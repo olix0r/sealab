@@ -1155,3 +1155,45 @@ func TestAnAnswerKeysTheGenerationOfItsTask(t *testing.T) {
 		t.Fatal("a later task of the id shares the key of the removed one")
 	}
 }
+
+// A follow that is open when the Runner's own Stop and Remove end and remove
+// its task ends cleanly, and its answer holds every byte that the file held at
+// the end, also when the Remove deletes the file before the follow has read
+// it all. The client reads nothing until the Remove is done, so the follow is
+// blocked in the middle of the file.
+func TestAFollowOfATaskThatARemoveEndsAndRemovesHasEveryByteOfItsFile(t *testing.T) {
+	r, h, f, out := outputRunner(t, 1<<30)
+	f.add("/a", "sealab task", "active")
+	runs(r, "/a")
+	want := sequence(0, 16<<20)
+	printed(t, out, "a", want)
+	sock := servicetest.Listen(t, service.Handler(r.Services()...))
+	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","follow":true}`))
+	defer resp.Body.Close()
+	first := make([]byte, 1)
+	if _, err := io.ReadFull(resp.Body, first); err != nil {
+		t.Fatal(err)
+	}
+	call(t, h, "/sealab.runner.Write/Stop", `{"id":"a"}`, &struct{}{})
+	call(t, h, "/sealab.runner.Write/Remove", `{"id":"a"}`, &struct{}{})
+	if _, err := os.Lstat(filepath.Join(out, "a")); !os.IsNotExist(err) {
+		t.Fatalf("the Remove left the file: %v", err)
+	}
+	type result struct {
+		rest []byte
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		rest, err := io.ReadAll(resp.Body)
+		done <- result{rest, err}
+	}()
+	select {
+	case got := <-done:
+		if all := append(first, got.rest...); got.err != nil || !bytes.Equal(all, want) {
+			t.Fatalf("the follow gave %d bytes of %d, error %v; want every byte and a clean end", len(all), len(want), got.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the follow stays open after its task was removed")
+	}
+}
