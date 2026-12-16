@@ -379,6 +379,15 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error 
 	if line := usageLine(r.MemoryBytes, r.CPUUsec); line != "" {
 		fmt.Fprintf(&b, "usage   %s\n", line)
 	}
+	if len(r.Tasks) > 0 {
+		ended := 0
+		for _, t := range r.Tasks {
+			if t.ended() {
+				ended++
+			}
+		}
+		fmt.Fprintf(&b, "tasks   %d running, %d ended\n", len(r.Tasks)-ended, ended)
+	}
 	if len(r.Owned) > 0 {
 		fmt.Fprintf(&b, "owns    %s\n", strings.Join(r.Owned, ", "))
 	}
@@ -452,7 +461,9 @@ func envValue(v string) string {
 }
 
 // printRealmTasks prints what Show gave below a realm: the realms below it
-// that the caller made, when there are any, and its own tasks as a tree.
+// that the caller made, when there are any, and its own tasks as a tree. A
+// task that ended has a row only when a task below it has not: a realm holds
+// each ended task until it is removed, and printRealm counts them.
 func printRealmTasks(w io.Writer, r *realmOut) error {
 	var b strings.Builder
 	if len(r.Realms) > 0 {
@@ -460,9 +471,19 @@ func printRealmTasks(w io.Writer, r *realmOut) error {
 		realmTable(&b, r.Realms)
 	}
 	b.WriteString("\n")
+	// A task comes after the task that ran it.
+	shown := map[string]bool{}
+	for _, t := range slices.Backward(r.Tasks) {
+		if shown[t.ID] || !t.ended() {
+			shown[t.ID], shown[t.Below] = true, true
+		}
+	}
 	depth := map[string]int{}
 	var rows [][]string
 	for _, t := range r.Tasks {
+		if !shown[t.ID] {
+			continue
+		}
 		d := 0
 		if t.Below != "" {
 			d = depth[t.Below] + 1

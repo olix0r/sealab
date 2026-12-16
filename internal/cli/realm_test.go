@@ -415,8 +415,8 @@ func TestRealmShowAndTaskListGiveThePictureOfATree(t *testing.T) {
 	}
 	out = h.must(t, "realm", "show", "proj/a")
 	wantLines(t, "realm show proj/a", out, `TASK +LABEL +IMAGE +STATE +STATUS`,
-		outer+` +outer +runs +running +-`, `  `+helper+` +- +hello +exited +0`)
-	wantAbsent(t, "realm show proj/a", out, "REALM  ", "The realms below it")
+		`tasks   1 running, 1 ended`, outer+` +outer +runs +running +-`)
+	wantAbsent(t, "realm show proj/a", out, helper, "REALM  ", "The realms below it")
 
 	out = h.must(t, "task", "list", "--realm", "proj")
 	wantLines(t, "task list --realm proj", out, `TASK +LABEL +REALM +IMAGE +STATE +STATUS +TIME +LOG`,

@@ -64,7 +64,9 @@ Every other realm and task gets `not_found`, the same answer as for one that doe
 
 - **What the maker sees.**
   `sealab realm list` lists the realms that the caller made, with the names that each holds and the number of its tasks that run and that ended.
-  `sealab realm show NAME` lists the realms below NAME that the caller made, with the same counts, and the tasks of NAME as a tree.
+  `sealab realm show NAME` lists the realms below NAME that the caller made, with the same counts, and the tasks of NAME that have not ended, as a tree.
+  Its line `tasks` counts the tasks of NAME that run and that ended, and `sealab task list --realm NAME` and `--json` give the ended ones too.
+  An ended task has a row only when a task that it ran has not ended.
   `sealab realm show NAME` also prints the line `usage`: the memory and the processor time of NAME with every task and realm below it, from the time that NAME was made.
   `sealab task list` shows the tasks as a tree, each with the realm that it is in, also a task that a task ran, with its time and the last line of its log.
   `sealab task list --follow` prints that table, then a row for each change, until no task runs.

@@ -150,13 +150,13 @@ The guide to work in a realm: sealab skill
 
 	realmShowHelp = `Show one realm.
 
-The command prints each name that the realm holds, the protocol of each, and
-where each leads among the caller's own names. It prints the realm's limits and,
-on the line usage, the memory and processor time of the realm with every task
-and realm below it. It prints the volumes that the realm owns, its working
-directory, its images, its volumes, its environment and its tasks. It prints the
-realms below it that the caller made, each with the names that it holds and the
-number of its tasks that run and that have ended.
+The command prints each name that the realm holds, its protocol, and where it
+leads among the caller's own names. It prints the realm's limits, the memory and
+processor time of the realm with every task and realm below it, the volumes that
+it owns, its working directory, images, volumes and environment, and the realms
+below it that the caller made, with their names and counts of tasks. It counts
+the realm's own tasks, and lists those that have not ended: "sealab task list"
+and --json give the ended tasks too.
 
 Inside a realm, with neither NAME nor --realm: the caller's realm, with its
 name, the caller's task, its limits, its services with their protocols, its

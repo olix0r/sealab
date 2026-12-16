@@ -49,7 +49,7 @@ func makerActsOnABareRealm(t *testing.T, h *testHost, who string, sealab func(..
 		t.Errorf("%s: task wait: exit %d, stdout %q, stderr %q", who, code, out, errb)
 	}
 	wantLines(t, who+": task list", must("task", "list", "--realm", bare), ended+` +outer +.*failed +1`+` +[0-9hms.-]+ +-`, runs+` +sleeper +.*running +- +[0-9hms.-]+ +-`)
-	wantLines(t, who+": realm show", must("realm", "show", bare), ended+` +outer +.*failed +1`)
+	wantLines(t, who+": realm show", must("realm", "show", bare), `tasks   1 running, 1 ended`, runs+` +sleeper +runs +running +-`)
 	if out := must("task", "stop", "--realm", bare, "sleeper"); out != "task sleeper ended\n" {
 		t.Errorf("%s: task stop: %q", who, out)
 	}
