@@ -66,11 +66,11 @@ Options:
 
 const viewRealmHelp = `Watch one realm, or the host, in a terminal.
 
-The command fills the terminal with the realm's name, id, limits, memory and
-processor time, and below them one line for each trace at or below its path,
-the newest last: the time, the realm and the label of the first task of the
-trace, its duration, and +N for the other spans. Right on a line shows the
-tasks of the trace, and Left folds it. Enter on a task opens its view, and
+The command fills the terminal with the realm's name, id, the realms below it,
+limits, memory and processor time, and then one line for each trace at or below
+its path, the newest last: the time, the realm and the label of the first task
+of the trace, its duration, and +N for the other spans. Right on a line shows
+the tasks of the trace, and Left folds it. Enter on a task opens its view, and
 o opens its trace. REALM is a name or an id, as "sealab realm show" takes it.
 With no REALM, on the host's socket, it shows the host: its memory and
 processor time, and the traces of the path "/". At a task's socket it needs

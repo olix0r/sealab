@@ -3,6 +3,7 @@ package top
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -186,7 +187,12 @@ type realmShow struct {
 
 // realmSubject is a realm. It reads Show and the lists each time, as the
 // realm lives long and tasks start below it, until the realm is removed.
-type realmSubject struct{ id string }
+type realmSubject struct {
+	id string
+	// below holds the names of the realms below it, as the last lists that
+	// came give them.
+	below []string
+}
 
 func (s *realmSubject) word() string { return rex.Realm }
 
@@ -204,11 +210,28 @@ func (s *realmSubject) read(ctx context.Context, c *client) reading {
 		return r
 	case err != nil:
 		r.err = err
-	default:
-		r.head = rs.head()
 	}
 	r.snap, r.listErr = c.lists(ctx, time.Now())
+	if err == nil {
+		if r.snap != nil {
+			s.below = r.snap.below(rs.Name)
+		}
+		r.head = rs.head(s.below)
+	}
 	return r
+}
+
+// below returns the names of the realms below the realm name, each within it
+// and in order: "work" for "team/work" below "team".
+func (s *snapshot) below(name string) []string {
+	var names []string
+	for _, r := range s.realms {
+		if rest, ok := strings.CutPrefix(r.Name, name+"/"); ok {
+			names = append(names, rest)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 func (s *realmSubject) line(snap *snapshot) (line, bool) {
@@ -220,10 +243,15 @@ func (s *realmSubject) line(snap *snapshot) (line, bool) {
 	return line{}, false
 }
 
-func (r *realmShow) head() *headText {
+// head is the upper part of the view of r. It names the realms below r when
+// there are any.
+func (r *realmShow) head(below []string) *headText {
 	h := &headText{short: []string{r.ID, r.Name}}
 	h.row("realm", r.Name)
 	h.row("id", r.ID)
+	if len(below) > 0 {
+		h.row("below", strings.Join(below, ", "))
+	}
 	limit := func(n uint64, text func(uint64) string) string {
 		if n == 0 {
 			return "-"

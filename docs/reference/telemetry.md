@@ -569,6 +569,7 @@ A double click on the tree selects its line when that line is not the selected o
 `--json` without `--open` prints the rows: one for each trace, the newest 200 at most (see "The rows as JSON").
 REALM is a name or an id, as `sealab realm show` takes it, and a realm that does not exist is refused before the screen starts.
 The upper part is the realm's name, id, limits, memory and processor time, as `Show` of `sealab.realm` with `usage` gives them.
+After the id, the line `below` names each realm below it, by its name within the realm, such as `review, work`; a realm with none has no such line.
 The lower part is one line for each trace at or below the realm's path, the newest at the bottom, which the view follows as the view of a task does.
 A line has the time of the start, `15:04`, the realm and the name, the duration, the mark of an error and `+N`; when one line is of another day than today, each line has the day too, `12-15 23:48`.
 The line of a trace is the span of its first task at or below the path, or its first span when it holds no task.

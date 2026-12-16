@@ -1,6 +1,7 @@
 package top
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -44,6 +45,27 @@ func TestTheViewOfARemovedRealmKeepsWhatItShowsAndSaysSo(t *testing.T) {
 	if shows != n {
 		t.Errorf("the view read Show %d more times after not_found", shows-n)
 	}
+}
+
+// The upper part of a realm names each realm below it, by its name within the
+// realm, and a realm that only starts with the same letters is none of them.
+func TestTheViewOfARealmNamesTheRealmsBelowIt(t *testing.T) {
+	h := teamHost()
+	h.realmShow = teamRealm
+	h.realms = `{"realms":[{"id":"rrrr0001","name":"team"},{"id":"rrrr0002","name":"team/work"},{"id":"rrrr0003","name":"teams"},{"id":"rrrr0004","name":"team/review"},{"id":"rrrr0005","name":"team/work/deep"}]}`
+	sim, _ := viewScreen(t, serveHost(t, h), rex.View{Kind: rex.Realm, ID: "rrrr0001"})
+	wait(t, sim, "below   review, work, work/deep ")
+	h.mu.Lock()
+	h.failList = true
+	h.mu.Unlock()
+	wait(t, sim, "failed")
+	wait(t, sim, "below   review, work, work/deep ")
+	h.mu.Lock()
+	h.failList, h.realms = false, `{"realms":[{"id":"rrrr0001","name":"team"}]}`
+	h.mu.Unlock()
+	waitFor(t, "no line for the realms below", func() bool {
+		return !strings.Contains(strings.Join(text(sim), "\n"), "below ")
+	})
 }
 
 // A removal and a read that failed come first after the id, on the one line.
