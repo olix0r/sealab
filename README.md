@@ -109,5 +109,5 @@ Next, [run an agent with a model](docs/reference/install.md#an-agent-with-a-mode
 
 Claude models wrote the code and the texts of this repository, and Codex models reviewed a part of it.
 Ver directed the work and made its decisions.
-The software is in the public domain, by the Unlicense (`UNLICENSE`).
+The software is in the public domain, by the [Unlicense](UNLICENSE).
 The modules that `go.mod` names, and what the images install, keep their own licenses.
