@@ -1080,7 +1080,7 @@ func TestTheRealmsThatTheTeamTopicMakesHoldWhatTheTopicGives(t *testing.T) {
 // the realm, and the wait gives a bound.
 func TestTheTeamTopicWaitsAndReadsInTheRealmOfTheTask(t *testing.T) {
 	_, team, _ := run("skill", "team")
-	for _, want := range []string{"`sealab task wait --output --realm worker --for 5m worker 2>/dev/null`", "`sealab task output --realm worker worker 2>/dev/null`"} {
+	for _, want := range []string{"`sealab task wait --output --realm worker --for 5m worker`", "`sealab task output --realm worker worker 2>/dev/null`"} {
 		if !strings.Contains(team, want) {
 			t.Errorf("the team topic does not give %s", want)
 		}

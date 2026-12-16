@@ -120,7 +120,7 @@ bin/sealab task remove "$id"
 For a text result, `x=$(sealab task output TASK 2>/dev/null)` captures the retained standard output with trailing newlines removed.
 The Runner keeps 1 MiB of standard output by default, the first bytes, and gives the last lines of standard error that fit in 1 MiB.
 A follow of standard error that is cut is asked again with no `from`, and the command prints the line `sealab: task REF: the follow of standard error was cut, and the end of the log comes again` before the new answer.
-When it dropped the end of standard output, the result is cut: after its copy, with or without `--follow` or `--json`, `task output` asks `Show` for the counts, says on standard error `sealab: task ID: standard output cut, K of N bytes kept`, and exits 1; `task wait` and `task show` exit as before.
+When it dropped the end of standard output, the result is cut: after its copy, with or without `--follow` or `--json`, `task output` asks `Show` for the counts, says on standard error `sealab: task ID: standard output cut, K of N bytes kept`, and exits 1; `task wait` without `--output` and `task show` exit as before.
 `task wait --output` waits as `task wait` does, and when the task has ended prints what `task output` prints, and nothing else on standard output, so `x=$(sealab task wait --output TASK)` is the result alone.
 It exits with the task's status.
 For a task that did not end as `exited`, the line of the end comes last on standard error.

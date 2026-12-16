@@ -194,7 +194,7 @@ A realm below gets none of your environment, so give your variables again with -
 - Make the directory: ` + "`mkdir /vol/traces/worker`" + `
 - Make the realm of a worker: ` + "`sealab realm new worker --bind anthropic --bind sealab.task --volume src:src --volume traces/worker:traces --image claude --image base --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --workdir /vol/src/DIR --processes 256`" + `
 - Start the worker: ` + "`sealab task run --realm worker --detach --label worker claude -- 'the task of the worker'`" + `
-- Wait for it, and read its report: ` + "`sealab task wait --output --realm worker --for 5m worker 2>/dev/null`" + `
+- Wait for it, and read its report: ` + "`sealab task wait --output --realm worker --for 5m worker`" + `
 
 A reviewer is Claude Code of another model than the worker's. Its realm reaches the model's service alone, so it runs no task.
 A Codex reviewer sets CODEX_MODEL, uses the image codex, and its realm binds openai.

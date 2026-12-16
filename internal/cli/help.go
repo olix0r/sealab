@@ -351,14 +351,15 @@ The guide to work in a realm: sealab skill
 	taskWaitHelp = `Wait for a task to end.
 
 The command prints the line about the task's end, and exits with its status. It
-prints nothing that the task printed: "task output" does, and --output does
-after the end. A cut of standard output then gives the status 1 for the task's
-0. With --for, the wait asks again until the task has ended or DURATION has
-passed, and it takes an end that a call under way returns. It then ends with
-the code deadline_exceeded and the status 1, and the task goes on. A task's own
-status can be 1 too: the code deadline_exceeded, on standard error or with
---json in the object on standard output, says that the wait ended, and not the
-task.
+prints nothing that the task printed: "task output" does. With --output, after
+the end, it prints what "task output" prints in place of the line, and the line
+comes last on standard error for a task that did not end as exited; a cut of
+standard output then gives the status 1 for the task's 0. With --for, the wait
+asks again until the task has ended or DURATION has passed, and it takes an end
+that a call under way returns. It then ends with the code deadline_exceeded and
+the status 1, and the task goes on. A task's own status can be 1 too: the code
+deadline_exceeded, on standard error or with --json in the object on standard
+output, says that the wait ended, and not the task.
 
 Examples:
   sealab task wait helper
