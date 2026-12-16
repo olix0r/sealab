@@ -3,7 +3,7 @@
 This note proposes the noun `view`: one command for each view of the telemetry, the realms and the tasks.
 A person, a program and a click in another view all open a view by the same command line.
 Inside Rex, a view opens another in a new pane.
-`sealab view task`, `sealab view realm`, `sealab view trace`, `--open`, and the tree of `sealab top` are built: `docs/reference/telemetry.md`, "The view of a host" and the three sections after it, says what they do.
+`sealab view task`, `sealab view realm`, `sealab view trace`, `--open`, `--near`, the tree of `sealab top`, and `sealab skill view` without its last point are built: `docs/reference/telemetry.md`, "The view of a host" and the three sections after it, says what they do.
 The rest is proposed, and "One tree in each view" replaces the stream that the built views have.
 `top-view.md` says more of the tree and of the stream.
 
@@ -120,6 +120,8 @@ An agent's task, while it runs:
 - **A call that started a task gives its line to the task.** `sealab.task/Run` with one task below it says nothing that the task does not say.
 - **`o` opens the trace at the selected line,** and in `view trace` the view of the selected task, as now.
 - **A task and a realm have the time of the start on each line, and a trace has the bar.** The bar compares the spans of one trace, and a list of traces has no common time.
+- **Escape goes out one step:** from the detail of a span to the tree, and from a line to the line above it, which folds. One press undoes one Right. On a tree that is folded it does nothing in a pane of Rex, and the line of status promises nothing: `q` alone closes the pane, so one Escape too many loses no view.
+- **A view asks the terminal for clicks, the wheel and drags, and for no movement of the mouse.** Where a terminal sends Escape as one byte, the screen's library waits 50 ms for what follows it, and a movement in that time takes the Escape with it.
 - **A narrow pane cuts the name at its front:** `llm_request` says more than `claude_code.llm…`.
 
 A view loses one thing: the flat list of each span of the host, in the order in which they ended.
@@ -131,8 +133,8 @@ A view loses one thing: the flat list of each span of the host, in the order in 
 - **`Trace` gives both names,** as the members `label` and `realm_name` of the span of a task's life, and takes them from the Linker alone. They are no `facts`: a fact is what a service states of a call. The tables of the store keep their form.
 - **A tool's line says what it ran:** the tool's name, and the first line of `full_command` or of `file_path`, cut to the line. Of 3,576 tools in that store, 3,525 had one of the two. They are attributes of Claude Code and no convention of OpenTelemetry, so a tool of another harness has its name alone.
 
-This ends a rule of `observability.md`: that a signal carries ids and no name, and that a view reads each name from `List`.
-That rule loses each name when a realm is removed, and a team's realm is removed when its work is done.
+`List` alone would lose each name: a team's realm is removed when its work is done.
+The two attributes and the two members are built, and `view trace` reads the label from there.
 
 ### Where the lines come from
 
@@ -172,10 +174,8 @@ The person says "why did that take so long", and the agent reads the same rows a
 ### It opens a display
 
 An agent opens each view with `--open`, and gets the id of the new pane.
-One thing is missing: `--open` splits the pane of the caller each time.
-Three views leave the agent with an eighth of its height, and the newest view stands first.
 
-- **`--near PANE`** says which pane `--open` splits. Without it, `--open` splits the pane of the caller, as now.
+- **`--near PANE`** says which pane `--open` splits. Without it, `--open` splits the pane of the caller: three views would leave the agent with an eighth of its height, and the newest view first.
 - **`sealab top` takes `--open` and `--near` too,** because "what runs" is the first thing that a person asks to see.
 
 ```
@@ -249,11 +249,9 @@ Its own views work in its own task, at the task's socket, and show what the read
 
 ## What comes next
 
-1. `--near`, `sealab top --open`, and `sealab skill view` without its last point. This changes no service, and an agent can make a display.
-2. The names in the telemetry: `sealab.realm.name`, and the two members of `Trace`.
-3. One tree in each view, with those names and the text of a tool.
-4. `--json` of the rows, with `once` of `Follow`, and the last point of the guide.
-5. `view usage` and `view output`.
+1. One tree in each view, with the names, the text of a tool, and Escape.
+2. `--json` of the rows, with `once` of `Follow`, and the last point of the guide.
+3. `view usage` and `view output`.
 
 ## What was tried
 
