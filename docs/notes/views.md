@@ -134,18 +134,20 @@ The tree of `sealab top` says what each line spent. This view says which model s
 
 ```
 ╔═ usage  host  24 h ═════════════════════════════════════════╗
-║MODEL                 CALLS       IN  CACHED    OUT          ║
-║claude-sonnet-5-5      2088   210.2M     96%   1.6M          ║
-║claude-opus-5-5        2592   206.9M     96%   1.4M          ║
-║                                                             ║
-║OUT by hour   ▁▇█▄▃▄▂▂▂▃▄▃▃         ▁▁                       ║
-║              16    20    00    04    08    12               ║
+║MODEL              CALLS      IN  CACHED    OUT  SHARE       ║
+║claude-sonnet-5-5   2088  210.2M     96%   1.6M    53%  █████▎║
+║claude-opus-5-5     2592  206.9M     96%   1.4M    46%  ████▋ ║
+║OUT by hour, highest 412.3k                                  ║
+║      █                                                      ║
+║▁ ▇ █ █ ▄ ▃ ▄ ▂ ▂ ▂ ▃ ▄ ▃ ▃                   ▁ ▁            ║
+║16    19    22    01    04    07    10    13                 ║
 ╚═════════════════════════════════════════════════════════════╝
  q Quit  ←→ Window                              4680 calls
 ```
 
 - **It counts a realm, a task or the host, with all that is below it.** `u` opens it from the line of each in the tree.
 - **Left and Right change the window:** one hour, 24 hours, and all that the store holds. The bars are then of 5 minutes, of an hour and of a day.
+- **It uses the width of the pane.** The bars of time are as wide as they all can be, and the room beside the counts shows the part of the output that each model wrote.
 - **IN is the whole input, and CACHED the part of it that a cache gave.** A part that falls says that an agent pays again for a context that it had.
 - **It shows no price.** The store holds none, and a list of prices in sealab would go out of date.
 - **`--json` gives the same rows and bars,** for an agent that answers what a team cost.

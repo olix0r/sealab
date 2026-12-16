@@ -438,12 +438,12 @@ func TestTheTimesBelowTheBars(t *testing.T) {
 	sim, _ := sizedView(t, serveHost(t, usageHost(threeModels())), rex.View{Kind: rex.Usage, ID: "rrrr0001", Window: "1h"}, 110, 30)
 	// 14:07 UTC is 16:07 in the zone: the bars are 15:10 to 16:05.
 	wait(t, sim, "OUT by 5 min")
-	wait(t, sim, "15:35", "16:05")
+	wait(t, sim, "15:10    15:15", "16:00    16:05")
 	wait(t, sim, "usage  team  1 h")
 	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "usage  team  24 h")
 	wait(t, sim, "OUT by hour")
-	wait(t, sim, "19 22 01 04 07 10 13 16")
+	wait(t, sim, "17  18  19  20  21  22  23  00  01")
 	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "usage  team  all")
 	wait(t, sim, "OUT by day")
@@ -462,9 +462,8 @@ func TestTheTimesBelowTheBars(t *testing.T) {
 func TestTheBarsFillTheHeightAndKeepTheLowest(t *testing.T) {
 	bars := []UsageBar{{Start: "2026-12-15T10:00:00Z"}, {Start: "2026-12-15T11:00:00Z", Calls: 1, OutputTokens: 1}, {Start: "2026-12-15T12:00:00Z", Calls: 3, OutputTokens: 1000}, {Start: "2026-12-15T13:00:00Z", Calls: 1, OutputTokens: 0}}
 	w24, _ := windowOf("24h")
-	got := usageBars(bars, w24, 40, 5, time.UTC)
-	pre := strings.Repeat(" ", 13)
-	want := []string{"OUT by hour  " + "  █", pre + "  █", pre + "  █", pre + " ▁█▁", pre + "10 13"}
+	got := usageBars(bars, w24, 16, 6, time.UTC)
+	want := []string{"OUT by hour, hi…", "        ███", "        ███", "        ███", "    ▁▁▁ ███ ▁▁▁", "10  11  12  13"}
 	if len(got) != len(want) {
 		t.Fatalf("%d rows, want %d: %q", len(got), len(want), got)
 	}
@@ -596,19 +595,147 @@ func TestALowPaneDropsTheBarsBeforeAModel(t *testing.T) {
 	}
 }
 
+// The bars take the width of the pane: each is as wide as they all can be, up
+// to a bound, and a bar of 2 cells or more has a space beside it.
+func TestTheBarsTakeTheWidthOfThePane(t *testing.T) {
+	w24, _ := windowOf("24h")
+	var bars []UsageBar
+	for i := 0; i < 24; i++ {
+		bars = append(bars, UsageBar{Start: time.Date(2026, 12, 15, i, 0, 0, 0, time.UTC).Format(time.RFC3339), Calls: 1, OutputTokens: 7})
+	}
+	for _, c := range []struct {
+		n, width int
+		want     string
+	}{
+		{24, 109, strings.TrimRight(strings.Repeat("███ ", 24), " ")},
+		{24, 72, strings.TrimRight(strings.Repeat("██ ", 24), " ")},
+		{24, 60, strings.TrimRight(strings.Repeat("█ ", 24), " ")},
+		{24, 42, strings.Repeat("█", 24)},
+		{2, 109, "█████████ █████████"},
+	} {
+		rows := usageBars(bars[:c.n], w24, c.width, 4, time.UTC)
+		if rows[0] != bound("OUT by hour, highest 7", c.width) {
+			t.Errorf("%d bars at %d cells: the head is %q", c.n, c.width, rows[0])
+		}
+		if rows[1] != c.want {
+			t.Errorf("%d bars at %d cells are\n%q, want\n%q", c.n, c.width, rows[1], c.want)
+		}
+	}
+}
+
+// At each width each time stands under the left edge of its own bar, and the
+// newest alone moves left when it would pass the edge of the pane.
+func TestEachTimeStandsUnderItsBar(t *testing.T) {
+	for name, step := range map[string]time.Duration{"1h": 5 * time.Minute, "24h": time.Hour, "all": 24 * time.Hour} {
+		win, _ := windowOf(name)
+		layout := map[string]string{"1h": "15:04", "24h": "15", "all": "01-02"}[name]
+		for _, n := range []int{1, 2, 4, 12, 24} {
+			under := map[string]int{}
+			var bars []UsageBar
+			for i := 0; i < n; i++ {
+				at := usageNoon.Add(time.Duration(i) * step)
+				under[at.Format(layout)] = i
+				bars = append(bars, UsageBar{Start: at.Format(time.RFC3339), Calls: 1, OutputTokens: 1})
+			}
+			for w := n; w <= 130; w++ {
+				rows := usageBars(bars, win, w, 3, time.UTC)
+				last := rows[len(rows)-1]
+				if len(last) > w {
+					t.Fatalf("%s, %d bars at %d cells: the times have %d cells", name, n, w, len(last))
+				}
+				slot := min(max(w/n, 1), maxSlot)
+				for _, label := range strings.Fields(last) {
+					i, ok := under[label]
+					if !ok {
+						t.Fatalf("%s, %d bars at %d cells: %q is the time of no bar in %q", name, n, w, label, last)
+					}
+					at := strings.Index(last, label)
+					if at != i*slot && (i != n-1 || at != w-len(label)) {
+						t.Errorf("%s, %d bars at %d cells: %q stands at %d, and its bar at %d", name, n, w, label, at, i*slot)
+					}
+				}
+			}
+		}
+	}
+}
+
+// A time with no call has no bar, and its counts set no scale.
+func TestATimeWithNoCallSetsNoScale(t *testing.T) {
+	w24, _ := windowOf("24h")
+	rows := usageBars([]UsageBar{{Start: "2026-12-15T10:00:00Z", OutputTokens: 1000}, {Start: "2026-12-15T11:00:00Z", Calls: 1, OutputTokens: 10}}, w24, 40, 4, time.UTC)
+	if rows[0] != "OUT by hour, highest 10" || rows[1] != strings.Repeat(" ", 10)+strings.Repeat("█", 9) {
+		t.Errorf("the picture is %q", rows)
+	}
+}
+
+// The room at the right of the numbers shows the part of the output that each
+// model wrote; one model alone has no part, and a narrow pane has no room.
+func TestTheRoomBesideTheNumbersShowsThePartOfEachModel(t *testing.T) {
+	rows := []UsageRow{{Model: "a", Calls: 1, OutputTokens: 75}, {Model: "b", Calls: 1, OutputTokens: 25}}
+	got := usageTable(rows, 60, 10)
+	head := "MODEL  CALLS  IN  CACHED  OUT  SHARE"
+	if got[0] != head {
+		t.Errorf("the head is %q, want %q", got[0], head)
+	}
+	// 60 cells less the 29 of the numbers and the 9 of the part leave 22.
+	for i, want := range []string{"  75%  " + strings.Repeat("█", 16) + "▌", "  25%  " + strings.Repeat("█", 5) + "▌"} {
+		if !strings.HasSuffix(got[i+1], want) {
+			t.Errorf("the row is %q, want the end %q", got[i+1], want)
+		}
+	}
+	if strings.ContainsAny(got[3], "█%") {
+		t.Errorf("TOTAL has a part: %q", got[3])
+	}
+	for _, l := range got {
+		if w := len([]rune(l)); w > 60 {
+			t.Errorf("a row has %d cells: %q", w, l)
+		}
+	}
+	for name, lines := range map[string][]string{"one model": usageTable(rows[:1], 60, 10), "narrow": usageTable(rows, 40, 10)} {
+		if strings.Contains(lines[0], "SHARE") {
+			t.Errorf("%s: the head is %q", name, lines[0])
+		}
+	}
+	// Counts of a sender at the greatest integer pass no bound.
+	big := []UsageRow{{Model: "a", OutputTokens: 1<<63 - 1}, {Model: "b", OutputTokens: 1<<63 - 1}}
+	for _, l := range usageTable(big, 60, 10) {
+		if w := len([]rune(l)); w > 60 {
+			t.Errorf("a row has %d cells: %q", w, l)
+		}
+	}
+}
+
+// A wide pane shows more of a long name, and a long name drops no column.
+func TestALongNameTakesTheRoomThatIsLeft(t *testing.T) {
+	long := "Inkling-2-Mini-Base-nvfp4-q8.gguf"
+	rows := []UsageRow{{Model: long, Calls: 4, InputTokens: 10, OutputTokens: 5}}
+	if got := usageTable(rows, 109, 10)[1]; !strings.HasPrefix(got, long+" ") {
+		t.Errorf("the row at 109 cells is %q", got)
+	}
+	two := append(rows, UsageRow{Model: "b", Calls: 1, OutputTokens: 5})
+	if got := usageTable(two, 70, 10); !strings.Contains(got[0], "SHARE") || !strings.Contains(got[1], "…") {
+		t.Errorf("the name takes the room of SHARE: %q", got)
+	}
+	if got := usageTable(two, 109, 10); !strings.Contains(got[0], "SHARE") || !strings.HasPrefix(got[1], long+" ") {
+		t.Errorf("the rows at 109 cells are %q", got)
+	}
+	if got := usageTable(rows, 52, 10); !strings.Contains(got[0], "CACHED") || !strings.Contains(got[1], "…") {
+		t.Errorf("the rows at 52 cells are %q", got)
+	}
+}
+
 func TestANarrowPaneDropsTheOldestBars(t *testing.T) {
 	var bars []UsageBar
 	for i := 0; i < 24; i++ {
 		bars = append(bars, UsageBar{Start: time.Date(2026, 12, 15, i, 0, 0, 0, time.UTC).Format(time.RFC3339), Calls: 1, OutputTokens: int64(i + 1)})
 	}
 	w24, _ := windowOf("24h")
-	rows := usageBars(bars, w24, 28, 4, time.UTC)
-	if got := strings.Count(rows[0]+rows[1]+rows[2], "█"); got == 0 {
+	rows := usageBars(bars, w24, 15, 4, time.UTC)
+	if got := strings.Count(rows[1]+rows[2], "█"); got == 0 {
 		t.Errorf("no bar: %q", rows)
 	}
-	// 28 cells less the 13 of the label leave 15 bars, the newest.
-	if n := len([]rune(rows[2])) - 13; n != 15 {
-		t.Errorf("%d bars at 28 cells, want 15: %q", n, rows[2])
+	if n := len([]rune(rows[2])); n != 15 {
+		t.Errorf("%d bars at 15 cells, want 15: %q", n, rows[2])
 	}
 	if !strings.HasSuffix(rows[3], "23") {
 		t.Errorf("the times do not end with the hour of the newest bar: %q", rows[3])

@@ -23,6 +23,29 @@ var usageHead = [5]string{"MODEL", "CALLS", "IN", "CACHED", "OUT"}
 // usageGap is the space between two columns.
 const usageGap = 2
 
+const (
+	// maxWideModel is the most cells of the name of a model where the pane has
+	// room beside the other columns. With no such room it is maxModel.
+	maxWideModel = 40
+	// shareHead names the column of the part of the output that a model wrote,
+	// and minMeter is the fewest cells of its bar: with fewer the column goes.
+	shareHead = "SHARE"
+	minMeter  = 10
+	// maxSlot is the most cells of one bar of time with the space beside it.
+	maxSlot = 10
+)
+
+// scaled returns units times n / whole, rounded down, for n from 0 to whole.
+// The product of two counts can pass 64 bits, so it divides in 128.
+func scaled(n, whole int64, units uint64) uint64 {
+	if whole <= 0 {
+		return 0
+	}
+	hi, lo := bits.Mul64(uint64(min(max(n, 0), whole)), units)
+	q, _ := bits.Div64(hi, lo, uint64(whole))
+	return q
+}
+
 // noCalls is what the view says of a window with no call.
 const noCalls = "no model calls in this window"
 
@@ -33,11 +56,7 @@ func cachedOf(r UsageRow) string {
 	if whole <= 0 {
 		return "-"
 	}
-	// 100 times a count of 2^63 does not fit in 64 bits: divide in 128.
-	// The cache read is a part of the whole input, so the quotient is at most 100.
-	hi, lo := bits.Mul64(uint64(max(r.CacheReadTokens, 0)), 100)
-	pct, _ := bits.Div64(hi, lo, uint64(whole))
-	return strconv.FormatUint(pct, 10) + "%"
+	return strconv.FormatUint(scaled(r.CacheReadTokens, whole, 100), 10) + "%"
 }
 
 // modelName writes the name of a model as the column MODEL of the tree does.
@@ -66,22 +85,25 @@ func usageLines(p *UsageRows, win usageWindow, w, h int, loc *time.Location) []s
 	}
 	lines := usageTable(p.Rows, w, h)
 	if room := h - len(lines); room >= 3 {
-		lines = append(lines, "")
-		lines = append(lines, usageBars(p.Bars, win, w, room-1, loc)...)
+		lines = append(lines, usageBars(p.Bars, win, w, room, loc)...)
 	}
 	return lines
 }
 
 // usageTable draws the head, the rows and TOTAL. When the pane is too low
-// for all of them, the models with the least output go, and TOTAL stays.
+// for all of them, the models with the least output go, and TOTAL stays. The
+// room at the right of the numbers shows the part of the output that each
+// model wrote, when there is more than one model.
 func usageTable(rows []UsageRow, w, h int) []string {
 	shown := rows
 	var total *UsageRow
+	var out int64
 	if len(rows) > 1 {
 		total = &UsageRow{Model: "TOTAL"}
 		for _, r := range rows {
 			total.add(r)
 		}
+		out = total.OutputTokens
 	}
 	// TOTAL needs a model above it, so a pane with room for one line shows the
 	// first model.
@@ -99,13 +121,17 @@ func usageTable(rows []UsageRow, w, h int) []string {
 	if total != nil {
 		cells = append(cells, usageCells("TOTAL", *total))
 	}
-	// The columns stay in this order of dropping: CACHED, then CALLS.
+	// The columns stay in this order of dropping: CACHED, then CALLS. A long
+	// name drops no column: it takes more than maxModel cells only of the room
+	// that the columns leave.
 	var widths [5]int
 	for _, row := range cells {
 		for j, c := range row {
 			widths[j] = max(widths[j], uniseg.StringWidth(c))
 		}
 	}
+	name := widths[0]
+	widths[0] = min(name, maxModel)
 	use := []int{0, 1, 2, 3, 4}
 	for _, drop := range []int{3, 1} {
 		if usageWidth(use, widths) <= w {
@@ -113,10 +139,19 @@ func usageTable(rows []UsageRow, w, h int) []string {
 		}
 		use = remove(use, drop)
 	}
-	// The name is cut last, to what the other columns leave.
-	widths[0] = max(min(widths[0], w-(usageWidth(use, widths)-widths[0])), 1)
+	// What is left after the columns goes to SHARE first, and then to a long
+	// name. With too little left, the name is cut last.
+	share := 2*usageGap + len(shareHead) + minMeter
+	if out <= 0 || w-usageWidth(use, widths) < share {
+		share = 0
+	}
+	widths[0] = max(min(name, w-share-(usageWidth(use, widths)-widths[0])), 1)
+	meter := 0
+	if share > 0 {
+		meter = w - usageWidth(use, widths) - share + minMeter
+	}
 	var lines []string
-	for _, row := range cells {
+	for i, row := range cells {
 		var b strings.Builder
 		for k, j := range use {
 			if k > 0 {
@@ -130,9 +165,27 @@ func usageTable(rows []UsageRow, w, h int) []string {
 			}
 			b.WriteString(strings.Repeat(" ", widths[j]-uniseg.StringWidth(c)) + c)
 		}
+		switch gap := strings.Repeat(" ", usageGap); {
+		case meter == 0:
+		case i == 0:
+			b.WriteString(gap + shareHead)
+		case i <= len(shown):
+			n := shown[i-1].OutputTokens
+			pct := strconv.FormatUint(scaled(n, out, 100), 10) + "%"
+			b.WriteString(gap + strings.Repeat(" ", len(shareHead)-len(pct)) + pct + gap + meterOf(scaled(n, out, uint64(meter*8))))
+		}
 		lines = append(lines, bound(strings.TrimRight(b.String(), " "), w))
 	}
 	return lines
+}
+
+// meterOf draws a bar that lies, of so many eighths of a cell.
+func meterOf(eighths uint64) string {
+	s := strings.Repeat("█", int(eighths/8))
+	if part := eighths % 8; part > 0 {
+		s += string([]rune("▏▎▍▌▋▊▉")[part-1])
+	}
+	return s
 }
 
 func boolInt(b bool) int {
@@ -162,81 +215,68 @@ func usageWidth(use []int, widths [5]int) int {
 	return n
 }
 
-// usageCells are the cells of one row. The name is cut to maxModel cells.
+// usageCells are the cells of one row. The name is cut to maxWideModel cells.
 func usageCells(name string, r UsageRow) []string {
-	return []string{cut(oneLine(name), maxModel), count(r.Calls), count(r.input()), cachedOf(r), count(r.OutputTokens)}
+	return []string{cut(oneLine(name), maxWideModel), count(r.Calls), count(r.input()), cachedOf(r), count(r.OutputTokens)}
 }
 
 // usageLevels are the eighths of a cell of a bar, from the lowest.
 var usageLevels = []rune("▁▂▃▄▅▆▇█")
 
-// usageBars draws the bars and the times below them, in rows rows and w
-// cells. The newest bar is at the right of the bars, and the oldest bars go
-// when they do not fit.
+// usageBars draws the bars in rows rows and w cells: what they count and the
+// highest first, then the bars, and the times below them. Each bar is as wide
+// as the pane lets them all be, up to a bound, with a space at its right where
+// it has 2 cells or more. The oldest bars go when they do not fit.
 func usageBars(bars []UsageBar, win usageWindow, w, rows int, loc *time.Location) []string {
-	label := "OUT by " + map[string]string{"1h": "5 min", "24h": "hour", "all": "day"}[win.name]
-	gutter := uniseg.StringWidth(label) + usageGap
-	if w-gutter < 4 {
-		label, gutter = "", 0
+	if len(bars) > w {
+		bars = bars[len(bars)-w:]
 	}
-	if n := w - gutter; len(bars) > n {
-		bars = bars[len(bars)-n:]
-	}
-	var top uint64
+	slot := min(max(w/max(len(bars), 1), 1), maxSlot)
+	cells := max(slot-1, 1)
+	var top int64
 	for _, b := range bars {
-		top = max(top, uint64(max(b.OutputTokens, 0)))
+		if b.Calls > 0 {
+			top = max(top, b.OutputTokens)
+		}
 	}
-	height := rows - 1
+	height := rows - 2
 	eighths := make([]uint64, len(bars))
 	for i, b := range bars {
-		if b.Calls <= 0 {
-			continue
-		}
-		eighths[i] = 1
-		if top > 0 {
-			// The product of two counts can pass 64 bits.
-			hi, lo := bits.Mul64(uint64(max(b.OutputTokens, 0)), uint64(height*8))
-			q, _ := bits.Div64(hi, lo, top)
-			eighths[i] = max(q, 1)
+		if b.Calls > 0 {
+			eighths[i] = max(scaled(b.OutputTokens, top, uint64(height*8)), 1)
 		}
 	}
-	lines := make([]string, 0, rows)
+	by := map[string]string{"1h": "5 min", "24h": "hour", "all": "day"}[win.name]
+	lines := append(make([]string, 0, rows), bound("OUT by "+by+", highest "+count(top), w))
 	for r := height - 1; r >= 0; r-- {
 		var b strings.Builder
 		for _, e := range eighths {
-			switch fill := int64(e) - int64(r)*8; {
-			case fill <= 0:
-				b.WriteRune(' ')
-			case fill >= 8:
-				b.WriteRune(usageLevels[7])
-			default:
-				b.WriteRune(usageLevels[fill-1])
+			level := " "
+			if fill := int64(e) - int64(r)*8; fill > 0 {
+				level = string(usageLevels[min(fill, 8)-1])
 			}
+			b.WriteString(strings.Repeat(level, cells) + strings.Repeat(" ", slot-cells))
 		}
-		prefix := strings.Repeat(" ", gutter)
-		if r == height-1 && label != "" {
-			prefix = label + strings.Repeat(" ", usageGap)
-		}
-		lines = append(lines, strings.TrimRight(prefix+b.String(), " "))
+		lines = append(lines, strings.TrimRight(b.String(), " "))
 	}
-	return append(lines, strings.Repeat(" ", gutter)+usageTimes(bars, win, loc, w-gutter))
+	return append(lines, usageTimes(bars, win, loc, slot, w))
 }
 
-// usageTimes writes the times of the bars, in local time, under them: the
-// time of the newest bar, and then one of each label and a space before it.
-// The newest label stands under its bar, and moves left when it would pass
-// room cells.
-func usageTimes(bars []UsageBar, win usageWindow, loc *time.Location, room int) string {
+// usageTimes writes the times of the bars, in local time, each under the left
+// edge of its bar of slot cells: the time of the newest bar, and then each one
+// that has a space after it. The newest alone moves left when it would pass w
+// cells, so that the others stay under their bars.
+func usageTimes(bars []UsageBar, win usageWindow, loc *time.Location, slot, w int) string {
 	layout := map[string]string{"1h": "15:04", "24h": "15", "all": "01-02"}[win.name]
-	row := []rune(strings.Repeat(" ", max(room, 0)))
-	next := len(row)
-	for i := len(bars) - 1; i >= 0; i -= len(layout) + 1 {
-		start := min(i, next-len(layout)-1)
-		if next == len(row) {
-			start = min(i, len(row)-len(layout))
+	row := []rune(strings.Repeat(" ", max(w, 0)))
+	next := w + 1
+	for i := len(bars) - 1; i >= 0; i-- {
+		start := i * slot
+		if i == len(bars)-1 {
+			start = min(start, w-len(layout))
 		}
 		t, err := time.Parse(time.RFC3339, bars[i].Start)
-		if start < 0 || err != nil {
+		if start < 0 || start+len(layout) >= next || err != nil {
 			continue
 		}
 		copy(row[start:], []rune(t.In(loc).Format(layout)))

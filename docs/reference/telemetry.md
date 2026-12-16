@@ -828,8 +828,12 @@ A line has the name of the model as the column MODEL of the tree writes it (a mo
 `IN` is the whole input: the input, the cache read and the cache write.
 `CACHED` is the part of the whole input that was read from a cache, in whole percent rounded down, and `-` for a model with no input.
 The counts have the form of the tree's, and a sum stays at the greatest integer, as the tree's does.
-A narrow pane drops `CACHED` first and then `CALLS`, and then cuts the name of the model.
-Below the lines stand the bars of the output by time: one column for each 5 minutes of the hour, each hour of the 24 hours, or each day of `all`, the newest at the right, with the times below in local time.
+With more than one model, the room at the right of the counts has `SHARE`: the part of the output that the model wrote, in whole percent rounded down and as a bar, where the whole room is all of the output.
+A narrow pane drops `SHARE` first, then `CACHED` and then `CALLS`, and then cuts the name of the model.
+A name has more than 24 cells, up to 40, only where the pane has room for them beside the other columns.
+Below the lines stand the bars of the output by time: one bar for each 5 minutes of the hour, each hour of the 24 hours, or each day of `all`, the newest at the right, with the times below in local time.
+The line above the bars says what a bar counts and how much the highest one is, such as `OUT by hour, highest 412.3k`.
+The bars take the width of the pane: each is as wide as they all can be, up to 9 cells with a space beside it.
 The 5 minutes and the hours start at multiples of that time on the clock of the zone, and a day starts at local midnight, so a change to summer time gives a repeated or a skipped hour, and a day of 23 or 25 hours.
 The highest bar fills the height, a time with no call has no bar, and a time with a call has at least the lowest bar.
 `all` has a bar for each day since the first call, the newest 366 at most; its rows count every call.
