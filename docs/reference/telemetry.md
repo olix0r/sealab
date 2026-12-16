@@ -465,7 +465,7 @@ A key has one word, and one place, in each view that has it: `q Quit`, `←→ F
 `Esc` shows only when it does what no one can guess, and stands after `q Quit`: `Esc Back` in a view that another view opened, and `Esc Clear` in the tree while a filter holds.
 Two keys have a space of two cells between them.
 The fact stands at the right.
-It is the count of the view, such as `39 ended`, `12 spans`, `7 traces`, `2 of 3 siblings`, or for an output the state of the task and the time that it ran, `exited 0  30m16s`.
+It is the count of the view, such as `39 ended`, `12 spans`, `7 traces`, `2 of 3 siblings` (a span with no sibling has no count), or for an output the state of the task and the time that it ran, `exited 0  30m16s`.
 A state that lasts takes the place of the count, so that it hides no key.
 Of two states the first of this list shows: the realm or the task is removed, no read service answers, the view has no path to read and says why, the view holds the newest 200 traces or the first 10,000 spans, a `Follow` starts again, the Runner cut the output, a filter holds, and the trace lacks the span that the view started on.
 The line has no name of a command, no path of a socket and no time of the last read.

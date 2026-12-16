@@ -162,7 +162,7 @@ func (sv *spanView) fillStatus() {
 		fact = "Follow starts again"
 	case sv.missed != "":
 		fact = sv.missed
-	case sv.of > 0:
+	case sv.of > 1:
 		fact = fmt.Sprintf("%d of %d siblings", sv.nth, sv.of)
 	}
 	sv.status.set(spanKeys(sv.leave != nil), fact, takesOf(sv.note, sv.err))
