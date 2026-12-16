@@ -2,7 +2,7 @@
 
 The Bluesky service is a service of the host that serves Bluesky in one of two modes.
 The program is `sealab-svc-bsky`, the entry point of the image `localhost/sealab-svc-bsky:dev`.
-The mode `read` reads public data from one AppView, and the image of a post from one image host, with no account.
+The mode `read` reads public data from one AppView, the image of a post from one image host, and the changes of profiles from Jetstream, with no account.
 The mode `account` reads the notifications of one account and makes likes and replies for it, through one session, and holds that account's app password, which a caller never sees.
 `--mode` takes `read` or `account`; any other value is an error that names the two.
 
@@ -11,7 +11,7 @@ A call of either mode states at most two facts in the trailer `Sealab-Facts`, fo
 A call states it when the server answers the request that decides the call.
 A sign-in that succeeds states no status, so the first call of `Account` states no fact.
 `error.type` names the cause of an `unavailable`, and it has one of three words.
-`bound` means that the bound of an act in an hour refuses the call.
+`bound` means that the bound of an act in an hour refuses the call, or that the bound of calls of `Changes` at once does.
 `sign-in` means that the session has no sign-in: the key file cannot serve, the server refuses the sign-in or answers it without a member, or the session waits after a sign-in that failed.
 `upstream` means that the server does not answer, or answers with a status that the call cannot use.
 A call that the service refuses before it makes a request, for an input that does not fit, states no fact.
@@ -19,16 +19,18 @@ No fact holds a password, a token, a did, a handle, a uri or a text, and none na
 
 ## The mode read
 
-The mode read reads public data of Bluesky from one AppView, and the image of a post from one image host, with no account.
+The mode read reads public data of Bluesky from one AppView, the image of a post from one image host, and the changes of profiles from Jetstream, with no account.
 It holds no secret and no state.
-The command is `sealab-svc-bsky --name SERVICE --socket PATH --mode read [--insecure-upstream URL] [--insecure-image-upstream URL]`.
+The command is `sealab-svc-bsky --name SERVICE --socket PATH --mode read [--insecure-upstream URL] [--insecure-image-upstream URL] [--insecure-stream-upstream URL]`.
 `--mode` is a flag and not a first word, because the unit's flags come first in its command.
 `--insecure-upstream` is the AppView's origin, a scheme (`http` or `https`) and a host without a path, and it defaults to `https://public.api.bsky.app`.
 With another origin, the service logs a warning that names the origin at its start.
 `--insecure-image-upstream` is the image host's origin, with the same rules as `--insecure-upstream`, and it defaults to `https://cdn.bsky.app`.
 With another image origin, the service logs a warning that names the `image_origin` at its start.
-The start line also names the `image_origin`.
-The mode `account` refuses `--insecure-image-upstream`.
+`--insecure-stream-upstream` is Jetstream's origin, a scheme (`ws` or `wss`) and a host without a path, and it defaults to `wss://jetstream.us-east.bsky.network`.
+With another stream origin, the service logs a warning that names the `stream_origin` at its start.
+The start line also names the `image_origin` and the `stream_origin`.
+The mode `account` refuses `--insecure-image-upstream` and `--insecure-stream-upstream`.
 The mode `read` refuses `--account`, `--key`, `--pds`, `--max-likes-per-hour` and `--max-replies-per-hour`, with an error that names the flag.
 Its description states the protocol `sealab.olix0r.net/bluesky/read/v1`, the constant `bsky.ReadProtocol` in `internal/bsky`.
 
@@ -77,6 +79,67 @@ Three points of the mode `read` are beliefs that nobody checked against the serv
   A `did:web` with a port does not match.
 - A `cid` of an image is CIDv1 in base32 with the prefix `b`, at most 256 characters long.
   A CID of another form, such as CIDv0 or base58, does not match.
+
+## The endpoint `Changes`
+
+`Changes` gives each change of a public profile, as it comes.
+Jetstream is Bluesky's stream of changes (`github.com/bluesky-social/jetstream`).
+Each call is one WebSocket to `STREAM_ORIGIN/xrpc/network.bsky.jetstream.subscribeEvents` with the query `kinds=commit&collections=app.bsky.actor.profile`, and `cursor` when the caller gave one.
+The service keeps no log, no cursor and no state of a caller, so how far back a caller can go is Jetstream's to say.
+It sends no message to Jetstream, which closes a connection on which the client sends one.
+The call ends when the caller goes: the service then closes its connection to Jetstream.
+
+The body is `{"cursor": "…"}`, and `cursor` may be absent.
+It is the `cursor` of a line of an earlier answer: digits of a number from 1 to 999999999999999, as text.
+With none, the stream starts at the present.
+Any other value is `invalid_argument`, and the service makes no connection.
+A number of 1000000000000000 or more is a time to Jetstream, and the endpoint takes none.
+
+The answer is `application/x-ndjson`, as `Follow` of `sealab.telemetry.read` is: each line is one JSON object, and the service sends each line at once.
+A line has at most 2 MiB.
+The lines are these:
+
+| Line | Meaning |
+| --- | --- |
+| `{"change": {"did", "operation", "time", "record"}, "cursor"}` | One change. `operation` is `create`, `update` or `delete`. `time` is Jetstream's. `record` is the profile's record as Jetstream sent it, and it is absent for a delete. `cursor` is the `seq` of the change plus one, so a call with it does not give this change again. |
+| `{"gone": true, "cursor"}` | The caller's cursor is older than what Jetstream holds. The stream goes on from the oldest change that Jetstream has, and this line comes before every change of that answer. `cursor` is absent. |
+| `{}` | Nothing else came in the last minute. It keeps the Linker from cutting the call. |
+| `{"error": {"code", "message"}}` | It ends the answer. |
+
+An `error` line comes when the connection to Jetstream breaks, when Jetstream sends an error such as `ConsumerTooSlow`, when a message of Jetstream is above 2 MiB, when Jetstream does not answer a ping, and when the cursor is above the newest change (`invalid_argument`).
+The service does not connect again by itself: the caller calls again with the cursor of its last line.
+The service does not start at the present for a cursor above the newest change, because the caller would lose changes and not know it.
+
+A failure before the first line is an error of the call, with a status.
+`unavailable` is a Jetstream that does not answer, that answers with a status other than 101, or a bound that is reached.
+The one status that the service handles is 400 with the `error` `CursorTooOld`: a `cursor` below what Jetstream holds gets no WebSocket from it.
+The service then connects with the cursor 1000000000000000, which is a time that is too old, so Jetstream starts at its oldest change, and the answer begins with `gone`.
+
+The service holds at most a few messages of Jetstream in memory: it reads one, writes its line, flushes it, and reads the next.
+A caller that reads slowly so slows the read of Jetstream.
+When nothing came for 30 seconds, the service sends a ping, and it ends the answer with an `error` line when no pong comes in 10 seconds.
+At most 16 calls of `Changes` run at once, and 4 for one realm path.
+A call above a bound is `unavailable`, with a message that names the bound, and states `error.type` as `bound`.
+The facts of a call are `upstream.status_code`, the status of the handshake, and `error.type`, which is `upstream` for a failure on the way to Jetstream and for an `error` line other than `invalid_argument`.
+No line of the log and no fact names an account.
+
+These points were seen on the real Jetstream, with no account, on 2026-12-16:
+
+- With `kinds=commit` and `collections=app.bsky.actor.profile`, it gives commits of profiles alone, about one in a second, as text messages of the form `{"$type":"message","payload":{…}}` with `seq`, `did`, `time`, `operation`, `collection`, `rkey`, and for a create or an update `record` and `cid`.
+- `cursor` is a `seq`, and it is inclusive: the event of that number comes again.
+- A `seq` below what the server holds gets status 400 with `{"error":"CursorTooOld"}` and no WebSocket.
+- A cursor of 1000000000000000 or more is a time in microseconds.
+  One that is too old starts at the oldest event that the server holds, after a message whose payload has no `seq` and has `name` `OutdatedCursor`.
+- A `seq` above the newest starts at the present, after such a message with `name` `FutureCursor`.
+- The server sent no ping in 10 seconds.
+
+These points are beliefs, from Bluesky's documents:
+
+- The server holds 36 hours of changes, and can send an event more than once.
+  The service does not drop a repeat: a caller that needs each change once drops it by the `cursor`.
+- The server drops a reader that is too slow with a message `{"$type":"error","error":"ConsumerTooSlow"}`, and closes a connection on which the client sends a message.
+- A message of `$type` `error` is an error of Jetstream, and a notice with another `name` than the two above is no error of the stream: the service ignores it.
+  The functions `lineOf` and `dial` in `changes.go` hold these beliefs.
 
 The unit, as `sealab host unit` prints it:
 

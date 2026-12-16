@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -48,7 +49,7 @@ const (
 )
 
 // ReadProtocol is what the read service speaks: the endpoints Thread, Profile,
-// Follows and Image, with the bodies, answers and errors that their
+// Follows, Image and Changes, with the bodies, answers and errors that their
 // descriptions state.
 const ReadProtocol = "sealab.olix0r.net/bluesky/read/v1"
 
@@ -60,14 +61,24 @@ type Config struct {
 	Origin *url.URL
 	// ImageOrigin is the image host's address, from ParseOrigin.
 	ImageOrigin *url.URL
+	// StreamOrigin is Jetstream's address, from ParseStreamOrigin.
+	StreamOrigin *url.URL
+	// timing holds the periods of a stream, and a test shortens them. The
+	// zero value gives defaultTiming.
+	timing timing
 }
 
 // ParseOrigin reads the address of the AppView or of the image host. It takes http for a stand-in.
 func ParseOrigin(s string) (*url.URL, error) {
+	return parseOrigin(s, "http", "https")
+}
+
+// parseOrigin reads an origin whose scheme is one of schemes.
+func parseOrigin(s string, schemes ...string) (*url.URL, error) {
 	u, err := url.Parse(s)
-	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.Hostname() == "" ||
+	if err != nil || !slices.Contains(schemes, u.Scheme) || u.Host == "" || u.Hostname() == "" ||
 		u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
-		return nil, fmt.Errorf("the address %q is not a scheme, http or https, and a host with perhaps a port, without a path", s)
+		return nil, fmt.Errorf("the address %q is not a scheme, %s, and a host with perhaps a port, without a path", s, strings.Join(schemes, " or "))
 	}
 	return &url.URL{Scheme: u.Scheme, Host: u.Host}, nil
 }
@@ -141,14 +152,28 @@ type reader struct {
 	// imageOrigin is the image host.
 	imageOrigin *url.URL
 	client      *http.Client
+	// streamOrigin is Jetstream. dialer makes its connections.
+	streamOrigin *url.URL
+	dialer       *http.Client
+	timing       timing
+	streams      streamBounds
 }
 
 // New returns the read service.
 func New(c Config) service.Service {
+	if c.timing == (timing{}) {
+		c.timing = defaultTiming
+	}
 	r := &reader{
-		name:        c.Name,
-		origin:      c.Origin,
-		imageOrigin: c.ImageOrigin,
+		name:         c.Name,
+		origin:       c.Origin,
+		imageOrigin:  c.ImageOrigin,
+		streamOrigin: c.StreamOrigin,
+		timing:       c.timing,
+		dialer: &http.Client{
+			Transport:     &http.Transport{Proxy: nil},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 		client: &http.Client{
 			Timeout:       callTimeout,
 			Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
@@ -160,7 +185,7 @@ func New(c Config) service.Service {
 	return service.Service{
 		Name:        c.Name,
 		Protocol:    ReadProtocol,
-		Description: "Reads public data of Bluesky, with no account. Thread, Profile and Follows are each one query of the lexicon at one AppView, which atproto's lexicons define, and each answer is the query's output, unchanged. Image is one call to the image host. The service states the status of the server's answer, and the cause of an unavailable, in the trailer Sealab-Facts for the Linker.",
+		Description: "Reads public data of Bluesky, with no account. Thread, Profile and Follows are each one query of the lexicon at one AppView, which atproto's lexicons define, and each answer is the query's output, unchanged. Image is one call to the image host. Changes is one connection to Jetstream. The service states the status of the server's answer, and the cause of an unavailable, in the trailer Sealab-Facts for the Linker.",
 		Endpoints: []service.Endpoint{
 			{
 				Name:        "Thread",
@@ -216,6 +241,11 @@ func New(c Config) service.Service {
 					}
 					return r.image(ctx, in)
 				}),
+			},
+			{
+				Name:        "Changes",
+				Description: changesDescription,
+				Call:        service.Stream(http.HandlerFunc(r.changes)),
 			},
 		},
 	}

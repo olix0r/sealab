@@ -33,6 +33,9 @@ func TestTheServiceNeedsItsFlags(t *testing.T) {
 		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--insecure-upstream", "https://h/p"}:                                                     "https://h/p",
 		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--insecure-image-upstream", "https://h/p"}:                                               "--insecure-image-upstream",
 		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--insecure-image-upstream", "http://h"}: "--insecure-image-upstream",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--insecure-stream-upstream", "http://h"}:                                                 "ws or wss",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--insecure-stream-upstream", "wss://h/p"}:                                                "wss://h/p",
+		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--insecure-stream-upstream", "ws://h"}:  "--insecure-stream-upstream",
 		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "extra"}:                                                                                  "no argument",
 	} {
 		var stderr strings.Builder
@@ -141,7 +144,8 @@ func TestTheServiceStartsInEachModeAndWarnsOfAnotherOrigin(t *testing.T) {
 		{"account pds in capitals", append(append([]string{}, account...), "--pds", "HTTPS://bsky.social"), false, "origin=https://bsky.social"},
 		{"account bounds", append(append([]string{}, account...), "--max-likes-per-hour", "0", "--max-replies-per-hour", "3"), false, "max_likes_per_hour=0 max_replies_per_hour=3"},
 		{"account upstream", append(append([]string{}, account...), "--insecure-upstream", "http://127.0.0.1:1"), true, "origin=http://127.0.0.1:1"},
-		{"read default", read, false, "origin=https://public.api.bsky.app image_origin=https://cdn.bsky.app"},
+		{"read default", read, false, "origin=https://public.api.bsky.app image_origin=https://cdn.bsky.app stream_origin=wss://jetstream.us-east.bsky.network"},
+		{"read stream upstream", append(append([]string{}, read...), "--insecure-stream-upstream", "ws://127.0.0.1:1"), true, "stream_origin=ws://127.0.0.1:1"},
 		{"read image upstream", append(append([]string{}, read...), "--insecure-image-upstream", "http://127.0.0.1:1"), true, "image_origin=http://127.0.0.1:1"},
 		{"read upstream", append(append([]string{}, read...), "--insecure-upstream", "http://127.0.0.1:1"), true, "origin=http://127.0.0.1:1"},
 	} {

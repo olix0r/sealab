@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"sealab/internal/host"
@@ -41,6 +43,26 @@ func (a *appview) calls() []*http.Request {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.reqs
+}
+
+// closedAddr returns an address of this host that refuses each connection. The
+// test holds the port and does not listen on it. The port of a server that the
+// test closed is free, and a server of another test process can take it.
+func closedAddr(t *testing.T) string {
+	t.Helper()
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Close(fd) })
+	if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := syscall.Getsockname(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("127.0.0.1:%d", a.(*syscall.SockaddrInet4).Port)
 }
 
 func handlerFor(t *testing.T, origin string) http.Handler {
@@ -81,7 +103,7 @@ func TestTheDescriptionIsComplete(t *testing.T) {
 	for _, e := range d.Endpoints {
 		names = append(names, e.Name)
 	}
-	if strings.Join(names, " ") != "Thread Profile Follows Image" {
+	if strings.Join(names, " ") != "Thread Profile Follows Image Changes" {
 		t.Errorf("the endpoints are %v", names)
 	}
 }
@@ -171,9 +193,7 @@ func TestStatus400IsNotFoundAndQuotesTheAppView(t *testing.T) {
 func TestOtherFailuresAreUnavailable(t *testing.T) {
 	a := newAppView(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) })
 	r := newAppView(t, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/elsewhere", http.StatusFound) })
-	closed := newAppView(t, ok(`{}`))
-	closed.srv.Close()
-	for name, origin := range map[string]string{"500": a.srv.URL, "redirect": r.srv.URL, "closed": closed.srv.URL} {
+	for name, origin := range map[string]string{"500": a.srv.URL, "redirect": r.srv.URL, "closed": "http://" + closedAddr(t)} {
 		w := call(handlerFor(t, origin), "Profile", `{"actor":"x"}`)
 		if w.Code != 503 || code(t, w) != service.Unavailable {
 			t.Errorf("%s: %d %s", name, w.Code, w.Body.String())
@@ -318,8 +338,6 @@ func TestImageAcceptsTheBounds(t *testing.T) {
 func TestImageFailures(t *testing.T) {
 	status := func(n int) http.HandlerFunc { return func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(n) } }
 	redirect := newAppView(t, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/elsewhere", http.StatusFound) })
-	closed := newAppView(t, jpeg(nil))
-	closed.srv.Close()
 	html := newAppView(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		w.Write([]byte("<html>"))
@@ -333,7 +351,7 @@ func TestImageFailures(t *testing.T) {
 		"400":      {newAppView(t, status(400)).srv.URL, service.Unavailable},
 		"500":      {newAppView(t, status(500)).srv.URL, service.Unavailable},
 		"redirect": {redirect.srv.URL, service.Unavailable},
-		"closed":   {closed.srv.URL, service.Unavailable},
+		"closed":   {"http://" + closedAddr(t), service.Unavailable},
 		"html":     {html.srv.URL, service.Internal},
 		"no type":  {none.srv.URL, service.Internal},
 	} {
