@@ -146,6 +146,8 @@ func (sv *spanView) step(dir int) {
 // fillStatus writes the line of status: what went wrong first, and the
 // socket last.
 func (sv *spanView) fillStatus() {
+	// What went wrong first of all, then the keys, and then the count and the
+	// socket.
 	var parts []string
 	if sv.note != "" {
 		parts = append(parts, sv.note)
@@ -156,14 +158,15 @@ func (sv *spanView) fillStatus() {
 	if sv.followErr != "" {
 		parts = append(parts, sv.followErr)
 	}
+	esc := "Esc ends"
+	if sv.leave != nil {
+		esc = "Esc back"
+	}
+	parts = append(parts, "q quits, Left and Right step, o opens trace, "+esc)
 	if sv.read {
 		parts = append(parts, strconv.Itoa(sv.count)+" spans in the trace")
 	}
-	esc := "Esc ends the view"
-	if sv.leave != nil {
-		esc = "Esc goes back to the view before"
-	}
-	parts = append(parts, "q quits, Left and Right show the span before and after, o opens the trace, "+esc, sv.c.socket)
+	parts = append(parts, sv.c.socket)
 	sv.status.SetText(cell("sealab view span  "+strings.Join(parts, "  ·  "), 1024))
 }
 

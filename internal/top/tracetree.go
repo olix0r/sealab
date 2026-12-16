@@ -23,8 +23,18 @@ type tspan struct {
 	err      bool
 	traceBy  string
 	label    string
-	facts    map[string]string
-	links    []readapi.Link
+	// realmName is the last part of the name of the task's realm that Trace
+	// gives for the span of a task's life.
+	realmName string
+	facts     map[string]string
+	links     []readapi.Link
+	// trace is the id of the trace that holds the span.
+	trace string
+	// extra counts the spans below this one that the tree does not hold, and
+	// extraErr says that one of them is an error: a folded trace of a list
+	// keeps its first span alone, with the count of the rest.
+	extra    int
+	extraErr bool
 	// order is the place of the span in the answer of Trace.
 	order int
 	// parent is nil for a span at the left edge.
@@ -37,6 +47,10 @@ type tree struct {
 	spans []*tspan
 	roots []*tspan
 	byKey map[spanKey]*tspan
+	// hides, when it is not nil, says of a span that its line is left out
+	// and its children stand in its place, as for a call that started one
+	// task.
+	hides func(*tspan) bool
 }
 
 // tline is a line of the tree on the screen.
@@ -58,13 +72,31 @@ type tline struct {
 // that came first. A span whose parent the trace does not hold stands below
 // the life of its own task, when the trace holds it, and else at the left
 // edge.
-func buildTree(in []readapi.Span) *tree {
+func buildTree(in []readapi.Span) *tree { return buildForest([]tracePart{{spans: in}}) }
+
+// tracePart is the spans of one trace.
+type tracePart struct {
+	id    string
+	spans []readapi.Span
+}
+
+// buildForest makes the tree of the spans of many traces, as buildTree does
+// for one.
+func buildForest(parts []tracePart) *tree {
 	t := &tree{byKey: map[spanKey]*tspan{}}
-	for _, r := range in {
+	for _, p := range parts {
+		t.add(p)
+	}
+	return t.link()
+}
+
+// add takes the spans of a trace.
+func (t *tree) add(p tracePart) {
+	for _, r := range p.spans {
 		k := spanKey{r.Path, r.Speaker, r.SpanID}
 		start, _ := time.Parse(time.RFC3339Nano, r.Start)
-		s := &tspan{key: k, parentID: r.ParentSpanID, name: r.Name, start: start, dur: time.Duration(r.DurationNS),
-			open: r.Open, err: r.Error, traceBy: r.TraceBy, label: r.Label, facts: r.Facts, links: r.Links, order: len(t.spans)}
+		s := &tspan{key: k, parentID: r.ParentSpanID, name: r.Name, start: start, dur: time.Duration(r.DurationNS), trace: p.id,
+			open: r.Open, err: r.Error, traceBy: r.TraceBy, label: r.Label, realmName: r.RealmName, facts: r.Facts, links: r.Links, order: len(t.spans)}
 		// A span that came twice is one, with its end when it has one.
 		if old, ok := t.byKey[k]; ok {
 			if old.open && !s.open {
@@ -77,6 +109,10 @@ func buildTree(in []readapi.Span) *tree {
 		t.byKey[k] = s
 		t.spans = append(t.spans, s)
 	}
+}
+
+// link gives each span its parent and its children.
+func (t *tree) link() *tree {
 	byID := map[string][]*tspan{}
 	for _, s := range t.spans {
 		byID[s.key.id] = append(byID[s.key.id], s)
@@ -117,6 +153,27 @@ func buildTree(in []readapi.Span) *tree {
 		slices.SortFunc(s.kids, byStart)
 	}
 	return t
+}
+
+// collapsed says that the span is a call that started one task and has
+// nothing else to say: a call of Run or of Spawn, with no error, above one
+// span, which is a task's life. Its line is the task's.
+func (s *tspan) collapsed() bool {
+	return s.key.speaker == "system" && (s.name == "sealab.task/Run" || s.name == "sealab.task/Spawn") &&
+		!s.err && len(s.kids) == 1 && s.kids[0].isLife()
+}
+
+// skipped says that the line of the span is left out: its children stand in
+// its place.
+func (t *tree) skipped(s *tspan) bool { return s.collapsed() || t.hides != nil && t.hides(s) }
+
+// through returns the span that stands on the line of s: the task of a call
+// that has none of its own.
+func (s *tspan) through() *tspan {
+	for s.collapsed() {
+		s = s.kids[0]
+	}
+	return s
 }
 
 // parentOf chooses the parent of s among the spans of its parent's id: one
@@ -199,10 +256,18 @@ func (t *tree) lines(unfolded map[spanKey]bool) []tline {
 	for len(todo) > 0 {
 		it := todo[len(todo)-1]
 		todo = todo[:len(todo)-1]
+		if t.skipped(it.s) {
+			for i := len(it.s.kids) - 1; i >= 0; i-- {
+				todo = append(todo, item{it.s.kids[i], it.depth, it.up})
+			}
+			continue
+		}
 		l := tline{s: it.s, depth: it.depth, up: it.up}
 		below := it.s.kids
 		if !unfolded[it.s.key] {
-			below, l.hidden, l.hiddenErr = foldOf(it.s)
+			below, l.hidden, l.hiddenErr = t.foldOf(it.s)
+			l.hidden += it.s.extra
+			l.hiddenErr = l.hiddenErr || it.s.extraErr
 		}
 		out = append(out, l)
 		for i := len(below) - 1; i >= 0; i-- {
@@ -215,19 +280,22 @@ func (t *tree) lines(unfolded map[spanKey]bool) []tline {
 // foldOf returns what the fold of s leaves on the screen: the nearest spans
 // of a task's life below it, in order, and the count of the spans that it
 // hides and whether one of them is an error. The spans below a life are the
-// life's to hide.
-func foldOf(s *tspan) (lives []*tspan, hidden int, hiddenErr bool) {
+// life's to hide. A span whose line is left out counts for nothing, and its
+// children stand in its place.
+func (t *tree) foldOf(s *tspan) (lives []*tspan, hidden int, hiddenErr bool) {
 	todo := slices.Clone(s.kids)
 	slices.Reverse(todo)
 	for len(todo) > 0 {
 		c := todo[len(todo)-1]
 		todo = todo[:len(todo)-1]
-		if c.isLife() {
-			lives = append(lives, c)
-			continue
+		if !t.skipped(c) {
+			if c.isLife() {
+				lives = append(lives, c)
+				continue
+			}
+			hidden++
+			hiddenErr = hiddenErr || c.err
 		}
-		hidden++
-		hiddenErr = hiddenErr || c.err
 		for i := len(c.kids) - 1; i >= 0; i-- {
 			todo = append(todo, c.kids[i])
 		}

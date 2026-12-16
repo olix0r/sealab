@@ -35,6 +35,10 @@ const (
 	minBar = 10
 	// toolAttr is the attribute that names the tool of a span.
 	toolAttr = "gen_ai.tool.name"
+	// commandAttr and fileAttr are the attributes of Claude Code that say what
+	// a tool ran, and maxCommand is the most cells of that text on a line.
+	commandAttr, fileAttr = "full_command", "file_path"
+	maxCommand            = 120
 	// The marks of an error: the span's own, and one that a fold hides.
 	ownMark, hiddenMark = "error", "(err)"
 )
@@ -59,12 +63,20 @@ type traceView struct {
 	picked  spanKey
 	hasPick bool
 	filling bool
+	// realms holds the realm that each line shows. dedup says that a line
+	// leaves out the realm of the line above it.
+	realms []string
+	dedup  bool
+	// openWhat says what o opens, for the line of status, and bars says that
+	// a line has the bar of its time.
+	openWhat string
+	bars     bool
 }
 
 // newTraceView makes the view of the trace that target names. It shows
 // nothing until start. Esc calls leave at the tree, when leave is not nil.
 func newTraceView(ctx context.Context, app *tview.Application, c *client, n *nav, target rex.View, leave func()) *traceView {
-	tv := &traceView{traceData: newTraceData(ctx, app, c, strings.ToLower(target.ID)), nav: n, seek: strings.ToLower(target.Span), leave: leave, unfold: map[spanKey]bool{}}
+	tv := &traceView{traceData: newTraceData(ctx, app, c, strings.ToLower(target.ID)), nav: n, seek: strings.ToLower(target.Span), leave: leave, unfold: map[spanKey]bool{}, dedup: true, openWhat: "opens task", bars: true}
 	tv.update, tv.redraw, tv.showStatus, tv.more = tv.take1, tv.rebuild, tv.fillStatus, tv.anyOpen
 	tv.tree = &fitTable{Table: tview.NewTable().SetSelectedStyle(selectedStyle).SetSelectable(false, false), fit: func(int) { tv.fillTree() }}
 	tv.tree.SetBorder(true).SetTitle(" trace " + tv.id + " ")
@@ -124,6 +136,8 @@ func (tv *traceView) anyOpen() bool {
 func (tv *traceView) seekSpan() {
 	for _, s := range tv.tr.spans {
 		if s.key.id == tv.seek {
+			// A call that started one task has no line: its task has.
+			s = s.through()
 			tv.picked, tv.hasPick = s.key, true
 			tv.reveal(s)
 			return
@@ -207,6 +221,7 @@ func (tv *traceView) fillTree() {
 	tv.filling = true
 	defer func() { tv.filling = false }()
 	tv.tree.Clear()
+	tv.realms = tv.realmsOf()
 	// A Table keeps its end in sight after any draw that has room to spare:
 	// SetOffset keeps the offset, as the tree of the realms does.
 	tv.tree.SetOffset(tv.tree.GetOffset())
@@ -218,7 +233,7 @@ func (tv *traceView) fillTree() {
 	cols := tv.layoutOf(tv.tree.width)
 	at := 0
 	for i, l := range tv.lines {
-		tv.tree.SetCell(i, 0, tview.NewTableCell(tv.textOf(l, cols, t0, t1)).SetSelectable(true))
+		tv.tree.SetCell(i, 0, tview.NewTableCell(tv.textOf(i, cols, t0, t1)).SetSelectable(true))
 		if tv.hasPick && l.s.key == tv.picked {
 			at = i
 		}
@@ -232,16 +247,26 @@ func (tv *traceView) fillTree() {
 type cols struct{ name, dur, mark, bar, hid int }
 
 // layoutOf chooses the columns for a pane of width cells. A narrow pane drops
-// the bar first, then the count of the hidden spans, then the mark of an
-// error, and cuts the name last. The duration stays. A width of 0, before the
-// first draw, is wide.
+// the realm of a task first, then the bar, then the count of the hidden
+// spans, then the mark of an error, and cuts the name last. The duration
+// stays. A width of 0, before the first draw, is wide.
 func (tv *traceView) layoutOf(width int) cols {
 	if width == 0 {
 		width = 120
 	}
+	c, whole := tv.layoutAt(width, 0)
+	if !whole {
+		c, _ = tv.layoutAt(width, 1)
+	}
+	return c
+}
+
+// layoutAt chooses the columns for names of the given step, and says that no
+// column but the realm was dropped.
+func (tv *traceView) layoutAt(width, step int) (out cols, whole bool) {
 	var c cols
-	for _, l := range tv.lines {
-		c.name = max(c.name, uniseg.StringWidth(tv.nameOf(l)))
+	for i, l := range tv.lines {
+		c.name = max(c.name, uniseg.StringWidth(tv.partsOf(i).text(step)))
 		c.dur = max(c.dur, uniseg.StringWidth(tv.durOf(l.s)))
 		if l.s.err || l.hiddenErr {
 			c.mark = len(ownMark)
@@ -253,9 +278,9 @@ func (tv *traceView) layoutOf(width int) cols {
 	used := c.name + 1 + c.dur
 	if used > width {
 		c.name = max(width-1-c.dur, 1)
-		return cols{name: c.name, dur: c.dur}
+		return cols{name: c.name, dur: c.dur}, false
 	}
-	out := cols{name: c.name, dur: c.dur}
+	out = cols{name: c.name, dur: c.dur}
 	for _, step := range []struct {
 		w   int
 		set func(int)
@@ -264,7 +289,7 @@ func (tv *traceView) layoutOf(width int) cols {
 			continue
 		}
 		if used+1+step.w > width {
-			return out
+			return out, false
 		}
 		used += 1 + step.w
 		step.set(step.w)
@@ -272,36 +297,93 @@ func (tv *traceView) layoutOf(width int) cols {
 	if bar := width - used - 1; bar >= minBar {
 		out.bar = bar
 	}
-	return out
+	return out, out.bar > 0 || !tv.bars
 }
 
-// nameOf writes the name of a line: indented by its depth, then the name
-// of the span, and then the label of a task, or its id, and the name of a
-// tool. Each text is a sender's, and is bound to its line.
-func (tv *traceView) nameOf(l tline) string {
-	name := strings.Repeat("  ", min(l.depth, maxIndent)) + cell(l.s.name, maxName)
-	if more := tv.moreOf(l.s); more != "" {
-		name += " " + cell(more, maxWhere)
-	}
-	return name
+// nameParts are the texts of a line's name. Each is a sender's, and bound to
+// its line.
+type nameParts struct {
+	// indent is the depth of the line, name the name of the span, more the
+	// label of a task or what a tool ran, and realm the name of a task's realm.
+	indent, name, more, realm string
 }
 
-// moreOf is what follows the name of a span: for the span of a task's life the
-// label that Trace gives, else the label of the lists, else the id of the
-// task, and then the tool that an export names.
-func (tv *traceView) moreOf(s *tspan) string {
-	var more string
-	if s.isLife() {
-		id := s.key.path[strings.LastIndex(s.key.path, "/")+1:]
-		more = id
-		if label := cmp.Or(s.label, tv.labels[id]); label != "" {
-			more = label
+// text writes the parts for a width that falls short in steps: step 1 drops
+// the realm, and step 2 drops the part of the name of the span up to its
+// first dot, so that llm_request stays of claude_code.llm_request.
+func (p nameParts) text(step int) string {
+	name := p.name
+	if step >= 2 {
+		if _, after, ok := strings.Cut(name, "."); ok && after != "" {
+			name = after
 		}
 	}
-	if tool := tv.attrs[s.key].tool; tool != "" {
-		more += " " + tool
+	parts := []string{name, p.more}
+	if step < 1 {
+		parts = append(parts, p.realm)
 	}
-	return strings.TrimSpace(more)
+	var out []string
+	for _, part := range parts {
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return p.indent + strings.Join(out, " ")
+}
+
+// fit writes the parts in at most width cells: the first step that fits, and
+// else the last cut at its end.
+func (p nameParts) fit(width int) string {
+	for step := 0; step < 3; step++ {
+		if text := p.text(step); uniseg.StringWidth(text) <= width {
+			return text
+		}
+	}
+	return cut(p.text(2), width)
+}
+
+// partsOf returns the parts of the name of line i. A tool has the name of the
+// tool, and what it ran after ": ", in the place of the span's name.
+func (tv *traceView) partsOf(i int) nameParts {
+	l := tv.lines[i]
+	p := nameParts{indent: strings.Repeat("  ", min(l.depth, maxIndent)), name: cell(l.s.name, maxName), realm: cell(tv.realms[i], maxWhere)}
+	if l.s.isLife() {
+		id := l.s.key.path[strings.LastIndex(l.s.key.path, "/")+1:]
+		p.more = id
+		if label := cmp.Or(l.s.label, tv.labels[id]); label != "" {
+			p.more = label
+		}
+		p.more = cell(p.more, maxWhere)
+	}
+	if a := tv.attrs[l.s.key]; a.tool != "" {
+		p.name, p.more = "", cell(a.tool, maxName)
+		if a.cmd != "" {
+			p.more += ": " + cell(a.cmd, maxCommand)
+		}
+	}
+	return p
+}
+
+// realmsOf returns the name of the realm that each line shows. It is the
+// realm of a task's line, by the whole name when the lists hold the realm,
+// and else by the part that Trace gives, and empty for another line. A line
+// that dedup is true for leaves it out when the line above it on the screen
+// has the same realm.
+func (tv *traceView) realmsOf() []string {
+	out := make([]string, len(tv.lines))
+	prev := ""
+	for i, l := range tv.lines {
+		realm := ""
+		if l.s.isLife() {
+			parent := l.s.key.path[:strings.LastIndex(l.s.key.path, "/")+1]
+			realm = cmp.Or(tv.taskAt[l.s.key.path].realm, tv.realmAt[strings.TrimSuffix(parent, "/")], l.s.realmName)
+		}
+		if out[i] = realm; tv.dedup && realm == prev {
+			out[i] = ""
+		}
+		prev = realm
+	}
+	return out
 }
 
 // durOf writes the duration of a span, or "open".
@@ -316,7 +398,8 @@ func (tv *traceView) durOf(s *tspan) string {
 }
 
 // textOf writes a line of the tree for the columns c.
-func (tv *traceView) textOf(l tline, c cols, t0, t1 time.Time) string {
+func (tv *traceView) textOf(i int, c cols, t0, t1 time.Time) string {
+	l := tv.lines[i]
 	pad := func(text string, w int, right bool) string {
 		if gap := w - uniseg.StringWidth(text); gap > 0 {
 			if right {
@@ -326,10 +409,7 @@ func (tv *traceView) textOf(l tline, c cols, t0, t1 time.Time) string {
 		}
 		return text
 	}
-	name := tv.nameOf(l)
-	if uniseg.StringWidth(name) > c.name {
-		name = cut(name, c.name)
-	}
+	name := tv.partsOf(i).fit(c.name)
 	parts := []string{pad(name, c.name, false), pad(tv.durOf(l.s), c.dur, true)}
 	if c.mark > 0 {
 		mark := ""
@@ -371,6 +451,8 @@ func (tv *traceView) barOf(s *tspan, w int, t0, t1 time.Time) string {
 // fillStatus writes the line of status: what went wrong first, and the
 // socket last. The title holds the id of the trace.
 func (tv *traceView) fillStatus() {
+	// What went wrong first of all, then the keys, which a narrow pane cuts
+	// last, and then the counts and the socket.
 	var parts []string
 	if tv.note != "" {
 		parts = append(parts, tv.note)
@@ -381,6 +463,11 @@ func (tv *traceView) fillStatus() {
 	if tv.followErr != "" {
 		parts = append(parts, tv.followErr)
 	}
+	esc := "Esc folds"
+	if tv.leave != nil {
+		esc = "Esc back"
+	}
+	parts = append(parts, "q quits, Right unfolds, Left folds, Enter shows span, o "+tv.openWhat+", "+esc)
 	switch {
 	case tv.cut:
 		parts = append(parts, fmt.Sprintf("%d spans: the trace has more, and the view holds the first %d", tv.count, maxTraceSpans))
@@ -389,15 +476,7 @@ func (tv *traceView) fillStatus() {
 	case tv.read:
 		parts = append(parts, fmt.Sprintf("%d spans", tv.count))
 	}
-	esc := "Esc folds the line, or selects the line above and folds it"
-	if tv.leave != nil {
-		esc = "Esc goes back to the view before"
-	}
-	where := "in a new pane"
-	if tv.nav.rex == nil {
-		where = "in place of the tree"
-	}
-	parts = append(parts, "q quits, Right unfolds, Left folds, Enter opens the span "+where+", o opens a task, "+esc, tv.c.socket)
+	parts = append(parts, tv.c.socket)
 	tv.status.SetText(cell("sealab view trace  "+strings.Join(parts, "  ·  "), 1024))
 }
 
@@ -498,7 +577,7 @@ func (tv *traceView) openLine(i int) {
 		tv.say("this span has no id of 16 hexadecimal digits: Enter opens no span")
 		return
 	}
-	tv.nav.open(rex.View{Kind: rex.Span, ID: tv.id, Span: id}, tv.say)
+	tv.nav.open(rex.View{Kind: rex.Span, ID: tv.lines[i].s.trace, Span: id}, tv.say)
 }
 
 // openTask opens the view of the task of the selected line, when the line is

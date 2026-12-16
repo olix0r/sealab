@@ -572,15 +572,18 @@ With no read service at the socket it fails with `unavailable`.
 The pane of Rex runs `PROGRAM view trace TRACE`, with `--span SPAN` when there is one, and has the label `trace` and the first 8 digits of TRACE.
 
 ```
-sealab.task/Spawn                   0.2s       |█                                 |
-  sealab.task driver-earlyanswer 1951.2s       |██████████████████████████████████| +105
-    sealab.task worker           1076.5s       |███████████████████               | +283
-    sealab.task reviewer          445.8s       |                   ████████       | +156
-    sealab.task repair             70.8s error |                           █      | +30
+sealab.task driver-earlyanswer team 1951.2s       |██████████████████████████████████| +105
+  sealab.task worker               1076.5s       |███████████████████               | +283
+  sealab.task reviewer              445.8s       |                   ████████       | +156
+  sealab.task repair                 70.8s error |                           █      | +30
 ```
 
 The view is the tree of the spans of one trace, which `Trace` of the read service gives, across tasks.
 A line has the name, indented by its place on the screen, the duration, a mark for an error, the bar, and `+N`.
+A call of `sealab.task/Run` or `sealab.task/Spawn` of the speaker `system` that started one task, and has one child, which is the span of that task's life, and no error of its own, shows on no line, and the task stands in its place.
+`+N` does not count it.
+A call that started two tasks, and a call with an error, show their own lines.
+`--span` with the id of such a call selects the line of its task.
 The bar is the time of the span within the time of the trace, from the start of its first span to the end of its last, and at least one cell wide.
 An open span, and a trace that holds one, reach to now.
 The duration of an open span is `open`.
@@ -597,10 +600,16 @@ A line that hides none has no `+N`.
 An error of a span that a fold hides shows on the folded line as `(err)`; the line's own error is `error`.
 The span of a task's life has after its name the label of the task, or its id when it has none.
 The label is the one that `Trace` gives, else the one that the lists give, so a removed task has its label too, when the Linker stated it.
-A span with the attribute `gen_ai.tool.name` has that value after its name.
-Each of these is a sender's text, and the view bounds it and keeps it on its line.
-A narrow pane drops the bar first, then `+N`, then the mark of an error, and cuts the name last; the duration stays.
-The title holds the id of the trace, and the line of status the count of its spans, the keys, and the last read that failed.
+After the label stands the name of the task's realm: the whole name when the lists hold the realm, and else the last part of the name that `Trace` gives as `realm_name`.
+A line that has the same realm as the line above it on the screen leaves the realm out.
+A span with the attribute `gen_ai.tool.name` has that value, `: `, and the first line of its attribute `full_command` or else of its attribute `file_path` in the place of its name, such as `Bash: go vet ./...`.
+With neither attribute it has the name of the tool alone.
+Each of these is a sender's text, and the view bounds it, keeps it on its line, and shows each control character as `?`.
+A narrow pane drops the realm first, then the bar, then `+N`, then the mark of an error.
+A name that still does not fit drops its part up to the first dot, so `llm_request` stays of `claude_code.llm_request`, and then is cut at its end; a label and a command lose no part before the cut.
+The duration stays.
+The title holds the id of the trace.
+The line of status has what went wrong first, then the keys, short enough that each of them and Escape show in 100 columns, and then the count of the spans and the socket.
 
 **A sender chooses the ids of its spans**, so the tree trusts none.
 A span is one by its path, its speaker and its id together.
@@ -644,8 +653,7 @@ With a view before this one, which is so with no Rex alone, Esc gives that view 
 Otherwise Esc folds the selected line when it is unfolded.
 When the line is folded and has a line above it in the tree, Esc selects that line and folds it.
 When it has none, Esc does nothing.
-The line of status names Esc with what it does.
-In the view of a task and of a realm it says that Esc closes the detail of a span, and that Esc else goes back to the view before when there is one.
+The line of status names Esc with what it does: `Esc folds`, or `Esc back` when a view stands before this one.
 
 **What opens what.**
 `o` on the line of a task opens the view of that task, in a new pane of Rex or in place of the trace.
@@ -679,7 +687,7 @@ A span with no parent in the trace has the other spans at the left edge for its 
 | Esc | give back the view before this one, and with none end the program with the status 0, so a pane of Rex closes |
 | `q`, Ctrl-C | end the program |
 
-The line of status says which of the two Esc does.
+The line of status says which of the two Esc does, and has the keys before the count and the socket.
 While the span is open the view reads `Trace` and the lists again each 2 seconds and shows the end of the span when it comes.
 While the parent of the span is open a span after it can come, so the view reads then too.
 When neither is open it reads no more.

@@ -56,17 +56,16 @@ func picture(ls []tline) []string {
 	return out
 }
 
-// The first picture of a trace of a team has the tasks alone: the call that
-// started the driver, the driver, and its two workers, each folded with the
-// count of what its fold hides.
+// The first picture of a trace of a team has the tasks alone: the driver and
+// its two workers, each folded with the count of what its fold hides. The
+// calls that started the tasks show on no line, and no count holds them.
 func TestTheFirstPictureOfATraceHasTheTasksAlone(t *testing.T) {
 	tr := buildTree(driverTrace())
 	got := picture(tr.lines(nil))
 	want := []string{
-		"sealab.task/Spawn / +0",
-		" sealab.task /r/d +4",
-		"  sealab.task /r/d/w1 +4",
-		"  sealab.task /r/d/w2 +4",
+		"sealab.task /r/d +2",
+		" sealab.task /r/d/w1 +4",
+		" sealab.task /r/d/w2 +4",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("the first picture is\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -79,16 +78,15 @@ func TestAnUnfoldShowsTheChildrenEachFolded(t *testing.T) {
 	d := spanKey{"/r/d", "system", sid(2)}
 	got := picture(tr.lines(map[spanKey]bool{d: true}))
 	want := []string{
-		"sealab.task/Spawn / +0",
-		" sealab.task /r/d +0",
-		"  session /r/d +3",
-		"   sealab.task /r/d/w1 +4",
-		"   sealab.task /r/d/w2 +4",
+		"sealab.task /r/d +0",
+		" session /r/d +1",
+		"  sealab.task /r/d/w1 +4",
+		"  sealab.task /r/d/w2 +4",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("after an unfold\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if got := picture(tr.lines(map[spanKey]bool{d: false})); len(got) != 4 {
+	if got := picture(tr.lines(map[spanKey]bool{d: false})); len(got) != 3 {
 		t.Errorf("after a fold: %q", got)
 	}
 }
@@ -96,7 +94,7 @@ func TestAnUnfoldShowsTheChildrenEachFolded(t *testing.T) {
 // A line that is above a task on the screen is the parent of that line.
 func TestAFoldedLineHasItsNearestTasksBelowIt(t *testing.T) {
 	ls := buildTree(driverTrace()).lines(nil)
-	for i, want := range []int{-1, 0, 1, 1} {
+	for i, want := range []int{-1, 0, 0} {
 		if ls[i].up != want {
 			t.Errorf("line %d has the line above it %d, want %d", i, ls[i].up, want)
 		}
@@ -221,5 +219,47 @@ func TestChildrenAreInTheOrderOfTheirStarts(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "early,late" {
 		t.Errorf("the children are %v", got)
+	}
+}
+
+// A call that started one task gives its line to the task, and a call that
+// started two shows its own line. A call with an error of its own shows too,
+// so that the error does not go. The count of a fold holds none of the calls
+// that show on no line.
+func TestACallThatStartedOneTaskShowsOnNoLine(t *testing.T) {
+	call := func(id int, parent string, ms int) readapi.Span {
+		return sp("/", "system", sid(id), parent, "sealab.task/Run", ms, 5)
+	}
+	life := func(id, parent int, path string) readapi.Span {
+		return sp(path, "system", sid(id), sid(parent), otlp.TaskSpanName, 10, 100)
+	}
+	one := []readapi.Span{call(1, "", 0), life(2, 1, "/r/a")}
+	if got := picture(buildTree(one).lines(nil)); strings.Join(got, "|") != "sealab.task /r/a +0" {
+		t.Errorf("a call of one task: %q", got)
+	}
+	two := []readapi.Span{call(1, "", 0), life(2, 1, "/r/a"), life(3, 1, "/r/b")}
+	if got := picture(buildTree(two).lines(nil)); strings.Join(got, "|") != "sealab.task/Run / +0| sealab.task /r/a +0| sealab.task /r/b +0" {
+		t.Errorf("a call of two tasks: %q", got)
+	}
+	bad := call(1, "", 0)
+	bad.Error = true
+	if got := picture(buildTree([]readapi.Span{bad, life(2, 1, "/r/a")}).lines(nil)); strings.Join(got, "|") != "sealab.task/Run / +0| sealab.task /r/a +0" {
+		t.Errorf("a call with an error: %q", got)
+	}
+	other := sp("/", "task", sid(1), "", "sealab.task/Run", 0, 5)
+	if got := picture(buildTree([]readapi.Span{other, life(2, 1, "/r/a")}).lines(nil)); len(got) != 2 {
+		t.Errorf("a span of a task that has the name of a call: %q", got)
+	}
+	// The count of a fold does not hold the call, and the task stands in the
+	// place of the call that holds it.
+	nest := []readapi.Span{call(1, "", 0), life(2, 1, "/r/a"), sp("/r/a", "task", sid(3), sid(2), "turn", 20, 10), call(4, sid(3), 25), life(5, 4, "/r/a/b")}
+	got := picture(buildTree(nest).lines(nil))
+	if strings.Join(got, "|") != "sealab.task /r/a +1| sealab.task /r/a/b +0" {
+		t.Errorf("a call below a turn: %q", got)
+	}
+	// through gives the task of a call that has no line.
+	tr := buildTree(one)
+	if s := tr.roots[0].through(); s.key.path != "/r/a" {
+		t.Errorf("through gives %q", s.key.path)
 	}
 }

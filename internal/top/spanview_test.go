@@ -93,7 +93,7 @@ func TestEscInASpanWithNoViewBeforeEndsTheProgram(t *testing.T) {
 	h := traceHost(threeTools())
 	sim, done := spanScreen(t, serveHost(t, h), 140, 30, sid(13))
 	wait(t, sim, "span tool-two")
-	wait(t, sim, "Esc ends the view")
+	wait(t, sim, "Esc ends")
 	key(sim, tcell.KeyEscape, 0)
 	select {
 	case err := <-done:

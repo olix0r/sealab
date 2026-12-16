@@ -48,7 +48,10 @@ type traceData struct {
 	taskAt map[string]taskInfo
 	known  map[string]bool
 	labels map[string]string
-	tr     *tree
+	// realmAt holds the whole names of the realms of the lists by their
+	// paths.
+	realmAt map[string]string
+	tr      *tree
 	// read says that a read gave a tree, and at is the time of that read.
 	read  bool
 	at    time.Time
@@ -88,7 +91,7 @@ func (d *traceData) take(r traceRead) (first, ok bool) {
 	d.err = ""
 	d.reader = r.snap.reader
 	d.takeLists(r.snap)
-	d.tr, d.count, d.cut, d.at = buildTree(r.spans), len(r.spans), r.more, r.at
+	d.tr, d.count, d.cut, d.at = buildForest([]tracePart{{d.id, r.spans}}), len(r.spans), r.more, r.at
 	first = !d.read
 	d.read = true
 	d.idle.Store(!d.more())
@@ -183,16 +186,21 @@ func (d *traceData) readOnce() traceRead {
 
 // takeLists takes the tasks of the lists: their paths, ids and labels.
 func (d *traceData) takeLists(snap *snapshot) {
-	d.taskAt, d.known, d.labels = map[string]taskInfo{}, map[string]bool{}, map[string]string{}
+	d.taskAt, d.known, d.labels, d.realmAt = map[string]taskInfo{}, map[string]bool{}, map[string]string{}, map[string]string{}
+	realmOf := map[string]string{}
 	for _, t := range snap.tasks {
 		d.known[t.ID] = true
 		d.labels[t.ID] = t.Label
+		realmOf[t.ID] = t.Realm
 	}
 	for _, l := range snap.lines(nil) {
 		// The path "/" is a realm's or the host's, or the task's own at a
 		// task's socket: the view reads no stream of it.
-		if l.kind == taskLine && l.path != "" && l.path != "/" {
-			d.taskAt[l.path] = taskInfo{l.name, l.ended()}
+		switch {
+		case l.kind == taskLine && l.path != "" && l.path != "/":
+			d.taskAt[l.path] = taskInfo{l.name, l.ended(), realmOf[l.name]}
+		case l.kind == realmLine && l.path != "":
+			d.realmAt[l.path] = strings.TrimPrefix(l.key, "realm ")
 		}
 	}
 }
@@ -408,12 +416,20 @@ func attrsOf(l followLine, trace string) map[spanKey]attrInfo {
 					continue
 				}
 				info := attrInfo{detail: lineOf(l.Path, "", sp).detail}
+				var command, file string
 				list, _ := sp["attributes"].([]any)
 				for _, a := range list {
-					if m, _ := a.(map[string]any); m["key"] == toolAttr {
+					m, _ := a.(map[string]any)
+					switch m["key"] {
+					case toolAttr:
 						info.tool = anyValue(m["value"])
+					case commandAttr:
+						command = anyValue(m["value"])
+					case fileAttr:
+						file = anyValue(m["value"])
 					}
 				}
+				info.cmd = commandOf(command, file)
 				out[spanKey{l.Path, speaker, strings.ToLower(id)}] = info
 			}
 		}
@@ -434,8 +450,22 @@ func sortedKeys(m map[string]string) []string {
 type attrInfo struct {
 	// detail is the span's whole detail, as the stream shows it, cut.
 	detail string
-	// tool is the value of the attribute that names the tool.
-	tool string
+	// tool is the value of the attribute that names the tool, and cmd what it
+	// ran: the first line of its command, or else of its file, bound to its
+	// line.
+	tool, cmd string
+}
+
+// commandOf returns the first line of the command, or else of the file, with
+// no control character and at most maxCommand cells: both are a sender's.
+func commandOf(command, file string) string {
+	for _, text := range []string{command, file} {
+		first, _, _ := strings.Cut(cutBytes(text, 8*maxCommand), "\n")
+		if first = strings.TrimSpace(oneLine(strings.TrimRight(first, "\r"))); first != "" {
+			return cut(first, maxCommand)
+		}
+	}
+	return ""
 }
 
 // followState is a call of Follow of the path of a task.
@@ -448,4 +478,6 @@ type followState struct {
 type taskInfo struct {
 	id    string
 	ended bool
+	// realm is the name of the task's realm in the lists.
+	realm string
 }
