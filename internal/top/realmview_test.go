@@ -348,3 +348,39 @@ func TestTheFollowOfTheExportsOfARealmSaysItsOwnEnd(t *testing.T) {
 		}
 	}
 }
+
+// A trace whose read failed is read again, with no export that names it: a
+// trace that ended has no other chance.
+func TestATraceWhoseReadFailedIsReadAgain(t *testing.T) {
+	traces, lines := jobs(2, false)
+	h := realmHost(traces, lines...)
+	h.failTrace = true
+	sim := hostScreen(t, h, 140, 30)
+	wait(t, sim, "the last read failed")
+	h.mu.Lock()
+	h.failTrace = false
+	h.mu.Unlock()
+	wait(t, sim, "job-0")
+	wait(t, sim, "job-1")
+	screenLacks(t, sim, "the last read failed")
+}
+
+// A trace that runs stays in the view when 200 newer ones come: it says what
+// runs now.
+func TestATraceThatRunsStaysAmong200NewerOnes(t *testing.T) {
+	traces, lines := jobs(202, false)
+	first := fmt.Sprintf("%032x", 1)
+	traces[first][0].Open = true
+	h := realmHost(traces, lines[:2]...)
+	sim := hostScreen(t, h, 140, 30)
+	wait(t, sim, "job-0", "open")
+	wait(t, sim, "job-1")
+	for _, l := range lines[2:] {
+		h.feed <- l
+	}
+	wait(t, sim, "the newest 200 of 202 traces")
+	wait(t, sim, "job-201")
+	key(sim, tcell.KeyHome, 0)
+	wait(t, sim, "job-0", "open")
+	screenLacks(t, sim, "job-1 ")
+}

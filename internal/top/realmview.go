@@ -33,8 +33,9 @@ type entry struct {
 	id  string
 	seq int
 	// need says that the view wants the trace read, reading that a call of
-	// Trace is under way, and have that a read gave the line below.
-	need, reading, have bool
+	// Trace is under way, have that a read gave the line below, and failed
+	// that the last read gave an error.
+	need, reading, have, failed bool
 	// unfolded says that the view shows the first picture of the trace, which
 	// is then in spans.
 	unfolded bool
@@ -198,7 +199,7 @@ func (tv *traceView) listed(snap *snapshot) {
 		}
 	}
 	for _, e := range rs.entries {
-		if e.open {
+		if e.open || e.failed {
 			e.need = true
 		}
 	}
@@ -213,6 +214,8 @@ func at(path, base string) bool {
 
 // get returns the entry of a trace, and makes it, with the bound of the
 // traces, when the view does not hold it. It marks the trace as read again.
+// The bound takes no trace that runs or that the person unfolded, so with
+// more than maxTraces of them the view holds more.
 func (rs *realmState) get(id string) *entry {
 	e, ok := rs.entries[id]
 	if !ok {
@@ -223,7 +226,7 @@ func (rs *realmState) get(id string) *entry {
 		for len(rs.entries) > maxTraces {
 			var old *entry
 			for _, c := range rs.entries {
-				if !c.unfolded && (old == nil || c.seq < old.seq) {
+				if c != e && !c.unfolded && !c.open && (old == nil || c.seq < old.seq) {
 					old = c
 				}
 			}
@@ -346,7 +349,8 @@ func (tv *traceView) entryRead(id string, spans []readapi.Span, err error) {
 	e, ok := rs.entries[id]
 	fresh := ok && !e.have
 	if ok {
-		e.reading = false
+		// The next read of the lists asks for a failed trace again.
+		e.reading, e.failed = false, err != nil
 	}
 	switch {
 	case err != nil:

@@ -577,9 +577,10 @@ A realm with one trace opens it, as the rule of "The view of a task" says.
 Enter on a line opens the view of its span, and `o` on the line of a trace, or on a span in it, opens the trace at that span.
 The attributes of a task come by `Follow` of the path of that task when a line of it unfolds, and never before.
 The traces are those that the newest 1,000 exports at or below the path name, by one `Follow` with `last`, those that come after, and those of the tasks that the lists hold as running, by their `trace_id`.
-The view holds at most the newest 200 traces, and says so when there were more.
+The view holds the newest 200 traces, and says so when there were more.
+A trace that runs and one that is unfolded stay also when 200 newer ones come.
 Of a folded trace it keeps the line and not the spans.
-It reads a trace again, by `Trace` with the path of the view, each 2 seconds while a span of it is open, and else when an export of it comes.
+It reads a trace again, by `Trace` with the path of the view, each 2 seconds while a span of it is open or when its last read failed, and else when an export of it comes.
 At most 8 reads of `Trace` run at once.
 A trace that the service no longer holds has no line.
 The view reads `Show` of the realm and the lists each 2 seconds, so a task that starts below the realm shows by its label.
