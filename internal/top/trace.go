@@ -1,7 +1,6 @@
 package top
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"math"
@@ -39,6 +38,9 @@ const (
 	// a tool ran, and maxCommand is the most cells of that text on a line.
 	commandAttr, fileAttr = "full_command", "file_path"
 	maxCommand            = 120
+	// minCommand is the cells of a command that a line keeps before the
+	// columns after the name lose their place.
+	minCommand = 20
 	// The marks of an error: the span's own, and one that a fold hides.
 	ownMark, hiddenMark = "error", "(err)"
 )
@@ -340,14 +342,20 @@ func (tv *traceView) layoutOf(width int) cols {
 }
 
 // layoutAt chooses the columns for names of the given step, and says that no
-// column but the realm was dropped.
+// column but the realm was dropped. The command of a tool is cut before a
+// column goes: it is longer than most names, and one of them would take the
+// bars and the counts from every line.
 func (tv *traceView) layoutAt(width, step int) (out cols, whole bool) {
 	var c cols
+	least := 0
 	if len(tv.times) > 0 {
 		width -= uniseg.StringWidth(tv.times[0]) + 1
 	}
 	for i, l := range tv.lines {
-		c.name = max(c.name, uniseg.StringWidth(tv.partsOf(i).text(step)))
+		p := tv.partsOf(i)
+		c.name = max(c.name, uniseg.StringWidth(p.text(step)))
+		p.command = cut(p.command, minCommand)
+		least = max(least, uniseg.StringWidth(p.text(step)))
 		c.dur = max(c.dur, uniseg.StringWidth(tv.durOf(l.s)))
 		if l.s.err || l.hiddenErr {
 			c.mark = len(ownMark)
@@ -356,6 +364,16 @@ func (tv *traceView) layoutAt(width, step int) (out cols, whole bool) {
 			c.hid = max(c.hid, len("+"+strconv.Itoa(l.hidden)))
 		}
 	}
+	rest := 1 + c.dur
+	for _, w := range []int{c.mark, c.hid} {
+		if w > 0 {
+			rest += 1 + w
+		}
+	}
+	if tv.bars {
+		rest += 1 + max(minBar, width/4)
+	}
+	c.name = min(c.name, max(least, width-rest))
 	used := c.name + 1 + c.dur
 	if used > width {
 		c.name = max(width-1-c.dur, 1)
@@ -385,8 +403,9 @@ func (tv *traceView) layoutAt(width, step int) (out cols, whole bool) {
 // its line.
 type nameParts struct {
 	// indent is the depth of the line, name the name of the span, more the
-	// label of a task or what a tool ran, and realm the name of a task's realm.
-	indent, name, more, realm string
+	// label of a task or the name of a tool, command what the tool ran, and
+	// realm the name of a task's realm.
+	indent, name, more, command, realm string
 }
 
 // text writes the parts for a width that falls short in steps: step 1 drops
@@ -399,7 +418,11 @@ func (p nameParts) text(step int) string {
 			name = after
 		}
 	}
-	parts := []string{name, p.more}
+	more := p.more
+	if p.command != "" {
+		more += ": " + p.command
+	}
+	parts := []string{name, more}
 	if step < 1 {
 		parts = append(parts, p.realm)
 	}
@@ -429,17 +452,12 @@ func (tv *traceView) partsOf(i int) nameParts {
 	l := tv.lines[i]
 	p := nameParts{indent: strings.Repeat("  ", min(l.depth, maxIndent)), name: cell(l.s.name, maxName), realm: cell(tv.realms[i], maxWhere)}
 	if l.s.isLife() {
-		id := l.s.key.path[strings.LastIndex(l.s.key.path, "/")+1:]
-		p.more = id
-		if label := cmp.Or(l.s.label, tv.labels[id]); label != "" {
-			p.more = label
-		}
-		p.more = cell(p.more, maxWhere)
+		p.more = cell(tv.taskName(l.s), maxWhere)
 	}
 	if a := tv.attrs[l.s.key]; a.tool != "" {
 		p.name, p.more = "", cell(a.tool, maxName)
 		if a.cmd != "" {
-			p.more += ": " + cell(a.cmd, maxCommand)
+			p.command = cell(a.cmd, maxCommand)
 		}
 	}
 	return p
@@ -456,8 +474,7 @@ func (tv *traceView) realmsOf() []string {
 	for i, l := range tv.lines {
 		realm := ""
 		if l.s.isLife() {
-			parent := l.s.key.path[:strings.LastIndex(l.s.key.path, "/")+1]
-			realm = cmp.Or(tv.taskAt[l.s.key.path].realm, tv.realmAt[strings.TrimSuffix(parent, "/")], l.s.realmName)
+			realm = tv.realmName(l.s)
 		}
 		if out[i] = realm; tv.dedup && realm == prev {
 			out[i] = ""

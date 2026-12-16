@@ -638,7 +638,7 @@ A line that has the same realm as the line above it on the screen leaves the rea
 A span with the attribute `gen_ai.tool.name` has that value, `: `, and the first line of its attribute `full_command` or else of its attribute `file_path` in the place of its name, such as `Bash: go vet ./...`.
 With neither attribute it has the name of the tool alone.
 Each of these is a sender's text, and the view bounds it, keeps it on its line, and shows each control character as `?`.
-A narrow pane drops the realm first, then the bar, then `+N`, then the mark of an error.
+A narrow pane cuts the command of a tool first, to not less than 20 characters, then drops the realm, then the bar, then `+N`, then the mark of an error.
 A name that still does not fit drops its part up to the first dot, so `llm_request` stays of `claude_code.llm_request`, and then is cut at its end; a label and a command lose no part before the cut.
 The duration stays.
 The title holds the id of the trace.
@@ -670,7 +670,8 @@ A span whose id is not 16 hexadecimal digits opens no view, and the line of stat
 They come from `Follow` of the signal `traces`, of the path of a task, when a line of that task unfolds or the view of its span opens, and never before.
 A span of the export is the span of the trace by its path, its speaker, which is `system` when the export's resource has `sealab.speaker` as `system`, and its id.
 The view never calls `Follow` for the path of a realm or for `/`: that stream holds every task below, and the store can hold gigabytes.
-A span at such a path has the detail that `Trace` gives: its name, path, ids, times, error, facts and links.
+A span at such a path has the detail that `Trace` gives: its name, path, ids, times, error and links, and its facts and `sealab.trace_by` as its attributes.
+The span of a task's life has first the label of the task, or its id, and the name of its realm, and the title of its pane has the label too.
 A span that no export of its task holds any more has the same detail, and a line that says that the store no longer holds its attributes.
 A `Follow` of a task that has ended ends when each span of that path that the tree holds has its attributes, or at the first line that says that the call lives.
 A `Follow` of a task that runs goes on, and starts again after a wait, from the cursor of its last line.

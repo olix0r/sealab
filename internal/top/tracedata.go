@@ -1,11 +1,11 @@
 package top
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,6 +15,7 @@ import (
 	"github.com/rivo/tview"
 
 	"sealab/internal/rex"
+	"sealab/internal/service"
 	"sealab/internal/telemetry/readapi"
 )
 
@@ -287,8 +288,25 @@ func (d *traceData) takeLists(snap *snapshot) {
 	}
 }
 
+// taskName returns the label of the task whose life s is, and its id when it
+// has no label.
+func (d *traceData) taskName(s *tspan) string {
+	id := s.key.path[strings.LastIndex(s.key.path, "/")+1:]
+	return cmp.Or(s.label, d.labels[id], id)
+}
+
+// realmName returns the name of the realm of the task whose life s is: the
+// whole name when the lists hold the realm, and else the part that Trace
+// gives.
+func (d *traceData) realmName(s *tspan) string {
+	parent := s.key.path[:strings.LastIndex(s.key.path, "/")+1]
+	return cmp.Or(d.taskAt[s.key.path].realm, d.realmAt[strings.TrimSuffix(parent, "/")], s.realmName)
+}
+
 // detailOf writes the detail of a span: what Trace says of it, and what its
-// task's export says when the view has read it.
+// task's export says when the view has read it. The facts and who chose the
+// trace are attributes of the span that the store keeps after the export, so
+// they show as attributes, and only while the view has no export.
 func (d *traceData) detailOf(s *tspan) string {
 	a, hasAttrs := d.attrs[s.key]
 	text := a.detail
@@ -311,18 +329,25 @@ func (d *traceData) detailOf(s *tspan) string {
 		if links != nil {
 			m["links"] = links
 		}
+		var attrs []any
+		for k, v := range s.facts {
+			attrs = append(attrs, map[string]any{"key": k, "value": v})
+		}
+		if s.traceBy != "" {
+			attrs = append(attrs, map[string]any{"key": service.TraceByAttr, "value": s.traceBy})
+		}
+		if attrs != nil {
+			m["attributes"] = attrs
+		}
 		text = detailOfSpan(s.key.path, m)
 	}
 	out := &detail{}
+	if s.isLife() {
+		out.field("task", d.taskName(s))
+		out.field("realm", d.realmName(s))
+	}
 	out.write(text)
 	out.field("speaker", s.key.speaker)
-	out.field("trace by", s.traceBy)
-	if len(s.facts) > 0 {
-		out.write("facts\n")
-		for _, k := range sortedKeys(s.facts) {
-			out.value("  "+oneLine(cutBytes(k, maxText))+" = ", s.facts[k], "  ")
-		}
-	}
 	if d.missing[s.key] {
 		out.write("the store no longer holds the attributes of this span\n")
 	}
@@ -489,15 +514,6 @@ func attrsOf(l followLine, accept func(trace string) bool) (map[spanKey]attrInfo
 		}
 	}
 	return out, traces
-}
-
-func sortedKeys(m map[string]string) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
 
 // attrInfo is what an export of a task says of one of its spans.

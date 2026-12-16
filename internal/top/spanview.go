@@ -114,7 +114,11 @@ func (sv *spanView) show(moved bool) {
 			n = i + 1
 		}
 	}
-	sv.body.SetTitle(fmt.Sprintf(" span %s: %d of %d ", cell(s.name, maxTitle), n, len(sibs)))
+	title := cell(s.name, maxTitle)
+	if s.isLife() {
+		title += " " + cell(sv.taskName(s), maxWhere)
+	}
+	sv.body.SetTitle(fmt.Sprintf(" span %s: %d of %d ", title, n, len(sibs)))
 	row, col := sv.body.GetScrollOffset()
 	sv.body.SetText(sv.detailOf(s))
 	if moved {

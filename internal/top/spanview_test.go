@@ -202,10 +202,15 @@ func TestAnOpenSpanThatEndsKeepsItsScrollAndGetsItsAttributes(t *testing.T) {
 	// down: no line of the top shows until the view scrolls up.
 	time.Sleep(300 * time.Millisecond)
 	screenLacks(t, sim, "span       "+sid(1))
-	h.feed <- exportLine(w1Path, otlpSpan(traceID, sid(1), "session", strAttr("x.y", "after")))
+	// An export holds each fact that Trace gives.
+	attrs := []string{strAttr("x.y", "after")}
+	for i := range 30 {
+		attrs = append(attrs, strAttr("fact"+strconv.Itoa(100+i), "v"))
+	}
+	h.feed <- exportLine(w1Path, otlpSpan(traceID, sid(1), "session", attrs...))
 	time.Sleep(300 * time.Millisecond)
 	screenLacks(t, sim, "span       "+sid(1))
-	key(sim, tcell.KeyHome, 0)
+	key(sim, tcell.KeyEnd, 0)
 	wait(t, sim, "x.y = after")
 }
 
@@ -292,4 +297,40 @@ func TestASpanViewStaysOnItsSpanAcrossARead(t *testing.T) {
 	setSpans(h, []readapi.Span{life, sp(w1Path, "task", sid(2), sid(1), "earlier", 20, 5), child})
 	wait(t, sim, "span session", "2 of 2")
 	wait(t, sim, "span       "+sid(3))
+}
+
+// A fact is an attribute that the store keeps longer than the export. The
+// detail has one list: the attributes of the export once the view has read
+// them, and before that the facts and who chose the trace.
+func TestTheFactsOfASpanAreAttributes(t *testing.T) {
+	call := sp(w1Path, "system", sid(1), "", "svc/Call", 0, 5)
+	call.TraceBy, call.Facts = "client", map[string]string{"gen_ai.usage.input_tokens": "7"}
+	h := traceHost([]readapi.Span{sp(w1Path, "system", sid(2), "", otlp.TaskSpanName, 0, 9), call})
+	sim, _ := spanScreen(t, serveHost(t, h), 140, 30, sid(1))
+	wait(t, sim, "attributes")
+	wait(t, sim, "  gen_ai.usage.input_tokens = 7")
+	wait(t, sim, "  sealab.trace_by = client")
+	screenLacks(t, sim, "facts")
+	screenLacks(t, sim, "trace by")
+	h.feed <- strings.Replace(exportLine(w1Path, otlpSpan(traceID, sid(1), "svc/Call", strAttr("gen_ai.usage.input_tokens", "7"), strAttr("x.y", "more"))),
+		`"resource":{}`, `"resource":{"attributes":[`+strAttr("sealab.speaker", "system")+`]}`, 1)
+	wait(t, sim, "  x.y = more")
+	n := 0
+	for _, l := range text(sim) {
+		n += strings.Count(l, "gen_ai.usage.input_tokens = 7")
+	}
+	if n != 1 {
+		t.Errorf("the fact shows %d times, want 1", n)
+	}
+}
+
+// The span of a task's life says which task it is and in which realm, in the
+// title and in the text.
+func TestTheSpanOfATasksLifeNamesTheTaskAndItsRealm(t *testing.T) {
+	life := sp("/q/gone", "system", sid(1), "", otlp.TaskSpanName, 0, 9)
+	life.Label, life.RealmName = "removed-bot", "viewnear"
+	sim, _ := spanScreen(t, serveHost(t, traceHost([]readapi.Span{life})), 140, 30, sid(1))
+	wait(t, sim, "span sealab.task removed-bot: 1 of 1")
+	wait(t, sim, "task       removed-bot")
+	wait(t, sim, "realm      viewnear")
 }

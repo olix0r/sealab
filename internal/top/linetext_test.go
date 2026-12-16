@@ -186,3 +186,19 @@ func TestATraceAt44ColumnsAnd18Rows(t *testing.T) {
 	wait(t, sim, "sealab.task driver", "2.0s")
 	wait(t, sim, "sealab view trace", "q quits")
 }
+
+// The command of a tool yields its cells to the columns of the other lines:
+// one long command leaves the bars and the counts of a wide pane in sight.
+func TestALongCommandLeavesTheOtherColumnsTheirPlace(t *testing.T) {
+	spans := driverTrace()
+	spans[len(spans)-1].Error = true
+	h := traceHost(spans)
+	h.byPath = map[string][]string{dPath: {exportLine(dPath, otlpSpan(traceID, sid(3), "session", jsonAttr(toolAttr, "Bash"), jsonAttr(commandAttr, strings.Repeat("x", 500))))}}
+	sim, _ := traceScreen(t, serveHost(t, h), 110, 30, "")
+	openDriver(t, sim)
+	line := wait(t, sim, "  Bash: xxxxxxxxxxxxxxxxxxxxxxxx")
+	if !strings.Contains(line, "…") || !strings.Contains(line, "█") {
+		t.Errorf("the line of the tool has no cut command or no bar: %q", line)
+	}
+	wait(t, sim, "(err)", "█", "+")
+}
