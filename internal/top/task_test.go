@@ -9,6 +9,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 
 	"sealab/internal/rex"
+	"sealab/internal/telemetry/readapi"
 )
 
 // taskScreen runs the view of the task id on a simulation screen until the
@@ -52,11 +53,11 @@ func running(id string) (int, string) {
 	return 200, `{"id":"` + id + `","label":"lead","realm":"team","image":"docker.io/library/ubuntu:24.04","word":"base","state":"running","memory_bytes":16777216,"cpu_usec":2000000}`
 }
 
-// The view shows what Show gives, and the stream of the task's path. It
-// reads the lists once, and Show again and again.
-func TestTheViewOfATaskShowsTheTaskAndItsStream(t *testing.T) {
-	h := teamHost()
-	h.show = running
+// The view shows what Show gives, and the tree of the task's spans. It reads
+// Show again and again, and the lists with each read of its traces.
+func TestTheViewOfATaskShowsTheTaskAndItsSpans(t *testing.T) {
+	h := tracesHost(map[string][]readapi.Span{traceA: agentTrace(leadPath, 0, 1, true)})
+	h.tasks = strings.Replace(fourTasks, `"id":"tttt0001"`, `"id":"tttt0001","trace_id":"`+traceA+`"`, 1)
 	socket := serveHost(t, h)
 	sim, _ := taskScreen(t, socket, "tttt0001")
 	wait(t, sim, "tttt0001")
@@ -65,15 +66,8 @@ func TestTheViewOfATaskShowsTheTaskAndItsStream(t *testing.T) {
 	wait(t, sim, "base=docker.io/library/ubuntu:24.04")
 	wait(t, sim, "running")
 	wait(t, sim, "memory 16.0 MiB, processor time 0:00:02")
-	waitFor(t, "a Follow of the task's path", func() bool { return len(h.follows()) == 1 && h.follows()[0] == "/rrrr0001/tttt0001 traces" })
-	h.feed <- exportLine("/rrrr0001/tttt0001", span("a call", 5, ""))
-	wait(t, sim, "5ms", "a call")
+	wait(t, sim, "claude_code.tool", "0.3s")
 	waitFor(t, "more than two reads of Show", func() bool { h.mu.Lock(); defer h.mu.Unlock(); return len(h.shows) > 2 })
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.taskLists != 1 {
-		t.Errorf("the view read the list of the tasks %d times, want 1", h.taskLists)
-	}
 	for _, l := range text(sim) {
 		if strings.Contains(l, "realms and tasks") {
 			t.Errorf("the view of a task shows the tree: %q", l)
@@ -81,7 +75,7 @@ func TestTheViewOfATaskShowsTheTaskAndItsStream(t *testing.T) {
 	}
 }
 
-// A task that ended is read no more, and its stream goes on.
+// A task that ended is read no more.
 func TestTheViewOfATaskThatEndedReadsShowNoMore(t *testing.T) {
 	h := teamHost()
 	h.show = func(id string) (int, string) {
@@ -97,9 +91,6 @@ func TestTheViewOfATaskThatEndedReadsShowNoMore(t *testing.T) {
 	if n != 1 {
 		t.Errorf("the view read Show %d times for a task that had ended, want 1", n)
 	}
-	waitFor(t, "a Follow", func() bool { return len(h.follows()) == 1 })
-	h.feed <- exportLine("/rrrr0001/tttt0001", span("late", 7, ""))
-	wait(t, sim, "7ms", "late")
 }
 
 // A task that is removed keeps what the view shows, and the view says so and
@@ -133,35 +124,29 @@ func TestTheViewOfARemovedTaskKeepsWhatItShowsAndSaysSo(t *testing.T) {
 	}
 }
 
-// With no read service the view says why it has no stream.
+// With no read service the view says why it has no spans.
 func TestTheViewOfATaskWithNoReadServiceSaysWhy(t *testing.T) {
 	h := teamHost()
 	h.read = ""
 	h.show = running
 	sim, _ := taskScreen(t, serveHost(t, h), "tttt0001")
-	wait(t, sim, "no stream: no read service answers at this socket")
+	wait(t, sim, "no service of the protocol")
 }
 
-// Esc in the detail of a span goes back to the stream, and q ends the view.
+// Enter on a line of a task takes the screen with the view of the span, with
+// no Rex, Esc gives the tree back, and q ends the view.
 func TestTheViewOfATaskTakesEnterEscAndQ(t *testing.T) {
-	h := teamHost()
-	h.show = running
+	h := tracesHost(map[string][]readapi.Span{traceA: agentTrace(leadPath, 0, 1, true)})
+	h.tasks = strings.Replace(fourTasks, `"id":"tttt0001"`, `"id":"tttt0001","trace_id":"`+traceA+`"`, 1)
+	h.byPath = map[string][]string{leadPath: {toolExport(leadPath, traceA, 12, "Bash", "go vet ./...")}}
 	sim, done := taskScreen(t, serveHost(t, h), "tttt0001")
-	wait(t, sim, "running")
-	waitFor(t, "a Follow", func() bool { return len(h.follows()) == 1 })
-	h.feed <- exportLine("/rrrr0001/tttt0001", span("claude_code.tool", 40, `"attributes":[{"key":"tool_name","value":{"stringValue":"Bash"}}]`))
-	wait(t, sim, "claude_code.tool")
+	wait(t, sim, "Bash: go vet ./...")
 	key(sim, tcell.KeyEnter, 0)
-	wait(t, sim, "tool_name = Bash")
+	wait(t, sim, "sealab view span")
+	wait(t, sim, "span claude_code.tool")
 	key(sim, tcell.KeyEscape, 0)
-	waitFor(t, "the detail goes", func() bool {
-		for _, l := range text(sim) {
-			if strings.Contains(l, "tool_name") {
-				return false
-			}
-		}
-		return true
-	})
+	wait(t, sim, "sealab view task")
+	wait(t, sim, "Bash: go vet ./...")
 	key(sim, tcell.KeyRune, 'q')
 	select {
 	case err := <-done:

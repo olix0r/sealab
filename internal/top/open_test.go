@@ -182,7 +182,7 @@ func removedHost() *host {
 }
 
 // On the line "removed", o, Enter and a double click open nothing, and the
-// status says that the line has no stream.
+// status says that the line has no spans.
 func TestTheLineRemovedHasNoStreamToOpen(t *testing.T) {
 	for _, how := range []string{"o", "Enter", "double click"} {
 		s := rextest.New(t, "")
@@ -197,7 +197,7 @@ func TestTheLineRemovedHasNoStreamToOpen(t *testing.T) {
 		default:
 			clickOn(t, sim, "removed")
 		}
-		wait(t, sim, "this line has no stream")
+		wait(t, sim, "this line has no spans")
 		if n := len(s.Calls()); n != 0 {
 			t.Errorf("%s: %d calls of rex", how, n)
 		}
@@ -255,7 +255,7 @@ func TestARealmNameReachesNoArgumentOfRex(t *testing.T) {
 }
 
 // At a task's socket the task's own line opens its view, and each line that
-// has no stream there, TOTAL too, opens nothing and says why.
+// has no spans there, TOTAL too, opens nothing and says why.
 func TestAtATasksSocketOnlyTheTasksOwnLineOpens(t *testing.T) {
 	h := teamHost()
 	h.self = "tttt0001"
@@ -264,10 +264,10 @@ func TestAtATasksSocketOnlyTheTasksOwnLineOpens(t *testing.T) {
 	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
 	clickOn(t, sim, "TOTAL")
 	rune_(sim, 'o')
-	wait(t, sim, "this line has no stream: the read service gives a task its own calls and spans alone")
+	wait(t, sim, "this line has no spans: the read service gives a task its own calls and spans alone")
 	clickOn(t, sim, "tttt0003 worker")
 	rune_(sim, 'o')
-	wait(t, sim, "this line has no stream")
+	wait(t, sim, "this line has no spans")
 	if n := len(s.Calls()); n != 0 {
 		t.Fatalf("%d calls of rex: %q", n, s.Calls())
 	}
@@ -322,14 +322,14 @@ func TestAnOpenOfATaskClearsTheNote(t *testing.T) {
 	sim, _ := screen(t, socket)
 	clickOn(t, sim, "removed")
 	rune_(sim, 'o')
-	wait(t, sim, "this line has no stream")
+	wait(t, sim, "this line has no spans")
 	clickOn(t, sim, "tttt0001 lead")
 	rune_(sim, 'o')
 	wait(t, sim, "base=docker.io/library/ubuntu:24.04")
 	key(sim, tcell.KeyEscape, 0)
 	wait(t, sim, "realms and tasks")
 	for _, l := range text(sim) {
-		if strings.Contains(l, "this line has no stream") {
+		if strings.Contains(l, "this line has no spans") {
 			t.Fatalf("the note stays after an open of a task: %q", l)
 		}
 	}

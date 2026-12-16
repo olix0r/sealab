@@ -103,7 +103,7 @@ type line struct {
 	// id is the id of a realm's line, and empty for the other lines: a
 	// task's line has its id as its name.
 	id string
-	// path is the path that the line's stream follows, or empty when the
+	// path is the path of the line's spans, or empty when the
 	// view knows none; noPath then says why.
 	path, noPath string
 	// counted says that Usage can count the line's calls: a line that it
@@ -114,18 +114,6 @@ type line struct {
 	key  string
 	sums sums
 	use  use
-}
-
-// title names the line in the title of its stream: a realm by its whole
-// name, a task by its id and its label, and another line by its name.
-func (l line) title() string {
-	switch {
-	case l.kind == realmLine:
-		return strings.TrimPrefix(l.key, "realm ")
-	case l.label != "":
-		return l.name + " " + l.label
-	}
-	return l.name
 }
 
 // node is a realm of the tree. Its sums count the calls below it, and its

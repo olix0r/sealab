@@ -10,6 +10,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 
 	"sealab/internal/rex"
+	"sealab/internal/telemetry/otlp"
 	"sealab/internal/telemetry/readapi"
 )
 
@@ -37,33 +38,32 @@ func sized(t *testing.T, socket string, width, height int) tcell.SimulationScree
 	return sim
 }
 
-// At 80 by 24 and at 200 by 50, the view of a realm three realms deep
-// shows a span's time, duration and name, with the task below the realm by
-// its label, and the view of the task shows its own spans with no place. The
-// title names the line whole.
+// At 80 by 24 and at 200 by 50, the view of a realm three realms deep shows
+// the line of its trace with the task by its label and the whole name of its
+// realm, and the view of the task shows its own spans, each with its time.
 func TestAtEightyColumnsATaskThreeRealmsDeepShowsItsSpans(t *testing.T) {
+	const deep = "/xey9glpj/4mtiqn31/8q7syk2d/t5n1b8wq"
 	for _, size := range [][2]int{{80, 24}, {200, 50}} {
-		h := deepHost()
+		traces := map[string][]readapi.Span{traceA: {
+			sp(deep, "system", sid(1), "", otlp.TaskSpanName, 0, 1500),
+			sp(deep, "task", sid(2), sid(1), "a call of the model", 10, 1000),
+			sp(deep, "task", sid(3), sid(1), "another call", 1100, 100),
+		}}
+		h := tracesHost(traces)
+		h.realms, h.tasks, h.usage = deepHost().realms, strings.Replace(deepHost().tasks, `"id":"t5n1b8wq"`, `"id":"t5n1b8wq","trace_id":"`+traceA+`"`, 1), deepHost().usage
 		h.realmShow = func(id string) (int, string) { return 200, `{"id":"` + id + `","name":"a"}` }
 		sim, _ := sizedView(t, serveHost(t, h), rex.View{Kind: rex.Realm, ID: "xey9glpj"}, size[0], size[1])
-		wait(t, sim, "stream of a ")
-		if top, stream := rowOf(t, sim, "realm"), rowOf(t, sim, "stream of a "); stream <= top {
-			t.Errorf("at %dx%d the stream is on row %d, the head on row %d", size[0], size[1], stream, top)
+		wait(t, sim, " spans ")
+		if top, spans := rowOf(t, sim, "realm"), rowOf(t, sim, " spans "); spans <= top {
+			t.Errorf("at %dx%d the spans are on row %d, the head on row %d", size[0], size[1], spans, top)
 		}
-		h.feed <- exportLine("/xey9glpj/4mtiqn31/8q7syk2d/t5n1b8wq", span("a call of the model", 1500, ""))
-		wait(t, sim, "12:00:00.000", "1.5s", "a call of the model", "deep")
-		h = deepHost()
+		wait(t, sim, clockMin(0), "task deep a/b/c")
 		sim, _ = sizedView(t, serveHost(t, h), rex.View{Kind: rex.Task, ID: "t5n1b8wq"}, size[0], size[1])
-		wait(t, sim, "stream of t5n1b8wq deep ")
-		waitFor(t, "a Follow of the task", func() bool {
-			f := h.follows()
-			return len(f) > 0 && strings.HasPrefix(f[len(f)-1], "/xey9glpj/4mtiqn31/8q7syk2d/t5n1b8wq ")
-		})
-		h.feed <- exportLine("/xey9glpj/4mtiqn31/8q7syk2d/t5n1b8wq", span("its own span", 20, ""))
-		line := wait(t, sim, "20ms", "its own span")
-		if _, after, _ := strings.Cut(line, "its own span"); strings.Trim(after, " │║") != "" {
+		line := wait(t, sim, clockOf(10), "a call of the model", "1.0s")
+		if strings.Contains(line, "deep") {
 			t.Errorf("at %dx%d a span of the selected task names a place: %q", size[0], size[1], line)
 		}
+		wait(t, sim, clockOf(1100), "another call")
 	}
 }
 

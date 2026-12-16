@@ -28,11 +28,11 @@ func (v *view) doubleClick(row int) {
 }
 
 // viewOf returns the view that a line opens, or why the line opens none. A
-// line that has no path has no stream.
+// line that has no path has no spans.
 func (l line) viewOf() (rex.View, string) {
 	switch {
 	case l.path == "":
-		return rex.View{}, "this line has no stream: " + l.noPath
+		return rex.View{}, "this line has no spans: " + l.noPath
 	case l.kind == taskLine:
 		return rex.View{Kind: rex.Task, ID: l.name}, ""
 	case l.kind == realmLine:

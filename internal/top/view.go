@@ -18,8 +18,8 @@ import (
 var pollEvery = 2 * time.Second
 
 const (
-	// drawEvery is the least time between two draws of the stream: the
-	// lines that arrive between them are written at the second, so a
+	// drawEvery is the least time between two draws of a tree of spans: the
+	// attributes that arrive between them are written at the second, so a
 	// replay of many exports is not as many fills.
 	drawEvery = 100 * time.Millisecond
 )
@@ -473,7 +473,7 @@ func (v *view) fillStatus() {
 }
 
 // maxTreeName is the most cells of a line's name in the tree, and maxTitle
-// of the name of a line in the title of its stream.
+// of the name of a span in the title of its view.
 const (
 	maxTreeName = 48
 	maxModel    = 24

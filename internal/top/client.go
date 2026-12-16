@@ -1,7 +1,7 @@
 // Package top is the command "sealab top": a view of the realms and the
 // tasks of a host or of a realm, in a terminal, as a tree with what each
 // uses. It is also the views "sealab view task" and "sealab view realm", each
-// the stream of the spans of one task, of one realm or of the host.
+// the tree of the spans of one task, of one realm or of the host.
 //
 // It reads the Linker's socket: the lists of the realms and of the tasks,
 // and Usage and Follow of the telemetry service's read service, which it
@@ -128,6 +128,7 @@ type task struct {
 	// Below is the id of the task that ran this one with no realm named,
 	// or empty: the path of this task is then below that task's path.
 	Below       string  `json:"below"`
+	TraceID     string  `json:"trace_id"`
 	Label       string  `json:"label"`
 	State       string  `json:"state"`
 	MemoryBytes *uint64 `json:"memory_bytes"`

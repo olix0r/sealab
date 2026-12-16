@@ -2,7 +2,6 @@ package top
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
-	"github.com/rivo/tview"
 
 	"sealab/internal/rex"
 	"sealab/internal/telemetry/readapi"
@@ -23,97 +21,6 @@ func newTestView(t *testing.T) *view {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	return newView(ctx, newClient("/nonexistent/s.sock"))
-}
-
-// newTestPane returns a stream that does not run, as newTestView does.
-func newTestPane(t *testing.T) *streamPane {
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	return newStreamPane(ctx, tview.NewApplication(), newClient("/nonexistent/s.sock"))
-}
-
-// numbered returns n lines of the stream, named from first.
-func numbered(first, n int) []spanLine {
-	var out []spanLine
-	for i := range n {
-		out = append(out, note(fmt.Sprintf("line %d", first+i)))
-	}
-	return out
-}
-
-// nameAt returns the name of the line at row of the stream's table.
-func nameAt(v *streamPane, row int) string { return v.stream.GetCell(row, nameCell).Text }
-
-// A line keeps no more of its span than the bounds: its name is cut to
-// its column, and its detail to maxDetail bytes, with each text to maxText
-// bytes and each list to maxItems, each with a mark that says so.
-func TestALineKeepsABoundedPartOfItsSpan(t *testing.T) {
-	big := strings.Repeat("x", 2<<20)
-	attrs := []any{}
-	for i := range 3 * maxItems {
-		attrs = append(attrs, map[string]any{"key": fmt.Sprintf("k%03d", i), "value": map[string]any{"stringValue": big}})
-	}
-	events := []any{}
-	for range 3 * maxItems {
-		events = append(events, map[string]any{"name": big})
-	}
-	l := lineOf("/p", "", map[string]any{"name": big, "startTimeUnixNano": "1", "endTimeUnixNano": "2", "attributes": attrs, "events": events})
-	if w := len([]rune(l.cells[nameCell])); w != maxName {
-		t.Errorf("the cell of a name of 2 MiB has %d characters, want %d", w, maxName)
-	}
-	if len(l.detail) > maxDetail+100 {
-		t.Errorf("the detail has %d bytes, want at most about %d", len(l.detail), maxDetail)
-	}
-	for _, mark := range []string{"(cut: 2097152 bytes)", "the detail is cut at 32 KiB"} {
-		if !strings.Contains(l.detail, mark) {
-			t.Errorf("the detail lacks the mark %q", mark)
-		}
-	}
-	small := []any{}
-	for i := range maxItems + 2 {
-		small = append(small, map[string]any{"key": fmt.Sprintf("k%03d", i), "value": map[string]any{"intValue": "1"}})
-	}
-	few := lineOf("/p", "", map[string]any{"name": "n", "attributes": small})
-	if strings.Contains(few.detail, "k065") || !strings.Contains(few.detail, "… and 2 more attributes") {
-		t.Errorf("a list of %d attributes is not cut at %d with a mark:\n%s", maxItems+2, maxItems, few.detail[len(few.detail)-200:])
-	}
-}
-
-// A span with no end shows "open", in its line and in its detail.
-func TestASpanWithNoEndIsOpen(t *testing.T) {
-	l := lineOf("/p", "", map[string]any{"name": "n", "startTimeUnixNano": "1000"})
-	if l.cells[durationCell] != "open" || !strings.Contains(l.detail, "duration   open") {
-		t.Errorf("a span with no end shows %q, and the detail:\n%s", l.cells[durationCell], l.detail)
-	}
-}
-
-// The stream keeps its last maxStream lines. Lines that arrive mark the
-// stream and do not fill it: the next flush does. A selection in the
-// middle stays on its line when old lines go, and a selection on the last
-// line moves to the new last.
-func TestTheStreamKeepsItsLastLinesAndItsSelection(t *testing.T) {
-	v := newTestPane(t)
-	v.add(numbered(0, maxStream+1)...)
-	if len(v.lines) != maxStream || v.lines[0].cells[nameCell] != "line 1" {
-		t.Fatalf("the stream holds %d lines from %q, want %d from line 1", len(v.lines), v.lines[0].cells[nameCell], maxStream)
-	}
-	if v.stream.GetRowCount() > 1 || !v.dirty.Load() {
-		t.Errorf("add filled the table, with %d rows, or did not mark it", v.stream.GetRowCount())
-	}
-	v.fillStream()
-	v.stream.Select(500, 0)
-	held := nameAt(v, 500)
-	v.add(numbered(maxStream+1, 10)...)
-	v.fillStream()
-	if row, _ := v.stream.GetSelection(); nameAt(v, row) != held {
-		t.Errorf("the selection moved from %q to %q", held, nameAt(v, row))
-	}
-	v.stream.Select(maxStream, 0)
-	v.add(numbered(maxStream+11, 1)...)
-	v.fillStream()
-	if row, _ := v.stream.GetSelection(); row != maxStream || nameAt(v, row) != fmt.Sprintf("line %d", maxStream+11) {
-		t.Errorf("a selection on the last line is on row %d, %q", row, nameAt(v, row))
-	}
 }
 
 // The processor of a task is the rate of two reads of its time; a counter
@@ -211,17 +118,6 @@ func TestTheViewReadsABoundedCountOfParts(t *testing.T) {
 	if asked%3 != 0 {
 		t.Errorf("the view asked Usage %d times, want 3 for each read", asked)
 	}
-}
-
-// An export that the view cannot read is a short note in the stream, and
-// its reason is on the line of state, whole.
-func TestAnExportThatTheViewCannotReadIsSaid(t *testing.T) {
-	h := teamHost()
-	sim, _ := viewScreen(t, serveHost(t, h), rex.View{Kind: rex.Host})
-	wait(t, sim, "stream of TOTAL")
-	h.feed <- `{"export":"no export","path":"/rrrr0003/tttt0004","cursor":"c"}`
-	wait(t, sim, "an export it cannot read")
-	wait(t, sim, "the view cannot read an export: json: cannot unmarshal string")
 }
 
 // Run ends with no error when its context ends.
@@ -324,73 +220,11 @@ func TestNoViewAsksForTheMovementsOfTheMouse(t *testing.T) {
 	}, "trace "+traceID)
 }
 
-// Enter opens the detail of the span that the selected row shows, also
-// when lines arrived past the bound after the last fill.
-func TestEnterOpensTheSpanThatTheRowShows(t *testing.T) {
-	v := newTestPane(t)
-	spans := func(first, n int) []spanLine {
-		var out []spanLine
-		for i := range n {
-			out = append(out, lineOf("/p", "", map[string]any{"name": fmt.Sprintf("span %d", first+i)}))
-		}
-		return out
-	}
-	v.add(spans(0, maxStream)...)
-	v.fillStream()
-	v.stream.Select(10, 0)
-	shown := nameAt(v, 10)
-	v.add(spans(maxStream, 5)...)
-	v.stream.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone), func(tview.Primitive) {})
-	if got := v.detail.GetText(false); !strings.Contains(got, "name       "+shown+"\n") {
-		t.Errorf("Enter on %q opens:\n%s", shown, got)
-	}
-}
-
 // A cell holds at most 8 bytes for each of its cells: one letter with
 // many marks that join it has the width of one cell.
 func TestACellHasABoundOfBytes(t *testing.T) {
 	marks := "a" + strings.Repeat("́", 2048)
 	if got := cell(marks, 32); len(got) > 8*32 || !strings.HasSuffix(got, "…") {
 		t.Errorf("a cell of one letter and 2048 marks has %d bytes", len(got))
-	}
-}
-
-// After a Follow that gave a line, the wait before the next is the first
-// again.
-func TestTheWaitIsTheFirstAfterAFollowThatGaveALine(t *testing.T) {
-	h := teamHost()
-	sim, _ := viewScreen(t, serveHost(t, h), rex.View{Kind: rex.Host})
-	wait(t, sim, "stream of TOTAL")
-	h.mu.Lock()
-	close(h.feed)
-	h.mu.Unlock()
-	wait(t, sim, "the stream ended; it starts again in 2s")
-	one := make(chan string, 1)
-	one <- exportLine("/rrrr0003/tttt0004", span("late", 1, ""))
-	close(one)
-	h.mu.Lock()
-	h.feed = one
-	h.mu.Unlock()
-	wait(t, sim, "late")
-	wait(t, sim, "the stream ended; it starts again in 1s")
-}
-
-// A Follow that starts again at the cursor of a line "gone" gets that
-// line again: the stream says the gap once.
-func TestAGapIsSaidOnce(t *testing.T) {
-	h := teamHost()
-	h.first = `{"gone":true}`
-	sim, _ := viewScreen(t, serveHost(t, h), rex.View{Kind: rex.Host})
-	wait(t, sim, "older exports are gone")
-	h.mu.Lock()
-	close(h.feed)
-	h.mu.Unlock()
-	waitFor(t, "three Follows", func() bool { return len(h.follows()) >= 3 })
-	n := 0
-	for _, l := range text(sim) {
-		n += strings.Count(l, "older exports are gone")
-	}
-	if n != 1 {
-		t.Errorf("the stream says the gap %d times", n)
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+
+	"sealab/internal/telemetry/readapi"
 )
 
 // colorFault says what is wrong with the colors of the screen: a cell that
@@ -32,9 +34,6 @@ func colorFault(sim tcell.SimulationScreen, selected string) string {
 			reversed = reversed || attr&tcell.AttrReverse != 0
 		}
 		holds := strings.Contains(line.String(), selected)
-		if holds && strings.Contains(line.String(), "stream of") {
-			holds = false
-		}
 		found = found || holds
 		if reversed != holds {
 			return fmt.Sprintf("row %d: reversed is %v: %q", y, reversed, line.String())
@@ -61,7 +60,8 @@ func wantOwnColors(t *testing.T, sim tcell.SimulationScreen, selected string) {
 // The tree, the filter and a view have the terminal's own colors, so that
 // they can be read on a light theme too, and the selected line shows.
 func TestTheViewsHaveTheTerminalsOwnColors(t *testing.T) {
-	h := teamHost()
+	h := tracesHost(map[string][]readapi.Span{traceA: agentTrace(leadPath, 0, 1, true)})
+	h.tasks = strings.Replace(fourTasks, `"id":"tttt0001"`, `"id":"tttt0001","trace_id":"`+traceA+`"`, 1)
 	sim, _ := screen(t, serveHost(t, h))
 	clickOn(t, sim, "tttt0001 lead")
 	wantOwnColors(t, sim, "tttt0001 lead")
@@ -70,8 +70,7 @@ func TestTheViewsHaveTheTerminalsOwnColors(t *testing.T) {
 	wantOwnColors(t, sim, "tttt0001 lead")
 	key(sim, tcell.KeyEscape, 0)
 	rune_(sim, 'o')
-	wait(t, sim, "stream of tttt0001 lead")
-	h.feed <- exportLine("/rrrr0001/tttt0001", span("first", 3, ""), span("second", 4, ""))
-	wait(t, sim, "second")
-	wantOwnColors(t, sim, "second")
+	wait(t, sim, "sealab view task")
+	wait(t, sim, "claude_code.tool")
+	wantOwnColors(t, sim, "claude_code.tool")
 }

@@ -8,7 +8,6 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 
-	"sealab/internal/rex"
 	"sealab/internal/telemetry/readapi"
 )
 
@@ -90,79 +89,6 @@ func TestTopStartsNoFollow(t *testing.T) {
 			t.Errorf("sealab top shows a stream: %q", l)
 		}
 	}
-}
-
-// The stream shows the spans of each export as it comes, with their time,
-// their path, their name, their duration and a mark for an error, and a
-// note where exports are gone.
-func TestTheStreamShowsTheSpansOfEachExportAsTheyCome(t *testing.T) {
-	h := teamHost()
-	sim, _ := viewScreen(t, serveHost(t, h), rex.View{Kind: rex.Host})
-	wait(t, sim, "stream of TOTAL")
-	h.feed <- `{}`
-	h.feed <- exportLine("/rrrr0003/tttt0004", span("first call", 1500, ""), span("tool", 20, `"status":{"code":2,"message":"no"}`))
-	wait(t, sim, "1.5s", "first call", "tttt0004")
-	wait(t, sim, "20ms", "error", "tool", "tttt0004")
-	h.feed <- `{"gone":true}`
-	wait(t, sim, "older exports are gone")
-	h.feed <- exportLine("/rrrr0003/tttt0004", span("later", 3, ""))
-	wait(t, sim, "3ms", "later")
-	// A long name is cut, and the duration stays on the screen.
-	h.feed <- exportLine("/rrrr0003/tttt0004", span("a name "+strings.Repeat("long ", 20), 4, ""))
-	wait(t, sim, "4ms", "a name long")
-}
-
-// Enter on a span opens its detail: its ids, its status, and its attributes
-// and events as the export holds them. A control character and a tag of
-// tview's in a sender's text reach the screen as text. Esc goes back.
-func TestTheDetailOfASpan(t *testing.T) {
-	h := teamHost()
-	sim, _ := viewScreen(t, serveHost(t, h), rex.View{Kind: rex.Host})
-	wait(t, sim, "stream of TOTAL")
-	attrs := `"attributes":[{"key":"tool_name","value":{"stringValue":"Bash"}},{"key":"input","value":{"stringValue":"ls\u001b[2J [red]x"}},{"key":"n","value":{"intValue":"3"}}]`
-	events := `"events":[{"timeUnixNano":"1797249600500000000","name":"output","attributes":[{"key":"bytes","value":{"intValue":"12"}}]}]`
-	h.feed <- exportLine("/rrrr0003/tttt0004", span("claude_code.tool [blue]", 40, attrs+","+events))
-	wait(t, sim, "claude_code.tool [blue]")
-	key(sim, tcell.KeyEnter, 0)
-	wait(t, sim, "name", "claude_code.tool [blue]")
-	wait(t, sim, "trace", "0af7651916cd43dd8448eb211c80319c")
-	wait(t, sim, "tool_name = Bash")
-	wait(t, sim, "input = ls?[2J [red]x")
-	wait(t, sim, "n = 3")
-	wait(t, sim, "12:00:00.500000 output")
-	wait(t, sim, "bytes = 12")
-	key(sim, tcell.KeyEscape, 0)
-	wait(t, sim, "stream of TOTAL")
-	for _, l := range text(sim) {
-		if strings.Contains(l, "tool_name") {
-			t.Errorf("the detail stays after Esc: %q", l)
-		}
-	}
-}
-
-// A Follow that ends with an error, and one that the service ends, are
-// said in the line of state, with the wait before the stream starts again
-// by itself. The stream keeps its lines, the next Follow starts after the
-// cursor of the last line, and the wait grows after a Follow that gave no
-// line.
-func TestAFollowThatEndsStartsAgain(t *testing.T) {
-	h := teamHost()
-	sim, _ := viewScreen(t, serveHost(t, h), rex.View{Kind: rex.Host})
-	wait(t, sim, "stream of TOTAL")
-	h.feed <- exportLine("/rrrr0003/tttt0004", span("kept", 1, ""))
-	h.feed <- `{"error":{"code":"unavailable","message":"the store\u0007 stops"}}`
-	wait(t, sim, "kept")
-	wait(t, sim, "the stream failed: Follow ends with unavailable: the store?")
-	wait(t, sim, "starts again in 1s")
-	waitFor(t, "a second Follow after the cursor", func() bool {
-		c := h.cursors()
-		return len(c) == 2 && c[0] == "" && c[1] == "c"
-	})
-	wait(t, sim, "kept")
-	h.mu.Lock()
-	close(h.feed)
-	h.mu.Unlock()
-	wait(t, sim, "the stream ended; it starts again in 2s")
 }
 
 // With no read service at the socket, the tree has the realms and the tasks

@@ -356,3 +356,13 @@ func TestTheLineOfATaskHasTheLabelThatTraceGives(t *testing.T) {
 	screenLacks(t, sim, "driver-earlyanswer")
 	screenLacks(t, sim, "sealab.task gone")
 }
+
+// --span with the id of a call that started one task selects the line of that
+// task, because the call has no line.
+func TestSpanOfACallThatStartedOneTaskSelectsItsTask(t *testing.T) {
+	h := traceHost(driverTrace())
+	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, sid(1))
+	wait(t, sim, "sealab.task driver-earlyanswer")
+	selected(t, sim, "sealab.task driver-earlyanswer")
+	screenLacks(t, sim, "the trace holds no span")
+}

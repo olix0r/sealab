@@ -448,7 +448,7 @@ The pane of Rex runs `PROGRAM top` and has the label `top`.
 
 The tree takes the whole screen above the line of status.
 The tree and each view have the terminal's own colors, and the selected line has them reversed.
-It shows no stream: the stream of a line is in the view of that line (see "The view of a task" and "The view of a realm and of the host").
+It shows no spans: the tree of spans of a line is in the view of that line (see "The view of a task" and "The view of a realm and of the host").
 The tree leaves out the tasks that ended, except the selected one and each one with a task below it that has not ended.
 The calls of a realm and of `TOTAL` still hold the calls of the tasks that it leaves out.
 `e` shows them and hides them again, and `/` searches them too.
@@ -473,14 +473,13 @@ Without `--open`, and without a terminal or with one that does not start, it end
 
 The tree reads `List` of `sealab.realm` and `List` of `sealab.task` with `usage`, and `Usage` of the read service.
 The tree starts no `Follow`: a view reads `Follow` of the read service.
-The stream of a view of a task, of a realm or of the host starts with `last` set to the count of the lines that the stream holds, 1,000, so it reads the newest exports and not the oldest that the store keeps.
-A `Follow` that ends starts again by itself after a wait of 1 to 30 seconds, from the cursor of its last line and with no `last`, and the line below the stream of a view says when.
-A `Follow` that ended before its first cursor asks `last` again.
-On the host's socket each line has its calls and its stream.
-At a task's socket, the read service gives the task its own path alone: the task's own line, the first line under `TOTAL`, has its calls and its stream, and no other line has either.
+The view of a realm or of the host starts one `Follow` of its path with `last` set to 1,000, so it reads the newest exports and not the oldest that the store keeps, and it gets from them the traces that it shows.
+A `Follow` that ends starts again by itself after a wait of 1 to 30 seconds, from the cursor of its last line and with no `last`, and the line of status of the view says when.
+On the host's socket each line has its calls and its view.
+At a task's socket, the read service gives the task its own path alone: the task's own line, the first line under `TOTAL`, has its calls and its view, and no other line has either.
 `TOTAL`, under the head, sums every line, the hidden ones too, and stays in sight when the tree scrolls.
 A realm's line keeps the calls of what ran below it after its removal.
-With no read service, the tree has no calls, and a view has no stream.
+With no read service, the tree has no calls, and a view has no spans.
 
 A span holds what its sender wrote, so the view bounds each text and keeps it on its line.
 Each control character, the newline too, and each character of Unicode's class Cf becomes `?` on one line: that holds the characters that change the direction and those of no width, ZWJ and ZWNJ too, so an emoji of several characters shows a `?`.
@@ -492,24 +491,25 @@ Each `[` is followed by U+034F, which has no width, so the screen's library read
 `sealab view task TASK` fills the terminal with a view of one task, until `q`, Ctrl-C, SIGINT, SIGTERM or SIGHUP, and ends with the status 0.
 TASK is an id or a label, with `--realm` as the verbs of `task` take it, and a task that does not exist is refused before the screen starts, as `sealab task show` refuses it.
 The upper part is the task's id, label, realm, image, state with its exit status or reason, time, memory and processor time, as `Show` of `sealab.task` gives them.
-The lower part is the stream of the task's spans, the stream of the path of the task's line in `sealab top`.
-Enter and a double click on a span show its detail in the stream's place, and the same bounds hold on a sender's text.
-In the detail, Left shows the span above in the stream, which came before, and Right the span below, which came after; each passes a line that is no span, and does nothing at the first and at the last span.
-The title of the detail says where the span is, such as ` span 12 of 340: Left and Right go to the next, Esc goes back `.
-While the detail shows, the detail stays on its span as spans come and old ones leave the head of the stream.
-When its span has left the stream, Left does nothing and Right shows the first span.
-Esc gives the stream back with that span selected, when it is still there.
-The text of the detail wraps.
+The lower part is the tree of the task's spans, drawn as "The view of a trace" draws a trace, from the path of the task's line in `sealab top`.
+The span of the task's own life shows on no line, because the upper part says what it says: its children stand at the left edge.
+Each line starts with the time of its start, `15:04:05`, in local time, and has no bar.
+A line of a task has its realm after its label, whole when the lists hold the realm, and the same on each line.
+The traces are the task's own, which `trace_id` of the lists names, and those that the exports of its path name.
+The shape, the times and the names come from `Trace` of the read service with the task's path, and the attributes from `Follow` of that path.
+A view that would start with one line unfolds it, and then the only line below it, and so on, until a line has more than one line below it or nothing.
+So the view of an agent's task opens on the lines of its turn.
+The newest line is the last, and the view follows it while the last line is selected; another selection stays on its span.
+Enter and a double click on a line open the view of its span (see "The view of a span"), and `o` opens its trace at that span.
 A double click selects its line when that line is not the selected one, and opens nothing.
-`o` on a span of the stream, and `o` in the detail of a span, open the view of that span's trace with that span selected: in a new pane of Rex, which runs `sealab view trace TRACE --span SPAN`, and with no Rex in place of the view, where Esc gives the view back.
-On a line that is no span, and on a span whose ids are not 32 and 16 hexadecimal digits, `o` opens nothing, and the line of status says why.
+The keys and the bounds on a sender's text are those of "The view of a trace".
 When the screen has fewer than 24 rows, the upper part is one line with no border: the id, the label, the state with its exit status, the time, the memory and the processor time, in this order, so that a narrow pane cuts the last ones.
 A removal and a read that failed show on that line first after the id.
 The upper part changes with the size of the pane while the view runs.
-The view reads the lists once, to find the task's path, and then `Show` of the task each 2 seconds.
-It reads `Show` no more when the task has ended, and the stream goes on.
+While the task runs, the view reads `Show` of the task and `Trace` each 2 seconds, and the lists with `Trace`.
+It reads `Show` no more when the task has ended, and `Trace` no more when the task has ended and no span is open.
 When `Show` answers `not_found`, the view keeps what it shows, says that the task is removed, and reads `Show` no more.
-At a task's socket, and with no read service, the stream says why the view has no stream.
+At a task's socket, for each task but the caller's own, and with no read service, the view reads no `Trace`, and the line of status says why it has no spans.
 Without a terminal it ends with the code `unavailable` and the status 1.
 
 ```
@@ -531,7 +531,7 @@ It is a list of arguments with no shell.
 ID is the task's id and never its label, SOCKET is the absolute path of the socket that this process reads, and PROGRAM is the absolute path of this program.
 
 In `sealab top`, Enter, `o` and a double click on the line of a task, of a realm and of `TOTAL` open the view of that line.
-On the line `removed`, and on each line that has no stream, they open nothing, and the line of status says that the line has no stream.
+On the line `removed`, and on each line that has no spans, they open nothing, and the line of status says that the line has no spans.
 At a task's socket the task's own line opens its view, and no other line does.
 In Rex the view opens in a new pane and the focus stays on the tree.
 The first pane opens below the pane of `sealab top`, and each later one below the newest pane that this run opened and that still exists.
@@ -548,10 +548,24 @@ A double click on the tree selects its line when that line is not the selected o
 `sealab view realm [REALM]` has the form of `sealab view task`: the same keys, the same end, the same refusal before the screen starts, `--open WHERE`, `--near PANE` and `--json`.
 REALM is a name or an id, as `sealab realm show` takes it, and a realm that does not exist is refused before the screen starts.
 The upper part is the realm's name, id, limits, memory and processor time, as `Show` of `sealab.realm` with `usage` gives them.
-The lower part is the stream of the spans of the realm's path and below, the stream of the realm's line in `sealab top`, with the task or the realm of each span in WHERE.
+The lower part is one line for each trace at or below the realm's path, the newest at the bottom, which the view follows as the view of a task does.
+A line has the time of the start, `15:04`, the name, the duration, the mark of an error and `+N`; when one line is of another day than today, each line has the day too, `12-15 23:48`.
+The line of a trace is the span of its first task at or below the path, or its first span when it holds no task.
+`+N` counts every other span of the trace at or below the path, its tasks too, but not a call that started one task.
+Right on that line shows the first picture of the trace, as "The view of a trace" draws it when it opens, and goes on as there.
+Left folds it to the one line again, and so does Esc.
+A realm with one trace opens it, as the rule of "The view of a task" says.
+Enter on a line opens the view of its span, and `o` on the line of a trace, or on a span in it, opens the trace at that span.
+The attributes of a task come by `Follow` of the path of that task when a line of it unfolds, and never before.
+The traces are those that the newest 1,000 exports at or below the path name, by one `Follow` with `last`, those that come after, and those of the tasks that the lists hold as running, by their `trace_id`.
+The view holds at most the newest 200 traces, and says so when there were more.
+Of a folded trace it keeps the line and not the spans.
+It reads a trace again, by `Trace` with the path of the view, each 2 seconds while a span of it is open, and else when an export of it comes.
+At most 8 reads of `Trace` run at once.
+A trace that the service no longer holds has no line.
 The view reads `Show` of the realm and the lists each 2 seconds, so a task that starts below the realm shows by its label.
-When `Show` answers `not_found`, the view keeps what it shows, says that the realm is removed, and reads `Show` and the lists no more, and the stream goes on.
-With no REALM, on the host's socket, the view is the view of the host: the stream of the path `/`, which is the stream of `TOTAL`, and an upper part with the word `host` and the memory and the processor time of `TOTAL`.
+When `Show` answers `not_found`, the view keeps what it shows, says that the realm is removed, and reads `Show` and the lists no more.
+With no REALM, on the host's socket, the view is the view of the host: the traces at the path `/`, and an upper part with the word `host` and the memory and the processor time of `TOTAL`.
 At a task's socket it needs REALM, and without it is a misuse.
 
 ```
@@ -640,7 +654,7 @@ The view never calls `Follow` for the path of a realm or for `/`: that stream ho
 A span at such a path has the detail that `Trace` gives: its name, path, ids, times, error, facts and links.
 A span that no export of its task holds any more has the same detail, and a line that says that the store no longer holds its attributes.
 A `Follow` of a task that has ended ends when each span of that path that the tree holds has its attributes, or at the first line that says that the call lives.
-A `Follow` of a task that runs goes on, and starts again after a cut as in the stream.
+A `Follow` of a task that runs goes on, and starts again after a wait, from the cursor of its last line.
 At most 8 `Follow` calls run at once; the others wait.
 
 **A trace that grows.**
@@ -673,7 +687,7 @@ When more than one span of the trace has that id, the view takes the first in th
 The pane of Rex runs `PROGRAM view span TRACE SPAN`, and has the label `span` and the first 8 digits of SPAN.
 Both ids pass the checks of `rex.View` before they go into a command or a label.
 
-The view fills the pane with the detail of the span: what `Trace` says of it, and the attributes and the events that the export of its task holds, with the bounds of the detail of a stream.
+The view fills the pane with the detail of the span: what `Trace` says of it, and the attributes and the events that the export of its task holds, with the bounds of a sender's text: at most 4 KiB of each value, 64 items of each list, and 32 KiB in all.
 When the store no longer holds the export, the detail says so.
 The text wraps and scrolls.
 The title has the name of the span, cut as each text of a sender is, and counts the spans that have the same parent, such as ` span tool: 2 of 3 `.

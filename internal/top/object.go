@@ -14,7 +14,7 @@ import (
 )
 
 // smallRows is the height of a screen below which the upper part of a view
-// is one line with no border, so that a small pane shows its stream.
+// is one line with no border, so that a small pane shows its spans.
 const smallRows = 24
 
 // headText is the upper part of a view: its lines, and the parts of the one
@@ -63,6 +63,12 @@ type subject interface {
 	first() headText
 	// read reads the subject once.
 	read(ctx context.Context, c *client) reading
+}
+
+// lined is a subject that the tree of its spans reads by the line of the
+// lists that it is.
+type lined interface {
+	word() string
 	// line returns the line of the tree that the subject is, in snap.
 	line(snap *snapshot) (line, bool)
 }
@@ -98,12 +104,8 @@ func (s *taskShow) ended() bool {
 	return s.State == "exited" || s.State == "failed" || s.State == "stopped"
 }
 
-// taskSubject is a task. It reads the lists once, to find the path of the
-// task, and Show until the task has ended.
-type taskSubject struct {
-	id     string
-	listed bool
-}
+// taskSubject is a task. It reads Show until the task has ended.
+type taskSubject struct{ id string }
 
 func (s *taskSubject) word() string { return rex.Task }
 
@@ -124,22 +126,7 @@ func (s *taskSubject) read(ctx context.Context, c *client) reading {
 		r.head = t.head(s.id)
 		r.done = t.ended()
 	}
-	if !s.listed {
-		if r.snap, r.listErr = c.lists(ctx, time.Now()); r.listErr == nil {
-			s.listed = true
-		}
-	}
-	r.done = r.done && (s.listed || r.gone)
 	return r
-}
-
-func (s *taskSubject) line(snap *snapshot) (line, bool) {
-	for _, l := range snap.lines(nil) {
-		if l.kind == taskLine && l.name == s.id {
-			return l, true
-		}
-	}
-	return line{}, false
 }
 
 func (t *taskShow) head(id string) *headText {
@@ -289,24 +276,19 @@ func (hostSubject) line(snap *snapshot) (line, bool) {
 	return lines[len(lines)-1], true
 }
 
-// objView is the view of a subject: a few lines about it above the stream of
+// objView is the view of a subject: a few lines about it above the tree of
 // its spans.
 type objView struct {
-	*streamPane
 	cancel context.CancelFunc
+	ctx    context.Context
+	c      *client
+	app    *tview.Application
 	// every is the time between two reads, as in view.
 	every time.Duration
 	sub   subject
+	tv    *traceView
 	head  *tview.TextView
 	root  *tview.Flex
-	// leave is what Esc does at the stream, or nil when Esc does nothing
-	// there.
-	leave func()
-	// nav opens the trace of a span.
-	nav *nav
-	// status is the line of status, and note what o did not do, or empty.
-	status *tview.TextView
-	note   string
 
 	// The fields below are read and written on the application's goroutine
 	// alone.
@@ -316,231 +298,126 @@ type objView struct {
 	// small says that the upper part is its one line, and sized that layout
 	// has set it.
 	small, sized bool
-	// started says that the stream has a path, and reader is the read
-	// service that the stream follows.
-	started bool
-	reader  string
 }
 
 // newObjView makes the view of sub, which reads c. It shows nothing until
 // start.
 func newObjView(ctx context.Context, app *tview.Application, c *client, nav *nav, sub subject, leave func()) *objView {
 	ctx, cancel := context.WithCancel(ctx)
-	tv := &objView{streamPane: newStreamPane(ctx, app, c), cancel: cancel, every: pollEvery, sub: sub, leave: leave, nav: nav, text: sub.first()}
-	tv.head = tview.NewTextView().SetDynamicColors(false).SetRegions(false).SetWrap(false)
-	tv.head.SetTitle(" " + sub.word() + " ")
-	tv.status = tview.NewTextView().SetDynamicColors(false).SetRegions(false).SetWrap(false)
-	tv.fillStatus()
-	tv.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(tv.head, 1, 0, false).AddItem(tv.right, 0, 1, true).AddItem(tv.status, 1, 0, false)
-	tv.layout(smallRows)
-	return tv
-}
-
-// fillStatus writes the line of status: what o did not do first, and the
-// socket last.
-func (tv *objView) fillStatus() {
-	esc := "Esc closes the detail of a span"
-	if tv.leave != nil {
-		esc = "Esc closes the detail of a span, and else goes back to the view before"
-	}
-	verb := "sealab view task"
-	if tv.sub.word() != rex.Task {
-		verb = "sealab view realm"
-	}
-	keys := verb + "  q quits, Enter or a double click shows a span, o opens its trace, " + esc
-	if tv.note != "" {
-		keys = verb + "  " + tv.note + "  ·  q quits, o opens its trace, " + esc
-	}
-	tv.status.SetText(cell(keys+"  ·  "+tv.c.socket, 1024))
-}
-
-// say shows text in the line of status, or clears it when text is empty.
-func (tv *objView) say(text string) {
-	tv.note = text
-	tv.fillStatus()
+	tv := newTraceView(ctx, app, c, nav, rex.View{}, leave)
+	newObjTree(tv, sub)
+	o := &objView{ctx: ctx, cancel: cancel, c: c, app: app, every: pollEvery, sub: sub, tv: tv, text: sub.first()}
+	o.head = tview.NewTextView().SetDynamicColors(false).SetRegions(false).SetWrap(false)
+	o.head.SetTitle(" " + sub.word() + " ")
+	o.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(o.head, 1, 0, false).AddItem(tv.tree, 0, 1, true).AddItem(tv.status, 1, 0, false)
+	o.layout(smallRows)
+	return o
 }
 
 // frame is the view as a view of the screen.
-func (tv *objView) frame() *frame {
-	return &frame{root: tv.root, focus: func() tview.Primitive { return tv.stream }, key: tv.key, layout: tv.layout, start: tv.start, stop: tv.stop}
+func (o *objView) frame() *frame {
+	return &frame{root: o.root, focus: func() tview.Primitive { return o.tv.tree }, key: o.tv.key, layout: o.layout, start: o.start, stop: o.cancel}
 }
 
-// openTrace opens the trace of the span that the detail shows, or else of
-// the selected line of the stream.
-func (tv *objView) openTrace() {
-	var l spanLine
-	if page, _ := tv.right.GetFrontPage(); page == "detail" {
-		i, ok := tv.indexOf(tv.shown)
-		if !ok {
-			tv.say("the span has left the stream: o opens the trace of a span in the stream")
-			return
-		}
-		l = tv.lines[i]
-	} else {
-		row, _ := tv.stream.GetSelection()
-		i := row - 1 - tv.dropped
-		if row < 1 || i < 0 || i >= len(tv.lines) {
-			return
-		}
-		l = tv.lines[i]
-	}
-	target, why := l.traceView()
-	if why != "" {
-		tv.say(why)
-		return
-	}
-	tv.nav.open(target, tv.say)
+// start starts the reads.
+func (o *objView) start() {
+	go o.poll()
+	o.tv.traceData.start()
 }
 
-// traceView returns the view that opens the trace of the span of the line,
-// or why the line opens none. The ids are a sender's text: only ids of the
-// form that "sealab view trace" takes go on.
-func (l spanLine) traceView() (rex.View, string) {
-	switch {
-	case l.detail == "":
-		return rex.View{}, "this line is no span: o opens the trace of a span"
-	case !rex.IsTraceID(l.traceID) || !rex.IsSpanID(l.spanID):
-		return rex.View{}, "this span has no trace id of 32 and span id of 16 hexadecimal digits: o opens no trace"
-	}
-	return rex.View{Kind: rex.Trace, ID: strings.ToLower(l.traceID), Span: strings.ToLower(l.spanID)}, ""
-}
-
-// start starts the reads and the stream.
-func (tv *objView) start() {
-	go tv.flush(tv.ctx)
-	go tv.poll()
-}
-
-// stop ends what start started.
-func (tv *objView) stop() { tv.cancel() }
-
-// poll reads the subject each tv.every, until the read says that it is
-// done, or ctx ends.
-func (tv *objView) poll() {
+// poll reads the subject each o.every, until the read says that it is done,
+// or ctx ends.
+func (o *objView) poll() {
 	for {
-		r := tv.sub.read(tv.ctx, tv.c)
-		if tv.ctx.Err() != nil {
+		r := o.sub.read(o.ctx, o.c)
+		if o.ctx.Err() != nil {
 			return
 		}
-		tv.queue(func() { tv.update(r) })
+		queueOf(o.ctx, o.app.QueueUpdateDraw, func() { o.update(r) })
 		if r.done {
 			return
 		}
 		select {
-		case <-tv.ctx.Done():
+		case <-o.ctx.Done():
 			return
-		case <-time.After(tv.every):
+		case <-time.After(o.every):
 		}
 	}
 }
 
 // update shows a reading. A read that failed keeps what the view showed, and
 // says the error.
-func (tv *objView) update(r reading) {
+func (o *objView) update(r reading) {
 	err := r.err
 	if err == nil {
 		err = r.listErr
 	}
 	switch {
 	case r.gone:
-		tv.removed = true
+		o.removed = true
 	case err != nil:
-		tv.err = err.Error()
+		o.err = err.Error()
 	default:
-		tv.err = ""
+		o.err = ""
 	}
 	if r.head != nil {
-		tv.text = *r.head
+		o.text = *r.head
 	}
 	switch {
-	case r.snap != nil:
-		tv.listed(r.snap)
-	case r.listErr != nil && !tv.started:
-		tv.setState("no stream: the view cannot read the lists: " + r.listErr.Error())
+	case r.snap != nil && o.tv.rs != nil:
+		o.tv.listed(r.snap)
+	case r.listErr != nil && o.tv.rs != nil && !o.tv.rs.following:
+		o.tv.say("no spans: the view cannot read the lists: " + r.listErr.Error())
 	}
-	tv.fillHead()
-}
-
-// listed takes the lists: it starts the stream of the subject's path, and
-// starts it again for a new read service. A task that started since keeps
-// its place in the stream, and gets its label.
-func (tv *objView) listed(snap *snapshot) {
-	tv.setLabels(snap)
-	l, ok := tv.sub.line(snap)
-	if !ok {
-		l.noPath = "the lists do not hold this " + tv.sub.word()
-	}
-	if !tv.started || snap.reader != tv.reader || l.path != tv.following {
-		tv.started, tv.reader = true, snap.reader
-		tv.follow(l.path, l.noPath, " stream of "+cell(l.title(), maxTitle)+" ", snap)
-	}
+	o.fillHead()
 }
 
 // fillHead writes the upper part: the lines of the subject, and then what
 // went wrong. A small pane has one line, with what went wrong after the id.
-func (tv *objView) fillHead() {
+func (o *objView) fillHead() {
 	var note [2]string
 	var short string
 	switch {
-	case tv.removed:
-		note = [2]string{"removed", "the " + tv.sub.word() + " is removed; the view keeps what it showed and reads it no more"}
+	case o.removed:
+		note = [2]string{"removed", "the " + o.sub.word() + " is removed; the view keeps what it showed and reads it no more"}
 		short = "removed"
-	case tv.err != "":
-		note = [2]string{"failed", "the last read failed: " + tv.err}
-		short = "read failed: " + tv.err
+	case o.err != "":
+		note = [2]string{"failed", "the last read failed: " + o.err}
+		short = "read failed: " + o.err
 	}
-	if tv.small {
-		parts := tv.text.short[:1:1]
+	if o.small {
+		parts := o.text.short[:1:1]
 		if short != "" {
 			parts = append(parts, short)
 		}
-		parts = append(parts, tv.text.short[1:]...)
-		tv.head.SetText(cell(strings.Join(parts, "  "), 1024))
+		parts = append(parts, o.text.short[1:]...)
+		o.head.SetText(cell(strings.Join(parts, "  "), 1024))
 		return
 	}
 	var b strings.Builder
 	line := func(name, value string) { fmt.Fprintf(&b, "%-8s%s\n", name, cell(value, 200)) }
-	for _, r := range tv.text.rows {
+	for _, r := range o.text.rows {
 		line(r[0], r[1])
 	}
 	if note[0] != "" {
 		line(note[0], note[1])
 	}
-	tv.head.SetText(b.String())
+	o.head.SetText(b.String())
 }
 
 // layout sizes the upper part for a screen of height rows: its lines and
 // its border, or in a screen below smallRows one line with no border.
-func (tv *objView) layout(height int) {
-	if small := height < smallRows; small != tv.small || !tv.sized {
-		tv.small, tv.sized = small, true
-		tv.head.SetBorder(!small)
-		tv.fillHead()
+func (o *objView) layout(height int) {
+	if small := height < smallRows; small != o.small || !o.sized {
+		o.small, o.sized = small, true
+		o.head.SetBorder(!small)
+		o.fillHead()
 	}
 	rows := 1
-	if !tv.small {
-		rows = strings.Count(tv.head.GetText(false), "\n") + 2
+	if !o.small {
+		rows = strings.Count(o.head.GetText(false), "\n") + 2
 	}
-	tv.root.ResizeItem(tv.head, rows, 0)
-}
-
-// key acts on the keys that hold for the whole screen, and passes the
-// others to the pane that has the focus.
-func (tv *objView) key(ev *tcell.EventKey) *tcell.EventKey {
-	switch {
-	case ev.Key() == tcell.KeyRune && ev.Rune() == 'q':
-		tv.app.Stop()
-	case ev.Key() == tcell.KeyRune && ev.Rune() == 'o':
-		tv.openTrace()
-	case ev.Key() == tcell.KeyEscape:
-		if !tv.closeDetail() && tv.leave != nil {
-			tv.leave()
-		}
-	case tv.detailKey(ev):
-	default:
-		return ev
-	}
-	return nil
+	o.root.ResizeItem(o.head, rows, 0)
 }
 
 // RunView shows the view of v on screen until the user ends it, with q or

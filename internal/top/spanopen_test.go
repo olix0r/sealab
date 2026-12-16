@@ -285,13 +285,13 @@ func TestTheStatusNamesEscWithWhatItDoes(t *testing.T) {
 	h := traceHost(driverTrace())
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
 	wait(t, sim, "sealab view trace", "Esc folds")
-	screenLacks(t, sim, "Esc goes back")
+	screenLacks(t, sim, "Esc back")
 	th := teamHost()
 	th.show = running
 	sim, _ = viewScreen(t, serveHost(t, th), rex.View{Kind: rex.Task, ID: "tttt0004"})
-	wait(t, sim, "sealab view task", "Esc closes the detail of a span")
-	screenLacks(t, sim, "Esc goes back")
+	wait(t, sim, "sealab view task", "Esc folds")
+	screenLacks(t, sim, "Esc back")
 	sim, _ = viewScreen(t, serveHost(t, teamHost()), rex.View{Kind: rex.Host})
-	wait(t, sim, "sealab view realm", "Esc closes the detail of a span")
-	screenLacks(t, sim, "Esc goes back")
+	wait(t, sim, "sealab view realm", "Esc folds")
+	screenLacks(t, sim, "Esc back")
 }

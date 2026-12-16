@@ -9,7 +9,6 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 
-	"sealab/internal/rex"
 	"sealab/internal/rex/rextest"
 	"sealab/internal/telemetry/otlp"
 	"sealab/internal/telemetry/readapi"
@@ -109,62 +108,6 @@ func TestAtMostEightFollowsRunAtOnce(t *testing.T) {
 	}
 }
 
-// o on a span in the stream opens its trace with that span selected, with
-// the whole arguments of rex.
-func TestOOnASpanOpensItsTraceInANewPane(t *testing.T) {
-	h := teamHost()
-	h.byPath = nil
-	s := rextest.New(t, "")
-	socket := serveHost(t, h)
-	sim, _ := sizedView(t, socket, rex.View{Kind: rex.Host}, 140, 30, WithRex(stubRex(t, s, socket)))
-	wait(t, sim, "stream of TOTAL")
-	h.feed <- exportLine("/rrrr0003/tttt0004", otlpSpan(traceID, sid(3), "first"), otlpSpan(traceID, sid(4), "second"))
-	wait(t, sim, "second")
-	clickOn(t, sim, "second")
-	rune_(sim, 'o')
-	waitFor(t, "the call", func() bool { return len(s.Calls()) == 1 })
-	want := openView(socket, "below", ownBlock, rex.View{Kind: rex.Trace, ID: traceID, Span: sid(4)})
-	if got := s.Calls()[0]; !reflect.DeepEqual(got, want) {
-		t.Errorf("rex got\n%q\nwant\n%q", got, want)
-	}
-	// In the detail, o does the same, and a second open gives the focus.
-	key(sim, tcell.KeyEnter, 0)
-	wait(t, sim, "span 2 of 2")
-	rune_(sim, 'o')
-	waitFor(t, "the second call", func() bool { return len(s.Calls()) == 2 })
-	if got, want := s.Calls()[1], []string{"block", "focus", pane(1)}; !reflect.DeepEqual(got, want) {
-		t.Errorf("rex got\n%q\nwant\n%q", got, want)
-	}
-}
-
-// A trace id that is no id reaches no argument of rex, and the status says why.
-func TestATraceIdOfASenderReachesNoArgumentOfRex(t *testing.T) {
-	h := teamHost()
-	s := rextest.New(t, "")
-	socket := serveHost(t, h)
-	sim, _ := sizedView(t, socket, rex.View{Kind: rex.Host}, 160, 30, WithRex(stubRex(t, s, socket)))
-	wait(t, sim, "stream of TOTAL")
-	h.feed <- exportLine("/rrrr0003/tttt0004",
-		otlpSpan("--x", sid(3), "option"),
-		otlpSpan(traceID[:31], sid(4), "short"),
-		otlpSpan(traceID, sid(5)[:15], "shortspan"),
-		otlpSpan(strings.Repeat("0", 32), sid(6), "zeros"))
-	wait(t, sim, "zeros")
-	for _, name := range []string{"option", "short", "shortspan", "zeros"} {
-		clickOn(t, sim, name)
-		rune_(sim, 'o')
-		wait(t, sim, "o opens no trace")
-	}
-	// A line that is no span says so.
-	h.mu.Lock()
-	close(h.feed)
-	h.mu.Unlock()
-	time.Sleep(200 * time.Millisecond)
-	if n := len(s.Calls()); n != 0 {
-		t.Errorf("rex got %d calls: %q", n, s.Calls())
-	}
-}
-
 // o on the line of a task in a trace opens the view of that task in a new
 // pane; on another line it opens nothing and the status says why.
 func TestOOnATaskInATraceOpensTheTask(t *testing.T) {
@@ -189,38 +132,6 @@ func TestOOnATaskInATraceOpensTheTask(t *testing.T) {
 	if n := len(s.Calls()); n != 1 {
 		t.Errorf("rex got %d calls", n)
 	}
-}
-
-// With no Rex: the tree, a view of a task, its trace from a span of its
-// stream, the view of a task from there, and Esc three times gives each
-// view back as it was.
-func TestWithNoRexTheViewsGoDeepAndEscGivesEachBack(t *testing.T) {
-	h := traceHost(driverTrace())
-	h.show = running
-	h.byPath = map[string][]string{dPath: {exportLine(dPath, otlpSpan(traceID, sid(3), "session"))}}
-	socket := serveHost(t, h)
-	sim, _ := screen(t, socket)
-	wait(t, sim, "d driver-earlyanswer")
-	clickOn(t, sim, "d driver-earlyanswer")
-	rune_(sim, 'o')
-	wait(t, sim, "stream of d driver-earlyanswer")
-	wait(t, sim, "session")
-	rune_(sim, 'o')
-	wait(t, sim, "trace "+traceID)
-	selected(t, sim, "session")
-	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "sealab.task worker")
-	rune_(sim, 'o')
-	wait(t, sim, "stream of w1 worker")
-	key(sim, tcell.KeyEscape, 0)
-	wait(t, sim, "trace "+traceID)
-	selected(t, sim, "sealab.task worker")
-	key(sim, tcell.KeyEscape, 0)
-	wait(t, sim, "stream of d driver-earlyanswer")
-	selected(t, sim, "session")
-	key(sim, tcell.KeyEscape, 0)
-	wait(t, sim, "realms and tasks")
-	selected(t, sim, "d driver-earlyanswer")
 }
 
 // A task that the lists no longer hold has the attributes of its spans from

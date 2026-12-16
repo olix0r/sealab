@@ -5,15 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/rivo/tview"
 
+	"sealab/internal/rex"
 	"sealab/internal/telemetry/readapi"
 )
 
@@ -39,6 +40,28 @@ type traceData struct {
 	more       func() bool
 	// idle says that more found nothing to wait for.
 	idle atomic.Bool
+	// plan, when it is not nil, says for a read of the lists the path of the
+	// calls of Trace and the traces to read; the view of a trace reads its own,
+	// at no path. accept says that a trace is one whose attributes the view
+	// keeps, and onTraces takes the traces that an export of a task names.
+	// hides is the tree's.
+	plan     func(*snapshot) (path string, ids []string, err error)
+	accept   func(trace string) bool
+	onTraces func(ids []string)
+	hides    func(*tspan) bool
+	// nudge wakes the poll that waits: a trace came that it has not read.
+	nudge chan struct{}
+	// onTick runs on each tick of flush, off the application's goroutine.
+	onTick func()
+	// noPoll says that the view reads its traces another way. path is the
+	// path of the last read of Trace.
+	noPoll bool
+	path   string
+	// found holds the traces that an export of the task's path named, and
+	// lastPath the path that the lists last gave. The poll reads both.
+	foundMu  sync.Mutex
+	found    []string
+	lastPath string
 
 	// The fields below are read and written on the application's goroutine
 	// alone, but dirty.
@@ -71,14 +94,18 @@ type traceData struct {
 
 func newTraceData(ctx context.Context, app *tview.Application, c *client, id string) *traceData {
 	ctx, cancel := context.WithCancel(ctx)
-	return &traceData{ctx: ctx, cancel: cancel, app: app, c: c, every: pollEvery, id: id,
+	d := &traceData{ctx: ctx, cancel: cancel, app: app, c: c, every: pollEvery, id: id, nudge: make(chan struct{}, 1),
 		attrs: map[spanKey]attrInfo{}, missing: map[spanKey]bool{}, follows: map[string]*followState{}, sem: make(chan struct{}, maxFollows)}
+	d.accept = func(trace string) bool { return strings.EqualFold(trace, d.id) }
+	return d
 }
 
 // start starts the reads.
 func (d *traceData) start() {
 	go d.flush()
-	go d.poll()
+	if !d.noPoll {
+		go d.poll()
+	}
 }
 
 // take takes a read, and says whether it gave a tree and whether that is the
@@ -91,7 +118,11 @@ func (d *traceData) take(r traceRead) (first, ok bool) {
 	d.err = ""
 	d.reader = r.snap.reader
 	d.takeLists(r.snap)
-	d.tr, d.count, d.cut, d.at = buildForest([]tracePart{{d.id, r.spans}}), len(r.spans), r.more, r.at
+	d.tr, d.count, d.cut, d.at = buildForest(r.parts), r.total(), r.more, r.at
+	if r.path != "" {
+		d.path = r.path
+	}
+	d.tr.hides = d.hides
 	first = !d.read
 	d.read = true
 	d.idle.Store(!d.more())
@@ -116,19 +147,33 @@ func (d *traceData) flush() {
 		if d.dirty.Swap(false) {
 			d.queue(d.redraw)
 		}
+		if d.onTick != nil {
+			d.onTick()
+		}
 	}
 }
 
 // traceRead is what one read gave.
 type traceRead struct {
 	snap  *snapshot
-	spans []readapi.Span
+	parts []tracePart
 	// more says that the trace has more spans than maxTraceSpans.
 	more bool
-	// got says that the read of Trace gave an answer.
-	got bool
-	err error
-	at  time.Time
+	// got says that the read of Trace gave an answer, and path is the path of
+	// its calls.
+	got  bool
+	path string
+	err  error
+	at   time.Time
+}
+
+// total is the count of the spans of the read.
+func (r traceRead) total() int {
+	n := 0
+	for _, p := range r.parts {
+		n += len(p.spans)
+	}
+	return n
 }
 
 // poll reads the lists and the trace each d.every, but while d.idle says that
@@ -146,8 +191,18 @@ func (d *traceData) poll() {
 		case <-d.ctx.Done():
 			return
 		case <-time.After(d.every):
+		case <-d.nudge:
 		}
 	}
+}
+
+// discover takes the traces that an export named, and wakes the poll when
+// one of them is new to the view.
+func (d *traceData) discover(ids []string) {
+	if d.onTraces == nil || len(ids) == 0 {
+		return
+	}
+	d.onTraces(ids)
 }
 
 // readOnce reads the lists, and then the parts of Trace until the last or
@@ -161,24 +216,51 @@ func (d *traceData) readOnce() traceRead {
 		r.err = errors.New("no service of the protocol " + readapi.Protocol + " answers at " + d.c.socket)
 		return r
 	}
-	in := readapi.TraceInput{TraceID: d.id}
+	path, ids := "", []string{d.id}
+	if d.plan != nil {
+		var err error
+		if path, ids, err = d.plan(r.snap); err != nil {
+			r.err = err
+			return r
+		}
+	}
+	r.path = path
+	room := maxTraceSpans
+	for _, id := range ids {
+		spans, more, err := d.readTrace(r.snap.reader, id, path, room)
+		if err != nil {
+			r.err = err
+			return r
+		}
+		r.parts = append(r.parts, tracePart{id, spans})
+		room -= len(spans)
+		if r.more = r.more || more; room <= 0 {
+			r.more = r.more || id != ids[len(ids)-1]
+			break
+		}
+	}
+	r.got = true
+	return r
+}
+
+// readTrace reads the parts of Trace of one trace at a path until the last,
+// or until the trace has room spans. It says that the trace has more.
+func (d *traceData) readTrace(reader, id, path string, room int) (spans []readapi.Span, more bool, err error) {
+	in := readapi.TraceInput{TraceID: id, Path: path}
 	for part := 0; ; part++ {
 		var out readapi.TraceOutput
-		if r.err = d.c.call(d.ctx, "POST", "/"+r.snap.reader+"/Trace", in, &out); r.err != nil {
-			return r
+		if err = d.c.call(d.ctx, "POST", "/"+reader+"/Trace", in, &out); err != nil {
+			return nil, false, err
 		}
-		r.spans = append(r.spans, out.Spans...)
-		if len(r.spans) > maxTraceSpans {
-			r.spans, r.more = r.spans[:maxTraceSpans], true
+		spans = append(spans, out.Spans...)
+		if len(spans) > room {
+			spans, more = spans[:room], true
 		}
-		if out.Cursor == "" || r.more {
-			r.more = r.more || out.Cursor != ""
-			r.got = true
-			return r
+		if out.Cursor == "" || more {
+			return spans, more || out.Cursor != "", nil
 		}
 		if part+1 == maxParts {
-			r.err = fmt.Errorf("/%s/Trace has more than %d parts", r.snap.reader, maxParts)
-			return r
+			return nil, false, fmt.Errorf("/%s/Trace has more than %d parts", reader, maxParts)
 		}
 		in.Cursor = out.Cursor
 	}
@@ -195,7 +277,7 @@ func (d *traceData) takeLists(snap *snapshot) {
 	}
 	for _, l := range snap.lines(nil) {
 		// The path "/" is a realm's or the host's, or the task's own at a
-		// task's socket: the view reads no stream of it.
+		// task's socket: the view reads no attributes of it.
 		switch {
 		case l.kind == taskLine && l.path != "" && l.path != "/":
 			d.taskAt[l.path] = taskInfo{l.name, l.ended(), realmOf[l.name]}
@@ -229,7 +311,7 @@ func (d *traceData) detailOf(s *tspan) string {
 		if links != nil {
 			m["links"] = links
 		}
-		text = lineOf(s.key.path, "", m).detail
+		text = detailOfSpan(s.key.path, m)
 	}
 	out := &detail{}
 	out.write(text)
@@ -250,8 +332,8 @@ func (d *traceData) detailOf(s *tspan) string {
 // want starts the read of the attributes of the spans of the path, when the
 // path is a task's and no read of it started. A path is a task's when the
 // lists hold the task or the tree holds the span of its life: a removed task
-// is in the tree alone. It never starts one for the
-// path of a realm or for "/": that stream holds every task below it.
+// is in the tree alone. It never starts one for the path of a realm or for
+// "/": the export of that path holds every task below it.
 func (d *traceData) want(path string) {
 	if _, ok := d.follows[path]; ok || d.reader == "" {
 		return
@@ -289,49 +371,15 @@ func (d *traceData) taskEnded(path string) bool {
 	return l != nil && !l.open
 }
 
-// runFollow follows the traces of the path, as the stream does: a Follow
-// that ends starts again after a wait, from the cursor of its last line. At
-// most maxFollows run at once.
+// runFollow follows the traces of the path, for the attributes of its
+// spans. At most maxFollows run at once.
 func (d *traceData) runFollow(ctx context.Context, path, reader string, e *followState) {
-	cursor, wait := "", retryFirst
-	for {
-		select {
-		case d.sem <- struct{}{}:
-		case <-ctx.Done():
-			return
-		}
-		got, began := false, time.Now()
-		// It asks no last: it needs the attributes of every span of the task.
-		err := d.c.follow(ctx, reader, path, cursor, 0, func(fl followLine) {
-			if fl.Cursor != "" {
-				cursor = fl.Cursor
-			}
-			infos := attrsOf(fl, d.id)
-			got = got || len(infos) > 0
-			alive := len(fl.Export) == 0 && !fl.Gone
-			d.queueOnly(func() { d.followed(path, e, infos, alive) })
-		})
-		<-d.sem
-		if ctx.Err() != nil {
-			return
-		}
-		if got || time.Since(began) > wait {
-			wait = retryFirst
-		}
-		what := "the stream of the attributes ended"
-		if !errors.Is(err, io.EOF) {
-			what = "the stream of the attributes failed: " + err.Error()
-		}
-		what += "; it starts again in " + wait.String()
-		d.queue(func() { d.followErr = what; d.showStatus() })
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(wait):
-		}
-		d.queue(func() { d.followErr = ""; d.showStatus() })
-		wait = min(2*wait, retryMost)
-	}
+	// It asks no last: it needs the attributes of every span of the task.
+	d.followOn(ctx, path, reader, 0, d.sem, "the stream of the attributes", func(fl followLine) {
+		infos, traces := attrsOf(fl, d.accept)
+		alive := len(fl.Export) == 0 && !fl.Gone
+		d.queueOnly(func() { d.discover(traces); d.followed(path, e, infos, alive) })
+	})
 }
 
 // followed takes what a line of Follow of the path said. A Follow of a task
@@ -384,9 +432,9 @@ func (d *traceData) finishFollows() {
 
 // attrsOf reads one line of Follow: for each span of the trace in its export,
 // the detail and the tool. The reads take any shape, as spansOf does.
-func attrsOf(l followLine, trace string) map[spanKey]attrInfo {
+func attrsOf(l followLine, accept func(trace string) bool) (map[spanKey]attrInfo, []string) {
 	if len(l.Export) == 0 {
-		return nil
+		return nil, nil
 	}
 	var export struct {
 		ResourceSpans []struct {
@@ -399,9 +447,10 @@ func attrsOf(l followLine, trace string) map[spanKey]attrInfo {
 		} `json:"resourceSpans"`
 	}
 	if json.Unmarshal(l.Export, &export) != nil {
-		return nil
+		return nil, nil
 	}
 	out := map[spanKey]attrInfo{}
+	var traces []string
 	for _, rs := range export.ResourceSpans {
 		speaker := "task"
 		for _, a := range rs.Resource.Attributes {
@@ -412,10 +461,15 @@ func attrsOf(l followLine, trace string) map[spanKey]attrInfo {
 		for _, ss := range rs.ScopeSpans {
 			for _, sp := range ss.Spans {
 				id, _ := sp["spanId"].(string)
-				if tid, _ := sp["traceId"].(string); !strings.EqualFold(tid, trace) || id == "" {
+				tid, _ := sp["traceId"].(string)
+				if id == "" || !rex.IsTraceID(strings.ToLower(tid)) {
 					continue
 				}
-				info := attrInfo{detail: lineOf(l.Path, "", sp).detail}
+				traces = append(traces, strings.ToLower(tid))
+				if !accept(tid) {
+					continue
+				}
+				info := attrInfo{detail: detailOfSpan(l.Path, sp)}
 				var command, file string
 				list, _ := sp["attributes"].([]any)
 				for _, a := range list {
@@ -434,7 +488,7 @@ func attrsOf(l followLine, trace string) map[spanKey]attrInfo {
 			}
 		}
 	}
-	return out
+	return out, traces
 }
 
 func sortedKeys(m map[string]string) []string {
@@ -448,7 +502,7 @@ func sortedKeys(m map[string]string) []string {
 
 // attrInfo is what an export of a task says of one of its spans.
 type attrInfo struct {
-	// detail is the span's whole detail, as the stream shows it, cut.
+	// detail is the span's whole detail, cut.
 	detail string
 	// tool is the value of the attribute that names the tool, and cmd what it
 	// ran: the first line of its command, or else of its file, bound to its

@@ -31,15 +31,14 @@ func viewVerbs() []*verb {
 const viewTaskHelp = `Watch one task in a terminal.
 
 The command fills the terminal with the task's id, label, realm, image, state,
-time, memory and processor time, and below them the stream of the task's spans.
-Enter and a double click show the detail of a span, Left and Right the spans
-before and after it, Esc goes back, and o opens the trace of a span. A pane of
-fewer than 24 rows shows the task as one line above the stream. The command
-ends with the status 0 at q, Ctrl-C, SIGINT, SIGTERM and SIGHUP.
-With --open, the command opens the view in a new pane of Rex, prints the id of
-the pane alone, and ends with 0. It needs no terminal, but REX_BLOCK, which a
-pane of Rex sets, and the program rex on the path, or it fails with the code
-unavailable. A task that does not exist is refused before either starts.
+time, memory and processor time, and below them the tree of its spans, each
+line with its start time. The tree opens on the lines of the task's turn and
+follows the newest line. Right unfolds a line, Left folds it, Enter opens the
+span in the view of a span, and o opens its trace. Fewer than 24 rows show the
+task as one line. The command ends with 0 at q, Ctrl-C, SIGINT, SIGTERM and
+SIGHUP. With --open, it opens a new pane of Rex, prints the id of the pane
+alone, and ends with 0; it needs REX_BLOCK, which a pane of Rex sets, and rex
+on the path, or fails with unavailable. A task that does not exist is refused.
 
 Examples:
   sealab view task helper
@@ -65,13 +64,15 @@ Options:
 const viewRealmHelp = `Watch one realm, or the host, in a terminal.
 
 The command fills the terminal with the realm's name, id, limits, memory and
-processor time, and below them the stream of the spans of the realm's path and
-below it. WHERE names the task or the realm of each span. REALM is a name or an
-id, as "sealab realm show" takes it. With no REALM, on the host's socket, it
-shows the host: its memory and processor time, and the stream of the path "/".
-At a task's socket it needs REALM. When the realm is removed, the view keeps
-what it shows, says so, and reads the realm no more; the stream goes on. The
-keys, the end, --open, --near and --json are those of "sealab view task".
+processor time, and below them one line for each trace at or below the realm's
+path, the newest last: the time, the first task of the trace, its duration and
++N for the other spans. Right on a line shows the trace as "sealab view trace"
+draws it, and Left folds it. REALM is a name or an id, as "sealab realm show"
+takes it. With no REALM, on the host's socket, it shows the host: its memory
+and processor time, and the traces of the path "/". At a task's socket it
+needs REALM. When the realm is removed, the view keeps what it shows, says so,
+and reads the realm no more. The keys, the end, --open, --near and --json are
+those of "sealab view task".
 
 Examples:
   sealab view realm team

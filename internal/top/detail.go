@@ -9,18 +9,13 @@ import (
 	"time"
 )
 
-// The bounds of the stream. A span is what its sender wrote, so each text
-// of it has a bound when its line is made, once: a cell holds no more than
-// its column shows, and a line keeps no more of its span than the bounds
-// of its detail. So 1000 lines hold at most about 32 MiB, and a cell of a
-// line holds at most 8 bytes for each of its cells on the screen, whatever
-// the length of the span's text.
+// The bounds of the detail of a span. A span is what its sender wrote, so
+// each text of it has a bound when its detail is made, once: a line keeps no
+// more of its span than these, and a text of a line holds at most 8 bytes for
+// each of its cells on the screen, whatever the length of the span's text.
 const (
-	// maxStream is the most lines that the stream holds: the oldest go
-	// first.
-	maxStream = 1000
-	// maxName and maxWhere are the most cells of a span's name and of the
-	// place of its path in the stream.
+	// maxName and maxWhere are the most cells of a span's name, and of the
+	// label and the realm of a task, on a line.
 	maxName  = 32
 	maxWhere = 24
 	// maxText is the most bytes of one text of the detail: a value, a key,
@@ -33,111 +28,17 @@ const (
 	maxDetail = 32 << 10
 )
 
-// spanLine is a line of the stream: a span of an export, or a note.
-type spanLine struct {
-	// cells are the texts of the line's cells, made once, in the order of
-	// streamHead.
-	cells [5]string
-	// detail is the text of the span's detail, or empty for a note.
-	detail string
-	// seq numbers the lines of a stream in their order, from 1: the stream
-	// sets it.
-	seq int
-	// traceID and spanID are the ids that the span states, as text: o opens
-	// the trace only when they have the form of an id.
-	traceID, spanID string
-}
-
-// streamHead names the stream's columns. A narrow pane shows the columns
-// from the left and cuts the last that it shows, so the time, the duration
-// and the mark of an error come first, then the name, which a narrow pane
-// cuts, and last the place of the span below the path of the view.
-var streamHead = [5]string{"TIME", "DURATION", "", "NAME", "WHERE"}
-
-// The places of the cells of a line of the stream.
-const (
-	timeCell = iota
-	durationCell
-	errorCell
-	nameCell
-	whereCell
-)
-
-// note returns a line of the stream that says text, which the view wrote.
-// It is short, so its column does not cut it.
-func note(text string) spanLine {
-	var l spanLine
-	l.cells[nameCell] = text
-	return l
-}
-
-// whereOf names the path of a span below base, the path of the view:
-// nothing for base itself, and else the task or the realm at the
-// path's end, by its label when labelOf gives one.
-func whereOf(base, path string, labelOf func(string) string) string {
-	if path == base {
-		return ""
-	}
-	id := path[strings.LastIndex(path, "/")+1:]
-	if label := labelOf(id); label != "" {
-		return label
-	}
-	return id
-}
-
-// spansOf returns the lines of one line of Follow: the spans of its export
-// in their order, or a note for a line that says that exports are gone. An
-// empty line, which says that the call lives, has none. An export holds
-// what its sender wrote below its resources, so the reads here take any
-// shape and keep what they cannot read as absent. For an export that the
-// view cannot read, spansOf returns a note and the reason. base and labelOf
-// name the place of each span, as whereOf does.
-func spansOf(l followLine, base string, labelOf func(string) string) ([]spanLine, string) {
-	if l.Gone {
-		return []spanLine{note("older exports are gone")}, ""
-	}
-	if len(l.Export) == 0 {
-		return nil, ""
-	}
-	var export struct {
-		ResourceSpans []struct {
-			ScopeSpans []struct {
-				Spans []map[string]any `json:"spans"`
-			} `json:"scopeSpans"`
-		} `json:"resourceSpans"`
-	}
-	if err := json.Unmarshal(l.Export, &export); err != nil {
-		return []spanLine{note("an export it cannot read")}, err.Error()
-	}
-	var out []spanLine
-	for _, rs := range export.ResourceSpans {
-		for _, ss := range rs.ScopeSpans {
-			for _, sp := range ss.Spans {
-				out = append(out, lineOf(l.Path, whereOf(base, l.Path, labelOf), sp))
-			}
-		}
-	}
-	return out, ""
-}
-
-// lineOf makes the line of a span of the path, which shows as where.
-func lineOf(path, where string, sp map[string]any) spanLine {
+// detailOfSpan writes the detail of a span of an export at the path.
+func detailOfSpan(path string, sp map[string]any) string {
 	name, _ := sp["name"].(string)
 	name = cutBytes(name, maxText)
 	start, okStart := nanos(sp["startTimeUnixNano"])
 	end, okEnd := nanos(sp["endTimeUnixNano"])
-	at, dur := "-", "open"
-	if okStart {
-		at = time.Unix(0, start).Local().Format("15:04:05.000")
-	}
+	dur := "open"
 	if okStart && okEnd && end >= start {
 		dur = time.Duration(end - start).Round(time.Millisecond).String()
 	} else if okEnd {
 		dur = "-"
-	}
-	mark := ""
-	if st, ok := sp["status"].(map[string]any); ok && isError(st["code"]) {
-		mark = "error"
 	}
 	d := &detail{}
 	d.field("name", name)
@@ -182,12 +83,7 @@ func lineOf(path, where string, sp map[string]any) spanLine {
 			d.value("  ", valueText(link["traceId"])+" "+valueText(link["spanId"]), "  ")
 		}
 	}
-	l := spanLine{detail: d.String()}
-	l.traceID, _ = sp["traceId"].(string)
-	l.spanID, _ = sp["spanId"].(string)
-	l.cells[timeCell], l.cells[durationCell], l.cells[errorCell] = at, dur, mark
-	l.cells[nameCell], l.cells[whereCell] = cell(name, maxName), cell(where, maxWhere)
-	return l
+	return d.String()
 }
 
 // detail builds the text of a span's detail, to at most maxDetail bytes.

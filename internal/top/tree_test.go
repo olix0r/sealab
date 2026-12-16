@@ -218,7 +218,7 @@ func TestATasksLineSumsTheTasksBelowItAndARealmsDoesNot(t *testing.T) {
 }
 
 // A realm whose realm above is not in the list has no path that the view
-// knows, so it takes no usage and has no stream: its calls are those of a
+// knows, so it takes no usage and has no spans: its calls are those of a
 // removed path.
 func TestARealmWithNoRealmAboveInTheListTakesNoUsage(t *testing.T) {
 	s := snap(t, `{"realms":[{"id":"rrrr0009","name":"lost/sub"}]}`, `{"tasks":[{"id":"tttt0009","realm":"lost/sub","state":"running"}]}`,

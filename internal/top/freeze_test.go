@@ -32,21 +32,21 @@ func ends(t *testing.T, sim tcell.SimulationScreen, done <-chan error) {
 }
 
 // A table with no line takes each key and click that moves a selection as
-// nothing: the stream of a view with no span, the tree before its first
-// read, and the tree under a filter that matches nothing.
+// nothing: the tree of spans of a view with no span, the tree before its
+// first read, and the tree under a filter that matches nothing.
 func TestATableWithNoLineTakesEachKey(t *testing.T) {
-	t.Run("the stream with Enter", func(t *testing.T) {
+	t.Run("the spans with Enter", func(t *testing.T) {
 		sim, done := viewScreen(t, serveHost(t, teamHost()), rex.View{Kind: rex.Host})
-		wait(t, sim, "stream of TOTAL")
+		wait(t, sim, "spans")
 		key(sim, tcell.KeyEnter, 0)
 		for _, m := range moves {
 			key(sim, m.k, m.r)
 		}
 		ends(t, sim, done)
 	})
-	t.Run("the stream with a click", func(t *testing.T) {
+	t.Run("the spans with a click", func(t *testing.T) {
 		sim, done := viewScreen(t, serveHost(t, teamHost()), rex.View{Kind: rex.Host})
-		y := rowOf(t, sim, "stream of TOTAL")
+		y := rowOf(t, sim, " spans ")
 		sim.InjectMouse(10, y+2, tcell.Button1, tcell.ModNone)
 		sim.InjectMouse(10, y+2, tcell.ButtonNone, tcell.ModNone)
 		sim.InjectMouse(10, y+1, tcell.Button1, tcell.ModNone)

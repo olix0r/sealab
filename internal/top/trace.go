@@ -20,8 +20,8 @@ import (
 // span hold.
 const MaxTraceSpans = 10000
 
-// The bounds of the view of a trace. A span is what its sender wrote, as in
-// the stream: each text of a line is cut when the line is made.
+// The bounds of the view of a trace. A span is what its sender wrote: each
+// text of a line is cut when the line is made.
 const (
 	// maxTraceSpans is the most spans that the view holds, and MaxTraceSpans
 	// says it to "sealab view span".
@@ -43,7 +43,18 @@ const (
 	ownMark, hiddenMark = "error", "(err)"
 )
 
-// traceView is the view of a trace: its spans as a tree.
+// The views that the tree of spans is. A view of a trace draws one trace, a
+// view of a task the traces of one task, with the time of each line, and a
+// view of a realm or of the host one line for each trace.
+type viewKind int
+
+const (
+	traceKind viewKind = iota
+	taskKind
+	realmKind
+)
+
+// traceView is the tree of spans of a view.
 type traceView struct {
 	*traceData
 	nav *nav
@@ -71,12 +82,25 @@ type traceView struct {
 	// a line has the bar of its time.
 	openWhat string
 	bars     bool
+	// kind is the view, and word its name in the line of status.
+	kind viewKind
+	word string
+	// follow says that the selection of the last line moves to the new last
+	// line when data comes. starting says that the view has not shown a line
+	// yet, so that a view that would start with one line unfolds it.
+	follow, starting bool
+	// times holds the time that each line starts with, or nil.
+	times []string
+	// rs is the state of a view of a realm.
+	rs *realmState
+	// more is what the line of status says after the keys.
+	statusMore func() []string
 }
 
 // newTraceView makes the view of the trace that target names. It shows
 // nothing until start. Esc calls leave at the tree, when leave is not nil.
 func newTraceView(ctx context.Context, app *tview.Application, c *client, n *nav, target rex.View, leave func()) *traceView {
-	tv := &traceView{traceData: newTraceData(ctx, app, c, strings.ToLower(target.ID)), nav: n, seek: strings.ToLower(target.Span), leave: leave, unfold: map[spanKey]bool{}, dedup: true, openWhat: "opens task", bars: true}
+	tv := &traceView{traceData: newTraceData(ctx, app, c, strings.ToLower(target.ID)), nav: n, seek: strings.ToLower(target.Span), leave: leave, unfold: map[spanKey]bool{}, dedup: true, openWhat: "opens task", bars: true, word: "view trace"}
 	tv.update, tv.redraw, tv.showStatus, tv.more = tv.take1, tv.rebuild, tv.fillStatus, tv.anyOpen
 	tv.tree = &fitTable{Table: tview.NewTable().SetSelectedStyle(selectedStyle).SetSelectable(false, false), fit: func(int) { tv.fillTree() }}
 	tv.tree.SetBorder(true).SetTitle(" trace " + tv.id + " ")
@@ -86,7 +110,7 @@ func newTraceView(ctx context.Context, app *tview.Application, c *client, n *nav
 		}
 	})
 	tv.tree.SetSelectedFunc(func(row, _ int) { tv.openLine(row) })
-	// As in the stream, the second of two quick clicks on two lines selects
+	// The second of two quick clicks on two lines selects
 	// its line and opens nothing.
 	tv.tree.double = func(row int) {
 		if selected, _ := tv.tree.GetSelection(); row != selected {
@@ -117,8 +141,52 @@ func (tv *traceView) take1(r traceRead) {
 	if first && tv.seek != "" {
 		tv.seekSpan()
 	}
-	tv.rebuild()
+	if tv.kind == taskKind {
+		tv.want(tv.path)
+	}
+	tv.refresh()
+	tv.openOne()
 	tv.finishFollows()
+}
+
+// openOne unfolds the line of a view that would start with one line, and
+// then the only line below it, and so on, until a line has more than one line
+// below it or nothing. An agent's task so opens on the lines of its turn.
+func (tv *traceView) openOne() {
+	if !tv.starting || len(tv.lines) == 0 {
+		return
+	}
+	if len(tv.lines) == 1 {
+		for cur := tv.lines[0]; cur.hidden > 0; {
+			tv.unfoldSpan(cur.s)
+			tv.lines = tv.tr.lines(tv.unfold)
+			below := tv.below(cur.s)
+			if len(below) != 1 {
+				break
+			}
+			cur = below[0]
+		}
+	}
+	tv.starting = false
+	if tv.follow {
+		tv.picked, tv.hasPick = tv.lines[len(tv.lines)-1].s.key, true
+	}
+	tv.rebuild()
+}
+
+// below returns the lines directly below the line of s on the screen.
+func (tv *traceView) below(s *tspan) []tline {
+	var out []tline
+	for i, l := range tv.lines {
+		if l.s == s {
+			for _, k := range tv.lines[i+1:] {
+				if k.up == i {
+					out = append(out, k)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // anyOpen says that a span of the trace is open: such a trace changes.
@@ -162,14 +230,24 @@ func (tv *traceView) unfoldSpan(s *tspan) {
 // rebuild writes the tree again from the lists and the spans. The selection
 // stays on its span: when a fold hides that span, as when a tool comes below
 // its turn, the lines above it unfold.
-func (tv *traceView) rebuild() {
+func (tv *traceView) rebuild() { tv.rebuildAt(false) }
+
+// refresh is rebuild for data that came: a selection on the last line moves
+// to the new last line, in a view that follows.
+func (tv *traceView) refresh() { tv.rebuildAt(tv.follow) }
+
+func (tv *traceView) rebuildAt(follow bool) {
 	if tv.tr == nil {
 		return
 	}
+	atEnd := follow && (!tv.hasPick || len(tv.lines) == 0 || tv.lines[len(tv.lines)-1].s.key == tv.picked)
 	tv.lines = tv.tr.lines(tv.unfold)
 	if s, ok := tv.tr.byKey[tv.picked]; ok && tv.hasPick && tv.indexOfKey(s.key) < 0 {
 		tv.reveal(s)
 		tv.lines = tv.tr.lines(tv.unfold)
+	}
+	if atEnd && len(tv.lines) > 0 {
+		tv.picked, tv.hasPick = tv.lines[len(tv.lines)-1].s.key, true
 	}
 	tv.fillTree()
 	tv.fillStatus()
@@ -221,7 +299,7 @@ func (tv *traceView) fillTree() {
 	tv.filling = true
 	defer func() { tv.filling = false }()
 	tv.tree.Clear()
-	tv.realms = tv.realmsOf()
+	tv.realms, tv.times = tv.realmsOf(), tv.timesOf()
 	// A Table keeps its end in sight after any draw that has room to spare:
 	// SetOffset keeps the offset, as the tree of the realms does.
 	tv.tree.SetOffset(tv.tree.GetOffset())
@@ -265,6 +343,9 @@ func (tv *traceView) layoutOf(width int) cols {
 // column but the realm was dropped.
 func (tv *traceView) layoutAt(width, step int) (out cols, whole bool) {
 	var c cols
+	if len(tv.times) > 0 {
+		width -= uniseg.StringWidth(tv.times[0]) + 1
+	}
 	for i, l := range tv.lines {
 		c.name = max(c.name, uniseg.StringWidth(tv.partsOf(i).text(step)))
 		c.dur = max(c.dur, uniseg.StringWidth(tv.durOf(l.s)))
@@ -294,7 +375,7 @@ func (tv *traceView) layoutAt(width, step int) (out cols, whole bool) {
 		used += 1 + step.w
 		step.set(step.w)
 	}
-	if bar := width - used - 1; bar >= minBar {
+	if bar := width - used - 1; bar >= minBar && tv.bars {
 		out.bar = bar
 	}
 	return out, out.bar > 0 || !tv.bars
@@ -431,7 +512,35 @@ func (tv *traceView) textOf(i int, c cols, t0, t1 time.Time) string {
 		}
 		parts = append(parts, pad(hid, c.hid, true))
 	}
+	if len(tv.times) > 0 {
+		parts = append([]string{tv.times[i]}, parts...)
+	}
 	return strings.Join(parts, " ")
+}
+
+// timesOf returns the time that each line starts with, in local time, or nil
+// for a view of a trace. A view of a task has the seconds. A view of a realm
+// has the minutes, and the day too when a line is of another day than today.
+func (tv *traceView) timesOf() []string {
+	layout := "15:04:05"
+	switch tv.kind {
+	case traceKind:
+		return nil
+	case realmKind:
+		layout = "15:04"
+		today := time.Now().Format("01-02")
+		for _, l := range tv.lines {
+			if l.s.start.Local().Format("01-02") != today {
+				layout = "01-02 15:04"
+				break
+			}
+		}
+	}
+	out := make([]string, len(tv.lines))
+	for i, l := range tv.lines {
+		out[i] = l.s.start.Local().Format(layout)
+	}
+	return out
 }
 
 // barOf draws the time of a span within the time of the trace in w cells,
@@ -468,7 +577,11 @@ func (tv *traceView) fillStatus() {
 		esc = "Esc back"
 	}
 	parts = append(parts, "q quits, Right unfolds, Left folds, Enter shows span, o "+tv.openWhat+", "+esc)
+	if tv.statusMore != nil {
+		parts = append(parts, tv.statusMore()...)
+	}
 	switch {
+	case tv.kind == realmKind:
 	case tv.cut:
 		parts = append(parts, fmt.Sprintf("%d spans: the trace has more, and the view holds the first %d", tv.count, maxTraceSpans))
 	case tv.read && tv.count == 1:
@@ -477,7 +590,7 @@ func (tv *traceView) fillStatus() {
 		parts = append(parts, fmt.Sprintf("%d spans", tv.count))
 	}
 	parts = append(parts, tv.c.socket)
-	tv.status.SetText(cell("sealab view trace  "+strings.Join(parts, "  ·  "), 1024))
+	tv.status.SetText(cell("sealab "+tv.word+"  "+strings.Join(parts, "  ·  "), 1024))
 }
 
 // say shows text in the line of status, or clears it when text is empty.
@@ -498,8 +611,10 @@ func (tv *traceView) key(ev *tcell.EventKey) *tcell.EventKey {
 		} else {
 			tv.back()
 		}
-	case ev.Key() == tcell.KeyRune && ev.Rune() == 'o':
+	case ev.Key() == tcell.KeyRune && ev.Rune() == 'o' && tv.kind == traceKind:
 		tv.openTask()
+	case ev.Key() == tcell.KeyRune && ev.Rune() == 'o':
+		tv.openTrace()
 	case ev.Key() == tcell.KeyRight:
 		tv.unfoldPicked()
 	case ev.Key() == tcell.KeyLeft:
@@ -523,6 +638,9 @@ func (tv *traceView) unfoldPicked() {
 	if !ok || tv.unfold[tv.lines[i].s.key] || tv.lines[i].hidden == 0 {
 		return
 	}
+	if tv.rs != nil && tv.rs.unfoldEntry(tv, tv.lines[i].s) {
+		return
+	}
 	tv.unfoldSpan(tv.lines[i].s)
 	tv.rebuild()
 }
@@ -539,6 +657,7 @@ func (tv *traceView) foldPicked() {
 	case tv.unfold[l.s.key]:
 		delete(tv.unfold, l.s.key)
 		tv.rebuild()
+	case tv.rs != nil && tv.rs.foldEntry(tv, l.s):
 	case l.up >= 0:
 		tv.tree.Select(l.up, 0)
 	}
@@ -556,6 +675,8 @@ func (tv *traceView) back() {
 	switch {
 	case tv.unfold[l.s.key]:
 		delete(tv.unfold, l.s.key)
+	case tv.rs != nil && tv.rs.foldEntry(tv, l.s):
+		return
 	case l.up >= 0:
 		above := tv.lines[l.up].s.key
 		tv.picked, tv.hasPick = above, true
@@ -597,4 +718,20 @@ func (tv *traceView) openTask() {
 	default:
 		tv.nav.open(rex.View{Kind: rex.Task, ID: id}, tv.say)
 	}
+}
+
+// openTrace opens the trace of the selected line at its span, in a new pane
+// of Rex or in place of the view.
+func (tv *traceView) openTrace() {
+	i, ok := tv.current()
+	if !ok {
+		return
+	}
+	s := tv.lines[i].s
+	id := strings.ToLower(s.key.id)
+	if !rex.IsTraceID(s.trace) || !rex.IsSpanID(id) {
+		tv.say("this span has no trace id of 32 and span id of 16 hexadecimal digits: o opens no trace")
+		return
+	}
+	tv.nav.open(rex.View{Kind: rex.Trace, ID: s.trace, Span: id}, tv.say)
 }

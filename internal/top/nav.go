@@ -146,6 +146,20 @@ func (n *nav) pop() {
 	n.app.SetRoot(cur.root, true).SetFocus(cur.saved)
 }
 
+// queueOf runs f on the application's goroutine by q, and returns when f is
+// queued or ctx has ended.
+func queueOf(ctx context.Context, q func(func()) *tview.Application, f func()) {
+	done := make(chan struct{})
+	go func() {
+		q(f)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
 // maxWaiting is the most opens that wait for a call of rex that is under
 // way.
 const maxWaiting = 8
