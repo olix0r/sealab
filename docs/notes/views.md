@@ -29,7 +29,7 @@ The rest is proposed.
 | `sealab view trace TRACE` | the spans of one trace, as a tree with their times ("The view of a trace") | the view of the span; `o` on a task: `view task` |
 | `sealab view span TRACE SPAN` | all that one span says ("The view of a span") | `o`: the trace at this span |
 | `sealab view output TASK` | what the task prints ("The view of an output") | nothing; `l`: its log |
-| `sealab view usage [REALM]` | the calls and the tokens, by model | nothing |
+| `sealab view usage [REALM]` | the calls and the tokens, by model and by time ("The view of the usage") | nothing |
 
 `TASK` and `REALM` are an id or a name, as the other nouns take them, and `--realm` has its usual meaning.
 
@@ -127,6 +127,30 @@ So the view is the place to read a report, more than a stream to watch.
 - **A report shows from its first line, and a stream from its last.** Text that comes after the first text moves the view to the end, until the person scrolls.
 - **It is safe to open.** The text is that of another program, so the view leaves out each escape sequence.
 - **It has no rows.** `sealab task output` gives an agent the same text.
+
+## The view of the usage
+
+The tree of `sealab top` says what each line spent. This view says which model spent it, and when.
+
+```
+╔═ usage  host  24 h ═════════════════════════════════════════╗
+║MODEL                 CALLS       IN  CACHED    OUT          ║
+║claude-sonnet-5-5      2088   210.2M     96%   1.6M          ║
+║claude-opus-5-5        2592   206.9M     96%   1.4M          ║
+║                                                             ║
+║OUT by hour   ▁▇█▄▃▄▂▂▂▃▄▃▃         ▁▁                       ║
+║              16    20    00    04    08    12               ║
+╚═════════════════════════════════════════════════════════════╝
+ q Quit  ←→ Window                              4680 calls
+```
+
+- **It counts a realm, a task or the host, with all that is below it.** `u` opens it from the line of each in the tree.
+- **Left and Right change the window:** one hour, 24 hours, and all that the store holds. The bars are then of 5 minutes, of an hour and of a day.
+- **IN is the whole input, and CACHED the part of it that a cache gave.** A part that falls says that an agent pays again for a context that it had.
+- **It shows no price.** The store holds none, and a list of prices in sealab would go out of date.
+- **`--json` gives the same rows and bars,** for an agent that answers what a team cost.
+
+On one host, `Usage` took 5 ms for a window, and 34 ms for 24 windows of one hour.
 
 ## One tree in each view
 
