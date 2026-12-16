@@ -3,8 +3,8 @@
 This note proposes the noun `view`: one command for each view of the telemetry, the realms and the tasks.
 A person, a program and a click in another view all open a view by the same command line.
 Inside Rex, a view opens another in a new pane.
-`sealab view task`, `sealab view realm`, `sealab view trace`, `--open`, `--near`, the tree of `sealab top`, and `sealab skill view` without its last point are built: `docs/reference/telemetry.md`, "The view of a host" and the three sections after it, says what they do.
-The rest is proposed, and "One tree in each view" replaces the stream that the built views have.
+`sealab view task`, `sealab view realm`, `sealab view trace`, `sealab view span`, `--open`, `--near`, the tree of `sealab top`, and `sealab skill view` without its last point are built: `docs/reference/telemetry.md`, "The view of a host" and the four sections after it, says what they do.
+The rest is proposed, and "One tree in each view" replaces the stream that the views of a task and of a realm have.
 `top-view.md` says more of the tree and of the stream.
 
 ## What must be so
@@ -23,10 +23,11 @@ The rest is proposed, and "One tree in each view" replaces the stream that the b
 
 | Command | What it draws | What a line opens |
 | --- | --- | --- |
-| `sealab top` | the realms and the tasks, with what each uses | the view of the task, of the realm, or for `TOTAL` of the host |
-| `sealab view task TASK` | the state of one task, and the stream of its spans | the detail of the span, in this pane |
-| `sealab view realm [REALM]` | the same for a realm and what is below it, or for the host | the detail of the span, in this pane |
-| `sealab view trace TRACE` | the spans of one trace, as a tree with their times ("The view of a trace") | the detail of the span, in this pane; `o` on a task: `view task` |
+| `sealab top [REALM]` | the realms and the tasks, or REALM and what is below it, with what each uses | the view of the task, of the realm, or for `TOTAL` of the host |
+| `sealab view task TASK` | the state of one task, and its spans | the view of the span |
+| `sealab view realm [REALM]` | the same for a realm and what is below it, or for the host | the view of the span |
+| `sealab view trace TRACE` | the spans of one trace, as a tree with their times ("The view of a trace") | the view of the span; `o` on a task: `view task` |
+| `sealab view span TRACE SPAN` | all that one span says ("The view of a span") | `o`: the trace at this span |
 | `sealab view output TASK` | what the task prints, as it prints it | nothing |
 | `sealab view usage [REALM]` | the calls and the tokens, by model | nothing |
 
@@ -47,11 +48,11 @@ A test opens the target of each kind of line through the command line's own pars
 ## The keys
 
 - In the tree, Enter, `o` and a double click open the view of the line. In Rex that is a new pane. Elsewhere it takes the place of the tree, and Escape goes back.
-- In a stream, Enter and a double click show the detail of the span in this pane. Left and Right go to the span before and after it, and Escape goes back to the stream.
-- In a stream, `o` on a span opens the trace at that span.
+- On the line of a span, Enter and a double click open the view of the span, and `o` opens the trace at that span.
+- The streams that are built show the detail of a span in their own pane, until "One tree in each view" replaces them.
 
-A span has a detail and a trace, because they show different things.
-The detail shows what one span did, and the trace shows who started it and where the time went.
+A span and its trace have a view each, because they show different things.
+The view of a span shows what that span did, and the trace shows who started it and where the time went.
 
 ## The view of a trace
 
@@ -69,7 +70,7 @@ sealab.task/Spawn                   0.2s |█                                 |
 - **It opens folded, and a fold never hides a task.** A folded line has the tasks that started below it directly below it, so the first picture is the tasks. The label names a task, and the number at the end of a line counts the spans that its fold hides.
 - **Right unfolds a line, and Left folds it.** An unfolded task shows its turns, its model calls and its tools, each with its own number.
 - **The bar is the time of the span within the trace.** A pane too narrow for the bar drops it, and keeps the duration.
-- **Enter and a double click show the detail of the span,** as in a stream. `o` on a task opens the view of that task.
+- **Enter and a double click open the view of the span,** and the tree stays as it is. `o` on a task opens the view of that task.
 - **`o` on a span of a stream opens its trace** with that span selected and the lines above it unfolded. `sealab view trace TRACE` opens the same view with no span selected.
 - **A tool's line names the tool,** by the attribute `gen_ai.tool.name` of OpenTelemetry's conventions.
 - **A span with an error has a mark,** and a folded line has it too when a span below it has one.
@@ -83,6 +84,21 @@ A trace grows while its tasks run.
 The view reads `Trace` again each 2 seconds while a task of it is open, and a task that runs has a bar up to now.
 A span arrives when it ends, so a tool can arrive before the turn that holds it.
 Such a span stands below its task until its parent comes.
+
+## The view of a span
+
+A prompt, an answer or the output of a tool is long, and the tree is the map to it.
+So the tree and the span are two views, and a person reads both at once.
+
+- **`sealab view span TRACE SPAN` fills its pane with one span:** its name, times, path and ids, its attributes, its events and its links. It is the detail that a tree has no more.
+- **A tree keeps one pane for a span.** Enter on another span shows that span in the place of the first, and the tree keeps its size and the focus. A pane for each span would leave no room after three of them. `--open` shows two spans side by side.
+- **A second Enter on the same span gives its pane the focus.**
+- **Left and Right go to the span before and after it with the same parent:** from one tool of a turn to the next.
+- **Escape ends the view.** In Rex its pane closes and the tree has the height again. With no Rex the tree comes back as it was. A span costs one Enter to open again, so Escape may close it, as it may not close a tree.
+- **A span that runs** shows what is known of it, and the rest when it ends.
+
+The tree opens the new pane below the old one, and then closes the old one: the place stays the same, and the tree is not drawn at another size between the two.
+A tree closes only a pane that it opened for a span.
 
 ## One tree in each view
 
@@ -120,11 +136,26 @@ An agent's task, while it runs:
 - **A call that started a task gives its line to the task.** `sealab.task/Run` with one task below it says nothing that the task does not say.
 - **`o` opens the trace at the selected line,** and in `view trace` the view of the selected task, as now.
 - **A task and a realm have the time of the start on each line, and a trace has the bar.** The bar compares the spans of one trace, and a list of traces has no common time.
-- **Escape goes out one step:** from the detail of a span to the tree, and from a line to the line above it, which folds. One press undoes one Right. On a tree that is folded it does nothing in a pane of Rex, and the line of status promises nothing: `q` alone closes the pane, so one Escape too many loses no view.
+- **Escape in a tree undoes one Right:** it folds the selected line, or the line above it when the selected one is folded. On a tree that is folded it does nothing, and the line of status promises nothing: `q` alone closes the pane, so one Escape too many loses no tree. With no Rex, Escape gives back the view before at once, because no other key does.
 - **A view asks the terminal for clicks, the wheel and drags, and for no movement of the mouse.** Where a terminal sends Escape as one byte, the screen's library waits 50 ms for what follows it, and a movement in that time takes the Escape with it.
 - **A narrow pane cuts the name at its front:** `llm_request` says more than `claude_code.llm…`.
 
 A view loses one thing: the flat list of each span of the host, in the order in which they ended.
+
+### The tree of `sealab top` folds too
+
+- **Left folds the line of a realm, and of a task that has tasks or realms below it. Right unfolds it.** On a folded line Left goes to the line above it. These are the keys of a trace.
+- **It opens unfolded,** because it answers "what runs". A trace opens folded, because it is long.
+- **A folded line loses no number:** the line of a realm sums what is below it already. `+N` counts the lines that the fold hides.
+- **A fold stays** while the view runs, also when tasks start and end below it. A line that the filter finds shows, also below a fold.
+- **Escape clears the filter,** as now, and folds nothing there.
+
+### `sealab top REALM` starts at one realm
+
+- **It draws the line of REALM and what is below it.** REALM is a name or an id, as in `sealab view realm`, and `--open` and `--near` act as without it.
+- **The line of REALM stands in the place of `TOTAL`,** stays in sight, and does not fold: it sums the same lines.
+- **When the realm is removed,** the view keeps its last picture and says so.
+- **It is not `sealab view realm`.** `top` shows what runs there now and what it uses, and `view realm` shows the traces: what was done there, and when.
 
 ### A line says what it is
 
@@ -140,7 +171,7 @@ The two attributes and the two members are built, and `view trace` reads the lab
 
 - The traces of a realm or of the host are those of its running tasks, which the lists give, and those of its newest 1,000 exports, by `Follow`.
 - Each trace's shape, times and names come from `Trace`, with the path of the view. It took 8 ms for 422 spans. A view reads a trace again each 2 seconds while a span of it is open.
-- The text of a tool and the detail of a span come from the exports of the task's path, as in `view trace`.
+- The text of a tool comes from the exports of the task's path, as the attributes in `view span` do.
 
 ## How a view opens a pane
 
@@ -249,7 +280,7 @@ Its own views work in its own task, at the task's socket, and show what the read
 
 ## What comes next
 
-1. One tree in each view, with the names, the text of a tool, and Escape.
+1. One tree in each view, with the names and the text of a tool, and the folds and the REALM of `sealab top`.
 2. `--json` of the rows, with `once` of `Follow`, and the last point of the guide.
 3. `view usage` and `view output`.
 
@@ -273,7 +304,14 @@ Not tried: a Rex server that does not answer, and the fall to the focused pane, 
 - Three calls of `--open below` from one pane left that pane at an eighth of the height, with the newest view directly below it.
   With each view opened below the one before, by another value of `REX_BLOCK`, the pane kept its half.
 
+- In one session, a pane was replaced by another: a split below it, and then its close. The two calls took 60 ms. The pane above kept its half and the focus, and had the whole height again after the last close.
+
+- In the built view of a trace of 769 spans, Enter on five lines, one after the other, left one pane for a span, below the tree, and the tree kept its half and the focus. Escape in the span gave the tree the whole height.
+  The pane of a task, opened between two spans, stayed. After a close of the span's pane by hand, the next Enter opened a new one.
+
 ## Open
+
+- **The lines above in a long list.** When a list scrolls, the parents of its first line could stay at the top of the pane. The table of `tview` keeps only the first rows of a table in place, so the view would have to draw those lines itself. Is that worth its code?
 
 - **The height of the views.** Each new view takes half of the newest one. In a window of 50 rows the third view has about 6 rows. Do the views share the height, or does a later one open in a tab?
 - **An agent in a realm that asks for a view.** A service of the host could take a view's name and an id, and never a command. Does an agent in a realm need to show a person something?
