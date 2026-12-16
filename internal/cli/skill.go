@@ -224,7 +224,7 @@ A person beside you in Rex can watch realms, tasks and traces. You open a view, 
 
 - Each command prints the id of its pane. Open the next view below it: ` + "`--open below --near PANE`" + `.
 - Open a view when the person asks to see something. Open at most three, and say in one line what each shows.
-- Tell the person the keys: Enter shows a span, ` + "`o`" + ` opens the next view, Esc steps back or closes a span's pane, ` + "`q`" + ` closes.
+- Tell the person the keys: Right unfolds a line and Left folds it, Enter shows a span, ` + "`o`" + ` opens the next view, Esc steps back or closes a span's pane, ` + "`q`" + ` closes.
 - Close only a pane that you opened: ` + "`rex block close PANE`" + `.
 `, true
 	case "agent":

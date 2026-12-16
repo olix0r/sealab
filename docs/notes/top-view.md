@@ -34,7 +34,7 @@ This note says what an operator sees and does, what the view reads, what it does
    In Rex, it opens panes.
    A stop or a removal of a task stays with the other commands of `sealab`.
 
-The view is far smaller than `k9s`: one tree, four views, one detail, no command mode, no editing, no plugins.
+The view is far smaller than `k9s`: one tree of realms and tasks, one tree of spans for each view, no command mode, no editing, no plugins.
 It is a command of the one binary, so a host and an image hold it with no further program.
 It needs a terminal on standard input and standard output: without one, it ends with one line and the status 1, and prints no table.
 
@@ -79,7 +79,7 @@ A span, a name and a label hold what their sender wrote, so the view bounds each
 - It shows no content that a realm did not send. Whether a realm sends prompts and tool output is its maker's choice, by the realm's environment.
 - It keeps nothing between two runs.
 - It shows no log of a task: `sealab task output --follow` does that.
-- It gives a removed realm no line. The calls of a removed path count for the realm above it, or are one line, `removed`, when no listed realm is above it.
+- It gives a removed realm no line, but for the realm that `sealab top REALM` starts at, whose last picture stays while the line of status says that the realm is removed. The calls of a removed path count for the realm above it, or are one line, `removed`, when no listed realm is above it.
 - It stops no task.
 - It shows no count of a model call that the inference service does not count, such as a call that was cut or refused.
   `observability.md`, "The count of a model call", says how the service counts a call.

@@ -500,7 +500,7 @@ Each step is of use alone, and each later step stands on the ones before.
    A session of Claude Code has sent through them, on a Linker and a Runner of a test (`TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker` in `internal/runner`).
    The service has an image and a unit, and the operator installs it by hand (`docs/reference/telemetry.md`, "The image and the unit").
 4. **A console,** on the host. Built.
-   `sealab top` shows the tree of the realms and the tasks, with the processor, the memory and the model calls of each, from the Linker's lists and `Usage`, and the view of a line shows its spans from `Follow` (`internal/top`; `top-view.md`).
+   `sealab top` shows the tree of the realms and the tasks, with the processor, the memory and the model calls of each, from the Linker's lists and `Usage`, and the view of a line shows its spans from `Trace`, with their attributes from `Follow` (`internal/top`; `top-view.md`).
 5. **The Linker's spans** ("One sender"). Built.
    The Linker sends a span for a call, the service states its facts in its answer, and the inference service counts the tokens ("The count of a model call").
 6. **Long work** (`spans-of-long-work.md`). Built.
