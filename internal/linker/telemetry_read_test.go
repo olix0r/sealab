@@ -1,11 +1,13 @@
 package linker
 
 import (
+	"io"
 	"net/http"
 	"testing"
 	"time"
 
 	"sealab/internal/host"
+	"sealab/internal/service"
 )
 
 // The read half of the telemetry service has a name of the system's too. A
@@ -59,16 +61,24 @@ func TestARestartRestoresARealmThatBindsTheReadService(t *testing.T) {
 	}
 }
 
-// The Linker sends the read service nothing: a host that has it and not the
+// The Linker sends the read service nothing (a request that speaks as the
+// system is the Linker's): a host that has it and not the
 // intake gets no span, and a host that has both sends the spans to the intake
 // alone.
 func TestTheLinkerSendsNothingToTheReadService(t *testing.T) {
 	got := make(chan sent, 16)
-	gotRead := make(chan sent, 16)
+	fromLinker := make(chan string, 16)
+	readStandIn := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(service.SpeakerHeader) == service.SpeakerSystem {
+			fromLinker <- r.URL.Path
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, "{}")
+	})
 	var table *fakeHost
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
 		table = c.Services.(*fakeHost)
-		table.put(host.TelemetryReadName, telemetryStandIn(gotRead, http.StatusOK))
+		table.put(host.TelemetryReadName, readStandIn)
 	})
 	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["`+serviceA+`","`+host.TelemetryReadName+`"]`)))
 	for range 3 {
@@ -83,7 +93,9 @@ func TestTheLinkerSendsNothingToTheReadService(t *testing.T) {
 	mustCall(t, task, "POST", "/"+host.TelemetryReadName+"/Traces", `{}`)
 	next(t, got)
 	time.Sleep(100 * time.Millisecond)
-	if len(gotRead) != 0 {
-		t.Fatalf("the read service got %d exports, want none", len(gotRead))
+	select {
+	case p := <-fromLinker:
+		t.Fatalf("the Linker sent %s to the read service, want nothing", p)
+	default:
 	}
 }

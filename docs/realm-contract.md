@@ -161,7 +161,7 @@ A service name of a realm below that is bound to a service name of the realm lea
 
 The realm's record holds each service name as the maker wrote it, with the source's service name on the right.
 A restore checks the bound and the rules 2, 3 and 4 again, and a realm whose service names fail them is held.
-An earlier Linker, which does not give `sealab.telemetry` or `sealab.telemetry.read`, holds a realm that binds it.
+An earlier Linker holds a realm that binds a name of the system's that it does not give, such as `sealab.telemetry.read`.
 For a realm whose source is the root, the restore does not check the service names on the right: the root holds what the host's directory holds at each call, so a service name whose service is gone restores, and answers `unavailable` until a program serves again under that service name (`docs/reference/services.md`, "What the Linker finds").
 A service name of the host is looked up at each call, so a service name whose service the operator stops or removes answers `unavailable`, and reaches the service again when a program serves again under the same service name.
 

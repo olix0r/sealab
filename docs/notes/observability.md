@@ -50,8 +50,9 @@ What follows from it:
 - **Standard at both edges.** What goes in is OTLP, and what comes out is OTLP.
 - **The Linker has no network.** It dials a socket of a service.
 - **Content is off unless a maker turns it on.** A prompt, a tool's output and the body of a call are content.
-- **One new reserved name,** and no other: `sealab.telemetry`, the intake of the telemetry service.
-  It is the one name of the system's that a program of the host serves, and a realm binds it under its own name alone, as it binds `sealab.task`.
+- **Two reserved names,** and no other: `sealab.telemetry`, the intake of the telemetry service, and `sealab.telemetry.read`, its read service.
+  They are the two names of the system's that a program of the host serves, and a realm binds each under its own name alone, as it binds `sealab.task`.
+  The Linker sends spans to `sealab.telemetry` alone.
 - **Control state has one source.** What a realm holds and the state of a task come from the Linker's records, the Runner's records and systemd, read at the call.
   No process keeps a view of control state (`docs/notes/realm-view.md`, "Constraints").
 - **Telemetry is not control state.** The telemetry service takes it and keeps it, in a process of its own.
@@ -520,8 +521,7 @@ Each step is of use alone, and each later step stands on the ones before.
 ## Open
 
 - **The name of the read service.**
-  The intake has the name `sealab.telemetry`, and the read service a name of the operator's choice, which a view finds by its protocol.
-  A second reserved name would make it one more name of the system's that a program of the host serves.
+  The intake has the name `sealab.telemetry`, and the read service the name `sealab.telemetry.read`; a view finds the read service by its protocol.
 - **Whether a realm binds `sealab.telemetry`.**
   A realm that holds it sends a harness's own export, which gives the steps of a session and the tokens by the harness's count.
   The Linker's spans need no bind.
