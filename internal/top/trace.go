@@ -773,7 +773,8 @@ func (tv *traceView) runFollow(ctx context.Context, path, reader string, e *foll
 			return
 		}
 		got, began := false, time.Now()
-		err := tv.c.follow(ctx, reader, path, cursor, func(fl followLine) {
+		// It asks no last: it needs the attributes of every span of the task.
+		err := tv.c.follow(ctx, reader, path, cursor, 0, func(fl followLine) {
 			if fl.Cursor != "" {
 				cursor = fl.Cursor
 			}

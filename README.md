@@ -76,6 +76,9 @@ You need Linux with systemd, rootless podman with Quadlet, and the version of Go
 The builds need the network.
 
 ```sh
+git clone https://tangled.org/olix0r.net/sealab
+cd sealab
+
 loginctl enable-linger        # keeps your units running after you log out
 
 CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab

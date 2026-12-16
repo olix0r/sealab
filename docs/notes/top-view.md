@@ -23,7 +23,7 @@ This note says what an operator sees and does, what the view reads, what it does
    The stream is the spans of the line's path and the paths below it, as they come, the newest last: so a realm shows the stream of every task below it.
    A line of the stream has the time, the duration or `open`, a mark for an error, the name, and last the place of a span below the selected line: the task or realm at the end of its path, by its label when it has one.
    A narrow terminal cuts the last column that it shows, so the name and the place go first.
-   The stream starts at the oldest export that the read service keeps, and holds the last 1000 lines.
+   The stream starts with the newest 1000 exports of the path's traces that the read service keeps, and holds the last 1000 lines.
    A gap, where the service no longer keeps exports, is one line, `older exports are gone`.
 3. **A span shows its detail.**
    The detail has the span's ids, times, kind and status, and its attributes, events and links as the export holds them.
@@ -48,7 +48,7 @@ It needs a terminal on standard input and standard output: without one, it ends 
   The view makes a rate from two reads of `cpu_usec`, and shows none for a first read or a counter that went down.
 - **The model calls.** `Usage` of the read service gives the calls and the tokens by path, as the inference service counted them on the Linker's spans; a harness's own count is in no sum.
   The view reads at most 1000 parts of one answer; past that it shows no calls and says why.
-- **The stream and the detail.** One `Follow` of the read service for the path of a view of a task, of a realm or of the host, from the oldest export that the service keeps.
+- **The stream and the detail.** One `Follow` of the read service for the path of a view of a task, of a realm or of the host, with `last` 1000 at its start.
   The tree starts none.
   A `Follow` that ends starts again after a wait, from the cursor of its last line: the wait doubles from 1 second to 30, and is 1 second again after a `Follow` that gave a line or lived longer than its wait.
 - **The trace.** `Trace` of the read service and the lists, each 2 seconds while a span of the trace is open, and `Follow` of the path of a task, at most 8 at once, when a line of that task unfolds or the detail of one of its spans opens.

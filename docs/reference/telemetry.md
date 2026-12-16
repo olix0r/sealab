@@ -363,8 +363,15 @@ So a task that holds the name reads what it sent itself, and the root is the one
   ```
   The top span of a session names the Linker's span of the `Spawn` or the `Run` as its parent, and the answer holds that span, with the speaker `system`, when the caller can read the path of the caller of that call (see "The Linker's spans").
 - **`Follow`** gives each export after a cursor, as it comes, until the caller ends the call.
-  Its body is a JSON object with `path`, `signals`, a list of `traces`, `metrics` and `logs`, and `cursor`, each optional.
-  With no cursor it starts with the oldest export that the service keeps.
+  Its body is a JSON object with `path`, `signals`, a list of `traces`, `metrics` and `logs`, `cursor`, and `last`, each optional.
+  `last` is a whole number from 1 to 10,000.
+  With `last` N, the answer starts with the Nth newest export, at and below `path` and of the `signals`, that the service holds when the call starts.
+  It gives those N in the order of their cursors, and then each export that comes, as without `last`.
+  With fewer than N such exports it starts with the oldest.
+  The service finds the start from the sequence numbers of the exports, and reads no export to do so.
+  A reader with `last` has no line `gone` for what went before its first read, as a reader with no cursor.
+  Any other value of `last`, and `last` with `cursor`, are `invalid_argument`.
+  With neither `cursor` nor `last` it starts with the oldest export that the service keeps.
   With the cursor of `Usage`, a reader gets each export that the sums do not hold.
   The answer is a stream of JSON objects, one to a line, with the content type `application/x-ndjson`.
   A line has at most 2 MiB.
@@ -432,7 +439,9 @@ Without a terminal, or with one that does not start, it ends with one line on st
 
 The tree reads `List` of `sealab.realm` and `List` of `sealab.task` with `usage`, and `Usage` of the read service.
 The tree starts no `Follow`: a view reads `Follow` of the read service.
-A `Follow` that ends starts again by itself after a wait of 1 to 30 seconds, and the line below the stream of a view says when.
+The stream of a view of a task, of a realm or of the host starts with `last` set to the count of the lines that the stream holds, 1,000, so it reads the newest exports and not the oldest that the store keeps.
+A `Follow` that ends starts again by itself after a wait of 1 to 30 seconds, from the cursor of its last line and with no `last`, and the line below the stream of a view says when.
+A `Follow` that ended before its first cursor asks `last` again.
 On the host's socket each line has its calls and its stream.
 At a task's socket, the read service gives the task its own path alone: the task's own line, the first line under `TOTAL`, has its calls and its stream, and no other line has either.
 `TOTAL`, under the head, sums every line, the hidden ones too, and stays in sight when the tree scrolls.

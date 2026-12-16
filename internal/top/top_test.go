@@ -204,6 +204,19 @@ func (h *host) cursors() []string {
 	return out
 }
 
+// lasts returns the member last of each call of Follow, in order: 0 for none.
+func (h *host) lasts() []int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []int
+	for _, b := range h.followed {
+		var in struct{ Last int }
+		json.Unmarshal([]byte(b), &in)
+		out = append(out, in.Last)
+	}
+	return out
+}
+
 // follows returns the paths of the calls of Follow, in order.
 func (h *host) follows() []string {
 	h.mu.Lock()

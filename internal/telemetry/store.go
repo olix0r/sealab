@@ -726,6 +726,23 @@ func (s *store) after(ctx context.Context, path string, signals []string, cursor
 	return seqs, gone, rows.Err()
 }
 
+// before returns the cursor that starts the answer of Follow with the nth
+// newest export, at and below a path and of the signals: the sequence number
+// before that export, or 0 when the store holds fewer than n. It reads
+// sequence numbers alone, from the index of the path.
+func (s *store) before(ctx context.Context, path string, signals []string, n int) (cursor int64, err error) {
+	from, upto := span(key(path))
+	args := []any{from, upto}
+	for _, sig := range signals {
+		args = append(args, sig)
+	}
+	err = s.r.QueryRowContext(ctx, "SELECT seq - 1 FROM export WHERE path >= ? AND path < ? AND signal IN (?"+strings.Repeat(", ?", len(signals)-1)+") ORDER BY seq DESC LIMIT 1 OFFSET ?", append(args, n-1)...).Scan(&cursor)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return cursor, err
+}
+
 // keptExport is one export that the store holds.
 type keptExport struct {
 	seq, at      int64

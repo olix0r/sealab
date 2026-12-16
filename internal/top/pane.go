@@ -275,7 +275,7 @@ func (v *streamPane) flush(ctx context.Context) {
 }
 
 // follow ends the stream before, and starts the stream of path: Follow of
-// it from the oldest export that the service keeps, with title over it. A
+// it from its maxStream-th newest export, with title over it. A
 // path that is empty has no stream, and noPath says why. A nil snap, before
 // the first read, gives no stream and no reason. A Follow that ends starts
 // again after a wait, from the cursor of its last line, and the line of
@@ -308,7 +308,13 @@ func (v *streamPane) follow(path, noPath, title string, snap *snapshot) {
 			cursor, wait, goneAt := "", retryFirst, "-"
 			for {
 				got, began := false, time.Now()
-				err := v.c.follow(ctx, reader, path, cursor, func(fl followLine) {
+				// With a cursor, the Follow goes on from it: last and cursor
+				// each say where to start.
+				last := 0
+				if cursor == "" {
+					last = maxStream
+				}
+				err := v.c.follow(ctx, reader, path, cursor, last, func(fl followLine) {
 					if fl.Gone {
 						if goneAt == cursor {
 							return

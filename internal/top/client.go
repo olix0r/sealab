@@ -249,16 +249,17 @@ type followLine struct {
 const maxFollowLine = 3 << 20
 
 // follow reads Follow of the read service reader for the traces of path and
-// below, after cursor, or from the oldest export that the service keeps
-// with no cursor, and calls each for each line, until ctx ends or the
-// answer ends. It returns why the answer ended: a line with an error ends
-// it with that error.
-func (c *client) follow(ctx context.Context, reader, path, cursor string, each func(followLine)) error {
+// below, after cursor, or with no cursor from the last-th newest export that
+// the service holds, or from the oldest export that it keeps when last is 0,
+// and calls each for each line, until ctx ends or the answer ends. It returns
+// why the answer ended: a line with an error ends it with that error.
+func (c *client) follow(ctx context.Context, reader, path, cursor string, last int, each func(followLine)) error {
 	in := struct {
 		Path    string   `json:"path"`
 		Signals []string `json:"signals"`
 		Cursor  string   `json:"cursor,omitempty"`
-	}{path, []string{"traces"}, cursor}
+		Last    int      `json:"last,omitempty"`
+	}{path, []string{"traces"}, cursor, last}
 	resp, err := c.send(ctx, c.stream, "POST", "/"+reader+"/Follow", in)
 	if err != nil {
 		return err
