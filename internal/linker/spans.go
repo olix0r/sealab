@@ -76,9 +76,13 @@ type callSpan struct {
 }
 
 // taskLife is what the span of a task's life states of the task: its label,
-// and its end as Show gives it.
+// its realm's name, and its end as Show gives it.
 type taskLife struct {
-	label         string
+	label string
+	// realm is the last part of the name of the realm that the task is in,
+	// or "" for a task in no realm. The names above it stay out: a task
+	// reads its own telemetry.
+	realm         string
 	state, reason string
 	exitCode      *int
 }
@@ -91,16 +95,16 @@ const (
 	startEvent   = otlp.TaskStartedEvent
 )
 
-// startOf returns the record of the start of the task of rec at path, or a
+// startOf returns the record of the start of the task c, whose record is rec, or a
 // record with no trace for a record that holds no span of a life, which
 // addLives sends not.
-func startOf(path sealabservice.RealmPath, rec record) callSpan {
-	sp := lifeOf(path, rec, rec.StartedAt, nil)
+func startOf(c *child, rec record) callSpan {
+	sp := lifeOf(c, rec, rec.StartedAt, nil)
 	sp.start = sp.life != nil
 	return sp
 }
 
-// lifeOf returns the span of the life of the task of rec at path, which
+// lifeOf returns the span of the life of the task c, whose record is rec, which
 // ended at the time at. end is the Runner's report of the end, or the
 // Linker's own answer about it. With a nil end the Linker ended the task
 // with a stop: the span says stopped, and no exit status, because the stop
@@ -114,12 +118,15 @@ func startOf(path sealabservice.RealmPath, rec record) callSpan {
 //
 // It returns a span with no trace for a record that holds no span of a
 // life, and addLives sends none.
-func lifeOf(path sealabservice.RealmPath, rec record, at time.Time, end *runner.Task) callSpan {
+func lifeOf(c *child, rec record, at time.Time, end *runner.Task) callSpan {
 	tp, ok := sealabservice.ParseTraceParent([]string{rec.Trace})
 	if !ok || !validSpanID(rec.Span) {
 		return callSpan{}
 	}
 	life := &taskLife{state: runner.StateStopped}
+	if r := c.inRealm(); r != nil {
+		life.realm = r.part
+	}
 	if rec.Label != nil {
 		life.label = *rec.Label
 	}
@@ -132,7 +139,7 @@ func lifeOf(path sealabservice.RealmPath, rec record, at time.Time, end *runner.
 		by = rec.TraceBy
 	}
 	return callSpan{
-		path:    path.String(),
+		path:    c.path.String(),
 		trace:   sealabservice.TraceParent{TraceID: tp.TraceID, SpanID: rec.Span, Flags: tp.Flags},
 		parent:  tp.SpanID,
 		traceBy: by,
@@ -499,7 +506,7 @@ func wholeNumber(v string) (int64, bool) {
 // recordsOf returns the records of tasks' starts as one export of OTLP logs
 // in JSON, with the resource and the scope of exportOf. A record is an event
 // of the time of the start, with the ids of the span of the task's life, the
-// task's label and the word of its trace.
+// task's label, its realm's name and the word of its trace.
 func recordsOf(starts []callSpan) map[string]any {
 	str := func(key, value string) map[string]any {
 		return map[string]any{"key": key, "value": map[string]any{"stringValue": value}}
@@ -508,7 +515,10 @@ func recordsOf(starts []callSpan) map[string]any {
 	for _, sp := range starts {
 		var attrs []any
 		if sp.life.label != "" {
-			attrs = append(attrs, str("sealab.task.label", sp.life.label))
+			attrs = append(attrs, str(otlp.TaskLabelAttr, sp.life.label))
+		}
+		if sp.life.realm != "" {
+			attrs = append(attrs, str(otlp.RealmNameAttr, sp.life.realm))
 		}
 		if sp.traceBy != "" {
 			attrs = append(attrs, str(sealabservice.TraceByAttr, sp.traceBy))
@@ -550,7 +560,10 @@ func lifeSpan(sp callSpan, str func(key, value string) map[string]any, num func(
 		attrs = append(attrs, str("sealab.task.reason", sp.life.reason))
 	}
 	if sp.life.label != "" {
-		attrs = append(attrs, str("sealab.task.label", sp.life.label))
+		attrs = append(attrs, str(otlp.TaskLabelAttr, sp.life.label))
+	}
+	if sp.life.realm != "" {
+		attrs = append(attrs, str(otlp.RealmNameAttr, sp.life.realm))
 	}
 	if sp.traceBy != "" {
 		attrs = append(attrs, str(sealabservice.TraceByAttr, sp.traceBy))

@@ -891,7 +891,7 @@ func (l *Linker) restoreTask(r record, parent *child, run runner.Task) (*child, 
 			if runner.Ended(run.State) {
 				end = &run
 			}
-			lives = append(lives, lifeOf(path, c.rec, c.rec.EndedAt, end))
+			lives = append(lives, lifeOf(c, c.rec, c.rec.EndedAt, end))
 			// Under the lock, for the reason that endTask gives. A
 			// failed write is only logged: the next restore reads the
 			// end from the Runner or from the parent again.

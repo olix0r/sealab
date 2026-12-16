@@ -23,6 +23,15 @@ const TaskSpanName = "sealab.task"
 // has a trace id and a span id, and no parent.
 const ParentSpanAttr = "sealab.parent_span_id"
 
+// TaskLabelAttr and RealmNameAttr are the attributes of the record of a
+// task's start and of the span of its life that hold the task's label and
+// the last part of its realm's name. A realm that is removed is in no list,
+// so these two are what names it afterwards.
+const (
+	TaskLabelAttr = "sealab.task.label"
+	RealmNameAttr = "sealab.realm.name"
+)
+
 // Signal is one signal of OTLP.
 type Signal struct {
 	// Endpoint is the endpoint of the service that takes the signal.

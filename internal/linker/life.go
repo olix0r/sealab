@@ -103,7 +103,7 @@ func (l *Linker) launch(ctx context.Context, c *child, h http.Handler, begin fun
 		// the task is in l.realms, the watch can end it and write c.rec,
 		// and no read of c.rec outside the lock is safe.
 		if !c.isRealm() {
-			start = startOf(c.path, c.rec)
+			start = startOf(c, c.rec)
 		}
 	}
 	l.mu.Unlock()
@@ -385,7 +385,7 @@ func (l *Linker) endTaskAs(c *child, reason string, run *runner.Task, stop bool,
 		l.log.Error("the end of a task cannot be written", slog.String("realm", c.id), slog.Any("error", err))
 	}
 	c.rec.Ended, c.rec.EndedAt, c.ended, c.endedAt = true, now, true, now
-	lives := []callSpan{lifeOf(c.path, ended, now, end)}
+	lives := []callSpan{lifeOf(c, ended, now, end)}
 	for _, d := range tasks {
 		rec := d.rec
 		rec.Ended, rec.EndedAt = true, now
@@ -393,7 +393,7 @@ func (l *Linker) endTaskAs(c *child, reason string, run *runner.Task, stop bool,
 			l.log.Error("the end of a task cannot be written", slog.String("realm", d.id), slog.Any("error", err))
 		}
 		d.rec.Ended, d.rec.EndedAt, d.ended, d.endedAt = true, now, true, now
-		lives = append(lives, lifeOf(d.path, rec, now, nil))
+		lives = append(lives, lifeOf(d, rec, now, nil))
 	}
 	pending := tasks
 	if stop {
@@ -703,7 +703,7 @@ func (l *Linker) beginCloseAs(c *child, reason string, ended *runner.Task, mustR
 			if end == nil {
 				end = &runner.Task{State: runner.StateRemoved}
 			}
-			lives = append(lives, lifeOf(d.path, d.rec, now, end))
+			lives = append(lives, lifeOf(d, d.rec, now, end))
 		}
 		d.closing = true
 		if l.realms[d.id] == d {

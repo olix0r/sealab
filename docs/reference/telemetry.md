@@ -210,7 +210,10 @@ The Linker sends one more span for each task when the task ends: the span of the
   With `Run`, the call lasts as long as the task; with `Spawn`, the call's span ends at once and the task goes on.
 - It starts when the Linker accepted the task, and ends when the Linker learned of the end, which can be after the end of a `Run`.
   A task that ended while no Linker ran has its span when the next Linker starts, with that time as its end.
-- Its attributes are `sealab.task.state`, `process.exit.code` when the Runner gave an exit status, `sealab.task.reason` when there is one, `sealab.task.label` for a task with a label, `sealab.trace_by`, and `error.type` for a span that states an error.
+- Its attributes are `sealab.task.state`, `process.exit.code` when the Runner gave an exit status, `sealab.task.reason` when there is one, `sealab.task.label` for a task with a label, `sealab.realm.name` for a task in a realm, `sealab.trace_by`, and `error.type` for a span that states an error.
+  `sealab.realm.name` is the last part of the name of the realm that the task is in, such as `viewnear` for `sealab/views/viewnear`: a task that a task ran with no realm named is in that task's realm.
+  The attribute is on the span of every end, and on the record of the start, because a removal takes the task and its realm out of `List`.
+  No signal has the name of a realm above the task's realm: a task reads its own telemetry, and learns nothing there of what is above its realm.
   `process.exit.code` and `error.type` are the names of OpenTelemetry's conventions; `error.type` is `lost` for a task that the Runner lost, and `failed` for another.
   The state, the exit status and the reason are those of `Show`: `exited`, `failed`, `stopped` or `removed`, and the reason `lost` for a task that the Runner no longer holds.
   A task that a `Stop` ended, or that ended with the task that started it, has `stopped` and no exit status: the span is made before the stop lands.
@@ -224,7 +227,7 @@ The Linker sends one more span for each task when the task ends: the span of the
   It is one span of the queue of every span of the Linker's: when the queue is full or the service does not take the export, it is lost, and the spans below it keep its id as their parent.
   The same holds at a receiver that never gets the Linker's exports, such as a receiver that a task sends its own spans to: the task's spans are below the span of its life, which that receiver never holds, and not below the maker's span of `TRACEPARENT`; the trace id still joins them to the maker's trace.
 - The Linker states the start of the task as one log record of OTLP, which it sends to the endpoint `Logs` when the task has started, and it does not send the span twice (`docs/notes/spans-of-long-work.md`).
-  The record is at the task's path, with the resource and the scope of the Linker's spans, the event name `sealab.task.started`, the time of the span's start, the trace and the id of the span of the task's life, and the attributes `sealab.task.label` for a task with a label, `sealab.trace_by`, and `sealab.parent_span_id` with the parent of the span of the life, which a log record has no member for.
+  The record is at the task's path, with the resource and the scope of the Linker's spans, the event name `sealab.task.started`, the time of the span's start, the trace and the id of the span of the task's life, and the attributes `sealab.task.label` for a task with a label, `sealab.realm.name` for a task in a realm, `sealab.trace_by`, and `sealab.parent_span_id` with the parent of the span of the life, which a log record has no member for.
   So a reader that holds the record and no span knows that the span started and has no stated end: the task can run, or the span was lost; whether the task runs is the answer of `List`.
   `Follow` gives the record, and the store makes a row of it, an open span, which `Trace` gives (see "The store").
   The Linker sends the record for each task whose record holds a valid trace and span of its life, when the host has a telemetry service at the start; a held task and a task whose span was not sent can have a record and no span.
