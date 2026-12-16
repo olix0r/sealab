@@ -1,3 +1,10 @@
+<picture>
+  <source media="(prefers-color-scheme: dark) and (prefers-reduced-motion: reduce)" srcset="brand/out/lockup/lockup-dark.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="brand/out/film/lockup-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="brand/out/lockup/lockup-light.svg">
+  <img alt="Sealab: systemd environments for agents" src="brand/out/film/lockup-light.png" width="660">
+</picture>
+
 # sealab
 
 **S**ystemd **E**nvironments for **A**gents: a lab for running agents on one Linux host, each with the services, images, volumes and limits that you choose, and no others.

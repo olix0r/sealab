@@ -1,0 +1,15 @@
+{
+  "colors": {
+    "ink": "#0B0E11",
+    "paper": "#F8F7F3",
+    "cobalt": "#0038FF",
+    "lime": "#88FF00"
+  },
+
+  "themes": {
+    "dark": {"ground": "ink", "wall": "paper", "live": "lime", "trail": "cobalt", "tether": "paper", "call": "lime"},
+    "light": {"ground": "paper", "wall": "ink", "live": "ink", "trail": "cobalt", "tether": "ink", "call": "cobalt"},
+    "mono-paper": {"ground": "ink", "wall": "paper", "live": "paper", "trail": null, "tether": "paper", "call": "paper"},
+    "mono-ink": {"ground": "paper", "wall": "ink", "live": "ink", "trail": null, "tether": "ink", "call": "ink"}
+  }
+}

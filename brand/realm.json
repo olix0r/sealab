@@ -1,0 +1,16 @@
+{
+  "size": 48,
+  "enclosure": {"x": 0, "y": 5, "size": 43, "wall": 6},
+  "tether": {"width": 3, "gap": 2},
+  "inner": {"size": 21, "wall": 2},
+
+  "notes": "Each pair of the seed is an offset from the center, and it stands for its eight reflections.",
+  "pulsar": [[2, 1], [2, 6], [3, 1], [3, 6], [4, 1], [4, 6]],
+  "seed": [[7, 7], [9, 4], [7, 2], [10, 7], [6, 5], [2, 2], [7, 1], [5, 2], [9, 0], [8, 3], [5, 4]],
+
+  "rest": 12,
+  "decay": 0.78,
+  "levels": 8,
+  "fps": 12,
+  "peak": 44
+}

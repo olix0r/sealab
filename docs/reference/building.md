@@ -62,6 +62,7 @@
 - `images/claude/Containerfile` and `images/claude/sealab-claude`: layers on the stage `lower` of a base image with Claude Code, its skill and settings, the program that starts it, and the binary `sealab` (see `docs/reference/agents.md`, "The agent").
 - `images/codex/Containerfile` and `images/codex/sealab-codex`: layers on the stage `lower` of a base image with the Codex CLI, the program that starts it, and the binary `sealab` (see `docs/reference/agents.md`, "The Codex image").
 - `images/work/Containerfile`: the image for the work, the base image with git, patch, jj, Go, a C compiler and sealab's modules (see `docs/reference/agents.md`, "The image for the work"); and its stage `lower`, the image for the work without the binary.
+- `brand`: the mark, its film and its lockups: the grids, the letters, the colors and the geometry as JSON, the generator, in Python, that writes `brand/out` from them, and a player for a terminal (see `brand/README.md`).
 - `demo/provider`: a stand-in for the provider, a tool of the demo and not of the product.
 - `demo/demo.sh`: the demo of the system as it is, from an empty host to one removed realm (see `docs/reference/demo.md`, "The demo").
 - `demo/ectoslavia.sh`: the demo of a realm that persists across a simulated reboot of the host, with its volumes and its environment (see `docs/reference/volumes.md`, "Volumes" and `docs/reference/tasks.md`, "A reboot").
