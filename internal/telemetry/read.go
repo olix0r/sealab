@@ -60,6 +60,7 @@ type followInput struct {
 	Signals []string         `json:"signals,omitempty"`
 	Cursor  string           `json:"cursor,omitempty"`
 	Last    *json.RawMessage `json:"last,omitempty"`
+	Once    bool             `json:"once,omitempty"`
 }
 
 // ReadServices returns the read service, or none when the configuration
@@ -130,8 +131,9 @@ func (s *Service) ReadServices() []service.Service {
 			},
 			{
 				Name: "Follow",
-				Description: "Gives each export after a cursor, as it comes, until the caller ends the call. " +
-					"The body is a JSON object with four members, each of which may be absent: path, the caller's own path as / or a path below it, for the exports of that path and below; signals, a list of traces, metrics and logs, for those signals alone; cursor, from Usage or from a line of this answer, for the exports after it; and last, a whole number from 1 to 10000, for the newest exports. With last N, the answer starts with the Nth newest export that the service holds when the call starts, at and below the path and of the signals, gives those in the order of their cursors, and goes on as without last; with fewer, it starts with the oldest. last and cursor together are refused. With neither, the answer starts with the oldest export that the service keeps. " +
+				Description: "Gives each export after a cursor, as it comes, until the caller ends the call; with once, it gives what the service holds when the call starts, and then ends. " +
+					"The body is a JSON object with five members, each of which may be absent: path, the caller's own path as / or a path below it, for the exports of that path and below; signals, a list of traces, metrics and logs, for those signals alone; cursor, from Usage or from a line of this answer, for the exports after it; last, a whole number from 1 to 10000, for the newest exports; and once, true or false, for a whole answer. With last N, the answer starts with the Nth newest export that the service holds when the call starts, at and below the path and of the signals, gives those in the order of their cursors, and goes on as without last; with fewer, it starts with the oldest. last and cursor together are refused. With neither, the answer starts with the oldest export that the service keeps. " +
+					"With once true, the answer gives each export that the service holds when the call starts and that the other members select, in the order of their cursors, and then ends with no error and no line for the end; with no such export it ends with none. An export that comes while the answer is under way can be in it or not, and never makes it go on. once goes with each other member: with last, the newest exports alone; with cursor, the exports after it, so that a call with the cursor of the last line gives what came since. The call starts no wait for new exports and sends no empty object. " +
 					"The answer is a stream of JSON objects, one to a line, with the content type application/x-ndjson, and a line has at most 2 MiB. " +
 					"A line with the member export is one export: export is the export as OTLP in JSON, whole, as opentelemetry.io/docs/specs/otlp defines it; path is the path that sent it, below the caller's own; signal is its signal; at is when the service took it, in RFC 3339; and cursor continues after this line. " +
 					"Below its resources an export is as its sender wrote it: a span that a task sent can hold the attribute sealab.trace_by, which is the Linker's word only in an export whose resource has sealab.speaker as system. " +
@@ -333,10 +335,20 @@ func (s *Service) follow(w http.ResponseWriter, r *http.Request) {
 		service.WriteError(w, err)
 		return
 	}
-	path, names, cursor, last, fresh, err := followOf(caller, r.Body)
+	path, names, cursor, last, once, fresh, err := followOf(caller, r.Body)
 	if err != nil {
 		service.WriteError(w, err)
 		return
+	}
+	// With once, the answer ends at the newest export that the store held
+	// when the call began: an export that comes later never extends it.
+	end := int64(math.MaxInt64)
+	if once {
+		if end, err = s.store.newest(ctx); err != nil {
+			s.log.LogAttrs(ctx, 0, "follow", slogErr(err))
+			service.WriteError(w, service.Errorf(service.Unavailable, "the store cannot be read"))
+			return
+		}
 	}
 	if last > 0 {
 		if cursor, err = s.store.before(ctx, path.String(), names, last); err != nil {
@@ -405,8 +417,11 @@ func (s *Service) follow(w http.ResponseWriter, r *http.Request) {
 			return
 		default:
 		}
-		changed := s.store.wait()
-		seqs, gone, err := s.store.after(ctx, path.String(), names, cursor, followAtOnce)
+		var changed <-chan struct{}
+		if !once {
+			changed = s.store.wait()
+		}
+		seqs, gone, err := s.store.after(ctx, path.String(), names, cursor, end, followAtOnce)
 		if err != nil {
 			fail(err)
 			return
@@ -457,6 +472,9 @@ func (s *Service) follow(w http.ResponseWriter, r *http.Request) {
 		if len(seqs) > 0 {
 			continue
 		}
+		if once {
+			return
+		}
 		select {
 		case <-changed:
 		case <-alive.C:
@@ -471,21 +489,21 @@ func (s *Service) follow(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// followOf reads the body of Follow. last is 0 when the body has none. fresh
-// says that it has no cursor.
-func followOf(caller service.RealmPath, body io.Reader) (path service.RealmPath, names []string, cursor int64, last int, fresh bool, err error) {
+// followOf reads the body of Follow. last is 0 when the body has none. once
+// says that the body asks for a whole answer. fresh says that it has no cursor.
+func followOf(caller service.RealmPath, body io.Reader) (path service.RealmPath, names []string, cursor int64, last int, once, fresh bool, err error) {
 	raw, err := io.ReadAll(io.LimitReader(body, 64<<10))
 	if err != nil {
-		return path, nil, 0, 0, false, service.Errorf(service.InvalidArgument, "the body cannot be read")
+		return path, nil, 0, 0, false, false, service.Errorf(service.InvalidArgument, "the body cannot be read")
 	}
 	var in followInput
 	if len(strings.TrimSpace(string(raw))) > 0 {
 		if err := service.Decode(raw, &in); err != nil {
-			return path, nil, 0, 0, false, err
+			return path, nil, 0, 0, false, false, err
 		}
 	}
 	if path, err = below(caller, in.Path); err != nil {
-		return path, nil, 0, 0, false, err
+		return path, nil, 0, 0, false, false, err
 	}
 	for _, name := range in.Signals {
 		known := false
@@ -493,7 +511,7 @@ func followOf(caller service.RealmPath, body io.Reader) (path service.RealmPath,
 			known = known || sig.Name == name
 		}
 		if !known {
-			return path, nil, 0, 0, false, service.Errorf(service.InvalidArgument, "%q is no signal: use traces, metrics or logs", name)
+			return path, nil, 0, 0, false, false, service.Errorf(service.InvalidArgument, "%q is no signal: use traces, metrics or logs", name)
 		}
 	}
 	if names = in.Signals; len(names) == 0 {
@@ -503,18 +521,18 @@ func followOf(caller service.RealmPath, body io.Reader) (path service.RealmPath,
 	}
 	if in.Cursor != "" {
 		if cursor, err = strconv.ParseInt(in.Cursor, 10, 64); err != nil || cursor < 0 {
-			return path, nil, 0, 0, false, service.Errorf(service.InvalidArgument, "%q is no cursor: use the cursor of Usage or of a line of Follow", in.Cursor)
+			return path, nil, 0, 0, false, false, service.Errorf(service.InvalidArgument, "%q is no cursor: use the cursor of Usage or of a line of Follow", in.Cursor)
 		}
 	}
 	if in.Last != nil {
 		n, err := strconv.ParseFloat(string(*in.Last), 64)
 		if err != nil || n != math.Trunc(n) || n < 1 || n > followLastMost {
-			return path, nil, 0, 0, false, service.Errorf(service.InvalidArgument, "%s is no last: use a whole number from 1 to %d", *in.Last, followLastMost)
+			return path, nil, 0, 0, false, false, service.Errorf(service.InvalidArgument, "%s is no last: use a whole number from 1 to %d", *in.Last, followLastMost)
 		}
 		last = int(n)
 		if in.Cursor != "" {
-			return path, nil, 0, 0, false, service.Errorf(service.InvalidArgument, "last and cursor each say where to start: give one")
+			return path, nil, 0, 0, false, false, service.Errorf(service.InvalidArgument, "last and cursor each say where to start: give one")
 		}
 	}
-	return path, names, cursor, last, in.Cursor == "", nil
+	return path, names, cursor, last, in.Once, in.Cursor == "", nil
 }

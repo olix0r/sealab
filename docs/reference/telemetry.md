@@ -375,8 +375,8 @@ So a task that holds the name reads what it sent itself, and the root is the one
   sealab service call sealab.telemetry.read/Trace '{"trace_id":"cdf9b9efdaedd503b946077fc4b15db7"}'
   ```
   The top span of a session names the Linker's span of the `Spawn` or the `Run` as its parent, and the answer holds that span, with the speaker `system`, when the caller can read the path of the caller of that call (see "The Linker's spans").
-- **`Follow`** gives each export after a cursor, as it comes, until the caller ends the call.
-  Its body is a JSON object with `path`, `signals`, a list of `traces`, `metrics` and `logs`, `cursor`, and `last`, each optional.
+- **`Follow`** gives each export after a cursor, as it comes, until the caller ends the call, or, with `once`, until it has given what the service held when the call began.
+  Its body is a JSON object with `path`, `signals`, a list of `traces`, `metrics` and `logs`, `cursor`, `last` and `once`, each optional.
   `last` is a whole number from 1 to 10,000.
   With `last` N, the answer starts with the Nth newest export, at and below `path` and of the `signals`, that the service holds when the call starts.
   It gives those N in the order of their cursors, and then each export that comes, as without `last`.
@@ -386,6 +386,16 @@ So a task that holds the name reads what it sent itself, and the root is the one
   Any other value of `last`, and `last` with `cursor`, are `invalid_argument`.
   With neither `cursor` nor `last` it starts with the oldest export that the service keeps.
   With the cursor of `Usage`, a reader gets each export that the sums do not hold.
+  `once` is a boolean, false when absent.
+  With `once` true, the answer gives each export that the service held when the call began and that the other members select, in the order of their cursors, and then ends as a whole answer: a reader sees the end of the stream and no error.
+  With no such export the answer is whole and holds no export.
+  An export that comes while the answer is under way can be in it or not, and it never makes the answer go on: a path to which exports come faster than the reader reads still ends.
+  `once` goes with `path`, `signals`, `last` and `cursor`; a second call with the cursor of the last line gives what came since.
+  A line `gone` and the reader that the removal of old exports passes act as without `once`.
+  The call starts no wait for new exports, and it sends no empty object.
+  ```
+  sealab service call sealab.telemetry.read/Follow '{"once":true,"last":20,"signals":["traces"]}'
+  ```
   The answer is a stream of JSON objects, one to a line, with the content type `application/x-ndjson`.
   A line has at most 2 MiB.
   - A line with `export` is one export: the export whole, `path`, `signal`, `at`, the time at which the service took it, and `cursor`, which continues after the line.

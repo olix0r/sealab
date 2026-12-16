@@ -589,6 +589,11 @@ func last(ctx context.Context, q interface {
 	return seq, err
 }
 
+// newest returns the newest sequence number that the store gave, or 0.
+func (s *store) newest(ctx context.Context) (int64, error) {
+	return last(ctx, s.r)
+}
+
 // sum is one row of Usage: the model calls of one path and one model.
 type sum struct {
 	path, model                          string
@@ -702,14 +707,15 @@ func (s *store) trace(ctx context.Context, path, traceID string, afterStart, aft
 }
 
 // after returns the sequence numbers of the next exports after a cursor, at
-// and below a path and of the signals, oldest first and at most limit. It
-// returns with them the last sequence number, at or below the path, of an
-// export that is gone, or 0 for none. Both are of one state of the store.
+// and below a path and of the signals, up to the sequence number upto,
+// oldest first and at most limit. It returns with them the last sequence
+// number, at or below the path, of an export that is gone, or 0 for none.
+// Both are of one state of the store.
 //
 // The service removes the oldest exports of all paths first, so every export
 // that the store holds comes after every one that is gone: a reader whose
 // cursor is at gone has missed nothing that is kept.
-func (s *store) after(ctx context.Context, path string, signals []string, cursor int64, limit int) (seqs []int64, gone int64, err error) {
+func (s *store) after(ctx context.Context, path string, signals []string, cursor, upto int64, limit int) (seqs []int64, gone int64, err error) {
 	from, before := span(key(path))
 	tx, err := s.r.BeginTx(ctx, nil)
 	if err != nil {
@@ -719,11 +725,11 @@ func (s *store) after(ctx context.Context, path string, signals []string, cursor
 	if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(upto), 0) FROM gone WHERE path >= ? AND path < ?", from, before).Scan(&gone); err != nil {
 		return nil, 0, err
 	}
-	args := []any{from, before, cursor}
+	args := []any{from, before, cursor, upto}
 	for _, sig := range signals {
 		args = append(args, sig)
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT seq FROM export WHERE path >= ? AND path < ? AND seq > ? AND signal IN (?"+strings.Repeat(", ?", len(signals)-1)+") ORDER BY seq LIMIT ?", append(args, limit)...)
+	rows, err := tx.QueryContext(ctx, "SELECT seq FROM export WHERE path >= ? AND path < ? AND seq > ? AND seq <= ? AND signal IN (?"+strings.Repeat(", ?", len(signals)-1)+") ORDER BY seq LIMIT ?", append(args, limit)...)
 	if err != nil {
 		return nil, 0, err
 	}
