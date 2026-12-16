@@ -28,8 +28,10 @@ Where this file gives a name, a path or a number, this file holds.
    BASE is the id of the commit of main: `jj log -r main@origin --no-graph -T commit_id`.
    git does not know the name `main@origin`: `git show main@origin:FILE` fails, and `jj file show -r main@origin FILE` gives the file.
    When the change's text says "Its base is BRANCH2.", the change stands on that branch of the remote and not on main, and BASE is the id of the commit `BRANCH2@origin`.
-   Read `docs/team/worker.md` and `docs/team/reviewer.md` as they are at BASE: `jj file show -r BASE FILE`, run in the repository.
+   Read `docs/team/worker.md` and `docs/team/reviewer.md` as they are at BASE: `jj -R REPO file show -r BASE root:FILE`, where REPO is the path of the repository.
+   With `-R` and `root:` the command works in each directory, and without them it fails outside the repository.
    A brief is one argument of a task: write it to a file below `/vol/src/briefs`, and give it as `"$(cat FILE)"`.
+   Read the file before you start the task: a command that failed leaves its part out of the brief.
    Other drivers share `/vol/src/ws` and `/vol/src/briefs`: name your files after NAME, and leave the others.
    The workspaces of the agents are below `/vol/src/ws`.
    Make each of the two directories if it is not there.
