@@ -339,7 +339,7 @@ func newObjView(ctx context.Context, app *tview.Application, c *client, nav *nav
 	newObjTree(tv, sub)
 	o := &objView{ctx: ctx, cancel: cancel, c: c, app: app, every: pollEvery, sub: sub, tv: tv, text: sub.first()}
 	o.head = tview.NewTextView().SetDynamicColors(false).SetRegions(false).SetWrap(false)
-	o.head.SetTitle(" " + sub.word() + " ")
+	o.head.SetTitle(strongTitle(" " + sub.word() + " "))
 	o.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(o.head, 1, 0, false).AddItem(tv.tree, 0, 1, true).AddItem(tv.status, 1, 0, false)
 	o.layout(smallRows)
 	return o

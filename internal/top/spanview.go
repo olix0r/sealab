@@ -33,6 +33,7 @@ type spanView struct {
 	// trace lacks the span. nth is the place of the span among those that have
 	// its parent, from 1, and of is how many they are.
 	note, missed string
+	noteFailed   bool
 	nth, of      int
 }
 
@@ -42,7 +43,7 @@ func newSpanView(ctx context.Context, app *tview.Application, c *client, n *nav,
 	sv := &spanView{traceData: newTraceData(ctx, app, c, strings.ToLower(target.ID)), nav: n, seek: strings.ToLower(target.Span), leave: leave}
 	sv.update, sv.redraw, sv.showStatus, sv.more = sv.take1, func() { sv.show(false) }, sv.fillStatus, sv.canChange
 	sv.body = tview.NewTextView().SetDynamicColors(false).SetRegions(false).SetWrap(true)
-	sv.body.SetBorder(true).SetTitle(" span " + sv.seek + " ")
+	sv.body.SetBorder(true).SetTitle(strongTitle(" span " + sv.seek + " "))
 	sv.status = newStatusBar()
 	sv.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(sv.body, 0, 1, true).AddItem(sv.status, 1, 0, false)
 	sv.fillStatus()
@@ -122,7 +123,7 @@ func (sv *spanView) show(moved bool) {
 	if s.isLife() {
 		title += " " + cell(sv.taskName(s), maxWhere)
 	}
-	sv.body.SetTitle(fmt.Sprintf(" span %s: %d of %d ", title, n, len(sibs)))
+	sv.body.SetTitle(strongTitle(fmt.Sprintf(" span %s: %d of %d ", title, n, len(sibs))))
 	row, col := sv.body.GetScrollOffset()
 	sv.body.SetText(sv.detailOf(s))
 	if moved {
@@ -154,7 +155,7 @@ func (sv *spanView) step(dir int) {
 // fillStatus writes the line of status: the keys and one fact, or the text
 // that takes the line.
 func (sv *spanView) fillStatus() {
-	fact := ""
+	fact, warn := "", true
 	switch {
 	case sv.noReader:
 		fact = "no read service"
@@ -163,14 +164,25 @@ func (sv *spanView) fillStatus() {
 	case sv.missed != "":
 		fact = sv.missed
 	case sv.of > 1:
-		fact = fmt.Sprintf("%d of %d siblings", sv.nth, sv.of)
+		fact, warn = fmt.Sprintf("%d of %d siblings", sv.nth, sv.of), false
+	default:
+		warn = false
 	}
 	sv.status.set(spanKeys(sv.leave != nil), fact, takesOf(sv.note, sv.err))
+	sv.status.warn = warn
+	sv.status.failed = sv.noteFailed && sv.note != ""
 }
 
 // say shows text in the line of status, or clears it when text is empty.
 func (sv *spanView) say(text string) {
 	sv.note = text
+	sv.noteFailed = false
+	sv.fillStatus()
+}
+
+// fail shows text in the line of status as a failure.
+func (sv *spanView) fail(text string) {
+	sv.note, sv.noteFailed = text, true
 	sv.fillStatus()
 }
 
@@ -208,5 +220,5 @@ func (sv *spanView) openTrace() {
 		sv.say("this span has no id of 16 hexadecimal digits: t opens no trace")
 		return
 	}
-	sv.nav.open(rex.View{Kind: rex.Trace, ID: sv.id, Span: strings.ToLower(s.key.id)}, sv.say)
+	sv.nav.open(rex.View{Kind: rex.Trace, ID: sv.id, Span: strings.ToLower(s.key.id)}, sv)
 }

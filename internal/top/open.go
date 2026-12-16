@@ -53,7 +53,7 @@ func (v *view) openSelected(of func(line) (rex.View, string)) {
 		v.say(why)
 		return
 	}
-	v.nav.open(target, v.say)
+	v.nav.open(target, v)
 }
 
 // traceOf returns the view of the trace of a task's line, or why the line
@@ -87,5 +87,12 @@ func (l line) usageOf() (rex.View, string) {
 // say shows text in the line of status, or clears it when text is empty.
 func (v *view) say(text string) {
 	v.note = text
+	v.noteFailed = false
+	v.fillStatus()
+}
+
+// fail shows text in the line of status as a failure.
+func (v *view) fail(text string) {
+	v.note, v.noteFailed = text, true
 	v.fillStatus()
 }

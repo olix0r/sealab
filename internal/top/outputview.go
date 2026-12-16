@@ -322,7 +322,7 @@ func (ov *outputView) fill() {
 		}
 	}
 	for _, p := range []*printed{ov.out, ov.log} {
-		p.text.SetTitle(" " + p.title + "  " + name + " ")
+		p.text.SetTitle(strongTitle(" " + p.title + "  " + name + " "))
 		p.mu.Lock()
 		ended := p.ended
 		p.mu.Unlock()
@@ -354,17 +354,21 @@ func (ov *outputView) fill() {
 	if t := ov.task; t != nil {
 		fact = t.ending()
 	}
+	warn := true
 	switch {
 	case ov.removed:
 		fact = "removed"
 	case ov.task != nil && ov.task.OutputDropped > 0:
 		fact = "cut by the Runner"
+	default:
+		warn = false
 	}
 	other := ov.log
 	if ov.at == ov.log {
 		other = ov.out
 	}
 	ov.status.set(outputKeys(ov.leave != nil, other.title), fact, takesOf("", failed))
+	ov.status.warn = warn
 }
 
 // ending says how the task stands: its state, and for a task that has ended

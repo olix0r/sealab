@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"math/bits"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -67,27 +68,59 @@ func modelName(model string) string {
 	return modelsOf(sums{models: map[string]struct{}{model: {}}})
 }
 
+// usageRun is a style for the cells of a line from the cell from up to the
+// cell to, and a cell that no run holds has the text color.
+type usageRun struct {
+	from, to int
+	style    tcell.Style
+}
+
 // usageLines draws the picture p for a pane of w cells and h rows, as the
-// rows of text of the inside of the pane. The rows come first and the bars
-// after them, so a low pane drops the bars before it drops a model. The
-// clock of loc names the times of the bars. A line is never wider than w, and
-// each text that a sender wrote is bounded.
-func usageLines(p *UsageRows, win usageWindow, w, h int, loc *time.Location) []string {
+// rows of text of the inside of the pane, and the runs of each. The rows come
+// first and the bars after them, so a low pane drops the bars before it drops
+// a model. The clock of loc names the times of the bars. A line is never
+// wider than w, and each text that a sender wrote is bounded.
+func usageLines(p *UsageRows, win usageWindow, w, h int, loc *time.Location) ([]string, [][]usageRun) {
 	if w < 1 || h < 1 {
-		return nil
+		return nil, nil
 	}
 	var calls int64
 	for _, b := range p.Bars {
 		calls = plus(calls, b.Calls)
 	}
 	if len(p.Rows) == 0 && calls == 0 {
-		return []string{bound(noCalls, w)}
+		return []string{bound(noCalls, w)}, nil
 	}
-	lines := usageTable(p.Rows, w, h)
+	lines, runs := usageLayout(p.Rows, w, h)
 	if room := h - len(lines); room >= 3 {
-		lines = append(lines, usageBars(p.Bars, win, w, room, loc)...)
+		bars := usageBars(p.Bars, win, w, room, loc)
+		for i, l := range bars {
+			// What the bars count and the times are to look up. The bars of
+			// time count all models together: the text color.
+			var quiet []usageRun
+			if i == 0 || i == len(bars)-1 {
+				quiet = []usageRun{{0, uniseg.StringWidth(l), styleOf(roleQuiet)}}
+			}
+			runs = append(runs, quiet)
+		}
+		lines = append(lines, bars...)
 	}
-	return lines
+	return lines, runs
+}
+
+// modelRanks returns the rank of each row by output, the most first, with the
+// first of two equal rows first: the color of a model follows it.
+func modelRanks(rows []UsageRow) []int {
+	order := make([]int, len(rows))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(rows[b].OutputTokens, rows[a].OutputTokens) })
+	ranks := make([]int, len(rows))
+	for rank, i := range order {
+		ranks[i] = rank
+	}
+	return ranks
 }
 
 // usageTable draws the head, the rows and TOTAL. When the pane is too low
@@ -95,6 +128,15 @@ func usageLines(p *UsageRows, win usageWindow, w, h int, loc *time.Location) []s
 // room at the right of the numbers shows the part of the output that each
 // model wrote, when there is more than one model.
 func usageTable(rows []UsageRow, w, h int) []string {
+	lines, _ := usageLayout(rows, w, h)
+	return lines
+}
+
+// usageLayout is usageTable with the runs of each line: the head is quiet, a
+// model has its color in its name and in its share, TOTAL is strong, and a
+// zero and the "-" of an empty cell are quiet.
+func usageLayout(rows []UsageRow, w, h int) ([]string, [][]usageRun) {
+	ranks := modelRanks(rows)
 	shown := rows
 	var total *UsageRow
 	var out int64
@@ -151,32 +193,55 @@ func usageTable(rows []UsageRow, w, h int) []string {
 		meter = w - usageWidth(use, widths) - share + minMeter
 	}
 	var lines []string
+	var runs [][]usageRun
 	for i, row := range cells {
 		var b strings.Builder
+		var line []usageRun
+		// put writes text in style, and a style of the text color is no run.
+		put := func(text string, style tcell.Style) {
+			from := uniseg.StringWidth(b.String())
+			b.WriteString(text)
+			if style != textStyle {
+				line = append(line, usageRun{from, from + uniseg.StringWidth(text), style})
+			}
+		}
 		for k, j := range use {
 			if k > 0 {
-				b.WriteString(strings.Repeat(" ", usageGap))
+				put(strings.Repeat(" ", usageGap), textStyle)
 			}
 			c := row[j]
+			style := textStyle
+			switch {
+			case i == 0:
+				style = styleOf(roleQuiet)
+			case j == 0 && i <= len(shown):
+				style = modelStyle(ranks[i-1])
+			case j == 0:
+				style = styleOf(roleStrong)
+			case quietText(c):
+				style = styleOf(roleQuiet)
+			}
 			if j == 0 {
 				c = bound(c, widths[0])
-				b.WriteString(c + strings.Repeat(" ", max(widths[0]-uniseg.StringWidth(c), 0)))
+				put(c+strings.Repeat(" ", max(widths[0]-uniseg.StringWidth(c), 0)), style)
 				continue
 			}
-			b.WriteString(strings.Repeat(" ", widths[j]-uniseg.StringWidth(c)) + c)
+			put(strings.Repeat(" ", widths[j]-uniseg.StringWidth(c))+c, style)
 		}
 		switch gap := strings.Repeat(" ", usageGap); {
 		case meter == 0:
 		case i == 0:
-			b.WriteString(gap + shareHead)
+			put(gap+shareHead, styleOf(roleQuiet))
 		case i <= len(shown):
 			n := shown[i-1].OutputTokens
 			pct := strconv.FormatUint(scaled(n, out, 100), 10) + "%"
-			b.WriteString(gap + strings.Repeat(" ", len(shareHead)-len(pct)) + pct + gap + meterOf(scaled(n, out, uint64(meter*8))))
+			put(gap, textStyle)
+			put(strings.Repeat(" ", len(shareHead)-len(pct))+pct+gap+meterOf(scaled(n, out, uint64(meter*8))), modelStyle(ranks[i-1]))
 		}
 		lines = append(lines, bound(strings.TrimRight(b.String(), " "), w))
+		runs = append(runs, line)
 	}
-	return lines
+	return lines, runs
 }
 
 // meterOf draws a bar that lies, of so many eighths of a cell.
@@ -294,14 +359,23 @@ type usageBody struct {
 func (b *usageBody) Draw(screen tcell.Screen) {
 	b.DrawForSubclass(screen, b)
 	x, y, w, h := b.GetInnerRect()
-	for i, l := range b.uv.lines(w, h) {
-		col := x
+	lines, runs := b.uv.lines(w, h)
+	for i, l := range lines {
+		col := 0
 		for rest, state := l, -1; rest != ""; {
 			var c string
 			var cw int
 			c, rest, cw, state = uniseg.FirstGraphemeClusterInString(rest, state)
 			runes := []rune(c)
-			screen.SetContent(col, y+i, runes[0], runes[1:], tcell.StyleDefault)
+			style := textStyle
+			if i < len(runs) {
+				for _, r := range runs[i] {
+					if col >= r.from && col < r.to {
+						style = r.style
+					}
+				}
+			}
+			screen.SetContent(x+col, y+i, runes[0], runes[1:], style)
 			col += max(cw, 1)
 		}
 	}
@@ -336,11 +410,12 @@ type usageView struct {
 	// alone. pic is the last picture that the window gave, name what the
 	// title counts, err why the last read failed, and noReader says that the
 	// socket has no read service.
-	pic      *UsageRows
-	name     string
-	err      string
-	noReader bool
-	note     string
+	pic        *UsageRows
+	name       string
+	err        string
+	noReader   bool
+	note       string
+	noteFailed bool
 }
 
 // newUsageView makes the view of the usage that target names. It shows
@@ -456,10 +531,11 @@ func (uv *usageView) take(r usageResult) {
 	uv.fill()
 }
 
-// lines returns the rows of text of the inside of the pane.
-func (uv *usageView) lines(w, h int) []string {
+// lines returns the rows of text of the inside of the pane, and the runs of
+// each.
+func (uv *usageView) lines(w, h int) ([]string, [][]usageRun) {
 	if uv.pic == nil {
-		return nil
+		return nil, nil
 	}
 	return usageLines(uv.pic, uv.window(), w, h, uv.loc)
 }
@@ -468,15 +544,19 @@ func (uv *usageView) lines(w, h int) []string {
 // the calls, or what takes the line.
 func (uv *usageView) fill() {
 	win := uv.window()
-	uv.body.SetTitle(" usage  " + cell(uv.name, maxWhere) + "  " + win.title + " ")
-	fact := ""
+	uv.body.SetTitle(strongTitle(" usage  " + cell(uv.name, maxWhere) + "  " + win.title + " "))
+	fact, warn := "", false
 	switch {
 	case uv.noReader:
-		fact = "no read service"
+		fact, warn = "no read service", true
 	case uv.pic != nil:
 		fact = uv.pic.fact(uv.now(), uv.loc)
+		// The store dropped rows: the counts are whole since a time.
+		warn = uv.pic.RowsAfter != ""
 	}
 	uv.status.set(usageKeys(uv.leave != nil), fact, takesOf(uv.note, uv.err))
+	uv.status.warn = warn
+	uv.status.failed = uv.noteFailed && uv.note != ""
 }
 
 // fact is the count of the calls of the picture, and when the read service
@@ -503,6 +583,13 @@ func (p *UsageRows) fact(now time.Time, loc *time.Location) string {
 // say shows text in the line of status, or clears it when text is empty.
 func (uv *usageView) say(text string) {
 	uv.note = text
+	uv.noteFailed = false
+	uv.fill()
+}
+
+// fail shows text in the line of status as a failure.
+func (uv *usageView) fail(text string) {
+	uv.note, uv.noteFailed = text, true
 	uv.fill()
 }
 

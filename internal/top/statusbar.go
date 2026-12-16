@@ -28,11 +28,13 @@ var (
 // keyGap is the space between two keys, and between the keys and the fact.
 const keyGap = 2
 
-// barRun is text of the bar at column x, reversed when it is a key.
+// barRun is text of the bar at column x, reversed when it is a key. fact says
+// that it is the fact at the right.
 type barRun struct {
 	x    int
 	text string
 	key  bool
+	fact bool
 }
 
 // layoutBar returns what a bar of width cells shows. The text that takes the
@@ -45,13 +47,13 @@ func layoutBar(keys []barKey, fact, takes string, width int) []barRun {
 		return nil
 	}
 	if takes != "" {
-		return []barRun{{0, bound(takes, width), false}}
+		return []barRun{{0, bound(takes, width), false, false}}
 	}
 	var runs []barRun
 	room := width
 	if fact = bound(fact, width/2); width/2 > 0 && fact != "" {
 		w := uniseg.StringWidth(fact)
-		runs = append(runs, barRun{width - w, fact, false})
+		runs = append(runs, barRun{width - w, fact, false, true})
 		room = width - w - keyGap
 	}
 	x := 0
@@ -64,12 +66,15 @@ func layoutBar(keys []barKey, fact, takes string, width int) []barRun {
 			break
 		}
 		runs = append(runs,
-			barRun{x, k.key, true},
-			barRun{x + uniseg.StringWidth(k.key), " " + k.word, false})
+			barRun{x, k.key, true, false},
+			barRun{x + uniseg.StringWidth(k.key), " " + k.word, false, false})
 		x += w
 	}
 	return runs
 }
+
+// readFailed starts the text that a failed read takes the line with.
+const readFailed = "read failed: "
 
 // takesOf returns the text that takes the line: the answer to a key that did
 // nothing first, and else the failure of a read.
@@ -78,35 +83,44 @@ func takesOf(note, failed string) string {
 	case note != "":
 		return note
 	case failed != "":
-		return "read failed: " + failed
+		return readFailed + failed
 	}
 	return ""
 }
 
 // statusBar is the last line of a view. It draws the keys reversed and their
-// words in the terminal's own colors, as htop does.
+// words in the terminal's own colors, as htop does. A failed read and a failed
+// call are the role failed, and the fact is the role warning when warn is set.
 type statusBar struct {
 	*tview.Box
 	keys  []barKey
 	fact  string
 	takes string
+	warn  bool
+	// failed says that takes is the failure of a call, and not a read.
+	failed bool
 }
 
 func newStatusBar() *statusBar { return &statusBar{Box: tview.NewBox()} }
 
-// set replaces what the bar shows.
+// set replaces what the bar shows, and the fact is no warning: the caller sets
+// warn for a fact that a person should know.
 func (b *statusBar) set(keys []barKey, fact, takes string) {
-	b.keys, b.fact, b.takes = keys, fact, takes
+	b.keys, b.fact, b.takes, b.warn, b.failed = keys, fact, takes, false, false
 }
 
 func (b *statusBar) Draw(screen tcell.Screen) {
 	b.DrawForSubclass(screen, b)
 	x, y, width, _ := b.GetInnerRect()
-	plain, key := tcell.StyleDefault, tcell.StyleDefault.Reverse(true)
 	for _, r := range layoutBar(b.keys, b.fact, b.takes, width) {
-		style := plain
-		if r.key {
-			style = key
+		style := textStyle
+		switch {
+		case r.key:
+			style = styleOf(roleKey)
+		case r.fact && b.warn:
+			style = styleOf(roleWarning)
+		case b.failed && !r.fact, strings.HasPrefix(r.text, readFailed):
+			style = styleOf(roleFailed)
 		}
 		col := x + r.x
 		for rest, state := r.text, -1; rest != ""; {

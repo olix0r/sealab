@@ -34,11 +34,18 @@ type frame struct {
 	saved tview.Primitive
 }
 
+// sayer is a view that shows a text in its line of status: say an answer, and
+// fail a failure.
+type sayer interface {
+	say(text string)
+	fail(text string)
+}
+
 // job is a view that waits to open in a pane of Rex, and say, which shows
 // what went wrong in the line of status of the view that asked.
 type job struct {
 	target rex.View
-	say    func(string)
+	say    sayer
 }
 
 // nav opens the views that each view of one screen asks for. With Rex, each
@@ -111,8 +118,8 @@ func (n *nav) queue(f func()) { queueOf(n.ctx, n.app.QueueUpdateDraw, f) }
 // open opens the view target: in a new pane of Rex when Rex is here, and
 // else in place of the view that has the screen. It says in say what went
 // wrong, or "" when nothing did.
-func (n *nav) open(target rex.View, say func(string)) {
-	say("")
+func (n *nav) open(target rex.View, say sayer) {
+	say.say("")
 	if n.rex == nil {
 		n.push(n.build(target, n.pop))
 		return
@@ -124,7 +131,7 @@ func (n *nav) open(target rex.View, say func(string)) {
 	select {
 	case n.jobs <- job{target, say}:
 	default:
-		say("rex has calls under way, and more wait: no line opens now")
+		say.say("rex has calls under way, and more wait: no line opens now")
 	}
 }
 
@@ -200,7 +207,7 @@ func (n *nav) loop(jobs <-chan job) {
 			err := n.openPane(j.target)
 			n.queue(func() {
 				if err != nil {
-					j.say(err.Error())
+					j.say.fail(err.Error())
 				}
 			})
 		}

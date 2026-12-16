@@ -87,7 +87,7 @@ func newObjTree(tv *traceView, sub subject) {
 	tv.starting = true
 	tv.follow = true
 	tv.bars = false
-	tv.tree.SetTitle(" spans ")
+	tv.tree.SetTitle(strongTitle(" spans "))
 	switch sub.word() {
 	case rex.Task:
 		tv.kind = taskKind

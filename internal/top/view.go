@@ -67,7 +67,7 @@ func Run(ctx context.Context, socket string, screen tcell.Screen, opts ...Option
 // runApp runs app on screen until it stops or ctx ends, and calls start
 // when app is about to run.
 func runApp(ctx context.Context, app *tview.Application, screen tcell.Screen, start func()) error {
-	app.SetScreen(started{screen})
+	app.SetScreen(started{screen, screen.Colors() < 8})
 	// tview's EnableMouse sets the screen's mode only when the screen is
 	// there, and its Run does so only for a screen that it makes: so after
 	// SetScreen.
@@ -87,8 +87,21 @@ func runApp(ctx context.Context, app *tview.Application, screen tcell.Screen, st
 	return app.Run()
 }
 
-// started is a screen that its caller started: its Init does nothing.
-type started struct{ tcell.Screen }
+// started is a screen that its caller started: its Init does nothing. A
+// screen of fewer than 8 colors, which is also what tcell says of a terminal
+// with NO_COLOR set, shows no color: mono drops the colors of each cell and
+// keeps its attributes.
+type started struct {
+	tcell.Screen
+	mono bool
+}
+
+func (s started) SetContent(x, y int, r rune, comb []rune, style tcell.Style) {
+	if s.mono {
+		style = withoutColor(style)
+	}
+	s.Screen.SetContent(x, y, r, comb, style)
+}
 
 func (started) Init() error { return nil }
 
@@ -142,6 +155,8 @@ type view struct {
 	filling    bool
 	// note is the last thing that o did not do, or empty.
 	note string
+	// noteFailed says that note is a failure of a call of rex.
+	noteFailed bool
 	// nav opens a line's view in a pane of Rex or in place of the tree.
 	nav *nav
 }
@@ -159,7 +174,7 @@ func newView(ctx context.Context, c *client) *view {
 	// its fixed head, and the view then takes no key again.
 	v.tree = &fitTable{Table: tview.NewTable().SetSelectedStyle(selectedStyle).SetSelectable(false, false).SetFixed(2, 0), fixed: 2, fit: func(int) { v.fillTree(); v.fillStatus() }}
 	v.tree.double = v.doubleClick
-	v.tree.SetBorder(true).SetTitle(" realms and tasks ")
+	v.tree.SetBorder(true).SetTitle(strongTitle(" realms and tasks "))
 	v.tree.SetSelectionChangedFunc(func(row, _ int) {
 		if i := lineAt(row, len(v.shown)); !v.filling && i >= 0 {
 			v.selected = v.shown[i].key
@@ -366,9 +381,12 @@ func (v *view) fillTree() {
 		}
 	}
 	// TOTAL is the last line, and its row is the one under the head.
+	rowLines := []line{{}}
 	if n := len(cellsOf); n > 0 {
 		rows = append(rows, cellsOf[n-1])
 		rows = append(rows, cellsOf[:n-1]...)
+		rowLines = append(rowLines, v.shown[n-1])
+		rowLines = append(rowLines, v.shown[:n-1]...)
 	}
 	nameWidth, shown := fitColumns(rows, v.tree.width)
 	for i, cells := range rows {
@@ -377,7 +395,7 @@ func (v *view) fillTree() {
 			if !shown[j] {
 				continue
 			}
-			c := tview.NewTableCell(text)
+			c := tview.NewTableCell(text).SetStyle(cellStyle(rowLines[i], i == 0, shown[1], j, text))
 			switch {
 			case i == 0:
 				c.SetSelectable(false)
@@ -395,6 +413,33 @@ func (v *view) fillTree() {
 	}
 	v.tree.Select(rowAt(at, len(v.shown)), 0)
 	v.selected = v.shown[at].key
+}
+
+// cellStyle returns the style of column j of the row of line l, or of the head
+// for head: the head is quiet, a realm is a place, TOTAL is strong, the state
+// has the role of the state, a zero and the "-" of an empty cell are quiet,
+// and a model is a model. The name of a task that failed has the role failed,
+// and the name of a task that ended well is quiet. The name of a task takes
+// the role of its state only where the column of the state shows its word.
+func cellStyle(l line, head, stateShown bool, j int, text string) tcell.Style {
+	switch {
+	case head:
+		return styleOf(roleQuiet)
+	case j == 0 && (l.kind == realmLine || l.kind == topLine):
+		return styleOf(rolePlace)
+	case j == 0 && l.kind == totalLine:
+		return styleOf(roleStrong)
+	case j == 1 || j == 0 && l.kind == taskLine:
+		if r, ok := stateRole(l.state); ok && (j == 1 || r != roleRunning && stateShown) {
+			return styleOf(r)
+		}
+	case j == 8 && text != "-":
+		return styleOf(roleModel)
+	}
+	if j > 0 && quietText(text) {
+		return styleOf(roleQuiet)
+	}
+	return textStyle
 }
 
 // The tree has its head in row 0 and its last line, TOTAL, in row 1: both
@@ -626,26 +671,30 @@ func (v *view) fillStatus() {
 	if v.snap != nil && v.snap.reader != "" && v.snap.noUsage != "" {
 		failed = cmp.Or(failed, v.snap.noUsage)
 	}
-	v.status.set(topKeys(v.filterOn != ""), v.fact(), takesOf(v.note, failed))
+	fact, warn := v.fact()
+	v.status.set(topKeys(v.filterOn != ""), fact, takesOf(v.note, failed))
+	v.status.warn = warn
+	v.status.failed = v.noteFailed && v.note != ""
 }
 
 // fact returns the state that lasts, and else the count of the tasks that
 // ended. Of two states the first of these shows: the realm is removed, no
-// read service answers, a filter holds.
-func (v *view) fact() string {
+// read service answers, a filter holds. It says whether a person should know
+// the fact.
+func (v *view) fact() (string, bool) {
 	switch {
 	case v.gone:
-		return "removed"
+		return "removed", true
 	case v.snap != nil && v.snap.reader == "":
-		return "no read service"
+		return "no read service", true
 	case v.filterOn != "":
-		return "filter " + v.filterOn
+		return "filter " + v.filterOn, false
 	case !v.endedShown && v.hidden > 0:
-		return fmt.Sprintf("%d ended", v.hidden)
+		return fmt.Sprintf("%d ended", v.hidden), false
 	case v.endedShown && v.ended > 0:
-		return fmt.Sprintf("%d ended", v.ended)
+		return fmt.Sprintf("%d ended", v.ended), false
 	}
-	return ""
+	return "", false
 }
 
 // maxTreeName is the most cells of a line's name in the tree, and maxTitle

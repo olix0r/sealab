@@ -74,9 +74,10 @@ type traceView struct {
 	// The fields below are read and written on the application's goroutine
 	// alone. note is the answer to a key that did nothing, lack says why the
 	// view has no spans, and missed that the trace lacks the span to start on.
-	note   string
-	lack   string
-	missed string
+	note       string
+	noteFailed bool
+	lack       string
+	missed     string
 	// listErr is why the last read of the lists failed, in a view of a realm.
 	listErr string
 	// showErr is why the last read of the subject failed.
@@ -112,7 +113,7 @@ func newTraceView(ctx context.Context, app *tview.Application, c *client, n *nav
 	tv := &traceView{traceData: newTraceData(ctx, app, c, strings.ToLower(target.ID)), nav: n, seek: strings.ToLower(target.Span), leave: leave, unfold: map[spanKey]bool{}, bars: true}
 	tv.update, tv.redraw, tv.showStatus, tv.more = tv.take1, tv.rebuild, tv.fillStatus, tv.anyOpen
 	tv.tree = &fitTable{Table: tview.NewTable().SetSelectedStyle(selectedStyle).SetSelectable(false, false), fit: func(int) { tv.fillTree() }}
-	tv.tree.SetBorder(true).SetTitle(" trace " + tv.id + " ")
+	tv.tree.SetBorder(true).SetTitle(strongTitle(" trace " + tv.id + " "))
 	tv.tree.SetSelectionChangedFunc(func(row, _ int) {
 		if !tv.filling && row >= 0 && row < len(tv.lines) {
 			tv.picked, tv.hasPick = tv.lines[row].s.key, true
@@ -295,7 +296,9 @@ func (tv *traceView) fillTree() {
 	cols := tv.layoutOf(tv.tree.width)
 	at := 0
 	for i, l := range tv.lines {
-		tv.tree.SetCell(i, 0, tview.NewTableCell(tv.textOf(i, cols, t0, t1)).SetSelectable(true))
+		for j, c := range tv.cellsOf(i, cols, t0, t1) {
+			tv.tree.SetCell(i, j, c)
+		}
 		if tv.hasPick && l.s.key == tv.picked {
 			at = i
 		}
@@ -506,8 +509,33 @@ func (tv *traceView) durOf(s *tspan) string {
 	return strconv.FormatFloat(s.dur.Seconds(), 'f', 1, 64) + "s"
 }
 
-// textOf writes a line of the tree for the columns c.
-func (tv *traceView) textOf(i int, c cols, t0, t1 time.Time) string {
+// roleOf returns the role of a line of the tree, or false for a line with
+// none. A span that failed is failed, one that runs is running, a call of a
+// model is a model, a call of a tool or of a service is a tool, and the life
+// of a task that ended well is quiet.
+func (tv *traceView) roleOf(l tline) (role, bool) {
+	s := l.s
+	tool, _ := tv.attrs[s.key].toolText()
+	switch {
+	case s.err:
+		return roleFailed, true
+	case s.open:
+		return roleRunning, true
+	case strings.HasSuffix(s.name, "llm_request"):
+		return roleModel, true
+	case tool != "" || strings.HasSuffix(s.name, ".tool") || s.key.speaker == "system" && !s.isLife():
+		return roleTool, true
+	case s.isLife():
+		return roleQuiet, true
+	}
+	return 0, false
+}
+
+// cellsOf writes the cells of a line of the tree for the columns c: the time,
+// the realm, the name, the duration, the mark of an error, the bar and the
+// count of the hidden spans, each in the style of its role. The table puts a
+// space between two cells.
+func (tv *traceView) cellsOf(i int, c cols, t0, t1 time.Time) []*tview.TableCell {
 	l := tv.lines[i]
 	pad := func(text string, w int, right bool) string {
 		if gap := w - uniseg.StringWidth(text); gap > 0 {
@@ -518,8 +546,31 @@ func (tv *traceView) textOf(i int, c cols, t0, t1 time.Time) string {
 		}
 		return text
 	}
-	name := tv.partsOf(i).fit(c.name)
-	parts := []string{pad(name, c.name, false), pad(tv.durOf(l.s), c.dur, true)}
+	var out []*tview.TableCell
+	add := func(text string, r role, ok bool) {
+		style := textStyle
+		if ok {
+			style = styleOf(r)
+		}
+		out = append(out, tview.NewTableCell(text).SetStyle(style))
+	}
+	lineRole, has := tv.roleOf(l)
+	// A line that failed has its color where the column of the mark shows the
+	// word: the color never stands alone.
+	failed := has && lineRole == roleFailed && c.mark == 0
+	has = has && !failed
+	if len(tv.times) > 0 {
+		add(tv.times[i], roleQuiet, true)
+	}
+	if c.realm > 0 {
+		realm := tv.realms[i]
+		if c.shortRealm {
+			realm = shortRealm(realm)
+		}
+		add(pad(realm, c.realm, false), rolePlace, realm != "")
+	}
+	add(pad(tv.partsOf(i).fit(c.name), c.name, false), lineRole, has)
+	add(pad(tv.durOf(l.s), c.dur, true), 0, false)
 	if c.mark > 0 {
 		mark := ""
 		switch {
@@ -528,29 +579,21 @@ func (tv *traceView) textOf(i int, c cols, t0, t1 time.Time) string {
 		case l.hiddenErr:
 			mark = hiddenMark
 		}
-		parts = append(parts, pad(mark, c.mark, false))
+		add(pad(mark, c.mark, false), roleFailed, mark != "")
 	}
 	if c.bar > 0 {
-		parts = append(parts, "|"+tv.barOf(l.s, c.bar-2, t0, t1)+"|")
+		// A bar is colored where its line failed or runs: a color of a model
+		// or of a tool on a bar says nothing more than on the name.
+		add("|"+tv.barOf(l.s, c.bar-2, t0, t1)+"|", lineRole, has && (lineRole == roleFailed || lineRole == roleRunning))
 	}
 	if c.hid > 0 {
 		hid := ""
 		if l.hidden > 0 {
 			hid = "+" + strconv.Itoa(l.hidden)
 		}
-		parts = append(parts, pad(hid, c.hid, true))
+		add(pad(hid, c.hid, true), roleQuiet, hid != "")
 	}
-	if c.realm > 0 {
-		realm := tv.realms[i]
-		if c.shortRealm {
-			realm = shortRealm(realm)
-		}
-		parts = append([]string{pad(realm, c.realm, false)}, parts...)
-	}
-	if len(tv.times) > 0 {
-		parts = append([]string{tv.times[i]}, parts...)
-	}
-	return strings.Join(parts, " ")
+	return out
 }
 
 // timesOf returns the time that each line starts with, in local time, or nil
@@ -595,45 +638,56 @@ func (tv *traceView) barOf(s *tspan, w int, t0, t1 time.Time) string {
 // fillStatus writes the line of status: the keys and one fact, or the text
 // that takes the line. The title holds the id of the trace.
 func (tv *traceView) fillStatus() {
-	tv.status.set(spansKeys(tv.kind, tv.leave != nil), tv.fact(), takesOf(tv.note, cmp.Or(tv.err, tv.listErr, tv.showErr)))
+	fact, warn := tv.fact()
+	tv.status.set(spansKeys(tv.kind, tv.leave != nil), fact, takesOf(tv.note, cmp.Or(tv.err, tv.listErr, tv.showErr)))
+	tv.status.warn = warn
+	tv.status.failed = tv.noteFailed && tv.note != ""
 }
 
 // fact returns the state that lasts, and else the count. Of two states the
 // first of these shows: no span to read, the traces or the spans that the
-// view cut, a Follow that starts again, a span that the trace lacks.
-func (tv *traceView) fact() string {
+// view cut, a Follow that starts again, a span that the trace lacks. It says
+// whether a person should know the fact: a state is one, a count is not.
+func (tv *traceView) fact() (string, bool) {
 	cut, count := "", ""
 	if tv.realmFact != nil {
 		cut, count = tv.realmFact()
 	}
 	switch {
 	case tv.lack != "":
-		return tv.lack
+		return tv.lack, true
 	case tv.noReader:
-		return "no read service"
+		return "no read service", true
 	case tv.noPath != "":
-		return tv.noPath
+		return tv.noPath, true
 	case cut != "":
-		return cut
+		return cut, true
 	case tv.cut:
-		return fmt.Sprintf("first %d spans", maxTraceSpans)
+		return fmt.Sprintf("first %d spans", maxTraceSpans), true
 	case tv.followErr != "":
-		return "Follow starts again"
+		return "Follow starts again", true
 	case tv.missed != "":
-		return tv.missed
+		return tv.missed, true
 	case tv.kind == realmKind:
-		return count
+		return count, false
 	case tv.read && tv.count == 1:
-		return "1 span"
+		return "1 span", false
 	case tv.read:
-		return fmt.Sprintf("%d spans", tv.count)
+		return fmt.Sprintf("%d spans", tv.count), false
 	}
-	return ""
+	return "", false
 }
 
 // say shows text in the line of status, or clears it when text is empty.
 func (tv *traceView) say(text string) {
 	tv.note = text
+	tv.noteFailed = false
+	tv.fillStatus()
+}
+
+// fail shows text in the line of status as a failure.
+func (tv *traceView) fail(text string) {
+	tv.note, tv.noteFailed = text, true
 	tv.fillStatus()
 }
 
@@ -738,7 +792,7 @@ func (tv *traceView) openLine(i int) {
 	}
 	if tv.kind == realmKind {
 		if s := tv.lines[i].s; s.isLife() && tv.known[taskID(s)] {
-			tv.nav.open(rex.View{Kind: rex.Task, ID: taskID(s)}, tv.say)
+			tv.nav.open(rex.View{Kind: rex.Task, ID: taskID(s)}, tv)
 		} else {
 			tv.openTraceAt(s)
 		}
@@ -749,7 +803,7 @@ func (tv *traceView) openLine(i int) {
 		tv.say("this span has no id of 16 hexadecimal digits: Enter opens no span")
 		return
 	}
-	tv.nav.open(rex.View{Kind: rex.Span, ID: tv.lines[i].s.key.trace, Span: id}, tv.say)
+	tv.nav.open(rex.View{Kind: rex.Span, ID: tv.lines[i].s.key.trace, Span: id}, tv)
 }
 
 // openTask opens the view of the task of the selected line, when the line is
@@ -767,7 +821,7 @@ func (tv *traceView) openTask() {
 	case !tv.known[id]:
 		tv.say("the lists do not hold this task: o opens no view")
 	default:
-		tv.nav.open(rex.View{Kind: rex.Task, ID: id}, tv.say)
+		tv.nav.open(rex.View{Kind: rex.Task, ID: id}, tv)
 	}
 }
 
@@ -786,7 +840,7 @@ func (tv *traceView) openOutput() {
 		tv.say("the lists do not hold the task of this line: p opens no output")
 		return
 	}
-	tv.nav.open(rex.View{Kind: rex.Output, ID: id}, tv.say)
+	tv.nav.open(rex.View{Kind: rex.Output, ID: id}, tv)
 }
 
 // openTrace opens the trace of the selected line at its span, in a new pane
@@ -804,5 +858,5 @@ func (tv *traceView) openTraceAt(s *tspan) {
 		tv.say("this span has no trace id of 32 and span id of 16 hexadecimal digits: it opens no trace")
 		return
 	}
-	tv.nav.open(rex.View{Kind: rex.Trace, ID: s.key.trace, Span: id}, tv.say)
+	tv.nav.open(rex.View{Kind: rex.Trace, ID: s.key.trace, Span: id}, tv)
 }
