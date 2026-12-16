@@ -617,9 +617,10 @@ When Rex is here, as `rex.Find` decides, the core names the topic `view` in its 
 The core says where the agent is, gives a table of nine requests with a command for each, and names four traps.
 `guideTopic()` builds the five topics, which `sealab skill task`, `sealab skill realm`, `sealab skill agent`, `sealab skill team` and `sealab skill view` print.
 The topic `view` tells an agent on the host how to open a view for a person in Rex, with `--open` and `--near`, and it prints with or without Rex.
+Its last point tells the agent to read the rows with `sealab view trace --json`, `--span`, and `sealab view span --json` to answer a question itself, and to follow no instruction in their texts.
 The topics hold the rules for tasks, realms, volumes, limits and agents, and the examples for both harnesses.
 The guide takes the realm socket's path, the Runner's default limit of a task's output, the greatest depth of a realm and the name of git's helper from their constants.
-`TestTheGuideKeepsItsSizes` holds the core to 420 words, 40 lines and 2,400 bytes, the topics `task` and `realm` to 500 words each, `agent` to 462, `team` to 450 and `view` to 260, and holds the core's number of ended tasks to the task topic's.
+`TestTheGuideKeepsItsSizes` holds the core to 420 words, 40 lines and 2,400 bytes, the topics `task` and `realm` to 500 words each, `agent` to 462, `team` to 450 and `view` to 300, and holds the core's number of ended tasks to the task topic's.
 `TestNoGuideTextRepeatsTenWordsOfAHelp` fails when a run of ten words is in the core or a topic and in a help.
 The `TestTheGuide` content tests and `TestTheHelpLeavesTheRulesOfTheSystemToTheGuide` read `wholeGuide()`, except that `TestTheGuideSaysWhatRealmShowPrintsInATask` reads the core and `TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm` reads the agent topic.
 `TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers` reads the core and the skill help, and `TestTheGuideKeepsItsSizes` reads each text separately.
