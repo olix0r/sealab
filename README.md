@@ -91,7 +91,6 @@ mkdir -p ~/.config/containers/systemd
 cp units/sealab-runner.container units/sealab-linker.container ~/.config/containers/systemd/
 systemctl --user daemon-reload
 systemctl --user start sealab-runner sealab-linker
-sleep 1                       # the Linker opens its socket just after the start
 
 bin/sealab realm new first --image base=localhost/sealab-base:dev
 bin/sealab task run --realm first base -- echo hello

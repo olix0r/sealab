@@ -255,6 +255,27 @@ func TestTheHostsSocketHoldsTheServicesAndTheSystemsNamesAndNotTheRunner(t *test
 // mounts each directory that they name at the same path, and makes each
 // directory that it mounts before the start. The directory of the host's
 // services is where a printed unit's service serves.
+func TestTheUnitsOfTheLinkerAndTheRunnerHaveNotifyInContainer(t *testing.T) {
+	for _, name := range []string{"sealab-linker.container", "sealab-runner.container"} {
+		data, err := os.ReadFile("../../units/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		section, found := "", false
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(line, "[") {
+				section = strings.TrimSpace(line)
+			}
+			if section == "[Container]" && strings.TrimSpace(line) == "Notify=true" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s has no Notify=true in [Container]", name)
+		}
+	}
+}
+
 func TestTheLinkersUnitRunsTheLinkerOnTheDirectoriesThatItMounts(t *testing.T) {
 	data, err := os.ReadFile("../../units/sealab-linker.container")
 	if err != nil {

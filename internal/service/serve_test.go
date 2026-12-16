@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -69,5 +70,116 @@ func TestServeUnixRefusesAFile(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(p); string(b) != "data" {
 		t.Error("the file changed")
+	}
+}
+
+// notifySocket listens on a unix datagram socket, as systemd does for a unit
+// of type notify, and returns its path and the channel of what it receives.
+func notifySocket(t *testing.T) (string, <-chan string) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path := filepath.Join(dir, "notify")
+	pc, err := net.ListenPacket("unixgram", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pc.Close() })
+	got := make(chan string, 4)
+	go func() {
+		buf := make([]byte, 64)
+		for {
+			n, _, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			got <- string(buf[:n])
+		}
+	}()
+	return path, got
+}
+
+func shortDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+func TestServeUnixWithSaysReadyWhenTheSocketTakesAConnection(t *testing.T) {
+	notify, got := notifySocket(t)
+	t.Setenv("NOTIFY_SOCKET", notify)
+	sock := filepath.Join(shortDir(t), "a.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- ServeUnixWith(ctx, sock, &http.Server{}, nil) }()
+	defer func() { cancel(); <-done }()
+	select {
+	case msg := <-got:
+		if msg != "READY=1" {
+			t.Fatalf("the message is %q", msg)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no message")
+	}
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("the socket takes no connection when the message arrives: %v", err)
+	}
+	c.Close()
+	if info, err := os.Stat(sock); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the socket has mode %v, %v", info, err)
+	}
+}
+
+func TestServeUnixWithSendsNothingWithoutNotifySocket(t *testing.T) {
+	notify, got := notifySocket(t)
+	_ = notify
+	t.Setenv("NOTIFY_SOCKET", "")
+	sock := filepath.Join(shortDir(t), "a.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- ServeUnixWith(ctx, sock, &http.Server{}, nil) }()
+	for i := 0; i < 100; i++ {
+		if c, err := net.Dial("unix", sock); err == nil {
+			c.Close()
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case msg := <-got:
+		t.Fatalf("a message %q arrived", msg)
+	default:
+	}
+}
+
+func TestServeUnixWithFailsAndLeavesNoListenerWhenTheNotifySocketIsGone(t *testing.T) {
+	dir := shortDir(t)
+	t.Setenv("NOTIFY_SOCKET", filepath.Join(dir, "none"))
+	sock := filepath.Join(dir, "a.sock")
+	done := make(chan error, 1)
+	go func() { done <- ServeUnixWith(context.Background(), sock, &http.Server{}, nil) }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "NOTIFY_SOCKET") {
+			t.Fatalf("the error is %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ServeUnixWith does not return")
+	}
+	if c, err := net.Dial("unix", sock); err == nil {
+		c.Close()
+		t.Error("a listener remains")
 	}
 }

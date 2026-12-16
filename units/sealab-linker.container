@@ -3,6 +3,9 @@ Description=sealab Linker: serves the host's socket and each task's socket
 
 [Container]
 Image=localhost/sealab:dev
+# A start comes back when the socket is there. The unit needs an image whose
+# program sends READY=1 to NOTIFY_SOCKET.
+Notify=true
 Network=none
 Exec=linker --socket %t/sealab/linker/linker.sock --realms %t/sealab/realms --state %S/sealab/state --services %t/sealab/services --runner %t/sealab/runner/runner.sock
 Volume=%t/sealab/runner:%t/sealab/runner

@@ -3,6 +3,9 @@ Description=sealab Runner: runs each task as a unit of systemd, for the Linker
 
 [Container]
 Image=localhost/sealab:dev
+# A start comes back when the socket is there. The unit needs an image whose
+# program sends READY=1 to NOTIFY_SOCKET.
+Notify=true
 Network=none
 Exec=runner --socket %t/sealab/runner/runner.sock --realms %t/sealab/realms --output %S/sealab/output
 Volume=%t/sealab/runner:%t/sealab/runner

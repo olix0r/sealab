@@ -20,8 +20,11 @@ mkdir -p ~/.config/containers/systemd
 cp units/sealab-runner.container units/sealab-linker.container ~/.config/containers/systemd/
 systemctl --user daemon-reload
 systemctl --user start sealab-runner sealab-linker
-sleep 1     # the Linker opens its socket just after the start
 ```
+
+The start of each of the two units comes back when that program serves, because both units have `Notify=true`.
+The units and the image `localhost/sealab:dev` go together: a unit of this form over an older image fails after systemd's limit for a start, 90 seconds.
+A Linker that has realms to bring back waits up to 30 seconds for the Runner (`restoreWait` in `internal/linker/record.go`), so start the two units in one command.
 
 The directory `~/.config/containers/systemd` is Quadlet's directory for a user whose `XDG_CONFIG_HOME` is not set.
 

@@ -21,7 +21,11 @@ func ServeUnix(ctx context.Context, path string, srv *http.Server) error {
 }
 
 // ServeUnixWith is ServeUnix, and it serves srv on wrap's listener when wrap
-// is not nil.
+// is not nil. When the environment holds a nonempty NOTIFY_SOCKET, it sends
+// READY=1 to that socket once the listener has its mode, so that a unit of
+// type notify counts as started when the socket takes a connection. A program
+// with two sockets says ready at its first. If the send fails, it closes the
+// listener and returns the error.
 func ServeUnixWith(ctx context.Context, path string, srv *http.Server, wrap func(net.Listener) net.Listener) error {
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode().Type() != os.ModeSocket {
@@ -41,6 +45,10 @@ func ServeUnixWith(ctx context.Context, path string, srv *http.Server, wrap func
 		ln.Close()
 		return err
 	}
+	if err := notifyReady(); err != nil {
+		ln.Close()
+		return err
+	}
 	served := ln
 	if wrap != nil {
 		served = wrap(ln)
@@ -57,6 +65,27 @@ func ServeUnixWith(ctx context.Context, path string, srv *http.Server, wrap func
 	if err := srv.Shutdown(shutdown); err != nil {
 		srv.Close()
 		return err
+	}
+	return nil
+}
+
+// notifyReady sends READY=1 to the socket that NOTIFY_SOCKET names, if any. A
+// path that starts with @ names an abstract socket.
+func notifyReady() error {
+	path := os.Getenv("NOTIFY_SOCKET")
+	if path == "" {
+		return nil
+	}
+	if path[0] == '@' {
+		path = "\x00" + path[1:]
+	}
+	c, err := net.Dial("unixgram", path)
+	if err == nil {
+		_, err = c.Write([]byte("READY=1"))
+		c.Close()
+	}
+	if err != nil {
+		return fmt.Errorf("NOTIFY_SOCKET %q: %w", os.Getenv("NOTIFY_SOCKET"), err)
 	}
 	return nil
 }
