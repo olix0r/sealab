@@ -55,7 +55,7 @@ type Config struct {
 	// PingEvery is the time between two pings of a stream, and WriteTimeout
 	// bounds one write to a stream and one wait for a pong. They default to
 	// 20 and 10 seconds.
-	PingEvery, WriteTimeout time.Duration
+	PingEvery, WriteTimeout, HeadTimeout time.Duration
 }
 
 // Labeler is a label service.

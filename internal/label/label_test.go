@@ -616,3 +616,10 @@ func TestTheDatabaseIsTheFileOfTheDirectoryAndTheDirectoryHoldsNothingPublic(t *
 		t.Error("the library made the directory public; the program does")
 	}
 }
+
+// httpGet sends a GET to the first socket's handler.
+func httpGet(r *rig, path string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	r.h.ServeHTTP(w, servicetest.NewRequest("/", "GET", path, ""))
+	return w
+}
