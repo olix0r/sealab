@@ -3,7 +3,9 @@ package top
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -245,10 +247,33 @@ func TestRunEndsWithItsContext(t *testing.T) {
 type counted struct {
 	tcell.SimulationScreen
 	mice *atomic.Int32
+	// flags, when it is not nil, takes the flags of each call.
+	flags *flagLog
+}
+
+// flagLog is the flags that a screen was asked for, one entry for each call.
+type flagLog struct {
+	mu   sync.Mutex
+	list []tcell.MouseFlags
+}
+
+func (l *flagLog) add(f tcell.MouseFlags) { l.mu.Lock(); l.list = append(l.list, f); l.mu.Unlock() }
+
+func (l *flagLog) get() []tcell.MouseFlags {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.list)
 }
 
 func (c counted) EnableMouse(f ...tcell.MouseFlags) {
 	c.mice.Add(1)
+	if c.flags != nil {
+		var all tcell.MouseFlags
+		for _, x := range f {
+			all |= x
+		}
+		c.flags.add(all)
+	}
 	c.SimulationScreen.EnableMouse(f...)
 }
 
@@ -258,13 +283,45 @@ func TestTheViewTurnsOnTheMouse(t *testing.T) {
 	mice := &atomic.Int32{}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, serveHost(t, teamHost()), counted{sim, mice}) }()
+	go func() { done <- Run(ctx, serveHost(t, teamHost()), counted{SimulationScreen: sim, mice: mice}) }()
 	wait(t, sim, "realms and tasks")
 	cancel()
 	<-done
 	if mice.Load() == 0 {
 		t.Error("the view did not turn on the mouse")
 	}
+}
+
+// No view asks the terminal for the movements of the mouse: a terminal can
+// send Escape as one byte, and a movement in the 50 ms that tcell waits for
+// what follows it takes the Escape with it. Each view asks for buttons, the
+// wheel and drags alone.
+func TestNoViewAsksForTheMovementsOfTheMouse(t *testing.T) {
+	want := tcell.MouseButtonEvents | tcell.MouseDragEvents
+	run := func(name string, start func(ctx context.Context, sim tcell.Screen, socket string) error, shows string) {
+		sim := initialized(100, 30)
+		log := &flagLog{}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		socket := serveHost(t, traceHost(driverTrace()))
+		go func() { done <- start(ctx, counted{SimulationScreen: sim, mice: &atomic.Int32{}, flags: log}, socket) }()
+		wait(t, sim, shows)
+		cancel()
+		<-done
+		got := log.get()
+		if len(got) == 0 {
+			t.Errorf("%s: the view did not turn on the mouse", name)
+		}
+		for _, f := range got {
+			if f != want {
+				t.Errorf("%s asks for the flags %b, want %b", name, f, want)
+			}
+		}
+	}
+	run("top", func(ctx context.Context, sim tcell.Screen, socket string) error { return Run(ctx, socket, sim) }, "realms and tasks")
+	run("trace", func(ctx context.Context, sim tcell.Screen, socket string) error {
+		return RunView(ctx, socket, sim, rex.View{Kind: rex.Trace, ID: traceID})
+	}, "trace "+traceID)
 }
 
 // Enter opens the detail of the span that the selected row shows, also

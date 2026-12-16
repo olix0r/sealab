@@ -82,6 +82,14 @@ type started struct{ tcell.Screen }
 
 func (started) Init() error { return nil }
 
+// EnableMouse asks the terminal for buttons, the wheel and drags, and never
+// for movements, whatever flags the caller gives: tview asks for all events.
+// A terminal can send Escape as one byte, tcell waits 50 ms for what follows
+// it, and a movement in that time takes the Escape with it.
+func (s started) EnableMouse(...tcell.MouseFlags) {
+	s.Screen.EnableMouse(tcell.MouseButtonEvents | tcell.MouseDragEvents)
+}
+
 // view is the screen: the tree, and one line of status or of the filter
 // below it.
 type view struct {
