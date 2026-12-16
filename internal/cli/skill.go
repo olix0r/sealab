@@ -188,26 +188,26 @@ A worker runs in a realm of its own below yours. That realm reaches the model's 
 It has your images under the same words. It has each of your volumes under the same name, and so at the same path.
 In ` + "`--volume SOURCE:NAME`" + `, SOURCE is the volume's name in your realm.
 A realm below gets none of your environment, so give your variables again with --env. Bound its processes with --processes, and its CPU with --cpus.
-` + "`--volume traces/worker:traces`" + ` lends the directory worker of your volume traces alone, for what the worker alone writes, and you make that directory first.
+` + "`--volume traces/work:traces`" + ` lends the directory work of your volume traces alone, for what the worker alone writes, and you make that directory first.
 ` + "`--workdir`" + ` sets where the realm's tasks start, and that directory must exist.
 
-- Make the directory: ` + "`mkdir /vol/traces/worker`" + `
-- Make the realm of a worker: ` + "`sealab realm new worker --bind anthropic --bind sealab.task --volume src:src --volume traces/worker:traces --image claude --image base --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --workdir /vol/src/DIR --processes 256`" + `
-- Start the worker: ` + "`sealab task run --realm worker --detach --label worker claude -- 'the task of the worker'`" + `
-- Wait for it, and read its report: ` + "`sealab task wait --output --realm worker --for 5m worker`" + `
+- Make the directory: ` + "`mkdir /vol/traces/work`" + `
+- Make the realm of a worker: ` + "`sealab realm new work --bind anthropic --bind sealab.task --volume src:src --volume traces/work:traces --image claude --image base --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --workdir /vol/src/DIR --processes 256`" + `
+- Start the worker: ` + "`sealab task run --realm work --detach --label worker claude -- 'the task of the worker'`" + `
+- Wait for it, and read its report: ` + "`sealab task wait --output --realm work --for 5m worker`" + `
 
 A reviewer is Claude Code of another model than the worker's. Its realm reaches the model's service alone, so it runs no task.
 A Codex reviewer sets CODEX_MODEL, uses the image codex, and its realm binds openai.
 
-- Make the directory: ` + "`mkdir /vol/traces/reviewer`" + `
-- Make the realm of a reviewer: ` + "`sealab realm new reviewer --bind anthropic --volume src:src --volume traces/reviewer:traces --image claude --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env ANTHROPIC_MODEL=MODEL --workdir /vol/src/DIR --processes 256`" + `
-- Start the reviewer: ` + "`sealab task run --realm reviewer --detach --label reviewer claude -- 'the task of the reviewer'`" + `
+- Make the directory: ` + "`mkdir /vol/traces/review`" + `
+- Make the realm of a reviewer: ` + "`sealab realm new review --bind anthropic --volume src:src --volume traces/review:traces --image claude --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env ANTHROPIC_MODEL=MODEL --workdir /vol/src/DIR --processes 256`" + `
+- Start the reviewer: ` + "`sealab task run --realm review --detach --label reviewer claude -- 'the task of the reviewer'`" + `
 
-A label stays taken after its task ends, and ` + "`sealab task remove --realm worker worker`" + ` frees it. A second worker in the same realm gets a label of its own.
+A label stays taken after its task ends, and ` + "`sealab task remove --realm work worker`" + ` frees it. A second worker in the same realm gets a label of its own.
 
 A review begins with PASS or REPAIR. Review a repair again. The rule of the project sets how many rounds there are.
 
-` + "`sealab task list --follow`" + ` shows the team. A task's result is its report: ` + "`sealab task output --realm worker worker 2>/dev/null`" + `
+` + "`sealab task list --follow`" + ` shows the team. A task's result is its report: ` + "`sealab task output --realm work worker 2>/dev/null`" + `
 `, true
 	case "view":
 		return `# Views for a person in Rex

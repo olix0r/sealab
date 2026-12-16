@@ -16,7 +16,7 @@ The change is a text that begins with two lines, and then says what must be so:
     Its name is NAME.
     Its branch is fasme/NAME.
 
-NAME names the worker's realm, and the git service takes a push to a branch below `fasme/` alone.
+NAME names the driver's task, the workspaces and the files of the team, and the git service takes a push to a branch below `fasme/` alone.
 A line "Its base is BRANCH." puts the change on a branch of the remote in place of `main`.
 A line "Its start is BRANCH." makes the worker repair the work of that branch.
 
@@ -29,7 +29,8 @@ A driver runs in a realm that holds:
 - the volumes `src`, for the repository, the workspaces and the Go cache, and `trace`, which is the realm's own directory of the records, and the variable `GOCACHE=/vol/src/gocache`;
 - the volume `gomod`, read-only, which holds the Go modules that the operator filled, and the four variables that lead `go` to it (`docs/reference/agents.md`, "Go modules for a realm").
 
-One realm serves many changes, one after another.
+One realm serves one team at a time, because the driver names the two realms below it `work` and `review`.
+Teams that run side by side have a realm each, and the name of the change is a good name for it.
 From the host, below the realm `sealab`, with a volume that the realm `sealab` owns and a directory of its records:
 
     sealab volume new --realm sealab src.TRACK
@@ -92,5 +93,5 @@ The branch is a proposal: the owner fetches it, runs the tests on the host, read
 ## The end
 
 The realms and the tasks of a team stay until somebody removes them.
-`sealab realm remove sealab/TRACK/NAME` removes one change's worker; the realm of its reviewers is `NAME-review`.
+`sealab realm remove sealab/TRACK/work` removes the worker's realm, and `sealab realm remove sealab/TRACK/review` the reviewers': the next team in the realm needs both gone.
 `sealab realm remove sealab/TRACK` removes the whole line of work, and `sealab volume remove --realm sealab src.TRACK` its volume.

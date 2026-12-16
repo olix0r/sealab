@@ -1045,7 +1045,7 @@ func TestTheRealmsThatTheTeamTopicMakesHoldWhatTheTopicGives(t *testing.T) {
 		"--volume", "team.src:src", "--volume", "team.traces:traces", "--workdir", "/vol/src",
 		"--image", "claude=localhost/claude:dev", "--image", "base=localhost/base:dev", "--image", "runs=localhost/runs:dev")
 	maker := h.task(t, "dev")
-	for _, name := range []string{"worker", "reviewer"} {
+	for _, name := range []string{"work", "review"} {
 		m := regexp.MustCompile("`(sealab realm new " + name + " [^`]*)`").FindStringSubmatch(team)
 		if m == nil {
 			t.Fatalf("the team topic gives no realm new of %s:\n%s", name, team)
@@ -1080,7 +1080,7 @@ func TestTheRealmsThatTheTeamTopicMakesHoldWhatTheTopicGives(t *testing.T) {
 // the realm, and the wait gives a bound.
 func TestTheTeamTopicWaitsAndReadsInTheRealmOfTheTask(t *testing.T) {
 	_, team, _ := run("skill", "team")
-	for _, want := range []string{"`sealab task wait --output --realm worker --for 5m worker`", "`sealab task output --realm worker worker 2>/dev/null`"} {
+	for _, want := range []string{"`sealab task wait --output --realm work --for 5m worker`", "`sealab task output --realm work worker 2>/dev/null`"} {
 		if !strings.Contains(team, want) {
 			t.Errorf("the team topic does not give %s", want)
 		}
@@ -1095,18 +1095,18 @@ func TestTheTeamTopicWaitsAndReadsInTheRealmOfTheTask(t *testing.T) {
 func TestTheTeamTopicSaysWhenALabelIsFree(t *testing.T) {
 	_, team, _ := run("skill", "team")
 	flat := strings.Join(strings.Fields(team), " ")
-	if !strings.Contains(flat, "stays taken after its task ends") || !strings.Contains(flat, "`sealab task remove --realm worker worker` frees it") {
+	if !strings.Contains(flat, "stays taken after its task ends") || !strings.Contains(flat, "`sealab task remove --realm work worker` frees it") {
 		t.Errorf("the team topic does not say that a label stays taken and that task remove frees it:\n%s", team)
 	}
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "worker", "--image", "runs=localhost/runs:dev")
-	start := []string{"task", "run", "--detach", "--realm", "worker", "--label", "worker", "runs"}
+	h.must(t, "realm", "new", "work", "--image", "runs=localhost/runs:dev")
+	start := []string{"task", "run", "--detach", "--realm", "work", "--label", "worker", "runs"}
 	h.must(t, start...)
-	h.must(t, "task", "stop", "--realm", "worker", "worker")
+	h.must(t, "task", "stop", "--realm", "work", "worker")
 	if code, _, errb := h.sealab(start...); code == 0 || !strings.Contains(errb, "already_exists") {
 		t.Errorf("a second run with the label of an ended task: exit %d, stderr %q, want already_exists", code, errb)
 	}
-	h.must(t, "task", "remove", "--realm", "worker", "worker")
+	h.must(t, "task", "remove", "--realm", "work", "worker")
 	h.must(t, start...)
 }
 

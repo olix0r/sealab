@@ -38,14 +38,14 @@ Where this file gives a name, a path or a number, this file holds.
    The worker is a task of the image `claude`, a word of your realm's images.
    Its one argument is its brief: the file `docs/team/worker.md`, whole, and then the change's text, whole.
    Its label is `worker`.
-   The worker runs in a realm of its own below yours, named NAME.
+   The worker runs in a realm of its own below yours, named `work`.
    That realm:
    - reaches the model's service and can run tasks of its own, and reaches nothing else of yours;
    - has your images `claude`, `work` and `base`, each under the same word;
    - has your volume `src`, at the path where you have it, and the variable `GOCACHE` with the value that you have, which you give again as the guide says of each variable: the Go cache is a directory of `src`;
    - has your volume `gomod`, read-only, by `--volume gomod:gomod:ro`, and the variables `GOPROXY`, `GOSUMDB`, `GOMODCACHE` and `GOPATH` with the values that you have, each given again: `go` reads its modules from that volume. `sealab realm show` gives the values. When your realm has no volume `gomod`, leave these out;
-   - has one directory of your volume `trace`, and no other part of it: make the directory `/vol/trace/NAME`, and give the realm `--volume trace/NAME:trace`;
-   - has the variable `CLAUDE_CONFIG_DIR=/vol/trace`, so that its agent keeps the record of its session there, which is your `/vol/trace/NAME`, for the operator;
+   - has one directory of your volume `trace`, and no other part of it: make the directory `/vol/trace/work`, and give the realm `--volume trace/work:trace`;
+   - has the variable `CLAUDE_CONFIG_DIR=/vol/trace`, so that its agent keeps the record of its session there, which is your `/vol/trace/work`, for the operator;
    - starts its tasks in `/vol/src/ws/NAME`, by the realm's `--workdir`; that directory is a jj workspace of the repository that stands on BASE, which `jj workspace add --revision BASE /vol/src/ws/NAME` makes, run in the repository;
    - when your realm holds the service `sealab.telemetry` (`sealab realm show` lists it): reaches it too, by `--bind sealab.telemetry`, and has these eleven variables, each by `--env`: `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1`, `CLAUDE_CODE_PROPAGATE_TRACEPARENT=1`, `OTEL_TRACES_EXPORTER=otlp`, `OTEL_METRICS_EXPORTER=otlp`, `OTEL_LOGS_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`, `OTEL_LOG_TOOL_DETAILS=1`, `OTEL_LOG_USER_PROMPTS=1`, `OTEL_LOG_TOOL_CONTENT=1` and `CLAUDE_CODE_OTEL_CONTENT_MAX_LENGTH=4096`. The agent then sends its telemetry to the operator, who watches the work with `sealab top`. The telemetry holds the agent's prompt and what its tools read and print, so no tool may print a secret. Your own shell does not show the `OTEL_` variables of your realm, so give the values as they are written here, and give no other variable whose name starts with `CLAUDE_CODE_`: the rest are of your own session. When your realm holds no such service, leave these out;
    - is bound to 512 processes, so that a test that runs away ends the worker, and not you.
@@ -65,11 +65,11 @@ Where this file gives a name, a path or a number, this file holds.
    The reviewer is a task of the image `claude`.
    Its one argument is its brief: the file `docs/team/reviewer.md`, whole, then the line `BASE: ` with the id of BASE, then the line `COMMIT: ` with the id of COMMIT, and then the change's text, whole.
    Its label is `reviewer`.
-   The reviewer runs in a realm of its own below yours, NAME-review, which is as the worker's realm but for this:
+   The reviewer runs in a realm of its own below yours, named `review`, which is as the worker's realm but for this:
    - it reaches the model's service, and `sealab.telemetry` when the worker's realm does, and no other service, so it runs no task of its own;
    - it has the one image `claude`;
    - it has the variable `GOCACHE`, the volume `gomod` and the four variables of the modules as the worker has them, since it runs the tests;
-   - it has the directory `/vol/trace/NAME-review` of your volume `trace`, which you make, by `--volume trace/NAME-review:trace`;
+   - it has the directory `/vol/trace/review` of your volume `trace`, which you make, by `--volume trace/review:trace`;
    - it has the variables `ANTHROPIC_MODEL=claude-opus-5-5` and `CLAUDE_CONFIG_DIR=/vol/trace`;
    - it starts its tasks in `/vol/src/ws/NAME-review`, a new jj workspace that stands on COMMIT: `jj workspace add --revision COMMIT /vol/src/ws/NAME-review`, run in the repository.
 
@@ -78,7 +78,7 @@ Where this file gives a name, a path or a number, this file holds.
    Its standard error holds its log: do not read it unless the task gave no review.
 
 4. **A review begins with PASS or with REPAIR.**
-   On REPAIR, one more worker repairs the findings, in the realm NAME, in new commits on COMMIT.
+   On REPAIR, one more worker repairs the findings, in the realm `work`, in new commits on COMMIT.
    Its label is `repair`.
    See first that its workspace stands on COMMIT; if it does not, run `jj new COMMIT` there.
    Never run `jj workspace forget`.
@@ -87,7 +87,7 @@ Where this file gives a name, a path or a number, this file holds.
    "Your workspace stands on the commit COMMIT, which holds the work so far. Where a finding gives the sentence that is true, put that sentence in as it is, or say in your report why not. Repair each finding in one new commit on it; this holds over what the change's text says of the count of commits, which is for the first worker. A finding about the message of a commit is repaired by a reword of that commit, as your brief says."
 
    Put the id in place of the word COMMIT in that text.
-   Then one more reviewer reviews the whole change at the new commit, in the realm NAME-review.
+   Then one more reviewer reviews the whole change at the new commit, in the realm `review`.
    Its label is `reviewer2`.
    It keeps the realm's workspace and the realm's variables, as the repair keeps the worker's.
    Before you start it, run `jj new` with the new commit's id in `/vol/src/ws/NAME-review`, so that the workspace stands on the new commit.
@@ -112,6 +112,7 @@ Where this file gives a name, a path or a number, this file holds.
 - A realm keeps a label after its task has ended.
   When you start a task again where its label is taken, such as a reviewer whose first start failed, give it the label with the next number that is free, such as `reviewer2`, and say so in your report.
 - Below `/vol/trace`, make the two directories that this file names, and read and write nothing else: a record there holds what another agent read.
+- If your realm has a realm `work` or `review` before you make it, it is another team's: stop, and say so.
 - If a step fails in a way that this file does not name, stop, and say what failed in your last message.
 
 ## Your report

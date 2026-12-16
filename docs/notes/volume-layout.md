@@ -34,8 +34,8 @@ A volume is declared once, at the top, for one kind of data. Each realm below ge
 work.trace                 the records: the host's volume
   sealab/                  the realm sealab
     TRACK/                 a track's realm, with its planner and its driver
-      NAME/                a worker's realm
-      NAME-review/         a reviewer's realm
+      work/                a worker's realm
+      review/              a reviewer's realm
   simbot/                  the realm simbot
     sup/                   the supervisor
 ```
@@ -81,7 +81,7 @@ On one host podman keeps `/proc/PID/fd/N` as the source, and no start of 818 lan
   The driver's rules still say what must be so, and a driver's report still says what the guide lacked: a team stays a test of the guide.
 - A change text asks for no count of commits. A repair is always one more commit, and the operator squashes when a history needs it.
 - Each realm below a driver has its own directory of the records. This is done, with a part of the whole that the track holds.
-- A track gets `trace/TRACK` and lends `trace/NAME` below it, and the realm `sealab` gets `work.trace/sealab`. This is done.
+- A track gets `trace/TRACK` and lends `trace/work` and `trace/review` below it, and the realm `sealab` gets `work.trace/sealab`. This is done.
 
 ## A file of the host goes into a volume by a task's input
 
