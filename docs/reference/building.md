@@ -58,7 +58,7 @@
 - `images/svc-label/Containerfile`: the image of the label service, the binary `sealab-svc-label` on `scratch`.
 - `images/svc-telemetry/Containerfile`: the image of the telemetry service, the binary `sealab-svc-telemetry` on `scratch`.
 - `images/base/Containerfile`: the base image: the `sealab` binary with its names `sealab-proxy` and `git-remote-sealab`, a shell, `curl`, `jq`, `python3` and the module `sealab` for it; and its stage `lower`, the base image without the binary.
-- `images/base/sealab.py`: the module `sealab` for Python (see `docs/reference/agents.md`, "The module `sealab` for Python"), and `images/base/module_test.go` and `images/base/trace_test.go`, its tests.
+- `images/base/sealab.py`: the module `sealab` for Python (see `docs/reference/agents.md`, "The module `sealab` for Python"), and `images/base/module_test.go`, `images/base/trace_test.go` and `images/base/stream_test.go`, its tests, and `images/base/changes_test.go`, which reads a stand-in for Jetstream through `sealab-svc-bsky` and the module.
 - `images/claude/Containerfile` and `images/claude/sealab-claude`: layers on the stage `lower` of a base image with Claude Code, its skill and settings, the program that starts it, and the binary `sealab` (see `docs/reference/agents.md`, "The agent").
 - `images/codex/Containerfile` and `images/codex/sealab-codex`: layers on the stage `lower` of a base image with the Codex CLI, the program that starts it, and the binary `sealab` (see `docs/reference/agents.md`, "The Codex image").
 - `images/work/Containerfile`: the image for the work, the base image with git, patch, jj, Go, a C compiler and sealab's modules (see `docs/reference/agents.md`, "The image for the work"); and its stage `lower`, the image for the work without the binary.

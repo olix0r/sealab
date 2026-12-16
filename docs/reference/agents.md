@@ -98,7 +98,26 @@ An answer in a service's own form, such as an error of the Anthropic service, ha
 A status 200 answer that is not JSON has the code `internal` and the status 200.
 A socket that does not take a connection has the code `unavailable`, the status `None` and the message `cannot reach the socket SOCKET: REASON`.
 A call that breaks after the connection stands has the code `internal`, the status `None` and the message `the call of PATH broke: REASON`, where PATH is the path of the request, such as `/a/B`.
-The module has no stream, no function for each endpoint, no retry, no timeout and no bound on an answer.
+`sealab.stream(NAME, ENDPOINT, BODY)` is the call for an endpoint whose answer is NDJSON, as `sealab.telemetry.read/Follow` and `bsky.read/Changes` give.
+It is a generator that gives each line as a decoded object, as the line arrives:
+
+```python
+for line in sealab.stream("bsky.read", "Changes", {"cursor": cursor}):
+    ...
+```
+
+- The call starts at the first step of the loop, and not at the call of `stream`, so an error before the first line is raised there.
+  It sends the same request as `call`, with the same trace context, and the answer must have status 200 and the content type `application/x-ndjson`.
+- A line is given as soon as it is whole, and the module reads at most 64 KiB from the socket in one step, so it holds at most 64 KiB of the answer beyond the line that it gives.
+  A line has at most 2 MiB, without its newline.
+- An empty object is a line like any other, and the module knows no `error` line: what a line means is the service's.
+- A `sealab.Error` ends the loop for each of these: an answer other than 200, with the code and the status of `call`; another content type; a line that is not one JSON object; a line above 2 MiB; and an answer that is cut, in a line or between two lines.
+  The code of the last four is `internal`, and the status is 200.
+  So a loop that ends with no exception has seen the whole answer.
+- The connection closes when the generator ends, when `close()` closes it, and when the caller leaves the loop by an exception or by `break`: the generator is then dropped, and CPython closes it at once.
+- The module makes no retry and sets no timeout: a program that wants to go on after an error calls again with the cursor of its last line.
+
+The module has no function for each endpoint, no retry, no timeout and no bound on an answer of `call`.
 It does not quote NAME or ENDPOINT, and `json.dumps` raises its own error for a body that it cannot write, and sends `NaN` and `Infinity` as they are, though they are not JSON.
 
 A call sends the trace context of the enclosing unit of work as `traceparent`, and else the `TRACEPARENT` of the environment, which the module drops when it is no trace context of version 00 in lower case (see `docs/reference/realms.md`, "A realm's environment").

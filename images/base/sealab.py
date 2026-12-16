@@ -1,6 +1,8 @@
 """Calls to the services of a sealab realm, from a task.
 
 call(NAME, ENDPOINT, BODY) makes one call and gives the decoded answer.
+stream(NAME, ENDPOINT, BODY) makes one call whose answer is NDJSON and gives
+each line as a decoded object, as it comes.
 names() gives what GET / gives: about, realm, services, images and volumes.
 unit(NAME) is a unit of work: a trace of its own, sent at its end.
 An error is a sealab.Error with code, message and status.
@@ -110,7 +112,8 @@ def _traceparent():
     return None if t is None else "00-%s-%s-%s" % t
 
 
-def _request(method, path, body=None):
+def _connect():
+    """Connect to the socket of the task, or raise an unavailable Error."""
     sock = _socket()
     conn = _Connection(sock)
     try:
@@ -118,13 +121,23 @@ def _request(method, path, body=None):
     except OSError as e:
         conn.close()
         raise Error("unavailable", "cannot reach the socket %s: %s" % (sock, e)) from None
+    return conn
+
+
+def _send(conn, method, path, body):
+    """Send a request, with the trace header, and give the head of the answer."""
+    headers = {} if body is None else {"Content-Type": "application/json"}
+    tp = _traceparent()
+    if tp is not None:
+        headers["traceparent"] = tp
+    conn.request(method, path, body=body, headers=headers)
+    return conn.getresponse()
+
+
+def _request(method, path, body=None):
+    conn = _connect()
     try:
-        headers = {} if body is None else {"Content-Type": "application/json"}
-        tp = _traceparent()
-        if tp is not None:
-            headers["traceparent"] = tp
-        conn.request(method, path, body=body, headers=headers)
-        resp = conn.getresponse()
+        resp = _send(conn, method, path, body)
         status, answer = resp.status, resp.read()
     except (OSError, http.client.HTTPException) as e:
         raise Error("internal", "the call of %s broke: %s" % (path, e), None) from None
@@ -159,6 +172,84 @@ def _error(status, answer):
 def call(name, endpoint, body):
     """Call NAME's ENDPOINT with BODY as JSON, and give the decoded answer."""
     return _request("POST", "/%s/%s" % (name, endpoint), json.dumps(body).encode())
+
+
+# The most bytes of a line of a stream, without its newline. It is the bound
+# that the services state for a line.
+_MAX_LINE = 2 << 20
+
+# The most bytes that one read of a stream takes from the socket.
+_PART = 64 << 10
+
+
+def stream(name, endpoint, body):
+    """Call NAME's ENDPOINT with BODY, and give each line of its NDJSON answer.
+
+    A generator: each line comes as a decoded object, as it arrives, and the
+    module holds at most 64 KiB of the answer beyond the line. It gives an
+    empty object as any other line, and knows no line of an error: what a line
+    means is the service's.
+
+    The call is made at the first step of the loop, and not before: an error
+    before the first line is raised there. A sealab.Error is raised, as call
+    raises it, for a status other than 200, an answer that is not of the
+    content type application/x-ndjson, a line that is not one JSON object, a
+    line above 2 MiB, and an answer that is cut. So a loop that ends with no
+    exception has seen the whole answer.
+
+    The connection closes when the generator ends, when it is closed, and when
+    the caller leaves the loop by an exception. A program that keeps the
+    generator and leaves the loop with break closes it with .close().
+    """
+    path = "/%s/%s" % (name, endpoint)
+    payload = json.dumps(body).encode()
+    conn = _connect()
+    try:
+        try:
+            resp = _send(conn, "POST", path, payload)
+            if resp.status != 200:
+                raise _error(resp.status, resp.read(1 << 20))
+        except (OSError, http.client.HTTPException) as e:
+            raise Error("internal", "the call of %s broke: %s" % (path, e), None) from None
+        kind = resp.getheader("Content-Type", "").split(";")[0].strip().lower()
+        if kind != "application/x-ndjson":
+            raise Error("internal", "the answer has the content type %r, and a stream has application/x-ndjson" % kind, resp.status)
+        buf = bytearray()
+        scanned = 0
+        while True:
+            end = buf.find(b"\n", scanned)
+            if end < 0:
+                scanned = len(buf)
+                if scanned > _MAX_LINE:
+                    raise Error("internal", "a line of the answer of %s is above 2 MiB" % path, resp.status)
+                # read1 waits for a byte and takes what has arrived, so a line
+                # is given as soon as it is whole.
+                try:
+                    part = resp.read1(_PART)
+                except (OSError, http.client.HTTPException) as e:
+                    raise Error("internal", "the answer of %s was cut: %s" % (path, e), resp.status) from None
+                if part:
+                    buf += part
+                    continue
+                # http.client does not raise for a counted answer that ends
+                # short, and leaves length above 0.
+                if buf or resp.length:
+                    raise Error("internal", "the answer of %s was cut" % path, resp.status)
+                return
+            if end > _MAX_LINE:
+                raise Error("internal", "a line of the answer of %s is above 2 MiB" % path, resp.status)
+            line = bytes(buf[:end])
+            del buf[: end + 1]
+            scanned = 0
+            try:
+                obj = json.loads(line)
+            except ValueError as e:
+                raise Error("internal", "a line of the answer of %s is not JSON: %s" % (path, e), resp.status) from None
+            if not isinstance(obj, dict):
+                raise Error("internal", "a line of the answer of %s is not one JSON object" % path, resp.status)
+            yield obj
+    finally:
+        conn.close()
 
 
 def names():
