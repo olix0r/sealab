@@ -131,7 +131,6 @@ func TestViewTraceMisuse(t *testing.T) {
 		{"view trace " + strings.Repeat("g", 32), `TRACE is 32 hexadecimal digits`},
 		{"view trace --span " + testSpan[:15] + " " + testTrace, `--span takes 16 hexadecimal digits`},
 		{"view trace --span " + strings.Repeat("0", 16) + " " + testTrace, `--span takes 16 hexadecimal digits`},
-		{"view trace --json " + testTrace, "--json needs --open"},
 		{"view trace --open left " + testTrace, `--open takes right, below or tab`},
 		{"view trace --realm x " + testTrace, `takes no --realm`},
 	} {

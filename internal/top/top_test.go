@@ -60,9 +60,11 @@ type host struct {
 	// trace, when set, answers Trace: it gets the input and gives the
 	// answer. traced lists the input of each call.
 	trace func(in readapi.TraceInput) readapi.TraceOutput
-	// failTrace makes Trace answer an error.
-	failTrace bool
-	traced    []readapi.TraceInput
+	// failTrace makes Trace answer an error, and failTraces does so for the
+	// traces that it names.
+	failTrace  bool
+	failTraces map[string]bool
+	traced     []readapi.TraceInput
 	// spans, when set with pagedTrace, are the spans that Trace gives in
 	// parts of 1000; a test sets them under mu.
 	spans []readapi.Span
@@ -151,7 +153,7 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var in readapi.TraceInput
 		json.Unmarshal(body, &in)
 		h.traced = append(h.traced, in)
-		if h.failTrace {
+		if h.failTrace || h.failTraces[in.TraceID] {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			json.NewEncoder(w).Encode(map[string]string{"code": "unavailable", "message": "no store"})
 			break
@@ -159,7 +161,10 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(h.trace(in))
 	case h.read != "" && r.URL.Path == "/"+h.read+"/Follow":
 		h.followed = append(h.followed, string(body))
-		var asked struct{ Path string }
+		var asked struct {
+			Path string
+			Once bool
+		}
 		json.Unmarshal(body, &asked)
 		feed, first, lines := h.feed, h.first, h.byPath[asked.Path]
 		h.mu.Unlock()
@@ -173,6 +178,10 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			io.WriteString(w, l+"\n")
 		}
 		w.(http.Flusher).Flush()
+		// With once, the answer ends after the exports that the host holds.
+		if asked.Once {
+			return
+		}
 		for {
 			select {
 			case <-r.Context().Done():

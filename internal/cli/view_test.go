@@ -128,7 +128,6 @@ func TestViewTaskOpenWithNoRexOrABadRexFails(t *testing.T) {
 // --json without --open, and a place that is none, are misuses.
 func TestViewTaskMisuse(t *testing.T) {
 	for _, c := range []struct{ args, want string }{
-		{"view task --json t", "--json needs --open"},
 		{"view task --open left t", `--open takes right, below or tab, and "left" is none`},
 		{"view task", `needs TASK`},
 	} {
@@ -311,7 +310,6 @@ func TestViewRealmAtATasksSocketNeedsARealm(t *testing.T) {
 // terminal the view fails with the code unavailable.
 func TestViewRealmMisuseAndNoTerminal(t *testing.T) {
 	for _, c := range []struct{ args, want string }{
-		{"view realm --json t", "--json needs --open"},
 		{"view realm --open left t", `--open takes right, below or tab, and "left" is none`},
 		{"view realm a b", `takes one NAME`},
 	} {

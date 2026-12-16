@@ -35,7 +35,7 @@ func firstLine(help string) string {
 // commonOptions are the options that the top help and the help of a noun give,
 // each with its text. A line break in a text starts a line under its first.
 var commonOptions = []struct{ option, text string }{
-	{"--json", "print the result as JSON; each verb of realm, task, volume,\nservice and host takes it, and each verb of view\nand top with --open; task output and calls to endpoints\nwithout schemas copy their streams unchanged"},
+	{"--json", "print the result as JSON; each verb of realm, task, volume,\nservice and host takes it, each verb of view takes it\nwith --open or alone, and top with --open; task output\nand calls to endpoints without schemas copy their\nstreams unchanged"},
 	{"-r, --realm NAME", "the verbs of realm, task, volume and service,\nand view task, view realm and top accept it"},
 	{"-h, --help", "print this help"},
 }

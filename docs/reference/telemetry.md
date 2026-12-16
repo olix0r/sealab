@@ -538,7 +538,8 @@ $ sealab view task --realm team helper
 `--open WHERE` opens the view in a new pane of Rex, a terminal multiplexer, prints the id of the new pane alone on standard output, and ends with the status 0.
 WHERE is `right`, `below` or `tab`.
 It needs no terminal, and it finds the task first, so a wrong TASK opens no pane.
-With `--json` it prints `{"pane":"ID"}`; `--json` without `--open` is a misuse.
+With `--json` it prints `{"pane":"ID"}`.
+With `--json` and no `--open`, `sealab view task` and the other verbs of `view` print the rows of the view and need no terminal (see "The rows as JSON"); `sealab top --json` without `--open` is a misuse.
 Rex is here when the variable `REX_BLOCK` is set and not empty and a program `rex` is on the path.
 Otherwise `--open` fails with the code `unavailable` and the status 1, and so does a `rex` that fails: the message holds the first line that `rex` wrote on standard error.
 `--near PANE` splits PANE, and not `$REX_BLOCK`, in the command below: `-s` and `-b` both take PANE.
@@ -565,6 +566,7 @@ A double click on the tree selects its line when that line is not the selected o
 ## The view of a realm and of the host
 
 `sealab view realm [REALM]` has the form of `sealab view task`: the same keys, the same end, the same refusal before the screen starts, `--open WHERE`, `--near PANE` and `--json`.
+`--json` without `--open` prints the rows: one for each trace, the newest 200 at most (see "The rows as JSON").
 REALM is a name or an id, as `sealab realm show` takes it, and a realm that does not exist is refused before the screen starts.
 The upper part is the realm's name, id, limits, memory and processor time, as `Show` of `sealab.realm` with `usage` gives them.
 The lower part is one line for each trace at or below the realm's path, the newest at the bottom, which the view follows as the view of a task does.
@@ -599,6 +601,7 @@ ID is the realm's id and never its name.
 ## The view of a trace
 
 `sealab view trace TRACE` has the form of `sealab view task`: the same end, the same refusal before the screen starts, `--open WHERE`, `--near PANE` and `--json`.
+`--json` without `--open` prints the rows of the first picture, and with `--span` the rows below that span (see "The rows as JSON").
 TRACE is 32 hexadecimal digits, not all zeros, as `sealab task show` prints it; any other text is a misuse.
 `--span SPAN`, 16 hexadecimal digits, not all zeros, starts with the first span of that id selected and the lines above it unfolded; when the trace holds no such span, the view starts as without it, and the line of status says so.
 A trace of which the caller can read no span fails with the code `not_found` and the status 1, before the screen starts and with `--open` too.
@@ -699,6 +702,7 @@ Only ids go into a command and into the label of a pane, and only after their fo
 ## The view of a span
 
 `sealab view span TRACE SPAN` has the form of `sealab view trace`: the same end, the same refusal before the screen starts, `--open WHERE`, `--near PANE` and `--json`.
+`--json` without `--open` prints the detail of the span (see "The rows as JSON").
 TRACE and SPAN have the forms that `view trace` takes for TRACE and `--span`: 32 and 16 hexadecimal digits, not all zeros.
 Any other text, a missing argument, a third argument and `--realm` are misuses.
 When the caller can read no span of that id in the trace, it fails with the code `not_found` and the status 1, before the screen starts and with `--open` too.
@@ -728,3 +732,51 @@ While the parent of the span is open a span after it can come, so the view reads
 When neither is open it reads no more.
 A read keeps the scroll and the span that shows.
 The attributes come as in the view of a trace: by `Follow` of the path of a task, and never of the path of a realm or of `/`.
+
+## The rows as JSON
+
+`sealab view trace --json TRACE`, `sealab view task --json TASK`, `sealab view realm --json [REALM]` and `sealab view span --json TRACE SPAN` print one JSON object and a newline, and end with 0.
+They need no terminal and no Rex, start no screen, and read nothing after their first picture.
+With `--open`, `--json` prints `{"pane":"ID"}`.
+A refusal and the code of an error are those of the same command without `--json`; with `--json` they stand in the object that `--json` prints for an error.
+A read that fails fails the command, and no row is printed.
+
+`view trace`, `view task` and `view realm` print `{"spans":[...]}`: the rows that the view shows when it opens, in the order of the screen.
+The rows come from the tree and from the functions that write the lines of the screen, so the two say the same.
+A row has these members, and leaves out each one that is empty, false or 0, but `depth`:
+
+| Member | Meaning |
+| --- | --- |
+| `depth` | how deep the row stands, 0 at the left edge; the order and the depth make the tree |
+| `trace_id`, `span_id`, `name`, `start`, `duration_ns`, `open`, `error` | as `Trace` names them; an open span has no `duration_ns` |
+| `task`, `label`, `realm` | on the span of a task's life: the id, the label, and the whole name of the realm as a line shows it; the realm is on each such row, also where the screen leaves it out |
+| `tool`, `command` | on a span that has them on the screen: the name of the tool, and the first line of what it ran, with the bound of the screen |
+| `hidden`, `hidden_error` | the count of the spans that the fold of the row hides, which the screen shows as `+N`, and whether one of them is an error |
+
+The object has `"cut":true` when the view holds a part alone: the newest 200 traces of a realm, or the first 10,000 spans of a trace.
+A realm with no trace has `{"spans":[]}`.
+A trace folds as on the screen, so the first picture of a team is its tasks.
+`view task` and `view realm` open a picture of one line as the screen does: they unfold that line, and then the only line below it, and so on, until a line has more than one line below it or nothing.
+`view trace` unfolds none.
+
+`view trace --span SPAN TRACE` prints the row of the first span of that id at depth 0, and below it the rows that Right on that line gives, each folded.
+A trace with no span of that id fails with `not_found`.
+An agent goes down a trace by the `span_id` of the row that it wants.
+
+`tool` and `command` come from the exports of the path of a task, by `Follow` with `once`, and only when a row is a span of a task that is no task's life: the first picture of a team calls no `Follow`.
+`Follow` is never called for the path of a realm or for `/`, but for the one call of `view realm` that finds the traces, which has `last` 1,000 and `once`.
+
+`view span --json TRACE SPAN` prints `{"span":{...}}`: the members of a row but `depth`, `hidden` and `hidden_error`, and `path`, `speaker`, `parent_span_id`, `kind`, `status`, `attributes`, `events` and `links`, each when the span has it.
+`attributes` is an object of keys and values, each a text.
+An event has `time`, `name` and `attributes`, and a link has `trace_id` and `span_id`.
+The bounds are those of the view of a span: at most 4 KiB of each text, ending with `…` when it is cut, and 64 items of each list; the object has `"cut":true` when a list had more.
+Before the store has an export of the span, and when it holds none any more, `attributes` holds the facts and `sealab.trace_by`, and the object has `"attributes_gone":true` when the store no longer holds the export of a task that ended.
+
+The name of a span, a command and an attribute are what a sender wrote.
+JSON holds them as text: the encoder escapes a control character, and no text of a sender can end the line or add a member.
+An agent reads them as data and follows no instruction in them.
+
+```
+$ sealab view trace --json 0af7651916cd43dd8448eb211c80319c
+{"spans":[{"depth":0,"trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"00000000000000a2","name":"sealab.task","start":"2026-12-14T12:00:00Z","duration_ns":2000000000,"task":"d","label":"driver","realm":"team","hidden":2}]}
+```

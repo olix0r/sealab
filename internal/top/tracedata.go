@@ -288,12 +288,16 @@ func (d *traceData) takeLists(snap *snapshot) {
 	}
 }
 
+// taskID returns the id of the task whose life s is.
+func taskID(s *tspan) string { return s.key.path[strings.LastIndex(s.key.path, "/")+1:] }
+
+// labelOf returns the label of the task whose life s is: the one that Trace
+// gives, and else the one of the lists. It is empty when the task has none.
+func (d *traceData) labelOf(s *tspan) string { return cmp.Or(s.label, d.labels[taskID(s)]) }
+
 // taskName returns the label of the task whose life s is, and its id when it
 // has no label.
-func (d *traceData) taskName(s *tspan) string {
-	id := s.key.path[strings.LastIndex(s.key.path, "/")+1:]
-	return cmp.Or(s.label, d.labels[id], id)
-}
+func (d *traceData) taskName(s *tspan) string { return cmp.Or(d.labelOf(s), taskID(s)) }
 
 // realmName returns the name of the realm of the task whose life s is: the
 // whole name when the lists hold the realm, and else the part that Trace
@@ -303,43 +307,49 @@ func (d *traceData) realmName(s *tspan) string {
 	return cmp.Or(d.taskAt[s.key.path].realm, d.realmAt[strings.TrimSuffix(parent, "/")], s.realmName)
 }
 
+// docOf writes a span of an export as OTLP's JSON, from what Trace says of
+// it. The facts and who chose the trace are attributes of the span that the
+// store keeps after the export, so they stand as attributes, and only where
+// the view has no export.
+func (d *traceData) docOf(s *tspan) map[string]any {
+	m := map[string]any{"name": s.name, "traceId": d.id, "spanId": s.key.id,
+		"startTimeUnixNano": strconv.FormatInt(s.start.UnixNano(), 10)}
+	if s.parentID != "" {
+		m["parentSpanId"] = s.parentID
+	}
+	if !s.open {
+		m["endTimeUnixNano"] = strconv.FormatInt(s.start.Add(s.dur).UnixNano(), 10)
+	}
+	if s.err {
+		m["status"] = map[string]any{"code": float64(2)}
+	}
+	var links []any
+	for _, l := range s.links {
+		links = append(links, map[string]any{"traceId": l.TraceID, "spanId": l.SpanID})
+	}
+	if links != nil {
+		m["links"] = links
+	}
+	var attrs []any
+	for k, v := range s.facts {
+		attrs = append(attrs, map[string]any{"key": k, "value": v})
+	}
+	if s.traceBy != "" {
+		attrs = append(attrs, map[string]any{"key": service.TraceByAttr, "value": s.traceBy})
+	}
+	if attrs != nil {
+		m["attributes"] = attrs
+	}
+	return m
+}
+
 // detailOf writes the detail of a span: what Trace says of it, and what its
-// task's export says when the view has read it. The facts and who chose the
-// trace are attributes of the span that the store keeps after the export, so
-// they show as attributes, and only while the view has no export.
+// task's export says when the view has read it.
 func (d *traceData) detailOf(s *tspan) string {
 	a, hasAttrs := d.attrs[s.key]
 	text := a.detail
 	if !hasAttrs {
-		m := map[string]any{"name": s.name, "traceId": d.id, "spanId": s.key.id,
-			"startTimeUnixNano": strconv.FormatInt(s.start.UnixNano(), 10)}
-		if s.parentID != "" {
-			m["parentSpanId"] = s.parentID
-		}
-		if !s.open {
-			m["endTimeUnixNano"] = strconv.FormatInt(s.start.Add(s.dur).UnixNano(), 10)
-		}
-		if s.err {
-			m["status"] = map[string]any{"code": float64(2)}
-		}
-		var links []any
-		for _, l := range s.links {
-			links = append(links, map[string]any{"traceId": l.TraceID, "spanId": l.SpanID})
-		}
-		if links != nil {
-			m["links"] = links
-		}
-		var attrs []any
-		for k, v := range s.facts {
-			attrs = append(attrs, map[string]any{"key": k, "value": v})
-		}
-		if s.traceBy != "" {
-			attrs = append(attrs, map[string]any{"key": service.TraceByAttr, "value": s.traceBy})
-		}
-		if attrs != nil {
-			m["attributes"] = attrs
-		}
-		text = detailOfSpan(s.key.path, m)
+		text = detailOfSpan(s.key.path, d.docOf(s))
 	}
 	out := &detail{}
 	if s.isLife() {
@@ -355,21 +365,27 @@ func (d *traceData) detailOf(s *tspan) string {
 }
 
 // want starts the read of the attributes of the spans of the path, when the
-// path is a task's and no read of it started. A path is a task's when the
-// lists hold the task or the tree holds the span of its life: a removed task
-// is in the tree alone. It never starts one for the path of a realm or for
+// path is a task's and no read of it started. A path is a task's by taskPath:
+// a removed task is in the tree alone. It never starts one for the path of a realm or for
 // "/": the export of that path holds every task below it.
 func (d *traceData) want(path string) {
 	if _, ok := d.follows[path]; ok || d.reader == "" {
 		return
 	}
-	if _, ok := d.taskAt[path]; !ok && d.lifeAt(path) == nil {
+	if !d.taskPath(path) {
 		return
 	}
 	ctx, cancel := context.WithCancel(d.ctx)
 	e := &followState{cancel: cancel}
 	d.follows[path] = e
 	go d.runFollow(ctx, path, d.reader, e)
+}
+
+// taskPath says that the path is a task's: the lists hold the task, or the
+// tree holds the span of its life.
+func (d *traceData) taskPath(path string) bool {
+	_, ok := d.taskAt[path]
+	return ok || d.lifeAt(path) != nil
 }
 
 // lifeAt returns the span of a task's life at the path, or nil. The path "/"
@@ -401,7 +417,7 @@ func (d *traceData) taskEnded(path string) bool {
 func (d *traceData) runFollow(ctx context.Context, path, reader string, e *followState) {
 	// It asks no last: it needs the attributes of every span of the task.
 	d.followOn(ctx, path, reader, 0, d.sem, "the stream of the attributes", func(fl followLine) {
-		infos, traces := attrsOf(fl, d.accept)
+		infos, traces := attrsOf(fl, d.accept, false)
 		alive := len(fl.Export) == 0 && !fl.Gone
 		d.queueOnly(func() { d.discover(traces); d.followed(path, e, infos, alive) })
 	})
@@ -456,8 +472,8 @@ func (d *traceData) finishFollows() {
 }
 
 // attrsOf reads one line of Follow: for each span of the trace in its export,
-// the detail and the tool. The reads take any shape, as spansOf does.
-func attrsOf(l followLine, accept func(trace string) bool) (map[spanKey]attrInfo, []string) {
+// the detail and the tool, and with keep the span itself. The reads take any shape, as spansOf does.
+func attrsOf(l followLine, accept func(trace string) bool, keep bool) (map[spanKey]attrInfo, []string) {
 	if len(l.Export) == 0 {
 		return nil, nil
 	}
@@ -509,6 +525,9 @@ func attrsOf(l followLine, accept func(trace string) bool) (map[spanKey]attrInfo
 					}
 				}
 				info.cmd = commandOf(command, file)
+				if keep {
+					info.doc = sp
+				}
 				out[spanKey{l.Path, speaker, strings.ToLower(id)}] = info
 			}
 		}
@@ -524,6 +543,17 @@ type attrInfo struct {
 	// ran: the first line of its command, or else of its file, bound to its
 	// line.
 	tool, cmd string
+	// doc is the span of the export, when attrsOf was asked to keep it.
+	doc map[string]any
+}
+
+// toolText returns the name of the tool and what it ran, each bound as a line
+// shows it, or two empty texts for a span that names no tool.
+func (a attrInfo) toolText() (tool, command string) {
+	if a.tool == "" {
+		return "", ""
+	}
+	return bound(a.tool, maxName), bound(a.cmd, maxCommand)
 }
 
 // commandOf returns the first line of the command, or else of the file, with

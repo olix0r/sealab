@@ -148,7 +148,6 @@ func TestViewSpanMisuse(t *testing.T) {
 		{"view span " + testTrace + " " + testSpan[:15], `SPAN is 16 hexadecimal digits`},
 		{"view span " + testTrace + " " + strings.Repeat("0", 16), `SPAN is 16 hexadecimal digits`},
 		{"view span " + testTrace + " " + strings.Repeat("g", 16), `SPAN is 16 hexadecimal digits`},
-		{"view span --json " + testTrace + " " + testSpan, "--json needs --open"},
 		{"view span --open left " + testTrace + " " + testSpan, `--open takes right, below or tab`},
 		{"view span --realm x " + testTrace + " " + testSpan, `takes no --realm`},
 	} {

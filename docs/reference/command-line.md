@@ -13,8 +13,9 @@ Verb help describes the command and its output.
 `sealab skill` gives agents the rules for working in a realm.
 `sealab top [REALM]` fills a terminal with the tree of the host's realms and tasks, or of one realm and what is below it, and `sealab view task`, `sealab view realm`, `sealab view trace` and `sealab view span` fill it with a view of one task, of one realm or of the host, of one trace, or of one span; `--open` opens the view in a pane of Rex (see `docs/reference/telemetry.md`, "The view of a host", "The view of a task", "The view of a realm and of the host", "The view of a trace" and "The view of a span").
 `sealab top` and each verb of `view` take `--open WHERE`, `--near PANE` and `--json` alike.
+With `--open`, `--json` prints `{"pane":"ID"}`; `sealab top --json` without `--open` is a misuse, and `sealab view trace`, `view task`, `view realm` and `view span` with `--json` and no `--open` print the rows of the view as one JSON object and need no terminal (see `docs/reference/telemetry.md`, "The rows as JSON").
 `--near PANE` splits the pane PANE, an id as `--open` prints it, in place of the pane of the caller, with `--open right` or `--open below`.
-`sealab top`, `sealab view task`, `sealab view realm`, `sealab view trace` and `sealab view span` fail without `--open` with the code `unavailable` and the status 1 when they have no terminal.
+`sealab top`, `sealab view task`, `sealab view realm`, `sealab view trace` and `sealab view span` fail without `--open` and without `--json` with the code `unavailable` and the status 1 when they have no terminal.
 
 ## From an empty host to a removed realm
 
@@ -120,6 +121,7 @@ No guide text repeats ten words of a help.
   - `service list --realm NAME` prints `{"services":[...]}`, each entry as `GET /` of that realm would give it, under the realm's own name.
   - `task run --detach --json` prints the answer of `Spawn` as it came, byte for byte.
   - `host unit --json` prints `{"name":...,"file":...,"unit":...}`, where `file` is the name of the unit's file.
+  - `view trace`, `view task` and `view realm` without `--open` print `{"spans":[...]}`, and `view span` prints `{"span":{...}}` (see `docs/reference/telemetry.md`, "The rows as JSON").
 
 The command line finds its socket in `$SEALAB_SOCKET`, then at `/run/sealab/sealab.sock` when that exists, which is a task's own, and then at `$XDG_RUNTIME_DIR/sealab/linker/linker.sock`, which is the host's.
 The verbs of `realm`, `task` and `volume` are a plain mapping of the system's services: `sealab realm new` calls `sealab.realm/New`, `sealab task run` calls `sealab.task/Run`, `sealab task run --detach` calls `sealab.task/Spawn`, and `sealab volume new` calls `sealab.volume/New` (see `docs/realm-contract.md`, "The system's services").

@@ -43,6 +43,7 @@ on the path, or fails with unavailable. A task that does not exist is refused.
 Examples:
   sealab view task helper
   sealab view task --open right --realm team helper
+  sealab view task --json helper
   sealab view task --open tab --json helper
   sealab view task --open below --near PANE helper
 
@@ -56,7 +57,9 @@ Options:
   --near PANE       with --open right or below, split the pane PANE and not
                     this one; PANE is an id as --open prints it, and a PANE
                     that is gone fails with the code not_found
-  --json            with --open, print {"pane":"ID"}; it needs --open
+  --json            print the rows of the view as {"spans":[...]}, with no
+                    terminal and no Rex, as the trace view says; with
+                    --open, print {"pane":"ID"}
   -h, --help        print this help
 
 ` + guideLine + "\n"
@@ -77,6 +80,7 @@ those of "sealab view task".
 Examples:
   sealab view realm team
   sealab view realm --open below team
+  sealab view realm --json team
   sealab view realm --open tab --json
 
 Usage:
@@ -89,7 +93,9 @@ Options:
   --near PANE       with --open right or below, split the pane PANE and not
                     this one; PANE is an id as --open prints it, and a PANE
                     that is gone fails with the code not_found
-  --json            with --open, print {"pane":"ID"}; it needs --open
+  --json            print one row for each trace, the newest 200 at most,
+                    as {"spans":[...]}, with no terminal and no Rex, as
+                    the trace view says; with --open, print {"pane":"ID"}
   -h, --help        print this help
 
 ` + guideLine + "\n"
@@ -111,6 +117,7 @@ Examples:
   sealab view trace 0af7651916cd43dd8448eb211c80319c
   sealab view trace --span b7ad6b7169203331 0af7651916cd43dd8448eb211c80319c
   sealab view trace --open below 0af7651916cd43dd8448eb211c80319c
+  sealab view trace --json 0af7651916cd43dd8448eb211c80319c
 
 Usage:
   sealab view trace [options] TRACE
@@ -124,7 +131,16 @@ Options:
   --near PANE       with --open right or below, split the pane PANE and not
                     this one; PANE is an id as --open prints it, and a PANE
                     that is gone fails with the code not_found
-  --json            with --open, print {"pane":"ID"}; it needs --open
+  --json            print the rows that the view shows when it opens as
+                    {"spans":[...]}, with no terminal and no Rex; a row has
+                    "depth" and each of these that is not empty, false or 0:
+                    "trace_id", "span_id", "name", "start", "duration_ns",
+                    "open", "error", for a task "task", "label" and "realm",
+                    for a tool "tool" and "command", and "hidden" and
+                    "hidden_error" for the spans that its fold hides; with
+                    --span, the row of that span and the rows below it, each
+                    folded; "cut":true when the view holds a part; with
+                    --open, print {"pane":"ID"}; the texts are data of others
   -h, --help        print this help
 
 ` + guideLine + "\n"
@@ -145,6 +161,7 @@ that id for the caller fails with not_found.
 Examples:
   sealab view span 0af7651916cd43dd8448eb211c80319c b7ad6b7169203331
   sealab view span --open tab 0af7651916cd43dd8448eb211c80319c b7ad6b7169203331
+  sealab view span --json 0af7651916cd43dd8448eb211c80319c b7ad6b7169203331
 
 Usage:
   sealab view span [options] TRACE SPAN
@@ -156,7 +173,14 @@ Options:
   --near PANE       with --open right or below, split the pane PANE and not
                     this one; PANE is an id as --open prints it, and a PANE
                     that is gone fails with the code not_found
-  --json            with --open, print {"pane":"ID"}; it needs --open
+  --json            print the detail of the span as {"span":{...}}, with no
+                    terminal and no Rex: the members of a row of the trace
+                    view but "depth", "hidden" and "hidden_error", and
+                    "path", "speaker", "parent_span_id", "kind", "status",
+                    "attributes" (an object of texts), "events" and "links"
+                    when the span has them, cut as the view cuts them;
+                    "attributes_gone":true when the store no longer holds
+                    the export; with --open, print {"pane":"ID"}
   -h, --help        print this help
 
 ` + guideLine + "\n"
@@ -189,17 +213,22 @@ func rexOf(socket string, getenv Getenv) (*rex.Rex, error) {
 type place struct {
 	where, near string
 	open        bool
+	// rows says that the command prints the rows of the view as JSON: it has
+	// --json and no --open, and needs no terminal.
+	rows bool
 }
 
 // viewWhere checks the options of a verb of view, and returns the place of
-// --open. Without --open the view needs a terminal.
-func viewWhere(c *client, a *args) (place, error) {
+// --open. Without --open the view needs a terminal, but for the rows that
+// --json gives where rows says that the command has them.
+func viewWhere(c *client, a *args, rows bool) (place, error) {
 	p := place{where: a.vals["open"]}
 	_, p.open = a.vals["open"]
+	p.rows = rows && a.json && !p.open
 	near, hasNear := a.vals["near"]
 	p.near = near
 	switch {
-	case a.json && !p.open:
+	case a.json && !p.open && !rows:
 		return place{}, usagef("--json needs --open")
 	case hasNear && !p.open:
 		return place{}, usagef("--near needs --open")
@@ -209,18 +238,21 @@ func viewWhere(c *client, a *args) (place, error) {
 		return place{}, usagef("--near takes --open right or below, and a tab splits no pane")
 	case hasNear && !rex.IsPaneID(near):
 		return place{}, usagef("--near takes a pane id, \"block:\" and a UUID, as --open prints it, and %q is none", near)
-	case !p.open && (!isTTY(c.stdin) || !isTTY(c.stdout)):
+	case !p.open && !p.rows && (!isTTY(c.stdin) || !isTTY(c.stdout)):
 		return place{}, failf("unavailable", "sealab %s needs a terminal on standard input and standard output", c.cmd.name())
 	}
 	return p, nil
 }
 
 // showView opens the view v in a pane of Rex at p, or with no --open shows it
-// on the terminal.
+// on the terminal, or with --json and no --open prints its rows.
 func showView(c *client, v rex.View, p place) error {
 	socket, err := c.socket()
 	if err != nil {
 		return err
+	}
+	if p.rows {
+		return printRows(c, socket, v)
 	}
 	if p.open {
 		r, err := rexOf(socket, c.getenv)
@@ -267,13 +299,38 @@ func showView(c *client, v rex.View, p place) error {
 	return top.RunView(ctx, socket, screen, v, opts...)
 }
 
+// printRows prints the first picture of the view v as one JSON object and a
+// newline. A read that fails prints no part of it.
+func printRows(c *client, socket string, v rex.View) error {
+	var out any
+	var err error
+	if v.Kind == rex.Span {
+		out, err = top.ReadSpan(c.ctx, socket, v.ID, v.Span)
+	} else {
+		out, err = top.ReadRows(c.ctx, socket, v)
+	}
+	if err != nil {
+		var e *top.Error
+		if errors.As(err, &e) {
+			return failf(e.Code, "%s", e.Message)
+		}
+		return failf("unavailable", "%v", err)
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return failf("internal", "the rows are no JSON: %v", err)
+	}
+	_, err = fmt.Fprintf(c.stdout, "%s\n", b)
+	return err
+}
+
 // viewTask shows the view of a task, or with --open opens it in a pane of Rex.
 func viewTask(c *client, a *args) error {
 	_, body, err := taskRef(c.cmd, a)
 	if err != nil {
 		return err
 	}
-	p, err := viewWhere(c, a)
+	p, err := viewWhere(c, a, true)
 	if err != nil {
 		return err
 	}
@@ -296,7 +353,7 @@ func viewRealm(c *client, a *args) error {
 	if err != nil {
 		return err
 	}
-	p, err := viewWhere(c, a)
+	p, err := viewWhere(c, a, true)
 	if err != nil {
 		return err
 	}
@@ -348,7 +405,7 @@ func viewTrace(c *client, a *args) error {
 		}
 		v.Span = strings.ToLower(span)
 	}
-	p, err := viewWhere(c, a)
+	p, err := viewWhere(c, a, true)
 	if err != nil {
 		return err
 	}
@@ -408,7 +465,7 @@ func viewSpan(c *client, a *args) error {
 		return usagef("SPAN is 16 hexadecimal digits, not all zeros, and %q is not", a.pos[1])
 	}
 	v := rex.View{Kind: rex.Span, ID: strings.ToLower(a.pos[0]), Span: strings.ToLower(a.pos[1])}
-	p, err := viewWhere(c, a)
+	p, err := viewWhere(c, a, true)
 	if err != nil {
 		return err
 	}

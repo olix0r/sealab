@@ -277,6 +277,38 @@ func (t *tree) lines(unfolded map[spanKey]bool) []tline {
 	return out
 }
 
+// opening returns the lines of a view that starts with the lines given: a
+// view of one line unfolds it, and the only line below it, and so on, until a
+// line has more than one line below it or nothing. It sets unfold, and calls
+// unfolded, when it is not nil, for each line that it unfolds.
+func (t *tree) opening(lines []tline, unfold map[spanKey]bool, unfolded func(*tspan)) []tline {
+	if len(lines) != 1 {
+		return lines
+	}
+	for cur := lines[0]; cur.hidden > 0; {
+		unfold[cur.s.key] = true
+		if unfolded != nil {
+			unfolded(cur.s)
+		}
+		lines = t.lines(unfold)
+		var below []tline
+		for i, l := range lines {
+			if l.s == cur.s {
+				for _, k := range lines[i+1:] {
+					if k.up == i {
+						below = append(below, k)
+					}
+				}
+			}
+		}
+		if len(below) != 1 {
+			break
+		}
+		cur = below[0]
+	}
+	return lines
+}
+
 // foldOf returns what the fold of s leaves on the screen: the nearest spans
 // of a task's life below it, in order, and the count of the spans that it
 // hides and whether one of them is an error. The spans below a life are the

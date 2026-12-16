@@ -26,8 +26,12 @@ const joiner = "͏"
 // is not enough: a tag's fourth field, a link, takes every byte but "]",
 // "[" too, so the text "[:::https://x[]" is still a link.
 func cell(text string, max int) string {
-	return strings.ReplaceAll(cut(oneLine(text), max), "[", "["+joiner)
+	return strings.ReplaceAll(bound(text, max), "[", "["+joiner)
 }
+
+// bound is cell without the guard for tview: the text that a line shows,
+// for a reader that is no tview.
+func bound(text string, max int) string { return cut(oneLine(text), max) }
 
 // oneLine returns text with "?" in the place of each character that cell
 // replaces.

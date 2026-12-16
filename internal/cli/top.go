@@ -113,7 +113,7 @@ func showTop(c *client, a *args) error {
 	if err != nil {
 		return err
 	}
-	p, err := viewWhere(c, a)
+	p, err := viewWhere(c, a, false)
 	if err != nil {
 		return err
 	}

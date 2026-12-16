@@ -158,37 +158,12 @@ func (tv *traceView) openOne() {
 	if !tv.starting || len(tv.lines) == 0 {
 		return
 	}
-	if len(tv.lines) == 1 {
-		for cur := tv.lines[0]; cur.hidden > 0; {
-			tv.unfoldSpan(cur.s)
-			tv.lines = tv.tr.lines(tv.unfold)
-			below := tv.below(cur.s)
-			if len(below) != 1 {
-				break
-			}
-			cur = below[0]
-		}
-	}
+	tv.lines = tv.tr.opening(tv.lines, tv.unfold, func(s *tspan) { tv.want(s.key.path) })
 	tv.starting = false
 	if tv.follow {
 		tv.picked, tv.hasPick = tv.lines[len(tv.lines)-1].s.key, true
 	}
 	tv.rebuild()
-}
-
-// below returns the lines directly below the line of s on the screen.
-func (tv *traceView) below(s *tspan) []tline {
-	var out []tline
-	for i, l := range tv.lines {
-		if l.s == s {
-			for _, k := range tv.lines[i+1:] {
-				if k.up == i {
-					out = append(out, k)
-				}
-			}
-		}
-	}
-	return out
 }
 
 // anyOpen says that a span of the trace is open: such a trace changes.
@@ -454,11 +429,8 @@ func (tv *traceView) partsOf(i int) nameParts {
 	if l.s.isLife() {
 		p.more = cell(tv.taskName(l.s), maxWhere)
 	}
-	if a := tv.attrs[l.s.key]; a.tool != "" {
-		p.name, p.more = "", cell(a.tool, maxName)
-		if a.cmd != "" {
-			p.command = cell(a.cmd, maxCommand)
-		}
+	if tool, command := tv.attrs[l.s.key].toolText(); tool != "" {
+		p.name, p.more, p.command = "", cell(tool, maxName), cell(command, maxCommand)
 	}
 	return p
 }

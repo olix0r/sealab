@@ -415,6 +415,16 @@ func (tv *traceView) rebuildRealm(follow bool) {
 			have = append(have, e)
 		}
 	}
+	var total int
+	tv.tr, total = rs.forest(have)
+	tv.count, tv.at, tv.read = total, time.Now(), len(have) > 0
+	tv.rebuildAt(follow && tv.follow)
+	tv.finishFollows()
+}
+
+// forest makes the tree of the traces that have a read, the oldest first, and
+// counts their spans: a folded trace has its line, with the count of the rest.
+func (rs *realmState) forest(have []*entry) (*tree, int) {
 	slices.SortFunc(have, func(a, b *entry) int {
 		if c := a.start.Compare(b.start); c != 0 {
 			return c
@@ -432,19 +442,17 @@ func (tv *traceView) rebuildRealm(follow bool) {
 			total += 1 + e.others
 		}
 	}
-	tv.tr = buildForest(parts)
+	t := buildForest(parts)
 	clear(rs.byHead)
 	for _, e := range have {
 		rs.byHead[e.headKey] = e
 		if !e.unfolded || e.spans == nil {
-			if s := tv.tr.byKey[e.headKey]; s != nil {
+			if s := t.byKey[e.headKey]; s != nil {
 				s.extra, s.extraErr = e.others, e.othersErr
 			}
 		}
 	}
-	tv.count, tv.at, tv.read = total, time.Now(), len(have) > 0
-	tv.rebuildAt(follow && tv.follow)
-	tv.finishFollows()
+	return t, total
 }
 
 // unfoldEntry shows the first picture of the folded trace whose line is s, and
@@ -536,7 +544,7 @@ func (d *traceData) followOn(ctx context.Context, path, reader string, last int,
 		if cursor == "" {
 			ask = last
 		}
-		err := d.c.follow(d.ctx, reader, path, cursor, ask, func(fl followLine) {
+		err := d.c.follow(d.ctx, reader, path, cursor, ask, false, func(fl followLine) {
 			if fl.Cursor != "" {
 				cursor = fl.Cursor
 			}
