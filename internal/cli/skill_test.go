@@ -372,7 +372,7 @@ func TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers(t *testing.T) {
 		"`sealab --help` lists each command, and \"sealab NOUN VERB --help\" gives the help of one.",
 		"git clone sealab::NAME DIR",
 		"in an image for the work",
-		"\n- `sealab task run` ends the task with your call. When a task runs longer than your tool call may, add `--detach`, then wait with `sealab task wait --for 5m helper`. At `deadline_exceeded` the task keeps running: wait again.\n",
+		"\n- `sealab task run` ends the task with your call. When a task runs longer than your tool call may, add `--detach`, then read its result with `sealab task wait --output --for 5m helper`. At `deadline_exceeded` the task runs on: wait again.\n",
 		"An agent needs its harness's service name in its realm, by default anthropic for Claude Code or openai for Codex.",
 		"A realm keeps at most the last 64 ended tasks that ran directly in it.",
 		"By default the Runner keeps the first 1048576 bytes of a result, and `sealab task output` exits 1 if the result was cut.",
@@ -1080,7 +1080,7 @@ func TestTheRealmsThatTheTeamTopicMakesHoldWhatTheTopicGives(t *testing.T) {
 // the realm, and the wait gives a bound.
 func TestTheTeamTopicWaitsAndReadsInTheRealmOfTheTask(t *testing.T) {
 	_, team, _ := run("skill", "team")
-	for _, want := range []string{"`sealab task wait --realm worker --for 5m worker`", "`sealab task output --realm worker worker 2>/dev/null`"} {
+	for _, want := range []string{"`sealab task wait --output --realm worker --for 5m worker 2>/dev/null`", "`sealab task output --realm worker worker 2>/dev/null`"} {
 		if !strings.Contains(team, want) {
 			t.Errorf("the team topic does not give %s", want)
 		}

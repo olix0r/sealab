@@ -1306,3 +1306,92 @@ func TestRealmShowPrintsTheUsageOfTheRealm(t *testing.T) {
 		t.Errorf("realm show --json: %s", out)
 	}
 }
+
+// task wait --output waits as task wait does, prints what task output prints,
+// and exits with the task's status. For a task that did not exit, the line of
+// the end comes last on standard error.
+func TestTaskWaitOutputGivesTheResultAndTheStatus(t *testing.T) {
+	h := newTaskHost(t)
+	code, out, errb := h.sealab("task", "run", "--detach", "--realm", "daftpunk", "hello")
+	ok := strings.TrimSpace(out)
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errb)
+	}
+	code, out, errb = h.sealab("task", "wait", "--output", ok)
+	if code != 0 || out != "hello\n" || errb != "" {
+		t.Errorf("a task that exited: exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+	bad := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "daftpunk", "fail"))
+	h.runner.printErr(bad, "log\n")
+	_, line, _ := h.sealab("task", "wait", bad)
+	code, out, errb = h.sealab("task", "wait", "--output", bad)
+	if code != 3 || out != "two tests failed\n" || errb != "log\n"+line {
+		t.Errorf("a task that failed: exit %d, stdout %q, stderr %q, want the line %q last", code, out, errb, line)
+	}
+	if _, out, _ = h.sealab("task", "wait", ok); !strings.HasPrefix(out, "task "+ok+" exited") {
+		t.Errorf("task wait without --output: %q", out)
+	}
+	// A task that runs: the command waits for its end.
+	id := h.task(t, "daftpunk")
+	f := h.background("task", "wait", "--output", id)
+	h.runner.print(id, "r1\n")
+	time.Sleep(200 * time.Millisecond)
+	h.runner.end(id, 0, "r2\n")
+	if code := <-f.done; code != 0 || f.out.String() != "r1\nr2\n" || f.errb.String() != "" {
+		t.Errorf("a task that runs: exit %d, stdout %q, stderr %q", code, f.out.String(), f.errb.String())
+	}
+}
+
+// A cut result with the task's status 0 exits 1, and says so before the line of
+// the end.
+func TestTaskWaitOutputOfACutResultExits1(t *testing.T) {
+	h := newTaskHost(t)
+	h.runner.limit = 4
+	h.runner.plan["localhost/cut:dev"] = memPlan{out: "0123456789", exit: exitCode(0)}
+	h.image(t, "daftpunk", "cut")
+	h.runner.plan["localhost/cutfail:dev"] = memPlan{out: "0123456789", exit: exitCode(3)}
+	h.image(t, "daftpunk", "cutfail")
+	cut := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "daftpunk", "cut"))
+	code, out, errb := h.sealab("task", "wait", "--output", cut)
+	if code != 1 || out != "0123" || errb != cutLine(cut, 10, 4) {
+		t.Errorf("a cut result: exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+	cutfail := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "daftpunk", "cutfail"))
+	_, line, _ := h.sealab("task", "wait", cutfail)
+	code, out, errb = h.sealab("task", "wait", "--output", cutfail)
+	if code != 3 || out != "0123" || errb != cutLine(cutfail, 10, 4)+line {
+		t.Errorf("a cut result of a task that failed: exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+}
+
+// --for bounds the wait, and a deadline prints nothing of the output.
+func TestTaskWaitOutputWithForPrintsNothingAtTheDeadline(t *testing.T) {
+	h := newTaskHost(t)
+	id := h.task(t, "daftpunk", "--label", "build")
+	h.runner.print(id, "kept\n")
+	code, out, errb := h.sealab("task", "wait", "--output", "--for", "1s", "--realm", "daftpunk", "build")
+	wantRefusal(t, "task wait --output --for", code, out, errb, 1,
+		"deadline_exceeded: task build in realm daftpunk still runs after 1s", "")
+}
+
+// An output that cannot be read after the end is the command's error, and
+// never the status 0.
+func TestTaskWaitOutputOfAnOutputThatCannotBeReadFails(t *testing.T) {
+	h := newTaskHost(t)
+	id := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "daftpunk", "hello"))
+	h.runner.failReads(errors.New("broken"))
+	code, out, errb := h.sealab("task", "wait", "--output", id)
+	if code != 1 || out != "" || errb != "sealab: internal: the service failed\n" {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+}
+
+// --output with --json is a misuse.
+func TestTaskWaitOutputWithJSONIsAMisuse(t *testing.T) {
+	h := newTaskHost(t)
+	id := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "daftpunk", "hello"))
+	code, out, errb := h.sealab("task", "wait", "--output", "--json", id)
+	if code != 2 || !strings.Contains(out+errb, "--output goes without --json") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+}

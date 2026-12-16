@@ -103,6 +103,7 @@ No guide text repeats ten words of a help.
 - The exit status is 0 when the command is done, 1 when a call failed, 2 for a misuse of the command line, and 141 when standard output closed early.
   An interrupt ends `task run`, `task wait`, `task list` and `task output` with 130, `sealab top`, `sealab view task`, `sealab view realm`, `sealab view trace` and `sealab view span` with 0, and another command of a noun with 1.
   `task wait` and `task run` exit with the task's own exit status when it ended (see `docs/reference/tasks.md`, "A task's end").
+  `task wait --output` exits as `task wait` does, except that a cut result turns the status 0 into 1.
   When the Runner cuts standard output, `task output` reports the cut on standard error and exits 1, with or without `--follow` or `--json`.
 - With `--json`, standard output holds what the service answered, unchanged, where one call answers, and standard error stays empty; `task output` is the exception, below.
   An error is one JSON object on standard output: `{"code":...,"message":...}`.

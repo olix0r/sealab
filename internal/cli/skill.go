@@ -87,7 +87,7 @@ This table needs services that your realm may not hold: `+"`sealab.task`"+` for 
 | call an endpoint with an input schema | `+"`sealab service describe SERVICE`"+`, then `+"`sealab service describe SERVICE/ENDPOINT`"+`, then `+"`sealab service call SERVICE/ENDPOINT KEY=VALUE`"+` |
 | clone a git remote, in an image for the work | `+"`git clone %[2]s::NAME DIR`"+` |
 
-- `+"`sealab task run`"+` ends the task with your call. When a task runs longer than your tool call may, add `+"`--detach`"+`, then wait with `+"`sealab task wait --for 5m helper`"+`. At `+"`deadline_exceeded`"+` the task keeps running: wait again.
+- `+"`sealab task run`"+` ends the task with your call. When a task runs longer than your tool call may, add `+"`--detach`"+`, then read its result with `+"`sealab task wait --output --for 5m helper`"+`. At `+"`deadline_exceeded`"+` the task runs on: wait again.
 - An agent needs its harness's service name in its realm, by default %[3]s for Claude Code or %[4]s for Codex.
 - A realm keeps at most the last 64 ended tasks that ran directly in it.
 - By default the Runner keeps the first %[5]d bytes of a result, and `+"`sealab task output`"+` exits 1 if the result was cut.
@@ -194,7 +194,7 @@ A realm below gets none of your environment, so give your variables again with -
 - Make the directory: ` + "`mkdir /vol/traces/worker`" + `
 - Make the realm of a worker: ` + "`sealab realm new worker --bind anthropic --bind sealab.task --volume src:src --volume traces/worker:traces --image claude --image base --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --workdir /vol/src/DIR --processes 256`" + `
 - Start the worker: ` + "`sealab task run --realm worker --detach --label worker claude -- 'the task of the worker'`" + `
-- Wait for it: ` + "`sealab task wait --realm worker --for 5m worker`" + `
+- Wait for it, and read its report: ` + "`sealab task wait --output --realm worker --for 5m worker 2>/dev/null`" + `
 
 A reviewer is Claude Code of another model than the worker's. Its realm reaches the model's service alone, so it runs no task.
 A Codex reviewer sets CODEX_MODEL, uses the image codex, and its realm binds openai.

@@ -42,7 +42,7 @@ func taskVerbs() []*verb {
 			}}, taskRunHelp, taskRun},
 		{command{noun: "task", verb: "list", flags: map[string]kind{"follow": boolFlag}}, taskListHelp, taskList},
 		{command{noun: "task", verb: "show"}, taskShowHelp, taskShow},
-		{command{noun: "task", verb: "wait", flags: map[string]kind{"for": valueFlag}}, taskWaitHelp, taskWait},
+		{command{noun: "task", verb: "wait", flags: map[string]kind{"for": valueFlag, "output": boolFlag}}, taskWaitHelp, taskWait},
 		{command{noun: "task", verb: "output", flags: map[string]kind{"follow": boolFlag}}, taskOutputHelp, taskOutput},
 		{command{noun: "task", verb: "stop"}, taskStopHelp, taskStop},
 		{command{noun: "task", verb: "remove"}, taskRemoveHelp, taskRemove},
@@ -1166,9 +1166,13 @@ func usageLine(memory, cpu *uint64) string {
 }
 
 func taskWait(c *client, a *args) error {
-	_, body, err := taskRef(c.cmd, a)
+	ref, body, err := taskRef(c.cmd, a)
 	if err != nil {
 		return err
+	}
+	output := a.bools["output"]
+	if output && c.json {
+		return usagef("--output goes without --json: with it the task's standard output is the answer")
 	}
 	var limit time.Duration
 	if v, ok := a.vals["for"]; ok {
@@ -1180,6 +1184,21 @@ func taskWait(c *client, a *args) error {
 	end, answer, err := c.waitEnd(body, limit)
 	if err != nil {
 		return err
+	}
+	if output {
+		// The line of the end comes last, as task run prints it, and a cut
+		// result turns the status 0 into 1.
+		if err := c.outputsOf(ref, body, false, false); err != nil {
+			return err
+		}
+		cut := c.reportCut(end)
+		if end.State != "exited" {
+			fmt.Fprintln(c.stderr, end.line())
+		}
+		if err := exitOf(end); err != nil {
+			return err
+		}
+		return cut
 	}
 	if c.json {
 		if err := c.write(printRaw(c.stdout, answer)); err != nil {
@@ -1219,6 +1238,12 @@ func taskOutput(c *client, a *args) error {
 		case <-time.After(retryPause):
 		}
 	}
+	return c.reportCut(&t)
+}
+
+// reportCut says on stderr that the Runner cut the task's standard output, and
+// returns the error that exits 1; it returns nil for a result that is whole.
+func (c *client) reportCut(t *taskOut) error {
 	if t.OutputDropped > 0 {
 		fmt.Fprintln(c.stderr, t.cutLine())
 		return &exitError{code: 1}
