@@ -1,0 +1,356 @@
+// Package bsky is the Bluesky service: the mode read reads public data from
+// one AppView, and the image of a post from one image host, with no account
+// and no secret.
+// The mode account serves one account through a Session: it reads the
+// account's notifications and makes likes and replies.
+// docs/reference/bluesky.md, "The Bluesky service", says what each mode does.
+package bsky
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/jsonschema-go/jsonschema"
+
+	"sealab/internal/service"
+)
+
+// DefaultOrigin is the public AppView.
+const DefaultOrigin = "https://public.api.bsky.app"
+
+// DefaultImageOrigin is the public host of the images of posts.
+const DefaultImageOrigin = "https://cdn.bsky.app"
+
+// callTimeout ends a call to the AppView or to the image host.
+const callTimeout = 30 * time.Second
+
+// maxAnswer is the most bytes of an answer that the service passes on. It
+// reads one byte more, to tell an answer of this size from a longer one.
+const maxAnswer = 1 << 20
+
+// The bounds of the parameters, and the default of parentHeight.
+const (
+	maxParentHeight     = 32
+	defaultParentHeight = 8
+	maxLimit            = 100
+)
+
+// ReadProtocol is what the read service speaks: the endpoints Thread, Profile,
+// Follows and Image, with the bodies, answers and errors that their
+// descriptions state.
+const ReadProtocol = "sealab.olix0r.net/bluesky/read/v1"
+
+// Config is the configuration of a read service.
+type Config struct {
+	// Name is the service's name, such as bsky.read.
+	Name string
+	// Origin is the AppView's address, from ParseOrigin.
+	Origin *url.URL
+	// ImageOrigin is the image host's address, from ParseOrigin.
+	ImageOrigin *url.URL
+}
+
+// ParseOrigin reads the address of the AppView or of the image host. It takes http for a stand-in.
+func ParseOrigin(s string) (*url.URL, error) {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.Hostname() == "" ||
+		u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
+		return nil, fmt.Errorf("the address %q is not a scheme, http or https, and a host with perhaps a port, without a path", s)
+	}
+	return &url.URL{Scheme: u.Scheme, Host: u.Host}, nil
+}
+
+type threadInput struct {
+	URI          string `json:"uri" jsonschema:"The at:// URI of the post, such as at://did:plc:abc/app.bsky.feed.post/3k."`
+	ParentHeight *int   `json:"parentHeight,omitempty" jsonschema:"How many levels of parents to include, from 0 to 32. Absent: 8."`
+}
+
+type imageInput struct {
+	DID string `json:"did" jsonschema:"The DID of the account that holds the image, in the form did:plc:IDENTIFIER, where IDENTIFIER is 24 characters of base32 in lower case, or did:web:HOST."`
+	CID string `json:"cid" jsonschema:"The CID of the image, as an embed of a post gives it: the prefix b, then 7 to 255 characters of base32 in lower case."`
+}
+
+type imageAnswer struct {
+	Mime string `json:"mime" jsonschema:"The media type of the image, without parameters, such as image/jpeg."`
+	Data string `json:"data" jsonschema:"The image, in base64 (standard alphabet, with padding)."`
+}
+
+type profileInput struct {
+	Actor string `json:"actor" jsonschema:"The account: its handle, such as bsky.app, or its DID."`
+}
+
+type followsInput struct {
+	Actor  string `json:"actor" jsonschema:"The account: its handle, such as bsky.app, or its DID."`
+	Limit  *int   `json:"limit,omitempty" jsonschema:"How many follows to return at most, from 1 to 100. Absent: the AppView's own default."`
+	Cursor string `json:"cursor,omitempty" jsonschema:"The cursor of an earlier answer, to read the next page. Absent: the first page."`
+}
+
+// The forms of the members of imageInput. These are beliefs that nobody
+// checked against a real server: atproto's specification, "Data Model", gives
+// the CID of a blob as CIDv1 in base32 with the multibase prefix b, and
+// atproto's syntax for a CID bounds it at 256 characters. A CID of a real
+// image has 59 characters and starts with bafkrei.
+var (
+	didRE = regexp.MustCompile(`^` + didForm + `$`)
+	cidRE = regexp.MustCompile(`^b[a-z2-7]{7,255}$`)
+)
+
+// answer holds the AppView's answer, which the service passes on as it is.
+type answer struct{ raw json.RawMessage }
+
+func (a answer) MarshalJSON() ([]byte, error) { return a.raw, nil }
+
+// The output types are one for each query, so that each schema names its
+// query. They promote MarshalJSON from answer.
+type (
+	threadAnswer  struct{ answer }
+	profileAnswer struct{ answer }
+	followsAnswer struct{ answer }
+)
+
+func outputSchema(query string) *jsonschema.Schema {
+	return &jsonschema.Schema{Type: "object", Description: "The output of the lexicon query " + query + ", unchanged: one JSON object with the members that the query defines."}
+}
+
+func (threadAnswer) JSONSchema() *jsonschema.Schema {
+	return outputSchema("app.bsky.feed.getPostThread")
+}
+func (profileAnswer) JSONSchema() *jsonschema.Schema {
+	return outputSchema("app.bsky.actor.getProfile")
+}
+func (followsAnswer) JSONSchema() *jsonschema.Schema {
+	return outputSchema("app.bsky.graph.getFollows")
+}
+
+// reader is a read service.
+type reader struct {
+	name   string
+	origin *url.URL
+	// imageOrigin is the image host.
+	imageOrigin *url.URL
+	client      *http.Client
+}
+
+// New returns the read service.
+func New(c Config) service.Service {
+	r := &reader{
+		name:        c.Name,
+		origin:      c.Origin,
+		imageOrigin: c.ImageOrigin,
+		client: &http.Client{
+			Timeout:       callTimeout,
+			Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}
+	const failures = " Errors: invalid_argument for a body that does not fit the input, or a value out of its range; not_found when the AppView answers with status 400, as it does for a post or an account that it does not have; unavailable for a status other than 200 and 400, or when the AppView refuses the connection or does not answer within 30 seconds; internal when an answer of status 200 is above 1 MiB or is not one JSON object."
+	const imageFailures = " Errors: invalid_argument for a body that does not fit the input, or a did or a cid that does not have its form, and the service makes no call; not_found when the image host answers with status 404; unavailable for another status than 200 and 404, or when the image host refuses the connection or does not answer within 30 seconds, or when its body cannot be read in full; internal when an answer of status 200 has a Content-Type that is not an image type, or when the answer of this endpoint is above 1 MiB."
+	return service.Service{
+		Name:        c.Name,
+		Protocol:    ReadProtocol,
+		Description: "Reads public data of Bluesky, with no account. Thread, Profile and Follows are each one query of the lexicon at one AppView, which atproto's lexicons define, and each answer is the query's output, unchanged. Image is one call to the image host. The service states the status of the server's answer, and the cause of an unavailable, in the trailer Sealab-Facts for the Linker.",
+		Endpoints: []service.Endpoint{
+			{
+				Name:        "Thread",
+				Description: "Makes the query app.bsky.feed.getPostThread for one post, and sets depth to 0 so that the answer holds the post and its parents, and no replies." + failures,
+				Call: service.Typed(func(ctx context.Context, in threadInput) (threadAnswer, error) {
+					height := defaultParentHeight
+					if in.ParentHeight != nil {
+						height = *in.ParentHeight
+					}
+					if height < 0 || height > maxParentHeight {
+						return threadAnswer{}, service.Errorf(service.InvalidArgument, "parentHeight is %d, and it must be from 0 to %d", height, maxParentHeight)
+					}
+					q := url.Values{"uri": {in.URI}, "depth": {"0"}, "parentHeight": {strconv.Itoa(height)}}
+					a, err := r.get(ctx, "app.bsky.feed.getPostThread", q)
+					return threadAnswer{a}, err
+				}),
+			},
+			{
+				Name:        "Profile",
+				Description: "Makes the query app.bsky.actor.getProfile for one account." + failures,
+				Call: service.Typed(func(ctx context.Context, in profileInput) (profileAnswer, error) {
+					a, err := r.get(ctx, "app.bsky.actor.getProfile", url.Values{"actor": {in.Actor}})
+					return profileAnswer{a}, err
+				}),
+			},
+			{
+				Name:        "Follows",
+				Description: "Makes the query app.bsky.graph.getFollows for one account: the accounts that it follows, one page at a time." + failures,
+				Call: service.Typed(func(ctx context.Context, in followsInput) (followsAnswer, error) {
+					q := url.Values{"actor": {in.Actor}}
+					if in.Limit != nil {
+						if *in.Limit < 1 || *in.Limit > maxLimit {
+							return followsAnswer{}, service.Errorf(service.InvalidArgument, "limit is %d, and it must be from 1 to %d", *in.Limit, maxLimit)
+						}
+						q.Set("limit", strconv.Itoa(*in.Limit))
+					}
+					if in.Cursor != "" {
+						q.Set("cursor", in.Cursor)
+					}
+					a, err := r.get(ctx, "app.bsky.graph.getFollows", q)
+					return followsAnswer{a}, err
+				}),
+			},
+			{
+				Name:        "Image",
+				Description: "Gets the thumbnail of one image of a post from the image host: one GET of the path /img/feed_thumbnail/plain/DID/CID@jpeg, where DID is the did, and CID is the cid. The did must match did:plc:IDENTIFIER, with 24 characters of base32 in lower case for IDENTIFIER, or did:web:HOST. The cid must be the prefix b and 7 to 255 characters of base32 in lower case. The answer is mime, the media type of the image without parameters, and data, the image in base64." + imageFailures,
+				Call: service.Typed(func(ctx context.Context, in imageInput) (imageAnswer, error) {
+					if !didRE.MatchString(in.DID) {
+						return imageAnswer{}, service.Errorf(service.InvalidArgument, "did is %q, and it must have the form did:plc:IDENTIFIER, with 24 characters of base32 in lower case for IDENTIFIER (or did:web:HOST)", in.DID)
+					}
+					if !cidRE.MatchString(in.CID) {
+						return imageAnswer{}, service.Errorf(service.InvalidArgument, "cid is %q, and it must be the prefix b and 7 to 255 characters of base32 in lower case", in.CID)
+					}
+					return r.image(ctx, in)
+				}),
+			},
+		},
+	}
+}
+
+// image makes one GET of the thumbnail of an image and returns its bytes.
+func (r *reader) image(ctx context.Context, in imageInput) (imageAnswer, error) {
+	u := *r.imageOrigin
+	u.Path = "/img/feed_thumbnail/plain/" + in.DID + "/" + in.CID + "@jpeg"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return imageAnswer{}, service.Errorf(service.Internal, "the request is not valid")
+	}
+	resp, err := r.client.Do(req)
+	if err != nil {
+		stateErrorType(ctx, errUpstream)
+		return imageAnswer{}, service.Errorf(service.Unavailable, "the image host did not answer")
+	}
+	defer resp.Body.Close()
+	stateStatus(ctx, resp.StatusCode)
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return imageAnswer{}, service.Errorf(service.NotFound, "the image host has no such image")
+	case resp.StatusCode != http.StatusOK:
+		stateErrorType(ctx, errUpstream)
+		return imageAnswer{}, service.Errorf(service.Unavailable, "the image host answered with the status %d", resp.StatusCode)
+	}
+	// A body above this size is above maxAnswer once it is in base64.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer/4*3+1))
+	if err != nil {
+		stateErrorType(ctx, errUpstream)
+		return imageAnswer{}, service.Errorf(service.Unavailable, "the image host did not answer in full")
+	}
+	typ, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || !strings.HasPrefix(typ, "image/") {
+		return imageAnswer{}, service.Errorf(service.Internal, "the image host's answer is not of an image type")
+	}
+	out := imageAnswer{Mime: typ, Data: base64.StdEncoding.EncodeToString(body)}
+	if enc, err := json.Marshal(out); err != nil || len(enc) > maxAnswer {
+		return imageAnswer{}, service.Errorf(service.Internal, "the answer is above 1 MiB")
+	}
+	return out, nil
+}
+
+// get makes one GET of a query and returns its answer.
+func (r *reader) get(ctx context.Context, query string, params url.Values) (answer, error) {
+	u := *r.origin
+	u.Path = "/xrpc/" + query
+	u.RawQuery = params.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return answer{}, service.Errorf(service.Internal, "the request is not valid")
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := r.client.Do(req)
+	if err != nil {
+		stateErrorType(ctx, errUpstream)
+		return answer{}, service.Errorf(service.Unavailable, "the AppView did not answer")
+	}
+	defer resp.Body.Close()
+	stateStatus(ctx, resp.StatusCode)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
+	return answerOf(ctx, "the AppView", resp.StatusCode, body, err)
+}
+
+// The values of the fact error.type that the service states for an
+// unavailable.
+const (
+	errBound    = "bound"
+	errSignIn   = "sign-in"
+	errUpstream = "upstream"
+)
+
+// stateStatus states upstream.status_code. The first statement of a key
+// stays, so only the request that decides the call may state it.
+func stateStatus(ctx context.Context, status int) {
+	service.FactsOf(ctx).Add("upstream.status_code", strconv.Itoa(status))
+}
+
+// stateErrorType states error.type, which is one of errBound, errSignIn and
+// errUpstream. It holds no name of a person or a post.
+func stateErrorType(ctx context.Context, kind string) {
+	service.FactsOf(ctx).Add("error.type", kind)
+}
+
+// answerOf maps the status and the body of a server's answer to the answer or
+// to an error. who names the server in each message. readErr is the error of
+// the read of the body, if any.
+func answerOf(ctx context.Context, who string, status int, body []byte, readErr error) (answer, error) {
+	switch {
+	case status == http.StatusBadRequest:
+		return answer{}, service.Errorf(service.NotFound, "%s refused the query with status 400%s", who, quoteError(body))
+	case status != http.StatusOK:
+		stateErrorType(ctx, errUpstream)
+		return answer{}, service.Errorf(service.Unavailable, "%s answered with the status %d", who, status)
+	case readErr != nil:
+		stateErrorType(ctx, errUpstream)
+		return answer{}, service.Errorf(service.Unavailable, "%s did not answer in full", who)
+	case len(body) > maxAnswer:
+		return answer{}, service.Errorf(service.Internal, "%s's answer is above 1 MiB", who)
+	}
+	obj, err := oneObject(body)
+	if err != nil {
+		return answer{}, service.Errorf(service.Internal, "%s's answer is not one JSON object", who)
+	}
+	return answer{obj}, nil
+}
+
+// oneObject returns body, compacted, when it is one JSON object and nothing
+// else.
+func oneObject(body []byte) (json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	var raw json.RawMessage
+	if err := dec.Decode(&raw); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("more than one value")
+	}
+	if raw[0] != '{' {
+		return nil, errors.New("not an object")
+	}
+	var out bytes.Buffer
+	if err := json.Compact(&out, raw); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// quoteError quotes the members error and message of the AppView's body, and
+// returns "" when the body holds neither.
+func quoteError(body []byte) string {
+	var e struct{ Error, Message string }
+	if json.Unmarshal(body, &e) != nil || e.Error == "" && e.Message == "" {
+		return ""
+	}
+	return fmt.Sprintf(": %q %q", e.Error, e.Message)
+}

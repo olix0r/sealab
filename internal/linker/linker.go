@@ -1,0 +1,1122 @@
+package linker
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"sealab/internal/host"
+	"sealab/internal/runner"
+	"sealab/internal/service"
+)
+
+const (
+	// RealmService, TaskService and VolumeService are the system's own
+	// services. RealmService and TaskService are each scoped to the realm
+	// that calls it, as Fuchsia scopes its Realm protocol to a component:
+	// each realm that holds one reaches a handler bound to that realm.
+	// RealmService makes realms below the realm that the caller is in, or
+	// below the root for the host, and TaskService runs tasks and reads
+	// them. VolumeService makes, shows and removes the volumes that the
+	// caller's realm owns, or for the host the volumes that the host
+	// offers. A realm that holds it holds RealmService too.
+	// The Runner's services are the Linker's alone, and no realm holds one.
+	RealmService  = "sealab.realm"
+	TaskService   = "sealab.task"
+	VolumeService = "sealab.volume"
+	// RealmProtocol, TaskProtocol and VolumeProtocol are what the services
+	// state: each service states its own, and the names stay fixed.
+	RealmProtocol  = "sealab.olix0r.net/realm/v1"
+	TaskProtocol   = "sealab.olix0r.net/task/v1"
+	VolumeProtocol = "sealab.olix0r.net/volume/v1"
+	// RootRealm names the root realm, the one that the operator's CLI calls.
+	// It is not of the form of an id, so no realm that New or Run makes can
+	// take its name.
+	RootRealm = "root"
+
+	// realmMount is where a task sees its realm directory. The Runner makes
+	// the mount; the Linker names the place in the prose of its services.
+	realmMount = "/run/sealab"
+	socketName = "sealab.sock"
+	// idLength is the length of an id that newID makes, from idAlphabet.
+	idLength   = 8
+	idAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+	// maxSocketPath is the longest path that a unix socket binds at on
+	// Linux: sun_path holds 108 bytes, and the last is a NUL.
+	maxSocketPath = 107
+
+	// callTimeout bounds a call to the Runner that no client waits for.
+	callTimeout = 10 * time.Second
+	// waitHold is how long the Runner holds each Wait of the Linker's watch:
+	// the longest that it allows. A Wait is bounded by waitHold and
+	// callTimeout together, so the Linker never gives up on a call that the
+	// Runner still holds.
+	waitHold = runner.MaxWaitSeconds
+	// watchPause is the first pause of the watch after the Runner did not
+	// answer, and watchPauseMax the longest. The Runner restarts within
+	// seconds, and while it is away no task can be stopped anyway; when it
+	// is back, the watch finds it within watchPauseMax.
+	watchPause    = time.Second
+	watchPauseMax = 5 * time.Second
+	// earlyKeep is how long the watch keeps the end of a task that is no
+	// realm's, in case its Run has not yet returned. A Run returns as soon
+	// as the Runner answers.
+	earlyKeep = time.Minute
+	// stopCallTimeout bounds a call to the Runner's Stop and Remove. A stop
+	// is slower than a read by design: the Runner waits for the task to
+	// end, and a task that ignores SIGTERM takes the Runner's grace period.
+	// The bound must exceed runner.StopTimeout, the Runner's own worst case
+	// for one stop. A Linker that hangs up sooner leaves a task that it
+	// must try to stop again.
+	stopCallTimeout = runner.StopTimeout + 30*time.Second
+
+	// DefaultMaxRealms is the default cap on live realms, and
+	// DefaultMaxStarts the default cap on starts in flight. Neither is a
+	// measured limit of the host. They bound a realm that makes realms or
+	// runs tasks in a loop, and they leave a wide margin above the demo and
+	// a chain to the greatest depth. A task costs podman about 45 processes
+	// and threads while it starts and a few while it idles, so 128 idle
+	// tasks hold some hundreds, and 8 starts at once hold some hundreds
+	// more. A realm, a task that is starting or running, and a realm or a
+	// task, live or ended, whose removal or stop has not landed count
+	// toward the cap. An ended task that stays does not: DefaultMaxEnded
+	// bounds those.
+	DefaultMaxRealms = 128
+	DefaultMaxStarts = 8
+	// DefaultMaxEnded is the default bound on the ended tasks that the
+	// Linker holds, on the whole host. When one more task ends, the ended
+	// task of the host that ended first is removed, as a realm removes its
+	// own at maxEndedInRealm. With the cap on live realms, which counts each
+	// removal until it lands, it bounds every task and realm that the
+	// Runner holds: at most 128 live or being removed, and 512 ended, 640 in
+	// all. The Runner lists at most runner.MaxListTasks, some 1000, in
+	// one answer, and the Linker lists the whole host to watch it, so the
+	// total must stay below that.
+	DefaultMaxEnded = 512
+	// maxEndedInRealm is the most ended tasks that one realm holds. A task
+	// that ends beyond it removes the ended task of that realm that ended
+	// first. A task's own realm is a realm too: it holds the tasks that the
+	// task ran with no realm named.
+	maxEndedInRealm = 64
+	// defaultProcesses is the limit on processes and threads of a realm
+	// that the host makes below the root and whose maker names none. A realm
+	// below another realm, as every realm that a task makes is, has no
+	// limit of its own unless its maker names one.
+	defaultProcesses = 512
+
+	// defaultRetryFirst is the pause after the first failed try of a stop,
+	// and each later pause doubles, to defaultRetryMax. A Runner that
+	// restarts answers again within seconds, so the first tries find it
+	// soon. The bound keeps a long outage to one call each 30 seconds, and a
+	// stop lands at most 30 seconds after the Runner comes back.
+	defaultRetryFirst = time.Second
+	defaultRetryMax   = 30 * time.Second
+)
+
+// reasonDiffer is the reason of a close of a realm or a task whose record and
+// the Runner differ on whether it is a realm or a task.
+const reasonDiffer = "its record and the Runner differ on whether it is a realm or a task"
+
+// reasonLost is the reason of the end of a task that the Runner no longer
+// holds.
+const reasonLost = "lost"
+
+// reasonParent is the reason of a close of a realm or a task whose record and
+// the Runner differ on its parent. See hold.
+const reasonParent = "its record and the Runner differ on its parent"
+
+var (
+	// errNotHeld is the one answer for a bind of a name that the source
+	// does not hold. It does not depend on whether the table has the name,
+	// so a realm cannot learn of a service it does not hold. It must not
+	// name the service either: the two answers would then still be equal,
+	// but a later edit could make one of them say more.
+	errNotHeld = service.Errorf(service.NotFound, "the source holds no such name to bind")
+	// errRealmGoing is what ensureOne answers for a realm that is being
+	// removed. reconcile skips it, and no other not_found.
+	errRealmGoing = service.Errorf(service.NotFound, "the realm is being removed")
+	errClosed     = service.Errorf(service.Unavailable, "the realm or the task that it would be below is going")
+	// errStopping answers a call while this process of the system stops,
+	// and while it restores. The next one serves every realm and task
+	// again.
+	errStopping = service.Errorf(service.Unavailable, "sealab is restarting")
+	// errNotRecorded answers a call whose change cannot be recorded. The
+	// change is not begun, so nothing is stopped, removed or bound.
+	errNotRecorded = service.Errorf(service.Internal, "the Linker cannot record the change")
+	// errNotLanded is the error of a stop that the Runner accepted and has
+	// not finished. The Linker tries again until it lands.
+	errNotLanded = service.Errorf(service.Unavailable, "the Runner accepted the stop, and it has not yet landed")
+)
+
+// noRealm is the one answer for a realm that the caller did not make, whether
+// or not the realm exists: it repeats only what the caller gave.
+func noRealm(ref string) error {
+	return service.Errorf(service.NotFound, "realm %s not found", ref)
+}
+
+// noTask is the one answer for a task that the caller cannot name, whether or
+// not the task exists. It reports the reference passed to it; getRun has only
+// the resolved task id.
+func noTask(ref string) error {
+	return service.Errorf(service.NotFound, "task %s not found", ref)
+}
+
+// HostServices is what the Linker asks of the host about its services. It
+// asks at each listing of the host's socket, at each Start that binds a name,
+// and at each call, and keeps no answer: a service that the operator starts,
+// stops or removes is seen at the next request.
+//
+// Only the listing of the host's socket, GET / and Names with no id, reads
+// Names. Every other request asks Lookup by name, so a listing that fails
+// fails nothing else.
+//
+// The Linker serves a name of the host only when host.ValidName takes it,
+// whatever an implementation answers: no name that starts with "sealab" is
+// the host's but host.TelemetryName.
+type HostServices interface {
+	// Names returns the name of each service of the host now, sorted, or
+	// an error when it cannot list them now. The host's socket answers the
+	// listing with unavailable and the error's text, which tells the
+	// operator what to do.
+	//
+	// Do not return a part of the names with no error: a listing that looks
+	// whole and lacks a service tells the caller that the host has no such
+	// service, and a call by name would still reach it.
+	Names() ([]string, error)
+	// Lookup returns the handler of the service called name, or nil when
+	// the host has no service of that name now.
+	Lookup(name string) http.Handler
+}
+
+// HostDir returns the host's services of d, the directory where each service
+// of the host serves on its socket. A listing that d refuses is an error, and
+// log says why too.
+func HostDir(d *host.Dir, log *slog.Logger) HostServices {
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &hostDir{d: d, log: log}
+}
+
+type hostDir struct {
+	d   *host.Dir
+	log *slog.Logger
+}
+
+func (h *hostDir) Names() ([]string, error) {
+	names, err := h.d.Names()
+	if err != nil {
+		h.log.Error("the host's services cannot be listed", slog.Any("error", err))
+		return nil, err
+	}
+	return names, nil
+}
+
+func (h *hostDir) Lookup(name string) http.Handler {
+	if !h.d.Has(name) {
+		return nil
+	}
+	return UpstreamDial(func(ctx context.Context) (net.Conn, error) { return h.d.Dial(ctx, name) })
+}
+
+// Config configures a Linker.
+type Config struct {
+	// Services are the host's services. Nil means none.
+	Services HostServices
+	// Read serves runner.ReadService. The Linker calls it for the output
+	// of a task, which passes through as a stream. No realm reaches it.
+	Read   http.Handler
+	Runner RunnerClient
+	// RealmDir is the parent of every realm directory. It is an absolute
+	// path to a directory that exists.
+	RealmDir string
+	// StateDir holds one record for each realm and each task, from which
+	// New rebuilds what a Linker before it served. It is an absolute path
+	// outside RealmDir, so that no task sees a record. New makes it when it
+	// is absent, and sets its mode to 0700.
+	StateDir string
+	// Log receives the log lines. A nil Log discards them.
+	Log *slog.Logger
+	// MaxRealms caps the live realms and tasks, below the root: the realms,
+	// the tasks that are starting or running, the starts in flight, and
+	// what is being removed or stopped and has not landed. MaxStarts caps
+	// the starts in flight. MaxEnded bounds the ended tasks. Zero means
+	// DefaultMaxRealms, DefaultMaxStarts and DefaultMaxEnded.
+	MaxRealms int
+	MaxStarts int
+	MaxEnded  int
+	// MaxConnections bounds the open connections to each realm socket,
+	// the root's included. Zero means DefaultMaxConnections.
+	MaxConnections int
+
+	// callTimeout and stopTimeout replace the constants of those names
+	// when they are not zero, and so do restoreWait, restoreRetry,
+	// retryFirst, retryMax and stillTimeout. Tests set them.
+	callTimeout  time.Duration
+	stopTimeout  time.Duration
+	restoreWait  time.Duration
+	restoreRetry time.Duration
+	retryFirst   time.Duration
+	retryMax     time.Duration
+	stillTimeout time.Duration
+	// noWatch keeps the Linker from watching the Runner, so that a test
+	// ends tasks with reconcile alone. waitHold and watchPause replace
+	// the constants of those names when they are not zero.
+	noWatch    bool
+	waitHold   int
+	watchPause time.Duration
+	// maxOwned replaces maxOwnedVolumes when it is not zero.
+	maxOwned int
+	// storeFault, when set, is asked before each write and each removal of
+	// a record, with op "write" or "remove". An error that it returns is
+	// the error of that write or removal, as a full state directory gives.
+	storeFault func(op, id string) error
+	// restored, when set, runs after the restore of each realm and task
+	// that New restores, and before the restore of the next. A test acts
+	// there, while the restore goes on.
+	restored func(l *Linker, id string)
+	// drawID, when set, replaces newID, so that a test chooses the ids.
+	drawID func() string
+	// synced, when set, runs after each sync of a file or a directory in
+	// the state directory, with its path.
+	synced func(path string)
+}
+
+// Linker owns the realms and the tasks. It serves the root realm through
+// Root, and each task on its own socket.
+type Linker struct {
+	// host is what the Linker asks of the host's services, at each request.
+	host HostServices
+	// spans sends the Linker's span of each call to the telemetry service
+	// of the host, when the host has one.
+	spans  *spanSender
+	read   http.Handler
+	runner RunnerClient
+	dir    string
+	// state is the directory of the records.
+	state string
+	log   *slog.Logger
+	root  *Realm
+	// callTimeout bounds a read of the Runner and a start. stopTimeout
+	// bounds a stop and a removal.
+	callTimeout time.Duration
+	stopTimeout time.Duration
+	// restoreWait bounds the wait for the Runner at start. restoreRetry is
+	// the time between two tries.
+	restoreWait  time.Duration
+	restoreRetry time.Duration
+	// retryFirst and retryMax bound the pause between two tries of a stop
+	// that failed. See nextPause.
+	retryFirst time.Duration
+	retryMax   time.Duration
+	maxRealms  int
+	maxStarts  int
+	maxEnded   int
+	// maxConns bounds the open connections to each realm socket, and
+	// still closes a connection on which nothing moves. See Listener.
+	maxConns int
+	still    time.Duration
+	// maxOwned bounds the volumes that realms own, on the whole host:
+	// maxOwnedVolumes, or Config.maxOwned.
+	maxOwned int
+	// waitHold is the hold of each Wait of the watch, in seconds, and
+	// watchPause the first pause after the Runner did not answer.
+	waitHold   int
+	watchPause time.Duration
+	// storeFault is Config.storeFault, restored Config.restored, and
+	// synced Config.synced.
+	storeFault func(op, id string) error
+	restored   func(l *Linker, id string)
+	synced     func(path string)
+	// drawID draws a new id: newID, or Config.drawID.
+	drawID func() string
+
+	// cascade holds a context, which Close cancels, and counts the
+	// goroutines that try a stop or a removal again, and that stop tasks
+	// with no record. Add happens under mu and only while closed is false,
+	// so Close's Wait does not race it.
+	cascadeCtx    context.Context
+	cancelCascade context.CancelFunc
+	cascade       sync.WaitGroup
+
+	mu     sync.Mutex
+	closed bool
+	// restoring is true while New restores. restore serves each task as
+	// soon as it is restored, before the realms and the tasks below it, so
+	// until the restore is whole every call of RealmService and TaskService
+	// answers errStopping: a call would read a part of the realms, or act on
+	// a name whose realm the restore has not reached yet.
+	restoring bool
+	// realms holds each realm and each task that entered and is not being
+	// removed: a realm, a task that runs, and a task that ended. A realm or
+	// a task enters only after the Runner made it, so a reconcile never
+	// sees one that the Runner has not made yet. New also puts here each
+	// one that it restores.
+	realms map[string]*child
+	// launching holds each realm and task whose New or Run passed the caps
+	// and has not yet entered realms or failed: the starts in flight. A name
+	// and a label are unique among those in realms and those here.
+	launching map[*child]bool
+	// above holds each id that a record names above it and that has no
+	// record, as the last restore found them. freeID draws none of them: a
+	// new realm of such an id would take the held records below it at the
+	// next start.
+	above map[string]bool
+	// closing counts what each removal holds until its stop lands: each
+	// realm and each task that was live when the removal began. Such a task
+	// lives until the Runner's stop lands, which takes the grace period for
+	// a task that ignores SIGTERM. The cap counts it until then, or a maker
+	// could hold more tasks than the cap by removing realms and making new
+	// ones.
+	closing int
+	// early holds the ends that the watch saw of tasks that are no realm's,
+	// by id. A task can end before its Run returns, and so before it enters
+	// realms; launch then ends it. See ended.
+	early map[string]earlyEnd
+
+	stopWatch context.CancelFunc
+	watched   chan struct{}
+}
+
+// earlyEnd is the end of a task that the watch saw before the task entered
+// Linker.realms.
+type earlyEnd struct {
+	run runner.Task
+	at  time.Time
+}
+
+// child is a realm that New made, or a task that Run started, each in a realm
+// of its own on the Runner's tree. A realm has no process and no socket. A
+// task has a socket while it runs, and every process in it holds the task's
+// realm.
+type child struct {
+	id string
+	// path is the child's path: its parent's path and its id. A restart
+	// rebuilds it from the records, parents first.
+	path service.RealmPath
+	dir  string
+	// parent is the realm or the task that this one is directly below, or
+	// nil for the root. A realm's parent is the realm that it is below, or
+	// the root: a realm that a task makes is below the realm that the task
+	// is in, and never below a task. A task's parent is the realm that it
+	// runs in, or the task that ran it with no realm named.
+	parent *child
+	// rec is the child's record. A change that the Linker records is
+	// written here and to the state directory under Linker.mu. Once the
+	// child is in Linker.realms, the code writes single fields of rec and
+	// never assigns the whole record: isRealm and the reads of Parent run
+	// without the lock, and an assignment of the whole record races with them.
+	rec record
+	// part is a realm's own part of its name, and "" for a task. label is
+	// a task's label, or "". Both are fixed when the child enters.
+	part, label string
+	// held is the names that the child holds. A task shares the set of
+	// the realm or the task that it runs in, so a Bind of that realm
+	// reaches it. A child of this one resolves its names through it.
+	held *heldSet
+	srv  *http.Server
+	ln   net.Listener
+	// served closes when the socket's server returns.
+	served chan struct{}
+	// closing is guarded by Linker.mu. It says that the child is being
+	// removed, and it, and not an entry in Linker.realms, says whether
+	// anything can be made below it: a task can call its socket before
+	// the Runner's Start returns, which is before the task enters
+	// Linker.realms. Whoever sets it closes the child. Linker.Close does
+	// not set it: the Linker stops, and the child stays.
+	closing bool
+	// limiting is guarded by Linker.mu. It says that a Bind of the realm is
+	// between its first unlock for Limit and the end of its work, set-back
+	// included: another Bind of the realm that changes a limit is unavailable
+	// meanwhile. See bind.
+	limiting bool
+	// ended is guarded by Linker.mu. It says that a task has ended, or that
+	// a stop of it began: it serves nothing, and it stays in Linker.realms
+	// until a Remove of it or of its realm. Whoever sets it closes the
+	// task's socket and ends what the task started. See endTask.
+	ended   bool
+	endedAt time.Time
+	// stopPending is guarded by Linker.mu. It says that the task is ended
+	// in the Linker and that the Runner's stop of it has not landed: the
+	// task still runs, and the cap counts it while it is in Linker.realms.
+	// A removal takes it out of Linker.realms and counts it in
+	// Linker.closing instead, so it counts once.
+	stopPending bool
+
+	stopOnce  sync.Once
+	closeOnce sync.Once
+	closeErr  error
+}
+
+// isRealm reports whether c is a realm, and not a task or the root.
+func (c *child) isRealm() bool { return c != nil && c.rec.IsRealm }
+
+// base returns the realm whose realms caller acts on. The host, a nil
+// caller, acts on every realm, and base is nil. A task acts on the realms
+// below the realm that it is in, whichever task of that realm made them, and
+// base is that realm. ok is false for a task that holds no RealmService: it
+// acts on no realm.
+//
+// Do not read a nil base with ok false as the host: check ok first.
+func base(caller *child) (b *child, ok bool) {
+	if caller == nil {
+		return nil, true
+	}
+	b = caller.inRealm()
+	if b == nil || !caller.held.has(RealmService) {
+		return nil, false
+	}
+	return b, true
+}
+
+// inReach reports whether caller acts on the realm r: r is below the base of
+// caller. A realm is below a realm or the root, never below a task, so every
+// realm between the base and r is one that caller acts on too.
+func inReach(caller, r *child) bool {
+	b, ok := base(caller)
+	return ok && r.isRealm() && r != b && b.realmPath().Contains(r.path)
+}
+
+// mayRead reports whether caller reads the task d: a task below caller, or a
+// task in a realm that caller acts on, with the tasks below it.
+func mayRead(caller, d *child) bool {
+	return caller == nil || caller.path.Contains(d.path) || inReach(caller, d.inRealm())
+}
+
+// mayStop reports whether caller stops and removes the task d: a task that
+// caller ran with no realm named, or a task that was run in a realm that
+// caller acts on, whoever ran it. A task that d ran with no realm named is
+// d's to stop: a stop of d ends it.
+func mayStop(caller, d *child) bool {
+	return caller != nil && d.parent == caller || inReach(caller, d.parent)
+}
+
+// scopeOf returns the path in whose scope the Runner reads, stops and removes
+// d for caller, which may read d: the path of caller for a task below it, and
+// else the path of the top realm that caller acts on above d. The Runner
+// finds d in it, and nothing of the realm that caller is in beside it.
+func scopeOf(caller, d *child) service.RealmPath {
+	if caller == nil {
+		return service.RootPath()
+	}
+	if caller.path.Contains(d.path) {
+		return caller.path
+	}
+	scope := caller.path
+	for p := d; p != nil; p = p.parent {
+		if inReach(caller, p) {
+			scope = p.path
+		}
+	}
+	return scope
+}
+
+// inRealm returns the realm that the task c is in: the first realm above it.
+// A task that a task ran with no realm named holds that task's names, which
+// are the names of that task's realm, so it is in that realm too. It is nil
+// for a task below the root with no realm between.
+func (c *child) inRealm() *child {
+	p := c.parent
+	for p != nil && !p.isRealm() {
+		p = p.parent
+	}
+	return p
+}
+
+// fullName returns the name of the realm c as the host writes it: the name of
+// each realm from the top one down to c, joined by "/". It is "" for a task.
+func (c *child) fullName() string { return c.nameFrom(nil) }
+
+// nameFrom returns the name of the realm c as one whose base is b writes it:
+// the name of each realm below b down to c, joined by "/". It is "" for a
+// task.
+func (c *child) nameFrom(b *child) string {
+	var parts []string
+	for d := c; d != b && d.isRealm(); d = d.parent {
+		parts = append(parts, d.part)
+	}
+	slices.Reverse(parts)
+	return strings.Join(parts, "/")
+}
+
+// New makes a Linker, rebuilds the realms and the tasks that its records hold,
+// and starts its watch of the tasks. Close stops it. See restore and watch.
+func New(cfg Config) (*Linker, error) {
+	if cfg.Runner == nil || cfg.Read == nil {
+		return nil, errors.New("linker: no Runner")
+	}
+	if !filepath.IsAbs(cfg.RealmDir) {
+		return nil, fmt.Errorf("linker: the realm directory %q is not an absolute path", cfg.RealmDir)
+	}
+	dir := filepath.Clean(cfg.RealmDir)
+	if info, err := os.Stat(dir); err != nil {
+		return nil, fmt.Errorf("linker: the realm directory: %w", err)
+	} else if !info.IsDir() {
+		return nil, fmt.Errorf("linker: the realm directory %s is not a directory", dir)
+	}
+	// This mode alone keeps another host user from a realm: the modes of a
+	// realm directory and its socket admit everyone. See child.open.
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("linker: the realm directory: %w", err)
+	}
+	if n := len(filepath.Join(dir, strings.Repeat("0", idLength), socketName)); n > maxSocketPath {
+		return nil, fmt.Errorf("linker: the realm directory %s is too long: a realm socket path would be %d bytes, and a unix socket binds at %d bytes at most", dir, n, maxSocketPath)
+	}
+	state, err := stateDir(cfg.StateDir, dir)
+	if err != nil {
+		return nil, fmt.Errorf("linker: %w", err)
+	}
+	log := cfg.Log
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	l := &Linker{
+		read:      cfg.Read,
+		runner:    cfg.Runner,
+		dir:       dir,
+		state:     state,
+		log:       log,
+		realms:    map[string]*child{},
+		launching: map[*child]bool{},
+		early:     map[string]earlyEnd{},
+		watched:   make(chan struct{}),
+		restoring: true,
+
+		callTimeout:  callTimeout,
+		stopTimeout:  stopCallTimeout,
+		restoreWait:  restoreWait,
+		restoreRetry: restoreRetry,
+		retryFirst:   defaultRetryFirst,
+		retryMax:     defaultRetryMax,
+		maxRealms:    DefaultMaxRealms,
+		maxStarts:    DefaultMaxStarts,
+		maxEnded:     DefaultMaxEnded,
+		maxConns:     DefaultMaxConnections,
+		maxOwned:     maxOwnedVolumes,
+		still:        stillTimeout,
+		waitHold:     waitHold,
+		watchPause:   watchPause,
+	}
+	if cfg.waitHold > 0 {
+		l.waitHold = cfg.waitHold
+	}
+	if cfg.watchPause > 0 {
+		l.watchPause = cfg.watchPause
+	}
+	if cfg.MaxRealms > 0 {
+		l.maxRealms = cfg.MaxRealms
+	}
+	if cfg.MaxStarts > 0 {
+		l.maxStarts = cfg.MaxStarts
+	}
+	if cfg.MaxEnded > 0 {
+		l.maxEnded = cfg.MaxEnded
+	}
+	if l.maxRealms+l.maxEnded > runner.MaxListTasks {
+		return nil, fmt.Errorf("linker: a cap of %d live realms and tasks with %d ended tasks passes the %d tasks that the Runner lists; the greatest cap is %d", l.maxRealms, l.maxEnded, runner.MaxListTasks, runner.MaxListTasks-l.maxEnded)
+	}
+	if cfg.MaxConnections > 0 {
+		l.maxConns = cfg.MaxConnections
+	}
+	if cfg.maxOwned > 0 {
+		l.maxOwned = cfg.maxOwned
+	}
+	if cfg.stillTimeout > 0 {
+		l.still = cfg.stillTimeout
+	}
+	if cfg.retryFirst > 0 {
+		l.retryFirst = cfg.retryFirst
+	}
+	if cfg.retryMax > 0 {
+		l.retryMax = cfg.retryMax
+	}
+	if cfg.callTimeout > 0 {
+		l.callTimeout = cfg.callTimeout
+	}
+	if cfg.stopTimeout > 0 {
+		l.stopTimeout = cfg.stopTimeout
+	}
+	if cfg.restoreWait > 0 {
+		l.restoreWait = cfg.restoreWait
+	}
+	if cfg.restoreRetry > 0 {
+		l.restoreRetry = cfg.restoreRetry
+	}
+	l.storeFault = cfg.storeFault
+	l.restored = cfg.restored
+	l.synced = cfg.synced
+	l.drawID = newID
+	if cfg.drawID != nil {
+		l.drawID = cfg.drawID
+	}
+	l.host = cfg.Services
+	if l.host == nil {
+		l.host = noHost{}
+	}
+	l.spans = newSpanSender(l.host, l.log)
+	l.cascadeCtx, l.cancelCascade = context.WithCancel(context.Background())
+	root, err := l.realmOf(nil, RootRealm, service.RootPath(), nil)
+	if err != nil {
+		l.spans.close()
+		return nil, fmt.Errorf("linker: %w", err)
+	}
+	l.root = root
+	ctx, cancel := context.WithCancel(context.Background())
+	l.stopWatch = cancel
+	if err := l.restore(); err != nil {
+		// Close stops serving what the restore served, and removes
+		// nothing.
+		close(l.watched)
+		l.Close()
+		return nil, fmt.Errorf("linker: %w", err)
+	}
+	if cfg.noWatch {
+		close(l.watched)
+	} else {
+		go l.watch(ctx)
+	}
+	return l, nil
+}
+
+// Root returns the handler of the root realm. Serve it with NewServer on a
+// listener from Listener.
+func (l *Linker) Root() http.Handler { return l.root }
+
+// noHost is a host with no service.
+type noHost struct{}
+
+func (noHost) Names() ([]string, error)   { return nil, nil }
+func (noHost) Lookup(string) http.Handler { return nil }
+
+// reservedName reports whether name reads as the system's: it starts with
+// "sealab" in any case, as host.ValidName refuses for a service of the host.
+// A name that differs from a name of the system's in case alone, such as
+// Sealab.runner.Read, would read as the system's in a listing.
+func reservedName(name string) bool { return strings.HasPrefix(strings.ToLower(name), "sealab") }
+
+// realmTable is what the names of one realm reach: the system's services,
+// bound to the realm, and the host's services as they are now. A realm
+// reaches only the names that it holds. It never reaches a service of the
+// Runner, which only the Linker calls.
+type realmTable struct {
+	l   *Linker
+	own http.Handler
+}
+
+func (t *realmTable) names() ([]string, error) {
+	listed, err := t.l.host.Names()
+	if err != nil {
+		return nil, fmt.Errorf("the host's services cannot be listed: %w", err)
+	}
+	names := make([]string, 0, len(listed)+2)
+	for _, name := range listed {
+		if host.ValidName(name) {
+			names = append(names, name)
+		}
+	}
+	names = append(names, RealmService, TaskService, VolumeService)
+	slices.Sort(names)
+	return slices.Compact(names), nil
+}
+
+// lookup returns the handler of name.
+func (t *realmTable) lookup(name string) http.Handler {
+	switch {
+	case systemName(name), name == VolumeService:
+		return t.own
+	case !host.ValidName(name):
+		return nil
+	}
+	return t.l.host.Lookup(name)
+}
+
+// Listener returns ln with the bound on connections and the stillness of
+// docs/realm-contract.md, "The socket" and "What the Linker does", for the
+// root realm's socket. Every other realm's socket has its own, from the same
+// figures. The root's socket is bound as any other: an operator's script
+// that opens connections in a loop is held as a realm's is.
+func (l *Linker) Listener(ln net.Listener) net.Listener {
+	return l.bound(RootRealm)(ln)
+}
+
+// bound returns the function that adds the bound on connections and the
+// stillness to the listener of the realm called name.
+func (l *Linker) bound(name string) func(net.Listener) net.Listener {
+	return func(ln net.Listener) net.Listener {
+		return newBoundListener(ln, l.maxConns, l.still, name, l.log)
+	}
+}
+
+// Close stops the Linker. It is not the end of any realm or task: it stops the
+// watch and stops serving every task's socket, and it leaves each directory,
+// socket file and record, and each task. The next Linker on the same
+// directories rebuilds the realms and the tasks, as after a crash. Do not
+// remove the realms here: a realm that goes takes every realm and task below
+// it with it.
+//
+// A New or a Run in progress when Close is called fails, and tries once to
+// remove what it made. Close abandons the stops that it tries again: it
+// cancels their calls and waits for them to return. Each of them is recorded,
+// so the next Linker tries it again.
+func (l *Linker) Close() error {
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return nil
+	}
+	l.closed = true
+	all := slices.Collect(maps.Values(l.realms))
+	clear(l.realms)
+	l.mu.Unlock()
+
+	l.stopWatch()
+	<-l.watched
+	l.cancelCascade()
+	l.cascade.Wait()
+	for _, c := range all {
+		c.stopServing()
+	}
+	l.spans.close()
+	return nil
+}
+
+// watch acts on the end and the removal of each task, until ctx ends. It holds
+// the Runner's Wait in the root's scope. When an event says that a task
+// exited, failed or was stopped, the task ends: see endTask. When an event
+// says that a task or a realm was removed, the Linker forgets it.
+//
+// The watch lists the tasks and reconciles at its start, after a Wait that
+// reports dropped events, and after the Runner did not answer, as after a
+// restart of the Runner. In each case it first takes a cursor, with a Wait
+// that does not hold, and only then lists: an end after the list is then an
+// event after the cursor, and nothing falls between the two.
+//
+// An end does not wait for the Runner's stops: they go on in the background,
+// so that a slow stop does not hold the next Wait.
+func (l *Linker) watch(ctx context.Context) {
+	defer close(l.watched)
+	cursor := ""
+	list := true
+	pause := l.watchPause
+	warned := false
+	for ctx.Err() == nil {
+		hold := l.waitHold
+		if list {
+			hold = 0
+		}
+		waitCtx, cancel := context.WithTimeout(ctx, time.Duration(hold)*time.Second+l.callTimeout)
+		out, err := l.runner.Wait(waitCtx, service.RootPath(), cursor, hold)
+		cancel()
+		if err == nil {
+			if warned {
+				l.log.Info("the Runner answers the watch again")
+				warned = false
+			}
+			cursor = out.Cursor
+			for _, ev := range out.Events {
+				l.ended(ev)
+			}
+			// The list comes after the cursor of this answer, so an end
+			// after the list is an event after the cursor. A task that
+			// both find ends once.
+			if list = list || out.Dropped > 0; list {
+				if err = l.reconcile(ctx); err == nil {
+					list = false
+				}
+			}
+		}
+		if err == nil {
+			pause = l.watchPause
+			continue
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if !warned {
+			l.log.Warn("the Runner did not answer the watch, or did not make a realm again; the Linker lists the tasks again", slog.Any("error", err))
+			warned = true
+		}
+		var e *service.Error
+		if errors.As(err, &e) && e.Code == service.InvalidArgument {
+			// The Runner refuses the cursor. A fresh one starts from
+			// now, and the list covers what came before.
+			cursor = ""
+		}
+		list = true
+		t := time.NewTimer(pause)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		pause = nextPause(pause, watchPauseMax)
+	}
+}
+
+// ended acts on an event: it ends a task that an event says exited, failed,
+// was stopped or was removed. An end of a task that is no realm's is kept for
+// earlyKeep, in case its Run has not yet returned.
+//
+// A removal that the Linker began took its child out of l.realms, so an event
+// of a removal that finds a child there is a loss: the Runner no longer holds
+// a task that no Remove ended, as when an operator stops the slices. The task
+// ends, lost, and stays until a Remove. A realm has no event; a Run or a
+// reconcile makes it again.
+func (l *Linker) ended(ev runner.Event) {
+	gone := ev.State == runner.StateRemoved
+	if !gone && !runner.Ended(ev.State) {
+		return
+	}
+	run := runner.Task{ID: ev.ID, Parent: ev.Parent, Label: ev.Label, State: ev.State, ExitCode: ev.ExitCode, Reason: ev.Reason}
+	l.mu.Lock()
+	c := l.realms[ev.ID]
+	if c == nil && gone {
+		l.mu.Unlock()
+		return
+	}
+	if c == nil {
+		now := time.Now()
+		for id, e := range l.early {
+			if now.Sub(e.at) > earlyKeep {
+				delete(l.early, id)
+			}
+		}
+		l.early[ev.ID] = earlyEnd{run: run, at: now}
+		l.mu.Unlock()
+		return
+	}
+	l.mu.Unlock()
+	if gone {
+		if !c.isRealm() {
+			l.loseLater(c)
+		}
+		return
+	}
+	l.endLater(c, "the task "+ev.State, &run)
+}
+
+// reconcile lists the tasks and acts on each realm and task whose state the
+// Runner gives otherwise than the Linker holds it, as the restore does at
+// start: a realm that the Runner no longer lists is made again, parents first
+// (see ensureOne), and goes only when the Runner says that it cannot exist; a
+// task that the Runner no longer lists ends, lost, and stays (see lostRun); a
+// task that ended ends; and a realm or a task whose parent the Runner gives
+// otherwise is held. An error of the list changes nothing: the Runner may
+// only be restarting. A make that fails and keeps its realm fails the
+// reconcile, so that the watch lists again.
+//
+// It takes the realms and the tasks before it lists: each enters
+// Linker.realms only after the Runner made it, so each that it takes is in
+// the list until the Runner removes it.
+//
+// It does not wait for the Runner's stops.
+func (l *Linker) reconcile(ctx context.Context) error {
+	l.mu.Lock()
+	all := slices.Collect(maps.Values(l.realms))
+	ended := map[*child]bool{}
+	for _, c := range all {
+		ended[c] = c.ended
+	}
+	l.mu.Unlock()
+	listCtx, cancel := context.WithTimeout(ctx, l.callTimeout)
+	runs, err := l.runner.List(listCtx, service.RootPath(), false)
+	cancel()
+	if err != nil {
+		return err
+	}
+	byID := make(map[string]runner.Task, len(runs))
+	for _, r := range runs {
+		byID[r.ID] = r
+	}
+	// A realm is made again only after the realm above it, and a realm that
+	// goes takes the realms below it with it.
+	slices.SortFunc(all, func(a, b *child) int { return cmp.Compare(a.path.Depth(), b.path.Depth()) })
+	var failed error
+	for _, c := range all {
+		run, ok := byID[c.id]
+		var e *service.Error
+		switch {
+		case !ok && c.isRealm():
+			switch err := l.ensureOne(ctx, c); {
+			case errors.As(err, &e) && e.Code == service.InvalidArgument:
+				l.closeLater(c, reasonNotMade, nil)
+			case err != nil && err != errRealmGoing && failed == nil:
+				failed = fmt.Errorf("the Runner did not make the realm %s again: %w", c.id, err)
+			}
+		case !ok && ended[c]:
+			// An ended task stays until a Remove, also when the Runner
+			// no longer holds it.
+		case !ok:
+			l.loseLater(c)
+		case parentDiffers(c.rec.Parent, run):
+			l.hold(c, run)
+		case c.isRealm() != (run.State == runner.StateOpen):
+			l.closeLater(c, reasonDiffer, nil)
+		case ended[c]:
+			// An ended task stays until a Remove.
+		case runner.Ended(run.State):
+			l.endLater(c, "the task "+run.State, &run)
+		}
+	}
+	return failed
+}
+
+// loseLater ends the task c, which the Runner no longer holds, and stops it in
+// the Runner in the background, with every task below it. After a reboot the
+// stop finds nothing. Do not drop it: a listing that a reload of systemd
+// overlapped can lack a task that runs, and the Linker must not leave a task
+// running that it no longer serves.
+func (l *Linker) loseLater(c *child) {
+	lost := lostRun(c.id)
+	if job, _ := l.endTaskAs(c, "the Runner no longer holds it", nil, true, &lost); job != nil {
+		l.retryStop(job, 0)
+	}
+}
+
+// parentDiffers reports whether the Runner lists run below another parent than
+// parent names. A list of the root's scope gives no parent for a task or a realm
+// that is directly below the root, and the parent's id for any other.
+// It takes the parent alone: a copy of the whole record, which bind and
+// endTask write under l.mu, would race with that write.
+func parentDiffers(parent string, run runner.Task) bool {
+	want := parent
+	if want == RootRealm {
+		want = ""
+	}
+	return run.Parent != want
+}
+
+// hold closes c, whose record and the Runner differ on its parent, and stops
+// nothing of it. It leaves c's record as it is. Everything below c goes.
+//
+// A record names a child's parent, and the parent decides the names; the
+// Runner places the child, and its place decides which Stop reaches it. When
+// the two differ, the Linker cannot prove that the Runner's task is c's, so it
+// must not serve c, and it must not stop the task: a Stop by id would stop a
+// task, with every task below it, that may be another's. The record stays, so
+// that the sweep at the next start does not take the task for one that no
+// record names, and the next restore holds c again. The operator decides.
+//
+// Each child below c by the records is the Linker's: its record names c, and
+// it goes with a removal of its own.
+func (l *Linker) hold(c *child, run runner.Task) {
+	l.mu.Lock()
+	if c.closing {
+		l.mu.Unlock()
+		return
+	}
+	c.closing = true
+	rec := c.rec
+	if l.realms[c.id] == c {
+		delete(l.realms, c.id)
+	}
+	// A child below c whose own New or Run has not returned finds c closing
+	// when it lands, and removes itself.
+	var tops []*child
+	for _, d := range l.realms {
+		if d.parent == c {
+			tops = append(tops, d)
+		}
+	}
+	l.mu.Unlock()
+	l.logHeld(rec, run)
+	l.closeOne(c, reasonParent)
+	for _, d := range tops {
+		l.closeLater(d, kindOf(c)+" "+c.id+" is held", nil)
+	}
+}
+
+// logHeld logs that the child of r is held. See hold.
+func (l *Linker) logHeld(r record, run runner.Task) {
+	l.log.Error("held: its record and the Runner differ on its parent, so the Linker serves it no more and stops none of its tasks; its record stays",
+		slog.String("realm", r.ID), labelAttr(r.Label), slog.String("parent", r.Parent), slog.String("runner_parent", run.Parent))
+}
+
+// kindOf returns "realm" for a realm and "task" for a task.
+func kindOf(c *child) string {
+	if c.isRealm() {
+		return "realm"
+	}
+	return "task"
+}
+
+// realmOf makes the Realm that serves the socket of c, at path, whose names are
+// held. self is nil for the root, the host's socket, which holds every name of
+// the host's table under its own name, and held is then nil.
+//
+// A Realm below the root reaches no name of the system's other than
+// RealmService, TaskService, VolumeService and host.TelemetryName, and each
+// only under its own name. boundNames.check refuses any other at New, at Bind and at a restore;
+// this is the last check, on the names of the host's table that the names
+// reach.
+func (l *Linker) realmOf(self *child, name string, path service.RealmPath, held *heldSet) (*Realm, error) {
+	if held == nil {
+		held = newHeldSet(nil, nil)
+	}
+	if err := checkSystemNames(name, held.load().bound); err != nil {
+		return nil, err
+	}
+	t := &realmTable{l: l}
+	realm, err := newRealmHeld(name, path, t, held, self == nil, l.log)
+	if err != nil {
+		return nil, err
+	}
+	if self != nil {
+		realm.self = func() selfInfo { return l.selfOf(self) }
+		// The record's trace never changes, so the realm holds its own copy.
+		realm.trace, realm.traced = service.ParseTraceParent([]string{self.rec.Trace})
+		// The task's calls are below the span of its life, when its
+		// record holds one.
+		if realm.traced && validSpanID(self.rec.Span) {
+			realm.trace.SpanID = self.rec.Span
+		}
+		switch by := self.rec.TraceBy; by {
+		case service.TraceByLinker, service.TraceByClient, service.TraceByMaker:
+			realm.traceBy = by
+		}
+	}
+	realm.volumes = func(ctx context.Context) ([]volumeEntry, error) { return l.volumesOf(ctx, self) }
+	realm.spans = l.spans
+	own := service.Handler(l.realmService(self, realm), l.taskService(self, realm), l.volumeService(self))
+	t.own = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A description is whole during the restore, and GET / reads it.
+		if r.Method != http.MethodGet && l.isRestoring() {
+			service.WriteError(w, errStopping)
+			return
+		}
+		own.ServeHTTP(w, r)
+	})
+	return realm, nil
+}
+
+// isRestoring reports whether New is still restoring. See Linker.restoring.
+func (l *Linker) isRestoring() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.restoring
+}
+
+// checkSystemNames is the last check of the names of the realm called name,
+// on the names of the host's table that they reach: a name of the system's is
+// reached only under its own name, and only RealmService, TaskService,
+// VolumeService and host.TelemetryName.
+func checkSystemNames(name string, bound map[string]string) error {
+	for named, target := range bound {
+		if (reservedName(named) || reservedName(target)) && (named != target || !bindsItself(target)) {
+			return fmt.Errorf("realm %s: %s reaches %s, and a name of the system's is reached only under its own name, and only %s, %s, %s and %s", name, named, target, RealmService, TaskService, VolumeService, host.TelemetryName)
+		}
+	}
+	return nil
+}

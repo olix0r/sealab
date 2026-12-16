@@ -1,0 +1,660 @@
+package cli
+
+import (
+	"fmt"
+	"strings"
+)
+
+// The help texts, which "--help" prints for each part of the command line, in
+// three levels: topHelp(), nounHelp() and the help of a verb. The text of a
+// verb has its parts in this order: one line, a description, Examples, Usage,
+// Options and the line that names the guide. The top help and the help of a
+// noun take their line for each verb from the first line of the verb's text.
+// The tests hold the options of each verb to its flags, and each command that
+// a text shows to the parser.
+
+// guideLine is the last line of the top help, each noun help and each verb help.
+const guideLine = "The guide to work in a realm: sealab skill"
+
+// nounLines are the lines of the help of each noun.
+var nounLines = map[string]string{
+	"realm":   "Make, show and remove realms: closed sets of services.",
+	"task":    "Run tasks in a realm, and read what they printed.",
+	"volume":  "Make, show and remove the volumes of the host and of realms.",
+	"service": "List the services that a realm holds, and call them.",
+	"host":    "Print a systemd unit for a service of the host.",
+	"view":    "Watch one thing in a terminal, or open the view in a pane of Rex.",
+}
+
+// firstLine is the line of a help that says what its command does.
+func firstLine(help string) string {
+	line, _, _ := strings.Cut(help, "\n")
+	return line
+}
+
+// commonOptions are the options that the top help and the help of a noun give,
+// each with its text. A line break in a text starts a line under its first.
+var commonOptions = []struct{ option, text string }{
+	{"--json", "print the result as JSON; each verb of realm, task, volume,\nservice and host takes it, and each verb of view\nwith --open; task output and calls to endpoints\nwithout schemas copy their streams unchanged"},
+	{"-r, --realm NAME", "the verbs of realm, task, volume and service,\nand view task and view realm accept it"},
+	{"-h, --help", "print this help"},
+}
+
+// optionRow is the row of an option, with its text at column 20.
+func optionRow(option, text string) string {
+	return fmt.Sprintf("  %-18s%s\n", option, strings.ReplaceAll(text, "\n", "\n"+strings.Repeat(" ", 20)))
+}
+
+// topHelp is the help of sealab itself: each verb of each noun with its line.
+func topHelp() string {
+	var b strings.Builder
+	b.WriteString("sealab runs tasks in realms: a realm reaches only what was bound into it,\nand a task runs in a container with no network.\n\n")
+	b.WriteString("Usage:\n  sealab NOUN VERB [options] [ARGUMENT]...\n  sealab help [NOUN [VERB]]\n\nCommands:\n")
+	for _, n := range nounOrder {
+		for _, v := range nouns[n] {
+			fmt.Fprintf(&b, "  %-18s%s\n", n+" "+v.verb, firstLine(v.help))
+		}
+		b.WriteString("\n")
+	}
+	fmt.Fprintf(&b, "  %-18s%s\n", "top", firstLine(topViewHelp))
+	b.WriteString("\n")
+	fmt.Fprintf(&b, "  %-18s%s\n", "skill", "Print the guide to work in a realm, for an agent.")
+	fmt.Fprintf(&b, "  %-18s%s\n", "skill setup", "Write the skill of the guide for Claude Code and Codex.")
+	fmt.Fprintf(&b, "  %-18s%s\n", "skill remove", "Remove the skill of the guide for Claude Code and Codex.")
+	b.WriteString("\nOptions:\n")
+	for _, o := range commonOptions {
+		b.WriteString(optionRow(o.option, o.text))
+	}
+	b.WriteString("\n" + guideLine + "\n")
+	return b.String()
+}
+
+const (
+	realmNewHelp = `Make a realm.
+
+The realm reaches only the services named by its bindings.
+The realm starts with no tasks. Any caller that can run tasks in the realm can
+start its first task. The command prints the realm that it made.
+
+NAME is a name of the caller's choice, or PARENT/NAME for a realm below one that
+the caller made. Inside a realm, the new realm belongs to the caller's realm,
+REALM, under the name REALM/NAME. The SOURCE of an image for a top-level realm
+is a full name, such as localhost/sealab-claude:dev. For a realm below another,
+it is a word of its parent's images. A task of the realm runs only the realm's
+images, each by its word.
+
+Examples:
+  sealab realm new team --bind anthropic=team.anthropic
+  sealab realm new team --image claude=localhost/sealab-claude:dev
+  sealab realm new team/helper --bind anthropic --memory 512M
+
+Usage:
+  sealab realm new [options] NAME
+
+Options:
+  -r, --realm NAME                  make the new realm below the realm PARENT
+                                    that the caller gives here, as PARENT/NAME
+  --bind NAME[=SOURCE]              the new realm calls SOURCE under the name
+                                    NAME; --bind NAME is short for --bind
+                                    NAME=NAME
+  --image WORD[=SOURCE]             each task of the realm runs SOURCE by the
+                                    word WORD; --image WORD is short for --image
+                                    WORD=WORD
+  --volume SOURCE[/PATH]:NAME[:ro]  each task of the realm has the volume SOURCE
+                                    at /vol/NAME, read-only with :ro; with
+                                    /PATH, the directory PATH of the volume
+                                    alone is at /vol/NAME, below the part that
+                                    the realm holds, if it holds one; a link on
+                                    the path keeps the task from starting; a
+                                    task has at most 7 parts
+  --env KEY=VALUE                   an environment variable of each task of the
+                                    realm
+  --workdir PATH                    where a task of the realm starts when it
+                                    gives no --workdir
+  --memory SIZE                     a memory limit for all tasks in the realm
+                                    together (512M, 2G)
+  --processes N                     a limit on processes and threads for all
+                                    tasks together
+  --cpus N                          a bound on CPU for all tasks together, in
+                                    cores (4, 0.5)
+  --json                            print the result as JSON
+  -h, --help                        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	realmListHelp = `List realms.
+
+The caller sees the realms that it made, at any depth. On the host these are the
+realms that the host made. Inside a realm, they are the realms below the
+caller's realm, whichever of its tasks made them.
+
+Each realm has the names that it holds and the number of its tasks that run and
+that have ended.
+
+Examples:
+  sealab realm list
+  sealab realm list --realm team
+
+Usage:
+  sealab realm list [options]
+
+Options:
+  -r, --realm NAME  a realm name selects that realm and its descendants; a realm
+                    ID selects that realm alone
+  --json            print the result as JSON
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	realmShowHelp = `Show one realm.
+
+The command prints each name that the realm holds, the protocol of each, and
+where each leads among the caller's own names. It prints the realm's limits and,
+on the line usage, the memory and processor time of the realm with every task
+and realm below it. It prints the volumes that the realm owns, its working
+directory, its images, its volumes, its environment and its tasks. It prints the
+realms below it that the caller made, each with the names that it holds and the
+number of its tasks that run and that have ended.
+
+Inside a realm, with neither NAME nor --realm: the caller's realm, with its
+name, the caller's task, its limits, its services with their protocols, its
+images, its volumes, and the volumes that it owns.
+
+Examples:
+  sealab realm show team
+  sealab realm show
+
+Usage:
+  sealab realm show [options] [NAME]
+
+Options:
+  -r, --realm NAME  supply the realm as NAME or with --realm; when both are
+                    given, their values must match exactly
+  --json            print the result as JSON
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	realmBindHelp = `Change a realm in place.
+
+The realm is one that "sealab realm list" lists. The command prints the realm.
+It takes the options of "sealab realm new", and each sets what it names: the
+rest stays, and nothing is taken away. With --exact, the realm becomes what
+"sealab realm new" makes with the same options, and the rest goes. The id, the
+volumes that the realm owns, the realms below it and its tasks stay.
+
+A change that adds names and images is taken at any time. Any other change is
+refused while a task runs in the realm or below it, or when it leaves a realm
+below with a name that leads nowhere. One of NAME and --realm is required.
+Give each SOURCE as for "sealab realm new".
+
+Examples:
+  sealab realm bind team --cpus 12
+  sealab realm bind team --bind search=team.search
+  sealab realm bind team --image base=localhost/sealab-base:dev
+  sealab realm bind team --exact --bind git=git.sealab --cpus 12
+
+Usage:
+  sealab realm bind [options] [NAME]
+
+Options:
+  -r, --realm NAME                  supply the realm as NAME or with --realm;
+                                    when both are given, their values must
+                                    match exactly
+  --exact                           the realm becomes what realm new with the
+                                    same options makes, and what the options do
+                                    not name goes
+  --bind NAME[=SOURCE]              the realm calls SOURCE under the name NAME;
+                                    --bind NAME is short for --bind NAME=NAME
+  --image WORD[=SOURCE]             each task of the realm runs SOURCE by the
+                                    word WORD; --image WORD is short for
+                                    --image WORD=WORD
+  --volume SOURCE[/PATH]:NAME[:ro]  each task of the realm has the volume SOURCE
+                                    at /vol/NAME, as for realm new
+  --env KEY=VALUE                   an environment variable of each task of the
+                                    realm
+  --workdir PATH                    where a task of the realm starts when it
+                                    gives no --workdir
+  --memory SIZE                     a memory limit for all tasks in the realm
+                                    together (512M, 2G)
+  --processes N                     a limit on processes and threads for all
+                                    tasks together
+  --cpus N                          a bound on CPU for all tasks together, in
+                                    cores (4, 0.5)
+  --json                            print the result as JSON
+  -h, --help                        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	realmRemoveHelp = `Remove a realm, with its tasks.
+
+The command stops every task that runs in the realm and in every realm below it,
+waits for them, and removes the realms with every ended task and its output. It
+asks nothing, and --json gives how many of each it removed. One of NAME and
+--realm is required.
+
+It prints "realm NAME removed" when the removal is done. It prints
+"realm NAME removing" and exits 0 when the removal goes on.
+
+Examples:
+  sealab realm remove team
+
+Usage:
+  sealab realm remove [options] [NAME]
+
+Options:
+  -r, --realm NAME  supply the realm as NAME or with --realm; when both are
+                    given, their values must match exactly
+  --json            print how many tasks it stopped and removed, and how many
+                    realms
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	taskRunHelp = `Start a task in a realm.
+
+The task runs IMAGE, a word of the target realm's images, in a container with
+no network and a read-only root. "sealab realm show NAME" lists them for --realm
+NAME, and "sealab realm show" lists those of the caller's realm. Without
+--detach, the task ends with the command: standard input goes to the task, its
+output and log come to standard output and standard error as the task writes
+them, and the command exits with the task's status. When the task did not exit
+0, its end line comes last on standard error. An interrupt of the command ends
+the task. With --detach, the task outlives the command and has no input, and the
+command prints its id; --json goes with --detach alone. ARG... is what the image
+runs: the command and its arguments, or an agent's task as one argument.
+
+Examples:
+  sealab task run base -- sh -c 'echo hello'
+  sealab task run --realm dev base -- tar c -C /vol/src . > src.tar
+  sealab task run --detach --label helper claude -- 'Fix the test'
+
+Usage:
+  sealab task run [options] IMAGE [-- ARG...]
+
+Options:
+  -r, --realm NAME  the realm to run in; required on the host
+  -d, --detach      start the task and print its id; the task outlives the
+                    command and has no input
+  -l, --label NAME  a handle for the task; it stays taken until the task is
+                    removed
+  --env KEY=VALUE   an environment variable of the task; not for a secret
+  --workdir PATH    the directory where the task starts, in place of its realm's
+  --json            with --detach, print {"id":"..."}; not without it
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	taskListHelp = `List tasks.
+
+The caller sees the tasks that it ran without --realm, the tasks in the realms
+that "sealab realm list" lists, and the tasks below them.
+
+The command lists tasks as a tree. The REALM column shows a dash for a task in
+the caller's own realm. The IMAGE column shows the task's image word, or the
+full name when its record has no word. TIME is how long a task has run or ran.
+LOG is the last line of its standard error, cut to the terminal's width or to
+200 runes. A dash says that the cell has no value. The command reads the lines
+of at most 64 rows, running rows first, and says on standard error what it left
+out. --json gives the times and no line. --follow prints the table, then a row
+for each change, and the header again when a column widens, until no task runs.
+
+Examples:
+  sealab task list
+  sealab task list --realm team
+  sealab task list --follow
+
+Usage:
+  sealab task list [options]
+
+Options:
+  -r, --realm NAME  list tasks in NAME and below it
+  -f, --follow      print each change of a row, until no task runs
+  --json            print the result as JSON
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	taskShowHelp = `Show one task.
+
+The command prints the task's realm, image, state, reason for ending, and byte
+counts for standard output. It prints the image as
+WORD=FULL NAME when the record holds a word and as the full name alone
+otherwise. For a running task it prints the line usage: the memory that the
+task uses now and the processor time that it has used, when the host gives
+them.
+It prints the command, the working directory and the variables that the start
+gave, each when the start gave it. It cuts an argument of the command to its
+first 200 bytes and says how many bytes it cut; --json gives the whole.
+
+Examples:
+  sealab task show helper
+
+Usage:
+  sealab task show [options] TASK
+
+Options:
+  -r, --realm NAME  the ID or label must name a task run directly in NAME
+  --json            print the result as JSON
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	taskWaitHelp = `Wait for a task to end.
+
+The command prints the line about the task's end, and exits with its status. It
+prints nothing that the task printed: "task output" does. With --for, the wait
+asks again until the task has ended or DURATION has passed, and it takes an end
+that a call under way returns. It then ends with the code deadline_exceeded and
+the status 1, and the task goes on. A task's own status can be 1 too: the code
+deadline_exceeded, on standard error or with --json in the object on standard
+output, says that the wait ended, and not the task.
+
+Examples:
+  sealab task wait helper
+  sealab task wait --for 5m helper
+
+Usage:
+  sealab task wait [options] TASK
+
+Options:
+  -r, --realm NAME  the ID or label must name a task run directly in NAME
+  --for DURATION    stop asking after DURATION, unless the task has ended
+  --json            print the result as JSON
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	taskOutputHelp = `Print what a task printed.
+
+The command prints the task's standard output to standard output, and the end
+of its standard error, the last lines from the host's journal, to standard
+error. When the Runner cuts standard output, the command reports the
+cut on standard error and exits 1, with or without --follow or --json. With
+--follow, it copies new lines of the log as they arrive and copies standard
+output up to its limit, then waits for the task to end. It prints no byte of
+standard output that the Runner dropped before it began. Its exit status is the
+command's: "task wait" gives the task's.
+
+Examples:
+  sealab task output helper
+  sealab task output --follow helper
+  sealab task output helper 2>/dev/null
+
+Usage:
+  sealab task output [options] TASK
+
+Options:
+  -r, --realm NAME  the ID or label must name a task run directly in NAME
+  -f, --follow      print the bytes as the task prints them, until it ends
+  --json            copy each task stream to its own destination; if the final
+                    Show fails, write the JSON error on standard output after
+                    any bytes already copied
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	taskStopHelp = `Stop a task.
+
+The command ends a task that runs, and the tasks that it ran without --realm.
+The task stays, as stopped; one that had ended keeps its own end.
+
+A pending stop prints "task TASK stopping" and exits 0. A finished stop prints
+"task TASK ended". To wait, use "sealab task wait" with the same TASK and realm.
+
+Examples:
+  sealab task stop helper
+
+Usage:
+  sealab task stop [options] TASK
+
+Options:
+  -r, --realm NAME  the ID or label must name a task run directly in NAME
+  --json            print the result as JSON
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	taskRemoveHelp = `Remove a task that has ended.
+
+The command clears a task that has ended, with what it printed, each task that
+it ran without --realm, and what is below those.
+
+Examples:
+  sealab task remove helper
+
+Usage:
+  sealab task remove [options] TASK
+
+Options:
+  -r, --realm NAME  the ID or label must name a task run directly in NAME
+  --json            print the result as JSON
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	serviceListHelp = `List the services that a realm holds.
+
+Each service has its protocol and its endpoints. On the host, --realm NAME
+selects a realm that "sealab realm list" lists.
+
+Examples:
+  sealab service list
+  sealab service list --realm team
+
+Usage:
+  sealab service list [options]
+
+Options:
+  -r, --realm NAME  select a realm that "sealab realm list" lists; without it,
+                    use the names available to the caller
+  --json            print the result as JSON
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	serviceDescribeHelp = `List a service's endpoints or show how to call one.
+
+For a service, the command prints what the service does and lists each endpoint
+with the first sentence of its description. For one endpoint, the command prints
+its full description. If the endpoint has schemas, it prints its input and
+output, then any examples. Each section shows member entries, "none", or the
+schema as indented JSON. A member entry gives the name, the type, "required"
+when the schema requires it, and the first sentence of the description when
+present. An endpoint without schemas shows a command that sends a file. With
+--json, the command prints the description whole. On the host, --realm NAME
+selects a realm that "sealab realm list" lists.
+
+Examples:
+  sealab service describe anthropic
+  sealab service describe sealab.task/List
+
+Usage:
+  sealab service describe [options] SERVICE[/ENDPOINT]
+
+Options:
+  -r, --realm NAME  select a realm that "sealab realm list" lists; without it,
+                    use the names available to the caller
+  --json            print the result as JSON
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	serviceCallHelp = `Call an endpoint of a service.
+
+Give the body as KEY=VALUE pairs, or whole as '{...}', @FILE or -. On the host,
+--realm NAME calls in a realm that "sealab realm list" lists: the command finds
+what the name leads to in that realm at the moment of the call, and calls that
+as the caller. Call "sealab.realm", "sealab.task" and "sealab.volume" without
+--realm.
+
+Examples:
+  sealab service call sealab.task/List realm=helper
+  sealab service call sealab.task/List '{"realm":"helper"}'
+
+Usage:
+  sealab service call [options] SERVICE/ENDPOINT [KEY=VALUE]... | BODY
+
+Options:
+  -r, --realm NAME  resolve the service name in the selected realm and call it
+                    as the caller; without it, call a name the caller holds
+  --json            For an endpoint with schemas, print its response and add a
+                    final newline if it has none. For an endpoint without
+                    schemas, copy the response bytes unchanged. Such an endpoint
+                    takes a whole body.
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	volumeNewHelp = `Make a volume.
+
+The command prints the volume as "volume show" does. With --realm, that realm,
+which the caller made, owns the volume. Without --realm, in a task the caller's
+realm owns it, and on the host the host offers it, and a realm directly below
+the host takes it so. No task of the realm that owns a volume has it: that realm
+lends it to a realm that it makes, with "sealab realm new --volume SOURCE:NAME".
+This volume's name is the SOURCE. Each task of the realm that takes it has it at
+/vol/NAME. The first task that mounts a fresh volume owns its files.
+
+Examples:
+  sealab volume new main.src
+  sealab volume new notes --realm team
+
+Usage:
+  sealab volume new [options] NAME
+
+Options:
+  -r, --realm NAME  make a volume of a realm that "sealab realm list" lists
+  --json            print the volume as JSON
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	volumeListHelp = `List volumes.
+
+Each row has the volume, its owner, and the realms directly below the owner
+that hold the volume, or - when none does. The owner is a realm, named from the
+caller's realm down, or - for a volume of the caller's own realm and for a
+volume that the host offers. Without --realm, the command lists the volumes of
+the caller's realm and of each realm below it that the caller made. On the
+host, it lists the volumes that the host offers, and then those of every realm.
+With --realm, it lists the volumes of that realm and of each realm below it.
+
+Examples:
+  sealab volume list
+  sealab volume list --realm team
+
+Usage:
+  sealab volume list [options]
+
+Options:
+  -r, --realm NAME  list the volumes of a realm that "sealab realm list" lists
+  --json            print the volumes as JSON
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	volumeShowHelp = `Show one volume.
+
+The command prints the owner of the volume when it is a realm other than the
+caller's own, and each realm directly below the owner that holds the volume,
+with the realm's name for it, its mode, rw or ro, and the part that each holds,
+or -. Without --realm, the volume is one of the caller's realm, and on the host
+one that the host offers.
+
+Examples:
+  sealab volume show main.src
+  sealab volume show main.src --realm team
+
+Usage:
+  sealab volume show [options] NAME
+
+Options:
+  -r, --realm NAME  show a volume of a realm that "sealab realm list" lists
+  --json            print the volume as JSON
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	volumeRemoveHelp = `Remove a volume, with its files.
+
+The command refuses while a realm directly below the owner holds the volume or
+a part of it: remove the realm first. It prints "volume NAME removed". Without
+--realm, the volume is one of the caller's realm, and on the host one that the
+host offers.
+
+Examples:
+  sealab volume remove main.src
+  sealab volume remove main.src --realm team
+
+Usage:
+  sealab volume remove [options] NAME
+
+Options:
+  -r, --realm NAME  remove a volume of a realm that "sealab realm list" lists
+  --json            print the answer as JSON
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	hostUnitHelp = `Print a systemd (Quadlet) unit for a service of the host.
+
+The command prints the unit and does nothing else. Put it in
+~/.config/containers/systemd/sealab-svc-NAME.container, then:
+  systemctl --user daemon-reload && systemctl --user start sealab-svc-NAME
+A realm reaches the service when someone binds its
+name: sealab realm new R --bind anthropic=NAME
+The name in the realm is the maker's choice: an OpenAI service is bound as
+openai, as in --bind openai=NAME.
+For the Anthropic example, set IMAGE to localhost/sealab-svc-anthropic:dev.
+
+Examples:
+  sealab host unit api --image "$IMAGE" --secret /etc/sealab/anthropic --network
+  sealab host unit search --image localhost/search:dev --host-network
+  sealab host unit llama --image localhost/sealab-svc-llama:dev --gpu \
+    --data /srv/models -- -- --model /run/sealab/data/m.gguf --device CUDA0
+  (The first -- starts the program's arguments. The program is
+  sealab-svc-llama, and its own -- starts the arguments of the server.)
+  (With no usable GPU the server computes on the CPU and only warns.
+  With --device CUDA0 it ends at its start.)
+
+Usage:
+  sealab host unit [options] NAME --image IMAGE [-- ARG...]
+
+Options:
+  --image IMAGE   the image of the service's program
+  --also NAME     a second name that the program serves: the unit makes and
+                  mounts the directory of that name too
+  --secret DIR    the directory of the service's secret, an absolute path
+  --network       give the program podman's default network; choose at most
+                  one of --network and --host-network
+  --host-network  give the program the host's own network
+  --state         give the program a directory of its own on the disk
+  --gpu           give the program the host's GPUs; the root is then writable
+  --data DIR      mount the directory DIR, an absolute path, read-only at
+                  /run/sealab/data
+  --json          print {"name":...,"file":...,"unit":...}
+  -h, --help      print this help
+
+The guide to work in a realm: sealab skill
+`
+)

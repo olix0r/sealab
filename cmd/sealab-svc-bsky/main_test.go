@@ -1,0 +1,153 @@
+package main
+
+import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestTheServiceNeedsItsFlags(t *testing.T) {
+	for args, want := range map[*[]string]string{
+		&[]string{"--mode", "read", "--socket", "/s"}:                                                                                                                  "--name",
+		&[]string{"--name", "bsky.read", "--mode", "read"}:                                                                                                             "--socket",
+		&[]string{"--name", "bsky.read", "--socket", "/s"}:                                                                                                             "--mode",
+		&[]string{"--name", "bsky.read", "--socket", "s", "--mode", "read"}:                                                                                            "absolute --socket",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "post"}:                                                                                           "read and account",
+		&[]string{"--name", "bsky.inbox", "--socket", "/s", "--mode", "inbox", "--account", "bot.example", "--key", "/k"}:                                              "read and account",
+		&[]string{"--name", "bsky.act", "--socket", "/s", "--mode", "act", "--account", "bot.example", "--key", "/k"}:                                                  "read and account",
+		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--key", "/k"}:                                                                      "--account",
+		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example"}:                                                         "--key",
+		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--pds", "http://h"}:                     "--pds",
+		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--max-likes-per-hour", "-1"}:            "--max-likes-per-hour",
+		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--max-replies-per-hour", "-1"}:          "--max-replies-per-hour",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--max-replies-per-hour", "5"}:                                                            "--max-replies-per-hour",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--max-likes-per-hour", "5"}:                                                              "--max-likes-per-hour",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--key", "/k"}:                                                                            "--key",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--account", "bot.example"}:                                                               "--account",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--pds", "https://h"}:                                                                     "--pds",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--insecure-upstream", "https://h/p"}:                                                     "https://h/p",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--insecure-image-upstream", "https://h/p"}:                                               "--insecure-image-upstream",
+		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--insecure-image-upstream", "http://h"}: "--insecure-image-upstream",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "extra"}:                                                                                  "no argument",
+	} {
+		var stderr strings.Builder
+		if code := run(*args, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), want) {
+			t.Errorf("%v: exit %d, stderr %q", *args, code, stderr.String())
+		}
+	}
+}
+
+func TestTheHelpGoesToStandardOutput(t *testing.T) {
+	var stdout, stderr strings.Builder
+	if code := run([]string{"--help"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "--mode") || stderr.Len() != 0 {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestTheServiceStopsAtAKeyFileOfAnotherMode(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "secret")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(dir, "key")
+	if err := os.WriteFile(key, []byte("pw-app-password"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stderr strings.Builder
+	args := []string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", key}
+	if code := run(args, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), "0644") || strings.Contains(stderr.String(), "pw-app-password") {
+		t.Errorf("exit %d, stderr %q", code, stderr.String())
+	}
+}
+
+// serveAndStop runs serve until the socket exists, stops it by its context,
+// and returns the exit of serve and what it logged.
+func serveAndStop(t *testing.T, args ...string) (error, string) {
+	t.Helper()
+	sock := filepath.Join(t.TempDir(), "s")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stderr syncBuffer
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, append(args, "--socket", sock), io.Discard, &stderr) }()
+	for i := 0; i < 500; i++ {
+		select {
+		case err := <-done:
+			return err, stderr.String()
+		default:
+		}
+		if _, err := os.Stat(sock); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		return err, stderr.String()
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve did not stop")
+		return nil, ""
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func goodKey(t *testing.T) string {
+	dir := filepath.Join(t.TempDir(), "secret")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(dir, "key")
+	if err := os.WriteFile(key, []byte("pw-app-password"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+const warning = "not the default of its mode"
+
+func TestTheServiceStartsInEachModeAndWarnsOfAnotherOrigin(t *testing.T) {
+	key := goodKey(t)
+	account := []string{"--name", "bsky.account", "--mode", "account", "--account", "bot.example", "--key", key}
+	read := []string{"--name", "bsky.read", "--mode", "read"}
+	for _, c := range []struct {
+		name string
+		args []string
+		warn bool
+		want string
+	}{
+		{"account default", account, false, "origin=https://bsky.social account=bot.example max_likes_per_hour=20 max_replies_per_hour=20"},
+		{"account pds in capitals", append(append([]string{}, account...), "--pds", "HTTPS://bsky.social"), false, "origin=https://bsky.social"},
+		{"account bounds", append(append([]string{}, account...), "--max-likes-per-hour", "0", "--max-replies-per-hour", "3"), false, "max_likes_per_hour=0 max_replies_per_hour=3"},
+		{"account upstream", append(append([]string{}, account...), "--insecure-upstream", "http://127.0.0.1:1"), true, "origin=http://127.0.0.1:1"},
+		{"read default", read, false, "origin=https://public.api.bsky.app image_origin=https://cdn.bsky.app"},
+		{"read image upstream", append(append([]string{}, read...), "--insecure-image-upstream", "http://127.0.0.1:1"), true, "image_origin=http://127.0.0.1:1"},
+		{"read upstream", append(append([]string{}, read...), "--insecure-upstream", "http://127.0.0.1:1"), true, "origin=http://127.0.0.1:1"},
+	} {
+		err, log := serveAndStop(t, c.args...)
+		if err != nil || !strings.Contains(log, c.want) || strings.Contains(log, warning) != c.warn || strings.Contains(log, "pw-app-password") {
+			t.Errorf("%s: err %v, log %q", c.name, err, log)
+		}
+	}
+}

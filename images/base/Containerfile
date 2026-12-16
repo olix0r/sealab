@@ -1,0 +1,58 @@
+# The base image of a task: the sealab binary and its names sealab-proxy and
+# git-remote-sealab, a shell, curl, jq, python3 with the module sealab, and sleep.
+# Its entry point is the proxy, so a task of this image runs the arguments after -- as a command, always
+# (docs/reference/agents.md, "The proxy"). The images of an agent, such as images/claude,
+# hold the files of this one, with entry points of their own.
+#
+# Each task image copies sealab above its packages and tools. Only the two
+# Claude images add a layer above it, for the skill. The layers below the
+# binary change seldom. The stage lower is this image without the binary. The
+# images above this one, images/work, images/claude and images/codex, stand on
+# that stage as the image localhost/sealab-base-lower:dev, and each copies the
+# binary from this image. So a change of sealab's code makes one new layer of
+# the binary's size in each image, and in each image of images/claude one more,
+# of the skill that the binary writes.
+# The module sealab for Python is in the stage lower, so a change of sealab.py
+# makes anew each layer of each image that stands on that stage.
+# Do not move the COPY of sealab down, and
+# do not build an image FROM this one. A change of a layer makes anew each
+# layer that stands on it, so each change of the code would make anew the
+# packages, Go and the harnesses of every image.
+#
+# Build from the repository root, with the static binary and the module in bin:
+#   cp images/base/sealab.py bin/sealab.py
+#   podman build --target lower -t localhost/sealab-base-lower:dev -f images/base/Containerfile bin
+#   podman build -t localhost/sealab-base:dev -f images/base/Containerfile bin
+#
+# The build fetches the Debian image; a task fetches nothing.
+# The image holds no credential and no setting of the host.
+
+# Debian 13, slim, by the digest of its index.
+FROM docker.io/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS lower
+# curl, jq and python3 for a task's shell; bash, sh and sleep are in Debian.
+# The packages are those of Debian's release on the day of the build.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl jq python3 \
+ && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/apt /var/log/dpkg.log
+# The module sealab for Python, in the directory that Debian's python3 holds in
+# sys.path for local addons.
+COPY --chmod=0644 sealab.py /usr/local/lib/python3.13/dist-packages/sealab.py
+# The one binary answers to the name that it runs under: git runs the helper
+# of a remote sealab::NAME as git-remote-sealab (docs/reference/git.md, "The git service"),
+# and the entry point is sealab-proxy. The links are in the stage lower, so
+# that they change seldom; there they point at no file, and each task image
+# adds the file above its packages and tools.
+RUN ln -s sealab /usr/local/bin/git-remote-sealab \
+ && ln -s sealab /usr/local/bin/sealab-proxy
+# A user that is not root, with a home that it owns. A task has a read-only
+# root, so in a task the writes below the home fail. Temporary files go below
+# /tmp, a tmpfs in a task.
+RUN useradd --uid 1000 --user-group --create-home --home-dir /home/sealab --shell /bin/bash sealab \
+ && install -d -o sealab -g sealab -m 0755 /work
+USER 1000:1000
+ENV HOME=/home/sealab TMPDIR=/tmp
+WORKDIR /work
+ENTRYPOINT ["/usr/local/bin/sealab-proxy", "--"]
+
+FROM lower
+COPY sealab /usr/local/bin/sealab

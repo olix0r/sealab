@@ -1,0 +1,17 @@
+# A volume that sealab offers to realms under the name main.src: a clone of a
+# repository that the tasks of a realm change and commit in. The operator
+# fills it once; docs/reference/volumes.md, "Volumes", says how.
+#
+# sealab offers only a volume whose label sealab.volume gives it a name. The
+# owner of its directory is uid 1000 and gid 1000 of podman's user namespace,
+# the user of localhost/sealab-base:dev and localhost/sealab-work:dev, so
+# that a task of either writes there.
+#
+# The file has no [Install]: a volume that the operator removes stays gone
+# until the operator starts its unit again, and a Run of a realm that has
+# it answers unavailable until then.
+[Volume]
+VolumeName=sealab-vol-main-src
+Label=sealab.volume=main.src
+User=1000
+Group=1000

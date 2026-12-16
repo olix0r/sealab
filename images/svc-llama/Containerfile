@@ -1,0 +1,94 @@
+# The image of the llama service: llama.cpp's llama-server, built with CUDA,
+# and sealab-svc-llama, which runs the server as its child (docs/reference/inference.md, "The
+# llama service").
+#
+# The image holds no model. The unit mounts the model's directory read-only
+# and passes llama.cpp's flags.
+#
+# Build from the repository root, with the static binary in bin:
+#   CGO_ENABLED=0 go build -o bin/sealab-svc-llama ./cmd/sealab-svc-llama
+#   podman build -t localhost/sealab-svc-llama:dev -f images/svc-llama/Containerfile bin
+#
+# The build fetches Ubuntu's packages and llama.cpp's source. The compile step
+# has no network.
+#
+# The server starts with no GPU: "llama-server --version" needs none. With no
+# GPU the server ignores --gpu-layers and computes on the CPU, so a unit with
+# the GPU passes "--device CUDA0", and the server then ends at its start when
+# it finds no GPU.
+#
+# The image names no user, so the service runs as root of the container. In
+# rootless podman that root is the host user, which owns the socket's
+# directory, of mode 0700. Another user of the container is a sub-uid of the
+# host, which cannot read it. The unit has no network, drops every capability
+# and forbids new privileges.
+
+# Ubuntu 26.04, by the digest of its index.
+ARG UBUNTU=docker.io/library/ubuntu:26.04@sha256:59ece4bf6b7ecc5850550e13c2703fd252715fa4b0108bddb402651f68274c4c
+
+FROM ${UBUNTU} AS build
+# nvcc 12.4 of Ubuntu's nvidia-cuda-toolkit accepts gcc 12 at the highest, so
+# the compilers are gcc-12 and g++-12, not the release's default.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ca-certificates curl cmake ninja-build gcc-12 g++-12 nvidia-cuda-toolkit \
+ && rm -rf /var/lib/apt/lists/*
+# llama.cpp v1.1.1, by its commit. The sum is that of GitHub's archive of the
+# commit.
+ARG LLAMA_COMMIT=1579b02545274244eb159d204218d8dfab37baf0
+ARG LLAMA_SHA256=4dbb399c78926173db017bf6305c2293193d6701def327ecb886790ec8016862
+RUN set -eu; \
+    curl -fsSL -o /llama.tar.gz "https://github.com/ggml-org/llama.cpp/archive/$LLAMA_COMMIT.tar.gz"; \
+    echo "$LLAMA_SHA256  /llama.tar.gz" | sha256sum -c -; \
+    mkdir /src; \
+    tar -xzf /llama.tar.gz -C /src --strip-components=1; \
+    rm /llama.tar.gz
+# The compute capability of the GPU that the server runs on: 86 is the RTX 30
+# series. nvcc compiles the kernels for this one architecture.
+ARG CUDA_ARCH=86
+# LLAMA_USE_PREBUILT_UI=OFF: with the default, the build fetches the chat UI
+# from a Hugging Face bucket, by no sum of this file. The service serves no UI.
+# LLAMA_OPENSSL=OFF: the server listens on a unix socket and makes no request.
+# The two RPATH settings give each file the run path $ORIGIN, and no other:
+# each file finds the libraries beside it, so the run-time stage sets no
+# LD_LIBRARY_PATH. Without them cmake pads the run path with an empty entry,
+# and the loader reads an empty entry as the working directory.
+# LLAMA_BUILD_COMMIT: the source is an archive, not a clone, so cmake cannot
+# ask git for the commit that --version prints.
+# GGML_BACKEND_DL=ON: the server opens the backends libggml-cuda.so and
+# libggml-cpu.so beside it at its start, and does not link them. So the server
+# starts with no GPU, where the driver's libcuda.so.1 is absent.
+# GGML_NATIVE=OFF: cmake refuses GGML_BACKEND_DL with the default, ON. The CPU
+# code is then for a CPU with AVX2, not for the CPU that builds.
+RUN --network=none set -eu; \
+    cmake -S /src -B /src/build -G Ninja \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DGGML_CUDA=ON \
+      -DGGML_BACKEND_DL=ON \
+      -DGGML_NATIVE=OFF \
+      -DCMAKE_CUDA_ARCHITECTURES="$CUDA_ARCH" \
+      -DCMAKE_C_COMPILER=gcc-12 \
+      -DCMAKE_CXX_COMPILER=g++-12 \
+      -DCMAKE_CUDA_HOST_COMPILER=g++-12 \
+      -DLLAMA_USE_PREBUILT_UI=OFF \
+      -DLLAMA_OPENSSL=OFF \
+      -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+      -DCMAKE_INSTALL_RPATH='$ORIGIN' \
+      -DLLAMA_BUILD_COMMIT="$(printf %.7s "$LLAMA_COMMIT")"; \
+    cmake --build /src/build --target llama-server; \
+    mkdir /opt/llama; \
+    cd /src/build/bin; \
+    cp -L llama-server libllama-server-impl.so libllama-common.so.1 libmtmd.so.1 \
+      libllama.so.1 libggml.so.1 libggml-base.so.1 libggml-cpu.so libggml-cuda.so \
+      /opt/llama/
+
+FROM ${UBUNTU}
+# What the server loads and the base image lacks: the CUDA run-time, cuBLAS
+# (libcublas12 brings libcublaslt12) and OpenMP. The driver's own library,
+# libcuda.so.1, is not here: podman mounts the host's with the GPU.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libcublas12 libcudart12 libgomp1 \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /opt/llama/ /opt/llama/
+COPY sealab-svc-llama /usr/local/bin/sealab-svc-llama
+ENTRYPOINT ["/usr/local/bin/sealab-svc-llama", "--server", "/opt/llama/llama-server"]

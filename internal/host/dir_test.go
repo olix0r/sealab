@@ -1,0 +1,301 @@
+package host
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// servicesDir makes a directory of services that is short enough for a
+// socket below it to bind, and opens it.
+func servicesDir(t *testing.T) *Dir {
+	t.Helper()
+	base, err := os.MkdirTemp("", "hd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(base) })
+	p := filepath.Join(base, "services")
+	if err := os.Mkdir(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d, err := OpenDir(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// listen serves a socket at path that writes its name to each connection, and
+// counts the connections.
+func listen(t *testing.T, path, says string) *int {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	n := new(int)
+	done := make(chan struct{})
+	t.Cleanup(func() { ln.Close(); <-done })
+	go func() {
+		defer close(done)
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			*n++
+			io.WriteString(c, says)
+			c.Close()
+		}
+	}()
+	return n
+}
+
+// reads dials name in d and returns what the service says.
+func reads(t *testing.T, d *Dir, name string) (string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := d.Dial(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	defer c.Close()
+	b, err := io.ReadAll(c)
+	return string(b), err
+}
+
+func names(t *testing.T, d *Dir) []string {
+	t.Helper()
+	n, err := d.Names()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestOpenDirTakesADirectoryAndSetsItsMode(t *testing.T) {
+	d := servicesDir(t)
+	if info, err := os.Stat(d.Path()); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("the directory of the services: %v, %v", info.Mode(), err)
+	}
+	base := t.TempDir()
+	os.WriteFile(filepath.Join(base, "file"), nil, 0o600)
+	os.Symlink(d.Path(), filepath.Join(base, "link"))
+	for _, p := range []string{"relative", filepath.Join(base, "absent"), filepath.Join(base, "file"), filepath.Join(base, "link"), base + "/./x/.."} {
+		if _, err := OpenDir(p); err == nil {
+			t.Errorf("OpenDir took %s", p)
+		}
+	}
+}
+
+// A service is a directory of its name with its socket in it. The Linker
+// keeps nothing of the directory: what it holds now is what a listing and a
+// call see.
+func TestAServiceIsADirectoryWithItsSocket(t *testing.T) {
+	d := servicesDir(t)
+	if got := names(t, d); len(got) != 0 {
+		t.Fatalf("an empty directory lists %v", got)
+	}
+	listen(t, SocketPath(d.Path(), "main.anthropic"), "main")
+	listen(t, SocketPath(d.Path(), "team.other"), "team")
+	if got := names(t, d); !slices.Equal(got, []string{"main.anthropic", "team.other"}) {
+		t.Fatalf("the listing is %v", got)
+	}
+	if got, err := reads(t, d, "main.anthropic"); err != nil || got != "main" {
+		t.Fatalf("a call of main.anthropic reached %q, %v", got, err)
+	}
+	if !d.Has("team.other") || d.Has("absent") {
+		t.Fatal("Has does not say what the directory holds")
+	}
+}
+
+// A directory with no socket is a service that is down: it is listed, and a
+// call cannot reach it. A socket that comes reaches it at once, and one that
+// goes is gone at once.
+func TestAServiceComesGoesAndReturns(t *testing.T) {
+	d := servicesDir(t)
+	if err := os.Mkdir(filepath.Join(d.Path(), "a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(t, d); !slices.Equal(got, []string{"a"}) {
+		t.Fatalf("a directory with no socket lists %v", got)
+	}
+	if _, err := reads(t, d, "a"); err == nil {
+		t.Fatal("a call of a service with no socket passed")
+	}
+	sock := SocketPath(d.Path(), "a")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			io.WriteString(c, "first")
+			c.Close()
+		}
+	}()
+	if got, err := reads(t, d, "a"); err != nil || got != "first" {
+		t.Fatalf("the service that came answered %q, %v", got, err)
+	}
+	ln.Close() // A listener of Go removes its socket.
+	if _, err := reads(t, d, "a"); err == nil {
+		t.Fatal("a call of a service whose socket went passed")
+	}
+	listen(t, sock, "second")
+	if got, err := reads(t, d, "a"); err != nil || got != "second" {
+		t.Fatalf("the service that returned answered %q, %v", got, err)
+	}
+	os.Remove(sock)
+	os.Remove(filepath.Join(d.Path(), "a"))
+	if got := names(t, d); len(got) != 0 || d.Has("a") {
+		t.Fatalf("after its directory went the listing is %v", got)
+	}
+}
+
+// Only a socket in a directory of a service's name is a service. Nothing
+// else at either path is one, and no link is followed out of the directory,
+// whether the link is the directory or the socket.
+func TestWhatIsNoService(t *testing.T) {
+	d := servicesDir(t)
+	elsewhere, err := os.MkdirTemp("", "hx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(elsewhere) })
+	outside := listen(t, filepath.Join(elsewhere, "o", SocketName), "outside")
+	at := func(parts ...string) string { return filepath.Join(append([]string{d.Path()}, parts...)...) }
+
+	// A regular file, a FIFO, a directory and a link at the socket's path.
+	os.Mkdir(at("file"), 0o700)
+	os.WriteFile(at("file", SocketName), nil, 0o600)
+	os.Mkdir(at("fifo"), 0o700)
+	if err := syscall.Mkfifo(at("fifo", SocketName), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(at("dir", SocketName), 0o700)
+	os.Mkdir(at("linked"), 0o700)
+	os.Symlink(filepath.Join(elsewhere, "o", SocketName), at("linked", SocketName))
+	// A link in place of the directory, and a file in its place.
+	os.Symlink(filepath.Join(elsewhere, "o"), at("alias"))
+	os.WriteFile(at("plain"), nil, 0o600)
+	// Names that are no service's, each with a socket that answers.
+	not := []string{"sealab.runner.Write", "Sealab.runner.Write", "sealab.linker.Realm", "sealab.runner.Read", "sealabx", "bad-name", ".hidden", "1a"}
+	for _, n := range not {
+		listen(t, SocketPath(d.Path(), n), n)
+	}
+	if got := names(t, d); len(got) != 0 {
+		t.Fatalf("the listing is %v", got)
+	}
+	for _, n := range append([]string{"file", "fifo", "dir", "linked", "alias", "plain"}, not...) {
+		if d.Has(n) {
+			t.Errorf("Has(%q)", n)
+		}
+		done := make(chan error, 1)
+		go func() { _, err := reads(t, d, n); done <- err }()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Errorf("a call of %q passed", n)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("a call of %q blocks", n)
+		}
+	}
+	if *outside != 0 {
+		t.Fatalf("a link led a call out of the directory %d times", *outside)
+	}
+}
+
+// A listing reads a bounded number of entries. Above the bound it lists no
+// service and says why, and a call by name still reaches its service.
+func TestAListingReadsABoundedNumberOfEntries(t *testing.T) {
+	d := servicesDir(t)
+	listen(t, SocketPath(d.Path(), "a"), "a")
+	for i := 1; i < MaxEntries; i++ {
+		os.WriteFile(filepath.Join(d.Path(), fmt.Sprintf("f%d", i)), nil, 0o600)
+	}
+	if got := names(t, d); !slices.Equal(got, []string{"a"}) {
+		t.Fatalf("at the bound the listing is %v", got)
+	}
+	os.WriteFile(filepath.Join(d.Path(), "one-more"), nil, 0o600)
+	got, err := d.Names()
+	if !errors.Is(err, ErrTooMany) || len(got) != 0 {
+		t.Fatalf("above the bound: %v, %v", got, err)
+	}
+	if got, err := reads(t, d, "a"); err != nil || got != "a" {
+		t.Fatalf("above the bound a call answered %q, %v", got, err)
+	}
+}
+
+// A program owns its own directory, and can swap what is at its socket's path
+// between the probe and the connect of a Dial: a link to another socket, such
+// as the Runner's, or a socket of its own. The connect reaches the socket
+// that the probe opened, wherever it is then.
+func TestASwapBetweenTheProbeAndTheConnectDoesNotRedirectTheConnect(t *testing.T) {
+	for _, swap := range []string{"link", "socket"} {
+		t.Run(swap, func(t *testing.T) {
+			d := servicesDir(t)
+			sock := SocketPath(d.Path(), "a")
+			listen(t, sock, "opened")
+			elsewhere, err := os.MkdirTemp("", "dpx-fixb")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.RemoveAll(elsewhere) })
+			other := filepath.Join(elsewhere, "other.sock")
+			listen(t, other, "other")
+			swapped := false
+			afterProbe = func(name string) {
+				if name != "a" {
+					return
+				}
+				swapped = true
+				if err := os.Rename(sock, filepath.Join(d.Path(), "a", "moved.sock")); err != nil {
+					t.Fatal(err)
+				}
+				if swap == "link" {
+					if err := os.Symlink(other, sock); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					listen(t, sock, "other")
+				}
+			}
+			t.Cleanup(func() { afterProbe = nil })
+			got, err := reads(t, d, "a")
+			if !swapped {
+				t.Fatal("the hook did not run between the probe and the connect")
+			}
+			if err != nil || got != "opened" {
+				t.Fatalf("the connect reached %q, %v, want the socket that the probe opened", got, err)
+			}
+			// A connect by the path would have reached the other socket.
+			c, err := net.Dial("unix", sock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			if b, _ := io.ReadAll(c); string(b) != "other" {
+				t.Fatalf("the path leads to %q after the swap", b)
+			}
+		})
+	}
+}

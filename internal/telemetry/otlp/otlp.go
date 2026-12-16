@@ -1,0 +1,54 @@
+// Package otlp holds what a client and the telemetry service both know of
+// OTLP over HTTP: the protocol's name, and its three signals.
+//
+// It imports nothing of the service. The proxy is in every image and names
+// the protocol, and the service's own package needs a C compiler for its
+// store, so the names are apart from it.
+package otlp
+
+// Protocol is what the telemetry service speaks to the clients that send:
+// OTLP over HTTP, with the three signals as three endpoints.
+const Protocol = "opentelemetry.io/otlp/v1"
+
+// TaskStartedEvent is the event name of the Linker's log record of a task's
+// start. The record holds the ids of the span of the task's life, which the
+// Linker sends at the task's end.
+const TaskStartedEvent = "sealab.task.started"
+
+// TaskSpanName is the name of the span of a task's life.
+const TaskSpanName = "sealab.task"
+
+// ParentSpanAttr is the attribute of the record of a task's start that
+// holds the id of the parent of the span of the task's life: a log record
+// has a trace id and a span id, and no parent.
+const ParentSpanAttr = "sealab.parent_span_id"
+
+// Signal is one signal of OTLP.
+type Signal struct {
+	// Endpoint is the endpoint of the service that takes the signal.
+	Endpoint string
+	// Name is the signal's name in a line of a call and in the store.
+	Name string
+	// Member is the one member of an export that holds its resources.
+	Member string
+	// Path is the path of the signal in OTLP over HTTP.
+	Path string
+}
+
+// Signals are the three signals.
+var Signals = []Signal{
+	{"Traces", "traces", "resourceSpans", "/v1/traces"},
+	{"Metrics", "metrics", "resourceMetrics", "/v1/metrics"},
+	{"Logs", "logs", "resourceLogs", "/v1/logs"},
+}
+
+// Endpoint returns the endpoint of the service that takes the POST of a path
+// of OTLP over HTTP, such as Traces for /v1/traces.
+func Endpoint(path string) (string, bool) {
+	for _, sig := range Signals {
+		if sig.Path == path {
+			return sig.Endpoint, true
+		}
+	}
+	return "", false
+}

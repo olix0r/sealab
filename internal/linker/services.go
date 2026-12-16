@@ -1,0 +1,1599 @@
+package linker
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/jsonschema-go/jsonschema"
+
+	"sealab/internal/runner"
+	"sealab/internal/service"
+)
+
+// The prose of both services names no process that answers, and no other
+// service than the two, as docs/realm-contract.md, "What a service does",
+// requires: a realm that holds one of them and nothing else must not learn of
+// another service from this description.
+
+// A part of a realm's name, a task's label and a volume's name have one form,
+// which the Runner checks too. TestTheServicesGiveTheirNumbers keeps
+// maxNamePart equal to the prose.
+const maxNamePart = runner.MaxNamePart
+
+// TaskHeader is the header of an answer of Run that carries the
+// task's id. The id is always there, and a label is not.
+const TaskHeader = "Task-Id"
+
+// maxQuotedImage bounds the part of a refused image name that the refusal
+// quotes. The refusal ends with the realm's image list, and WriteError cuts a
+// message above 4096 bytes, so the quote and the list must fit together. %q
+// writes at most 4 bytes for each byte of input, so the quote takes at most
+// 1024 bytes. The list takes at most maxImages words of maxNamePart bytes and
+// a separator of 2 bytes each: 1038 bytes. The fixed text takes under 150
+// bytes. The sum stays near 2200 bytes.
+const maxQuotedImage = 256
+
+func validNamePart(s string) bool { return runner.ValidNamePart(s) }
+
+// splitName returns the parts of a realm's name, or an error when it is not
+// one: parts of validNamePart joined by "/".
+func splitName(name string) ([]string, error) {
+	parts := strings.Split(name, "/")
+	for _, p := range parts {
+		if !validNamePart(p) {
+			return nil, service.Errorf(service.InvalidArgument, "%q is not a realm's name: each part is a lower-case letter, then lower-case letters, digits or \"-\", at most %d bytes, and a realm below another is PARENT/NAME", name, maxNamePart)
+		}
+	}
+	return parts, nil
+}
+
+// checkRealmRef refuses a member realm that is neither a name nor an id. The
+// check reads the text alone, so its answer says nothing of what exists.
+func checkRealmRef(ref string) error {
+	if service.ValidID(ref) {
+		return nil
+	}
+	_, err := splitName(ref)
+	return err
+}
+
+// nameEntry is one name in an answer about a realm.
+type nameEntry struct {
+	Name     string `json:"name" jsonschema:"A name that the realm holds, which a task in it calls by that name."`
+	Protocol string `json:"protocol,omitempty" jsonschema:"The protocol of the service that the name leads to, as GET / gives it: what the service states in its description, read now, such as anthropic.com/messages/v1. Absent when its description states none, or cannot be read now."`
+	To       string `json:"to,omitempty" jsonschema:"The caller's own name that this name leads to. Absent in an answer about the caller's realm."`
+}
+
+// selfInfo says where the caller is: the member realm of GET /, and the head
+// of Show with no realm.
+type selfInfo struct {
+	Name         string   `json:"name,omitempty" jsonschema:"The name of the caller's realm, from the host down, such as daftpunk or daftpunk/helper. A task that a task ran with no realm named is in the realm of that task. Absent on the host."`
+	Task         string   `json:"task,omitempty" jsonschema:"The id of the caller's task. Absent on the host."`
+	MemoryMax    uint64   `json:"memory_max,omitempty" jsonschema:"The memory limit in bytes that binds the caller: the least of every realm above the caller. Absent on the host."`
+	ProcessesMax uint64   `json:"processes_max,omitempty" jsonschema:"The limit on processes and threads that binds the caller: the least of every realm above the caller. Absent when none binds."`
+	CPUMax       uint64   `json:"cpu_max,omitempty" jsonschema:"The bound on CPU in thousandths of one core that binds the caller: the least of every realm above the caller. Absent when none binds."`
+	Owned        []string `json:"owned,omitempty" jsonschema:"The names of the volumes that the caller's realm owns, sorted. Absent when the realm owns none."`
+}
+
+// The greatest limits that New and Bind take. A larger memory_max turns the
+// limit off in effect, and a larger cpu_max makes a quota that the kernel
+// refuses at the start of each task. A record from before these bounds
+// restores as it is: restore runs no check.
+const (
+	// maxMemoryMax is 1 PiB.
+	maxMemoryMax = 1 << 50
+	// maxCPUMax is 1000 cores, in thousandths of one core.
+	maxCPUMax = 1_000_000
+)
+
+// checkGreatest refuses a memory_max or a cpu_max above its greatest value.
+func checkGreatest(memory, cpu uint64) error {
+	if memory > maxMemoryMax {
+		return service.Errorf(service.InvalidArgument, "the memory limit is %d, and the greatest value is %d, 1 PiB", memory, uint64(maxMemoryMax))
+	}
+	if cpu > maxCPUMax {
+		return service.Errorf(service.InvalidArgument, "the bound on CPU is %d, and the greatest value is %d, 1000 cores", cpu, uint64(maxCPUMax))
+	}
+	return nil
+}
+
+type newInput struct {
+	Name string     `json:"name" jsonschema:"The realm's name: one part, such as daftpunk, or PARENT/NAME for the realm below PARENT, a realm that the caller made. A part is a lower-case letter, then lower-case letters, digits or -, at most 63 bytes."`
+	Bind boundNames `json:"bind,omitempty" jsonschema:"What the realm holds: an object from each name of the realm to a name that its source holds, such as {\"anthropic\":\"team.anthropic\"}, or a list of names, which binds each under itself. sealab.realm, sealab.task and sealab.volume bind only under their own names, and sealab.volume only with sealab.realm. At most 67 names. When absent, the realm holds no service names."`
+	// The prose of the limits gives runner.DefaultMemoryMax,
+	// defaultProcesses, runner.MinProcesses, maxMemoryMax and maxCPUMax as numbers.
+	// TestTheServicesGiveTheirNumbers keeps them equal.
+	MemoryMax    uint64            `json:"memory_max,omitempty" jsonschema:"A memory limit in bytes for every task in the realm and below it, together, with no swap. At most 1 PiB (1125899906842624 bytes). When absent: 2 GiB (2147483648 bytes) for a realm directly below the root, and no limit of its own for a realm below another."`
+	ProcessesMax uint64            `json:"processes_max,omitempty" jsonschema:"A limit on the processes and threads of every task in the realm and below it, together. At least 64. When absent or 0: 512 for a realm directly below the root, and no limit of its own for a realm below another."`
+	CPUMax       uint64            `json:"cpu_max,omitempty" jsonschema:"A bound on CPU in thousandths of one core (1000 is one core) for every task in the realm and below it, together, and for each task's container. At least 10, a hundredth of one core, and at most 1000000, 1000 cores. A value above the host's count of cores is taken. No realm gets a default: when absent or 0, the realm has no bound of its own. The least bound of the realm and the realms above it binds."`
+	Images       map[string]string `json:"images,omitempty" jsonschema:"The images of the realm: an object from each word to its source, such as {\"claude\":\"localhost/sealab-claude:dev\"}. A word is a lower-case letter, then lower-case letters, digits or -, at most 63 bytes. A task of the realm gives the word to Run or Spawn, which take no full name. A realm directly below the root takes a full image name as its source. A realm below another takes a word held by its immediate parent, whether the host or a task makes it. At most 16 images. When absent, the realm holds none."`
+	Volumes      []string          `json:"volumes,omitempty" jsonschema:"The volumes of the realm, each SOURCE:NAME, SOURCE:NAME:ro or SOURCE:NAME:rw, such as [\"team.src:src\"]. Each task of the realm has each volume at /vol/NAME, read-only if the source is read-only or the mode is :ro, and read-write otherwise. SOURCE is a volume of the realm's source, or a volume that the realm's source owns, which a task of the source or its maker made with sealab.volume. SOURCE/PATH gives the directory PATH of that volume alone: PATH is elements of letters, digits, . _ or -, joined by /, none of them \".\" or \"..\". A realm that holds a part lends it as it holds it, or lends SOURCE/PATH of it. A realm holds at most 7 parts, and a volume that it holds whole is no part. NAME has the form of a part of the realm's name."`
+	Env          map[string]string `json:"env,omitempty" jsonschema:"Environment variables of each task of the realm, by name: a name has letters, digits and underscores, and does not start with a digit. At most 64 variables, of at most 32768 bytes in their names and values. Other processes of the host user can read the values, so no value may be a secret. A TRACEPARENT that is a valid trace context puts the realm's tasks in that trace: a task has the trace and flags of it, with the span of the task's life as parent; another value passes as written."`
+	Workdir      string            `json:"workdir,omitempty" jsonschema:"The working directory of each task of the realm that gives no workdir, such as /vol/src/ws: an absolute, clean path of at most 1024 bytes, not below /tmp, /var/tmp, /run or /dev. No one makes it: a Run or a Spawn gets invalid_argument when it is no directory in a volume, and the task fails at its start when it is missing on the image's root. When absent, such a task starts in its image's own working directory."`
+}
+
+type showInput struct {
+	Realm string `json:"realm,omitempty" jsonschema:"The realm: its name as the caller writes it, or its id. When absent, the answer is about the caller's realm."`
+	Usage bool   `json:"usage,omitempty" jsonschema:"true asks for memory_bytes and cpu_usec of the realm. The system then reads them from the host, so a caller that does not show them leaves this out. When absent or false, the realm has neither. Without realm, it has no effect."`
+}
+
+type listInput struct {
+	Usage bool `json:"usage,omitempty" jsonschema:"true asks for memory_bytes and cpu_usec of each realm. The system then reads them from the host, so a caller that does not show them leaves this out. When absent or false, no realm has them."`
+}
+
+type realmInput struct {
+	Realm string `json:"realm" jsonschema:"The realm: its name as the caller writes it, such as daftpunk, or its id."`
+}
+
+type bindInput struct {
+	Realm        string            `json:"realm" jsonschema:"The realm: its name as the caller writes it, such as daftpunk, or its id."`
+	Bind         boundNames        `json:"bind,omitempty" jsonschema:"The names to set, in the form of New. A name that the realm holds is bound to the new source, and a name that it does not hold is added."`
+	Images       map[string]string `json:"images,omitempty" jsonschema:"The images to set, in the form of New. A word that the realm holds leads to the new source, and a word that it does not hold is added."`
+	Volumes      []string          `json:"volumes,omitempty" jsonschema:"The volumes to set, in the form of New. A volume of the same NAME is replaced, and any other is added. A realm cannot hold a volume under a name that it owns."`
+	Env          map[string]string `json:"env,omitempty" jsonschema:"The variables to set, in the form of New. A variable of the same name is replaced, and any other is added."`
+	Workdir      string            `json:"workdir,omitempty" jsonschema:"The working directory to set, in the form of New. When absent or empty, the realm's own stays."`
+	MemoryMax    uint64            `json:"memory_max,omitempty" jsonschema:"The memory limit to set, in the form of New. When absent or 0, the realm's own stays."`
+	ProcessesMax uint64            `json:"processes_max,omitempty" jsonschema:"The limit on processes and threads to set, in the form of New. When absent or 0, the realm's own stays."`
+	CPUMax       uint64            `json:"cpu_max,omitempty" jsonschema:"The bound on CPU to set, in the form of New. When absent or 0, the realm's own stays."`
+	Exact        bool              `json:"exact,omitempty" jsonschema:"When true, the realm becomes what New would make with the same members, with the defaults of New: what the call does not name goes, and a limit that it does not name is the default of New. The realm's id, name, place, owned volumes, realms below and task records stay. When absent or false, each member sets what it names, and nothing is taken away."`
+}
+
+type realmOutput struct {
+	ID           string            `json:"id,omitempty" jsonschema:"The realm's id. Absent in an answer about the caller's realm."`
+	Name         string            `json:"name,omitempty" jsonschema:"The realm's name, as the caller writes it. In an answer about the caller's realm, its name from the host down. Absent on the host."`
+	Task         string            `json:"task,omitempty" jsonschema:"In an answer about the caller's realm: the id of the caller's task."`
+	Services     []nameEntry       `json:"services" jsonschema:"Each service that the realm holds, by the name that it holds it under, sorted by name."`
+	MemoryMax    uint64            `json:"memory_max,omitempty" jsonschema:"The realm's memory limit in bytes, as its maker gave it. Absent when it has none of its own. In an answer about the caller's realm: the limit that binds the caller."`
+	ProcessesMax uint64            `json:"processes_max,omitempty" jsonschema:"The realm's limit on processes and threads. Absent when it has none of its own. In an answer about the caller's realm: the limit that binds the caller."`
+	CPUMax       uint64            `json:"cpu_max,omitempty" jsonschema:"The realm's bound on CPU in thousandths of one core, as its maker gave it. Absent when it has none of its own. In an answer about the caller's realm: the bound that binds the caller."`
+	Tasks        []taskOutput      `json:"tasks,omitempty" jsonschema:"The tasks in the realm, that run and that ended, as a tree in the form of sealab.task/List. A task in a realm below is not here. Absent when it has none, and in an answer about the caller's realm. Absent from an answer of New or Bind that cannot read the tasks."`
+	Realms       []realmEntry      `json:"realms,omitempty" jsonschema:"The realms below the realm, at any depth, sorted by name, in the form of List. Absent when there are none, and in an answer about the caller's realm."`
+	Images       []imageEntry      `json:"images,omitempty" jsonschema:"The realm's images, sorted by word. Absent when it has none."`
+	Volumes      []volumeEntry     `json:"volumes,omitempty" jsonschema:"The realm's volumes, sorted by name. On the host without realm: each source of a volume that the host offers. Absent when there are none."`
+	Owned        []string          `json:"owned,omitempty" jsonschema:"The names of the volumes that the realm owns, sorted. In an answer about the caller's realm, the names of the volumes that the caller's realm owns. Absent when it owns none."`
+	Env          map[string]string `json:"env,omitempty" jsonschema:"The realm's environment, as its maker gave it: each task of the realm has it, under the task's own env. Absent when it has none, and in an answer about the caller's realm."`
+	Workdir      string            `json:"workdir,omitempty" jsonschema:"The realm's working directory, as its maker gave it: each task of the realm starts in it, unless the task gives its own. Absent when it has none, and in an answer about the caller's realm."`
+	MemoryBytes  *uint64           `json:"memory_bytes,omitempty" jsonschema:"The memory that the realm uses now, in bytes, as the kernel counts it for the realm with every task and realm below it, together. A call gets it only with usage. Absent when the host gives none, with no error."`
+	CPUUsec      *uint64           `json:"cpu_usec,omitempty" jsonschema:"The processor time that the realm has used, in microseconds, as the kernel counts it for the realm with every task and realm below it, together. It counts from the time the realm was made. Two reads of it make a rate. A call gets it only with usage. Absent when the host gives none, with no error."`
+}
+
+type realmEntry struct {
+	ID           string      `json:"id" jsonschema:"The realm's id."`
+	Name         string      `json:"name,omitempty" jsonschema:"The realm's name, as the caller writes it."`
+	Services     []nameEntry `json:"services" jsonschema:"Each service that the realm holds, with the caller's name that it leads to, sorted by name. No protocol: Show gives it."`
+	TasksRunning int         `json:"tasks_running" jsonschema:"The number of its tasks that are starting or running, with the tasks that they ran."`
+	TasksEnded   int         `json:"tasks_ended" jsonschema:"The number of its tasks that ended and that it still holds, with the tasks that they ran."`
+	MemoryBytes  *uint64     `json:"memory_bytes,omitempty" jsonschema:"The memory that the realm uses now, in bytes, as the kernel counts it for the realm with every task and realm below it, together. A call gets it only with usage. Absent when the host gives none, with no error."`
+	CPUUsec      *uint64     `json:"cpu_usec,omitempty" jsonschema:"The processor time that the realm has used, in microseconds, as the kernel counts it for the realm with every task and realm below it, together. It counts from the time the realm was made. Two reads of it make a rate. A call gets it only with usage. Absent when the host gives none, with no error."`
+}
+
+type realmListOutput struct {
+	Realms []realmEntry `json:"realms" jsonschema:"Each realm that the caller made, at any depth, sorted by name. It is empty when there are none."`
+}
+
+type removeOutput struct {
+	TasksStopped int  `json:"tasks_stopped" jsonschema:"The number of tasks that were starting or running, which the removal stopped."`
+	TasksRemoved int  `json:"tasks_removed" jsonschema:"The number of tasks that had ended, which the removal removed with what they printed."`
+	Realms       int  `json:"realms" jsonschema:"The number of realms that went: the realm and each realm below it."`
+	Done         bool `json:"done" jsonschema:"true when every task has ended and everything is gone, and false when the removal is accepted and goes on."`
+}
+
+type runInput struct {
+	Realm string            `json:"realm,omitempty" jsonschema:"The realm to run in, a realm that the caller made: its name as the caller writes it, such as daftpunk, or its id. When absent, the task runs below the caller, in the caller's realm; on the host, realm is required."`
+	Label string            `json:"label,omitempty" jsonschema:"A handle for the task: a lower-case letter, then lower-case letters, digits or -, at most 63 bytes. The label is unique among tasks with the same parent, including ended tasks. The parent is the named realm, or the caller when no realm is named. When absent, the task has only its id."`
+	Image string            `json:"image" jsonschema:"The image to run: a word of the realm's images, as Show lists them, such as claude."`
+	Args  []string          `json:"args,omitempty" jsonschema:"What the image runs: the command and its arguments, for an image of a command; the task as one argument, for an image of an agent. When absent, the image's own command runs."`
+	Env   map[string]string `json:"env,omitempty" jsonschema:"Environment variables of the task, by name. A name has letters, digits and underscores, and does not start with a digit. Other processes of the host user can read the values, so no value may be a secret. A TRACEPARENT that is a valid trace context puts the task in that trace: the task gets its trace and flags, with the span of the task's life as parent; another value passes as written."`
+	// The working directory is no mount: the task reaches only what its
+	// image and its realm's volumes hold, wherever it starts.
+	Workdir string `json:"workdir,omitempty" jsonschema:"The working directory in which the task starts, in place of its realm's: an absolute, clean path of at most 1024 bytes, not below /tmp, /var/tmp, /run or /dev. When absent, the realm's, or the image's own when the realm has none."`
+	// Do not add a member for mounts, for a network, for names or for
+	// limits. A mount gives a task a host path, so it confers the host
+	// user, and holding TaskService must not. A task holds its realm's
+	// names, and a task that must hold less runs in a realm that holds
+	// less.
+}
+
+type spawnOutput struct {
+	ID string `json:"id" jsonschema:"The task's id: 8 lower-case letters and digits, unique on the host. Show, Wait, Output, Stop and Remove take it."`
+}
+
+type taskInput struct {
+	Task  string `json:"task" jsonschema:"The task: its id, or its label. With realm, a label names a task that was run with that realm named; without realm, a task that the caller ran with no realm named."`
+	Realm string `json:"realm,omitempty" jsonschema:"The realm of the task: its name as the caller writes it, or its id. With an id, the task must have been run with that realm named."`
+}
+
+type waitInput struct {
+	Task           string `json:"task" jsonschema:"The task: its id, or its label. With realm, a label names a task that was run with that realm named; without realm, a task that the caller ran with no realm named."`
+	Realm          string `json:"realm,omitempty" jsonschema:"The realm of the task: its name as the caller writes it, or its id. With an id, the task must have been run with that realm named."`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"How long to hold the call while the task has not ended, in whole seconds, from 0 to 60. Absent or 0: answer at once."`
+}
+
+type taskListInput struct {
+	Realm string `json:"realm,omitempty" jsonschema:"The realm: its name as the caller writes it, or its id. When realm is absent, List returns every readable task except the caller itself."`
+	Usage bool   `json:"usage,omitempty" jsonschema:"true asks for memory_bytes and cpu_usec of each task that is running. The system then reads them from the host, two calls for each such task, so a caller that does not show them leaves this out. When absent or false, no task has them."`
+}
+
+type taskShowInput struct {
+	Task  string `json:"task" jsonschema:"The task: its id, or its label. With realm, a label names a task that was run with that realm named; without realm, a task that the caller ran with no realm named."`
+	Realm string `json:"realm,omitempty" jsonschema:"The realm of the task: its name as the caller writes it, or its id. With an id, the task must have been run with that realm named."`
+	Usage bool   `json:"usage,omitempty" jsonschema:"true asks for memory_bytes and cpu_usec of the task when it is running. The system then reads them from the host, two calls, so a caller that does not show them leaves this out. When absent or false, the task has neither."`
+}
+
+type taskOutput struct {
+	ID            string            `json:"id" jsonschema:"The task's id."`
+	Below         string            `json:"below,omitempty" jsonschema:"In a list: the id of the task above this one in the list, which ran it with no realm named. Absent for a task at the top of the list."`
+	Label         string            `json:"label,omitempty" jsonschema:"The task's label. Absent when it has none."`
+	Realm         string            `json:"realm,omitempty" jsonschema:"The name of the realm that the task is in, when the caller made that realm. Absent for a task in the caller's own realm, or in a realm that the caller did not make."`
+	Image         string            `json:"image" jsonschema:"The full name of the image that the task runs."`
+	Word          string            `json:"word,omitempty" jsonschema:"The word of the realm's images that the caller gave. Absent when the task's record holds none."`
+	State         string            `json:"state" jsonschema:"The task's state: starting, running, exited, failed or stopped. starting: from the moment that Run or Spawn accepts it, while its container is being made. running: the container exists. exited: it ended with status 0. failed: it ended with another status, or could not start. stopped: a stop or the removal of its realm ended it, or the host lost it."`
+	ExitCode      *int              `json:"exit_code,omitempty" jsonschema:"The exit status of a task that ended: 0 for exited, and for failed and stopped the status with which it ended, such as 137 when the kernel killed it at the memory limit. Absent while the task is starting or running, and when it ended with no status."`
+	Reason        string            `json:"reason,omitempty" jsonschema:"Why the task ended: self, stopped or lost. self: it ended by itself, also when the kernel killed it. stopped: a stop ended it. lost: the host no longer holds it, as after a reboot, and its exit status and what it printed are gone. Absent while the task is starting or running."`
+	StartedAt     time.Time         `json:"started_at,omitzero" jsonschema:"When the system accepted the task, as RFC 3339 text. Absent for a task that an earlier version of the system recorded."`
+	TraceID       string            `json:"trace_id,omitempty" jsonschema:"The id of the trace that the task is in: 32 hexadecimal digits. A call of the task that brings no trace context of its own is in this trace, and so is each task that it starts with such a call. It is the trace of the call that started the task, or the trace that the task's own env or its realm's environment names in TRACEPARENT. Absent for a task that an earlier version of the system recorded."`
+	EndedAt       time.Time         `json:"ended_at,omitzero" jsonschema:"When the system learned that the task ended, or when a stop of it began, as RFC 3339 text. Absent while the task is starting or running."`
+	OutputKept    int64             `json:"output_kept" jsonschema:"The number of bytes of the task's standard output that are kept: the first bytes that it printed. It is the count of the bytes that stay, and not the size of one answer of Output."`
+	OutputDropped int64             `json:"output_dropped" jsonschema:"The number of bytes that the task printed on standard output after the kept bytes, which are dropped. Above 0, the end of the output is missing, and the result is cut."`
+	MemoryBytes   *uint64           `json:"memory_bytes,omitempty" jsonschema:"The memory that the task uses now, in bytes, as the kernel counts it for the task alone, without the tasks below it. Present while the task is running, when the host gives it; absent otherwise, with no error."`
+	CPUUsec       *uint64           `json:"cpu_usec,omitempty" jsonschema:"The processor time that the task has used since it started, in microseconds, as the kernel counts it for the task alone, without the tasks below it. Two reads of it make a rate. Present while the task is running, when the host gives it; absent otherwise, with no error."`
+	Args          []string          `json:"args,omitempty" jsonschema:"The args that the task's Run or Spawn gave. Only Show gives it. Absent when the start gave none, and for a task that an earlier version of the system recorded."`
+	Env           map[string]string `json:"env,omitempty" jsonschema:"The env that the task's Run or Spawn gave, without the realm's. Only Show gives it, as the start gave it: a TRACEPARENT here is the maker's value, and the task's own has the span of its life as parent. Absent when the start gave none, and for a task that an earlier version of the system recorded."`
+	Workdir       string            `json:"workdir,omitempty" jsonschema:"The workdir that the task's Run or Spawn gave, and not the realm's. Only Show gives it. Absent when the start gave none, and for a task that an earlier version of the system recorded."`
+}
+
+type taskListOutput struct {
+	Tasks []taskOutput `json:"tasks" jsonschema:"The tasks as a tree: each task, then the tasks below it, each with below. It is empty when there are none."`
+}
+
+type stopOutput struct {
+	Done bool `json:"done" jsonschema:"true when the system confirms that the task and every task below it have ended, and false when it cannot confirm that all have ended."`
+}
+
+// realmService returns RealmService bound to the calling realm: self, served
+// by realm. self is nil for the host.
+func (l *Linker) realmService(self *child, realm *Realm) service.Service {
+	return service.Service{
+		Name:        RealmService,
+		Protocol:    RealmProtocol,
+		Description: "Makes realms, says what they hold, changes them and removes them. A realm is a closed set of services, images, volumes and limits: it reaches exactly the services that were bound into it, and nothing else. Each service name is bound to a service name of its source: the host for a realm that the host makes, the caller's realm for a realm that a task makes, and PARENT for a realm PARENT/NAME. A realm that a task makes belongs to the realm that the task is in, and it stays when the task ends. A realm holds images, words that its tasks give to Run and Spawn, which run no other image: a realm directly below the root takes each by its full name, and a realm below another takes one by a word held by its immediate parent, whether the host or a task makes it. A realm that holds sealab.realm may hold sealab.volume too, with which its tasks make the volumes that the realm owns and lend them to the realms that they make. The realm's maker makes a volume that the realm owns with its own sealab.volume and realm, whether or not the realm holds sealab.volume. A realm has no process of its own: tasks run in it, with sealab.task, and each task holds the realm's names under the same names. The caller sees and acts on only the realms that the caller made: on the host, the realms that the host made; inside a realm, the realms below the caller's realm, whichever of its tasks made them. Any other realm answers not_found, exactly as one that does not exist. A realm stays until it is removed, or until the realm that it is below goes.",
+		Endpoints: []service.Endpoint{
+			{
+				Name:        "New",
+				Description: "Makes a realm and answers as Show does. Once the realm is made, the call answers with no error, and a protocol or a task that cannot be read then is not in the answer. The realm reaches only the services named by its bindings, and starts with no tasks. Errors: invalid_argument for malformed input, including a repeated name in bind or a NUL byte in an environment value, a word of images that is no label, more than 16 images, a memory_max above 1 PiB, a cpu_max above 1000000, a source that is no full name for a realm directly below the root, or no word for a realm below another, a part of a volume whose path is of no form that SOURCE/PATH takes, and more than 7 parts of volumes; already_exists when the caller has a realm of that name; not_found when bind binds a name that the source does not hold, when a volume has a source that the source does not give, when an image has a source word that the realm above does not hold, and when PARENT is no realm that the caller made; unavailable when the host's cap on live realms and tasks, or on starts in flight, is reached, and when the realm above changed during the call, and nothing is made; internal when the realm cannot be recorded.",
+				Examples: []service.Example{{
+					Input:  `{"name":"daftpunk","bind":{"anthropic":"team.anthropic","sealab.task":"sealab.task"},"images":{"client":"localhost/client:dev","tools":"localhost/tools:dev"}}`,
+					Output: `{"id":"h2n6c4vr","name":"daftpunk","services":[{"name":"anthropic","protocol":"anthropic.com/messages/v1","to":"team.anthropic"},{"name":"sealab.task","protocol":"sealab.olix0r.net/task/v1","to":"sealab.task"}],"memory_max":2147483648,"processes_max":512,"images":[{"image":"client","source":"localhost/client:dev"},{"image":"tools","source":"localhost/tools:dev"}]}`,
+				}, {
+					Input:  `{"name":"daftpunk/helper","bind":["anthropic"],"memory_max":536870912}`,
+					Output: `{"id":"k3v9x2ma","name":"daftpunk/helper","services":[{"name":"anthropic","protocol":"anthropic.com/messages/v1","to":"team.anthropic"}],"memory_max":536870912}`,
+				}},
+				Call: service.Typed(func(ctx context.Context, in newInput) (realmOutput, error) {
+					return l.newRealm(ctx, self, realm, in)
+				}),
+			},
+			{
+				Name:        "List",
+				Description: "Lists the realms that the caller made, at any depth, each with the services that it holds and the number of its tasks that run and that ended. The input is empty, or has usage.",
+				Examples: []service.Example{{
+					Input:  `{}`,
+					Output: `{"realms":[{"id":"h2n6c4vr","name":"daftpunk","services":[{"name":"anthropic","to":"team.anthropic"}],"tasks_running":1,"tasks_ended":2},{"id":"k3v9x2ma","name":"daftpunk/helper","services":[{"name":"anthropic","to":"team.anthropic"}],"tasks_running":0,"tasks_ended":0}]}`,
+				}},
+				Call: service.Typed(func(ctx context.Context, in listInput) (realmListOutput, error) {
+					return l.listRealms(ctx, self, in.Usage)
+				}),
+			},
+			{
+				Name:        "Show",
+				Description: "Shows one realm that the caller made: each service that it holds, with its protocol, the caller's name that it leads to, its limits, its volumes, its images, its environment, its working directory, its tasks as a tree, and the realms below it. Without realm, it shows the caller's realm: its name, the id of the caller's task, the services that the caller holds with their protocols, its volumes, the volumes that it owns, its images, and the limits that bind the caller. With realm and usage, it also gives the realm's memory_bytes and cpu_usec. Errors: not_found when the caller made no realm of that name or id; unavailable when the realm is answering other requests for descriptions, and, on the host without realm, when the host's services cannot be listed: the message says why.",
+				Examples: []service.Example{{
+					Input:  `{"realm":"daftpunk"}`,
+					Output: `{"id":"h2n6c4vr","name":"daftpunk","services":[{"name":"anthropic","protocol":"anthropic.com/messages/v1","to":"team.anthropic"}],"memory_max":2147483648,"processes_max":512,"tasks":[{"id":"p07dq4ze","label":"build","realm":"daftpunk","image":"localhost/tools:dev","word":"tools","state":"running","started_at":"2026-12-12T09:14:05Z","output_kept":412,"output_dropped":0}],"images":[{"image":"client","source":"localhost/client:dev"},{"image":"tools","source":"localhost/tools:dev"}]}`,
+				}, {
+					Input:  `{}`,
+					Output: `{"name":"daftpunk","task":"p07dq4ze","services":[{"name":"anthropic","protocol":"anthropic.com/messages/v1"},{"name":"sealab.realm","protocol":"sealab.olix0r.net/realm/v1"}],"memory_max":2147483648,"processes_max":512,"images":[{"image":"client","source":"localhost/client:dev"},{"image":"tools","source":"localhost/tools:dev"}]}`,
+				}},
+				Call: service.Typed(func(ctx context.Context, in showInput) (realmOutput, error) {
+					return l.showRealm(ctx, self, realm, in.Realm, in.Usage)
+				}),
+			},
+			{
+				Name:        "Bind",
+				Description: "Changes a realm that the caller made, and answers as Show does. Once the change is recorded, the call answers with no error, and a protocol or a task that cannot be read then is not in the answer. Bind takes the members of New that say what a realm holds and how its tasks run: bind, images, volumes, env, workdir and the three limits, each in the form of New. Without exact, each member sets what it names: a name, an image word, a volume (by its NAME) and a variable (by its key) are bound to what the call gives, whether the realm held it or not, and a working directory or a limit that the call gives replaces the old one. A call without exact takes nothing away, and a limit cannot be cleared. With exact, the realm becomes what New would make with the same members, with the defaults of New, and what the call does not name goes. Its id, name, place, owned volumes, realms below and task records stay. A call that only adds names and images that the realm does not hold is taken at any time. A task that runs in the realm reaches a new name at its next call, and so does each task that such a task ran. A Bind that adds an image word gives it to each task of the realm. After Bind, the realm may hold at most 16 image words. Any other change is taken only when no task in the realm or in a realm below it runs or starts, and every task that starts after it holds the new realm. A realm below follows: each of its names, images and volumes is resolved again through the realm above. A realm below that is being made follows too. A change that leaves a realm below with a name, an image or a volume that leads nowhere is refused, and nothing changes. A call that changes nothing is no error. Errors: invalid_argument if a member is malformed, if the call gives no member and no exact, if the merged result breaks a limit of New, if the call gives a memory_max above 1 PiB or a cpu_max above 1000000, when a task runs in the realm or below it and the call is no addition of names and images, and when a realm below would lose what it holds; already_exists when the call gives a volume under a name that the realm owns; not_found when the caller made no realm of that name or id, when bind binds a name that the source does not hold, when an image has a source word that the realm above does not hold, and when a volume has a source that the realm above does not hold or own; unavailable when the call changes a limit while another Bind of the realm sets its limits, or when a limit of the realm changed while the call's limits were set, and nothing changed; internal when the change cannot be recorded, and nothing changed.",
+				Examples: []service.Example{{
+					Input:  `{"realm":"daftpunk","bind":{"search":"team.search"}}`,
+					Output: `{"id":"h2n6c4vr","name":"daftpunk","services":[{"name":"anthropic","protocol":"anthropic.com/messages/v1","to":"team.anthropic"},{"name":"search","to":"team.search"}],"memory_max":2147483648,"processes_max":512,"images":[{"image":"client","source":"localhost/client:dev"},{"image":"tools","source":"localhost/tools:dev"}]}`,
+				}},
+				Call: service.Typed(func(ctx context.Context, in bindInput) (realmOutput, error) {
+					return l.bind(ctx, self, realm, in)
+				}),
+			},
+			{
+				Name:        "Remove",
+				Description: "Removes a realm that the caller made: it stops every task that runs in it and in every realm below it, waits for them, and removes the realms with every ended task and what it printed. Its name is free at once. It asks nothing, and its answer counts what it stopped and removed. When the stops do not land in time, done is false: the removal goes on, and nothing of it can be named again. Errors: not_found when the caller made no realm of that name or id; internal when the removal cannot be recorded, and nothing changed.",
+				Examples: []service.Example{{
+					Input:  `{"realm":"daftpunk"}`,
+					Output: `{"tasks_stopped":1,"tasks_removed":2,"realms":2,"done":true}`,
+				}},
+				Call: service.Typed(func(ctx context.Context, in realmInput) (removeOutput, error) {
+					return l.removeRealm(ctx, self, in.Realm)
+				}),
+			},
+		},
+	}
+}
+
+// taskService returns TaskService bound to the calling realm: self, served by
+// realm. self is nil for the host.
+func (l *Linker) taskService(self *child, realm *Realm) service.Service {
+	socket := realmMount + "/" + socketName
+	return service.Service{
+		Name:        TaskService,
+		Protocol:    TaskProtocol,
+		Description: fmt.Sprintf("Runs tasks in realms and reads them. A task is a program in a container with no network, a read-only root and /tmp to write in. It holds what its realm holds, under the same names, and sees its realm's socket at %[1]s. A task runs in a realm that the caller made, and belongs to it: it holds its names, and it does not end when the caller ends. A task of Run ends with its call. With no realm named, a task runs in the caller's realm, below the caller: it holds the caller's names, and it ends when the caller ends. The host names a realm always. A task is starting, running, exited, failed or stopped. A task that ended stays, with its state, its exit status and what it printed, until a Remove of it, of a task above it or of its realm, or until a bound drops it: a realm holds at most %[2]d ended tasks that ran directly in it, a task at most %[2]d that it ran with no realm named, and the host at most %[3]d in all. The one that ended first goes when one more ends. The caller can read the tasks it ran with no realm named, the tasks in realms it made, and the tasks below them. A calling task can also read itself by id. Any other task answers not_found, exactly as one that does not exist. Inside a realm, the realms that the caller made are the realms below the caller's realm, and reading them needs sealab.realm too: two tasks directly in one realm see neither each other nor each other's tasks. The caller stops and removes the tasks that the caller ran with no realm named, and the tasks that were run in a realm that the caller made.", socket, maxEndedInRealm, l.maxEnded),
+		Endpoints: []service.Endpoint{
+			{
+				Name:        "Run",
+				Description: fmt.Sprintf("Starts a task, sends it the call's body as its standard input, and answers with frames of its standard output and standard error, and at the end its status. The call is HTTP/2 alone, by prior knowledge: its body and its answer overlap. A call on HTTP/1.1 gets invalid_argument, before the body is read, and the message names Spawn. The body is the object that Spawn takes on its first line, up to the first newline or the end of the body, and then the task's standard input, with no bound. The end of the body is the end of the input, and a body that breaks stops the task. The task is a task as any other: Spawn's errors apply, List and Show give it, and the bounds on ended tasks count it. When the task cannot start, the answer is the error that Spawn gives, as JSON, with its status and with no header %[1]s. When the task starts, the answer has status 200, Content-Type application/octet-stream and the header %[1]s, whose value is the task's id, and it begins at once, before the task writes a byte. Its body is frames. A frame is one byte for the kind, four bytes for the length of the payload with the high byte first, and the payload, at most 1048576 bytes. The kinds are 0, alive, with no payload, which says that the call lives and counts for the stillness below; 1, output, bytes that the task wrote to standard output; 2, log, bytes that the task wrote to standard error; 3, status, the task as Wait gives it, as JSON; and 4, error, an error in the form of the contract, as JSON. All frames have one order: a caller that does not read the log holds the output back. An output frame or a log frame with no payload ends that stream. The last frame of a whole answer is the status, or an error. The status frame holds the task's id, state and exit status, and a task that failed or was stopped ends in a status: no error code stands for a task that failed. An error frame says that a service failed, and not what the task did. An answer that ends with neither is cut, with no last chunk, and a cut says only that the call broke. The output is kept as for a task of Spawn, so Show, Wait, Output and the status frame give it; the log also goes to the host's journal, as for any task, so Output of stream stderr gives its end. The task ends with its call: when the call ends before the task has, as when the caller goes, a write fails, or the answer is cut, the task is stopped. A call on which no byte moves for 15 minutes is cut, so a caller whose own call has a shorter limit than the task's time uses Spawn, and then Wait. An alive frame comes when the task wrote nothing for one minute, so a quiet task whose caller reads the answer is not cut.", TaskHeader),
+				Call:        service.Duplex(l.run(self)),
+			},
+			{
+				Name:        "Spawn",
+				Description: "Starts a task and returns its id. The task is starting from the moment that the call accepts it; the call does not wait for it to run or to end: Wait does. It can write only below /tmp, /var/tmp and /dev/shm, whose bytes count against its realm's memory limit, and in each volume of its realm that is not read-only, and, when its image runs as root, in /run and /dev. Errors: invalid_argument for malformed input, a label reserved as an id, a workdir in a volume that is no directory there, a part of a volume that is no directory there, or an image that is no word; for a nonempty image string outside the word syntax, the message lists the realm's images; already_exists when another task directly below that parent has the label; not_found when the caller made no realm of that name or id, and when the realm does not hold the word that image gives; unavailable when the realm is being removed, and when the host's cap on live realms and tasks or on starts in flight is reached; internal when the task cannot be recorded.",
+				Examples: []service.Example{{
+					Input:  `{"realm":"daftpunk","label":"build","image":"tools","args":["make","test"]}`,
+					Output: `{"id":"p07dq4ze"}`,
+				}, {
+					Input:  `{"image":"client","args":["curl","-sS","--unix-socket","` + socket + `","http://sealab/"]}`,
+					Output: `{"id":"t5n1b8wq"}`,
+				}},
+				Call: service.Typed(func(ctx context.Context, in runInput) (spawnOutput, error) {
+					return l.spawn(ctx, self, in)
+				}),
+			},
+			{
+				Name:        "List",
+				Description: "Lists tasks as a tree: each task, then the tasks below it, which name it in below. With realm, List returns the readable tasks in that realm and below it. Without realm, List returns every readable task except the caller itself. A task that holds sealab.task can read itself by its id with Show, and its own List omits it. Errors: not_found when the caller made no realm of that name or id; unavailable when the tasks cannot be read now.",
+				Examples: []service.Example{{
+					Input:  `{"realm":"daftpunk"}`,
+					Output: `{"tasks":[{"id":"p07dq4ze","label":"build","realm":"daftpunk","image":"localhost/tools:dev","word":"tools","state":"running","started_at":"2026-12-12T09:14:05Z","output_kept":2048,"output_dropped":0},{"id":"t5n1b8wq","below":"p07dq4ze","realm":"daftpunk","image":"localhost/client:dev","word":"client","state":"exited","exit_code":0,"reason":"self","started_at":"2026-12-12T09:14:09Z","ended_at":"2026-12-12T09:14:11Z","output_kept":13,"output_dropped":0}]}`,
+				}},
+				Call: service.Typed(func(ctx context.Context, in taskListInput) (taskListOutput, error) {
+					return l.listTasks(ctx, self, in.Realm, in.Usage)
+				}),
+			},
+			{
+				Name:        "Show",
+				Description: "Shows one task: its realm, its image, its state, its exit status and why it ended, when it started, and when it ended; and the args, env and workdir as the start gave them, which List and Wait do not give. A task that holds sealab.task can read itself by its id with Show, and its own List omits it. Errors: not_found when the caller can see no task of that id or label.",
+				Examples: []service.Example{{
+					Input:  `{"realm":"daftpunk","task":"build"}`,
+					Output: `{"id":"p07dq4ze","label":"build","realm":"daftpunk","image":"localhost/tools:dev","word":"tools","state":"failed","exit_code":2,"reason":"self","started_at":"2026-12-12T09:14:05Z","ended_at":"2026-12-12T09:15:40Z","output_kept":412,"output_dropped":0}`,
+				}},
+				Call: service.Typed(func(ctx context.Context, in taskShowInput) (taskOutput, error) {
+					return l.showTask(ctx, self, in.Task, in.Realm, in.Usage)
+				}),
+			},
+			{
+				Name:        "Wait",
+				Description: "Waits until a task has ended, for at most timeout_seconds, and answers as Show does, except that the answer has no args, env or workdir. A state of starting or running in the answer says that the time passed first: call again. A client's own timeout must be longer than timeout_seconds. Errors: invalid_argument for a timeout_seconds out of its range; not_found when the caller can see no task of that id or label.",
+				Examples: []service.Example{{
+					Input:  `{"task":"p07dq4ze","timeout_seconds":60}`,
+					Output: `{"id":"p07dq4ze","label":"build","realm":"daftpunk","image":"localhost/tools:dev","word":"tools","state":"exited","exit_code":0,"reason":"self","started_at":"2026-12-12T09:14:05Z","ended_at":"2026-12-12T09:15:40Z","output_kept":412,"output_dropped":0}`,
+				}},
+				Call: service.Typed(func(ctx context.Context, in waitInput) (taskOutput, error) {
+					return l.waitTask(ctx, self, in)
+				}),
+			},
+			{
+				Name: "Output",
+				Description: fmt.Sprintf("Returns what a task printed on one of its two streams, standard output or standard error, in the order of the writes. The body is one JSON object: task, required, the task's id or label; realm, the realm in which a label is read; stream, stdout or stderr, stdout when absent; from, a count of bytes from the start of stdout, 0 when absent, and it must be 0 for stderr; lines, a count of lines of stderr, 0 when absent, that bounds the end of the log to that many last lines when it is above 0, and it must be 0 for stdout; and follow, a boolean that is false when absent. When realm holds a realm name or id, task must name a task that was run with that realm named. An empty string or null has the same effect as omitting realm. The answer is not JSON: on success the answer has status 200 and Content-Type application/octet-stream. Of stdout, its body contains the kept bytes at or after from, exactly as the task printed them. An answer holds at most %[1]d bytes by default. Of stdout the first bytes are kept, and the bytes after them are dropped and counted; Show, Wait and List give the counts output_kept and output_dropped. Of stderr the answer is the end of the log, the last lines that fit in the bound, from the host's journal: a log is lines, so a blank line and a \\r at a line's end do not come back, and the journal can drop lines when the tasks of the host print fast. For stdout, the header %[2]s gives the number of bytes of the stream before the first byte of the answer; an answer of stderr has no such header. With follow false, the answer has a Content-Length and holds what the task printed up to the call. With follow true, it is a stream with no Content-Length: the kept bytes, then each byte that the task prints after and that is kept, as it comes, until the task ends. For stderr, the end of the log, then each later line until the task has ended. A stream can be cut, as when no byte moves for the call's stillness, and a cut does not stop the task. After a cut of stdout, call again with from at the header %[2]s of the last answer plus the bytes of its body that the caller has. After a cut of stderr, call again with no from: the answer holds the end of the log again. For example: curl --unix-socket %[3]s -d '{\"task\":\"p07dq4ze\",\"follow\":true}' http://sealab/%[4]s/Output. Errors, each a JSON object with a code and a message: invalid_argument when the body is not that object, the stream is neither stdout nor stderr, from is beyond the size of stdout, from is above 0 for stderr, or lines is below 0 or above 0 for stdout; not_found when the caller can see no task of that id or label; internal when the output cannot be read.",
+					runner.DefaultOutputLimit, runner.OutputDroppedHeader, socket, TaskService),
+				Call: service.Stream(l.output(self)),
+			},
+			{
+				Name:        "Stop",
+				Description: "Ends a task and the tasks that it ran with no realm named, and waits for the ends. The realms that it made, and the tasks that it ran in a realm, stay. The task stays, as stopped, with what it printed; a task that had ended stays with its own end. When the ends do not land in time, done is false: the stop is accepted and goes on, and Wait tells when the task has ended. Errors: not_found when no task of that id or label is one that the caller may stop; internal when the stop cannot be recorded, and nothing changed.",
+				Examples: []service.Example{{
+					Input:  `{"realm":"daftpunk","task":"build"}`,
+					Output: `{"done":true}`,
+				}},
+				Call: service.Typed(func(ctx context.Context, in taskInput) (stopOutput, error) {
+					return l.stopTask(ctx, self, in.Task, in.Realm)
+				}),
+			},
+			{
+				Name:        "Remove",
+				Description: "Clears a task that ended, with what it printed and the tasks below it. Its label is free again. Errors: invalid_argument when the task is starting or running: stop it first, and wait for the stop to land when Stop answered done false; not_found when no task of that id or label is one that the caller may remove; unavailable when the removal is recorded and has not landed: it goes on; internal when the removal cannot be recorded, and nothing changed.",
+				Examples: []service.Example{{
+					Input:  `{"task":"p07dq4ze"}`,
+					Output: `{}`,
+				}},
+				Call: service.Typed(func(ctx context.Context, in taskInput) (struct{}, error) {
+					return struct{}{}, l.removeTask(ctx, self, in.Task, in.Realm)
+				}),
+			},
+		},
+	}
+}
+
+// holds reports whether c, or the root for a nil c, holds name.
+func (l *Linker) holds(c *child, name string) bool {
+	if c == nil {
+		return l.root.holdsName(name)
+	}
+	return c.held.has(name)
+}
+
+// realmNamed returns the realm that caller acts on named by ref: a name, read
+// first, or an id. Every other realm answers noRealm. See base.
+func (l *Linker) realmNamed(caller *child, ref string) (*child, error) {
+	if err := checkRealmRef(ref); err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.realmNamedLocked(caller, ref)
+}
+
+func (l *Linker) realmNamedLocked(caller *child, ref string) (*child, error) {
+	if l.closed {
+		return nil, errStopping
+	}
+	if parts, err := splitName(ref); err == nil {
+		if c := l.byNameLocked(caller, parts); c != nil {
+			return c, nil
+		}
+	}
+	if c, ok := l.realms[ref]; ok && inReach(caller, c) {
+		return c, nil
+	}
+	return nil, noRealm(ref)
+}
+
+// byNameLocked returns the realm that caller acts on whose name has parts,
+// read from the base of caller, or nil. The walk goes down from the base
+// through realms alone.
+func (l *Linker) byNameLocked(caller *child, parts []string) *child {
+	node, ok := base(caller)
+	if !ok {
+		return nil
+	}
+	for _, part := range parts {
+		var next *child
+		for _, d := range l.realms {
+			if d.parent == node && d.isRealm() && d.part == part {
+				next = d
+				break
+			}
+		}
+		if next == nil {
+			return nil
+		}
+		node = next
+	}
+	return node
+}
+
+// taskNamed returns the task that ref names for caller: a label in the realm
+// that realm names, or among the tasks that caller ran with no realm named
+// when realm is "", read first, or an id. With own, it must be a task that
+// caller stops, see mayStop; without, a task that caller reads, see mayRead.
+// Every other task answers noTask.
+func (l *Linker) taskNamed(caller *child, ref, realm string, own bool) (*child, error) {
+	if realm != "" {
+		if err := checkRealmRef(realm); err != nil {
+			return nil, err
+		}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return nil, errStopping
+	}
+	holder := caller
+	if realm != "" {
+		x, err := l.realmNamedLocked(caller, realm)
+		if err != nil {
+			return nil, err
+		}
+		holder = x
+	}
+	if ref != "" {
+		for _, d := range l.realms {
+			if !d.isRealm() && d.parent == holder && d.label == ref {
+				return d, nil
+			}
+		}
+	}
+	d, ok := l.realms[ref]
+	switch {
+	case !ok || d.isRealm():
+		return nil, noTask(ref)
+	case realm != "" && d.parent != holder:
+		return nil, noTask(ref)
+	case own && !mayStop(caller, d):
+		return nil, noTask(ref)
+	case !own && !mayRead(caller, d):
+		return nil, noTask(ref)
+	}
+	return d, nil
+}
+
+// newRealm makes a realm for caller, served by callerRealm. See New.
+func (l *Linker) newRealm(ctx context.Context, caller *child, callerRealm *Realm, in newInput) (realmOutput, error) {
+	parts, err := splitName(in.Name)
+	if err != nil {
+		return realmOutput{}, err
+	}
+	// A realm that a task makes is below the realm that the task is in,
+	// and not below the task: it stays when the task ends, and every task of
+	// that realm that holds RealmService acts on it. The caller holds
+	// RealmService, as it calls New.
+	parent, ok := base(caller)
+	if !ok {
+		return realmOutput{}, noRealm(in.Name)
+	}
+	if len(parts) > 1 {
+		l.mu.Lock()
+		parent = l.byNameLocked(caller, parts[:len(parts)-1])
+		l.mu.Unlock()
+		if parent == nil {
+			return realmOutput{}, noRealm(strings.Join(parts[:len(parts)-1], "/"))
+		}
+	}
+	binds := in.Bind
+	if binds == nil {
+		binds = boundNames{}
+	}
+	// The bounds on the number of names and on the environment come first,
+	// so that a large body costs no lookup. The check of what the source
+	// holds comes next, and its one answer does not depend on the names on
+	// the left. check reads the names alone, so no answer tells a realm of a
+	// name above it.
+	if err := binds.checkCount(); err != nil {
+		return realmOutput{}, err
+	}
+	if err := checkEnv(in.Env); err != nil {
+		return realmOutput{}, err
+	}
+	if err := checkWorkdir(in.Workdir); err != nil {
+		return realmOutput{}, err
+	}
+	for _, s := range binds {
+		if !l.holds(parent, s) {
+			return realmOutput{}, errNotHeld
+		}
+	}
+	if err := binds.check(); err != nil {
+		return realmOutput{}, err
+	}
+	if err := checkRealmDepth(parent.realmPath().Depth()+1, binds.spawns()); err != nil {
+		return realmOutput{}, err
+	}
+	if err := binds.checkVolumeService(); err != nil {
+		return realmOutput{}, err
+	}
+	vols, err := parseVolumes(in.Volumes)
+	if err == nil {
+		err = l.checkSources(ctx, parent, vols)
+	}
+	if err != nil {
+		return realmOutput{}, err
+	}
+	memory, processes := in.MemoryMax, in.ProcessesMax
+	// Only a realm below the root gets the default limits. A realm below
+	// another has none of its own unless its maker names one, so that the
+	// limit of the realm above binds it.
+	if parent == nil {
+		memory = runner.MemoryLimit(memory)
+		if processes == 0 {
+			processes = defaultProcesses
+		}
+	}
+	if err := runner.CheckProcessesMax(processes); err != nil {
+		return realmOutput{}, err
+	}
+	// This runs before the Runner's check, which names a greater value.
+	if err := checkGreatest(in.MemoryMax, in.CPUMax); err != nil {
+		return realmOutput{}, err
+	}
+	if err := runner.CheckCPUMax(in.CPUMax); err != nil {
+		return realmOutput{}, err
+	}
+	src := heldOf(parent)
+	bound, err := resolve(parent, binds)
+	if err != nil {
+		// The source holds each name on the right, so this does not
+		// happen; a realm that it reached would hold nothing that it names.
+		return realmOutput{}, service.Errorf(service.Internal, "a name of the new realm cannot be resolved")
+	}
+	id := l.freeID()
+	path, err := parent.realmPath().Child(id)
+	if err != nil {
+		return realmOutput{}, err
+	}
+	if err := checkSystemNames(id, bound); err != nil {
+		return realmOutput{}, err
+	}
+	volumes, err := l.resolveVolumes(parent, vols)
+	if err != nil {
+		return realmOutput{}, err
+	}
+	images, err := resolveImages(parent, in.Images)
+	if err != nil {
+		return realmOutput{}, err
+	}
+	name := parts[len(parts)-1]
+	rec := record{ID: id, Parent: parent.name(), Name: name, Services: binds, Volumes: vols, Images: in.Images, Env: in.Env, Workdir: in.Workdir, MemoryMax: memory, ProcessesMax: processes, CPUMax: in.CPUMax, IsRealm: true}
+	c := &child{id: id, path: path, dir: filepath.Join(l.dir, id), parent: parent, rec: rec, part: name, held: newHeldSet(bound, images, volumes...), served: make(chan struct{})}
+	if _, err := l.launch(ctx, c, nil, func(ctx context.Context) error {
+		// A removal of a volume that the parent owns may have run since
+		// resolveVolumes. Now the realm is in l.launching, so a removal
+		// that comes later sees it as a holder.
+		l.mu.Lock()
+		// Each Bind stores a new held set, and src stays live, so the same
+		// pointer proves that the three resolves read src.
+		if heldOf(parent) != src {
+			l.mu.Unlock()
+			return service.Errorf(service.Unavailable, "the realm above changed during the call: call again")
+		}
+		for _, v := range volumes {
+			if parent != nil && v.Realm == parent.id && !slices.Contains(parent.rec.Owned, v.Name) {
+				l.mu.Unlock()
+				// resolveVolumes sorts by path, so vols[i] is not volumes[i].
+				source, name := v.Name, v.Name
+				for _, w := range vols {
+					if volumePath(w.Name) == v.Path {
+						source, name = w.Source, w.Name
+					}
+				}
+				return service.Errorf(service.NotFound, "the realm above holds and owns no volume %q, the source of the volume %q", source, name)
+			}
+		}
+		l.mu.Unlock()
+		return l.runner.Make(ctx, parent.realmPath(), runner.MakeInput{ID: id, Label: &name, MemoryMax: memory, ProcessesMax: processes, CPUMax: in.CPUMax})
+	}); err != nil {
+		return realmOutput{}, err
+	}
+	l.log.Info("realm made",
+		slog.String("realm", id),
+		slog.String("name", in.Name),
+		slog.String("parent", parent.name()),
+		slog.Any("names", binds.logValue()),
+		slog.Uint64("memory_max", memory),
+		slog.Uint64("processes_max", processes),
+		slog.Uint64("cpu_max", in.CPUMax))
+	return l.describeMade(ctx, caller, callerRealm, c)
+}
+
+// describeMade answers a New or a Bind whose change is in place. A description
+// that fails leaves out what it could not read, and the log says why: the
+// caller must not take the change for one that failed.
+func (l *Linker) describeMade(ctx context.Context, caller *child, callerRealm *Realm, x *child) (realmOutput, error) {
+	out, err := l.describeRealm(ctx, caller, callerRealm, x)
+	if err != nil {
+		l.log.Warn("the answer of a change lacks what could not be read", slog.String("realm", x.id), slog.Any("error", err))
+	}
+	return out, nil
+}
+
+// checkRealmDepth refuses a realm at depth whose tasks, one level below it,
+// would be below the greatest depth, or at it with names that spawn. A task
+// at runner.MaxDepth can make no realm and run no task, because each would be
+// below the greatest depth, so it must not hold the services that do. The
+// refusal is at New and at Bind. The rule reads what a task spawns.
+func checkRealmDepth(depth int, spawns bool) error {
+	switch tasks := depth + 1; {
+	case tasks > runner.MaxDepth:
+		return service.Errorf(service.InvalidArgument, "the realm would be %d levels below the root and its tasks %d, and the greatest depth is %d", depth, tasks, runner.MaxDepth)
+	case tasks == runner.MaxDepth && spawns:
+		return service.Errorf(service.InvalidArgument, "the realm would be %d levels below the root and its tasks %d, the greatest depth; it cannot hold %s or %s", depth, tasks, RealmService, TaskService)
+	}
+	return nil
+}
+
+// describeRealm answers Show of the realm x for caller, served by callerRealm.
+// When it fails, it returns with the error the answer that it has: the names
+// with no protocols when protocols fails, and no tasks when runsOf fails.
+func (l *Linker) describeRealm(ctx context.Context, caller *child, callerRealm *Realm, x *child) (realmOutput, error) {
+	l.mu.Lock()
+	b, _ := base(caller)
+	names, tos := leadsTo(x, b)
+	var tasks []*child
+	for _, d := range l.realms {
+		if !d.isRealm() && d.inRealm() == x {
+			tasks = append(tasks, d)
+		}
+	}
+	out := realmOutput{ID: x.id, Name: x.nameFrom(b), MemoryMax: x.rec.MemoryMax, ProcessesMax: x.rec.ProcessesMax, CPUMax: x.rec.CPUMax, Realms: l.realmEntriesLocked(caller, x), Volumes: shownVolumes(x, true), Images: shownImages(x.held.load()), Owned: slices.Clone(x.rec.Owned), Env: x.rec.Env, Workdir: x.rec.Workdir}
+	l.mu.Unlock()
+	out.Services = make([]nameEntry, len(names))
+	for i, name := range names {
+		out.Services[i] = nameEntry{Name: name, To: tos[i]}
+	}
+	protocols, err := callerRealm.protocols(ctx, tos)
+	if err != nil {
+		return out, err
+	}
+	for i := range out.Services {
+		out.Services[i].Protocol = protocols[i]
+	}
+	if len(tasks) > 0 {
+		runs, err := l.runsOf(ctx, x.path, false)
+		if err != nil {
+			return out, err
+		}
+		// A path sorts each task before the tasks below it.
+		slices.SortFunc(tasks, func(a, b *child) int { return strings.Compare(a.path.String(), b.path.String()) })
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		for _, d := range tasks {
+			run, ok := runOf(runs, d)
+			if !ok {
+				continue
+			}
+			e := l.taskOut(caller, d, run)
+			if p := d.parent; p != x {
+				e.Below = p.id
+			}
+			out.Tasks = append(out.Tasks, e)
+		}
+	}
+	return out, nil
+}
+
+// leadsTo returns the names of the realm x, sorted, and for each the name that
+// it leads to among the names of the base b: through each realm above x up to
+// b. A task whose base is b holds b's names, so it reads its own names and
+// none above. The caller holds l.mu.
+func leadsTo(x, b *child) (names, tos []string) {
+	names = x.rec.Services.names()
+	for _, name := range names {
+		to := x.rec.Services[name]
+		for p := x.parent; p != b && p.isRealm(); p = p.parent {
+			to = p.rec.Services[to]
+		}
+		tos = append(tos, to)
+	}
+	return names, tos
+}
+
+// listRealms answers List of RealmService for caller. With usage, each realm
+// gets the figures of its run, which the Runner reads from the realm's slice.
+func (l *Linker) listRealms(ctx context.Context, caller *child, usage bool) (realmListOutput, error) {
+	var runs map[string]runner.Task
+	if usage {
+		scope := caller.realmPath()
+		if b, ok := base(caller); ok {
+			scope = b.realmPath()
+		}
+		var err error
+		if runs, err = l.runsOf(ctx, scope, true); err != nil {
+			return realmListOutput{}, err
+		}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := realmListOutput{Realms: l.realmEntriesLocked(caller, nil)}
+	for i := range out.Realms {
+		if run, ok := runs[out.Realms[i].ID]; ok && run.State == runner.StateOpen {
+			out.Realms[i].MemoryBytes, out.Realms[i].CPUUsec = run.MemoryBytes, run.CPUUsec
+		}
+	}
+	return out, nil
+}
+
+// realmEntriesLocked returns an entry for each realm that caller acts on,
+// sorted by name: every one when top is nil, and else each one below top. The
+// caller holds l.mu.
+func (l *Linker) realmEntriesLocked(caller, top *child) []realmEntry {
+	out := []realmEntry{}
+	byRealm := map[*child]*realmEntry{}
+	b, _ := base(caller)
+	var mine []*child
+	for _, d := range l.realms {
+		if inReach(caller, d) && (top == nil || d != top && top.realmPath().Contains(d.path)) {
+			mine = append(mine, d)
+		}
+	}
+	slices.SortFunc(mine, func(x, y *child) int {
+		return strings.Compare(x.nameFrom(b)+"\x00"+x.id, y.nameFrom(b)+"\x00"+y.id)
+	})
+	for _, d := range mine {
+		names, tos := leadsTo(d, b)
+		e := realmEntry{ID: d.id, Name: d.nameFrom(b), Services: make([]nameEntry, len(names))}
+		for i := range names {
+			e.Services[i] = nameEntry{Name: names[i], To: tos[i]}
+		}
+		out = append(out, e)
+	}
+	for i, d := range mine {
+		byRealm[d] = &out[i]
+	}
+	for _, d := range l.realms {
+		if d.isRealm() {
+			continue
+		}
+		if e := byRealm[d.inRealm()]; e != nil {
+			if d.ended {
+				e.TasksEnded++
+			} else {
+				e.TasksRunning++
+			}
+		}
+	}
+	return out
+}
+
+// showRealm answers Show of RealmService: of the realm that ref names, or of
+// caller's own realm when ref is "".
+func (l *Linker) showRealm(ctx context.Context, caller *child, callerRealm *Realm, ref string, usage bool) (realmOutput, error) {
+	if ref != "" {
+		x, err := l.realmNamed(caller, ref)
+		if err != nil {
+			return realmOutput{}, err
+		}
+		out, err := l.describeRealm(ctx, caller, callerRealm, x)
+		if err != nil || !usage {
+			return out, err
+		}
+		getCtx, cancel := context.WithTimeout(ctx, l.callTimeout)
+		defer cancel()
+		run, err := l.runner.Get(getCtx, x.path, x.id, true)
+		switch {
+		case isNotFound(err):
+		case err != nil:
+			return realmOutput{}, err
+		case run.State == runner.StateOpen:
+			out.MemoryBytes, out.CPUUsec = run.MemoryBytes, run.CPUUsec
+		}
+		return out, nil
+	}
+	names, images, err := callerRealm.holds()
+	if err != nil {
+		return realmOutput{}, service.Errorf(service.Unavailable, "%s", err.Error())
+	}
+	protocols, err := callerRealm.protocols(ctx, names)
+	if err != nil {
+		return realmOutput{}, err
+	}
+	out := realmOutput{Services: make([]nameEntry, len(names))}
+	for i, name := range names {
+		out.Services[i] = nameEntry{Name: name, Protocol: protocols[i]}
+	}
+	if out.Volumes, err = l.volumesOf(ctx, caller); err != nil {
+		return realmOutput{}, err
+	}
+	out.Images = images
+	if caller != nil {
+		s := l.selfOf(caller)
+		out.Name, out.Task, out.MemoryMax, out.ProcessesMax, out.CPUMax, out.Owned = s.Name, s.Task, s.MemoryMax, s.ProcessesMax, s.CPUMax, s.Owned
+	}
+	return out, nil
+}
+
+// selfOf says where the task c is: the realm that it runs in, its id, and the
+// limits that bind it.
+func (l *Linker) selfOf(c *child) selfInfo {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s := selfInfo{Task: c.id}
+	if r := c.inRealm(); r != nil {
+		s.Name = r.fullName()
+		s.Owned = r.rec.Owned // setOwnedLocked replaces the slice and never changes it.
+	}
+	s.CPUMax = cpuBound(c)
+	for d := c; d != nil; d = d.parent {
+		// A task has no limit of its own: the realms above it hold them.
+		memory := d.rec.MemoryMax
+		if memory > 0 && (s.MemoryMax == 0 || memory < s.MemoryMax) {
+			s.MemoryMax = memory
+		}
+		if p := d.rec.ProcessesMax; p > 0 && (s.ProcessesMax == 0 || p < s.ProcessesMax) {
+			s.ProcessesMax = p
+		}
+	}
+	return s
+}
+
+// cpuBound returns the bound on CPU that binds c: the least nonzero CPUMax of
+// c and the realms above it, or 0 when none has one. The caller holds mu.
+func cpuBound(c *child) uint64 {
+	var least uint64
+	for d := c; d != nil; d = d.parent {
+		if n := d.rec.CPUMax; n > 0 && (least == 0 || n < least) {
+			least = n
+		}
+	}
+	return least
+}
+
+// removeRealm removes a realm that caller made, with everything below it. See
+// Remove of RealmService.
+func (l *Linker) removeRealm(ctx context.Context, caller *child, ref string) (removeOutput, error) {
+	x, err := l.realmNamed(caller, ref)
+	if err != nil {
+		return removeOutput{}, err
+	}
+	// The removal must be recorded before the call can answer anything but
+	// a refusal: a removal that a restart forgets would let the next Linker
+	// serve the realm's tasks again.
+	job, err := l.beginClose(x, "removed by "+caller.name(), nil, true)
+	if err != nil {
+		return removeOutput{}, err
+	}
+	if job == nil {
+		return removeOutput{}, noRealm(ref)
+	}
+	out := removeOutput{TasksStopped: job.stopped, TasksRemoved: job.removed, Realms: job.realms}
+	// The call is the client's, so it carries a scope of the client's.
+	out.Done = l.removeNow(ctx, job, scopeOf(caller, x)) == nil
+	return out, nil
+}
+
+// spawn starts a task for caller. See Spawn.
+func (l *Linker) spawn(ctx context.Context, caller *child, in runInput) (spawnOutput, error) {
+	c, err := l.runWith(ctx, caller, in, l.runner.Start)
+	if err != nil {
+		return spawnOutput{}, err
+	}
+	return spawnOutput{ID: c.id}, nil
+}
+
+// runWith checks in, draws the task's child and launches it, and returns the
+// child. The task's start is begin: the Runner's Start, which Spawn calls, or its
+// StartForeground, which Run calls. A begin that answers not_found is called
+// once more after ensure.
+func (l *Linker) runWith(ctx context.Context, caller *child, in runInput, begin func(context.Context, service.RealmPath, runner.StartInput) error) (*child, error) {
+	if in.Image == "" {
+		return nil, service.Errorf(service.InvalidArgument, "a task needs an image")
+	}
+	if in.Label != "" && !validNamePart(in.Label) {
+		return nil, service.Errorf(service.InvalidArgument, "%q is not a label: a lower-case letter, then lower-case letters, digits or \"-\", at most %d bytes", in.Label, maxNamePart)
+	}
+	if err := checkWorkdir(in.Workdir); err != nil {
+		return nil, err
+	}
+	holder := caller
+	switch {
+	case in.Realm != "":
+		x, err := l.realmNamed(caller, in.Realm)
+		if err != nil {
+			return nil, err
+		}
+		holder = x
+	case caller == nil:
+		return nil, service.Errorf(service.InvalidArgument, "on the host, realm is required")
+	}
+	depth := holder.realmPath().Depth() + 1
+	switch {
+	case depth > runner.MaxDepth:
+		return nil, service.Errorf(service.InvalidArgument, "the task would be %d levels below the root, and the greatest depth is %d", depth, runner.MaxDepth)
+	case holder == caller && depth == runner.MaxDepth:
+		// The caller holds TaskService to call Run or Spawn, and a task with no
+		// realm named holds the caller's names.
+		return nil, service.Errorf(service.InvalidArgument, "the task would be %d levels below the root, the greatest depth, and hold %s", depth, TaskService)
+	}
+	// A word leads to a full name through the realm that the task runs in:
+	// holder, or the realm of the caller, which the caller's task shares.
+	images := holder.held.load().images
+	full, ok := images[in.Image]
+	if !ok {
+		list := "none"
+		if len(images) > 0 {
+			list = strings.Join(slices.Sorted(maps.Keys(images)), ", ")
+		}
+		if !validNamePart(in.Image) {
+			quoted := fmt.Sprintf("%q", in.Image)
+			if len(in.Image) > maxQuotedImage {
+				cut := maxQuotedImage
+				for !utf8.RuneStart(in.Image[cut]) {
+					cut--
+				}
+				quoted = fmt.Sprintf("%q (cut to its first %d bytes)", in.Image[:cut], maxQuotedImage)
+			}
+			return nil, service.Errorf(service.InvalidArgument, "%s is no word of the realm's images: a task runs an image by the realm's word; its images: %s", quoted, list)
+		}
+		return nil, service.Errorf(service.NotFound, "the realm holds no image %s; its images: %s", in.Image, list)
+	}
+	word := in.Image
+	in.Image = full
+	id := l.freeID()
+	path, err := holder.realmPath().Child(id)
+	if err != nil {
+		return nil, err
+	}
+	var label *string
+	if in.Label != "" {
+		label = &in.Label
+	}
+	// The task has the environment of the realm that it is in: holder, or
+	// for a task that a task runs with no realm named, the realm of that
+	// task. It has the realm's working directory when it gives none. The
+	// record holds what the caller gave, before the merge. x is always a
+	// realm, so x.rec is a realm's record, and a task's recorded Env and
+	// Workdir reach no task that it runs.
+	x := holder
+	if !x.isRealm() {
+		x = x.inRealm()
+	}
+	own := record{Args: in.Args, Env: in.Env, Workdir: in.Workdir}
+	l.mu.Lock()
+	env := taskEnv(x, in.Env)
+	trace, traceBy := taskTrace(ctx, env)
+	life, below := lifeIn(trace)
+	in.Env = tracedEnv(env, below)
+	cpuMax := cpuBound(holder)
+	if in.Workdir == "" && x != nil {
+		in.Workdir = x.rec.Workdir
+	}
+	l.mu.Unlock()
+	rec := record{ID: id, Parent: holder.name(), Label: label, Image: in.Image, Word: word, Args: own.Args, Env: own.Env, Workdir: own.Workdir, Inherits: true, StartedAt: time.Now(), Trace: trace, TraceBy: traceBy, Span: life}
+	c := &child{id: id, path: path, dir: filepath.Join(l.dir, id), parent: holder, rec: rec, label: in.Label, held: holder.held, served: make(chan struct{})}
+	realm, err := l.realmOf(c, id, path, c.held)
+	if err != nil {
+		return nil, err
+	}
+	early, err := l.launch(ctx, c, realm, func(ctx context.Context) error {
+		// The Runner places the task directly below the realm that it
+		// runs in, and derives its one mount, the realm directory, from
+		// the id.
+		start := runner.StartInput{ID: id, Image: in.Image, Args: in.Args, Env: in.Env, Workdir: in.Workdir, Label: label, CPUMax: cpuMax, Volumes: c.held.load().volumes}
+		err := begin(ctx, holder.realmPath(), start)
+		if isNotFound(err) {
+			// The Linker holds each realm and task on the path live, as
+			// launch checked, and the Runner does not: a slice went
+			// within the boot, as at a stop of the slices by hand, or a
+			// make failed at the restore. ensure makes each realm of the
+			// path again, and the Start is tried once more.
+			l.log.Warn("the Runner does not hold the path of a new task live; the Linker makes its realms again and tries again", slog.String("realm", id), slog.String("parent", holder.name()), slog.Any("error", err))
+			if err = l.ensure(ctx, holder); err == nil {
+				err = begin(ctx, holder.realmPath(), start)
+			}
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	l.log.Info("task started",
+		slog.String("realm", id),
+		labelAttr(label),
+		slog.String("parent", holder.name()),
+		slog.String("image", in.Image))
+	if early != nil {
+		l.endLater(c, "the task "+early.State, early)
+	}
+	return c, nil
+}
+
+// runsOf returns the Runner's tasks in scope, by id.
+func (l *Linker) runsOf(ctx context.Context, scope service.RealmPath, usage bool) (map[string]runner.Task, error) {
+	listCtx, cancel := context.WithTimeout(ctx, l.callTimeout)
+	defer cancel()
+	runs, err := l.runner.List(listCtx, scope, usage)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]runner.Task, len(runs))
+	for _, r := range runs {
+		byID[r.ID] = r
+	}
+	return byID, nil
+}
+
+// taskOut is the answer about the task c, as the Runner gives it in run, for
+// caller.
+func (l *Linker) taskOut(caller *child, c *child, run runner.Task) taskOutput {
+	out := taskOutput{ID: c.id, Label: c.label, Image: c.rec.Image, Word: c.rec.Word, State: run.State, ExitCode: run.ExitCode, Reason: run.Reason, OutputKept: run.OutputKept, OutputDropped: run.OutputDropped}
+	out.StartedAt = c.rec.StartedAt
+	if run.State == runner.StateRunning {
+		out.MemoryBytes, out.CPUUsec = run.MemoryBytes, run.CPUUsec
+	}
+	if tp, ok := service.ParseTraceParent([]string{c.rec.Trace}); ok {
+		out.TraceID = tp.TraceID
+	}
+	if runner.Ended(run.State) {
+		out.EndedAt = c.rec.EndedAt
+	}
+	if r := c.inRealm(); inReach(caller, r) {
+		b, _ := base(caller)
+		out.Realm = r.nameFrom(b)
+	}
+	return out
+}
+
+// listTasks answers List of TaskService for caller.
+func (l *Linker) listTasks(ctx context.Context, caller *child, ref string, usage bool) (taskListOutput, error) {
+	top := caller
+	// Without a realm, the list reads the realm that caller is in, which
+	// holds every task that caller reads, and keeps those that it reads except
+	// caller itself.
+	scope := caller.realmPath()
+	if b, ok := base(caller); ok {
+		scope = b.realmPath()
+	}
+	if ref != "" {
+		x, err := l.realmNamed(caller, ref)
+		if err != nil {
+			return taskListOutput{}, err
+		}
+		top, scope = x, x.path
+	}
+	runs, err := l.runsOf(ctx, scope, usage)
+	if err != nil {
+		return taskListOutput{}, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var tasks []*child
+	for _, d := range l.realms {
+		switch {
+		case d.isRealm() || d == top || !mayRead(caller, d):
+		case ref == "" || top.realmPath().Contains(d.path):
+			tasks = append(tasks, d)
+		}
+	}
+	// A path sorts each task before the tasks below it.
+	slices.SortFunc(tasks, func(a, b *child) int { return strings.Compare(a.path.String(), b.path.String()) })
+	out := taskListOutput{Tasks: []taskOutput{}}
+	for _, d := range tasks {
+		run, ok := runOf(runs, d)
+		if !ok {
+			continue
+		}
+		e := l.taskOut(caller, d, run)
+		for p := d.parent; p != nil && p != top; p = p.parent {
+			if !p.isRealm() {
+				e.Below = p.id
+				break
+			}
+		}
+		out.Tasks = append(out.Tasks, e)
+	}
+	return out, nil
+}
+
+// showTask answers Show of TaskService for caller.
+func (l *Linker) showTask(ctx context.Context, caller *child, ref, realm string, usage bool) (taskOutput, error) {
+	c, err := l.taskNamed(caller, ref, realm, false)
+	if err != nil {
+		return taskOutput{}, err
+	}
+	run, err := l.getTask(ctx, scopeOf(caller, c), c, usage)
+	if err != nil {
+		return taskOutput{}, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := l.taskOut(caller, c, run)
+	out.Args, out.Env, out.Workdir = c.rec.Args, c.rec.Env, c.rec.Workdir
+	return out, nil
+}
+
+// runOf returns the task d as runs, a listing of the Runner, gives it, or
+// lostRun when d ended and runs does not hold it. ok is false for a task that
+// has not ended and that runs does not hold, as one whose Start was in flight
+// at the listing. The caller holds l.mu.
+func runOf(runs map[string]runner.Task, d *child) (runner.Task, bool) {
+	if run, ok := runs[d.id]; ok {
+		return run, true
+	}
+	return lostRun(d.id), d.ended
+}
+
+// getTask returns the Runner's task c in scope, or lostRun when c ended and
+// the Runner no longer holds it. A task that a removal took answers
+// noTask.
+func (l *Linker) getTask(ctx context.Context, scope service.RealmPath, c *child, usage bool) (runner.Task, error) {
+	run, err := l.getRun(ctx, scope, c.id, usage)
+	if isNotFound(err) {
+		l.mu.Lock()
+		lost := c.ended && !c.closing
+		l.mu.Unlock()
+		if lost {
+			return lostRun(c.id), nil
+		}
+	}
+	return run, err
+}
+
+// getRun returns the Runner's task id in scope. A task that the Runner no
+// longer holds answers noTask.
+func (l *Linker) getRun(ctx context.Context, scope service.RealmPath, id string, usage bool) (runner.Task, error) {
+	getCtx, cancel := context.WithTimeout(ctx, l.callTimeout)
+	defer cancel()
+	run, err := l.runner.Get(getCtx, scope, id, usage)
+	if isNotFound(err) {
+		return runner.Task{}, noTask(id)
+	}
+	return run, err
+}
+
+// waitTask answers Wait of TaskService for caller. It reads the task, and
+// while it has not ended, it holds the Runner's Wait in a scope of caller's
+// that holds the task, for the time that is left, and reads the task again
+// after each answer.
+func (l *Linker) waitTask(ctx context.Context, caller *child, in waitInput) (taskOutput, error) {
+	if in.TimeoutSeconds < 0 || in.TimeoutSeconds > runner.MaxWaitSeconds {
+		return taskOutput{}, service.Errorf(service.InvalidArgument, "timeout_seconds is %d, and it must be from 0 to %d", in.TimeoutSeconds, runner.MaxWaitSeconds)
+	}
+	c, err := l.taskNamed(caller, in.Task, in.Realm, false)
+	if err != nil {
+		return taskOutput{}, err
+	}
+	deadline := time.Now().Add(time.Duration(in.TimeoutSeconds) * time.Second)
+	scope := scopeOf(caller, c)
+	cursor := ""
+	if in.TimeoutSeconds > 0 {
+		// The cursor comes before the read, so that an end after the read
+		// is an event after the cursor.
+		first, err := l.runner.Wait(ctx, scope, "", 0)
+		if err != nil {
+			return taskOutput{}, err
+		}
+		cursor = first.Cursor
+	}
+	for {
+		run, err := l.getTask(ctx, scope, c, false)
+		if err != nil {
+			return taskOutput{}, err
+		}
+		left := time.Until(deadline)
+		if runner.Ended(run.State) || left <= 0 {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			return l.taskOut(caller, c, run), nil
+		}
+		hold := int((left + time.Second - 1) / time.Second)
+		waitCtx, cancel := context.WithTimeout(ctx, time.Duration(hold)*time.Second+l.callTimeout)
+		out, err := l.runner.Wait(waitCtx, scope, cursor, hold)
+		cancel()
+		if err != nil {
+			return taskOutput{}, err
+		}
+		cursor = out.Cursor
+	}
+}
+
+// maxOutputBody bounds the body of a call of Output, which is a small JSON
+// object.
+const maxOutputBody = 64 << 10
+
+// output returns the handler of Output of TaskService for caller: it finds the
+// task, and passes the Runner's answer through as it arrives, in a scope of
+// caller's that holds the task.
+func (l *Linker) output(caller *child) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(io.LimitReader(r.Body, maxOutputBody+1))
+		if err != nil || len(body) > maxOutputBody {
+			service.WriteError(w, service.Errorf(service.InvalidArgument, "the body cannot be read: it is one JSON object, such as {\"task\":\"p07dq4ze\"}"))
+			return
+		}
+		if len(bytes.TrimSpace(body)) == 0 {
+			body = []byte("{}")
+		}
+		var in struct {
+			taskInput
+			From   int64           `json:"from"`
+			Lines  int64           `json:"lines"`
+			Follow bool            `json:"follow"`
+			Stream json.RawMessage `json:"stream"`
+		}
+		if err := service.Decode(body, &in); err != nil || in.Task == "" {
+			service.WriteError(w, service.Errorf(service.InvalidArgument, "the body is one JSON object with the member task, and perhaps realm, stream, follow, from and lines, such as {\"task\":\"p07dq4ze\"}"))
+			return
+		}
+		if in.From < 0 {
+			// The Runner checks it too, but a lost task never reaches the Runner.
+			service.WriteError(w, service.Errorf(service.InvalidArgument, "from is %d, and it is a count of bytes, 0 or more", in.From))
+			return
+		}
+		if in.Lines < 0 {
+			// The Runner checks it too, but a lost task never reaches the Runner.
+			service.WriteError(w, service.Errorf(service.InvalidArgument, "lines is %d, and it is a count of lines, 0 or more", in.Lines))
+			return
+		}
+		// The Runner checks it too, but a lost task never reaches the Runner.
+		stream, err := runner.ParseStream(in.Stream)
+		if err != nil {
+			service.WriteError(w, err)
+			return
+		}
+		c, err := l.taskNamed(caller, in.Task, in.Realm, false)
+		if err != nil {
+			service.WriteError(w, err)
+			return
+		}
+		l.mu.Lock()
+		ended := c.ended
+		l.mu.Unlock()
+		if ended {
+			// What a lost task printed is gone with its unit: the answer
+			// is empty, and it gives no count of dropped bytes.
+			if run, err := l.getTask(r.Context(), scopeOf(caller, c), c, false); err == nil && run.Reason == reasonLost {
+				w.Header().Set("Content-Type", "application/octet-stream")
+				w.Header().Set("Content-Length", "0")
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+		}
+		ask, _ := json.Marshal(struct {
+			ID     string `json:"id"`
+			From   int64  `json:"from,omitempty"`
+			Lines  int64  `json:"lines,omitempty"`
+			Follow bool   `json:"follow,omitempty"`
+			Stream string `json:"stream"`
+		}{c.id, in.From, in.Lines, in.Follow, stream})
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, "http://"+upstreamHost+"/"+runner.ReadService+"/Output", bytes.NewReader(ask))
+		if err != nil {
+			service.WriteError(w, err)
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(service.ScopeHeader, scopeOf(caller, c).String())
+		l.read.ServeHTTP(w, req)
+	})
+}
+
+// maxRunBody bounds the first line of the body of a call of Run, as
+// service.Typed bounds the body of Spawn.
+const maxRunBody = 1 << 20
+
+// runCheck is the check of the body of Spawn, which Run applies to its
+// body too, so that the two refuse the same bodies.
+var runCheck = func() *jsonschema.Resolved {
+	check, err := service.SchemaFor[runInput]().Resolve(nil)
+	if err != nil {
+		panic(fmt.Sprintf("linker: the schema of runInput: %v", err))
+	}
+	return check
+}()
+
+// run returns the handler of Run of TaskService for caller. See Run.
+func (l *Linker) run(caller *child) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 {
+			service.WriteError(w, service.Errorf(service.InvalidArgument, "Run takes HTTP/2 by prior knowledge alone: its body and its answer overlap; Spawn takes the same object as JSON on HTTP/1.1, starts the task, and answers with its id"))
+			return
+		}
+		rc := http.NewResponseController(w)
+		br := bufio.NewReader(r.Body)
+		body, err := readFirstLine(br, maxRunBody)
+		if err != nil {
+			service.WriteError(w, service.Errorf(service.InvalidArgument, "the body cannot be read: its first line is the object that Spawn takes"))
+			return
+		}
+		// Decode alone takes a null for a member that Spawn's schema refuses.
+		var instance any
+		if err := json.Unmarshal(body, &instance); err != nil {
+			service.WriteError(w, service.Errorf(service.InvalidArgument, "the first line of the body does not fit the input of Spawn: %v", err))
+			return
+		}
+		if err := runCheck.Validate(instance); err != nil {
+			service.WriteError(w, service.Errorf(service.InvalidArgument, "the first line of the body does not fit the input of Spawn: %v", err))
+			return
+		}
+		var in runInput
+		if err := service.Decode(body, &in); err != nil {
+			service.WriteError(w, err)
+			return
+		}
+		// The request to the Runner reads the caller's body through input.
+		// The handler returns only after that read has stopped.
+		input := &inputGate{src: br}
+		ctx, cancel := context.WithCancel(r.Context())
+		defer func() {
+			cancel()
+			input.stop()
+			// A read of the caller's body that waits ends by a deadline
+			// in the past.
+			rc.SetReadDeadline(time.Unix(1, 0))
+			input.wait()
+		}()
+		var out io.ReadCloser
+		c, err := l.runWith(ctx, caller, in, func(ctx context.Context, scope service.RealmPath, start runner.StartInput) error {
+			var err error
+			out, err = l.runner.StartForeground(ctx, scope, start, input)
+			return err
+		})
+		if err != nil {
+			if out != nil {
+				out.Close()
+			}
+			service.WriteError(w, err)
+			return
+		}
+		defer out.Close()
+		// The watch of the task writes c.rec under l.mu when the task ends.
+		l.mu.Lock()
+		scope := scopeOf(caller, c)
+		l.mu.Unlock()
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set(TaskHeader, c.id)
+		w.WriteHeader(http.StatusOK)
+		rc.Flush()
+		// ended is true when the task has ended: it exited, failed or was stopped, so that a Stop would add nothing.
+		ended := false
+		defer func() {
+			if !ended {
+				// The call is over, so the stop has a context of its own.
+				l.stopChild(context.WithoutCancel(r.Context()), c, scope, "its caller went")
+			}
+		}()
+		if err := relay(w, out); err != nil {
+			panic(http.ErrAbortHandler)
+		}
+		// The Runner's answer ended in order: the task ended. Its state is
+		// the last frame, as Wait gives it.
+		run, err := l.getTask(r.Context(), scope, c, false)
+		if err == nil && runner.Ended(run.State) {
+			// The task ended already: a Stop would add nothing.
+			ended = true
+			l.mu.Lock()
+			status, err := json.Marshal(l.taskOut(caller, c, run))
+			l.mu.Unlock()
+			if err == nil {
+				err = service.WriteFrame(w, service.FrameStatus, status)
+			}
+			if err != nil {
+				panic(http.ErrAbortHandler)
+			}
+		} else {
+			if err == nil {
+				err = service.Errorf(service.Internal, "the Runner's answer ended while task %s had not", c.id)
+			}
+			if service.WriteErrorFrame(w, err) != nil {
+				panic(http.ErrAbortHandler)
+			}
+		}
+		if err := rc.Flush(); err != nil {
+			panic(http.ErrAbortHandler)
+		}
+	})
+}
+
+// readFirstLine reads the bytes of br up to the first newline, or up to the
+// end of the body, and fails when they are more than max.
+func readFirstLine(br *bufio.Reader, max int) ([]byte, error) {
+	var line []byte
+	for {
+		b, err := br.ReadByte()
+		switch {
+		case err == io.EOF:
+			return line, nil
+		case err != nil:
+			return nil, err
+		case b == '\n':
+			return line, nil
+		case len(line) == max:
+			return nil, errors.New("the line is too long")
+		}
+		line = append(line, b)
+	}
+}
+
+// inputGate is the caller's body as the request to the Runner reads it. stop
+// ends every Read from now on, and wait returns when no Read is in progress.
+type inputGate struct {
+	src io.Reader
+
+	mu      sync.Mutex
+	reading sync.WaitGroup
+	stopped bool
+}
+
+var errInputStopped = errors.New("the call ended")
+
+func (g *inputGate) Read(p []byte) (int, error) {
+	g.mu.Lock()
+	if g.stopped {
+		g.mu.Unlock()
+		return 0, errInputStopped
+	}
+	g.reading.Add(1)
+	g.mu.Unlock()
+	defer g.reading.Done()
+	return g.src.Read(p)
+}
+
+func (g *inputGate) stop() {
+	g.mu.Lock()
+	g.stopped = true
+	g.mu.Unlock()
+}
+
+func (g *inputGate) wait() { g.reading.Wait() }
+
+// stopTask answers Stop of TaskService for caller.
+func (l *Linker) stopTask(ctx context.Context, caller *child, ref, realm string) (stopOutput, error) {
+	c, err := l.taskNamed(caller, ref, realm, true)
+	if err != nil {
+		return stopOutput{}, err
+	}
+	// The call is the client's, so it carries a scope of the client's.
+	done, err := l.stopChild(ctx, c, scopeOf(caller, c), "stopped by "+caller.name())
+	return stopOutput{Done: done}, err
+}
+
+// stopChild ends the task c for reason, and has the Runner stop it in scope. It
+// reports whether the stop landed. When it did not, the Linker tries again in
+// the background.
+func (l *Linker) stopChild(ctx context.Context, c *child, scope service.RealmPath, reason string) (bool, error) {
+	job, err := l.endTask(c, reason, nil, true)
+	if err != nil {
+		return false, err
+	}
+	if job == nil {
+		// The task ended already, or a stop of it began: the Runner says
+		// whether every end landed.
+		job = &stopJob{c: c}
+	}
+	done, err := l.tryStopTask(ctx, job, scope)
+	if !done {
+		if err != nil {
+			l.log.Warn("the Runner did not stop a task; the Linker tries again", slog.String("realm", c.id), slog.Any("error", err))
+		}
+		l.mu.Lock()
+		pending := len(job.pending) > 0
+		l.mu.Unlock()
+		if pending {
+			l.retryStop(job, 1)
+		}
+	}
+	return done, nil
+}
+
+// removeTask answers Remove of TaskService for caller.
+func (l *Linker) removeTask(ctx context.Context, caller *child, ref, realm string) error {
+	c, err := l.taskNamed(caller, ref, realm, true)
+	if err != nil {
+		return err
+	}
+	// The Runner's state decides, as it decides Wait: the watch can learn an
+	// end after Wait gives it. A stop that has not landed leaves the task running there.
+	live := false
+	// end is the end that the span of the task's life states, when the
+	// Linker has not seen the task end: the watch's event can come after
+	// this call, and then finds the task gone. Do not let the span say
+	// removed there: the task ended before, and the Runner says how.
+	end := lostRun(c.id)
+	run, err := l.getRun(ctx, scopeOf(caller, c), c.id, false)
+	switch {
+	case isNotFound(err):
+		// The Runner holds nothing of it, and the removal lands.
+	case err != nil:
+		return err
+	default:
+		live = !runner.Ended(run.State)
+		end = run
+	}
+	if live {
+		return service.Errorf(service.InvalidArgument, "task %s has not ended", ref)
+	}
+	job, err := l.beginCloseAs(c, "removed by "+caller.name(), nil, true, &end)
+	if err != nil {
+		return err
+	}
+	if job == nil {
+		return noTask(ref)
+	}
+	if err := l.removeNow(ctx, job, scopeOf(caller, c)); err != nil {
+		return service.Errorf(service.Unavailable, "the removal of task %s is recorded and has not landed", ref)
+	}
+	return nil
+}

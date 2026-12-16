@@ -1,0 +1,497 @@
+//go:build cgo
+
+package telemetry
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"sealab/internal/service"
+	"sealab/internal/telemetry/readapi"
+)
+
+// ReadProtocol is what the read service speaks.
+const ReadProtocol = readapi.Protocol
+
+// aliveEvery is the interval at which a follow with nothing to give writes a
+// line. It is far below the stillness for which the Linker ends a call.
+var aliveEvery = time.Minute
+
+// followAtOnce is the count of the exports that Follow reads in one step.
+const followAtOnce = 64
+
+// usageAtOnce is the most rows of one answer of Usage.
+var usageAtOnce = 1000
+
+// betweenReads runs between the two reads of one step of Follow: the read
+// of which exports come next, and the read of each one. A test removes an
+// export there.
+var betweenReads = func(int) {}
+
+// traceAtOnce is the most spans of one answer of Trace.
+var traceAtOnce = 1000
+
+// The inputs and the answers of Usage and of Trace are in readapi, for a
+// reader that holds no store.
+type (
+	UsageInput  = readapi.UsageInput
+	UsageOutput = readapi.UsageOutput
+	UsageRow    = readapi.UsageRow
+	TraceInput  = readapi.TraceInput
+	TraceOutput = readapi.TraceOutput
+	Span        = readapi.Span
+	Link        = readapi.Link
+)
+
+// followInput is the body of Follow.
+type followInput struct {
+	Path    string   `json:"path,omitempty"`
+	Signals []string `json:"signals,omitempty"`
+	Cursor  string   `json:"cursor,omitempty"`
+}
+
+// ReadServices returns the read service, or none when the configuration
+// names none.
+func (s *Service) ReadServices() []service.Service {
+	if s.readName == "" {
+		return nil
+	}
+	return []service.Service{{
+		Name:     s.readName,
+		Protocol: ReadProtocol,
+		Description: "Reads the telemetry that the tasks of the caller's realm and of the realms below it sent. " +
+			"A caller reads its own path and what is below it, and nothing else: each path in a question and in an answer is below the caller's own, so / is the caller. " +
+			"A task's own path has nothing below it, so a task reads what it sent itself. " +
+			"The service keeps the exports up to a bound and removes the oldest first, and keeps the model calls and the spans that it read out of them up to a bound of their own, above which the rows of the exports that it took first go.",
+		Endpoints: []service.Endpoint{
+			{
+				Name: "Usage",
+				Description: "Returns what a path and the paths below it spent on model calls: for each path and model the count of the calls, the tokens by kind, and the times of the first and the last call. " +
+					"It gives no cost. " +
+					"It sums the facts of the Linker's spans of the speaker system, which an inference service stated of its call: gen_ai.response.model and the four keys gen_ai.usage.input_tokens, gen_ai.usage.cache_read.input_tokens, gen_ai.usage.cache_write.input_tokens and gen_ai.usage.output_tokens. A span that states one of them is one call, also when it comes twice. A span of a task, a record of a harness such as the event api_request of Claude Code, and a call that stated no fact are in no sum. " +
+					"A count is stated when it is a whole number from 0 to 2^40, and else it is not stated. input_tokens is the input less the cache read and the cache write that the call stated, and at least 0. " +
+					"uncounted_calls holds the calls of the row that state no count of the input or of the output, and calls holds them too; the cache kinds are not in it, because a provider may state none. " +
+					"A call stays in the sums when the service no longer keeps its export, until its row goes under the bound of the rows: rows_after then says the time of the latest export whose rows went, and a call of an export that the service took up to it can be gone. " +
+					"A later part counts without the calls whose rows went after the first part. " +
+					"An answer has at most 1000 rows; an answer with more to give has the member more, and Usage with the same input and that value as after gives the next rows. " +
+					"invalid_argument: the path is no path, since or until is no time in RFC 3339, or after is no value of more.",
+				Examples: []service.Example{{
+					Input:  `{"path":"/k3v9x2ma","since":"2026-12-14T00:00:00Z"}`,
+					Output: `{"rows":[{"path":"/k3v9x2ma/p07dq4ze","model":"claude-sonnet-5-5","calls":5,"input_tokens":10,"output_tokens":244,"cache_read_tokens":81587,"cache_write_tokens":1219,"uncounted_calls":0,"first":"2026-12-14T12:00:00Z","last":"2026-12-14T12:00:14Z"}],"cursor":"28"}`,
+				}},
+				Call: service.Typed(s.usage),
+			},
+			{
+				Name: "Trace",
+				Description: "Returns the spans of one trace that the caller can read: for each span the path that sent it, its id, its parent's id, its name, its start, its duration, whether it states an error, the ids of each span that it links to, and for a span of the system's who chose its trace. " +
+					"It gives the facts of a span of the speaker system, which the Linker wrote on its span of a call, and no other attribute and no event of a span; of a link it gives the ids alone. Follow gives the export that holds the rest, while the service keeps it. " +
+					"A span keeps its first 16 facts that follow the rules of the facts of a call; a span of a task, and the span of a task's life, have none. " +
+					"A span keeps its first 16 links with valid ids; a link with other ids is dropped, and the links after the sixteenth are dropped, with no mark. " +
+					"A span of a task's life is open, with no duration, from the Linker's record of the task's start until the span comes with its end, and for good when it never comes. " +
+					"A span stays in the answer when the service no longer keeps its export, until its row goes under the bound of the rows: rows_after then says the time of the latest export whose rows went, and a span of an export that the service took up to it can be gone; a span that came twice goes with its first export. " +
+					"An open span is a row as another: when it goes, the answer lacks the span of the task's life until it comes with its end, and the task's spans name a parent that the answer does not hold. " +
+					"A span is in a trace when its ids are 32 and 16 hexadecimal digits; a span that a sender gave twice is one span. " +
+					"A sender chooses its ids, so two paths can state one span_id, and so can a task and the system in one path: a span is one by its path, its speaker and its span_id together. " +
+					"A span with the speaker task is the word of a program of that path, in each field. " +
+					"A span with the speaker system, of a path below the root of the host, is the Linker's span of a call that the path made. " +
+					"The Linker states its path, the service in its name, its start, its duration, its span_id and its error, which is true when the answer was 500 or above, the Linker's own included, or the call was cut. " +
+					"The caller of the call chose the endpoint in its name, and a span with no error can be a call that was refused. " +
+					"trace_by says who chose the trace of such a span: linker when the Linker started the trace, client when a call chose it with a traceparent that names another trace than that of its task, and maker when a maker chose it in the TRACEPARENT of a task's environment. " +
+					"The word goes down with the trace: a task has the word of the call that started it, so linker stands only where no client and no maker above chose the trace. " +
+					"A trace that a client or a maker chose is a claim, and can be the trace of another path. " +
+					"The word says nothing of the parent. A call that brings a traceparent chooses its parent, also in the trace of its own task, where it keeps the word of that task. " +
+					"So tasks that share a trace, such as a task and the tasks that it started, can each put a span with linker below a span of another path in that trace. A span does not say whether its call brought a traceparent, so a reader cannot tell a parent that the caller chose from one that the Linker states. " +
+					"At the root of the host, a span with the speaker system is the Linker's span of a Run or a Spawn from the host's socket, or the word of a caller of that socket. " +
+					"A trace of which the caller can read no span gives an empty list, as a trace that the service does not know does. " +
+					"The spans come in the order of their starts, at most 1000 in one answer; an answer with more to give has a cursor. " +
+					"The trace of a task is the trace of the call that started it, or the trace that the task's environment names in TRACEPARENT: Show of the task gives its id. A call of the task that brings no trace context of its own is in that trace. " +
+					"A span with the name sealab.task and the speaker system, of a path below the root, is the span of a task's life, for the task of that path, which the Linker states when the task ends: its start, its end as the Linker learned it, and an error when the task failed or was lost. " +
+					"Before that, from the Linker's record of the task's start, the answer holds the same span open, with open true and no duration, so a task that runs is in its trace. " +
+					"It is below the Linker's span of the Run or Spawn that started the task, which has the path of the caller, or below the span that a maker named in the TRACEPARENT of the task's environment. The task's calls with no trace context of their own are below it. A span below it names a parent that this answer does not hold only when the Linker's record of the start was lost, or the task started while the host had no telemetry service. " +
+					"invalid_argument: trace_id is no 32 hexadecimal digits or is all zeros, the path is no path, or the cursor is none of this endpoint.",
+				Examples: []service.Example{{
+					Input:  `{"trace_id":"4bf92f3577b34da6a3ce929d0e0e4736"}`,
+					Output: `{"spans":[{"speaker":"task","path":"/k3v9x2ma/p07dq4ze","span_id":"00f067aa0ba902b7","name":"claude_code.interaction","start":"2026-12-14T12:00:00Z","duration_ns":5000000000},{"speaker":"task","path":"/k3v9x2ma/p07dq4ze","span_id":"53995c3f42cd8ad8","parent_span_id":"00f067aa0ba902b7","name":"claude_code.llm_request","start":"2026-12-14T12:00:02Z","duration_ns":1500000000}]}`,
+				}},
+				Call: service.Typed(s.trace),
+			},
+			{
+				Name: "Follow",
+				Description: "Gives each export after a cursor, as it comes, until the caller ends the call. " +
+					"The body is a JSON object with three members, each of which may be absent: path, the caller's own path as / or a path below it, for the exports of that path and below; signals, a list of traces, metrics and logs, for those signals alone; and cursor, from Usage or from a line of this answer, for the exports after it. With no cursor the answer starts with the oldest export that the service keeps. " +
+					"The answer is a stream of JSON objects, one to a line, with the content type application/x-ndjson, and a line has at most 2 MiB. " +
+					"A line with the member export is one export: export is the export as OTLP in JSON, whole, as opentelemetry.io/docs/specs/otlp defines it; path is the path that sent it, below the caller's own; signal is its signal; at is when the service took it, in RFC 3339; and cursor continues after this line. " +
+					"Below its resources an export is as its sender wrote it: a span that a task sent can hold the attribute sealab.trace_by, which is the Linker's word only in an export whose resource has sealab.speaker as system. " +
+					"A line with the member gone alone, which is true, says that exports of the caller's path are no longer kept, at the place in the stream where they were; it says no count. A caller with no cursor has no such line before its first export. " +
+					"An empty object says that the call lives. A line with the member error ends the answer: it is an error in the form of every service. " +
+					"invalid_argument, before the stream starts: the body is no such object, the path is no path, a signal is none of the three, or the cursor is none of this service.",
+				Call: service.Stream(http.HandlerFunc(s.follow)),
+			},
+		},
+	}}
+}
+
+// below returns the absolute path of a path that a caller gave, which is
+// below the caller's own path.
+func below(caller service.RealmPath, given string) (service.RealmPath, error) {
+	if given == "" {
+		return caller, nil
+	}
+	rel, err := service.ParseRealmPath(given)
+	if err != nil {
+		return service.RealmPath{}, service.Errorf(service.InvalidArgument, "%q is no path: use / for your own path, or a path below it, such as /k3v9x2ma", given)
+	}
+	p := caller
+	for _, id := range rel.Parts() {
+		if p, err = p.Child(id); err != nil {
+			return service.RealmPath{}, err
+		}
+	}
+	return p, nil
+}
+
+// relative returns a key of the store as the caller reads it: the path below
+// the caller's own.
+func relative(caller service.RealmPath, k string) string {
+	rest := strings.TrimSuffix(strings.TrimPrefix(k, key(caller.String())), "/")
+	return "/" + rest
+}
+
+func instant(nanos int64) string {
+	return time.Unix(0, nanos).UTC().Format(time.RFC3339Nano)
+}
+
+// bound reads an instant of a window, and gives missing for an absent one.
+func bound(name, value string, missing int64) (int64, error) {
+	if value == "" {
+		return missing, nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return 0, service.Errorf(service.InvalidArgument, "%s is %q, which is no time in RFC 3339, such as 2026-12-14T12:00:00Z", name, value)
+	}
+	return t.UnixNano(), nil
+}
+
+func (s *Service) usage(ctx context.Context, in UsageInput) (UsageOutput, error) {
+	caller, err := service.Scope(ctx)
+	if err != nil {
+		return UsageOutput{}, err
+	}
+	path, err := below(caller, in.Path)
+	if err != nil {
+		return UsageOutput{}, err
+	}
+	since, err := bound("since", in.Since, math.MinInt64)
+	if err != nil {
+		return UsageOutput{}, err
+	}
+	until, err := bound("until", in.Until, math.MaxInt64)
+	if err != nil {
+		return UsageOutput{}, err
+	}
+	// The place of the last row of the part before: the cursor of the first
+	// part, the path of the row as the caller reads it, and its model. Each
+	// part sums the calls up to that one cursor, so the parts sum one state
+	// of the store, and a reader that follows from the cursor gets each
+	// export that no part counted. A model can hold any byte, so it is last.
+	var afterKey, afterModel string
+	var upto int64
+	if in.After != "" {
+		place, err := base64.RawURLEncoding.DecodeString(in.After)
+		first, rest, found := strings.Cut(string(place), "\x00")
+		rel, model, found2 := strings.Cut(rest, "\x00")
+		var p service.RealmPath
+		ok := err == nil && found && found2
+		if ok {
+			upto, err = strconv.ParseInt(first, 10, 64)
+			ok = err == nil && upto >= 0 && strconv.FormatInt(upto, 10) == first
+		}
+		if ok {
+			p, err = below(caller, rel)
+			ok = err == nil
+		}
+		if !ok {
+			return UsageOutput{}, service.Errorf(service.InvalidArgument, "after is %q, which is no place of Usage: give the member more of the answer before, or none", in.After)
+		}
+		afterKey, afterModel = key(p.String()), model
+	} else {
+		upto = -1
+	}
+	// One row above the part says whether the sums have more.
+	sums, cursor, gone, anyGone, err := s.store.usage(ctx, path.String(), since, until, upto, afterKey, afterModel, usageAtOnce+1)
+	if err != nil {
+		s.log.LogAttrs(ctx, 0, "usage", slogErr(err))
+		return UsageOutput{}, service.Errorf(service.Unavailable, "the store cannot be read")
+	}
+	out := UsageOutput{Rows: make([]UsageRow, 0, min(len(sums), usageAtOnce)), Cursor: strconv.FormatInt(cursor, 10)}
+	if anyGone {
+		out.RowsAfter = instant(gone)
+	}
+	if len(sums) > usageAtOnce {
+		sums = sums[:usageAtOnce]
+		last := sums[len(sums)-1]
+		out.More = base64.RawURLEncoding.EncodeToString([]byte(out.Cursor + "\x00" + relative(caller, last.path) + "\x00" + last.model))
+	}
+	for _, u := range sums {
+		out.Rows = append(out.Rows, UsageRow{
+			Path: relative(caller, u.path), Model: u.model, Calls: u.calls,
+			UncountedCalls: u.uncounted, InputTokens: u.input, OutputTokens: u.output, CacheReadTokens: u.cacheRead, CacheWriteTokens: u.cacheWrite,
+			First: instant(u.first), Last: instant(u.last),
+		})
+	}
+	return out, nil
+}
+
+func (s *Service) trace(ctx context.Context, in TraceInput) (TraceOutput, error) {
+	caller, err := service.Scope(ctx)
+	if err != nil {
+		return TraceOutput{}, err
+	}
+	id, ok := hexID(in.TraceID, 32)
+	if !ok {
+		return TraceOutput{}, service.Errorf(service.InvalidArgument, "trace_id is %q, which is no id of a trace: it has 32 hexadecimal digits that are not all zero, such as 4bf92f3577b34da6a3ce929d0e0e4736", in.TraceID)
+	}
+	path, err := below(caller, in.Path)
+	if err != nil {
+		return TraceOutput{}, err
+	}
+	// The cursor is the place of the last span of the part before: its
+	// start and the id of its row.
+	afterStart, afterID := int64(math.MinInt64), int64(0)
+	if in.Cursor != "" {
+		start, row, found := strings.Cut(in.Cursor, ".")
+		var e1, e2 error
+		afterStart, e1 = strconv.ParseInt(start, 10, 64)
+		afterID, e2 = strconv.ParseInt(row, 10, 64)
+		if !found || e1 != nil || e2 != nil || afterID < 1 {
+			return TraceOutput{}, service.Errorf(service.InvalidArgument, "the cursor %q is none of Trace: give the cursor of the answer before, or none", in.Cursor)
+		}
+	}
+	// One span above the part says whether the trace has more.
+	spans, gone, anyGone, err := s.store.trace(ctx, path.String(), id, afterStart, afterID, traceAtOnce+1)
+	if err != nil {
+		s.log.LogAttrs(ctx, 0, "trace", slogErr(err))
+		return TraceOutput{}, service.Errorf(service.Unavailable, "the store cannot be read")
+	}
+	out := TraceOutput{Spans: make([]Span, 0, min(len(spans), traceAtOnce))}
+	if anyGone {
+		out.RowsAfter = instant(gone)
+	}
+	if len(spans) > traceAtOnce {
+		spans = spans[:traceAtOnce]
+		last := spans[len(spans)-1]
+		out.Cursor = strconv.FormatInt(last.start, 10) + "." + strconv.FormatInt(last.id, 10)
+	}
+	for _, sp := range spans {
+		var links []Link
+		for _, l := range sp.links {
+			links = append(links, Link{TraceID: l.traceID, SpanID: l.spanID})
+		}
+		var facts map[string]string
+		for _, f := range sp.facts {
+			if facts == nil {
+				facts = map[string]string{}
+			}
+			facts[f.Key] = f.Value
+		}
+		out.Spans = append(out.Spans, Span{
+			Speaker: sp.speaker, Path: relative(caller, sp.path), SpanID: sp.spanID, ParentSpanID: sp.parent, Name: sp.name,
+			Start: instant(sp.start), DurationNS: sp.duration, Error: sp.failed, TraceBy: sp.traceBy, Facts: facts, Links: links, Open: sp.open,
+		})
+	}
+	return out, nil
+}
+
+// line is one line of the answer of Follow.
+type line struct {
+	Cursor string          `json:"cursor,omitempty"`
+	Path   string          `json:"path,omitempty"`
+	Signal string          `json:"signal,omitempty"`
+	At     string          `json:"at,omitempty"`
+	Export json.RawMessage `json:"export,omitempty"`
+	Gone   bool            `json:"gone,omitempty"`
+}
+
+func (s *Service) follow(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	caller, err := service.Scope(ctx)
+	if err != nil {
+		service.WriteError(w, err)
+		return
+	}
+	path, names, cursor, fresh, err := followOf(caller, r.Body)
+	if err != nil {
+		service.WriteError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.WriteHeader(http.StatusOK)
+	rc := http.NewResponseController(w)
+	flush := rc.Flush
+	// A line holds an export as the store holds it. json.Marshal would
+	// write <, > and & of the export as six bytes each, and a line would
+	// then be far above the bound of a kept export.
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	write := func(v any) error {
+		buf.Reset()
+		if err := enc.Encode(v); err != nil {
+			return err
+		}
+		if _, err := w.Write(buf.Bytes()); err != nil {
+			return err
+		}
+		return flush()
+	}
+	if err := flush(); err != nil {
+		return
+	}
+	fail := func(err error) {
+		if ctx.Err() == nil {
+			s.log.LogAttrs(ctx, 0, "follow", slogErr(err))
+			write(map[string]any{"error": map[string]string{"code": service.Unavailable, "message": "the store cannot be read"}})
+		}
+	}
+	alive := time.NewTicker(aliveEvery)
+	defer alive.Stop()
+	// saidLoss is true from a line of a loss until the next export: the
+	// lost exports between two exports that the reader gets are one loss.
+	saidLoss := false
+	// A write waits for a reader that does not read, and a stop must not
+	// wait for that reader: the stop sets a deadline that ends the write.
+	// The controller is of use only while the handler runs, so the handler
+	// waits for the goroutine before it returns.
+	returned, watched := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(watched)
+		select {
+		case <-s.stopping:
+			rc.SetWriteDeadline(time.Now())
+		case <-returned:
+		}
+	}()
+	defer func() {
+		close(returned)
+		<-watched
+	}()
+	for {
+		// The read ends before the wait, and before each write to the
+		// caller: a read that stays open stops the database from trimming
+		// its log.
+		select {
+		case <-s.stopping:
+			return
+		default:
+		}
+		changed := s.store.wait()
+		seqs, gone, err := s.store.after(ctx, path.String(), names, cursor, followAtOnce)
+		if err != nil {
+			fail(err)
+			return
+		}
+		// A loss is said at its place, and one run of lost exports is
+		// one loss. A reader with no cursor asks for what is kept, so it
+		// has lost nothing before the first export that it gets: fresh is
+		// true until then. After it, the reader loses as every reader can.
+		lost := func() error {
+			if fresh || saidLoss {
+				return nil
+			}
+			saidLoss = true
+			return write(line{Gone: true})
+		}
+		if gone > cursor {
+			// The cursor moves to what is gone, so the reader hears of one
+			// loss once.
+			if err := lost(); err != nil {
+				return
+			}
+			cursor = gone
+		}
+		for i, seq := range seqs {
+			betweenReads(i)
+			e, ok, err := s.store.get(ctx, seq)
+			if err != nil {
+				fail(err)
+				return
+			}
+			cursor = seq
+			if !ok {
+				// The export went between the two reads. The cursor is
+				// now past it, so the next read does not say so.
+				if err := lost(); err != nil {
+					return
+				}
+				continue
+			}
+			if err := write(line{Cursor: strconv.FormatInt(seq, 10), Path: relative(caller, e.path), Signal: e.signal, At: instant(e.at), Export: e.body}); err != nil {
+				return
+			}
+			fresh, saidLoss = false, false
+		}
+		// A reader with no cursor that got nothing in its first step
+		// waits for what comes, and what comes and goes unread is a loss.
+		fresh = false
+		if len(seqs) > 0 {
+			continue
+		}
+		select {
+		case <-changed:
+		case <-alive.C:
+			if err := write(struct{}{}); err != nil {
+				return
+			}
+		case <-ctx.Done():
+			return
+		case <-s.stopping:
+			return
+		}
+	}
+}
+
+// followOf reads the body of Follow. fresh says that it has no cursor.
+func followOf(caller service.RealmPath, body io.Reader) (path service.RealmPath, names []string, cursor int64, fresh bool, err error) {
+	raw, err := io.ReadAll(io.LimitReader(body, 64<<10))
+	if err != nil {
+		return path, nil, 0, false, service.Errorf(service.InvalidArgument, "the body cannot be read")
+	}
+	var in followInput
+	if len(strings.TrimSpace(string(raw))) > 0 {
+		if err := service.Decode(raw, &in); err != nil {
+			return path, nil, 0, false, err
+		}
+	}
+	if path, err = below(caller, in.Path); err != nil {
+		return path, nil, 0, false, err
+	}
+	for _, name := range in.Signals {
+		known := false
+		for _, sig := range signals {
+			known = known || sig.Name == name
+		}
+		if !known {
+			return path, nil, 0, false, service.Errorf(service.InvalidArgument, "%q is no signal: use traces, metrics or logs", name)
+		}
+	}
+	if names = in.Signals; len(names) == 0 {
+		for _, sig := range signals {
+			names = append(names, sig.Name)
+		}
+	}
+	if in.Cursor != "" {
+		if cursor, err = strconv.ParseInt(in.Cursor, 10, 64); err != nil || cursor < 0 {
+			return path, nil, 0, false, service.Errorf(service.InvalidArgument, "%q is no cursor: use the cursor of Usage or of a line of Follow", in.Cursor)
+		}
+	}
+	return path, names, cursor, in.Cursor == "", nil
+}

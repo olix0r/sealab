@@ -1,0 +1,433 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"sealab/internal/gitservice"
+	"sealab/internal/proxy"
+	"sealab/internal/runner"
+)
+
+// The guide is what an agent reads to work in a realm, and "sealab skill"
+// prints it from the binary that runs. It has a core of at most 400 words, 40
+// lines and 2,400 bytes, which holds where the agent is, the first command, a
+// table of requests and four traps, and four topics: "sealab skill task", "sealab skill realm", "sealab skill agent" and "sealab skill team", each with a bound of words that TestTheGuideKeepsItsSizes holds.
+// TestTheGuideKeepsItsSizes holds the sizes.
+// The help of a command says what that command does and describes its output,
+// and no sentence of the guide repeats ten words of a help
+// (TestNoGuideTextRepeatsTenWordsOfAHelp).
+// The guide reads the default output limit and the maximum depth from the
+// Runner's constants. The task topic states the bounds on ended tasks. The guide reads no realm: it tells the agent to run "sealab realm
+// show", which does.
+//
+// The sentences that no constant gives are the tools that the Claude Code image
+// starts Claude Code without and the lines that it writes for its steps
+// (images/claude/sealab-claude), the words of the
+// examples, which a realm of the reader may name otherwise, that /tmp, /var/tmp and /dev/shm are memory
+// (a tmpfs of the Runner), that pwd gives the working directory, the refusal of
+// a long sleep by Claude Code (docs/reference/agents.md, "The proxy"),
+// and the examples, whose commands TestTheGuideNamesEachCommandThatAnAgentUses
+// parses, and that CLAUDE_CONFIG_DIR and CODEX_HOME keep an agent's record in a
+// volume (images/claude/sealab-claude and images/codex/sealab-codex), with the
+// places of the records as the two harnesses choose them, and what the
+// lines of a success leave out: the limits of a task's "realm show" (the
+// descriptions of memory_max, processes_max and cpu_max in services.go of
+// internal/linker), the stop that has not landed (removeOutput.Done and
+// stopOutput.Done in services.go of internal/linker), and the owner of a realm
+// that a task makes.
+// The TestTheGuide content tests of skill_test.go read wholeGuide, the core and
+// the four topics together, so a held sentence may be in any text; so does
+// TestTheHelpLeavesTheRulesOfTheSystemToTheGuide. Two read one text:
+// TestTheGuideSaysWhatRealmShowPrintsInATask reads the core, and
+// TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm reads the agent topic.
+// TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers reads the core and the
+// help of skill, and TestTheGuideKeepsItsSizes reads each text separately. The rules that a command line cannot print are held by those
+// tests: where a task writes and how many ended tasks stay are held to the
+// code, and the sentences on a task's result are held in
+// TestTheGuideSaysHowATaskGivesItsResultAndHowItsParentReadsIt.
+
+// guide returns the core.
+func guide() string {
+	claude, _ := proxy.Lookup("anthropic")
+	codex, _ := proxy.Lookup("openai")
+	return fmt.Sprintf(`# How an agent works in a sealab realm
+
+When `+"`%[1]s`"+` exists, commands without `+"`--realm`"+` act in your realm by default.
+A task has no network, and its root is read-only.
+A task writes in /tmp, /var/tmp, /dev/shm, and its realm's volumes that are not read-only.
+/tmp, /var/tmp and /dev/shm are memory: each byte there counts against your realm's memory limit.
+Standard output is a task's result, and standard error is its log.
+No person reads your questions: decide, act, and end with your answer.
+
+Run `+"`sealab realm show`"+` first: it names your realm, limits, volumes, images, and each service that your realm holds, with its protocol when available.
+This table needs services that your realm may not hold: `+"`sealab.task`"+` for tasks, `+"`sealab.realm`"+` for realms, `+"`sealab.volume`"+` for volumes.
+
+| To | Run |
+|---|---|
+| run a command | `+"`sealab task run base -- sh -c 'CMD'`"+` |
+| start a Claude Code agent | `+"`sealab task run --detach --label helper claude -- 'the task of the agent'`"+` |
+| start a Codex agent | `+"`sealab task run --detach --label helper codex -- 'the task of the agent'`"+` |
+| read the result alone | `+"`sealab task output helper 2>/dev/null`"+` |
+| stop | `+"`sealab task stop helper`"+` |
+| make a realm below with your `+"`src`"+` volume | `+"`sealab realm new helper --bind sealab.task --volume src:src --workdir /vol/src --image base`"+` |
+| make a volume to lend below | `+"`sealab volume new data`"+` |
+| call an endpoint with an input schema | `+"`sealab service describe SERVICE`"+`, then `+"`sealab service describe SERVICE/ENDPOINT`"+`, then `+"`sealab service call SERVICE/ENDPOINT KEY=VALUE`"+` |
+| clone a git remote, in an image for the work | `+"`git clone %[2]s::NAME DIR`"+` |
+
+- `+"`sealab task run`"+` ends the task with your call. When a task runs longer than your tool call may, add `+"`--detach`"+`, then wait with `+"`sealab task wait --for 5m helper`"+`. At `+"`deadline_exceeded`"+` the task keeps running: wait again.
+- An agent needs its harness's service name in its realm, by default %[3]s for Claude Code or %[4]s for Codex.
+- A realm keeps at most the last 64 ended tasks that ran directly in it.
+- By default the Runner keeps the first %[5]d bytes of a result, and `+"`sealab task output`"+` exits 1 if the result was cut.
+
+Read more: `+"`sealab skill task`"+`, `+"`sealab skill realm`"+`, `+"`sealab skill agent`"+`, `+"`sealab skill team`"+`.
+`+"`sealab --help`"+` lists each command, and "sealab NOUN VERB --help" gives the help of one.
+`, containerSocket, strings.TrimPrefix(gitservice.HelperName, "git-remote-"),
+		claude.DefaultService, codex.DefaultService, runner.DefaultOutputLimit)
+}
+
+// guideTopic returns the topic of the guide that name names, and false for a
+// name that is no topic.
+func guideTopic(name string) (string, bool) {
+	claude, _ := proxy.Lookup("anthropic")
+	codex, _ := proxy.Lookup("openai")
+	switch name {
+	case "task":
+		return fmt.Sprintf(`# Tasks
+
+`+"`pwd`"+` gives your working directory.
+An error with the code unavailable can pass: the same call can succeed later.
+Find IMAGE with `+"`sealab realm show [REALM]`"+`, using the realm of the run. After --, a command image takes the command.
+When you give IMAGE no arguments, it uses its default command, if it has one.
+A task runs in a container with no network, and its root is read-only.
+A task's --workdir wins; else it starts in its realm's working directory, else the image's.
+A task you run without --realm holds your names and ends with you.
+A task you run with --realm belongs to that realm, and with --detach it can continue after you end.
+
+- Read what it printed, each stream to its own: `+"`sealab task output helper`"+`
+- Read its result alone, which is its standard output: `+"`sealab task output helper 2>/dev/null`"+`
+- Read until the task ends: `+"`sealab task output --follow helper`"+` asks again by itself.
+- `+"`sealab task list --follow`"+` shows each task's state, time and last log line.
+
+TASK is an id or a label.
+A label names one task among those run directly in the realm of --realm, or else by you without --realm, ended ones included.
+`+"`sealab task run`"+` and `+"`sealab task wait`"+` exit with the task's status: 137 when the kernel killed it, as at the memory limit.
+A task with no status, or removed during the wait, gives 1.
+
+When the stop has not landed, `+"`sealab task stop helper`"+` prints "task helper stopping": the stop goes on, and `+"`sealab task wait helper`"+` tells when the task has ended.
+An interrupt ends `+"`sealab task wait`"+` and `+"`sealab task output --follow`"+`, and not the task; it ends `+"`sealab task run`"+` without `+"`--detach`"+`, and its task.
+An ended task stays with its output until you remove the task, a task above it, or its realm, or until a bound drops it.
+One realm holds 64 ended tasks that ran directly in it, and one task holds 64 that it ran without --realm.
+The host holds 512 in all, and the one that ended first goes when one more ends.
+
+A task's standard error is its log, and its standard output is its result, and the final message of a harness is on its standard output.
+A task that was asked for a result prints it on its standard output.
+
+`+"`sealab task run`"+` sends your standard input to the task, gives its output and log as the command's own, and keeps its output as for any task.
+`+"`sealab task run --detach`"+` gives the task no input, prints its id, and returns.
+
+To start any task, your realm must hold sealab.task.
+The Runner keeps the first %[1]d bytes of a task's standard output, when its unit sets no other limit.
+The log goes to the host's journal: `+"`sealab task output`"+` gives its last lines within that bound, and a blank line and a \r at a line's end do not come back.
+`, runner.DefaultOutputLimit), true
+	case "realm":
+		return fmt.Sprintf(`# Realms below yours
+
+In a task, the limits that `+"`sealab realm show`"+` prints are the least of your realm's and of each realm above.
+An endpoint with no schemas takes its body whole, as '{...}', @FILE or -, and no KEY=VALUE pairs.
+A name that your realm lacks comes from the maker of your realm, with `+"`sealab realm bind`"+`.
+`+"`sealab realm show`"+` prints `+"`-`"+` for no protocol and `+"`does not answer`"+` for a failed description.
+A realm name is unique among the realms directly below the same parent.
+Each part is 1 to 63 bytes and starts with a lower-case ASCII letter, followed by lower-case ASCII letters, digits or hyphens.
+A child realm takes service names only from its parent.
+sealab.task, sealab.realm and sealab.volume bind only under their own names: sealab.task lets tasks run and see the realm's tasks, sealab.realm lets them make realms below it, and sealab.volume, with sealab.realm, lets them make its volumes.
+`+"`sealab volume new SOURCE`"+` makes one, which no task of the realm mounts; `+"`--volume SOURCE:NAME`"+` lends it to a realm below, whose tasks have it at `+"`/vol/NAME`"+`.
+`+"`--volume SOURCE/PATH:NAME`"+` lends the directory `+"`PATH`"+` alone; it must exist; a task of a realm that holds the volume makes it. A realm lends a part whole or as `+"`SOURCE/PATH`"+`. A task with a link on the path does not start. At most %[2]d parts.
+In `+"`sealab volume list`"+`, `+"`-`"+` under `+"`OWNER`"+` is your own realm.
+Make `+"`helper`"+` as `+"`sealab skill`"+` shows.
+`+"`--image WORD=SOURCE`"+` gives a realm below a word of its parent's images.
+
+- Run in it: `+"`sealab task run --realm helper base -- sh -c 'pwd'`"+`
+- Remove it, with its tasks: `+"`sealab realm remove helper`"+`
+
+For a nested realm, use the volume's name in its parent.
+On the host, `+"`sealab volume list`"+` gives the volume sources for a top-level realm.
+`+"`realm bind`"+` sets them while no task runs; `+"`--exact`"+` replaces.
+Keep no secret in --env: the record holds it.
+A task's --env and --workdir win; a realm below gets neither.
+The working directory is an absolute path, not below /tmp, /var/tmp, /run or /dev. `+"`sealab task run`"+` refuses one in a volume unless it exists there.
+A top-level realm defaults to 2G memory, 512 processes; a nested realm has no limit unless its maker sets one, and counts against each above.
+Set `+"`--memory`"+`, `+"`--processes`"+` and `+"`--cpus`"+` so runaways leave room above.
+
+When not every stop has landed, `+"`sealab realm remove helper`"+` prints "realm helper removing": the removal goes on, and the names of the realm are free already.
+A realm that a task makes belongs to the realm REALM of the task, as REALM/NAME, and stays when the task ends.
+A task of a realm that holds sealab.realm acts on each realm its tasks made.
+Call `+"`sealab.realm`"+`, `+"`sealab.task`"+` and `+"`sealab.volume`"+` without `+"`--realm`"+` and use the input that the endpoint describes, as in `+"`sealab service call sealab.task/List realm=helper`"+`.
+In Python: `+"`import sealab; sealab.call(NAME, ENDPOINT, BODY)`"+`.
+
+A realm is at most %[1]d levels below the host.
+`, runner.MaxDepth-1, runner.MaxParts), true
+	case "team":
+		return `# A team of realms
+
+Your realm holds sealab.realm, sealab.task and the service of each model that the team uses, and each image and each volume that you give below. ` + "`sealab realm show`" + ` says what it holds.
+
+A worker runs in a realm of its own below yours. That realm reaches the model's service and sealab.task, so the worker can run tasks of its own.
+It has your images under the same words. It has each of your volumes under the same name, and so at the same path.
+In ` + "`--volume SOURCE:NAME`" + `, SOURCE is the volume's name in your realm.
+A realm below gets none of your environment, so give your variables again with --env. Bound its processes with --processes, and its CPU with --cpus.
+` + "`--volume traces/worker:traces`" + ` lends the directory worker of your volume traces alone, for what the worker alone writes, and you make that directory first.
+` + "`--workdir`" + ` sets where the realm's tasks start, and that directory must exist.
+
+- Make the directory: ` + "`mkdir /vol/traces/worker`" + `
+- Make the realm of a worker: ` + "`sealab realm new worker --bind anthropic --bind sealab.task --volume src:src --volume traces/worker:traces --image claude --image base --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --workdir /vol/src/DIR --processes 256`" + `
+- Start the worker: ` + "`sealab task run --realm worker --detach --label worker claude -- 'the task of the worker'`" + `
+- Wait for it: ` + "`sealab task wait --realm worker --for 5m worker`" + `
+
+A reviewer is Claude Code of another model than the worker's. Its realm reaches the model's service alone, so it runs no task.
+A Codex reviewer sets CODEX_MODEL, uses the image codex, and its realm binds openai.
+
+- Make the directory: ` + "`mkdir /vol/traces/reviewer`" + `
+- Make the realm of a reviewer: ` + "`sealab realm new reviewer --bind anthropic --volume src:src --volume traces/reviewer:traces --image claude --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env ANTHROPIC_MODEL=MODEL --workdir /vol/src/DIR --processes 256`" + `
+- Start the reviewer: ` + "`sealab task run --realm reviewer --detach --label reviewer claude -- 'the task of the reviewer'`" + `
+
+A label stays taken after its task ends, and ` + "`sealab task remove --realm worker worker`" + ` frees it. A second worker in the same realm gets a label of its own.
+
+A review begins with PASS or REPAIR. Review a repair again. The rule of the project sets how many rounds there are.
+
+` + "`sealab task list --follow`" + ` shows the team. A task's result is its report: ` + "`sealab task output --realm worker worker 2>/dev/null`" + `
+`, true
+	case "agent":
+		return fmt.Sprintf(`# Agents
+
+A Claude Code agent starts in the image claude, and a Codex agent in the image codex, in these examples: after --, its one argument is its task.
+For a Claude Code agent, the realm must hold the name %[1]s with the protocol %[2]s, or another name with %[3]s set to it.
+For a Codex agent, the realm must hold the name %[4]s with the protocol %[5]s, or another name with %[6]s set to it.
+
+- Start a Claude Code agent, and go on: `+"`sealab task run --detach --label helper claude -- 'the task of the agent'`"+`
+- Start a Codex agent, and go on: `+"`sealab task run --detach --label helper codex -- 'the task of the agent'`"+`
+
+Change the model and the effort of a Codex agent with --env: `+"`sealab task run --detach --env CODEX_MODEL=MODEL --env CODEX_REASONING_EFFORT=WORD codex -- 'the task of the agent'`"+`
+
+A Claude Code agent prints its final message alone, and writes one line for each step to standard error.
+`+"`sealab task output --follow helper`"+` shows the lines as they come.
+The lines hold its commands, and the host's journal keeps them after the task and its realm are gone.
+On success, Codex writes its final message to standard output and its transcript to standard error.
+The Runner returns the kept prefix of the final message and the last lines of the transcript that fit in the bound.
+`+"`sealab task output helper 2>/dev/null`"+` discards the transcript, and shows the final message only as far as the Runner keeps it.
+
+An agent's record of its session stays in a volume when its realm or its task sets CLAUDE_CONFIG_DIR (Claude Code) or CODEX_HOME (Codex) to a directory the agent can write there.
+This example uses your `+"`traces`"+` volume and both image words, `+"`claude`"+` and `+"`codex`"+`. For one harness, give only its image.
+
+Make the directory: `+"`mkdir /vol/traces/helper`"+`
+- Make a realm that keeps the records: `+"`sealab realm new helper --bind sealab.task --volume traces/helper:traces --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env CODEX_HOME=/vol/traces/codex --image claude --image codex`"+`
+The realm helper reaches that directory alone, and you have its records at `+"`/vol/traces/helper`"+`.
+
+Before starting an agent in helper, bind the inference service it needs into helper: anthropic for Claude Code or openai for Codex.
+
+Claude Code writes each session record below `+"`projects`"+` in its config directory, for example `+"`projects/-work/<session id>.jsonl`"+` for `+"`/work`"+`.
+Codex writes each session record at `+"`sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl`"+` below its home.
+Each task of the realm has the same volume and can read the records there that its user has permission to read.
+
+The standard command and agent images lack git and jj. For work that needs them, use a work image that your realm holds.
+The image of Claude Code that sealab builds starts it without the tools AskUserQuestion, ScheduleWakeup, WebFetch, WebSearch.
+`, claude.DefaultService, claude.Protocol, claude.ServiceVar(),
+			codex.DefaultService, codex.Protocol, codex.ServiceVar()), true
+	}
+	return "", false
+}
+
+// skillText is the harness's skill. The harness lists each skill by its
+// name and its description, and reads the body only when it uses the skill,
+// so the description says when, and the body points to the guide and holds
+// no fact of its own: a body that held the guide would be of the version
+// that wrote it.
+const skillText = `---
+name: sealab
+description: How to work in a sealab realm, a container with no network - learn what the realm holds, run commands and agents as tasks, make realms below it, and reach git. Use it whenever you work in a sealab realm or run a sealab command.
+---
+<!-- Written by "sealab skill setup". Remove it with "sealab skill remove". -->
+
+Run ` + "`sealab skill`" + ` and follow the guide that it prints.
+The guide comes from the installed sealab binary.
+If the command fails, run ` + "`sealab --help`" + `.
+`
+
+const skillHelp = `usage: sealab skill [TOPIC]
+       sealab skill setup
+       sealab skill remove
+
+Prints the guide to work in a realm, for an agent, from this binary. With no
+TOPIC, it prints the core. The topics are task, realm, agent and team: each
+prints one part of the guide in full.
+
+setup    writes the harness's skill. Setup writes skills/sealab/SKILL.md below
+         each nonempty harness home, $CLAUDE_CONFIG_DIR first and $CODEX_HOME
+         second. If both are unset or empty, setup uses ~/.claude. The skill
+         tells an agent to run "sealab skill" and follow what it prints.
+remove   removes each such file, and its directory when it is empty
+
+At each path, setup leaves a matching file in place, remove removes a matching
+file, and both refuse a file with different content.
+`
+
+// skillVerbs are the verbs of skill, each with the files of the skill.
+var skillVerbs = map[string]func(files []string, stdout io.Writer) error{
+	"setup":  setupSkill,
+	"remove": removeSkill,
+}
+
+// skillFiles are the places where a harness finds a skill of its user's own:
+// skills/NAME/SKILL.md below its home. A nonempty CLAUDE_CONFIG_DIR gives the
+// home of Claude Code and a nonempty CODEX_HOME that of Codex, in that order.
+// With neither, the one home is ~/.claude. Both verbs read HOME only when both
+// harness variables are unset or empty.
+func skillFiles(getenv Getenv) ([]string, error) {
+	var homes []string
+	for _, name := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME"} {
+		dir, _ := getenv(name)
+		if dir == "" {
+			continue
+		}
+		if !filepath.IsAbs(dir) {
+			return nil, fmt.Errorf("%s is not an absolute path", name)
+		}
+		homes = append(homes, dir)
+	}
+	if homes == nil {
+		home, _ := getenv("HOME")
+		if !filepath.IsAbs(home) {
+			return nil, errors.New("HOME is not an absolute path")
+		}
+		homes = []string{filepath.Join(home, ".claude")}
+	}
+	files := make([]string, len(homes))
+	for i, h := range homes {
+		files[i] = filepath.Join(h, "skills", "sealab", "SKILL.md")
+	}
+	return files, nil
+}
+
+// runSkill runs "sealab skill [TOPIC|VERB]". It names an unknown word before it
+// gives its help, so that "skill WORD --help" holds WORD to the topics and the
+// verbs.
+func runSkill(args []string, stdout, stderr io.Writer, getenv Getenv) int {
+	if len(args) == 0 {
+		fmt.Fprint(stdout, guide())
+		return 0
+	}
+	if isHelp(args[0]) {
+		fmt.Fprint(stdout, skillHelp)
+		return 0
+	}
+	topic, isTopic := guideTopic(args[0])
+	do, isVerb := skillVerbs[args[0]]
+	if !isTopic && !isVerb {
+		return report(usagef("skill has no topic or verb %q; its topics are task, realm, agent, team, and its verbs setup, remove", args[0]), false, "", stdout, stderr)
+	}
+	if isVerb && len(args) > 1 && isHelp(args[1]) {
+		fmt.Fprint(stdout, skillHelp)
+		return 0
+	}
+	if isTopic && len(args) == 2 && isHelp(args[1]) && args[1] != "-help" {
+		fmt.Fprint(stdout, skillHelp)
+		return 0
+	}
+	if len(args) > 1 {
+		return report(usagef("skill %s takes no argument", args[0]), false, "", stdout, stderr)
+	}
+	if isTopic {
+		fmt.Fprint(stdout, topic)
+		return 0
+	}
+	files, err := skillFiles(getenv)
+	if err != nil {
+		return report(err, false, "", stdout, stderr)
+	}
+	return report(do(files, stdout), false, "", stdout, stderr)
+}
+
+// setupSkill writes the skill in each place, and stops at the first error.
+func setupSkill(files []string, stdout io.Writer) error {
+	for _, file := range files {
+		if err := setupSkillFile(file, stdout); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// setupSkillFile writes the skill only where no file is: a file that is there
+// is the operator's, unless it holds what setup writes.
+func setupSkillFile(file string, stdout io.Writer) error {
+	if err := ownSkill(file); err == nil {
+		fmt.Fprintf(stdout, "skill sealab unchanged: %s\n", file)
+		return nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(skillText); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "skill sealab written: %s\n", file)
+	return nil
+}
+
+// ownSkill returns nil when file holds what setup writes, an error of
+// fs.ErrNotExist when there is no file, and else an error already_exists
+// that says what the operator does.
+func ownSkill(file string) error {
+	body, err := os.ReadFile(file)
+	switch {
+	case err != nil:
+		return err
+	case string(body) != skillText:
+		return failf("already_exists", "%s holds a file that \"sealab skill setup\" of this version did not write; move it away", file)
+	}
+	return nil
+}
+
+// removeSkill removes the skill from each place, and stops at the first error.
+func removeSkill(files []string, stdout io.Writer) error {
+	for _, file := range files {
+		if err := removeSkillFile(file, stdout); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func removeSkillFile(file string, stdout io.Writer) error {
+	err := ownSkill(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(stdout, "there is no skill at %s\n", file)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(file); err != nil {
+		return err
+	}
+	// The directory is the skill's own; a file that another wrote there
+	// keeps it.
+	os.Remove(filepath.Dir(file))
+	fmt.Fprintf(stdout, "skill sealab removed: %s\n", file)
+	return nil
+}

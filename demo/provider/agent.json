@@ -1,0 +1,12 @@
+{
+  "task": "WORKED <the line that the helper printed>",
+  "values": {
+    "line": {"step": 2, "regex": "(helper \\S+ done)"}
+  },
+  "steps": [
+    {"bash": "sealab realm show", "description": "See what this realm holds"},
+    {"bash": "sealab task run --help", "description": "Learn how to run a task"},
+    {"bash": "sealab task run --label helper base -- sh -c 'sleep 15; echo helper $(hostname) done'", "description": "Run a helper that works for 15 seconds, as a tool"},
+    {"text": "The helper ran in a task of its own and answered.\nWORKED {{line}}"}
+  ]
+}

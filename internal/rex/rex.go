@@ -1,0 +1,223 @@
+// Package rex opens the view of a task, of a realm, of the host or of a trace
+// in a pane of Rex, a terminal multiplexer, by the program rex. It holds no state: the
+// caller keeps the panes that it opened.
+package rex
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// ErrAbsent says that Rex is not here: no pane of Rex holds this process,
+// or no program rex is on the path.
+var ErrAbsent = errors.New("Rex is not here: REX_BLOCK is empty or no program rex is on the path")
+
+// ErrGone says that rex ended with the status 3: the pane that the call
+// names does not exist.
+var ErrGone = errors.New("the pane is gone")
+
+// Rex is the program rex, run from the pane Block.
+type Rex struct {
+	// Bin is the absolute path of rex, Block is the pane of this process,
+	// Program is the absolute path of the program that a new pane runs, and
+	// Socket is the absolute path of the socket that the program reads.
+	Bin, Block, Program, Socket string
+	// Timeout bounds each call.
+	Timeout time.Duration
+}
+
+// CallTimeout bounds a call of rex.
+const CallTimeout = 5 * time.Second
+
+// Find returns the Rex of this process, or ErrAbsent. It reads REX_BLOCK and
+// PATH with getenv, so that a test gives both.
+func Find(getenv func(string) (string, bool), program, socket string) (*Rex, error) {
+	block, _ := getenv("REX_BLOCK")
+	if block == "" {
+		return nil, ErrAbsent
+	}
+	path, _ := getenv("PATH")
+	for _, dir := range filepath.SplitList(path) {
+		bin := filepath.Join(dir, "rex")
+		if info, err := os.Stat(bin); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 && filepath.IsAbs(bin) {
+			return &Rex{Bin: bin, Block: block, Program: program, Socket: socket, Timeout: CallTimeout}, nil
+		}
+	}
+	return nil, ErrAbsent
+}
+
+// The kinds of a View.
+const (
+	Task  = "task"
+	Realm = "realm"
+	// Host is the view of the host: it has no ID.
+	Host = "host"
+	// Trace is the view of a trace: its ID is the trace's, and Span, when
+	// there is one, is the span that starts selected.
+	Trace = "trace"
+)
+
+// View is what a pane shows: the Kind, and the ID of the task, of the realm
+// or of the trace. An ID is an id, never a name or a label, which a sender
+// writes. Span is the id of a span of a trace, or empty.
+type View struct{ Kind, ID, Span string }
+
+// IsTraceID says that id is 32 hexadecimal digits, not all zeros: the form
+// of a trace id in traceparent and in OTLP.
+func IsTraceID(id string) bool { return isHex(id, 32) }
+
+// IsSpanID says that id is 16 hexadecimal digits, not all zeros.
+func IsSpanID(id string) bool { return isHex(id, 16) }
+
+func isHex(id string, n int) bool {
+	if len(id) != n || strings.Trim(id, "0") == "" {
+		return false
+	}
+	for _, c := range id {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+// check says why the view cannot open: the ids of a trace have no other
+// form than the one that "sealab view trace" takes, so no text of a sender
+// reaches the command or the label.
+func (v View) check() error {
+	if v.Kind != Trace {
+		return nil
+	}
+	if !IsTraceID(v.ID) {
+		return errors.New("the trace id is not 32 hexadecimal digits")
+	}
+	if v.Span != "" && !IsSpanID(v.Span) {
+		return errors.New("the span id is not 16 hexadecimal digits")
+	}
+	return nil
+}
+
+// label is the label of the pane.
+func (v View) label() string {
+	switch v.Kind {
+	case Host:
+		return Host
+	case Trace:
+		return Trace + " " + v.ID[:8]
+	}
+	return v.Kind + " " + v.ID
+}
+
+// command is the arguments of the program that the pane runs.
+func (v View) command() []string {
+	switch v.Kind {
+	case Host:
+		return []string{"view", "realm"}
+	case Trace:
+		if v.Span != "" {
+			return []string{"view", "trace", v.ID, "--span", v.Span}
+		}
+	}
+	return []string{"view", v.Kind, v.ID}
+}
+
+// Open opens the view v in a new pane, with no focus, and returns the new
+// pane. where is "right" or "below", which split the pane near, or the pane
+// of this process when near is empty, or "tab", which makes a new tab.
+func (r *Rex) Open(ctx context.Context, where, near string, v View) (string, error) {
+	if err := v.check(); err != nil {
+		return "", err
+	}
+	args := []string{"run", "-s", r.Block}
+	if where != "tab" {
+		if near == "" {
+			near = r.Block
+		}
+		args = []string{"split", "-s", near, "-b", near, "--split=" + where}
+	}
+	args = append(args, "--focus=false", "--json", "--label", v.label(), "--env", "SEALAB_SOCKET="+r.Socket, "--", r.Program)
+	args = append(args, v.command()...)
+	out, err := r.call(ctx, args)
+	if err != nil {
+		return "", err
+	}
+	var answer struct {
+		BlockIDs []string `json:"block_ids"`
+	}
+	if err := json.Unmarshal(out, &answer); err != nil || len(answer.BlockIDs) == 0 || !strings.HasPrefix(answer.BlockIDs[0], "block:") {
+		return "", fmt.Errorf("rex %s gave no new pane", args[0])
+	}
+	return answer.BlockIDs[0], nil
+}
+
+// Focus gives the focus to pane.
+func (r *Rex) Focus(ctx context.Context, pane string) error {
+	_, err := r.call(ctx, []string{"block", "focus", pane})
+	return err
+}
+
+// call runs rex with args, and returns what it wrote on standard output.
+func (r *Rex) call(ctx context.Context, args []string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.Timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, r.Bin, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &limited{b: &stderr}
+	// A child of rex may hold the pipes after rex is killed.
+	cmd.WaitDelay = time.Second
+	err := cmd.Run()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return stdout.Bytes(), nil
+	case ctx.Err() != nil:
+		return nil, fmt.Errorf("rex %s did not end in %s", args[0], r.Timeout)
+	case errors.As(err, &exit) && exit.ExitCode() == 3:
+		if why := oneLine(stderr.String()); why != "" {
+			return nil, fmt.Errorf("%w: %s", ErrGone, why)
+		}
+		return nil, ErrGone
+	case errors.As(err, &exit):
+		return nil, fmt.Errorf("rex %s failed: %s", args[0], oneLine(stderr.String()))
+	}
+	return nil, fmt.Errorf("rex does not start: %w", err)
+}
+
+// limited keeps the first bytes that it is given, and takes the rest.
+type limited struct{ b *bytes.Buffer }
+
+func (l *limited) Write(p []byte) (int, error) {
+	if room := 4096 - l.b.Len(); room > 0 {
+		l.b.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
+}
+
+// maxLine is the most characters of a line of rex's standard error in a
+// message.
+const maxLine = 200
+
+// oneLine returns the first line of text, with "?" in the place of each
+// control character, cut to maxLine characters.
+func oneLine(text string) string {
+	line, _, _ := strings.Cut(text, "\n")
+	line = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return '?'
+		}
+		return r
+	}, line)
+	if r := []rune(line); len(r) > maxLine {
+		return string(r[:maxLine-1]) + "…"
+	}
+	return line
+}

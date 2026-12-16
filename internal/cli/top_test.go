@@ -1,0 +1,320 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/gdamore/tcell/v2"
+	"golang.org/x/sys/unix"
+	"golang.org/x/term"
+
+	"sealab/internal/host"
+	"sealab/internal/telemetry/readapi"
+	"sealab/internal/top"
+)
+
+// sealab top with no terminal fails with one line and the status 1, and
+// starts no view: a pipe, /dev/null and a buffer are no terminal.
+func TestTopWithNoTerminalFails(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close(); w.Close(); null.Close() })
+	env := at("/nonexistent/s.sock")
+	for what, in := range map[string]struct {
+		stdin  io.Reader
+		stdout io.Writer
+	}{
+		"buffers":                   {&bytes.Buffer{}, &bytes.Buffer{}},
+		"pipes":                     {r, w},
+		"a pipe in":                 {r, &bytes.Buffer{}},
+		"/dev/null":                 {null, null},
+		"a pipe in, a terminal out": {r, ptyOf(t)},
+	} {
+		var stderr bytes.Buffer
+		code := Run([]string{"top"}, in.stdin, in.stdout, &stderr, env)
+		if code != 1 || strings.Count(stderr.String(), "\n") != 1 || !strings.HasPrefix(stderr.String(), "sealab: unavailable: sealab top needs a terminal") {
+			t.Errorf("%s: status %d, stderr %q", what, code, stderr.String())
+		}
+	}
+}
+
+// sealab top takes no argument, and its help says what it shows.
+func TestTopTakesNoArgumentAndHasAHelp(t *testing.T) {
+	env := at("/nonexistent/s.sock")
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"top", "extra"}, &bytes.Buffer{}, &stdout, &stderr, env); code != 2 || !strings.Contains(stderr.String(), `"sealab top" takes no argument`) {
+		t.Errorf("sealab top extra: status %d, stderr %q", code, stderr.String())
+	}
+	for _, args := range [][]string{{"top", "--help"}, {"top", "-h"}, {"help", "top"}} {
+		stdout.Reset()
+		if code := Run(args, &bytes.Buffer{}, &stdout, &stderr, env); code != 0 || stdout.String() != topViewHelp {
+			t.Errorf("sealab %s: status %d, stdout %q", strings.Join(args, " "), code, stdout.String())
+		}
+	}
+	if !strings.Contains(topViewHelp, "\n  e                    show or hide the tasks that ended\n") {
+		t.Errorf("the help of top lacks the key e:\n%s", topViewHelp)
+	}
+	for _, gone := range []string{"Tab", "stream of", "detail"} {
+		if strings.Contains(topViewHelp, gone) {
+			t.Errorf("the help of top names %q, which top no longer has", gone)
+		}
+	}
+	if !strings.Contains(topHelp(), "  top               "+firstLine(topViewHelp)+"\n") {
+		t.Errorf("the top help lacks the line of top:\n%s", topHelp())
+	}
+}
+
+// ptyOf returns the terminal side of a new pseudo-terminal, which is not
+// the test's controlling terminal.
+func ptyOf(t *testing.T) *os.File {
+	t.Helper()
+	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Skipf("no pseudo-terminal: %v", err)
+	}
+	t.Cleanup(func() { ptmx.Close() })
+	if err := unix.IoctlSetPointerInt(int(ptmx.Fd()), unix.TIOCSPTLCK, 0); err != nil {
+		t.Fatal(err)
+	}
+	n, err := unix.IoctlGetInt(int(ptmx.Fd()), unix.TIOCGPTN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pts, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pts.Close() })
+	if !term.IsTerminal(int(pts.Fd())) {
+		t.Fatal("the pseudo-terminal is no terminal")
+	}
+	return pts
+}
+
+// startsNot is a screen whose Init fails, as tcell's does with no
+// /dev/tty.
+type startsNot struct{ tcell.SimulationScreen }
+
+func (startsNot) Init() error { return errors.New("open /dev/tty: no such device or address") }
+
+// ended is a simulation screen that says when the view finished it.
+type ended struct {
+	tcell.SimulationScreen
+	fini chan struct{}
+}
+
+func (e ended) Fini() {
+	e.SimulationScreen.Fini()
+	close(e.fini)
+}
+
+// useScreen makes sealab top use s until the end of the test.
+func useScreen(t *testing.T, s tcell.Screen) {
+	old := newScreen
+	newScreen = func() (tcell.Screen, error) { return s, nil }
+	t.Cleanup(func() { newScreen = old })
+}
+
+// A terminal that does not start ends sealab top with one line and the
+// status 1.
+func TestTopSaysATerminalThatDoesNotStart(t *testing.T) {
+	useScreen(t, startsNot{tcell.NewSimulationScreen("")})
+	pts := ptyOf(t)
+	var stderr bytes.Buffer
+	code := Run([]string{"top"}, pts, pts, &stderr, at("/nonexistent/s.sock"))
+	if code != 1 || strings.Count(stderr.String(), "\n") != 1 || !strings.Contains(stderr.String(), "the terminal does not start: open /dev/tty") {
+		t.Errorf("status %d, stderr %q", code, stderr.String())
+	}
+}
+
+// SIGHUP ends sealab top with the status 0, and the view finishes its
+// screen, which restores the terminal.
+func TestTopEndsAtSIGHUP(t *testing.T) {
+	// With no handler of its own, SIGHUP would end the test's process.
+	guard := make(chan os.Signal, 1)
+	signal.Notify(guard, syscall.SIGHUP)
+	t.Cleanup(func() { signal.Stop(guard) })
+	asked := make(chan struct{}, 100)
+	dir, err := os.MkdirTemp("", "top")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "s.sock")
+	serveFor(t, socket, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case asked <- struct{}{}:
+		default:
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		io.WriteString(w, `{"code":"unavailable","message":"a stand-in"}`)
+	}))
+	sim := ended{tcell.NewSimulationScreen(""), make(chan struct{})}
+	useScreen(t, sim)
+	pts := ptyOf(t)
+	done := make(chan int, 1)
+	var stderr bytes.Buffer
+	go func() { done <- Run([]string{"top"}, pts, pts, &stderr, at(socket)) }()
+	select {
+	case <-asked:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the view read nothing")
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Errorf("SIGHUP ends sealab top with %d: %s", code, stderr.String())
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("SIGHUP did not end sealab top")
+	}
+	select {
+	case <-sim.fini:
+	default:
+		t.Error("the view did not finish its screen")
+	}
+}
+
+// screenLines returns the lines of a simulation screen, read under its
+// lock: GetContents gives the screen's own cells, which Show writes.
+func screenLines(sim tcell.SimulationScreen) []string {
+	cells, w, h := sim.GetContents()
+	lock := sim.(sync.Locker)
+	lock.Lock()
+	defer lock.Unlock()
+	lines := make([]string, h)
+	for y := range h {
+		var b strings.Builder
+		for x := range w {
+			if r := cells[y*w+x].Runes; len(r) > 0 {
+				b.WriteString(strings.ReplaceAll(string(r), "\u034f", ""))
+			} else {
+				b.WriteByte(' ')
+			}
+		}
+		lines[y] = b.String()
+	}
+	return lines
+}
+
+// waitScreen waits until a line of the screen holds each of the texts.
+func waitScreen(t *testing.T, sim tcell.SimulationScreen, texts ...string) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		for _, l := range screenLines(sim) {
+			all := true
+			for _, x := range texts {
+				all = all && strings.Contains(l, x)
+			}
+			if all {
+				return
+			}
+		}
+	}
+	t.Fatalf("no line of the screen holds %q:\n%s", texts, strings.Join(screenLines(sim), "\n"))
+}
+
+// serveRead serves a stand-in of the read service on the host, as name: its
+// Usage gives 3 calls of the path "/", its Follow gives one span of "/" and
+// then holds, and it keeps the body of each call.
+func (h *testHost) serveRead(t *testing.T, name string) func() []string {
+	t.Helper()
+	var mu sync.Mutex
+	var asked []string
+	endpoint := func(n string) string {
+		return `{"name":"` + n + `","description":"A stand-in.","inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"examples":[{"input":{},"output":{}}]}`
+	}
+	desc := `{"service":"` + name + `","protocol":"` + readapi.Protocol + `","description":"A stand-in of the read service.","endpoints":[` + endpoint("Usage") + `,` + endpoint("Follow") + `]}`
+	serveFor(t, host.SocketPath(h.services, name), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, desc)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		asked = append(asked, r.URL.Path+" "+string(body))
+		mu.Unlock()
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/Usage"):
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"rows":[{"path":"/","model":"m","calls":3,"input_tokens":1,"output_tokens":2,"first":"2026-12-15T12:00:00Z","last":"2026-12-15T12:00:00Z"}],"cursor":"1"}`)
+		case strings.HasSuffix(r.URL.Path, "/Follow"):
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			io.WriteString(w, `{"export":{"resourceSpans":[{"scopeSpans":[{"spans":[{"name":"own span","startTimeUnixNano":"1","endTimeUnixNano":"2"}]}]}]},"path":"/","signal":"traces","at":"2026-12-15T12:00:00Z","cursor":"1"}`+"\n")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(asked)
+	}
+}
+
+// At a task's socket, the view shows the realms and the tasks that the task
+// lists, with no calls, and the task itself on the first line under TOTAL, with the
+// calls of its own path, "/": the read service gives a task that path alone.
+// The view starts no Follow.
+func TestTopInATaskShowsTheTaskItself(t *testing.T) {
+	h := newTaskHost(t)
+	asked := h.serveRead(t, "telemetry_read")
+	h.must(t, "realm", "bind", "daftpunk", "--bind", "sealab.realm", "--bind", "telemetry_read")
+	id := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "daftpunk", "runs"))
+	h.must(t, "realm", "new", "inner", "--realm", "daftpunk")
+	sim := tcell.NewSimulationScreen("")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	sim.SetSize(140, 30)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- top.Run(ctx, filepath.Join(h.realms, id, "sealab.sock"), sim) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	waitScreen(t, sim, id, "this task", "3")
+	waitScreen(t, sim, "inner")
+	for _, l := range screenLines(sim) {
+		left := strings.Split(l, "║")
+		if len(left) > 1 && strings.Contains(left[1], "inner") {
+			if got := strings.Join(strings.Fields(left[1]), " "); got != "inner - - - - - - - -" {
+				t.Errorf("the line of a realm in a task is %q, want no figure", got)
+			}
+		}
+	}
+	waitScreen(t, sim, "TOTAL", "3")
+	got := ""
+	for _, a := range asked() {
+		got += a + "\n"
+	}
+	if strings.Contains(got, "/Follow") || !strings.Contains(got, `/Usage {}`) {
+		t.Errorf("the read service had the calls:\n%s", got)
+	}
+}

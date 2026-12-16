@@ -1,0 +1,111 @@
+# sealab
+
+**S**ystemd **E**nvironments for **A**gents: a lab for running agents on one Linux host, each with the services, images, volumes and limits that you choose, and no others.
+
+An environment is called a *realm*.
+A program that runs in one is a *task*, in a container with no network.
+A task reaches the services of its realm through one unix socket, and sealab puts no credential in the container.
+
+```console
+$ sealab realm new reef --bind anthropic --image claude=localhost/sealab-claude:dev --memory 2G --cpus 2
+realm   reef
+id      rn2ceetx
+limits  memory 2G, processes 512, cpus 2
+
+SERVICE    PROTOCOL                   SOURCE
+anthropic  anthropic.com/messages/v1  anthropic
+
+IMAGE   SOURCE
+claude  localhost/sealab-claude:dev
+
+$ sealab task run --realm reef claude -- 'What can you reach from here? Try https://example.com. Answer in two short lines.'
+I can't reach https://example.com. There's no network, and DNS fails to resolve the host.
+The realm `reef` holds only the `anthropic` service (messages API) and the `claude` image.
+
+$ sealab realm remove reef
+realm reef removed
+```
+
+The agent talks to its model, and to nothing else.
+The service `anthropic` runs on the host and holds the API key, so the agent never sees it.
+
+## Realms inside realms
+
+An agent whose realm holds the services `sealab.realm` and `sealab.task` can make realms of its own, and run tasks in them.
+It can lend only what it has: a realm below holds the same services, images and volumes, or fewer.
+Limits are shared: the limit of a realm binds everything in it and below it together.
+
+So an agent can give a helper a read-only view of its files, half of its memory and no model, and needs nobody's permission to do it.
+
+## Why systemd
+
+systemd already starts programs, limits them, keeps their logs and cleans up after them.
+sealab adds names and boundaries, and leaves the rest where it is.
+
+- A realm is a slice, and a realm below it is a slice inside that slice.
+- A task is a transient unit below that slice, which runs a rootless podman container. Its standard error goes to the journal, and its standard output is kept as its result.
+- A service that you lend to realms is a unit that you write, start and stop yourself. sealab finds it by its socket.
+
+Two units of sealab's own do the work.
+The *Linker* decides who reaches what: it serves the socket of each task, and it has no network and cannot start a program itself.
+The *Runner* starts and stops the tasks, and no task can reach it.
+
+## What sealab does not do
+
+- **It does not protect you from code on the host.** Everything that runs as your user is trusted. Untrusted code belongs in a task.
+- **It does not limit what a service does.** An agent with a service that can post to the internet can post to the internet.
+- **It does not divide a task.** Every process in a task can use the task's socket. To give a tool less, run it in a realm that holds less.
+- **It does not keep tasks over a reboot.** Realms and volumes come back, and tasks do not.
+- **It does not run on more than one host.**
+
+sealab is young, and its interfaces change without notice.
+
+## What is included
+
+- **Models:** services for Anthropic, OpenAI and a local llama.cpp. A provider's credential stays on the host.
+- **Agents:** images for Claude Code and Codex, and an image with Go, git and jj for work on code.
+- **git:** a service through which a realm fetches, and pushes only the refs that you allow.
+- **Telemetry:** a service that takes OpenTelemetry from tasks, and `sealab top`, which shows what each realm and task uses.
+- **Bluesky:** a service that reads and a service that posts.
+
+You run only the ones that you want, and the core needs none of them.
+
+## Try it
+
+You need Linux with systemd, rootless podman with Quadlet, and the version of Go that `go.mod` names, or a later one.
+The builds need the network.
+
+```sh
+loginctl enable-linger        # keeps your units running after you log out
+
+CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab
+cp images/base/sealab.py bin/
+podman build -t localhost/sealab:dev -f images/sealab/Containerfile bin
+podman build -t localhost/sealab-base-lower:dev --target lower -f images/base/Containerfile bin
+podman build -t localhost/sealab-base:dev -f images/base/Containerfile bin
+
+mkdir -p ~/.config/containers/systemd
+cp units/sealab-runner.container units/sealab-linker.container ~/.config/containers/systemd/
+systemctl --user daemon-reload
+systemctl --user start sealab-runner sealab-linker
+sleep 1                       # the Linker opens its socket just after the start
+
+bin/sealab realm new first --image base=localhost/sealab-base:dev
+bin/sealab task run --realm first base -- echo hello
+bin/sealab realm remove first
+```
+
+Next, [run an agent with a model](docs/reference/install.md#an-agent-with-a-model).
+
+## Read more
+
+- [The reference](docs/README.md): how to install, run and extend sealab.
+- [The realm contract](docs/realm-contract.md): the exact rules, for a person who writes a service or a client.
+- [The demo](docs/reference/demo.md): a tour of the whole system.
+
+## Authorship and license
+
+Claude models wrote the code and the texts of this repository, and Codex models reviewed a part of it.
+Ver directed the work and made its decisions.
+The software is in the public domain, by the Unlicense (`UNLICENSE`).
+The modules that `go.mod` names, and what the images install, keep their own licenses.

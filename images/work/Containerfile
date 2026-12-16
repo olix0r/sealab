@@ -1,0 +1,82 @@
+# The image of a task that works on sealab's code in a realm: the base
+# image, with git, patch, jj, Go, a C compiler and sealab's modules.
+# A task has no network, so the image holds every module that "go build ./..." and
+# "go test" read. Its entry point is the base's: the arguments after -- are a
+# command (docs/reference/agents.md, "The image for the work"). The image of an agent that
+# works on sealab is images/claude built on the stage lower of this one.
+#
+# The build context holds three things from the host:
+#   jj   the static binary of jj
+#   go/  the Go tree, GOROOT
+#   mod/ a module cache with sealab's modules alone, from "go mod download"
+#
+# docs/reference/install.md, "Install", gives the commands. The build fetches git, patch and the
+# C compiler from Debian; a task fetches nothing.
+#
+# Each task image copies sealab above its packages and tools, and only the two
+# Claude images add a layer above it, for the skill: images/base/Containerfile
+# says why. The stage lower stands on the base image without the binary,
+# BASE, and holds everything else. The top layer copies the binary from the
+# base image, SEALAB. The stage lower, as the image
+# localhost/sealab-work-lower:dev, is the BASE of the images of an agent that
+# works on sealab. Do not build this image FROM localhost/sealab-base:dev:
+# each change of sealab's code would then make anew the packages, jj, Go and
+# the modules. Do not build an agent's image FROM this one: each change would
+# then make anew the layer of the agent's harness.
+#
+# With the same files at the same paths, a build with a context made anew kept
+# the layers of jj, Go and the modules, at new file times.
+ARG BASE=localhost/sealab-base-lower:dev
+ARG SEALAB=localhost/sealab-base:dev
+FROM ${SEALAB} AS sealab
+
+FROM ${BASE} AS lower
+USER 0:0
+# gcc and libc6-dev are for "go test -race": the race detector needs cgo, and
+# cgo needs a C compiler.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git patch gcc libc6-dev \
+ && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/apt /var/log/dpkg.log
+COPY jj /usr/local/bin/jj
+COPY go /usr/local/go
+COPY mod /usr/local/share/go/mod
+# A login shell takes PATH from Debian's /etc/profile, which does not hold
+# /usr/local/go/bin; the agent's Bash tool is such a shell. /usr/local/bin is
+# on both paths.
+RUN ln -s /usr/local/go/bin/go /usr/local/bin/go \
+ && ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+# The identity of a commit that git or jj makes in a task. An agent sets its
+# own author with "jj metaedit --author"; the committer stays this one. git
+# reads the system gitconfig at any HOME, and so does a login shell.
+RUN printf '[user]\n\tname = sealab work\n\temail = work@sealab.invalid\n' > /etc/gitconfig
+# A task works in a volume of its realm, at /vol/NAME. No clone is at /work,
+# the image's working directory, which is read-only in a task.
+#
+# The module cache is read-only in a task, as the root is, and Go only reads
+# it. Go must write its build cache. GOCACHE is below /tmp, a tmpfs in a task,
+# so every byte of the cache counts against the realm's memory limit. A realm
+# with a volume for the cache names it, as with --env GOCACHE=/vol/gocache.
+#
+# jj keeps the config of a repository below the user's config directory, by an
+# id that the repository holds. A repository gets the id at a command that
+# writes that config: "jj config set --repo", or a "jj git clone" or a "jj git
+# init" that sets trunk(). In a repository with the id, and with the config
+# directory in the read-only home, "jj st" and "jj log" fail with "Failed to
+# determine the secure config for a repo". Below /tmp, the first jj command of
+# a task there makes an empty config, with a warning: what one task writes in
+# that config, the next task does not have.
+ENV PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    GOROOT=/usr/local/go \
+    GOMODCACHE=/usr/local/share/go/mod \
+    GOCACHE=/tmp/go-build \
+    GOPROXY=off \
+    GOSUMDB=off \
+    GOTOOLCHAIN=local \
+    GOFLAGS=-mod=readonly \
+    JJ_USER="sealab work" \
+    JJ_EMAIL=work@sealab.invalid \
+    XDG_CONFIG_HOME=/tmp/config
+USER 1000:1000
+
+FROM lower
+COPY --from=sealab /usr/local/bin/sealab /usr/local/bin/sealab

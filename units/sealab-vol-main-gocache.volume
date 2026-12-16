@@ -1,0 +1,10 @@
+# A volume that sealab offers to realms under the name main.gocache: Go's
+# build cache. A realm has it with --volume main.gocache:gocache, and Go
+# finds it at /vol/gocache when GOCACHE says so.
+# See sealab-vol-main-src.volume for the label, the owner and the absent
+# [Install].
+[Volume]
+VolumeName=sealab-vol-main-gocache
+Label=sealab.volume=main.gocache
+User=1000
+Group=1000

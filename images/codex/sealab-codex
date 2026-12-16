@@ -1,0 +1,106 @@
+#!/bin/sh
+# Starts the harness, the Codex CLI, headless, with the agent's task, the one
+# argument. It replaces itself with the harness, so the harness is the child
+# of sealab-proxy. Standard input is /dev/null, so that the harness does not
+# wait for a prompt on it.
+#
+# The model is CODEX_MODEL. The reasoning effort is CODEX_REASONING_EFFORT.
+# When it is set and not empty, the program refuses it unless it is one word of
+# 1 to 16 small letters, and gives it to the harness as one more setting: the
+# word is safe in a TOML basic string, and which words the harness takes is the
+# harness's matter. The retries are CODEX_MAX_RETRIES, which the image sets and
+# which the program refuses when it is no whole number from 0 to 99
+# with no leading zero: the harness refuses a leading zero, and a number of any
+# length is no bound.
+# When CODEX_CYBER_ACCESS_PROGRAM is set and not empty, --cyber-access-program
+# takes its value as one argument without TOML quoting.
+# The program also enables the provider's cyber_access_programs capability
+# because the harness silently drops the requested program without it.
+# The harness retries at two layers, and the two multiply: with N at one and M
+# at the other, a call that fails at both layers costs up to (N+1)*(M+1)
+# attempts. So request_max_retries is 0 and stream_max_retries is the one bound.
+# --dangerously-bypass-approvals-and-sandbox turns off the harness's own
+# sandbox and approvals: the bound is the realm. The task comes last, after
+# "--", so that a task that starts with a dash is a task and not a flag.
+#
+# Each setting is a -c KEY=VALUE with VALUE in TOML. The prompt is a TOML basic
+# string as it stands: it holds no quote, no backslash and no control
+# character, and a test holds that. The first four settings turn off every
+# request but the model call: the update check, the metrics, the plugin sync
+# and the hosted web search. include_permissions_instructions=false takes out
+# the block that Codex adds to the developer message when its own sandbox is
+# off, which says that the network is on: the prompt says that the task has
+# none. The provider has the id sealab and never openai:
+# the harness's own provider of that id tries a WebSocket before it falls back
+# to POST. Its base_url is the address of the kind openai of sealab-proxy
+# (internal/proxy, Kinds): the harness speaks to no unix socket.
+#
+# The system prompt holds only what an agent must know before it can read
+# anything: where it is, where the guide is, and that no person answers. It is
+# the prompt of sealab-claude, word for word.
+if [ "$#" -ne 1 ]; then
+	echo "usage: sealab-codex TASK" >&2
+	exit 2
+fi
+case "$1" in
+'' | -)
+	echo "sealab-codex: the task must not be empty, and must not be one dash, which codex reads as a prompt on standard input" >&2
+	exit 2
+	;;
+esac
+case "${CODEX_MAX_RETRIES-}" in
+[0-9] | [1-9][0-9]) ;;
+*)
+	echo "sealab-codex: CODEX_MAX_RETRIES must be a whole number from 0 to 99 with no leading zero" >&2
+	exit 2
+	;;
+esac
+case "${CODEX_REASONING_EFFORT-}" in
+'') ;;
+*[!abcdefghijklmnopqrstuvwxyz]* | ?????????????????*)
+	echo "sealab-codex: CODEX_REASONING_EFFORT must be one word of 1 to 16 small letters, or empty" >&2
+	exit 2
+	;;
+esac
+case "${CODEX_CYBER_ACCESS_PROGRAM-}" in
+'') ;;
+*[!abcdefghijklmnopqrstuvwxyz0123456789_]*)
+	echo "sealab-codex: CODEX_CYBER_ACCESS_PROGRAM must hold only small letters, digits and underscores, or be empty" >&2
+	exit 2
+	;;
+esac
+# When CODEX_HOME is unset or empty, the program makes a private home below
+# /var/tmp, a new directory of mode 0700, so that Codex can make its helpers
+# outside the image's temporary directory. The program replaces itself with the
+# harness, so nothing removes that home: it goes with the task's container.
+# With a nonempty CODEX_HOME, the program makes the caller's directory and
+# omits --ephemeral.
+prompt='You work in a task, a container with no network, of a sealab realm. Before you do anything else, run `sealab skill`, and follow the guide that it prints: it says how to work here. No person reads your questions: decide, act, and end with your answer.'
+set -- \
+	--skip-git-repo-check \
+	--ignore-user-config \
+	-m "${CODEX_MODEL:-gpt-6.2-astra}" \
+	-c check_for_update_on_startup=false \
+	-c analytics.enabled=false \
+	-c features.plugins=false \
+	-c web_search='"disabled"' \
+	-c include_permissions_instructions=false \
+	-c developer_instructions="\"$prompt\"" \
+	-c model_provider='"sealab"' \
+	-c model_providers.sealab.name='"sealab"' \
+	-c model_providers.sealab.base_url='"http://127.0.0.1:11811/v1"' \
+	-c model_providers.sealab.wire_api='"responses"' \
+	-c model_providers.sealab.env_key='"SEALAB_KEY"' \
+	-c model_providers.sealab.request_max_retries=0 \
+	-c model_providers.sealab.stream_max_retries="$CODEX_MAX_RETRIES" \
+	${CODEX_REASONING_EFFORT:+-c "model_reasoning_effort=\"$CODEX_REASONING_EFFORT\""} \
+	${CODEX_CYBER_ACCESS_PROGRAM:+-c model_providers.sealab.capabilities.cyber_access_programs=true --cyber-access-program "$CODEX_CYBER_ACCESS_PROGRAM"} \
+	-- "$1"
+if [ -n "${CODEX_HOME-}" ]; then
+	mkdir -p -- "$CODEX_HOME" || exit 1
+else
+	CODEX_HOME=$(mktemp -d /var/tmp/sealab-codex.XXXXXX) || exit 1
+	set -- --ephemeral "$@"
+fi
+export CODEX_HOME
+exec codex exec --dangerously-bypass-approvals-and-sandbox "$@" </dev/null

@@ -1,0 +1,54 @@
+package cli
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestTheLinkerNeedsAStateDirectory(t *testing.T) {
+	var stderr strings.Builder
+	noEnv := func(string) (string, bool) { return "", false }
+	code := Run([]string{"linker", "--socket", "/x.sock", "--realms", "/r", "--services", "/s.json"}, strings.NewReader(""), io.Discard, &stderr, noEnv)
+	if code == 0 || !strings.Contains(stderr.String(), "--state") {
+		t.Fatalf("exit %d, stderr %q; want a failure that names --state", code, stderr.String())
+	}
+}
+
+// The Runner takes the realms directory and no path from a caller, so it
+// cannot start without one. A colon or a comma would change the meaning of
+// the argument of podman that mounts a task's directory.
+func TestTheRunnerNeedsARealmsDirectory(t *testing.T) {
+	output := t.TempDir()
+	if err := os.Chmod(output, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"runner", "--socket", "/x.sock", "--output", output},
+		{"runner", "--socket", "/x.sock", "--output", output, "--realms", "relative"},
+		{"runner", "--socket", "/x.sock", "--output", output, "--realms", "/a:b"},
+		{"runner", "--socket", "/x.sock", "--output", output, "--realms", "/a,b"},
+		{"runner", "--socket", "/x.sock", "--output", output, "--realms", "/a/../b"},
+		{"runner", "--socket", "/x.sock", "--output", output, "--realms", filepath.Join(t.TempDir(), "absent")},
+	} {
+		var stderr strings.Builder
+		if code := Run(args, strings.NewReader(""), io.Discard, &stderr, noEnv); code == 0 || !strings.Contains(stderr.String(), "realms") || strings.Contains(stderr.String(), "output directory") {
+			t.Errorf("%q: exit %d, stderr %q", args, code, stderr.String())
+		}
+	}
+}
+
+// The bound on connections is a flag of the Linker beside --max-realms, with
+// the Linker's default.
+func TestTheLinkerHasTheFlagOfTheBoundOnConnections(t *testing.T) {
+	code, out, _ := run("linker", "--help")
+	if code != 0 || !strings.Contains(out, "-max-connections") || !strings.Contains(out, "(default 256)") || !strings.Contains(out, "-max-realms") {
+		t.Fatalf("exit %d, help %s", code, out)
+	}
+	code, _, errb := run("linker", "--max-connections", "0", "--socket", "x", "--realms", "x", "--state", "x", "--services", "x")
+	if code != 1 || !strings.Contains(errb, "--max-connections") {
+		t.Fatalf("exit %d, stderr %q", code, errb)
+	}
+}

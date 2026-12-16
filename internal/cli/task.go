@@ -1,0 +1,1264 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"sealab/internal/service"
+)
+
+// The verbs of task call sealab.task: Run, Spawn, List, Show, Wait,
+// Output, Stop and Remove.
+
+func taskVerbs() []*verb {
+	argsHint := "the task's own arguments go after --"
+	bindHint := "a task holds the names of its realm, which \"sealab realm bind\" adds"
+	limitHint := "the realm of a task sets its limits, at \"sealab realm new\""
+	waitHint := "\"sealab task run\" waits for its task, and --detach starts the task and returns"
+	return []*verb{
+		{command{noun: "task", verb: "run",
+			flags: map[string]kind{"detach": boolFlag, "label": valueFlag, "env": multiFlag, "workdir": valueFlag},
+			hints: map[string]string{
+				"image": "IMAGE is an argument", "args": argsHint, "arg": argsHint,
+				"services": bindHint, "service": bindHint, "bind": bindHint,
+				"memory": limitHint, "processes": limitHint, "memory-max": limitHint,
+				"for":        "--for is a flag of \"sealab task wait\"",
+				"wait":       waitHint,
+				"foreground": waitHint,
+			}}, taskRunHelp, taskRun},
+		{command{noun: "task", verb: "list", flags: map[string]kind{"follow": boolFlag}}, taskListHelp, taskList},
+		{command{noun: "task", verb: "show"}, taskShowHelp, taskShow},
+		{command{noun: "task", verb: "wait", flags: map[string]kind{"for": valueFlag}}, taskWaitHelp, taskWait},
+		{command{noun: "task", verb: "output", flags: map[string]kind{"follow": boolFlag}}, taskOutputHelp, taskOutput},
+		{command{noun: "task", verb: "stop"}, taskStopHelp, taskStop},
+		{command{noun: "task", verb: "remove"}, taskRemoveHelp, taskRemove},
+	}
+}
+
+// taskOut is a task as sealab.task answers it.
+type taskOut struct {
+	ID            string    `json:"id"`
+	Below         string    `json:"below"`
+	Label         string    `json:"label"`
+	Realm         string    `json:"realm"`
+	Image         string    `json:"image"`
+	Word          string    `json:"word"`
+	State         string    `json:"state"`
+	ExitCode      *int      `json:"exit_code"`
+	Reason        string    `json:"reason"`
+	StartedAt     time.Time `json:"started_at"`
+	TraceID       string    `json:"trace_id"`
+	EndedAt       time.Time `json:"ended_at"`
+	OutputKept    int64     `json:"output_kept"`
+	OutputDropped int64     `json:"output_dropped"`
+	MemoryBytes   *uint64   `json:"memory_bytes"`
+	CPUUsec       *uint64   `json:"cpu_usec"`
+	// Only Show gives the next three.
+	Args    []string          `json:"args"`
+	Env     map[string]string `json:"env"`
+	Workdir string            `json:"workdir"`
+}
+
+// maxShownArg is the most bytes of one argument that task show prints.
+const maxShownArg = 200
+
+// commandLine returns the arguments as task show prints them: each through
+// envValue, joined by one space, an argument of more than maxShownArg bytes
+// cut at a rune start. cut is the number of bytes left out.
+func commandLine(args []string) (line string, cut int) {
+	words := make([]string, len(args))
+	for i, a := range args {
+		if len(a) > maxShownArg {
+			n := maxShownArg
+			for !utf8.RuneStart(a[n]) {
+				n--
+			}
+			cut += len(a) - n
+			a = a[:n]
+		}
+		words[i] = envValue(a)
+	}
+	return strings.Join(words, " "), cut
+}
+
+// imageCell is the image of a task as a cell: WORD=FULL NAME, and the full name
+// alone for a task in the record of an earlier Linker, which has no word.
+func (t *taskOut) imageCell() string {
+	if t.Word == "" {
+		return t.Image
+	}
+	return t.Word + "=" + t.Image
+}
+
+// imageWord is the image of a task as a cell of a list: its word, and the full
+// name alone for a task that has no word.
+func (t *taskOut) imageWord() string {
+	if t.Word == "" {
+		return t.Image
+	}
+	return t.Word
+}
+
+func (t *taskOut) ended() bool {
+	return t.State == "exited" || t.State == "failed" || t.State == "stopped"
+}
+
+// status is the exit status of a task as a cell: the number, or "-".
+func (t *taskOut) status() string {
+	if t.ExitCode == nil {
+		return "-"
+	}
+	return strconv.Itoa(*t.ExitCode)
+}
+
+// exit is the exit status of "task wait" and "task run" for a task that
+// ended: its own exit status, as a shell reduces it, or 1 when it has none.
+func (t *taskOut) exit() int {
+	switch {
+	case t.ExitCode != nil:
+		return (*t.ExitCode%256 + 256) % 256
+	case t.State == "exited":
+		return 0
+	}
+	return 1
+}
+
+// line is the line of a task's end: its id, its state and its exit status.
+func (t *taskOut) line() string {
+	s := "task " + t.ID + " " + t.State
+	if t.ExitCode != nil {
+		s += fmt.Sprintf(", exit %d", *t.ExitCode)
+	}
+	return s
+}
+
+// exitOf returns the error that ends the command with the status of a task
+// that ended, or nil for 0.
+func exitOf(t *taskOut) error {
+	if n := t.exit(); n != 0 {
+		return &exitError{code: n}
+	}
+	return nil
+}
+
+// cutLine says that the Runner cut the task's standard output.
+func (t *taskOut) cutLine() string {
+	return fmt.Sprintf("sealab: task %s: standard output cut, %d of %d bytes kept",
+		t.ID, t.OutputKept, t.OutputKept+t.OutputDropped)
+}
+
+// taskRef returns the one argument TASK of a verb, and the body that names
+// it: the member task, and the member realm from --realm.
+func taskRef(cmd *command, a *args) (string, map[string]string, error) {
+	if err := cmd.noRest(a); err != nil {
+		return "", nil, err
+	}
+	switch len(a.pos) {
+	case 0:
+		return "", nil, usagef("\"sealab %s\" needs TASK", cmd.name())
+	case 1:
+	default:
+		return "", nil, usagef("\"sealab %s\" takes one TASK, and %q is a second", cmd.name(), a.pos[1])
+	}
+	body := map[string]string{"task": a.pos[0]}
+	if a.realm != "" {
+		body["realm"] = a.realm
+	}
+	return a.pos[0], body, nil
+}
+
+// taskIn returns the task that body names, as a message names it: the TASK,
+// and its realm when body names a realm. On the host a label names a task only
+// in the realm of --realm.
+func taskIn(body map[string]string) string {
+	if body["realm"] == "" {
+		return body["task"]
+	}
+	return body["task"] + " in realm " + body["realm"]
+}
+
+// noTask reports that the lookup did not find the task under the supplied
+// reference. On the host, a label with no --realm names no task, and the refusal
+// says so. In a realm, the refusal names a realm below where the caller ran a
+// task of that label.
+func (c *client) noTask(err error, body map[string]string) error {
+	if !isCode(err, "not_found") {
+		return err
+	}
+	var ce *cliError
+	if errors.As(err, &ce) {
+		// The realm lacks sealab.task.
+		return err
+	}
+	ref := body["task"]
+	if body["realm"] == "" && validLabel(ref) {
+		if r, rerr := c.here(); rerr == nil && r.Realm == nil {
+			// An id can have the form of a label too.
+			return failf("not_found",
+				"cannot resolve %s on the host; a label needs --realm", ref)
+		}
+	}
+	if body["realm"] != "" {
+		return failf("not_found", "task %s not found in realm %s", ref, body["realm"])
+	}
+	if validLabel(ref) {
+		if r, rerr := c.here(); rerr == nil && r.Realm != nil {
+			// A label without --realm names a task that the caller ran
+			// without --realm: the caller may mean one in a realm below.
+			var out struct {
+				Tasks []taskOut `json:"tasks"`
+			}
+			if _, lerr := c.call(taskService, "List", map[string]string{}, &out); lerr == nil {
+				for _, t := range out.Tasks {
+					if t.Label == ref && t.Realm != "" && t.Below == "" {
+						return failf("not_found",
+							"task %[1]s not found; realm %[2]s has a task %[1]s: add --realm %[2]s", ref, t.Realm)
+					}
+				}
+			}
+		}
+	}
+	return failf("not_found", "task %s not found", ref)
+}
+
+// labelPattern is the form of a label, which is the form of a part of a
+// realm's name.
+var labelPattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
+// validLabel reports whether s has the form of a label.
+func validLabel(s string) bool { return len(s) <= 63 && labelPattern.MatchString(s) }
+
+var pairPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*=`)
+
+// runImage checks the positions of "task run": one IMAGE, and nothing that
+// reads as a pair or as a program's argument.
+func runImage(a *args) (string, error) {
+	if len(a.pos) == 0 {
+		return "", usagef("\"sealab task run\" needs IMAGE")
+	}
+	for _, p := range a.pos {
+		if !pairPattern.MatchString(p) {
+			continue
+		}
+		return "", usagef("%q is no argument of \"sealab task run\"; a variable goes in --env", p)
+	}
+	if len(a.pos) > 1 {
+		return "", usagef("%q comes after IMAGE; the task's own arguments go after --", a.pos[1])
+	}
+	return a.pos[0], nil
+}
+
+// envs reads the values of --env: KEY=VALUE, each KEY once. It returns nil
+// for none.
+func envs(values []string) (map[string]string, error) {
+	var env map[string]string
+	for _, e := range values {
+		k, v, ok := strings.Cut(e, "=")
+		if !ok || k == "" {
+			return nil, usagef("--env %q is not KEY=VALUE", e)
+		}
+		if _, dup := env[k]; dup {
+			return nil, usagef("--env gives %s twice", k)
+		}
+		if env == nil {
+			env = map[string]string{}
+		}
+		env[k] = v
+	}
+	return env, nil
+}
+
+// startGrace is how long a Spawn may still answer after an interrupt, so that
+// the command can name the task that it started.
+const startGrace = 30 * time.Second
+
+func taskRun(c *client, a *args) error {
+	image, err := runImage(a)
+	if err != nil {
+		return err
+	}
+	env, err := envs(a.multi["env"])
+	if err != nil {
+		return err
+	}
+	detach := a.bools["detach"]
+	if !detach && c.json {
+		return usagef("--json goes with --detach: without it the task's standard output is the answer")
+	}
+	if a.realm == "" {
+		r, err := c.here()
+		if err != nil {
+			return err
+		}
+		if r.Realm == nil {
+			return c.runNeedsRealm()
+		}
+	}
+	in := struct {
+		Realm   string            `json:"realm,omitempty"`
+		Label   string            `json:"label,omitempty"`
+		Image   string            `json:"image"`
+		Args    []string          `json:"args,omitempty"`
+		Env     map[string]string `json:"env,omitempty"`
+		Workdir string            `json:"workdir,omitempty"`
+	}{a.realm, a.vals["label"], image, a.rest, env, a.vals["workdir"]}
+	if !detach {
+		return c.run(in)
+	}
+	// The start goes on for startGrace after an interrupt, so that the
+	// command can say which task started.
+	runCtx, cancel := context.WithCancel(context.WithoutCancel(c.ctx))
+	defer cancel()
+	stopAfter := context.AfterFunc(c.ctx, func() { time.AfterFunc(startGrace, cancel) })
+	defer stopAfter()
+	starter := *c
+	starter.ctx = runCtx
+	var out struct {
+		ID string `json:"id"`
+	}
+	answer, err := starter.call(taskService, "Spawn", in, &out)
+	if err != nil {
+		return err
+	}
+	if out.ID == "" {
+		return failf("internal", "the answer of Spawn has no id")
+	}
+	if c.json {
+		return c.write(printRaw(c.stdout, answer))
+	}
+	return c.write(printRaw(c.stdout, []byte(out.ID)))
+}
+
+// run calls Run with in, on HTTP/2 by prior knowledge. The
+// body is the object and then the command's standard input. The answer is
+// frames: the command copies output to standard output and log to standard
+// error as they arrive, and ends with the task's status. An error before the
+// head means that no task ran. An answer that ends before a status or an error
+// frame is unavailable: the call broke, and the task's id says which task.
+func (c *client) run(in any) error {
+	sock, err := c.socket()
+	if err != nil {
+		return err
+	}
+	line, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	body := io.Reader(bytes.NewReader(append(line, '\n')))
+	if c.stdin != nil {
+		body = io.MultiReader(body, c.stdin)
+	}
+	// The request has its own context. Closing the answer waits for the
+	// writer of the request body, which can wait on standard input: only the
+	// end of the request's context frees it.
+	ctx, cancel := context.WithCancel(c.ctx)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://sealab/"+taskService+"/Run", body)
+	if err != nil {
+		return err
+	}
+	sendTraceParent(req)
+	// The input has no length: the body goes out in parts.
+	req.ContentLength = -1
+	resp, err := newRunClient(sock).Do(req)
+	if err != nil {
+		if c.ctx.Err() != nil {
+			return &cliError{code: "canceled", exit: 130, msg: "the call was interrupted before the answer gave the task's id"}
+		}
+		return unreachable(sock, err)
+	}
+	// A cancel alone does not end the call: the answer's body closes. The
+	// cancel comes first, so that the close does not wait on the input.
+	defer func() {
+		cancel()
+		resp.Body.Close()
+	}()
+	if resp.StatusCode != http.StatusOK {
+		// No task ran, as for an error of Spawn.
+		answer, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorPeek))
+		e := error(errorOf(answer))
+		if e == nil {
+			e = failf("internal", "%s/Run answered status %d", taskService, resp.StatusCode)
+		}
+		if isCode(e, "not_found") {
+			if lack := c.lacks(taskService); lack != nil {
+				return lack
+			}
+		}
+		return e
+	}
+	id := resp.Header.Get(taskIDHeader)
+	const what = "standard output"
+	cw := &countingWriter{w: c.stdout}
+	for {
+		kind, payload, err := service.ReadFrame(resp.Body)
+		switch {
+		case err != nil && c.ctx.Err() != nil:
+			return &cliError{code: "canceled", exit: 130, msg: fmt.Sprintf("the task %s was interrupted, and it ends with its call", id)}
+		case err != nil:
+			return failf("unavailable", "the answer of task %s ended before its status: %v", id, err)
+		}
+		switch kind {
+		case service.FrameOutput:
+			if _, err := cw.Write(payload); err != nil {
+				if cw.n > 0 && !isBrokenPipe(err) {
+					return failf("internal", "%s failed after %d bytes of the output of task %s: %v", what, cw.n, id, err)
+				}
+				return c.writeTo(what, err)
+			}
+		case service.FrameLog:
+			if _, err := c.stderr.Write(payload); err != nil {
+				return c.writeTo("standard error", err)
+			}
+		case service.FrameStatus:
+			var t taskOut
+			if err := json.Unmarshal(payload, &t); err != nil {
+				return failf("internal", "the status of task %s does not decode: %v", id, err)
+			}
+			if t.State != "exited" {
+				fmt.Fprintln(c.stderr, t.line())
+			}
+			return exitOf(&t)
+		case service.FrameError:
+			if e := errorOf(payload); e != nil {
+				return e
+			}
+			return failf("internal", "the error frame of task %s does not decode", id)
+		}
+	}
+}
+
+// newRunClient is newClient with HTTP/2 without TLS alone: a call of
+// Run has a body and an answer that overlap.
+func newRunClient(socket string) *http.Client {
+	c := newClient(socket, 0)
+	p := new(http.Protocols)
+	p.SetUnencryptedHTTP2(true)
+	c.Transport.(*http.Transport).Protocols = p
+	return c
+}
+
+// runNeedsRealm is the refusal of "task run" on the host with no --realm.
+func (c *client) runNeedsRealm() error {
+	return usagef("on the host, \"sealab task run\" needs --realm")
+}
+
+// maxHold is the longest hold that Wait allows, in seconds.
+const maxHold = 60
+
+// holdMargin is added to a hold to make the timeout of the HTTP client,
+// which must be longer than the hold.
+const holdMargin = 10 * time.Second
+
+// retryPause is how long the command waits before it asks again after
+// unavailable. It is a variable for tests.
+var retryPause = time.Second
+
+// reconnectFor bounds the time in which a wait or an output asks again after
+// calls that the socket did not answer, as while the Linker restarts. A
+// Linker that restarts waits up to 30 s for the Runner before it serves, so
+// the bound is twice that. A wait asks again without a bound after
+// unavailable; a follow gives up at the bound after it too, and an output
+// without --follow tries outputTries times.
+var reconnectFor = 60 * time.Second
+
+// waitEnd calls Wait until the task that body names has ended, and returns it
+// with the last answer. limit, when above 0, bounds the wait. Wait holds each
+// call for at most maxHold seconds, and a task that ended answers at once: an
+// ended task stays, so a wait that begins after the end still finds it.
+func (c *client) waitEnd(body map[string]string, limit time.Duration) (*taskOut, []byte, error) {
+	deadline := time.Time{}
+	if limit > 0 {
+		deadline = time.Now().Add(limit)
+	}
+	first := true
+	// lost is when the socket first gave no answer, of the calls since the
+	// last answer.
+	var lost time.Time
+	for {
+		hold := maxHold
+		if !deadline.IsZero() {
+			left := time.Until(deadline)
+			if left <= 0 {
+				return nil, nil, failf("deadline_exceeded", "task %s still runs after %s", taskIn(body), limit)
+			}
+			hold = min(maxHold, int((left+time.Second-1)/time.Second))
+		}
+		if first {
+			// The first call answers at once, so that a not_found of a
+			// later call says that the task went during the wait.
+			hold = 0
+		}
+		in := map[string]any{"timeout_seconds": hold}
+		for k, v := range body {
+			in[k] = v
+		}
+		var t taskOut
+		answer, err := c.callFor(time.Duration(hold)*time.Second+holdMargin, taskService, "Wait", in, &t)
+		switch {
+		case c.ctx.Err() != nil:
+			return nil, nil, &cliError{code: "canceled", exit: 130,
+				msg: fmt.Sprintf("the wait for task %s was interrupted", taskIn(body))}
+		case isUnreached(err) && (lost.IsZero() || time.Since(lost) < reconnectFor):
+			// The Linker closed the held call, or is not back yet: the
+			// task goes on, and the wait asks again.
+			if lost.IsZero() {
+				lost = time.Now()
+			}
+			select {
+			case <-c.ctx.Done():
+			case <-time.After(retryPause):
+			}
+			continue
+		case isCode(err, "unavailable"):
+			lost = time.Time{}
+			select {
+			case <-c.ctx.Done():
+			case <-time.After(retryPause):
+			}
+			continue
+		case isCode(err, "not_found") && !first:
+			return nil, nil, failf("not_found", "task %s removed during the wait", taskIn(body))
+		case err != nil:
+			return nil, nil, c.noTask(err, body)
+		}
+		first, lost = false, time.Time{}
+		if t.ended() {
+			return &t, answer, nil
+		}
+	}
+}
+
+// outputTries bounds the calls of Output without --follow that the socket
+// answers with unavailable before the first byte of the stream reaches its destination,
+// with retryPause between two: about the time of a restart of the Runner. A
+// plain read that fails after a byte of its stream reaches its destination does
+// not retry that copy. It bounds the Show after the copy in the same way. A follow has no count of tries: reconnectFor bounds it.
+const outputTries = 10
+
+// outputDroppedHeader is the header of an answer of Output that gives the
+// position of the answer's first byte: the bytes of the output before it.
+const outputDroppedHeader = "Output-Dropped"
+
+// taskIDHeader is the header of an answer of Run that gives the
+// task's id.
+const taskIDHeader = "Task-Id"
+
+// countingWriter counts the bytes that reach w, and keeps the first error of
+// a write.
+type countingWriter struct {
+	w   io.Writer
+	n   int64
+	err error
+}
+
+func (c *countingWriter) Write(b []byte) (int, error) {
+	n, err := c.w.Write(b)
+	c.n += int64(n)
+	if err != nil && c.err == nil {
+		c.err = err
+	}
+	return n, err
+}
+
+// outputsOf copies the task's standard output to stdout and its standard
+// error to stderr, both at once, as a shell gives a command in the
+// foreground its two streams. The order between the two is not kept. When one
+// copy fails, it cancels the other, waits for both, and returns the error that
+// came first.
+func (c *client) outputsOf(ref string, body map[string]string, note, follow bool) error {
+	// The socket is found once, before the two copies: each copy is a
+	// client of its own, and none writes the other's fields.
+	if _, err := c.socket(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(c.ctx)
+	defer cancel()
+	// Both copies write through one lock, whatever stdout and stderr are:
+	// a test of whether they are one writer cannot be made safely.
+	mu := new(sync.Mutex)
+	out, errs := &lockedWriter{mu: mu, w: c.stdout}, &lockedWriter{mu: mu, w: c.stderr}
+	outCopy, errCopy := *c, *c
+	outCopy.ctx, errCopy.ctx = ctx, ctx
+	outCopy.stderr, errCopy.stderr = errs, errs
+	done := make(chan error, 2)
+	go func() { done <- errCopy.outputOf(ref, body, note, follow, "stderr", errs) }()
+	go func() { done <- outCopy.outputOf(ref, body, note, follow, "stdout", out) }()
+	var err error
+	for range 2 {
+		if e := <-done; e != nil && err == nil {
+			err = e
+			cancel()
+		}
+	}
+	return err
+}
+
+// lockedWriter lets two copies write to one destination, one write at a time.
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(b)
+}
+
+// say writes a line of the command to w.
+func say(w io.Writer, format string, args ...any) {
+	fmt.Fprintln(w, fmt.Sprintf(format, args...))
+}
+
+// outputOf copies one stream of what a task printed to dst as it arrives, and
+// holds none of it. With note, it says on stderr how many bytes of standard
+// output were dropped before the first byte. With follow, it goes on until a
+// follow ends cleanly, which is after the task has ended and the stream is
+// copied. A follow that is cut, or that the Linker or the Runner does not
+// answer, is asked again from the position after the last byte that this
+// stream has copied to dst, and a cut that is healed prints nothing. An error
+// answer other than unavailable ends a follow.
+// Bytes of standard output that the Runner dropped meanwhile are a gap, and the
+// command says on stderr how many.
+// The log has no position: a follow of standard error that is cut is asked
+// again with no from, the new answer holds the end of the log again, and the
+// command says so before its first byte.
+func (c *client) outputOf(ref string, body map[string]string, note, follow bool, stream string, dst io.Writer) error {
+	what := "standard output"
+	if stream == "stderr" {
+		what = "standard error"
+	}
+	sock, err := c.socket()
+	if err != nil {
+		return err
+	}
+	// base is the count of bytes of the stream before the first byte that dst
+	// has, once an answer has told it; the next byte to ask for is base plus
+	// the bytes that dst has.
+	var base int64
+	headed, cut := false, false
+	var lost time.Time
+	cw := &countingWriter{w: dst}
+	head := func(resp *http.Response) {
+		lost = time.Time{}
+		if stream == "stderr" {
+			if cut {
+				say(c.stderr, "sealab: task %s: the follow of standard error was cut, and the end of the log comes again", ref)
+				cut = false
+			}
+			headed = true
+			return
+		}
+		dropped, err := strconv.ParseInt(resp.Header.Get(outputDroppedHeader), 10, 64)
+		if headed {
+			if gap := dropped - base - cw.n; err == nil && gap > 0 {
+				say(c.stderr, "sealab: task %s: %d bytes of %s dropped", ref, gap, what)
+				base += gap
+			}
+			return
+		}
+		headed = true
+		if err != nil {
+			return
+		}
+		base = dropped
+		if note && dropped > 0 && follow {
+			say(c.stderr, "sealab: task %s: %d bytes of %s dropped", ref, dropped, what)
+			note = false
+			return
+		}
+		if !note || dropped <= 0 || resp.ContentLength < 0 {
+			return
+		}
+		say(c.stderr, "sealab: task %s: %d bytes of %s dropped", ref, dropped, what)
+		note = false
+	}
+	for try := 1; ; try++ {
+		ask := map[string]any{}
+		for k, v := range body {
+			ask[k] = v
+		}
+		if follow {
+			ask["follow"] = true
+		}
+		ask["stream"] = stream
+		if headed && stream == "stdout" {
+			ask["from"] = base + cw.n
+		}
+		in, _ := json.Marshal(ask)
+		src := &bodySource{r: bytes.NewReader(in), length: int64(len(in)), what: "the task"}
+		err := callStreamHead(c.ctx, sock, "/"+taskService+"/Output", src, cw, head)
+		var answered *apiError
+		var failed *cliError
+		switch {
+		case err == nil:
+			return nil
+		case cw.err != nil:
+			if cw.n > 0 && !isBrokenPipe(cw.err) {
+				return failf("internal", "%s failed after %d bytes of the output of task %s: %v", what, cw.n, taskIn(body), cw.err)
+			}
+			return c.writeTo(what, cw.err)
+		case c.ctx.Err() != nil:
+			if follow {
+				return &cliError{code: "canceled", exit: 130, msg: fmt.Sprintf("the follow of task %s was interrupted", taskIn(body))}
+			}
+			return &cliError{code: "canceled", exit: 130, msg: fmt.Sprintf("interrupted; the output of task %s is cut", taskIn(body))}
+		case !follow && isCode(err, "not_found"):
+			if lack := c.lacks(taskService); lack != nil {
+				return lack
+			}
+			return c.noTask(err, body)
+		case follow && !errors.As(err, &answered) && !errors.As(err, &failed):
+			// The stream was cut, and the task goes on: ask again.
+		case isUnreached(err) || follow && isCode(err, "unavailable"):
+			if lost.IsZero() {
+				lost = time.Now()
+			}
+			if time.Since(lost) >= reconnectFor {
+				return err
+			}
+			try--
+		case follow:
+			// An answer of the Linker or of the Runner ends the follow with its own error.
+			return err
+		case cw.n > 0:
+			return failf("internal", "the read of %s for task %s was cut after %d bytes: %v", what, taskIn(body), cw.n, err)
+		case !isCode(err, "unavailable") || try == outputTries:
+			return err
+		}
+		if follow {
+			try = 0
+			cut = cut || stream == "stderr" && headed
+		}
+		select {
+		case <-c.ctx.Done():
+		case <-time.After(retryPause):
+		}
+	}
+}
+
+// listLines bounds the rows of a list that get a line, and listReads the reads
+// of lines that run at once.
+const (
+	listLines = 64
+	listReads = 8
+)
+
+// followEvery is how long a watch waits before it lists again. A test sets it.
+var followEvery = 2 * time.Second
+
+// lineCut is the runes that a line keeps when standard output is no terminal:
+// the bound of a line that the Claude image writes.
+const lineCut = 200
+
+// timeCell is the time of a task as a cell: how long it has run, or ran.
+func (t *taskOut) timeCell(now time.Time) string {
+	end := now
+	if t.ended() {
+		end = t.EndedAt
+	}
+	if t.StartedAt.IsZero() || end.IsZero() {
+		return "-"
+	}
+	return max(end.Sub(t.StartedAt).Round(time.Second), 0).String()
+}
+
+// lastLine is the last line of a log that holds a rune to show: invalid UTF-8
+// is U+FFFD, each rune that cannot print is a space, and the spaces at both
+// ends go. It is "" when no line is left.
+func lastLine(log []byte) string {
+	lines := strings.Split(strings.ToValidUTF8(string(log), "\uFFFD"), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		clean := strings.TrimSpace(strings.Map(func(r rune) rune {
+			if unicode.IsPrint(r) {
+				return r
+			}
+			return ' '
+		}, lines[i]))
+		if clean != "" {
+			return clean
+		}
+	}
+	return ""
+}
+
+// logWidth is the runes of LOG on a terminal of columns columns, after the
+// first seven columns of widths and their gaps, and never below 20.
+func logWidth(columns int, widths []int) int {
+	left := columns - 2*len(widths)
+	for _, w := range widths {
+		left -= w
+	}
+	return max(left, 20)
+}
+
+// cutRunes cuts s to its first n runes.
+func cutRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n])
+}
+
+// taskRows is a list of tasks and what a command knows of their lines.
+type taskRows struct {
+	c     *client
+	tasks []taskOut
+	// depth is the depth of each task in the tree, by id.
+	depth map[string]int
+}
+
+// list asks for the tasks of the realm in in, and returns the answer as it came.
+func (c *client) list(in map[string]string) (*taskRows, []byte, error) {
+	var out struct {
+		Tasks []taskOut `json:"tasks"`
+	}
+	answer, err := c.call(taskService, "List", in, &out)
+	if err != nil {
+		if c.ctx.Err() != nil {
+			return nil, nil, c.interrupted()
+		}
+		return nil, nil, err
+	}
+	l := &taskRows{c: c, tasks: out.Tasks, depth: map[string]int{}}
+	for _, t := range l.tasks {
+		d := 0
+		if t.Below != "" {
+			d = l.depth[t.Below] + 1
+		}
+		l.depth[t.ID] = d
+	}
+	return l, answer, nil
+}
+
+// interrupted is the error of a list that an interrupt ends.
+func (c *client) interrupted() error {
+	return &cliError{code: "canceled", exit: 130, msg: "the list of tasks was interrupted"}
+}
+
+// running reports whether a task of the list is starting or running.
+func (l *taskRows) running() bool {
+	for _, t := range l.tasks {
+		if !t.ended() {
+			return true
+		}
+	}
+	return false
+}
+
+// readLines reads the last line of the log of each task of want, as far as the
+// bound allows: the tasks that have not ended first, each group in the order of
+// the list. It returns the lines by id, the number of tasks that the bound left
+// out, and the number of reads that failed.
+func (l *taskRows) readLines(want []int) (lines map[string]string, left, failed int) {
+	var order []int
+	for _, ended := range []bool{false, true} {
+		for _, i := range want {
+			if l.tasks[i].ended() == ended {
+				order = append(order, i)
+			}
+		}
+	}
+	if len(order) > listLines {
+		left = len(order) - listLines
+		order = order[:listLines]
+	}
+	lines = map[string]string{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, listReads)
+	for _, i := range order {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			line, err := l.c.lastLineOf(l.tasks[i].ID)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				failed++
+				return
+			}
+			lines[l.tasks[i].ID] = line
+		}()
+	}
+	wg.Wait()
+	return lines, left, failed
+}
+
+// lastLineOf reads the last line of a task's standard error with one call of
+// Output: no follow, and no second try.
+func (c *client) lastLineOf(id string) (string, error) {
+	sock, err := c.socket()
+	if err != nil {
+		return "", err
+	}
+	body, _ := json.Marshal(map[string]any{"task": id, "stream": "stderr", "lines": 1})
+	log, err := doContext(c.ctx, 0, sock, http.MethodPost, "/"+taskService+"/Output", body)
+	if err != nil {
+		return "", err
+	}
+	return lastLine(log), nil
+}
+
+// cells is the row of a task: its cells, with line under LOG cut to n runes.
+func (l *taskRows) cells(t *taskOut, line string, n int, now time.Time) []string {
+	return []string{strings.Repeat("  ", l.depth[t.ID]) + t.ID, dash(t.Label), dash(t.Realm), t.imageWord(), t.State, t.status(), t.timeCell(now), dash(cutRunes(line, n))}
+}
+
+// notes says on standard error what a read of lines left out or could not read.
+func (c *client) notes(left, failed int) {
+	if left > 0 {
+		say(c.stderr, "sealab: %d rows have no line: a list reads the lines of at most %d rows", left, listLines)
+	}
+	if failed > 0 {
+		say(c.stderr, "sealab: the log of %d tasks could not be read", failed)
+	}
+}
+
+// taskColumns is the header of the table of a list.
+var taskColumns = []string{"TASK", "LABEL", "REALM", "IMAGE", "STATE", "STATUS", "TIME", "LOG"}
+
+// logCut is the cut of LOG for columns of widths: the width that is left on a
+// terminal, and lineCut off a terminal.
+func (c *client) logCut(widths []int) int {
+	if isTerminal(c.stdout) {
+		return logWidth(outputWidth(c.stdout, c.getenv), widths[:7])
+	}
+	return lineCut
+}
+
+// table prints the first table of a list, with the lines of its rows, and
+// returns the widths of its columns and the cut of LOG.
+func (l *taskRows) table(lines map[string]string, now time.Time) ([]int, int, error) {
+	c := l.c
+	var rows [][]string
+	for i := range l.tasks {
+		t := &l.tasks[i]
+		rows = append(rows, l.cells(t, lines[t.ID], 1<<30, now))
+	}
+	widths := columnWidths(taskColumns, rows)
+	cut := c.logCut(widths)
+	for _, r := range rows {
+		r[7] = dash(cutRunes(r[7], cut))
+	}
+	return widths, cut, table(c.stdout, taskColumns, rows)
+}
+
+func taskList(c *client, a *args) error {
+	cmd := c.cmd
+	if err := cmd.noRest(a); err != nil {
+		return err
+	}
+	if len(a.pos) > 0 {
+		return usagef("\"sealab task list\" takes no argument; one task is \"sealab task show TASK\"")
+	}
+	follow := a.bools["follow"]
+	if follow && c.json {
+		return usagef("\"sealab task list --follow\" prints a table, and takes no --json")
+	}
+	in := map[string]string{}
+	if a.realm != "" {
+		in["realm"] = a.realm
+	}
+	l, answer, err := c.list(in)
+	if err != nil {
+		return err
+	}
+	if c.json {
+		return c.write(printRaw(c.stdout, answer))
+	}
+	all := make([]int, len(l.tasks))
+	for i := range all {
+		all[i] = i
+	}
+	lines, left, failed := l.readLines(all)
+	if c.ctx.Err() != nil {
+		return c.interrupted()
+	}
+	c.notes(left, failed)
+	widths, cut, err := l.table(lines, time.Now())
+	if err = c.write(err); err != nil || !follow {
+		return err
+	}
+	return c.watch(in, l, lines, widths, cut, left, failed)
+}
+
+// printed is what a watch printed last for a task: its state and its line,
+// before the cut. The watch cuts both lines at the current cut before it
+// compares them, so that a change of the cut alone prints no row.
+type printed struct{ state, line string }
+
+// watch lists again each followEvery, until no task of the last list is starting
+// or running, and prints a row for each task that is new or whose state or line,
+// cut at the current cut of LOG, differs from what the watch printed for it.
+// Before a row with a cell wider than its column, it widens the column and
+// prints the header again.
+func (c *client) watch(in map[string]string, l *taskRows, lines map[string]string, widths []int, cut, left, failed int) error {
+	last := map[string]printed{}
+	for _, t := range l.tasks {
+		last[t.ID] = printed{t.State, dash(lines[t.ID])}
+	}
+	for l.running() {
+		select {
+		case <-c.ctx.Done():
+			return c.interrupted()
+		case <-time.After(followEvery):
+		}
+		next, _, err := c.list(in)
+		if err != nil {
+			return err
+		}
+		l = next
+		var want []int
+		for i, t := range l.tasks {
+			if p, ok := last[t.ID]; !t.ended() || !ok || p.state != t.State {
+				want = append(want, i)
+			}
+		}
+		lines, nowLeft, nowFailed := l.readLines(want)
+		if c.ctx.Err() != nil {
+			return c.interrupted()
+		}
+		if nowLeft != left {
+			left = nowLeft
+			c.notes(left, 0)
+		}
+		if nowFailed != failed {
+			failed = nowFailed
+			c.notes(0, failed)
+		}
+		now := time.Now()
+		for i := range l.tasks {
+			t := &l.tasks[i]
+			p, ok := last[t.ID]
+			line := p.line
+			if got, read := lines[t.ID]; read {
+				line = dash(got)
+			} else if !ok {
+				line = "-"
+			}
+			if ok && p.state == t.State && cutRunes(p.line, cut) == cutRunes(line, cut) {
+				continue
+			}
+			last[t.ID] = printed{t.State, line}
+			cells := l.cells(t, line, cut, now)
+			grown := false
+			for i, cell := range cells[:7] {
+				if w := utf8.RuneCountInString(cell); w > widths[i] {
+					widths[i], grown = w, true
+				}
+			}
+			var out strings.Builder
+			if grown {
+				cut = c.logCut(widths)
+				cells[7] = dash(cutRunes(line, cut))
+				out.WriteString(tableRow(widths, taskColumns))
+			}
+			out.WriteString(tableRow(widths, cells))
+			if _, err := io.WriteString(c.stdout, out.String()); err != nil {
+				return c.write(err)
+			}
+		}
+	}
+	return nil
+}
+
+func taskShow(c *client, a *args) error {
+	_, body, err := taskRef(c.cmd, a)
+	if err != nil {
+		return err
+	}
+	// Show asks for the figures of the memory and the processor, which
+	// cost the host a read of each; a list does not.
+	in := map[string]any{"usage": true}
+	for k, v := range body {
+		in[k] = v
+	}
+	var t taskOut
+	answer, err := c.call(taskService, "Show", in, &t)
+	if err != nil {
+		return c.noTask(err, body)
+	}
+	return c.print(answer, func(w io.Writer) error {
+		var b strings.Builder
+		fmt.Fprintf(&b, "task    %s\n", t.ID)
+		if t.Label != "" {
+			fmt.Fprintf(&b, "label   %s\n", t.Label)
+		}
+		if t.Realm != "" {
+			fmt.Fprintf(&b, "realm   %s\n", t.Realm)
+		}
+		fmt.Fprintf(&b, "image   %s\n", t.imageCell())
+		if len(t.Args) > 0 {
+			line, cut := commandLine(t.Args)
+			fmt.Fprintf(&b, "command %s", line)
+			if cut > 0 {
+				fmt.Fprintf(&b, "  # %d bytes cut; --json gives the whole", cut)
+			}
+			b.WriteString("\n")
+		}
+		if t.Workdir != "" {
+			fmt.Fprintf(&b, "workdir %s\n", envValue(t.Workdir))
+		}
+		for _, k := range slices.Sorted(maps.Keys(t.Env)) {
+			fmt.Fprintf(&b, "env     %s=%s\n", k, envValue(t.Env[k]))
+		}
+		if t.TraceID != "" {
+			fmt.Fprintf(&b, "trace   %s\n", t.TraceID)
+		}
+		fmt.Fprintf(&b, "state   %s\n", t.State)
+		if t.ended() {
+			fmt.Fprintf(&b, "status  %s\n", t.status())
+			reason := t.Reason
+			if reason == "self" {
+				reason = "by itself"
+			}
+			fmt.Fprintf(&b, "reason  %s\n", dash(reason))
+		}
+		if line := t.usage(); line != "" {
+			fmt.Fprintf(&b, "usage   %s\n", line)
+		}
+		fmt.Fprintf(&b, "stdout  %d bytes, %d dropped\n", t.OutputKept, t.OutputDropped)
+		_, err := io.WriteString(w, b.String())
+		return err
+	})
+}
+
+// usage is the memory and the processor time of a running task, as one
+// line of show, or "" when the answer has neither.
+func (t *taskOut) usage() string { return usageLine(t.MemoryBytes, t.CPUUsec) }
+
+// usageLine writes the memory and the processor time as one line of show, or
+// "" when there is neither.
+func usageLine(memory, cpu *uint64) string {
+	var parts []string
+	if memory != nil {
+		mem, unit := float64(*memory)/(1<<10), "KiB"
+		for _, u := range []string{"MiB", "GiB"} {
+			if mem < 1024 {
+				break
+			}
+			mem, unit = mem/1024, u
+		}
+		parts = append(parts, fmt.Sprintf("%.1f %s of memory", mem, unit))
+	}
+	if cpu != nil {
+		parts = append(parts, fmt.Sprintf("%s of processor", (time.Duration(*cpu)*time.Microsecond).Round(10*time.Millisecond)))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func taskWait(c *client, a *args) error {
+	_, body, err := taskRef(c.cmd, a)
+	if err != nil {
+		return err
+	}
+	var limit time.Duration
+	if v, ok := a.vals["for"]; ok {
+		limit, err = time.ParseDuration(v)
+		if err != nil || limit <= 0 {
+			return usagef("--for %q is not a duration above 0, such as 30s or 10m", v)
+		}
+	}
+	end, answer, err := c.waitEnd(body, limit)
+	if err != nil {
+		return err
+	}
+	if c.json {
+		if err := c.write(printRaw(c.stdout, answer)); err != nil {
+			return err
+		}
+	} else if err := c.write(printRaw(c.stdout, []byte(end.line()))); err != nil {
+		return err
+	}
+	return exitOf(end)
+}
+
+func taskOutput(c *client, a *args) error {
+	ref, body, err := taskRef(c.cmd, a)
+	if err != nil {
+		return err
+	}
+	if err := c.outputsOf(ref, body, !c.json, a.bools["follow"]); err != nil {
+		return err
+	}
+	// A parent may read the output after "task wait", with its standard error
+	// away: a result that the Runner cut says so here too. Show is asked
+	// again after unavailable, as Output is, because the bytes are copied
+	// already and the Linker may still restore its state. A failed Show is
+	// the command's error.
+	var t taskOut
+	for try := 1; ; try++ {
+		_, err := c.call(taskService, "Show", body, &t)
+		if err == nil {
+			break
+		}
+		if !isCode(err, "unavailable") || try == outputTries {
+			return c.noTask(err, body)
+		}
+		select {
+		case <-c.ctx.Done():
+			return c.noTask(err, body)
+		case <-time.After(retryPause):
+		}
+	}
+	if t.OutputDropped > 0 {
+		fmt.Fprintln(c.stderr, t.cutLine())
+		return &exitError{code: 1}
+	}
+	return nil
+}
+
+func taskStop(c *client, a *args) error {
+	ref, body, err := taskRef(c.cmd, a)
+	if err != nil {
+		return err
+	}
+	var out struct {
+		Done bool `json:"done"`
+	}
+	answer, err := c.call(taskService, "Stop", body, &out)
+	if err != nil {
+		return c.noTask(err, body)
+	}
+	return c.print(answer, func(w io.Writer) error {
+		state := "ended"
+		if !out.Done {
+			state = "stopping"
+		}
+		_, err := fmt.Fprintf(w, "task %s %s\n", ref, state)
+		return err
+	})
+}
+
+func taskRemove(c *client, a *args) error {
+	ref, body, err := taskRef(c.cmd, a)
+	if err != nil {
+		return err
+	}
+	answer, err := c.call(taskService, "Remove", body, nil)
+	if err != nil {
+		return c.noTask(err, body)
+	}
+	return c.print(answer, func(w io.Writer) error {
+		_, err := fmt.Fprintf(w, "task %s removed\n", ref)
+		return err
+	})
+}

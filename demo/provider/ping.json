@@ -1,0 +1,6 @@
+{
+  "task": "demo: say pong",
+  "steps": [
+    {"text": "stand-in: pong"}
+  ]
+}

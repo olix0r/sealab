@@ -1,0 +1,171 @@
+# The host's services
+
+## The host's services
+
+The operator runs the host's services with systemd.
+A service of the host is a program that a unit of systemd runs, and the operator owns the unit: systemd starts it, supervises it and restarts it, and sealab does none of that.
+What makes a unit a service for sealab is one convention: the program serves on the socket `$XDG_RUNTIME_DIR/sealab/services/<name>/service.sock`.
+Its name is the name of that directory, and nothing registers it but that directory.
+The directory `$XDG_RUNTIME_DIR/sealab/services` has mode 0700 and belongs to the host user: the Linker's unit makes it, and the Linker sets the mode at its start.
+Whatever can reach a service's socket can state any realm path in the header `Sealab-Realm` (see `docs/realm-contract.md`), so this mode alone keeps another user of the host from every service.
+
+A name is a service name: one or more parts joined by dots, each a letter and then letters, digits and underscores.
+It has at most 48 bytes, so that the path of its socket binds: a unix socket takes at most 107 bytes.
+A name that starts with `sealab`, in any case, is the system's, and no directory gives it: not `sealab.runner.Write`, not `Sealab.runner.Write`, and not `sealabx`.
+One name of the system's is a service of the directory: `sealab.telemetry`, the telemetry service, which a program of the host serves (see `docs/reference/telemetry.md`, "The Linker's spans").
+
+### sealab host unit
+
+`sealab host unit` prints a Quadlet unit (a file that podman turns into a unit of systemd) for one service on standard output, and does nothing else: it writes no file, keeps no state and calls no `systemctl`.
+
+```
+sealab host unit NAME --image IMAGE [--also NAME] [--secret DIR] [--network | --host-network] [--state] [--gpu] [--data DIR] [-- ARG...]
+```
+
+- `NAME` is the service's name.
+- `--image` is the program's image, by its full name, which the host already holds. Its entry point is the program.
+- `--also NAME` is a second name that the program serves, for one process that hosts two services, as `sealab-svc-telemetry` does.
+  The unit makes and mounts the directory of that name, as it does the service's own, and passes no flag for it.
+  The program learns the second name from its own arguments, and binds the second socket at `service.sock` in that directory, where the Linker finds it.
+  The unit, its container and its state have the first name alone.
+  The command checks that the second name is a service name and is not the first. It cannot check that no other unit has the name: the operator keeps it apart (see `docs/reference/telemetry.md`, "The image and the unit").
+  An empty `--also` is no second name, as an empty `--secret` is no secret.
+- `--secret DIR` is the directory of the program's secret on the host, for a program that takes a key. The unit mounts it read-only at `/run/sealab/secret`, and passes `--key /run/sealab/secret/key`.
+- `--network` gives the program podman's default network, and mounts the host's certificate authorities read-only. The unit then waits for a default route of the host before each start, because podman makes the network at the start from the host's routes of that moment, and a start before the host has a route gives the program no route out until the next start. Without `--network`, the program has no network.
+- `--host-network` gives the program the host's own network, where `localhost` is the host, and mounts the host's certificate authorities read-only. A unit has one network: the command refuses both flags.
+- `--state` gives the program a directory of its own on the disk, `%S/sealab/services/NAME`, at the same path, and passes `--state %S/sealab/services/NAME`. `%S` is systemd's name for the user's state directory, by default `~/.local/state`.
+- `--gpu` gives the program the host's GPUs: the unit has `AddDevice=nvidia.com/gpu=all`, which needs a CDI specification of the GPUs on the host (`nvidia-ctk cdi generate`), and a writable root, because the GPU's start hooks write into the root and a start fails on a read-only root.
+- `--data DIR` is a directory of the host that the program reads, such as a model's. The unit mounts it read-only at `/run/sealab/data`. `DIR` is an absolute, clean path.
+- Each argument after `--` goes to the program unchanged, after the unit's own flags.
+  The exception is `--key` with the path of one file directly below `/run/sealab/secret`: the command takes it out, and the unit passes it as its own `--key`, before the other arguments.
+  The flags may come before and after `NAME`.
+
+The program takes `--name NAME` and `--socket PATH`, and `--key FILE` with a secret, as `sealab-svc-anthropic` does, and `--state DIR` with a state, as `sealab-svc-git` does.
+The command refuses a value that could add a directive, a second argument or an expansion of systemd's to the unit: a name that is no service name, an image that is not a full name, a `DIR` that is not an absolute, clean path of letters, digits and `. _ / @ + -`, and an argument that is empty, longer than 1024 bytes, or holds a character other than letters, digits and `. _ / @ + = : , * -`.
+A `*` passes because systemd expands no pattern of files in a unit's command, and the pattern of a ref of git has one.
+It refuses `--name`, `--socket` and `--state` among the program's arguments too: the unit sets them, and a second value would move the socket from where the Linker finds it.
+It takes `--key` among them only with a unit that has a `--secret`, once, and with the path of one file directly below `/run/sealab/secret/`, such as `--key /run/sealab/secret/auth.json`: that file is then the program's key file, in the place of `key`.
+It refuses every other value of `--key` with a line that says why.
+A refusal names the argument by its place and never shows its value, because an argument can be a key that was pasted in the wrong place.
+
+The unit:
+
+- runs the container `sealab-svc-NAME`, with a read-only root (except with `--gpu`), no capability and no new privileges;
+- mounts the service's own directory, `%t/sealab/services/NAME`, at the same path, and makes it and its parent with mode 0700 before each start when either is absent; a directory that exists keeps its mode, and the Linker sets the mode of `services` to 0700 at its start;
+- with `--also`, does the same for the directory of the second name;
+- with `--data`, mounts `DIR` read-only at `/run/sealab/data`, and with `--gpu` has `AddDevice=nvidia.com/gpu=all`;
+- mounts the secret's directory read-only, and with `--network` or `--host-network` the host's `/etc/ssl/certs/ca-certificates.crt` read-only; the mount is of the directory and not of the key file, so a key that is renamed onto the file serves from the next call;
+- with `--state`, mounts `%S/sealab/services/NAME` read-write at the same path, and makes it and its parent with mode 0700 before each start when either is absent;
+- has `Network=host` with `--host-network`, and `Network=none` with neither network;
+- with `--network`, waits before each start, after the lines that make directories, until the host has a default route, IPv4 or IPv6; systemd's limit on the time of a start ends a wait that does not end, and `Restart=always` starts the unit again;
+- restarts the program after every end that a stop of systemd's did not make, `Restart=always`, with a delay that starts at 1 second and grows over 5 restarts to 60 seconds: `RestartSec=1s`, `RestartSteps=5` and `RestartMaxDelaySec=60s`;
+- has no limit on the rate of starts, `StartLimitIntervalSec=0`. With systemd's limit, a program that fails again and again ends in the state `failed`, and only a person clears that; the growing delay bounds the rate instead;
+- is wanted by `default.target`, so the service starts with the user's systemd manager (see `docs/reference/install.md`, "Install", for when that manager runs).
+
+`Restart=always` restarts a program that exits with status 0 too: a service of the host has no end of its own, so any end is an outage.
+A program that cannot start, such as one whose key is not yet placed, is tried again each minute, and serves at the first try after the key is there.
+The operator owns the unit, and may edit it.
+A host whose bundle of certificate authorities is at another path puts that path on the left of the first colon of the unit's line `Volume=/etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro`.
+
+### What the Linker finds
+
+The Linker's unit mounts `$XDG_RUNTIME_DIR/sealab/services` at the same path, and the Linker's flag `--services` names it.
+The Linker reads the directory when it needs it: for a listing of the host's socket, for a `New` or a `Bind` that binds a name, and for each call.
+It has no watch, no timer and no record of the directory, so what it finds is the directory as it is at that request.
+
+- A directory of a service's name with a socket in it is a service.
+- A directory with no socket is a service that is `unavailable`: its program is down. A socket that does not answer is the same.
+- Anything else is no service: a name that is no service name, a name that starts with `sealab` and is not `sealab.telemetry`, a link or a file in place of the directory, and a link, a regular file, a FIFO or a directory at the socket's path.
+- The Linker follows no link below the directory. It opens the directory, the service's directory and the socket each without following a link, checks that the last is a socket, and connects to the socket that it opened, through `/proc/self/fd`. A program owns its own directory, and could put a link at its socket's path between a check and a connect by the path; the Linker reaches sockets that no service may, such as the Runner's.
+- A listing reads at most 64 entries of the directory.
+  Above that, `GET /` and `sealab.realm/Show` with no realm of the host's socket answer `unavailable`, with a message that names the directory and says to remove from it each entry that is not a service, and the Linker logs "the host's services cannot be listed" with the same reason.
+  They do not give a part of the services: which entries a partial read gives depends on the file system, and a listing that lacks a service looks whole.
+  A call by name, `GET /<service>` and a `New` or a `Bind` that binds a name read no listing, and still reach their service.
+
+The host's own socket holds every service of the directory, `sealab.realm`, `sealab.task` and `sealab.volume`.
+A realm below it holds the service names that its maker bound into it (see `docs/reference/realms.md`, "A realm's services").
+A service that starts is in the next listing of the host's socket, and no realm below it holds it.
+A service that stops keeps its directory: the host's socket lists it with an error, and a call answers `unavailable`.
+A realm whose name leads to it gets the same, and keeps the name: when the program serves again, the next call reaches it.
+When the directory goes, the host's socket no longer holds the name, and a `New` of the host's socket that binds it gets `not_found`.
+A restart of the Linker restores a realm whose record names a service that the directory no longer has, with that name unavailable.
+
+The Linker gets the Runner's socket with the flag `--runner`.
+It calls `sealab.runner.Write` for its own work, and no realm reaches it: not the host's socket, not a realm below it, and no entry of the directory, whatever the directory holds.
+A record that names it, which no Linker writes, is held at a restore.
+
+### The protocol
+
+A service may state its protocol in its own description, in the member `protocol`: a reference of an owner, a name and a version.
+`sealab-svc-anthropic` states `anthropic.com/messages/v1`, the constant `anthropic.Protocol` in `internal/inference/anthropic`, which the proxy checks (see `docs/reference/agents.md`, "The proxy").
+`sealab-svc-openai` states `openai.com/responses/v1`, the constant `openai.Protocol` in `internal/inference/openai`.
+`sealab-svc-llama` states `anthropic.com/messages/v1`, the protocol of the Anthropic service, because it passes the same call.
+The operator runs the program, so its word is the operator's.
+The Linker passes it into the entry of `GET /` and into the answer of `sealab.realm/Show`, and `sealab service list` and `sealab realm show` show it in the column `PROTOCOL`.
+The Linker passes on the protocol of any service when it is a reference, and refuses a description whose protocol is not one.
+It holds no service to a value.
+The system's three services state `sealab.olix0r.net/realm/v1`, `sealab.olix0r.net/task/v1` and `sealab.olix0r.net/volume/v1`, the constants `RealmProtocol`, `TaskProtocol` and `VolumeProtocol` in `internal/linker`.
+Their names stay fixed.
+No task serves a description: a realm's names reach only the services of the host and the system's, so no program in a realm can claim a protocol.
+An entry whose description cannot be read has no protocol.
+Nothing checks that the program speaks the protocol that it states.
+
+### A service of the host, from start to end
+
+The inference service `main.anthropic`, with its key in the directory `~/.config/sealab/secrets/main.anthropic`, which is an example: the operator picks the path.
+The commands run in the root of a checkout that has built `bin/sealab` (see `docs/reference/install.md`, "Install"):
+
+```
+sh demo/place-key.sh ~/.config/sealab/secrets/main.anthropic/key     # paste the key, then Enter
+bin/sealab host unit main.anthropic --image localhost/sealab-svc-anthropic:dev \
+  --secret ~/.config/sealab/secrets/main.anthropic --network \
+  > ~/.config/containers/systemd/sealab-svc-main.anthropic.container
+systemctl --user daemon-reload
+systemctl --user start sealab-svc-main.anthropic.service
+bin/sealab service list
+systemctl --user stop sealab-svc-main.anthropic.service
+```
+
+The first line places the key, in a directory of mode 0700 and a file of mode 0600 (see `docs/reference/demo.md`, "To place a key").
+The second prints the unit into the user's Quadlet directory, and the next two make systemd read it and start it.
+`sealab service list` then shows `main.anthropic` with its protocol, `anthropic.com/messages/v1`, and its endpoint `Messages`: the Linker found its socket, `$XDG_RUNTIME_DIR/sealab/services/main.anthropic/service.sock`.
+After the stop, the listing marks `main.anthropic` as a service that does not answer, and a later `start` brings it back.
+`journalctl --user -u sealab-svc-main.anthropic.service` is its journal.
+To remove the service, stop it, remove its file, reload systemd, and remove its directory:
+
+```
+rm ~/.config/containers/systemd/sealab-svc-main.anthropic.container
+systemctl --user daemon-reload
+rmdir $XDG_RUNTIME_DIR/sealab/services/main.anthropic
+```
+
+A realm that holds the name keeps it, and a call answers `unavailable`.
+
+## A stream
+
+A body or an answer may be a stream of any length, as `docs/realm-contract.md`, "A stream", defines it.
+The Linker passes both as they arrive and holds neither whole, and it sets no limit on their size.
+It frames each hop anew: it removes the hop-by-hop headers, and every header that `Connection` names, in both directions, before it sets `Sealab-Realm` and `traceparent`.
+It passes no trailer to either side, and it reads the trailer `Sealab-Facts` of a service's answer for its span (see `docs/reference/telemetry.md`, "The Linker's spans").
+It relays no `1xx` answer, and a `101` or any `3xx` from a service becomes `unavailable`.
+An answer that a service gives before the body has ended passes, and the Linker then reads no more of the body.
+On HTTP/1.1, an answer that leaves the body unread, the service's or the Linker's own, closes the connection after it.
+On HTTP/2 the answer ends the stream, and the connection goes on.
+The Linker writes the line "call" of a call that streams once, at its end, with the final status.
+The line has `aborted` true when the Linker ended the call before the end of the answer, because the service's answer broke off or because the client closed the call first.
+A Codex agent closes each model call when it has the end of the response, so the line of such a call can have `aborted` true with the status 200.
+
+The Linker bounds the time to read the head of a request, 10 seconds.
+It bounds no body and no answer that still moves.
+It cuts a call on which no byte of its body and none of its answer moves for 15 minutes, because an answer that is not streamed can take minutes to begin.
+On HTTP/1.1 it closes the connection, and on HTTP/2 it resets the stream.
+It also closes a connection on which no byte moves for 15 minutes.
+The same 15 minutes close a kept connection that sends no request.
+
+A service in Go offers an endpoint in another format with `service.Stream`.
+The endpoint has a name and a description and no schema.
+Its handler learns the caller with `service.Scope`, as every handler does, and reads the body and writes the answer itself.
+It reads the body before it writes the answer: once the handler has written the status, a read of the body fails.
+The framework keeps the rules of `docs/realm-contract.md`, "What a service does", for it: the `Sealab-Realm` check, the path matched byte for byte, `POST` alone, no redirect and no `101`.
+A `3xx` or a `101` that the handler writes becomes `internal`, and the handler cannot take the connection.
+The handler must hold at most 1 MiB of a body or of an answer in memory.

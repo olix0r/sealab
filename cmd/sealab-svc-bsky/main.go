@@ -1,0 +1,186 @@
+// Command sealab-svc-bsky runs the Bluesky service, as a service of the host:
+// it serves one service name on one unix socket, in one mode. docs/reference/bluesky.md, "The
+// Bluesky service", says what the modes read and account do.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"sealab/internal/bsky"
+	"sealab/internal/inference"
+	"sealab/internal/service"
+)
+
+const name = "sealab-svc-bsky"
+
+// defaultPDS is the account's server when --pds is absent.
+const defaultPDS = "https://bsky.social"
+
+// headTimeout bounds the time to read the head of a request, as the Linker
+// bounds it on a realm socket.
+const headTimeout = 10 * time.Second
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run runs the service and returns its exit status: 0 after a stop, and 1
+// when it cannot start or cannot serve. It prints the help on stdout and
+// every error on stderr.
+func run(args []string, stdout, stderr io.Writer) int {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	err := serve(ctx, args, stdout, stderr)
+	switch {
+	case err == nil, errors.Is(err, flag.ErrHelp):
+		return 0
+	default:
+		fmt.Fprintf(stderr, "%s: %v\n", name, err)
+		return 1
+	}
+}
+
+// serve serves until ctx ends.
+func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {}
+	svc := fs.String("name", "", "the name of this service of the host, such as bsky.read")
+	socket := fs.String("socket", "", "the unix socket to serve, in a directory that only the Linker also mounts")
+	mode := fs.String("mode", "", "what the service does: read or account")
+	upstream := fs.String("insecure-upstream", "", "the origin that the service calls, a scheme (http or https) and a host without a path; for read the default is the public AppView, and for account it is --pds; another origin than the mode's default is for a stand-in")
+	imageUpstream := fs.String("insecure-image-upstream", "", "read: the origin of the image host, a scheme (http or https) and a host without a path; the default is "+bsky.DefaultImageOrigin+", and another origin is for a stand-in")
+	account := fs.String("account", "", "account: the handle of the account to sign in to")
+	keyFile := fs.String("key", "", "account: the file that holds the app password")
+	pds := fs.String("pds", "", "account: the account's server, an https origin; default "+defaultPDS)
+	maxLikes := fs.Int("max-likes-per-hour", 20, "account: the most calls of Like in an hour, 0 or more")
+	maxReplies := fs.Int("max-replies-per-hour", 20, "account: the most calls of Reply in an hour, 0 or more")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fs.SetOutput(stdout)
+			fmt.Fprintf(stdout, "usage: %s --name SERVICE --socket PATH --mode read [--insecure-upstream URL] [--insecure-image-upstream URL]\n       %s --name SERVICE --socket PATH --mode account --account HANDLE --key FILE [--pds URL] [--insecure-upstream URL] [--max-likes-per-hour N] [--max-replies-per-hour N]\n\nOptions:\n", name, name)
+			fs.PrintDefaults()
+		}
+		return err
+	}
+	if *svc == "" || *socket == "" || *mode == "" || fs.NArg() != 0 {
+		return errors.New("it needs --name, --socket and --mode, and no argument")
+	}
+	if *mode != "read" && *mode != "account" {
+		return fmt.Errorf("--mode is %q, and the modes are read and account", *mode)
+	}
+	if !filepath.IsAbs(*socket) {
+		return errors.New("it needs an absolute --socket")
+	}
+	log := slog.New(slog.NewTextHandler(stderr, nil))
+	var svcDef service.Service
+	var defaultOrigin string
+	var origin, imageOrigin *url.URL
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if *mode != "read" && set["insecure-image-upstream"] {
+		return fmt.Errorf("--insecure-image-upstream is for the mode read, and the mode %s takes none", *mode)
+	}
+	switch *mode {
+	case "read":
+		for _, f := range []string{"account", "key", "pds", "max-likes-per-hour", "max-replies-per-hour"} {
+			if set[f] {
+				return fmt.Errorf("--%s is for the mode account, and the mode read takes none", f)
+			}
+		}
+		d, err := bsky.ParseOrigin(bsky.DefaultOrigin)
+		if err != nil {
+			return err
+		}
+		defaultOrigin = d.String()
+		if origin, err = originOf("insecure-upstream", *upstream, defaultOrigin); err != nil {
+			return err
+		}
+		if imageOrigin, err = originOf("insecure-image-upstream", *imageUpstream, bsky.DefaultImageOrigin); err != nil {
+			return err
+		}
+		svcDef = bsky.New(bsky.Config{Name: *svc, Origin: origin, ImageOrigin: imageOrigin})
+	case "account":
+		for f, n := range map[string]int{"max-likes-per-hour": *maxLikes, "max-replies-per-hour": *maxReplies} {
+			if n < 0 {
+				return fmt.Errorf("--%s is %d, and it must be 0 or more", f, n)
+			}
+		}
+		sess, def, o, err := startSession(*account, *keyFile, *pds, *upstream, log)
+		if err != nil {
+			return err
+		}
+		defaultOrigin, origin = def, o
+		svcDef = bsky.NewAccount(bsky.AccountConfig{Name: *svc, Session: sess, Log: log, MaxLikesPerHour: *maxLikes, MaxRepliesPerHour: *maxReplies})
+	}
+	if origin.String() != defaultOrigin {
+		log.Warn("the service calls an origin that is not the default of its mode", slog.String("origin", origin.String()))
+	}
+	if imageOrigin != nil && imageOrigin.String() != bsky.DefaultImageOrigin {
+		log.Warn("the service calls an image origin that is not the default of its mode", slog.String("image_origin", imageOrigin.String()))
+	}
+	srv := &http.Server{Handler: service.Handler(svcDef), ReadHeaderTimeout: headTimeout}
+	attrs := []any{slog.String("service", *svc), slog.String("mode", *mode), slog.String("origin", origin.String())}
+	if *mode == "read" {
+		attrs = append(attrs, slog.String("image_origin", imageOrigin.String()))
+	} else {
+		attrs = append(attrs, slog.String("account", *account), slog.Int("max_likes_per_hour", *maxLikes), slog.Int("max_replies_per_hour", *maxReplies))
+	}
+	log.Info("the Bluesky service serves", attrs...)
+	return service.ServeUnix(ctx, *socket, srv)
+}
+
+// originOf returns the origin that the flag gives, or fallback when it is
+// empty. which is the flag's name, without the dashes.
+func originOf(which, upstream, fallback string) (*url.URL, error) {
+	if upstream == "" {
+		upstream = fallback
+	}
+	o, err := bsky.ParseOrigin(upstream)
+	if err != nil {
+		return nil, fmt.Errorf("--%s: %w", which, err)
+	}
+	return o, nil
+}
+
+// startSession checks the flags of the mode account, reads the key file once,
+// and returns the account's session, the default origin of the mode, and the
+// origin that the service calls.
+func startSession(account, keyFile, pds, upstream string, log *slog.Logger) (*bsky.Session, string, *url.URL, error) {
+	if account == "" || keyFile == "" {
+		return nil, "", nil, errors.New("the mode account needs --account and --key")
+	}
+	if pds == "" {
+		pds = defaultPDS
+	}
+	pdsOrigin, err := bsky.ParseOrigin(pds)
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("--pds: %w", err)
+	}
+	if pdsOrigin.Scheme != "https" {
+		return nil, "", nil, fmt.Errorf("--pds is %q, and its scheme must be https", pds)
+	}
+	def := pdsOrigin.String()
+	origin, err := originOf("insecure-upstream", upstream, def)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	// The service reads the file again at each sign-in. This read stops a
+	// start with a key file that cannot serve, and discards the content.
+	if _, err := inference.ReadKey(keyFile); err != nil {
+		return nil, "", nil, fmt.Errorf("--key: %w", err)
+	}
+	return bsky.NewSession(bsky.SessionConfig{Origin: origin, Account: account, KeyFile: keyFile, Log: log}), def, origin, nil
+}

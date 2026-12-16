@@ -1,0 +1,206 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"slices"
+	"time"
+)
+
+// The system's services. The verbs of realm, task and volume are a plain
+// mapping of their endpoints: docs/realm-contract.md, "The system's services".
+const (
+	realmService  = "sealab.realm"
+	taskService   = "sealab.task"
+	volumeService = "sealab.volume"
+)
+
+// allows identifies the system services whose calls depend on the caller.
+var allows = map[string]string{
+	realmService:  "it lets the tasks of a realm make realms below it, and see, bind and remove them",
+	taskService:   "it lets the tasks of a realm run tasks in it and see them",
+	volumeService: "it lets the tasks of a realm make, show and remove the volumes that the realm owns",
+}
+
+// client is one command of the command line, on one realm socket.
+type client struct {
+	ctx            context.Context
+	cmd            *command
+	verb           string
+	json           bool
+	stdin          io.Reader
+	stdout, stderr io.Writer
+	getenv         Getenv
+
+	sock string
+	root *rootInfo
+}
+
+// rootInfo is the answer to GET /: where the caller is, and what it holds.
+type rootInfo struct {
+	About    string         `json:"about"`
+	Realm    *selfInfo      `json:"realm"`
+	Services []*description `json:"services"`
+	Volumes  []volumeOut    `json:"volumes"`
+	Images   []imageOut     `json:"images"`
+
+	raw []byte
+}
+
+// selfInfo is the member realm of GET /, which only a task's socket has.
+type selfInfo struct {
+	Name         string   `json:"name"`
+	Task         string   `json:"task"`
+	MemoryMax    uint64   `json:"memory_max"`
+	ProcessesMax uint64   `json:"processes_max"`
+	CPUMax       uint64   `json:"cpu_max"`
+	Owned        []string `json:"owned"`
+}
+
+func (r *rootInfo) names() []string {
+	var n []string
+	for _, s := range r.Services {
+		n = append(n, s.Service)
+	}
+	return n
+}
+
+func (r *rootInfo) holds(name string) bool { return slices.Contains(r.names(), name) }
+
+// entry returns the entry of GET / for name, or nil.
+func (r *rootInfo) entry(name string) *description {
+	for _, s := range r.Services {
+		if s.Service == name {
+			return s
+		}
+	}
+	return nil
+}
+
+// socket returns the realm's socket.
+func (c *client) socket() (string, error) {
+	if c.sock == "" {
+		s, err := socketPath(c.getenv)
+		if err != nil {
+			return "", err
+		}
+		c.sock = s
+	}
+	return c.sock, nil
+}
+
+// here reads GET / once.
+func (c *client) here() (*rootInfo, error) {
+	if c.root != nil {
+		return c.root, nil
+	}
+	b, err := c.get("/")
+	if err != nil {
+		return nil, err
+	}
+	var r rootInfo
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, failf("internal", "the answer to GET / is not the description of a realm: %v", err)
+	}
+	r.raw = b
+	c.root = &r
+	return c.root, nil
+}
+
+// onHost reports whether the caller is the host, whose socket has no member
+// realm in GET /.
+func (c *client) onHost() (bool, error) {
+	r, err := c.here()
+	if err != nil {
+		return false, err
+	}
+	return r.Realm == nil, nil
+}
+
+func (c *client) get(path string) ([]byte, error) {
+	sock, err := c.socket()
+	if err != nil {
+		return nil, err
+	}
+	return doContext(c.ctx, 0, sock, http.MethodGet, path, nil)
+}
+
+// call calls an endpoint of one of the system's services with in as its body,
+// and decodes the answer into out when out is not nil. It returns the answer
+// as it came. A not_found from a realm that does not hold svc is the refusal
+// that names what the realm lacks.
+func (c *client) call(svc, endpoint string, in, out any) ([]byte, error) {
+	return c.callFor(0, svc, endpoint, in, out)
+}
+
+// callFor is call with a timeout for the whole request, for a call that the
+// service holds.
+func (c *client) callFor(timeout time.Duration, svc, endpoint string, in, out any) ([]byte, error) {
+	sock, err := c.socket()
+	if err != nil {
+		return nil, err
+	}
+	body, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	b, err := doContext(c.ctx, timeout, sock, http.MethodPost, "/"+svc+"/"+endpoint, body)
+	if isCode(err, "not_found") {
+		if lack := c.lacks(svc); lack != nil {
+			return nil, lack
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if out != nil {
+		if err := json.Unmarshal(b, out); err != nil {
+			return nil, failf("internal", "the answer of %s/%s is not what it describes: %v", svc, endpoint, err)
+		}
+	}
+	return b, nil
+}
+
+// lacks returns the refusal of a realm that does not hold svc, one of the
+// system's services, or nil when the caller holds it or cannot tell. It names
+// the realm and the service.
+func (c *client) lacks(svc string) error {
+	if allows[svc] == "" {
+		return nil
+	}
+	r, err := c.here()
+	if err != nil || r.Realm == nil || r.holds(svc) {
+		return nil
+	}
+	if r.Realm.Name == "" {
+		return failf("not_found", "the caller's realm does not hold %s", svc)
+	}
+	return failf("not_found", "realm %s does not hold %s", r.Realm.Name, svc)
+}
+
+// print prints an answer: as it came with --json, and else by render.
+func (c *client) print(answer []byte, render func(io.Writer) error) error {
+	if c.json {
+		return c.write(printRaw(c.stdout, answer))
+	}
+	return c.write(render(c.stdout))
+}
+
+// write turns a failed write to standard output into the command's error: a
+// closed pipe exits 141, as a shell reports SIGPIPE, and says nothing.
+func (c *client) write(err error) error {
+	return c.writeTo("standard output", err)
+}
+
+// writeTo is write for a copy to the destination that what names.
+func (c *client) writeTo(what string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if isBrokenPipe(err) {
+		return &exitError{code: 141}
+	}
+	return failf("internal", "%s: %v", what, err)
+}

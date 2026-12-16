@@ -1,0 +1,137 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"sealab/internal/proxy"
+)
+
+// proxyRun runs the proxy with files for its standard output and error, and
+// returns the status and what it wrote.
+func proxyRun(t *testing.T, args ...string) (status int, stdout, stderr string) {
+	t.Helper()
+	dir := t.TempDir()
+	out, _ := os.Create(filepath.Join(dir, "stdout"))
+	errOut, _ := os.Create(filepath.Join(dir, "stderr"))
+	defer out.Close()
+	defer errOut.Close()
+	env := func(k string) (string, bool) {
+		if k == "SEALAB_SOCKET" {
+			return filepath.Join(dir, "none.sock"), true
+		}
+		return "", false
+	}
+	status = ProxyMain(args, nil, out, errOut, env)
+	o, _ := os.ReadFile(out.Name())
+	e, _ := os.ReadFile(errOut.Name())
+	return status, string(o), string(e)
+}
+
+func TestProxyHelpIsItsOwn(t *testing.T) {
+	status, out, _ := proxyRun(t, "--help")
+	if status != 0 || !strings.HasPrefix(out, "usage: sealab-proxy [--require KIND]... [--] COMMAND [ARG]...") {
+		t.Fatalf("status %d, %q", status, out)
+	}
+	for _, k := range proxy.Kinds {
+		for _, s := range []string{k.Name, k.Protocol, k.Endpoint, k.ServiceVar(), k.DefaultService, proxyAddress(k)} {
+			if !strings.Contains(out, s) {
+				t.Errorf("the help lacks %q of the kind %s", s, k.Name)
+			}
+		}
+	}
+	words := strings.Join(strings.Fields(out), " ")
+	for _, s := range []string{"unix " + proxy.DefaultDir + "/anthropic.sock", "tcp 127.0.0.1:11811", "A variable that is empty is not set", "requires anthropic, and that of the Codex image requires openai", "for the same kind and the same name of the realm, is left as it is", "or a proxy of another name, is a failed listen", "126", "127"} {
+		if !strings.Contains(words, s) {
+			t.Errorf("the help lacks %q", s)
+		}
+	}
+}
+
+func TestProxyIsNoCommandOfSealab(t *testing.T) {
+	for _, args := range [][]string{{"agent"}, {"agent", "--help"}, {"sealab-proxy", "--help"}} {
+		if code, _, _ := run(args...); code != 2 {
+			t.Errorf("sealab %q: exit %d, want 2", args, code)
+		}
+	}
+	_, top, _ := run("--help")
+	if strings.Contains(top, "proxy") || strings.Contains(top, "sealab agent") {
+		t.Errorf("sealab --help names the proxy or the agent command:\n%s", top)
+	}
+}
+
+func TestProxyMisuseIsAUsageError(t *testing.T) {
+	for _, args := range [][]string{
+		nil,
+		{"--"},
+		{"--require", "anthropic"},
+		{"--require", "anthropic", "--"},
+		{"--require"},
+		{"--require", "nonesuch", "--", "true"},
+		{"--nonesuch", "--", "true"},
+	} {
+		status, out, errs := proxyRun(t, args...)
+		if status != 2 || out != "" || !strings.HasPrefix(errs, "sealab-proxy: ") || strings.Count(errs, "\n") != 1 {
+			t.Errorf("%q: status %d, stdout %q, stderr %q", args, status, out, errs)
+		}
+	}
+}
+
+func TestProxyWithAMissingCommandEndsWith127(t *testing.T) {
+	status, _, errs := proxyRun(t, "--", "no-such-command-of-sealab")
+	if status != 127 || !strings.Contains(errs, "no-such-command-of-sealab") {
+		t.Errorf("status %d, %q", status, errs)
+	}
+}
+
+// What follows -- is the command, whatever it looks like.
+func TestProxyTakesTheCommandAfterTheDashesWhateverItLooksLike(t *testing.T) {
+	status, out, _ := proxyRun(t, "--require=nonesuchbutlater", "--", "true")
+	if status != 2 || out != "" {
+		t.Fatalf("an unknown kind with =: status %d", status)
+	}
+	status, out, errs := proxyRun(t, "--", "echo", "--require", "anthropic")
+	if status != 0 || out != "--require anthropic\n" || !strings.Contains(errs, "no kind is served") {
+		t.Errorf("status %d, stdout %q, stderr %q", status, out, errs)
+	}
+}
+
+// A command that is not found gives 127. A command that is found and that
+// cannot be started gives 126: a file with no execute bit, a script whose
+// interpreter is missing, and a directory.
+func TestProxyGivesEachCommandThatCannotStartItsStatus(t *testing.T) {
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "plain")
+	os.WriteFile(plain, []byte("#!/bin/sh\n"), 0o644)
+	script := filepath.Join(dir, "script")
+	os.WriteFile(script, []byte("#!/no/such/interpreter\n"), 0o755)
+	for _, c := range []struct {
+		command string
+		want    int
+	}{
+		{"no-such-command-of-sealab", 127},
+		{filepath.Join(dir, "absent"), 127},
+		{plain, 126},
+		{script, 126},
+		{dir, 126},
+	} {
+		status, _, errs := proxyRun(t, "--", c.command)
+		if status != c.want || !strings.HasPrefix(errs, "sealab-proxy: ") {
+			t.Errorf("%s: status %d, want %d; stderr %q", c.command, status, c.want, errs)
+		}
+	}
+}
+
+// Two --require flags hold: with no realm socket, the first of them ends the
+// run, and a kind that the table lacks is a misuse whichever flag names it.
+func TestProxyTakesTwoRequireFlags(t *testing.T) {
+	status, _, errs := proxyRun(t, "--require", "anthropic", "--require", "openai", "--", "true")
+	if status != 1 || !strings.Contains(errs, "realm socket") {
+		t.Errorf("status %d, stderr %q", status, errs)
+	}
+	if status, _, _ := proxyRun(t, "--require", "anthropic", "--require=nonesuch", "--", "true"); status != 2 {
+		t.Errorf("an unknown second kind: status %d", status)
+	}
+}

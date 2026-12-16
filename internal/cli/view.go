@@ -1,0 +1,297 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+
+	"sealab/internal/rex"
+	"sealab/internal/telemetry/readapi"
+	"sealab/internal/top"
+)
+
+// The verbs of view fill the terminal with a view of one thing.
+
+func viewVerbs() []*verb {
+	return []*verb{
+		{command{noun: "view", verb: "task", flags: map[string]kind{"open": valueFlag}}, viewTaskHelp, viewTask},
+		{command{noun: "view", verb: "realm", flags: map[string]kind{"open": valueFlag}}, viewRealmHelp, viewRealm},
+		{command{noun: "view", verb: "trace", flags: map[string]kind{"open": valueFlag, "span": valueFlag}}, viewTraceHelp, viewTrace},
+	}
+}
+
+const viewTaskHelp = `Watch one task in a terminal.
+
+The command fills the terminal with the task's id, label, realm, image, state,
+time, memory and processor time, and below them the stream of the task's spans.
+Enter and a double click show the detail of a span, Left and Right the spans
+before and after it, Esc goes back, and o opens the trace of a span. A pane of
+fewer than 24 rows shows the task as one line above the stream. The command
+ends with the status 0 at q, Ctrl-C, SIGINT, SIGTERM and SIGHUP.
+With --open, the command opens the view in a new pane of Rex, prints the id of
+the pane alone, and ends with 0. It needs no terminal, but REX_BLOCK, which a
+pane of Rex sets, and the program rex on the path, or it fails with the code
+unavailable. A task that does not exist is refused before either starts.
+
+Examples:
+  sealab view task helper
+  sealab view task --open right --realm team helper
+  sealab view task --open tab --json helper
+
+Usage:
+  sealab view task [options] TASK
+
+Options:
+  -r, --realm NAME  the ID or label must name a task run directly in NAME
+  --open WHERE      open the view in a new pane at the right of this pane
+                    (right), below it (below), or in a new tab (tab)
+  --json            with --open, print {"pane":"ID"}; it needs --open
+  -h, --help        print this help
+
+` + guideLine + "\n"
+
+const viewRealmHelp = `Watch one realm, or the host, in a terminal.
+
+The command fills the terminal with the realm's name, id, limits, memory and
+processor time, and below them the stream of the spans of the realm's path and
+below it. WHERE names the task or the realm of each span. REALM is a name or an
+id, as "sealab realm show" takes it. With no REALM, on the host's socket, it
+shows the host: its memory and processor time, and the stream of the path "/".
+At a task's socket it needs REALM. When the realm is removed, the view keeps
+what it shows, says so, and reads the realm no more; the stream goes on. The
+keys, the end, --open and --json are those of "sealab view task".
+
+Examples:
+  sealab view realm team
+  sealab view realm --open below team
+  sealab view realm --open tab --json
+
+Usage:
+  sealab view realm [options] [REALM]
+
+Options:
+  -r, --realm NAME  the realm to show; the same as REALM
+  --open WHERE      open the view in a new pane at the right of this pane
+                    (right), below it (below), or in a new tab (tab)
+  --json            with --open, print {"pane":"ID"}; it needs --open
+  -h, --help        print this help
+
+` + guideLine + "\n"
+
+const viewTraceHelp = `Watch one trace in a terminal, as a tree of its spans.
+
+The command fills the terminal with the spans of the trace that the caller can
+read, each below its parent: the name, the duration, a mark for an error, a bar
+for the span's time in the trace's, and +N for the spans that its fold hides.
+The first picture is folded, so a trace of a team opens with its tasks alone.
+Right unfolds the selected line and Left folds it. Enter shows the detail of a
+span, with the keys of "sealab view task", and o on the line of a task opens
+the view of that task. TRACE is the 32 hexadecimal digits that
+"sealab task show" prints. With --span, the view starts on the first span of
+that id. A trace with no span that the caller can read fails with not_found.
+
+Examples:
+  sealab view trace 0af7651916cd43dd8448eb211c80319c
+  sealab view trace --span b7ad6b7169203331 0af7651916cd43dd8448eb211c80319c
+  sealab view trace --open below 0af7651916cd43dd8448eb211c80319c
+
+Usage:
+  sealab view trace [options] TRACE
+
+Options:
+  --span SPAN       start with the first span of this id selected: 16
+                    hexadecimal digits
+  -r, --realm NAME  a misuse: a trace has no realm
+  --open WHERE      open the view in a new pane at the right of this pane
+                    (right), below it (below), or in a new tab (tab)
+  --json            with --open, print {"pane":"ID"}; it needs --open
+  -h, --help        print this help
+
+` + guideLine + "\n"
+
+// executable is the path of this program; a test gives another.
+var executable = os.Executable
+
+// rexOf returns the Rex of this process, which opens the program at the
+// absolute path of the socket that this process reads. Each error of it has
+// the code unavailable.
+func rexOf(socket string, getenv Getenv) (*rex.Rex, error) {
+	program, err := executable()
+	if err != nil {
+		return nil, failf("unavailable", "the path of this program is unknown: %v", err)
+	}
+	socket, err = filepath.Abs(socket)
+	if err != nil {
+		return nil, failf("unavailable", "the path of the socket is unknown: %v", err)
+	}
+	r, err := rex.Find(getenv, program, socket)
+	if err != nil {
+		return nil, failf("unavailable", "%v", err)
+	}
+	return r, nil
+}
+
+// viewWhere checks the options of a verb of view, and returns the place of
+// --open and whether it is there. Without --open the view needs a terminal.
+func viewWhere(c *client, a *args) (string, bool, error) {
+	where, open := a.vals["open"]
+	switch {
+	case a.json && !open:
+		return "", false, usagef("--json needs --open")
+	case open && !slices.Contains([]string{"right", "below", "tab"}, where):
+		return "", false, usagef("--open takes right, below or tab, and %q is none", where)
+	case !open && (!isTTY(c.stdin) || !isTTY(c.stdout)):
+		return "", false, failf("unavailable", "sealab %s needs a terminal on standard input and standard output", c.cmd.name())
+	}
+	return where, open, nil
+}
+
+// showView opens the view v in a pane of Rex at where, or with no --open
+// shows it on the terminal.
+func showView(c *client, v rex.View, where string, open bool) error {
+	socket, err := c.socket()
+	if err != nil {
+		return err
+	}
+	if open {
+		r, err := rexOf(socket, c.getenv)
+		if err != nil {
+			return err
+		}
+		pane, err := r.Open(c.ctx, where, "", v)
+		if err != nil {
+			return failf("unavailable", "%v", err)
+		}
+		if c.json {
+			b, _ := json.Marshal(map[string]string{"pane": pane})
+			_, err = fmt.Fprintf(c.stdout, "%s\n", b)
+		} else {
+			_, err = fmt.Fprintln(c.stdout, pane)
+		}
+		return err
+	}
+	screen, err := newScreen()
+	if err != nil {
+		return failf("unavailable", "sealab %s: the terminal: %v", c.cmd.name(), err)
+	}
+	if err := screen.Init(); err != nil {
+		return failf("unavailable", "sealab %s: the terminal does not start: %v", c.cmd.name(), err)
+	}
+	// SIGHUP, as of a terminal that closes, ends the view as SIGINT and
+	// SIGTERM do, with the status 0.
+	ctx, cancel := signal.NotifyContext(c.ctx, syscall.SIGHUP)
+	defer cancel()
+	// A view that opens another opens it in a pane when Rex is here.
+	var opts []top.Option
+	if r, err := rexOf(socket, c.getenv); err == nil {
+		opts = append(opts, top.WithRex(r))
+	}
+	return top.RunView(ctx, socket, screen, v, opts...)
+}
+
+// viewTask shows the view of a task, or with --open opens it in a pane of Rex.
+func viewTask(c *client, a *args) error {
+	_, body, err := taskRef(c.cmd, a)
+	if err != nil {
+		return err
+	}
+	where, open, err := viewWhere(c, a)
+	if err != nil {
+		return err
+	}
+	// Show finds the task first, so that a wrong TASK opens no pane.
+	in := map[string]any{"usage": true}
+	for k, v := range body {
+		in[k] = v
+	}
+	var t taskOut
+	if _, err := c.call(taskService, "Show", in, &t); err != nil {
+		return c.noTask(err, body)
+	}
+	return showView(c, rex.View{Kind: rex.Task, ID: t.ID}, where, open)
+}
+
+// viewRealm shows the view of a realm, or with no REALM on the host's socket
+// the view of the host, or with --open opens it in a pane of Rex.
+func viewRealm(c *client, a *args) error {
+	name, err := realmArg(c.cmd, a, false)
+	if err != nil {
+		return err
+	}
+	where, open, err := viewWhere(c, a)
+	if err != nil {
+		return err
+	}
+	v := rex.View{Kind: rex.Host}
+	if name != "" {
+		// Show finds the realm first, so that a wrong REALM opens no pane,
+		// and gives the id that the pane runs.
+		var r realmOut
+		if _, err := c.call(realmService, "Show", map[string]any{"realm": name}, &r); err != nil {
+			return err
+		}
+		v = rex.View{Kind: rex.Realm, ID: r.ID}
+	} else if host, err := c.onHost(); err != nil {
+		return err
+	} else if !host {
+		return usagef("\"sealab view realm\" needs REALM at a task's socket")
+	}
+	return showView(c, v, where, open)
+}
+
+// viewTrace shows the view of a trace, or with --open opens it in a pane of
+// Rex.
+func viewTrace(c *client, a *args) error {
+	if err := c.cmd.noRest(a); err != nil {
+		return err
+	}
+	switch {
+	case len(a.pos) == 0:
+		return usagef("\"sealab %s\" needs TRACE", c.cmd.name())
+	case len(a.pos) > 1:
+		return usagef("\"sealab %s\" takes one TRACE, and %q is a second", c.cmd.name(), a.pos[1])
+	case a.realm != "":
+		return usagef("\"sealab %s\" takes no --realm: a trace has no realm", c.cmd.name())
+	case !rex.IsTraceID(a.pos[0]):
+		return usagef("TRACE is 32 hexadecimal digits, not all zeros, as \"sealab task show\" prints it, and %q is not", a.pos[0])
+	}
+	v := rex.View{Kind: rex.Trace, ID: strings.ToLower(a.pos[0])}
+	if span, ok := a.vals["span"]; ok {
+		if !rex.IsSpanID(span) {
+			return usagef("--span takes 16 hexadecimal digits, not all zeros, and %q is not", span)
+		}
+		v.Span = strings.ToLower(span)
+	}
+	where, open, err := viewWhere(c, a)
+	if err != nil {
+		return err
+	}
+	// The read service finds a span first, so that a trace that the caller
+	// cannot read opens no pane and no screen.
+	root, err := c.here()
+	if err != nil {
+		return err
+	}
+	reader := ""
+	for _, s := range root.Services {
+		if s.Protocol == readapi.Protocol && s.Error == nil && (reader == "" || s.Service < reader) {
+			reader = s.Service
+		}
+	}
+	if reader == "" {
+		return failf("unavailable", "no service of the protocol %s answers at the socket", readapi.Protocol)
+	}
+	var out readapi.TraceOutput
+	if _, err := c.call(reader, "Trace", readapi.TraceInput{TraceID: v.ID}, &out); err != nil {
+		return err
+	}
+	if len(out.Spans) == 0 {
+		return failf("not_found", "the caller can read no span of the trace %s", v.ID)
+	}
+	return showView(c, v, where, open)
+}

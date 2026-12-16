@@ -1,0 +1,817 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"sealab/internal/host"
+	"sealab/internal/linker"
+	"sealab/internal/runner"
+	"sealab/internal/service"
+)
+
+// The command line's tests run against the real Linker, in process, with a
+// stand-in for the Runner, so that a change of the surface of sealab.realm
+// or sealab.task breaks them.
+
+// memRunner keeps tasks, realms, events and output in memory, as the
+// Runner keeps them, and runs nothing. A task does what the test's plan for
+// its image says: it ends at once with an exit status and an output, or it
+// runs until a stop or an end that the test gives.
+type memRunner struct {
+	mu      sync.Mutex
+	tasks   map[string]*memTask
+	events  []memEvent
+	changed chan struct{}
+	// plan says what a task of an image does at its start: it prints out,
+	// and ends with exit when exit is not nil. Without a plan, a task runs.
+	plan map[string]memPlan
+	// starts holds each start, in order.
+	starts []runner.StartInput
+	// limits holds each Limit, in order.
+	limits []runner.LimitInput
+	// volumes is what Volumes answers. owned holds the volumes that each
+	// realm owns, by the realm's path.
+	volumes []string
+	owned   map[string][]string
+	// limit is the bound of each stream, as the Runner's limit is: standard
+	// output keeps its first bytes and counts the rest as dropped, and standard
+	// error keeps its last bytes. 0 is no bound.
+	limit int64
+	// follows counts the followed calls of Output for standard output, and
+	// cuts is the plan of the next ones: the first followed call is cut as
+	// cuts[0] says, the second as cuts[1] says, and a call past the plan is
+	// not cut. errCuts is the same plan for the followed calls for standard
+	// error.
+	follows int
+	// lines is the lines of the last answer of Output that is not a follow.
+	lines int64
+	cuts  []memCut
+	// shorten names the stream whose answer without follow promises more bytes
+	// than it sends, and then breaks.
+	shorten string
+	errCuts []memCut
+	// getErr is what Get answers when it is set, and afterOutput runs after
+	// each answer of Output that is not a follow.
+	getErr      error
+	afterOutput func()
+	// reads counts the calls of Output that are no follow, and readErr is what
+	// they answer when it is set.
+	reads   int
+	readErr error
+	// listErr is what List answers when it is set.
+	listErr error
+}
+
+// memCut says where a followed call is cut. A call with head set is cut before
+// it answers, as a Runner that is down is; any other is cut after its head, once
+// the bytes before the offset at are sent: the offset counts from the start of
+// the task's stream, as Output-Dropped does. then runs just before the cut.
+type memCut struct {
+	at   int64
+	head bool
+	then func()
+}
+
+func (m *memRunner) Volumes(context.Context) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.volumes), nil
+}
+
+// MakeVolume adds the name to the volumes of the scope, and answers
+// already_exists when it is there, as the Runner does. The root's volumes are
+// volumes, and those of a realm are owned, by the realm's path.
+func (m *memRunner) MakeVolume(_ context.Context, scope service.RealmPath, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list := m.volumes
+	if !scope.IsRoot() {
+		list = m.owned[scope.String()]
+	}
+	if slices.Contains(list, name) {
+		return service.Errorf(service.AlreadyExists, "the scope offers a volume %s already", name)
+	}
+	list = append(list, name)
+	if scope.IsRoot() {
+		m.volumes = list
+		return nil
+	}
+	if m.owned == nil {
+		m.owned = map[string][]string{}
+	}
+	m.owned[scope.String()] = list
+	return nil
+}
+
+// RemoveVolume takes the name out of the volumes of the scope, and answers
+// not_found when it is not there, as the Runner does.
+func (m *memRunner) RemoveVolume(_ context.Context, scope service.RealmPath, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list := m.volumes
+	if !scope.IsRoot() {
+		list = m.owned[scope.String()]
+	}
+	i := slices.Index(list, name)
+	if i < 0 {
+		return service.Errorf(service.NotFound, "the scope offers no volume %s", name)
+	}
+	list = slices.Delete(list, i, i+1)
+	if scope.IsRoot() {
+		m.volumes = list
+	} else {
+		m.owned[scope.String()] = list
+	}
+	return nil
+}
+
+type memPlan struct {
+	out  string
+	err  string
+	exit *int
+	// echo says that a task of StartForeground gives its input back as output.
+	echo bool
+}
+
+type memTask struct {
+	task runner.Task
+	path service.RealmPath
+	// out is the kept bytes of standard output, its first bytes, and dropped
+	// the count of bytes after them. errOut is the kept bytes of standard
+	// error, its last bytes, and errDropped the count of bytes before them,
+	// which the Runner does not show.
+	out        []byte
+	dropped    int64
+	errOut     []byte
+	errDropped int64
+}
+
+// sync sets the counts of the task from its standard output.
+func (t *memTask) sync() {
+	t.task.OutputKept, t.task.OutputDropped = int64(len(t.out)), t.dropped
+}
+
+// stream returns the kept bytes of a stream, and the count of the bytes
+// before them.
+func (t *memTask) stream(stream string) ([]byte, int64) {
+	if stream == runner.StreamStderr {
+		return t.errOut, t.errDropped
+	}
+	return t.out, 0
+}
+
+// printOutLocked appends out to standard output of t, which keeps its first
+// bytes up to the limit.
+func (s *memRunner) printOutLocked(t *memTask, out string) {
+	room := int64(len(out))
+	if s.limit > 0 {
+		room = max(0, min(room, s.limit-int64(len(t.out))))
+	}
+	t.out = append(t.out, out[:room]...)
+	t.dropped += int64(len(out)) - room
+	t.sync()
+}
+
+type memEvent struct {
+	ev   runner.Event
+	path service.RealmPath
+}
+
+func newMemRunner() *memRunner {
+	return &memRunner{tasks: map[string]*memTask{}, changed: make(chan struct{}), plan: map[string]memPlan{}}
+}
+
+func exitCode(n int) *int { return &n }
+
+func (s *memRunner) emitLocked(t *memTask, state string) {
+	ev := runner.Event{ID: t.task.ID, Parent: t.task.Parent, Label: t.task.Label, State: state}
+	if state != "removed" && state != runner.StateRunning {
+		ev.ExitCode, ev.Reason = t.task.ExitCode, t.task.Reason
+	}
+	s.events = append(s.events, memEvent{ev, t.path})
+	close(s.changed)
+	s.changed = make(chan struct{})
+}
+
+func (s *memRunner) Start(_ context.Context, scope service.RealmPath, in runner.StartInput) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.starts = append(s.starts, in)
+	path, err := scope.Child(in.ID)
+	if err != nil {
+		return err
+	}
+	t := &memTask{task: runner.Task{ID: in.ID, Parent: scope.Last(), Label: in.Label, State: runner.StateRunning}, path: path}
+	s.tasks[in.ID] = t
+	s.emitLocked(t, runner.StateRunning)
+	if p, ok := s.plan[in.Image]; ok {
+		s.printOutLocked(t, p.out)
+		s.printErrLocked(t, p.err)
+		if p.exit != nil {
+			s.endLocked(t, *p.exit, "self")
+		}
+	}
+	return nil
+}
+
+// StartForeground starts a task as Start does, and keeps its standard output
+// as Start does, the echoed input too. The answer is frames: the out of the image's plan as output,
+// its err as log, and the input again as output when the plan echoes it; and,
+// when the task has ended, the two empty frames and the end.
+func (s *memRunner) StartForeground(ctx context.Context, scope service.RealmPath, in runner.StartInput, input io.Reader) (io.ReadCloser, error) {
+	if err := s.Start(ctx, scope, in); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.plan[in.Image]
+	m := &memStream{s: s, id: in.ID, done: make(chan struct{})}
+	if p.out != "" {
+		service.WriteFrame(&m.pending, service.FrameOutput, []byte(p.out))
+	}
+	if p.err != "" {
+		service.WriteFrame(&m.pending, service.FrameLog, []byte(p.err))
+	}
+	if p.echo {
+		m.input = input
+	}
+	return m, nil
+}
+
+type memStream struct {
+	s       *memRunner
+	id      string
+	pending bytes.Buffer
+	// input is read until it ends, and given back as output frames.
+	input io.Reader
+	// over says that the end frames are in pending.
+	over bool
+	done chan struct{}
+	once sync.Once
+}
+
+func (m *memStream) Read(p []byte) (int, error) {
+	for m.pending.Len() == 0 {
+		if m.over {
+			return 0, io.EOF
+		}
+		if m.input != nil {
+			buf := make([]byte, 4096)
+			n, err := m.input.Read(buf)
+			if n > 0 {
+				service.WriteFrame(&m.pending, service.FrameOutput, buf[:n])
+				m.s.mu.Lock()
+				if t, ok := m.s.tasks[m.id]; ok {
+					m.s.printOutLocked(t, string(buf[:n]))
+				}
+				m.s.mu.Unlock()
+			}
+			if err != nil {
+				m.input = nil
+			}
+			continue
+		}
+		m.s.mu.Lock()
+		t, ok := m.s.tasks[m.id]
+		ended := !ok || runner.Ended(t.task.State)
+		wake := m.s.changed
+		m.s.mu.Unlock()
+		if ended {
+			service.WriteFrame(&m.pending, service.FrameOutput, nil)
+			service.WriteFrame(&m.pending, service.FrameLog, nil)
+			m.over = true
+			continue
+		}
+		select {
+		case <-wake:
+		case <-m.done:
+			return 0, io.ErrClosedPipe
+		}
+	}
+	return m.pending.Read(p)
+}
+
+func (m *memStream) Close() error {
+	m.once.Do(func() { close(m.done) })
+	return nil
+}
+
+func (s *memRunner) endLocked(t *memTask, code int, reason string) {
+	t.task.State, t.task.ExitCode, t.task.Reason = runner.StateExited, exitCode(code), reason
+	switch {
+	case reason == "stopped":
+		t.task.State = runner.StateStopped
+	case code != 0:
+		t.task.State = runner.StateFailed
+	}
+	s.emitLocked(t, t.task.State)
+}
+
+// end ends the task id with code, as if it exited by itself.
+func (s *memRunner) end(id string, code int, out string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.tasks[id]
+	s.printOutLocked(t, out)
+	s.endLocked(t, code, "self")
+}
+
+func (s *memRunner) Make(_ context.Context, scope service.RealmPath, in runner.MakeInput) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	path, err := scope.Child(in.ID)
+	if err != nil {
+		return err
+	}
+	s.tasks[in.ID] = &memTask{task: runner.Task{ID: in.ID, Parent: scope.Last(), Label: in.Label, State: runner.StateOpen}, path: path}
+	return nil
+}
+
+// Limit records the limits that it was given.
+func (s *memRunner) Limit(_ context.Context, _ service.RealmPath, in runner.LimitInput) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.limits = append(s.limits, in)
+	return nil
+}
+
+func (s *memRunner) find(scope service.RealmPath, id string) (*memTask, error) {
+	t, ok := s.tasks[id]
+	if !ok || !scope.Contains(t.path) {
+		return nil, service.Errorf(service.NotFound, "no task %s", id)
+	}
+	return t, nil
+}
+
+func (s *memRunner) Stop(_ context.Context, scope service.RealmPath, id string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	top, err := s.find(scope, id)
+	if err != nil {
+		return false, err
+	}
+	for _, t := range s.tasks {
+		if top.path.Contains(t.path) && (t.task.State == runner.StateRunning || t.task.State == runner.StateStarting) {
+			s.endLocked(t, 137, "stopped")
+		}
+	}
+	return true, nil
+}
+
+func (s *memRunner) Remove(_ context.Context, scope service.RealmPath, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	top, err := s.find(scope, id)
+	if err != nil {
+		return err
+	}
+	if st := top.task.State; st == runner.StateRunning || st == runner.StateStarting {
+		return service.Errorf(service.InvalidArgument, "the task %s is %s", id, st)
+	}
+	for other, t := range s.tasks {
+		if top.path.Contains(t.path) {
+			delete(s.tasks, other)
+			if t.task.State != runner.StateOpen {
+				s.emitLocked(t, "removed")
+			}
+		}
+	}
+	return nil
+}
+
+func (s *memRunner) Get(_ context.Context, scope service.RealmPath, id string, usage bool) (runner.Task, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.getErr != nil {
+		return runner.Task{}, s.getErr
+	}
+	t, err := s.find(scope, id)
+	if err != nil {
+		return runner.Task{}, err
+	}
+	return withUsage(t.task, usage), nil
+}
+
+// withUsage returns task as the Runner answers a call that asks for usage
+// or not: with no figures unless it asks.
+func withUsage(task runner.Task, usage bool) runner.Task {
+	if !usage {
+		task.MemoryBytes, task.CPUUsec = nil, nil
+	}
+	return task
+}
+
+func (s *memRunner) List(_ context.Context, scope service.RealmPath, usage bool) ([]runner.Task, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
+	out := []runner.Task{}
+	for _, t := range s.tasks {
+		if scope.Contains(t.path) {
+			out = append(out, withUsage(t.task, usage))
+		}
+	}
+	slices.SortFunc(out, func(a, b runner.Task) int { return strings.Compare(a.ID, b.ID) })
+	return out, nil
+}
+
+// Wait answers the events in scope after cursor, which is the number of
+// events read, as text; no cursor is from now.
+func (s *memRunner) Wait(ctx context.Context, scope service.RealmPath, cursor string, hold int) (runner.WaitOutput, error) {
+	timer := time.NewTimer(time.Duration(hold) * time.Second)
+	defer timer.Stop()
+	for {
+		s.mu.Lock()
+		from := len(s.events)
+		if cursor != "" {
+			n, err := strconv.Atoi(cursor)
+			if err != nil || n > len(s.events) {
+				s.mu.Unlock()
+				return runner.WaitOutput{}, service.Errorf(service.InvalidArgument, "bad cursor")
+			}
+			from = n
+		}
+		out := runner.WaitOutput{Events: []runner.Event{}, Cursor: strconv.Itoa(len(s.events))}
+		for _, e := range s.events[from:] {
+			if scope.Contains(e.path) {
+				out.Events = append(out.Events, e.ev)
+			}
+		}
+		wake := s.changed
+		s.mu.Unlock()
+		if len(out.Events) > 0 || hold == 0 {
+			return out, nil
+		}
+		cursor = out.Cursor
+		select {
+		case <-wake:
+		case <-timer.C:
+			return out, nil
+		case <-ctx.Done():
+			return runner.WaitOutput{}, service.Errorf(service.Unavailable, "the Runner cannot be reached")
+		}
+	}
+}
+
+// read serves the Runner's Output, which is the one call of its Read that
+// the Linker passes through.
+func (s *memRunner) read() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scope, err := service.ParseRealmPath(r.Header.Get(service.ScopeHeader))
+		var in struct {
+			ID     string `json:"id"`
+			From   int64  `json:"from"`
+			Lines  int64  `json:"lines"`
+			Follow bool   `json:"follow"`
+			Stream string `json:"stream"`
+		}
+		body, _ := io.ReadAll(r.Body)
+		if err != nil || r.URL.Path != "/"+runner.ReadService+"/Output" || json.Unmarshal(body, &in) != nil {
+			service.WriteError(w, service.Errorf(service.InvalidArgument, "a stand-in serves Output alone"))
+			return
+		}
+		if in.Follow {
+			s.follow(w, r, scope, in.ID, in.From, in.Stream)
+			return
+		}
+		s.mu.Lock()
+		s.reads++
+		s.lines = in.Lines
+		t, err := s.find(scope, in.ID)
+		if s.readErr != nil {
+			err = s.readErr
+		}
+		var out []byte
+		var dropped int64
+		if err == nil {
+			out, dropped, err = t.from(in.Stream, in.From, in.Lines)
+		}
+		s.mu.Unlock()
+		if err != nil {
+			service.WriteError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		if in.Stream != runner.StreamStderr {
+			w.Header().Set(runner.OutputDroppedHeader, strconv.FormatInt(dropped, 10))
+		}
+		short := 0
+		if in.Stream == s.shorten && s.shorten != "" {
+			short = 5
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(out)+short))
+		w.Write(out)
+		if short > 0 {
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
+		}
+		if s.afterOutput != nil {
+			s.afterOutput()
+		}
+	})
+}
+
+// from returns the bytes of a stream of the task from the offset from, and the
+// offset of the first byte that it returns. Standard output gives no byte from
+// its end of kept bytes on. Standard error takes no from above 0, and gives its
+// kept bytes, or the last lines of them when lines is above 0.
+func (t *memTask) from(stream string, from, lines int64) ([]byte, int64, error) {
+	if stream == runner.StreamStderr && from > 0 {
+		return nil, 0, service.Errorf(service.InvalidArgument, "from is %d, and it counts the bytes of stdout alone: a call for stderr takes no from", from)
+	}
+	kept, before := t.stream(stream)
+	size := int64(len(kept)) + before
+	if stream != runner.StreamStderr {
+		size += t.dropped
+	}
+	if from > size {
+		return nil, 0, service.Errorf(service.InvalidArgument, "from is %d, and the output of the task is shorter: it has %d bytes", from, size)
+	}
+	if stream != runner.StreamStderr {
+		if from >= int64(len(kept)) {
+			return nil, from, nil
+		}
+		return slices.Clone(kept[from:]), from, nil
+	}
+	if lines > 0 {
+		// The kept bytes end with a newline, or are empty.
+		rows := bytes.SplitAfter(kept, []byte("\n"))
+		if n := int64(len(rows)) - 1; n > lines {
+			cut := bytes.Join(rows[n-lines:], nil)
+			return slices.Clone(cut), before + int64(len(kept)-len(cut)), nil
+		}
+	}
+	return slices.Clone(kept), before, nil
+}
+
+// drop drops the first n kept bytes of the standard error of the task id, as
+// the Runner does when it passes its limit.
+func (s *memRunner) drop(id string, n int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.tasks[id]
+	t.errOut = t.errOut[n:]
+	t.errDropped += n
+	t.sync()
+}
+
+// truncate cuts the standard output of the task id to its first n bytes, as a
+// task does that truncates its own file.
+func (s *memRunner) truncate(id string, n int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.tasks[id]
+	t.out = t.out[:n]
+	t.sync()
+}
+
+// print appends out to the standard output of the task id, which goes on
+// running.
+func (s *memRunner) print(id, out string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.printOutLocked(s.tasks[id], out)
+}
+
+// printErr appends out to the standard error of the task id, which keeps its
+// last bytes up to the limit.
+func (s *memRunner) printErr(id, out string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.printErrLocked(s.tasks[id], out)
+}
+
+func (s *memRunner) printErrLocked(t *memTask, out string) {
+	t.errOut = append(t.errOut, out...)
+	if over := int64(len(t.errOut)) - s.limit; s.limit > 0 && over > 0 {
+		t.errOut = t.errOut[over:]
+		t.errDropped += over
+	}
+	t.sync()
+}
+
+// follow serves a followed Output from the offset from: the bytes of the task
+// as it prints them, and an end when the task has ended and every byte is
+// sent. It is cut as the plan of cuts says.
+func (s *memRunner) follow(w http.ResponseWriter, r *http.Request, scope service.RealmPath, id string, from int64, stream string) {
+	s.mu.Lock()
+	t, err := s.find(scope, id)
+	cuts := &s.cuts
+	if stream == runner.StreamStderr {
+		cuts = &s.errCuts
+	} else {
+		s.follows++
+	}
+	var cut *memCut
+	if len(*cuts) > 0 {
+		cut, *cuts = &(*cuts)[0], (*cuts)[1:]
+	}
+	var start int64
+	if err == nil {
+		_, start, err = t.from(stream, from, 0)
+	}
+	s.mu.Unlock()
+	if err != nil {
+		service.WriteError(w, err)
+		return
+	}
+	if cut != nil && cut.head {
+		if cut.then != nil {
+			cut.then()
+		}
+		panic(http.ErrAbortHandler)
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	if stream != runner.StreamStderr {
+		w.Header().Set(runner.OutputDroppedHeader, strconv.FormatInt(start, 10))
+	}
+	w.WriteHeader(http.StatusOK)
+	w.(http.Flusher).Flush()
+	// sent is the offset of the next byte to send.
+	sent := start
+	for {
+		s.mu.Lock()
+		t := s.tasks[id]
+		kept, base := t.stream(stream)
+		out, ended := slices.Clone(kept), runner.Ended(t.task.State)
+		top := base + int64(len(out))
+		s.mu.Unlock()
+		if cut != nil {
+			top = min(top, cut.at)
+		}
+		switch {
+		case sent < base:
+			// The task dropped bytes that this reader had not read: a cut that it resumes.
+			panic(http.ErrAbortHandler)
+		case top > sent:
+			w.Write(out[sent-base : top-base])
+			w.(http.Flusher).Flush()
+			sent = top
+		case cut != nil && sent >= cut.at:
+			if cut.then != nil {
+				cut.then()
+			}
+			panic(http.ErrAbortHandler)
+		case ended:
+			return
+		default:
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}
+}
+
+// host is a real Linker with a stand-in Runner, a directory of the host's
+// services, and the host's socket, at which the command line runs as the
+// host does.
+type testHost struct {
+	runner   *memRunner
+	services string
+	realms   string
+	root     string
+	// handler is the Linker's handler of the host's socket.
+	handler http.Handler
+}
+
+func newTestHost(t *testing.T) *testHost {
+	t.Helper()
+	// A short directory: a socket's path is at most 107 bytes.
+	dir, err := os.MkdirTemp("", "dpx-cli")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	h := &testHost{runner: newMemRunner(), services: filepath.Join(dir, "s"), realms: filepath.Join(dir, "r"), root: filepath.Join(dir, "root.sock")}
+	for _, d := range []string{h.services, h.realms} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log := slog.New(slog.DiscardHandler)
+	hostDir, err := host.OpenDir(h.services)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := linker.New(linker.Config{
+		Services: linker.HostDir(hostDir, log),
+		Read:     h.runner.read(),
+		Runner:   h.runner,
+		RealmDir: h.realms,
+		StateDir: filepath.Join(dir, "state"),
+		Log:      log,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.handler = l.Root()
+	stop := serveFor(t, h.root, h.handler)
+	t.Cleanup(func() { stop(); l.Close() })
+	return h
+}
+
+// serve serves a service of the host called name, which states protocol and
+// answers each call with {"from":name}, and returns a function that stops it.
+func (h *testHost) serve(t *testing.T, name, protocol string) func() {
+	t.Helper()
+	desc := `{"service":"` + name + `","protocol":"` + protocol + `","description":"A service of the host for the tests.","endpoints":[` +
+		`{"name":"Ask","description":"Answers where it is from.","inputSchema":{"type":"object","properties":{"text":{"type":"string","description":"The question."}},"required":["text"]},` +
+		`"outputSchema":{"type":"object"},"examples":[{"input":{"text":"hi"},"output":{"from":"` + name + `"}}]}]}`
+	return serveFor(t, host.SocketPath(h.services, name), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			io.WriteString(w, desc)
+			return
+		}
+		io.WriteString(w, `{"from":"`+name+`"}`)
+	}))
+}
+
+// at returns the environment of a command line at socket.
+func at(socket string) Getenv {
+	return lookup(map[string]string{"SEALAB_SOCKET": socket})
+}
+
+// sealab runs the command line as the host.
+func (h *testHost) sealab(args ...string) (int, string, string) {
+	return sealabAt(h.root, args...)
+}
+
+// in runs the command line inside the task id, at its socket.
+func (h *testHost) in(id string, args ...string) (int, string, string) {
+	return sealabAt(filepath.Join(h.realms, id, "sealab.sock"), args...)
+}
+
+func sealabAt(socket string, args ...string) (int, string, string) {
+	var out, errb bytes.Buffer
+	code := Run(args, strings.NewReader(""), &out, &errb, at(socket))
+	return code, out.String(), errb.String()
+}
+
+// must runs the command line as the host and fails the test unless it exits 0.
+func (h *testHost) must(t *testing.T, args ...string) string {
+	t.Helper()
+	code, out, errb := h.sealab(args...)
+	if code != 0 {
+		t.Fatalf("sealab %s: exit %d\nstdout: %s\nstderr: %s", quoteArgs(args), code, out, errb)
+	}
+	return out
+}
+
+// task runs a task that runs until the test ends it, in realm, as the host,
+// and returns its id.
+func (h *testHost) task(t *testing.T, realm string, more ...string) string {
+	t.Helper()
+	return strings.TrimSpace(h.must(t, append([]string{"task", "run", "--detach", "--realm", realm, "runs"}, more...)...))
+}
+
+// image gives the realm the image word, which leads to localhost/WORD:dev.
+func (h *testHost) image(t *testing.T, realm, word string) {
+	t.Helper()
+	h.must(t, "realm", "bind", realm, "--image", word+"=localhost/"+word+":dev")
+}
+
+// followCount is the number of followed calls of Output so far.
+func (s *memRunner) followCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.follows
+}
+
+// readCount is the number of calls of Output so far that are no follow.
+func (s *memRunner) readCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reads
+}
+
+// failReads makes each later call of Output that is no follow fail with err.
+func (s *memRunner) failReads(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.readErr = err
+}
+
+// failLists makes each later call of List fail with err.
+func (s *memRunner) failLists(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.listErr = err
+}

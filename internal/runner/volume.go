@@ -1,0 +1,465 @@
+package runner
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"sealab/internal/service"
+)
+
+const (
+	// VolumeLabel marks a volume of podman that the Runner offers, and its
+	// value is the name that the host offers it under.
+	VolumeLabel = "sealab.volume"
+	// RealmLabel marks a volume that a realm owns, which MakeVolume makes in
+	// the realm's scope. Its value is the realm's path. Remove finds the
+	// volumes of a subtree by it, also when systemd no longer holds the
+	// subtree.
+	RealmLabel = "sealab.realm"
+)
+
+// VolumeDir is the directory in which a task has each volume of its realm,
+// each at VolumeDir/NAME.
+const VolumeDir = "/vol"
+
+// MaxParts bounds the volumes of a task that have a Part. The script of a
+// start opens each part on a descriptor of sh, which numbers a descriptor
+// with one digit, and so it has the descriptors 3 to 9.
+const MaxParts = 7
+
+// partRefusedStatus is the exit status of the script of a start that refuses
+// a part. It is the status of the task's unit, and so of the task.
+const partRefusedStatus = 3
+
+// partsScript is the script that the unit of a task with parts runs in
+// "podman unshare /bin/sh -c". Its arguments are podman's path, the count of
+// parts, for each part the host's directory of it and the rest of its mount,
+// and the arguments of "podman run". It opens each directory on a descriptor,
+// refuses unless the descriptor is the directory that the host gave, and
+// mounts the descriptor: podman gets no path of a part to resolve, so a swap
+// of a directory for a link after the open changes nothing. Opening "$1/."
+// follows each link of the path, so the comparison with the host's directory
+// is what refuses a link: without it a link on the path wins. The last line
+// has no exec: the shell must hold each descriptor until podman returns.
+// "command exec" in a group, with the shell's own message sent away, keeps
+// the shell alive when the open fails and the host's path out of the log.
+var partsScript = strings.NewReplacer(
+	"@LAST@", strconv.Itoa(2+MaxParts),
+	"@MAX@", strconv.Itoa(MaxParts),
+	"@STATUS@", strconv.Itoa(partRefusedStatus),
+).Replace(`podman=$1; n=$2; shift 2; fd=3
+while [ "$n" -gt 0 ]; do
+	[ "$fd" -le @LAST@ ] || { echo "sealab: a task has at most @MAX@ parts of volumes" >&2; exit @STATUS@; }
+	at=${2%%,*}; at=${at#dst=}
+	eval "{ command exec $fd<\"\$1/.\"; } 2>/dev/null" || { echo "sealab: the part of the volume at $at is no directory in it" >&2; exit @STATUS@; }
+	[ "$(readlink "/proc/$$/fd/$fd")" = "$1" ] || { echo "sealab: the part of the volume at $at is no directory in it" >&2; exit @STATUS@; }
+	set -- "$@" "--mount=type=bind,src=/proc/$$/fd/$fd,$2"
+	shift 2
+	n=$((n-1)); fd=$((fd+1))
+done
+r=$(($# - fd + 3))
+while [ "$r" -gt 0 ]; do set -- "$@" "$1"; shift; r=$((r-1)); done
+"$podman" run "$@"
+`)
+
+// Volume is a volume of a task, at Path, read-only when Mode is "ro": one
+// that the host offers by Name, or the volume Name that the realm Realm owns.
+// With Part, the task has that directory of the volume alone at Path.
+type Volume struct {
+	Name  string `json:"name" jsonschema:"A name that Volumes gives, or with realm, the name of a volume that the realm owns, a service name."`
+	Realm string `json:"realm,omitempty" jsonschema:"The id of a realm on the task's path. With it, name is the name of a volume that the realm owns, which MakeVolume made in the realm's scope."`
+	Path  string `json:"path" jsonschema:"Where the task has the volume: /vol/NAME, and NAME is a lower-case letter, then lower-case letters, digits or -, at most 63 bytes."`
+	Mode  string `json:"mode,omitempty" jsonschema:"ro for read-only, or rw, the default."`
+	Part  string `json:"part,omitempty" jsonschema:"A path below the volume, of elements joined by /: each is letters, digits, . _ or -, and none is \".\" or \"..\". The task has that directory of the volume alone at path. It must be a directory in the volume, and no link. A task has at most 7 volumes with a part. When absent, the task has the whole volume."`
+}
+
+// namePart is the form of one part of a realm's name, of a task's label in
+// the Linker, and of the name of a volume at VolumeDir/NAME.
+var namePart = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
+// MaxNamePart bounds a name of the form of namePart.
+const MaxNamePart = 63
+
+// ValidNamePart reports whether s has the form of one part of a realm's name.
+// The Linker checks each name, label and volume's name with it, and the
+// Runner each volume's name: no character of one can change the meaning of a
+// mount.
+func ValidNamePart(s string) bool { return len(s) <= MaxNamePart && namePart.MatchString(s) }
+
+// part is the form of one element of a part of a volume.
+var part = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// ValidPart reports whether s has the form of a part of a volume: elements
+// joined by /, each of ASCII letters, digits, ., _ or -, and none of them "."
+// or "..". The Linker checks each part with it, and the Runner each Volume's Part:
+// no character of one can change the meaning of a mount, and no element leads
+// out of the volume.
+func ValidPart(s string) bool {
+	for e := range strings.SplitSeq(s, "/") {
+		if !part.MatchString(e) || e == "." || e == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+type volumesOutput struct {
+	Volumes []string `json:"volumes" jsonschema:"The name of each volume that the host offers, sorted: the value of the label sealab.volume of a volume of podman. A name that two volumes give is not here. It is empty when there are none."`
+}
+
+// podmanVolume is one volume of podman's list. Mountpoint is the host's
+// directory of its files.
+type podmanVolume struct {
+	Name       string
+	Mountpoint string
+	Labels     map[string]string
+}
+
+// volumes asks podman for its volumes. It returns each volume that
+// VolumeLabel marks by the name that the label gives, the path of the owner of
+// each volume that a realm owns by its name in podman, and the host's
+// directory of each by its name in podman. A volume that a realm owns has RealmLabel, whose value is a path p
+// below the root, and a name that starts with realmVolume(p.Last(), ""): no
+// other volume counts, so a volume of the operator's with the label is not
+// one that a realm owns. A name that two volumes give is neither's: the Runner cannot tell
+// which one the operator meant.
+//
+// The Runner keeps no list: podman's is the one, so a volume that the
+// operator makes or removes counts at the next call.
+//
+// It asks once for each label, and podman lists only the volumes that have
+// it, so that the answer stays below what Ask reads whatever other volumes
+// the host holds. podman takes two label filters in one ask as both, and
+// not as either. A volume that has both labels is in both answers, and
+// counts once.
+func (r *Runner) volumes(ctx context.Context) (offered, owned, dirs map[string]string, err error) {
+	var all []podmanVolume
+	seen := map[string]bool{}
+	for _, label := range []string{VolumeLabel, RealmLabel} {
+		unit := r.names.baseName() + "-volumes-" + strings.ToLower(rand.Text()) + serviceSuffix
+		out, err := r.Manager.Ask(ctx, unit, []string{r.Podman, "volume", "ls", "--format=json", "--filter=label=" + label})
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("podman's volumes cannot be listed: %w", err)
+		}
+		var some []podmanVolume
+		if err := json.Unmarshal(out, &some); err != nil {
+			return nil, nil, nil, fmt.Errorf("podman's list of volumes cannot be read: %w", err)
+		}
+		for _, v := range some {
+			if !seen[v.Name] {
+				seen[v.Name] = true
+				all = append(all, v)
+			}
+		}
+	}
+	offered, owned, dirs = map[string]string{}, map[string]string{}, map[string]string{}
+	twice := map[string]bool{}
+	for _, v := range all {
+		dirs[v.Name] = v.Mountpoint
+		if p, err := service.ParseRealmPath(v.Labels[RealmLabel]); err == nil && !p.IsRoot() {
+			if strings.HasPrefix(v.Name, r.names.realmVolume(p.Last(), "")) {
+				owned[v.Name] = p.String()
+			}
+		}
+		if name, ok := v.Labels[VolumeLabel]; ok {
+			_, seen := offered[name]
+			twice[name] = twice[name] || seen
+			offered[name] = v.Name
+		}
+	}
+	maps.DeleteFunc(offered, func(name, _ string) bool { return twice[name] })
+	return offered, owned, dirs, nil
+}
+
+func (r *Runner) listVolumes(ctx context.Context, _ struct{}) (volumesOutput, error) {
+	offered, _, _, err := r.volumes(ctx)
+	if err != nil {
+		return volumesOutput{}, err
+	}
+	return volumesOutput{Volumes: slices.Sorted(maps.Keys(offered))}, nil
+}
+
+// volumeNameInput is the body of MakeVolume and RemoveVolume.
+type volumeNameInput struct {
+	Name string `json:"name" jsonschema:"In the root's scope, the name that the host offers the volume under: a service name, as the label sealab.volume holds it. In the scope of a realm, the name of a volume that the realm owns: a service name."`
+}
+
+// volumeScope reads the scope and the name of a call of MakeVolume or
+// RemoveVolume. The scope is the root, whose volumes the host offers, or a
+// realm, which owns its volumes.
+func volumeScope(ctx context.Context, in volumeNameInput) (service.RealmPath, error) {
+	scope, err := service.Scope(ctx)
+	if err != nil {
+		return scope, err
+	}
+	if !service.ValidServiceName(in.Name) {
+		return scope, service.Errorf(service.InvalidArgument, "%q is not a service name", in.Name)
+	}
+	return scope, nil
+}
+
+// makeScopeVolume makes a volume of the scope: one that the host offers in the
+// root's scope, one that the realm owns in a realm's.
+func (r *Runner) makeScopeVolume(ctx context.Context, in volumeNameInput) (struct{}, error) {
+	scope, err := volumeScope(ctx, in)
+	if err != nil {
+		return struct{}{}, err
+	}
+	if !scope.IsRoot() {
+		return struct{}{}, r.makeOwnedVolume(ctx, scope, in.Name)
+	}
+	offered, _, _, err := r.volumes(ctx)
+	if err != nil {
+		return struct{}{}, err
+	}
+	if _, ok := offered[in.Name]; ok {
+		return struct{}{}, service.Errorf(service.AlreadyExists, "the host offers a volume %s already", in.Name)
+	}
+	// podman gives a fresh volume to the user of the first task that mounts
+	// it, so the create takes no owner option.
+	name := r.names.offeredVolume(in.Name)
+	argv := []string{r.Podman, "volume", "create", "--label=" + VolumeLabel + "=" + in.Name, name}
+	unit := r.names.baseName() + "-volume-" + strings.ToLower(rand.Text()) + serviceSuffix
+	if out, err := r.Manager.Ask(ctx, unit, argv); err != nil || string(out) != name+"\n" {
+		return struct{}{}, service.Errorf(service.Internal, "podman did not answer that it made the volume %s", name)
+	}
+	return struct{}{}, nil
+}
+
+// makeOwnedVolume makes the volume name that the realm p owns. It labels the
+// volume with the realm's path alone, so that Volumes never offers it.
+func (r *Runner) makeOwnedVolume(ctx context.Context, p service.RealmPath, name string) error {
+	_, owned, _, err := r.volumes(ctx)
+	if err != nil {
+		return err
+	}
+	podman := r.names.realmVolume(p.Last(), name)
+	if _, ok := owned[podman]; ok {
+		return service.Errorf(service.AlreadyExists, "the realm owns a volume %s already", name)
+	}
+	argv := []string{r.Podman, "volume", "create", "--label=" + RealmLabel + "=" + p.String(), podman}
+	unit := r.names.baseName() + "-volume-" + strings.ToLower(rand.Text()) + serviceSuffix
+	if out, err := r.Manager.Ask(ctx, unit, argv); err != nil || string(out) != podman+"\n" {
+		return service.Errorf(service.Internal, "podman did not answer that it made the volume %s", podman)
+	}
+	return nil
+}
+
+// removeScopeVolume removes a volume of the scope, as makeScopeVolume names
+// it.
+func (r *Runner) removeScopeVolume(ctx context.Context, in volumeNameInput) (struct{}, error) {
+	scope, err := volumeScope(ctx, in)
+	if err != nil {
+		return struct{}{}, err
+	}
+	if !scope.IsRoot() {
+		_, owned, _, err := r.volumes(ctx)
+		if err != nil {
+			return struct{}{}, err
+		}
+		podman := r.names.realmVolume(scope.Last(), in.Name)
+		if owned[podman] != scope.String() {
+			return struct{}{}, service.Errorf(service.NotFound, "the realm owns no volume %s", in.Name)
+		}
+		return struct{}{}, r.removeVolume(ctx, podman)
+	}
+	offered, _, _, err := r.volumes(ctx)
+	if err != nil {
+		return struct{}{}, err
+	}
+	name, ok := offered[in.Name]
+	if !ok {
+		return struct{}{}, service.Errorf(service.NotFound, "the host offers no volume %s", in.Name)
+	}
+	return struct{}{}, r.removeVolume(ctx, name)
+}
+
+// removeVolume removes the volume of podman that has the name.
+func (r *Runner) removeVolume(ctx context.Context, name string) error {
+	unit := r.names.baseName() + "-volume-" + strings.ToLower(rand.Text()) + serviceSuffix
+	if out, err := r.Manager.Ask(ctx, unit, []string{r.Podman, "volume", "rm", name}); err != nil || string(out) != name+"\n" {
+		return service.Errorf(service.Internal, "podman did not remove the volume %s", name)
+	}
+	return nil
+}
+
+// volumeArgs returns the options of podman that mount each whole volume of
+// vols in a task below scope, for each part the host's directory of it and the
+// rest of its mount, as partsScript takes them, and the host's directory of
+// each volume by its path in the task.
+//
+// Each mount of a whole volume is nocopy. Without it, podman copies the image's files at the
+// path into an empty volume at its first mount, also at a read-only one, and
+// a task that has the volume read-only fills it for the next task. A part is
+// a bind of a directory that the script opened, and a bind copies nothing of
+// the image: TestAMountOfAPartLeavesTheVolumeAsItIs holds that. A part is
+// checked before the start, as a working directory is, from the volume's
+// directory down. The script checks it again, on the directory that it opens:
+// this check gives the plain refusal, and the script's closes the swap between
+// the check and the mount.
+//
+// A volume that podman does not hold answers unavailable: podman makes an
+// empty volume of a name that it does not hold, at the run, in silence, and
+// the task would write into that. The check and the run are two steps, so a
+// volume that the operator removes between them is made empty all the same.
+// The message names the task's path for the volume, and not the host's name:
+// the task reads it.
+func (r *Runner) volumeArgs(ctx context.Context, scope service.RealmPath, vols []Volume) (args, parts []string, dirs map[string]string, err error) {
+	if len(vols) == 0 {
+		return nil, nil, nil, nil
+	}
+	for _, v := range vols {
+		if name, ok := strings.CutPrefix(v.Path, VolumeDir+"/"); !ok || !ValidNamePart(name) || v.Name == "" || v.Realm != "" && !service.ValidServiceName(v.Name) || v.Realm != "" && !slices.Contains(scope.Parts(), v.Realm) || v.Mode != "" && v.Mode != "ro" && v.Mode != "rw" || v.Part != "" && !ValidPart(v.Part) {
+			return nil, nil, nil, service.Errorf(service.InvalidArgument, "the volume at %q is not at /vol/NAME, names no source of the task's, has a mode other than ro and rw, or has a part that is no path below the volume", v.Path)
+		}
+	}
+	if countParts(vols) > MaxParts {
+		return nil, nil, nil, service.Errorf(service.InvalidArgument, "a task has at most %d parts of volumes", MaxParts)
+	}
+	offered, owned, hostDirs, err := r.volumes(ctx)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	dirs = map[string]string{}
+	for _, v := range vols {
+		// podman's own rule on a volume's name leaves no colon and no
+		// comma, so the name cannot add an option to the mount.
+		name, ok := offered[v.Name]
+		if v.Realm != "" {
+			p := scope.Parts()
+			path := "/" + strings.Join(p[:slices.Index(p, v.Realm)+1], "/")
+			name = r.names.realmVolume(v.Realm, v.Name)
+			ok = owned[name] == path
+		}
+		if !ok {
+			return nil, nil, nil, service.Errorf(service.Unavailable, "the host has no volume for %s", v.Path)
+		}
+		if v.Part == "" {
+			args = append(args, "--volume="+name+":"+v.Path+":"+cmp.Or(v.Mode, "rw")+",nocopy")
+			dirs[v.Path] = hostDirs[name]
+			continue
+		}
+		dir := hostDirs[name]
+		if !filepath.IsAbs(dir) {
+			return nil, nil, nil, service.Errorf(service.Internal, "podman did not say where the files of the volume at %s are", v.Path)
+		}
+		if ok, err := r.areDirectories(ctx, v.Path, dir, v.Part); err != nil {
+			return nil, nil, nil, err
+		} else if !ok {
+			return nil, nil, nil, service.Errorf(service.InvalidArgument, "the part of the volume at %s is no directory in it", v.Path)
+		}
+		rest := "dst=" + v.Path + ",nosuid,nodev"
+		if v.Mode == "ro" {
+			rest += ",ro"
+		}
+		parts = append(parts, dir+"/"+v.Part, rest)
+		dirs[v.Path] = dir + "/" + v.Part
+	}
+	return args, parts, dirs, nil
+}
+
+// countParts returns how many of vols have a Part.
+func countParts(vols []Volume) int {
+	n := 0
+	for _, v := range vols {
+		if v.Part != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// checkWorkdir refuses a working directory in a volume of the task, at a
+// path of dirs, that is not a directory in that volume. podman checks one on
+// the image's root, and fails the task at its start with a message that
+// names it. In a volume, podman's runtime makes a missing one, owned by root
+// of the container, also in a read-only volume, and the task starts in an
+// empty directory that it may not write.
+//
+// podman, in its user namespace, gives the type of each directory from the
+// volume's directory down to the working directory, as stat gives it, with no
+// link followed at the end of a path: a link in the volume that leads onto
+// the host is no directory, so no answer tells of the host's files. The
+// volume's own directory comes first, so an empty answer is podman's, and
+// not the path's. The check and the run are two steps, as for the volumes.
+// The message names the task's paths, and not the host's.
+func (r *Runner) checkWorkdir(ctx context.Context, workdir string, dirs map[string]string) error {
+	rest, ok := strings.CutPrefix(workdir, VolumeDir+"/")
+	if !ok {
+		return nil
+	}
+	name, rest, _ := strings.Cut(rest, "/")
+	dir, ok := dirs[VolumeDir+"/"+name]
+	switch {
+	case !ok || rest == "":
+		return nil
+	case !filepath.IsAbs(dir):
+		return service.Errorf(service.Internal, "podman did not say where the files of the volume at %s/%s are", VolumeDir, name)
+	}
+	ok, err := r.areDirectories(ctx, workdir, dir, rest)
+	switch {
+	case err != nil:
+		return err
+	case !ok:
+		return service.Errorf(service.InvalidArgument, "the working directory %s is no directory in the volume at %s/%s", workdir, VolumeDir, name)
+	}
+	return nil
+}
+
+// areDirectories asks podman, in its user namespace, whether dir and each
+// element of rest below it, joined by /, is a directory, with no link
+// followed at the end of a path. what is the task's path of the ask, for the
+// message when podman gives no answer.
+func (r *Runner) areDirectories(ctx context.Context, what, dir, rest string) (bool, error) {
+	argv := []string{r.Podman, "unshare", "stat", "--format=%F", "--", dir}
+	for _, e := range strings.Split(rest, "/") {
+		dir += "/" + e
+		argv = append(argv, dir)
+	}
+	unit := r.names.baseName() + "-workdir-" + strings.ToLower(rand.Text()) + serviceSuffix
+	out, err := r.Manager.Ask(ctx, unit, argv)
+	if err != nil || len(out) == 0 {
+		return false, service.Errorf(service.Internal, "podman did not answer whether %s is a directory", what)
+	}
+	return string(out) == strings.Repeat("directory\n", len(argv)-5), nil
+}
+
+// removeVolumes removes each volume that a realm at or below id, in scope,
+// owns. It finds them by RealmLabel, so it needs no slice of systemd.
+//
+// id is the scope's own realm or one below it: a Remove may have the scope of
+// the realm that it removes. An id above the scope matches nothing, or a
+// caller would remove every volume in its scope by naming a realm above.
+func (r *Runner) removeVolumes(ctx context.Context, scope service.RealmPath, id string) error {
+	_, owned, _, err := r.volumes(ctx)
+	if err != nil {
+		return err
+	}
+	argv := []string{r.Podman, "volume", "rm"}
+	below := func(s string) bool {
+		p, _ := service.ParseRealmPath(s)
+		return scope.Contains(p) && slices.Contains(p.Parts()[max(scope.Depth()-1, 0):], id)
+	}
+	for _, name := range slices.Sorted(maps.Keys(owned)) {
+		if below(owned[name]) {
+			argv = append(argv, name)
+		}
+	}
+	if len(argv) == 3 {
+		return nil
+	}
+	unit := r.names.baseName() + "-volume-" + strings.ToLower(rand.Text()) + serviceSuffix
+	if out, err := r.Manager.Ask(ctx, unit, argv); err != nil || string(out) != strings.Join(argv[3:], "\n")+"\n" {
+		return service.Errorf(service.Internal, "podman did not remove each of the volumes %s", strings.Join(argv[3:], ", "))
+	}
+	return nil
+}

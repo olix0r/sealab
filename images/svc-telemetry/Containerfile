@@ -1,0 +1,22 @@
+# The image of the telemetry service: the one static binary
+# sealab-svc-telemetry. Its entry point is the binary, so the unit's command
+# is the binary's flags (docs/reference/telemetry.md, "The telemetry service").
+#
+# Build from the repository root, with the static binary in bin. The binary
+# holds SQLite, which is C, so a C compiler builds it, and the linker makes it
+# static for an image that holds no library:
+#   CGO_ENABLED=1 go build -tags 'sqlite_omit_load_extension netgo osusergo' \
+#       -ldflags '-linkmode external -extldflags -static' \
+#       -o bin/sealab-svc-telemetry ./cmd/sealab-svc-telemetry
+#   podman build -t localhost/sealab-svc-telemetry:dev -f images/svc-telemetry/Containerfile bin
+#
+# The image names no user, so the service runs as root of the container. In
+# rootless podman that root is the host user, which owns the directory of the
+# store, of mode 0700, and the directories of the two sockets. The unit drops
+# every capability and forbids new privileges.
+#
+# The image holds no directory for a temporary file, and the unit's root is
+# read-only: the service tells SQLite to keep in memory what a sort needs.
+FROM scratch
+COPY sealab-svc-telemetry /sealab-svc-telemetry
+ENTRYPOINT ["/sealab-svc-telemetry"]

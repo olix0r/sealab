@@ -1,0 +1,201 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"sealab/internal/gitservice"
+	"sealab/internal/proxy"
+)
+
+// TestMain runs main when the test binary runs under one of the binary's
+// other names, as the binary sealab runs in an image under its links. A
+// child that runs under a link starts only the program that the link names,
+// and never the suite; the stand-in commands of these tests are programs of
+// sh.
+func TestMain(m *testing.M) {
+	switch filepath.Base(os.Args[0]) {
+	case gitservice.HelperName, proxy.Name:
+		main()
+	}
+	os.Exit(m.Run())
+}
+
+// linked returns a link of the test binary under name.
+func linked(t *testing.T, name string) string {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), name)
+	if err := os.Symlink(self, link); err != nil {
+		t.Fatal(err)
+	}
+	return link
+}
+
+func TestUnderTheHelpersNameTheBinaryIsTheHelper(t *testing.T) {
+	cmd := exec.Command(linked(t, gitservice.HelperName), "origin", "git")
+	cmd.Env = []string{"SEALAB_SOCKET=/nonexistent.sock"}
+	out, _ := cmd.CombinedOutput()
+	if cmd.ProcessState.ExitCode() != 2 || !strings.Contains(string(out), "GIT_DIR is not set") {
+		t.Fatalf("the helper without GIT_DIR: exit %d, %q", cmd.ProcessState.ExitCode(), out)
+	}
+}
+
+// proxyEnv is the environment of a proxy in these tests: a realm socket that
+// is not there, so that no kind is served.
+func proxyEnv() []string {
+	return []string{"PATH=/usr/bin:/bin", "SEALAB_SOCKET=/nonexistent.sock"}
+}
+
+func TestUnderTheProxysNameTheBinaryRunsTheCommandAndExitsWithItsStatus(t *testing.T) {
+	cmd := exec.Command(linked(t, proxy.Name), "--", "sh", "-c", "echo $0 $1; exit 4", "one", "two")
+	cmd.Env = proxyEnv()
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.Run()
+	if stdout.String() != "one two\n" || cmd.ProcessState.ExitCode() != 4 {
+		t.Errorf("stdout %q, status %d", stdout.String(), cmd.ProcessState.ExitCode())
+	}
+	if !strings.Contains(stderr.String(), "no kind is served") {
+		t.Errorf("stderr %q", stderr.String())
+	}
+}
+
+func TestTheProxyStaysTheParentOfItsCommand(t *testing.T) {
+	cmd := exec.Command(linked(t, proxy.Name), "--", "sh", "-c", "echo $PPID $$")
+	cmd.Env = proxyEnv()
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parent, self int
+	if _, err := fmt.Sscan(string(out), &parent, &self); err != nil {
+		t.Fatal(err)
+	}
+	if parent != cmd.Process.Pid || self == cmd.Process.Pid {
+		t.Errorf("the command's parent is %d and its pid %d; the proxy is %d", parent, self, cmd.Process.Pid)
+	}
+}
+
+// A stop reaches a command that has the default action for SIGTERM, such as
+// sleep, only through the proxy: the kernel sends the container's first
+// process only the signals that it handles.
+func TestAStopOfACommandThatSleepsEndsAtOnce(t *testing.T) {
+	cmd := exec.Command(linked(t, proxy.Name), "--", "sh", "-c", "echo ready; exec sleep 600")
+	cmd.Env = proxyEnv()
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatalf("%q, %v", line, err)
+	}
+	started := time.Now()
+	cmd.Process.Signal(syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() { cmd.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the proxy did not end")
+	}
+	if d := time.Since(started); d > 2*time.Second {
+		t.Errorf("the stop took %v", d)
+	}
+	if code := cmd.ProcessState.ExitCode(); code != 128+int(syscall.SIGTERM) {
+		t.Errorf("exit status %d, want %d", code, 128+int(syscall.SIGTERM))
+	}
+}
+
+func TestACommandHasTheStandardInputOfTheRun(t *testing.T) {
+	cmd := exec.Command(linked(t, proxy.Name), "--", "sh", "-c", "cat; echo to-stderr >&2")
+	cmd.Env = proxyEnv()
+	cmd.Stdin = strings.NewReader("from the run\n")
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if stdout.String() != "from the run\n" || !strings.HasSuffix(stderr.String(), "to-stderr\n") {
+		t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
+	}
+}
+
+// TestTheImagesHoldTheHelperAndTheProxyBesideSealab runs the two names in the
+// base image and in the images built on it. It skips when podman or an image
+// is missing: docs/reference/install.md, "Install", builds them. It needs the images of this
+// build: an image of an earlier build lacks the names and fails the test.
+func TestTheImagesHoldTheHelperAndTheProxyBesideSealab(t *testing.T) {
+	podman, err := exec.LookPath("podman")
+	if err != nil {
+		t.Skip("podman is missing")
+	}
+	for _, image := range []string{"localhost/sealab-base:dev", "localhost/sealab-claude:dev", "localhost/sealab-codex:dev", "localhost/sealab-work:dev", "localhost/sealab-work-claude:dev"} {
+		t.Run(image, func(t *testing.T) {
+			if exec.Command(podman, "image", "exists", image).Run() != nil {
+				t.Skipf("the image %s is missing", image)
+			}
+			out, _ := exec.Command(podman, "run", "--rm", "--network", "none", "-e", "SEALAB_SOCKET=/nonexistent.sock", "--entrypoint", "sh", image, "-c",
+				"readlink /usr/local/bin/"+gitservice.HelperName+"; readlink /usr/local/bin/"+proxy.Name+"; "+gitservice.HelperName+" origin git").CombinedOutput()
+			if !strings.HasPrefix(string(out), "sealab\nsealab\n") || !strings.Contains(string(out), "GIT_DIR is not set") {
+				t.Errorf("%s: %q", image, out)
+			}
+		})
+	}
+}
+
+// TestTheImagesHoldPythonWithItsHTTPClientAndUnittest runs python3 in the base
+// image and in the images built on it, and imports http.client, unittest and
+// json. The package python3-minimal lacks the first two. It skips when podman
+// or an image is missing: docs/reference/install.md, "Install", builds them.
+func TestTheImagesHoldPythonWithItsHTTPClientAndUnittest(t *testing.T) {
+	podman, err := exec.LookPath("podman")
+	if err != nil {
+		t.Skip("podman is missing")
+	}
+	for _, image := range []string{"localhost/sealab-base:dev", "localhost/sealab-claude:dev", "localhost/sealab-codex:dev", "localhost/sealab-work:dev", "localhost/sealab-work-claude:dev"} {
+		t.Run(image, func(t *testing.T) {
+			if exec.Command(podman, "image", "exists", image).Run() != nil {
+				t.Skipf("the image %s is missing", image)
+			}
+			out, err := exec.Command(podman, "run", "--rm", "--network", "none", "--entrypoint", "python3", image,
+				"-c", "import http.client, unittest, json").CombinedOutput()
+			if err != nil {
+				t.Errorf("%s: %v: %q", image, err, out)
+			}
+		})
+	}
+}
+
+// TestTheBaseImageHoldsTheModuleSealab imports the module sealab in the base
+// image. It skips when podman or the image is missing: docs/reference/install.md, "Install",
+// builds it.
+func TestTheBaseImageHoldsTheModuleSealab(t *testing.T) {
+	podman, err := exec.LookPath("podman")
+	if err != nil {
+		t.Skip("podman is missing")
+	}
+	const image = "localhost/sealab-base:dev"
+	if exec.Command(podman, "image", "exists", image).Run() != nil {
+		t.Skipf("the image %s is missing", image)
+	}
+	out, err := exec.Command(podman, "run", "--rm", "--network", "none", "--entrypoint", "python3", image,
+		"-c", "import sealab").CombinedOutput()
+	if err != nil {
+		t.Errorf("%s: %v: %q", image, err, out)
+	}
+}

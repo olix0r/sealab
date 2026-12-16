@@ -1,0 +1,6 @@
+{
+  "steps": [
+    {"bash": "sealab realm show", "description": "Show what this realm holds"},
+    {"text": "stand-in: the realm answered, and the agent is done."}
+  ]
+}

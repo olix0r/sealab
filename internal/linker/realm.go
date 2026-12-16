@@ -1,0 +1,669 @@
+// Package linker serves realms and their tasks. A realm holds a set of names,
+// each bound to a service; a `Bind` adds names at any time, and changes or
+// removes names only while no task runs or starts in the realm or below it; a task holds its realm's names,
+// and the Linker forwards a request only to a service that one of them
+// reaches. The Linker answers the system's services: sealab.realm,
+// sealab.task and sealab.volume, each to the realm that holds it.
+// docs/realm-contract.md, "What the Linker does", fixes the behavior.
+package linker
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"net"
+	"net/http"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"sealab/internal/hop"
+	"sealab/internal/runner"
+	sealabservice "sealab/internal/service"
+)
+
+// Services maps each service name to the handler that serves it: a table that
+// does not change, for a realm that NewRealm makes.
+type Services map[string]http.Handler
+
+// table is what a name of a realm reaches now. The host's services change
+// while realms live, so a realm asks the table at each request.
+type table interface {
+	// names returns every name that the table has now, sorted, or an error
+	// when the table cannot list them now.
+	names() ([]string, error)
+	// lookup returns the handler of name, or nil when the table does not
+	// have the name now.
+	lookup(name string) http.Handler
+}
+
+func (s Services) names() ([]string, error) { return slices.Sorted(maps.Keys(s)), nil }
+
+func (s Services) lookup(name string) http.Handler { return s[name] }
+
+// Realm serves one realm's socket.
+type Realm struct {
+	name string
+	// path is the realm's path, which every request that the realm
+	// forwards carries in service.ScopeHeader.
+	path sealabservice.RealmPath
+	// t is what the realm's names reach.
+	t table
+	// all says that the realm holds every name of t under its own name, as
+	// the host's socket does. Otherwise it holds the names of bound and no
+	// other, whether t has their services now or not.
+	all bool
+	// held is the names that the realm holds, each bound to the name of t
+	// that it reaches. A request cannot reach a handler for a name that is
+	// absent there, so a service that is not bound and a service that does
+	// not exist take the same code path. Bind adds names to it and binds
+	// held names to new sources while the realm serves.
+	held *heldSet
+	// self says where the caller is, for the member realm of GET /. It is
+	// nil for a realm that is no realm of a Linker, and for the host's.
+	self func() selfInfo
+	// volumes gives the member volumes of GET /. It is nil for a realm
+	// that is no realm of a Linker.
+	volumes func(context.Context) ([]volumeEntry, error)
+	log     *slog.Logger
+	// describeTimeout bounds the wait for the descriptions of GET /.
+	describeTimeout time.Duration
+	// describing holds one token for each answer to GET / that the realm
+	// builds; see serveRoot.
+	describing chan struct{}
+	// spans takes the Linker's span of a call. It is nil for a realm that
+	// is no realm of a Linker.
+	spans *spanSender
+	// trace is the trace context of the task whose socket this is, when
+	// traced is set: the trace of the task, and the span that its calls are
+	// below, which is the span of the task's life when the task's record
+	// holds one. The root has none, and a realm that is no realm of a
+	// Linker.
+	trace  sealabservice.TraceParent
+	traced bool
+	// traceBy says who chose trace: a value of sealabservice.TraceByAttr,
+	// or empty when the task's record names none.
+	traceBy string
+}
+
+// NewRealm makes the realm called name, at path, which holds the named
+// services of table, each under its own name. The list never changes
+// afterward. A held name that the table lacks answers unavailable. A nil log
+// discards the log lines. The name is for the log; the path is what a service
+// learns of the caller.
+func NewRealm(name string, path sealabservice.RealmPath, table Services, holds []string, log *slog.Logger) (*Realm, error) {
+	bound := make(map[string]string, len(holds))
+	for _, s := range holds {
+		bound[s] = s
+	}
+	return newRealm(name, path, table, bound, false, log)
+}
+
+// newRealm makes a realm over t, whose names are the keys of bound, each
+// reaching the name of t that it maps to. With all, the realm holds every
+// name that t has at each request, under its own name, and bound must be
+// empty.
+func newRealm(name string, path sealabservice.RealmPath, t table, bound map[string]string, all bool, log *slog.Logger) (*Realm, error) {
+	return newRealmHeld(name, path, t, newHeldSet(bound, nil), all, log)
+}
+
+// newRealmHeld is newRealm with the names of held, which the realm shares
+// with every realm that holds the same set.
+func newRealmHeld(name string, path sealabservice.RealmPath, t table, held *heldSet, all bool, log *slog.Logger) (*Realm, error) {
+	if path.IsZero() {
+		return nil, fmt.Errorf("realm %s: no realm path", name)
+	}
+	h := held.load()
+	if all && len(h.bound) > 0 {
+		return nil, fmt.Errorf("realm %s: a realm that holds every name has no list", name)
+	}
+	for named, target := range h.bound {
+		if !validService(named) || !validService(target) {
+			return nil, fmt.Errorf("realm %s: %q to %q does not bind a service name to a service name", name, named, target)
+		}
+	}
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return &Realm{name: name, path: path, t: t, all: all, held: held, log: log, describeTimeout: describeTimeout, describing: make(chan struct{}, maxDescribing)}, nil
+}
+
+// heldSet is the names, volumes and images of one realm. Bind replaces the
+// whole set at once, so a reader sees the set before a Bind or after it. A
+// task shares the set of the realm that it runs in, so a name or an image that
+// a Bind sets reaches every task in that realm at its next call.
+type heldSet struct{ p atomic.Pointer[held] }
+
+// held is one version of a heldSet. It never changes.
+type held struct {
+	// bound maps each name to the name of the table that it reaches.
+	bound map[string]string
+	// names lists the names in order.
+	names []string
+	// volumes are the realm's volumes, as the Runner mounts them, sorted
+	// by path. A realm's volumes are no names: they are apart, and a
+	// volume and a name may be spelled alike.
+	volumes []runner.Volume
+	// images maps each word of the realm's images to the full name that
+	// it leads to. Like volumes, images are no names.
+	images map[string]string
+}
+
+// heldOf returns the current version of the held set of c, or nil for the root.
+func heldOf(c *child) *held {
+	if c == nil {
+		return nil
+	}
+	return c.held.load()
+}
+
+func newHeldSet(bound, images map[string]string, volumes ...runner.Volume) *heldSet {
+	h := &heldSet{}
+	h.store(bound, images, volumes...)
+	return h
+}
+
+func (h *heldSet) load() *held { return h.p.Load() }
+
+// store replaces the names with bound and the images with images, which it
+// copies, and the volumes with volumes.
+func (h *heldSet) store(bound, images map[string]string, volumes ...runner.Volume) {
+	bound = maps.Clone(bound)
+	if bound == nil {
+		bound = map[string]string{}
+	}
+	h.p.Store(&held{bound: bound, names: slices.Sorted(maps.Keys(bound)), volumes: volumes, images: maps.Clone(images)})
+}
+
+// has reports whether the set holds name.
+func (h *heldSet) has(name string) bool {
+	_, ok := h.load().bound[name]
+	return ok
+}
+
+// holds returns the names that the realm holds now, sorted, and its images,
+// both from one version of its held set. Only a realm that holds every name of
+// its table can fail to list them. The host's realm has no images.
+func (m *Realm) holds() (names []string, images []imageEntry, err error) {
+	var h *held
+	if m.held != nil {
+		h = m.held.load()
+		images = shownImages(h)
+	}
+	if m.all {
+		names, err = m.t.names()
+		return names, images, err
+	}
+	return h.names, images, nil
+}
+
+// reach reports whether the realm holds name, and returns what the name
+// reaches now: the name of the table that it is bound to, that name's
+// handler. The handler is nil for a held name that no service serves now.
+func (m *Realm) reach(name string) (h http.Handler, target string, held bool) {
+	target = name
+	if !m.all {
+		if target, held = m.held.load().bound[name]; !held {
+			return nil, "", false
+		}
+	}
+	h = m.t.lookup(target)
+	if h == nil && m.all {
+		return nil, "", false
+	}
+	return h, target, true
+}
+
+// holdsName reports whether the realm holds name now.
+func (m *Realm) holdsName(name string) bool {
+	_, _, held := m.reach(name)
+	return held
+}
+
+func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The escaped path is what the client sent. The decoded path would hide a
+	// percent escape, and a service that decodes it could then see a
+	// different path than the one checked here.
+	path := r.URL.EscapedPath()
+	// splitPath reads no list of services, so the log line can carry the
+	// names that the client asked for, whichever rule answers. Both are empty
+	// for a path of another form.
+	service, endpoint, wellFormed := splitPath(path)
+	began := time.Now()
+	// Every call has a trace context, whichever rule answers it, so that
+	// the line of a refusal joins the client's trace as the line of a
+	// forwarded call does.
+	trace := m.traceOf(r)
+	// A service of the system reads the trace of its call from the context:
+	// Run and Spawn give it to the task that they start.
+	r = r.WithContext(context.WithValue(context.WithValue(r.Context(), traceKey{}, trace.next), traceByKey{}, trace.by))
+	rec := &statusRecorder{ResponseWriter: w}
+	var up *countedBody
+	if r.Body != nil && r.Body != http.NoBody {
+		up = &countedBody{ReadCloser: r.Body}
+		r.Body = up
+	}
+	finished := false
+	// target is the name of the host's service that the asked name reaches,
+	// and empty when the realm does not hold the name or no rule reads it.
+	// serve sets it before it calls the service: a relay that aborts does
+	// not return, and the line and the span of a call that was cut name the
+	// service too.
+	target := ""
+	// When a relay fails after the status is sent, Upstream aborts the
+	// handler with panic(http.ErrAbortHandler), and the line must still be
+	// written. Do not recover here: the server must see the panic to cut the
+	// connection, which is how the client learns that the response is
+	// incomplete.
+	defer func() {
+		attrs := []slog.Attr{
+			slog.String("realm", m.name),
+			slog.String("service", service),
+			slog.String("endpoint", endpoint),
+			slog.Int("status", rec.final(finished)),
+		}
+		if target != "" {
+			attrs = append(attrs, slog.String("host_service", target))
+		}
+		if !finished {
+			attrs = append(attrs, slog.Bool("aborted", true))
+		}
+		// The order of the attributes above is read: demo/demo.sh matches
+		// the status and host_service as one run of the line. A new
+		// attribute goes after them.
+		attrs = append(attrs,
+			slog.String("trace_id", trace.next.TraceID),
+			slog.String("span_id", trace.next.SpanID),
+		)
+		if trace.parent != "" {
+			attrs = append(attrs, slog.String("parent_span_id", trace.parent))
+		}
+		if trace.by != "" {
+			attrs = append(attrs, slog.String("trace_by", trace.by))
+		}
+		attrs = append(attrs,
+			slog.Duration("duration", time.Since(began)),
+			slog.Int64("bytes_up", up.count()),
+			slog.Int64("bytes_down", rec.down.Load()),
+		)
+		m.log.LogAttrs(r.Context(), slog.LevelInfo, "call", attrs...)
+		// The span holds what the line holds, and the facts that the
+		// service states, which the line does not hold. It goes after the
+		// line: the line is the record of the call, and the span is best
+		// effort.
+		if path := m.path.String(); m.spans.wanted(path == "/", target, endpoint) {
+			// The error is not kept: it can quote the service's words.
+			facts, err := sealabservice.ReadFacts(rec.trailer)
+			m.spans.add(callSpan{
+				facts: facts, factsDropped: err != nil,
+				path: path, trace: trace.next, parent: trace.parent, traceBy: trace.by,
+				service: service, target: target, endpoint: endpoint,
+				status: rec.final(finished), aborted: !finished,
+				began: began, duration: time.Since(began),
+				up: up.count(), down: rec.down.Load(),
+			})
+		}
+	}()
+	m.serve(rec, r, path, service, endpoint, wellFormed, trace, &target)
+	finished = true
+}
+
+// callTrace is the trace context of one call at the Linker: what the Linker
+// sends on to a service, and the span of the client that the call is below.
+type callTrace struct {
+	// next has the trace of the call, and the Linker's own span of the
+	// call, which is the parent of the service's span.
+	next sealabservice.TraceParent
+	// parent is the span that the call is below: the client's span, or for
+	// a call with no valid trace context the span of the caller's task. It
+	// is empty when the client sent no valid context and the caller has no
+	// trace: the Linker then started the trace.
+	parent string
+	// client says that the trace is the one that the client's own context
+	// names.
+	client bool
+	// by says who chose the trace that the call is in: a value of
+	// sealabservice.TraceByAttr, or empty for a call in the trace of a
+	// task whose record names none. It is a word of the trace and no word
+	// of the parent: with client set, the parent is the client's claim
+	// whatever by says.
+	by string
+}
+
+// traceKey is the key of a call's trace context in the context of its
+// request: a sealabservice.TraceParent with the Linker's span of the call.
+type traceKey struct{}
+
+// traceByKey is the key of callTrace.by in the context of a call's request.
+// A task that the call starts takes it as the word of its own trace.
+type traceByKey struct{}
+
+// traceOf returns the trace context of a client's request. It reads the
+// header before any rule removes one, so a context that the client also
+// names in Connection still names the trace of the line.
+//
+// A request with a valid context of its own keeps it. A request with none
+// is in the trace of the caller's task, below the span of the task's life: the Linker
+// knows the task by its socket, so a program that sends no header is in the
+// trace all the same. A caller with no trace, the root or a task of an
+// earlier Linker, starts a trace at each such request.
+//
+// The word of who chose the trace is a word of the trace. A call in the
+// trace of its task has the task's word, which the task has from the call
+// that started it, so the Linker's word stands only where no client and
+// no maker above chose the trace. A context that names the trace of the caller's own task
+// chose a parent in it and no trace, so the task's word stands there too: a
+// harness that sends a context in its task's trace does not turn each of
+// its calls into a claim. A context that names another trace is a client's
+// choice.
+func (m *Realm) traceOf(r *http.Request) callTrace {
+	next, parent := sealabservice.NextHop(r.Header.Values(sealabservice.TraceHeader))
+	switch {
+	case parent != "":
+		by := sealabservice.TraceByClient
+		if m.traced && next.TraceID == m.trace.TraceID {
+			by = m.traceBy
+		}
+		return callTrace{next: next, parent: parent, client: true, by: by}
+	case m.traced:
+		return callTrace{next: sealabservice.TraceParent{TraceID: m.trace.TraceID, SpanID: next.SpanID, Flags: m.trace.Flags}, parent: m.trace.SpanID, by: m.traceBy}
+	}
+	return callTrace{next: next, by: sealabservice.TraceByLinker}
+}
+
+// countedBody is the body of a call that counts the bytes that the Linker
+// reads of it, for the line of the call. A relay reads the body in a
+// goroutine of its own, and the line can be written while that read ends.
+type countedBody struct {
+	io.ReadCloser
+	n atomic.Int64
+}
+
+func (b *countedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.n.Add(int64(n))
+	return n, err
+}
+
+// count returns the bytes read. A call with no body has a nil countedBody.
+func (b *countedBody) count() int64 {
+	if b == nil {
+		return 0
+	}
+	return b.n.Load()
+}
+
+// serve answers one request by the rules of docs/realm-contract.md, "What the
+// Linker does", in their order, and sets reached to the name of the host's
+// service that the asked name reaches, when the last rules read one. It sets
+// it before it answers, so that a caller whose service aborts the handler
+// still learns the name. Only GET / and the last rules read what the realm
+// holds, so the answer of every other rule does not depend on which services
+// exist.
+func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path, service, endpoint string, wellFormed bool, trace callTrace, reached *string) {
+	switch {
+	case asksUpgrade(r.Header):
+		// An upgraded connection is a byte tunnel that these rules no
+		// longer govern.
+		writeError(w, http.StatusBadRequest, "invalid_argument", "a connection cannot be upgraded")
+	case r.Method != http.MethodGet && r.Method != http.MethodPost:
+		// This refuses CONNECT in both its forms and OPTIONS *.
+		writeError(w, http.StatusBadRequest, "invalid_argument", "the method is not GET or POST")
+	case r.Method == http.MethodGet && path == "/":
+		m.serveRoot(w, r)
+	case !wellFormed:
+		writeError(w, http.StatusNotFound, "not_found", "not found")
+	default:
+		h, target, held := m.reach(service)
+		if held {
+			*reached = target
+		}
+		switch {
+		case !held:
+			writeError(w, http.StatusNotFound, "not_found", "not found")
+		case h == nil:
+			// The realm holds the name, and no service of the host has
+			// it now: the operator removed it, and may bring it back.
+			writeError(w, http.StatusServiceUnavailable, "unavailable", gone)
+		case r.Method == http.MethodGet && endpoint == "":
+			// The description passes the check of GET /, so the two
+			// answers agree.
+			m.serveDescription(w, r, service)
+		default:
+			h.ServeHTTP(w, m.stated(r, service, target, trace))
+		}
+	}
+}
+
+// stated returns a copy of r that states this realm as the caller, with the
+// path of the host's service target in place of the name that the realm
+// asked for. It first removes the hop-by-hop headers and every header that
+// Connection names, then every service.ScopeHeader of the client's request,
+// in any letter case, and then sets exactly one, to the realm's path. A
+// service learns its caller from this header alone, so no header that a
+// client sent may reach it.
+//
+// The order is load-bearing. A client that names Sealab-Realm in Connection
+// asks every hop to remove it; removed after it is set, the realm's own
+// header would go and the service would see none.
+//
+// It removes every service.SpeakerHeader and sets none: the Linker alone
+// states that header, on its own exports of telemetry, and a caller that
+// could state it would speak as the system.
+//
+// It sets exactly one service.TraceHeader the same way: the trace of the
+// call, with the Linker's span as the parent. The client's
+// service.TraceStateHeader passes only beside the client's own trace: beside
+// a trace that the Linker started, or the trace of the caller's task, it
+// would speak of a trace that the client did not name. The trace context states nothing of the caller: a client chooses
+// it. The rule for the trace state reads whether the client's value is valid,
+// and no rule reads it to decide who the caller is or what the caller may do.
+//
+// The service part of the path becomes target, so that a service sees its
+// own name and matches its paths as it always does. The path has passed
+// splitPath, so it holds no escape, and the raw path is the path.
+func (m *Realm) stated(r *http.Request, asked, target string, trace callTrace) *http.Request {
+	r = r.Clone(r.Context())
+	hop.Remove(r.Header)
+	for name := range r.Header {
+		switch {
+		case strings.EqualFold(name, sealabservice.ScopeHeader), strings.EqualFold(name, sealabservice.TraceHeader), strings.EqualFold(name, sealabservice.SpeakerHeader):
+			delete(r.Header, name)
+		case strings.EqualFold(name, sealabservice.TraceStateHeader) && !trace.client:
+			delete(r.Header, name)
+		}
+	}
+	r.Header.Set(sealabservice.ScopeHeader, m.path.String())
+	r.Header.Set(sealabservice.TraceHeader, trace.next.String())
+	r.URL.Path = "/" + target + strings.TrimPrefix(r.URL.Path, "/"+asked)
+	r.URL.RawPath = ""
+	return r
+}
+
+// asksUpgrade reports whether a request asks for a protocol upgrade: it has an
+// Upgrade header, even an empty one, or its Connection header lists upgrade.
+// Either alone is refused, so that no reading of the pair by a proxy or a
+// service can find an upgrade that this check missed.
+func asksUpgrade(h http.Header) bool {
+	if _, ok := h["Upgrade"]; ok {
+		return true
+	}
+	for _, v := range h["Connection"] {
+		for token := range strings.SplitSeq(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), "upgrade") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// splitPath accepts exactly /<service> and /<service>/<endpoint>.
+//
+// A realm's service names bound what it reaches only through this rule. Several
+// services can share one upstream socket, so a path that a service might normalize, such as
+// /a.Read/../a.Write/Start, must never be forwarded. Do not relax this to
+// path.Clean or to a prefix match: the first segment would still name a held
+// service while the path reaches another one.
+func splitPath(path string) (service, endpoint string, ok bool) {
+	rest, found := strings.CutPrefix(path, "/")
+	if !found {
+		return "", "", false
+	}
+	service, endpoint, hasEndpoint := strings.Cut(rest, "/")
+	if !validService(service) {
+		return "", "", false
+	}
+	if hasEndpoint && !validPart(endpoint) {
+		return "", "", false
+	}
+	return service, endpoint, true
+}
+
+// validService reports whether s is a service name.
+func validService(s string) bool { return sealabservice.ValidServiceName(s) }
+
+// validPart reports whether s is one part of a name, such as an endpoint name.
+func validPart(s string) bool { return sealabservice.ValidNamePart(s) }
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	body, _ := json.Marshal(struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}{code, message})
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	w.Write(append(body, '\n'))
+}
+
+// statusRecorder keeps the final status and the count of the answer's bytes
+// for the log line. Unwrap lets Upstream flush through it, so that a response
+// is relayed as it arrives.
+type statusRecorder struct {
+	http.ResponseWriter
+	// status is the final status, or 0 while none is sent.
+	status int
+	// down counts the bytes of the answer's body that were written.
+	down atomic.Int64
+	// trailer is the trailer of the service's answer, which Upstream gives
+	// when it relays the answer to its end. A call that was cut has none.
+	trailer http.Header
+}
+
+// setTrailer is how Upstream gives the trailer of the service's answer.
+func (s *statusRecorder) setTrailer(t http.Header) { s.trailer = t }
+
+func (s *statusRecorder) WriteHeader(status int) {
+	// No handler of a realm writes a 1xx: Upstream relays none, and the
+	// Linker's own handlers write none. A 1xx here is not final, so it
+	// does not count; the server treats 101 as final, and so does this.
+	informational := status >= 100 && status < 200 && status != http.StatusSwitchingProtocols
+	if s.status == 0 && !informational {
+		s.status = status
+	}
+	s.ResponseWriter.WriteHeader(status)
+}
+
+func (s *statusRecorder) Write(b []byte) (int, error) {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
+	n, err := s.ResponseWriter.Write(b)
+	s.down.Add(int64(n))
+	return n, err
+}
+
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+// final returns the status for the log line. A handler that returns without a
+// status gets 200 from the server. A handler that aborts before it sends a
+// status sends none, and the line says 0.
+func (s *statusRecorder) final(finished bool) int {
+	if s.status == 0 && finished {
+		return http.StatusOK
+	}
+	return s.status
+}
+
+// The bounds of NewServer and of boundListener. docs/realm-contract.md,
+// "What the Linker does", bounds the head of a request and not a body or an
+// answer that still moves.
+const (
+	// maxHeaderBytes bounds the head of a request, which the server holds
+	// whole while it parses it.
+	maxHeaderBytes = 64 << 10
+	// maxStreams bounds the open calls of one HTTP/2 connection. Go's
+	// default is 250.
+	maxStreams = 100
+	// readHeaderTimeout bounds the reading of the head of a request. A
+	// client on a unix socket sends a head at once. On a new connection it
+	// also bounds the wait for the first request, so a connection that
+	// sends nothing does not hold a place under the bound on connections.
+	readHeaderTimeout = 10 * time.Second
+	// stillTimeout closes a connection on which nothing moves: no byte is
+	// read from it and none is written to it. It also closes a kept
+	// connection that sends no request. On HTTP/2 it also cuts a call on
+	// which no byte of its body and none of its answer moves, whatever
+	// else moves on the connection. It is long because an answer that is
+	// not streamed can take minutes to begin, as a model's answer does,
+	// and a client keeps one connection across its own long pauses. It is
+	// the one bound on a body or an answer, and it holds only while
+	// nothing moves.
+	stillTimeout = 15 * time.Minute
+)
+
+// DescribeTimeout is the most that GET / of a realm socket waits for the
+// descriptions of the realm's services, for a client that must wait at least
+// that long for the answer.
+const DescribeTimeout = describeTimeout
+
+// StillTimeout is the stillness after which a realm socket closes a
+// connection and cuts a call, for a server in front of a realm socket that
+// keeps the same rule.
+const StillTimeout = stillTimeout
+
+// NewServer returns the HTTP server for one realm socket. Serve it on a
+// listener from Linker.Listener, which adds the bounds on connections and on
+// calls, and stillTimeout.
+//
+// The server speaks HTTP/1.1 and, by prior knowledge, HTTP/2 without TLS. It
+// serves at most 100 concurrent streams on one HTTP/2 connection, and offers
+// no extended CONNECT. It passes "OPTIONS *" to h, so that the realm's rules
+// answer it and log it, and not the server's own handler.
+//
+// The errors of Go's own server go to log as warnings. With a nil log, they go
+// to the standard log.
+//
+// Do not set ReadTimeout or WriteTimeout. ReadTimeout bounds the whole body
+// of a request, and WriteTimeout runs from the moment the server reads a
+// request's head, so each would cut a body or an answer that streams.
+func NewServer(h http.Handler, log *slog.Logger) *http.Server {
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
+	srv := &http.Server{
+		Handler:                      answersEarly(counted(h)),
+		Protocols:                    protocols,
+		HTTP2:                        &http.HTTP2Config{MaxConcurrentStreams: maxStreams},
+		DisableGeneralOptionsHandler: true,
+		MaxHeaderBytes:               maxHeaderBytes,
+		ReadHeaderTimeout:            readHeaderTimeout,
+		IdleTimeout:                  stillTimeout,
+		// A connection from boundListener ends its calls when it is
+		// still; see stillConn.
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			if s, ok := c.(*stillConn); ok {
+				return context.WithValue(s.bind(ctx), stillConnKey{}, s)
+			}
+			return ctx
+		},
+	}
+	if log != nil {
+		srv.ErrorLog = slog.NewLogLogger(log.Handler(), slog.LevelWarn)
+	}
+	return srv
+}

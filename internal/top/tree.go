@@ -1,0 +1,427 @@
+package top
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// sums are the model calls of one line.
+type sums struct {
+	calls, input, output, cacheRead, cacheWrite int64
+	// models holds the name of each model that the calls name. A sums that
+	// is a copy shares the set of its source, so add never writes to a set
+	// in place.
+	models map[string]struct{}
+}
+
+func (s *sums) add(o sums) {
+	for m := range o.models {
+		if _, ok := s.models[m]; !ok {
+			s.models = with(s.models, m)
+		}
+	}
+	s.calls = plus(s.calls, o.calls)
+	s.input = plus(s.input, o.input)
+	s.output = plus(s.output, o.output)
+	s.cacheRead = plus(s.cacheRead, o.cacheRead)
+	s.cacheWrite = plus(s.cacheWrite, o.cacheWrite)
+}
+
+// with returns a new set that holds set and m.
+func with(set map[string]struct{}, m string) map[string]struct{} {
+	n := make(map[string]struct{}, len(set)+1)
+	for k := range set {
+		n[k] = struct{}{}
+	}
+	n[m] = struct{}{}
+	return n
+}
+
+// tokens returns the whole input and the output.
+func (s sums) tokens() int64 {
+	return plus(plus(s.input, plus(s.cacheRead, s.cacheWrite)), s.output)
+}
+
+// plus returns the sum of two counts, or the greatest integer when the sum
+// is above it. A sender chooses the counts of its rows, and a sum that wraps
+// would show a realm that spent less than nothing. A count below 0 is no
+// count, and adds nothing.
+func plus(a, b int64) int64 {
+	if b <= 0 {
+		return a
+	}
+	if a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
+}
+
+// use is what a line uses now: memory in bytes, processor in cores, and the
+// processor time so far in microseconds. A task's line sums the figures of
+// the task and of the tasks below it; a realm's line holds the figures that
+// the list gives for the realm's slice, which count what is below it. A
+// line has each figure only when the list gives it.
+type use struct {
+	mem                     uint64
+	cpu                     float64
+	usec                    uint64
+	hasMem, hasCPU, hasUsec bool
+}
+
+func (u *use) add(o use) {
+	if o.hasMem {
+		u.mem, u.hasMem = u.mem+o.mem, true
+	}
+	if o.hasCPU {
+		u.cpu, u.hasCPU = u.cpu+o.cpu, true
+	}
+	if o.hasUsec {
+		u.usec, u.hasUsec = u.usec+o.usec, true
+	}
+}
+
+// kind is what a line of the tree is.
+type kind int
+
+const (
+	realmLine kind = iota
+	taskLine
+	// removedLine sums the calls of every path that the lists no longer
+	// hold.
+	removedLine
+	totalLine
+)
+
+// line is one line of the tree.
+type line struct {
+	kind               kind
+	depth              int
+	name, label, state string
+	// id is the id of a realm's line, and empty for the other lines: a
+	// task's line has its id as its name.
+	id string
+	// path is the path that the line's stream follows, or empty when the
+	// view knows none; noPath then says why.
+	path, noPath string
+	// counted says that Usage can count the line's calls: a line that it
+	// cannot count shows none.
+	counted bool
+	// key names the line across two snapshots, so that the selection stays
+	// on it.
+	key  string
+	sums sums
+	use  use
+}
+
+// title names the line in the title of its stream: a realm by its whole
+// name, a task by its id and its label, and another line by its name.
+func (l line) title() string {
+	switch {
+	case l.kind == realmLine:
+		return strings.TrimPrefix(l.key, "realm ")
+	case l.label != "":
+		return l.name + " " + l.label
+	}
+	return l.name
+}
+
+// node is a realm of the tree. Its sums count the calls below it, and its
+// use is the realm's own figures from the list.
+type node struct {
+	name  string
+	id    string
+	key   string
+	path  string
+	below []*node
+	tasks []*leaf
+	sums  sums
+	use   use
+}
+
+// leaf is a task of the tree. Its sums and its use are its own, without the
+// tasks below it.
+type leaf struct {
+	id, label, state, path string
+	sums                   sums
+	use                    use
+	// below are the tasks that this task ran with no realm named.
+	below []*leaf
+}
+
+// The reasons of a line that has no path.
+const (
+	noPathKnown  = "the view knows no path of this line"
+	noPathInTask = "the read service gives a task its own calls and spans alone"
+)
+
+// lines returns the tree of s: each realm with the realms and the tasks
+// below it, each task with the tasks that it ran with no realm named, a line
+// for the calls of the paths that are gone when there are any, and the
+// total. cpu holds the processor of each realm and each task in cores, by its
+// id. Each task that the list holds has a line, also one that ended and called
+// no model: the view hides the ended tasks, and e shows them.
+//
+// At a task's socket, s.self is the task's id. The lists give the realms
+// and the tasks that the task can see, and the read service gives a task
+// its own path alone, as "/": a path below the task's realm is no path of
+// the task's. So in a task, no line of the lists has a path or calls, and
+// the first line is the task itself, at "/".
+func (s *snapshot) lines(cpu map[string]float64) []line {
+	// The path of a realm is the ids from the root, and its name is the
+	// names from the root, so the two agree part by part.
+	root := &node{}
+	byName := map[string]*node{"": root}
+	idOf := map[string]string{}
+	names := make([]string, 0, len(s.realms))
+	realmOf := map[string]realm{}
+	for _, r := range s.realms {
+		idOf[r.Name] = r.ID
+		realmOf[r.Name] = r
+		names = append(names, r.Name)
+	}
+	sort.Strings(names)
+	pathOf := map[string]string{"": ""}
+	byPath := map[string]*node{}
+	for _, name := range names {
+		parent, last := "", name
+		if i := strings.LastIndex(name, "/"); i >= 0 {
+			parent, last = name[:i], name[i+1:]
+		}
+		above, ok := byName[parent]
+		if !ok {
+			// The list holds no realm above this one: it stands at the top,
+			// under its whole name.
+			above, last, parent = root, name, ""
+		}
+		n := &node{name: last, id: idOf[name], key: "realm " + name}
+		n.use = useOf(realmOf[name].MemoryBytes, realmOf[name].CPUUsec, cpu, idOf[name])
+		above.below = append(above.below, n)
+		byName[name] = n
+		abovePath, known := pathOf[parent]
+		if !ok || !known {
+			// The path of this realm has the ids of the realms above it,
+			// and the list does not give one of them. A path that is made
+			// up would take the usage and the stream of another path, so
+			// the realm has neither, and neither has a realm below it.
+			continue
+		}
+		pathOf[name] = abovePath + "/" + idOf[name]
+		n.path = pathOf[name]
+		byPath[n.path] = n
+	}
+	// A task's path is below its realm's, or below the path of the task
+	// that ran it with no realm named.
+	taskOf := map[string]task{}
+	for _, t := range s.tasks {
+		taskOf[t.ID] = t
+	}
+	leafOf := map[string]*leaf{}
+	leaves := map[string]*leaf{}
+	placing := map[string]bool{}
+	var place func(t task) *leaf
+	place = func(t task) *leaf {
+		if l, ok := leafOf[t.ID]; ok {
+			return l
+		}
+		l := &leaf{id: t.ID, label: t.Label, state: t.State}
+		l.use = useOf(t.MemoryBytes, t.CPUUsec, cpu, t.ID)
+		leafOf[t.ID] = l
+		placing[t.ID] = true
+		defer delete(placing, t.ID)
+		above, isBelow := taskOf[t.Below]
+		// A list that names a task above which is not in it, or that goes
+		// round, puts the task at its realm.
+		if isBelow && !placing[above.ID] {
+			up := place(above)
+			up.below = append(up.below, l)
+			if up.path != "" {
+				l.path = up.path + "/" + t.ID
+			}
+		} else if n, ok := byName[t.Realm]; ok {
+			n.tasks = append(n.tasks, l)
+			if realmPath, known := pathOf[t.Realm]; known && t.Below == "" {
+				l.path = realmPath + "/" + t.ID
+			}
+		}
+		if l.path != "" {
+			leaves[l.path] = l
+		}
+		return l
+	}
+	for _, t := range s.tasks {
+		place(t)
+	}
+	self := &leaf{id: s.self, path: "/"}
+	if s.self != "" {
+		leaves = map[string]*leaf{"/": self}
+	}
+	// The calls of a path that the lists no longer hold count for the
+	// deepest realm that they hold above it, and they are one line when
+	// they hold none. At a task's socket, no realm has calls.
+	var removed sums
+	for _, r := range s.rows {
+		u := sums{calls: r.Calls, input: r.InputTokens, output: r.OutputTokens, cacheRead: r.CacheReadTokens, cacheWrite: r.CacheWriteTokens}
+		if r.Model != "" {
+			u.models = map[string]struct{}{r.Model: {}}
+		}
+		if l, ok := leaves[r.Path]; ok {
+			l.sums.add(u)
+		} else if n := realmAbove(byPath, r.Path); n != nil && s.self == "" {
+			n.sums.add(u)
+		} else {
+			removed.add(u)
+		}
+	}
+	var sumLeaf func(l *leaf) sums
+	sumLeaf = func(l *leaf) sums {
+		s := l.sums
+		for _, b := range l.below {
+			s.add(sumLeaf(b))
+		}
+		return s
+	}
+	// useLeaf is the use of l with the tasks below it.
+	var useLeaf func(l *leaf) use
+	useLeaf = func(l *leaf) use {
+		u := l.use
+		for _, b := range l.below {
+			u.add(useLeaf(b))
+		}
+		return u
+	}
+	var sum func(n *node)
+	sum = func(n *node) {
+		for _, l := range n.tasks {
+			n.sums.add(sumLeaf(l))
+		}
+		for _, b := range n.below {
+			sum(b)
+			n.sums.add(b.sums)
+		}
+	}
+	sum(root)
+
+	var out []line
+	var walkTasks func(tasks []*leaf, depth int)
+	walkTasks = func(tasks []*leaf, depth int) {
+		// The tasks that spent the most tokens come first, the whole input
+		// and the output, and then the ids in order.
+		sort.SliceStable(tasks, func(i, j int) bool {
+			if a, b := tasks[i].sums.tokens(), tasks[j].sums.tokens(); a != b {
+				return a > b
+			}
+			return tasks[i].id < tasks[j].id
+		})
+		for _, l := range tasks {
+			out = append(out, line{kind: taskLine, depth: depth, name: l.id, label: l.label, state: l.state, path: l.path, key: "task " + l.id, sums: l.sums, use: useLeaf(l)})
+			walkTasks(l.below, depth+1)
+		}
+	}
+	var walk func(n *node, depth int)
+	walk = func(n *node, depth int) {
+		for _, b := range n.below {
+			out = append(out, line{kind: realmLine, depth: depth, name: b.name, id: b.id, path: b.path, key: b.key, sums: b.sums, use: b.use})
+			walk(b, depth+1)
+		}
+		walkTasks(n.tasks, depth)
+	}
+	walk(root, 0)
+	total := root.sums
+	// The total of use sums the lines at the top: a realm's line already
+	// counts what is below it.
+	var totalUse use
+	for _, l := range out {
+		if l.depth == 0 {
+			totalUse.add(l.use)
+		}
+	}
+	for i := range out {
+		out[i].counted, out[i].noPath = true, noPathKnown
+		if s.self != "" {
+			out[i].path, out[i].counted, out[i].noPath = "", false, noPathInTask
+		}
+	}
+	if s.self != "" {
+		out = append([]line{{kind: taskLine, name: s.self, label: "this task", path: "/", key: "self", sums: self.sums, counted: true}}, out...)
+		total = self.sums
+	}
+	if removed.calls != 0 {
+		out = append(out, line{kind: removedLine, name: "removed", key: "removed", sums: removed, counted: true, noPath: noPathKnown})
+		total.add(removed)
+	}
+	totalLine := line{kind: totalLine, name: "TOTAL", path: "/", key: "total", sums: total, use: totalUse, counted: true}
+	if s.self != "" {
+		// The task's "/" is the task's own line.
+		totalLine.path, totalLine.noPath = "", noPathInTask
+	}
+	return append(out, totalLine)
+}
+
+// realmAbove returns the realm with the longest path that is a prefix of
+// path at a "/", or the whole of it, or nil when there is none.
+func realmAbove(byPath map[string]*node, path string) *node {
+	for p := path; p != ""; {
+		if n, ok := byPath[p]; ok {
+			return n
+		}
+		i := strings.LastIndex(p, "/")
+		if i < 0 {
+			break
+		}
+		p = p[:i]
+	}
+	return nil
+}
+
+// useOf is the use of a line from the figures that the list gives and the
+// rate of its time in cores, by id.
+func useOf(mem, usec *uint64, cpu map[string]float64, id string) use {
+	var u use
+	if mem != nil {
+		u.mem, u.hasMem = *mem, true
+	}
+	if usec != nil {
+		u.usec, u.hasUsec = *usec, true
+	}
+	if c, ok := cpu[id]; ok {
+		u.cpu, u.hasCPU = c, true
+	}
+	return u
+}
+
+// count writes a count of calls or of tokens: exact up to four digits, and
+// then with three or four figures and k, M or G.
+func count(n int64) string {
+	if n < 10000 {
+		return strconv.FormatInt(n, 10)
+	}
+	f, unit := float64(n), ""
+	for _, u := range []string{"k", "M", "G"} {
+		f, unit = f/1000, u
+		if f < 999.95 {
+			break
+		}
+	}
+	if f < 9.995 {
+		return fmt.Sprintf("%.2f%s", f, unit)
+	}
+	return fmt.Sprintf("%.1f%s", f, unit)
+}
+
+// bytesOf writes a count of bytes in the greatest binary unit below it.
+func bytesOf(n uint64) string {
+	f, unit := float64(n), "B"
+	for _, u := range []string{"KiB", "MiB", "GiB", "TiB"} {
+		if f < 1024 {
+			break
+		}
+		f, unit = f/1024, u
+	}
+	if unit == "B" {
+		return fmt.Sprintf("%d B", n)
+	}
+	return fmt.Sprintf("%.1f %s", f, unit)
+}

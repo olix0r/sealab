@@ -1,0 +1,85 @@
+# Layout, build and test
+
+## Layout
+
+- `cmd/sealab`: the binary `sealab`. It is the Runner, the Linker and the command line. Under the name `git-remote-sealab` it is git's helper (see `docs/reference/git.md`, "The git service"), and under the name `sealab-proxy` it is the entry wrapper of a task's container (see `docs/reference/agents.md`, "The proxy").
+- `cmd/sealab-svc-anthropic`: the binary of the inference service for one provider, Anthropic (see `docs/reference/inference.md`, "The inference service").
+- `cmd/sealab-svc-openai`: the binary of the inference service for a second provider, OpenAI (see `docs/reference/inference.md`, "The inference service").
+- `cmd/sealab-svc-llama`: the binary of the inference service for a llama.cpp server, which it runs as its child or finds on a unix socket of the host, and which holds no key (see `docs/reference/inference.md`, "The llama service").
+- `cmd/sealab-svc-git`: the binary of the git service (see `docs/reference/git.md`, "The git service").
+- `cmd/sealab-svc-bsky`: the binary of the Bluesky service (see `docs/reference/bluesky.md`, "The Bluesky service").
+- `cmd/sealab-svc-telemetry`: the binary of the telemetry service (see `docs/reference/telemetry.md`, "The telemetry service").
+- `internal/cli`: the command line, the commands that run the Runner and the Linker, and the entry of the proxy.
+  `help.go` holds the verb texts and builds the top help, `nounHelp` in `nouns.go` builds noun help, and `skillHelp` in `skill.go` gives the skill help.
+  `skill.go` holds the guide of an agent and the harness's skill.
+  `TestTheGuideKeepsItsSizes` holds the budgets of the guide, and `TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers` holds the core's nine requests.
+  `TestNoGuideTextRepeatsTenWordsOfAHelp` checks the core and each topic against the help texts.
+  The verbs of `realm`, `task` and `volume` call `sealab.realm`, `sealab.task` and `sealab.volume`; the verbs of `service` know no service, and render what a realm's socket describes; the verbs of `view` find a task by `sealab.task`, a realm by `sealab.realm` or a trace by the read service, and start the view of `internal/top`, or with `--open` run `rex`.
+- `internal/linker`: serves a realm's socket and forwards a request only to a service that one of the realm's names reaches.
+- `internal/host`: what sealab knows of the host's services: the rule of a service's name, the directory where the Linker finds each service by its socket, and the Quadlet unit that `sealab host unit` prints.
+- `internal/runner`: starts and lists tasks as transient user units, over D-Bus, and learns of their ends from systemd's signals.
+  It makes the slice of a realm with no task, a slice with no unit.
+  It keeps the first bytes of each task's standard output in a file, and starts a logger for each task, a second unit that copies the task's standard error to the journal, where `Output` reads the end of the log.
+  It asks podman for the volumes that the label `sealab.volume` marks, makes and removes a volume that a realm owns in that realm's scope, mounts each volume of a task at its path (see `docs/reference/volumes.md`, "Volumes"), and checks that a working directory in a volume is a directory there (see `docs/reference/realms.md`, "A realm's working directory").
+  Each task is in a slice of its own, below the slice of the realm that it runs in, and every call acts on the caller's realm and the realms below it.
+- `internal/inference`: the part of the inference service that does not depend on the provider: the pass-through to one origin for each kind of credential, the removal of the caller's credentials, the bounds on calls at once, the reader of the count of tokens, the record of a call and the rules of the key file.
+- `internal/inference/anthropic`: what is Anthropic's: the origin and the path of the Messages API, the header of an API key and of a token, the betas of a token, the prefixes of the setting `auto`, the error format and the texts of the description.
+- `internal/inference/openai`: what is OpenAI's: the origin and the path of the Responses API, the bearer header of an API key, the origin, the path and the headers of an account login, the stale test of its token, the error format and the texts of the description.
+- `internal/inference/llama`: what is the llama.cpp server's: the origin that no call leaves the host for, the dial of its unix socket, no rule of a credential and the texts of the description.
+- `internal/gitservice`: the git service and git's helper for a remote `sealab::NAME`, and the bodies and the bundles that the two share.
+- `internal/bsky`: the two modes of the Bluesky service: the mode read, with its four endpoints and its calls to the AppView and to the image host, and the mode account, with its four endpoints, the session that signs in to the account and keeps its tokens, and the bounds in an hour of the likes and the replies.
+- `internal/hop`: the headers of one hop of HTTP/1.1, which the Linker and the inference service remove, and the record of the head of an answer that finds the headers a `Connection` header names.
+- `internal/proxy`: the proxy, `sealab-proxy`, which serves a local address for each kind of provider that the realm holds, passes its calls to the realm's name, and runs one command (see `docs/reference/agents.md`, "The proxy").
+- `internal/telemetry`: the telemetry service: the three endpoints that take OTLP as JSON and as protobuf, the stamp of where an export came from, the store that keeps the exports, the model calls and the spans, the pass to a next receiver, and the read service with `Usage`, `Trace` and `Follow`.
+  It needs cgo, for SQLite.
+- `internal/telemetry/otlp`: the name of the protocol of OTLP over HTTP and its three signals, for a package that names them and holds no store, as the proxy does.
+- `internal/telemetry/readapi`: the name of the read service's protocol and the input and the answer of `Usage` and of `Trace`, for a reader that holds no store.
+- `internal/top`: the tree `sealab top`, and the views of a task, of a realm, of the host and of a trace, which share the detail of a span, and which open each other through one place, `nav.go`, in a pane of Rex or in place of themselves.
+- `internal/rex`: the calls of the program `rex` that open the view of a task, of a realm, of the host or of a trace in a pane of Rex and give a pane the focus.
+- `internal/rex/rextest`: a stand-in for `rex` for tests, a program that records its arguments.
+- `internal/service`: the HTTP handler, the error type and the caller's scope that every service shares.
+  `service.FactsOf(ctx).Add(key, value)` states a fact of a call, which `Handler` sends in the trailer `Sealab-Facts`.
+  `service.ReadFacts` reads that trailer, for the Linker.
+  `service.Scope` is the one place where a service learns its caller.
+  `service.TraceHeader` names the trace context of a call, which the Linker sets on each request that it forwards, and `service.ParseTraceParent` reads it for a service's own line of the call.
+  `service.Typed` makes an endpoint in the convention of sealab's own services, and `service.Stream` makes an endpoint in another format (see `docs/reference/services.md`, "A stream").
+  `service.ServeUnix` serves the handler on a unix socket.
+- `internal/service/servicetest`: checks a service's description, and calls a service on a socket as the Linker does.
+- `images/sealab/Containerfile`: the image of the Linker and the Runner.
+- `images/svc-anthropic/Containerfile`: the image of the inference service, the binary `sealab-svc-anthropic` on `scratch`.
+- `images/svc-openai/Containerfile`: the image of the second inference service, the binary `sealab-svc-openai` on `scratch`.
+- `images/svc-llama/Containerfile`: the image of the llama service: llama.cpp's server, built with CUDA in a first stage, and the binary `sealab-svc-llama`, on Ubuntu 26.04.
+- `images/svc-git/Containerfile`: the image of the git service: the binary `sealab-svc-git`, git and the client of SSH.
+- `images/svc-bsky/Containerfile`: the image of the Bluesky service, the binary `sealab-svc-bsky` on `scratch`.
+- `images/svc-telemetry/Containerfile`: the image of the telemetry service, the binary `sealab-svc-telemetry` on `scratch`.
+- `images/base/Containerfile`: the base image: the `sealab` binary with its names `sealab-proxy` and `git-remote-sealab`, a shell, `curl`, `jq`, `python3` and the module `sealab` for it; and its stage `lower`, the base image without the binary.
+- `images/base/sealab.py`: the module `sealab` for Python (see `docs/reference/agents.md`, "The module `sealab` for Python"), and `images/base/module_test.go` and `images/base/trace_test.go`, its tests.
+- `images/claude/Containerfile` and `images/claude/sealab-claude`: layers on the stage `lower` of a base image with Claude Code, its skill and settings, the program that starts it, and the binary `sealab` (see `docs/reference/agents.md`, "The agent").
+- `images/codex/Containerfile` and `images/codex/sealab-codex`: layers on the stage `lower` of a base image with the Codex CLI, the program that starts it, and the binary `sealab` (see `docs/reference/agents.md`, "The Codex image").
+- `images/work/Containerfile`: the image for the work, the base image with git, patch, jj, Go, a C compiler and sealab's modules (see `docs/reference/agents.md`, "The image for the work"); and its stage `lower`, the image for the work without the binary.
+- `demo/provider`: a stand-in for the provider, a tool of the demo and not of the product.
+- `demo/demo.sh`: the demo of the system as it is, from an empty host to one removed realm (see `docs/reference/demo.md`, "The demo").
+- `demo/ectoslavia.sh`: the demo of a realm that persists across a simulated reboot of the host, with its volumes and its environment (see `docs/reference/volumes.md`, "Volumes" and `docs/reference/tasks.md`, "A reboot").
+- `demo/place-key.sh`: places a key file for the inference service, and never shows the key.
+- `gomod/fill.sh`: fills a Go module proxy for a realm, on the host, with the network (see `docs/reference/agents.md`, "Go modules for a realm"), and `gomod/fill_test.go`, its tests.
+- `units/`: the Quadlet units of the Runner and the Linker, and two examples of a volume (see `docs/reference/volumes.md`, "Volumes"). `sealab host unit` prints the unit of each service of the host.
+
+## Build and test
+
+```
+go build ./...
+go test -race ./...
+```
+
+`go test -race` needs cgo, so it needs a C compiler: with `CGO_ENABLED=0`, which is the default on a host with no C compiler, it fails with "-race requires cgo".
+
+The tests of the Runner start real units of systemd and real containers, each test under names of its own (`sealabtest` and 12 random hex digits) that no installed Runner and no other run of the tests uses, and each test stops and removes what it made, by its exact name, also when it fails: so they run while the installed system runs, and beside each other.
+They need the systemd user manager on the session bus and rootless podman with the image `docker.io/library/ubuntu:24.04`, and `localhost/sealab-nonroot:dev` for a task whose user is not root; a test whose need is missing skips.
+The image `localhost/sealab-nonroot:dev` is `quay.io/podman/stable` with `USER 1000`: build it with `podman build -t localhost/sealab-nonroot:dev -` from the two lines `FROM quay.io/podman/stable` and `USER 1000` on standard input.
+
+The tests of the module `sealab` for Python, in `images/base`, need `python3` and skip without it.
+
+The tests of `gomod` run `gomod/fill.sh` against Go's module proxy and Go's checksum database, and skip where the proxy does not answer, as in a task.
+
+The tests that read a built image need the images of this build, and skip when podman or an image is missing.
+A test checks the form of an image, and not that its binary comes from this build, so build the images again after a change of the code that they hold (see `docs/reference/install.md`, "Install").

@@ -1,0 +1,585 @@
+package top
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
+	"github.com/rivo/uniseg"
+
+	"sealab/internal/rex"
+)
+
+// pollEvery is the time between two reads of the lists and of Usage.
+var pollEvery = 2 * time.Second
+
+const (
+	// drawEvery is the least time between two draws of the stream: the
+	// lines that arrive between them are written at the second, so a
+	// replay of many exports is not as many fills.
+	drawEvery = 100 * time.Millisecond
+)
+
+// retryFirst and retryMost bound the wait before a Follow that ended starts
+// again: the wait doubles from the first to the most, and is the first
+// again after a Follow that gave a line.
+var retryFirst, retryMost = time.Second, 30 * time.Second
+
+// Option changes what Run does.
+type Option func(*config)
+
+type config struct{ rex *rex.Rex }
+
+// WithRex lets the view open a task, a realm or the host in a pane of Rex,
+// as r says. Without it the view opens it in place of the tree.
+func WithRex(r *rex.Rex) Option { return func(c *config) { c.rex = r } }
+
+// Run shows the view of the socket on screen until the user ends it, with q
+// or Ctrl-C, or ctx ends. It changes nothing on the host. The caller starts
+// screen with its Init and sees that error: tview's SetScreen calls Init,
+// drops its error, and then panics on a screen that did not start.
+func Run(ctx context.Context, socket string, screen tcell.Screen, opts ...Option) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var cfg config
+	for _, o := range opts {
+		o(&cfg)
+	}
+	v := newView(ctx, newClient(socket))
+	v.nav.rex = cfg.rex
+	return runApp(ctx, v.app, screen, func() { go v.poll(ctx) })
+}
+
+// runApp runs app on screen until it stops or ctx ends, and calls start
+// when app is about to run.
+func runApp(ctx context.Context, app *tview.Application, screen tcell.Screen, start func()) error {
+	app.SetScreen(started{screen})
+	// tview's EnableMouse sets the screen's mode only when the screen is
+	// there, and its Run does so only for a screen that it makes: so after
+	// SetScreen.
+	app.EnableMouse(true)
+	// The watch of ctx starts after the first draw: a Stop before Run would
+	// make Run open a terminal of its own in place of screen.
+	var once sync.Once
+	app.SetAfterDrawFunc(func(tcell.Screen) {
+		once.Do(func() {
+			go func() {
+				<-ctx.Done()
+				app.Stop()
+			}()
+		})
+	})
+	start()
+	return app.Run()
+}
+
+// started is a screen that its caller started: its Init does nothing.
+type started struct{ tcell.Screen }
+
+func (started) Init() error { return nil }
+
+// view is the screen: the tree, and one line of status or of the filter
+// below it.
+type view struct {
+	ctx context.Context
+	// every is the time between two polls. The view reads pollEvery once,
+	// when it is made, because a test sets pollEvery and poll can outlive Run.
+	every  time.Duration
+	app    *tview.Application
+	c      *client
+	panes  *tview.Flex
+	tree   *fitTable
+	status *tview.TextView
+	filter *tview.InputField
+	bottom *tview.Pages
+
+	// The fields below are read and written on the application's goroutine
+	// alone.
+	snap     *snapshot
+	err      string
+	all      []line
+	shown    []line
+	selected string
+	filterOn string
+	// endedShown says that the tree shows the tasks that ended. hidden is
+	// the count of lines that the last fill of the tree left out for that,
+	// and ended the count of lines of ended tasks in v.all.
+	endedShown bool
+	hidden     int
+	ended      int
+	cpuBefore  map[string]cpuRead
+	filling    bool
+	// note is the last thing that o did not do, or empty.
+	note string
+	// nav opens a line's view in a pane of Rex or in place of the tree.
+	nav *nav
+}
+
+type cpuRead struct {
+	usec uint64
+	at   time.Time
+}
+
+func newView(ctx context.Context, c *client) *view {
+	v := &view{ctx: ctx, c: c, every: pollEvery, app: tview.NewApplication()}
+	// A table is selectable only while it holds a line: tview's Table looks
+	// for a selectable row with no end when a key or a click moves the
+	// selection of a table whose rows are selectable and that has none but
+	// its fixed head, and the view then takes no key again.
+	v.tree = &fitTable{Table: tview.NewTable().SetSelectedStyle(selectedStyle).SetSelectable(false, false).SetFixed(2, 0), fit: func(int) { v.fillTree(); v.fillStatus() }}
+	v.tree.double = v.doubleClick
+	v.tree.SetBorder(true).SetTitle(" realms and tasks ")
+	v.tree.SetSelectionChangedFunc(func(row, _ int) {
+		if i := lineAt(row, len(v.shown)); !v.filling && i >= 0 {
+			v.selected = v.shown[i].key
+		}
+	})
+	v.tree.SetSelectedFunc(func(int, int) { v.openSelected() })
+	v.status = tview.NewTextView().SetDynamicColors(false).SetRegions(false).SetWrap(false)
+	v.filter = tview.NewInputField().SetLabel("filter: ")
+	v.filter.SetDoneFunc(func(key tcell.Key) {
+		if key == tcell.KeyEnter {
+			v.filterOn = v.filter.GetText()
+		} else {
+			v.filterOn = ""
+		}
+		v.bottom.SwitchToPage("status")
+		v.app.SetFocus(v.tree)
+		v.fillTree()
+		v.fillStatus()
+	})
+	v.bottom = tview.NewPages().AddPage("status", v.status, true, true).AddPage("filter", v.filter, true, false)
+	v.panes = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(v.tree, 0, 1, true).AddItem(v.bottom, 1, 0, false)
+	v.nav = newNav(ctx, v.app, c, nil)
+	v.nav.start(&frame{root: v.panes, focus: func() tview.Primitive { return v.tree }, key: v.key})
+	v.fillStatus()
+	return v
+}
+
+// key acts on the keys that hold for the whole screen, and passes the
+// others to the pane that has the focus.
+func (v *view) key(ev *tcell.EventKey) *tcell.EventKey {
+	if v.app.GetFocus() == v.filter {
+		return ev
+	}
+	switch {
+	case ev.Key() == tcell.KeyRune && ev.Rune() == 'q':
+		v.app.Stop()
+	case ev.Key() == tcell.KeyRune && ev.Rune() == 'o':
+		v.openSelected()
+	case ev.Key() == tcell.KeyRune && ev.Rune() == '/':
+		v.filter.SetText(v.filterOn)
+		v.bottom.SwitchToPage("filter")
+		v.app.SetFocus(v.filter)
+	case ev.Key() == tcell.KeyRune && ev.Rune() == 'e':
+		v.endedShown = !v.endedShown
+		v.fillTree()
+		v.fillStatus()
+	case ev.Key() == tcell.KeyHome || ev.Key() == tcell.KeyRune && ev.Rune() == 'g':
+		// The Table selects TOTAL and leaves the offset: show the first
+		// line under TOTAL.
+		v.tree.ScrollToBeginning()
+		return ev
+	case ev.Key() == tcell.KeyEscape:
+		if v.filterOn != "" {
+			v.filterOn = ""
+			v.fillTree()
+			v.fillStatus()
+		}
+	default:
+		return ev
+	}
+	return nil
+}
+
+// queue runs f on the application's goroutine and draws, and returns when f
+// is queued or ctx has ended.
+func (v *view) queue(f func()) { queueOf(v.ctx, v.app.QueueUpdateDraw, f) }
+
+// poll reads the socket each v.every until ctx ends.
+func (v *view) poll(ctx context.Context) {
+	for {
+		snap, err := v.c.read(ctx, time.Now())
+		if ctx.Err() != nil {
+			return
+		}
+		v.queue(func() { v.update(snap, err) })
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(v.every):
+		}
+	}
+}
+
+// update shows a new snapshot. A read that failed keeps the tree of the
+// last one, and the status says the error.
+func (v *view) update(snap *snapshot, err error) {
+	if err != nil {
+		v.err = err.Error()
+		v.fillStatus()
+		return
+	}
+	v.err = ""
+	v.snap = snap
+	cpu := map[string]float64{}
+	next := map[string]cpuRead{}
+	// The ids of realms and of tasks share one space.
+	rate := func(id string, usec *uint64) {
+		if usec == nil {
+			return
+		}
+		next[id] = cpuRead{*usec, snap.at}
+		if b, ok := v.cpuBefore[id]; ok && *usec >= b.usec && snap.at.After(b.at) {
+			cpu[id] = float64(*usec-b.usec) / 1e6 / snap.at.Sub(b.at).Seconds()
+		}
+	}
+	for _, r := range snap.realms {
+		rate(r.ID, r.CPUUsec)
+	}
+	for _, t := range snap.tasks {
+		rate(t.ID, t.CPUUsec)
+	}
+	v.cpuBefore = next
+	v.all = snap.lines(cpu)
+	v.fillTree()
+	v.fillStatus()
+}
+
+// fillTree writes the lines that the filter keeps, or with no filter the
+// lines that are not hidden, and keeps the selection
+// on the line that it was on. When that line is gone, the first line is
+// selected.
+func (v *view) fillTree() {
+	v.ended = 0
+	for _, l := range v.all {
+		if l.ended() {
+			v.ended++
+		}
+	}
+	switch {
+	case v.filterOn != "":
+		v.shown = filtered(v.all, v.filterOn)
+	case v.endedShown:
+		v.shown = v.all
+	default:
+		v.shown = withoutEnded(v.all, v.selected)
+	}
+	v.hidden = len(v.all) - len(v.shown)
+	v.filling = true
+	defer func() { v.filling = false }()
+	v.tree.Clear()
+	// A Table keeps its end in sight after any draw that has room to spare,
+	// and the first draw, with only the head, has. A new line would then
+	// scroll the selection out of sight. SetOffset keeps the offset and
+	// ends that. ScrollToBeginning would not do: it sets the offset to 0, and
+	// a tree that the user scrolled would jump at each poll.
+	v.tree.SetOffset(v.tree.GetOffset())
+	v.tree.SetSelectable(len(v.shown) > 0, false)
+	rows := [][]string{treeHead[:]}
+	cellsOf := make([][]string, len(v.shown))
+	usage := v.snap != nil && v.snap.noUsage == ""
+	at := 0
+	for i, l := range v.shown {
+		name := strings.Repeat("  ", l.depth) + l.name
+		if l.label != "" {
+			name += " " + l.label
+		}
+		cells := []string{cell(name, maxTreeName), cell(dash(l.state), 16), "-", "-", "-", "-", "-", "-", "-"}
+		if l.use.hasCPU {
+			cells[2] = fmt.Sprintf("%.0f%%", l.use.cpu*100)
+		}
+		if l.use.hasUsec {
+			cells[3] = clock(l.use.usec)
+		}
+		if l.use.hasMem {
+			cells[4] = bytesOf(l.use.mem)
+		}
+		if usage && l.counted {
+			cells[5], cells[6], cells[7] = count(l.sums.calls), count(plus(l.sums.input, plus(l.sums.cacheRead, l.sums.cacheWrite))), count(l.sums.output)
+			cells[8] = cell(modelsOf(l.sums), maxModel)
+		}
+		cellsOf[i] = cells
+		if l.key == v.selected {
+			at = i
+		}
+	}
+	// TOTAL is the last line, and its row is the one under the head.
+	if n := len(cellsOf); n > 0 {
+		rows = append(rows, cellsOf[n-1])
+		rows = append(rows, cellsOf[:n-1]...)
+	}
+	nameWidth, shown := fitColumns(rows, v.tree.width)
+	for i, cells := range rows {
+		col := 0
+		for j, text := range cells {
+			if !shown[j] {
+				continue
+			}
+			c := tview.NewTableCell(text)
+			switch {
+			case i == 0:
+				c.SetSelectable(false)
+			case j == 0:
+				c.SetMaxWidth(nameWidth)
+			case j >= 2 && j != 8:
+				c.SetAlign(tview.AlignRight)
+			}
+			v.tree.SetCell(i, col, c)
+			col++
+		}
+	}
+	if len(v.shown) == 0 {
+		return
+	}
+	v.tree.Select(rowAt(at, len(v.shown)), 0)
+	v.selected = v.shown[at].key
+}
+
+// The tree has its head in row 0 and its last line, TOTAL, in row 1: both
+// are fixed rows. The other lines follow from row 2, in their order.
+
+// rowAt returns the row of line i of n lines.
+func rowAt(i, n int) int {
+	if i == n-1 {
+		return 1
+	}
+	return i + 2
+}
+
+// lineAt returns the line of a row for n lines, or -1 for the head and for a
+// row below the last line.
+func lineAt(row, n int) int {
+	switch {
+	case row < 1 || row > n:
+		return -1
+	case row == 1:
+		return n - 1
+	}
+	return row - 2
+}
+
+// filtered returns the lines whose name, label or state holds text, with
+// the lines above each of them, and the lines of the removed paths and of
+// the total. An empty text keeps every line.
+func filtered(all []line, text string) []line {
+	if text == "" {
+		return all
+	}
+	text = strings.ToLower(text)
+	keep := make([]bool, len(all))
+	var above []int
+	for i, l := range all {
+		for len(above) > 0 && all[above[len(above)-1]].depth >= l.depth {
+			above = above[:len(above)-1]
+		}
+		if l.kind == removedLine || l.kind == totalLine || strings.Contains(strings.ToLower(l.name+" "+l.label+" "+l.state), text) {
+			keep[i] = true
+			for _, a := range above {
+				keep[a] = true
+			}
+		}
+		if l.kind == realmLine || l.kind == taskLine {
+			above = append(above, i)
+		}
+	}
+	var out []line
+	for i, l := range all {
+		if keep[i] {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// ended says that the line is of a task that ended.
+func (l line) ended() bool {
+	return l.kind == taskLine && (l.state == "exited" || l.state == "failed" || l.state == "stopped")
+}
+
+// withoutEnded returns the lines of all but the tasks that ended. It keeps
+// an ended task that has a task below it that has not ended, so that the
+// tree keeps its shape, and the line with the key selected with the lines
+// above it, so that a task that ends under the user's eye stays.
+func withoutEnded(all []line, selected string) []line {
+	keep := make([]bool, len(all))
+	var above []int
+	for i, l := range all {
+		for len(above) > 0 && all[above[len(above)-1]].depth >= l.depth {
+			above = above[:len(above)-1]
+		}
+		if !l.ended() || l.key == selected {
+			keep[i] = true
+			for _, a := range above {
+				keep[a] = true
+			}
+		}
+		above = append(above, i)
+	}
+	var out []line
+	for i, l := range all {
+		if keep[i] {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// fillStatus writes the line of status.
+func (v *view) fillStatus() {
+	// A narrow terminal cuts the line at the right, so what went wrong
+	// comes first and the socket last.
+	var parts []string
+	if v.note != "" {
+		parts = append(parts, v.note)
+	}
+	if v.err != "" {
+		parts = append(parts, "the last read failed: "+v.err)
+	}
+	if v.snap != nil && v.snap.noUsage != "" {
+		parts = append(parts, v.snap.noUsage)
+	}
+	if v.filterOn != "" {
+		parts = append(parts, "filter "+v.filterOn)
+	}
+	switch {
+	case v.filterOn != "":
+	case !v.endedShown && v.hidden > 0:
+		parts = append(parts, fmt.Sprintf("%d ended, e shows them", v.hidden))
+	case v.endedShown && v.ended > 0:
+		parts = append(parts, "e hides the ended")
+	}
+	if v.snap != nil {
+		parts = append(parts, "read "+v.snap.at.Format("15:04:05"))
+	}
+	where := "in a new pane"
+	if v.nav.rex == nil {
+		where = "in place of the tree"
+	}
+	parts = append(parts, "q quits, / filters, Enter and o open the line "+where+", Esc clears the filter", v.c.socket)
+	v.status.SetText(cell("sealab top  "+strings.Join(parts, "  ·  "), 1024))
+}
+
+// maxTreeName is the most cells of a line's name in the tree, and maxTitle
+// of the name of a line in the title of its stream.
+const (
+	maxTreeName = 48
+	maxModel    = 24
+	maxTitle    = 32
+)
+
+// treeHead names the tree's columns, and treeStays is the order in which
+// they stay on a narrow pane: the name, the state, the memory, the processor
+// and the time, then the calls, the tokens out and in, and the model.
+var (
+	treeHead  = [9]string{"NAME", "STATE", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL"}
+	treeStays = []int{0, 1, 4, 2, 3, 5, 7, 6, 8}
+)
+
+// modelsOf writes the models of s for the MODEL column: the name of the one
+// model, "N models" for more, and "-" for none. A name with a "/", as
+// llama.cpp gives the path of its file, shows the part after the last "/"
+// when that part is not empty.
+func modelsOf(s sums) string {
+	switch len(s.models) {
+	case 0:
+		return "-"
+	case 1:
+		for m := range s.models {
+			if i := strings.LastIndex(m, "/"); i >= 0 && i < len(m)-1 {
+				m = m[i+1:]
+			}
+			return m
+		}
+	}
+	return fmt.Sprintf("%d models", len(s.models))
+}
+
+// clock writes usec microseconds as whole seconds, H:MM:SS.
+func clock(usec uint64) string {
+	s := usec / 1e6
+	return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
+}
+
+// fitColumns chooses the columns of rows that a pane of width cells shows
+// whole, in the order of treeStays, up to the first that does not fit: so
+// no column is cut, and none shows after one that a narrower pane drops.
+// The name is cut to leave room for the state and the memory. A width of
+// 0, before the first draw, shows each column. It returns the width of the
+// name and the columns that stay.
+func fitColumns(rows [][]string, width int) (int, []bool) {
+	widths := make([]int, len(treeHead))
+	for _, r := range rows {
+		for j, text := range r {
+			widths[j] = max(widths[j], uniseg.StringWidth(text))
+		}
+	}
+	shown := make([]bool, len(treeHead))
+	shown[0] = true
+	name := widths[0]
+	if width == 0 {
+		for j := range shown {
+			shown[j] = true
+		}
+		return name, shown
+	}
+	name = max(min(name, width-widths[1]-widths[4]-2), 8)
+	used := name
+	for _, j := range treeStays[1:] {
+		if used+1+widths[j] > width {
+			break
+		}
+		shown[j] = true
+		used += 1 + widths[j]
+	}
+	return name, shown
+}
+
+// fitTable is a table that acts on a double click, and, when it has a fit,
+// knows its width when it draws: fit fills it again for a new width, so that
+// its columns fit.
+type fitTable struct {
+	*tview.Table
+	fit   func(width int)
+	width int
+	// double acts on a double click on row.
+	double func(row int)
+}
+
+// MouseHandler gives the focus to t, where the table would give it to
+// itself: the view knows the tree as t.
+func (t *fitTable) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, func(tview.Primitive)) (bool, tview.Primitive) {
+	h := t.Table.MouseHandler()
+	return func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(tview.Primitive)) (bool, tview.Primitive) {
+		if x, y := event.Position(); action == tview.MouseLeftDoubleClick && t.double != nil && t.InRect(x, y) {
+			row, _ := t.CellAt(x, y)
+			t.double(row)
+			return true, nil
+		}
+		return h(action, event, func(p tview.Primitive) {
+			if p == t.Table {
+				p = t
+			}
+			setFocus(p)
+		})
+	}
+}
+
+func (t *fitTable) Draw(screen tcell.Screen) {
+	if _, _, w, _ := t.GetInnerRect(); t.fit != nil && w != t.width {
+		t.width = w
+		t.fit(w)
+	}
+	t.Table.Draw(screen)
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}

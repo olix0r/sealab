@@ -1,0 +1,417 @@
+package linker
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"maps"
+	"slices"
+	"strings"
+
+	"sealab/internal/runner"
+	"sealab/internal/service"
+)
+
+// change is what a Bind makes of a realm: its new record, and the held set of
+// the realm and of each realm below it.
+type change struct {
+	rec record
+	// held is the new held set of the realm and of each realm below it.
+	held map[*child]*held
+	// adds says that the change only adds names and images that the realm
+	// does not hold. Any other change waits for the tasks: see taskBelow.
+	adds bool
+	// same says that the change is no change: the call adds nothing that
+	// the realm does not hold.
+	same bool
+	// added holds the names that the change adds, for the log.
+	added boundNames
+	// limits says that a limit of the record changes.
+	limits bool
+}
+
+// limitInput returns the limits of the record of x, as the Runner takes them.
+func limitInput(x *child, rec record) runner.LimitInput {
+	return runner.LimitInput{ID: x.id, MemoryMax: rec.MemoryMax, ProcessesMax: rec.ProcessesMax, CPUMax: rec.CPUMax}
+}
+
+// setLimits sets the limits of rec on the slice of x.
+func (l *Linker) setLimits(ctx context.Context, x *child, rec record) error {
+	ctx, cancel := context.WithTimeout(ctx, l.callTimeout)
+	defer cancel()
+	return l.runner.Limit(ctx, x.parent.realmPath(), limitInput(x, rec))
+}
+
+// setLimitsBack sets the limits that x holds now on its slice again, after a
+// Bind that did not take, and ends the hold of x.limiting. The caller has
+// unlocked, and x.limiting stays set while the Runner works, so that no other
+// Bind of x changes a limit meanwhile. It takes the context of the Linker: the
+// client that went away must not leave the slice as the Bind set it. When it
+// fails, the slice keeps the limits of the Bind and the record the old ones,
+// and the log says so.
+func (l *Linker) setLimitsBack(ctx context.Context, x *child) {
+	l.mu.Lock()
+	rec := x.rec
+	l.mu.Unlock()
+	defer func() {
+		l.mu.Lock()
+		x.limiting = false
+		l.mu.Unlock()
+	}()
+	if err := l.setLimits(context.WithoutCancel(ctx), x, rec); err != nil {
+		l.log.Error("a Bind did not take, and its limits cannot be set back: the slice of the realm and its record differ", slog.String("realm", x.id), slog.Any("error", err))
+	}
+}
+
+// bind sets what a Bind gives of a realm that caller made. See Bind.
+//
+// The slice's limits come first and the record second. A Bind whose limit
+// changes unlocks while the Runner works, and so it plans the change a second
+// time under the lock, from the record as it is then: a task that started
+// meanwhile, or another Bind, refuses or changes the plan, and the limits of
+// the record go back on the slice. x.limiting holds other Binds that change a
+// limit of the realm back from the first unlock to the end of the work: the
+// slice then keeps the limits of the Bind whose record wins.
+func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in bindInput) (realmOutput, error) {
+	if len(in.Bind) == 0 && len(in.Images) == 0 && len(in.Volumes) == 0 && len(in.Env) == 0 && in.Workdir == "" &&
+		in.MemoryMax == 0 && in.ProcessesMax == 0 && in.CPUMax == 0 && !in.Exact {
+		return realmOutput{}, service.Errorf(service.InvalidArgument, "bind gives no name, image, volume, variable, working directory or limit, and no exact")
+	}
+	if err := in.Bind.checkCount(); err != nil {
+		return realmOutput{}, err
+	}
+	x, err := l.realmNamed(caller, in.Realm)
+	if err != nil {
+		return realmOutput{}, err
+	}
+	if err := checkEnv(in.Env); err != nil {
+		return realmOutput{}, err
+	}
+	if err := checkWorkdir(in.Workdir); err != nil {
+		return realmOutput{}, err
+	}
+	for _, s := range in.Bind {
+		if !l.holds(x.parent, s) {
+			return realmOutput{}, errNotHeld
+		}
+	}
+	if err := in.Bind.check(); err != nil {
+		return realmOutput{}, err
+	}
+	vols, err := parseVolumes(in.Volumes)
+	if err == nil {
+		err = l.checkSources(ctx, x.parent, vols)
+	}
+	if err != nil {
+		return realmOutput{}, err
+	}
+	b, _ := base(caller)
+	l.mu.Lock()
+	if x.closing {
+		l.mu.Unlock()
+		return realmOutput{}, noRealm(in.Realm)
+	}
+	ch, err := l.planBind(x, b, in, vols)
+	if err != nil {
+		l.mu.Unlock()
+		return realmOutput{}, err
+	}
+	if ch.limits {
+		if x.limiting {
+			l.mu.Unlock()
+			return realmOutput{}, service.Errorf(service.Unavailable, "the realm %s changed during the call: call again", in.Realm)
+		}
+		x.limiting = true
+		l.mu.Unlock()
+		limitErr := l.setLimits(ctx, x, ch.rec)
+		l.mu.Lock()
+		if x.closing {
+			// The removal has the slice: set nothing back, and write no record.
+			x.limiting = false
+			l.mu.Unlock()
+			return realmOutput{}, noRealm(in.Realm)
+		}
+		again, err := change{}, error(nil)
+		if limitErr == nil {
+			again, err = l.planBind(x, b, in, vols)
+		}
+		if limitErr != nil || err != nil || limitInput(x, again.rec) != limitInput(x, ch.rec) {
+			l.mu.Unlock()
+			l.setLimitsBack(ctx, x)
+			switch {
+			case limitErr != nil:
+				return realmOutput{}, limitErr
+			case err != nil:
+				return realmOutput{}, err
+			}
+			return realmOutput{}, service.Errorf(service.Unavailable, "the realm %s changed during the call: call again", in.Realm)
+		}
+		ch = again
+		if err := l.commitBind(x, ch); err != nil {
+			l.mu.Unlock()
+			l.setLimitsBack(ctx, x)
+			return realmOutput{}, err
+		}
+		x.limiting = false
+	} else if err := l.commitBind(x, ch); err != nil {
+		l.mu.Unlock()
+		return realmOutput{}, err
+	}
+	l.mu.Unlock()
+	if len(ch.added) > 0 {
+		l.log.Info("names bound", slog.String("realm", x.id), slog.String("name", x.part), slog.Any("names", ch.added.logValue()))
+	}
+	return l.describeMade(ctx, caller, callerRealm, x)
+}
+
+// commitBind writes the record of x and puts the change in place. The caller
+// holds l.mu. The record comes before the held sets, under the lock, so that a
+// restart after the answer restores them, and so that a removal, which writes
+// its intent under the same lock, is not undone. A change that adds nothing
+// writes nothing.
+func (l *Linker) commitBind(x *child, ch change) error {
+	if ch.same {
+		return nil
+	}
+	if err := l.writeRecord(ch.rec); err != nil {
+		l.log.Error("a Bind cannot be recorded", slog.String("realm", x.id), slog.Any("error", err))
+		return errNotRecorded
+	}
+	// Readers of the record's other fields hold no lock: change only the
+	// fields that a Bind changes.
+	x.rec.Services, x.rec.Images, x.rec.Volumes, x.rec.Env, x.rec.Workdir = ch.rec.Services, ch.rec.Images, ch.rec.Volumes, ch.rec.Env, ch.rec.Workdir
+	x.rec.MemoryMax, x.rec.ProcessesMax, x.rec.CPUMax = ch.rec.MemoryMax, ch.rec.ProcessesMax, ch.rec.CPUMax
+	for c, h := range ch.held {
+		c.held.p.Store(h)
+	}
+	return nil
+}
+
+// planBind returns the change that in makes of x, or the refusal. The caller
+// holds l.mu. b is the base of the caller, which writes the names of realms in
+// a refusal. The checks are those of newRealm, on the record that results.
+func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, error) {
+	rec := x.rec
+	switch {
+	case in.Exact:
+		rec.Services, rec.Images, rec.Volumes, rec.Env, rec.Workdir = maps.Clone(in.Bind), maps.Clone(in.Images), vols, maps.Clone(in.Env), in.Workdir
+		rec.MemoryMax, rec.ProcessesMax, rec.CPUMax = in.MemoryMax, in.ProcessesMax, in.CPUMax
+		if rec.Services == nil {
+			rec.Services = boundNames{}
+		}
+		// Only a realm below the root gets the default limits: see newRealm.
+		if x.parent == nil {
+			rec.MemoryMax = runner.MemoryLimit(rec.MemoryMax)
+			if rec.ProcessesMax == 0 {
+				rec.ProcessesMax = defaultProcesses
+			}
+		}
+	default:
+		rec.Services = maps.Clone(x.rec.Services)
+		if rec.Services == nil {
+			rec.Services = boundNames{}
+		}
+		maps.Copy(rec.Services, in.Bind)
+		rec.Images = maps.Clone(x.rec.Images)
+		if rec.Images == nil {
+			rec.Images = map[string]string{}
+		}
+		maps.Copy(rec.Images, in.Images)
+		rec.Volumes = slices.Clone(x.rec.Volumes)
+		for _, v := range vols {
+			if i := slices.IndexFunc(rec.Volumes, func(o volume) bool { return o.Name == v.Name }); i >= 0 {
+				rec.Volumes[i] = v
+			} else {
+				rec.Volumes = append(rec.Volumes, v)
+			}
+		}
+		rec.Env = maps.Clone(x.rec.Env)
+		if len(in.Env) > 0 && rec.Env == nil {
+			rec.Env = map[string]string{}
+		}
+		maps.Copy(rec.Env, in.Env)
+		if in.Workdir != "" {
+			rec.Workdir = in.Workdir
+		}
+		if in.MemoryMax > 0 {
+			rec.MemoryMax = in.MemoryMax
+		}
+		if in.ProcessesMax > 0 {
+			rec.ProcessesMax = in.ProcessesMax
+		}
+		if in.CPUMax > 0 {
+			rec.CPUMax = in.CPUMax
+		}
+	}
+	err := rec.Services.checkCount()
+	if err == nil {
+		err = checkEnv(rec.Env)
+	}
+	if err == nil {
+		err = checkWorkdir(rec.Workdir)
+	}
+	if err == nil {
+		err = rec.Services.check()
+	}
+	if err == nil {
+		err = checkRealmDepth(x.path.Depth(), rec.Services.spawns())
+	}
+	if err == nil {
+		err = rec.Services.checkVolumeService()
+	}
+	if err == nil {
+		err = runner.CheckProcessesMax(rec.ProcessesMax)
+	}
+	if err == nil {
+		// The call's own values: a record from before the bounds that a Bind
+		// leaves alone keeps its limits.
+		// This runs before the Runner's check, which names a greater value.
+		err = checkGreatest(in.MemoryMax, in.CPUMax)
+	}
+	if err == nil {
+		err = runner.CheckCPUMax(rec.CPUMax)
+	}
+	if err != nil {
+		return change{}, err
+	}
+	for _, v := range rec.Volumes {
+		if slices.Contains(x.rec.Owned, v.Name) {
+			return change{}, service.Errorf(service.AlreadyExists, "the realm owns a volume %s already", v.Name)
+		}
+	}
+	source := heldOf(x.parent)
+	var owned []string
+	var sourceID string
+	if x.parent != nil {
+		owned, sourceID = x.parent.rec.Owned, x.parent.id
+	}
+	bound, err := resolveIn(source, rec.Services)
+	if err == nil {
+		err = checkSystemNames(x.id, bound)
+	}
+	if err != nil {
+		return change{}, service.Errorf(service.Internal, "a name of the realm cannot be resolved")
+	}
+	volumes, err := resolveVolumesIn(source, sourceID, owned, rec.Volumes)
+	if err != nil {
+		return change{}, err
+	}
+	images, err := resolveImagesIn(source, rec.Images)
+	if err != nil {
+		return change{}, err
+	}
+	ch := change{rec: rec, held: map[*child]*held{x: newHeldSet(bound, images, volumes...).load()}, added: boundNames{}}
+	for name, to := range rec.Services {
+		if _, ok := x.rec.Services[name]; !ok {
+			ch.added[name] = to
+		}
+	}
+	ch.limits = rec.MemoryMax != x.rec.MemoryMax || rec.ProcessesMax != x.rec.ProcessesMax || rec.CPUMax != x.rec.CPUMax
+	ch.adds = addsOnly(x.rec, rec)
+	if ch.adds {
+		ch.same = len(rec.Services) == len(x.rec.Services) && len(rec.Images) == len(x.rec.Images)
+		return ch, nil
+	}
+	if d := l.taskBelow(x); d != nil {
+		var label string
+		if d.label != "" {
+			label = " (label " + d.label + ")"
+		}
+		return change{}, service.Errorf(service.InvalidArgument, "the task %s%s runs in the realm %s: only a change that adds names or images is taken while a task runs", d.id, label, d.inRealm().nameFrom(b))
+	}
+	if err := l.followBelow(x, b, &ch); err != nil {
+		return change{}, err
+	}
+	return ch, nil
+}
+
+// addsOnly reports whether next differs from old in added names and added
+// words of images alone: it holds each name and each word of old, with the same
+// source, and the rest is the same. The volumes compare in any order.
+func addsOnly(old, next record) bool {
+	return subsetOf(old.Services, next.Services) && subsetOf(old.Images, next.Images) &&
+		len(old.Volumes) == len(next.Volumes) && !slices.ContainsFunc(old.Volumes, func(v volume) bool { return !slices.Contains(next.Volumes, v) }) &&
+		maps.Equal(old.Env, next.Env) && old.Workdir == next.Workdir &&
+		old.MemoryMax == next.MemoryMax && old.ProcessesMax == next.ProcessesMax && old.CPUMax == next.CPUMax
+}
+
+// subsetOf reports whether every entry of a is in b.
+func subsetOf[M ~map[string]string](a, b M) bool {
+	for k, v := range a {
+		if w, ok := b[k]; !ok || w != v {
+			return false
+		}
+	}
+	return true
+}
+
+// taskBelow returns a task that runs or starts in the realm x or a realm below
+// it, the one with the least id, or nil. A task runs while it has not ended, or
+// has ended in the Linker and the Runner's stop of it has not landed, and it
+// starts while its Run or Spawn is in flight. The caller holds l.mu.
+func (l *Linker) taskBelow(x *child) *child {
+	var found *child
+	take := func(d *child) {
+		if !d.isRealm() && x.path.Contains(d.path) && (found == nil || d.id < found.id) {
+			found = d
+		}
+	}
+	for _, d := range l.realms {
+		if !d.ended || d.stopPending {
+			take(d)
+		}
+	}
+	for d := range l.launching {
+		take(d)
+	}
+	return found
+}
+
+// followBelow resolves each realm below x again, parents first, against the
+// held set that the change gives its realm above, and adds the new held sets
+// to ch. It stores none. A realm that is being made is in l.launching, not in
+// l.realms, and follows as a realm that has entered does. A realm below that
+// would hold a name, an image or a volume that leads nowhere refuses the
+// change. The caller holds l.mu.
+func (l *Linker) followBelow(x, b *child, ch *change) error {
+	var below []*child
+	for _, d := range l.allLocked() {
+		if d.isRealm() && d != x && !d.closing && x.path.Contains(d.path) {
+			below = append(below, d)
+		}
+	}
+	slices.SortFunc(below, func(a, b *child) int {
+		if da, db := a.path.Depth(), b.path.Depth(); da != db {
+			return da - db
+		}
+		return strings.Compare(a.id, b.id)
+	})
+	for _, d := range below {
+		source, ok := ch.held[d.parent]
+		if !ok {
+			continue
+		}
+		bound, err := resolveIn(source, d.rec.Services)
+		if err == nil {
+			err = checkSystemNames(d.id, bound)
+		}
+		var volumes []runner.Volume
+		if err == nil {
+			volumes, err = resolveVolumesIn(source, d.parent.id, d.parent.rec.Owned, d.rec.Volumes)
+		}
+		var images map[string]string
+		if err == nil {
+			images, err = resolveImagesIn(source, d.rec.Images)
+		}
+		if err != nil {
+			var e *service.Error
+			text := err.Error()
+			if errors.As(err, &e) {
+				text = e.Message
+			}
+			return service.Errorf(service.InvalidArgument, "the realm %s below would lose what it holds through the realm above: %s", d.nameFrom(b), text)
+		}
+		ch.held[d] = newHeldSet(bound, images, volumes...).load()
+	}
+	return nil
+}

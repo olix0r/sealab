@@ -1,0 +1,176 @@
+package rex
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"sealab/internal/rex/rextest"
+)
+
+const block = "block:11111111-1111-1111-1111-111111111111"
+
+func newRex(t *testing.T, behave string) (*Rex, *rextest.Stub) {
+	t.Helper()
+	s := rextest.New(t, behave)
+	r, err := Find(s.Getenv(block), "/usr/bin/sealab", "/run/s.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Timeout = 2 * time.Second
+	return r, s
+}
+
+// Each place gives the arguments whole, and no shell reads them.
+func TestOpenGivesRexItsArgumentsWhole(t *testing.T) {
+	r, s := newRex(t, "")
+	for _, c := range []struct {
+		where, near string
+		view        View
+		want        []string
+	}{
+		{"right", "", View{Kind: Task, ID: "tttt0001"}, []string{"split", "-s", block, "-b", block, "--split=right", "--focus=false", "--json", "--label", "task tttt0001", "--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "task", "tttt0001"}},
+		{"below", "block:22", View{Kind: Task, ID: "tttt0001"}, []string{"split", "-s", "block:22", "-b", "block:22", "--split=below", "--focus=false", "--json", "--label", "task tttt0001", "--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "task", "tttt0001"}},
+		{"tab", "", View{Kind: Task, ID: "tttt0001"}, []string{"run", "-s", block, "--focus=false", "--json", "--label", "task tttt0001", "--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "task", "tttt0001"}},
+		{"right", "", View{Kind: Realm, ID: "rrrr0001"}, []string{"split", "-s", block, "-b", block, "--split=right", "--focus=false", "--json", "--label", "realm rrrr0001", "--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "realm", "rrrr0001"}},
+		{"right", "", View{Kind: Host, ID: ""}, []string{"split", "-s", block, "-b", block, "--split=right", "--focus=false", "--json", "--label", "host", "--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "realm"}},
+	} {
+		pane, err := r.Open(context.Background(), c.where, c.near, c.view)
+		if err != nil || !strings.HasPrefix(pane, "block:") {
+			t.Fatalf("%s: %q, %v", c.where, pane, err)
+		}
+		calls := s.Calls()
+		if got := calls[len(calls)-1]; !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: rex got\n%q\nwant\n%q", c.where, got, c.want)
+		}
+	}
+}
+
+// Rex is present with a block and a program on the path, and with nothing
+// else.
+func TestRexIsPresentWithABlockAndAProgram(t *testing.T) {
+	s := rextest.New(t, "")
+	for name, getenv := range map[string]func(string) (string, bool){
+		"no block":    s.Getenv(""),
+		"no program":  rextest.New(t, "").Getenv(block), // the path of another directory
+		"empty block": func(k string) (string, bool) { return "", k == "REX_BLOCK" },
+	} {
+		if name == "no program" {
+			getenv = func(k string) (string, bool) {
+				if k == "REX_BLOCK" {
+					return block, true
+				}
+				return t.TempDir(), k == "PATH"
+			}
+		}
+		if _, err := Find(getenv, "/p", "/s"); !errors.Is(err, ErrAbsent) {
+			t.Errorf("%s: %v, want ErrAbsent", name, err)
+		}
+	}
+}
+
+// Status 3 says that the pane is gone, and any other status is a failure
+// that says the first line of rex's standard error, on one line.
+func TestRexSaysAGonePaneAndAFailure(t *testing.T) {
+	r, _ := newRex(t, `echo 'Error: block target "block:1" not found' >&2; exit 3`)
+	if _, err := r.Open(context.Background(), "below", "block:1", View{Kind: Task, ID: "t"}); !errors.Is(err, ErrGone) {
+		t.Errorf("split: %v, want ErrGone", err)
+	}
+	if _, err := r.Open(context.Background(), "below", "block:1", View{Kind: Task, ID: "t"}); err == nil || !strings.Contains(err.Error(), `block target "block:1" not found`) {
+		t.Errorf("split: %v, want what rex wrote", err)
+	}
+	if err := r.Focus(context.Background(), "block:1"); !errors.Is(err, ErrGone) {
+		t.Errorf("focus: %v, want ErrGone", err)
+	}
+	r, _ = newRex(t, `exit 3`)
+	if err := r.Focus(context.Background(), "block:1"); !errors.Is(err, ErrGone) || err.Error() != "the pane is gone" {
+		t.Errorf("a status 3 with no standard error: %q, want %q", err, "the pane is gone")
+	}
+	r, _ = newRex(t, `printf 'boom\001\tnow\nsecond line\n' >&2; exit 1`)
+	_, err := r.Open(context.Background(), "right", "", View{Kind: Task, ID: "t"})
+	if err == nil || errors.Is(err, ErrGone) || !strings.Contains(err.Error(), "boom") || strings.ContainsAny(err.Error(), "\n\t\x01") || strings.Contains(err.Error(), "second") {
+		t.Errorf("failure: %v", err)
+	}
+}
+
+// A call that does not end is stopped after the timeout, and an answer
+// with no pane is a failure.
+func TestRexCallsEndAndAnswerAPane(t *testing.T) {
+	r, _ := newRex(t, `sleep 30`)
+	r.Timeout = 200 * time.Millisecond
+	start := time.Now()
+	if _, err := r.Open(context.Background(), "right", "", View{Kind: Task, ID: "t"}); err == nil || time.Since(start) > 5*time.Second {
+		t.Errorf("a call that hangs: %v after %v", err, time.Since(start))
+	}
+	r, _ = newRex(t, `echo '{"block_ids":[]}'; exit 0`)
+	if _, err := r.Open(context.Background(), "right", "", View{Kind: Task, ID: "t"}); err == nil {
+		t.Error("an answer with no pane is no failure")
+	}
+}
+
+const (
+	traceID = "0af7651916cd43dd8448eb211c80319c"
+	spanID  = "b7ad6b7169203331"
+)
+
+// A trace opens as "view trace TRACE", with --span when the view has a span,
+// and its label has the first 8 digits of the trace.
+func TestOpenGivesRexTheViewOfATrace(t *testing.T) {
+	r, s := newRex(t, "")
+	head := []string{"split", "-s", block, "-b", block, "--split=right", "--focus=false", "--json", "--label"}
+	tail := []string{"--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "trace", traceID}
+	for _, c := range []struct {
+		view View
+		want []string
+	}{
+		{View{Kind: Trace, ID: traceID}, append(append(append([]string{}, head...), "trace 0af76519"), tail...)},
+		{View{Kind: Trace, ID: traceID, Span: spanID}, append(append(append([]string{}, head...), "trace 0af76519"), append(tail, "--span", spanID)...)},
+	} {
+		if _, err := r.Open(context.Background(), "right", "", c.view); err != nil {
+			t.Fatal(err)
+		}
+		calls := s.Calls()
+		if got := calls[len(calls)-1]; !reflect.DeepEqual(got, c.want) {
+			t.Errorf("rex got\n%q\nwant\n%q", got, c.want)
+		}
+	}
+}
+
+// Only ids of the right form reach rex: an id that is an option, one of 31
+// digits, one that is all zeros and a span of 15 digits open nothing.
+func TestOpenOfATraceChecksTheFormOfItsIds(t *testing.T) {
+	r, s := newRex(t, "")
+	for _, v := range []View{
+		{Kind: Trace, ID: "--x"},
+		{Kind: Trace, ID: traceID[:31]},
+		{Kind: Trace, ID: strings.Repeat("0", 32)},
+		{Kind: Trace, ID: traceID + "0"},
+		{Kind: Trace, ID: strings.Repeat("g", 32)},
+		{Kind: Trace, ID: traceID, Span: spanID[:15]},
+		{Kind: Trace, ID: traceID, Span: strings.Repeat("0", 16)},
+		{Kind: Trace, ID: traceID, Span: "--span=1234567"},
+	} {
+		if _, err := r.Open(context.Background(), "right", "", v); err == nil {
+			t.Errorf("%+v opened", v)
+		}
+	}
+	if n := len(s.Calls()); n != 0 {
+		t.Errorf("rex got %d calls", n)
+	}
+}
+
+func TestTheFormOfAnId(t *testing.T) {
+	for id, want := range map[string]bool{traceID: true, strings.ToUpper(traceID): true, traceID[:31]: false, "": false, strings.Repeat("0", 32): false, "--x": false} {
+		if got := IsTraceID(id); got != want {
+			t.Errorf("IsTraceID(%q) = %v", id, got)
+		}
+	}
+	for id, want := range map[string]bool{spanID: true, spanID[:15]: false, strings.Repeat("0", 16): false, traceID: false} {
+		if got := IsSpanID(id); got != want {
+			t.Errorf("IsSpanID(%q) = %v", id, got)
+		}
+	}
+}

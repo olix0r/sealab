@@ -1,0 +1,692 @@
+package base
+
+import (
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const envTrace = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+
+// traced runs program in python3 as run does, with env beside the socket. The
+// socket records the trace header of each call, in order, and a receiver on a
+// port of its own records each OTLP export; the program reaches it as
+// sealab._OTLP, which the prelude sets. The program prints one JSON value.
+type traced struct {
+	out     map[string]any
+	headers [][]string
+	exports []map[string]any
+	paths   []string
+	ctypes  []string
+}
+
+func runTraced(t *testing.T, env []string, receiver bool, program string) traced {
+	t.Helper()
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is missing")
+	}
+	dir, err := os.MkdirTemp("", "sl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	var mu sync.Mutex
+	var got traced
+	socket := filepath.Join(dir, "s.sock")
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		got.headers = append(got.headers, r.Header.Values("Traceparent"))
+		mu.Unlock()
+		io.WriteString(w, "{}")
+	})}
+	go srv.Serve(l)
+	defer srv.Close()
+	otlp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		raw, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Errorf("an export is not JSON: %v: %s", err, raw)
+		}
+		mu.Lock()
+		got.exports = append(got.exports, body)
+		got.paths = append(got.paths, r.Method+" "+r.URL.Path)
+		got.ctypes = append(got.ctypes, r.Header.Get("Content-Type"))
+		mu.Unlock()
+		io.WriteString(w, "{}")
+	}))
+	host, port, _ := net.SplitHostPort(otlp.Listener.Addr().String())
+	if !receiver {
+		// The port is free again, and nothing listens on it.
+		otlp.Close()
+	} else {
+		defer otlp.Close()
+	}
+	here, err := filepath.Abs(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prelude := "import json, sealab\nsealab._OTLP = (" + `"` + host + `", ` + port + ")\n"
+	out, err := runPython(py, prelude+program, append([]string{"PYTHONPATH=" + here, "SEALAB_SOCKET=" + socket}, env...), pythonLimit)
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if err := json.Unmarshal(out, &got.out); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	return got
+}
+
+// spansOf returns the spans of one export, and fails for an export that has
+// not exactly one resource with one scope.
+func spansOf(t *testing.T, export map[string]any) []map[string]any {
+	t.Helper()
+	rs, _ := export["resourceSpans"].([]any)
+	if len(rs) != 1 {
+		t.Fatalf("the export has %d resources, want 1: %v", len(rs), export)
+	}
+	ss, _ := rs[0].(map[string]any)["scopeSpans"].([]any)
+	if len(ss) != 1 {
+		t.Fatalf("the export has %d scopes, want 1: %v", len(ss), export)
+	}
+	var out []map[string]any
+	for _, sp := range ss[0].(map[string]any)["spans"].([]any) {
+		out = append(out, sp.(map[string]any))
+	}
+	return out
+}
+
+func parts(t *testing.T, traceparent string) (trace, span string) {
+	t.Helper()
+	p := strings.Split(traceparent, "-")
+	if len(p) != 4 || p[0] != "00" || len(p[1]) != 32 || len(p[2]) != 16 || p[3] != "01" {
+		t.Fatalf("%q is no trace context", traceparent)
+	}
+	return p[1], p[2]
+}
+
+// A call carries the trace context of the environment, as the command line's
+// does, and a value that is no trace context of version 00 is not sent.
+func TestACallCarriesTheTraceContextOfTheEnvironment(t *testing.T) {
+	const program = `sealab.call("a", "B", {}); print("{}")`
+	got := runTraced(t, []string{"TRACEPARENT=" + envTrace}, true, program)
+	if len(got.headers) != 1 || len(got.headers[0]) != 1 || got.headers[0][0] != envTrace {
+		t.Errorf("the call has the trace header %q, want %q alone", got.headers, envTrace)
+	}
+	for _, env := range [][]string{
+		nil,
+		{"TRACEPARENT="},
+		{"TRACEPARENT=00-0AF7651916CD43DD8448EB211C80319C-b7ad6b7169203331-01"},
+		{"TRACEPARENT=00-00000000000000000000000000000000-b7ad6b7169203331-01"},
+		{"TRACEPARENT=00-0af7651916cd43dd8448eb211c80319c-0000000000000000-01"},
+		{"TRACEPARENT=01-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"},
+		{"TRACEPARENT=00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01\n"},
+	} {
+		got := runTraced(t, env, true, program)
+		if len(got.headers) != 1 || len(got.headers[0]) != 0 {
+			t.Errorf("with %q the call has the trace header %q, want none", env, got.headers)
+		}
+	}
+}
+
+// A unit of work is a trace of its own: its calls carry the unit's context and
+// not the environment's, a call after the unit carries the environment's
+// again, and at the unit's end one span goes to the receiver as OTLP in JSON,
+// with a link to the trace context of the environment.
+func TestAUnitOfWorkIsATraceOfItsOwnWithALinkToTheTask(t *testing.T) {
+	got := runTraced(t, []string{"TRACEPARENT=" + envTrace, "OTEL_SERVICE_NAME=bot"}, true, `
+with sealab.unit("answer a post") as u:
+    sealab.call("a", "B", {})
+    inside = u.traceparent
+sealab.call("a", "B", {})
+print(json.dumps({"inside": inside}))
+`)
+	inside, _ := got.out["inside"].(string)
+	trace, span := parts(t, inside)
+	if trace == "0af7651916cd43dd8448eb211c80319c" {
+		t.Errorf("the unit is in the trace of the environment, want a trace of its own")
+	}
+	if len(got.headers) != 2 || len(got.headers[0]) != 1 || got.headers[0][0] != inside {
+		t.Errorf("the call in the unit has the trace header %q, want %q", got.headers, inside)
+	} else if len(got.headers[1]) != 1 || got.headers[1][0] != envTrace {
+		t.Errorf("the call after the unit has the trace header %q, want %q", got.headers[1], envTrace)
+	}
+	if len(got.exports) != 1 {
+		t.Fatalf("the receiver got %d exports, want 1", len(got.exports))
+	}
+	if got.paths[0] != "POST /v1/traces" || got.ctypes[0] != "application/json" {
+		t.Errorf("the export is %q with the content type %q, want POST /v1/traces and application/json", got.paths[0], got.ctypes[0])
+	}
+	spans := spansOf(t, got.exports[0])
+	if len(spans) != 1 {
+		t.Fatalf("the export has %d spans, want 1", len(spans))
+	}
+	sp := spans[0]
+	if sp["traceId"] != trace || sp["spanId"] != span || sp["name"] != "answer a post" {
+		t.Errorf("the span is %v of %v named %v, want %s of %s named %q", sp["spanId"], sp["traceId"], sp["name"], span, trace, "answer a post")
+	}
+	if _, has := sp["parentSpanId"]; has {
+		t.Errorf("the span of a unit has the parent %v, want none: it is the root of its trace", sp["parentSpanId"])
+	}
+	if kind, _ := sp["kind"].(float64); kind != 1 {
+		t.Errorf("the span has the kind %v, want 1", sp["kind"])
+	}
+	start, _ := sp["startTimeUnixNano"].(string)
+	end, _ := sp["endTimeUnixNano"].(string)
+	if len(start) != 19 || len(end) != 19 || end < start {
+		t.Errorf("the span runs from %q to %q, want two times in nanoseconds as text, the end not before the start", start, end)
+	}
+	links, _ := sp["links"].([]any)
+	if len(links) != 1 {
+		t.Fatalf("the span has %d links, want 1: %v", len(links), sp)
+	}
+	link := links[0].(map[string]any)
+	if link["traceId"] != "0af7651916cd43dd8448eb211c80319c" || link["spanId"] != "b7ad6b7169203331" {
+		t.Errorf("the link is to %v of %v, want the trace context of the environment", link["spanId"], link["traceId"])
+	}
+	if code := sp["status"]; code != nil {
+		t.Errorf("a unit that ended well has the status %v, want none", code)
+	}
+	res := got.exports[0]["resourceSpans"].([]any)[0].(map[string]any)["resource"].(map[string]any)
+	if b, _ := json.Marshal(res); !strings.Contains(string(b), `{"key":"service.name","value":{"stringValue":"bot"}}`) {
+		t.Errorf("the resource is %s, want the service.name of OTEL_SERVICE_NAME", b)
+	}
+}
+
+// A unit with no trace context in the environment has no link, and two units
+// are two traces.
+func TestTwoUnitsAreTwoTracesAndAUnitWithNoTaskTraceHasNoLink(t *testing.T) {
+	got := runTraced(t, nil, true, `
+with sealab.unit("one") as a:
+    pass
+with sealab.unit("two") as b:
+    pass
+print(json.dumps({"a": a.traceparent, "b": b.traceparent, "current": sealab._current.get() is None}))
+`)
+	ta, _ := parts(t, got.out["a"].(string))
+	tb, _ := parts(t, got.out["b"].(string))
+	if ta == tb {
+		t.Errorf("two units share the trace %s, want two traces", ta)
+	}
+	if got.out["current"] != true {
+		t.Errorf("after two units that ended in their order, the context variable holds a unit, want none")
+	}
+	if len(got.exports) != 2 {
+		t.Fatalf("the receiver got %d exports, want 2", len(got.exports))
+	}
+	for _, e := range got.exports {
+		if links, has := spansOf(t, e)[0]["links"]; has {
+			t.Errorf("a unit with no trace context in the environment has the links %v, want none", links)
+		}
+	}
+}
+
+// A unit inside a unit is a span of the same trace, below the outer one, with
+// no link, and it is sent before the outer one. A call in it carries its
+// context, and a call after it the outer unit's.
+func TestAUnitInsideAUnitIsASpanBelowIt(t *testing.T) {
+	got := runTraced(t, []string{"TRACEPARENT=" + envTrace}, true, `
+with sealab.unit("outer") as o:
+    with sealab.unit("inner") as i:
+        sealab.call("a", "B", {})
+    sealab.call("a", "B", {})
+print(json.dumps({"o": o.traceparent, "i": i.traceparent}))
+`)
+	to, so := parts(t, got.out["o"].(string))
+	ti, si := parts(t, got.out["i"].(string))
+	if to != ti || so == si {
+		t.Fatalf("the inner unit is %s of %s and the outer %s of %s, want one trace and two spans", si, ti, so, to)
+	}
+	if len(got.headers) != 2 || got.headers[0][0] != got.out["i"] || got.headers[1][0] != got.out["o"] {
+		t.Errorf("the calls have the trace headers %q, want the inner unit's and then the outer's", got.headers)
+	}
+	if len(got.exports) != 2 {
+		t.Fatalf("the receiver got %d exports, want 2", len(got.exports))
+	}
+	inner, outer := spansOf(t, got.exports[0])[0], spansOf(t, got.exports[1])[0]
+	if inner["spanId"] != si || inner["parentSpanId"] != so || inner["traceId"] != to {
+		t.Errorf("the first span is %v below %v, want the inner unit %s below %s", inner["spanId"], inner["parentSpanId"], si, so)
+	}
+	if _, has := inner["links"]; has {
+		t.Errorf("the inner unit has the links %v, want none", inner["links"])
+	}
+	if outer["spanId"] != so {
+		t.Errorf("the second span is %v, want the outer unit %s", outer["spanId"], so)
+	}
+}
+
+// A unit that ends with an exception has the status of an error with the
+// class of the exception, the exception goes on, and the context of the
+// environment stands again.
+func TestAUnitThatFailsSaysSoAndTheExceptionGoesOn(t *testing.T) {
+	got := runTraced(t, []string{"TRACEPARENT=" + envTrace}, true, `
+try:
+    with sealab.unit("fails"):
+        raise KeyError("k")
+except KeyError:
+    sealab.call("a", "B", {})
+    print(json.dumps({"raised": True}))
+`)
+	if got.out["raised"] != true {
+		t.Fatalf("the exception did not go on: %v", got.out)
+	}
+	if len(got.headers) != 1 || got.headers[0][0] != envTrace {
+		t.Errorf("the call after the unit has the trace header %q, want the environment's", got.headers)
+	}
+	if len(got.exports) != 1 {
+		t.Fatalf("the receiver got %d exports, want 1", len(got.exports))
+	}
+	sp := spansOf(t, got.exports[0])[0]
+	if status, _ := sp["status"].(map[string]any); status["code"] != float64(2) {
+		t.Errorf("the span has the status %v, want the code 2", sp["status"])
+	}
+	if b, _ := json.Marshal(sp["attributes"]); !strings.Contains(string(b), `{"key":"error.type","value":{"stringValue":"KeyError"}}`) {
+		t.Errorf("the span has the attributes %s, want error.type with the class KeyError", b)
+	}
+}
+
+// Telemetry is best effort: with no receiver, a unit ends as it would, its
+// calls still carry its context, and the program learns nothing of the loss.
+func TestAUnitWithNoReceiverEndsAsItWould(t *testing.T) {
+	got := runTraced(t, nil, false, `
+with sealab.unit("alone") as u:
+    sealab.call("a", "B", {})
+print(json.dumps({"u": u.traceparent}))
+`)
+	if len(got.headers) != 1 || len(got.headers[0]) != 1 || got.headers[0][0] != got.out["u"] {
+		t.Errorf("the call has the trace header %q, want the unit's %q", got.headers, got.out["u"])
+	}
+}
+
+// A NAME that is no str is refused when the unit is made, and an error of the
+// send never reaches the caller: the body's exception goes on as it was.
+func TestAUnitRefusesANameThatIsNoTextAndItsSendRaisesNothing(t *testing.T) {
+	got := runTraced(t, nil, true, `
+out = {}
+for name in (b"x", None, 5):
+    try:
+        sealab.unit(name)
+        out[repr(name)] = "made"
+    except TypeError:
+        out[repr(name)] = "TypeError"
+# A send that fails in a way that is no error of the network.
+sealab._OTLP = (1, 2)
+try:
+    with sealab.unit("body fails"):
+        raise KeyError("body")
+except KeyError:
+    out["body"] = "KeyError"
+except BaseException as e:
+    out["body"] = type(e).__name__
+u = sealab.unit("renamed")
+try:
+    with u:
+        u.name = b"x"
+        raise KeyError("body")
+except KeyError:
+    out["renamed"] = "KeyError"
+except BaseException as e:
+    out["renamed"] = type(e).__name__
+with sealab.unit("ends well"):
+    pass
+out["after"] = sealab._traceparent()
+print(json.dumps(out))
+`)
+	for _, name := range []string{"b'x'", "None", "5"} {
+		if got.out[name] != "TypeError" {
+			t.Errorf("unit(%s) gives %v, want a TypeError", name, got.out[name])
+		}
+	}
+	if got.out["renamed"] != "KeyError" {
+		t.Errorf("a body that raises KeyError, in a unit whose name became bytes, gives %v, want KeyError", got.out["renamed"])
+	}
+	if got.out["body"] != "KeyError" {
+		t.Errorf("a body that raises KeyError, with a send that fails, gives %v, want KeyError", got.out["body"])
+	}
+	if got.out["after"] != nil {
+		t.Errorf("after the units a call has the trace header %v, want none", got.out["after"])
+	}
+}
+
+// A unit's name has at most 256 bytes, the most that the telemetry service
+// keeps, cut at a whole character, also when the cut falls inside one. A
+// lone surrogate, which UTF-8 cannot hold, becomes U+FFFD, and an empty name
+// stays empty.
+func TestTheNameOfAUnitIsCutToWholeCharacters(t *testing.T) {
+	got := runTraced(t, nil, true, `
+for name in ("é" * 200, "x" + "é" * 200, "a\ud800b", ""):
+    with sealab.unit(name):
+        pass
+print("{}")
+`)
+	want := []string{strings.Repeat("é", 128), "x" + strings.Repeat("é", 127), "a\ufffdb", ""}
+	if len(got.exports) != len(want) {
+		t.Fatalf("the receiver got %d exports, want %d", len(got.exports), len(want))
+	}
+	for i, e := range got.exports {
+		if name, _ := spansOf(t, e)[0]["name"].(string); name != want[i] {
+			t.Errorf("name %d is %q (%d bytes), want %q (%d bytes)", i, name, len(name), want[i], len(want[i]))
+		}
+	}
+}
+
+// The send has one deadline in all: a receiver that answers one byte at a
+// time, or not at all, holds the unit's end for at most _OTLP_TIMEOUT
+// seconds. The module reads at most 1024 bytes of an answer, so one that
+// floods with no line end ends the send at once.
+func TestTheSendOfAUnitHasOneDeadline(t *testing.T) {
+	for _, what := range []string{"drip", "flood", "silent", "error"} {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		stop := make(chan struct{})
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go func(c net.Conn) {
+					defer c.Close()
+					buf := make([]byte, 1<<16)
+					c.Read(buf)
+					switch what {
+					case "drip":
+						for _, b := range []byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}") {
+							select {
+							case <-stop:
+								return
+							case <-time.After(200 * time.Millisecond):
+							}
+							c.Write([]byte{b})
+						}
+					case "flood":
+						// An answer with no line end, without end.
+						chunk := []byte(strings.Repeat("x", 4096))
+						for {
+							if _, err := c.Write(chunk); err != nil {
+								return
+							}
+						}
+					case "silent":
+						<-stop
+					case "error":
+						c.Write([]byte("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n"))
+					}
+				}(c)
+			}
+		}()
+		host, port, _ := net.SplitHostPort(ln.Addr().String())
+		got := runTraced(t, nil, false, `
+import time
+sealab._OTLP = ("`+host+`", `+port+`)
+sealab._OTLP_TIMEOUT = 1
+t = time.monotonic()
+with sealab.unit("slow"):
+    pass
+print(json.dumps({"took": time.monotonic() - t}))
+`)
+		close(stop)
+		ln.Close()
+		bound := 1.5
+		if what == "flood" || what == "error" {
+			bound = 0.5
+		}
+		if took, _ := got.out["took"].(float64); took > bound {
+			t.Errorf("a %s receiver holds the unit's end %.2f s, want at most %.1f s, with a deadline of 1 s", what, took, bound)
+		}
+	}
+}
+
+// The unit is held in a context variable: a thread that the unit starts
+// carries it only when the interpreter's flag thread_inherit_context is
+// set, a task of asyncio that the unit makes and asyncio.to_thread do, and
+// nothing carries a unit after its end.
+func TestAUnitIsOfItsContextAndEndsForEachOfThem(t *testing.T) {
+	got := runTraced(t, nil, true, `
+import asyncio, sys, threading
+out = {"inherit": bool(getattr(sys.flags, "thread_inherit_context", 0))}
+with sealab.unit("t") as u:
+    res = {}
+    th = threading.Thread(target=lambda: res.setdefault("h", sealab._traceparent()))
+    th.start(); th.join()
+    out["thread"] = res["h"]
+    out["unit"] = u.traceparent
+async def main():
+    async def child(gate):
+        early = sealab._traceparent()
+        await gate.wait()
+        return early, sealab._traceparent()
+    gate = asyncio.Event()
+    with sealab.unit("a") as a:
+        task = asyncio.create_task(child(gate))
+        await asyncio.sleep(0)
+        out["to_thread"] = await asyncio.to_thread(sealab._traceparent) == a.traceparent
+    gate.set()
+    early, late = await task
+    out["task_in"] = early == a.traceparent
+    out["task_after"] = late
+asyncio.run(main())
+print(json.dumps(out))
+`)
+	if inherit := got.out["inherit"] == true; inherit && got.out["thread"] != got.out["unit"] {
+		t.Errorf("with thread_inherit_context, a thread that the unit started has the header %v, want the unit's %v", got.out["thread"], got.out["unit"])
+	} else if !inherit && got.out["thread"] != nil {
+		t.Errorf("a thread that the unit started has the header %v, want none", got.out["thread"])
+	}
+	if got.out["to_thread"] != true || got.out["task_in"] != true {
+		t.Errorf("asyncio.to_thread carries the unit: %v; a task that the unit made carries it: %v; want both", got.out["to_thread"], got.out["task_in"])
+	}
+	if got.out["task_after"] != nil {
+		t.Errorf("a task that the unit made has the header %v after the unit ended, want none", got.out["task_after"])
+	}
+}
+
+// A unit is entered once; after units that end out of their order, or a
+// unit that ends in another context, no call carries an ended unit, and a
+// unit entered then is not below it.
+func TestAUnitThatIsMisusedLeavesNoCallInAnEndedUnit(t *testing.T) {
+	got := runTraced(t, []string{"TRACEPARENT=" + envTrace}, true, `
+import threading
+out = {}
+u = sealab.unit("twice")
+with u:
+    try:
+        with u:
+            pass
+        out["twice"] = "entered"
+    except RuntimeError:
+        out["twice"] = "RuntimeError"
+    out["inside"] = sealab._traceparent() == u.traceparent
+out["after twice"] = sealab._traceparent()
+a, b = sealab.unit("a"), sealab.unit("b")
+a.__enter__(); b.__enter__()
+a.__exit__(None, None, None)
+out["b after a"] = sealab._traceparent() == b.traceparent
+b.__exit__(None, None, None)
+out["after both"] = sealab._traceparent()
+def gen():
+    with sealab.unit("g") as g:
+        yield g.traceparent
+        yield None
+g = gen()
+tp = next(g)
+out["between"] = sealab._traceparent() == tp
+th = threading.Thread(target=g.close)
+th.start(); th.join()
+out["after close"] = sealab._traceparent()
+with sealab.unit("next") as n:
+    out["next below g"] = n.traceparent[3:35] == tp[3:35]
+print(json.dumps(out))
+`)
+	if got.out["twice"] != "RuntimeError" || got.out["inside"] != true {
+		t.Errorf("a unit entered twice gives %v, and the calls in it carry it: %v; want a RuntimeError, and true", got.out["twice"], got.out["inside"])
+	}
+	for _, k := range []string{"after twice", "after both", "after close"} {
+		if got.out[k] != envTrace {
+			t.Errorf("%s: a call has the header %v, want the environment's", k, got.out[k])
+		}
+	}
+	if got.out["b after a"] != true {
+		t.Errorf("after the outer unit ended first, a call does not carry the inner unit")
+	}
+	if got.out["next below g"] != false {
+		t.Errorf("a unit entered after the generator's unit ended elsewhere is in that unit's trace, want a trace of its own")
+	}
+	if got.out["between"] != true {
+		t.Errorf("between the yields of a generator in a unit, the caller's call does not carry the unit")
+	}
+}
+
+// What ends a unit as an error: an Exception, with its class and no word of
+// its message, also a class whose __module__ is no text or empty, and one
+// whose __qualname__ is no text; error.type is cut to 256 bytes, as a name. GeneratorExit and
+// the cancel of a task of asyncio end it with no error. SystemExit and
+// KeyboardInterrupt end the process: the unit sends nothing, so that the end
+// waits for no receiver.
+func TestWhatEndsAUnitAsAnError(t *testing.T) {
+	got := runTraced(t, nil, true, `
+import asyncio
+class Odd(Exception):
+    __module__ = None
+class Empty(Exception):
+    __module__ = ""
+class Long(Exception):
+    __qualname__ = "L" * 300
+class Meta(type):
+    def __getattribute__(cls, name):
+        if name == "__qualname__":
+            return 7
+        return super().__getattribute__(name)
+class Seven(Exception, metaclass=Meta):
+    pass
+for exc in (json.JSONDecodeError("a secret message", "doc", 0), Odd("a secret message"), Empty(), Long(), Seven(), GeneratorExit(), asyncio.CancelledError(), SystemExit(0), KeyboardInterrupt()):
+    try:
+        with sealab.unit(type(exc).__name__):
+            raise exc
+    except BaseException as e:
+        assert e is exc, (e, exc)
+print("{}")
+`)
+	want := []struct {
+		name, errorType string
+	}{{"JSONDecodeError", "json.decoder.JSONDecodeError"}, {"Odd", "Odd"}, {"Empty", "Empty"}, {"Long", strings.Repeat("L", 256)}, {"Seven", "7"}, {"GeneratorExit", ""}, {"CancelledError", ""}}
+	if len(got.exports) != len(want) {
+		t.Fatalf("the receiver got %d exports, want %d", len(got.exports), len(want))
+	}
+	for i, e := range got.exports {
+		sp := spansOf(t, e)[0]
+		b, _ := json.Marshal(sp)
+		if strings.Contains(string(b), "secret") {
+			t.Errorf("the span %s holds the message of the exception", b)
+		}
+		_, failed := sp["status"]
+		if sp["name"] != want[i].name {
+			t.Errorf("export %d is the span %v, want %s", i, sp["name"], want[i].name)
+		}
+		if want[i].errorType == "" {
+			if failed {
+				t.Errorf("the span of %v states an error: %s", sp["name"], b)
+			}
+		} else if !failed || !strings.Contains(string(b), `{"key":"error.type","value":{"stringValue":"`+want[i].errorType+`"}}`) {
+			t.Errorf("the span of %v is %s, want an error with the class %s", sp["name"], b, want[i].errorType)
+		}
+	}
+}
+
+// The outermost unit has the flags of the environment's trace context, and
+// 01 with none. The resource's service.name falls back to unknown_service:
+// and the name of the interpreter. The module reads TRACEPARENT at each call.
+func TestAUnitKeepsTheFlagsOfTheEnvironmentAndNamesItsService(t *testing.T) {
+	notSampled := "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00"
+	got := runTraced(t, []string{"TRACEPARENT=" + notSampled}, true, `
+import os
+out = {}
+with sealab.unit("f") as u:
+    out["flags"] = u.traceparent[-2:]
+os.environ["TRACEPARENT"] = "`+envTrace+`"
+out["changed"] = sealab._traceparent()
+del os.environ["TRACEPARENT"]
+with sealab.unit("g") as u:
+    out["none"] = u.traceparent[-2:]
+print(json.dumps(out))
+`)
+	if got.out["flags"] != "00" || got.out["none"] != "01" || got.out["changed"] != envTrace {
+		t.Errorf("the flags are %v with the environment's 00 and %v with none, and a changed variable gives %v; want 00, 01 and %s", got.out["flags"], got.out["none"], got.out["changed"], envTrace)
+	}
+	res := got.exports[0]["resourceSpans"].([]any)[0].(map[string]any)["resource"].(map[string]any)
+	if b, _ := json.Marshal(res); !strings.Contains(string(b), `{"key":"service.name","value":{"stringValue":"unknown_service:python`) {
+		t.Errorf("the resource is %s, want the service.name unknown_service: and the interpreter", b)
+	}
+}
+
+// An ended unit holds no chain of ended units: with units that overlap in
+// one context, the chain from the current unit to the outermost stays short,
+// however many units end. A daemon makes units without end.
+func TestOverlappingUnitsLeaveNoChainOfEndedUnits(t *testing.T) {
+	got := runTraced(t, nil, true, `
+import asyncio
+def depth():
+    c, n = sealab._current.get(), 0
+    while c is not None:
+        n += 1
+        c = c._outer
+    return n
+out = {}
+sealab._OTLP = ("127.0.0.1", 1)
+def units(n):
+    for i in range(n):
+        with sealab.unit("p"):
+            yield i
+most = 0
+for x, y in zip(units(2000), units(2000)):
+    most = max(most, depth())
+out["zip"] = most
+prev, most = None, 0
+for i in range(2000):
+    u = sealab.unit("h")
+    u.__enter__()
+    if prev:
+        prev.__exit__(None, None, None)
+    prev = u
+    most = max(most, depth())
+prev.__exit__(None, None, None)
+out["hand over"] = most
+async def chain(n):
+    done, most = asyncio.Event(), [0]
+    async def handle(i):
+        with sealab.unit("post"):
+            most[0] = max(most[0], depth())
+            if i < n:
+                asyncio.create_task(handle(i + 1))
+            else:
+                done.set()
+            await asyncio.sleep(0)
+    asyncio.create_task(handle(0))
+    await done.wait()
+    return most[0]
+out["asyncio"] = asyncio.run(chain(500))
+print(json.dumps(out))
+`)
+	for _, k := range []string{"zip", "hand over", "asyncio"} {
+		if n, _ := got.out[k].(float64); n < 1 || n > 3 {
+			t.Errorf("%s: the chain from the current unit reaches %v units, want 1 to 3", k, got.out[k])
+		}
+	}
+}

@@ -1,0 +1,283 @@
+// Package top is the command "sealab top": a view of the realms and the
+// tasks of a host or of a realm, in a terminal, as a tree with what each
+// uses. It is also the views "sealab view task" and "sealab view realm", each
+// the stream of the spans of one task, of one realm or of the host.
+//
+// It reads the Linker's socket: the lists of the realms and of the tasks,
+// and Usage and Follow of the telemetry service's read service, which it
+// finds by its protocol. It changes nothing, and keeps nothing between two
+// runs.
+package top
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"time"
+
+	"sealab/internal/telemetry/readapi"
+)
+
+// client reads a Linker's socket.
+type client struct {
+	socket string
+	// http has a bound for each call; stream has none, as a Follow lasts
+	// until the caller ends it.
+	http, stream *http.Client
+}
+
+func newClient(socket string) *client {
+	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	}}
+	return &client{
+		socket: socket,
+		http:   &http.Client{Timeout: 10 * time.Second, Transport: transport},
+		stream: &http.Client{Transport: transport},
+	}
+}
+
+// send sends one request and returns the answer of a 200, or an error that
+// says the code and the message of any other.
+func (c *client) send(ctx context.Context, h *http.Client, method, path string, body any) (*http.Response, error) {
+	var reader io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		reader = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://sealab"+path, reader)
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := h.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("the socket %s does not answer: %w", c.socket, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
+		answer, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		var e struct{ Code, Message string }
+		json.Unmarshal(answer, &e)
+		return nil, &callError{path, resp.StatusCode, e.Code, e.Message}
+	}
+	return resp, nil
+}
+
+// callError is the answer of a call that is no 200.
+type callError struct {
+	path   string
+	status int
+	code   string
+	text   string
+}
+
+func (e *callError) Error() string {
+	return fmt.Sprintf("%s answers %d %s: %s", e.path, e.status, e.code, e.text)
+}
+
+// isCode says that err is the answer of a call with the code.
+func isCode(err error, code string) bool {
+	var e *callError
+	return errors.As(err, &e) && e.code == code
+}
+
+// call sends one request and decodes the answer of a 200.
+func (c *client) call(ctx context.Context, method, path string, body, out any) error {
+	resp, err := c.send(ctx, c.http, method, path, body)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if err := json.Unmarshal(answer, out); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
+}
+
+// realm is a realm of the Linker's list.
+type realm struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// MemoryBytes and CPUUsec are the realm's own figures, counted for it
+	// with every task and realm below it; they are nil when the list gives
+	// none.
+	MemoryBytes *uint64 `json:"memory_bytes"`
+	CPUUsec     *uint64 `json:"cpu_usec"`
+}
+
+// task is a task of the Linker's list.
+type task struct {
+	ID    string `json:"id"`
+	Realm string `json:"realm"`
+	// Below is the id of the task that ran this one with no realm named,
+	// or empty: the path of this task is then below that task's path.
+	Below       string  `json:"below"`
+	Label       string  `json:"label"`
+	State       string  `json:"state"`
+	MemoryBytes *uint64 `json:"memory_bytes"`
+	CPUUsec     *uint64 `json:"cpu_usec"`
+}
+
+// snapshot is one read of the socket.
+type snapshot struct {
+	at     time.Time
+	realms []realm
+	tasks  []task
+	rows   []readapi.UsageRow
+	// reader is the name of the read service, or empty when the socket has
+	// none that answers.
+	reader string
+	// noUsage says why the snapshot has no usage, or is empty when it has.
+	noUsage string
+	// self is the id of the caller's task at a task's socket, or empty on
+	// the host.
+	self string
+}
+
+// maxParts is the most parts of one answer of Usage that the view reads.
+var maxParts = 1000
+
+// lists reads the lists of the realms and of the tasks, and the name of the
+// read service, with no usage. A socket that does not answer gives an error.
+func (c *client) lists(ctx context.Context, at time.Time) (*snapshot, error) {
+	s := &snapshot{at: at}
+	var realms struct {
+		Realms []realm `json:"realms"`
+	}
+	if err := c.call(ctx, "POST", "/sealab.realm/List", map[string]bool{"usage": true}, &realms); err != nil {
+		return nil, err
+	}
+	var tasks struct {
+		Tasks []task `json:"tasks"`
+	}
+	// The view shows the memory and the processor of each task, so it asks
+	// for them.
+	if err := c.call(ctx, "POST", "/sealab.task/List", map[string]bool{"usage": true}, &tasks); err != nil {
+		return nil, err
+	}
+	s.realms, s.tasks = realms.Realms, tasks.Tasks
+	var listing struct {
+		// Realm says where the caller is: on a task's socket, Task is the
+		// caller's task; on the host it is absent.
+		Realm *struct {
+			Task string `json:"task"`
+		} `json:"realm"`
+		Services []struct {
+			Service  string          `json:"service"`
+			Protocol string          `json:"protocol"`
+			Error    json.RawMessage `json:"error"`
+		} `json:"services"`
+	}
+	if err := c.call(ctx, "GET", "/", nil, &listing); err != nil {
+		return nil, err
+	}
+	if listing.Realm != nil {
+		s.self = listing.Realm.Task
+	}
+	// The first by name of the services that state the protocol and answer,
+	// as the proxy chooses the service that takes the exports.
+	for _, svc := range listing.Services {
+		if svc.Protocol == readapi.Protocol && len(svc.Error) == 0 && (s.reader == "" || svc.Service < s.reader) {
+			s.reader = svc.Service
+		}
+	}
+	return s, nil
+}
+
+// read reads one snapshot. A socket with no read service gives a snapshot
+// with no usage, and a socket that does not answer gives an error.
+func (c *client) read(ctx context.Context, at time.Time) (*snapshot, error) {
+	s, err := c.lists(ctx, at)
+	if err != nil {
+		return nil, err
+	}
+	if s.reader == "" {
+		s.noUsage = "no usage: no service of the protocol " + readapi.Protocol + " answers at " + c.socket
+		return s, nil
+	}
+	// Usage answers many rows in parts. A service that never ends its parts
+	// must not hold the view, so the parts have a bound.
+	in := readapi.UsageInput{}
+	for part := 0; ; part++ {
+		var out readapi.UsageOutput
+		if err := c.call(ctx, "POST", "/"+s.reader+"/Usage", in, &out); err != nil {
+			s.rows, s.noUsage = nil, "no usage: "+err.Error()
+			return s, nil
+		}
+		s.rows = append(s.rows, out.Rows...)
+		if out.More == "" {
+			return s, nil
+		}
+		if part+1 == maxParts {
+			s.rows, s.noUsage = nil, fmt.Sprintf("no usage: /%s/Usage has more than %d parts", s.reader, maxParts)
+			return s, nil
+		}
+		in.After = out.More
+	}
+}
+
+// followLine is one line of the answer of Follow.
+type followLine struct {
+	Export json.RawMessage `json:"export"`
+	Path   string          `json:"path"`
+	Cursor string          `json:"cursor"`
+	Gone   bool            `json:"gone"`
+	Error  *struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// maxFollowLine is the most bytes of one line of Follow: the service's
+// bound of 2 MiB, and room for the members around the export.
+const maxFollowLine = 3 << 20
+
+// follow reads Follow of the read service reader for the traces of path and
+// below, after cursor, or from the oldest export that the service keeps
+// with no cursor, and calls each for each line, until ctx ends or the
+// answer ends. It returns why the answer ended: a line with an error ends
+// it with that error.
+func (c *client) follow(ctx context.Context, reader, path, cursor string, each func(followLine)) error {
+	in := struct {
+		Path    string   `json:"path"`
+		Signals []string `json:"signals"`
+		Cursor  string   `json:"cursor,omitempty"`
+	}{path, []string{"traces"}, cursor}
+	resp, err := c.send(ctx, c.stream, "POST", "/"+reader+"/Follow", in)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 64<<10), maxFollowLine)
+	for sc.Scan() {
+		var l followLine
+		if err := json.Unmarshal(sc.Bytes(), &l); err != nil {
+			return fmt.Errorf("a line of Follow is no JSON object: %w", err)
+		}
+		if l.Error != nil {
+			return fmt.Errorf("Follow ends with %s: %s", l.Error.Code, l.Error.Message)
+		}
+		each(l)
+	}
+	if err := sc.Err(); err != nil {
+		return err
+	}
+	return io.EOF
+}

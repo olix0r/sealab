@@ -1,0 +1,658 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"math"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+// The verbs of realm call sealab.realm: New, List, Show, Bind and Remove.
+
+func realmVerbs() []*verb {
+	nameHint := "the name is the argument NAME"
+	bindHint := "a name to bind goes after --bind"
+	limitHints := map[string]string{
+		"memory-max": "the flag is --memory", "memory_max": "the flag is --memory",
+		"tasks": "the flag is --processes", "processes-max": "the flag is --processes",
+		"processes_max": "the flag is --processes",
+	}
+	// New and Bind take the same members.
+	memberFlags := map[string]kind{"bind": multiFlag, "image": multiFlag, "volume": multiFlag, "env": multiFlag, "workdir": valueFlag, "memory": valueFlag, "processes": valueFlag, "cpus": valueFlag}
+	bindFlags := maps.Clone(memberFlags)
+	bindFlags["exact"] = boolFlag
+	newHints := map[string]string{"name": nameHint, "label": nameHint, "services": bindHint, "service": bindHint, "binds": bindHint}
+	maps.Copy(newHints, limitHints)
+	return []*verb{
+		{command{noun: "realm", verb: "new", flags: memberFlags, hints: newHints}, realmNewHelp, realmNew},
+		{command{noun: "realm", verb: "list"}, realmListHelp, realmList},
+		{command{noun: "realm", verb: "show"}, realmShowHelp, realmShow},
+		{command{noun: "realm", verb: "bind",
+			flags: bindFlags,
+			hints: limitHints,
+		}, realmBindHelp, realmBind},
+		{command{noun: "realm", verb: "remove"}, realmRemoveHelp, realmRemove},
+	}
+}
+
+// realmOut is an answer of New, Show and Bind.
+type realmOut struct {
+	ID           string            `json:"id"`
+	Name         string            `json:"name"`
+	Task         string            `json:"task"`
+	Services     []nameOut         `json:"services"`
+	MemoryMax    uint64            `json:"memory_max,omitempty"`
+	ProcessesMax uint64            `json:"processes_max,omitempty"`
+	CPUMax       uint64            `json:"cpu_max,omitempty"`
+	Tasks        []taskOut         `json:"tasks,omitempty"`
+	Realms       []realmEntry      `json:"realms,omitempty"`
+	Images       []imageOut        `json:"images,omitempty"`
+	Volumes      []volumeOut       `json:"volumes,omitempty"`
+	Owned        []string          `json:"owned,omitempty"`
+	Env          map[string]string `json:"env,omitempty"`
+	Workdir      string            `json:"workdir,omitempty"`
+	MemoryBytes  *uint64           `json:"memory_bytes,omitempty"`
+	CPUUsec      *uint64           `json:"cpu_usec,omitempty"`
+}
+
+// imageOut is an image of a realm: its word, and the full name that the word
+// leads to.
+type imageOut struct {
+	Image  string `json:"image"`
+	Source string `json:"source"`
+}
+
+// volumeOut is a volume of a realm, or on the host a source that it offers.
+type volumeOut struct {
+	Name   string `json:"name,omitempty"`
+	Path   string `json:"path,omitempty"`
+	Mode   string `json:"mode,omitempty"`
+	Source string `json:"source,omitempty"`
+}
+
+type nameOut struct {
+	Name     string `json:"name"`
+	Protocol string `json:"protocol,omitempty"`
+	To       string `json:"to,omitempty"`
+}
+
+// realmArg returns the realm that a verb of realm acts on: its argument NAME,
+// or --realm. Both name the same realm when both are given.
+func realmArg(c *command, a *args, required bool) (string, error) {
+	if err := c.noRest(a); err != nil {
+		return "", err
+	}
+	switch {
+	case len(a.pos) > 1:
+		return "", usagef("\"sealab %s\" takes one NAME, and %q is a second", c.name(), a.pos[1])
+	case len(a.pos) == 1 && a.realm != "" && a.pos[0] != a.realm:
+		return "", usagef("NAME is %q and --realm is %q; name one realm", a.pos[0], a.realm)
+	case len(a.pos) == 1:
+		return a.pos[0], nil
+	case a.realm != "":
+		return a.realm, nil
+	case required:
+		return "", usagef("\"sealab %s\" needs the NAME of a realm", c.name())
+	}
+	return "", nil
+}
+
+// binds reads the values of --bind: NAME=SOURCE, or NAME for NAME=NAME.
+func binds(values []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, v := range values {
+		name, source, ok := strings.Cut(v, "=")
+		if !ok {
+			source = name
+		}
+		if name == "" || source == "" {
+			return nil, usagef("--bind %q is not NAME or NAME=SOURCE", v)
+		}
+		if _, dup := out[name]; dup {
+			return nil, usagef("--bind gives the name %s twice", name)
+		}
+		out[name] = source
+	}
+	return out, nil
+}
+
+// images reads the values of --image: WORD=SOURCE, or WORD for WORD=WORD.
+func images(values []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, v := range values {
+		word, source, ok := strings.Cut(v, "=")
+		if !ok {
+			source = word
+		}
+		if word == "" || source == "" {
+			return nil, usagef("--image %q is not WORD or WORD=SOURCE", v)
+		}
+		if _, dup := out[word]; dup {
+			return nil, usagef("--image gives the word %s twice", word)
+		}
+		out[word] = source
+	}
+	return out, nil
+}
+
+var sizePattern = regexp.MustCompile(`^([0-9]+)([KkMmGgTt]?)$`)
+
+// parseSize reads the value of --memory: a number of bytes, or a number and
+// K, M, G or T, each 1024 times the one before.
+func parseSize(v string) (uint64, error) {
+	m := sizePattern.FindStringSubmatch(v)
+	bad := usagef("--memory %q is not a size such as 512M or 2G", v)
+	if m == nil {
+		return 0, bad
+	}
+	n, err := strconv.ParseUint(m[1], 10, 64)
+	if err != nil || n == 0 {
+		return 0, bad
+	}
+	shift := map[string]uint{"": 0, "K": 10, "M": 20, "G": 30, "T": 40}[strings.ToUpper(m[2])]
+	if n > (^uint64(0))>>shift {
+		return 0, bad
+	}
+	return n << shift, nil
+}
+
+var cpusPattern = regexp.MustCompile(`^(\d+)(?:\.(\d{1,3}))?$`)
+
+// parseCPUs reads the value of --cpus: a number of cores, with at most three
+// digits after the point and at least 0.01, as thousandths of one core. The
+// reading uses no float.
+func parseCPUs(v string) (uint64, error) {
+	m := cpusPattern.FindStringSubmatch(v)
+	bad := usagef("--cpus %q is not a number of cores such as 4 or 0.5, at least 0.01", v)
+	if m == nil {
+		return 0, bad
+	}
+	whole, err := strconv.ParseUint(m[1], 10, 64)
+	if err != nil || whole > math.MaxUint64/1000-1 {
+		return 0, bad
+	}
+	frac, _ := strconv.ParseUint(m[2]+strings.Repeat("0", 3-len(m[2])), 10, 64)
+	if n := whole*1000 + frac; n >= 10 {
+		return n, nil
+	}
+	return 0, bad
+}
+
+// cpus writes thousandths of one core as the exact decimal: 500 is 0.5, 4000
+// is 4.
+func cpus(thousandths uint64) string {
+	s := strconv.FormatUint(thousandths/1000, 10)
+	if f := thousandths % 1000; f > 0 {
+		s += "." + strings.TrimRight(fmt.Sprintf("%03d", f), "0")
+	}
+	return s
+}
+
+func realmNew(c *client, a *args) error {
+	cmd := c.cmd
+	if err := cmd.noRest(a); err != nil {
+		return err
+	}
+	switch {
+	case len(a.pos) == 0:
+		return usagef("\"sealab realm new\" needs NAME")
+	case len(a.pos) > 1 && strings.Contains(a.pos[1], "="):
+		return usagef("%q is no argument of \"sealab realm new\"; use --bind NAME=SOURCE for a service or --image WORD=SOURCE for an image", a.pos[1])
+	case len(a.pos) > 1:
+		return usagef("\"sealab realm new\" takes one NAME, and %q is a second", a.pos[1])
+	}
+	name := a.pos[0]
+	if a.realm != "" {
+		name = a.realm + "/" + name
+	}
+	m, err := parseMembers(a)
+	if err != nil {
+		return err
+	}
+	in := struct {
+		Name string `json:"name"`
+		members
+	}{name, m}
+	var out realmOut
+	answer, err := c.call(realmService, "New", in, &out)
+	switch {
+	case isCode(err, "already_exists"):
+		return failf("already_exists", "realm %s already exists", name)
+	case isCode(err, "not_found"):
+		return c.whyNotFound(err, name, m.Bind)
+	case err != nil:
+		return err
+	}
+	return c.print(answer, func(w io.Writer) error { return printRealm(w, &out, false, nil) })
+}
+
+// members are the members of New and of Bind that say what a realm holds and
+// how its tasks run, as the flags of both verbs give them.
+type members struct {
+	Bind         map[string]string `json:"bind,omitempty"`
+	Images       map[string]string `json:"images,omitempty"`
+	Volumes      []string          `json:"volumes,omitempty"`
+	Env          map[string]string `json:"env,omitempty"`
+	Workdir      string            `json:"workdir,omitempty"`
+	MemoryMax    uint64            `json:"memory_max,omitempty"`
+	ProcessesMax uint64            `json:"processes_max,omitempty"`
+	CPUMax       uint64            `json:"cpu_max,omitempty"`
+}
+
+// empty reports whether no flag gave a member.
+func (m members) empty() bool {
+	return len(m.Bind) == 0 && len(m.Images) == 0 && len(m.Volumes) == 0 && len(m.Env) == 0 && m.Workdir == "" &&
+		m.MemoryMax == 0 && m.ProcessesMax == 0 && m.CPUMax == 0
+}
+
+// parseMembers reads the flags of realm new and of realm bind.
+func parseMembers(a *args) (members, error) {
+	var m members
+	var err error
+	if m.Bind, err = binds(a.multi["bind"]); err != nil {
+		return m, err
+	}
+	if m.Images, err = images(a.multi["image"]); err != nil {
+		return m, err
+	}
+	if m.Env, err = envs(a.multi["env"]); err != nil {
+		return m, err
+	}
+	m.Volumes, m.Workdir = a.multi["volume"], a.vals["workdir"]
+	if v, ok := a.vals["memory"]; ok {
+		if m.MemoryMax, err = parseSize(v); err != nil {
+			return m, err
+		}
+	}
+	if v, ok := a.vals["processes"]; ok {
+		if m.ProcessesMax, err = strconv.ParseUint(v, 10, 64); err != nil || m.ProcessesMax == 0 {
+			return m, usagef("--processes %q is not a whole number above 0", v)
+		}
+	}
+	if v, ok := a.vals["cpus"]; ok {
+		if m.CPUMax, err = parseCPUs(v); err != nil {
+			return m, err
+		}
+	}
+	return m, nil
+}
+
+// parentOf returns PARENT of PARENT/NAME, or "".
+func parentOf(name string) string {
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		return name[:i]
+	}
+	return ""
+}
+
+// whyNotFound says which part of a New or a Bind of the realm name was not
+// found: the realm above it, or a source that it does not hold. A realm
+// below another binds only what the realm above holds; any other binds what
+// the caller holds.
+func (c *client) whyNotFound(err error, name string, bound map[string]string) error {
+	parent := parentOf(name)
+	var held []string
+	if parent != "" {
+		var p realmOut
+		if _, perr := c.call(realmService, "Show", map[string]string{"realm": parent}, &p); perr != nil {
+			if isCode(perr, "not_found") {
+				return failf("not_found", "realm %s not found", parent)
+			}
+			return err
+		}
+		for _, n := range p.Services {
+			held = append(held, n.Name)
+		}
+	} else {
+		r, rerr := c.here()
+		if rerr != nil {
+			return err
+		}
+		held = r.names()
+	}
+	var missing []string
+	for _, n := range sortedKeys(bound) {
+		if !slices.Contains(held, bound[n]) {
+			missing = append(missing, bound[n])
+		}
+	}
+	if len(missing) == 0 {
+		return err
+	}
+	list := "nothing"
+	if len(held) > 0 {
+		list = strings.Join(held, ", ")
+	}
+	if parent != "" {
+		return failf("not_found", "%s holds no name %s; it holds %s", parent, missing[0], list)
+	}
+	r, _ := c.here()
+	who := "the caller holds"
+	if r != nil && r.Realm == nil {
+		who = "the host holds"
+	}
+	return failf("not_found", "%s no name %s to bind; %s %s", who, strings.Join(missing, " or "), who, list)
+}
+
+func sortedKeys(m map[string]string) []string {
+	var k []string
+	for n := range m {
+		k = append(k, n)
+	}
+	slices.Sort(k)
+	return k
+}
+
+// printRealm prints a realm: its name, its limits, each name that it holds,
+// its images and, for a realm that Show gave, its tasks. own says that it is the realm
+// that the caller is in. down marks the names whose service does not answer.
+func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error {
+	var b strings.Builder
+	if own {
+		fmt.Fprintf(&b, "realm   %s\n", dash(r.Name))
+	} else {
+		fmt.Fprintf(&b, "realm   %s\n", r.Name)
+	}
+	if r.ID != "" {
+		fmt.Fprintf(&b, "id      %s\n", r.ID)
+	}
+	if own && r.Task != "" {
+		fmt.Fprintf(&b, "task    %s\n", r.Task)
+	}
+	memory, processes, cores := "-", "-", "-"
+	if r.MemoryMax > 0 {
+		memory = size(r.MemoryMax)
+	}
+	if r.ProcessesMax > 0 {
+		processes = strconv.FormatUint(r.ProcessesMax, 10)
+	}
+	if r.CPUMax > 0 {
+		cores = cpus(r.CPUMax)
+	}
+	fmt.Fprintf(&b, "limits  memory %s, processes %s, cpus %s\n", memory, processes, cores)
+	if line := usageLine(r.MemoryBytes, r.CPUUsec); line != "" {
+		fmt.Fprintf(&b, "usage   %s\n", line)
+	}
+	if len(r.Owned) > 0 {
+		fmt.Fprintf(&b, "owns    %s\n", strings.Join(r.Owned, ", "))
+	}
+	if r.Workdir != "" {
+		fmt.Fprintf(&b, "workdir %s\n", envValue(r.Workdir))
+	}
+	b.WriteString("\n")
+	header := []string{"SERVICE", "PROTOCOL"}
+	if !own {
+		header = append(header, "SOURCE")
+	}
+	var rows [][]string
+	for _, n := range r.Services {
+		protocol := dash(n.Protocol)
+		if down[n.Name] {
+			protocol = "does not answer"
+		}
+		row := []string{n.Name, protocol}
+		if !own {
+			row = append(row, dash(n.To))
+		}
+		rows = append(rows, row)
+	}
+	table(&b, header, rows)
+	if len(r.Images) > 0 {
+		var rows [][]string
+		for _, i := range r.Images {
+			rows = append(rows, []string{i.Image, i.Source})
+		}
+		b.WriteString("\n")
+		table(&b, []string{"IMAGE", "SOURCE"}, rows)
+	}
+	if len(r.Volumes) > 0 {
+		header := []string{"VOLUME", "PATH", "MODE"}
+		if !own {
+			header = append(header, "SOURCE")
+		}
+		var rows [][]string
+		for _, v := range r.Volumes {
+			row := []string{v.Name, v.Path, v.Mode}
+			if !own {
+				row = append(row, v.Source)
+			}
+			rows = append(rows, row)
+		}
+		b.WriteString("\n")
+		table(&b, header, rows)
+	}
+	if len(r.Env) > 0 {
+		var rows [][]string
+		for _, k := range sortedKeys(r.Env) {
+			rows = append(rows, []string{k, envValue(r.Env[k])})
+		}
+		b.WriteString("\n")
+		table(&b, []string{"VARIABLE", "VALUE"}, rows)
+	}
+	if _, err := io.WriteString(w, b.String()); err != nil {
+		return err
+	}
+	return nil
+}
+
+// envValue returns the value of a variable as a shell reads it, and quoted
+// as Go quotes it when it holds a character that a terminal would act on: a
+// task may give the value of a realm below it, and its maker reads it.
+func envValue(v string) string {
+	if strings.IndexFunc(v, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return strconv.Quote(v)
+	}
+	return shellQuote(v)
+}
+
+// printRealmTasks prints what Show gave below a realm: the realms below it
+// that the caller made, when there are any, and its own tasks as a tree.
+func printRealmTasks(w io.Writer, r *realmOut) error {
+	var b strings.Builder
+	if len(r.Realms) > 0 {
+		b.WriteString("\n")
+		realmTable(&b, r.Realms)
+	}
+	b.WriteString("\n")
+	depth := map[string]int{}
+	var rows [][]string
+	for _, t := range r.Tasks {
+		d := 0
+		if t.Below != "" {
+			d = depth[t.Below] + 1
+		}
+		depth[t.ID] = d
+		rows = append(rows, []string{strings.Repeat("  ", d) + t.ID, dash(t.Label), t.imageWord(), t.State, t.status()})
+	}
+	table(&b, []string{"TASK", "LABEL", "IMAGE", "STATE", "STATUS"}, rows)
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// realmTable writes a table of realms, as List gives them: each with what it
+// holds and the number of its tasks that run and that ended.
+func realmTable(w io.Writer, realms []realmEntry) {
+	var rows [][]string
+	for _, r := range realms {
+		var held []string
+		for _, n := range r.Services {
+			held = append(held, n.Name)
+		}
+		rows = append(rows, []string{dash(r.Name), r.ID, dash(strings.Join(held, ", ")), strconv.Itoa(r.TasksRunning), strconv.Itoa(r.TasksEnded)})
+	}
+	table(w, []string{"REALM", "ID", "HOLDS", "RUNNING", "ENDED"}, rows)
+}
+
+// realmEntry is an entry of the answer of List.
+type realmEntry struct {
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	Services     []nameOut `json:"services"`
+	TasksRunning int       `json:"tasks_running"`
+	TasksEnded   int       `json:"tasks_ended"`
+}
+
+func realmList(c *client, a *args) error {
+	cmd := c.cmd
+	if err := cmd.noRest(a); err != nil {
+		return err
+	}
+	if len(a.pos) > 0 {
+		return usagef("\"sealab realm list\" takes no argument")
+	}
+	var out struct {
+		Realms []realmEntry `json:"realms"`
+	}
+	answer, err := c.call(realmService, "List", struct{}{}, &out)
+	if err != nil {
+		return err
+	}
+	if a.realm != "" {
+		// --realm keeps the realm and the realms below it.
+		var kept []realmEntry
+		for _, r := range out.Realms {
+			if r.Name == a.realm || r.ID == a.realm || strings.HasPrefix(r.Name, a.realm+"/") {
+				kept = append(kept, r)
+			}
+		}
+		if len(kept) == 0 {
+			return failf("not_found", "realm %s not found", a.realm)
+		}
+		out.Realms = kept
+		answer, _ = json.Marshal(out)
+	}
+	if c.json {
+		return c.write(printRaw(c.stdout, answer))
+	}
+	var b strings.Builder
+	realmTable(&b, out.Realms)
+	return c.write(printRaw(c.stdout, []byte(b.String())))
+}
+
+func realmShow(c *client, a *args) error {
+	cmd := c.cmd
+	name, err := realmArg(cmd, a, false)
+	if err != nil {
+		return err
+	}
+	if name == "" {
+		return c.showOwn()
+	}
+	var out realmOut
+	answer, err := c.call(realmService, "Show", map[string]any{"realm": name, "usage": true}, &out)
+	if err != nil {
+		return err
+	}
+	if c.json {
+		return c.write(printRaw(c.stdout, answer))
+	}
+	// A name whose service does not answer: the caller's own name that it
+	// leads to has an error in the caller's GET /, or is gone from it.
+	down := map[string]bool{}
+	if r, err := c.here(); err == nil {
+		for _, n := range out.Services {
+			if e := r.entry(n.To); e == nil || e.Error != nil {
+				down[n.Name] = true
+			}
+		}
+	}
+	return c.write(func() error {
+		if err := printRealm(c.stdout, &out, false, down); err != nil {
+			return err
+		}
+		return printRealmTasks(c.stdout, &out)
+	}())
+}
+
+// showOwn shows the realm that the caller is in, from GET /, which needs
+// neither of the system's services. With --json it prints the object of
+// sealab.realm/Show with no realm.
+func (c *client) showOwn() error {
+	r, err := c.here()
+	if err != nil {
+		return err
+	}
+	if r.Realm == nil {
+		return usagef("on the host, \"sealab realm show\" needs NAME")
+	}
+	out := realmOut{Name: r.Realm.Name, Task: r.Realm.Task, MemoryMax: r.Realm.MemoryMax, ProcessesMax: r.Realm.ProcessesMax, CPUMax: r.Realm.CPUMax, Services: []nameOut{}, Images: r.Images, Volumes: r.Volumes, Owned: r.Realm.Owned}
+	down := map[string]bool{}
+	for _, s := range r.Services {
+		out.Services = append(out.Services, nameOut{Name: s.Service, Protocol: s.Protocol})
+		down[s.Service] = s.Error != nil
+	}
+	if c.json {
+		b, _ := json.Marshal(out)
+		return c.write(printRaw(c.stdout, b))
+	}
+	return c.write(printRealm(c.stdout, &out, true, down))
+}
+
+func realmBind(c *client, a *args) error {
+	cmd := c.cmd
+	name, err := realmArg(cmd, a, true)
+	if err != nil {
+		return err
+	}
+	m, err := parseMembers(a)
+	if err != nil {
+		return err
+	}
+	if m.empty() && !a.bools["exact"] {
+		return usagef("\"sealab realm bind\" needs at least one option: --bind, --image, --volume, --env, --workdir, --memory, --processes, --cpus or --exact")
+	}
+	in := struct {
+		Realm string `json:"realm"`
+		members
+		Exact bool `json:"exact,omitempty"`
+	}{name, m, a.bools["exact"]}
+	var out realmOut
+	answer, err := c.call(realmService, "Bind", in, &out)
+	switch {
+	case isCode(err, "not_found"):
+		var shown realmOut
+		if _, serr := c.call(realmService, "Show", map[string]string{"realm": name}, &shown); isCode(serr, "not_found") {
+			return err
+		}
+		if shown.Name != "" {
+			name = shown.Name
+		}
+		return c.whyNotFound(err, name, m.Bind)
+	case err != nil:
+		return err
+	}
+	return c.print(answer, func(w io.Writer) error { return printRealm(w, &out, false, nil) })
+}
+
+func realmRemove(c *client, a *args) error {
+	cmd := c.cmd
+	name, err := realmArg(cmd, a, true)
+	if err != nil {
+		return err
+	}
+	var out struct {
+		TasksStopped int  `json:"tasks_stopped"`
+		TasksRemoved int  `json:"tasks_removed"`
+		Realms       int  `json:"realms"`
+		Done         bool `json:"done"`
+	}
+	answer, err := c.call(realmService, "Remove", map[string]string{"realm": name}, &out)
+	if err != nil {
+		return err
+	}
+	return c.print(answer, func(w io.Writer) error {
+		if out.Done {
+			// A removal that is done exits 0 though its line is lost.
+			fmt.Fprintf(w, "realm %s removed\n", name)
+			return nil
+		}
+		_, err := fmt.Fprintf(w, "realm %s removing\n", name)
+		return err
+	})
+}

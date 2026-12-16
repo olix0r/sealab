@@ -1,0 +1,210 @@
+package top
+
+import (
+	"context"
+	"errors"
+	"slices"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
+
+	"sealab/internal/rex"
+)
+
+// frame is a view that has the screen: the tree, or a view that a line of
+// another view opened in place of it.
+type frame struct {
+	root tview.Primitive
+	// focus returns the primitive that has the focus when the view starts.
+	focus func() tview.Primitive
+	// key acts on the keys that hold for the whole screen, and passes the
+	// others on.
+	key func(*tcell.EventKey) *tcell.EventKey
+	// layout, when it is not nil, sizes the view for a screen of height rows
+	// before each draw.
+	layout func(height int)
+	// start and stop, when they are not nil, start and end what the view
+	// reads.
+	start, stop func()
+	// saved is the focus of the view while another view has the screen.
+	saved tview.Primitive
+}
+
+// job is a view that waits to open in a pane of Rex, and say, which shows
+// what went wrong in the line of status of the view that asked.
+type job struct {
+	target rex.View
+	say    func(string)
+}
+
+// nav opens the views that each view of one screen asks for. With Rex, each
+// opens in a pane; with none, each takes the screen in place of the view
+// that asked, and Esc gives that view back as it was, however deep the views
+// go.
+type nav struct {
+	ctx context.Context
+	app *tview.Application
+	c   *client
+	// rex opens a pane, or is nil when Rex is absent. jobs hold the views
+	// that wait to open; loop alone reads and writes opened and paneOf.
+	rex  *rex.Rex
+	jobs chan job
+	// opened are the panes that this run opened, the newest last, and paneOf
+	// holds the pane of each view.
+	opened []string
+	paneOf map[rex.View]string
+	// frames are the views in place of each other, the one that has the
+	// screen last.
+	frames []*frame
+}
+
+func newNav(ctx context.Context, app *tview.Application, c *client, r *rex.Rex) *nav {
+	return &nav{ctx: ctx, app: app, c: c, rex: r}
+}
+
+// start gives the screen to the first view, which the caller starts.
+func (n *nav) start(f *frame) {
+	n.frames = []*frame{f}
+	n.app.SetRoot(f.root, true).SetFocus(f.focus())
+	n.app.SetInputCapture(n.key)
+	n.app.SetBeforeDrawFunc(func(screen tcell.Screen) bool {
+		if f := n.frames[len(n.frames)-1]; f.layout != nil {
+			_, h := screen.Size()
+			f.layout(h)
+		}
+		return false
+	})
+}
+
+func (n *nav) key(ev *tcell.EventKey) *tcell.EventKey {
+	return n.frames[len(n.frames)-1].key(ev)
+}
+
+// queue runs f on the application's goroutine and draws.
+func (n *nav) queue(f func()) { queueOf(n.ctx, n.app.QueueUpdateDraw, f) }
+
+// open opens the view target: in a new pane of Rex when Rex is here, and
+// else in place of the view that has the screen. It says in say what went
+// wrong, or "" when nothing did.
+func (n *nav) open(target rex.View, say func(string)) {
+	say("")
+	if n.rex == nil {
+		n.push(n.build(target, n.pop))
+		return
+	}
+	if n.jobs == nil {
+		n.jobs = make(chan job, maxWaiting)
+		go n.loop(n.jobs)
+	}
+	select {
+	case n.jobs <- job{target, say}:
+	default:
+		say("rex has calls under way, and more wait: no line opens now")
+	}
+}
+
+// build makes the view of target. Esc calls leave at the view's first
+// screen, when leave is not nil.
+func (n *nav) build(target rex.View, leave func()) *frame {
+	if target.Kind == rex.Trace {
+		return newTraceView(n.ctx, n.app, n.c, n, target, leave).frame()
+	}
+	return newObjView(n.ctx, n.app, n.c, n, subjectOf(target), leave).frame()
+}
+
+// push gives the screen to f, and starts it.
+func (n *nav) push(f *frame) {
+	cur := n.frames[len(n.frames)-1]
+	cur.saved = n.app.GetFocus()
+	n.frames = append(n.frames, f)
+	n.app.SetRoot(f.root, true).SetFocus(f.focus())
+	if f.start != nil {
+		f.start()
+	}
+}
+
+// pop ends the view that has the screen, and gives the screen back to the
+// view below it.
+func (n *nav) pop() {
+	if len(n.frames) < 2 {
+		return
+	}
+	f := n.frames[len(n.frames)-1]
+	if f.stop != nil {
+		f.stop()
+	}
+	n.frames = n.frames[:len(n.frames)-1]
+	cur := n.frames[len(n.frames)-1]
+	n.app.SetRoot(cur.root, true).SetFocus(cur.saved)
+}
+
+// maxWaiting is the most opens that wait for a call of rex that is under
+// way.
+const maxWaiting = 8
+
+// loop opens the views that jobs gives, one call of rex at a time, off the
+// application's goroutine, and says each failure in the line of status of
+// the view that asked.
+func (n *nav) loop(jobs <-chan job) {
+	for {
+		select {
+		case <-n.ctx.Done():
+			return
+		case j := <-jobs:
+			err := n.openPane(j.target)
+			n.queue(func() {
+				if err != nil {
+					j.say(err.Error())
+					return
+				}
+				j.say("")
+			})
+		}
+	}
+}
+
+// openPane gives the focus to the pane of the view, or opens one: below the
+// newest pane that still exists, or below the pane of this process when none
+// does. It runs on loop's goroutine.
+func (n *nav) openPane(target rex.View) error {
+	ctx := n.ctx
+	if p, ok := n.paneOf[target]; ok {
+		err := n.rex.Focus(ctx, p)
+		if !errors.Is(err, rex.ErrGone) {
+			return err
+		}
+		n.forget(p)
+	}
+	for len(n.opened) > 0 {
+		near := n.opened[len(n.opened)-1]
+		p, err := n.rex.Open(ctx, "below", near, target)
+		if errors.Is(err, rex.ErrGone) {
+			n.forget(near)
+			continue
+		}
+		return n.remember(target, p, err)
+	}
+	p, err := n.rex.Open(ctx, "below", "", target)
+	return n.remember(target, p, err)
+}
+
+func (n *nav) remember(target rex.View, pane string, err error) error {
+	if err == nil {
+		if n.paneOf == nil {
+			n.paneOf = map[rex.View]string{}
+		}
+		n.opened = append(n.opened, pane)
+		n.paneOf[target] = pane
+	}
+	return err
+}
+
+// forget drops a pane that is gone.
+func (n *nav) forget(pane string) {
+	n.opened = slices.DeleteFunc(n.opened, func(p string) bool { return p == pane })
+	for target, p := range n.paneOf {
+		if p == pane {
+			delete(n.paneOf, target)
+		}
+	}
+}

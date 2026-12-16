@@ -1,0 +1,101 @@
+#!/bin/sh
+# Starts the harness, Claude Code, headless, with the agent's task, the one
+# argument. Standard input is /dev/null: an open pipe costs the harness 3
+# seconds and a warning, and a closed one returns at once.
+#
+# The script cannot replace itself with the harness. The proxy is PID 1 and
+# returns when its child ends, and then the container ends with every process
+# in it. A filter that the script left behind would end with the script, and
+# the end of the filter could cut the final message. So the script stays the
+# proxy's child, runs the harness and the filter, and ends after both.
+#
+# The harness prints one event for each step, as JSON, on its standard output,
+# which is a FIFO. The filter, jq, writes one line for each step to standard
+# error, the task's log, as the step comes, and the final message alone to
+# standard output.
+#
+# The model is ANTHROPIC_MODEL, and the retries are CLAUDE_CODE_MAX_RETRIES,
+# which the image sets and which the program refuses when it is no whole
+# number from 0 to 99 with no leading zero. The permissions are off: the bound
+# is the realm. --dangerously-skip-permissions refuses root unless IS_SANDBOX
+# is set, and the image's user is not root. The task comes last, after "--",
+# so that a task that starts with a dash is a task and not a flag.
+#
+# The system prompt holds only what an agent must know before it can read
+# anything: where it is, where the guide is, and that no person answers. It
+# names no command but "sealab skill": each command that it named would be one
+# more text to keep true at a change of the command line.
+#
+# With a nonempty CLAUDE_CONFIG_DIR the harness keeps its session record
+# there, and the script gives no --no-session-persistence. The script makes the
+# directory and writes nothing in it, because each thing in a home has one
+# writer. In a fresh moved home, the maker runs "sealab skill setup" there so
+# the harness can find the skill sealab.
+if [ "$#" -ne 1 ]; then
+	echo "usage: sealab-claude TASK" >&2
+	exit 2
+fi
+if [ -z "$1" ]; then
+	echo "sealab-claude: the task must not be empty" >&2
+	exit 2
+fi
+# The harness reads CLAUDE_CODE_MAX_RETRIES. A value that is no whole number
+# from 0 to 99 with no leading zero is a mistake of the maker, and it ends
+# the task here, with one line, and not in the harness.
+case "${CLAUDE_CODE_MAX_RETRIES-0}" in
+[0-9] | [1-9][0-9]) ;;
+*)
+	echo "sealab-claude: CLAUDE_CODE_MAX_RETRIES must be a whole number from 0 to 99 with no leading zero" >&2
+	exit 2
+	;;
+esac
+if [ -n "${CLAUDE_CONFIG_DIR-}" ]; then
+	set -- -- "$1"
+	mkdir -p -- "$CLAUDE_CONFIG_DIR" || exit 1
+else
+	set -- --no-session-persistence -- "$1"
+fi
+dir=$(mktemp -d) || exit 1
+mkfifo "$dir/events" || exit 1
+claude -p \
+	--model "${ANTHROPIC_MODEL:-claude-sonnet-5-5}" \
+	--append-system-prompt 'You work in a task, a container with no network, of a sealab realm. Before you do anything else, run `sealab skill`, and follow the guide that it prints: it says how to work here. No person reads your questions: decide, act, and end with your answer.' \
+	--dangerously-skip-permissions \
+	--disallowedTools AskUserQuestion,ScheduleWakeup,WebFetch,WebSearch \
+	--strict-mcp-config \
+	--output-format stream-json --verbose \
+	"$@" </dev/null >"$dir/events" &
+harness=$!
+# A signal for the script goes to the harness: the proxy sends it to the
+# script alone.
+for sig in TERM INT HUP QUIT; do
+	trap "kill -$sig $harness 2>/dev/null" "$sig"
+done
+# Each line of the log is one step, with each run of white space or control
+# characters as one space, and at most 200 characters. A line that is not JSON
+# is a step, under the same bound. Only the result event gives standard output.
+jq -rR --unbuffered '
+	def say: gsub("[\\s\\p{Cc}]+"; " ") | .[:200] + "\n" | stderr | empty;
+	. as $line
+	| (fromjson? // $line)
+	| if type != "object" then ($line | say)
+	  elif .type == "assistant" then
+		(.message.content[]?
+		| if .type == "tool_use" then "\(.name): \(first(.input | .. | strings) // (.input | tojson))"
+		  elif .type == "text" then .text
+		  else empty end
+		| say)
+	  elif .type == "result" then (.result | strings)
+	  else empty end' <"$dir/events" &
+filter=$!
+# A trapped signal interrupts wait with a status above 128 while the harness
+# still runs, so wait again until it has ended.
+wait "$harness"
+status=$?
+while kill -0 "$harness" 2>/dev/null; do
+	wait "$harness"
+	status=$?
+done
+wait "$filter"
+rm -rf -- "$dir"
+exit "$status"

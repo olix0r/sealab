@@ -1,0 +1,23 @@
+[Unit]
+Description=sealab Runner: runs each task as a unit of systemd, for the Linker
+
+[Container]
+Image=localhost/sealab:dev
+Network=none
+Exec=runner --socket %t/sealab/runner/runner.sock --realms %t/sealab/realms --output %S/sealab/output
+Volume=%t/sealab/runner:%t/sealab/runner
+Volume=%t/sealab/realms:%t/sealab/realms:ro
+Volume=%S/sealab/output:%S/sealab/output
+Volume=%t/bus:%t/bus
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus
+
+[Service]
+ExecStartPre=/usr/bin/mkdir -p %t/sealab/runner
+ExecStartPre=/usr/bin/mkdir -p -m 0700 %t/sealab/realms
+# What each task printed. %S is the user's state directory, on a disk: on a
+# tmpfs, a task's output would count against the memory limit that binds it.
+ExecStartPre=/usr/bin/mkdir -p -m 0700 %S/sealab/output
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

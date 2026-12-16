@@ -1,0 +1,279 @@
+//go:build cgo
+
+package telemetry
+
+import (
+	"encoding/json"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"sealab/internal/service"
+	"sealab/internal/telemetry/otlp"
+)
+
+// The service reads two things out of an export of traces: the spans of its
+// traces, and the facts of the model calls that the Linker wrote on its spans.
+// Usage sums the calls, and Trace gives the spans.
+
+func object(v any) map[string]any {
+	m, _ := v.(map[string]any)
+	return m
+}
+
+// members returns the objects of the list that a member of v holds.
+func members(v any, member string) []map[string]any {
+	list, _ := object(v)[member].([]any)
+	var out []map[string]any
+	for _, el := range list {
+		if o, ok := el.(map[string]any); ok {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+func text(value map[string]any) string {
+	s, _ := value["stringValue"].(string)
+	return s
+}
+
+// number reads a 64-bit integer of OTLP as JSON, which is a number or the
+// text of one.
+func number(v any) int64 {
+	var s string
+	switch v := v.(type) {
+	case json.Number:
+		s = v.String()
+	case string:
+		s = v
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// A model call's row stays after its export is gone, so each member of it
+// has a bound. maxTokens is the greatest count of one kind in one call. The
+// greatest context of a model is far below it, and 8 million calls at the
+// bound stay below the greatest integer of the store.
+const maxTokens = 1 << 40
+
+// cut returns s, or the longest start of s of whole characters that has at
+// most most bytes.
+func cut(s string, most int) string {
+	if len(s) <= most {
+		return s
+	}
+	s = s[:most]
+	for len(s) > 0 {
+		r, size := utf8.DecodeLastRuneInString(s)
+		if r != utf8.RuneError || size != 1 {
+			break
+		}
+		s = s[:len(s)-1]
+	}
+	return s
+}
+
+// maxSpanName is the most bytes of a span's name that the service keeps. A
+// span's row stays after its export is gone, so each member of it has a
+// bound.
+const maxSpanName = 256
+
+// maxSpanLinks is the most links of one span that the service keeps, the
+// first in their order. A link is how a unit of work names the trace that
+// started it, and a unit names one; a consumer of a batch names one for each
+// message, and a row has a bound.
+const maxSpanLinks = 16
+
+// maxSpanFacts is the most facts of one span that the service keeps, the
+// first in their order. It is the most that a service states for one call.
+const maxSpanFacts = 16
+
+// factOf returns the fact that an attribute states: its key and its value as
+// text, a stringValue as it is and an intValue as its decimal text. It
+// returns false for a pair that the rules of service.ValidFact do not take.
+func factOf(kv map[string]any) (service.Fact, bool) {
+	key, _ := kv["key"].(string)
+	value := object(kv["value"])
+	text, ok := value["stringValue"].(string)
+	if !ok {
+		var s string
+		switch v := value["intValue"].(type) {
+		case json.Number:
+			s = v.String()
+		case string:
+			s = v
+		}
+		n, err := strconv.ParseInt(s, 10, 64)
+		if err != nil {
+			return service.Fact{}, false
+		}
+		text = strconv.FormatInt(n, 10)
+	}
+	return service.Fact{Key: key, Value: text}, service.ValidFact(key, text)
+}
+
+// factsText returns facts as the column facts holds them: for each fact its
+// key, "=" and its value, and "," between two facts. No key and no value
+// holds either sign.
+func factsText(facts []service.Fact) string {
+	parts := make([]string, len(facts))
+	for i, f := range facts {
+		parts[i] = f.Key + "=" + f.Value
+	}
+	return strings.Join(parts, ",")
+}
+
+// factsOf reads the column facts.
+func factsOf(text string) []service.Fact {
+	if text == "" {
+		return nil
+	}
+	var out []service.Fact
+	for _, p := range strings.Split(text, ",") {
+		key, value, _ := strings.Cut(p, "=")
+		out = append(out, service.Fact{Key: key, Value: value})
+	}
+	return out
+}
+
+// tracedSpans returns the spans that the resources of an export of sig hold.
+// The form is the one of OTLP, so every sender of traces has it. at is the
+// start of a span that states none.
+//
+// A span is of a trace when its ids are as OTLP writes them in JSON: 32 and
+// 16 hexadecimal digits, and not all zero. Another span is in no trace, and
+// its export is kept as every export is. A row holds no event of the span,
+// and of a link the ids alone. It holds two kinds of attribute, and the store
+// keeps both for a span of the system's alone, where the Linker wrote them:
+// service.TraceByAttr, of which it keeps one of three words; and the facts of
+// the span, each attribute that service.ValidFact takes, the first
+// maxSpanFacts. With content on, any other attribute is a prompt. The span of
+// a task's life, named otlp.TaskSpanName, has no facts: its attributes are
+// the Linker's own word, not a service's.
+func tracedSpans(sig signal, resources []any, at int64) []tracedSpan {
+	if sig.Name != "traces" {
+		return nil
+	}
+	var out []tracedSpan
+	for _, res := range resources {
+		for _, scope := range members(res, "scopeSpans") {
+			for _, sp := range members(scope, "spans") {
+				t := tracedSpan{start: at}
+				var ok bool
+				if t.traceID, ok = hexID(sp["traceId"], 32); !ok {
+					continue
+				}
+				if t.spanID, ok = hexID(sp["spanId"], 16); !ok {
+					continue
+				}
+				t.parent, _ = hexID(sp["parentSpanId"], 16)
+				for _, l := range members(sp, "links") {
+					if len(t.links) == maxSpanLinks {
+						break
+					}
+					lt, okT := hexID(l["traceId"], 32)
+					ls, okS := hexID(l["spanId"], 16)
+					if okT && okS {
+						t.links = append(t.links, spanLink{traceID: lt, spanID: ls})
+					}
+				}
+				name, _ := sp["name"].(string)
+				t.name = cut(name, maxSpanName)
+				if start := number(sp["startTimeUnixNano"]); start > 0 {
+					t.start = start
+					if end := number(sp["endTimeUnixNano"]); end > start {
+						t.duration = end - start
+					}
+				}
+				switch code := object(sp["status"])["code"].(type) {
+				case json.Number:
+					t.failed = code.String() == "2"
+				case string:
+					t.failed = code == "STATUS_CODE_ERROR"
+				}
+				for _, kv := range members(sp, "attributes") {
+					if kv["key"] == service.TraceByAttr {
+						switch by := text(object(kv["value"])); by {
+						case service.TraceByLinker, service.TraceByClient, service.TraceByMaker:
+							t.traceBy = by
+						}
+						continue
+					}
+					if f, ok := factOf(kv); ok && t.name != otlp.TaskSpanName && len(t.facts) < maxSpanFacts && !slices.ContainsFunc(t.facts, func(g service.Fact) bool { return g.Key == f.Key }) {
+						t.facts = append(t.facts, f)
+					}
+				}
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+// startSpans returns the rows of the records of tasks' starts in the
+// resources of an export of logs: for each log record with the event name
+// otlp.TaskStartedEvent and valid ids, an open span of the name
+// otlp.TaskSpanName, which starts at the record's time, with the parent and
+// the word of its trace that its attributes give. The caller passes the
+// resources of an export of the speaker system alone: a task's record makes
+// no row.
+func startSpans(sig signal, resources []any, at int64) []tracedSpan {
+	if sig.Name != "logs" {
+		return nil
+	}
+	var out []tracedSpan
+	for _, res := range resources {
+		for _, scope := range members(res, "scopeLogs") {
+			for _, rec := range members(scope, "logRecords") {
+				if name, _ := rec["eventName"].(string); name != otlp.TaskStartedEvent {
+					continue
+				}
+				t := tracedSpan{start: at, name: otlp.TaskSpanName, open: true}
+				var ok bool
+				if t.traceID, ok = hexID(rec["traceId"], 32); !ok {
+					continue
+				}
+				if t.spanID, ok = hexID(rec["spanId"], 16); !ok {
+					continue
+				}
+				if start := number(rec["timeUnixNano"]); start > 0 {
+					t.start = start
+				}
+				for _, kv := range members(rec, "attributes") {
+					switch kv["key"] {
+					case otlp.ParentSpanAttr:
+						t.parent, _ = hexID(text(object(kv["value"])), 16)
+					case service.TraceByAttr:
+						switch by := text(object(kv["value"])); by {
+						case service.TraceByLinker, service.TraceByClient, service.TraceByMaker:
+							t.traceBy = by
+						}
+					}
+				}
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+// hexID returns an id of OTLP in lower case, when v is the text of exactly
+// digits hexadecimal digits that are not all zero.
+func hexID(v any, digits int) (string, bool) {
+	s, _ := v.(string)
+	if len(s) != digits || strings.Trim(s, "0") == "" {
+		return "", false
+	}
+	for _, c := range []byte(s) {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return "", false
+		}
+	}
+	return strings.ToLower(s), true
+}

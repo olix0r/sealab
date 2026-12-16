@@ -1,0 +1,589 @@
+# The telemetry service
+
+The telemetry service is a service of the host that takes the Linker's span of each call and the telemetry of a realm's tasks, and answers a reader from what it took.
+One process hosts two services, each with its own name and its own socket: the intake, which takes, and the read service, which answers.
+The intake has the name `sealab.telemetry`, which is the system's: the Linker finds it by that name, and no other service of the host has it.
+The read service has a name of the operator's choice.
+A realm's maker binds each name apart, so a realm that sends does not read unless it also holds the read service's name.
+`docs/notes/observability.md` gives the design that it is a part of.
+
+The operator installs it by hand: "The image and the unit" gives the commands.
+A program in a task reaches the intake through the proxy, which serves the address of OTLP over HTTP in a realm that holds the service (see `docs/reference/agents.md`, "The proxy").
+A test of the Linker sends a task's export to it through a realm's socket, and reads through the Linker as the root and as a task (`internal/linker/telemetry_test.go`).
+`TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker` in `internal/runner` holds the whole path with a real session of Claude Code: the harness, the proxy, the realm's socket, the Linker, the intake, and then `Usage`, `Follow` and `Trace` as the root, and the view `sealab top`.
+It runs a Linker and a Runner of its own, under the names of a test, and it calls a real model, so it runs only when its caller names an image and an inference service:
+
+```
+SEALAB_TEST_TELEMETRY_IMAGE=localhost/sealab-claude:dev \
+SEALAB_TEST_UPSTREAM_SOCKET=$XDG_RUNTIME_DIR/sealab/services/anthropic/service.sock \
+SEALAB_TEST_UPSTREAM_SERVICE=anthropic \
+    go test -run TestAHarnessSendsTelemetry ./internal/runner/
+```
+
+The image and the service in the example are examples: the caller names the image that `docs/reference/install.md`, "Install", builds, and the inference service that the host runs.
+
+The image is a Claude image whose `sealab` is of this tree.
+The socket is the named inference service's own.
+A Linker's socket passes no facts, so `Usage` would give no row.
+The test passes each model call on to that service, and it holds no key.
+`Usage` gives the calls and the tokens that the service states, and no cost.
+With an inference service that has `--insecure-upstream` to the stand-in `demo/provider` and its script `ping.json`, the run costs nothing.
+The test also runs the view at its Linker, on a simulation screen, and reads the task's line there.
+
+Claude Code exports with these variables, which a realm's maker gives in the realm's environment: `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_TRACES_EXPORTER=otlp`, `OTEL_METRICS_EXPORTER=otlp`, `OTEL_LOGS_EXPORTER=otlp` and `OTEL_EXPORTER_OTLP_PROTOCOL=http/json` or `http/protobuf`; its spans need `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1` too.
+With `CLAUDE_CODE_PROPAGATE_TRACEPARENT=1`, the Linker's span of a model call is below Claude Code's own span of that call, and a task that a command of the Bash tool starts is below that tool; without it, both are below the task, beside its turns.
+It then sends to `127.0.0.1:4318`, the default address of an exporter.
+It sends a span for each prompt, each model call and each tool call, a log record for each step, and its counts of tokens and of cost as metrics.
+`OTEL_LOG_USER_PROMPTS=1` adds the text of a prompt, and `OTEL_LOG_TOOL_CONTENT=1` adds what a tool gives.
+`CLAUDE_CODE_OTEL_CONTENT_MAX_LENGTH=4096` cuts each output of a tool at 4,096 characters.
+Set it with the content: outputs that are whole can make an export larger than the service takes, and the service refuses that export whole.
+
+The command is `sealab-svc-telemetry --name SERVICE --socket PATH --state DIR [--read-name SERVICE [--read-socket PATH]] [--forward-socket PATH] [--max-bytes 536870912] [--max-rows-bytes 1073741824]`.
+`--max-bytes` bounds the exports, and `--max-rows-bytes` the rows that the service reads out of them ("The store").
+Without `--read-name` it serves the intake alone.
+With `--read-name` and no `--read-socket`, the read service's socket is where the Linker finds a service of that name: in the directory of the name, beside the directory of `--socket`, under the file name of `--socket`.
+The command ends at its start when that directory is absent, and names it.
+
+## The build
+
+The binary is the one binary of sealab that needs cgo: its store is SQLite, through `github.com/mattn/go-sqlite3`.
+It reads protobuf through `google.golang.org/protobuf` and the packages of `go.opentelemetry.io/proto/otlp` that hold the messages of the data, and no package below `collector/`, which import gRPC: `go list -deps ./cmd/sealab-svc-telemetry` names no package of gRPC.
+`go.mod` requires the three modules, so the module cache of the build context of the image for the work holds them (see `docs/reference/agents.md`, "The image for the work"), and the operator fetches nothing more by hand.
+A binary built with `CGO_ENABLED=0` holds none of the three, as `internal/telemetry` holds no file without cgo.
+It links whole, as every other binary does, so it runs in an image with no C library:
+
+```
+CGO_ENABLED=1 go build -tags 'sqlite_omit_load_extension netgo osusergo' \
+    -ldflags '-linkmode external -extldflags -static' \
+    -o bin/sealab-svc-telemetry ./cmd/sealab-svc-telemetry
+```
+
+The build needs a C compiler and the static C library of the host.
+Each file that needs the store has the build line `//go:build cgo`: the package `internal/telemetry`, the command, and the two tests that start the service, one in `internal/linker` and one in `internal/runner`.
+So with `CGO_ENABLED=0`, `go build ./...`, `go vet ./...` and `go test ./...` pass and leave those files out, and a build of `./cmd/sealab-svc-telemetry` says that the build constraints exclude all its files.
+A host with no C compiler has `CGO_ENABLED=0` by default.
+Every other binary builds with `CGO_ENABLED=0`: the proxy names the protocol from `internal/telemetry/otlp`, which holds no store.
+
+## The image and the unit
+
+The image holds the one binary on `scratch`:
+
+```
+podman build -t localhost/sealab-svc-telemetry:dev -f images/svc-telemetry/Containerfile bin
+```
+
+`sealab host unit` prints the unit, with the read service as the second name and the store as the state:
+
+```
+bin/sealab host unit sealab.telemetry --also telemetry_read \
+    --image localhost/sealab-svc-telemetry:dev --state -- --read-name telemetry_read \
+    > ~/.config/containers/systemd/sealab-svc-sealab.telemetry.container
+systemctl --user daemon-reload && systemctl --user start sealab-svc-sealab.telemetry
+```
+
+The unit gives the program no network, a read-only root and no capability.
+The store is `%S/sealab/services/sealab.telemetry/telemetry.db`, by default below `~/.local/state`.
+The image has no directory for a temporary file: the service tells SQLite to keep in memory what a sort needs.
+A realm sends with `--bind sealab.telemetry`, and a realm reads with `--bind telemetry_read`.
+A Linker of a build that does not know the name `sealab.telemetry` holds a realm whose record binds it, at its restore, as it holds any realm with a name of the system's that it does not give (`docs/realm-contract.md`, "A realm's services").
+`sealab top` on the host needs no bind: the host's socket holds every service.
+
+The second name is the operator's to keep apart.
+A unit's file and its container make its first name the name of one unit, and nothing does that for a second name.
+So the operator gives `--also` a name that no other unit has, as its first name or as its second, and gives the program the same name with `--read-name`.
+`--also` takes `sealab.telemetry` as it takes any service name, so this rule is the one thing that keeps a second unit off the intake's name.
+- The program has one check, at its start: it connects to each of its two sockets, and when a program holds one it ends with a line that names the socket.
+  A socket that a program left behind refuses the connection, and the program takes it.
+- The check does not keep two programs apart on one name. A program that serves with `service.ServeUnix` removes a socket that is in its place when it starts, and removes what is at its socket's path when it stops.
+  So a unit that starts later under the second name takes the socket, and a later stop or restart of either program removes the socket of the other.
+- `--also X` with no `--read-name X` makes a directory `X` that no program serves, and the Linker lists `X` as a service that does not answer.
+  `--read-name Y` with no `--also Y` ends the program at each start, with a line that names the directory that is absent.
+- To remove the service, stop the unit, remove its file, and remove the directory of each of the two names.
+
+The image ran by hand as a container with the flags that Quadlet makes of the unit, on directories of a test: it took exports of Claude Code and answered `Usage` and `Trace`, and its store was whole after a stop.
+No test starts the unit itself.
+`TestTheImageHoldsTheOneBinary` in `cmd/sealab-svc-telemetry` reads the built image, and `TestAUnitOfAProgramThatServesASecondName` and `TestQuadletReadsTheSecondName` in `internal/host` hold the unit.
+
+## The intake
+
+- It states the protocol `opentelemetry.io/otlp/v1`, the constant `telemetry.Protocol`, and serves three endpoints: `Traces`, `Metrics` and `Logs`.
+  Each takes the body of the POST that OTLP over HTTP sends to `/v1/traces`, `/v1/metrics` and `/v1/logs`.
+- It takes OTLP over HTTP as JSON and as protobuf, by the content type: `application/json` or `application/x-protobuf`, no content encoding, and at most 1 MiB of body, the constant `telemetry.MaxExport`, in either form.
+  Any other body gets `invalid_argument`, and is not kept.
+  An export with no resource is taken, and is not kept.
+  The content type is read in any case of its letters and with any parameter; `application/protobuf` is another type, and is refused.
+  A sender sets no compression: that an exporter of an SDK sends none by default is a belief, not checked against each SDK's documents; the exporter `otlphttp` of OpenTelemetry's Collector sends gzip by default, and nobody has checked that against the Collector's source, so a Collector that sends to the intake sets `compression: none`.
+  The answer to an export has its form: `{}` as `application/json`, or no bytes as `application/x-protobuf`, which is the empty response message of OTLP.
+  An error is sealab's JSON error in either form, and not the `Status` message of protobuf that OTLP names; an exporter reads its status.
+- It reads a body of protobuf as the message `TracesData`, `LogsData` or `MetricsData`, which on the wire is the `Export*ServiceRequest` of its signal, and writes it as OTLP's JSON: the members in lowerCamelCase, an enum as its number, an integer of 64 bits as text, and an id in hexadecimal.
+  From there the two forms are one: the same stamp, the same bounds, and the same text in the store, so a reader cannot tell which form a client sent.
+  A member that the bindings do not know is dropped.
+  Protobuf names no signal in its bytes, so the service reads a body as the signal of its endpoint, and an export of another signal is refused only when its bytes do not read.
+  The service walks a body of protobuf before it makes a message of it, and refuses with `invalid_argument` a body with more than 65,536 messages, the constant `telemetry.MaxMessages`, a body that nests messages deeper than 64, and a body with a field of a wire type that the field's kind never has.
+  Each message of the body counts one: a resource, a scope, a span, its status, an event and a link, a log record, a metric and its sum, gauge or histogram, a data point, its buckets and exemplars, an attribute, a value, and a list or a map of values; a member of one message that comes more than once counts each time.
+  An SDK's batch processors send at most 512 records in an export by default, and a span with 30 attributes is about 62 messages.
+  The wire types keep most exports of one signal out of another's endpoint: a log record read as a span has the number of its time where a span has the bytes of its trace id.
+  An export of another signal whose fields happen to fit is read as the signal of the endpoint, as protobuf names no signal in its bytes.
+- A body of protobuf grows as JSON with no space and with its ids in base64, 2.1 times for spans that hold a trace id and a span id alone, 2.3 times with a parent id too, 2.9 times for a span with a name, a link and an attribute, and 9.2 times for spans that hold three small numbers alone, so it can pass `telemetry.MaxExport` and get `invalid_argument` above `telemetry.MaxKept`.
+  The bound is of the JSON with no space, so it is one for every build: protojson puts spaces in its text by a hash of the binary.
+  The kept text has the ids in hexadecimal and the attributes of the stamp, and has the same bound: 21,000 spans of a trace, an id and a parent are 1,953,048 bytes as that JSON and 2,289,187 as kept, so the service refuses them.
+  The stamp drops what a resource holds beside its attributes, such as `entityRefs`, so a body whose JSON is above the bound for that alone is refused, though its kept text would be below it.
+  In memory, the worst body of protobuf that the walk takes costs less than the worst body of JSON of 1 MiB: one export peaks at about 80 MB, and four at once at about 280 MB, against about 100 MB and 350 MB for JSON, measured on one host.
+- It writes two attributes on each resource of an export: `sealab.path`, the realm path of the caller as the Linker states it, and `sealab.speaker`, which is `task` for a path below the root and `system` for the root, and `system` for an export that the Linker states as its own (see "The Linker's spans").
+  It removes each attribute of the prefix `sealab.` that the client wrote on a resource.
+  So the identity of an export is on its resources alone, and is the system's word; a span, a log record or a data point keeps every attribute that the client wrote.
+  An export has at most 1024 resources, the constant `telemetry.MaxResources`: the service counts them before it writes on any, and one with more gets `invalid_argument`.
+  An export that the attributes take above 2 MiB less 4 KiB, the constant `telemetry.MaxKept`, gets `invalid_argument` too.
+- It writes the export again from the tree that it read, and it writes the member of the signal alone, such as `resourceLogs`.
+  A member that a client gave twice then has one value for every later reader, and a number keeps its text.
+  Every other member goes, and a member of another signal makes the service refuse the export with `invalid_argument`: a parser of protobuf's JSON reads `resource_logs` as `resourceLogs`, so a member that the service did not read would carry a resource with a path of the sender's choice.
+  Down to the attributes of a resource it writes the members that OTLP names, and no other: of an element `resource`, the scopes of the signal and `schemaUrl`; of a resource `attributes` and `droppedAttributesCount`; of an attribute `key` and `value`.
+  Go's `encoding/json` reads `Resource`, and `resource` with U+017F in the place of its `s`, as `resource`, so such a member would carry a forged resource to a reader that decodes into a struct.
+  Below a scope the service reads nothing, and everything passes.
+- It reads and keeps 4 exports at one time, and the others wait: the tree of one export takes many times its bytes.
+- It keeps the export in the store, with the model calls that it read out of it, in one transaction.
+  An export that it cannot keep gets `unavailable`.
+- With `--forward-socket`, it sends each kept export to that unix socket too, as a POST of OTLP's own path, with no header of the call.
+  A next receiver that refuses or does not answer within 5 seconds costs the forward alone: the export is kept, and the client gets 200.
+- It answers 200, with the body of the form above.
+
+## The Linker's spans
+
+The Linker sends the telemetry service a span of a call, when the host has the service `sealab.telemetry`.
+It reads the host's directory at each call, as it does for every name: with no directory of that name it makes no span, and when the service starts, the next call has one.
+A realm needs no name for this: each call of a task passes the Linker.
+
+- `sealab.task/Run` and `sealab.task/Spawn` make a span, from every caller: the task that they start has that span above its own.
+  A call of an endpoint of a service of the host makes a span when a realm or a task makes the call.
+  From the host's socket it makes none: the root is the operator and no task, and `sealab top` polls the read service there, so its reads would fill the store that it reads.
+  Every other call of the system's own services makes none, so a view that polls `List` adds nothing, and a call of `sealab.telemetry` makes none, so an export makes no span of itself.
+  A call of the read service from a realm makes a span in that realm's path, as a call of any service of the host does.
+- The span has the ids of the Linker's line of the call: `traceId` and `spanId` are `trace_id` and `span_id`, and `parentSpanId` is `parent_span_id`.
+  A call that brings no trace context is in the trace of its task, below the span of the task's life, so the Linker states the trace of such a span (`docs/realm-contract.md`, "What the Linker does").
+  A harness that sends no `traceparent` on its model calls has those spans beside its own steps in the trace, and not below them.
+  Its name is the host's service and the endpoint, such as `anthropic/Messages`.
+  Its attributes are `sealab.service`, `sealab.host_service`, `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up`, `sealab.bytes_down` and `sealab.trace_by`.
+  It has each fact of the service's trailer `Sealab-Facts`, after those, under the fact's own key: a whole number as an integer, and any other value as a string.
+  A list that breaks a rule is dropped whole, and the span has `sealab.facts_dropped`, true.
+  `docs/notes/observability.md`, "What the Linker carries", gives the form.
+  It has the status of an error when the answer is 500 or above, or when the call was cut.
+- The Linker states a part of the span, and the caller of the call chooses the rest.
+  The Linker's are the path, the service in the name, the start, the duration, the span id, and the status of an error.
+  The caller's are the endpoint in the name, and, with a `traceparent`, the trace and the parent: a call of any well-formed endpoint of a name that the realm holds makes a span.
+  `sealab.trace_by` says who chose the trace that the span is in (`docs/realm-contract.md`, "What the Linker does").
+  `linker`: the Linker started the trace. `client`: a call chose it, with a `traceparent` that names another trace than that of its task. `maker`: a maker chose it, in the `TRACEPARENT` of a task's environment.
+  The word goes down with the trace: a task has the word of the call that started it, so `linker` stands only where no client and no maker above chose the trace.
+  So a task can put a span of the speaker `system` in the trace of another path, below a span of that path: the span has the task's own path, and `client`, and so has each span of a task that such a call starts.
+  The word says nothing of the parent: a call that brings a `traceparent` chooses its parent, also in the trace of its own task, where it keeps the word of that task.
+  So tasks that share a trace, such as a task and the tasks that it started, can each put a span with `linker` below a span of another path in that trace.
+  A span does not say whether its call brought a `traceparent`, so a reader cannot tell a parent that the caller chose from one that the Linker states.
+  A span of a task whose record holds a trace and no word of it has no `sealab.trace_by`.
+  A span with no error is no call that succeeded: an answer below 500, such as a 404, is no error of the span.
+- The export has the path of the caller, and the header `Sealab-Speaker: system`.
+  The telemetry service then writes `sealab.speaker` as `system` on the export, and keeps the span with that speaker.
+  The Linker removes the header `Sealab-Speaker` from every call that it forwards, so no caller of a realm's socket or of the host's socket states it; with another value than `system` the intake answers `invalid_argument`.
+- A call never waits for the telemetry service.
+  The Linker holds at most 256 spans that wait, sends at most 64 in one export, and gives one export 5 seconds.
+  One path of one batch can be two exports, the records of starts and the spans, so a service that hangs holds the sender up to 10 seconds for that path.
+  A span that finds no room, or whose export the service does not take, is dropped, and so is a span that waits when the Linker stops.
+  The Linker writes a line `spans dropped` with their count, at most once a minute, and once more at its stop; the count holds the records of tasks' starts that were dropped.
+  The line of a call is the record of the call, and a span is best effort.
+- No fault of an export ends the Linker: an export that panics is one export that failed, and a panic that is no cut of the relay has a line with its stack, `an export of spans panicked`, at most once a minute.
+  The line keeps its words for an export of the records of starts too.
+
+Every realm that calls a service of the host now writes to the store, with no bind: the Linker's spans are one for each such call.
+Their rows count against `--max-rows-bytes` for all paths together, as the rows of every sender do ("The store").
+Each export of the Linker's is also a row of the exports, which count against `--max-bytes` for all paths together: a realm that calls often makes the service remove the older exports of the other realms sooner.
+The queue of 256 is one for all callers too, so a task that calls faster than the telemetry service takes makes the spans of other realms drop.
+No bound holds what one path fills, and the host does not wait for one (`docs/notes/observability.md`, "Open").
+The Linker's span of a call holds the facts that the service states, and the line of the call does not.
+
+The Linker sends one more span for each task when the task ends: the span of the task's life.
+
+- Its name is `sealab.task`, and it has the path of the task, and not the path of the caller that started the task.
+  So a reader of the task's path reads a span that every span of the task is below.
+- It is in the trace of the task.
+  Its parent is the Linker's span of the `Run` or `Spawn` that started the task, which has the path of the caller.
+  For a task whose environment names a trace context in `TRACEPARENT`, its parent is the span that the maker named.
+- The task's calls with no `traceparent` are below it, and so are the task's programs that read `TRACEPARENT`, whether or not a maker named that variable (see `docs/reference/realms.md`, "A realm's environment").
+  So a task that `Run` starts and a task that `Spawn` starts have one form: the span of the call, then the span of the task's life, then what the task did.
+  With `Run`, the call lasts as long as the task; with `Spawn`, the call's span ends at once and the task goes on.
+- It starts when the Linker accepted the task, and ends when the Linker learned of the end, which can be after the end of a `Run`.
+  A task that ended while no Linker ran has its span when the next Linker starts, with that time as its end.
+- Its attributes are `sealab.task.state`, `process.exit.code` when the Runner gave an exit status, `sealab.task.reason` when there is one, `sealab.task.label` for a task with a label, `sealab.trace_by`, and `error.type` for a span that states an error.
+  `process.exit.code` and `error.type` are the names of OpenTelemetry's conventions; `error.type` is `lost` for a task that the Runner lost, and `failed` for another.
+  The state, the exit status and the reason are those of `Show`: `exited`, `failed`, `stopped` or `removed`, and the reason `lost` for a task that the Runner no longer holds.
+  A task that a `Stop` ended, or that ended with the task that started it, has `stopped` and no exit status: the span is made before the stop lands.
+  A `Remove` of a task that ended states the end that the Runner gives, also when the Linker had not yet learned of it.
+  A task that ran when a removal of its realm, or of the task above it, took it has `removed`.
+  Such a removal does not ask the Runner about each task: a task that ended just before, of whose end the Linker had not learned, has `removed` too.
+- It states an error for a task that failed or that the Runner lost.
+  The exit status does not decide: the Runner gives `failed` for a task that exited with another status than 0, and a task that a stop ended can have the status of its signal, such as 143, with no error.
+  So the span is no span of OpenTelemetry's convention for a command line program, where `error.type` stands for every exit status but 0.
+- A span arrives when it ends, so while the task runs the store holds the record of its start in place of the span of its life: `Trace` gives it as an open span with no duration, and the spans below it have their parent.
+  It is one span of the queue of every span of the Linker's: when the queue is full or the service does not take the export, it is lost, and the spans below it keep its id as their parent.
+  The same holds at a receiver that never gets the Linker's exports, such as a receiver that a task sends its own spans to: the task's spans are below the span of its life, which that receiver never holds, and not below the maker's span of `TRACEPARENT`; the trace id still joins them to the maker's trace.
+- The Linker states the start of the task as one log record of OTLP, which it sends to the endpoint `Logs` when the task has started, and it does not send the span twice (`docs/notes/spans-of-long-work.md`).
+  The record is at the task's path, with the resource and the scope of the Linker's spans, the event name `sealab.task.started`, the time of the span's start, the trace and the id of the span of the task's life, and the attributes `sealab.task.label` for a task with a label, `sealab.trace_by`, and `sealab.parent_span_id` with the parent of the span of the life, which a log record has no member for.
+  So a reader that holds the record and no span knows that the span started and has no stated end: the task can run, or the span was lost; whether the task runs is the answer of `List`.
+  `Follow` gives the record, and the store makes a row of it, an open span, which `Trace` gives (see "The store").
+  The Linker sends the record for each task whose record holds a valid trace and span of its life, when the host has a telemetry service at the start; a held task and a task whose span was not sent can have a record and no span.
+  A task that started while the host had no telemetry service has no record, and a Linker that restores a task states no start of it.
+  A task can send a log record with the same event name and ids at its own path: `sealab.speaker` on the resource, `task` or `system`, tells the two apart.
+  The record goes through the queue of the spans, and is lost as a span is.
+  A task that ends as it starts can have the span of its life sent before the record of its start: the Linker makes the record when the task enters its tasks, and sends it after it frees its lock.
+- These tasks have no such span:
+  - A task whose start did not succeed: the Runner refused it, or what is above it went, or the Linker stopped, during the start. The Linker's span of the `Run` or `Spawn` states the failure.
+    In the second and third case the Runner did start the task, and the Linker served its socket for that time: a program of the task read a `TRACEPARENT` that names the span of the task's life, and a call of the task has a span below it. Those spans name a parent that no row has.
+  - A task whose record holds no valid id of the span. Its calls are below the span of the call that started it.
+  - A task that the Linker holds: the Linker serves it no more and does not learn of its end.
+    The Linker holds a task whose record and the Runner differ on its parent, and at a start a task whose record does not parse, cannot be restored, or names a parent that has no record.
+    A task that runs below a held task or realm is removed, and its span says `removed`.
+  - A task whose end or removal the Linker recorded and then did not send, because the Linker stopped between the two. The record of the end, or of the intent to remove, is the one mark that the span was sent.
+- Two cases give a span that says more than is true or comes twice:
+  - A Linker that stops after it wrote the first record of a task and before the Runner started the task leaves a record alone. The next Linker cannot tell that task from one that the Runner lost, so it states a span with `stopped`, the reason `lost` and an error for a task that never ran.
+  - When the record of an end cannot be written, the Linker sends the span, and the next Linker, which finds no end in the record, sends it again with its own time as the end. The telemetry service keeps one row of a span, the first, and both exports.
+
+The tests of `internal/linker/spans_test.go` and `internal/linker/spans_hold_test.go` hold the span of a call against a stand-in, those of `internal/linker/taskspan_test.go` the span of a task's life, and `TestTheLinkersSpanOfATasksCallIsInItsTrace` holds both against the service.
+
+## The store
+
+The store is the SQLite database `telemetry.db` in `--state`, with the two files that SQLite keeps beside it, each with the mode 0600.
+The file holds the form of its tables as a number, now 8, and the program opens a file of its own form alone.
+No step carries a store over from one form to the next: the program ends at its start with a line that names the file, and the operator moves the three files away.
+It has two layers, with two rules of keeping: the exports, and the rows that the service reads out of them, which are the model calls and the spans.
+
+- **The exports.** Each export is one row, whole, with its path, its signal, the time at which the service took it, and a sequence number.
+  A sequence number is never used twice, also across a start, and it is the cursor of the read service.
+  The service keeps the exports up to `--max-bytes`, the sum of their bytes, and removes the oldest above it.
+  It never removes the newest, so one export above the whole bound is kept alone.
+  The database is larger than the bound by its own overhead and by the second layer.
+- **The model calls.** A model call is one row: its path, its time, the model, the tokens by kind and the trace id.
+  The row has no cost and no request id.
+  The service makes it of the Linker's span of a call, from the facts that the service of the call stated and the Linker wrote on its span (`docs/notes/observability.md`, "The facts of a call", "The vocabularies").
+  A span of the speaker `system` that states `gen_ai.response.model` or one of the four keys `gen_ai.usage.input_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens` and `gen_ai.usage.output_tokens` is one call, when its row of `span` is new: a span that comes twice makes one call.
+  The time of the call is the start of the span.
+  A count is stated when its value is a whole number from 0 to 2^40, and else it is not stated, and its column holds NULL.
+  The input of the row is the stated input less the stated cache read and cache write, and at least 0.
+  A span of the speaker `task`, and a record of a harness such as the event `api_request` of Claude Code, make no call.
+  A model call stays when its export goes; under the bound of the rows it goes.
+- **The spans.** A span is one row: its path, its trace, its id, its parent's id, its name, its start, its duration, whether it states an error, and the ids of the spans that it links to.
+  The service reads it out of an export of traces, in the form of OTLP.
+  A span is in a trace when its ids are 32 and 16 hexadecimal digits that are not all zero, as OTLP writes them in JSON; another span is in no trace.
+  A row holds no event, and of a link the trace and the span alone; a name is cut to 256 bytes.
+  A row holds the facts of a span of the speaker `system`, as `key=value` pairs: each attribute whose key and value follow the rules of the facts of a call (`service.ValidFact`), the first 16 in the span's order.
+  An attribute that breaks a rule is no fact, and a row holds no other attribute.
+  The span of a task's life has no facts: its `process.exit.code` and `error.type` are the Linker's word, and not a service's.
+  A row keeps the first 16 links whose ids are 32 and 16 hexadecimal digits that are not all zero; a link with other ids is dropped and does not count, and the links after the sixteenth are dropped, with no count and no mark in `Trace`.
+  A link is how a unit of work of a long task names the trace of its task (`docs/notes/spans-of-long-work.md`).
+  A span has an identity, its trace, its id, its path and its speaker: an export that comes twice gives each span once, and the first export is the row.
+  One row is not the first export: the open row of the record of a task's start.
+  The service makes it of a log record with the event name `sealab.task.started` and valid ids from the speaker `system` alone: a span named `sealab.task`, which starts at the record's time, with the parent of `sealab.parent_span_id` and the word of `sealab.trace_by`, no duration and no error.
+  The span with the same identity takes the place of an open row when it comes, with its end, and so is the row; an open row that comes after its span makes nothing.
+  A task's record makes no row, and the speaker in the identity keeps a task's span off the system's open row.
+  A row stays open for good when its span never comes: the Linker dropped it, or stopped before it sent it; `List` says whether the task runs.
+  The row keeps its place in the order of `Trace` when the span takes it, because the Linker's span starts at the time of the record; a span that starts at another time moves the row, and a reader of `Trace` in parts whose cursor is past one of its two places sees it twice or not at all.
+  A span stays when its export goes; under the bound of the rows it goes.
+  A million spans with a name of 26 bytes and no link take 263 MiB of the database, with its two indexes; a row can hold up to 799 bytes of links more.
+- **The bound of the rows.** The model calls and the spans have one bound for the whole store, `--max-rows-bytes`, 1 GiB by default (`internal/telemetry/rows.go`).
+  The size of a row is the bytes of its text, counted once for the table and once for each index that holds it, and an overhead of 100 bytes for its numbers and its places in the indexes.
+  So it is near the bytes that the row takes in the file: in a new store, within a tenth for a span and a model call of a short path and of a path of 145 bytes, the deepest that a realm path reaches; after rounds of trim and insert, a span of ids alone at a path of 145 bytes takes about 11.5 % more than it counts.
+  The table `arrival`, one entry for each export with rows, is outside the count: about 21 bytes for each export.
+  Above the bound, the rows of the exports that the service took first go, in the order of the sequence numbers, whatever their paths, kinds and the times that their senders state.
+  A trim takes the rows of whole exports, down to the bound, in the transaction of the export that brings the rows above it; it never takes the rows of that export, so one export above the whole bound is kept alone.
+  So each export above the bound frees about what it brings, and its work does not grow with the count of paths.
+  An operator who lowers `--max-rows-bytes` makes the next export remove the whole excess in one transaction, in the time of that export's call; when the call ends first, the export fails and the next one tries again.
+  The most rows that one export makes are about 27,900 spans of ids alone, in one export of protobuf from a path of 145 bytes: 18.7 MB of rows.
+  Into a store at a bound of 64 MiB that held about 560,000 exports of one model call each, the smallest rows, such an export held the writer under 1 s on one host, with a trim that took about 156,000 exports.
+  The intake, with its read and its stamp, took under 1 s (`TestMeasureTheWorstExport`, which runs with `SEALAB_MEASURE=1`).
+  A store at the default bound of 1 GiB is not measured.
+  The service stamps up to 4 exports at once, so an export can wait for the writer behind 3 such exports, up to about 3 s on that host.
+  An open row is a row as another and goes with the rows of its export; the span that takes its place moves it to the span's export.
+  When the open row of a task that runs goes, `Trace` lacks the span of the task's life until it comes with its end, and the task's spans name a parent that the answer does not hold.
+  `Usage` and `Trace` say in `rows_after` the time, by the service's clock, of the latest export whose rows went: a row of an export that the service took up to it can be gone.
+  The time is the service's when it took the export, before the export waits for its turn to be stamped, so an export of an earlier time can arrive after one whose rows went, and stay.
+  The bound gives up two things: `Usage` no longer counts the calls of the exports that went, and a loud sender shortens that window for every path.
+
+A kill of the service loses no export that it answered.
+The service syncs at a checkpoint and not at each commit, so a loss of power can lose the last exports.
+
+An operator on the host reads the database while the service runs, with `sqlite3 -readonly DIR/telemetry.db`, and with SQLite's JSON functions over the column `body` of the table `export`.
+That is a way to debug, and no interface: the tables change with no notice.
+
+## The read service
+
+The read service states the protocol `sealab.olix0r.net/telemetry/v1`, the constant `telemetry.ReadProtocol`, and serves three endpoints.
+A caller reads its own path and what is below it, and nothing else.
+A path in a question and in an answer is below the caller's own: `/` is the caller, and `/k3v9x2ma` is the caller's realm or task of that id.
+So a caller learns no id above itself, and the root reads each path from the root.
+A task's own path has nothing below it: a realm that a task makes is below the task's realm.
+So a task that holds the name reads what it sent itself, and the root is the one reader of a whole tree.
+`sealab service call` on the host reads as the root, as the examples below do.
+`invalid_argument` has the causes that `sealab service describe telemetry_read/ENDPOINT` lists.
+
+- **`Usage`** returns what a path and the paths below it spent on model calls.
+  Its input has `path`, `since`, `until` and `after`, each optional; `since` and `until` are instants in RFC 3339, and `until` is the first instant after the window.
+  Its answer has `rows`, one for each path and model in that order, with `calls`, `uncounted_calls`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `first` and `last`; and `cursor`, which says up to where the service counted.
+  An answer holds at most 1000 rows; one with more to give has `more`, and the call with the same input and that value as `after` gives the next.
+  Each part counts the calls up to the cursor of the first part, and gives that cursor, whatever the service took between the parts.
+  A part lacks the calls whose rows went under the bound of the rows after the first part, so the parts sum one state of the store only when no row went between them; each part gives `rows_after`, and a later one then gives a later time.
+  The answer has `rows_after` when rows went: the time, by the service's clock, of the latest export whose rows went; a call of an export that the service took up to it can be gone ("The store").
+  `Usage` sums the model calls of the Linker's spans alone and gives no cost.
+  `uncounted_calls` holds the calls of a row that state no count of the input or of the output, and `calls` holds them too; the cache kinds are not in it, because Anthropic states null for a cache and llama.cpp states no cache write.
+  A count of tokens above 2^40 in one call is no count, and a sum that is above the greatest 64-bit integer stays at it.
+  A sum above 2^53 is near and not exact: the service adds the counts as numbers with a fraction.
+  ```
+  sealab service call telemetry_read/Usage '{"since":"2026-12-14T00:00:00Z"}'
+  ```
+- **`Trace`** returns the spans of one trace that the caller can read.
+  Its input has `trace_id`, 32 hexadecimal digits, and `path` and `cursor`, each optional.
+  Its answer has `spans`, in the order of their starts, each with `speaker`, `path`, `span_id`, `parent_span_id`, `name`, `start`, `duration_ns`, `error`, `trace_by`, `facts`, `links` and `open`.
+  Each member but `speaker`, `path`, `span_id`, `name`, `start` and `duration_ns` is absent when it is empty.
+  `open` is true for the row of the record of a task's start: the span of the task's life before its end comes, with `duration_ns` 0 (see "The store").
+  The answer has `rows_after` when rows went under the bound of the rows: the time of the latest export whose rows went; a span of an export that the service took up to it can be gone, and a span that came twice goes with its first export.
+  `facts` is on a span of the speaker `system` alone, and holds the facts that the service of the call stated, as the Linker wrote them on its span; it is absent for a span of the speaker `task`, for the span of a task's life, and for a span with none.
+  `links` holds `trace_id` and `span_id` of each span that the span links to, as its sender chose them, and is absent for a span that names none.
+  `Trace` does not give the spans that link to a trace: a reader finds the units of work of a long task by their path, with `Follow`.
+  `trace_by` is on a span of the speaker `system` alone, and says who chose the trace of the span: `linker`, `client` or `maker` (see "The Linker's spans").
+  The service keeps the word from an export of the speaker `system` alone, so a task that states it on a span of its own states nothing; at the root, a caller of the host's socket is of that speaker and can state it.
+  `speaker` says who stated the span: `task` for a span that a program of the path sent, and `system` for a span that the Linker stated of a call that the path made.
+  A span of the speaker `system` is the system's word in a part alone: "The Linker's spans" says which fields the caller of the call chose.
+  At the root of the host, a caller of the host's socket states the speaker `system` too.
+  A trace of which the caller can read no span gives an empty list, as a trace that the service does not know does.
+  A sender chooses the ids of its spans, so two paths can state one `span_id` in one trace, and so can a task and the system in one path, and an answer then holds each: a span is one by its path, its speaker and its id together.
+  A reader that builds a tree keys a span by the three, and takes a parent in another path as the sender's word.
+  An answer holds at most 1000 spans; one with more to give has `cursor`, and the call with that cursor gives the next.
+  One part of a trace of 200,000 spans, in a store of a million, took 1 ms.
+  A part reads the spans of the trace in their order and passes each one of a path that the caller cannot read, so a part costs the spans that it passes too: a sender of many spans in a trace still slows a reader of that trace who can read few of them.
+  The trace of a task is the trace of the call that started it, or the trace that the task's own `env` or its realm's environment names in `TRACEPARENT`, and `sealab task show` prints its id.
+  A span with the name `sealab.task`, of the speaker `system`, is the span of a task's life: it is there open from the Linker's record of the task's start, and the span with its end takes its place when the task ends ("The Linker's spans").
+  The trace holds the spans of the session, the Linker's span of each call of the task that brought no trace context of its own, and the same of each task that the task started with such a call:
+  ```
+  sealab service call telemetry_read/Trace '{"trace_id":"cdf9b9efdaedd503b946077fc4b15db7"}'
+  ```
+  The top span of a session names the Linker's span of the `Spawn` or the `Run` as its parent, and the answer holds that span, with the speaker `system`, when the caller can read the path of the caller of that call (see "The Linker's spans").
+- **`Follow`** gives each export after a cursor, as it comes, until the caller ends the call.
+  Its body is a JSON object with `path`, `signals`, a list of `traces`, `metrics` and `logs`, and `cursor`, each optional.
+  With no cursor it starts with the oldest export that the service keeps.
+  With the cursor of `Usage`, a reader gets each export that the sums do not hold.
+  The answer is a stream of JSON objects, one to a line, with the content type `application/x-ndjson`.
+  A line has at most 2 MiB.
+  - A line with `export` is one export: the export whole, `path`, `signal`, `at`, the time at which the service took it, and `cursor`, which continues after the line.
+    Below its resources an export is as its sender wrote it: a span that a task sent can hold the attribute `sealab.trace_by`, which is the Linker's word only in an export whose resource has `sealab.speaker` as `system`.
+  - A line with `gone` alone says that exports of the caller's path are no longer kept, at the place in the stream where they were: after the cursor, or between two exports that the stream gives.
+    One run of lost exports is one line, and the line says no count.
+    A reader with no cursor has no such line for the exports that went before its first read.
+    The line counts the exports of every signal of the path, whatever `signals` asks, so a reader of one signal can read a `gone` line when only exports of another signal went.
+    The loss of another path's exports makes no such line.
+    The cursors themselves count the exports of the whole host (`docs/notes/observability.md`, "Open").
+  - An empty object says that the call lives. It comes each minute when nothing else does.
+  - A line with `error` ends the answer.
+
+## The record
+
+The service writes one line for each call on standard error: `realm`, the caller's path, `signal`, `status`, `records`, the count of the spans, the log records or the data points of the export, `bytes_up`, `duration` and `error`.
+With `--forward-socket` it has `forwarded`, the status of the next receiver or 0, and `forward_error`.
+It has `trace_id` and `parent_span_id` when the call arrived with one valid `traceparent`, as the line of the inference service has.
+A call of the read service has no line of the service's own.
+The Linker's line `call` of a call through a realm's socket holds who read (`internal/linker/realm.go`).
+A read that fails at the store has one line, `usage`, `trace` or `follow`, with the error.
+
+## What the service does not do
+
+- It answers no question but the three of the read service: it has no query language.
+- It keeps both exports that a client sent twice, and counts a span that comes twice as one call.
+- It bounds no realm: it has no bound on calls at once, on the calls of one realm, or on what one realm fills of the exports.
+- It has no bound of the rows for each path: one bound holds the rows of all paths, so a loud sender pushes out the rows of every other path, and `Usage` then forgets their calls (`docs/notes/observability.md`, "Open").
+  It keeps no sum of the calls whose rows went.
+  A row has a bound: a fact's value has at most 128 bytes, and a span's name 256.
+- It does not shrink the database's file when exports go: it uses the room again.
+- It takes no gRPC and no compressed body.
+- It does not wait less than the next receiver takes: a call of a task waits for the forward, up to 5 seconds.
+- It holds no export in memory for a next receiver that is down, and sends none again.
+- It states no name of a realm and no label of a task: the path holds ids.
+
+## The view of a host
+
+`sealab top` fills the terminal with a view of the socket, until `q` or Ctrl-C.
+The view is the tree of realms and tasks, with the state, the processor, the processor time, the memory, the model calls, the tokens and the model of each line, read each 2 seconds.
+MODEL names the model of a line's calls, as the service of the call names it, or counts the models when there are more than one.
+A realm's line shows the realm as a whole: the figures of its slice include every task and realm below it.
+A line of a task sums the memory, the processor and the time of the task with those of the tasks below it, and shows the task's own calls, tokens and models.
+The tree takes the whole screen above the line of status.
+The tree and each view have the terminal's own colors, and the selected line has them reversed.
+It shows no stream: the stream of a line is in the view of that line (see "The view of a task" and "The view of a realm and of the host").
+The tree leaves out the tasks that ended, except the selected one and each one with a task below it that has not ended.
+The calls of a realm and of `TOTAL` still hold the calls of the tasks that it leaves out.
+`e` shows them and hides them again, and `/` searches them too.
+It reads the host and changes nothing.
+With two read services, the view reads the one whose name sorts first among those that answer.
+Enter, `o` and a double click on the line of a task, of a realm and of `TOTAL` open the view of that line: the view of a task, the view of a realm, and the view of the host.
+In each of those views, `o` on a span opens the view of its trace (see "The view of a trace").
+Tab does nothing.
+
+```
+$ sealab top
+$ sealab help top
+```
+
+It needs a terminal on standard input and standard output, and it opens `/dev/tty`.
+Without a terminal, or with one that does not start, it ends with one line on standard error, the code `unavailable` and the status 1.
+`q`, Ctrl-C, SIGINT, SIGTERM and SIGHUP each end it with the status 0, and restore the terminal.
+
+The tree reads `List` of `sealab.realm` and `List` of `sealab.task` with `usage`, and `Usage` of the read service.
+The tree starts no `Follow`: a view reads `Follow` of the read service.
+A `Follow` that ends starts again by itself after a wait of 1 to 30 seconds, and the line below the stream of a view says when.
+On the host's socket each line has its calls and its stream.
+At a task's socket, the read service gives the task its own path alone: the task's own line, the first line under `TOTAL`, has its calls and its stream, and no other line has either.
+`TOTAL`, under the head, sums every line, the hidden ones too, and stays in sight when the tree scrolls.
+A realm's line keeps the calls of what ran below it after its removal.
+With no read service, the tree has no calls, and a view has no stream.
+
+A span holds what its sender wrote, so the view bounds each text and keeps it on its line.
+Each control character, the newline too, and each character of Unicode's class Cf becomes `?` on one line: that holds the characters that change the direction and those of no width, ZWJ and ZWNJ too, so an emoji of several characters shows a `?`.
+Each `[` is followed by U+034F, which has no width, so the screen's library reads no style tag in the text; text copied from the screen holds it.
+`docs/notes/top-view.md` gives the bounds, and the rest of what the view shows.
+
+## The view of a task
+
+`sealab view task TASK` fills the terminal with a view of one task, until `q`, Ctrl-C, SIGINT, SIGTERM or SIGHUP, and ends with the status 0.
+TASK is an id or a label, with `--realm` as the verbs of `task` take it, and a task that does not exist is refused before the screen starts, as `sealab task show` refuses it.
+The upper part is the task's id, label, realm, image, state with its exit status or reason, time, memory and processor time, as `Show` of `sealab.task` gives them.
+The lower part is the stream of the task's spans, the stream of the path of the task's line in `sealab top`.
+Enter and a double click on a span show its detail in the stream's place, and the same bounds hold on a sender's text.
+In the detail, Left shows the span above in the stream, which came before, and Right the span below, which came after; each passes a line that is no span, and does nothing at the first and at the last span.
+The title of the detail says where the span is, such as ` span 12 of 340: Left and Right go to the next, Esc goes back `.
+While the detail shows, the detail stays on its span as spans come and old ones leave the head of the stream.
+When its span has left the stream, Left does nothing and Right shows the first span.
+Esc gives the stream back with that span selected, when it is still there.
+The text of the detail wraps.
+A double click selects its line when that line is not the selected one, and opens nothing.
+`o` on a span of the stream, and `o` in the detail of a span, open the view of that span's trace with that span selected: in a new pane of Rex, which runs `sealab view trace TRACE --span SPAN`, and with no Rex in place of the view, where Esc gives the view back.
+On a line that is no span, and on a span whose ids are not 32 and 16 hexadecimal digits, `o` opens nothing, and the line of status says why.
+When the screen has fewer than 24 rows, the upper part is one line with no border: the id, the label, the state with its exit status, the time, the memory and the processor time, in this order, so that a narrow pane cuts the last ones.
+A removal and a read that failed show on that line first after the id.
+The upper part changes with the size of the pane while the view runs.
+The view reads the lists once, to find the task's path, and then `Show` of the task each 2 seconds.
+It reads `Show` no more when the task has ended, and the stream goes on.
+When `Show` answers `not_found`, the view keeps what it shows, says that the task is removed, and reads `Show` no more.
+At a task's socket, and with no read service, the stream says why the view has no stream.
+Without a terminal it ends with the code `unavailable` and the status 1.
+
+```
+$ sealab view task --realm team helper
+```
+
+`--open WHERE` opens the view in a new pane of Rex, a terminal multiplexer, prints the id of the new pane alone on standard output, and ends with the status 0.
+WHERE is `right`, `below` or `tab`.
+It needs no terminal, and it finds the task first, so a wrong TASK opens no pane.
+With `--json` it prints `{"pane":"ID"}`; `--json` without `--open` is a misuse.
+Rex is here when the variable `REX_BLOCK` is set and not empty and a program `rex` is on the path.
+Otherwise `--open` fails with the code `unavailable` and the status 1, and so does a `rex` that fails: the message holds the first line that `rex` wrote on standard error.
+The command that runs is `rex split -s $REX_BLOCK -b $REX_BLOCK --split=right --focus=false --json --label 'task ID' --env SEALAB_SOCKET=SOCKET -- PROGRAM view task ID`, or for `tab` `rex run -s $REX_BLOCK --focus=false --json --label 'task ID' --env SEALAB_SOCKET=SOCKET -- PROGRAM view task ID`.
+It is a list of arguments with no shell.
+ID is the task's id and never its label, SOCKET is the absolute path of the socket that this process reads, and PROGRAM is the absolute path of this program.
+
+In `sealab top`, Enter, `o` and a double click on the line of a task, of a realm and of `TOTAL` open the view of that line.
+On the line `removed`, and on each line that has no stream, they open nothing, and the line of status says that the line has no stream.
+At a task's socket the task's own line opens its view, and no other line does.
+In Rex the view opens in a new pane and the focus stays on the tree.
+The first pane opens below the pane of `sealab top`, and each later one below the newest pane that this run opened and that still exists.
+A second open of the same view gives the focus to the pane that it has, and opens a new pane when that pane is gone.
+`rex` ends with the status 3 for a pane that is gone, and any other failure shows in the line of status.
+Each call of `rex` runs off the screen, one at a time, and ends after 5 seconds.
+With no Rex, the view takes the whole screen in place of the tree, and Esc gives the tree back.
+A view that opens another view, as a view of a task opens a trace, does the same: in Rex a new pane, and with no Rex the whole screen, and Esc gives the view before back, as it was, however deep the views go.
+All views share this code: the rules of Rex above hold for each view that opens another.
+A double click on the tree selects its line when that line is not the selected one, and opens nothing.
+
+## The view of a realm and of the host
+
+`sealab view realm [REALM]` has the form of `sealab view task`: the same keys, the same end, the same refusal before the screen starts, `--open WHERE` and `--json`.
+REALM is a name or an id, as `sealab realm show` takes it, and a realm that does not exist is refused before the screen starts.
+The upper part is the realm's name, id, limits, memory and processor time, as `Show` of `sealab.realm` with `usage` gives them.
+The lower part is the stream of the spans of the realm's path and below, the stream of the realm's line in `sealab top`, with the task or the realm of each span in WHERE.
+The view reads `Show` of the realm and the lists each 2 seconds, so a task that starts below the realm shows by its label.
+When `Show` answers `not_found`, the view keeps what it shows, says that the realm is removed, and reads `Show` and the lists no more, and the stream goes on.
+With no REALM, on the host's socket, the view is the view of the host: the stream of the path `/`, which is the stream of `TOTAL`, and an upper part with the word `host` and the memory and the processor time of `TOTAL`.
+At a task's socket it needs REALM, and without it is a misuse.
+
+```
+$ sealab view realm team
+$ sealab view realm --open below
+```
+
+The pane of Rex runs `PROGRAM view realm ID` with the label `realm ID`, or for the host `PROGRAM view realm` with the label `host`.
+ID is the realm's id and never its name.
+
+## The view of a trace
+
+`sealab view trace TRACE` has the form of `sealab view task`: the same end, the same refusal before the screen starts, `--open WHERE` and `--json`.
+TRACE is 32 hexadecimal digits, not all zeros, as `sealab task show` prints it; any other text is a misuse.
+`--span SPAN`, 16 hexadecimal digits, not all zeros, starts with the first span of that id selected and the lines above it unfolded; when the trace holds no such span, the view starts as without it, and the line of status says so.
+A trace of which the caller can read no span fails with the code `not_found` and the status 1, before the screen starts and with `--open` too.
+With no read service at the socket it fails with `unavailable`.
+The pane of Rex runs `PROGRAM view trace TRACE`, with `--span SPAN` when there is one, and has the label `trace` and the first 8 digits of TRACE.
+
+```
+sealab.task/Spawn                   0.2s       |█                                 |
+  sealab.task driver-earlyanswer 1951.2s       |██████████████████████████████████| +105
+    sealab.task worker           1076.5s       |███████████████████               | +283
+    sealab.task reviewer          445.8s       |                   ████████       | +156
+    sealab.task repair             70.8s error |                           █      | +30
+```
+
+The view is the tree of the spans of one trace, which `Trace` of the read service gives, across tasks.
+A line has the name, indented by its place on the screen, the duration, a mark for an error, the bar, and `+N`.
+The bar is the time of the span within the time of the trace, from the start of its first span to the end of its last, and at least one cell wide.
+An open span, and a trace that holds one, reach to now.
+The duration of an open span is `open`.
+
+**The first picture is folded.**
+A fold never hides a task: below a folded line stand the nearest spans below it that are the span of a task's life, each folded in its turn.
+The span of a task's life has the name `sealab.task` and the speaker `system`.
+So a trace of a team opens with its tasks alone.
+Right unfolds a line: its own children show, each folded.
+On a line with nothing to unfold it does nothing.
+Left folds an unfolded line, and on a folded one goes to the line above it on the screen.
+`+N` counts the spans that the fold of the line hides: the spans below it that show on no line, but not the spans below a task's life that stands below it, which the fold of that task's line hides.
+A line that hides none has no `+N`.
+An error of a span that a fold hides shows on the folded line as `(err)`; the line's own error is `error`.
+The span of a task's life has after its name the label of the task, or its id when it has none, and a removed task has its id.
+A span with the attribute `gen_ai.tool.name` has that value after its name.
+Each of these is a sender's text, and the view bounds it and keeps it on its line.
+A narrow pane drops the bar first, then `+N`, then the mark of an error, and cuts the name last; the duration stays.
+The title holds the id of the trace, and the line of status the count of its spans, the keys, and the last read that failed.
+
+**A sender chooses the ids of its spans**, so the tree trusts none.
+A span is one by its path, its speaker and its id together.
+Its parent is the span of the parent's id in its own path, the span of its own speaker first, and else the first span of that id in another path.
+A span that is its own parent, and spans that name each other in a ring, have no parent at the break: the span that came first stands at the left edge, and each span shows once.
+A span whose parent the trace does not hold stands below the open or ended span of the life of its own task, when the trace holds it, and else at the left edge.
+A tool arrives before the turn that holds it, because a span is sent when it ends: it moves below its turn when the turn comes, and the selection stays on it, with the lines above it unfolded.
+In the same way, a task that a call of `Run` started stands at the left edge until that call ends, and then below the task that made the call.
+Children are in the order of their starts.
+The view holds at most 10,000 spans and says so when the trace has more.
+It reads each part of the answer of `Trace` by its `cursor`.
+
+**The detail.**
+Enter and a double click show the detail of a span in the place of the tree, with the keys and the bounds of the detail of a stream: Left and Right show the span of the line above and of the line below, the title counts them, and Esc gives the tree back with that span selected.
+`Trace` gives no attributes.
+They come from `Follow` of the signal `traces`, of the path of a task, when a line of that task unfolds or its detail opens, and never before.
+A span of the export is the span of the trace by its path, its speaker, which is `system` when the export's resource has `sealab.speaker` as `system`, and its id.
+The view never calls `Follow` for the path of a realm or for `/`: that stream holds every task below, and the store can hold gigabytes.
+A span at such a path has the detail that `Trace` gives: its name, path, ids, times, error, facts and links.
+A span that no export of its task holds any more has the same detail, and a line that says that the store no longer holds its attributes.
+A `Follow` of a task that has ended ends when each span of that path that the tree holds has its attributes, or at the first line that says that the call lives.
+A `Follow` of a task that runs goes on, and starts again after a cut as in the stream.
+At most 8 `Follow` calls run at once; the others wait.
+
+**A trace that grows.**
+While a span of the trace is open, the view reads `Trace` and the lists each 2 seconds, so a task that starts shows with its label.
+When none is open, it reads no more.
+The selection, each fold and the scroll stay across a read, and a detail stays on its span.
+
+**What opens what.**
+`o` on the line of a task opens the view of that task, in a new pane of Rex or in place of the trace.
+On another line `o` opens nothing, and the line of status says why.
+The rules of "The view of a task" hold: in Rex the first pane opens below the pane of this view and each later one below the newest pane that this run opened and that still exists, a second open of the same view gives its pane the focus, one call of `rex` runs at a time, and a failure shows in the line of status.
+Only ids go into a command and into the label of a pane, and only after their form is checked: 32 and 16 hexadecimal digits for a trace and a span.

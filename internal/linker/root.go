@@ -1,0 +1,524 @@
+package linker
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+
+	"sealab/internal/host"
+	"sealab/internal/service"
+)
+
+// about is the prose of GET /. Its reader knows HTTP and nothing else.
+const about = `This socket serves one realm: a list of services, which its maker can change. ` +
+	`GET / gives this answer. In it, "services" holds the description of each service that the realm holds, sorted by name. ` +
+	`On the socket of a task, "realm" says where the caller is: the name of the caller's realm, the id of the caller's task, the limits that bind the caller, and the names of the volumes that the caller's realm owns. ` +
+	`GET /<service> gives the description of one service. ` +
+	`A description lists the service's endpoints. Each endpoint has a name and prose. An endpoint with schemas also has an inputSchema for the body of a call, an outputSchema for the answer, and examples. ` +
+	`A call of an endpoint with schemas is POST /<service>/<endpoint> with one JSON object as the body, of at most 1 MiB. An empty body means {}. ` +
+	`For example: curl --unix-socket <this socket> -d '{}' http://sealab/<service>/<endpoint>. ` +
+	`A call that succeeds answers status 200 with a JSON object. ` +
+	`An endpoint without schemas carries another format, which its prose names: its body, its answer and its errors are that format's, and it is called with tooling that speaks that format. Its body and its answer can be streams of any length. ` +
+	`An error of this socket is a JSON object with a "code" and a "message", and the message says what is wrong. ` +
+	`The codes are: invalid_argument (400), the request is malformed, such as a body that does not fit inputSchema or a method other than GET and POST; ` +
+	`not_found (404), the realm holds no such service, or the service has no such endpoint or object; ` +
+	`already_exists (409), the object that the call would make exists; ` +
+	`internal (500), the service failed; ` +
+	`unavailable (503), the service cannot be reached now. ` +
+	`A service that this realm does not hold answers not_found, exactly as one that does not exist. ` +
+	`An entry of "services" that has an "error" in place of a description is a service that the realm holds whose description could not be read. Ask GET / again later. ` +
+	`"volumes", apart from the services, holds the realm's volumes: each a directory on the host's disk that the realm has under "name", and that each task of the realm has at "path", which is /vol/NAME, read-write, or read-only when "mode" is ro. On the host's socket, it holds each source of a volume that the host offers. ` +
+	`"images", apart from the services, holds the realm's images, sorted by "image": each a word that a task of the realm gives to Run or Spawn, with the "source" that it leads to. The host's socket has none.`
+
+const (
+	// maxDescription bounds a description that GET / accepts from a
+	// service. A description of a few endpoints is a few KiB.
+	maxDescription = 256 << 10
+	// describeTimeout bounds the wait for all the descriptions of GET /.
+	describeTimeout = 5 * time.Second
+	// maxDescribing bounds the answers to GET / that one realm builds at
+	// once. Each holds a description of each held service, of up to
+	// maxDescription bytes, until the client has read it.
+	maxDescribing = 4
+)
+
+// serveRoot answers GET / as docs/realm-contract.md, "Requests", defines it.
+//
+// It asks each service that the realm's names reach now for its description
+// through the realm's own handler for it, and asks no other service. It builds
+// the answer for each request, so that a service that comes back is seen at
+// once.
+//
+// It holds one of the realm's maxDescribing places from the first fetch until
+// the client has the answer and every fetch has ended. A GET / that finds no
+// place within describeTimeout answers unavailable.
+func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), m.describeTimeout)
+	defer cancel()
+	var fetches sync.WaitGroup
+	if !m.place(ctx) {
+		writeError(w, http.StatusServiceUnavailable, service.Unavailable, "the realm is answering other requests for descriptions")
+		return
+	}
+	defer m.free(&fetches)
+	names, images, err := m.holds()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, service.Unavailable, err.Error())
+		return
+	}
+	entries := make([]json.RawMessage, len(names))
+	for i, d := range m.describeAll(ctx, r.Context(), &fetches, names) {
+		entries[i] = d.entry
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	// about shows paths such as /<service>, and a client reads them as
+	// sent.
+	enc.SetEscapeHTML(false)
+	var self *selfInfo
+	if m.self != nil {
+		s := m.self()
+		self = &s
+	}
+	var volumes []volumeEntry
+	if m.volumes != nil {
+		if volumes, err = m.volumes(ctx); err != nil {
+			writeError(w, http.StatusServiceUnavailable, service.Unavailable, "the host's volumes cannot be listed now")
+			return
+		}
+	}
+	if err := enc.Encode(struct {
+		About    string            `json:"about"`
+		Realm    *selfInfo         `json:"realm,omitempty"`
+		Services []json.RawMessage `json:"services"`
+		Volumes  []volumeEntry     `json:"volumes,omitempty"`
+		Images   []imageEntry      `json:"images,omitempty"`
+	}{about, self, entries, volumes, images}); err != nil {
+		writeError(w, http.StatusInternalServerError, service.Internal, "the realm cannot be described")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(buf.Bytes())
+}
+
+// serveDescription answers GET /<name> for a held name with the entry that
+// GET / gives it: the service's own description, checked, with the name that
+// the realm asked for and the protocol that it states. A description that cannot
+// be read, or that fails the check, answers unavailable with the reason that
+// the entry of GET / gives. It holds one of the realm's places, as GET / does.
+func (m *Realm) serveDescription(w http.ResponseWriter, r *http.Request, name string) {
+	ctx, cancel := context.WithTimeout(r.Context(), m.describeTimeout)
+	defer cancel()
+	var fetches sync.WaitGroup
+	if !m.place(ctx) {
+		writeError(w, http.StatusServiceUnavailable, service.Unavailable, "the realm is answering other requests for descriptions")
+		return
+	}
+	defer m.free(&fetches)
+	d := m.describeAll(ctx, r.Context(), &fetches, []string{name})[0]
+	if d.failure != "" {
+		writeError(w, http.StatusServiceUnavailable, service.Unavailable, d.failure)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(append(d.entry, '\n'))
+}
+
+// describeAll returns the entry of each name, in order. It fetches the
+// description of each service that the names reach once, however many names
+// reach it, from fetches that run at once, each counted in fetches; each name
+// then gets an entry of its own from that one description. An entry whose
+// fetch does not end before ctx ends is an error entry.
+//
+// Do not fetch once for each name: a realm may hold many names of one
+// service, and each fetch is a connection to that service.
+func (m *Realm) describeAll(ctx, logCtx context.Context, fetches *sync.WaitGroup, names []string) []described {
+	byTarget := map[string]*fetch{}
+	targets := make([]string, len(names))
+	for i, name := range names {
+		target, held := m.target(name)
+		if !held {
+			continue
+		}
+		targets[i] = target
+		if byTarget[target] == nil {
+			f := &fetch{done: make(chan struct{})}
+			byTarget[target] = f
+			fetches.Go(func() {
+				defer close(f.done)
+				f.got = m.fetchDescription(ctx, target)
+			})
+		}
+	}
+	out := make([]described, len(names))
+	for i, name := range names {
+		f := byTarget[targets[i]]
+		if f == nil {
+			out[i] = described{m.unavailable(logCtx, name, gone), gone}
+			continue
+		}
+		out[i] = m.await(ctx, logCtx, name, targets[i], f)
+	}
+	return out
+}
+
+// target returns the name of the table that the held name reaches, and false
+// when the realm does not hold name.
+func (m *Realm) target(name string) (string, bool) {
+	if m.all {
+		return name, true
+	}
+	target, held := m.held.load().bound[name]
+	return target, held
+}
+
+// protocols returns the protocol of the entry of GET / of each name, in
+// order, or "" for an entry with none. It holds one of the realm's places, as
+// GET / does.
+func (m *Realm) protocols(parent context.Context, names []string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(parent, m.describeTimeout)
+	defer cancel()
+	var fetches sync.WaitGroup
+	if !m.place(ctx) {
+		return nil, service.Errorf(service.Unavailable, "the realm is answering other requests for descriptions")
+	}
+	defer m.free(&fetches)
+	out := make([]string, len(names))
+	for i, d := range m.describeAll(ctx, parent, &fetches, names) {
+		var e struct {
+			Protocol string `json:"protocol"`
+		}
+		json.Unmarshal(d.entry, &e)
+		out[i] = e.Protocol
+	}
+	return out, nil
+}
+
+// place takes one of the realm's maxDescribing places for an answer that
+// reads descriptions, and reports false when none is free before ctx ends.
+func (m *Realm) place(ctx context.Context) bool {
+	select {
+	case m.describing <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// free gives back a place once every fetch of fetches has ended. A fetch can
+// outlive the answer when its handler ignores the timeout. It keeps the place
+// until it ends, so that request after request cannot pile up fetches.
+func (m *Realm) free(fetches *sync.WaitGroup) {
+	go func() {
+		fetches.Wait()
+		<-m.describing
+	}()
+}
+
+// fetch is one fetch of a description. The fetch owns got until it closes
+// done, so a handler that outlives the timeout writes nothing that a reader
+// reads.
+type fetch struct {
+	done chan struct{}
+	got  fetched
+}
+
+// await returns the entry of name, which reaches target, from f, or an error
+// entry when ctx ends first. A result that is also ready wins over the
+// timeout.
+func (m *Realm) await(ctx, logCtx context.Context, name, target string, f *fetch) described {
+	select {
+	case <-f.done:
+	case <-ctx.Done():
+		select {
+		case <-f.done:
+		default:
+			return described{m.unavailable(logCtx, name, slowDescription), slowDescription}
+		}
+	}
+	if f.got.down {
+		message := "the program that serves " + name + " does not answer"
+		return described{m.unavailable(logCtx, name, message), message}
+	}
+	if f.got.failure != "" {
+		return described{m.unavailable(logCtx, name, f.got.failure), f.got.failure}
+	}
+	entry, err := checkDescription(target, name, f.got.body)
+	if err != nil {
+		message := "the service's description does not follow the contract: " + err.Error()
+		return described{m.unavailable(logCtx, name, message), message}
+	}
+	return described{entry: entry}
+}
+
+const slowDescription = "the service did not give its description in time"
+
+// described is the entry of GET / of one held name, and the reason of an
+// error entry, which is empty for a description.
+type described struct {
+	entry   json.RawMessage
+	failure string
+}
+
+// fetched is what a fetch of a description got: the body, or the reason
+// that the body cannot be read.
+type fetched struct {
+	body    []byte
+	failure string
+	// down says that no program serves the service's socket. The entry of
+	// each name then says so under that name.
+	down bool
+}
+
+// fetchDescription asks the service target of the table for its description,
+// by the service's own name. The caller checks the body for each name that
+// reaches target, with checkDescription.
+func (m *Realm) fetchDescription(ctx context.Context, target string) (f fetched) {
+	h := m.t.lookup(target)
+	if h == nil {
+		return fetched{failure: gone}
+	}
+	rec := &capture{header: http.Header{}}
+	defer func() {
+		// Upstream aborts with http.ErrAbortHandler when it cannot copy an
+		// answer, such as one that passes maxDescription. Here no server
+		// recovers it, and an unrecovered panic would end the Linker.
+		if v := recover(); v != nil {
+			if v != http.ErrAbortHandler {
+				m.log.Error("a description panicked", slog.String("realm", m.name), slog.String("host_service", target), slog.Any("panic", v))
+			}
+			f = fetched{failure: "the service's description cannot be read"}
+			if rec.tooLarge {
+				f.failure = tooLarge
+			}
+		}
+	}()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+upstreamHost+"/"+target, nil)
+	if err != nil {
+		return fetched{failure: "the service's description cannot be read"}
+	}
+	req.Header.Set(service.ScopeHeader, m.path.String())
+	h.ServeHTTP(rec, req)
+	switch {
+	case rec.tooLarge:
+		return fetched{failure: tooLarge}
+	case rec.down:
+		return fetched{failure: "its program does not answer", down: true}
+	case rec.status != http.StatusOK:
+		return fetched{failure: fmt.Sprintf("the request for its description answered status %d", rec.status)}
+	}
+	return fetched{body: rec.body.Bytes()}
+}
+
+var tooLarge = fmt.Sprintf("the service's description is larger than %d bytes", maxDescription)
+
+// gone is the message for a name that the realm holds and that no service of
+// the host has now. The realm keeps the name: the service may come back.
+const gone = "the host has no service of this name now"
+
+// unavailable returns the entry of a service whose description cannot be
+// read, and logs why. message is the Linker's own text, and never the
+// service's. The entry has no protocol: a protocol is the service's own
+// word, and the service did not give it.
+func (m *Realm) unavailable(ctx context.Context, name, message string) json.RawMessage {
+	m.log.LogAttrs(ctx, slog.LevelWarn, "no description",
+		slog.String("realm", m.name), slog.String("service", name), slog.String("reason", message))
+	entry, _ := json.Marshal(struct {
+		Service string        `json:"service"`
+		Error   service.Error `json:"error"`
+	}{name, service.Error{Code: service.Unavailable, Message: message}})
+	return entry
+}
+
+// The members of a description, as docs/realm-contract.md, "Descriptions",
+// lists them. An endpoint without schemas has neither schema and no
+// examples, and is encoded with name and description alone.
+type (
+	describedService struct {
+		Service     string              `json:"service"`
+		Protocol    json.RawMessage     `json:"protocol"`
+		Description string              `json:"description"`
+		Endpoints   []describedEndpoint `json:"endpoints"`
+	}
+	describedEndpoint struct {
+		Name         string              `json:"name"`
+		Description  string              `json:"description"`
+		InputSchema  json.RawMessage     `json:"inputSchema,omitempty"`
+		OutputSchema json.RawMessage     `json:"outputSchema,omitempty"`
+		Examples     *[]describedExample `json:"examples,omitempty"`
+	}
+	describedExample struct {
+		Input  json.RawMessage `json:"input"`
+		Output json.RawMessage `json:"output"`
+	}
+	// listedService is the entry of GET / of a description that passed
+	// checkDescription.
+	listedService struct {
+		Service     string              `json:"service"`
+		Protocol    string              `json:"protocol,omitempty"`
+		Description string              `json:"description"`
+		Endpoints   []describedEndpoint `json:"endpoints"`
+	}
+)
+
+// checkDescription checks that body is a description of the service own and
+// returns the entry of GET /, encoded afresh, with the name as in place of
+// own. own is the service's own name, and as the name that the realm holds it
+// under.
+//
+// A service may state its protocol, and the entry carries it. The check takes
+// the protocol of any service when it is a reference by host.ValidProtocol,
+// and refuses a description whose protocol is not one. It holds no service to
+// a value: a realm's names reach only the services of the host and the
+// system's, so each protocol is the operator's word or the system's, and
+// no check holds that.
+//
+// The entry sits in the realm's answer beside the entries of other services,
+// so a service must not be able to speak for another or for the Linker. The
+// check therefore refuses a body that a client could read two ways: one that
+// is not exactly one JSON object, that repeats a member name in any object, or
+// that has a member the contract does not list, or one in another case. The
+// service member must equal own byte for byte: a service names itself, and
+// only the Linker knows the name that a realm gives it. An endpoint has exactly one of
+// two sets of members: name, description, inputSchema, outputSchema and
+// examples, or name and description alone, for an endpoint in another format.
+// What passes is the service's own description, and the schemas and examples
+// within it pass as the service wrote them. The prose must be text; what it
+// says is the service's own statement, and the Linker does not vouch for it.
+func checkDescription(own, as string, body []byte) (json.RawMessage, error) {
+	var d describedService
+	if err := service.Decode(body, &d); err != nil {
+		return nil, errors.New("it is not a JSON object with exactly the members of a description")
+	}
+	// Decode tells an absent member from a null one for no member, so the
+	// members of the description and of each endpoint are read again by
+	// name.
+	var members struct {
+		Description json.RawMessage              `json:"description"`
+		Endpoints   []map[string]json.RawMessage `json:"endpoints"`
+	}
+	if err := json.Unmarshal(body, &members); err != nil || len(members.Endpoints) != len(d.Endpoints) {
+		return nil, errors.New("it is not a JSON object with exactly the members of a description")
+	}
+	if d.Service != own {
+		return nil, errors.New("it names another service")
+	}
+	protocol := ""
+	if d.Protocol != nil {
+		if json.Unmarshal(d.Protocol, &protocol) != nil || !host.ValidProtocol(protocol) {
+			return nil, errors.New("its protocol is not a protocol: an owner, a name and a version, such as anthropic.com/messages/v1")
+		}
+	}
+	if !isText(members.Description) {
+		return nil, errors.New("it has no description")
+	}
+	if d.Endpoints == nil {
+		return nil, errors.New("it has no list of endpoints")
+	}
+	for i, e := range d.Endpoints {
+		has := members.Endpoints[i]
+		if !isText(has["description"]) {
+			return nil, errors.New("an endpoint has no description")
+		}
+		if !validPart(e.Name) {
+			return nil, errors.New("an endpoint name is not a name")
+		}
+		_, in := has["inputSchema"]
+		_, out := has["outputSchema"]
+		_, examples := has["examples"]
+		switch {
+		case !in && !out && !examples:
+			// An endpoint in another format.
+			continue
+		case !in && !out:
+			return nil, errors.New("an endpoint without schemas has examples")
+		case !in || !out:
+			return nil, errors.New("an endpoint has one schema of the two")
+		}
+		switch {
+		case !isObject(e.InputSchema, true):
+			return nil, errors.New("an inputSchema is not an object with \"type\": \"object\"")
+		case !isObject(e.OutputSchema, false):
+			return nil, errors.New("an outputSchema is not an object")
+		case e.Examples == nil:
+			return nil, errors.New("an endpoint has no list of examples")
+		}
+		for _, x := range *e.Examples {
+			if x.Input == nil || x.Output == nil {
+				return nil, errors.New("an example lacks an input or an output")
+			}
+		}
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(listedService{Service: as, Protocol: protocol, Description: d.Description, Endpoints: d.Endpoints}); err != nil {
+		return nil, errors.New("it cannot be encoded")
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
+// isText reports whether raw is a JSON string. An absent member and a null
+// one are not: Decode leaves both as "", and a description is required.
+func isText(raw json.RawMessage) bool {
+	var s *string
+	return json.Unmarshal(raw, &s) == nil && s != nil
+}
+
+// isObject reports whether raw is a JSON object, and, when typed, whether its
+// member "type" is "object".
+func isObject(raw json.RawMessage, typed bool) bool {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil || m == nil {
+		return false
+	}
+	return !typed || string(m["type"]) == `"object"`
+}
+
+// capture keeps the answer of a handler, up to maxDescription bytes.
+type capture struct {
+	header   http.Header
+	status   int
+	body     bytes.Buffer
+	tooLarge bool
+	// down says that the Linker could not connect to the service: no
+	// program serves its socket.
+	down bool
+}
+
+// serviceDown is what the forwarder calls when it cannot connect to the
+// service; see upstream.ServeHTTP.
+func (c *capture) serviceDown() { c.down = true }
+
+var errTooLarge = errors.New("the description is too large")
+
+func (c *capture) Header() http.Header { return c.header }
+
+func (c *capture) WriteHeader(status int) {
+	informational := status >= 100 && status < 200 && status != http.StatusSwitchingProtocols
+	if c.status == 0 && !informational {
+		c.status = status
+	}
+}
+
+// Write refuses a byte past maxDescription. Upstream then stops reading
+// from the service.
+func (c *capture) Write(b []byte) (int, error) {
+	if c.status == 0 {
+		c.status = http.StatusOK
+	}
+	if c.body.Len()+len(b) > maxDescription {
+		c.tooLarge = true
+		return 0, errTooLarge
+	}
+	return c.body.Write(b)
+}
+
+// Flush lets Upstream flush, which it does after each write.
+func (c *capture) Flush() {}

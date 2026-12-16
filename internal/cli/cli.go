@@ -1,0 +1,242 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"syscall"
+
+	"sealab/internal/host"
+	"sealab/internal/linker"
+	"sealab/internal/runner"
+	"sealab/internal/service"
+)
+
+// Getenv looks up an environment variable, as os.LookupEnv does.
+type Getenv func(string) (string, bool)
+
+// Main runs the command with the process's standard input and returns its
+// exit status.
+func Main(args []string, stdout, stderr io.Writer, getenv Getenv) int {
+	return Run(args, os.Stdin, stdout, stderr, getenv)
+}
+
+// Run runs the command and returns its exit status: 0 when done, 1 when a
+// call failed, 2 for a misuse, and for "task wait" and "task run" the task's
+// own status.
+//
+// The command is a noun and a verb. The commands runner and linker
+// run the system's own parts in their units, and no help that a user reads
+// names them. The command skill prints the guide of an agent, and is no noun:
+// alone, it prints the core of the guide, with a topic it prints that topic,
+// where a noun alone prints its help. The core has at most 400 words, 40 lines
+// and 2,400 bytes, and each topic a bound of words (TestTheGuideKeepsItsSizes).
+// No guide text repeats ten words of a help
+// (TestNoGuideTextRepeatsTenWordsOfAHelp). The TestTheGuide content tests
+// and TestTheHelpLeavesTheRulesOfTheSystemToTheGuide read the core and the
+// topics together, through wholeGuide, except that
+// TestTheGuideSaysWhatRealmShowPrintsInATask reads the core and
+// TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm reads the agent topic.
+// TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers reads the core and the help
+// of skill, and TestTheGuideKeepsItsSizes reads each text separately: see the
+// comment of guide in skill.go.
+func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv Getenv) int {
+	if len(args) == 0 {
+		fmt.Fprint(stdout, topHelp())
+		return 0
+	}
+	noun, rest := args[0], args[1:]
+	var err error
+	switch noun {
+	case "-h", "--help", "-help":
+		fmt.Fprint(stdout, topHelp())
+		return 0
+	case "help":
+		return help(rest, stdout, stderr)
+	case "runner":
+		err = runRunner(rest, stdout, stderr)
+	case "linker":
+		err = runLinker(rest, stdout, stderr)
+	case "skill":
+		return runSkill(rest, stdout, stderr, getenv)
+	case "top":
+		return runTop(rest, stdin, stdout, stderr, getenv)
+	default:
+		return runNoun(noun, rest, stdin, stdout, stderr, getenv)
+	}
+	return report(err, false, "", stdout, stderr)
+}
+
+// newFlags makes a flag set that prints its help on stdout when asked for it
+// and its errors on stderr.
+func newFlags(name string, stdout, stderr io.Writer) *flag.FlagSet {
+	fs := flag.NewFlagSet("sealab "+name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {}
+	return fs
+}
+
+func parse(fs *flag.FlagSet, args []string, stdout io.Writer) error {
+	err := fs.Parse(args)
+	if errors.Is(err, flag.ErrHelp) {
+		fs.SetOutput(stdout)
+		fmt.Fprintf(stdout, "usage: %s [OPTION]... [ARGUMENT]...\n\nOptions:\n", fs.Name())
+		fs.PrintDefaults()
+	}
+	return err
+}
+
+// signalContext ends at SIGTERM or SIGINT.
+func signalContext() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+}
+
+func runRunner(args []string, stdout, stderr io.Writer) error {
+	fs := newFlags("runner", stdout, stderr)
+	socket := fs.String("socket", "", "the unix socket to serve")
+	podman := fs.String("podman", "/usr/bin/podman", "the path of podman on the host")
+	realms := fs.String("realms", "", "the directory that holds the realm directories, at the same path here and on the host; the Runner only reads it")
+	output := fs.String("output", "", "the directory of the files that hold what each task printed on standard output, at the same path here and on the host; on a disk, not on a tmpfs")
+	limit := fs.Int64("output-limit", runner.DefaultOutputLimit, "the number of bytes of a task's standard output that the Runner keeps, the first ones, and the bound of an answer with the end of its log")
+	systemdCat := fs.String("systemd-cat", "/usr/bin/systemd-cat", "the path of systemd-cat on the host, under which a task's stop commands print to the journal and not into the task's output")
+	if err := parse(fs, args, stdout); err != nil {
+		return err
+	}
+	if *socket == "" || *realms == "" || *output == "" || fs.NArg() != 0 {
+		return errors.New("runner needs --socket, --realms and --output, and no argument")
+	}
+	if *limit < 1 {
+		return errors.New("runner needs an --output-limit of 1 or more")
+	}
+	if !filepath.IsAbs(*output) || filepath.Clean(*output) != *output {
+		return fmt.Errorf("the output directory %q is not a clean absolute path", *output)
+	}
+	if err := runner.CheckOutput(*output); err != nil {
+		return fmt.Errorf("the Runner does not start: %w", err)
+	}
+	if !filepath.IsAbs(*systemdCat) {
+		return fmt.Errorf("--systemd-cat %q is not an absolute path", *systemdCat)
+	}
+	if !runner.ValidRealms(*realms) {
+		return fmt.Errorf("the realms directory %q is not a clean absolute path without a colon and a comma", *realms)
+	}
+	if info, err := os.Stat(*realms); err != nil {
+		return fmt.Errorf("the realms directory: %w", err)
+	} else if !info.IsDir() {
+		return fmt.Errorf("the realms directory %s is not a directory", *realms)
+	}
+	m, err := runner.NewSystemd()
+	if err != nil {
+		return fmt.Errorf("cannot connect to the user manager: %w", err)
+	}
+	defer m.Close()
+	log := slog.New(slog.NewTextHandler(stderr, nil))
+	r := &runner.Runner{
+		Manager:     m,
+		Podman:      *podman,
+		Realms:      *realms,
+		Watcher:     m,
+		Log:         log,
+		Output:      *output,
+		OutputLimit: *limit,
+		SystemdCat:  *systemdCat,
+	}
+	ctx, stop := signalContext()
+	defer stop()
+	// Watch sweeps the output directory once it has a listing that no
+	// reload of systemd overlapped.
+	go r.Watch(ctx)
+	go r.FreeOutput(ctx)
+	srv := &http.Server{Handler: service.Handler(r.Services()...)}
+	// A held Wait answers at once at shutdown, so that it does not hold
+	// the shutdown for its whole time.
+	srv.RegisterOnShutdown(r.Close)
+	return service.ServeUnix(ctx, *socket, srv)
+}
+
+// linkerFlags are the settings of the command linker.
+type linkerFlags struct {
+	// socket is the root realm's socket.
+	socket        string
+	realms, state string
+	// services is the directory of the host's services, where each serves
+	// on its socket.
+	services string
+	// runner is the Runner's socket, which serves both of its services.
+	runner                         string
+	maxRealms, maxStarts, maxConns int
+}
+
+func runLinker(args []string, stdout, stderr io.Writer) error {
+	f, err := parseLinker(args, stdout, stderr)
+	if err != nil {
+		return err
+	}
+	log := slog.New(slog.NewTextHandler(stderr, nil))
+	ctx, stop := signalContext()
+	defer stop()
+	l, err := startLinker(f, log)
+	if err != nil {
+		return err
+	}
+	serveErr := service.ServeUnixWith(ctx, f.socket, linker.NewServer(l.Root(), log), l.Listener)
+	return errors.Join(serveErr, l.Close())
+}
+
+// parseLinker reads the arguments of the command linker.
+func parseLinker(args []string, stdout, stderr io.Writer) (linkerFlags, error) {
+	fs := newFlags("linker", stdout, stderr)
+	var f linkerFlags
+	fs.StringVar(&f.socket, "socket", "", "the unix socket of the root realm")
+	fs.StringVar(&f.realms, "realms", "", "the directory that holds the realm directories")
+	fs.StringVar(&f.state, "state", "", "the directory of the records from which the Linker rebuilds its realms at start; not in the realms directory")
+	fs.StringVar(&f.services, "services", "", "the directory of the host's services: each service serves on <name>/"+host.SocketName+" in it, and the Linker finds it there at each listing, start and call")
+	fs.StringVar(&f.runner, "runner", "", "the Runner's unix socket")
+	fs.IntVar(&f.maxRealms, "max-realms", linker.DefaultMaxRealms, "the greatest number of live realms and tasks, below the root; a New, a Run or a Spawn past it is refused; at most "+strconv.Itoa(runner.MaxListTasks-linker.DefaultMaxEnded))
+	fs.IntVar(&f.maxStarts, "max-starts", linker.DefaultMaxStarts, "the greatest number of starts in flight; a New, a Run or a Spawn past it is refused")
+	fs.IntVar(&f.maxConns, "max-connections", linker.DefaultMaxConnections, "the greatest number of open connections to one realm socket, the root's included, counted for each realm apart; a connection past it gets unavailable and is closed")
+	if err := parse(fs, args, stdout); err != nil {
+		return f, err
+	}
+	if f.maxRealms < 1 || f.maxStarts < 1 || f.maxConns < 1 {
+		return f, errors.New("linker needs --max-realms, --max-starts and --max-connections of 1 or more")
+	}
+	if f.socket == "" || f.realms == "" || f.state == "" || f.services == "" || f.runner == "" || fs.NArg() != 0 {
+		return f, errors.New("linker needs --socket, --realms, --state, --services and --runner, and no argument")
+	}
+	return f, nil
+}
+
+// startLinker makes the Linker of f. The Linker reaches the Runner's Read for
+// its realms and the Runner's Write for itself on the one socket of the
+// Runner, and no realm reaches the Write: see linker.HostServices. It finds
+// the host's services in their directory when it needs them, and keeps
+// nothing of the directory.
+func startLinker(f linkerFlags, log *slog.Logger) (*linker.Linker, error) {
+	if !filepath.IsAbs(f.runner) {
+		return nil, errors.New("linker needs an absolute --runner")
+	}
+	dir, err := host.OpenDir(f.services)
+	if err != nil {
+		return nil, err
+	}
+	return linker.New(linker.Config{
+		Services:       linker.HostDir(dir, log),
+		Read:           linker.Upstream(f.runner),
+		Runner:         linker.NewRunnerClient(f.runner, log),
+		RealmDir:       f.realms,
+		StateDir:       f.state,
+		Log:            log,
+		MaxRealms:      f.maxRealms,
+		MaxStarts:      f.maxStarts,
+		MaxConnections: f.maxConns,
+	})
+}

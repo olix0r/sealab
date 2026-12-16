@@ -1,0 +1,26 @@
+# The image of the git service: the static binary sealab-svc-git, git, and
+# the client of SSH. Its entry point is the binary, so the unit's command is
+# the binary's flags (docs/reference/git.md, "The git service").
+#
+# Build from the repository root, with the static binary in bin:
+#   CGO_ENABLED=0 go build -o bin/sealab-svc-git ./cmd/sealab-svc-git
+#   podman build -t localhost/sealab-svc-git:dev -f images/svc-git/Containerfile bin
+#
+# The build fetches the base image and the two packages from Debian. The
+# service runs real git, and git runs ssh for a remote over SSH.
+#
+# The image names no user, so the service runs as root of the container. In
+# rootless podman that root is the host user, which owns the service's
+# directory on the disk, the key of SSH, of mode 0600, and the socket's
+# directory, of mode 0700. The unit drops every capability and forbids new
+# privileges.
+
+# Debian 13, slim, by the digest of its index, as `images/base/Containerfile`.
+ARG BASE=docker.io/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+FROM ${BASE}
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git openssh-client \
+ && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/apt /var/log/dpkg.log
+COPY sealab-svc-git /usr/local/bin/sealab-svc-git
+ENV TMPDIR=/tmp
+ENTRYPOINT ["/usr/local/bin/sealab-svc-git"]
