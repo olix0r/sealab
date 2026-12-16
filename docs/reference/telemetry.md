@@ -460,7 +460,7 @@ The tree takes the whole screen above the line of status.
 The last line of each view is a bar of keys and one short fact.
 The keys stand at the left.
 Each key is reversed, and its word after it has the terminal's own colors.
-A key has one word, and one place, in each view that has it: `q Quit`, `←→ Fold`, `←→ Step`, `←→ Window`, `↑↓ Scroll`, `⏎ Open`, `⏎ Span`, `⏎ Task`, `t Trace`, `o Task`, `p Output`, `/ Filter`, `e Ended`.
+A key has one word, and one place, in each view that has it: `q Quit`, `←→ Fold`, `←→ Step`, `←→ Window`, `↑↓ Scroll`, `⏎ Open`, `⏎ Span`, `⏎ Task`, `t Trace`, `o Task`, `p Output`, `u Usage`, `/ Filter`, `e Ended`.
 `l` alone changes: `l Log` in the view of an output and `l Output` in the log.
 `Esc` shows only when it does what no one can guess, and stands after `q Quit`: `Esc Back` in a view that another view opened, and `Esc Clear` in the tree while a filter holds.
 Two keys have a space of two cells between them.
@@ -816,6 +816,9 @@ At a task's socket it counts the task's own calls, which are all that the read s
 `--task TASK` counts a task and all below it, with `--realm` as the verbs of `task` take it; `--task` with REALM is a misuse.
 `--window 1h`, `24h` or `all` says where the view starts, and `24h` is the window when it is absent; any other value is a misuse.
 Left shows the shorter window and Right the longer one, in the order `1h`, `24h`, `all`; at the first and at the last they do nothing.
+In `sealab top`, `u` opens the view of the usage of the selected line, which is a realm, a task or `TOTAL`, in a new pane of Rex, and with no Rex in place of the tree, where Esc gives the tree back.
+On the line `removed`, and on a line that has no path, `u` opens nothing, and the line of status says why.
+At a task's socket the task's own line opens its usage, and `TOTAL` opens nothing.
 The pane of Rex runs `PROGRAM view usage ID` for a realm, `PROGRAM view usage --task ID` for a task, and `PROGRAM view usage` for the host, with `--window WINDOW` before the id when the command had it.
 The id is the id and never a name or a label.
 The label is `usage ID`, or `usage host`.

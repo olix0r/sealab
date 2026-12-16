@@ -202,6 +202,8 @@ func (v *view) key(ev *tcell.EventKey) *tcell.EventKey {
 		v.openSelected(line.traceOf)
 	case ev.Key() == tcell.KeyRune && ev.Rune() == 'p':
 		v.openSelected(line.outputOf)
+	case ev.Key() == tcell.KeyRune && ev.Rune() == 'u':
+		v.openSelected(line.usageOf)
 	case ev.Key() == tcell.KeyRune && ev.Rune() == '/':
 		v.filter.SetText(v.filterOn)
 		v.bottom.SwitchToPage("filter")

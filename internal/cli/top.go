@@ -56,6 +56,7 @@ Keys:
                        open the view of the selected line
   t                    open the trace of the selected task
   p                    open the output of the selected task
+  u                    open the usage of the selected realm, task or TOTAL
   /                    filter the tree by a part of a name
   e                    show or hide the tasks that ended
   Esc                  clear the filter

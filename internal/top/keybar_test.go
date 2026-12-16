@@ -75,7 +75,7 @@ func topScreen(t *testing.T, socket string, width int, opts ...Option) (tcell.Si
 }
 
 const (
-	topKeysText    = "q Quit  ←→ Fold  ⏎ Open  t Trace  p Output  / Filter  e Ended"
+	topKeysText    = "q Quit  ←→ Fold  ⏎ Open  t Trace  p Output  u Usage  / Filter  e Ended"
 	taskKeysText   = "q Quit  ←→ Fold  ⏎ Span  t Trace  p Output"
 	realmKeysText  = "q Quit  ←→ Fold  ⏎ Task  t Trace  p Output"
 	traceKeysText  = "q Quit  ←→ Fold  ⏎ Span  o Task  p Output"
@@ -189,7 +189,7 @@ func TestTheKeyIsReversedAndTheWordIsNot(t *testing.T) {
 				got.WriteString(cellText(c))
 			}
 		}
-		return got.String() == "q←→⏎tp/e"
+		return got.String() == "q←→⏎tpu/e"
 	})
 }
 

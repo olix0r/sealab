@@ -70,6 +70,20 @@ func (l line) traceOf() (rex.View, string) {
 	return rex.View{Kind: rex.Trace, ID: l.trace}, ""
 }
 
+// usageOf returns the usage view of a line of a realm, of a task or of TOTAL,
+// or why the line opens none. A line that has no path has no calls to count.
+func (l line) usageOf() (rex.View, string) {
+	switch {
+	case l.path == "":
+		return rex.View{}, "this line has no path to count: " + l.noPath
+	case l.kind == taskLine:
+		return rex.View{Kind: rex.UsageTask, ID: l.name}, ""
+	case l.kind == realmLine || l.kind == topLine:
+		return rex.View{Kind: rex.Usage, ID: l.id}, ""
+	}
+	return rex.View{Kind: rex.Usage}, ""
+}
+
 // say shows text in the line of status, or clears it when text is empty.
 func (v *view) say(text string) {
 	v.note = text
