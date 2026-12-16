@@ -389,6 +389,7 @@ So a task that holds the name reads what it sent itself, and the root is the one
   `once` is a boolean, false when absent.
   With `once` true, the answer gives each export that the service held when the call began and that the other members select, in the order of their cursors, and then ends as a whole answer: a reader sees the end of the stream and no error.
   With no such export the answer is whole and holds no export.
+  An answer that a stop of the service cuts has no such end: its connection breaks.
   An export that comes while the answer is under way can be in it or not, and it never makes the answer go on: a path to which exports come faster than the reader reads still ends.
   `once` goes with `path`, `signals`, `last` and `cursor`; a second call with the cursor of the last line gives what came since.
   A line `gone` and the reader that the removal of old exports passes act as without `once`.

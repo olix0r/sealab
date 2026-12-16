@@ -340,18 +340,20 @@ func (s *Service) follow(w http.ResponseWriter, r *http.Request) {
 		service.WriteError(w, err)
 		return
 	}
-	// With once, the answer ends at the newest export that the store held
-	// when the call began: an export that comes later never extends it.
-	end := int64(math.MaxInt64)
-	if once {
-		if end, err = s.store.newest(ctx); err != nil {
+	if last > 0 {
+		if cursor, err = s.store.before(ctx, path.String(), names, last); err != nil {
 			s.log.LogAttrs(ctx, 0, "follow", slogErr(err))
 			service.WriteError(w, service.Errorf(service.Unavailable, "the store cannot be read"))
 			return
 		}
 	}
-	if last > 0 {
-		if cursor, err = s.store.before(ctx, path.String(), names, last); err != nil {
+	// With once, the answer ends at the newest export that the store holds
+	// now: an export that comes later never extends it. This read comes after
+	// the one of last: in the other order, an export between the two would be
+	// one of the last N and past the end.
+	end := int64(math.MaxInt64)
+	if once {
+		if end, err = s.store.newest(ctx); err != nil {
 			s.log.LogAttrs(ctx, 0, "follow", slogErr(err))
 			service.WriteError(w, service.Errorf(service.Unavailable, "the store cannot be read"))
 			return
@@ -414,6 +416,11 @@ func (s *Service) follow(w http.ResponseWriter, r *http.Request) {
 		// its log.
 		select {
 		case <-s.stopping:
+			if once {
+				// The end of the answer says that it is whole. This one is
+				// not, so the connection breaks in its place.
+				panic(http.ErrAbortHandler)
+			}
 			return
 		default:
 		}

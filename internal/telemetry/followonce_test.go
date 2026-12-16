@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -149,4 +150,28 @@ func TestFollowOnceRefusesLastWithCursor(t *testing.T) {
 			t.Errorf("Follow %s is not refused", body)
 		}
 	}
+}
+
+// The end of an answer with once says that the reader has everything, so a
+// stop of the service that cuts the answer must not look like that end. A
+// stop also sets a deadline on the writes, which breaks most such answers
+// first; the recorder here takes no deadline, so the handler alone must do it.
+func TestAStopCutsAnAnswerWithOnce(t *testing.T) {
+	f := newFixture(t, nil)
+	for i := range followAtOnce + 5 {
+		send(t, f.h, "/ab/t1", call{"m" + strconv.Itoa(i), noon, 1, 1, 1, 1})
+	}
+	t.Cleanup(func() { betweenReads = func(int) {} })
+	betweenReads = func(i int) {
+		if i == followAtOnce-1 {
+			f.s.EndFollows()
+		}
+	}
+	w := httptest.NewRecorder()
+	defer func() {
+		if r := recover(); r != http.ErrAbortHandler {
+			t.Fatalf("the handler ends with %v after %d of %d exports, want http.ErrAbortHandler", r, strings.Count(w.Body.String(), "\n"), followAtOnce+5)
+		}
+	}()
+	f.h.ServeHTTP(w, servicetest.NewRequest("/", "POST", "/"+readName+"/Follow", `{"once":true}`))
 }
