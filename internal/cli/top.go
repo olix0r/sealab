@@ -42,7 +42,8 @@ the tree, where Esc gives the tree back. Opening a line a second time gives
 the focus to its pane.
 
 Keys:
-  Up, Down, the mouse  select a line
+  Up, Down, a click, the wheel
+                       select a line
   Enter, o, a double click
                        open the view of the selected line
   /                    filter the tree by a part of a name

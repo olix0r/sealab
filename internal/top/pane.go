@@ -53,7 +53,7 @@ type streamPane struct {
 
 func newStreamPane(ctx context.Context, app *tview.Application, c *client) *streamPane {
 	p := &streamPane{ctx: ctx, app: app, c: c}
-	p.stream = &fitTable{Table: tview.NewTable().SetSelectedStyle(selectedStyle).SetSelectable(false, false).SetFixed(1, 0)}
+	p.stream = &fitTable{Table: tview.NewTable().SetSelectedStyle(selectedStyle).SetSelectable(false, false).SetFixed(1, 0), fixed: 1}
 	p.stream.SetBorder(true).SetTitle(" stream ")
 	p.stream.SetSelectedFunc(func(row, _ int) { p.openRow(row) })
 	// As in the tree, the second of two quick clicks on two lines selects

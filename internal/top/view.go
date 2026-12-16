@@ -138,7 +138,7 @@ func newView(ctx context.Context, c *client) *view {
 	// for a selectable row with no end when a key or a click moves the
 	// selection of a table whose rows are selectable and that has none but
 	// its fixed head, and the view then takes no key again.
-	v.tree = &fitTable{Table: tview.NewTable().SetSelectedStyle(selectedStyle).SetSelectable(false, false).SetFixed(2, 0), fit: func(int) { v.fillTree(); v.fillStatus() }}
+	v.tree = &fitTable{Table: tview.NewTable().SetSelectedStyle(selectedStyle).SetSelectable(false, false).SetFixed(2, 0), fixed: 2, fit: func(int) { v.fillTree(); v.fillStatus() }}
 	v.tree.double = v.doubleClick
 	v.tree.SetBorder(true).SetTitle(" realms and tasks ")
 	v.tree.SetSelectionChangedFunc(func(row, _ int) {
@@ -556,6 +556,8 @@ type fitTable struct {
 	width int
 	// double acts on a double click on row.
 	double func(row int)
+	// fixed is the count of the first rows that do not scroll.
+	fixed int
 }
 
 // MouseHandler gives the focus to t, where the table would give it to
@@ -567,6 +569,12 @@ func (t *fitTable) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, fun
 			row, _ := t.CellAt(x, y)
 			t.double(row)
 			return true, nil
+		} else if t.InRect(x, y) && action == tview.MouseScrollUp {
+			t.wheel(-1)
+			return true, nil
+		} else if t.InRect(x, y) && action == tview.MouseScrollDown {
+			t.wheel(1)
+			return true, nil
 		}
 		return h(action, event, func(p tview.Primitive) {
 			if p == t.Table {
@@ -575,6 +583,27 @@ func (t *fitTable) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, fun
 			setFocus(p)
 		})
 	}
+}
+
+// wheel moves the lines and the selection by one step, so the selection keeps
+// its place on the screen, and goes on to the first and the last line when the
+// lines can move no more. The table alone would move the lines and leave the
+// selection: the next fill selects that line again, and the lines jump back
+// to it.
+func (t *fitTable) wheel(by int) {
+	off, offCol := t.GetOffset()
+	row, col := t.GetSelection()
+	if row < t.fixed && by > 0 {
+		// The rows between a fixed row and the first one that shows are out
+		// of sight: to select one of them brings the lines back to it.
+		row = t.fixed + off - by
+	} else {
+		t.SetOffset(max(off+by, 0), offCol)
+	}
+	if to := row + by; to >= 0 && to < t.GetRowCount() && !t.GetCell(to, col).NotSelectable {
+		row = to
+	}
+	t.Select(row, col)
 }
 
 func (t *fitTable) Draw(screen tcell.Screen) {

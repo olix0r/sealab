@@ -446,6 +446,8 @@ With two read services, the view reads the one whose name sorts first among thos
 Enter, `o` and a double click on the line of a task, of a realm and of `TOTAL` open the view of that line: the view of a task, the view of a realm, and the view of the host.
 In each of those views, `o` on a span opens the view of its trace (see "The view of a trace").
 Tab does nothing.
+In each list a step of the wheel moves the lines and the selection by one line, so the selection stays in sight and a read does not bring the list back to it.
+In the text of a span the wheel scrolls the text.
 Each view asks the terminal for clicks, the wheel and drags, and never for the movements of the mouse.
 A terminal can send Escape as one byte, the screen's library waits 50 ms for what follows it, and a movement in that time takes the Escape with it.
 
