@@ -91,6 +91,8 @@ A prompt, an answer or the output of a tool is long, and the tree is the map to 
 So the tree and the span are two views, and a person reads both at once.
 
 - **`sealab view span TRACE SPAN` fills its pane with one span:** its name, times, path and ids, its attributes, its events and its links. It is the detail that a tree has no more.
+- **A fact has no section of its own.** It is an attribute of the Linker's span, which the store keeps longer than the export. The span shows it among the attributes, also when the export is gone.
+- **The span of a task's life names the task and its realm.** An id in its title says nothing to a person.
 - **A tree keeps one pane for a span.** Enter on another span shows that span in the place of the first, and the tree keeps its size and the focus. A pane for each span would leave no room after three of them. `--open` shows two spans side by side.
 - **A second Enter on the same span gives its pane the focus.**
 - **Left and Right go to the span before and after it with the same parent:** from one tool of a turn to the next.
@@ -146,7 +148,7 @@ A view loses one thing: the flat list of each span of the host, in the order in 
 
 - **Left folds the line of a realm, and of a task that has tasks or realms below it. Right unfolds it.** On a folded line Left goes to the line above it. These are the keys of a trace.
 - **It opens unfolded,** because it answers "what runs". A trace opens folded, because it is long.
-- **A folded line loses no number:** the line of a realm sums what is below it already. `+N` counts the lines that the fold hides.
+- **A folded line loses no number.** The line of a realm sums what is below it already. The line of a task counts its own calls alone, so a folded one adds the calls of the tasks in its fold. `+N` counts the lines that the fold hides.
 - **A fold stays** while the view runs, also when tasks start and end below it. A line that the filter finds shows, also below a fold.
 - **Escape clears the filter,** as now, and folds nothing there.
 
@@ -162,7 +164,9 @@ A view loses one thing: the flat list of each span of the host, in the order in 
 - **A task's line has its label after the task is removed.** The Linker writes `sealab.task.label` on the record of a task's start and on the span of its life. A view takes the label from there, and no more from the lists alone.
 - **The Linker writes the name of the realm too,** as `sealab.realm.name`, at the same two places. The value is the realm's own name, such as `viewnear`, and not the names of the realms above it: a task reads its own telemetry, and learns nothing there of what is above its realm. A view joins a whole name from the parts that it has, and puts the id for a part that it lacks. A realm in which no task ran has no part.
 - **`Trace` gives both names,** as the members `label` and `realm_name` of the span of a task's life, and takes them from the Linker alone. They are no `facts`: a fact is what a service states of a call. The tables of the store keep their form.
+- **A task's line has the name of its realm after the label,** when the line above it is not of the same realm. Of 27 traces in the newest 1,000 exports of one host, most were of short tasks with no label, and an id alone says nothing.
 - **A tool's line says what it ran:** the tool's name, and the first line of `full_command` or of `file_path`, cut to the line. Of 3,576 tools in that store, 3,525 had one of the two. They are attributes of Claude Code and no convention of OpenTelemetry, so a tool of another harness has its name alone.
+- **A narrow line cuts the command first,** and then drops the realm. A command is the longest text of a tree, and one of them must not take the bars, the counts and the marks of an error from every line.
 
 `List` alone would lose each name: a team's realm is removed when its work is done.
 The two attributes and the two members are built, and `view trace` reads the label from there.
@@ -280,9 +284,8 @@ Its own views work in its own task, at the task's socket, and show what the read
 
 ## What comes next
 
-1. One tree in each view, with the names and the text of a tool, and the folds and the REALM of `sealab top`.
-2. `--json` of the rows, with `once` of `Follow`, and the last point of the guide.
-3. `view usage` and `view output`.
+1. `--json` of the rows, with `once` of `Follow`, and the last point of the guide.
+2. `view usage` and `view output`.
 
 ## What was tried
 
