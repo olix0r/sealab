@@ -69,8 +69,8 @@ const (
 )
 
 // View is what a pane shows: the Kind, and the ID of the task, of the realm
-// or of the trace; the host and Top have none. An ID is an id, never a name or a label, which a sender
-// writes. Span is the id of a span of a trace, or empty.
+// or of the trace. Host and Top have no ID. An ID is an id, never a name or a
+// label, which a sender writes. Span is the id of a span of a trace, or empty.
 type View struct{ Kind, ID, Span string }
 
 // IsTraceID says that id is 32 hexadecimal digits, not all zeros: the form
