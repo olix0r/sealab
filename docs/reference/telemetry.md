@@ -475,7 +475,7 @@ A failed read shows again after the answer, when it still fails.
 A narrow pane drops whole keys from the right, and never a part of a key or of a word.
 The fact keeps its place, and is cut with `…` to half of the line.
 A text that a sender, a filter or an error brought passes the bounds below.
-The tree and each view have the terminal's own colors, and the selected line has them reversed.
+The tree and each view have the terminal's own text color and palette (see "The colors of the views"), and the selected line is reversed.
 It shows no spans: the tree of spans of a line is in the view of that line (see "The view of a task" and "The view of a realm and of the host").
 The tree leaves out the tasks that ended, except the selected one and each one with a task below it that has not ended.
 The calls of a realm and of `TOTAL` still hold the calls of the tasks that it leaves out.
@@ -858,6 +858,37 @@ $ sealab view usage
 $ sealab view usage --open right team
 $ sealab view usage --task helper --realm team --window 1h
 ```
+
+## The colors of the views
+
+The views take their colors from the terminal's theme.
+A view draws with the text color of the terminal and with the indexes 1 to 6 of its palette, and never with a color of its own.
+So a view looks right in a dark pane and in a light one, and a person who changes the theme of the terminal changes the colors of the views.
+`sealab` has no theme, no setting and no flag for colors.
+
+Each color says one thing, and a thing that color shows has its word or its sign on the screen too:
+
+| Style | It shows |
+| --- | --- |
+| green | what runs now |
+| red | a task, a span or a call that failed, and an error in the line of status |
+| yellow | what a person should know and what is no failure: output that was cut, a store that dropped rows, a read that starts again |
+| magenta | a call of a model and the name of a model |
+| cyan | a call of a tool or of a service |
+| blue | the name of a realm |
+| dim | what is there to look up: the times of the spans, the count `+N` of the hidden spans, the head of a table, what ended well, a zero and the `-` of an empty cell |
+| bold | the title of a view and `TOTAL` |
+| reversed | a key in the line of status, and the selected line |
+
+When a thing fits two of these styles, the first of red, yellow, green, magenta, cyan, blue and dim wins.
+The selected line has one style, reversed, so that no color makes a part of it hard to read.
+The view of the usage gives each model one color in its row, in its share and in its bar: magenta for the model with the most output, then cyan, blue, green and yellow, and the text color for the others.
+Red is not in that list, because red says that something failed.
+The bars of time count all models together, and have the text color.
+The view of an output has the text color, but for its title and its line of status.
+
+With `NO_COLOR` set to a text that is not empty, or in a terminal with fewer than 8 colors, the views use no color, and they keep bold, dim and reversed.
+A text that a sender wrote chooses no color: a tag or an escape sequence in a name, a command, an attribute or an output shows as the text that it is.
 
 ## The rows as JSON
 

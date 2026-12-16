@@ -18,6 +18,10 @@ The rest is proposed.
 4. **Without Rex, nothing misbehaves.**
    Each view works in any terminal, one at a time.
 5. **A view reads and changes nothing,** as `sealab top` does.
+6. **A view uses the terminal's colors, and none of its own.**
+   It draws with the text color and the palette indexes 1 to 6, so each view has the theme of its pane, dark or light.
+   `NO_COLOR` turns the colors off.
+   "The colors of the views" in `docs/reference/telemetry.md` says what each means.
 
 ## The commands
 

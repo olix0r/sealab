@@ -76,6 +76,9 @@ func TestTopTakesOneRealmAndHasAHelp(t *testing.T) {
 	if !strings.Contains(topViewHelp, "\n  e                    show or hide the tasks that ended\n") {
 		t.Errorf("the help of top lacks the key e:\n%s", topViewHelp)
 	}
+	if !strings.Contains(topViewHelp, "The colors are those of the terminal's theme; NO_COLOR turns them off.\n") {
+		t.Errorf("the help of top does not say where its colors come from:\n%s", topViewHelp)
+	}
 	for _, gone := range []string{"Tab", "stream of", "detail"} {
 		if strings.Contains(topViewHelp, gone) {
 			t.Errorf("the help of top names %q, which top no longer has", gone)
