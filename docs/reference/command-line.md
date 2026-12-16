@@ -71,10 +71,11 @@ Inside a realm, the same commands act in the realm that the caller is in, with n
 There, `sealab realm show` gives the realm's name, the task's own id, the limits that bind it, its images, its volumes, the volumes that it owns, and each name that the realm holds, with its protocol, or `-` when it states none, or `does not answer` when its service does not.
 A task starts in its own `--workdir`, when it has one.
 Without one, a task starts in its realm's working directory, when the realm's maker gave it one with `sealab realm new NAME --workdir PATH` (see `docs/reference/realms.md`, "A realm's working directory"), and otherwise in the image's own.
-`sealab skill` prints the core of the guide to work in a realm, for an agent, `sealab skill task`, `sealab skill realm`, `sealab skill agent` and `sealab skill team` print its topics, and `sealab skill setup` writes the skill that points to it (see `docs/reference/agents.md`, "The guide and the skill").
+`sealab skill` prints the core of the guide to work in a realm, for an agent, `sealab skill task`, `sealab skill realm`, `sealab skill agent`, `sealab skill team` and `sealab skill view` print its topics, and `sealab skill setup` writes the skill that points to it (see `docs/reference/agents.md`, "The guide and the skill").
 `sealab skill setup` writes `skills/sealab/SKILL.md` below `$CLAUDE_CONFIG_DIR` and below `$CODEX_HOME`, for each one that is set, and below `~/.claude` alone when neither is set.
 The core, which `sealab skill` alone prints, has at most 420 words, 40 lines and 2,400 bytes.
-The topics `task` and `realm` have at most 500 words each, `agent` at most 462, and `team` at most 450.
+The topics `task` and `realm` have at most 500 words each, `agent` at most 462, `team` at most 450, and `view` at most 260.
+With Rex here, the core names the topic `view` and keeps the same bounds.
 No guide text repeats ten words of a help.
 `skill` is no noun, and takes no `--json` and no `--realm`.
 

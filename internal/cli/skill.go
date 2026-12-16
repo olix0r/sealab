@@ -11,13 +11,15 @@ import (
 
 	"sealab/internal/gitservice"
 	"sealab/internal/proxy"
+	"sealab/internal/rex"
 	"sealab/internal/runner"
 )
 
 // The guide is what an agent reads to work in a realm, and "sealab skill"
 // prints it from the binary that runs. It has a core of at most 400 words, 40
 // lines and 2,400 bytes, which holds where the agent is, the first command, a
-// table of requests and four traps, and four topics: "sealab skill task", "sealab skill realm", "sealab skill agent" and "sealab skill team", each with a bound of words that TestTheGuideKeepsItsSizes holds.
+// table of requests and four traps, and five topics: "sealab skill task", "sealab skill realm", "sealab skill agent", "sealab skill team" and "sealab skill view", each with a bound of words.
+// With Rex here, the core names the topic view, and keeps its bounds.
 // TestTheGuideKeepsItsSizes holds the sizes.
 // The help of a command says what that command does and describes its output,
 // and no sentence of the guide repeats ten words of a help
@@ -42,7 +44,7 @@ import (
 // stopOutput.Done in services.go of internal/linker), and the owner of a realm
 // that a task makes.
 // The TestTheGuide content tests of skill_test.go read wholeGuide, the core and
-// the four topics together, so a held sentence may be in any text; so does
+// the five topics together, so a held sentence may be in any text; so does
 // TestTheHelpLeavesTheRulesOfTheSystemToTheGuide. Two read one text:
 // TestTheGuideSaysWhatRealmShowPrintsInATask reads the core, and
 // TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm reads the agent topic.
@@ -52,10 +54,15 @@ import (
 // code, and the sentences on a task's result are held in
 // TestTheGuideSaysHowATaskGivesItsResultAndHowItsParentReadsIt.
 
-// guide returns the core.
-func guide() string {
+// guide returns the core. With Rex here, it names the topic view as well: the
+// two forms of the pointer are of one size, so that each keeps the bounds.
+func guide(rexHere bool) string {
 	claude, _ := proxy.Lookup("anthropic")
 	codex, _ := proxy.Lookup("openai")
+	more := "`sealab skill task`, `sealab skill realm`, `sealab skill agent`, `sealab skill team`."
+	if rexHere {
+		more = "`sealab skill TOPIC`, where TOPIC is task, realm, agent, team or view."
+	}
 	return fmt.Sprintf(`# How an agent works in a sealab realm
 
 When `+"`%[1]s`"+` exists, commands without `+"`--realm`"+` act in your realm by default.
@@ -85,10 +92,10 @@ This table needs services that your realm may not hold: `+"`sealab.task`"+` for 
 - A realm keeps at most the last 64 ended tasks that ran directly in it.
 - By default the Runner keeps the first %[5]d bytes of a result, and `+"`sealab task output`"+` exits 1 if the result was cut.
 
-Read more: `+"`sealab skill task`"+`, `+"`sealab skill realm`"+`, `+"`sealab skill agent`"+`, `+"`sealab skill team`"+`.
+Read more: %[6]s
 `+"`sealab --help`"+` lists each command, and "sealab NOUN VERB --help" gives the help of one.
 `, containerSocket, strings.TrimPrefix(gitservice.HelperName, "git-remote-"),
-		claude.DefaultService, codex.DefaultService, runner.DefaultOutputLimit)
+		claude.DefaultService, codex.DefaultService, runner.DefaultOutputLimit, more)
 }
 
 // guideTopic returns the topic of the guide that name names, and false for a
@@ -202,6 +209,23 @@ A review begins with PASS or REPAIR. Review a repair again. The rule of the proj
 
 ` + "`sealab task list --follow`" + ` shows the team. A task's result is its report: ` + "`sealab task output --realm worker worker 2>/dev/null`" + `
 `, true
+	case "view":
+		return `# Views for a person in Rex
+
+A person beside you in Rex can watch realms, tasks and traces. You open a view, and the person drives it.
+
+| The person asks | Run |
+|---|---|
+| what runs, and what it uses | ` + "`sealab top --open right`" + ` |
+| what one task does | ` + "`sealab view task --open right TASK`" + ` |
+| how a team went, or where the time went | ` + "`sealab view trace --open right TRACE`" + `, with ` + "`trace_id`" + ` from ` + "`sealab task show --json TASK`" + ` |
+| what happens in a realm | ` + "`sealab view realm --open right REALM`" + ` |
+
+- Each command prints the id of its pane. Open the next view below it: ` + "`--open below --near PANE`" + `.
+- Open a view when the person asks to see something. Open at most three, and say in one line what each shows.
+- Tell the person the keys: Enter shows a span, ` + "`o`" + ` opens the next view, ` + "`q`" + ` closes.
+- Close only a pane that you opened: ` + "`rex block close PANE`" + `.
+`, true
 	case "agent":
 		return fmt.Sprintf(`# Agents
 
@@ -263,8 +287,8 @@ const skillHelp = `usage: sealab skill [TOPIC]
        sealab skill remove
 
 Prints the guide to work in a realm, for an agent, from this binary. With no
-TOPIC, it prints the core. The topics are task, realm, agent and team: each
-prints one part of the guide in full.
+TOPIC, it prints the core. The topics are task, realm, agent, team and view:
+each prints one part of the guide in full.
 
 setup    writes the harness's skill. Setup writes skills/sealab/SKILL.md below
          each nonempty harness home, $CLAUDE_CONFIG_DIR first and $CODEX_HOME
@@ -318,7 +342,8 @@ func skillFiles(getenv Getenv) ([]string, error) {
 // verbs.
 func runSkill(args []string, stdout, stderr io.Writer, getenv Getenv) int {
 	if len(args) == 0 {
-		fmt.Fprint(stdout, guide())
+		_, err := rex.Find(getenv, "", "")
+		fmt.Fprint(stdout, guide(err == nil))
 		return 0
 	}
 	if isHelp(args[0]) {
@@ -328,7 +353,7 @@ func runSkill(args []string, stdout, stderr io.Writer, getenv Getenv) int {
 	topic, isTopic := guideTopic(args[0])
 	do, isVerb := skillVerbs[args[0]]
 	if !isTopic && !isVerb {
-		return report(usagef("skill has no topic or verb %q; its topics are task, realm, agent, team, and its verbs setup, remove", args[0]), false, "", stdout, stderr)
+		return report(usagef("skill has no topic or verb %q; its topics are task, realm, agent, team, view, and its verbs setup, remove", args[0]), false, "", stdout, stderr)
 	}
 	if isVerb && len(args) > 1 && isHelp(args[1]) {
 		fmt.Fprint(stdout, skillHelp)

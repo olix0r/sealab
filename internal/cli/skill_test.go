@@ -16,6 +16,7 @@ import (
 
 	"sealab/internal/linker"
 	"sealab/internal/proxy"
+	"sealab/internal/rex/rextest"
 	"sealab/internal/runner"
 )
 
@@ -24,7 +25,7 @@ import (
 // text of the guide.
 func wholeGuide() string {
 	_, g, _ := run("skill")
-	for _, topic := range []string{"task", "realm", "agent", "team"} {
+	for _, topic := range []string{"task", "realm", "agent", "team", "view"} {
 		_, t, _ := run("skill", topic)
 		g += "\n" + t
 	}
@@ -325,7 +326,7 @@ func TestSkillRefusesWhatItCannotDo(t *testing.T) {
 		}
 	}
 	code, out, errb := run("skill", "show")
-	wantRefusal(t, "skill show", code, out, errb, 2, `invalid_argument: skill has no topic or verb "show"; its topics are task, realm, agent, team, and its verbs setup, remove`, "")
+	wantRefusal(t, "skill show", code, out, errb, 2, `invalid_argument: skill has no topic or verb "show"; its topics are task, realm, agent, team, view, and its verbs setup, remove`, "")
 	if code, _, errb := run("skill", "task", "extra"); code != 2 || !strings.Contains(errb, "skill task takes no argument") {
 		t.Errorf("skill task extra: exit %d, %q", code, errb)
 	}
@@ -424,7 +425,7 @@ func TestTheTopicsKeepTheirRulesOfOutputRetentionVolumesAndDirectories(t *testin
 // Each topic prints a text of its own, and the first line of each is a heading.
 func TestSkillPrintsEachTopic(t *testing.T) {
 	_, core, _ := run("skill")
-	for _, topic := range []string{"task", "realm", "agent", "team"} {
+	for _, topic := range []string{"task", "realm", "agent", "team", "view"} {
 		code, out, errb := run("skill", topic)
 		if code != 0 || errb != "" || !strings.HasPrefix(out, "# ") || out == core {
 			t.Errorf("skill %s: exit %d, stderr %q, stdout %q", topic, code, errb, out)
@@ -446,9 +447,22 @@ func TestTheGuideKeepsItsSizes(t *testing.T) {
 		t.Errorf("the core has %d bytes, and 2400 is the most", n)
 	}
 	var task string
-	for _, topic := range []string{"task", "realm", "agent", "team"} {
+	_, withRex, _ := runWithRex(t, "skill")
+	if n := len(strings.Fields(withRex)); n > 420 {
+		t.Errorf("the core with Rex has %d words, and 420 is the most", n)
+	}
+	if n := strings.Count(withRex, "\n"); n > 40 {
+		t.Errorf("the core with Rex has %d lines, and 40 is the most", n)
+	}
+	if n := len(withRex); n > 2400 {
+		t.Errorf("the core with Rex has %d bytes, and 2400 is the most", n)
+	}
+	for _, topic := range []string{"task", "realm", "agent", "team", "view"} {
 		_, text, _ := run("skill", topic)
 		most := 450
+		if topic == "view" {
+			most = 260
+		}
 		if topic == "task" || topic == "realm" {
 			most = 500
 		}
@@ -668,8 +682,8 @@ func TestNoGuideTextRepeatsTenWordsOfAHelp(t *testing.T) {
 	for name, h := range helpsOf() {
 		helps[name] = h
 	}
-	texts := map[string]string{"the core": guide()}
-	for _, topic := range []string{"task", "realm", "agent", "team"} {
+	texts := map[string]string{"the core": guide(false), "the core with Rex": guide(true)}
+	for _, topic := range []string{"task", "realm", "agent", "team", "view"} {
 		texts["the topic "+topic], _ = guideTopic(topic)
 	}
 	for name, text := range texts {
@@ -1101,5 +1115,83 @@ func TestTheHelpOfTaskRunSaysHowLongALabelStaysTaken(t *testing.T) {
 	_, help, _ := run("task", "run", "--help")
 	if !strings.Contains(strings.Join(strings.Fields(help), " "), "stays taken until the task is removed") {
 		t.Errorf("the help of task run does not say how long a label stays taken:\n%s", help)
+	}
+}
+
+// runWithRex runs the command line in a pane of Rex, with no socket.
+func runWithRex(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	code := Run(args, strings.NewReader(""), &out, &errb, rextest.New(t, "").Getenv(testBlock))
+	return code, out.String(), errb.String()
+}
+
+// The topic view prints the same with Rex and without it, and the table and
+// the rules say what an agent runs and does.
+func TestTheViewTopicTellsAnAgentHowToOpenAView(t *testing.T) {
+	_, without, errb := run("skill", "view")
+	_, with, _ := runWithRex(t, "skill", "view")
+	if without != with || errb != "" || !strings.HasPrefix(without, "# Views for a person in Rex\n") {
+		t.Fatalf("the topic with no Rex is %q, with Rex %q, stderr %q", without, with, errb)
+	}
+	for _, s := range []string{
+		"| what runs, and what it uses | `sealab top --open right` |",
+		"| what one task does | `sealab view task --open right TASK` |",
+		"| how a team went, or where the time went | `sealab view trace --open right TRACE`, with `trace_id` from `sealab task show --json TASK` |",
+		"| what happens in a realm | `sealab view realm --open right REALM` |",
+		"- Each command prints the id of its pane. Open the next view below it: `--open below --near PANE`.",
+		"- Open a view when the person asks to see something. Open at most three, and say in one line what each shows.",
+		"- Tell the person the keys: Enter shows a span, `o` opens the next view, `q` closes.",
+		"- Close only a pane that you opened: `rex block close PANE`.",
+	} {
+		if !strings.Contains(without, s) {
+			t.Errorf("the view topic does not say %q", s)
+		}
+	}
+	// The commands parse as the command line parses them, with a pane id in
+	// the place of PANE.
+	for _, m := range regexp.MustCompile("`(sealab [^`]*)`").FindAllStringSubmatch(without, -1) {
+		wantACommand(t, m[1])
+	}
+	wantACommand(t, "sealab view task --open below --near "+nearPane+" TASK")
+}
+
+// The core names the topic view in its last lines when Rex is here, and with no
+// Rex it is what it was.
+func TestTheCoreNamesTheViewTopicOnlyWithRex(t *testing.T) {
+	_, without, _ := run("skill")
+	_, with, _ := runWithRex(t, "skill")
+	if strings.Contains(without, "skill view") || strings.Contains(without, "Rex") {
+		t.Errorf("the core with no Rex names the view topic:\n%s", without)
+	}
+	if without != guide(false) || with != guide(true) || with == without {
+		t.Errorf("the core with Rex is %q, and with no Rex %q", with, without)
+	}
+	last := strings.Split(strings.TrimSuffix(with, "\n"), "\n")
+	if tail := strings.Join(last[len(last)-3:], "\n"); !strings.Contains(tail, "`sealab skill TOPIC`, where TOPIC is task, realm, agent, team or view.") {
+		t.Errorf("the last lines of the core with Rex do not name the topic:\n%s", tail)
+	}
+	if !strings.HasSuffix(with, "`sealab --help` lists each command, and \"sealab NOUN VERB --help\" gives the help of one.\n") {
+		t.Errorf("the core with Rex does not end as the core does:\n%s", with)
+	}
+	// A pane of Rex with a block and no rex on the path is no Rex.
+	var out bytes.Buffer
+	Run([]string{"skill"}, strings.NewReader(""), &out, &bytes.Buffer{}, lookup(map[string]string{"REX_BLOCK": testBlock, "PATH": t.TempDir()}))
+	if out.String() != without {
+		t.Errorf("the core with a block and no rex is %q", out.String())
+	}
+}
+
+// The help of skill names the topic view whether Rex is here or not.
+func TestTheHelpOfSkillNamesTheViewTopic(t *testing.T) {
+	for _, run := range []func(...string) (int, string, string){run, func(a ...string) (int, string, string) { return runWithRex(t, a...) }} {
+		_, help, _ := run("skill", "--help")
+		_, viewHelp, _ := run("skill", "view", "--help")
+		if !strings.Contains(help, "task, realm, agent, team and view") || viewHelp != help {
+			t.Errorf("the help of skill:\n%s", help)
+		}
+	}
+	if code, _, errb := run("skill", "nothing"); code != 2 || !strings.Contains(errb, "task, realm, agent, team, view,") {
+		t.Errorf("skill nothing: exit %d, stderr %q", code, errb)
 	}
 }

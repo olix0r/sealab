@@ -244,6 +244,12 @@ func commandFault(t *testing.T, line string) string {
 		}
 		return ""
 	}
+	if words[1] == "top" {
+		if a, err := topCommand.parse(words[2:]); err != nil || a.help {
+			return fmt.Sprintf("it does not parse: %v", err)
+		}
+		return ""
+	}
 	if len(words) < 3 {
 		return "it names no verb"
 	}
