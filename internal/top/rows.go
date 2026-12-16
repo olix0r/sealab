@@ -1,6 +1,7 @@
 package top
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -64,16 +65,9 @@ func (e *Error) Error() string { return e.Code + ": " + e.Message }
 func failed(err error) error {
 	var e *callError
 	if errors.As(err, &e) {
-		return &Error{cmpOr(e.code, "internal"), e.text}
+		return &Error{cmp.Or(e.code, "internal"), e.text}
 	}
 	return &Error{"unavailable", err.Error()}
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // rowReader is a view that reads once, with no screen and no wait.
@@ -381,8 +375,9 @@ func (rd *rowReader) membersOf(s *tspan) Members {
 	}
 	if s.isLife() {
 		r.Task = taskID(s)
-		r.Label = bound(rd.labelOf(s), maxWhere)
-		r.Realm = bound(rd.realmName(s), maxWhere)
+		// A reader gives these to another command, so they have no cut.
+		r.Label = clip(rd.labelOf(s), maxText)
+		r.Realm = clip(rd.realmName(s), maxText)
 	}
 	r.Tool, r.Command = rd.attrs[s.key].toolText()
 	return r
@@ -398,14 +393,16 @@ type SpanOut struct {
 // links.
 type SpanDetail struct {
 	Members
-	Path         string            `json:"path,omitempty"`
-	Speaker      string            `json:"speaker,omitempty"`
-	ParentSpanID string            `json:"parent_span_id,omitempty"`
-	Kind         string            `json:"kind,omitempty"`
-	Status       string            `json:"status,omitempty"`
-	Attributes   map[string]string `json:"attributes,omitempty"`
-	Events       []EventOut        `json:"events,omitempty"`
-	Links        []LinkOut         `json:"links,omitempty"`
+	Path         string `json:"path,omitempty"`
+	Speaker      string `json:"speaker,omitempty"`
+	ParentSpanID string `json:"parent_span_id,omitempty"`
+	Kind         string `json:"kind,omitempty"`
+	Status       string `json:"status,omitempty"`
+	// StatusMessage is what the sender said of the status, as of an error.
+	StatusMessage string            `json:"status_message,omitempty"`
+	Attributes    map[string]string `json:"attributes,omitempty"`
+	Events        []EventOut        `json:"events,omitempty"`
+	Links         []LinkOut         `json:"links,omitempty"`
 	// AttributesGone says that the store no longer holds the export of the
 	// span, and Cut that a list of the span has more items than the object
 	// holds.
@@ -459,6 +456,7 @@ func ReadSpan(ctx context.Context, socket, trace, span string) (*SpanOut, error)
 	d.Kind = clip(valueText(doc["kind"]), maxText)
 	if st, ok := doc["status"].(map[string]any); ok {
 		d.Status = clip(valueText(st["code"]), maxText)
+		d.StatusMessage = clip(valueText(st["message"]), maxText)
 	}
 	d.Attributes, d.Cut = attributesOut(doc["attributes"])
 	if events, ok := doc["events"].([]any); ok {

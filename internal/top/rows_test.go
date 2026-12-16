@@ -493,3 +493,18 @@ func TestTheDetailOfASpanWithMoreThanTheBoundOfItemsHasCut(t *testing.T) {
 		}
 	}
 }
+
+// A reader gives a label and a realm to the next command, so a row holds them
+// whole, also where a line of the screen cuts them.
+func TestARowHoldsALabelAndARealmThatALineCuts(t *testing.T) {
+	life := sp("/r/d", "system", sid(1), "", otlp.TaskSpanName, 0, 100)
+	life.Label = strings.Repeat("l", maxWhere+20)
+	realm := strings.Repeat("r", maxWhere+20)
+	h := traceHost([]readapi.Span{life})
+	h.realms = `{"realms":[{"id":"r","name":"` + realm + `"}]}`
+	h.tasks = `{"tasks":[]}`
+	row := spansOf(t, readJSON(t, serveHost(t, h), rex.View{Kind: rex.Trace, ID: traceID}))[0]
+	if row["label"] != life.Label || row["realm"] != realm {
+		t.Errorf("the row has the label %v and the realm %v, want %q and %q", row["label"], row["realm"], life.Label, realm)
+	}
+}

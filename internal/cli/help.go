@@ -23,7 +23,7 @@ var nounLines = map[string]string{
 	"volume":  "Make, show and remove the volumes of the host and of realms.",
 	"service": "List the services that a realm holds, and call them.",
 	"host":    "Print a systemd unit for a service of the host.",
-	"view":    "Watch one thing in a terminal, or open the view in a pane of Rex.",
+	"view":    "Watch one thing in a terminal or a pane of Rex, or print its rows.",
 }
 
 // firstLine is the line of a help that says what its command does.

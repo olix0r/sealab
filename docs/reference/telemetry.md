@@ -749,7 +749,7 @@ A row has these members, and leaves out each one that is empty, false or 0, but 
 | --- | --- |
 | `depth` | how deep the row stands, 0 at the left edge; the order and the depth make the tree |
 | `trace_id`, `span_id`, `name`, `start`, `duration_ns`, `open`, `error` | as `Trace` names them; an open span has no `duration_ns` |
-| `task`, `label`, `realm` | on the span of a task's life: the id, the label, and the whole name of the realm as a line shows it; the realm is on each such row, also where the screen leaves it out |
+| `task`, `label`, `realm` | on the span of a task's life: the id, the label, and the whole name of the realm, which a line finds as the screen does but does not cut; the realm is on each such row, also where the screen leaves it out |
 | `tool`, `command` | on a span that has them on the screen: the name of the tool, and the first line of what it ran, with the bound of the screen |
 | `hidden`, `hidden_error` | the count of the spans that the fold of the row hides, which the screen shows as `+N`, and whether one of them is an error |
 
@@ -766,7 +766,7 @@ An agent goes down a trace by the `span_id` of the row that it wants.
 `tool` and `command` come from the exports of the path of a task, by `Follow` with `once`, and only when a row is a span of a task that is no task's life: the first picture of a team calls no `Follow`.
 `Follow` is never called for the path of a realm or for `/`, but for the one call of `view realm` that finds the traces, which has `last` 1,000 and `once`.
 
-`view span --json TRACE SPAN` prints `{"span":{...}}`: the members of a row but `depth`, `hidden` and `hidden_error`, and `path`, `speaker`, `parent_span_id`, `kind`, `status`, `attributes`, `events` and `links`, each when the span has it.
+`view span --json TRACE SPAN` prints `{"span":{...}}`: the members of a row but `depth`, `hidden` and `hidden_error`, and `path`, `speaker`, `parent_span_id`, `kind`, `status`, `status_message`, `attributes`, `events` and `links`, each when the span has it.
 `attributes` is an object of keys and values, each a text.
 An event has `time`, `name` and `attributes`, and a link has `trace_id` and `span_id`.
 The bounds are those of the view of a span: at most 4 KiB of each text, ending with `…` when it is cut, and 64 items of each list; the object has `"cut":true` when a list had more.

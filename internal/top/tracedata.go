@@ -365,9 +365,9 @@ func (d *traceData) detailOf(s *tspan) string {
 }
 
 // want starts the read of the attributes of the spans of the path, when the
-// path is a task's and no read of it started. A path is a task's by taskPath:
-// a removed task is in the tree alone. It never starts one for the path of a realm or for
-// "/": the export of that path holds every task below it.
+// path is a task's and no read of it started. It never starts one for the
+// path of a realm or for "/": the export of that path holds every task below
+// it.
 func (d *traceData) want(path string) {
 	if _, ok := d.follows[path]; ok || d.reader == "" {
 		return
@@ -382,7 +382,7 @@ func (d *traceData) want(path string) {
 }
 
 // taskPath says that the path is a task's: the lists hold the task, or the
-// tree holds the span of its life.
+// tree holds the span of its life, as for a removed task.
 func (d *traceData) taskPath(path string) bool {
 	_, ok := d.taskAt[path]
 	return ok || d.lifeAt(path) != nil
@@ -472,7 +472,8 @@ func (d *traceData) finishFollows() {
 }
 
 // attrsOf reads one line of Follow: for each span of the trace in its export,
-// the detail and the tool, and with keep the span itself. The reads take any shape, as spansOf does.
+// the detail and the tool, and with keep the span itself. The reads take any
+// shape, as spansOf does.
 func attrsOf(l followLine, accept func(trace string) bool, keep bool) (map[spanKey]attrInfo, []string) {
 	if len(l.Export) == 0 {
 		return nil, nil

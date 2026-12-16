@@ -125,7 +125,7 @@ func TestViewTaskOpenWithNoRexOrABadRexFails(t *testing.T) {
 	}
 }
 
-// --json without --open, and a place that is none, are misuses.
+// A place that is none is a misuse.
 func TestViewTaskMisuse(t *testing.T) {
 	for _, c := range []struct{ args, want string }{
 		{"view task --open left t", `--open takes right, below or tab, and "left" is none`},
@@ -306,8 +306,8 @@ func TestViewRealmAtATasksSocketNeedsARealm(t *testing.T) {
 	}
 }
 
-// --json without --open, and a place that is none, are misuses; with no
-// terminal the view fails with the code unavailable.
+// A place that is none is a misuse; with no
+// terminal and no --json the view fails with the code unavailable.
 func TestViewRealmMisuseAndNoTerminal(t *testing.T) {
 	for _, c := range []struct{ args, want string }{
 		{"view realm --open left t", `--open takes right, below or tab, and "left" is none`},

@@ -177,8 +177,9 @@ Options:
                     terminal and no Rex: the members of a row of the trace
                     view but "depth", "hidden" and "hidden_error", and
                     "path", "speaker", "parent_span_id", "kind", "status",
-                    "attributes" (an object of texts), "events" and "links"
-                    when the span has them, cut as the view cuts them;
+                    "status_message", "attributes" (an object of texts),
+                    "events" and "links" when the span has them, cut as the
+                    view cuts them;
                     "attributes_gone":true when the store no longer holds
                     the export; with --open, print {"pane":"ID"}
   -h, --help        print this help
