@@ -421,6 +421,7 @@ A line of a task sums the memory, the processor and the time of the task with th
 It needs no terminal.
 The pane of Rex runs `PROGRAM top` and has the label `top`.
 `sealab top` takes no argument and no `--realm`.
+
 The tree takes the whole screen above the line of status.
 The tree and each view have the terminal's own colors, and the selected line has them reversed.
 It shows no stream: the stream of a line is in the view of that line (see "The view of a task" and "The view of a realm and of the host").
@@ -438,8 +439,8 @@ $ sealab top
 $ sealab help top
 ```
 
-It needs a terminal on standard input and standard output, and it opens `/dev/tty`.
-Without a terminal, or with one that does not start, it ends with one line on standard error, the code `unavailable` and the status 1.
+Without `--open`, it needs a terminal on standard input and standard output, and it opens `/dev/tty`.
+Without `--open`, and without a terminal or with one that does not start, it ends with one line on standard error, the code `unavailable` and the status 1.
 `q`, Ctrl-C, SIGINT, SIGTERM and SIGHUP each end it with the status 0, and restore the terminal.
 
 The tree reads `List` of `sealab.realm` and `List` of `sealab.task` with `usage`, and `Usage` of the read service.

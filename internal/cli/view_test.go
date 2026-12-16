@@ -484,6 +484,11 @@ func TestNearAPaneThatIsGoneIsNotFound(t *testing.T) {
 			if code != 1 || out != "" || !strings.HasPrefix(errb, "sealab: unavailable: ") {
 				t.Errorf("%v with another failure: exit %d, stdout %q, stderr %q", args, code, out, errb)
 			}
+			// A gone pane of the caller, with no --near, is not a pane that the caller named.
+			code, out, errb = inRex(h.root, gone, slices.Clone(args[:len(args)-2])...)
+			if code != 1 || out != "" || !strings.HasPrefix(errb, "sealab: unavailable: ") {
+				t.Errorf("%v with no --near: exit %d, stdout %q, stderr %q", args[:len(args)-2], code, out, errb)
+			}
 		}
 	}
 }

@@ -29,9 +29,9 @@ In a task, it shows the realms and the tasks that the task can list, with no
 calls, and the task itself on the first line under TOTAL with its own calls:
 the read service gives a task its own path alone.
 
-It needs a terminal on standard input and standard output; with no terminal
-and no --open it fails. With no read service at the socket, the tree has no calls or
-tokens.
+Without --open, it needs a terminal on standard input and standard output, and
+with no terminal it fails. With no read service at the socket, the tree has no
+calls or tokens.
 
 Each line of a task, of a realm and TOTAL has a view with its spans: the line
 of a task has the view of "sealab view task TASK", a line of a realm the view
@@ -87,9 +87,6 @@ func runTop(rest []string, stdin io.Reader, stdout, stderr io.Writer, getenv Get
 		io.WriteString(stdout, topViewHelp)
 		return 0
 	}
-	// SIGHUP, as of a terminal that closes, ends the view as SIGINT and
-	// SIGTERM do: Run then restores the terminal and ends with no error,
-	// so each gives the status 0.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	c := &client{ctx: ctx, cmd: &topCommand, verb: topCommand.name(), json: a.json, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv}

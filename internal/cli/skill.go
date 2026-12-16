@@ -16,7 +16,7 @@ import (
 )
 
 // The guide is what an agent reads to work in a realm, and "sealab skill"
-// prints it from the binary that runs. It has a core of at most 400 words, 40
+// prints it from the binary that runs. It has a core of at most 420 words, 40
 // lines and 2,400 bytes, which holds where the agent is, the first command, a
 // table of requests and four traps, and five topics: "sealab skill task", "sealab skill realm", "sealab skill agent", "sealab skill team" and "sealab skill view", each with a bound of words.
 // With Rex here, the core names the topic view, and keeps its bounds.
@@ -55,7 +55,7 @@ import (
 // TestTheGuideSaysHowATaskGivesItsResultAndHowItsParentReadsIt.
 
 // guide returns the core. With Rex here, it names the topic view as well: the
-// two forms of the pointer are of one size, so that each keeps the bounds.
+// pointer is short enough that each form keeps the bounds.
 func guide(rexHere bool) string {
 	claude, _ := proxy.Lookup("anthropic")
 	codex, _ := proxy.Lookup("openai")
