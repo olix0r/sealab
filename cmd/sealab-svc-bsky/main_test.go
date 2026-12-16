@@ -3,12 +3,17 @@ package main
 import (
 	"context"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"sealab/internal/service/servicetest"
 )
 
 func TestTheServiceNeedsItsFlags(t *testing.T) {
@@ -153,5 +158,42 @@ func TestTheServiceStartsInEachModeAndWarnsOfAnotherOrigin(t *testing.T) {
 		if err != nil || !strings.Contains(log, c.want) || strings.Contains(log, warning) != c.warn || strings.Contains(log, "pw-app-password") {
 			t.Errorf("%s: err %v, log %q", c.name, err, log)
 		}
+	}
+}
+
+func TestTheReadServiceLogsTheLineThatAWaitBegins(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "5")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer upstream.Close()
+	sock := filepath.Join(t.TempDir(), "s")
+	ctx, cancel := context.WithCancel(context.Background())
+	var stderr syncBuffer
+	done := make(chan error, 1)
+	args := []string{"--name", "bsky.read", "--mode", "read", "--insecure-upstream", upstream.URL, "--socket", sock}
+	go func() { done <- serve(ctx, args, io.Discard, &stderr) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	for i := 0; i < 500; i++ {
+		if _, err := os.Stat(sock); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+	}}}
+	req := servicetest.NewRequest("/", "POST", "/bsky.read/Profile", `{"actor":"did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"}`)
+	req.RequestURI = ""
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if log := stderr.String(); !strings.Contains(log, "wait") || !strings.Contains(log, "seconds=5") {
+		t.Errorf("the log has no line for a wait: %q", log)
 	}
 }

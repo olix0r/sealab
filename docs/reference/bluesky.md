@@ -13,7 +13,7 @@ A sign-in that succeeds states no status, so the first call of `Account` states 
 `error.type` names the cause of an `unavailable`, and it has one of three words.
 `bound` means that the bound of an act in an hour refuses the call, or that the bound of calls of `Changes` at once does.
 `sign-in` means that the session has no sign-in: the key file cannot serve, the server refuses the sign-in or answers it without a member, or the session waits after a sign-in that failed.
-`upstream` means that the server does not answer, or answers with a status that the call cannot use.
+`upstream` means that the server does not answer, or answers with a status that the call cannot use, or that the service waits because Bluesky asked it to.
 A call that the service refuses before it makes a request, for an input that does not fit, states no fact.
 No fact holds a password, a token, a did, a handle, a uri or a text, and none names a person or a post.
 
@@ -34,7 +34,7 @@ The mode `account` refuses `--insecure-image-upstream` and `--insecure-stream-up
 The mode `read` refuses `--account`, `--key`, `--pds`, `--max-likes-per-hour` and `--max-replies-per-hour`, with an error that names the flag.
 Its description states the protocol `sealab.olix0r.net/bluesky/read/v1`, the constant `bsky.ReadProtocol` in `internal/bsky`.
 
-`Thread`, `Profile` and `Follows` each make one `GET` of `ORIGIN/xrpc/QUERY` at the AppView, one query of the lexicon that atproto's lexicons define.
+`Thread`, `Profile`, `Follows`, `Search` and `Profiles` each make one `GET` of `ORIGIN/xrpc/QUERY` at the AppView, one query of the lexicon that atproto's lexicons define.
 The body's members are the query's parameters, and the answer is the query's output, with the same members and values: the service removes the white space between tokens.
 `Image` makes one `GET` at the image host.
 The service uses no proxy from the environment and follows no redirect, and a call to the AppView or to the image host ends after 30 seconds.
@@ -44,17 +44,21 @@ The service uses no proxy from the environment and follows no redirect, and a ca
 | `Thread` | `app.bsky.feed.getPostThread` | `uri`; `parentHeight`, from 0 to 32, 8 when absent; the service sets `depth` to 0 |
 | `Profile` | `app.bsky.actor.getProfile` | `actor` |
 | `Follows` | `app.bsky.graph.getFollows` | `actor`; `limit`, from 1 to 100; `cursor` |
+| `Search` | `app.bsky.actor.searchActors` | `q`, from 1 to 300 bytes; `limit`, from 1 to 100; `cursor` |
+| `Profiles` | `app.bsky.actor.getProfiles` | `actors`, a list of 1 to 25 handles or DIDs; the service sends the parameter `actors` once for each, in the order of the list |
 | `Image` | none: `GET` of `IMAGE_ORIGIN/img/feed_thumbnail/plain/DID/CID@jpeg` | `did`, `cid`; the answer is `{"mime": …, "data": …}`, with the image in base64 |
 
-The service reads at most 1 MiB of an answer of `Thread`, `Profile` and `Follows`.
+`Profiles` gives the query's output.
+An account that the AppView does not give is absent from the answer, and the call does not fail for it.
+The service reads at most 1 MiB of an answer of `Thread`, `Profile`, `Follows`, `Search` and `Profiles`.
 The errors are these:
 
-- `invalid_argument`: the body does not fit the endpoint's input, or `parentHeight` or `limit` is out of its range.
+- `invalid_argument`: the body does not fit the endpoint's input, or `parentHeight`, `limit`, the length of `q` or the count of `actors` is out of its range.
   The service makes no call to the AppView.
 - `not_found`: the AppView answers with status 400, as it does for a post or an account that it does not have.
   Its status alone decides, because its `error` member does not tell a missing object from a malformed parameter.
   The message quotes the `error` and the `message` of its body.
-- `unavailable`: a status other than 200 and 400, a refused connection, no answer within 30 seconds, or a body that the service cannot read in full.
+- `unavailable`: a status other than 200 and 400, a refused connection, no answer within 30 seconds, a body that the service cannot read in full, or a wait that Bluesky asked for (below).
 - `internal`: status 200 with more than 1 MiB, or with anything that is not one JSON object.
 
 `Image` takes `did` and `cid`, and the caller chooses nothing else of the call.
@@ -67,8 +71,34 @@ The errors of `Image` are these:
 - `invalid_argument`: the body does not fit the input, or `did` or `cid` has another form.
   The service makes no call to the image host.
 - `not_found`: the image host answers with status 404.
-- `unavailable`: a status other than 200 and 404, a redirect, a refused connection, no answer within 30 seconds, or a body that the service cannot read in full.
+- `unavailable`: a status other than 200 and 404, a redirect, a refused connection, no answer within 30 seconds, a body that the service cannot read in full, or a wait that Bluesky asked for (below).
 - `internal`: status 200 with a `Content-Type` that is not `image/` and a subtype, or an answer above 1 MiB.
+
+### The wait that Bluesky asks for
+
+The service is one client of Bluesky for every realm.
+When the AppView answers 429, or 503 with a `Retry-After` header, the service makes no call to the AppView until the time that it asks for has passed.
+The wait holds for every endpoint that calls the AppView and for every realm.
+Each call in that time is `unavailable` at once, with no request, and states `error.type` as `upstream`.
+Its message says that Bluesky asked the service to wait, and for about how many seconds more.
+The call that got the answer is `unavailable` with the same message, and states the status as well.
+`Retry-After` is a number of seconds or an HTTP date.
+With none, or with one that is neither, the wait is 60 seconds.
+The wait is at most 15 minutes, and a 503 with no `Retry-After` is no wait.
+A `Retry-After` of 0 seconds, or a date that has passed, is no wait: the call is `unavailable` with the status in its message.
+An answer that asks for a wait that ends earlier than the one that runs does not shorten it.
+The log has one line when a wait begins, with its length in `seconds`, and none for a refusal.
+The image host has a wait of its own, with the same rule, which does not hold the calls to the AppView, and the other way round.
+`Changes` makes no call to the AppView and keeps no wait.
+The service keeps the wait in memory, and a restart ends it.
+
+Two points are beliefs that nobody checked against the service's own calls to a real server:
+
+- The AppView answers a request that it refuses for its rate with 429, and may add `Retry-After`.
+  The function `retryAfter` in `wait.go` holds the rule.
+- The queries `app.bsky.actor.searchActors` and `app.bsky.actor.getProfiles` answer with status 400 for a parameter that is malformed, and `getProfiles` leaves out an account that it does not find, as `Profile` has status 400 for one.
+
+Seen on the real AppView on 2026-12-16, with no account: it answers `searchActors` and `getProfiles` with no credential, and `getProfiles` takes the parameter `actors` repeated in the query.
 
 Three points of the mode `read` are beliefs that nobody checked against the service's own calls to a real server:
 

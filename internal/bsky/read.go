@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -46,11 +47,13 @@ const (
 	maxParentHeight     = 32
 	defaultParentHeight = 8
 	maxLimit            = 100
+	maxQuery            = 300
+	maxActors           = 25
 )
 
 // ReadProtocol is what the read service speaks: the endpoints Thread, Profile,
-// Follows, Image and Changes, with the bodies, answers and errors that their
-// descriptions state.
+// Follows, Image, Search, Profiles and Changes, with the bodies, answers and
+// errors that their descriptions state.
 const ReadProtocol = "sealab.olix0r.net/bluesky/read/v1"
 
 // Config is the configuration of a read service.
@@ -63,6 +66,10 @@ type Config struct {
 	ImageOrigin *url.URL
 	// StreamOrigin is Jetstream's address, from ParseStreamOrigin.
 	StreamOrigin *url.URL
+	// Log receives the line that says that a wait begins. Nil means no log.
+	Log *slog.Logger
+	// Clock gives the time of a wait. Nil means time.Now; a test moves it.
+	Clock func() time.Time
 	// timing holds the periods of a stream, and a test shortens them. The
 	// zero value gives defaultTiming.
 	timing timing
@@ -98,6 +105,16 @@ type imageAnswer struct {
 	Data string `json:"data" jsonschema:"The image, in base64 (standard alphabet, with padding)."`
 }
 
+type searchInput struct {
+	Q      string `json:"q" jsonschema:"The text to search for in the handles and the names of accounts, from 1 to 300 bytes."`
+	Limit  *int   `json:"limit,omitempty" jsonschema:"How many accounts to return at most, from 1 to 100. Absent: the AppView's own default."`
+	Cursor string `json:"cursor,omitempty" jsonschema:"The cursor of an earlier answer, to read the next page. Absent: the first page."`
+}
+
+type profilesInput struct {
+	Actors []string `json:"actors" jsonschema:"The accounts, each its handle, such as bsky.app, or its DID: from 1 to 25."`
+}
+
 type profileInput struct {
 	Actor string `json:"actor" jsonschema:"The account: its handle, such as bsky.app, or its DID."`
 }
@@ -126,9 +143,11 @@ func (a answer) MarshalJSON() ([]byte, error) { return a.raw, nil }
 // The output types are one for each query, so that each schema names its
 // query. They promote MarshalJSON from answer.
 type (
-	threadAnswer  struct{ answer }
-	profileAnswer struct{ answer }
-	followsAnswer struct{ answer }
+	threadAnswer   struct{ answer }
+	profileAnswer  struct{ answer }
+	followsAnswer  struct{ answer }
+	searchAnswer   struct{ answer }
+	profilesAnswer struct{ answer }
 )
 
 func outputSchema(query string) *jsonschema.Schema {
@@ -145,6 +164,13 @@ func (followsAnswer) JSONSchema() *jsonschema.Schema {
 	return outputSchema("app.bsky.graph.getFollows")
 }
 
+func (searchAnswer) JSONSchema() *jsonschema.Schema {
+	return outputSchema("app.bsky.actor.searchActors")
+}
+func (profilesAnswer) JSONSchema() *jsonschema.Schema {
+	return outputSchema("app.bsky.actor.getProfiles")
+}
+
 // reader is a read service.
 type reader struct {
 	name   string
@@ -157,6 +183,11 @@ type reader struct {
 	dialer       *http.Client
 	timing       timing
 	streams      streamBounds
+	log          *slog.Logger
+	clock        func() time.Time
+	// appWait and imageWait are the waits that Bluesky asks for, one for
+	// each server that the service calls.
+	appWait, imageWait wait
 }
 
 // New returns the read service.
@@ -164,7 +195,15 @@ func New(c Config) service.Service {
 	if c.timing == (timing{}) {
 		c.timing = defaultTiming
 	}
+	if c.Log == nil {
+		c.Log = slog.New(slog.DiscardHandler)
+	}
+	if c.Clock == nil {
+		c.Clock = time.Now
+	}
 	r := &reader{
+		log:          c.Log,
+		clock:        c.Clock,
 		name:         c.Name,
 		origin:       c.Origin,
 		imageOrigin:  c.ImageOrigin,
@@ -180,12 +219,12 @@ func New(c Config) service.Service {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
-	const failures = " Errors: invalid_argument for a body that does not fit the input, or a value out of its range; not_found when the AppView answers with status 400, as it does for a post or an account that it does not have; unavailable for a status other than 200 and 400, or when the AppView refuses the connection or does not answer within 30 seconds; internal when an answer of status 200 is above 1 MiB or is not one JSON object."
-	const imageFailures = " Errors: invalid_argument for a body that does not fit the input, or a did or a cid that does not have its form, and the service makes no call; not_found when the image host answers with status 404; unavailable for another status than 200 and 404, or when the image host refuses the connection or does not answer within 30 seconds, or when its body cannot be read in full; internal when an answer of status 200 has a Content-Type that is not an image type, or when the answer of this endpoint is above 1 MiB."
+	const failures = " Errors: invalid_argument for a body that does not fit the input, or a value out of its range; not_found when the AppView answers with status 400, as it does for a post or an account that it does not have; unavailable for a status other than 200 and 400, or while the service waits because Bluesky asked it to (429, or 503 with Retry-After: the service then makes no call to the AppView, for any endpoint and any realm, until the time has passed, and the message says for about how many seconds more), or when the AppView refuses the connection or does not answer within 30 seconds; internal when an answer of status 200 is above 1 MiB or is not one JSON object."
+	const imageFailures = " Errors: invalid_argument for a body that does not fit the input, or a did or a cid that does not have its form, and the service makes no call; not_found when the image host answers with status 404; unavailable for another status than 200 and 404, or while the service waits because Bluesky asked it to, by the same rule as for the AppView and with a wait of its own for the image host, or when the image host refuses the connection or does not answer within 30 seconds, or when its body cannot be read in full; internal when an answer of status 200 has a Content-Type that is not an image type, or when the answer of this endpoint is above 1 MiB."
 	return service.Service{
 		Name:        c.Name,
 		Protocol:    ReadProtocol,
-		Description: "Reads public data of Bluesky, with no account. Thread, Profile and Follows are each one query of the lexicon at one AppView, which atproto's lexicons define, and each answer is the query's output, unchanged. Image is one call to the image host. Changes is one connection to Jetstream. The service states the status of the server's answer, and the cause of an unavailable, in the trailer Sealab-Facts for the Linker.",
+		Description: "Reads public data of Bluesky, with no account. Thread, Profile and Follows are each one query of the lexicon at one AppView, which atproto's lexicons define, and each answer is the query's output, unchanged. Image is one call to the image host. Search and Profiles are each one query of the lexicon as well. Changes is one connection to Jetstream. The service states the status of the server's answer, and the cause of an unavailable, in the trailer Sealab-Facts for the Linker.",
 		Endpoints: []service.Endpoint{
 			{
 				Name:        "Thread",
@@ -243,6 +282,38 @@ func New(c Config) service.Service {
 				}),
 			},
 			{
+				Name:        "Search",
+				Description: "Makes the query app.bsky.actor.searchActors: the accounts that match a text, one page at a time. q is from 1 to 300 bytes." + failures,
+				Call: service.Typed(func(ctx context.Context, in searchInput) (searchAnswer, error) {
+					if n := len(in.Q); n < 1 || n > maxQuery {
+						return searchAnswer{}, service.Errorf(service.InvalidArgument, "q has %d bytes, and it must have from 1 to %d", n, maxQuery)
+					}
+					q := url.Values{"q": {in.Q}}
+					if in.Limit != nil {
+						if *in.Limit < 1 || *in.Limit > maxLimit {
+							return searchAnswer{}, service.Errorf(service.InvalidArgument, "limit is %d, and it must be from 1 to %d", *in.Limit, maxLimit)
+						}
+						q.Set("limit", strconv.Itoa(*in.Limit))
+					}
+					if in.Cursor != "" {
+						q.Set("cursor", in.Cursor)
+					}
+					a, err := r.get(ctx, "app.bsky.actor.searchActors", q)
+					return searchAnswer{a}, err
+				}),
+			},
+			{
+				Name:        "Profiles",
+				Description: "Makes the query app.bsky.actor.getProfiles for up to 25 accounts, and gives the profile of each one that the AppView gives. An account that the AppView does not give is absent from the answer, and the call does not fail for it. The service sends actors as the parameter that repeats, once for each account, in the order of the body." + failures,
+				Call: service.Typed(func(ctx context.Context, in profilesInput) (profilesAnswer, error) {
+					if n := len(in.Actors); n < 1 || n > maxActors {
+						return profilesAnswer{}, service.Errorf(service.InvalidArgument, "actors has %d accounts, and it must have from 1 to %d", n, maxActors)
+					}
+					a, err := r.get(ctx, "app.bsky.actor.getProfiles", url.Values{"actors": in.Actors})
+					return profilesAnswer{a}, err
+				}),
+			},
+			{
 				Name:        "Changes",
 				Description: changesDescription,
 				Call:        service.Stream(http.HandlerFunc(r.changes)),
@@ -259,6 +330,9 @@ func (r *reader) image(ctx context.Context, in imageInput) (imageAnswer, error) 
 	if err != nil {
 		return imageAnswer{}, service.Errorf(service.Internal, "the request is not valid")
 	}
+	if err := r.refusal(ctx, &r.imageWait, "the image host"); err != nil {
+		return imageAnswer{}, err
+	}
 	resp, err := r.client.Do(req)
 	if err != nil {
 		stateErrorType(ctx, errUpstream)
@@ -266,6 +340,9 @@ func (r *reader) image(ctx context.Context, in imageInput) (imageAnswer, error) 
 	}
 	defer resp.Body.Close()
 	stateStatus(ctx, resp.StatusCode)
+	if err := r.asked(ctx, &r.imageWait, "the image host", resp); err != nil {
+		return imageAnswer{}, err
+	}
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		return imageAnswer{}, service.Errorf(service.NotFound, "the image host has no such image")
@@ -300,6 +377,9 @@ func (r *reader) get(ctx context.Context, query string, params url.Values) (answ
 		return answer{}, service.Errorf(service.Internal, "the request is not valid")
 	}
 	req.Header.Set("Accept", "application/json")
+	if err := r.refusal(ctx, &r.appWait, "the AppView"); err != nil {
+		return answer{}, err
+	}
 	resp, err := r.client.Do(req)
 	if err != nil {
 		stateErrorType(ctx, errUpstream)
@@ -307,6 +387,9 @@ func (r *reader) get(ctx context.Context, query string, params url.Values) (answ
 	}
 	defer resp.Body.Close()
 	stateStatus(ctx, resp.StatusCode)
+	if err := r.asked(ctx, &r.appWait, "the AppView", resp); err != nil {
+		return answer{}, err
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	return answerOf(ctx, "the AppView", resp.StatusCode, body, err)
 }

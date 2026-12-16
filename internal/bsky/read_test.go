@@ -103,7 +103,7 @@ func TestTheDescriptionIsComplete(t *testing.T) {
 	for _, e := range d.Endpoints {
 		names = append(names, e.Name)
 	}
-	if strings.Join(names, " ") != "Thread Profile Follows Image Changes" {
+	if strings.Join(names, " ") != "Thread Profile Follows Image Search Profiles Changes" {
 		t.Errorf("the endpoints are %v", names)
 	}
 }

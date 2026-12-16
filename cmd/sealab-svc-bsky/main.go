@@ -117,7 +117,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		if streamOrigin, err = originOf("insecure-stream-upstream", *streamUpstream, bsky.DefaultStreamOrigin, bsky.ParseStreamOrigin); err != nil {
 			return err
 		}
-		svcDef = bsky.New(bsky.Config{Name: *svc, Origin: origin, ImageOrigin: imageOrigin, StreamOrigin: streamOrigin})
+		svcDef = bsky.New(bsky.Config{Name: *svc, Origin: origin, ImageOrigin: imageOrigin, StreamOrigin: streamOrigin, Log: log})
 	case "account":
 		for f, n := range map[string]int{"max-likes-per-hour": *maxLikes, "max-replies-per-hour": *maxReplies} {
 			if n < 0 {
