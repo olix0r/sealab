@@ -1,6 +1,7 @@
 package top
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -473,14 +474,15 @@ func (tv *traceView) nameOf(l tline) string {
 	return name
 }
 
-// moreOf is what follows the name of a span: the label of the task that the
-// span of a task's life is of, or its id, and the tool that an export names.
+// moreOf is what follows the name of a span: for the span of a task's life the
+// label that Trace gives, else the label of the lists, else the id of the
+// task, and then the tool that an export names.
 func (tv *traceView) moreOf(s *tspan) string {
 	var more string
 	if s.isLife() {
 		id := s.key.path[strings.LastIndex(s.key.path, "/")+1:]
 		more = id
-		if label := tv.labels[id]; label != "" {
+		if label := cmp.Or(s.label, tv.labels[id]); label != "" {
 			more = label
 		}
 	}

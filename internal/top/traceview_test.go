@@ -335,3 +335,24 @@ func TestAPaneOf5RowsShowsALineAndTheStatus(t *testing.T) {
 	wait(t, sim, "sealab.task/Spawn")
 	wait(t, sim, "sealab view trace")
 }
+
+// The line of a task has the label that Trace gives, else the label of the
+// lists, else its id: a task that is in no list has its label, and the label
+// that Trace gives is the one that shows.
+func TestTheLineOfATaskHasTheLabelThatTraceGives(t *testing.T) {
+	spans := []readapi.Span{
+		sp("/", "system", sid(1), "", "sealab.task/Spawn", 0, 200),
+		sp("/r/gone", "system", sid(2), sid(1), otlp.TaskSpanName, 10, 100),
+		sp("/r/d", "system", sid(3), sid(1), otlp.TaskSpanName, 20, 100),
+		sp("/r/none", "system", sid(4), sid(1), otlp.TaskSpanName, 30, 100),
+	}
+	spans[1].Label = "removed-bot"
+	spans[2].Label = "from-trace"
+	h := traceHost(spans)
+	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
+	wait(t, sim, "sealab.task removed-bot")
+	wait(t, sim, "sealab.task from-trace")
+	wait(t, sim, "sealab.task none")
+	screenLacks(t, sim, "driver-earlyanswer")
+	screenLacks(t, sim, "sealab.task gone")
+}

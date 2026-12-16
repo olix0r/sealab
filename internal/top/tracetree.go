@@ -22,6 +22,7 @@ type tspan struct {
 	open     bool
 	err      bool
 	traceBy  string
+	label    string
 	facts    map[string]string
 	links    []readapi.Link
 	// order is the place of the span in the answer of Trace.
@@ -63,7 +64,7 @@ func buildTree(in []readapi.Span) *tree {
 		k := spanKey{r.Path, r.Speaker, r.SpanID}
 		start, _ := time.Parse(time.RFC3339Nano, r.Start)
 		s := &tspan{key: k, parentID: r.ParentSpanID, name: r.Name, start: start, dur: time.Duration(r.DurationNS),
-			open: r.Open, err: r.Error, traceBy: r.TraceBy, facts: r.Facts, links: r.Links, order: len(t.spans)}
+			open: r.Open, err: r.Error, traceBy: r.TraceBy, label: r.Label, facts: r.Facts, links: r.Links, order: len(t.spans)}
 		// A span that came twice is one, with its end when it has one.
 		if old, ok := t.byKey[k]; ok {
 			if old.open && !s.open {

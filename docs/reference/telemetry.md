@@ -579,7 +579,8 @@ Left folds an unfolded line, and on a folded one goes to the line above it on th
 `+N` counts the spans that the fold of the line hides: the spans below it that show on no line, but not the spans below a task's life that stands below it, which the fold of that task's line hides.
 A line that hides none has no `+N`.
 An error of a span that a fold hides shows on the folded line as `(err)`; the line's own error is `error`.
-The span of a task's life has after its name the label of the task, or its id when it has none, and a removed task has its id.
+The span of a task's life has after its name the label of the task, or its id when it has none.
+The label is the one that `Trace` gives, else the one that the lists give, so a removed task has its label too, when the Linker stated it.
 A span with the attribute `gen_ai.tool.name` has that value after its name.
 Each of these is a sender's text, and the view bounds it and keeps it on its line.
 A narrow pane drops the bar first, then `+N`, then the mark of an error, and cuts the name last; the duration stays.
