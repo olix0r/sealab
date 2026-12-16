@@ -46,6 +46,9 @@ This repo is Jujutsu (`jj`), colocated with git. Work with `jj`, not `git`.
   `jj metaedit --author "<Model Name> <noreply@anthropic.com>"` for a Claude model
   (e.g. `jj metaedit --author "Claude Opus 5.5 <noreply@anthropic.com>"`).
   End the body with the trailer line `Co-Authored-By: Ver <sealab@olix0r.net>`.
+- This repository is public, with each commit of `main` as it was written.
+  A commit message says what changed and why in its own words.
+  It quotes no conversation, and it names no private host, path or address.
 - Inspect: `jj log` (history), `jj st` (working-copy status), `jj bookmark list`
   (bookmarks — jj's name for branches).
 
