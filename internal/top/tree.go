@@ -93,6 +93,9 @@ const (
 	// hold.
 	removedLine
 	totalLine
+	// topLine is the line of the realm that the tree starts at, in the place
+	// of the total.
+	topLine
 )
 
 // line is one line of the tree.

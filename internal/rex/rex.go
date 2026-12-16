@@ -12,9 +12,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
+
+	"sealab/internal/service"
 )
 
 // ErrAbsent says that Rex is not here: no pane of Rex holds this process,
@@ -67,12 +70,13 @@ const (
 	// Span is the view of one span: its ID is the trace's, and Span is the
 	// span's.
 	Span = "span"
-	// Top is the view of "sealab top": it has no ID.
+	// Top is the view of "sealab top": its ID is the id of the realm that it
+	// starts at, or empty for the whole host.
 	Top = "top"
 )
 
 // View is what a pane shows: the Kind, and the ID of the task, of the realm
-// or of the trace. Host and Top have no ID. An ID is an id, never a name or a
+// or of the trace. Host has no ID, and Top has the id of a realm or none. An ID is an id, never a name or a
 // label, which a sender writes. Span is the id of a span of a trace, or empty;
 // the view of a span needs it.
 type View struct{ Kind, ID, Span string }
@@ -113,10 +117,13 @@ func isHexDigits(s string) bool {
 	return true
 }
 
-// check says why the view cannot open: the ids of a trace and of a span have
-// no other form than the one that "sealab view trace" and "sealab view span"
+// check says why the view cannot open: the ids of a trace, of a span and of
+// the realm of "sealab top" have no other form than the one that the commands
 // take, so no text of a sender reaches the command or the label.
 func (v View) check() error {
+	if v.Kind == Top && v.ID != "" && !service.ValidID(v.ID) {
+		return errors.New("the realm id is not 1 to 32 lower-case letters and digits")
+	}
 	if v.Kind != Trace && v.Kind != Span {
 		return nil
 	}
@@ -132,8 +139,10 @@ func (v View) check() error {
 // label is the label of the pane.
 func (v View) label() string {
 	switch v.Kind {
-	case Host, Top:
+	case Host:
 		return v.Kind
+	case Top:
+		return strings.TrimSpace(v.Kind + " " + v.ID)
 	case Trace:
 		return Trace + " " + v.ID[:8]
 	case Span:
@@ -148,7 +157,7 @@ func (v View) command() []string {
 	case Host:
 		return []string{"view", "realm"}
 	case Top:
-		return []string{Top}
+		return slices.DeleteFunc([]string{Top, v.ID}, func(s string) bool { return s == "" })
 	case Trace:
 		if v.Span != "" {
 			return []string{"view", "trace", v.ID, "--span", v.Span}

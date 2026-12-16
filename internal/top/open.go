@@ -35,7 +35,7 @@ func (l line) viewOf() (rex.View, string) {
 		return rex.View{}, "this line has no spans: " + l.noPath
 	case l.kind == taskLine:
 		return rex.View{Kind: rex.Task, ID: l.name}, ""
-	case l.kind == realmLine:
+	case l.kind == realmLine || l.kind == topLine:
 		return rex.View{Kind: rex.Realm, ID: l.id}, ""
 	}
 	return rex.View{Kind: rex.Host}, ""

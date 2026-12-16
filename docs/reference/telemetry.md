@@ -444,7 +444,15 @@ A line of a task sums the memory, the processor and the time of the task with th
 `sealab top --open WHERE` has the form of the verbs of `sealab view`: the same places, `--near PANE`, the id of the new pane on standard output, `--json` with `--open` for `{"pane":"ID"}`, the same misuses and the same codes (see "The view of a task").
 It needs no terminal.
 The pane of Rex runs `PROGRAM top` and has the label `top`.
-`sealab top` takes no argument and no `--realm`.
+
+`sealab top [REALM]` starts at one realm.
+REALM is a name or an id, as `sealab view realm` takes it, and `--realm NAME` has its usual meaning; two different realms are a misuse.
+A realm that does not exist is refused before the screen starts, and with `--open` too, as `sealab realm show` refuses it.
+The tree has the line of the realm in the place of `TOTAL`: first under the head, always in sight, with the sums of what is below it, with its whole name and with no fold.
+Below it is what is below the realm, at the left edge, and no line `removed`.
+Enter, `o` and a double click on it open the view of that realm.
+When the realm is removed while the view runs, the tree keeps its last picture and the line of status says so.
+The pane of Rex runs `PROGRAM top ID` with the id of the realm, which passes a check of its form, 1 to 32 lower-case letters and digits, first, and has the label `top ID`.
 
 The tree takes the whole screen above the line of status.
 The tree and each view have the terminal's own colors, and the selected line has them reversed.

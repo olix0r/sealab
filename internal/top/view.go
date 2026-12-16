@@ -33,11 +33,18 @@ var retryFirst, retryMost = time.Second, 30 * time.Second
 // Option changes what Run does.
 type Option func(*config)
 
-type config struct{ rex *rex.Rex }
+type config struct {
+	rex   *rex.Rex
+	realm string
+}
 
 // WithRex lets the view open a task, a realm or the host in a pane of Rex,
 // as r says. Without it the view opens it in place of the tree.
 func WithRex(r *rex.Rex) Option { return func(c *config) { c.rex = r } }
+
+// WithRealm starts the tree at the realm with the id: its line stands in the
+// place of TOTAL, and below it is what is below the realm.
+func WithRealm(id string) Option { return func(c *config) { c.realm = id } }
 
 // Run shows the view of the socket on screen until the user ends it, with q
 // or Ctrl-C, or ctx ends. It changes nothing on the host. The caller starts
@@ -52,6 +59,7 @@ func Run(ctx context.Context, socket string, screen tcell.Screen, opts ...Option
 	}
 	v := newView(ctx, newClient(socket))
 	v.nav.rex = cfg.rex
+	v.realmID = cfg.realm
 	return runApp(ctx, v.app, screen, func() { go v.poll(ctx) })
 }
 
@@ -111,14 +119,18 @@ type view struct {
 	snap     *snapshot
 	err      string
 	all      []line
+	lastAll  []line
 	shown    []line
 	selected string
 	filterOn string
 	// folded holds the keys of the lines that the person folded, and
 	// hiddenBy the count of lines that each fold hides, as the last fill of
-	// the tree left them.
+	// the tree left them. realmID, when it is not empty, is the realm that
+	// the tree starts at, and gone says that the lists no longer hold it.
 	folded   map[string]bool
 	hiddenBy map[string]int
+	realmID  string
+	gone     bool
 	// endedShown says that the tree shows the tasks that ended. hidden is
 	// the count of lines that the last fill of the tree left out for that,
 	// and ended the count of lines of ended tasks in v.all.
@@ -264,6 +276,15 @@ func (v *view) update(snap *snapshot, err error) {
 	}
 	v.cpuBefore = next
 	v.all = snap.lines(cpu)
+	if v.realmID != "" {
+		if scoped, ok := scopedTo(v.all, v.realmID); ok {
+			v.all, v.gone = scoped, false
+		} else {
+			// The realm is removed: the tree keeps the last picture.
+			v.all, v.gone = v.lastAll, true
+		}
+		v.lastAll = v.all
+	}
 	v.fillTree()
 	v.fillStatus()
 }
@@ -406,7 +427,7 @@ func filtered(all []line, text string) []line {
 		for len(above) > 0 && all[above[len(above)-1]].depth >= l.depth {
 			above = above[:len(above)-1]
 		}
-		if l.kind == removedLine || l.kind == totalLine || strings.Contains(strings.ToLower(l.name+" "+l.label+" "+l.state), text) {
+		if l.kind == removedLine || l.kind == totalLine || l.kind == topLine || strings.Contains(strings.ToLower(l.name+" "+l.label+" "+l.state), text) {
 			keep[i] = true
 			for _, a := range above {
 				keep[a] = true
@@ -462,6 +483,29 @@ func withoutEnded(all []line, selected string) []line {
 // task but the task of a task's own socket. TOTAL and removed are neither.
 func (l line) foldable() bool {
 	return l.kind == realmLine || l.kind == taskLine && l.key != "self"
+}
+
+// scopedTo returns the lines of the tree that starts at the realm with the id:
+// the lines below the realm, at the left edge, and last the line of the realm,
+// which stands in the place of TOTAL. It says no when the lines hold no such
+// realm.
+func scopedTo(all []line, id string) ([]line, bool) {
+	for i, l := range all {
+		if l.kind != realmLine || l.id != id {
+			continue
+		}
+		var out []line
+		for _, below := range all[i+1:] {
+			if below.depth <= l.depth {
+				break
+			}
+			below.depth -= l.depth + 1
+			out = append(out, below)
+		}
+		l.kind, l.depth, l.name = topLine, 0, strings.TrimPrefix(l.key, "realm ")
+		return append(out, l), true
+	}
+	return nil, false
 }
 
 // foldAbove returns the key of the outermost folded line above the line with
@@ -579,6 +623,9 @@ func (v *view) fillStatus() {
 	}
 	if v.err != "" {
 		parts = append(parts, "the last read failed: "+v.err)
+	}
+	if v.gone {
+		parts = append(parts, "the realm is removed: the view keeps its last picture")
 	}
 	if v.snap != nil && v.snap.noUsage != "" {
 		parts = append(parts, v.snap.noUsage)

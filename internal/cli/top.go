@@ -29,6 +29,13 @@ In a task, it shows the realms and the tasks that the task can list, with no
 calls, and the task itself on the first line under TOTAL with its own calls:
 the read service gives a task its own path alone.
 
+With REALM, a name or an id as "sealab realm show" takes it, the tree starts
+at that realm: the line of the realm stands in the place of TOTAL, always in
+sight, with the sums of what is below it, and below it is what is below the
+realm. The line "removed" is not there. A realm that does not exist is refused
+before the screen starts. When the realm is removed, the view keeps its last
+picture and says so. The line of the realm does not fold.
+
 Without --open, it needs a terminal on standard input and standard output, and
 with no terminal it fails. With no read service at the socket, the tree has no
 calls or tokens.
@@ -56,20 +63,23 @@ Examples:
   sealab top
   sealab top --open right
   sealab top --open below --near PANE
+  sealab top team
 
 Usage:
-  sealab top [options]
+  sealab top [options] [REALM]
 
 Options:
-  --open WHERE  open the view in a new pane at the right of this pane
-                (right), below it (below), or in a new tab (tab), print the
-                id of the pane alone, and end with 0; it needs no terminal,
-                but REX_BLOCK and the program rex, as "sealab view task" does
-  --near PANE   with --open right or below, split the pane PANE and not this
-                one; PANE is an id as --open prints it, and a PANE that is
-                gone fails with the code not_found
-  --json        with --open, print {"pane":"ID"}; it needs --open
-  -h, --help    print this help
+  -r, --realm NAME  start at the realm NAME; the same as REALM
+  --open WHERE      open the view in a new pane at the right of this pane
+                    (right), below it (below), or in a new tab (tab), print
+                    the id of the pane alone, and end with 0; it needs no
+                    terminal, but REX_BLOCK and the program rex, as "sealab
+                    view task" does
+  --near PANE       with --open right or below, split the pane PANE and not
+                    this one; PANE is an id as --open prints it, and a PANE
+                    that is gone fails with the code not_found
+  --json            with --open, print {"pane":"ID"}; it needs --open
+  -h, --help        print this help
 
 ` + guideLine + "\n"
 
@@ -95,22 +105,25 @@ func runTop(rest []string, stdin io.Reader, stdout, stderr io.Writer, getenv Get
 	return report(showTop(c, a), a.json, usageOf(topViewHelp), stdout, stderr)
 }
 
-// showTop checks the arguments of top, and shows its view.
+// showTop checks the arguments of top, and shows its view. With a REALM the
+// view starts at that realm, which Show finds first, so that a wrong REALM
+// opens no pane and no screen.
 func showTop(c *client, a *args) error {
-	if err := c.cmd.noRest(a); err != nil {
+	name, err := realmArg(c.cmd, a, false)
+	if err != nil {
 		return err
-	}
-	switch {
-	case len(a.pos) > 0:
-		return usagef("\"sealab top\" takes no argument, and %q is one", a.pos[0])
-	case a.realm != "":
-		return usagef("\"sealab top\" takes no --realm")
 	}
 	p, err := viewWhere(c, a)
 	if err != nil {
 		return err
 	}
-	return showView(c, rex.View{Kind: rex.Top}, p)
+	v := rex.View{Kind: rex.Top}
+	if name != "" {
+		if v.ID, err = realmID(c, name); err != nil {
+			return err
+		}
+	}
+	return showView(c, v, p)
 }
 
 // newScreen makes the screen of the terminal; a test makes another.

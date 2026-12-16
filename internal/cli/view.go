@@ -259,6 +259,9 @@ func showView(c *client, v rex.View, p place) error {
 		opts = append(opts, top.WithRex(r))
 	}
 	if v.Kind == rex.Top {
+		if v.ID != "" {
+			opts = append(opts, top.WithRealm(v.ID))
+		}
 		return top.Run(ctx, socket, screen, opts...)
 	}
 	return top.RunView(ctx, socket, screen, v, opts...)
@@ -299,19 +302,27 @@ func viewRealm(c *client, a *args) error {
 	}
 	v := rex.View{Kind: rex.Host}
 	if name != "" {
-		// Show finds the realm first, so that a wrong REALM opens no pane,
-		// and gives the id that the pane runs.
-		var r realmOut
-		if _, err := c.call(realmService, "Show", map[string]any{"realm": name}, &r); err != nil {
+		id, err := realmID(c, name)
+		if err != nil {
 			return err
 		}
-		v = rex.View{Kind: rex.Realm, ID: r.ID}
+		v = rex.View{Kind: rex.Realm, ID: id}
 	} else if host, err := c.onHost(); err != nil {
 		return err
 	} else if !host {
 		return usagef("\"sealab view realm\" needs REALM at a task's socket")
 	}
 	return showView(c, v, p)
+}
+
+// realmID finds the realm first, so that a wrong REALM opens no pane, and
+// returns the id that a pane runs.
+func realmID(c *client, name string) (string, error) {
+	var r realmOut
+	if _, err := c.call(realmService, "Show", map[string]any{"realm": name}, &r); err != nil {
+		return "", err
+	}
+	return r.ID, nil
 }
 
 // viewTrace shows the view of a trace, or with --open opens it in a pane of

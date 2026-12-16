@@ -262,3 +262,36 @@ func TestCloseClosesAPaneByItsFullId(t *testing.T) {
 		t.Error("a close that hangs is no failure")
 	}
 }
+
+// The view of "sealab top" opens as "top", with the id of the realm that it
+// starts at when it has one, and the label has that id. An id of another form
+// opens nothing.
+func TestOpenGivesRexTheTopOfARealm(t *testing.T) {
+	r, s := newRex(t, "")
+	head := []string{"split", "-s", block, "-b", block, "--split=right", "--focus=false", "--json", "--label"}
+	tail := []string{"--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "top"}
+	for _, c := range []struct {
+		view View
+		want []string
+	}{
+		{View{Kind: Top}, append(append(append([]string{}, head...), "top"), tail...)},
+		{View{Kind: Top, ID: "k3v9x2ma"}, append(append(append([]string{}, head...), "top k3v9x2ma"), append(tail, "k3v9x2ma")...)},
+	} {
+		if _, err := r.Open(context.Background(), "right", "", c.view); err != nil {
+			t.Fatal(err)
+		}
+		calls := s.Calls()
+		if got := calls[len(calls)-1]; !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%+v: rex got\n%q\nwant\n%q", c.view, got, c.want)
+		}
+	}
+	n := len(s.Calls())
+	for _, id := range []string{"--x", "a b", "A", "k3v9x2ma/k3v9x2mb", strings.Repeat("a", 33)} {
+		if _, err := r.Open(context.Background(), "right", "", View{Kind: Top, ID: id}); err == nil {
+			t.Errorf("the id %q opened a pane", id)
+		}
+	}
+	if got := len(s.Calls()); got != n {
+		t.Errorf("rex got %d calls for ids that are no ids", got-n)
+	}
+}

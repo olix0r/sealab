@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -59,12 +60,12 @@ func TestTopWithNoTerminalFails(t *testing.T) {
 	}
 }
 
-// sealab top takes no argument, and its help says what it shows.
-func TestTopTakesNoArgumentAndHasAHelp(t *testing.T) {
+// sealab top takes one REALM, and its help says what it shows.
+func TestTopTakesOneRealmAndHasAHelp(t *testing.T) {
 	env := at("/nonexistent/s.sock")
 	var stdout, stderr bytes.Buffer
-	if code := Run([]string{"top", "extra"}, &bytes.Buffer{}, &stdout, &stderr, env); code != 2 || !strings.Contains(stderr.String(), `"sealab top" takes no argument`) {
-		t.Errorf("sealab top extra: status %d, stderr %q", code, stderr.String())
+	if code := Run([]string{"top", "extra", "more"}, &bytes.Buffer{}, &stdout, &stderr, env); code != 2 || !strings.Contains(stderr.String(), `"sealab top" takes one NAME, and "more" is a second`) {
+		t.Errorf("sealab top extra more: status %d, stderr %q", code, stderr.String())
 	}
 	for _, args := range [][]string{{"top", "--help"}, {"top", "-h"}, {"help", "top"}} {
 		stdout.Reset()
@@ -322,8 +323,8 @@ func TestTopInATaskShowsTheTaskItself(t *testing.T) {
 }
 
 // sealab top takes the options of the verbs of view: --json without --open and
-// a place that is none are misuses, as are an argument and --realm; with --open
-// it needs no terminal and prints the pane.
+// a place that is none are misuses, as are two realms; with --open it needs no
+// terminal and prints the pane.
 func TestTopOpenHasTheFormOfView(t *testing.T) {
 	withProgram(t)
 	s := rextest.New(t, "")
@@ -333,8 +334,8 @@ func TestTopOpenHasTheFormOfView(t *testing.T) {
 	}{
 		{[]string{"top", "--json"}, "--json needs --open"},
 		{[]string{"top", "--open", "left"}, `--open takes right, below or tab, and "left" is none`},
-		{[]string{"top", "--open", "right", "extra"}, `"sealab top" takes no argument, and "extra" is one`},
-		{[]string{"top", "--open", "right", "--realm", "r"}, `"sealab top" takes no --realm`},
+		{[]string{"top", "--open", "right", "extra", "more"}, `"sealab top" takes one NAME, and "more" is a second`},
+		{[]string{"top", "--open", "right", "--realm", "r", "extra"}, `NAME is "extra" and --realm is "r"; name one realm`},
 		{[]string{"top", "--open", "right", "--", "x"}, `"sealab top" takes no arguments after --`},
 		{[]string{"top", "--open", "right", "--x"}, `"--x" is not a flag of "sealab top"`},
 	} {
@@ -365,5 +366,75 @@ func TestTopOpenHasTheFormOfView(t *testing.T) {
 		if !strings.Contains(topViewHelp, "  "+option) {
 			t.Errorf("the help of top lacks %q", option)
 		}
+	}
+}
+
+// sealab top REALM opens a pane for the id of the realm, by its name, by its id
+// and by --realm, with the whole arguments of rex; a realm that does not exist
+// opens no pane and is refused as "sealab realm show" refuses it.
+func TestTopOfARealmOpensAPaneForItsId(t *testing.T) {
+	withProgram(t)
+	h := newTaskHost(t)
+	id := h.realmID(t, "daftpunk")
+	s := rextest.New(t, "")
+	for i, args := range [][]string{{"daftpunk"}, {id}, {"--realm", "daftpunk"}, {}} {
+		code, out, errb := inRex(h.root, s, append([]string{"top", "--open", "right"}, args...)...)
+		if want := "block:00000000-0000-0000-0000-00000000000" + string(rune('1'+i)) + "\n"; code != 0 || out != want || errb != "" {
+			t.Fatalf("%q: exit %d, stdout %q, stderr %q", args, code, out, errb)
+		}
+	}
+	want := [][]string{
+		openedView(h.root, "top "+id, "top", id),
+		openedView(h.root, "top "+id, "top", id),
+		openedView(h.root, "top "+id, "top", id),
+		openedView(h.root, "top", "top"),
+	}
+	if got := s.Calls(); !reflect.DeepEqual(got, want) {
+		t.Errorf("rex got\n%q\nwant\n%q", got, want)
+	}
+	code, _, errb := inRex(h.root, s, "top", "--open", "right", "nothere")
+	wcode, _, werrb := h.sealab("realm", "show", "nothere")
+	if code == 0 || code != wcode || errb != werrb {
+		t.Errorf("top: exit %d, %q; realm show: exit %d, %q", code, errb, wcode, werrb)
+	}
+	if n := len(s.Calls()); n != len(want) {
+		t.Errorf("rex got %d calls", n)
+	}
+}
+
+// sealab top REALM starts the tree at the realm: its line is there, TOTAL is
+// not, and q ends the view.
+func TestTopOfARealmStartsAtTheRealmAndQEndsIt(t *testing.T) {
+	h := newTaskHost(t)
+	sim := tcell.NewSimulationScreen("")
+	if err := sim.Init(); err != nil {
+		t.Fatal(err)
+	}
+	sim.SetSize(140, 30)
+	useScreen(t, started{sim})
+	pts := ptyOf(t)
+	done := make(chan int, 1)
+	var stderr bytes.Buffer
+	go func() { done <- Run([]string{"top", "daftpunk"}, pts, pts, &stderr, at(h.root)) }()
+	waitScreen(t, sim, "NAME", "STATE")
+	waitScreen(t, sim, "daftpunk")
+	cells, w, ht := sim.GetContents()
+	for y := range ht {
+		var line strings.Builder
+		for _, c := range cells[y*w : (y+1)*w] {
+			line.WriteString(string(c.Runes))
+		}
+		if strings.Contains(line.String(), "TOTAL") {
+			t.Errorf("the tree has TOTAL: %q", line.String())
+		}
+	}
+	sim.InjectKey(tcell.KeyRune, 'q', tcell.ModNone)
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Errorf("q ends the view with %d: %s", code, stderr.String())
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("q did not end the view")
 	}
 }

@@ -11,7 +11,7 @@ A flag stands after the noun and the verb, before or after the arguments of the 
 `-r`, `-f`, `-d` and `-l` are short for `--realm`, `--follow`, `--detach` and `--label`, and letters do not combine.
 Verb help describes the command and its output.
 `sealab skill` gives agents the rules for working in a realm.
-`sealab top` fills a terminal with the tree of the host's realms and tasks, and `sealab view task`, `sealab view realm`, `sealab view trace` and `sealab view span` fill it with a view of one task, of one realm or of the host, of one trace, or of one span; `--open` opens the view in a pane of Rex (see `docs/reference/telemetry.md`, "The view of a host", "The view of a task", "The view of a realm and of the host", "The view of a trace" and "The view of a span").
+`sealab top [REALM]` fills a terminal with the tree of the host's realms and tasks, or of one realm and what is below it, and `sealab view task`, `sealab view realm`, `sealab view trace` and `sealab view span` fill it with a view of one task, of one realm or of the host, of one trace, or of one span; `--open` opens the view in a pane of Rex (see `docs/reference/telemetry.md`, "The view of a host", "The view of a task", "The view of a realm and of the host", "The view of a trace" and "The view of a span").
 `sealab top` and each verb of `view` take `--open WHERE`, `--near PANE` and `--json` alike.
 `--near PANE` splits the pane PANE, an id as `--open` prints it, in place of the pane of the caller, with `--open right` or `--open below`.
 `sealab top`, `sealab view task`, `sealab view realm`, `sealab view trace` and `sealab view span` fail without `--open` with the code `unavailable` and the status 1 when they have no terminal.

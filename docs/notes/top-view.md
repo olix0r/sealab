@@ -14,6 +14,7 @@ This note says what an operator sees and does, what the view reads, what it does
    A pane too narrow for every column drops whole columns, in this order of what stays: the name, the state, the memory, the processor, the time, the calls, the tokens out, the tokens in, the model.
    A realm's line sums what is below it, and the first line under the head, `TOTAL`, sums the tree.
    A task's line counts its own calls, and a folded one counts those of the tasks in its fold too.
+   With a REALM, `sealab top REALM` shows the line of that realm in the place of `TOTAL`, and what is below it.
    By default the tree hides the tasks that ended, except one that has a task below it that did not end, and the selected one.
    The key `e` shows them again.
    The calls of a path that the lists no longer hold count for the deepest listed realm above it.
