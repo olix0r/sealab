@@ -17,15 +17,17 @@ type Stub struct {
 	t   testing.TB
 }
 
-// script records each call, and then runs the file behave of the directory
-// when there is one. The default answers a call of split or run with an
-// object that holds a new pane, and any other call with nothing.
+// script records each call, under its name only when it is whole, because a
+// test reads the calls while they come. It then runs the file behave of the
+// directory when there is one. The default answers a call of split or run with
+// an object that holds a new pane, and any other call with nothing.
 const script = `#!/bin/sh
 d=%q
 n=$(cat "$d/count" 2>/dev/null || echo 0)
 n=$((n+1))
 echo $n > "$d/count"
-for a in "$@"; do printf '%%s\0' "$a"; done > "$d/call.$n"
+for a in "$@"; do printf '%%s\0' "$a"; done > "$d/part.$n"
+mv "$d/part.$n" "$d/call.$n"
 if [ -f "$d/behave" ]; then . "$d/behave"; fi
 case "$1" in
 split|run) printf '{"block_ids":["block:00000000-0000-0000-0000-%%012d"],"other":1}\n' $n ;;
