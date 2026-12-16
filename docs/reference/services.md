@@ -12,7 +12,7 @@ Whatever can reach a service's socket can state any realm path in the header `Se
 A name is a service name: one or more parts joined by dots, each a letter and then letters, digits and underscores.
 It has at most 48 bytes, so that the path of its socket binds: a unix socket takes at most 107 bytes.
 A name that starts with `sealab`, in any case, is the system's, and no directory gives it: not `sealab.runner.Write`, not `Sealab.runner.Write`, and not `sealabx`.
-One name of the system's is a service of the directory: `sealab.telemetry`, the telemetry service, which a program of the host serves (see `docs/reference/telemetry.md`, "The Linker's spans").
+Two names of the system's are services of the directory: `sealab.telemetry`, the telemetry service, and `sealab.telemetry.read`, its read half, which a program of the host serves (see `docs/reference/telemetry.md`, "The Linker's spans").
 
 ### sealab host unit
 
@@ -75,7 +75,7 @@ It has no watch, no timer and no record of the directory, so what it finds is th
 
 - A directory of a service's name with a socket in it is a service.
 - A directory with no socket is a service that is `unavailable`: its program is down. A socket that does not answer is the same.
-- Anything else is no service: a name that is no service name, a name that starts with `sealab` and is not `sealab.telemetry`, a link or a file in place of the directory, and a link, a regular file, a FIFO or a directory at the socket's path.
+- Anything else is no service: a name that is no service name, a name that starts with `sealab` and is neither `sealab.telemetry` nor `sealab.telemetry.read`, a link or a file in place of the directory, and a link, a regular file, a FIFO or a directory at the socket's path.
 - The Linker follows no link below the directory. It opens the directory, the service's directory and the socket each without following a link, checks that the last is a socket, and connects to the socket that it opened, through `/proc/self/fd`. A program owns its own directory, and could put a link at its socket's path between a check and a connect by the path; the Linker reaches sockets that no service may, such as the Runner's.
 - A listing reads at most 64 entries of the directory.
   Above that, `GET /` and `sealab.realm/Show` with no realm of the host's socket answer `unavailable`, with a message that names the directory and says to remove from it each entry that is not a service, and the Linker logs "the host's services cannot be listed" with the same reason.

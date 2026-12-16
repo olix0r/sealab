@@ -2,8 +2,9 @@
 
 The telemetry service is a service of the host that takes the Linker's span of each call and the telemetry of a realm's tasks, and answers a reader from what it took.
 One process hosts two services, each with its own name and its own socket: the intake, which takes, and the read service, which answers.
-The intake has the name `sealab.telemetry`, which is the system's: the Linker finds it by that name, and no other service of the host has it.
-The read service has a name of the operator's choice.
+The intake has the name `sealab.telemetry`, which is the system's: the Linker finds it by that name, and sends its spans to that name alone.
+The read service has the name `sealab.telemetry.read`, which is the system's too: the Linker sends it nothing, and a view finds it by its protocol.
+No other service of the host has a name that starts with `sealab`.
 A realm's maker binds each name apart, so a realm that sends does not read unless it also holds the read service's name.
 `docs/notes/observability.md` gives the design that it is a part of.
 
@@ -75,8 +76,8 @@ podman build -t localhost/sealab-svc-telemetry:dev -f images/svc-telemetry/Conta
 `sealab host unit` prints the unit, with the read service as the second name and the store as the state:
 
 ```
-bin/sealab host unit sealab.telemetry --also telemetry_read \
-    --image localhost/sealab-svc-telemetry:dev --state -- --read-name telemetry_read \
+bin/sealab host unit sealab.telemetry --also sealab.telemetry.read \
+    --image localhost/sealab-svc-telemetry:dev --state -- --read-name sealab.telemetry.read \
     > ~/.config/containers/systemd/sealab-svc-sealab.telemetry.container
 systemctl --user daemon-reload && systemctl --user start sealab-svc-sealab.telemetry
 ```
@@ -84,14 +85,14 @@ systemctl --user daemon-reload && systemctl --user start sealab-svc-sealab.telem
 The unit gives the program no network, a read-only root and no capability.
 The store is `%S/sealab/services/sealab.telemetry/telemetry.db`, by default below `~/.local/state`.
 The image has no directory for a temporary file: the service tells SQLite to keep in memory what a sort needs.
-A realm sends with `--bind sealab.telemetry`, and a realm reads with `--bind telemetry_read`.
-A Linker of a build that does not know the name `sealab.telemetry` holds a realm whose record binds it, at its restore, as it holds any realm with a name of the system's that it does not give (`docs/realm-contract.md`, "A realm's services").
+A realm sends with `--bind sealab.telemetry`, and a realm reads with `--bind sealab.telemetry.read`.
+A Linker of a build that does not know the name `sealab.telemetry` or `sealab.telemetry.read` holds a realm whose record binds it, at its restore, as it holds any realm with a name of the system's that it does not give (`docs/realm-contract.md`, "A realm's services").
 `sealab top` on the host needs no bind: the host's socket holds every service.
 
 The second name is the operator's to keep apart.
 A unit's file and its container make its first name the name of one unit, and nothing does that for a second name.
 So the operator gives `--also` a name that no other unit has, as its first name or as its second, and gives the program the same name with `--read-name`.
-`--also` takes `sealab.telemetry` as it takes any service name, so this rule is the one thing that keeps a second unit off the intake's name.
+`--also` takes `sealab.telemetry` and `sealab.telemetry.read` as it takes any service name, so this rule is the one thing that keeps a second unit off the name of the intake and of the read service.
 - The program has one check, at its start: it connects to each of its two sockets, and when a program holds one it ends with a line that names the socket.
   A socket that a program left behind refuses the connection, and the program takes it.
 - The check does not keep two programs apart on one name. A program that serves with `service.ServeUnix` removes a socket that is in its place when it starts, and removes what is at its socket's path when it stops.
@@ -328,7 +329,7 @@ So a caller learns no id above itself, and the root reads each path from the roo
 A task's own path has nothing below it: a realm that a task makes is below the task's realm.
 So a task that holds the name reads what it sent itself, and the root is the one reader of a whole tree.
 `sealab service call` on the host reads as the root, as the examples below do.
-`invalid_argument` has the causes that `sealab service describe telemetry_read/ENDPOINT` lists.
+`invalid_argument` has the causes that `sealab service describe sealab.telemetry.read/ENDPOINT` lists.
 
 - **`Usage`** returns what a path and the paths below it spent on model calls.
   Its input has `path`, `since`, `until` and `after`, each optional; `since` and `until` are instants in RFC 3339, and `until` is the first instant after the window.
@@ -342,7 +343,7 @@ So a task that holds the name reads what it sent itself, and the root is the one
   A count of tokens above 2^40 in one call is no count, and a sum that is above the greatest 64-bit integer stays at it.
   A sum above 2^53 is near and not exact: the service adds the counts as numbers with a fraction.
   ```
-  sealab service call telemetry_read/Usage '{"since":"2026-12-14T00:00:00Z"}'
+  sealab service call sealab.telemetry.read/Usage '{"since":"2026-12-14T00:00:00Z"}'
   ```
 - **`Trace`** returns the spans of one trace that the caller can read.
   Its input has `trace_id`, 32 hexadecimal digits, and `path` and `cursor`, each optional.
@@ -371,7 +372,7 @@ So a task that holds the name reads what it sent itself, and the root is the one
   A span with the name `sealab.task`, of the speaker `system`, is the span of a task's life: it is there open from the Linker's record of the task's start, and the span with its end takes its place when the task ends ("The Linker's spans").
   The trace holds the spans of the session, the Linker's span of each call of the task that brought no trace context of its own, and the same of each task that the task started with such a call:
   ```
-  sealab service call telemetry_read/Trace '{"trace_id":"cdf9b9efdaedd503b946077fc4b15db7"}'
+  sealab service call sealab.telemetry.read/Trace '{"trace_id":"cdf9b9efdaedd503b946077fc4b15db7"}'
   ```
   The top span of a session names the Linker's span of the `Spawn` or the `Run` as its parent, and the answer holds that span, with the speaker `system`, when the caller can read the path of the caller of that call (see "The Linker's spans").
 - **`Follow`** gives each export after a cursor, as it comes, until the caller ends the call.

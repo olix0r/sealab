@@ -42,22 +42,27 @@ func SocketPath(dir, name string) string { return filepath.Join(dir, name, Socke
 
 // TelemetryName is the name of the telemetry service of the host. It is a
 // name of the system's, so no operator's service and no realm takes it by
-// chance, and it is the one such name that a program of the host serves: the
-// Linker finds the service by this name, and sends it a span of each call
-// when the host has it.
+// chance, and a program of the host serves it: the Linker finds the service
+// by this name, and sends it a span of each call when the host has it.
 const TelemetryName = "sealab.telemetry"
 
+// TelemetryReadName is the name of the read half of the telemetry service. It
+// is a name of the system's, as TelemetryName is, and the Linker sends it
+// nothing: a view finds the service by its protocol.
+const TelemetryReadName = "sealab.telemetry.read"
+
 // ValidName reports whether name can be the name of a service of the host: a
-// service name of at most MaxNameLength bytes that is TelemetryName or does
-// not start with "sealab" in any case. The names below "sealab" are the
-// system's: the Linker's own services and the Runner's two. A name that
+// service name of at most MaxNameLength bytes that is TelemetryName,
+// TelemetryReadName, or does not start with "sealab" in any case. The names
+// below "sealab" are the system's: the Linker's own services and the
+// Runner's two. A name that
 // differs from one of them in case alone reads as the system's in a listing,
 // so the test ignores case, and it takes the whole prefix, so that sealabx is
 // refused too.
 func ValidName(name string) bool {
 	return len(name) <= MaxNameLength &&
 		service.ValidServiceName(name) &&
-		(name == TelemetryName || !strings.HasPrefix(strings.ToLower(name), "sealab"))
+		(name == TelemetryName || name == TelemetryReadName || !strings.HasPrefix(strings.ToLower(name), "sealab"))
 }
 
 var (

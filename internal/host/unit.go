@@ -146,7 +146,7 @@ func programArgs(u UnitSpec) ([]string, string, error) {
 // that never stop for good.
 func Unit(u UnitSpec) (string, error) {
 	if !ValidName(u.Name) {
-		return "", fmt.Errorf("the name is not the name of a service of the host: parts of a letter and then letters, digits and underscores, joined by dots, at most %d bytes, and not starting with sealab in any case, but for %s", MaxNameLength, TelemetryName)
+		return "", fmt.Errorf("the name is not the name of a service of the host: parts of a letter and then letters, digits and underscores, joined by dots, at most %d bytes, and not starting with sealab in any case, but for %s and %s", MaxNameLength, TelemetryName, TelemetryReadName)
 	}
 	if u.Also != "" && (!ValidName(u.Also) || u.Also == u.Name) {
 		return "", fmt.Errorf("--also is not the name of a second service of the host: a name in the form of the first, and not the first")

@@ -524,7 +524,7 @@ func TestTheTelemetryServiceHasAUnitUnderItsNameOfTheSystems(t *testing.T) {
 			t.Errorf("the unit lacks the line %q:\n%s", line, text)
 		}
 	}
-	for _, name := range []string{"sealab.realm", "sealab.telemetry.read", "Sealab.telemetry"} {
+	for _, name := range []string{"sealab.realm", "sealab.telemetry.Read", "Sealab.telemetry"} {
 		if _, err := Unit(UnitSpec{Name: name, Image: "localhost/a:dev"}); err == nil {
 			t.Errorf("%s has a unit", name)
 		}
@@ -541,5 +541,20 @@ func TestTheTelemetryNameIsTheSecondNameOfAUnitToo(t *testing.T) {
 	text := mustUnit(t, UnitSpec{Name: "telemetry_read", Also: TelemetryName, Image: "localhost/sealab-svc-telemetry:dev"})
 	if line := "Volume=%t/sealab/services/" + TelemetryName + ":%t/sealab/services/" + TelemetryName; !slices.Contains(lines(text), line) {
 		t.Errorf("the unit lacks the line %q:\n%s", line, text)
+	}
+}
+
+// A unit that serves the intake and the read half of the telemetry service
+// has the system's two names.
+func TestAUnitServesBothNamesOfTheTelemetryService(t *testing.T) {
+	text := mustUnit(t, UnitSpec{Name: TelemetryName, Also: TelemetryReadName, Image: "localhost/sealab-svc-telemetry:dev", State: true, Args: []string{"--read-name", TelemetryReadName}})
+	for _, line := range []string{
+		"Volume=%t/sealab/services/" + TelemetryName + ":%t/sealab/services/" + TelemetryName,
+		"Volume=%t/sealab/services/" + TelemetryReadName + ":%t/sealab/services/" + TelemetryReadName,
+		"ExecStartPre=/usr/bin/mkdir -p -m 0700 %t/sealab/services/" + TelemetryReadName,
+	} {
+		if !slices.Contains(lines(text), line) {
+			t.Errorf("the unit lacks the line %q:\n%s", line, text)
+		}
 	}
 }

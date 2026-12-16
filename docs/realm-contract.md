@@ -152,7 +152,7 @@ The Linker checks the service names in this order, and the first check that fail
 
 1. The source must hold each service name on the right. A service name that it does not hold gets `not_found`, the same answer as a service name that does not exist.
 2. Each name on the left is a service name.
-3. `sealab.realm`, `sealab.task`, `sealab.volume` and `sealab.telemetry` are bound only under their own service names, and no other service name that starts with `sealab`, in any case, is bound on either side. `sealab.volume` is bound only with `sealab.realm`: a set of service names that holds it and not the other is refused. A call that breaks this rule gets `invalid_argument`. The check reads the service names of the body alone, and for a `Bind` without `exact` the service names that the realm holds with them.
+3. `sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry` and `sealab.telemetry.read` are bound only under their own service names, and no other service name that starts with `sealab`, in any case, is bound on either side. `sealab.volume` is bound only with `sealab.realm`: a set of service names that holds it and not the other is refused. A call that breaks this rule gets `invalid_argument`. The check reads the service names of the body alone, and for a `Bind` without `exact` the service names that the realm holds with them.
 4. The rule on depth: see "The system's services".
 
 `sealab.realm/Bind` sets service names in a realm that the caller made, by the same checks, over the service names that the realm holds with the new ones, or, with `exact`, over the new ones alone.
@@ -161,7 +161,7 @@ A service name of a realm below that is bound to a service name of the realm lea
 
 The realm's record holds each service name as the maker wrote it, with the source's service name on the right.
 A restore checks the bound and the rules 2, 3 and 4 again, and a realm whose service names fail them is held.
-An earlier Linker, which does not give `sealab.telemetry`, holds a realm that binds it.
+An earlier Linker, which does not give `sealab.telemetry` or `sealab.telemetry.read`, holds a realm that binds it.
 For a realm whose source is the root, the restore does not check the service names on the right: the root holds what the host's directory holds at each call, so a service name whose service is gone restores, and answers `unavailable` until a program serves again under that service name (`docs/reference/services.md`, "What the Linker finds").
 A service name of the host is looked up at each call, so a service name whose service the operator stops or removes answers `unavailable`, and reaches the service again when a program serves again under the same service name.
 
@@ -702,7 +702,7 @@ The Linker decides in this order, and the first rule that applies gives the answ
 7. Otherwise the Linker forwards the request to the service that the service name reaches.
 
 No realm holds a service of the Runner, the host's socket included: the Linker alone calls them, for its own work.
-No service of the host has a service name that starts with `sealab`, in any case, whatever the host's directory of services holds, but one: `sealab.telemetry`, the telemetry service, which a program of the host serves and which the Linker finds by that service name.
+No service of the host has a service name that starts with `sealab`, in any case, whatever the host's directory of services holds, but two: `sealab.telemetry`, the telemetry service, which a program of the host serves and which the Linker finds by that service name, and `sealab.telemetry.read`, its read half, to which the Linker sends nothing.
 
 Rules 1 to 4 do not depend on which services exist.
 The Linker decides rule 5 from the realm's own service names and does no other work, so a service that is not bound and a service that does not exist get the same status, the same headers of the Linker's, and the same body.

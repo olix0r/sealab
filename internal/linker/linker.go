@@ -183,7 +183,7 @@ func noTask(ref string) error {
 //
 // The Linker serves a name of the host only when host.ValidName takes it,
 // whatever an implementation answers: no name that starts with "sealab" is
-// the host's but host.TelemetryName.
+// the host's but host.TelemetryName and host.TelemetryReadName.
 type HostServices interface {
 	// Names returns the name of each service of the host now, sorted, or
 	// an error when it cannot list them now. The host's socket answers the
@@ -1057,8 +1057,8 @@ func kindOf(c *child) string {
 // the host's table under its own name, and held is then nil.
 //
 // A Realm below the root reaches no name of the system's other than
-// RealmService, TaskService, VolumeService and host.TelemetryName, and each
-// only under its own name. boundNames.check refuses any other at New, at Bind and at a restore;
+// RealmService, TaskService, VolumeService, host.TelemetryName and
+// host.TelemetryReadName, and each only under its own name. boundNames.check refuses any other at New, at Bind and at a restore;
 // this is the last check, on the names of the host's table that the names
 // reach.
 func (l *Linker) realmOf(self *child, name string, path service.RealmPath, held *heldSet) (*Realm, error) {
@@ -1111,11 +1111,11 @@ func (l *Linker) isRestoring() bool {
 // checkSystemNames is the last check of the names of the realm called name,
 // on the names of the host's table that they reach: a name of the system's is
 // reached only under its own name, and only RealmService, TaskService,
-// VolumeService and host.TelemetryName.
+// VolumeService, host.TelemetryName and host.TelemetryReadName.
 func checkSystemNames(name string, bound map[string]string) error {
 	for named, target := range bound {
 		if (reservedName(named) || reservedName(target)) && (named != target || !bindsItself(target)) {
-			return fmt.Errorf("realm %s: %s reaches %s, and a name of the system's is reached only under its own name, and only %s, %s, %s and %s", name, named, target, RealmService, TaskService, VolumeService, host.TelemetryName)
+			return fmt.Errorf("realm %s: %s reaches %s, and a name of the system's is reached only under its own name, and only %s, %s, %s, %s and %s", name, named, target, RealmService, TaskService, VolumeService, host.TelemetryName, host.TelemetryReadName)
 		}
 	}
 	return nil
