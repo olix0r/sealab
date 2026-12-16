@@ -24,7 +24,7 @@ func (v *view) doubleClick(row int) {
 		v.tree.Select(row, 0)
 		return
 	}
-	v.openSelected()
+	v.openSelected(line.viewOf)
 }
 
 // viewOf returns the view that a line opens, or why the line opens none. A
@@ -41,19 +41,33 @@ func (l line) viewOf() (rex.View, string) {
 	return rex.View{Kind: rex.Host}, ""
 }
 
-// openSelected opens the view of the selected line: in a new pane of Rex
-// when Rex is here, and in place of the tree when it is not.
-func (v *view) openSelected() {
+// openSelected opens the view of the selected line that of names: in a new
+// pane of Rex when Rex is here, and in place of the tree when it is not.
+func (v *view) openSelected(of func(line) (rex.View, string)) {
 	l, ok := v.selectedLine()
 	if !ok {
 		return
 	}
-	target, why := l.viewOf()
+	target, why := of(l)
 	if why != "" {
 		v.say(why)
 		return
 	}
 	v.nav.open(target, v.say)
+}
+
+// traceOf returns the view of the trace of a task's line, or why the line
+// opens none.
+func (l line) traceOf() (rex.View, string) {
+	switch {
+	case l.kind != taskLine:
+		return rex.View{}, "this line is no task: t opens the trace of a task"
+	case l.path == "":
+		return rex.View{}, "this line has no spans: " + l.noPath
+	case !rex.IsTraceID(l.trace):
+		return rex.View{}, "the lists give no trace of this task"
+	}
+	return rex.View{Kind: rex.Trace, ID: l.trace}, ""
 }
 
 // say shows text in the line of status, or clears it when text is empty.

@@ -474,7 +474,9 @@ Esc clears the filter, and folds nothing.
 It reads the host and changes nothing.
 With two read services, the view reads the one whose name sorts first among those that answer.
 Enter, `o` and a double click on the line of a task, of a realm and of `TOTAL` open the view of that line: the view of a task, the view of a realm, and the view of the host.
-In each of those views, `o` on a span opens the view of its trace (see "The view of a trace").
+`t` on the line of a task opens the trace of the task, whole, by the `trace_id` that the lists give.
+On another line, on a line that has no spans, and on a task with no `trace_id`, `t` opens nothing, and the line of status says why.
+In each of those views, `o` or `t` on a span opens the view of its trace (see "The view of a trace").
 Tab does nothing.
 In each list a step of the wheel moves the lines and the selection by one line, so the selection stays in sight and a read does not bring the list back to it.
 In the text of a span the wheel scrolls the text.
@@ -519,7 +521,7 @@ The shape, the times and the names come from `Trace` of the read service with th
 A view that would start with one line unfolds it, and then the only line below it, and so on, until a line has more than one line below it or nothing.
 So the view of an agent's task opens on the lines of its turn.
 The newest line is the last, and the view follows it while the last line is selected; another selection stays on its span.
-Enter and a double click on a line open the view of its span (see "The view of a span"), and `o` opens its trace at that span.
+Enter and a double click on a line open the view of its span (see "The view of a span"), and `o` and `t` open its trace at that span.
 A double click selects its line when that line is not the selected one, and opens nothing.
 The keys and the bounds on a sender's text are those of "The view of a trace".
 When the screen has fewer than 24 rows, the upper part is one line with no border: the id, the label, the state with its exit status, the time, the memory and the processor time, in this order, so that a narrow pane cuts the last ones.
@@ -578,7 +580,7 @@ Right on that line shows the first picture of the trace, as "The view of a trace
 Left folds it to the one line again, and so does Esc.
 A task is the end of this tree: Right on it does nothing, and its `+N` counts the spans that its own view shows.
 A view with one trace opens it.
-Enter and a double click on the line of a task open the view of the task, and `o` opens the trace at the span of the line.
+Enter and a double click on the line of a task open the view of the task, and `o` and `t` open the trace at the span of the line.
 On a task that the lists do not hold, and on a line that is no task's, Enter opens the trace too.
 So a realm leads to a task or to a trace, and these two lead to a span.
 The view reads no attributes, and follows the path of no task.
@@ -728,7 +730,7 @@ A span with no parent in the trace has the other spans at the left edge for its 
 | Key | What it does |
 | --- | --- |
 | Left, Right | show the span before and after the shown one that has the same parent; at the first and at the last they do nothing |
-| `o` | open the trace at the span that shows |
+| `o`, `t` | open the trace at the span that shows |
 | Esc | give back the view before this one, and with none end the program with the status 0, so a pane of Rex closes |
 | `q`, Ctrl-C | end the program |
 

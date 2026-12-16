@@ -206,6 +206,12 @@ func TestEnterAndOOnASpanOfATaskOpenTheSpanAndTheTrace(t *testing.T) {
 	callsAre(t, s,
 		openView(socket, "below", ownBlock, rex.View{Kind: rex.Span, ID: traceA, Span: sid(12)}),
 		openView(socket, "below", pane(1), rex.View{Kind: rex.Trace, ID: traceA, Span: sid(12)}))
+	// t does the same as o: the trace has its pane, which gets the focus.
+	rune_(sim, 't')
+	callsAre(t, s,
+		openView(socket, "below", ownBlock, rex.View{Kind: rex.Span, ID: traceA, Span: sid(12)}),
+		openView(socket, "below", pane(1), rex.View{Kind: rex.Trace, ID: traceA, Span: sid(12)}),
+		focusOf(pane(2)))
 }
 
 // withRex runs the view v of the host with the stand-in of rex.

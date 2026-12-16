@@ -384,7 +384,7 @@ func TestARexThatDoesNotEndLeavesTheViewAlive(t *testing.T) {
 func TestTheStatusHasTheKeysFirstAndShort(t *testing.T) {
 	h := teamHost()
 	sim := sized(t, serveHost(t, h), 100, 30)
-	wait(t, sim, "sealab top", "q quits", "Right unfolds", "Left folds", "/ filters", "e ended", "Enter opens", "Esc clears")
+	wait(t, sim, "sealab top", "q quits", "Right unfolds", "Left folds", "Enter opens", "t trace", "/ filters", "e ended", "Esc clears")
 	h.mu.Lock()
 	h.failList = true
 	h.mu.Unlock()

@@ -128,6 +128,9 @@ func TestOInASpanOpensTheTraceAtTheSpan(t *testing.T) {
 	if got := s.Calls()[0]; !reflect.DeepEqual(got, want) {
 		t.Errorf("rex got\n%q\nwant\n%q", got, want)
 	}
+	// t does the same: the trace has its pane, which gets the focus.
+	rune_(sim, 't')
+	callsAre(t, s, want, focusOf(pane(1)))
 }
 
 // With no Rex, o opens the trace in place of the span, and Esc gives the span

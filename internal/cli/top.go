@@ -54,6 +54,7 @@ Keys:
   Left, Right          fold and unfold a realm or a task with lines below it
   Enter, o, a double click
                        open the view of the selected line
+  t                    open the trace of the selected task
   /                    filter the tree by a part of a name
   e                    show or hide the tasks that ended
   Esc                  clear the filter

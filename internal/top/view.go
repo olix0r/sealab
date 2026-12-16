@@ -164,7 +164,7 @@ func newView(ctx context.Context, c *client) *view {
 			v.selected = v.shown[i].key
 		}
 	})
-	v.tree.SetSelectedFunc(func(int, int) { v.openSelected() })
+	v.tree.SetSelectedFunc(func(int, int) { v.openSelected(line.viewOf) })
 	v.status = tview.NewTextView().SetDynamicColors(false).SetRegions(false).SetWrap(false)
 	v.filter = tview.NewInputField().SetLabel("filter: ")
 	v.filter.SetDoneFunc(func(key tcell.Key) {
@@ -196,7 +196,9 @@ func (v *view) key(ev *tcell.EventKey) *tcell.EventKey {
 	case ev.Key() == tcell.KeyRune && ev.Rune() == 'q':
 		v.app.Stop()
 	case ev.Key() == tcell.KeyRune && ev.Rune() == 'o':
-		v.openSelected()
+		v.openSelected(line.viewOf)
+	case ev.Key() == tcell.KeyRune && ev.Rune() == 't':
+		v.openSelected(line.traceOf)
 	case ev.Key() == tcell.KeyRune && ev.Rune() == '/':
 		v.filter.SetText(v.filterOn)
 		v.bottom.SwitchToPage("filter")
@@ -630,7 +632,7 @@ func (v *view) fillStatus() {
 	if v.snap != nil && v.snap.noUsage != "" {
 		parts = append(parts, v.snap.noUsage)
 	}
-	parts = append(parts, "q quits, Right unfolds, Left folds, / filters, e ended, Enter opens, Esc clears")
+	parts = append(parts, "q quits, Right unfolds, Left folds, Enter opens, t trace, / filters, e ended, Esc clears")
 	if v.filterOn != "" {
 		parts = append(parts, "filter "+v.filterOn)
 	}

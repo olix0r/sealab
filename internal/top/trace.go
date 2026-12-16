@@ -643,7 +643,7 @@ func (tv *traceView) key(ev *tcell.EventKey) *tcell.EventKey {
 		}
 	case ev.Key() == tcell.KeyRune && ev.Rune() == 'o' && tv.kind == traceKind:
 		tv.openTask()
-	case ev.Key() == tcell.KeyRune && ev.Rune() == 'o':
+	case ev.Key() == tcell.KeyRune && (ev.Rune() == 'o' || ev.Rune() == 't' && tv.kind != traceKind):
 		tv.openTrace()
 	case ev.Key() == tcell.KeyRight:
 		tv.unfoldPicked()

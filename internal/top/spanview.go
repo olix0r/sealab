@@ -192,7 +192,7 @@ func (sv *spanView) key(ev *tcell.EventKey) *tcell.EventKey {
 		} else {
 			sv.app.Stop()
 		}
-	case ev.Key() == tcell.KeyRune && ev.Rune() == 'o':
+	case ev.Key() == tcell.KeyRune && (ev.Rune() == 'o' || ev.Rune() == 't'):
 		sv.openTrace()
 	case ev.Key() == tcell.KeyLeft:
 		sv.step(-1)

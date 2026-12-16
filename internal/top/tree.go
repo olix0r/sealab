@@ -106,6 +106,9 @@ type line struct {
 	// id is the id of a realm's line, and empty for the other lines: a
 	// task's line has its id as its name.
 	id string
+	// trace is the id of the trace of a task's line, as the lists give it, or
+	// empty.
+	trace string
 	// path is the path of the line's spans, or empty when the
 	// view knows none; noPath then says why.
 	path, noPath string
@@ -135,9 +138,9 @@ type node struct {
 // leaf is a task of the tree. Its sums and its use are its own, without the
 // tasks below it.
 type leaf struct {
-	id, label, state, path string
-	sums                   sums
-	use                    use
+	id, label, state, path, trace string
+	sums                          sums
+	use                           use
 	// below are the tasks that this task ran with no realm named.
 	below []*leaf
 }
@@ -217,7 +220,7 @@ func (s *snapshot) lines(cpu map[string]float64) []line {
 		if l, ok := leafOf[t.ID]; ok {
 			return l
 		}
-		l := &leaf{id: t.ID, label: t.Label, state: t.State}
+		l := &leaf{id: t.ID, label: t.Label, state: t.State, trace: strings.ToLower(t.TraceID)}
 		l.use = useOf(t.MemoryBytes, t.CPUUsec, cpu, t.ID)
 		leafOf[t.ID] = l
 		placing[t.ID] = true
@@ -307,7 +310,7 @@ func (s *snapshot) lines(cpu map[string]float64) []line {
 			return tasks[i].id < tasks[j].id
 		})
 		for _, l := range tasks {
-			out = append(out, line{kind: taskLine, depth: depth, name: l.id, label: l.label, state: l.state, path: l.path, key: "task " + l.id, sums: l.sums, use: useLeaf(l)})
+			out = append(out, line{kind: taskLine, depth: depth, name: l.id, label: l.label, state: l.state, path: l.path, trace: l.trace, key: "task " + l.id, sums: l.sums, use: useLeaf(l)})
 			walkTasks(l.below, depth+1)
 		}
 	}

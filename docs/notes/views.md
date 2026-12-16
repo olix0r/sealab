@@ -23,7 +23,7 @@ The rest is proposed.
 
 | Command | What it draws | What a line opens |
 | --- | --- | --- |
-| `sealab top [REALM]` | the realms and the tasks, or REALM and what is below it, with what each uses | the view of the task, of the realm, or for `TOTAL` of the host |
+| `sealab top [REALM]` | the realms and the tasks, or REALM and what is below it, with what each uses | the view of the task, of the realm, or for `TOTAL` of the host; `t`: the trace of the task |
 | `sealab view task TASK` | the state of one task, and its spans | the view of the span |
 | `sealab view realm [REALM]` | the state of a realm or of the host, and the tasks at or below it, by trace | the view of the task; `o`: the trace |
 | `sealab view trace TRACE` | the spans of one trace, as a tree with their times ("The view of a trace") | the view of the span; `o` on a task: `view task` |
@@ -48,6 +48,7 @@ A test opens the target of each kind of line through the command line's own pars
 ## The keys
 
 - In the tree, Enter, `o` and a double click open the view of the line. In Rex that is a new pane. Elsewhere it takes the place of the tree, and Escape goes back.
+- `t` opens a trace in each view that leads to one. In the tree, on the line of a task, it opens the trace of that task: one key in place of two views. In the other views it does what `o` does there.
 - On the line of a span, Enter and a double click open the view of the span, and `o` opens the trace at that span.
 - In the view of a realm, Enter and a double click open the view of the task, and `o` opens the trace. A realm leads to a task or to a trace, and these two lead to a span.
 - The streams that are built show the detail of a span in their own pane, until "One tree in each view" replaces them.

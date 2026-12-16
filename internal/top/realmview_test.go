@@ -335,6 +335,10 @@ func TestEnterInTheViewOfTheHostOpensTheTaskAndOTheTrace(t *testing.T) {
 	rune_(sim, 'o')
 	want = append(want, openView(socket, "below", pane(1), rex.View{Kind: rex.Trace, ID: traceID, Span: sid(2)}))
 	callsAre(t, s, want...)
+	// t does the same as o: the trace has its pane, which gets the focus.
+	rune_(sim, 't')
+	want = append(want, focusOf(pane(2)))
+	callsAre(t, s, want...)
 	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "  w1")
 	clickOn(t, sim, "  w1")
@@ -345,7 +349,7 @@ func TestEnterInTheViewOfTheHostOpensTheTaskAndOTheTrace(t *testing.T) {
 	clickOn(t, sim, "job-0")
 	selected(t, sim, "job-0")
 	key(sim, tcell.KeyEnter, 0)
-	callsAre(t, s, append(want, openView(socket, "below", pane(3), rex.View{Kind: rex.Trace, ID: fmt.Sprintf("%032x", 1), Span: sid(1)}))...)
+	callsAre(t, s, append(want, openView(socket, "below", pane(4), rex.View{Kind: rex.Trace, ID: fmt.Sprintf("%032x", 1), Span: sid(1)}))...)
 }
 
 // The view of the host starts a Follow of "/" with the last 1,000 exports.
