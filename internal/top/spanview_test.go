@@ -279,3 +279,17 @@ func TestTheTitleCutsAnOverlongName(t *testing.T) {
 		t.Errorf("the title holds the name whole: %q", l)
 	}
 }
+
+// A read that puts a span before the shown one in the order of the tree keeps
+// the view on its span.
+func TestASpanViewStaysOnItsSpanAcrossARead(t *testing.T) {
+	life := sp(w1Path, "system", sid(1), "", otlp.TaskSpanName, 10, 0)
+	life.Open = true
+	child := sp(w1Path, "task", sid(3), sid(1), "session", 30, 10)
+	h := traceHost([]readapi.Span{life, child})
+	sim, _ := spanScreen(t, serveHost(t, h), 140, 30, sid(3))
+	wait(t, sim, "span session", "1 of 1")
+	setSpans(h, []readapi.Span{life, sp(w1Path, "task", sid(2), sid(1), "earlier", 20, 5), child})
+	wait(t, sim, "span session", "2 of 2")
+	wait(t, sim, "span       "+sid(3))
+}

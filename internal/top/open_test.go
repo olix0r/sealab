@@ -47,6 +47,8 @@ func openView(socket, where, near string, v rex.View) []string {
 		label, command = "realm "+v.ID, []string{"view", "realm", v.ID}
 	case rex.Host:
 		label, command = "host", []string{"view", "realm"}
+	case rex.Span:
+		label, command = "span "+v.Span[:8], []string{"view", "span", v.ID, v.Span}
 	case rex.Trace:
 		label, command = "trace "+v.ID[:8], []string{"view", "trace", v.ID}
 		if v.Span != "" {

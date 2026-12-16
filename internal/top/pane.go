@@ -76,9 +76,8 @@ func newStreamPane(ctx context.Context, app *tview.Application, c *client) *stre
 	return p
 }
 
-// detailPane is the detail of a span, in the place of a list of spans: the
-// stream's, or the tree of a trace. It steps through the lines of the list
-// that are spans.
+// detailPane is the detail of a span, in the place of the stream's list of
+// spans. It steps through the lines of the list that are spans.
 type detailPane struct {
 	app *tview.Application
 	// detail is the text of the span, and right holds it beside the list.
@@ -91,9 +90,6 @@ type detailPane struct {
 	items func() []spanLine
 	fill  func()
 	pick  func(i int)
-	// onShow, when it is not nil, is called with the index of each line whose
-	// detail starts to show.
-	onShow func(i int)
 	// shown is the seq of the line whose detail shows, or 0 for none. A seq
 	// names a line while lines come and go, as an index does not.
 	shown int
@@ -120,9 +116,6 @@ func (p *detailPane) openAt(i int) {
 
 // showDetail writes the detail of line i, from its top.
 func (p *detailPane) showDetail(i int) {
-	if p.onShow != nil {
-		p.onShow(i)
-	}
 	p.shown = p.items()[i].seq
 	p.detail.SetText(p.items()[i].detail).ScrollToBeginning()
 	p.titleDetail()

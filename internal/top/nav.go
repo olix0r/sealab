@@ -3,6 +3,7 @@ package top
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/gdamore/tcell/v2"
@@ -50,9 +51,13 @@ type nav struct {
 	rex  *rex.Rex
 	jobs chan job
 	// opened are the panes that this run opened, the newest last, and paneOf
-	// holds the pane of each view.
-	opened []string
-	paneOf map[rex.View]string
+	// holds the pane of each view that is no span. spanPane is the one pane
+	// that this run keeps for a span, and spanOf the span that it opened last,
+	// or the zero View when it opened none.
+	opened   []string
+	paneOf   map[rex.View]string
+	spanPane string
+	spanOf   rex.View
 	// frames are the views in place of each other, the one that has the
 	// screen last.
 	frames []*frame
@@ -168,27 +173,88 @@ func (n *nav) loop(jobs <-chan job) {
 
 // openPane gives the focus to the pane of the view, or opens one: below the
 // newest pane that still exists, or below the pane of this process when none
-// does. It runs on loop's goroutine.
+// does. A span has one pane for all the spans of this run: openSpan. It runs
+// on loop's goroutine.
 func (n *nav) openPane(target rex.View) error {
-	ctx := n.ctx
+	if target.Kind == rex.Span {
+		return n.openSpan(target)
+	}
 	if p, ok := n.paneOf[target]; ok {
-		err := n.rex.Focus(ctx, p)
+		err := n.rex.Focus(n.ctx, p)
 		if !errors.Is(err, rex.ErrGone) {
 			return err
 		}
 		n.forget(p)
 	}
+	p, err := n.openBelow(target)
+	return n.remember(target, p, err)
+}
+
+// openBelow opens the view below the newest pane that this run opened and
+// that still exists, and below the pane of this process when none does.
+func (n *nav) openBelow(target rex.View) (string, error) {
 	for len(n.opened) > 0 {
 		near := n.opened[len(n.opened)-1]
-		p, err := n.rex.Open(ctx, "below", near, target)
+		p, err := n.rex.Open(n.ctx, "below", near, target)
 		if errors.Is(err, rex.ErrGone) {
 			n.forget(near)
 			continue
 		}
-		return n.remember(target, p, err)
+		return p, err
 	}
-	p, err := n.rex.Open(ctx, "below", "", target)
-	return n.remember(target, p, err)
+	return n.rex.Open(n.ctx, "below", "", target)
+}
+
+// openSpan opens the view of a span below the pane that this run kept for a
+// span, and then closes that pane, so the new pane has its place. The run
+// closes no pane but one that it opened for a span. When the old pane is gone,
+// the new pane opens as any new view does.
+func (n *nav) openSpan(target rex.View) error {
+	if old := n.spanPane; old != "" {
+		p, err := n.rex.Open(n.ctx, "below", old, target)
+		switch {
+		case errors.Is(err, rex.ErrGone):
+			n.forget(old)
+		case err != nil:
+			return err
+		default:
+			return n.replaceSpan(old, p, target)
+		}
+	}
+	p, err := n.openBelow(target)
+	if err != nil {
+		return err
+	}
+	n.opened = append(n.opened, p)
+	n.spanPane, n.spanOf = p, target
+	return nil
+}
+
+// replaceSpan takes the new pane p of target in the place of the old pane of
+// a span, and closes the old one. A pane that is already gone is no failure.
+// A close that fails leaves both panes, and the failure is the answer.
+// The span that the run opened last gives its new pane the focus.
+func (n *nav) replaceSpan(old, p string, target rex.View) error {
+	again := target == n.spanOf
+	at := slices.Index(n.opened, old)
+	if at < 0 {
+		at = len(n.opened) - 1
+	}
+	n.opened = slices.Insert(n.opened, at+1, p)
+	n.spanPane, n.spanOf = p, target
+	closeErr := n.rex.Close(n.ctx, old)
+	if closeErr == nil || errors.Is(closeErr, rex.ErrGone) {
+		n.forget(old)
+		closeErr = nil
+	} else {
+		closeErr = fmt.Errorf("the new pane is open, and the old pane did not close: %w", closeErr)
+	}
+	if again {
+		if err := n.rex.Focus(n.ctx, p); err != nil {
+			return errors.Join(closeErr, err)
+		}
+	}
+	return closeErr
 }
 
 func (n *nav) remember(target rex.View, pane string, err error) error {
@@ -204,6 +270,9 @@ func (n *nav) remember(target rex.View, pane string, err error) error {
 
 // forget drops a pane that is gone.
 func (n *nav) forget(pane string) {
+	if n.spanPane == pane {
+		n.spanPane = ""
+	}
 	n.opened = slices.DeleteFunc(n.opened, func(p string) bool { return p == pane })
 	for target, p := range n.paneOf {
 		if p == pane {

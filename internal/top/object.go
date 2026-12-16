@@ -339,9 +339,9 @@ func newObjView(ctx context.Context, app *tview.Application, c *client, nav *nav
 // fillStatus writes the line of status: what o did not do first, and the
 // socket last.
 func (tv *objView) fillStatus() {
-	esc := "Esc goes back"
+	esc := "Esc closes the detail of a span"
 	if tv.leave != nil {
-		esc = "Esc goes back to the view before"
+		esc = "Esc closes the detail of a span, and else goes back to the view before"
 	}
 	verb := "sealab view task"
 	if tv.sub.word() != rex.Task {

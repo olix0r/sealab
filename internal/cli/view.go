@@ -99,11 +99,12 @@ The command fills the terminal with the spans of the trace that the caller can
 read, each below its parent: the name, the duration, a mark for an error, a bar
 for the span's time in the trace's, and +N for the spans that its fold hides.
 The first picture is folded, so a trace of a team opens with its tasks alone.
-Right unfolds the selected line and Left folds it. Enter shows the detail of a
-span, with the keys of "sealab view task", and o on the line of a task opens
-the view of that task. TRACE is the 32 hexadecimal digits that
-"sealab task show" prints. With --span, the view starts on the first span of
-that id. A trace with no span that the caller can read fails with not_found.
+Right unfolds the selected line and Left folds it. Enter opens the span in the
+view of a span, and o on the line of a task opens the view of that task. Esc
+folds the line, or selects the line above it and folds it. TRACE is the 32
+hexadecimal digits that "sealab task show" prints. With --span, the view starts
+on the first span of that id. A trace with no span that the caller can read
+fails with not_found.
 
 Examples:
   sealab view trace 0af7651916cd43dd8448eb211c80319c

@@ -39,10 +39,8 @@ const (
 	ownMark, hiddenMark = "error", "(err)"
 )
 
-// traceView is the view of a trace: its spans as a tree, and the detail of a
-// span in place of the tree.
+// traceView is the view of a trace: its spans as a tree.
 type traceView struct {
-	*detailPane
 	*traceData
 	nav *nav
 	// seek is the span that the view starts on, or empty.
@@ -58,7 +56,6 @@ type traceView struct {
 	note    string
 	unfold  map[spanKey]bool
 	lines   []tline
-	rows    []spanLine
 	picked  spanKey
 	hasPick bool
 	filling bool
@@ -69,7 +66,7 @@ type traceView struct {
 func newTraceView(ctx context.Context, app *tview.Application, c *client, n *nav, target rex.View, leave func()) *traceView {
 	tv := &traceView{traceData: newTraceData(ctx, app, c, strings.ToLower(target.ID)), nav: n, seek: strings.ToLower(target.Span), leave: leave, unfold: map[spanKey]bool{}}
 	tv.update, tv.redraw, tv.showStatus, tv.more = tv.take1, tv.rebuild, tv.fillStatus, tv.anyOpen
-	tv.tree = &fitTable{Table: tview.NewTable().SetSelectedStyle(selectedStyle).SetSelectable(false, false), fit: func(int) { tv.fill() }}
+	tv.tree = &fitTable{Table: tview.NewTable().SetSelectedStyle(selectedStyle).SetSelectable(false, false), fit: func(int) { tv.fillTree() }}
 	tv.tree.SetBorder(true).SetTitle(" trace " + tv.id + " ")
 	tv.tree.SetSelectionChangedFunc(func(row, _ int) {
 		if !tv.filling && row >= 0 && row < len(tv.lines) {
@@ -89,12 +86,7 @@ func newTraceView(ctx context.Context, app *tview.Application, c *client, n *nav
 		tv.openLine(row)
 	}
 	tv.status = tview.NewTextView().SetDynamicColors(false).SetRegions(false).SetWrap(false)
-	tv.detailPane = newDetailPane(app, tv.tree, tv.tree)
-	tv.items = func() []spanLine { return tv.rows }
-	tv.fill = func() { tv.fillTree() }
-	tv.pick = func(i int) { tv.tree.Select(i, 0) }
-	tv.onShow = func(i int) { tv.want(tv.lines[i].s.key.path) }
-	tv.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(tv.right, 0, 1, true).AddItem(tv.status, 1, 0, false)
+	tv.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(tv.tree, 0, 1, true).AddItem(tv.status, 1, 0, false)
 	tv.fillStatus()
 	return tv
 }
@@ -155,25 +147,15 @@ func (tv *traceView) unfoldSpan(s *tspan) {
 
 // rebuild writes the tree again from the lists and the spans. The selection
 // stays on its span: when a fold hides that span, as when a tool comes below
-// its turn, the lines above it unfold. The detail stays on its span.
+// its turn, the lines above it unfold.
 func (tv *traceView) rebuild() {
 	if tv.tr == nil {
 		return
-	}
-	var shown spanKey
-	hadShown := tv.shown > 0 && tv.shown <= len(tv.lines)
-	if hadShown {
-		shown = tv.lines[tv.shown-1].s.key
 	}
 	tv.lines = tv.tr.lines(tv.unfold)
 	if s, ok := tv.tr.byKey[tv.picked]; ok && tv.hasPick && tv.indexOfKey(s.key) < 0 {
 		tv.reveal(s)
 		tv.lines = tv.tr.lines(tv.unfold)
-	}
-	if hadShown {
-		if i := tv.indexOfKey(shown); i >= 0 {
-			tv.shown = i + 1
-		}
 	}
 	tv.fillTree()
 	tv.fillStatus()
@@ -220,7 +202,7 @@ func maxTime(a, b time.Time) time.Time {
 }
 
 // fillTree writes the lines of the tree to the table, for the width that the
-// table has, and the rows of the detail.
+// table has.
 func (tv *traceView) fillTree() {
 	tv.filling = true
 	defer func() { tv.filling = false }()
@@ -229,7 +211,6 @@ func (tv *traceView) fillTree() {
 	// SetOffset keeps the offset, as the tree of the realms does.
 	tv.tree.SetOffset(tv.tree.GetOffset())
 	tv.tree.SetSelectable(len(tv.lines) > 0, false)
-	tv.rows = make([]spanLine, len(tv.lines))
 	if tv.tr == nil || len(tv.lines) == 0 {
 		return
 	}
@@ -238,20 +219,12 @@ func (tv *traceView) fillTree() {
 	at := 0
 	for i, l := range tv.lines {
 		tv.tree.SetCell(i, 0, tview.NewTableCell(tv.textOf(l, cols, t0, t1)).SetSelectable(true))
-		tv.rows[i] = spanLine{seq: i + 1, detail: tv.detailOf(l.s)}
 		if tv.hasPick && l.s.key == tv.picked {
 			at = i
 		}
 	}
 	tv.tree.Select(at, 0)
 	tv.picked, tv.hasPick = tv.lines[at].s.key, true
-	if tv.shown != 0 {
-		tv.titleDetail()
-		if page, _ := tv.right.GetFrontPage(); page == "detail" && tv.shown <= len(tv.rows) {
-			row, col := tv.detail.GetScrollOffset()
-			tv.detail.SetText(tv.rows[tv.shown-1].detail).ScrollTo(row, col)
-		}
-	}
 }
 
 // cols is the layout of a line: the width of each column, and 0 for a
@@ -416,11 +389,15 @@ func (tv *traceView) fillStatus() {
 	case tv.read:
 		parts = append(parts, fmt.Sprintf("%d spans", tv.count))
 	}
-	esc := "Esc goes back"
+	esc := "Esc folds the line, or selects the line above and folds it"
 	if tv.leave != nil {
 		esc = "Esc goes back to the view before"
 	}
-	parts = append(parts, "q quits, Right unfolds, Left folds, Enter shows the span, o opens a task, "+esc, tv.c.socket)
+	where := "in a new pane"
+	if tv.nav.rex == nil {
+		where = "in place of the tree"
+	}
+	parts = append(parts, "q quits, Right unfolds, Left folds, Enter opens the span "+where+", o opens a task, "+esc, tv.c.socket)
 	tv.status.SetText(cell("sealab view trace  "+strings.Join(parts, "  ·  "), 1024))
 }
 
@@ -437,12 +414,13 @@ func (tv *traceView) key(ev *tcell.EventKey) *tcell.EventKey {
 	case ev.Key() == tcell.KeyRune && ev.Rune() == 'q':
 		tv.traceData.app.Stop()
 	case ev.Key() == tcell.KeyEscape:
-		if !tv.closeDetail() && tv.leave != nil {
+		if tv.leave != nil {
 			tv.leave()
+		} else {
+			tv.back()
 		}
 	case ev.Key() == tcell.KeyRune && ev.Rune() == 'o':
 		tv.openTask()
-	case tv.detailKey(ev):
 	case ev.Key() == tcell.KeyRight:
 		tv.unfoldPicked()
 	case ev.Key() == tcell.KeyLeft:
@@ -453,12 +431,8 @@ func (tv *traceView) key(ev *tcell.EventKey) *tcell.EventKey {
 	return nil
 }
 
-// current returns the line that the detail shows, or else the selected
-// line.
+// current returns the index of the selected line.
 func (tv *traceView) current() (int, bool) {
-	if page, _ := tv.right.GetFrontPage(); page == "detail" {
-		return tv.shown - 1, tv.shown >= 1 && tv.shown <= len(tv.lines)
-	}
 	row, _ := tv.tree.GetSelection()
 	return row, row >= 0 && row < len(tv.lines)
 }
@@ -491,12 +465,40 @@ func (tv *traceView) foldPicked() {
 	}
 }
 
-// openLine shows the detail of line i, and reads the attributes of its task.
+// back folds the selected line when it is unfolded. A folded line that has a
+// line above it on the screen selects that line and folds it, and a line at
+// the left edge does nothing.
+func (tv *traceView) back() {
+	i, ok := tv.current()
+	if !ok {
+		return
+	}
+	l := tv.lines[i]
+	switch {
+	case tv.unfold[l.s.key]:
+		delete(tv.unfold, l.s.key)
+	case l.up >= 0:
+		above := tv.lines[l.up].s.key
+		tv.picked, tv.hasPick = above, true
+		delete(tv.unfold, above)
+	default:
+		return
+	}
+	tv.rebuild()
+}
+
+// openLine opens the view of the span of line i, in a new pane of Rex, or
+// in place of the tree.
 func (tv *traceView) openLine(i int) {
 	if i < 0 || i >= len(tv.lines) {
 		return
 	}
-	tv.openAt(i)
+	id := strings.ToLower(tv.lines[i].s.key.id)
+	if !rex.IsSpanID(id) {
+		tv.say("this span has no id of 16 hexadecimal digits: Enter opens no span")
+		return
+	}
+	tv.nav.open(rex.View{Kind: rex.Span, ID: tv.id, Span: id}, tv.say)
 }
 
 // openTask opens the view of the task of the selected line, when the line is

@@ -124,8 +124,8 @@ func TestRightOnALineWithNothingToUnfoldDoesNothing(t *testing.T) {
 	}
 }
 
-// The view never follows the path of a realm or "/", also when the detail
-// of a span at such a path opens. The detail has what Trace says.
+// The view never follows the path of a realm or "/", also when the view of
+// a span at such a path opens. The span has what Trace says.
 func TestTheViewNeverFollowsARealmOrTheRoot(t *testing.T) {
 	spans := []readapi.Span{
 		sp("/", "system", sid(1), "", "sealab.task/Spawn", 0, 200),
@@ -143,14 +143,10 @@ func TestTheViewNeverFollowsARealmOrTheRoot(t *testing.T) {
 	key(sim, tcell.KeyDown, 0)
 	selected(t, sim, "realm call")
 	key(sim, tcell.KeyEnter, 0)
-	wait(t, sim, "span 2 of 3", "Esc goes back")
+	wait(t, sim, "span realm call", "1 of 1")
 	wait(t, sim, "path", "/r")
 	wait(t, sim, "gen_ai.system = anthropic")
 	wait(t, sim, sid(77))
-	key(sim, tcell.KeyLeft, 0)
-	wait(t, sim, "span 1 of 3")
-	key(sim, tcell.KeyRight, 0)
-	wait(t, sim, "span 2 of 3")
 	key(sim, tcell.KeyEscape, 0)
 	selected(t, sim, "realm call")
 	time.Sleep(200 * time.Millisecond)

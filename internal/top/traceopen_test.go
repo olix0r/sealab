@@ -39,10 +39,22 @@ func TestTheAttributesComeFromFollowOfTheTasksPath(t *testing.T) {
 	selected(t, sim, "session Bash")
 	key(sim, tcell.KeyEnter, 0)
 	wait(t, sim, "x.y = hello")
-	wait(t, sim, "span 3 of 5")
-	if got := h.follows(); !reflect.DeepEqual(got, []string{dPath + " traces"}) {
+	wait(t, sim, "span session", "1 of 1")
+	// The tree and the view of the span each follow the path of the task.
+	if got := h.follows(); !onlyPath(got, dPath) {
 		t.Errorf("Follow was called for %q", got)
 	}
+}
+
+// onlyPath says that each call of Follow was for the path of the task, and
+// that there was one.
+func onlyPath(calls []string, path string) bool {
+	for _, c := range calls {
+		if c != path+" traces" {
+			return false
+		}
+	}
+	return len(calls) > 0
 }
 
 // A Follow of a task that ended ends at the first line that says that the
@@ -208,34 +220,6 @@ func TestWithNoRexTheViewsGoDeepAndEscGivesEachBack(t *testing.T) {
 	selected(t, sim, "d driver-earlyanswer")
 }
 
-// Enter and a double click show the detail of a span of the trace, with the
-// keys of the stream; the second of two quick clicks on two lines selects its
-// line and opens nothing.
-func TestTheDetailOfASpanOfATrace(t *testing.T) {
-	h := traceHost(driverTrace())
-	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "sealab.task worker")
-	clickOn(t, sim, "sealab.task/Spawn")
-	clickOn(t, sim, "sealab.task worker")
-	time.Sleep(300 * time.Millisecond)
-	screenLacks(t, sim, "span 1 of")
-	selected(t, sim, "sealab.task worker")
-	time.Sleep(600 * time.Millisecond)
-	clickOn(t, sim, "sealab.task worker")
-	clickOn(t, sim, "sealab.task worker")
-	wait(t, sim, "span 3 of 4")
-	wait(t, sim, "path", w1Path)
-	key(sim, tcell.KeyLeft, 0)
-	wait(t, sim, "span 2 of 4")
-	key(sim, tcell.KeyRight, 0)
-	key(sim, tcell.KeyRight, 0)
-	wait(t, sim, "span 4 of 4")
-	key(sim, tcell.KeyRight, 0)
-	wait(t, sim, "span 4 of 4")
-	key(sim, tcell.KeyEscape, 0)
-	selected(t, sim, "sealab.task reviewer")
-}
-
 // A task that the lists no longer hold has the attributes of its spans from
 // Follow of its path, and the Follow of it ends when it has them.
 func TestARemovedTasksAttributesComeFromFollow(t *testing.T) {
@@ -253,14 +237,14 @@ func TestARemovedTasksAttributesComeFromFollow(t *testing.T) {
 	selected(t, sim, "session")
 	key(sim, tcell.KeyEnter, 0)
 	wait(t, sim, "x.y = kept")
-	if got := h.follows(); !reflect.DeepEqual(got, []string{w2Path + " traces"}) {
+	if got := h.follows(); !onlyPath(got, w2Path) {
 		t.Errorf("Follow was called for %q", got)
 	}
 }
 
-// The detail keeps the attributes of a span to the bound of the detail of a
-// stream, 32 KiB, and not less.
-func TestTheDetailOfATraceKeepsTheStreamsBound(t *testing.T) {
+// The view of a span keeps the attributes of a span to the bound of the
+// detail of a stream, 32 KiB, and not less.
+func TestTheDetailOfASpanOfATraceKeepsTheStreamsBound(t *testing.T) {
 	var attrs []string
 	for i := range 6 {
 		attrs = append(attrs, strAttr("k"+strconv.Itoa(i), strings.Repeat("x", 3000)+strconv.Itoa(i)))
@@ -325,22 +309,4 @@ func TestAFollowOfARunningTaskStartsAgainAfterACut(t *testing.T) {
 		c := h.cursors()
 		return len(c) >= 2 && c[0] == "" && c[1] == "c"
 	})
-}
-
-// A detail stays on its span when a read puts a span above it.
-func TestTheDetailStaysOnItsSpanAcrossARead(t *testing.T) {
-	life := sp(w1Path, "system", sid(1), "", otlp.TaskSpanName, 10, 0)
-	life.Open = true
-	child := sp(w1Path, "task", sid(2), sid(1), "session", 20, 10)
-	h := traceHost([]readapi.Span{life, child})
-	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "sealab.task worker")
-	key(sim, tcell.KeyRight, 0)
-	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "session")
-	key(sim, tcell.KeyEnter, 0)
-	wait(t, sim, "span 2 of 2")
-	setSpans(h, []readapi.Span{sp("/", "system", sid(9), "", "sealab.task/Spawn", 0, 5), life, child})
-	wait(t, sim, "span 3 of 3")
-	wait(t, sim, "span       "+sid(2))
 }

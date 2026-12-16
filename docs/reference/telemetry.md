@@ -599,10 +599,19 @@ Children are in the order of their starts.
 The view holds at most 10,000 spans and says so when the trace has more.
 It reads each part of the answer of `Trace` by its `cursor`.
 
-**The detail.**
-Enter and a double click show the detail of a span in the place of the tree, with the keys and the bounds of the detail of a stream: Left and Right show the span of the line above and of the line below, the title counts them, and Esc gives the tree back with that span selected.
+**The span.**
+Enter and a double click on a line open the view of its span (see "The view of a span").
+The tree stays as it is: its selection, its folds, its scroll and its focus.
+In Rex, one view keeps one pane for a span: Enter on a span opens the new pane below the old one and then closes the old one, so the new pane has its place.
+When the old pane is gone, the new pane opens where a new view opens.
+Enter again on the span that this view opened last does the same and gives the new pane the focus, because Left and Right may have moved the old pane to another span.
+The view closes no pane but one that it opened for a span.
+When the old pane does not close, the new pane stays and the line of status says what failed; a pane that is already gone is no failure.
+The place of the next view of a task, of a realm or of a trace counts a pane for a span as one that this run opened.
+With no Rex, the view of the span takes the screen, and Esc gives the tree back as it was.
+A span whose id is not 16 hexadecimal digits opens no view, and the line of status says so.
 `Trace` gives no attributes.
-They come from `Follow` of the signal `traces`, of the path of a task, when a line of that task unfolds or its detail opens, and never before.
+They come from `Follow` of the signal `traces`, of the path of a task, when a line of that task unfolds or the view of its span opens, and never before.
 A span of the export is the span of the trace by its path, its speaker, which is `system` when the export's resource has `sealab.speaker` as `system`, and its id.
 The view never calls `Follow` for the path of a realm or for `/`: that stream holds every task below, and the store can hold gigabytes.
 A span at such a path has the detail that `Trace` gives: its name, path, ids, times, error, facts and links.
@@ -614,7 +623,15 @@ At most 8 `Follow` calls run at once; the others wait.
 **A trace that grows.**
 While a span of the trace is open, the view reads `Trace` and the lists each 2 seconds, so a task that starts shows with its label.
 When none is open, it reads no more.
-The selection, each fold and the scroll stay across a read, and a detail stays on its span.
+The selection, each fold and the scroll stay across a read.
+
+**Esc.**
+With a view before this one, which is so with no Rex alone, Esc gives that view back.
+Otherwise Esc folds the selected line when it is unfolded.
+When the line is folded and has a line above it in the tree, Esc selects that line and folds it.
+When it has none, Esc does nothing.
+The line of status names Esc with what it does.
+In the view of a task and of a realm it says that Esc closes the detail of a span, and that Esc else goes back to the view before when there is one.
 
 **What opens what.**
 `o` on the line of a task opens the view of that task, in a new pane of Rex or in place of the trace.
