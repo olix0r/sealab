@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -21,9 +22,9 @@ import (
 
 func viewVerbs() []*verb {
 	return []*verb{
-		{command{noun: "view", verb: "task", flags: map[string]kind{"open": valueFlag, "near": valueFlag}}, viewTaskHelp, viewTask},
-		{command{noun: "view", verb: "realm", flags: map[string]kind{"open": valueFlag, "near": valueFlag}}, viewRealmHelp, viewRealm},
-		{command{noun: "view", verb: "trace", flags: map[string]kind{"open": valueFlag, "near": valueFlag, "span": valueFlag}}, viewTraceHelp, viewTrace},
+		{command{noun: "view", verb: "task", flags: map[string]kind{"open": valueFlag, "near": valueFlag, "last": valueFlag}}, viewTaskHelp, viewTask},
+		{command{noun: "view", verb: "realm", flags: map[string]kind{"open": valueFlag, "near": valueFlag, "last": valueFlag}}, viewRealmHelp, viewRealm},
+		{command{noun: "view", verb: "trace", flags: map[string]kind{"open": valueFlag, "near": valueFlag, "last": valueFlag, "span": valueFlag}}, viewTraceHelp, viewTrace},
 		{command{noun: "view", verb: "span", flags: map[string]kind{"open": valueFlag, "near": valueFlag}}, viewSpanHelp, viewSpan},
 	}
 }
@@ -60,6 +61,8 @@ Options:
   --json            print the rows of the view as {"spans":[...]}, with no
                     terminal and no Rex, as the trace view says; with
                     --open, print {"pane":"ID"}
+  --last N          with --json, print the newest N rows and the rows above
+                    them, and not the newest 200
   -h, --help        print this help
 
 ` + guideLine + "\n"
@@ -96,6 +99,8 @@ Options:
   --json            print one row for each trace, the newest 200 at most,
                     as {"spans":[...]}, with no terminal and no Rex, as
                     the trace view says; with --open, print {"pane":"ID"}
+  --last N          with --json, print the newest N rows and the rows above
+                    them, and not the newest 200
   -h, --help        print this help
 
 ` + guideLine + "\n"
@@ -139,8 +144,12 @@ Options:
                     for a tool "tool" and "command", and "hidden" and
                     "hidden_error" for the spans that its fold hides; with
                     --span, the row of that span and the rows below it, each
-                    folded; "cut":true when the view holds a part; with
-                    --open, print {"pane":"ID"}; the texts are data of others
+                    folded; "omitted" counts the older rows that --last
+                    leaves out, and "cut":true says that the view holds a
+                    part; with --open, print {"pane":"ID"}; the texts are
+                    data of others
+  --last N          with --json, print the newest N rows and the rows above
+                    them, and not the newest 200
   -h, --help        print this help
 
 ` + guideLine + "\n"
@@ -215,8 +224,10 @@ type place struct {
 	where, near string
 	open        bool
 	// rows says that the command prints the rows of the view as JSON: it has
-	// --json and no --open, and needs no terminal.
+	// --json and no --open, and needs no terminal. last is how many of the
+	// newest rows it prints, or 0 for the number of top.ReadRows.
 	rows bool
+	last int
 }
 
 // viewWhere checks the options of a verb of view, and returns the place of
@@ -228,7 +239,15 @@ func viewWhere(c *client, a *args, rows bool) (place, error) {
 	p.rows = rows && a.json && !p.open
 	near, hasNear := a.vals["near"]
 	p.near = near
+	last, hasLast := a.vals["last"]
+	if hasLast {
+		p.last, _ = strconv.Atoi(last)
+	}
 	switch {
+	case hasLast && !p.rows:
+		return place{}, usagef("--last needs --json, and no --open")
+	case hasLast && p.last < 1:
+		return place{}, usagef("--last takes a whole number above 0, and %q is none", last)
 	case a.json && !p.open && !rows:
 		return place{}, usagef("--json needs --open")
 	case hasNear && !p.open:
@@ -253,7 +272,7 @@ func showView(c *client, v rex.View, p place) error {
 		return err
 	}
 	if p.rows {
-		return printRows(c, socket, v)
+		return printRows(c, socket, v, p.last)
 	}
 	if p.open {
 		r, err := rexOf(socket, c.getenv)
@@ -300,15 +319,15 @@ func showView(c *client, v rex.View, p place) error {
 	return top.RunView(ctx, socket, screen, v, opts...)
 }
 
-// printRows prints the first picture of the view v as one JSON object and a
-// newline. A read that fails prints no part of it.
-func printRows(c *client, socket string, v rex.View) error {
+// printRows prints the first picture of the view v, its newest last rows, as
+// one JSON object and a newline. A read that fails prints no part of it.
+func printRows(c *client, socket string, v rex.View, last int) error {
 	var out any
 	var err error
 	if v.Kind == rex.Span {
 		out, err = top.ReadSpan(c.ctx, socket, v.ID, v.Span)
 	} else {
-		out, err = top.ReadRows(c.ctx, socket, v)
+		out, err = top.ReadRows(c.ctx, socket, v, last)
 	}
 	if err != nil {
 		var e *top.Error

@@ -759,6 +759,9 @@ A row has these members, and leaves out each one that is empty, false or 0, but 
 | `tool`, `command` | on a span that has them on the screen: the name of the tool, and the first line of what it ran, with the bound of the screen |
 | `hidden`, `hidden_error` | the count of the spans that the fold of the row hides, which the screen shows as `+N`, and whether one of them is an error |
 
+The object has the newest 200 rows, or with `--last N` the newest N, and before them the rows that stand above the first of them, so the depths always make a tree.
+`omitted` is the count of the older rows that it leaves out, and is not there when it leaves out none.
+`--last` needs `--json` and no `--open`, and `view span` does not take it.
 The object has `"cut":true` when the view holds a part alone: the newest 200 traces of a realm, or the first 10,000 spans of a trace.
 A realm with no trace has `{"spans":[]}`.
 A trace folds as on the screen, so the first picture of a team is its tasks.

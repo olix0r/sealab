@@ -162,6 +162,41 @@ func TestViewJSONPrintsTheRowsOfEachViewWithNoTerminal(t *testing.T) {
 	}
 }
 
+// --last names how many of the newest rows --json prints, and the count of the
+// rows before them stands in omitted. It is a whole number above 0, and a
+// misuse without the rows that it counts.
+func TestViewJSONWithLastPrintsTheNewestRows(t *testing.T) {
+	h := newRowsHost(t)
+	for _, last := range [][]string{{"--last", "1"}, {"--last=1"}} {
+		code, out, errb := h.run(append([]string{"view", "realm", "--json", "team"}, last...)...)
+		var got struct {
+			Spans []struct {
+				TraceID string `json:"trace_id"`
+			}
+			Omitted int
+		}
+		if err := json.Unmarshal([]byte(out), &got); err != nil || code != 0 || errb != "" || len(got.Spans) != 1 || got.Omitted != 2 {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", last, code, out, errb)
+		}
+	}
+	for _, args := range [][]string{
+		{"view", "realm", "--last", "1", "team"},
+		{"view", "trace", "--last", "1", jsonTraceA},
+		{"view", "task", "--last", "1", "--realm", "team", "worker"},
+		{"view", "realm", "--json", "--open", "right", "--last", "1", "team"},
+		{"view", "realm", "--json", "--last", "0", "team"},
+		{"view", "realm", "--json", "--last", "-1", "team"},
+		{"view", "realm", "--json", "--last", "x", "team"},
+		{"view", "realm", "--json", "--last", "", "team"},
+		{"view", "span", "--json", "--last", "1", jsonTraceA, spanN(0, 3)},
+	} {
+		code, out, errb := h.run(args...)
+		if code != 2 || !strings.Contains(out+errb, "last") || strings.Contains(out, "spans") {
+			t.Errorf("%q: exit %d, stdout %q, stderr %q, want a misuse", args, code, out, errb)
+		}
+	}
+}
+
 // With --open, --json prints the pane as before and no rows.
 func TestViewJSONWithOpenPrintsThePane(t *testing.T) {
 	withProgram(t)

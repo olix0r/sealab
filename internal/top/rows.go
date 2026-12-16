@@ -49,11 +49,19 @@ type Row struct {
 }
 
 // Rows is the first picture of a view as rows, in the order of the screen.
-// Cut says that the view holds a part of its traces or of its spans.
+// Omitted counts the rows of the picture that it leaves out, which are older
+// than the rows that it has. Cut says that the view holds a part of its traces
+// or of its spans.
 type Rows struct {
-	Spans []Row `json:"spans"`
-	Cut   bool  `json:"cut,omitempty"`
+	Spans   []Row `json:"spans"`
+	Omitted int   `json:"omitted,omitempty"`
+	Cut     bool  `json:"cut,omitempty"`
 }
+
+// defaultRows is how many rows a reading has when its caller names no number:
+// an agent pays for each row with its context, and a task that runs for a day
+// has thousands.
+const defaultRows = 200
 
 // Error is a read that failed, with the code of the service's answer.
 type Error struct{ Code, Message string }
@@ -78,6 +86,8 @@ type rowReader struct {
 	mu       sync.Mutex
 	// keep says that a read of exports keeps the spans of the exports.
 	keep bool
+	// last is how many of the newest rows the reading has.
+	last int
 }
 
 // newRowReader reads the lists for the view of the trace id.
@@ -96,26 +106,29 @@ func newRowReader(ctx context.Context, socket, id string) (*rowReader, *snapshot
 
 // ReadRows reads the first picture of the view v once, as rows: a trace
 // (with v.Span, the span and the rows below it), a task, a realm or the host.
-func ReadRows(ctx context.Context, socket string, v rex.View) (*Rows, error) {
+// It gives the newest last rows, or defaultRows when last is 0, and the rows
+// above the first of them.
+func ReadRows(ctx context.Context, socket string, v rex.View, last int) (*Rows, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	id := strings.ToLower(v.ID)
 	switch v.Kind {
 	case rex.Trace:
-		return traceRows(ctx, socket, id, strings.ToLower(v.Span))
+		return traceRows(ctx, socket, id, strings.ToLower(v.Span), last)
 	case rex.Task:
-		return taskRows(ctx, socket, id)
+		return taskRows(ctx, socket, id, last)
 	case rex.Realm, rex.Host:
-		return realmRows(ctx, socket, v)
+		return realmRows(ctx, socket, v, last)
 	}
 	return nil, &Error{"invalid_argument", "there are no rows of the view " + string(v.Kind)}
 }
 
-func traceRows(ctx context.Context, socket, id, seek string) (*Rows, error) {
+func traceRows(ctx context.Context, socket, id, seek string, last int) (*Rows, error) {
 	rd, _, err := newRowReader(ctx, socket, id)
 	if err != nil {
 		return nil, err
 	}
+	rd.last = last
 	if err := rd.readTraces(); err != nil {
 		return nil, err
 	}
@@ -139,11 +152,12 @@ func traceRows(ctx context.Context, socket, id, seek string) (*Rows, error) {
 	return rd.rows(rd.cut)
 }
 
-func taskRows(ctx context.Context, socket, id string) (*Rows, error) {
+func taskRows(ctx context.Context, socket, id string, last int) (*Rows, error) {
 	rd, snap, err := newRowReader(ctx, socket, id)
 	if err != nil {
 		return nil, err
 	}
+	rd.last = last
 	newObjTree(rd.traceView, &taskSubject{id: id})
 	// The exports of the task's path name the traces that the lists do not.
 	path, _, err := rd.taskPlan(id, snap)
@@ -160,11 +174,12 @@ func taskRows(ctx context.Context, socket, id string) (*Rows, error) {
 	return rd.rows(rd.cut)
 }
 
-func realmRows(ctx context.Context, socket string, v rex.View) (*Rows, error) {
+func realmRows(ctx context.Context, socket string, v rex.View, last int) (*Rows, error) {
 	rd, snap, err := newRowReader(ctx, socket, v.ID)
 	if err != nil {
 		return nil, err
 	}
+	rd.last = last
 	var subj subject = hostSubject{}
 	if v.Kind == rex.Realm {
 		subj = &realmSubject{id: v.ID}
@@ -343,15 +358,33 @@ func (rd *rowReader) readPaths(ctx context.Context, paths []string) error {
 	return errors.Join(errs...)
 }
 
-// rows reads what the lines need, and writes them as rows.
+// newest returns the last n lines, and before them the lines above the first
+// of them, so that the depths still make a tree. It counts the lines that it
+// leaves out.
+func newest(lines []tline, n int) ([]tline, int) {
+	first := len(lines) - n
+	if first <= 0 {
+		return lines, 0
+	}
+	var above []tline
+	for i := lines[first].up; i >= 0; i = lines[i].up {
+		above = append(above, lines[i])
+	}
+	slices.Reverse(above)
+	return append(above, lines[first:]...), first - len(above)
+}
+
+// rows reads what the newest lines need, and writes them as rows.
 func (rd *rowReader) rows(cut bool) (*Rows, error) {
+	var omitted int
+	rd.lines, omitted = newest(rd.lines, cmp.Or(rd.last, defaultRows))
 	// The rows of a realm are its tasks, and need no attributes.
 	if rd.kind != realmKind {
 		if err := rd.readAttrs(rd.ctx); err != nil {
 			return nil, err
 		}
 	}
-	out := &Rows{Spans: make([]Row, 0, len(rd.lines)), Cut: cut}
+	out := &Rows{Spans: make([]Row, 0, len(rd.lines)), Omitted: omitted, Cut: cut}
 	for _, l := range rd.lines {
 		out.Spans = append(out.Spans, rd.rowOf(l))
 	}

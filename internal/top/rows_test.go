@@ -23,7 +23,7 @@ func readJSON(t *testing.T, socket string, v rex.View) map[string]any {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	rows, err := ReadRows(ctx, socket, v)
+	rows, err := ReadRows(ctx, socket, v, 0)
 	if err != nil {
 		t.Fatalf("ReadRows: %v", err)
 	}
@@ -205,7 +205,7 @@ func TestTheRowsBelowATurnHaveTheToolsAndOneFollowOfThePathWithOnce(t *testing.T
 // A span that the trace does not hold is not_found.
 func TestTheRowsBelowASpanThatTheTraceLacksAreNotFound(t *testing.T) {
 	socket := serveHost(t, traceHost(driverTrace()))
-	_, err := ReadRows(context.Background(), socket, rex.View{Kind: rex.Trace, ID: traceID, Span: sid(999)})
+	_, err := ReadRows(context.Background(), socket, rex.View{Kind: rex.Trace, ID: traceID, Span: sid(999)}, 0)
 	if codeOf(err) != "not_found" {
 		t.Errorf("the error is %v", err)
 	}
@@ -217,7 +217,7 @@ func TestAReadThatFailsForOneOfThreeTracesFailsTheCommand(t *testing.T) {
 	traces, lines := jobs(3, false)
 	h := realmHost(traces, lines...)
 	h.failTraces = map[string]bool{fmt.Sprintf("%032x", 2): true}
-	rows, err := ReadRows(context.Background(), serveHost(t, h), rex.View{Kind: rex.Host})
+	rows, err := ReadRows(context.Background(), serveHost(t, h), rex.View{Kind: rex.Host}, 0)
 	if rows != nil || codeOf(err) != "unavailable" {
 		t.Errorf("rows %v, error %v", rows, err)
 	}
@@ -506,5 +506,46 @@ func TestARowHoldsALabelAndARealmThatALineCuts(t *testing.T) {
 	row := spansOf(t, readJSON(t, serveHost(t, h), rex.View{Kind: rex.Trace, ID: traceID}))[0]
 	if row["label"] != life.Label || row["realm"] != realm {
 		t.Errorf("the row has the label %v and the realm %v, want %q and %q", row["label"], row["realm"], life.Label, realm)
+	}
+}
+
+// The rows are the newest of the picture, 200 of them when the caller names no
+// number, and omitted counts the rows before them. The rows above the first of
+// them stay, so that the depths make a tree.
+func TestTheRowsAreTheNewestAndSayHowManyAreLeftOut(t *testing.T) {
+	// A task with one turn, so the picture is the session, the turn, and 300
+	// calls below it.
+	spans := agentTrace(leadPath, 0, 1, false)[:3]
+	for i := range 300 {
+		spans = append(spans, sp(leadPath, "task", sid(1000+i), sid(10), fmt.Sprintf("call-%d", i), 30+i, 1))
+	}
+	h := tracesHost(map[string][]readapi.Span{traceA: spans})
+	h.tasks = strings.Replace(fourTasks, `"id":"tttt0001"`, `"id":"tttt0001","trace_id":"`+traceA+`"`, 1)
+	socket := serveHost(t, h)
+	for _, c := range []struct {
+		last, rows, omitted int
+		first               string
+	}{
+		{0, 202, 100, "call-100"},
+		{3, 5, 297, "call-297"},
+		{300, 302, 0, "call-0"},
+		{301, 302, 0, "call-0"},
+		{5000, 302, 0, "call-0"},
+	} {
+		got, err := ReadRows(context.Background(), socket, rex.View{Kind: rex.Task, ID: "tttt0001"}, c.last)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Spans) != c.rows || got.Omitted != c.omitted || got.Cut {
+			t.Errorf("last %d gives %d rows, omitted %d, cut %v, want %d rows and omitted %d", c.last, len(got.Spans), got.Omitted, got.Cut, c.rows, c.omitted)
+			continue
+		}
+		var names []string
+		for _, r := range append(got.Spans[:3:3], got.Spans[len(got.Spans)-1]) {
+			names = append(names, fmt.Sprintf("%d %s", r.Depth, r.Name))
+		}
+		if want := []string{"0 session", "1 turn", "2 " + c.first, "2 call-299"}; !reflect.DeepEqual(names, want) {
+			t.Errorf("last %d gives the rows %q, want %q", c.last, names, want)
+		}
 	}
 }
