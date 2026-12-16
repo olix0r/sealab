@@ -282,3 +282,8 @@ func (a *actor) record(ctx context.Context, act, on string, out createdAnswer, e
 	}
 	a.c.Log.Info("act", attrs...)
 }
+
+// ValidDID reports whether s is a DID in the form that a call of this package
+// takes for an account: a did:plc identifier of 24 characters of base32 in
+// lower case, or a did:web host. The label service takes the same form.
+func ValidDID(s string) bool { return didRE.MatchString(s) }
