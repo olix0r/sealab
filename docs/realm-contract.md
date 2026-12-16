@@ -445,12 +445,15 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - The counts are two members, each a number of bytes: `output_kept` and `output_dropped` for `stdout`.
   For `stdout`, `output_dropped` above 0 says that the result is cut.
   A task with the reason `lost` gives 0 for both counts, and its result is gone.
-- `List` and `Show` with `usage` true give two more members of each task that is running: `memory_bytes`, the memory that it uses now, in bytes, and `cpu_usec`, the processor time that it has used since it started, in microseconds.
-  The host reads them for that call, two reads of systemd for each running task, so a caller that does not show them leaves `usage` out.
+- `List` and `Show` with `usage` true give two more members of each task that is running: `memory_bytes`, the resident memory of its processes now, in bytes, and `cpu_usec`, the processor time that it has used since it started, in microseconds.
+  `memory_bytes` is the processes' own pages and the pages of files that they map.
+  It leaves out the cache of files, which the kernel takes back when it needs the memory and which stays with a realm after its tasks end.
+  A memory limit counts that cache too, and the files of a task's `/tmp` and the kernel's own memory, so a realm can reach its limit with a lower `memory_bytes`.
+  The host reads them for that call, two reads of systemd and one file for each running task, so a caller that does not show them leaves `usage` out.
   `List` and `Show` of `sealab.task` without `usage`, and `Wait`, give neither.
   The kernel counts both for the task alone, without the tasks below it, and two reads of `cpu_usec` make a rate.
   `List` of `sealab.realm`, and `Show` of it with `realm`, take `usage` too, and give each realm that the caller made the same two members, read from the realm's slice: the realm with every task and realm below it, together, with `cpu_usec` counted from the time the realm was made.
-  A realm's `cpu_usec` keeps the processor time of its tasks that ended, and its `memory_bytes` is the memory that the realm uses now.
+  A realm's `cpu_usec` keeps the processor time of its tasks that ended, and its `memory_bytes` is that of the processes that run now, so it is near 0 for a realm with no running task.
   `Show` of `sealab.realm` gives its tasks neither, and without `realm` it ignores `usage`.
   Each is absent for a task that does not run, and when the host does not give it, with no error: a host whose user manager has no memory controller gives no `memory_bytes`.
   A running task can lack either in any one answer, as when a read is late or the task's unit failed between the list and the read, so a reader that makes a rate expects a gap.

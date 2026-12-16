@@ -53,7 +53,14 @@ const (
 // Systemd is a Manager that drives the systemd user manager over D-Bus.
 type Systemd struct {
 	conn *dbus.Conn
+	// Cgroup is the directory of the host's cgroup tree, as this process sees
+	// it. The Runner's container has a tree of its own at /sys/fs/cgroup, so
+	// its unit mounts the host's at another path.
+	Cgroup string
 }
+
+// DefaultCgroup is the cgroup tree of a process that is in no container.
+const DefaultCgroup = "/sys/fs/cgroup"
 
 var _ Manager = (*Systemd)(nil)
 
@@ -64,7 +71,7 @@ func NewSystemd() (*Systemd, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Systemd{conn: conn}, nil
+	return &Systemd{conn: conn, Cgroup: DefaultCgroup}, nil
 }
 
 // Close closes the bus connection.

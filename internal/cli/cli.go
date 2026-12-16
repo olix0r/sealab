@@ -107,6 +107,7 @@ func runRunner(args []string, stdout, stderr io.Writer) error {
 	output := fs.String("output", "", "the directory of the files that hold what each task printed on standard output, at the same path here and on the host; on a disk, not on a tmpfs")
 	limit := fs.Int64("output-limit", runner.DefaultOutputLimit, "the number of bytes of a task's standard output that the Runner keeps, the first ones, and the bound of an answer with the end of its log")
 	systemdCat := fs.String("systemd-cat", "/usr/bin/systemd-cat", "the path of systemd-cat on the host, under which a task's stop commands print to the journal and not into the task's output")
+	cgroup := fs.String("cgroup", runner.DefaultCgroup, "the directory of the host's cgroup tree, where the Runner reads the memory of a task and of a realm; without the tree, it gives no memory")
 	if err := parse(fs, args, stdout); err != nil {
 		return err
 	}
@@ -121,6 +122,9 @@ func runRunner(args []string, stdout, stderr io.Writer) error {
 	}
 	if err := runner.CheckOutput(*output); err != nil {
 		return fmt.Errorf("the Runner does not start: %w", err)
+	}
+	if !filepath.IsAbs(*cgroup) {
+		return fmt.Errorf("--cgroup %q is not an absolute path", *cgroup)
 	}
 	if !filepath.IsAbs(*systemdCat) {
 		return fmt.Errorf("--systemd-cat %q is not an absolute path", *systemdCat)
@@ -138,6 +142,7 @@ func runRunner(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("cannot connect to the user manager: %w", err)
 	}
 	defer m.Close()
+	m.Cgroup = *cgroup
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 	r := &runner.Runner{
 		Manager:     m,

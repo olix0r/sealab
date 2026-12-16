@@ -137,8 +137,9 @@ An interrupt ends the follow and not the task.
 Its exit status is the command's, and `task wait` gives the task's.
 `task show` gives the task's image, the command, the working directory and the variables that its start gave, its state, its exit status, why it ended, and how many bytes of standard output the Runner keeps and how many it dropped.
 It prints the line `realm` for a task in another realm than the caller's.
-For a running task it prints the line `usage`, with the memory that the task uses now and the processor time that it has used, when the host gives them; `--json` gives both as `memory_bytes` and `cpu_usec` (`docs/realm-contract.md`), and `task list` prints neither.
-`task show` asks for them with `usage`, and the Runner then reads both from systemd for each running task, with every read sent before it waits for a reply.
+For a running task it prints the line `usage`, with the resident memory of the task now and the processor time that it has used, when the host gives them; `--json` gives both as `memory_bytes` and `cpu_usec` (`docs/realm-contract.md`), and `task list` prints neither.
+`task show` asks for them with `usage`, and the Runner then asks systemd for the cgroup and the processor time of each running task, with every call sent before it waits for a reply, and reads the memory from `memory.stat` of that cgroup.
+The unit of the Runner mounts the cgroup tree of the user manager for that, read-only, at `/run/cgroup`; without the mount no task and no realm has a memory.
 On one host the reads of 100 running units took about 5 ms, beside 1 ms for the listing of their units; the time grows with the count of units (`TestMeasureTheUsageOfAHundredUnits`, which runs with `SEALAB_MEASURE=1`).
 `task stop` ends a task that runs, and the tasks that it ran without `--realm`; the task stays, as `stopped`.
 A task that had ended keeps its own end.

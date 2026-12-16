@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -156,28 +157,48 @@ func TestAUsageThatIsLateGivesNone(t *testing.T) {
 	}
 }
 
-// A reply of systemd becomes a Usage: the processor time in microseconds,
-// 0 as a value, and a value that systemd does not know, the greatest 64-bit
-// number, as none. A host whose user manager has no memory controller gives
-// that for MemoryCurrent. A failed read is none.
+// The replies of systemd become a Usage: the resident memory that the kernel
+// counts for the cgroup, without the cache of files, and the processor time in
+// microseconds. 0 is a value. The greatest 64-bit number, which systemd gives
+// for a time that it does not know, is none, as is a failed read, and the
+// memory of a cgroup with no memory controller, which has no memory.stat.
 func TestAReplyOfSystemdIsAUsage(t *testing.T) {
 	reply := func(v any) *dbus.Call { return &dbus.Call{Body: []any{dbus.MakeVariant(v)}} }
 	failed := &dbus.Call{Err: context.DeadlineExceeded}
+	root := t.TempDir()
+	for name, stat := range map[string]string{
+		"a.slice":     "anon 16000000\nfile 900000000\nkernel 5000\nshmem 70\nfile_mapped 93184\nfile_dirty 1\n",
+		"idle.slice":  "anon 0\nfile 900000000\nfile_mapped 0\n",
+		"half.slice":  "anon 16000000\nfile 900000000\n",
+		"wrong.slice": "anon x\nfile_mapped 0\n",
+	} {
+		if err := os.MkdirAll(filepath.Join(root, "u", name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "u", name, "memory.stat"), []byte(stat), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &Systemd{Cgroup: filepath.Join(root, "u")}
 	for _, c := range []struct {
-		what     string
-		mem, cpu *dbus.Call
-		want     Usage
-		ok       bool
+		what       string
+		group, cpu *dbus.Call
+		want       Usage
+		ok         bool
 	}{
-		{"both", reply(uint64(16093184)), reply(uint64(380865000)), Usage{n64(16093184), n64(380865)}, true},
-		{"zero", reply(uint64(0)), reply(uint64(0)), Usage{n64(0), n64(0)}, true},
-		{"no memory controller", reply(uint64(math.MaxUint64)), reply(uint64(153619000)), Usage{nil, n64(153619)}, true},
-		{"neither known", reply(uint64(math.MaxUint64)), reply(uint64(math.MaxUint64)), Usage{}, false},
+		{"both", reply("/a.slice"), reply(uint64(380865000)), Usage{n64(16093184), n64(380865)}, true},
+		{"zero", reply("/idle.slice"), reply(uint64(0)), Usage{n64(0), n64(0)}, true},
+		{"no memory controller", reply("/none.slice"), reply(uint64(153619000)), Usage{nil, n64(153619)}, true},
+		{"a unit with no cgroup", reply(""), reply(uint64(1000)), Usage{nil, n64(1)}, true},
+		{"a file that lacks a count", reply("/half.slice"), reply(uint64(1000)), Usage{nil, n64(1)}, true},
+		{"a count that is no number", reply("/wrong.slice"), reply(uint64(1000)), Usage{nil, n64(1)}, true},
+		{"a path that leaves the tree", reply("/../u/a.slice"), reply(uint64(1000)), Usage{nil, n64(1)}, true},
+		{"neither known", reply("/none.slice"), reply(uint64(math.MaxUint64)), Usage{}, false},
 		{"a failed read", failed, reply(uint64(1000)), Usage{nil, n64(1)}, true},
 		{"both failed", failed, failed, Usage{}, false},
-		{"another type", reply("16093184"), failed, Usage{}, false},
+		{"another type", reply(uint64(1)), failed, Usage{}, false},
 	} {
-		got, ok := usageOf(c.mem, c.cpu)
+		got, ok := s.usageOf(c.group, c.cpu)
 		if !reflect.DeepEqual(got, c.want) || ok != c.ok {
 			t.Errorf("%s: %s %v, want %s %v", c.what, shownUsage(got), ok, shownUsage(c.want), c.ok)
 		}
@@ -209,6 +230,45 @@ func TestSystemdUsageOfARunningUnit(t *testing.T) {
 	if got := m.Usage(ended, []Unit{unit}); len(got) != 0 {
 		t.Errorf("a read whose context ended gives %v", got)
 	}
+}
+
+// On the real user manager: the memory of a unit is that of its processes, and
+// not the cache of a file that it wrote, which MemoryCurrent counts.
+func TestSystemdUsageLeavesOutTheCacheOfFiles(t *testing.T) {
+	t.Parallel()
+	m, ctx := testManager(t), testContext(t)
+	name := newTestUnit(t, m)
+	const size = 64 << 20
+	file := filepath.Join(t.TempDir(), "file")
+	if err := start(ctx, m, name, notifying("/bin/sh", "-c", fmt.Sprintf("head -c %d /dev/zero >%s; exec sleep 30", size, file))); err != nil {
+		t.Fatal(err)
+	}
+	unit := waitFor(t, ctx, m, name, "active")
+	current := func() uint64 {
+		var v dbus.Variant
+		err := m.conn.Object(systemdName, dbus.ObjectPath(unit.Path)).CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0, usageInterface(name), "MemoryCurrent").Store(&v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, _ := v.Value().(uint64)
+		return n
+	}
+	if current() == math.MaxUint64 {
+		t.Skip("the user manager has no memory controller")
+	}
+	full := time.Now().Add(10 * time.Second)
+	for current() < size {
+		if time.Now().After(full) {
+			// A kernel that is short of memory keeps no cache to leave out.
+			t.Skipf("the host did not keep the %d bytes of the file in memory", size)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	u := m.Usage(ctx, []Unit{unit})[name]
+	if u.MemoryBytes == nil || *u.MemoryBytes == 0 || *u.MemoryBytes > size/2 {
+		t.Errorf("the Usage is %s, want a memory above 0 and far below the %d bytes of the file", shownUsage(u), size)
+	}
+	t.Logf("%s, and MemoryCurrent %d", shownUsage(u), current())
 }
 
 // The time of the reads of a list of 100 running units, on the real user

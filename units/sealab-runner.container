@@ -7,11 +7,14 @@ Image=localhost/sealab:dev
 # program sends READY=1 to NOTIFY_SOCKET.
 Notify=true
 Network=none
-Exec=runner --socket %t/sealab/runner/runner.sock --realms %t/sealab/realms --output %S/sealab/output
+Exec=runner --socket %t/sealab/runner/runner.sock --realms %t/sealab/realms --output %S/sealab/output --cgroup /run/cgroup
 Volume=%t/sealab/runner:%t/sealab/runner
 Volume=%t/sealab/realms:%t/sealab/realms:ro
 Volume=%S/sealab/output:%S/sealab/output
 Volume=%t/bus:%t/bus
+# The counts of the kernel for the units of this user manager, such as the
+# memory of a task. The container's own /sys/fs/cgroup holds the Runner alone.
+Volume=/sys/fs/cgroup/user.slice/user-%U.slice/user@%U.service:/run/cgroup/user.slice/user-%U.slice/user@%U.service:ro
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus
 
 [Service]
