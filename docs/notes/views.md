@@ -57,6 +57,20 @@ A test opens the target of each kind of line through the command line's own pars
 A span and its trace have a view each, because they show different things.
 The view of a span shows what that span did, and the trace shows who started it and where the time went.
 
+## The line of status
+
+The last line of a view is a bar of keys, as in `htop`, and one short fact.
+
+```
+q Quit  ←→ Fold  ⏎ Open  t Trace  p Output  / Filter  e Ended        39 ended
+```
+
+- **One key has one word and one place in each view.** The key is reversed, and its word is not.
+- **The fact at the right is a count or a state:** `422 spans`, `exited 0  30m16s`, or what lasts and a person must know, such as a realm that is removed.
+- **What went wrong takes the whole line.** A failed read gives it back when a read works again, and the answer to a key that did nothing goes at the next key.
+- **A narrow pane drops whole keys from the right.** It cuts no word.
+- **The line leaves out what the pane says already,** and what helps no one to act: the name of the command, the path of the socket and the time of the last read.
+
 ## The view of a trace
 
 A trace of a team, as the view draws it when it opens, from a trace of 744 spans:
