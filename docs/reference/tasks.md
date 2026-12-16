@@ -95,7 +95,7 @@ When the Linker closes a connection before its headers, the command asks again f
 If the final Show fails, `task output` returns the error from that call.
 A plain `task output` returns an error if a stream's connection breaks after it has copied bytes from that stream.
 `task run` prints each stream of the task to its own and exits with the task's status, and a cut of the kept result changes no status.
-`task wait` exits with the task's status.
+`task wait` exits with the task's status; with `--output`, a cut of standard output makes the status 1 where the task's own is 0.
 `task output` prints what the task printed and exits with its own status, which is 1 when the Runner cut standard output.
 A follow asks again after a cut.
 The reason of an end is `self` when the task ended by itself, also when the kernel killed it at the memory limit, and `stopped` when a stop ended it.
@@ -112,7 +112,7 @@ bin/sealab task remove "$id"
 
 `task run --detach` prints the new id on standard output, and nothing on standard error.
 `--json` prints the answer of `Spawn` instead, and goes with `--detach` alone.
-`task wait` waits until the task has ended, and prints one line on standard output: `task ID STATE, exit N`, or `task ID STATE` for a task with no exit status.
+`task wait` waits until the task has ended, and without `--output` prints one line on standard output: `task ID STATE, exit N`, or `task ID STATE` for a task with no exit status.
 `task show` calls `sealab.task/Show` and gives the label and the reason for the end.
 `task wait` calls `sealab.task/Wait`, which the Linker holds for at most 60 seconds at a time, and calls again until the end; `--for` bounds the wait: the command asks again only until the time has passed, and takes an end that the last call returns.
 `--json` prints the last answer of `Wait`, the task in the form of `sealab.task/Show` without `args`, `env` and `workdir`.

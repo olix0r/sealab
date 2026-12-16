@@ -1374,6 +1374,25 @@ func TestTaskWaitOutputWithForPrintsNothingAtTheDeadline(t *testing.T) {
 		"deadline_exceeded: task build in realm daftpunk still runs after 1s", "")
 }
 
+// With --for, a task that ends in time gives its result and its status, also
+// when it ended before the call.
+func TestTaskWaitOutputWithForGivesTheResultOfATaskThatEndsInTime(t *testing.T) {
+	h := newTaskHost(t)
+	ended := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "daftpunk", "hello"))
+	h.must(t, "task", "wait", ended)
+	code, out, errb := h.sealab("task", "wait", "--output", "--for", "1m", ended)
+	if code != 0 || out != "hello\n" || errb != "" {
+		t.Errorf("a task that has ended: exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+	id := h.task(t, "daftpunk")
+	f := h.background("task", "wait", "--output", "--for", "1m", id)
+	h.runner.print(id, "r1\n")
+	h.runner.end(id, 3, "r2\n")
+	if code := <-f.done; code != 3 || f.out.String() != "r1\nr2\n" || !strings.HasPrefix(f.errb.String(), "task "+id+" failed") {
+		t.Errorf("a task that ends in time: exit %d, stdout %q, stderr %q", code, f.out.String(), f.errb.String())
+	}
+}
+
 // An output that cannot be read after the end is the command's error, and
 // never the status 0.
 func TestTaskWaitOutputOfAnOutputThatCannotBeReadFails(t *testing.T) {
