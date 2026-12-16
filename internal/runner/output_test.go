@@ -1156,13 +1156,39 @@ func TestAnAnswerKeysTheGenerationOfItsTask(t *testing.T) {
 	}
 }
 
+// lockedManager is a fakeManager whose units a follow can list while a Stop or
+// a Remove changes them, as systemd's can be.
+type lockedManager struct {
+	*fakeManager
+	mu sync.Mutex
+}
+
+func (m *lockedManager) List(ctx context.Context, patterns ...string) ([]Unit, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.fakeManager.List(ctx, patterns...)
+}
+
+func (m *lockedManager) Stop(ctx context.Context, stem string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.fakeManager.Stop(ctx, stem)
+}
+
+func (m *lockedManager) StopServices(ctx context.Context, stem string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.fakeManager.StopServices(ctx, stem)
+}
+
 // A follow that is open when the Runner's own Stop and Remove end and remove
 // its task ends cleanly, and its answer holds every byte that the file held at
 // the end, also when the Remove deletes the file before the follow has read
-// it all. The client reads nothing until the Remove is done, so the follow is
-// blocked in the middle of the file.
+// it all. The client reads one byte and no more until the Remove is done, so the
+// follow is blocked in the middle of the file.
 func TestAFollowOfATaskThatARemoveEndsAndRemovesHasEveryByteOfItsFile(t *testing.T) {
 	r, h, f, out := outputRunner(t, 1<<30)
+	r.Manager = &lockedManager{fakeManager: f}
 	f.add("/a", "sealab task", "active")
 	runs(r, "/a")
 	want := sequence(0, 16<<20)
