@@ -83,7 +83,7 @@ Every signal names its subject with the same attributes, so that a reader joins 
 A signal carries ids, and no name, label or image, with one exception: the record of a task's start and the span of its life carry the label of the task and the last part of the name of its realm, because a removal takes both out of `List`.
 No signal names a realm above the task's.
 The Linker's header states the path alone.
-A view reads the name of a realm, and the label and the image of a task, from `List`, by the ids of the path, and for a task or a realm that `List` lacks it reads the label and the realm name from the span or the record of the task's life.
+A view reads the name of a realm, and the label and the image of a task, from `List`, by the ids of the path; the view of a trace takes the label of a task from the span of its life first, so a removed task has its label.
 Every row of `List` gives the id that opens its telemetry, and every signal gives the ids that lead back to a row.
 A task's row gives the trace id of the task.
 No service sends the header `traceparent`, `tracestate` or `baggage` off the host: a service that calls a party outside the host removes the three from that call (`outboundHeader` in `internal/inference/inference.go`).

@@ -70,9 +70,18 @@ func TestTheLifeOfATaskNamesItsRealmAlone(t *testing.T) {
 	wantName("a task that the removal of its realm took", span, "viewnear")
 	wantName("a task below a task that went with its realm", belowSpan, "viewnear")
 
+	above, aboveSpan := start("dev")
+	below, _ = g.spawnFrom(t, above, "")
+	_, _, belowSpan = g.lifeOf(t, below)
+	note(g.nextLogs(t).records[0])
+	endRun(g.fr, above, "exited", ptr(0))
+	reconciled(t, g.l)
+	wantName("a task that exited", aboveSpan, "dev")
+	wantName("a task below a task that ended while the Linker ran", belowSpan, "dev")
+
 	// A task that ended while no Linker ran, and one that the Runner lost.
 	lost, lostSpan := start("dev")
-	above, aboveSpan := start("dev")
+	above, aboveSpan = start("dev")
 	below, _ = g.spawnFrom(t, above, "")
 	_, _, belowSpan = g.lifeOf(t, below)
 	if err := g.l.Close(); err != nil {
@@ -86,7 +95,7 @@ func TestTheLifeOfATaskNamesItsRealmAlone(t *testing.T) {
 	wantName("a task whose starter ended while no Linker ran", belowSpan, "dev")
 
 	for _, e := range exports {
-		if strings.Contains(e, `"top"`) {
+		if strings.Contains(e, `"top"`) || strings.Contains(e, `top/`) {
 			t.Errorf("an export of a task's path holds a name above its realm: %s", e)
 		}
 	}
