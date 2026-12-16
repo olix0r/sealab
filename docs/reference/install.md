@@ -84,7 +84,7 @@ podman build -t localhost/sealab-svc-git:dev -f images/svc-git/Containerfile bin
 podman build -t localhost/sealab-svc-bsky:dev -f images/svc-bsky/Containerfile bin
 ```
 
-The telemetry service builds in another way, with cgo and a static C library: `docs/reference/telemetry.md`, "The build" and "The image and the unit" give its commands.
+The telemetry service and the label service build in another way, with cgo and a static C library: `docs/reference/telemetry.md`, "The build" and "The image and the unit" give the commands of the first, and `docs/reference/label.md`, "The build" and "The image and the unit" those of the second.
 
 ### The images
 
@@ -171,6 +171,7 @@ The build compiles CUDA for one GPU architecture, `CUDA_ARCH`, which is 86 by de
 A later build that changes only the binary takes seconds.
 `localhost/sealab-svc-git:dev` holds the static binary `sealab-svc-git` on Debian 13 slim, with git and the client of SSH, which the build fetches from Debian.
 `localhost/sealab-svc-bsky:dev` holds only the static binary `sealab-svc-bsky`.
+`localhost/sealab-svc-label:dev` holds only the static binary `sealab-svc-label`.
 The Runner's and the Linker's units use paths under `$XDG_RUNTIME_DIR/sealab` that are the same inside the container and on the host.
 
 The Runner keeps what each task printed on standard output in `$XDG_STATE_HOME/sealab/output` (by default `~/.local/state/sealab/output`), which its unit makes with mode 0700 and mounts at the same path.

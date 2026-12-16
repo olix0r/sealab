@@ -558,3 +558,24 @@ func TestAUnitServesBothNamesOfTheTelemetryService(t *testing.T) {
 		}
 	}
 }
+
+// TestTheUnitOfTheLabelServiceGivesTheKeyAndTheStateAndNoNetwork holds the
+// unit that docs/reference/label.md, "The image and the unit", prints: the
+// label service needs no option of its own.
+func TestTheUnitOfTheLabelServiceGivesTheKeyAndTheStateAndNoNetwork(t *testing.T) {
+	text := mustUnit(t, UnitSpec{
+		Name:   "bsky.label",
+		Image:  "localhost/sealab-svc-label:dev",
+		Secret: "/home/u/.config/sealab/secrets/bsky.label",
+		State:  true,
+		Args:   []string{"--did", "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa", "--value", "spam"},
+	})
+	for _, want := range []string{
+		"--key /run/sealab/secret/key", "--state %S/sealab/services/bsky.label", "--did did:plc:aaaaaaaaaaaaaaaaaaaaaaaa --value spam",
+		"Network=none", "Volume=%S/sealab/services/bsky.label:%S/sealab/services/bsky.label",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the unit lacks %q:\n%s", want, text)
+		}
+	}
+}

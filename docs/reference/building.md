@@ -8,6 +8,8 @@
 - `cmd/sealab-svc-llama`: the binary of the inference service for a llama.cpp server, which it runs as its child or finds on a unix socket of the host, and which holds no key (see `docs/reference/inference.md`, "The llama service").
 - `cmd/sealab-svc-git`: the binary of the git service (see `docs/reference/git.md`, "The git service").
 - `cmd/sealab-svc-bsky`: the binary of the Bluesky service (see `docs/reference/bluesky.md`, "The Bluesky service").
+- `cmd/sealab-svc-label`: the binary of the label service (see `docs/reference/label.md`, "The label service").
+  It needs cgo, for SQLite.
 - `cmd/sealab-svc-telemetry`: the binary of the telemetry service (see `docs/reference/telemetry.md`, "The telemetry service").
 - `internal/cli`: the command line, the commands that run the Runner and the Linker, and the entry of the proxy.
   `help.go` holds the verb texts and builds the top help, `nounHelp` in `nouns.go` builds noun help, and `skillHelp` in `skill.go` gives the skill help.
@@ -28,6 +30,8 @@
 - `internal/inference/llama`: what is the llama.cpp server's: the origin that no call leaves the host for, the dial of its unix socket, no rule of a credential and the texts of the description.
 - `internal/gitservice`: the git service and git's helper for a remote `sealab::NAME`, and the bodies and the bundles that the two share.
 - `internal/bsky`: the two modes of the Bluesky service: the mode read, with its four endpoints and its calls to the AppView and to the image host, and the mode account, with its four endpoints, the session that signs in to the account and keeps its tokens, and the bounds in an hour of the likes and the replies.
+- `internal/label`: the label service of a Bluesky labeler: the signed log of labels in SQLite, the four endpoints `Apply`, `Remove`, `List` and `Exclude`, the public socket with `queryLabels` and `subscribeLabels`, and the command.
+  A small DAG-CBOR encoder and the signature are in `cbor.go` and need no cgo; the rest needs cgo.
 - `internal/hop`: the headers of one hop of HTTP/1.1, which the Linker and the inference service remove, and the record of the head of an answer that finds the headers a `Connection` header names.
 - `internal/proxy`: the proxy, `sealab-proxy`, which serves a local address for each kind of provider that the realm holds, passes its calls to the realm's name, and runs one command (see `docs/reference/agents.md`, "The proxy").
 - `internal/telemetry`: the telemetry service: the three endpoints that take OTLP as JSON and as protobuf, the stamp of where an export came from, the store that keeps the exports, the model calls and the spans, the pass to a next receiver, and the read service with `Usage`, `Trace` and `Follow`.
@@ -51,6 +55,7 @@
 - `images/svc-llama/Containerfile`: the image of the llama service: llama.cpp's server, built with CUDA in a first stage, and the binary `sealab-svc-llama`, on Ubuntu 26.04.
 - `images/svc-git/Containerfile`: the image of the git service: the binary `sealab-svc-git`, git and the client of SSH.
 - `images/svc-bsky/Containerfile`: the image of the Bluesky service, the binary `sealab-svc-bsky` on `scratch`.
+- `images/svc-label/Containerfile`: the image of the label service, the binary `sealab-svc-label` on `scratch`.
 - `images/svc-telemetry/Containerfile`: the image of the telemetry service, the binary `sealab-svc-telemetry` on `scratch`.
 - `images/base/Containerfile`: the base image: the `sealab` binary with its names `sealab-proxy` and `git-remote-sealab`, a shell, `curl`, `jq`, `python3` and the module `sealab` for it; and its stage `lower`, the base image without the binary.
 - `images/base/sealab.py`: the module `sealab` for Python (see `docs/reference/agents.md`, "The module `sealab` for Python"), and `images/base/module_test.go` and `images/base/trace_test.go`, its tests.
