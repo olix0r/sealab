@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -138,9 +139,29 @@ func TestServeUnixWithSaysReadyWhenTheSocketTakesAConnection(t *testing.T) {
 	}
 }
 
+func TestServeUnixWithSaysReadyToAnAbstractNotifySocket(t *testing.T) {
+	name := fmt.Sprintf("sealab-test-%d-%d", os.Getpid(), time.Now().UnixNano())
+	pc, err := net.ListenPacket("unixgram", "\x00"+name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	t.Setenv("NOTIFY_SOCKET", "@"+name)
+	sock := filepath.Join(shortDir(t), "a.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- ServeUnixWith(ctx, sock, &http.Server{}, nil) }()
+	defer func() { cancel(); <-done }()
+	pc.SetReadDeadline(time.Now().Add(5 * time.Second))
+	buf := make([]byte, 64)
+	n, _, err := pc.ReadFrom(buf)
+	if err != nil || string(buf[:n]) != "READY=1" {
+		t.Fatalf("the message is %q, %v", buf[:n], err)
+	}
+}
+
 func TestServeUnixWithSendsNothingWithoutNotifySocket(t *testing.T) {
-	notify, got := notifySocket(t)
-	_ = notify
+	_, got := notifySocket(t)
 	t.Setenv("NOTIFY_SOCKET", "")
 	sock := filepath.Join(shortDir(t), "a.sock")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -160,7 +181,7 @@ func TestServeUnixWithSendsNothingWithoutNotifySocket(t *testing.T) {
 	select {
 	case msg := <-got:
 		t.Fatalf("a message %q arrived", msg)
-	default:
+	case <-time.After(200 * time.Millisecond):
 	}
 }
 
