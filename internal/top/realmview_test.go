@@ -2,6 +2,7 @@ package top
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -54,41 +55,100 @@ func hostScreen(t *testing.T, h *host, w, rows int, opts ...Option) tcell.Simula
 	return sim
 }
 
-// A team's trace is one line with its +N. Right shows the tasks, Right on a
-// task its turns and then its tools with their commands, and Left folds each
-// of them, and the trace to its one line.
-func TestATeamsTraceInTheViewOfTheHostIsOneLineThatUnfoldsAndFolds(t *testing.T) {
-	traces := map[string][]readapi.Span{traceID: driverTrace()}
-	h := realmHost(traces, exportLine(dPath, otlpSpan(traceID, sid(2), otlp.TaskSpanName)))
-	h.byPath[w1Path] = []string{exportLine(w1Path, otlpSpan(traceID, sid(10+103), "tool", jsonAttr(toolAttr, "Bash"), jsonAttr(commandAttr, "ls -l")))}
+// A team's trace is one line with its +N. Right shows the tasks, and Left
+// folds them to the one line. A task is the end of this tree: Right on it
+// shows no turn and starts no Follow, and its view has the spans.
+func TestATeamsTraceInTheViewOfTheHostUnfoldsToItsTasksAlone(t *testing.T) {
+	// A view of two traces opens none by itself.
+	traces, lines := jobs(1, false)
+	traces[traceID] = driverTrace()
+	h := realmHost(traces, append(lines, exportLine(dPath, otlpSpan(traceID, sid(2), otlp.TaskSpanName)))...)
 	sim := hostScreen(t, h, 140, 30)
+	wait(t, sim, "job-0")
 	wait(t, sim, clockMin(0), "team driver-earlyanswer", "2.0s", "+12")
 	screenLacks(t, sim, "worker")
 	screenLacks(t, sim, "sealab.task/Spawn")
+	clickOn(t, sim, "driver-earlyanswer")
 	selected(t, sim, "driver-earlyanswer")
 	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "  worker", "+4")
 	wait(t, sim, "  reviewer", "+4")
+	before := text(sim)
+	key(sim, tcell.KeyRight, 0)
 	key(sim, tcell.KeyDown, 0)
 	selected(t, sim, "worker")
 	key(sim, tcell.KeyRight, 0)
 	key(sim, tcell.KeyDown, 0)
-	key(sim, tcell.KeyRight, 0)
-	key(sim, tcell.KeyDown, 0)
-	key(sim, tcell.KeyRight, 0)
-	wait(t, sim, "Bash: ls -l")
-	// Only now did a Follow of a task's path start.
-	if got := h.follows(); !contains(got, w1Path+" traces") || contains(got, dPath+" traces") {
+	selected(t, sim, "reviewer")
+	if got := text(sim); !reflect.DeepEqual(got, before) {
+		t.Errorf("Right on a task changed the lines:\n%s\nbefore:\n%s", strings.Join(got, "\n"), strings.Join(before, "\n"))
+	}
+	if got := h.follows(); len(got) != 1 || got[0] != "/ traces" {
 		t.Errorf("Follow was called for %q", got)
 	}
-	key(sim, tcell.KeyHome, 0)
+	clickOn(t, sim, "driver-earlyanswer")
 	selected(t, sim, "driver-earlyanswer")
-	key(sim, tcell.KeyLeft, 0)
 	key(sim, tcell.KeyLeft, 0)
 	waitFor(t, "one line again", func() bool {
 		return !strings.Contains(strings.Join(text(sim), "\n"), "worker")
 	})
 	wait(t, sim, "driver-earlyanswer", "+12")
+}
+
+// Two traces that use the same ids are apart: a sender chooses its ids, and a
+// span stands below no span, and no task, of another trace.
+func TestASpanStandsBelowNoSpanOfAnotherTrace(t *testing.T) {
+	life := sp("/a", "system", sid(1), "", otlp.TaskSpanName, 0, 100)
+	tr := buildForest([]tracePart{
+		{traceA, []readapi.Span{life}},
+		{traceB, []readapi.Span{sp("/b", "task", sid(2), sid(1), "other", 10, 10), sp("/a", "task", sid(3), "", "later", 20, 10)}},
+	})
+	if len(tr.roots) != 3 {
+		t.Errorf("%d spans stand at the left edge, want 3", len(tr.roots))
+	}
+	tr = buildForest([]tracePart{{traceA, []readapi.Span{life}}, {traceB, []readapi.Span{life}}})
+	if len(tr.roots) != 2 {
+		t.Errorf("two traces with the same span have %d lines, want 2", len(tr.roots))
+	}
+}
+
+// Two traces whose first spans have the same path and the same id have a line
+// each in the view of the host.
+func TestTwoTracesWithTheSameSpanHaveALineEach(t *testing.T) {
+	traces := map[string][]readapi.Span{
+		traceA: {sp("/x", "task", sid(1), "", "one", 0, 100)},
+		traceB: {sp("/x", "task", sid(1), "", "two", 60000, 100)},
+	}
+	sim := hostScreen(t, realmHost(traces, exportLine("/x", otlpSpan(traceA, sid(1), "one")), exportLine("/x", otlpSpan(traceB, sid(1), "two"))), 140, 30)
+	wait(t, sim, "2 traces")
+	wait(t, sim, " one ")
+	wait(t, sim, " two ")
+}
+
+// A person who folds the one trace of a view before the view opens it by
+// itself has the last word: the trace stays folded.
+func TestAViewDoesNotOpenATraceThatAPersonFolded(t *testing.T) {
+	h := realmHost(map[string][]readapi.Span{traceID: driverTrace()},
+		exportLine(dPath, otlpSpan(traceID, sid(2), otlp.TaskSpanName)), exportLine("/x", otlpSpan(traceA, sid(900), "gone")))
+	// The view waits while the read of a second trace fails. Then the service
+	// holds no such trace, and the view has one.
+	h.failTraces = map[string]bool{traceA: true}
+	sim := hostScreen(t, h, 140, 30)
+	wait(t, sim, "driver-earlyanswer", "+12")
+	key(sim, tcell.KeyRight, 0)
+	wait(t, sim, "  worker", "+4")
+	key(sim, tcell.KeyHome, 0)
+	selected(t, sim, "driver-earlyanswer")
+	key(sim, tcell.KeyLeft, 0)
+	wait(t, sim, "driver-earlyanswer", "+12")
+	wait(t, sim, "the last read failed")
+	h.mu.Lock()
+	h.failTraces = nil
+	h.mu.Unlock()
+	wait(t, sim, "1 trace")
+	time.Sleep(10 * drawEvery)
+	wait(t, sim, "team driver-earlyanswer", "+12")
+	screenLacks(t, sim, "worker")
 }
 
 func contains(list []string, x string) bool {
@@ -228,19 +288,15 @@ func TestATraceThatTheCallerReadsAPartOfCountsThePart(t *testing.T) {
 	}
 }
 
-// A trace with no task has the line of its first span, and a realm with one
-// trace opens it, by the rule of one line.
-func TestARealmWithOneTraceOpensIt(t *testing.T) {
-	traces := map[string][]readapi.Span{traceA: agentTrace(leadPath, 0, 1, false)}
-	h := tracesHost(traces)
-	h.realmShow = teamRealm
-	h.byPath = map[string][]string{"/rrrr0001": {exportLine(leadPath, otlpSpan(traceA, sid(1), otlp.TaskSpanName))}}
-	sim, _ := sizedView(t, serveHost(t, h), rex.View{Kind: rex.Realm, ID: "rrrr0001"}, 140, 30)
-	wait(t, sim, "team lead")
-	wait(t, sim, "  session")
-	wait(t, sim, "    turn")
-	wait(t, sim, "      claude_code.llm_request")
-	wait(t, sim, "      claude_code.tool")
+// A view with one trace opens it: it shows the tasks of the trace, and no
+// turn.
+func TestAViewWithOneTraceShowsItsTasks(t *testing.T) {
+	h := realmHost(map[string][]readapi.Span{traceID: driverTrace()}, exportLine(dPath, otlpSpan(traceID, sid(2), otlp.TaskSpanName)))
+	sim := hostScreen(t, h, 140, 30)
+	wait(t, sim, "driver-earlyanswer", "+2")
+	wait(t, sim, "  worker", "+4")
+	wait(t, sim, "  reviewer", "+4")
+	screenLacks(t, sim, "session")
 }
 
 // When a line is of another day than today, each line has the day too.
@@ -258,19 +314,38 @@ func TestWhenALineIsOfAnotherDayEachLineHasTheDay(t *testing.T) {
 	wait(t, sim, now.Local().Format("01-02 15:04"), "new-job")
 }
 
-// Enter opens the view of the span of the line, and o on a line of a trace,
-// and on a span in it, opens the trace at that span.
-func TestEnterAndOOnATraceLineOpenTheSpanAndTheTrace(t *testing.T) {
-	traces := map[string][]readapi.Span{traceID: driverTrace()}
-	h := realmHost(traces, exportLine(dPath, otlpSpan(traceID, sid(2), otlp.TaskSpanName)))
+// A view of a realm leads to a task or to a trace, and never to a span: Enter
+// on the line of a task opens the view of the task, and o opens the trace at
+// it. Enter on a task that the lists do not hold, or on a line that is no
+// task's, opens the trace.
+func TestEnterInTheViewOfTheHostOpensTheTaskAndOTheTrace(t *testing.T) {
+	traces, lines := jobs(1, false)
+	traces[traceID] = driverTrace()
+	h := realmHost(traces, append(lines, exportLine(dPath, otlpSpan(traceID, sid(2), otlp.TaskSpanName)))...)
+	h.tasks = `{"tasks":[{"id":"d","realm":"team","label":"driver-earlyanswer","state":"running"}]}`
 	sim, s, socket := withRex(t, h, rex.View{Kind: rex.Host})
+	wait(t, sim, "job-0")
 	wait(t, sim, "driver-earlyanswer", "+12")
+	wait(t, sim, "Enter opens task, o opens trace")
+	clickOn(t, sim, "driver-earlyanswer")
+	selected(t, sim, "driver-earlyanswer")
 	key(sim, tcell.KeyEnter, 0)
-	callsAre(t, s, openView(socket, "below", ownBlock, rex.View{Kind: rex.Span, ID: traceID, Span: sid(2)}))
+	want := [][]string{openView(socket, "below", ownBlock, rex.View{Kind: rex.Task, ID: "d"})}
+	callsAre(t, s, want...)
 	rune_(sim, 'o')
-	callsAre(t, s,
-		openView(socket, "below", ownBlock, rex.View{Kind: rex.Span, ID: traceID, Span: sid(2)}),
-		openView(socket, "below", pane(1), rex.View{Kind: rex.Trace, ID: traceID, Span: sid(2)}))
+	want = append(want, openView(socket, "below", pane(1), rex.View{Kind: rex.Trace, ID: traceID, Span: sid(2)}))
+	callsAre(t, s, want...)
+	key(sim, tcell.KeyRight, 0)
+	wait(t, sim, "  w1")
+	clickOn(t, sim, "  w1")
+	selected(t, sim, "w1")
+	key(sim, tcell.KeyEnter, 0)
+	want = append(want, openView(socket, "below", pane(2), rex.View{Kind: rex.Trace, ID: traceID, Span: sid(110)}))
+	callsAre(t, s, want...)
+	clickOn(t, sim, "job-0")
+	selected(t, sim, "job-0")
+	key(sim, tcell.KeyEnter, 0)
+	callsAre(t, s, append(want, openView(socket, "below", pane(3), rex.View{Kind: rex.Trace, ID: fmt.Sprintf("%032x", 1), Span: sid(1)}))...)
 }
 
 // The view of the host starts a Follow of "/" with the last 1,000 exports.
@@ -305,7 +380,7 @@ func TestTheViewsOfATaskAndOfARealmInSmallPanes(t *testing.T) {
 		for _, v := range []rex.View{{Kind: rex.Task, ID: "tttt0001"}, {Kind: rex.Host}, {Kind: rex.Realm, ID: "rrrr0001"}} {
 			sim, _ := sizedView(t, serveHost(t, h), v, size[0], size[1])
 			wait(t, sim, "sealab view "+map[string]string{rex.Task: "task", rex.Host: "realm", rex.Realm: "realm"}[v.Kind])
-			wait(t, sim, "tool")
+			wait(t, sim, map[string]string{rex.Task: "tool", rex.Host: "lead", rex.Realm: "lead"}[v.Kind])
 			for _, l := range text(sim) {
 				if w := len([]rune(l)); w > size[0] {
 					t.Errorf("%s at %dx%d: a line of %d characters: %q", v.Kind, size[0], size[1], w, l)

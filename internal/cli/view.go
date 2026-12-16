@@ -67,15 +67,15 @@ Options:
 const viewRealmHelp = `Watch one realm, or the host, in a terminal.
 
 The command fills the terminal with the realm's name, id, limits, memory and
-processor time, and below them one line for each trace at or below the realm's
-path, the newest last: the time, the realm and the label of the first task of
-the trace, its duration, and +N for the other spans. Right on a line shows the
-trace as "sealab view trace" draws it, and Left folds it. REALM is a name or an
-id, as "sealab realm show" takes it. With no REALM, on the host's socket, it
-shows the host: its memory and processor time, and the traces of the path "/".
-At a task's socket it needs REALM. When the realm is removed, the view keeps
-what it shows, says so, and reads the realm no more. The keys, the end, --open,
---near and --json are those of "sealab view task".
+processor time, and below them one line for each trace at or below its path,
+the newest last: the time, the realm and the label of the first task of the
+trace, its duration, and +N for the other spans. Right on a line shows the
+tasks of the trace, and Left folds it. Enter on a task opens its view, and
+o opens its trace. REALM is a name or an id, as "sealab realm show" takes it.
+With no REALM, on the host's socket, it shows the host: its memory and
+processor time, and the traces of the path "/". At a task's socket it needs
+REALM. A view of a removed realm keeps what it shows, and says so. The end,
+--open, --near and --json are those of "sealab view task".
 
 Examples:
   sealab view realm team

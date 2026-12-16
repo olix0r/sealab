@@ -81,10 +81,11 @@ type traceView struct {
 	filling bool
 	// realms holds the realm that each line shows.
 	realms []string
-	// openWhat says what o opens, for the line of status, and bars says that
-	// a line has the bar of its time.
-	openWhat string
-	bars     bool
+	// enterWhat and openWhat say what Enter and o do, for the line of status,
+	// and bars says that a line has the bar of its time.
+	enterWhat string
+	openWhat  string
+	bars      bool
 	// kind is the view, and word its name in the line of status.
 	kind viewKind
 	word string
@@ -103,7 +104,7 @@ type traceView struct {
 // newTraceView makes the view of the trace that target names. It shows
 // nothing until start. Esc calls leave at the tree, when leave is not nil.
 func newTraceView(ctx context.Context, app *tview.Application, c *client, n *nav, target rex.View, leave func()) *traceView {
-	tv := &traceView{traceData: newTraceData(ctx, app, c, strings.ToLower(target.ID)), nav: n, seek: strings.ToLower(target.Span), leave: leave, unfold: map[spanKey]bool{}, openWhat: "opens task", bars: true, word: "view trace"}
+	tv := &traceView{traceData: newTraceData(ctx, app, c, strings.ToLower(target.ID)), nav: n, seek: strings.ToLower(target.Span), leave: leave, unfold: map[spanKey]bool{}, enterWhat: "shows span", openWhat: "opens task", bars: true, word: "view trace"}
 	tv.update, tv.redraw, tv.showStatus, tv.more = tv.take1, tv.rebuild, tv.fillStatus, tv.anyOpen
 	tv.tree = &fitTable{Table: tview.NewTable().SetSelectedStyle(selectedStyle).SetSelectable(false, false), fit: func(int) { tv.fillTree() }}
 	tv.tree.SetBorder(true).SetTitle(" trace " + tv.id + " ")
@@ -605,7 +606,7 @@ func (tv *traceView) fillStatus() {
 	if tv.leave != nil {
 		esc = "Esc back"
 	}
-	parts = append(parts, "q quits, Right unfolds, Left folds, Enter shows span, o "+tv.openWhat+", "+esc)
+	parts = append(parts, "q quits, Right unfolds, Left folds, Enter "+tv.enterWhat+", o "+tv.openWhat+", "+esc)
 	if tv.statusMore != nil {
 		parts = append(parts, tv.statusMore()...)
 	}
@@ -667,7 +668,9 @@ func (tv *traceView) unfoldPicked() {
 	if !ok || tv.unfold[tv.lines[i].s.key] || tv.lines[i].hidden == 0 {
 		return
 	}
-	if tv.rs != nil && tv.rs.unfoldEntry(tv, tv.lines[i].s) {
+	if tv.rs != nil {
+		// A task is the end of this tree: its view has its spans.
+		tv.rs.unfoldEntry(tv, tv.lines[i].s)
 		return
 	}
 	tv.unfoldSpan(tv.lines[i].s)
@@ -717,9 +720,18 @@ func (tv *traceView) back() {
 }
 
 // openLine opens the view of the span of line i, in a new pane of Rex, or
-// in place of the tree.
+// in place of the tree. In a view of a realm it opens the view of the task of
+// the line, and the trace for a line that has no task with a view.
 func (tv *traceView) openLine(i int) {
 	if i < 0 || i >= len(tv.lines) {
+		return
+	}
+	if tv.kind == realmKind {
+		if s := tv.lines[i].s; s.isLife() && tv.known[taskID(s)] {
+			tv.nav.open(rex.View{Kind: rex.Task, ID: taskID(s)}, tv.say)
+		} else {
+			tv.openTraceAt(s)
+		}
 		return
 	}
 	id := strings.ToLower(tv.lines[i].s.key.id)
@@ -727,7 +739,7 @@ func (tv *traceView) openLine(i int) {
 		tv.say("this span has no id of 16 hexadecimal digits: Enter opens no span")
 		return
 	}
-	tv.nav.open(rex.View{Kind: rex.Span, ID: tv.lines[i].s.trace, Span: id}, tv.say)
+	tv.nav.open(rex.View{Kind: rex.Span, ID: tv.lines[i].s.key.trace, Span: id}, tv.say)
 }
 
 // openTask opens the view of the task of the selected line, when the line is
@@ -738,7 +750,7 @@ func (tv *traceView) openTask() {
 		return
 	}
 	s := tv.lines[i].s
-	id := s.key.path[strings.LastIndex(s.key.path, "/")+1:]
+	id := taskID(s)
 	switch {
 	case !s.isLife():
 		tv.say("this line is no task: o opens the view of a task from the line of a task")
@@ -752,15 +764,17 @@ func (tv *traceView) openTask() {
 // openTrace opens the trace of the selected line at its span, in a new pane
 // of Rex or in place of the view.
 func (tv *traceView) openTrace() {
-	i, ok := tv.current()
-	if !ok {
-		return
+	if i, ok := tv.current(); ok {
+		tv.openTraceAt(tv.lines[i].s)
 	}
-	s := tv.lines[i].s
+}
+
+// openTraceAt opens the trace of the span s at s.
+func (tv *traceView) openTraceAt(s *tspan) {
 	id := strings.ToLower(s.key.id)
-	if !rex.IsTraceID(s.trace) || !rex.IsSpanID(id) {
-		tv.say("this span has no trace id of 32 and span id of 16 hexadecimal digits: o opens no trace")
+	if !rex.IsTraceID(s.key.trace) || !rex.IsSpanID(id) {
+		tv.say("this span has no trace id of 32 and span id of 16 hexadecimal digits: it opens no trace")
 		return
 	}
-	tv.nav.open(rex.View{Kind: rex.Trace, ID: s.trace, Span: id}, tv.say)
+	tv.nav.open(rex.View{Kind: rex.Trace, ID: s.key.trace, Span: id}, tv.say)
 }

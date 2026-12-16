@@ -561,7 +561,7 @@ func attrsOf(l followLine, accept func(trace string) bool, keep bool) (map[spanK
 				if keep {
 					info.doc = sp
 				}
-				out[spanKey{l.Path, speaker, strings.ToLower(id)}] = info
+				out[spanKey{strings.ToLower(tid), l.Path, speaker, strings.ToLower(id)}] = info
 			}
 		}
 	}

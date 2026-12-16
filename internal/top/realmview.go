@@ -66,8 +66,8 @@ type realmState struct {
 	// lists were read. lastNew is when a trace that the view did not know came.
 	following, listed bool
 	lastNew           time.Time
-	// starting says that the view waits to open its one trace. The tick reads
-	// it off the application's goroutine.
+	// starting says that the view waits to open its one trace, until a person
+	// unfolds or folds one. The tick reads it off the application's goroutine.
 	starting atomic.Bool
 	// pend holds the traces that exports named since the last tick. The Follow
 	// writes it, and the tick reads it.
@@ -98,7 +98,7 @@ func newObjTree(tv *traceView, sub subject) {
 		tv.hides = func(s *tspan) bool { return s.isLife() && tv.path != "" && s.key.path == tv.path }
 		tv.more = func() bool { return tv.anyOpen() || tv.path != "" && !tv.taskEnded(tv.path) }
 	default:
-		tv.kind, tv.word, tv.openWhat = realmKind, "view realm", "opens trace"
+		tv.kind, tv.word, tv.enterWhat, tv.openWhat = realmKind, "view realm", "opens task", "opens trace"
 		tv.rs = newRealmState(sub.(lined))
 		tv.noPoll = true
 		tv.accept = func(string) bool { return true }
@@ -352,6 +352,7 @@ func (tv *traceView) entryRead(id string, spans []readapi.Span, err error) {
 		// The next read of the lists asks for a failed trace again.
 		e.reading, e.failed = false, err != nil
 	}
+	tv.err = ""
 	switch {
 	case err != nil:
 		tv.err = err.Error()
@@ -359,7 +360,6 @@ func (tv *traceView) entryRead(id string, spans []readapi.Span, err error) {
 	case len(spans) == 0:
 		delete(rs.entries, id)
 	default:
-		tv.err = ""
 		e.take(spans)
 	}
 	tv.kick()
@@ -370,7 +370,7 @@ func (tv *traceView) entryRead(id string, spans []readapi.Span, err error) {
 // take shows the spans of a read: the line, the count, and the spans when the
 // trace is unfolded.
 func (e *entry) take(spans []readapi.Span) {
-	t := buildTree(spans)
+	t := buildForest([]tracePart{{e.id, spans}})
 	// The line is the first task, and else the first span.
 	var life, any *tspan
 	for _, s := range t.spans {
@@ -392,7 +392,7 @@ func (e *entry) take(spans []readapi.Span) {
 		}
 	}
 	for _, r := range spans {
-		if (spanKey{r.Path, r.Speaker, r.SpanID}) == head.key {
+		if (spanKey{e.id, r.Path, r.Speaker, r.SpanID}) == head.key {
 			e.head = r
 			break
 		}
@@ -456,32 +456,31 @@ func (rs *realmState) forest(have []*entry) (*tree, int) {
 }
 
 // unfoldEntry shows the first picture of the folded trace whose line is s, and
-// says whether s was such a line.
-func (rs *realmState) unfoldEntry(tv *traceView, s *tspan) bool {
-	e := rs.byHead[s.key]
-	if e == nil || e.unfolded {
-		return false
+// does nothing for another line.
+func (rs *realmState) unfoldEntry(tv *traceView, s *tspan) {
+	if e := rs.byHead[s.key]; e != nil && !e.unfolded {
+		rs.starting.Store(false)
+		e.unfolded, e.need = true, true
+		tv.kick()
 	}
-	e.unfolded, e.need = true, true
-	tv.kick()
-	return true
 }
 
 // foldEntry folds the unfolded trace whose line is s to its one line, when s
-// is the first line of that trace and is folded, and says whether it did.
+// is the first line of that trace, and says whether it did.
 func (rs *realmState) foldEntry(tv *traceView, s *tspan) bool {
 	e := rs.byHead[s.key]
-	if e == nil || !e.unfolded || tv.unfold[s.key] {
+	if e == nil || !e.unfolded {
 		return false
 	}
+	rs.starting.Store(false)
 	e.unfolded, e.spans = false, nil
 	tv.rebuildRealm(false)
 	return true
 }
 
-// settle opens the one trace of a view that holds one, when the view has
-// read the traces that its first Follow named and no more come: the rule of
-// a view that would start with one line.
+// settle shows the tasks of the one trace of a view that holds one, when the
+// view has read the traces that its first Follow named and no more come. The
+// person who used Right or Left before that has the last word.
 func (tv *traceView) settle() {
 	rs := tv.rs
 	if !rs.starting.Load() || !rs.listed || time.Since(rs.lastNew) < 3*drawEvery || rs.inflight > 0 {
@@ -502,9 +501,11 @@ func (tv *traceView) settle() {
 		only.unfolded, only.need = true, true
 		tv.kick()
 	case only.spans != nil:
-		tv.starting = true
-		tv.openOne()
 		rs.starting.Store(false)
+		if n := len(tv.lines); n > 0 {
+			tv.picked, tv.hasPick = tv.lines[n-1].s.key, true
+			tv.rebuild()
+		}
 	}
 }
 

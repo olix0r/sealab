@@ -217,9 +217,6 @@ func realmRows(ctx context.Context, socket string, v rex.View) (*Rows, error) {
 	}
 	rd.tr, _ = rd.rs.forest(have)
 	rd.lines = rd.tr.lines(nil)
-	if len(have) == 1 {
-		rd.lines = rd.tr.opening(rd.lines, rd.unfold, nil)
-	}
 	return rd.rows(cut)
 }
 
@@ -348,8 +345,11 @@ func (rd *rowReader) readPaths(ctx context.Context, paths []string) error {
 
 // rows reads what the lines need, and writes them as rows.
 func (rd *rowReader) rows(cut bool) (*Rows, error) {
-	if err := rd.readAttrs(rd.ctx); err != nil {
-		return nil, err
+	// The rows of a realm are its tasks, and need no attributes.
+	if rd.kind != realmKind {
+		if err := rd.readAttrs(rd.ctx); err != nil {
+			return nil, err
+		}
 	}
 	out := &Rows{Spans: make([]Row, 0, len(rd.lines)), Cut: cut}
 	for _, l := range rd.lines {
@@ -366,7 +366,7 @@ func (rd *rowReader) rowOf(l tline) Row {
 
 // membersOf writes what a span says of itself.
 func (rd *rowReader) membersOf(s *tspan) Members {
-	r := Members{TraceID: s.trace, SpanID: s.key.id, Name: s.name, Open: s.open, Error: s.err}
+	r := Members{TraceID: s.key.trace, SpanID: s.key.id, Name: s.name, Open: s.open, Error: s.err}
 	if !s.start.IsZero() {
 		r.Start = s.start.UTC().Format(time.RFC3339Nano)
 	}

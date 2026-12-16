@@ -75,7 +75,7 @@ func TestTheFirstPictureOfATraceHasTheTasksAlone(t *testing.T) {
 // Right on the driver shows its children, each folded; Left folds it again.
 func TestAnUnfoldShowsTheChildrenEachFolded(t *testing.T) {
 	tr := buildTree(driverTrace())
-	d := spanKey{"/r/d", "system", sid(2)}
+	d := spanKey{"", "/r/d", "system", sid(2)}
 	got := picture(tr.lines(map[spanKey]bool{d: true}))
 	want := []string{
 		"sealab.task /r/d +0",
@@ -201,7 +201,7 @@ func TestAnOrphanBelowALifeThatStandsBelowItMakesNoRing(t *testing.T) {
 		sp("/r/t", "system", sid(2), sid(1), otlp.TaskSpanName, 1, 100),
 	}
 	tr := buildTree(in)
-	if got := len(tr.lines(map[spanKey]bool{{"/r/t", "task", sid(1)}: true})); got != 2 {
+	if got := len(tr.lines(map[spanKey]bool{{"", "/r/t", "task", sid(1)}: true})); got != 2 {
 		t.Errorf("%d lines, want 2", got)
 	}
 }
@@ -263,3 +263,6 @@ func TestACallThatStartedOneTaskShowsOnNoLine(t *testing.T) {
 		t.Errorf("through gives %q", s.key.path)
 	}
 }
+
+// buildTree makes the tree of one trace that has no id.
+func buildTree(in []readapi.Span) *tree { return buildForest([]tracePart{{spans: in}}) }

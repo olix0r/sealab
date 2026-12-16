@@ -513,7 +513,7 @@ The upper part is the task's id, label, realm, image, state with its exit status
 The lower part is the tree of the task's spans, drawn as "The view of a trace" draws a trace, from the path of the task's line in `sealab top`.
 The span of the task's own life shows on no line, because the upper part says what it says: its children stand at the left edge.
 Each line starts with the time of its start, `15:04:05`, in local time, and has no bar.
-A line of a task has its realm after its label, whole when the lists hold the realm, and the same on each line.
+The line of another task has its realm in a column before its label, as "The view of a trace" says.
 The traces are the task's own, which `trace_id` of the lists names, and those that the exports of its path name.
 The shape, the times and the names come from `Trace` of the read service with the task's path, and the attributes from `Follow` of that path.
 A view that would start with one line unfolds it, and then the only line below it, and so on, until a line has more than one line below it or nothing.
@@ -573,11 +573,14 @@ The lower part is one line for each trace at or below the realm's path, the newe
 A line has the time of the start, `15:04`, the realm and the name, the duration, the mark of an error and `+N`; when one line is of another day than today, each line has the day too, `12-15 23:48`.
 The line of a trace is the span of its first task at or below the path, or its first span when it holds no task.
 `+N` counts every other span of the trace at or below the path, its tasks too, but not a call that started one task.
-Right on that line shows the first picture of the trace, as "The view of a trace" draws it when it opens, and goes on as there.
+Right on that line shows the first picture of the trace, as "The view of a trace" draws it when it opens: its tasks, and the spans that stand at no task.
 Left folds it to the one line again, and so does Esc.
-A realm with one trace opens it, as the rule of "The view of a task" says.
-Enter on a line opens the view of its span, and `o` on the line of a trace, or on a span in it, opens the trace at that span.
-The attributes of a task come by `Follow` of the path of that task when a line of it unfolds, and never before.
+A task is the end of this tree: Right on it does nothing, and its `+N` counts the spans that its own view shows.
+A view with one trace opens it.
+Enter and a double click on the line of a task open the view of the task, and `o` opens the trace at the span of the line.
+On a task that the lists do not hold, and on a line that is no task's, Enter opens the trace too.
+So a realm leads to a task or to a trace, and these two lead to a span.
+The view reads no attributes, and follows the path of no task.
 The traces are those that the newest 1,000 exports at or below the path name, by one `Follow` with `last`, those that come after, and those of the tasks that the lists hold as running, by their `trace_id`.
 The view holds the newest 200 traces, and says so when there were more.
 A trace that runs and one that is unfolded stay also when 200 newer ones come.
@@ -640,6 +643,7 @@ The label is the one that `Trace` gives, else the one that the lists give, so a 
 Before the name stands a column with the whole name of the task's realm, on the line of each task and on no other line: another span is of the task above it.
 A removed realm has the last part of its name from `realm_name` of `Trace`, and before it the name of the realm above it, from the lists or from a task of that realm in the view, or `…` when nothing gives one.
 A task whose realm nothing names has `-`.
+A name of more than 40 characters loses its front, with `…`.
 A span with the attribute `gen_ai.tool.name` has that value, `: `, and the first line of its attribute `full_command` or else of its attribute `file_path` in the place of its name, such as `Bash: go vet ./...`.
 With neither attribute it has the name of the tool alone.
 Each of these is a sender's text, and the view bounds it, keeps it on its line, and shows each control character as `?`.
@@ -750,15 +754,15 @@ A row has these members, and leaves out each one that is empty, false or 0, but 
 | --- | --- |
 | `depth` | how deep the row stands, 0 at the left edge; the order and the depth make the tree |
 | `trace_id`, `span_id`, `name`, `start`, `duration_ns`, `open`, `error` | as `Trace` names them; an open span has no `duration_ns` |
-| `task`, `label`, `realm` | on the span of a task's life: the id, the label, and the whole name of the realm, which a line finds as the screen does but does not cut; the realm is on each such row, also where a narrow screen shortens it |
+| `task`, `label`, `realm` | on the span of a task's life: the id, the label, and the whole name of the realm, found as the screen finds it and not cut: a removed realm can start with `…/`, and a task whose realm nothing names has no `realm`; the realm is on each such row, also where a narrow screen shortens it |
 | `tool`, `command` | on a span that has them on the screen: the name of the tool, and the first line of what it ran, with the bound of the screen |
 | `hidden`, `hidden_error` | the count of the spans that the fold of the row hides, which the screen shows as `+N`, and whether one of them is an error |
 
 The object has `"cut":true` when the view holds a part alone: the newest 200 traces of a realm, or the first 10,000 spans of a trace.
 A realm with no trace has `{"spans":[]}`.
 A trace folds as on the screen, so the first picture of a team is its tasks.
-`view task` and `view realm` open a picture of one line as the screen does: they unfold that line, and then the only line below it, and so on, until a line has more than one line below it or nothing.
-`view trace` unfolds none.
+`view task` opens a picture of one line as the screen does: it unfolds that line, and then the only line below it, and so on, until a line has more than one line below it or nothing.
+`view realm` with one trace has the tasks of that trace, and `view trace` unfolds none.
 
 `view trace --span SPAN TRACE` prints the row of the first span of that id at depth 0, and below it the rows that Right on that line gives, each folded.
 A trace with no span of that id fails with `not_found`.

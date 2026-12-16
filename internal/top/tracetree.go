@@ -9,8 +9,8 @@ import (
 )
 
 // spanKey names a span of a trace: a sender chooses the ids of its spans, so
-// a span is one by its path, its speaker and its id together.
-type spanKey struct{ path, speaker, id string }
+// a span is one by its trace, its path, its speaker and its id together.
+type spanKey struct{ trace, path, speaker, id string }
 
 // tspan is a span of the tree of a trace.
 type tspan struct {
@@ -28,8 +28,6 @@ type tspan struct {
 	realmName string
 	facts     map[string]string
 	links     []readapi.Link
-	// trace is the id of the trace that holds the span.
-	trace string
 	// extra counts the spans below this one that the tree does not hold, and
 	// extraErr says that one of them is an error: a folded trace of a list
 	// keeps its first span alone, with the count of the rest.
@@ -67,23 +65,19 @@ type tline struct {
 	hiddenErr bool
 }
 
-// buildTree makes the tree of the spans of one answer of Trace. Nothing
-// here trusts an id: a sender chooses them. A span's parent is the span of
-// its parent's id in its own path, and else the first span of that id in
-// another path. Spans that name each other in a ring are cut at the span
-// that came first. A span whose parent the trace does not hold stands below
-// the life of its own task, when the trace holds it, and else at the left
-// edge.
-func buildTree(in []readapi.Span) *tree { return buildForest([]tracePart{{spans: in}}) }
-
 // tracePart is the spans of one trace.
 type tracePart struct {
 	id    string
 	spans []readapi.Span
 }
 
-// buildForest makes the tree of the spans of many traces, as buildTree does
-// for one.
+// buildForest makes one tree of the spans of several traces, each with its own
+// roots. Nothing here trusts an id: a sender chooses them. A span's parent is
+// the span of its parent's id in its own trace and path, and else the first
+// span of that id in another path of its trace. Spans that name each other in
+// a ring are cut at the span that came first. A span whose parent the trace
+// does not hold stands below the life of its own task, when the trace holds
+// it, and else at the left edge.
 func buildForest(parts []tracePart) *tree {
 	t := &tree{byKey: map[spanKey]*tspan{}, lives: map[string]*tspan{}}
 	for _, p := range parts {
@@ -100,9 +94,9 @@ func buildForest(parts []tracePart) *tree {
 // add takes the spans of a trace.
 func (t *tree) add(p tracePart) {
 	for _, r := range p.spans {
-		k := spanKey{r.Path, r.Speaker, r.SpanID}
+		k := spanKey{p.id, r.Path, r.Speaker, r.SpanID}
 		start, _ := time.Parse(time.RFC3339Nano, r.Start)
-		s := &tspan{key: k, parentID: r.ParentSpanID, name: r.Name, start: start, dur: time.Duration(r.DurationNS), trace: p.id,
+		s := &tspan{key: k, parentID: r.ParentSpanID, name: r.Name, start: start, dur: time.Duration(r.DurationNS),
 			open: r.Open, err: r.Error, traceBy: r.TraceBy, label: r.Label, realmName: r.RealmName, facts: r.Facts, links: r.Links, order: len(t.spans)}
 		// A span that came twice is one, with its end when it has one.
 		if old, ok := t.byKey[k]; ok {
@@ -120,23 +114,28 @@ func (t *tree) add(p tracePart) {
 
 // link gives each span its parent and its children.
 func (t *tree) link() *tree {
-	byID := map[string][]*tspan{}
+	// A span has its parent and its task in its own trace: the ids of two
+	// traces can be equal.
+	type inTrace struct{ trace, name string }
+	byID := map[inTrace][]*tspan{}
 	for _, s := range t.spans {
-		byID[s.key.id] = append(byID[s.key.id], s)
+		k := inTrace{s.key.trace, s.key.id}
+		byID[k] = append(byID[k], s)
 	}
 	for _, s := range t.spans {
-		s.parent = parentOf(s, byID[s.parentID])
+		s.parent = parentOf(s, byID[inTrace{s.key.trace, s.parentID}])
 	}
 	cutRings(t.spans)
 	// The life of a task is at the task's path.
-	lives := map[string]*tspan{}
+	lives := map[inTrace]*tspan{}
 	for _, s := range t.spans {
-		if _, ok := lives[s.key.path]; !ok && s.isLife() {
-			lives[s.key.path] = s
+		k := inTrace{s.key.trace, s.key.path}
+		if _, ok := lives[k]; !ok && s.isLife() {
+			lives[k] = s
 		}
 	}
 	for _, s := range t.spans {
-		life := lives[s.key.path]
+		life := lives[inTrace{s.key.trace, s.key.path}]
 		if s.parent != nil || life == nil || life == s || isAbove(s, life) {
 			continue
 		}
