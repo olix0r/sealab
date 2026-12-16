@@ -14,9 +14,9 @@ The files here are this project's rules.
 The change is a text that begins with two lines, and then says what must be so:
 
     Its name is NAME.
-    Its branch is fasme/NAME.
+    Its branch is dev/NAME.
 
-NAME names the driver's task, the workspaces and the files of the team, and the git service takes a push to a branch below `fasme/` alone.
+NAME names the driver's task, the workspaces and the files of the team, and the git service takes a push to a branch below `dev/` alone.
 A line "Its base is BRANCH." puts the change on a branch of the remote in place of `main`.
 A line "Its start is BRANCH." makes the worker repair the work of that branch.
 

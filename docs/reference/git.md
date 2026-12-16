@@ -48,16 +48,16 @@ It checks the whole answer of `Refs` before it prints its first line to git: eac
 After a fetch, it checks that the repository holds each object that git asked for and all that the object reaches, as git checks a fetch: `git rev-list --objects --stdin --not --all --quiet`.
 The old value of a ref is the lease that git gives, as jj gives with each push, or else the value of the last `list`.
 git itself refuses a push that is no fast forward without `+`, and a lease that differs from the list, before it calls the helper; the service's own lease stops a ref that moved at the remote since the list.
-In this example, `/vol/src/sealab` is a directory in a writable volume of the task, and `fasme/` is a prefix of refs that the service allows (see "Its unit"): the caller puts in its own.
+In this example, `/vol/src/sealab` is a directory in a writable volume of the task, and `dev/` is a prefix of refs that the service allows (see "Its unit"): the caller puts in its own.
 A task of the image for the work, in a realm that holds `git`:
 
 ```
 git clone sealab::git /vol/src/sealab
 cd /vol/src/sealab
 git fetch origin
-git push origin HEAD:refs/heads/fasme/change
+git push origin HEAD:refs/heads/dev/change
 jj git fetch
-jj git push --bookmark fasme/change
+jj git push --bookmark dev/change
 ```
 
 jj runs git for a fetch and a push, and so reaches the remote through the helper, also from a workspace that `jj workspace add` made.
@@ -65,7 +65,7 @@ A task of a realm that holds no name `git` gets `this realm holds no name git, w
 
 ## Its unit
 
-In the examples, `src@localhost:sealab.git` is a remote, `git.sealab` the service's name, `main.src` a volume that the host offers, `top` a realm, and `fasme/` a prefix of refs: the operator replaces each by its own.
+In the examples, `src@localhost:sealab.git` is a remote, `git.sealab` the service's name, `main.src` a volume that the host offers, `top` a realm, and `dev/` a prefix of refs: the operator replaces each by its own.
 `bin/sealab` is the binary that `docs/reference/install.md`, "Install", builds.
 
 The operator prints the unit with `sealab host unit` (see `docs/reference/services.md`, "sealab host unit"), with the remote and the patterns of the refs that a caller may push after `--`:
@@ -73,7 +73,7 @@ The operator prints the unit with `sealab host unit` (see `docs/reference/servic
 ```
 bin/sealab host unit git.sealab --image localhost/sealab-svc-git:dev \
   --secret ~/.config/sealab/secrets/git.sealab --host-network --state \
-  -- --remote src@localhost:sealab.git --allow 'refs/heads/fasme/*' \
+  -- --remote src@localhost:sealab.git --allow 'refs/heads/dev/*' \
   > ~/.config/containers/systemd/sealab-svc-git.sealab.container
 systemctl --user daemon-reload
 systemctl --user start sealab-svc-git.sealab.service

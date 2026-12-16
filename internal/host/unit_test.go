@@ -211,10 +211,10 @@ func TestAUnitWithTheHostsNetworkAndAState(t *testing.T) {
 		Secret:      "/home/u/.config/sealab/secrets/git.sealab",
 		HostNetwork: true,
 		State:       true,
-		Args:        []string{"--remote", "src@localhost:sealab.git", "--allow", "refs/heads/fasme/*"},
+		Args:        []string{"--remote", "src@localhost:sealab.git", "--allow", "refs/heads/dev/*"},
 	})
 	for _, line := range []string{
-		"Exec=--name git.sealab --socket %t/sealab/services/git.sealab/service.sock --key /run/sealab/secret/key --state %S/sealab/services/git.sealab --remote src@localhost:sealab.git --allow refs/heads/fasme/*",
+		"Exec=--name git.sealab --socket %t/sealab/services/git.sealab/service.sock --key /run/sealab/secret/key --state %S/sealab/services/git.sealab --remote src@localhost:sealab.git --allow refs/heads/dev/*",
 		"Network=host",
 		"Volume=/etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro",
 		"Volume=%S/sealab/services/git.sealab:%S/sealab/services/git.sealab",
