@@ -64,10 +64,12 @@ const (
 	// Trace is the view of a trace: its ID is the trace's, and Span, when
 	// there is one, is the span that starts selected.
 	Trace = "trace"
+	// Top is the view of "sealab top": it has no ID.
+	Top = "top"
 )
 
 // View is what a pane shows: the Kind, and the ID of the task, of the realm
-// or of the trace. An ID is an id, never a name or a label, which a sender
+// or of the trace; the host and Top have none. An ID is an id, never a name or a label, which a sender
 // writes. Span is the id of a span of a trace, or empty.
 type View struct{ Kind, ID, Span string }
 
@@ -78,11 +80,28 @@ func IsTraceID(id string) bool { return isHex(id, 32) }
 // IsSpanID says that id is 16 hexadecimal digits, not all zeros.
 func IsSpanID(id string) bool { return isHex(id, 16) }
 
-func isHex(id string, n int) bool {
-	if len(id) != n || strings.Trim(id, "0") == "" {
+// IsPaneID says that id is a pane as "rex" prints it: "block:" and a UUID.
+// A label is no pane id: any program writes a label.
+func IsPaneID(id string) bool {
+	uuid, ok := strings.CutPrefix(id, "block:")
+	groups := strings.Split(uuid, "-")
+	if !ok || len(groups) != 5 {
 		return false
 	}
-	for _, c := range id {
+	for i, n := range []int{8, 4, 4, 4, 12} {
+		if len(groups[i]) != n || !isHexDigits(groups[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isHex(id string, n int) bool {
+	return len(id) == n && strings.Trim(id, "0") != "" && isHexDigits(id)
+}
+
+func isHexDigits(s string) bool {
+	for _, c := range s {
 		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
 			return false
 		}
@@ -109,8 +128,8 @@ func (v View) check() error {
 // label is the label of the pane.
 func (v View) label() string {
 	switch v.Kind {
-	case Host:
-		return Host
+	case Host, Top:
+		return v.Kind
 	case Trace:
 		return Trace + " " + v.ID[:8]
 	}
@@ -122,6 +141,8 @@ func (v View) command() []string {
 	switch v.Kind {
 	case Host:
 		return []string{"view", "realm"}
+	case Top:
+		return []string{Top}
 	case Trace:
 		if v.Span != "" {
 			return []string{"view", "trace", v.ID, "--span", v.Span}
@@ -131,11 +152,14 @@ func (v View) command() []string {
 }
 
 // Open opens the view v in a new pane, with no focus, and returns the new
-// pane. where is "right" or "below", which split the pane near, or the pane
-// of this process when near is empty, or "tab", which makes a new tab.
+// pane. where is "right" or "below", which split the pane near, a pane id, or
+// the pane of this process when near is empty, or "tab", which makes a new tab.
 func (r *Rex) Open(ctx context.Context, where, near string, v View) (string, error) {
 	if err := v.check(); err != nil {
 		return "", err
+	}
+	if near != "" && !IsPaneID(near) {
+		return "", errors.New("the pane to split is not a pane id")
 	}
 	args := []string{"run", "-s", r.Block}
 	if where != "tab" {

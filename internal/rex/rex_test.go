@@ -11,7 +11,10 @@ import (
 	"sealab/internal/rex/rextest"
 )
 
-const block = "block:11111111-1111-1111-1111-111111111111"
+const (
+	block = "block:11111111-1111-1111-1111-111111111111"
+	pane  = "block:22222222-2222-2222-2222-222222222222"
+)
 
 func newRex(t *testing.T, behave string) (*Rex, *rextest.Stub) {
 	t.Helper()
@@ -33,9 +36,10 @@ func TestOpenGivesRexItsArgumentsWhole(t *testing.T) {
 		want        []string
 	}{
 		{"right", "", View{Kind: Task, ID: "tttt0001"}, []string{"split", "-s", block, "-b", block, "--split=right", "--focus=false", "--json", "--label", "task tttt0001", "--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "task", "tttt0001"}},
-		{"below", "block:22", View{Kind: Task, ID: "tttt0001"}, []string{"split", "-s", "block:22", "-b", "block:22", "--split=below", "--focus=false", "--json", "--label", "task tttt0001", "--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "task", "tttt0001"}},
+		{"below", pane, View{Kind: Task, ID: "tttt0001"}, []string{"split", "-s", pane, "-b", pane, "--split=below", "--focus=false", "--json", "--label", "task tttt0001", "--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "task", "tttt0001"}},
 		{"tab", "", View{Kind: Task, ID: "tttt0001"}, []string{"run", "-s", block, "--focus=false", "--json", "--label", "task tttt0001", "--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "task", "tttt0001"}},
 		{"right", "", View{Kind: Realm, ID: "rrrr0001"}, []string{"split", "-s", block, "-b", block, "--split=right", "--focus=false", "--json", "--label", "realm rrrr0001", "--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "realm", "rrrr0001"}},
+		{"below", pane, View{Kind: Top}, []string{"split", "-s", pane, "-b", pane, "--split=below", "--focus=false", "--json", "--label", "top", "--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "top"}},
 		{"right", "", View{Kind: Host, ID: ""}, []string{"split", "-s", block, "-b", block, "--split=right", "--focus=false", "--json", "--label", "host", "--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "realm"}},
 	} {
 		pane, err := r.Open(context.Background(), c.where, c.near, c.view)
@@ -76,10 +80,10 @@ func TestRexIsPresentWithABlockAndAProgram(t *testing.T) {
 // that says the first line of rex's standard error, on one line.
 func TestRexSaysAGonePaneAndAFailure(t *testing.T) {
 	r, _ := newRex(t, `echo 'Error: block target "block:1" not found' >&2; exit 3`)
-	if _, err := r.Open(context.Background(), "below", "block:1", View{Kind: Task, ID: "t"}); !errors.Is(err, ErrGone) {
+	if _, err := r.Open(context.Background(), "below", pane, View{Kind: Task, ID: "t"}); !errors.Is(err, ErrGone) {
 		t.Errorf("split: %v, want ErrGone", err)
 	}
-	if _, err := r.Open(context.Background(), "below", "block:1", View{Kind: Task, ID: "t"}); err == nil || !strings.Contains(err.Error(), `block target "block:1" not found`) {
+	if _, err := r.Open(context.Background(), "below", pane, View{Kind: Task, ID: "t"}); err == nil || !strings.Contains(err.Error(), `block target "block:1" not found`) {
 		t.Errorf("split: %v, want what rex wrote", err)
 	}
 	if err := r.Focus(context.Background(), "block:1"); !errors.Is(err, ErrGone) {
@@ -171,6 +175,24 @@ func TestTheFormOfAnId(t *testing.T) {
 	for id, want := range map[string]bool{spanID: true, spanID[:15]: false, strings.Repeat("0", 16): false, traceID: false} {
 		if got := IsSpanID(id); got != want {
 			t.Errorf("IsSpanID(%q) = %v", id, got)
+		}
+	}
+}
+
+// Only a pane id of the right form reaches rex as the pane to split.
+func TestOpenChecksTheFormOfThePaneToSplit(t *testing.T) {
+	r, s := newRex(t, "")
+	for _, near := range []string{"--x", "block:2222", "main", "block:22222222-2222-2222-2222-22222222222g", pane + "0", "BLOCK:22222222-2222-2222-2222-222222222222"} {
+		if _, err := r.Open(context.Background(), "right", near, View{Kind: Task, ID: "tttt0001"}); err == nil {
+			t.Errorf("near %q opened", near)
+		}
+	}
+	if n := len(s.Calls()); n != 0 {
+		t.Errorf("rex got %d calls", n)
+	}
+	for id, want := range map[string]bool{pane: true, "block:AAAAAAAA-2222-2222-2222-22222222222B": true, "block:1": false, "": false, "--x": false, pane[6:]: false} {
+		if got := IsPaneID(id); got != want {
+			t.Errorf("IsPaneID(%q) = %v", id, got)
 		}
 	}
 }

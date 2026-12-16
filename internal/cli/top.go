@@ -5,12 +5,13 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 
 	"github.com/gdamore/tcell/v2"
 	"golang.org/x/term"
 
-	"sealab/internal/top"
+	"sealab/internal/rex"
 )
 
 const topViewHelp = `Watch realms, tasks and their telemetry in a terminal.
@@ -29,7 +30,7 @@ calls, and the task itself on the first line under TOTAL with its own calls:
 the read service gives a task its own path alone.
 
 It needs a terminal on standard input and standard output; with no terminal
-it fails. With no read service at the socket, the tree has no calls or
+and no --open it fails. With no read service at the socket, the tree has no calls or
 tokens.
 
 Each line of a task, of a realm and TOTAL has a view with its spans: the line
@@ -49,50 +50,68 @@ Keys:
   Esc                  clear the filter
   q, Ctrl-C            quit
 
-Usage:
+Examples:
   sealab top
+  sealab top --open right
+  sealab top --open below --near PANE
+
+Usage:
+  sealab top [options]
 
 Options:
-  -h, --help  print this help
+  --open WHERE  open the view in a new pane at the right of this pane
+                (right), below it (below), or in a new tab (tab), print the
+                id of the pane alone, and end with 0; it needs no terminal,
+                but REX_BLOCK and the program rex, as "sealab view task" does
+  --near PANE   with --open right or below, split the pane PANE and not this
+                one; PANE is an id as --open prints it, and a PANE that is
+                gone fails with the code not_found
+  --json        with --open, print {"pane":"ID"}; it needs --open
+  -h, --help    print this help
 
 ` + guideLine + "\n"
 
-// runTop runs the view of the socket on the terminal.
+// topCommand is "sealab top": a command with no verb, which takes the options
+// of the verbs of view that place a view.
+var topCommand = command{noun: "top", flags: map[string]kind{"open": valueFlag, "near": valueFlag}}
+
+// runTop runs the view of the socket on the terminal, or with --open opens it
+// in a pane of Rex.
 func runTop(rest []string, stdin io.Reader, stdout, stderr io.Writer, getenv Getenv) int {
-	switch {
-	case len(rest) == 1 && (rest[0] == "-h" || rest[0] == "--help" || rest[0] == "-help"):
+	asJSON := slices.Contains(beforeDashDash(rest), "--json")
+	a, err := topCommand.parse(rest)
+	if err != nil {
+		return report(err, asJSON, usageOf(topViewHelp), stdout, stderr)
+	}
+	if a.help {
 		io.WriteString(stdout, topViewHelp)
 		return 0
-	case len(rest) > 0:
-		return report(usagef("\"sealab top\" takes no argument, and %q is one", rest[0]), false, usageOf(topViewHelp), stdout, stderr)
-	}
-	if !isTTY(stdin) || !isTTY(stdout) {
-		return report(failf("unavailable", "sealab top needs a terminal on standard input and standard output"), false, "", stdout, stderr)
-	}
-	socket, err := socketPath(getenv)
-	if err != nil {
-		return report(err, false, "", stdout, stderr)
-	}
-	screen, err := newScreen()
-	if err != nil {
-		return report(failf("unavailable", "sealab top: the terminal: %v", err), false, "", stdout, stderr)
-	}
-	// Run takes a started screen: tview would start it, drop the error,
-	// and panic on a screen that did not start, as with no /dev/tty.
-	if err := screen.Init(); err != nil {
-		return report(failf("unavailable", "sealab top: the terminal does not start: %v", err), false, "", stdout, stderr)
 	}
 	// SIGHUP, as of a terminal that closes, ends the view as SIGINT and
 	// SIGTERM do: Run then restores the terminal and ends with no error,
 	// so each gives the status 0.
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
-	defer cancel()
-	// With no Rex, a line opens its view in place of the tree.
-	var opts []top.Option
-	if r, err := rexOf(socket, getenv); err == nil {
-		opts = append(opts, top.WithRex(r))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	c := &client{ctx: ctx, cmd: &topCommand, verb: topCommand.name(), json: a.json, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv}
+	return report(showTop(c, a), a.json, usageOf(topViewHelp), stdout, stderr)
+}
+
+// showTop checks the arguments of top, and shows its view.
+func showTop(c *client, a *args) error {
+	if err := c.cmd.noRest(a); err != nil {
+		return err
 	}
-	return report(top.Run(ctx, socket, screen, opts...), false, "", stdout, stderr)
+	switch {
+	case len(a.pos) > 0:
+		return usagef("\"sealab top\" takes no argument, and %q is one", a.pos[0])
+	case a.realm != "":
+		return usagef("\"sealab top\" takes no --realm")
+	}
+	p, err := viewWhere(c, a)
+	if err != nil {
+		return err
+	}
+	return showView(c, rex.View{Kind: rex.Top}, p)
 }
 
 // newScreen makes the screen of the terminal; a test makes another.

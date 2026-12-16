@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ import (
 	"golang.org/x/term"
 
 	"sealab/internal/host"
+	"sealab/internal/rex/rextest"
 	"sealab/internal/telemetry/readapi"
 	"sealab/internal/top"
 )
@@ -316,5 +318,52 @@ func TestTopInATaskShowsTheTaskItself(t *testing.T) {
 	}
 	if strings.Contains(got, "/Follow") || !strings.Contains(got, `/Usage {}`) {
 		t.Errorf("the read service had the calls:\n%s", got)
+	}
+}
+
+// sealab top takes the options of the verbs of view: --json without --open and
+// a place that is none are misuses, as are an argument and --realm; with --open
+// it needs no terminal and prints the pane.
+func TestTopOpenHasTheFormOfView(t *testing.T) {
+	withProgram(t)
+	s := rextest.New(t, "")
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"top", "--json"}, "--json needs --open"},
+		{[]string{"top", "--open", "left"}, `--open takes right, below or tab, and "left" is none`},
+		{[]string{"top", "--open", "right", "extra"}, `"sealab top" takes no argument, and "extra" is one`},
+		{[]string{"top", "--open", "right", "--realm", "r"}, `"sealab top" takes no --realm`},
+		{[]string{"top", "--open", "right", "--", "x"}, `"sealab top" takes no arguments after --`},
+		{[]string{"top", "--open", "right", "--x"}, `"--x" is not a flag of "sealab top"`},
+	} {
+		for _, asJSON := range []bool{false, true} {
+			args := c.args
+			if asJSON {
+				args = append([]string{"top", "--json"}, args[1:]...)
+			}
+			code, out, errb := inRex("/nonexistent/s.sock", s, args...)
+			var e struct{ Code, Message string }
+			if out != "" {
+				json.Unmarshal([]byte(out), &e)
+				errb = e.Message
+			}
+			if code != 2 || !strings.Contains(errb, c.want) || (out != "") != (asJSON || slices.Contains(c.args, "--json")) || (out != "" && e.Code != "invalid_argument") {
+				t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, out, errb)
+			}
+		}
+	}
+	if n := len(s.Calls()); n != 0 {
+		t.Errorf("rex got %d calls", n)
+	}
+	code, out, errb := inRex("/nonexistent/s.sock", s, "top", "--open", "tab", "--json")
+	if want := `{"pane":"block:00000000-0000-0000-0000-000000000001"}` + "\n"; code != 0 || out != want || errb != "" {
+		t.Errorf("--open tab --json: exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+	for _, option := range []string{"--open WHERE", "--near PANE", "--json"} {
+		if !strings.Contains(topViewHelp, "  "+option) {
+			t.Errorf("the help of top lacks %q", option)
+		}
 	}
 }

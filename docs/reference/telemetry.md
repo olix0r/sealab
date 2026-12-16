@@ -416,6 +416,11 @@ The view is the tree of realms and tasks, with the state, the processor, the pro
 MODEL names the model of a line's calls, as the service of the call names it, or counts the models when there are more than one.
 A realm's line shows the realm as a whole: the figures of its slice include every task and realm below it.
 A line of a task sums the memory, the processor and the time of the task with those of the tasks below it, and shows the task's own calls, tokens and models.
+
+`sealab top --open WHERE` has the form of the verbs of `sealab view`: the same places, `--near PANE`, the id of the new pane on standard output, `--json` with `--open` for `{"pane":"ID"}`, the same misuses and the same codes (see "The view of a task").
+It needs no terminal.
+The pane of Rex runs `PROGRAM top` and has the label `top`.
+`sealab top` takes no argument and no `--realm`.
 The tree takes the whole screen above the line of status.
 The tree and each view have the terminal's own colors, and the selected line has them reversed.
 It shows no stream: the stream of a line is in the view of that line (see "The view of a task" and "The view of a realm and of the host").
@@ -488,6 +493,10 @@ It needs no terminal, and it finds the task first, so a wrong TASK opens no pane
 With `--json` it prints `{"pane":"ID"}`; `--json` without `--open` is a misuse.
 Rex is here when the variable `REX_BLOCK` is set and not empty and a program `rex` is on the path.
 Otherwise `--open` fails with the code `unavailable` and the status 1, and so does a `rex` that fails: the message holds the first line that `rex` wrote on standard error.
+`--near PANE` splits PANE, and not `$REX_BLOCK`, in the command below: `-s` and `-b` both take PANE.
+PANE is `block:` and a UUID, as `--open` prints it; any other text, a label too, is a misuse that calls no `rex`.
+`--near` without `--open`, and `--near` with `--open tab`, are misuses.
+When `rex` ends with the status 3 for a PANE that `--near` gave, the command fails with the code `not_found` and the status 1, names PANE, and opens nothing.
 The command that runs is `rex split -s $REX_BLOCK -b $REX_BLOCK --split=right --focus=false --json --label 'task ID' --env SEALAB_SOCKET=SOCKET -- PROGRAM view task ID`, or for `tab` `rex run -s $REX_BLOCK --focus=false --json --label 'task ID' --env SEALAB_SOCKET=SOCKET -- PROGRAM view task ID`.
 It is a list of arguments with no shell.
 ID is the task's id and never its label, SOCKET is the absolute path of the socket that this process reads, and PROGRAM is the absolute path of this program.
@@ -507,7 +516,7 @@ A double click on the tree selects its line when that line is not the selected o
 
 ## The view of a realm and of the host
 
-`sealab view realm [REALM]` has the form of `sealab view task`: the same keys, the same end, the same refusal before the screen starts, `--open WHERE` and `--json`.
+`sealab view realm [REALM]` has the form of `sealab view task`: the same keys, the same end, the same refusal before the screen starts, `--open WHERE`, `--near PANE` and `--json`.
 REALM is a name or an id, as `sealab realm show` takes it, and a realm that does not exist is refused before the screen starts.
 The upper part is the realm's name, id, limits, memory and processor time, as `Show` of `sealab.realm` with `usage` gives them.
 The lower part is the stream of the spans of the realm's path and below, the stream of the realm's line in `sealab top`, with the task or the realm of each span in WHERE.
@@ -526,7 +535,7 @@ ID is the realm's id and never its name.
 
 ## The view of a trace
 
-`sealab view trace TRACE` has the form of `sealab view task`: the same end, the same refusal before the screen starts, `--open WHERE` and `--json`.
+`sealab view trace TRACE` has the form of `sealab view task`: the same end, the same refusal before the screen starts, `--open WHERE`, `--near PANE` and `--json`.
 TRACE is 32 hexadecimal digits, not all zeros, as `sealab task show` prints it; any other text is a misuse.
 `--span SPAN`, 16 hexadecimal digits, not all zeros, starts with the first span of that id selected and the lines above it unfolded; when the trace holds no such span, the view starts as without it, and the line of status says so.
 A trace of which the caller can read no span fails with the code `not_found` and the status 1, before the screen starts and with `--open` too.

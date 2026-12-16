@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -15,13 +16,14 @@ import (
 	"sealab/internal/top"
 )
 
-// The verbs of view fill the terminal with a view of one thing.
+// The verbs of view fill the terminal with a view of one thing. A verb opens
+// its view in a pane of Rex with --open, beside the pane that --near names.
 
 func viewVerbs() []*verb {
 	return []*verb{
-		{command{noun: "view", verb: "task", flags: map[string]kind{"open": valueFlag}}, viewTaskHelp, viewTask},
-		{command{noun: "view", verb: "realm", flags: map[string]kind{"open": valueFlag}}, viewRealmHelp, viewRealm},
-		{command{noun: "view", verb: "trace", flags: map[string]kind{"open": valueFlag, "span": valueFlag}}, viewTraceHelp, viewTrace},
+		{command{noun: "view", verb: "task", flags: map[string]kind{"open": valueFlag, "near": valueFlag}}, viewTaskHelp, viewTask},
+		{command{noun: "view", verb: "realm", flags: map[string]kind{"open": valueFlag, "near": valueFlag}}, viewRealmHelp, viewRealm},
+		{command{noun: "view", verb: "trace", flags: map[string]kind{"open": valueFlag, "near": valueFlag, "span": valueFlag}}, viewTraceHelp, viewTrace},
 	}
 }
 
@@ -42,6 +44,7 @@ Examples:
   sealab view task helper
   sealab view task --open right --realm team helper
   sealab view task --open tab --json helper
+  sealab view task --open below --near PANE helper
 
 Usage:
   sealab view task [options] TASK
@@ -50,6 +53,9 @@ Options:
   -r, --realm NAME  the ID or label must name a task run directly in NAME
   --open WHERE      open the view in a new pane at the right of this pane
                     (right), below it (below), or in a new tab (tab)
+  --near PANE       with --open right or below, split the pane PANE and not
+                    this one; PANE is an id as --open prints it, and a PANE
+                    that is gone fails with the code not_found
   --json            with --open, print {"pane":"ID"}; it needs --open
   -h, --help        print this help
 
@@ -64,7 +70,7 @@ id, as "sealab realm show" takes it. With no REALM, on the host's socket, it
 shows the host: its memory and processor time, and the stream of the path "/".
 At a task's socket it needs REALM. When the realm is removed, the view keeps
 what it shows, says so, and reads the realm no more; the stream goes on. The
-keys, the end, --open and --json are those of "sealab view task".
+keys, the end, --open, --near and --json are those of "sealab view task".
 
 Examples:
   sealab view realm team
@@ -78,6 +84,9 @@ Options:
   -r, --realm NAME  the realm to show; the same as REALM
   --open WHERE      open the view in a new pane at the right of this pane
                     (right), below it (below), or in a new tab (tab)
+  --near PANE       with --open right or below, split the pane PANE and not
+                    this one; PANE is an id as --open prints it, and a PANE
+                    that is gone fails with the code not_found
   --json            with --open, print {"pane":"ID"}; it needs --open
   -h, --help        print this help
 
@@ -109,6 +118,9 @@ Options:
   -r, --realm NAME  a misuse: a trace has no realm
   --open WHERE      open the view in a new pane at the right of this pane
                     (right), below it (below), or in a new tab (tab)
+  --near PANE       with --open right or below, split the pane PANE and not
+                    this one; PANE is an id as --open prints it, and a PANE
+                    that is gone fails with the code not_found
   --json            with --open, print {"pane":"ID"}; it needs --open
   -h, --help        print this help
 
@@ -136,34 +148,54 @@ func rexOf(socket string, getenv Getenv) (*rex.Rex, error) {
 	return r, nil
 }
 
-// viewWhere checks the options of a verb of view, and returns the place of
-// --open and whether it is there. Without --open the view needs a terminal.
-func viewWhere(c *client, a *args) (string, bool, error) {
-	where, open := a.vals["open"]
-	switch {
-	case a.json && !open:
-		return "", false, usagef("--json needs --open")
-	case open && !slices.Contains([]string{"right", "below", "tab"}, where):
-		return "", false, usagef("--open takes right, below or tab, and %q is none", where)
-	case !open && (!isTTY(c.stdin) || !isTTY(c.stdout)):
-		return "", false, failf("unavailable", "sealab %s needs a terminal on standard input and standard output", c.cmd.name())
-	}
-	return where, open, nil
+// place says where a view opens: in a pane that splits near, or the pane of
+// the caller when near is empty, or in a tab, at where. Without open, the view
+// fills the terminal.
+type place struct {
+	where, near string
+	open        bool
 }
 
-// showView opens the view v in a pane of Rex at where, or with no --open
-// shows it on the terminal.
-func showView(c *client, v rex.View, where string, open bool) error {
+// viewWhere checks the options of a verb of view, and returns the place of
+// --open. Without --open the view needs a terminal.
+func viewWhere(c *client, a *args) (place, error) {
+	p := place{where: a.vals["open"]}
+	_, p.open = a.vals["open"]
+	near, hasNear := a.vals["near"]
+	p.near = near
+	switch {
+	case a.json && !p.open:
+		return place{}, usagef("--json needs --open")
+	case hasNear && !p.open:
+		return place{}, usagef("--near needs --open")
+	case p.open && !slices.Contains([]string{"right", "below", "tab"}, p.where):
+		return place{}, usagef("--open takes right, below or tab, and %q is none", p.where)
+	case hasNear && p.where == "tab":
+		return place{}, usagef("--near takes --open right or below, and a tab splits no pane")
+	case hasNear && !rex.IsPaneID(near):
+		return place{}, usagef("--near takes a pane id, \"block:\" and a UUID, as --open prints it, and %q is none", near)
+	case !p.open && (!isTTY(c.stdin) || !isTTY(c.stdout)):
+		return place{}, failf("unavailable", "sealab %s needs a terminal on standard input and standard output", c.cmd.name())
+	}
+	return p, nil
+}
+
+// showView opens the view v in a pane of Rex at p, or with no --open shows it
+// on the terminal.
+func showView(c *client, v rex.View, p place) error {
 	socket, err := c.socket()
 	if err != nil {
 		return err
 	}
-	if open {
+	if p.open {
 		r, err := rexOf(socket, c.getenv)
 		if err != nil {
 			return err
 		}
-		pane, err := r.Open(c.ctx, where, "", v)
+		pane, err := r.Open(c.ctx, p.where, p.near, v)
+		if errors.Is(err, rex.ErrGone) && p.near != "" {
+			return failf("not_found", "the pane %s is gone", p.near)
+		}
 		if err != nil {
 			return failf("unavailable", "%v", err)
 		}
@@ -191,6 +223,9 @@ func showView(c *client, v rex.View, where string, open bool) error {
 	if r, err := rexOf(socket, c.getenv); err == nil {
 		opts = append(opts, top.WithRex(r))
 	}
+	if v.Kind == rex.Top {
+		return top.Run(ctx, socket, screen, opts...)
+	}
 	return top.RunView(ctx, socket, screen, v, opts...)
 }
 
@@ -200,7 +235,7 @@ func viewTask(c *client, a *args) error {
 	if err != nil {
 		return err
 	}
-	where, open, err := viewWhere(c, a)
+	p, err := viewWhere(c, a)
 	if err != nil {
 		return err
 	}
@@ -213,7 +248,7 @@ func viewTask(c *client, a *args) error {
 	if _, err := c.call(taskService, "Show", in, &t); err != nil {
 		return c.noTask(err, body)
 	}
-	return showView(c, rex.View{Kind: rex.Task, ID: t.ID}, where, open)
+	return showView(c, rex.View{Kind: rex.Task, ID: t.ID}, p)
 }
 
 // viewRealm shows the view of a realm, or with no REALM on the host's socket
@@ -223,7 +258,7 @@ func viewRealm(c *client, a *args) error {
 	if err != nil {
 		return err
 	}
-	where, open, err := viewWhere(c, a)
+	p, err := viewWhere(c, a)
 	if err != nil {
 		return err
 	}
@@ -241,7 +276,7 @@ func viewRealm(c *client, a *args) error {
 	} else if !host {
 		return usagef("\"sealab view realm\" needs REALM at a task's socket")
 	}
-	return showView(c, v, where, open)
+	return showView(c, v, p)
 }
 
 // viewTrace shows the view of a trace, or with --open opens it in a pane of
@@ -267,7 +302,7 @@ func viewTrace(c *client, a *args) error {
 		}
 		v.Span = strings.ToLower(span)
 	}
-	where, open, err := viewWhere(c, a)
+	p, err := viewWhere(c, a)
 	if err != nil {
 		return err
 	}
@@ -293,5 +328,5 @@ func viewTrace(c *client, a *args) error {
 	if len(out.Spans) == 0 {
 		return failf("not_found", "the caller can read no span of the trace %s", v.ID)
 	}
-	return showView(c, v, where, open)
+	return showView(c, v, p)
 }

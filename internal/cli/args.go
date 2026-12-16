@@ -27,7 +27,12 @@ type command struct {
 	hints map[string]string
 }
 
-func (c *command) name() string { return c.noun + " " + c.verb }
+func (c *command) name() string {
+	if c.verb == "" {
+		return c.noun
+	}
+	return c.noun + " " + c.verb
+}
 
 // args is a command line, parsed.
 type args struct {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -365,5 +366,124 @@ func TestViewOpenWithAnUnknownProgramFailsWithOneCode(t *testing.T) {
 	code, out, errb := inRex(h.root, s, "view", "task", "--open", "right", "--realm", "daftpunk", "lead")
 	if code != 1 || out != "" || errb != "sealab: unavailable: the path of this program is unknown: no path\n" {
 		t.Errorf("exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+}
+
+const nearPane = "block:22222222-2222-2222-2222-222222222222"
+
+// withNear is the arguments of rex for a view that opens at where beside the
+// pane near.
+func withNear(a []string, where, near string) []string {
+	out := slices.Clone(a)
+	for i, s := range out {
+		switch {
+		case strings.HasPrefix(s, "--split="):
+			out[i] = "--split=" + where
+		case s == testBlock:
+			out[i] = near
+		}
+	}
+	return out
+}
+
+// --near splits the pane that it names, and not the pane of the caller, for
+// each verb of view and for top, at the right and below.
+func TestViewAndTopOpenNearAPane(t *testing.T) {
+	withProgram(t)
+	h := newTaskHost(t)
+	taskID := h.task(t, "daftpunk", "--label", "lead")
+	realmID := h.realmID(t, "daftpunk")
+	traceSock, _ := traceSocket(t, "main.read", someSpan())
+	for _, c := range []struct {
+		name, socket string
+		args         []string
+		want         []string
+	}{
+		{"task", h.root, []string{"view", "task", "--realm", "daftpunk", "lead"}, opened(h.root, "right", taskID)},
+		{"realm", h.root, []string{"view", "realm", "daftpunk"}, openedView(h.root, "realm "+realmID, "view", "realm", realmID)},
+		{"host", h.root, []string{"view", "realm"}, openedView(h.root, "host", "view", "realm")},
+		{"trace", traceSock, []string{"view", "trace", testTrace}, openedTrace(traceSock, "right", testTrace)},
+		{"top", h.root, []string{"top"}, openedView(h.root, "top", "top")},
+	} {
+		s := rextest.New(t, "")
+		for _, where := range []string{"right", "below"} {
+			for _, near := range []string{"", nearPane} {
+				args := append(slices.Clone(c.args), "--open", where)
+				want := withNear(c.want, where, testBlock)
+				if near != "" {
+					args = append(args, "--near", near)
+					want = withNear(c.want, where, near)
+				}
+				code, out, errb := inRex(c.socket, s, args...)
+				calls := s.Calls()
+				if !strings.HasPrefix(out, "block:") || code != 0 || errb != "" || len(calls) == 0 || !reflect.DeepEqual(calls[len(calls)-1], want) {
+					t.Errorf("%s %v: exit %d, stdout %q, stderr %q, rex got\n%q\nwant\n%q", c.name, args, code, out, errb, calls, want)
+				}
+			}
+		}
+	}
+}
+
+// --near without --open, with --open tab, and with a text that is no pane id
+// is a misuse, with --json and without, and rex is not called. A label, an
+// option and a short id are no pane id.
+func TestNearMisuseCallsNoRex(t *testing.T) {
+	withProgram(t)
+	s := rextest.New(t, "")
+	for _, verb := range [][]string{{"view", "task", "t"}, {"view", "realm", "t"}, {"view", "trace", testTrace}, {"top"}} {
+		for _, extra := range [][]string{
+			{"--near", nearPane},
+			{"--open", "tab", "--near", nearPane},
+			{"--open", "right", "--near", "main"},
+			{"--open", "right", "--near", "--x"},
+			{"--open", "right", "--near="},
+			{"--open", "below", "--near", "block:1"},
+			{"--open", "below", "--near", nearPane + "0"},
+		} {
+			for _, asJSON := range []bool{false, true} {
+				args := append(slices.Clone(verb), extra...)
+				if asJSON {
+					args = append(args, "--json")
+				}
+				code, out, errb := inRex("/nonexistent/s.sock", s, args...)
+				if asJSON {
+					if code != 2 || errb != "" || !strings.HasPrefix(out, `{"code":"invalid_argument","message":"`) || strings.Count(out, "\n") != 1 {
+						t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, out, errb)
+					}
+				} else if code != 2 || out != "" || !strings.HasPrefix(errb, "sealab: invalid_argument: --near ") {
+					t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, out, errb)
+				}
+			}
+		}
+	}
+	if calls := s.Calls(); len(calls) != 0 {
+		t.Errorf("rex got %q", calls)
+	}
+}
+
+// A pane that is gone fails with not_found and the status 1, and names the
+// pane; every other failure of rex stays unavailable.
+func TestNearAPaneThatIsGoneIsNotFound(t *testing.T) {
+	withProgram(t)
+	h := newTaskHost(t)
+	h.task(t, "daftpunk", "--label", "lead")
+	gone := rextest.New(t, "echo 'Error: block target not found' >&2; exit 3")
+	other := rextest.New(t, "echo 'Error: no server' >&2; exit 4")
+	for _, where := range []string{"right", "below"} {
+		for _, verb := range [][]string{{"view", "task", "--realm", "daftpunk", "lead"}, {"top"}} {
+			args := append(slices.Clone(verb), "--open", where, "--near", nearPane)
+			code, out, errb := inRex(h.root, gone, args...)
+			if code != 1 || out != "" || !strings.HasPrefix(errb, "sealab: not_found: ") || !strings.Contains(errb, nearPane) || strings.Count(errb, "\n") != 1 {
+				t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, out, errb)
+			}
+			code, out, _ = inRex(h.root, gone, append(args, "--json")...)
+			if code != 1 || !strings.HasPrefix(out, `{"code":"not_found","message":"`) || !strings.Contains(out, nearPane) {
+				t.Errorf("%v --json: exit %d, stdout %q", args, code, out)
+			}
+			code, out, errb = inRex(h.root, other, args...)
+			if code != 1 || out != "" || !strings.HasPrefix(errb, "sealab: unavailable: ") {
+				t.Errorf("%v with another failure: exit %d, stdout %q, stderr %q", args, code, out, errb)
+			}
+		}
 	}
 }
