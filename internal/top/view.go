@@ -3,6 +3,7 @@ package top
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -113,6 +114,11 @@ type view struct {
 	shown    []line
 	selected string
 	filterOn string
+	// folded holds the keys of the lines that the person folded, and
+	// hiddenBy the count of lines that each fold hides, as the last fill of
+	// the tree left them.
+	folded   map[string]bool
+	hiddenBy map[string]int
 	// endedShown says that the tree shows the tasks that ended. hidden is
 	// the count of lines that the last fill of the tree left out for that,
 	// and ended the count of lines of ended tasks in v.all.
@@ -133,7 +139,7 @@ type cpuRead struct {
 }
 
 func newView(ctx context.Context, c *client) *view {
-	v := &view{ctx: ctx, c: c, every: pollEvery, app: tview.NewApplication()}
+	v := &view{ctx: ctx, c: c, every: pollEvery, app: tview.NewApplication(), folded: map[string]bool{}}
 	// A table is selectable only while it holds a line: tview's Table looks
 	// for a selectable row with no end when a key or a click moves the
 	// selection of a table whose rows are selectable and that has none but
@@ -183,6 +189,10 @@ func (v *view) key(ev *tcell.EventKey) *tcell.EventKey {
 		v.filter.SetText(v.filterOn)
 		v.bottom.SwitchToPage("filter")
 		v.app.SetFocus(v.filter)
+	case ev.Key() == tcell.KeyLeft:
+		v.fold()
+	case ev.Key() == tcell.KeyRight:
+		v.unfold()
 	case ev.Key() == tcell.KeyRune && ev.Rune() == 'e':
 		v.endedShown = !v.endedShown
 		v.fillTree()
@@ -271,13 +281,19 @@ func (v *view) fillTree() {
 	}
 	switch {
 	case v.filterOn != "":
-		v.shown = filtered(v.all, v.filterOn)
-	case v.endedShown:
-		v.shown = v.all
+		v.shown, v.hiddenBy = filtered(v.all, v.filterOn), nil
+		v.hidden = len(v.all) - len(v.shown)
 	default:
-		v.shown = withoutEnded(v.all, v.selected)
+		// A selection below a fold moves to the line of the fold, and then
+		// the tree leaves out the tasks that ended but that one.
+		v.selected = foldAbove(v.all, v.folded, v.selected)
+		base := v.all
+		if !v.endedShown {
+			base = withoutEnded(v.all, v.selected)
+		}
+		v.shown, v.hiddenBy = withoutFolded(base, v.folded)
+		v.hidden = len(v.all) - len(base)
 	}
-	v.hidden = len(v.all) - len(v.shown)
 	v.filling = true
 	defer func() { v.filling = false }()
 	v.tree.Clear()
@@ -297,7 +313,11 @@ func (v *view) fillTree() {
 		if l.label != "" {
 			name += " " + l.label
 		}
-		cells := []string{cell(name, maxTreeName), cell(dash(l.state), 16), "-", "-", "-", "-", "-", "-", "-"}
+		more := ""
+		if n := v.hiddenBy[l.key]; n > 0 {
+			more = " +" + strconv.Itoa(n)
+		}
+		cells := []string{cell(name, maxTreeName-len(more)) + more, cell(dash(l.state), 16), "-", "-", "-", "-", "-", "-", "-"}
 		if l.use.hasCPU {
 			cells[2] = fmt.Sprintf("%.0f%%", l.use.cpu*100)
 		}
@@ -308,8 +328,9 @@ func (v *view) fillTree() {
 			cells[4] = bytesOf(l.use.mem)
 		}
 		if usage && l.counted {
-			cells[5], cells[6], cells[7] = count(l.sums.calls), count(plus(l.sums.input, plus(l.sums.cacheRead, l.sums.cacheWrite))), count(l.sums.output)
-			cells[8] = cell(modelsOf(l.sums), maxModel)
+			sums := v.foldedSums(l)
+			cells[5], cells[6], cells[7] = count(sums.calls), count(plus(sums.input, plus(sums.cacheRead, sums.cacheWrite))), count(sums.output)
+			cells[8] = cell(modelsOf(sums), maxModel)
 		}
 		cellsOf[i] = cells
 		if l.key == v.selected {
@@ -437,10 +458,121 @@ func withoutEnded(all []line, selected string) []line {
 	return out
 }
 
-// fillStatus writes the line of status.
+// foldable says that a line can fold: the line of a realm, and the line of a
+// task but the task of a task's own socket. TOTAL and removed are neither.
+func (l line) foldable() bool {
+	return l.kind == realmLine || l.kind == taskLine && l.key != "self"
+}
+
+// foldAbove returns the key of the outermost folded line above the line with
+// the key selected, or selected when no fold hides that line.
+func foldAbove(all []line, folded map[string]bool, selected string) string {
+	var above []line
+	for _, l := range all {
+		for len(above) > 0 && above[len(above)-1].depth >= l.depth {
+			above = above[:len(above)-1]
+		}
+		if l.key == selected {
+			for _, a := range above {
+				if folded[a.key] && a.foldable() {
+					return a.key
+				}
+			}
+			return selected
+		}
+		above = append(above, l)
+	}
+	return selected
+}
+
+// withoutFolded returns the lines of all but those below a folded line, and
+// the count of the lines that the fold of each hides.
+func withoutFolded(all []line, folded map[string]bool) ([]line, map[string]int) {
+	var out []line
+	hidden := map[string]int{}
+	skip, by := -1, ""
+	for _, l := range all {
+		if skip >= 0 && l.depth > skip {
+			hidden[by]++
+			continue
+		}
+		skip = -1
+		out = append(out, l)
+		if folded[l.key] && l.foldable() {
+			skip, by = l.depth, l.key
+		}
+	}
+	return out, hidden
+}
+
+// foldedSums returns the calls of a line: its own, and for a folded task
+// those of the tasks below it, which its fold hides.
+func (v *view) foldedSums(l line) sums {
+	if l.kind != taskLine || !v.folded[l.key] || v.filterOn != "" {
+		return l.sums
+	}
+	s := l.sums
+	in := false
+	for _, o := range v.all {
+		switch {
+		case o.key == l.key:
+			in = true
+		case in && o.depth > l.depth:
+			s.add(o.sums)
+		case in:
+			return s
+		}
+	}
+	return s
+}
+
+// at returns the index in v.shown of the selected line, or -1.
+func (v *view) at() int {
+	for i, l := range v.shown {
+		if l.key == v.selected {
+			return i
+		}
+	}
+	return -1
+}
+
+// fold folds the selected line when it has lines below it and is not folded.
+// On a folded line, and on one with nothing to fold, it selects the line
+// above it in the tree.
+func (v *view) fold() {
+	i := v.at()
+	if i < 0 {
+		return
+	}
+	l := v.shown[i]
+	if l.foldable() && !v.folded[l.key] && v.filterOn == "" && i+1 < len(v.shown) && v.shown[i+1].depth > l.depth {
+		v.folded[l.key] = true
+		v.fillTree()
+		v.fillStatus()
+		return
+	}
+	for j := i - 1; j >= 0; j-- {
+		if v.shown[j].depth < l.depth {
+			v.tree.Select(rowAt(j, len(v.shown)), 0)
+			return
+		}
+	}
+}
+
+// unfold unfolds the selected line when it is folded.
+func (v *view) unfold() {
+	if i := v.at(); i >= 0 && v.folded[v.shown[i].key] {
+		delete(v.folded, v.shown[i].key)
+		v.fillTree()
+		v.fillStatus()
+	}
+}
+
+// fillStatus writes the line of status: what went wrong first of all, then
+// the keys, short enough that each of them shows in 100 columns, and then the
+// filter, the count of the tasks that ended, the time of the last read and the
+// socket. A narrow terminal cuts the line at the right.
 func (v *view) fillStatus() {
-	// A narrow terminal cuts the line at the right, so what went wrong
-	// comes first and the socket last.
 	var parts []string
 	if v.note != "" {
 		parts = append(parts, v.note)
@@ -451,6 +583,7 @@ func (v *view) fillStatus() {
 	if v.snap != nil && v.snap.noUsage != "" {
 		parts = append(parts, v.snap.noUsage)
 	}
+	parts = append(parts, "q quits, Right unfolds, Left folds, / filters, e ended, Enter opens, Esc clears")
 	if v.filterOn != "" {
 		parts = append(parts, "filter "+v.filterOn)
 	}
@@ -464,11 +597,7 @@ func (v *view) fillStatus() {
 	if v.snap != nil {
 		parts = append(parts, "read "+v.snap.at.Format("15:04:05"))
 	}
-	where := "in a new pane"
-	if v.nav.rex == nil {
-		where = "in place of the tree"
-	}
-	parts = append(parts, "q quits, / filters, Enter and o open the line "+where+", Esc clears the filter", v.c.socket)
+	parts = append(parts, v.c.socket)
 	v.status.SetText(cell("sealab top  "+strings.Join(parts, "  ·  "), 1024))
 }
 

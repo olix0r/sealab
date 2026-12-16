@@ -44,6 +44,7 @@ the focus to its pane.
 Keys:
   Up, Down, a click, the wheel
                        select a line
+  Left, Right          fold and unfold a realm or a task with lines below it
   Enter, o, a double click
                        open the view of the selected line
   /                    filter the tree by a part of a name

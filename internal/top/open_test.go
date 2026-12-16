@@ -345,7 +345,7 @@ func TestARexThatFailsIsSaidAndTheViewGoesOn(t *testing.T) {
 	rune_(sim, 'o')
 	wait(t, sim, "rex split failed: Error: no server")
 	rune_(sim, 'e')
-	wait(t, sim, "e hides the ended")
+	wait(t, sim, "tttt0002")
 	s.Behave("")
 	rune_(sim, 'o')
 	waitFor(t, "an open that succeeds", func() bool { return len(s.Calls()) == 2 })
@@ -370,7 +370,7 @@ func TestARexThatDoesNotEndLeavesTheViewAlive(t *testing.T) {
 	clickOn(t, sim, "tttt0001 lead")
 	rune_(sim, 'o')
 	rune_(sim, 'e')
-	wait(t, sim, "e hides the ended")
+	wait(t, sim, "tttt0002")
 	wait(t, sim, "did not end")
 	select {
 	case err := <-done:
@@ -379,13 +379,17 @@ func TestARexThatDoesNotEndLeavesTheViewAlive(t *testing.T) {
 	}
 }
 
-// The status names where Enter and o open a line: a new pane with Rex, and
-// the place of the tree without it.
-func TestTheStatusSaysWhereALineOpens(t *testing.T) {
-	socket := serveHost(t, teamHost())
-	s := rextest.New(t, "")
-	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
-	wait(t, sim, "Enter and o open the line in a new pane")
-	sim2, _ := screen(t, socket)
-	wait(t, sim2, "Enter and o open the line in place of the tree")
+// The status has what went wrong first of all, and then the keys, short
+// enough that each of them shows in 100 columns, and then the rest.
+func TestTheStatusHasTheKeysFirstAndShort(t *testing.T) {
+	h := teamHost()
+	sim := sized(t, serveHost(t, h), 100, 30)
+	wait(t, sim, "sealab top", "q quits", "Right unfolds", "Left folds", "/ filters", "e ended", "Enter opens", "Esc clears")
+	h.mu.Lock()
+	h.failList = true
+	h.mu.Unlock()
+	line := wait(t, sim, "the last read failed")
+	if !strings.Contains(line, "sealab top  the last read failed") {
+		t.Errorf("what went wrong does not come first: %q", line)
+	}
 }

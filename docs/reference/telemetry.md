@@ -452,6 +452,17 @@ It shows no spans: the tree of spans of a line is in the view of that line (see 
 The tree leaves out the tasks that ended, except the selected one and each one with a task below it that has not ended.
 The calls of a realm and of `TOTAL` still hold the calls of the tasks that it leaves out.
 `e` shows them and hides them again, and `/` searches them too.
+Left folds the line of a realm, and the line of a task that has lines below it, and Right unfolds it.
+On a folded line, and on one with nothing to fold, Left selects the line above it in the tree; Right on an unfolded line does nothing.
+`TOTAL`, `removed` and the task's own line at a task's socket do not fold.
+The tree opens unfolded, and a fold stays, by the key of its line, while the view runs: also when tasks start and end below it and when the lines move.
+When the selected line goes into a fold, the line of the fold is selected.
+A folded line has `+N` after its name, the count of the lines that its fold hides of those that would show, so no task that ended while those are hidden.
+The line of a realm sums what is below it already.
+The line of a task counts its own calls alone, so a folded one counts the calls, the tokens and the models of the tasks in its fold too, and its own alone again when it unfolds.
+`TOTAL` does not change with a fold.
+A line that the filter finds shows, also below a fold, and with no filter the folds are as they were.
+Esc clears the filter, and folds nothing.
 It reads the host and changes nothing.
 With two read services, the view reads the one whose name sorts first among those that answer.
 Enter, `o` and a double click on the line of a task, of a realm and of `TOTAL` open the view of that line: the view of a task, the view of a realm, and the view of the host.
