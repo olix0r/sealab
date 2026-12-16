@@ -24,6 +24,7 @@ func viewVerbs() []*verb {
 		{command{noun: "view", verb: "task", flags: map[string]kind{"open": valueFlag, "near": valueFlag}}, viewTaskHelp, viewTask},
 		{command{noun: "view", verb: "realm", flags: map[string]kind{"open": valueFlag, "near": valueFlag}}, viewRealmHelp, viewRealm},
 		{command{noun: "view", verb: "trace", flags: map[string]kind{"open": valueFlag, "near": valueFlag, "span": valueFlag}}, viewTraceHelp, viewTrace},
+		{command{noun: "view", verb: "span", flags: map[string]kind{"open": valueFlag, "near": valueFlag}}, viewSpanHelp, viewSpan},
 	}
 }
 
@@ -116,6 +117,38 @@ Options:
   --span SPAN       start with the first span of this id selected: 16
                     hexadecimal digits
   -r, --realm NAME  a misuse: a trace has no realm
+  --open WHERE      open the view in a new pane at the right of this pane
+                    (right), below it (below), or in a new tab (tab)
+  --near PANE       with --open right or below, split the pane PANE and not
+                    this one; PANE is an id as --open prints it, and a PANE
+                    that is gone fails with the code not_found
+  --json            with --open, print {"pane":"ID"}; it needs --open
+  -h, --help        print this help
+
+` + guideLine + "\n"
+
+const viewSpanHelp = `Watch one span in a terminal, with its detail.
+
+The command fills the terminal with the detail of the span: what the read
+service says of it, and the attributes and the events that the export of its
+task holds. Left and Right show the span before and after it that has the same
+parent, in the order of the tree of "sealab view trace", and o opens the trace
+at the span. Esc goes back to the view before it, and with none it ends the
+command; q and Ctrl-C end it too. While the span or its parent is open, the
+view reads the span again. TRACE and SPAN are 32 and 16 hexadecimal digits.
+When the trace holds more than one span of that id, the view takes the first,
+as the option --span of "sealab view trace" does. A trace that has no span of
+that id for the caller fails with not_found.
+
+Examples:
+  sealab view span 0af7651916cd43dd8448eb211c80319c b7ad6b7169203331
+  sealab view span --open tab 0af7651916cd43dd8448eb211c80319c b7ad6b7169203331
+
+Usage:
+  sealab view span [options] TRACE SPAN
+
+Options:
+  -r, --realm NAME  a misuse: a span has no realm
   --open WHERE      open the view in a new pane at the right of this pane
                     (right), below it (below), or in a new tab (tab)
   --near PANE       with --open right or below, split the pane PANE and not
@@ -308,18 +341,9 @@ func viewTrace(c *client, a *args) error {
 	}
 	// The read service finds a span first, so that a trace that the caller
 	// cannot read opens no pane and no screen.
-	root, err := c.here()
+	reader, err := readerOf(c)
 	if err != nil {
 		return err
-	}
-	reader := ""
-	for _, s := range root.Services {
-		if s.Protocol == readapi.Protocol && s.Error == nil && (reader == "" || s.Service < reader) {
-			reader = s.Service
-		}
-	}
-	if reader == "" {
-		return failf("unavailable", "no service of the protocol %s answers at the socket", readapi.Protocol)
 	}
 	var out readapi.TraceOutput
 	if _, err := c.call(reader, "Trace", readapi.TraceInput{TraceID: v.ID}, &out); err != nil {
@@ -329,4 +353,77 @@ func viewTrace(c *client, a *args) error {
 		return failf("not_found", "the caller can read no span of the trace %s", v.ID)
 	}
 	return showView(c, v, p)
+}
+
+// readerOf returns the read service at the socket, the one whose name sorts
+// first among those that answer.
+func readerOf(c *client) (string, error) {
+	root, err := c.here()
+	if err != nil {
+		return "", err
+	}
+	reader := ""
+	for _, s := range root.Services {
+		if s.Protocol == readapi.Protocol && s.Error == nil && (reader == "" || s.Service < reader) {
+			reader = s.Service
+		}
+	}
+	if reader == "" {
+		return "", failf("unavailable", "no service of the protocol %s answers at the socket", readapi.Protocol)
+	}
+	return reader, nil
+}
+
+// maxTraceParts is the most parts of Trace that viewSpan reads.
+const maxTraceParts = 1000
+
+// viewSpan shows the view of a span, or with --open opens it in a pane of Rex.
+func viewSpan(c *client, a *args) error {
+	if err := c.cmd.noRest(a); err != nil {
+		return err
+	}
+	switch {
+	case len(a.pos) < 2:
+		return usagef("\"sealab %s\" needs TRACE and SPAN", c.cmd.name())
+	case len(a.pos) > 2:
+		return usagef("\"sealab %s\" takes TRACE and SPAN, and %q is a third", c.cmd.name(), a.pos[2])
+	case a.realm != "":
+		return usagef("\"sealab %s\" takes no --realm: a span has no realm", c.cmd.name())
+	case !rex.IsTraceID(a.pos[0]):
+		return usagef("TRACE is 32 hexadecimal digits, not all zeros, as \"sealab task show\" prints it, and %q is not", a.pos[0])
+	case !rex.IsSpanID(a.pos[1]):
+		return usagef("SPAN is 16 hexadecimal digits, not all zeros, and %q is not", a.pos[1])
+	}
+	v := rex.View{Kind: rex.Span, ID: strings.ToLower(a.pos[0]), Span: strings.ToLower(a.pos[1])}
+	p, err := viewWhere(c, a)
+	if err != nil {
+		return err
+	}
+	reader, err := readerOf(c)
+	if err != nil {
+		return err
+	}
+	// The view holds the first spans of a trace, up to the bound of the view
+	// of a trace: a span past it cannot show.
+	seen := 0
+	in := readapi.TraceInput{TraceID: v.ID}
+	for part := 0; part < maxTraceParts; part++ {
+		var out readapi.TraceOutput
+		if _, err := c.call(reader, "Trace", in, &out); err != nil {
+			return err
+		}
+		for _, s := range out.Spans {
+			if seen++; seen > top.MaxTraceSpans {
+				break
+			}
+			if strings.EqualFold(s.SpanID, v.Span) {
+				return showView(c, v, p)
+			}
+		}
+		if out.Cursor == "" || seen >= top.MaxTraceSpans {
+			break
+		}
+		in.Cursor = out.Cursor
+	}
+	return failf("not_found", "the caller can read no span %s in the trace %s", v.Span, v.ID)
 }

@@ -196,3 +196,69 @@ func TestOpenChecksTheFormOfThePaneToSplit(t *testing.T) {
 		}
 	}
 }
+
+// A span opens as "view span TRACE SPAN", and its label has the word span and
+// the first 8 digits of the span.
+func TestOpenGivesRexTheViewOfASpan(t *testing.T) {
+	r, s := newRex(t, "")
+	if _, err := r.Open(context.Background(), "below", pane, View{Kind: Span, ID: traceID, Span: spanID}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"split", "-s", pane, "-b", pane, "--split=below", "--focus=false", "--json", "--label", "span b7ad6b71", "--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "span", traceID, spanID}
+	if got := s.Calls()[0]; !reflect.DeepEqual(got, want) {
+		t.Errorf("rex got\n%q\nwant\n%q", got, want)
+	}
+}
+
+// A span needs both ids, of the form that "sealab view span" takes.
+func TestOpenOfASpanChecksTheFormOfItsIds(t *testing.T) {
+	r, s := newRex(t, "")
+	for _, v := range []View{
+		{Kind: Span, ID: traceID},
+		{Kind: Span, Span: spanID},
+		{Kind: Span, ID: "--x", Span: spanID},
+		{Kind: Span, ID: traceID, Span: spanID[:15]},
+		{Kind: Span, ID: traceID, Span: strings.Repeat("0", 16)},
+		{Kind: Span, ID: traceID, Span: "--span=1234567"},
+	} {
+		if _, err := r.Open(context.Background(), "right", "", v); err == nil {
+			t.Errorf("%+v opened", v)
+		}
+	}
+	if n := len(s.Calls()); n != 0 {
+		t.Errorf("rex got %d calls", n)
+	}
+}
+
+// Close gives rex the pane whole, says a gone pane as ErrGone, and passes no
+// text that is no pane id.
+func TestCloseClosesAPaneByItsFullId(t *testing.T) {
+	r, s := newRex(t, "")
+	if err := r.Close(context.Background(), pane); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := s.Calls()[0], []string{"block", "close", pane}; !reflect.DeepEqual(got, want) {
+		t.Errorf("rex got\n%q\nwant\n%q", got, want)
+	}
+	for _, bad := range []string{"--x", "main", "block:1", ""} {
+		if err := r.Close(context.Background(), bad); err == nil {
+			t.Errorf("Close(%q) went on", bad)
+		}
+	}
+	if n := len(s.Calls()); n != 1 {
+		t.Errorf("rex got %d calls", n)
+	}
+	r, _ = newRex(t, `exit 3`)
+	if err := r.Close(context.Background(), pane); !errors.Is(err, ErrGone) {
+		t.Errorf("a gone pane: %v, want ErrGone", err)
+	}
+	r, _ = newRex(t, `echo 'no way' >&2; exit 1`)
+	if err := r.Close(context.Background(), pane); err == nil || errors.Is(err, ErrGone) || !strings.Contains(err.Error(), "no way") {
+		t.Errorf("a failure: %v", err)
+	}
+	r, _ = newRex(t, `sleep 30`)
+	r.Timeout = 200 * time.Millisecond
+	if err := r.Close(context.Background(), pane); err == nil {
+		t.Error("a close that hangs is no failure")
+	}
+}

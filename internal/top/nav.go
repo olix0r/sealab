@@ -106,8 +106,11 @@ func (n *nav) open(target rex.View, say func(string)) {
 // build makes the view of target. Esc calls leave at the view's first
 // screen, when leave is not nil.
 func (n *nav) build(target rex.View, leave func()) *frame {
-	if target.Kind == rex.Trace {
+	switch target.Kind {
+	case rex.Trace:
 		return newTraceView(n.ctx, n.app, n.c, n, target, leave).frame()
+	case rex.Span:
+		return newSpanView(n.ctx, n.app, n.c, n, target, leave).frame()
 	}
 	return newObjView(n.ctx, n.app, n.c, n, subjectOf(target), leave).frame()
 }

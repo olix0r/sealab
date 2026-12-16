@@ -1138,6 +1138,7 @@ func TestTheViewTopicTellsAnAgentHowToOpenAView(t *testing.T) {
 		"| what runs, and what it uses | `sealab top --open right` |",
 		"| what one task does | `sealab view task --open right TASK` |",
 		"| how a team went, or where the time went | `sealab view trace --open right TRACE`, with `trace_id` from `sealab task show --json TASK` |",
+		"| what one span did | `sealab view span --open right TRACE SPAN` |",
 		"| what happens in a realm | `sealab view realm --open right REALM` |",
 		"- Each command prints the id of its pane. Open the next view below it: `--open below --near PANE`.",
 		"- Open a view when the person asks to see something. Open at most three, and say in one line what each shows.",

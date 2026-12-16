@@ -621,3 +621,36 @@ The selection, each fold and the scroll stay across a read, and a detail stays o
 On another line `o` opens nothing, and the line of status says why.
 The rules of "The view of a task" hold: in Rex the first pane opens below the pane of this view and each later one below the newest pane that this run opened and that still exists, a second open of the same view gives its pane the focus, one call of `rex` runs at a time, and a failure shows in the line of status.
 Only ids go into a command and into the label of a pane, and only after their form is checked: 32 and 16 hexadecimal digits for a trace and a span.
+
+## The view of a span
+
+`sealab view span TRACE SPAN` has the form of `sealab view trace`: the same end, the same refusal before the screen starts, `--open WHERE`, `--near PANE` and `--json`.
+TRACE and SPAN have the forms that `view trace` takes for TRACE and `--span`: 32 and 16 hexadecimal digits, not all zeros.
+Any other text, a missing argument, a third argument and `--realm` are misuses.
+When the caller can read no span of that id in the trace, it fails with the code `not_found` and the status 1, before the screen starts and with `--open` too.
+For this it reads each part of the answer of `Trace`, up to the 10,000 spans that the view of a trace holds.
+With no read service at the socket it fails with `unavailable`.
+When more than one span of the trace has that id, the view takes the first in the order of the answer of `Trace`, the span that `view trace --span` selects.
+The pane of Rex runs `PROGRAM view span TRACE SPAN`, and has the label `span` and the first 8 digits of SPAN.
+Both ids pass the checks of `rex.View` before they go into a command or a label.
+
+The view fills the pane with the detail of the span: what `Trace` says of it, and the attributes and the events that the export of its task holds, with the bounds of the detail of a stream.
+When the store no longer holds the export, the detail says so.
+The text wraps and scrolls.
+The title has the name of the span, cut as each text of a sender is, and counts the spans that have the same parent, such as ` span tool: 2 of 3 `.
+"Parent" has the meaning that the tree of "The view of a trace" gives it, and the spans are in the order of that tree.
+A span with no parent in the trace has the other spans at the left edge for its siblings.
+
+| Key | What it does |
+| --- | --- |
+| Left, Right | show the span before and after the shown one that has the same parent; at the first and at the last they do nothing |
+| `o` | open the trace at the span that shows |
+| Esc | give back the view before this one, and with none end the program with the status 0, so a pane of Rex closes |
+| `q`, Ctrl-C | end the program |
+
+The line of status says which of the two Esc does.
+While the span is open the view reads `Trace` and the lists again each 2 seconds and shows the end of the span when it comes.
+While the parent of the span is open a span after it can come, so the view reads then too.
+When neither is open it reads no more.
+A read keeps the scroll and the span that shows.
+The attributes come as in the view of a trace: by `Follow` of the path of a task, and never of the path of a realm or of `/`.

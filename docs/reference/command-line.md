@@ -11,10 +11,10 @@ A flag stands after the noun and the verb, before or after the arguments of the 
 `-r`, `-f`, `-d` and `-l` are short for `--realm`, `--follow`, `--detach` and `--label`, and letters do not combine.
 Verb help describes the command and its output.
 `sealab skill` gives agents the rules for working in a realm.
-`sealab top` fills a terminal with the tree of the host's realms and tasks, and `sealab view task`, `sealab view realm` and `sealab view trace` fill it with a view of one task, of one realm or of the host, or of one trace; `--open` opens the view in a pane of Rex (see `docs/reference/telemetry.md`, "The view of a host", "The view of a task", "The view of a realm and of the host" and "The view of a trace").
+`sealab top` fills a terminal with the tree of the host's realms and tasks, and `sealab view task`, `sealab view realm`, `sealab view trace` and `sealab view span` fill it with a view of one task, of one realm or of the host, of one trace, or of one span; `--open` opens the view in a pane of Rex (see `docs/reference/telemetry.md`, "The view of a host", "The view of a task", "The view of a realm and of the host", "The view of a trace" and "The view of a span").
 `sealab top` and each verb of `view` take `--open WHERE`, `--near PANE` and `--json` alike.
 `--near PANE` splits the pane PANE, an id as `--open` prints it, in place of the pane of the caller, with `--open right` or `--open below`.
-`sealab top`, `sealab view task`, `sealab view realm` and `sealab view trace` fail without `--open` with the code `unavailable` and the status 1 when they have no terminal.
+`sealab top`, `sealab view task`, `sealab view realm`, `sealab view trace` and `sealab view span` fail without `--open` with the code `unavailable` and the status 1 when they have no terminal.
 
 ## From an empty host to a removed realm
 
@@ -101,7 +101,7 @@ No guide text repeats ten words of a help.
   The codes are those of `docs/realm-contract.md`, "Errors", and two of the command line's own: `deadline_exceeded` when `task wait --for` passes, and `canceled` when an interrupt ends `task run`, `task wait`, `task list` or `task output`.
   A misuse has the code `invalid_argument`.
 - The exit status is 0 when the command is done, 1 when a call failed, 2 for a misuse of the command line, and 141 when standard output closed early.
-  An interrupt ends `task run`, `task wait`, `task list` and `task output` with 130, `sealab top`, `sealab view task`, `sealab view realm` and `sealab view trace` with 0, and another command of a noun with 1.
+  An interrupt ends `task run`, `task wait`, `task list` and `task output` with 130, `sealab top`, `sealab view task`, `sealab view realm`, `sealab view trace` and `sealab view span` with 0, and another command of a noun with 1.
   `task wait` and `task run` exit with the task's own exit status when it ended (see `docs/reference/tasks.md`, "A task's end").
   When the Runner cuts standard output, `task output` reports the cut on standard error and exits 1, with or without `--follow` or `--json`.
 - With `--json`, standard output holds what the service answered, unchanged, where one call answers, and standard error stays empty; `task output` is the exception, below.

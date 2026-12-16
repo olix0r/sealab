@@ -1,6 +1,6 @@
-// Package rex opens the view of a task, of a realm, of the host or of a trace
-// in a pane of Rex, a terminal multiplexer, by the program rex. It holds no state: the
-// caller keeps the panes that it opened.
+// Package rex opens the view of a task, of a realm, of the host, of a trace or
+// of a span in a pane of Rex, a terminal multiplexer, by the program rex, and
+// closes a pane. It holds no state: the caller keeps the panes that it opened.
 package rex
 
 import (
@@ -64,13 +64,17 @@ const (
 	// Trace is the view of a trace: its ID is the trace's, and Span, when
 	// there is one, is the span that starts selected.
 	Trace = "trace"
+	// Span is the view of one span: its ID is the trace's, and Span is the
+	// span's.
+	Span = "span"
 	// Top is the view of "sealab top": it has no ID.
 	Top = "top"
 )
 
 // View is what a pane shows: the Kind, and the ID of the task, of the realm
 // or of the trace. Host and Top have no ID. An ID is an id, never a name or a
-// label, which a sender writes. Span is the id of a span of a trace, or empty.
+// label, which a sender writes. Span is the id of a span of a trace, or empty;
+// the view of a span needs it.
 type View struct{ Kind, ID, Span string }
 
 // IsTraceID says that id is 32 hexadecimal digits, not all zeros: the form
@@ -109,17 +113,17 @@ func isHexDigits(s string) bool {
 	return true
 }
 
-// check says why the view cannot open: the ids of a trace have no other
-// form than the one that "sealab view trace" takes, so no text of a sender
-// reaches the command or the label.
+// check says why the view cannot open: the ids of a trace and of a span have
+// no other form than the one that "sealab view trace" and "sealab view span"
+// take, so no text of a sender reaches the command or the label.
 func (v View) check() error {
-	if v.Kind != Trace {
+	if v.Kind != Trace && v.Kind != Span {
 		return nil
 	}
 	if !IsTraceID(v.ID) {
 		return errors.New("the trace id is not 32 hexadecimal digits")
 	}
-	if v.Span != "" && !IsSpanID(v.Span) {
+	if (v.Span != "" || v.Kind == Span) && !IsSpanID(v.Span) {
 		return errors.New("the span id is not 16 hexadecimal digits")
 	}
 	return nil
@@ -132,6 +136,8 @@ func (v View) label() string {
 		return v.Kind
 	case Trace:
 		return Trace + " " + v.ID[:8]
+	case Span:
+		return Span + " " + v.Span[:8]
 	}
 	return v.Kind + " " + v.ID
 }
@@ -147,6 +153,8 @@ func (v View) command() []string {
 		if v.Span != "" {
 			return []string{"view", "trace", v.ID, "--span", v.Span}
 		}
+	case Span:
+		return []string{"view", "span", v.ID, v.Span}
 	}
 	return []string{"view", v.Kind, v.ID}
 }
@@ -186,6 +194,16 @@ func (r *Rex) Open(ctx context.Context, where, near string, v View) (string, err
 // Focus gives the focus to pane.
 func (r *Rex) Focus(ctx context.Context, pane string) error {
 	_, err := r.call(ctx, []string{"block", "focus", pane})
+	return err
+}
+
+// Close closes pane, which must be a pane id. A pane that does not exist is
+// ErrGone.
+func (r *Rex) Close(ctx context.Context, pane string) error {
+	if !IsPaneID(pane) {
+		return errors.New("the pane to close is not a pane id")
+	}
+	_, err := r.call(ctx, []string{"block", "close", pane})
 	return err
 }
 

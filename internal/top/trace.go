@@ -3,15 +3,10 @@ package top
 import (
 	"cmp"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"math"
-	"sort"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
@@ -19,14 +14,18 @@ import (
 	"github.com/rivo/uniseg"
 
 	"sealab/internal/rex"
-	"sealab/internal/telemetry/readapi"
 )
+
+// MaxTraceSpans is the most spans that the view of a trace and the view of a
+// span hold.
+const MaxTraceSpans = 10000
 
 // The bounds of the view of a trace. A span is what its sender wrote, as in
 // the stream: each text of a line is cut when the line is made.
 const (
-	// maxTraceSpans is the most spans that the view holds.
-	maxTraceSpans = 10000
+	// maxTraceSpans is the most spans that the view holds, and MaxTraceSpans
+	// says it to "sealab view span".
+	maxTraceSpans = MaxTraceSpans
 	// maxFollows is the most calls of Follow that run at once.
 	maxFollows = 8
 	// maxIndent is the most levels that a line indents: a tree that is
@@ -40,32 +39,12 @@ const (
 	ownMark, hiddenMark = "error", "(err)"
 )
 
-// attrInfo is what an export of a task says of one of its spans.
-type attrInfo struct {
-	// detail is the span's whole detail, as the stream shows it, cut.
-	detail string
-	// tool is the value of the attribute that names the tool.
-	tool string
-}
-
-// followState is a call of Follow of the path of a task.
-type followState struct {
-	cancel context.CancelFunc
-	done   bool
-}
-
 // traceView is the view of a trace: its spans as a tree, and the detail of a
 // span in place of the tree.
 type traceView struct {
 	*detailPane
-	ctx    context.Context
-	cancel context.CancelFunc
-	app    *tview.Application
-	c      *client
-	nav    *nav
-	// every is the time between two reads.
-	every time.Duration
-	id    string
+	*traceData
+	nav *nav
 	// seek is the span that the view starts on, or empty.
 	seek  string
 	leave func()
@@ -75,20 +54,7 @@ type traceView struct {
 	root   *tview.Flex
 
 	// The fields below are read and written on the application's goroutine
-	// alone, but dirty.
-	reader string
-	// taskAt holds the tasks of the lists by their path, known the ids of
-	// the tasks, and labels their labels.
-	taskAt map[string]taskInfo
-	known  map[string]bool
-	labels map[string]string
-	tr     *tree
-	// read says that a read gave a tree, and at is the time of that read.
-	read    bool
-	at      time.Time
-	count   int
-	cut     bool
-	err     string
+	// alone.
 	note    string
 	unfold  map[spanKey]bool
 	lines   []tline
@@ -96,29 +62,13 @@ type traceView struct {
 	picked  spanKey
 	hasPick bool
 	filling bool
-	// attrs holds what the exports said of the spans, missing the spans of
-	// a task that ended and whose exports have none, and follows the calls
-	// of Follow by the path of the task.
-	attrs     map[spanKey]attrInfo
-	missing   map[spanKey]bool
-	follows   map[string]*followState
-	followErr string
-	sem       chan struct{}
-	dirty     atomic.Bool
-}
-
-// taskInfo is a task of the lists.
-type taskInfo struct {
-	id    string
-	ended bool
 }
 
 // newTraceView makes the view of the trace that target names. It shows
 // nothing until start. Esc calls leave at the tree, when leave is not nil.
 func newTraceView(ctx context.Context, app *tview.Application, c *client, n *nav, target rex.View, leave func()) *traceView {
-	ctx, cancel := context.WithCancel(ctx)
-	tv := &traceView{ctx: ctx, cancel: cancel, app: app, c: c, nav: n, every: pollEvery, id: strings.ToLower(target.ID), seek: strings.ToLower(target.Span), leave: leave,
-		unfold: map[spanKey]bool{}, attrs: map[spanKey]attrInfo{}, missing: map[spanKey]bool{}, follows: map[string]*followState{}, sem: make(chan struct{}, maxFollows)}
+	tv := &traceView{traceData: newTraceData(ctx, app, c, strings.ToLower(target.ID)), nav: n, seek: strings.ToLower(target.Span), leave: leave, unfold: map[spanKey]bool{}}
+	tv.update, tv.redraw, tv.showStatus, tv.more = tv.take1, tv.rebuild, tv.fillStatus, tv.anyOpen
 	tv.tree = &fitTable{Table: tview.NewTable().SetSelectedStyle(selectedStyle).SetSelectable(false, false), fit: func(int) { tv.fill() }}
 	tv.tree.SetBorder(true).SetTitle(" trace " + tv.id + " ")
 	tv.tree.SetSelectionChangedFunc(func(row, _ int) {
@@ -150,121 +100,16 @@ func newTraceView(ctx context.Context, app *tview.Application, c *client, n *nav
 }
 
 func (tv *traceView) frame() *frame {
-	return &frame{root: tv.root, focus: func() tview.Primitive { return tv.tree }, key: tv.key, start: tv.start, stop: tv.cancel}
+	return &frame{root: tv.root, focus: func() tview.Primitive { return tv.tree }, key: tv.key, start: tv.traceData.start, stop: tv.cancel}
 }
 
-// start starts the reads.
-func (tv *traceView) start() {
-	go tv.flush()
-	go tv.poll()
-}
-
-func (tv *traceView) queue(f func())     { queueOf(tv.ctx, tv.app.QueueUpdateDraw, f) }
-func (tv *traceView) queueOnly(f func()) { queueOf(tv.ctx, tv.app.QueueUpdate, f) }
-
-// flush draws the tree again, at most each drawEvery, when exports gave
-// attributes that the tree does not show.
-func (tv *traceView) flush() {
-	tick := time.NewTicker(drawEvery)
-	defer tick.Stop()
-	for {
-		select {
-		case <-tv.ctx.Done():
-			return
-		case <-tick.C:
-		}
-		if tv.dirty.Swap(false) {
-			tv.queue(tv.rebuild)
-		}
-	}
-}
-
-// traceRead is what one read gave.
-type traceRead struct {
-	snap  *snapshot
-	spans []readapi.Span
-	// more says that the trace has more spans than maxTraceSpans.
-	more bool
-	// got says that the read of Trace gave an answer.
-	got bool
-	err error
-	at  time.Time
-}
-
-// poll reads the lists and the trace each tv.every, until a read finds no open
-// span: such a trace does not change. A read that failed is read again.
-func (tv *traceView) poll() {
-	for {
-		r := tv.readOnce()
-		if tv.ctx.Err() != nil {
-			return
-		}
-		tv.queue(func() { tv.update(r) })
-		if r.got {
-			open := false
-			for _, s := range r.spans {
-				open = open || s.Open
-			}
-			if !open {
-				return
-			}
-		}
-		select {
-		case <-tv.ctx.Done():
-			return
-		case <-time.After(tv.every):
-		}
-	}
-}
-
-// readOnce reads the lists, and then the parts of Trace until the last or
-// until the trace has maxTraceSpans spans.
-func (tv *traceView) readOnce() traceRead {
-	r := traceRead{at: time.Now()}
-	if r.snap, r.err = tv.c.lists(tv.ctx, r.at); r.err != nil {
-		return r
-	}
-	if r.snap.reader == "" {
-		r.err = errors.New("no service of the protocol " + readapi.Protocol + " answers at " + tv.c.socket)
-		return r
-	}
-	in := readapi.TraceInput{TraceID: tv.id}
-	for part := 0; ; part++ {
-		var out readapi.TraceOutput
-		if r.err = tv.c.call(tv.ctx, "POST", "/"+r.snap.reader+"/Trace", in, &out); r.err != nil {
-			return r
-		}
-		r.spans = append(r.spans, out.Spans...)
-		if len(r.spans) > maxTraceSpans {
-			r.spans, r.more = r.spans[:maxTraceSpans], true
-		}
-		if out.Cursor == "" || r.more {
-			r.more = r.more || out.Cursor != ""
-			r.got = true
-			return r
-		}
-		if part+1 == maxParts {
-			r.err = fmt.Errorf("/%s/Trace has more than %d parts", r.snap.reader, maxParts)
-			return r
-		}
-		in.Cursor = out.Cursor
-	}
-}
-
-// update shows a read. A read that failed keeps what the view showed, and
-// says the error.
-func (tv *traceView) update(r traceRead) {
-	if r.err != nil {
-		tv.err = r.err.Error()
+// take1 shows a read.
+func (tv *traceView) take1(r traceRead) {
+	first, ok := tv.take(r)
+	if !ok {
 		tv.fillStatus()
 		return
 	}
-	tv.err = ""
-	tv.reader = r.snap.reader
-	tv.takeLists(r.snap)
-	tv.tr, tv.count, tv.cut, tv.at = buildTree(r.spans), len(r.spans), r.more, r.at
-	first := !tv.read
-	tv.read = true
 	if first && tv.seek != "" {
 		tv.seekSpan()
 	}
@@ -272,20 +117,14 @@ func (tv *traceView) update(r traceRead) {
 	tv.finishFollows()
 }
 
-// takeLists takes the tasks of the lists: their paths, ids and labels.
-func (tv *traceView) takeLists(snap *snapshot) {
-	tv.taskAt, tv.known, tv.labels = map[string]taskInfo{}, map[string]bool{}, map[string]string{}
-	for _, t := range snap.tasks {
-		tv.known[t.ID] = true
-		tv.labels[t.ID] = t.Label
-	}
-	for _, l := range snap.lines(nil) {
-		// The path "/" is a realm's or the host's, or the task's own at a
-		// task's socket: the view reads no stream of it.
-		if l.kind == taskLine && l.path != "" && l.path != "/" {
-			tv.taskAt[l.path] = taskInfo{l.name, l.ended()}
+// anyOpen says that a span of the trace is open: such a trace changes.
+func (tv *traceView) anyOpen() bool {
+	for _, s := range tv.tr.spans {
+		if s.open {
+			return true
 		}
 	}
+	return false
 }
 
 // seekSpan selects the first span of the id that the view starts on, with
@@ -556,48 +395,6 @@ func (tv *traceView) barOf(s *tspan, w int, t0, t1 time.Time) string {
 	return strings.Repeat(" ", from) + strings.Repeat("█", to-from) + strings.Repeat(" ", w-to)
 }
 
-// detailOf writes the detail of a span: what Trace says of it, and what its
-// task's export says when the view has read it.
-func (tv *traceView) detailOf(s *tspan) string {
-	a, hasAttrs := tv.attrs[s.key]
-	text := a.detail
-	if !hasAttrs {
-		m := map[string]any{"name": s.name, "traceId": tv.id, "spanId": s.key.id,
-			"startTimeUnixNano": strconv.FormatInt(s.start.UnixNano(), 10)}
-		if s.parentID != "" {
-			m["parentSpanId"] = s.parentID
-		}
-		if !s.open {
-			m["endTimeUnixNano"] = strconv.FormatInt(s.start.Add(s.dur).UnixNano(), 10)
-		}
-		if s.err {
-			m["status"] = map[string]any{"code": float64(2)}
-		}
-		var links []any
-		for _, l := range s.links {
-			links = append(links, map[string]any{"traceId": l.TraceID, "spanId": l.SpanID})
-		}
-		if links != nil {
-			m["links"] = links
-		}
-		text = lineOf(s.key.path, "", m).detail
-	}
-	d := &detail{}
-	d.write(text)
-	d.field("speaker", s.key.speaker)
-	d.field("trace by", s.traceBy)
-	if len(s.facts) > 0 {
-		d.write("facts\n")
-		for _, k := range sortedKeys(s.facts) {
-			d.value("  "+oneLine(cutBytes(k, maxText))+" = ", s.facts[k], "  ")
-		}
-	}
-	if tv.missing[s.key] {
-		d.write("the store no longer holds the attributes of this span\n")
-	}
-	return d.String()
-}
-
 // fillStatus writes the line of status: what went wrong first, and the
 // socket last. The title holds the id of the trace.
 func (tv *traceView) fillStatus() {
@@ -638,7 +435,7 @@ func (tv *traceView) say(text string) {
 func (tv *traceView) key(ev *tcell.EventKey) *tcell.EventKey {
 	switch {
 	case ev.Key() == tcell.KeyRune && ev.Rune() == 'q':
-		tv.app.Stop()
+		tv.traceData.app.Stop()
 	case ev.Key() == tcell.KeyEscape:
 		if !tv.closeDetail() && tv.leave != nil {
 			tv.leave()
@@ -719,195 +516,4 @@ func (tv *traceView) openTask() {
 	default:
 		tv.nav.open(rex.View{Kind: rex.Task, ID: id}, tv.say)
 	}
-}
-
-// want starts the read of the attributes of the spans of the path, when the
-// path is a task's and no read of it started. A path is a task's when the
-// lists hold the task or the tree holds the span of its life: a removed task
-// is in the tree alone. It never starts one for the
-// path of a realm or for "/": that stream holds every task below it.
-func (tv *traceView) want(path string) {
-	if _, ok := tv.follows[path]; ok || tv.reader == "" {
-		return
-	}
-	if _, ok := tv.taskAt[path]; !ok && tv.lifeAt(path) == nil {
-		return
-	}
-	ctx, cancel := context.WithCancel(tv.ctx)
-	e := &followState{cancel: cancel}
-	tv.follows[path] = e
-	go tv.runFollow(ctx, path, tv.reader, e)
-}
-
-// lifeAt returns the span of a task's life at the path, or nil. The path "/"
-// and the empty path are no task's.
-func (tv *traceView) lifeAt(path string) *tspan {
-	if tv.tr == nil || path == "" || path == "/" {
-		return nil
-	}
-	for _, s := range tv.tr.spans {
-		if s.key.path == path && s.isLife() {
-			return s
-		}
-	}
-	return nil
-}
-
-// taskEnded says that the task at the path ended: by the lists, and for a
-// task that they no longer hold, by the span of its life.
-func (tv *traceView) taskEnded(path string) bool {
-	if t, ok := tv.taskAt[path]; ok {
-		return t.ended
-	}
-	l := tv.lifeAt(path)
-	return l != nil && !l.open
-}
-
-// runFollow follows the traces of the path, as the stream does: a Follow
-// that ends starts again after a wait, from the cursor of its last line. At
-// most maxFollows run at once.
-func (tv *traceView) runFollow(ctx context.Context, path, reader string, e *followState) {
-	cursor, wait := "", retryFirst
-	for {
-		select {
-		case tv.sem <- struct{}{}:
-		case <-ctx.Done():
-			return
-		}
-		got, began := false, time.Now()
-		// It asks no last: it needs the attributes of every span of the task.
-		err := tv.c.follow(ctx, reader, path, cursor, 0, func(fl followLine) {
-			if fl.Cursor != "" {
-				cursor = fl.Cursor
-			}
-			infos := attrsOf(fl, tv.id)
-			got = got || len(infos) > 0
-			alive := len(fl.Export) == 0 && !fl.Gone
-			tv.queueOnly(func() { tv.followed(path, e, infos, alive) })
-		})
-		<-tv.sem
-		if ctx.Err() != nil {
-			return
-		}
-		if got || time.Since(began) > wait {
-			wait = retryFirst
-		}
-		what := "the stream of the attributes ended"
-		if !errors.Is(err, io.EOF) {
-			what = "the stream of the attributes failed: " + err.Error()
-		}
-		what += "; it starts again in " + wait.String()
-		tv.queue(func() { tv.followErr = what; tv.fillStatus() })
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(wait):
-		}
-		tv.queue(func() { tv.followErr = ""; tv.fillStatus() })
-		wait = min(2*wait, retryMost)
-	}
-}
-
-// followed takes what a line of Follow of the path said. A Follow of a task
-// that ended ends when each span of the path that the tree holds has its
-// attributes, or at the first line that says that the call lives.
-func (tv *traceView) followed(path string, e *followState, infos map[spanKey]attrInfo, alive bool) {
-	if e.done {
-		return
-	}
-	for k, a := range infos {
-		if _, ok := tv.attrs[k]; ok || len(tv.attrs) < maxTraceSpans {
-			tv.attrs[k] = a
-			tv.dirty.Store(true)
-		}
-	}
-	tv.finishFollow(path, e, alive)
-}
-
-// finishFollow ends the Follow of a task that ended, when it may.
-func (tv *traceView) finishFollow(path string, e *followState, alive bool) {
-	if e.done || !tv.taskEnded(path) {
-		return
-	}
-	var lacking []spanKey
-	if tv.tr != nil {
-		for _, s := range tv.tr.spans {
-			if _, ok := tv.attrs[s.key]; s.key.path == path && !ok {
-				lacking = append(lacking, s.key)
-			}
-		}
-	}
-	if len(lacking) > 0 && !alive {
-		return
-	}
-	for _, k := range lacking {
-		tv.missing[k] = true
-	}
-	e.done = true
-	e.cancel()
-	tv.dirty.Store(true)
-}
-
-// finishFollows ends the Follow of each task that the last read found
-// ended and that has all its attributes.
-func (tv *traceView) finishFollows() {
-	for path, e := range tv.follows {
-		tv.finishFollow(path, e, false)
-	}
-}
-
-// attrsOf reads one line of Follow: for each span of the trace in its export,
-// the detail and the tool. The reads take any shape, as spansOf does.
-func attrsOf(l followLine, trace string) map[spanKey]attrInfo {
-	if len(l.Export) == 0 {
-		return nil
-	}
-	var export struct {
-		ResourceSpans []struct {
-			Resource struct {
-				Attributes []map[string]any `json:"attributes"`
-			} `json:"resource"`
-			ScopeSpans []struct {
-				Spans []map[string]any `json:"spans"`
-			} `json:"scopeSpans"`
-		} `json:"resourceSpans"`
-	}
-	if json.Unmarshal(l.Export, &export) != nil {
-		return nil
-	}
-	out := map[spanKey]attrInfo{}
-	for _, rs := range export.ResourceSpans {
-		speaker := "task"
-		for _, a := range rs.Resource.Attributes {
-			if a["key"] == "sealab.speaker" && anyValue(a["value"]) == "system" {
-				speaker = "system"
-			}
-		}
-		for _, ss := range rs.ScopeSpans {
-			for _, sp := range ss.Spans {
-				id, _ := sp["spanId"].(string)
-				if tid, _ := sp["traceId"].(string); !strings.EqualFold(tid, trace) || id == "" {
-					continue
-				}
-				info := attrInfo{detail: lineOf(l.Path, "", sp).detail}
-				list, _ := sp["attributes"].([]any)
-				for _, a := range list {
-					if m, _ := a.(map[string]any); m["key"] == toolAttr {
-						info.tool = anyValue(m["value"])
-					}
-				}
-				out[spanKey{l.Path, speaker, strings.ToLower(id)}] = info
-			}
-		}
-	}
-	return out
-}
-
-func sortedKeys(m map[string]string) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
