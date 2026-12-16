@@ -81,3 +81,5 @@ Put each below a line "RARE", for the owner's queue, with the same evidence, and
 
 A fault that was there before BASE, in a text or a code that the change did not touch and did not make false, makes no REPAIR: put it below a line "BEFORE THE CHANGE", for the owner, with the same evidence.
 A point of taste, and a point of form that changes no meaning, goes below a line "NOTES" and makes no REPAIR.
+A fault of one commit that a later commit of the change repairs goes there too, with the ids of both: who merges the change folds the repair into the commit that it repairs.
+Judge the change as it is at its last commit.
