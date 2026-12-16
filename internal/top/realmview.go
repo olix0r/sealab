@@ -92,6 +92,7 @@ func newObjTree(tv *traceView, sub subject) {
 	case rex.Task:
 		tv.kind, tv.word, tv.openWhat = taskKind, "view task", "opens trace"
 		id := sub.(*taskSubject).id
+		tv.ownTask = id
 		tv.plan = func(snap *snapshot) (string, []string, error) { return tv.taskPlan(id, snap) }
 		tv.accept = func(string) bool { return true }
 		tv.onTraces = tv.foundTraces

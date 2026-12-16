@@ -199,6 +199,8 @@ func (v *view) key(ev *tcell.EventKey) *tcell.EventKey {
 		v.openSelected(line.viewOf)
 	case ev.Key() == tcell.KeyRune && ev.Rune() == 't':
 		v.openSelected(line.traceOf)
+	case ev.Key() == tcell.KeyRune && ev.Rune() == 'p':
+		v.openSelected(line.outputOf)
 	case ev.Key() == tcell.KeyRune && ev.Rune() == '/':
 		v.filter.SetText(v.filterOn)
 		v.bottom.SwitchToPage("filter")
@@ -632,7 +634,7 @@ func (v *view) fillStatus() {
 	if v.snap != nil && v.snap.noUsage != "" {
 		parts = append(parts, v.snap.noUsage)
 	}
-	parts = append(parts, "q quits, Right unfolds, Left folds, Enter opens, t trace, / filters, e ended, Esc clears")
+	parts = append(parts, "q quits, Right/Left fold, Enter opens, t trace, p output, / filters, e ended, Esc clears")
 	if v.filterOn != "" {
 		parts = append(parts, "filter "+v.filterOn)
 	}

@@ -43,6 +43,8 @@ func open(socket, where, near, id string) []string {
 func openView(socket, where, near string, v rex.View) []string {
 	label, command := "task "+v.ID, []string{"view", "task", v.ID}
 	switch v.Kind {
+	case rex.Output:
+		label, command = "output "+v.ID, []string{"view", "output", v.ID}
 	case rex.Realm:
 		label, command = "realm "+v.ID, []string{"view", "realm", v.ID}
 	case rex.Host:
@@ -384,7 +386,7 @@ func TestARexThatDoesNotEndLeavesTheViewAlive(t *testing.T) {
 func TestTheStatusHasTheKeysFirstAndShort(t *testing.T) {
 	h := teamHost()
 	sim := sized(t, serveHost(t, h), 100, 30)
-	wait(t, sim, "sealab top", "q quits", "Right unfolds", "Left folds", "Enter opens", "t trace", "/ filters", "e ended", "Esc clears")
+	wait(t, sim, "sealab top", "q quits", "Right/Left fold", "Enter opens", "t trace", "p output", "/ filters", "e ended", "Esc clears")
 	h.mu.Lock()
 	h.failList = true
 	h.mu.Unlock()

@@ -476,6 +476,7 @@ With two read services, the view reads the one whose name sorts first among thos
 Enter, `o` and a double click on the line of a task, of a realm and of `TOTAL` open the view of that line: the view of a task, the view of a realm, and the view of the host.
 `t` on the line of a task opens the trace of the task, whole, by the `trace_id` that the lists give.
 On another line, on a line that has no spans, and on a task with no `trace_id`, `t` opens nothing, and the line of status says why.
+`p` on the line of a task opens what the task prints (see "The view of an output"); on another line it opens nothing and says why.
 In each of those views, `o` or `t` on a span opens the view of its trace (see "The view of a trace").
 Tab does nothing.
 In each list a step of the wheel moves the lines and the selection by one line, so the selection stays in sight and a read does not bring the list back to it.
@@ -740,6 +741,52 @@ While the parent of the span is open a span after it can come, so the view reads
 When neither is open it reads no more.
 A read keeps the scroll and the span that shows.
 The attributes come as in the view of a trace: by `Follow` of the path of a task, and never of the path of a realm or of `/`.
+
+## The view of an output
+
+`sealab view output TASK` has the form of `sealab view task`: the same end, the same refusal of a task that does not exist, `--open WHERE` and `--near PANE`.
+With `--open`, `--json` prints `{"pane":"ID"}`; without it, `--json` is a misuse, because `sealab task output` gives a program the bytes as the task printed them.
+The pane of Rex runs `PROGRAM view output ID` and has the label `output ID`, with the id of the task and never its label.
+
+The view fills the pane with the task's standard output, wrapped to the width.
+For an agent that is its report, which it prints at its end.
+The title has the label and the realm of the task, or its id when it has no label.
+`l` shows the log, which is the standard error of the task, and `l` again the output: the Runner keeps no order between the two, so the view never mixes them.
+The view reads no log before the first `l`.
+
+| Key | What it does |
+| --- | --- |
+| Up, Down, PageUp, PageDown, `j`, `k`, the wheel | scroll |
+| `g`, Home, `G`, End | go to the first and to the last line |
+| `l` | show the log, or the output again; each keeps its place |
+| Esc | give back the view before this one, and with none end the program with the status 0, so a pane of Rex closes |
+| `q`, Ctrl-C | end the program |
+
+In `sealab top`, in the view of a task and of a realm, and in the view of a trace, `p` opens the output of the task of the selected line, which for a span is the task that it ran in.
+In the view of a task, a line whose task the lists do not hold, and a view with no line, give the output of the task of the view.
+
+The output shows from its first line.
+While the task runs, text that comes later moves the view to the end, until the person scrolls; `G` follows the end again.
+The log shows its end, and follows it in the same way.
+The line of status says the state of the task, and for a task that has ended its status and the time that it ran, such as `exited 0 after 30m16s`.
+When the Runner dropped bytes past its limit, the line says how many, and that they are the last ones.
+A task that is removed leaves in the view what the view has.
+
+The view reads `Output` of `sealab.task` with `follow`, one call for each stream that it shows, and `Show` each 2 seconds until the task has ended.
+A follow that is cut, as after the stillness of a call, starts again after a wait of 1 to 30 seconds: the output from the byte after the last one that the view has, and the log from its end.
+When the task cut its output shorter than what the view has, the view reads it from the start again.
+After the end of a follow of the log, one more read gives the last lines.
+
+The text is what another program printed, so none of it reaches the terminal as it is.
+An escape sequence is left out whole, and ends at the latest at the end of its line: a color, a move of the cursor, a title and a write to the clipboard do nothing.
+A carriage return starts a new line, and each other control character but the newline and the tab, and each character of Unicode's class Cf, becomes `?`.
+A character that more than 8 code points make is cut after the eighth, because the screen's library needs minutes to draw one of a million.
+The view holds the newest 1 MiB of each stream, and its first line says how many older bytes it has not.
+
+```
+$ sealab view output --realm team helper
+$ sealab view output --open below --realm team helper
+```
 
 ## The rows as JSON
 

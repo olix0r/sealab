@@ -55,6 +55,7 @@ Keys:
   Enter, o, a double click
                        open the view of the selected line
   t                    open the trace of the selected task
+  p                    open the output of the selected task
   /                    filter the tree by a part of a name
   e                    show or hide the tasks that ended
   Esc                  clear the filter

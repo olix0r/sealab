@@ -1,5 +1,5 @@
-// Package rex opens the view of a task, of a realm, of the host, of a trace or
-// of a span in a pane of Rex, a terminal multiplexer, by the program rex, and
+// Package rex opens the view of a task, of what it prints, of a realm, of the
+// host, of a trace or of a span in a pane of Rex, a terminal multiplexer, by the program rex, and
 // closes a pane. It holds no state: the caller keeps the panes that it opened.
 package rex
 
@@ -70,6 +70,8 @@ const (
 	// Span is the view of one span: its ID is the trace's, and Span is the
 	// span's.
 	Span = "span"
+	// Output is the view of what a task prints: its ID is the task's.
+	Output = "output"
 	// Top is the view of "sealab top": its ID is the id of the realm that it
 	// starts at, or empty for the whole host.
 	Top = "top"

@@ -99,6 +99,9 @@ type taskShow struct {
 	EndedAt     time.Time `json:"ended_at"`
 	MemoryBytes *uint64   `json:"memory_bytes"`
 	CPUUsec     *uint64   `json:"cpu_usec"`
+	// OutputDropped counts the bytes of the output that the Runner dropped
+	// past its limit.
+	OutputDropped int64 `json:"output_dropped"`
 }
 
 func (s *taskShow) ended() bool {

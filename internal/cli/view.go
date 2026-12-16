@@ -26,6 +26,7 @@ func viewVerbs() []*verb {
 		{command{noun: "view", verb: "realm", flags: map[string]kind{"open": valueFlag, "near": valueFlag, "last": valueFlag}}, viewRealmHelp, viewRealm},
 		{command{noun: "view", verb: "trace", flags: map[string]kind{"open": valueFlag, "near": valueFlag, "last": valueFlag, "span": valueFlag}}, viewTraceHelp, viewTrace},
 		{command{noun: "view", verb: "span", flags: map[string]kind{"open": valueFlag, "near": valueFlag}}, viewSpanHelp, viewSpan},
+		{command{noun: "view", verb: "output", flags: map[string]kind{"open": valueFlag, "near": valueFlag}}, viewOutputHelp, viewOutput},
 	}
 }
 
@@ -195,6 +196,38 @@ Options:
 
 ` + guideLine + "\n"
 
+const viewOutputHelp = `Watch what one task prints, in a terminal.
+
+The command fills the terminal with the standard output of the task, which for
+an agent is its report, wrapped to the width. Arrows, PageUp, PageDown, g and G
+scroll. l shows the log of the task, its standard error, and l again the
+output. The log of an agent that runs says what it does now. While the task
+runs, the view adds what it prints. Colors and other escape sequences are left
+out, and other control characters show as "?". The Runner keeps the first part
+of a long output, and the view says when bytes are dropped. Esc goes back to
+the view before it, and with none it ends the command, as q and Ctrl-C do.
+
+"sealab task output TASK" prints the same bytes, unchanged, with no terminal.
+
+Examples:
+  sealab view output helper
+  sealab view output --open below --realm team helper
+
+Usage:
+  sealab view output [options] TASK
+
+Options:
+  -r, --realm NAME  the ID or label must name a task run directly in NAME
+  --open WHERE      open the view in a new pane at the right of this pane
+                    (right), below it (below), or in a new tab (tab)
+  --near PANE       with --open right or below, split the pane PANE and not
+                    this one; PANE is an id as --open prints it, and a PANE
+                    that is gone fails with the code not_found
+  --json            with --open, print {"pane":"ID"}; a misuse without it
+  -h, --help        print this help
+
+` + guideLine + "\n"
+
 // executable is the path of this program; a test gives another.
 var executable = os.Executable
 
@@ -345,12 +378,20 @@ func printRows(c *client, socket string, v rex.View, last int) error {
 }
 
 // viewTask shows the view of a task, or with --open opens it in a pane of Rex.
-func viewTask(c *client, a *args) error {
+func viewTask(c *client, a *args) error { return viewOfTask(c, a, rex.Task, true) }
+
+// viewOutput shows the view of what a task prints, or with --open opens it in
+// a pane of Rex. It has no rows: "task output" gives the bytes to a program.
+func viewOutput(c *client, a *args) error { return viewOfTask(c, a, rex.Output, false) }
+
+// viewOfTask shows the view of the kind, which is about one task. rows says
+// that the view has rows for --json.
+func viewOfTask(c *client, a *args, kind string, rows bool) error {
 	_, body, err := taskRef(c.cmd, a)
 	if err != nil {
 		return err
 	}
-	p, err := viewWhere(c, a, true)
+	p, err := viewWhere(c, a, rows)
 	if err != nil {
 		return err
 	}
@@ -363,7 +404,7 @@ func viewTask(c *client, a *args) error {
 	if _, err := c.call(taskService, "Show", in, &t); err != nil {
 		return c.noTask(err, body)
 	}
-	return showView(c, rex.View{Kind: rex.Task, ID: t.ID}, p)
+	return showView(c, rex.View{Kind: kind, ID: t.ID}, p)
 }
 
 // viewRealm shows the view of a realm, or with no REALM on the host's socket

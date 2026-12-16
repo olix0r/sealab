@@ -86,6 +86,8 @@ type traceView struct {
 	enterWhat string
 	openWhat  string
 	bars      bool
+	// ownTask is the id of the task that a view of a task shows, or empty.
+	ownTask string
 	// kind is the view, and word its name in the line of status.
 	kind viewKind
 	word string
@@ -606,7 +608,7 @@ func (tv *traceView) fillStatus() {
 	if tv.leave != nil {
 		esc = "Esc back"
 	}
-	parts = append(parts, "q quits, Right unfolds, Left folds, Enter "+tv.enterWhat+", o "+tv.openWhat+", "+esc)
+	parts = append(parts, "q quits, Right unfolds, Left folds, Enter "+tv.enterWhat+", o "+tv.openWhat+", p output, "+esc)
 	if tv.statusMore != nil {
 		parts = append(parts, tv.statusMore()...)
 	}
@@ -645,6 +647,8 @@ func (tv *traceView) key(ev *tcell.EventKey) *tcell.EventKey {
 		tv.openTask()
 	case ev.Key() == tcell.KeyRune && (ev.Rune() == 'o' || ev.Rune() == 't' && tv.kind != traceKind):
 		tv.openTrace()
+	case ev.Key() == tcell.KeyRune && ev.Rune() == 'p':
+		tv.openOutput()
 	case ev.Key() == tcell.KeyRight:
 		tv.unfoldPicked()
 	case ev.Key() == tcell.KeyLeft:
@@ -759,6 +763,24 @@ func (tv *traceView) openTask() {
 	default:
 		tv.nav.open(rex.View{Kind: rex.Task, ID: id}, tv.say)
 	}
+}
+
+// openOutput opens the output of the task in which the span of the selected
+// line ran. In the view of a task it opens the output of that task for a line
+// whose task the lists do not hold, and when there is no line.
+func (tv *traceView) openOutput() {
+	id := ""
+	if i, ok := tv.current(); ok {
+		id = taskID(tv.lines[i].s)
+	}
+	if !tv.known[id] {
+		id = tv.ownTask
+	}
+	if id == "" {
+		tv.say("the lists do not hold the task of this line: p opens no output")
+		return
+	}
+	tv.nav.open(rex.View{Kind: rex.Output, ID: id}, tv.say)
 }
 
 // openTrace opens the trace of the selected line at its span, in a new pane

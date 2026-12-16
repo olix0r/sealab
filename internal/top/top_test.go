@@ -71,9 +71,15 @@ type host struct {
 	// byPath holds the lines that a Follow of a path gives first, and then
 	// the call lives until the caller ends it.
 	byPath map[string][]string
+	// output, when set, answers Output of a task. It runs without mu.
+	output http.HandlerFunc
 }
 
 func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/sealab.task/Output" && h.output != nil {
+		h.output(w, r)
+		return
+	}
 	body, _ := io.ReadAll(r.Body)
 	h.mu.Lock()
 	defer h.mu.Unlock()

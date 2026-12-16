@@ -295,3 +295,15 @@ func TestOpenGivesRexTheTopOfARealm(t *testing.T) {
 		t.Errorf("rex got %d calls for ids that are no ids", got-n)
 	}
 }
+
+// The output of a task opens as "view output ID", with the id in its label.
+func TestOpenGivesRexTheViewOfAnOutput(t *testing.T) {
+	r, s := newRex(t, "")
+	if _, err := r.Open(context.Background(), "below", "", View{Kind: Output, ID: "6f9yphxl"}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"split", "-s", block, "-b", block, "--split=below", "--focus=false", "--json", "--label", "output 6f9yphxl", "--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "output", "6f9yphxl"}
+	if got := s.Calls(); !reflect.DeepEqual(got, [][]string{want}) {
+		t.Errorf("rex got\n%q\nwant\n%q", got, want)
+	}
+}
