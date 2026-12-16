@@ -33,6 +33,10 @@ func colorFault(sim tcell.SimulationScreen, selected string) string {
 			}
 			reversed = reversed || attr&tcell.AttrReverse != 0
 		}
+		if y == h-1 {
+			// The keys of the bar are reversed.
+			continue
+		}
 		holds := strings.Contains(line.String(), selected)
 		found = found || holds
 		if reversed != holds {
@@ -70,7 +74,7 @@ func TestTheViewsHaveTheTerminalsOwnColors(t *testing.T) {
 	wantOwnColors(t, sim, "tttt0001 lead")
 	key(sim, tcell.KeyEscape, 0)
 	rune_(sim, 'o')
-	wait(t, sim, "sealab view task")
+	wait(t, sim, "⏎ Span  t Trace")
 	wait(t, sim, "claude_code.tool")
 	wantOwnColors(t, sim, "claude_code.tool")
 }

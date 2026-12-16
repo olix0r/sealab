@@ -81,7 +81,7 @@ func TestTopKeepsItsLastPictureWhenTheRealmIsRemoved(t *testing.T) {
 	h.realms = `{"realms":[{"id":"rrrr0003","name":"idle"}]}`
 	h.tasks = `{"tasks":[]}`
 	h.mu.Unlock()
-	wait(t, sim, "the realm is removed")
+	wantBar(t, sim, 140, topKeysText, "removed")
 	wait(t, sim, "tttt0001 lead")
 	wait(t, sim, "team ")
 }
@@ -100,7 +100,7 @@ func TestTheTreeInSmallPanes(t *testing.T) {
 		for _, realm := range []string{"", "rrrr0001"} {
 			sim, _ := sizedTop(t, serveHost(t, scopedHost()), size[0], size[1], realm)
 			wait(t, sim, "NAME")
-			wait(t, sim, "sealab top")
+			wait(t, sim, "q Quit")
 			if realm == "" {
 				wait(t, sim, "TOTAL")
 			} else {

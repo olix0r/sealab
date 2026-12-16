@@ -381,17 +381,17 @@ func TestARexThatDoesNotEndLeavesTheViewAlive(t *testing.T) {
 	}
 }
 
-// The status has what went wrong first of all, and then the keys, short
-// enough that each of them shows in 100 columns, and then the rest.
-func TestTheStatusHasTheKeysFirstAndShort(t *testing.T) {
+// Each key shows in 100 columns, and a read that fails takes the whole line.
+func TestTheStatusHasTheKeysAndAFailedReadTakesTheLine(t *testing.T) {
 	h := teamHost()
 	sim := sized(t, serveHost(t, h), 100, 30)
-	wait(t, sim, "sealab top", "q quits", "Right/Left fold", "Enter opens", "t trace", "p output", "/ filters", "e ended", "Esc clears")
+	wait(t, sim, topKeysText)
 	h.mu.Lock()
 	h.failList = true
 	h.mu.Unlock()
-	line := wait(t, sim, "the last read failed")
-	if !strings.Contains(line, "sealab top  the last read failed") {
-		t.Errorf("what went wrong does not come first: %q", line)
-	}
+	wantTaken(t, sim, "read failed: /sealab.realm/List answers 503 unavailable: the Runner does not answer")
+	h.mu.Lock()
+	h.failList = false
+	h.mu.Unlock()
+	wait(t, sim, topKeysText)
 }

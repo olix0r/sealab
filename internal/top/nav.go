@@ -21,6 +21,9 @@ type frame struct {
 	// key acts on the keys that hold for the whole screen, and passes the
 	// others on.
 	key func(*tcell.EventKey) *tcell.EventKey
+	// hush, when it is not nil, clears the answer to a key that did nothing:
+	// it runs at each key and click, before the view acts on it.
+	hush func()
 	// layout, when it is not nil, sizes the view for a screen of height rows
 	// before each draw.
 	layout func(height int)
@@ -72,6 +75,7 @@ func (n *nav) start(f *frame) {
 	n.frames = []*frame{f}
 	n.app.SetRoot(f.root, true).SetFocus(f.focus())
 	n.app.SetInputCapture(n.key)
+	n.app.SetMouseCapture(n.mouse)
 	n.app.SetBeforeDrawFunc(func(screen tcell.Screen) bool {
 		if f := n.frames[len(n.frames)-1]; f.layout != nil {
 			_, h := screen.Size()
@@ -82,7 +86,23 @@ func (n *nav) start(f *frame) {
 }
 
 func (n *nav) key(ev *tcell.EventKey) *tcell.EventKey {
-	return n.frames[len(n.frames)-1].key(ev)
+	f := n.frames[len(n.frames)-1]
+	if f.hush != nil {
+		f.hush()
+	}
+	return f.key(ev)
+}
+
+// mouse clears the answer of the view that has the screen at a click, and
+// passes the event on.
+func (n *nav) mouse(ev *tcell.EventMouse, action tview.MouseAction) (*tcell.EventMouse, tview.MouseAction) {
+	switch action {
+	case tview.MouseLeftDown, tview.MouseLeftClick, tview.MouseLeftDoubleClick:
+		if f := n.frames[len(n.frames)-1]; f.hush != nil {
+			f.hush()
+		}
+	}
+	return ev, action
 }
 
 // queue runs f on the application's goroutine and draws.
@@ -179,9 +199,7 @@ func (n *nav) loop(jobs <-chan job) {
 			n.queue(func() {
 				if err != nil {
 					j.say(err.Error())
-					return
 				}
-				j.say("")
 			})
 		}
 	}

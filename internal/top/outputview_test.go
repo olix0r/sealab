@@ -159,7 +159,7 @@ func TestTheOutputOfAnEndedTaskShowsFromItsTop(t *testing.T) {
 	sim, done := viewScreen(t, serveHost(t, p.hostOf()), outputTarget)
 	wait(t, sim, "line-000.")
 	wait(t, sim, "output  lead  team")
-	wait(t, sim, "sealab view output", "exited 3 after 30m16s", "q quits", "l shows the log", "Esc ends")
+	wantBar(t, sim, 140, outputKeysText, "exited 3  30m16s")
 	if n := len(p.callsOf("stderr")); n != 0 {
 		t.Errorf("the view read the log %d times before l", n)
 	}
@@ -168,7 +168,7 @@ func TestTheOutputOfAnEndedTaskShowsFromItsTop(t *testing.T) {
 	rune_(sim, 'l')
 	wait(t, sim, "a log line")
 	wait(t, sim, "log  lead  team")
-	wait(t, sim, "l shows the output")
+	wantBar(t, sim, 140, "q Quit  ↑↓ Scroll  l Output", "exited 3  30m16s")
 	leaves(t, sim, "line-001.")
 	rune_(sim, 'l')
 	wait(t, sim, "line-001.")
@@ -189,7 +189,7 @@ func TestAReportThatComesAtTheEndShowsFromItsTop(t *testing.T) {
 	p := newPrinter("", "")
 	sim, _ := viewScreen(t, serveHost(t, p.hostOf()), outputTarget)
 	wait(t, sim, "(nothing printed yet; l shows the log)")
-	wait(t, sim, "sealab view output", "running")
+	wait(t, sim, "↑↓ Scroll", "running")
 	p.set(func() { p.bytes["stdout"] = numbered(0, 100); p.end = true })
 	wait(t, sim, "line-000.")
 	leaves(t, sim, "nothing printed yet")
@@ -308,7 +308,10 @@ func TestAFailedReadOfTheOutputShowsAndHeals(t *testing.T) {
 	p := newPrinter("one\n", "")
 	p.fail = 5
 	sim, _ := viewScreen(t, serveHost(t, p.hostOf()), outputTarget)
-	wait(t, sim, "sealab view output  the last read of the output failed", "the Runner does not answer")
+	wait(t, sim, "read failed: the output: ")
+	if row := lastRow(sim); strings.Contains(row, "Quit") {
+		t.Errorf("a failed read does not take the line: %q", row)
+	}
 	wait(t, sim, "║one")
 	leaves(t, sim, "failed")
 }
@@ -318,12 +321,12 @@ func TestTheOutputSaysThatItIsCutAndThatTheTaskIsRemoved(t *testing.T) {
 	p := newPrinter("one\n", "")
 	p.end, p.dropped = true, 77
 	sim, _ := viewScreen(t, serveHost(t, p.hostOf()), outputTarget)
-	wait(t, sim, "cut: the Runner dropped the last 77 bytes")
+	wantBar(t, sim, 140, outputKeysText, "cut by the Runner")
 	p = newPrinter("one\n", "")
 	sim, _ = viewScreen(t, serveHost(t, p.hostOf()), outputTarget)
 	wait(t, sim, "║one")
 	p.set(func() { p.gone = true; p.cut++ })
-	wait(t, sim, "sealab view output  the task is removed")
+	wantBar(t, sim, 140, outputKeysText, "removed")
 	wait(t, sim, "║one")
 	p = newPrinter("", "")
 	p.gone = true
@@ -398,7 +401,7 @@ func TestPOpensTheOutputOfTheTask(t *testing.T) {
 		t.Run(v.Kind, func(t *testing.T) {
 			sim, s, socket := withRex(t, traces(), v)
 			wait(t, sim, shows)
-			wait(t, sim, "p output")
+			wait(t, sim, "p Output")
 			rune_(sim, 'p')
 			callsAre(t, s, openView(socket, "below", ownBlock, target("tttt0001")))
 		})
@@ -407,7 +410,7 @@ func TestPOpensTheOutputOfTheTask(t *testing.T) {
 		h := traces()
 		h.read = ""
 		sim, s, socket := withRex(t, h, rex.View{Kind: rex.Task, ID: "tttt0001"})
-		wait(t, sim, "sealab view task")
+		wait(t, sim, "⏎ Span  t Trace")
 		rune_(sim, 'p')
 		callsAre(t, s, openView(socket, "below", ownBlock, target("tttt0001")))
 	})
@@ -441,7 +444,7 @@ func TestPWithNoRexOpensTheOutputInPlaceOfTheTree(t *testing.T) {
 	clickOn(t, sim, "tttt0001 lead")
 	rune_(sim, 'p')
 	wait(t, sim, "the report")
-	wait(t, sim, "Esc back")
+	wait(t, sim, "q Quit  Esc Back  ↑↓ Scroll")
 	key(sim, tcell.KeyEscape, 0)
 	wait(t, sim, "realms and tasks")
 	selected(t, sim, "tttt0001 lead")

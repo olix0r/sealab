@@ -98,21 +98,20 @@ func TestEShowsAndHidesTheEndedTasks(t *testing.T) {
 	t.Cleanup(func() { pollEvery = old })
 	sim, _ := screen(t, serveHost(t, endedHost()))
 	wait(t, sim, "tttt0001 lead")
-	wait(t, sim, "2 ended, e shows them")
+	wait(t, sim, "2 ended")
 	waitFor(t, "no line of the ended task", func() bool { return !strings.Contains(strings.Join(text(sim), "\n"), "tttt0002") })
 	key(sim, tcell.KeyRune, 'e')
 	wait(t, sim, "tttt0002", "exited")
 	wait(t, sim, "tttt0004", "exited")
-	wait(t, sim, "e hides the ended")
 	key(sim, tcell.KeyRune, 'e')
-	wait(t, sim, "2 ended, e shows them")
+	wait(t, sim, "2 ended")
 	waitFor(t, "no line of the ended task", func() bool { return !strings.Contains(strings.Join(text(sim), "\n"), "tttt0002") })
 }
 
 // A filter that names a hidden task shows it, with no count of the hidden.
 func TestAFilterSearchesTheHiddenTasks(t *testing.T) {
 	sim, _ := screen(t, serveHost(t, endedHost()))
-	wait(t, sim, "2 ended, e shows them")
+	wait(t, sim, "2 ended")
 	key(sim, tcell.KeyRune, '/')
 	for _, r := range "exited" {
 		key(sim, tcell.KeyRune, r)
@@ -121,7 +120,7 @@ func TestAFilterSearchesTheHiddenTasks(t *testing.T) {
 	wait(t, sim, "filter exited")
 	wait(t, sim, "tttt0002", "exited")
 	wait(t, sim, "tttt0004", "exited")
-	if all := strings.Join(text(sim), "\n"); strings.Contains(all, "ended, e shows") {
+	if all := strings.Join(text(sim), "\n"); strings.Contains(all, "2 ended") {
 		t.Errorf("the status counts the hidden under a filter:\n%s", all)
 	}
 }
@@ -129,13 +128,13 @@ func TestAFilterSearchesTheHiddenTasks(t *testing.T) {
 // An e in the input of the filter is a letter.
 func TestAnEInTheFilterIsText(t *testing.T) {
 	sim, _ := screen(t, serveHost(t, endedHost()))
-	wait(t, sim, "2 ended, e shows them")
+	wait(t, sim, "2 ended")
 	key(sim, tcell.KeyRune, '/')
 	key(sim, tcell.KeyRune, 'e')
 	wait(t, sim, "filter: e")
 	key(sim, tcell.KeyEnter, 0)
 	wait(t, sim, "filter e")
-	if all := strings.Join(text(sim), "\n"); strings.Contains(all, "e hides the ended") {
+	if all := strings.Join(text(sim), "\n"); strings.Contains(all, "2 ended") {
 		t.Errorf("the e toggled the hiding:\n%s", all)
 	}
 }

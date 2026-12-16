@@ -58,7 +58,7 @@ func TestATableWithNoLineTakesEachKey(t *testing.T) {
 	})
 	t.Run("the tree before a read", func(t *testing.T) {
 		sim, done := screen(t, serveHost(t, &host{failList: true}))
-		wait(t, sim, "the last read failed")
+		wait(t, sim, "read failed: ")
 		for _, m := range moves {
 			key(sim, m.k, m.r)
 		}

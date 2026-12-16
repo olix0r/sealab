@@ -90,7 +90,7 @@ func newObjTree(tv *traceView, sub subject) {
 	tv.tree.SetTitle(" spans ")
 	switch sub.word() {
 	case rex.Task:
-		tv.kind, tv.word, tv.openWhat = taskKind, "view task", "opens trace"
+		tv.kind = taskKind
 		id := sub.(*taskSubject).id
 		tv.ownTask = id
 		tv.plan = func(snap *snapshot) (string, []string, error) { return tv.taskPlan(id, snap) }
@@ -99,12 +99,12 @@ func newObjTree(tv *traceView, sub subject) {
 		tv.hides = func(s *tspan) bool { return s.isLife() && tv.path != "" && s.key.path == tv.path }
 		tv.more = func() bool { return tv.anyOpen() || tv.path != "" && !tv.taskEnded(tv.path) }
 	default:
-		tv.kind, tv.word, tv.enterWhat, tv.openWhat = realmKind, "view realm", "opens task", "opens trace"
+		tv.kind = realmKind
 		tv.rs = newRealmState(sub.(lined))
 		tv.noPoll = true
 		tv.accept = func(string) bool { return true }
 		tv.onTick = tv.realmTick
-		tv.statusMore = tv.realmStatus
+		tv.realmFact = tv.realmStatus
 	}
 	tv.fillStatus()
 }
@@ -139,7 +139,7 @@ func (tv *traceView) taskPlan(id string, snap *snapshot) (string, []string, erro
 	tv.lastPath = path
 	if path == "" {
 		// Trace with no path reads the caller's own spans at a task's socket.
-		return "", nil, errors.New("no spans: " + why)
+		return "", nil, noPathError("no spans: " + why)
 	}
 	return path, ids, nil
 }
@@ -173,21 +173,23 @@ func (tv *traceView) listed(snap *snapshot) {
 	tv.reader = snap.reader
 	rs.listed = true
 	line, ok := rs.sub.line(snap)
+	tv.listErr = ""
 	switch {
 	case !ok:
-		tv.say("the lists do not hold this " + rs.sub.word())
+		tv.lack = "removed"
 	case snap.reader == "":
-		tv.say("no spans: no read service answers at this socket")
+		tv.lack = "no read service"
 	case line.path == "":
-		tv.say("no spans: " + line.noPath)
+		tv.lack = line.noPath
 	default:
-		tv.say("")
+		tv.lack = ""
 		rs.path = line.path
 		if !rs.following {
 			rs.following = true
 			go tv.runDiscover(rs.path, snap.reader)
 		}
 	}
+	tv.fillStatus()
 	if rs.path != "" {
 		traces := map[string]string{}
 		for _, t := range snap.tasks {
@@ -510,18 +512,18 @@ func (tv *traceView) settle() {
 	}
 }
 
-// realmStatus says how many traces the view holds.
-func (tv *traceView) realmStatus() []string {
+// realmStatus says how many traces the view cut and how many it holds.
+func (tv *traceView) realmStatus() (cut, count string) {
 	rs := tv.rs
-	if len(rs.evicted) > 0 {
-		return []string{fmt.Sprintf("the newest %d of %d traces", len(rs.entries), len(rs.entries)+len(rs.evicted))}
+	switch n := len(rs.entries); {
+	case len(rs.evicted) > 0:
+		return fmt.Sprintf("newest %d of %d traces", n, n+len(rs.evicted)), ""
+	case n == 1:
+		return "", "1 trace"
+	case n > 0:
+		return "", fmt.Sprintf("%d traces", n)
 	}
-	if n := len(rs.entries); n == 1 {
-		return []string{"1 trace"}
-	} else if n > 0 {
-		return []string{fmt.Sprintf("%d traces", n)}
-	}
-	return nil
+	return "", ""
 }
 
 // followOn follows the traces of path until ctx ends. A Follow that ends

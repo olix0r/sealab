@@ -52,7 +52,7 @@ func TestTWithNoRexOpensTheTraceInPlaceOfTheTree(t *testing.T) {
 	sim, _ := screen(t, serveHost(t, tracedHost()))
 	clickOn(t, sim, "tttt0001 lead")
 	rune_(sim, 't')
-	wait(t, sim, "sealab view trace")
+	wait(t, sim, "⏎ Span  o Task")
 	key(sim, tcell.KeyEscape, 0)
 	wait(t, sim, "realms and tasks")
 	selected(t, sim, "tttt0001 lead")
@@ -70,7 +70,7 @@ func TestTOnALineWithNoTraceSaysWhy(t *testing.T) {
 	} {
 		clickOn(t, sim, c.line)
 		rune_(sim, 't')
-		wait(t, sim, "sealab top", c.why)
+		wait(t, sim, c.why)
 	}
 	if n := len(s.Calls()); n != 0 {
 		t.Errorf("rex got %d calls", n)
@@ -85,5 +85,5 @@ func TestTAtATasksSocketOpensNoTraceOfAnotherTask(t *testing.T) {
 	sim, _ := screen(t, serveHost(t, h))
 	clickOn(t, sim, "tttt0001 lead")
 	rune_(sim, 't')
-	wait(t, sim, "sealab top", noPathInTask)
+	wait(t, sim, noPathInTask)
 }

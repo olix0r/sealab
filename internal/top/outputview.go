@@ -1,6 +1,7 @@
 package top
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -40,7 +41,7 @@ type outputView struct {
 	leave func()
 
 	pages  *tview.Pages
-	status *tview.TextView
+	status *statusBar
 	root   *tview.Flex
 
 	// The fields below are read and written on the application's goroutine
@@ -104,7 +105,7 @@ func newOutputView(ctx context.Context, app *tview.Application, c *client, id st
 	// A log is read at its end.
 	ov.log.text.ScrollToEnd()
 	ov.pages = tview.NewPages().AddPage("stdout", ov.out.text, true, true).AddPage("stderr", ov.log.text, true, false)
-	ov.status = tview.NewTextView().SetDynamicColors(false).SetRegions(false).SetWrap(false)
+	ov.status = newStatusBar()
 	ov.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(ov.pages, 0, 1, true).AddItem(ov.status, 1, 0, false)
 	ov.fill()
 	return ov
@@ -309,8 +310,7 @@ func (ov *outputView) show(p *printed) {
 }
 
 // fill writes the titles, what stands in the place of no text, and the line
-// of status: what went wrong first, then the state of the task, then the
-// keys, and the socket last.
+// of status: the keys and the state of the task, or what went wrong.
 func (ov *outputView) fill() {
 	name := ov.id
 	if t := ov.task; t != nil {
@@ -321,11 +321,10 @@ func (ov *outputView) fill() {
 			name += "  " + cell(t.Realm, maxTitle)
 		}
 	}
-	var errs []string
 	for _, p := range []*printed{ov.out, ov.log} {
 		p.text.SetTitle(" " + p.title + "  " + name + " ")
 		p.mu.Lock()
-		ended, err := p.ended, p.err
+		ended := p.ended
 		p.mu.Unlock()
 		if !p.filled {
 			empty := "nothing printed yet"
@@ -342,33 +341,30 @@ func (ov *outputView) fill() {
 			}
 			p.text.SetText("(" + empty + ")")
 		}
-		if err != "" {
-			errs = append(errs, "the last read of the "+p.title+" failed: "+err)
+	}
+	failed := ov.err
+	for _, p := range []*printed{ov.out, ov.log} {
+		p.mu.Lock()
+		if p.err != "" {
+			failed = cmp.Or(failed, "the "+p.title+": "+p.err)
 		}
+		p.mu.Unlock()
 	}
-	var parts []string
-	if ov.removed {
-		parts = append(parts, "the task is removed: the view keeps what it has")
-	}
-	if ov.err != "" {
-		parts = append(parts, "the last read failed: "+ov.err)
-	}
-	parts = append(parts, errs...)
+	fact := ""
 	if t := ov.task; t != nil {
-		if t.OutputDropped > 0 {
-			parts = append(parts, fmt.Sprintf("cut: the Runner dropped the last %d bytes", t.OutputDropped))
-		}
-		parts = append(parts, t.ending())
+		fact = t.ending()
 	}
-	other, esc := ov.log, "Esc ends"
+	switch {
+	case ov.removed:
+		fact = "removed"
+	case ov.task != nil && ov.task.OutputDropped > 0:
+		fact = "cut by the Runner"
+	}
+	other := ov.log
 	if ov.at == ov.log {
 		other = ov.out
 	}
-	if ov.leave != nil {
-		esc = "Esc back"
-	}
-	parts = append(parts, "q quits, arrows scroll, l shows the "+other.title+", "+esc, ov.c.socket)
-	ov.status.SetText(cell("sealab view output  "+strings.Join(parts, "  ·  "), 1024))
+	ov.status.set(outputKeys(ov.leave != nil, other.title), fact, takesOf("", failed))
 }
 
 // ending says how the task stands: its state, and for a task that has ended
@@ -382,7 +378,7 @@ func (t *taskShow) ending() string {
 		s += " " + strconv.Itoa(*t.ExitCode)
 	}
 	if !t.StartedAt.IsZero() && t.EndedAt.After(t.StartedAt) {
-		s += " after " + t.EndedAt.Sub(t.StartedAt).Round(time.Second).String()
+		s += "  " + t.EndedAt.Sub(t.StartedAt).Round(time.Second).String()
 	}
 	return s
 }

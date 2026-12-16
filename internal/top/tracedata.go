@@ -82,6 +82,10 @@ type traceData struct {
 	count int
 	cut   bool
 	err   string
+	// noReader says that no read service answers at the socket.
+	noReader bool
+	// noPath says why the plan has no path to read, or is empty.
+	noPath string
 	// attrs holds what the exports said of the spans, missing the spans of
 	// a task that ended and whose exports have none, and follows the calls
 	// of Follow by the path of the task.
@@ -92,6 +96,15 @@ type traceData struct {
 	sem       chan struct{}
 	dirty     atomic.Bool
 }
+
+// noPathError is the failure of a plan that has no path to read. It is a
+// state that lasts, and shows as the fact of the line of status.
+type noPathError string
+
+func (e noPathError) Error() string { return string(e) }
+
+// errNoReader is the failure of a read at a socket with no read service.
+var errNoReader = errors.New("no read service answers at the socket")
 
 func newTraceData(ctx context.Context, app *tview.Application, c *client, id string) *traceData {
 	ctx, cancel := context.WithCancel(ctx)
@@ -112,8 +125,17 @@ func (d *traceData) start() {
 // take takes a read, and says whether it gave a tree and whether that is the
 // first. A read that failed keeps what the view showed, and says the error.
 func (d *traceData) take(r traceRead) (first, ok bool) {
+	d.noReader = errors.Is(r.err, errNoReader)
+	var np noPathError
+	d.noPath = ""
+	if errors.As(r.err, &np) {
+		d.noPath = string(np)
+	}
 	if r.err != nil {
-		d.err = r.err.Error()
+		d.err = ""
+		if !d.noReader && d.noPath == "" {
+			d.err = r.err.Error()
+		}
 		return false, false
 	}
 	d.err = ""
@@ -214,7 +236,7 @@ func (d *traceData) readOnce() traceRead {
 		return r
 	}
 	if r.snap.reader == "" {
-		r.err = errors.New("no service of the protocol " + readapi.Protocol + " answers at " + d.c.socket)
+		r.err = errNoReader
 		return r
 	}
 	path, ids := "", []string{d.id}

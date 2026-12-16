@@ -141,7 +141,7 @@ func TestAViewDoesNotOpenATraceThatAPersonFolded(t *testing.T) {
 	selected(t, sim, "driver-earlyanswer")
 	key(sim, tcell.KeyLeft, 0)
 	wait(t, sim, "driver-earlyanswer", "+12")
-	wait(t, sim, "the last read failed")
+	wait(t, sim, "read failed: ")
 	h.mu.Lock()
 	h.failTraces = nil
 	h.mu.Unlock()
@@ -246,7 +246,7 @@ func TestTheViewOfTheHostHoldsTheNewest200Traces(t *testing.T) {
 	h := realmHost(traces, lines...)
 	sim := hostScreen(t, h, 140, 30)
 	wait(t, sim, "job-200")
-	wait(t, sim, "the newest 200 of 201 traces")
+	wait(t, sim, "newest 200 of 201 traces")
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, in := range h.traced {
@@ -326,7 +326,7 @@ func TestEnterInTheViewOfTheHostOpensTheTaskAndOTheTrace(t *testing.T) {
 	sim, s, socket := withRex(t, h, rex.View{Kind: rex.Host})
 	wait(t, sim, "job-0")
 	wait(t, sim, "driver-earlyanswer", "+12")
-	wait(t, sim, "Enter opens task, o opens trace")
+	wait(t, sim, realmKeysText)
 	clickOn(t, sim, "driver-earlyanswer")
 	selected(t, sim, "driver-earlyanswer")
 	key(sim, tcell.KeyEnter, 0)
@@ -383,7 +383,7 @@ func TestTheViewsOfATaskAndOfARealmInSmallPanes(t *testing.T) {
 		h.tasks = strings.Replace(fourTasks, `"id":"tttt0001"`, `"id":"tttt0001","trace_id":"`+traceA+`"`, 1)
 		for _, v := range []rex.View{{Kind: rex.Task, ID: "tttt0001"}, {Kind: rex.Host}, {Kind: rex.Realm, ID: "rrrr0001"}} {
 			sim, _ := sizedView(t, serveHost(t, h), v, size[0], size[1])
-			wait(t, sim, "sealab view "+map[string]string{rex.Task: "task", rex.Host: "realm", rex.Realm: "realm"}[v.Kind])
+			wait(t, sim, "q Quit")
 			wait(t, sim, map[string]string{rex.Task: "tool", rex.Host: "lead", rex.Realm: "lead"}[v.Kind])
 			for _, l := range text(sim) {
 				if w := len([]rune(l)); w > size[0] {
@@ -403,7 +403,8 @@ func TestTheViewOfAnotherTaskAtATasksSocketReadsNoTrace(t *testing.T) {
 	h.tasks = strings.Replace(fourTasks, `"id":"tttt0001"`, `"id":"tttt0001","trace_id":"`+traceA+`"`, 1)
 	h.self = "tttt0003"
 	sim, _ := taskScreen(t, serveHost(t, h), "tttt0001")
-	wait(t, sim, "no spans: the read service gives a task its own calls and spans alone")
+	wait(t, sim, "the read service gives a task its own calls and spans alone")
+	wantBar(t, sim, 140, taskKeysText, "no spans: the read service gives a task its own calls and spans alone")
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.traced) != 0 {
@@ -418,9 +419,9 @@ func TestTheFollowOfTheExportsOfARealmSaysItsOwnEnd(t *testing.T) {
 	h := tracesHost(traces)
 	h.realms = `{"realms":[{"id":"r","name":"team"}]}`
 	sim := hostScreen(t, h, 140, 30)
-	wait(t, sim, "sealab view realm")
+	wait(t, sim, "⏎ Task  t Trace")
 	close(h.feed)
-	wait(t, sim, "the Follow of the exports of this path ended; it starts again in 1s")
+	wait(t, sim, "Follow starts again")
 	for _, l := range text(sim) {
 		if strings.Contains(l, "stream of the attributes") {
 			t.Errorf("a line of status names the attributes: %q", l)
@@ -435,13 +436,13 @@ func TestATraceWhoseReadFailedIsReadAgain(t *testing.T) {
 	h := realmHost(traces, lines...)
 	h.failTrace = true
 	sim := hostScreen(t, h, 140, 30)
-	wait(t, sim, "the last read failed")
+	wait(t, sim, "read failed: ")
 	h.mu.Lock()
 	h.failTrace = false
 	h.mu.Unlock()
 	wait(t, sim, "job-0")
 	wait(t, sim, "job-1")
-	screenLacks(t, sim, "the last read failed")
+	screenLacks(t, sim, "read failed: ")
 }
 
 // A trace that runs stays in the view when 200 newer ones come: it says what
@@ -457,7 +458,7 @@ func TestATraceThatRunsStaysAmong200NewerOnes(t *testing.T) {
 	for _, l := range lines[2:] {
 		h.feed <- l
 	}
-	wait(t, sim, "the newest 200 of 202 traces")
+	wait(t, sim, "newest 200 of 202 traces")
 	wait(t, sim, "job-201")
 	key(sim, tcell.KeyHome, 0)
 	wait(t, sim, "job-0", "open")

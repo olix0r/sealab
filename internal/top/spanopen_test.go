@@ -202,7 +202,7 @@ func TestWithNoRexEscFromASpanGivesTheTreeBackAsItWas(t *testing.T) {
 	wait(t, sim, "span turn", "of")
 	key(sim, tcell.KeyRight, 0)
 	key(sim, tcell.KeyEscape, 0)
-	wait(t, sim, "sealab view trace")
+	wait(t, sim, "⏎ Span  o Task")
 	if got := text(sim); !reflect.DeepEqual(got, before) {
 		t.Errorf("the tree is not as it was:\n%s\nbefore:\n%s", strings.Join(got, "\n"), strings.Join(before, "\n"))
 	}
@@ -236,7 +236,7 @@ func TestASpanWithNoIdOfTheFormOpensNoView(t *testing.T) {
 	sim, _ := traceScreen(t, socket, 140, 30, "", WithRex(stubRex(t, s, socket)))
 	wait(t, sim, "driver-earlyanswer")
 	key(sim, tcell.KeyEnter, 0)
-	wait(t, sim, "Enter opens no span")
+	wantTaken(t, sim, "this span has no id of 16 hexadecimal digits: Enter opens no span")
 	if n := len(s.Calls()); n != 0 {
 		t.Errorf("rex got %d calls", n)
 	}
@@ -279,19 +279,19 @@ func TestEscInATreeFoldsAndGoesUp(t *testing.T) {
 	}
 }
 
-// With no view before it, the line of status names Esc with what it does, and
-// the same holds for the views of a task and of a realm.
-func TestTheStatusNamesEscWithWhatItDoes(t *testing.T) {
+// With no view before it, the line of status has no Esc, for a view of a
+// trace, of a task and of a realm.
+func TestTheStatusHasNoEscWithNoViewBefore(t *testing.T) {
 	h := traceHost(driverTrace())
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "sealab view trace", "Esc folds")
-	screenLacks(t, sim, "Esc back")
+	wait(t, sim, traceKeysText)
+	screenLacks(t, sim, "Esc")
 	th := teamHost()
 	th.show = running
 	sim, _ = viewScreen(t, serveHost(t, th), rex.View{Kind: rex.Task, ID: "tttt0004"})
-	wait(t, sim, "sealab view task", "Esc folds")
-	screenLacks(t, sim, "Esc back")
+	wait(t, sim, taskKeysText)
+	screenLacks(t, sim, "Esc")
 	sim, _ = viewScreen(t, serveHost(t, teamHost()), rex.View{Kind: rex.Host})
-	wait(t, sim, "sealab view realm", "Esc folds")
-	screenLacks(t, sim, "Esc back")
+	wait(t, sim, realmKeysText)
+	screenLacks(t, sim, "Esc")
 }

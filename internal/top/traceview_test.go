@@ -210,7 +210,7 @@ func TestATraceOfMoreThanTheBoundSaysSo(t *testing.T) {
 	}
 	h := traceHost(spans)
 	sim, _ := traceScreen(t, serveHost(t, h), 200, 30, "")
-	wait(t, sim, "10000 spans: the trace has more")
+	wait(t, sim, "first 10000 spans")
 }
 
 // An orphan stands below the life of its task. A tool that comes before its
@@ -291,7 +291,7 @@ func TestSpanStartsOnASpanDeepInAFoldedTask(t *testing.T) {
 func TestSpanThatTheTraceDoesNotHoldSaysSo(t *testing.T) {
 	h := traceHost(driverTrace())
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, sid(999))
-	wait(t, sim, "the trace holds no span "+sid(999))
+	wait(t, sim, "no span "+sid(999))
 	wait(t, sim, "driver-earlyanswer", "+2")
 }
 
@@ -333,7 +333,7 @@ func TestAPaneOf5RowsShowsALineAndTheStatus(t *testing.T) {
 	h := traceHost(driverTrace())
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 5, "")
 	wait(t, sim, "driver-earlyanswer")
-	wait(t, sim, "sealab view trace")
+	wait(t, sim, "⏎ Span  o Task")
 }
 
 // The line of a task has the label that Trace gives, else the label of the
@@ -364,5 +364,5 @@ func TestSpanOfACallThatStartedOneTaskSelectsItsTask(t *testing.T) {
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, sid(1))
 	wait(t, sim, "driver-earlyanswer")
 	selected(t, sim, "driver-earlyanswer")
-	screenLacks(t, sim, "the trace holds no span")
+	screenLacks(t, sim, "no span ")
 }

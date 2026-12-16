@@ -68,12 +68,19 @@ type traceView struct {
 	leave func()
 
 	tree   *fitTable
-	status *tview.TextView
+	status *statusBar
 	root   *tview.Flex
 
 	// The fields below are read and written on the application's goroutine
-	// alone.
-	note    string
+	// alone. note is the answer to a key that did nothing, lack says why the
+	// view has no spans, and missed that the trace lacks the span to start on.
+	note   string
+	lack   string
+	missed string
+	// listErr is why the last read of the lists failed, in a view of a realm.
+	listErr string
+	// showErr is why the last read of the subject failed.
+	showErr string
 	unfold  map[spanKey]bool
 	lines   []tline
 	picked  spanKey
@@ -81,16 +88,11 @@ type traceView struct {
 	filling bool
 	// realms holds the realm that each line shows.
 	realms []string
-	// enterWhat and openWhat say what Enter and o do, for the line of status,
-	// and bars says that a line has the bar of its time.
-	enterWhat string
-	openWhat  string
-	bars      bool
+	// bars says that a line has the bar of its time.
+	bars bool
 	// ownTask is the id of the task that a view of a task shows, or empty.
 	ownTask string
-	// kind is the view, and word its name in the line of status.
-	kind viewKind
-	word string
+	kind    viewKind
 	// follow says that the selection of the last line moves to the new last
 	// line when data comes. starting says that the view has not shown a line
 	// yet, so that a view that would start with one line unfolds it.
@@ -99,14 +101,15 @@ type traceView struct {
 	times []string
 	// rs is the state of a view of a realm.
 	rs *realmState
-	// more is what the line of status says after the keys.
-	statusMore func() []string
+	// realmFact is what a view of a realm says at the right of the line of
+	// status when nothing lasts.
+	realmFact func() (cut, count string)
 }
 
 // newTraceView makes the view of the trace that target names. It shows
 // nothing until start. Esc calls leave at the tree, when leave is not nil.
 func newTraceView(ctx context.Context, app *tview.Application, c *client, n *nav, target rex.View, leave func()) *traceView {
-	tv := &traceView{traceData: newTraceData(ctx, app, c, strings.ToLower(target.ID)), nav: n, seek: strings.ToLower(target.Span), leave: leave, unfold: map[spanKey]bool{}, enterWhat: "shows span", openWhat: "opens task", bars: true, word: "view trace"}
+	tv := &traceView{traceData: newTraceData(ctx, app, c, strings.ToLower(target.ID)), nav: n, seek: strings.ToLower(target.Span), leave: leave, unfold: map[spanKey]bool{}, bars: true}
 	tv.update, tv.redraw, tv.showStatus, tv.more = tv.take1, tv.rebuild, tv.fillStatus, tv.anyOpen
 	tv.tree = &fitTable{Table: tview.NewTable().SetSelectedStyle(selectedStyle).SetSelectable(false, false), fit: func(int) { tv.fillTree() }}
 	tv.tree.SetBorder(true).SetTitle(" trace " + tv.id + " ")
@@ -127,14 +130,14 @@ func newTraceView(ctx context.Context, app *tview.Application, c *client, n *nav
 		}
 		tv.openLine(row)
 	}
-	tv.status = tview.NewTextView().SetDynamicColors(false).SetRegions(false).SetWrap(false)
+	tv.status = newStatusBar()
 	tv.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(tv.tree, 0, 1, true).AddItem(tv.status, 1, 0, false)
 	tv.fillStatus()
 	return tv
 }
 
 func (tv *traceView) frame() *frame {
-	return &frame{root: tv.root, focus: func() tview.Primitive { return tv.tree }, key: tv.key, start: tv.traceData.start, stop: tv.cancel}
+	return &frame{root: tv.root, focus: func() tview.Primitive { return tv.tree }, key: tv.key, hush: func() { tv.say("") }, start: tv.traceData.start, stop: tv.cancel}
 }
 
 // take1 shows a read.
@@ -192,7 +195,7 @@ func (tv *traceView) seekSpan() {
 			return
 		}
 	}
-	tv.note = "the trace holds no span " + tv.seek + ": the view starts as without it"
+	tv.missed = "no span " + tv.seek
 }
 
 // reveal unfolds each line above s.
@@ -589,40 +592,43 @@ func (tv *traceView) barOf(s *tspan, w int, t0, t1 time.Time) string {
 	return strings.Repeat(" ", from) + strings.Repeat("█", to-from) + strings.Repeat(" ", w-to)
 }
 
-// fillStatus writes the line of status: what went wrong first, and the
-// socket last. The title holds the id of the trace.
+// fillStatus writes the line of status: the keys and one fact, or the text
+// that takes the line. The title holds the id of the trace.
 func (tv *traceView) fillStatus() {
-	// What went wrong first of all, then the keys, which a narrow pane cuts
-	// last, and then the counts and the socket.
-	var parts []string
-	if tv.note != "" {
-		parts = append(parts, tv.note)
-	}
-	if tv.err != "" {
-		parts = append(parts, "the last read failed: "+tv.err)
-	}
-	if tv.followErr != "" {
-		parts = append(parts, tv.followErr)
-	}
-	esc := "Esc folds"
-	if tv.leave != nil {
-		esc = "Esc back"
-	}
-	parts = append(parts, "q quits, Right unfolds, Left folds, Enter "+tv.enterWhat+", o "+tv.openWhat+", p output, "+esc)
-	if tv.statusMore != nil {
-		parts = append(parts, tv.statusMore()...)
+	tv.status.set(spansKeys(tv.kind, tv.leave != nil), tv.fact(), takesOf(tv.note, cmp.Or(tv.err, tv.listErr, tv.showErr)))
+}
+
+// fact returns the state that lasts, and else the count. Of two states the
+// first of these shows: no span to read, the traces or the spans that the
+// view cut, a Follow that starts again, a span that the trace lacks.
+func (tv *traceView) fact() string {
+	cut, count := "", ""
+	if tv.realmFact != nil {
+		cut, count = tv.realmFact()
 	}
 	switch {
-	case tv.kind == realmKind:
+	case tv.lack != "":
+		return tv.lack
+	case tv.noReader:
+		return "no read service"
+	case tv.noPath != "":
+		return tv.noPath
+	case cut != "":
+		return cut
 	case tv.cut:
-		parts = append(parts, fmt.Sprintf("%d spans: the trace has more, and the view holds the first %d", tv.count, maxTraceSpans))
+		return fmt.Sprintf("first %d spans", maxTraceSpans)
+	case tv.followErr != "":
+		return "Follow starts again"
+	case tv.missed != "":
+		return tv.missed
+	case tv.kind == realmKind:
+		return count
 	case tv.read && tv.count == 1:
-		parts = append(parts, "1 span")
+		return "1 span"
 	case tv.read:
-		parts = append(parts, fmt.Sprintf("%d spans", tv.count))
+		return fmt.Sprintf("%d spans", tv.count)
 	}
-	parts = append(parts, tv.c.socket)
-	tv.status.SetText(cell("sealab "+tv.word+"  "+strings.Join(parts, "  ·  "), 1024))
+	return ""
 }
 
 // say shows text in the line of status, or clears it when text is empty.

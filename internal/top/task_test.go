@@ -130,7 +130,7 @@ func TestTheViewOfATaskWithNoReadServiceSaysWhy(t *testing.T) {
 	h.read = ""
 	h.show = running
 	sim, _ := taskScreen(t, serveHost(t, h), "tttt0001")
-	wait(t, sim, "no service of the protocol")
+	wait(t, sim, "no read service")
 }
 
 // Enter on a line of a task takes the screen with the view of the span, with
@@ -142,10 +142,10 @@ func TestTheViewOfATaskTakesEnterEscAndQ(t *testing.T) {
 	sim, done := taskScreen(t, serveHost(t, h), "tttt0001")
 	wait(t, sim, "Bash: go vet ./...")
 	key(sim, tcell.KeyEnter, 0)
-	wait(t, sim, "sealab view span")
+	wait(t, sim, "←→ Step")
 	wait(t, sim, "span claude_code.tool")
 	key(sim, tcell.KeyEscape, 0)
-	wait(t, sim, "sealab view task")
+	wait(t, sim, "⏎ Span  t Trace")
 	wait(t, sim, "Bash: go vet ./...")
 	key(sim, tcell.KeyRune, 'q')
 	select {

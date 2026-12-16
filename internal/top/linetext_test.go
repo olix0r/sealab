@@ -183,25 +183,25 @@ func TestANarrowPaneShortensTheRealm(t *testing.T) {
 	wait(t, sim, "║removed-bot ")
 }
 
-// Each key of the line of status, with Escape, is in sight in 100 columns,
-// and what went wrong comes before them.
-func TestTheLineOfStatusHasTheKeysFirstAndShort(t *testing.T) {
+// Each key of the line of status is in sight in 100 columns, and a read that
+// failed takes the whole line.
+func TestTheLineOfStatusHasTheKeysAndAFailedReadTakesIt(t *testing.T) {
 	h := traceHost(driverTrace())
 	sim, _ := sizedView(t, serveHost(t, h), rex.View{Kind: rex.Trace, ID: traceID}, 100, 30)
-	wait(t, sim, "sealab view trace", "q quits", "Right", "Left", "Enter", "o opens", "Esc")
+	wait(t, sim, traceKeysText)
 	h2 := traceHost(driverTrace())
 	h2.failTrace = true
 	sim, _ = sizedView(t, serveHost(t, h2), rex.View{Kind: rex.Trace, ID: traceID}, 100, 30)
-	line := wait(t, sim, "the last read failed")
-	if !strings.Contains(line, "sealab view trace  the last read failed") {
-		t.Errorf("what went wrong does not come first: %q", line)
+	wait(t, sim, "read failed: ")
+	if row := lastRow(sim); strings.Contains(row, "Quit") {
+		t.Errorf("what went wrong does not take the line: %q", row)
 	}
 }
 
 func TestTheLineOfStatusOfASpanHasTheKeysIn100Columns(t *testing.T) {
 	h := traceHost(driverTrace())
 	sim, _ := sizedView(t, serveHost(t, h), rex.View{Kind: rex.Span, ID: traceID, Span: sid(4)}, 100, 30)
-	wait(t, sim, "sealab view span", "q quits", "Left", "Right", "o opens", "Esc")
+	wait(t, sim, spanKeysText)
 }
 
 // A view of a trace at 44 columns and 18 rows keeps its lines and its status.
@@ -209,7 +209,7 @@ func TestATraceAt44ColumnsAnd18Rows(t *testing.T) {
 	h := traceHost(driverTrace())
 	sim, _ := traceScreen(t, serveHost(t, h), 44, 18, "")
 	wait(t, sim, "driver", "2.0s")
-	wait(t, sim, "sealab view trace", "q quits")
+	wait(t, sim, "q Quit  ←→ Fold  ⏎ Span  o Task")
 }
 
 // The command of a tool yields its cells to the columns of the other lines:

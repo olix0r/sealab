@@ -199,7 +199,7 @@ func TestAFailedReadOfTheTraceKeepsTheTree(t *testing.T) {
 	h.mu.Lock()
 	h.failTrace = true
 	h.mu.Unlock()
-	wait(t, sim, "the last read failed")
+	wait(t, sim, "read failed: ")
 	wait(t, sim, "worker")
 }
 

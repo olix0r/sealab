@@ -93,7 +93,7 @@ func TestEscInASpanWithNoViewBeforeEndsTheProgram(t *testing.T) {
 	h := traceHost(threeTools())
 	sim, done := spanScreen(t, serveHost(t, h), 140, 30, sid(13))
 	wait(t, sim, "span tool-two")
-	wait(t, sim, "Esc ends")
+	wait(t, sim, spanKeysText)
 	key(sim, tcell.KeyEscape, 0)
 	select {
 	case err := <-done:
@@ -264,7 +264,7 @@ func TestASpanReadsWhileItsParentIsOpenAndNoMore(t *testing.T) {
 func TestASpanThatTheTraceDoesNotHoldSaysSo(t *testing.T) {
 	h := traceHost(threeTools())
 	sim, _ := spanScreen(t, serveHost(t, h), 140, 30, sid(999))
-	wait(t, sim, "the trace holds no span "+sid(999))
+	wait(t, sim, "no span "+sid(999))
 }
 
 func TestASpanInAPaneOf30ColumnsAndOf5Rows(t *testing.T) {
@@ -274,7 +274,7 @@ func TestASpanInAPaneOf30ColumnsAndOf5Rows(t *testing.T) {
 	wait(t, sim, "tool-two")
 	sim, _ = spanScreen(t, serveHost(t, h), 140, 5, sid(13))
 	wait(t, sim, "span tool-two", "2 of 3")
-	wait(t, sim, "sealab view span")
+	wait(t, sim, "←→ Step")
 }
 
 // The title cuts the name of the span as each text of a sender is cut.

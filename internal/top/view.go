@@ -1,6 +1,7 @@
 package top
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strconv"
@@ -110,7 +111,7 @@ type view struct {
 	c      *client
 	panes  *tview.Flex
 	tree   *fitTable
-	status *tview.TextView
+	status *statusBar
 	filter *tview.InputField
 	bottom *tview.Pages
 
@@ -165,7 +166,7 @@ func newView(ctx context.Context, c *client) *view {
 		}
 	})
 	v.tree.SetSelectedFunc(func(int, int) { v.openSelected(line.viewOf) })
-	v.status = tview.NewTextView().SetDynamicColors(false).SetRegions(false).SetWrap(false)
+	v.status = newStatusBar()
 	v.filter = tview.NewInputField().SetLabel("filter: ")
 	v.filter.SetDoneFunc(func(key tcell.Key) {
 		if key == tcell.KeyEnter {
@@ -181,7 +182,7 @@ func newView(ctx context.Context, c *client) *view {
 	v.bottom = tview.NewPages().AddPage("status", v.status, true, true).AddPage("filter", v.filter, true, false)
 	v.panes = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(v.tree, 0, 1, true).AddItem(v.bottom, 1, 0, false)
 	v.nav = newNav(ctx, v.app, c, nil)
-	v.nav.start(&frame{root: v.panes, focus: func() tview.Primitive { return v.tree }, key: v.key})
+	v.nav.start(&frame{root: v.panes, focus: func() tview.Primitive { return v.tree }, key: v.key, hush: func() { v.say("") }})
 	v.fillStatus()
 	return v
 }
@@ -616,40 +617,33 @@ func (v *view) unfold() {
 	}
 }
 
-// fillStatus writes the line of status: what went wrong first of all, then
-// the keys, short enough that each of them shows in 100 columns, and then the
-// filter, the count of the tasks that ended, the time of the last read and the
-// socket. A narrow terminal cuts the line at the right.
+// fillStatus writes the line of status: the keys and one fact, or the text
+// that takes the line.
 func (v *view) fillStatus() {
-	var parts []string
-	if v.note != "" {
-		parts = append(parts, v.note)
+	failed := v.err
+	if v.snap != nil && v.snap.reader != "" && v.snap.noUsage != "" {
+		failed = cmp.Or(failed, v.snap.noUsage)
 	}
-	if v.err != "" {
-		parts = append(parts, "the last read failed: "+v.err)
-	}
-	if v.gone {
-		parts = append(parts, "the realm is removed: the view keeps its last picture")
-	}
-	if v.snap != nil && v.snap.noUsage != "" {
-		parts = append(parts, v.snap.noUsage)
-	}
-	parts = append(parts, "q quits, Right/Left fold, Enter opens, t trace, p output, / filters, e ended, Esc clears")
-	if v.filterOn != "" {
-		parts = append(parts, "filter "+v.filterOn)
-	}
+	v.status.set(topKeys(v.filterOn != ""), v.fact(), takesOf(v.note, failed))
+}
+
+// fact returns the state that lasts, and else the count of the tasks that
+// ended. Of two states the first of these shows: the realm is removed, no
+// read service answers, a filter holds.
+func (v *view) fact() string {
 	switch {
+	case v.gone:
+		return "removed"
+	case v.snap != nil && v.snap.reader == "":
+		return "no read service"
 	case v.filterOn != "":
+		return "filter " + v.filterOn
 	case !v.endedShown && v.hidden > 0:
-		parts = append(parts, fmt.Sprintf("%d ended, e shows them", v.hidden))
+		return fmt.Sprintf("%d ended", v.hidden)
 	case v.endedShown && v.ended > 0:
-		parts = append(parts, "e hides the ended")
+		return fmt.Sprintf("%d ended", v.ended)
 	}
-	if v.snap != nil {
-		parts = append(parts, "read "+v.snap.at.Format("15:04:05"))
-	}
-	parts = append(parts, v.c.socket)
-	v.status.SetText(cell("sealab top  "+strings.Join(parts, "  ·  "), 1024))
+	return ""
 }
 
 // maxTreeName is the most cells of a line's name in the tree, and maxTitle

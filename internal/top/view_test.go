@@ -97,7 +97,7 @@ func TestWithNoReadServiceTheTreeStaysAndTheStatusSaysWhy(t *testing.T) {
 	h := &host{realms: twoRealms, tasks: fourTasks}
 	sim, _ := screen(t, serveHost(t, h))
 	wait(t, sim, "tttt0001 lead", "running", "16.0 MiB", "-", "-", "-")
-	wait(t, sim, "sealab top", "no usage: no service of the protocol")
+	wantBar(t, sim, 140, topKeysText, "no read service")
 }
 
 // A Usage that fails leaves the tree, and the status says the error without
@@ -118,7 +118,7 @@ func TestAReadThatFailsKeepsTheTree(t *testing.T) {
 	h.mu.Lock()
 	h.failList = true
 	h.mu.Unlock()
-	wait(t, sim, "the last read failed: /sealab.realm/List answers 503 unavailable: the Runner does not answer")
+	wait(t, sim, "read failed: /sealab.realm/List answers 503 unavailable: the Runner does not answer")
 	wait(t, sim, "tttt0001 lead")
 }
 

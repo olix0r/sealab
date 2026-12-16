@@ -451,10 +451,30 @@ A realm that does not exist is refused before the screen starts, and with `--ope
 The tree has the line of the realm in the place of `TOTAL`: first under the head, always in sight, with the sums of what is below it, with its whole name and with no fold.
 Below it is what is below the realm, at the left edge, and no line `removed`.
 Enter, `o` and a double click on it open the view of that realm.
-When the realm is removed while the view runs, the tree keeps its last picture and the line of status says so.
+When the realm is removed while the view runs, the tree keeps its last picture and the line of status says `removed`.
 The pane of Rex runs `PROGRAM top ID` with the id of the realm, which passes a check of its form, 1 to 32 lower-case letters and digits, first, and has the label `top ID`.
 
 The tree takes the whole screen above the line of status.
+
+**The line of status.**
+The last line of each view is a bar of keys and one short fact.
+The keys stand at the left.
+Each key is reversed, and its word after it has the terminal's own colors.
+A key has one word, and one place, in each view that has it: `q Quit`, `←→ Fold`, `←→ Step`, `↑↓ Scroll`, `⏎ Open`, `⏎ Span`, `⏎ Task`, `t Trace`, `o Task`, `p Output`, `/ Filter`, `e Ended`.
+`l` alone changes: `l Log` in the view of an output and `l Output` in the log.
+`Esc` shows only when it does what no one can guess, and stands after `q Quit`: `Esc Back` in a view that another view opened, and `Esc Clear` in the tree while a filter holds.
+Two keys have a space of two cells between them.
+The fact stands at the right.
+It is the count of the view, such as `39 ended`, `12 spans`, `7 traces`, `2 of 3 siblings`, or for an output the state of the task and the time that it ran, `exited 0  30m16s`.
+A state that lasts takes the place of the count, so that it hides no key.
+Of two states the first of this list shows: the realm or the task is removed, no read service answers, the view has no path to read and says why, the view holds the newest 200 traces or the first 10,000 spans, a `Follow` starts again, the Runner cut the output, a filter holds, and the trace lacks the span that the view started on.
+The line has no name of a command, no path of a socket and no time of the last read.
+A read that fails takes the whole line in place of the keys, such as `read failed: the Runner does not answer`, and the keys come back when a read works again.
+The answer to a key that did nothing takes the whole line in the same way, and goes at the next key or click; so does the failure of a call of `rex`, when it comes.
+A failed read shows again after the answer, when it still fails.
+A narrow pane drops whole keys from the right, and never a part of a key or of a word.
+The fact keeps its place, and is cut with `…` to half of the line.
+A text that a sender, a filter or an error brought passes the bounds below.
 The tree and each view have the terminal's own colors, and the selected line has them reversed.
 It shows no spans: the tree of spans of a line is in the view of that line (see "The view of a task" and "The view of a realm and of the host").
 The tree leaves out the tasks that ended, except the selected one and each one with a task below it that has not ended.
@@ -496,7 +516,7 @@ Without `--open`, and without a terminal or with one that does not start, it end
 The tree reads `List` of `sealab.realm` and `List` of `sealab.task` with `usage`, and `Usage` of the read service.
 The tree starts no `Follow`: a view reads `Follow` of the read service.
 The view of a realm or of the host starts one `Follow` of its path with `last` set to 1,000, so it reads the newest exports and not the oldest that the store keeps, and it gets from them the traces that it shows.
-A `Follow` that ends starts again by itself after a wait of 1 to 30 seconds, from the cursor of its last line and with no `last`, and the line of status of the view says when.
+A `Follow` that ends starts again by itself after a wait of 1 to 30 seconds, from the cursor of its last line and with no `last`, and the line of status of the view says `Follow starts again`.
 On the host's socket each line has its calls and its view.
 At a task's socket, the read service gives the task its own path alone: the task's own line, the first line under `TOTAL`, has its calls and its view, and no other line has either.
 `TOTAL`, under the head, sums every line, the hidden ones too, and stays in sight when the tree scrolls.
@@ -526,12 +546,12 @@ Enter and a double click on a line open the view of its span (see "The view of a
 A double click selects its line when that line is not the selected one, and opens nothing.
 The keys and the bounds on a sender's text are those of "The view of a trace".
 When the screen has fewer than 24 rows, the upper part is one line with no border: the id, the label, the state with its exit status, the time, the memory and the processor time, in this order, so that a narrow pane cuts the last ones.
-A removal and a read that failed show on that line first after the id.
+A removal and a read that failed show on that line first after the id, and the line of status says them too.
 The upper part changes with the size of the pane while the view runs.
 While the task runs, the view reads `Show` of the task and `Trace` each 2 seconds, and the lists with `Trace`.
 It reads `Show` no more when the task has ended, and `Trace` no more when the task has ended and no span is open.
 When `Show` answers `not_found`, the view keeps what it shows, says that the task is removed, and reads `Show` no more.
-At a task's socket, for each task but the caller's own, and with no read service, the view reads no `Trace`, and the line of status says why it has no spans.
+At a task's socket, for each task but the caller's own, and with no read service, the view reads no `Trace`, and the line of status says why it has no spans in its fact.
 Without a terminal it ends with the code `unavailable` and the status 1.
 
 ```
@@ -586,7 +606,7 @@ On a task that the lists do not hold, and on a line that is no task's, Enter ope
 So a realm leads to a task or to a trace, and these two lead to a span.
 The view reads no attributes, and follows the path of no task.
 The traces are those that the newest 1,000 exports at or below the path name, by one `Follow` with `last`, those that come after, and those of the tasks that the lists hold as running, by their `trace_id`.
-The view holds the newest 200 traces, and says so when there were more.
+The view holds the newest 200 traces, and says so in the line of status when there were more.
 A trace that runs and one that is unfolded stay also when 200 newer ones come.
 Of a folded trace it keeps the line and not the spans.
 It reads a trace again, by `Trace` with the path of the view, each 2 seconds while a span of it is open or when its last read failed, and else when an export of it comes.
@@ -655,7 +675,7 @@ A narrow pane cuts the command of a tool first, to not less than 20 characters, 
 A name that still does not fit drops its part up to the first dot, so `llm_request` stays of `claude_code.llm_request`, and then is cut at its end; a label and a command lose no part before the cut.
 The duration stays.
 The title holds the id of the trace.
-The line of status has what went wrong first, then the keys, short enough that each of them and Escape show in 100 columns, and then the count of the spans and the socket.
+The line of status is the bar of keys of "The view of a host", with the count of the spans.
 
 **A sender chooses the ids of its spans**, so the tree trusts none.
 A span is one by its path, its speaker and its id together.
@@ -665,7 +685,7 @@ A span whose parent the trace does not hold stands below the open or ended span 
 A tool arrives before the turn that holds it, because a span is sent when it ends: it moves below its turn when the turn comes, and the selection stays on it, with the lines above it unfolded.
 In the same way, a task that a call of `Run` started stands at the left edge until that call ends, and then below the task that made the call.
 Children are in the order of their starts.
-The view holds at most 10,000 spans and says so when the trace has more.
+The view holds at most 10,000 spans and says so in the line of status when the trace has more.
 It reads each part of the answer of `Trace` by its `cursor`.
 
 **The span.**
@@ -696,11 +716,10 @@ When none is open, it reads no more.
 The selection, each fold and the scroll stay across a read.
 
 **Esc.**
-With a view before this one, which is so with no Rex alone, Esc gives that view back.
-Otherwise Esc folds the selected line when it is unfolded.
+With a view before this one, which is so with no Rex alone, Esc gives that view back, and the line of status shows `Esc Back`.
+Otherwise Esc folds the selected line when it is unfolded, and the line of status shows no Esc.
 When the line is folded and has a line above it in the tree, Esc selects that line and folds it.
 When it has none, Esc does nothing.
-The line of status names Esc with what it does: `Esc folds`, or `Esc back` when a view stands before this one.
 
 **What opens what.**
 `o` on the line of a task opens the view of that task, in a new pane of Rex or in place of the trace.
@@ -735,7 +754,7 @@ A span with no parent in the trace has the other spans at the left edge for its 
 | Esc | give back the view before this one, and with none end the program with the status 0, so a pane of Rex closes |
 | `q`, Ctrl-C | end the program |
 
-The line of status says which of the two Esc does, and has the keys before the count and the socket.
+The line of status shows `Esc Back` when a view stands before this one, and no Esc otherwise.
 While the span is open the view reads `Trace` and the lists again each 2 seconds and shows the end of the span when it comes.
 While the parent of the span is open a span after it can come, so the view reads then too.
 When neither is open it reads no more.
@@ -768,9 +787,9 @@ In the view of a task, a line whose task the lists do not hold, and a view with 
 The output shows from its first line.
 While the task runs, text that comes later moves the view to the end, until the person scrolls; `G` follows the end again.
 The log shows its end, and follows it in the same way.
-The line of status says the state of the task, and for a task that has ended its status and the time that it ran, such as `exited 0 after 30m16s`.
-When the Runner dropped bytes past its limit, the line says how many, and that they are the last ones.
-A task that is removed leaves in the view what the view has.
+The fact of the line of status is the state of the task, and for a task that has ended its status and the time that it ran, such as `exited 0  30m16s`.
+When the Runner dropped bytes past its limit, the fact says `cut by the Runner`.
+A task that is removed leaves in the view what the view has, and the fact says `removed`.
 
 The view reads `Output` of `sealab.task` with `follow`, one call for each stream that it shows, and `Show` each 2 seconds until the task has ended.
 A follow that is cut, as after the stillness of a call, starts again after a wait of 1 to 30 seconds: the output from the byte after the last one that the view has, and the log from its end.

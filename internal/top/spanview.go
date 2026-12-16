@@ -3,7 +3,6 @@ package top
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
@@ -23,14 +22,18 @@ type spanView struct {
 	leave func()
 
 	body   *tview.TextView
-	status *tview.TextView
+	status *statusBar
 	root   *tview.Flex
 
 	// The fields below are read and written on the application's goroutine
 	// alone. shown is the span that shows, once the view found it.
 	shown   spanKey
 	hasSpan bool
-	note    string
+	// note is the answer to a key that did nothing, and missed says that the
+	// trace lacks the span. nth is the place of the span among those that have
+	// its parent, from 1, and of is how many they are.
+	note, missed string
+	nth, of      int
 }
 
 // newSpanView makes the view of the span that target names. It shows nothing
@@ -40,14 +43,14 @@ func newSpanView(ctx context.Context, app *tview.Application, c *client, n *nav,
 	sv.update, sv.redraw, sv.showStatus, sv.more = sv.take1, func() { sv.show(false) }, sv.fillStatus, sv.canChange
 	sv.body = tview.NewTextView().SetDynamicColors(false).SetRegions(false).SetWrap(true)
 	sv.body.SetBorder(true).SetTitle(" span " + sv.seek + " ")
-	sv.status = tview.NewTextView().SetDynamicColors(false).SetRegions(false).SetWrap(false)
+	sv.status = newStatusBar()
 	sv.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(sv.body, 0, 1, true).AddItem(sv.status, 1, 0, false)
 	sv.fillStatus()
 	return sv
 }
 
 func (sv *spanView) frame() *frame {
-	return &frame{root: sv.root, focus: func() tview.Primitive { return sv.body }, key: sv.key, start: sv.traceData.start, stop: sv.cancel}
+	return &frame{root: sv.root, focus: func() tview.Primitive { return sv.body }, key: sv.key, hush: func() { sv.say("") }, start: sv.traceData.start, stop: sv.cancel}
 }
 
 // span returns the span that shows: the one that the view found, and before
@@ -100,12 +103,12 @@ func (sv *spanView) show(moved bool) {
 	s := sv.span()
 	if s == nil {
 		if sv.tr != nil && !sv.hasSpan {
-			sv.note = "the trace holds no span " + sv.seek
+			sv.missed = "no span " + sv.seek
 		}
 		sv.fillStatus()
 		return
 	}
-	sv.shown, sv.hasSpan, sv.note = s.key, true, ""
+	sv.shown, sv.hasSpan, sv.missed = s.key, true, ""
 	sv.want(s.key.path)
 	sibs := sv.siblings(s)
 	n := 0
@@ -114,6 +117,7 @@ func (sv *spanView) show(moved bool) {
 			n = i + 1
 		}
 	}
+	sv.nth, sv.of = n, len(sibs)
 	title := cell(s.name, maxTitle)
 	if s.isLife() {
 		title += " " + cell(sv.taskName(s), maxWhere)
@@ -147,31 +151,21 @@ func (sv *spanView) step(dir int) {
 	}
 }
 
-// fillStatus writes the line of status: what went wrong first, and the
-// socket last.
+// fillStatus writes the line of status: the keys and one fact, or the text
+// that takes the line.
 func (sv *spanView) fillStatus() {
-	// What went wrong first of all, then the keys, and then the count and the
-	// socket.
-	var parts []string
-	if sv.note != "" {
-		parts = append(parts, sv.note)
+	fact := ""
+	switch {
+	case sv.noReader:
+		fact = "no read service"
+	case sv.followErr != "":
+		fact = "Follow starts again"
+	case sv.missed != "":
+		fact = sv.missed
+	case sv.of > 0:
+		fact = fmt.Sprintf("%d of %d siblings", sv.nth, sv.of)
 	}
-	if sv.err != "" {
-		parts = append(parts, "the last read failed: "+sv.err)
-	}
-	if sv.followErr != "" {
-		parts = append(parts, sv.followErr)
-	}
-	esc := "Esc ends"
-	if sv.leave != nil {
-		esc = "Esc back"
-	}
-	parts = append(parts, "q quits, Left and Right step, o opens trace, "+esc)
-	if sv.read {
-		parts = append(parts, strconv.Itoa(sv.count)+" spans in the trace")
-	}
-	parts = append(parts, sv.c.socket)
-	sv.status.SetText(cell("sealab view span  "+strings.Join(parts, "  ·  "), 1024))
+	sv.status.set(spanKeys(sv.leave != nil), fact, takesOf(sv.note, sv.err))
 }
 
 // say shows text in the line of status, or clears it when text is empty.
@@ -211,7 +205,7 @@ func (sv *spanView) openTrace() {
 		return
 	}
 	if !rex.IsSpanID(s.key.id) {
-		sv.say("this span has no id of 16 hexadecimal digits: o opens no trace")
+		sv.say("this span has no id of 16 hexadecimal digits: t opens no trace")
 		return
 	}
 	sv.nav.open(rex.View{Kind: rex.Trace, ID: sv.id, Span: strings.ToLower(s.key.id)}, sv.say)

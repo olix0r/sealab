@@ -347,7 +347,7 @@ func newObjView(ctx context.Context, app *tview.Application, c *client, nav *nav
 
 // frame is the view as a view of the screen.
 func (o *objView) frame() *frame {
-	return &frame{root: o.root, focus: func() tview.Primitive { return o.tv.tree }, key: o.tv.key, layout: o.layout, start: o.start, stop: o.cancel}
+	return &frame{root: o.root, focus: func() tview.Primitive { return o.tv.tree }, key: o.tv.key, hush: func() { o.tv.say("") }, layout: o.layout, start: o.start, stop: o.cancel}
 }
 
 // start starts the reads.
@@ -383,9 +383,14 @@ func (o *objView) update(r reading) {
 	if err == nil {
 		err = r.listErr
 	}
+	o.tv.showErr = ""
+	if r.err != nil && !r.gone {
+		o.tv.showErr = r.err.Error()
+	}
 	switch {
 	case r.gone:
 		o.removed = true
+		o.tv.lack = "removed"
 	case err != nil:
 		o.err = err.Error()
 	default:
@@ -398,8 +403,9 @@ func (o *objView) update(r reading) {
 	case r.snap != nil && o.tv.rs != nil:
 		o.tv.listed(r.snap)
 	case r.listErr != nil && o.tv.rs != nil && !o.tv.rs.following:
-		o.tv.say("no spans: the view cannot read the lists: " + r.listErr.Error())
+		o.tv.listErr = "the lists: " + r.listErr.Error()
 	}
+	o.tv.fillStatus()
 	o.fillHead()
 }
 
