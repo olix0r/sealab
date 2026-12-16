@@ -299,12 +299,49 @@ func (d *traceData) labelOf(s *tspan) string { return cmp.Or(s.label, d.labels[t
 // has no label.
 func (d *traceData) taskName(s *tspan) string { return cmp.Or(d.labelOf(s), taskID(s)) }
 
-// realmName returns the name of the realm of the task whose life s is: the
-// whole name when the lists hold the realm, and else the part that Trace
-// gives.
+// realmName returns the whole name of the realm of the task whose life s is.
+// The lists give it for a realm that they hold. Of a removed realm, Trace gives
+// the last part, and the name of the realm above it stands before that, or
+// "…" when nothing names the realm above.
 func (d *traceData) realmName(s *tspan) string {
-	parent := s.key.path[:strings.LastIndex(s.key.path, "/")+1]
-	return cmp.Or(d.taskAt[s.key.path].realm, d.realmAt[strings.TrimSuffix(parent, "/")], s.realmName)
+	if t, ok := d.taskAt[s.key.path]; ok && t.realm != "" {
+		return t.realm
+	}
+	return d.realmAtPath(d.realmPath(s.key.path), s.realmName)
+}
+
+// realmPath returns the path of the realm of the task at path. A task that
+// another task runs in its own realm is below the path of that task.
+func (d *traceData) realmPath(path string) string {
+	for {
+		path = above(path)
+		if !d.taskPath(path) {
+			return path
+		}
+	}
+}
+
+// above returns the path above path, and the empty path above the first part.
+func above(path string) string { return path[:max(strings.LastIndex(path, "/"), 0)] }
+
+// realmAtPath returns the whole name of the realm at path, whose last part is
+// own when the lists do not hold the realm.
+func (d *traceData) realmAtPath(path, own string) string {
+	if name := d.realmAt[path]; name != "" || path == "" || own == "" {
+		return cmp.Or(name, own)
+	}
+	up := above(path)
+	if up == "" {
+		return own
+	}
+	part := ""
+	for p, s := range d.tr.lives {
+		if s.realmName != "" && d.realmPath(p) == up {
+			part = s.realmName
+			break
+		}
+	}
+	return cmp.Or(d.realmAtPath(up, part), "…") + "/" + own
 }
 
 // docOf writes a span of an export as OTLP's JSON, from what Trace says of
@@ -394,12 +431,7 @@ func (d *traceData) lifeAt(path string) *tspan {
 	if d.tr == nil || path == "" || path == "/" {
 		return nil
 	}
-	for _, s := range d.tr.spans {
-		if s.key.path == path && s.isLife() {
-			return s
-		}
-	}
-	return nil
+	return d.tr.lives[path]
 }
 
 // taskEnded says that the task at the path ended: by the lists, and for a

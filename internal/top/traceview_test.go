@@ -75,9 +75,9 @@ func screenLacks(t *testing.T, sim tcell.SimulationScreen, x string) {
 func TestTheFirstPictureOfATraceHasTheTasksAndRightUnfolds(t *testing.T) {
 	h := traceHost(driverTrace())
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "sealab.task driver-earlyanswer", "2.0s", "|", "+2")
-	wait(t, sim, "  sealab.task worker", "1.0s", "|", "+4")
-	wait(t, sim, "  sealab.task reviewer", "|", "+4")
+	wait(t, sim, "driver-earlyanswer", "2.0s", "|", "+2")
+	wait(t, sim, "  worker", "1.0s", "|", "+4")
+	wait(t, sim, "  reviewer", "|", "+4")
 	screenLacks(t, sim, "sealab.task/Spawn")
 	screenLacks(t, sim, "session")
 	wait(t, sim, "trace "+traceID)
@@ -86,7 +86,7 @@ func TestTheFirstPictureOfATraceHasTheTasksAndRightUnfolds(t *testing.T) {
 	if got := h.follows(); len(got) != 0 {
 		t.Fatalf("a Follow before an unfold: %q", got)
 	}
-	selected(t, sim, "sealab.task driver-earlyanswer")
+	selected(t, sim, "driver-earlyanswer")
 	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "  session")
 	waitFor(t, "the Follow of the task's path", func() bool { return len(h.follows()) > 0 })
@@ -102,22 +102,22 @@ func TestTheFirstPictureOfATraceHasTheTasksAndRightUnfolds(t *testing.T) {
 		}
 		return true
 	})
-	selected(t, sim, "sealab.task driver-earlyanswer")
+	selected(t, sim, "driver-earlyanswer")
 	// On a folded line Left goes to the line above it in the tree.
 	key(sim, tcell.KeyDown, 0)
 	key(sim, tcell.KeyLeft, 0)
-	selected(t, sim, "sealab.task driver-earlyanswer")
+	selected(t, sim, "driver-earlyanswer")
 }
 
 // A line with nothing to unfold does nothing on Right.
 func TestRightOnALineWithNothingToUnfoldDoesNothing(t *testing.T) {
 	h := traceHost([]readapi.Span{sp(w1Path, "system", sid(1), "", otlp.TaskSpanName, 0, 100)})
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "sealab.task worker")
-	selected(t, sim, "sealab.task worker")
+	wait(t, sim, "worker")
+	selected(t, sim, "worker")
 	key(sim, tcell.KeyRight, 0)
 	time.Sleep(200 * time.Millisecond)
-	selected(t, sim, "sealab.task worker")
+	selected(t, sim, "worker")
 	if got := h.follows(); len(got) != 0 {
 		t.Errorf("Follow after a Right on a line with nothing to unfold: %q", got)
 	}
@@ -222,7 +222,7 @@ func TestAToolBeforeItsTurnMovesBelowTheTurnAndStaysSelected(t *testing.T) {
 	tool := sp(w1Path, "task", sid(3), sid(2), "tool", 20, 5)
 	h := traceHost([]readapi.Span{life, tool})
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "sealab.task worker", "open")
+	wait(t, sim, "worker", "open")
 	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "  tool")
 	key(sim, tcell.KeyDown, 0)
@@ -241,11 +241,11 @@ func TestAnOpenTasksBarReachesTheRightEdge(t *testing.T) {
 	closed := sp(w2Path, "system", sid(2), "", otlp.TaskSpanName, 0, 100)
 	h := traceHost([]readapi.Span{life, closed})
 	sim, _ := traceScreen(t, serveHost(t, h), 100, 30, "")
-	open := wait(t, sim, "sealab.task worker", "open")
+	open := wait(t, sim, "worker", "open")
 	if !regexp.MustCompile(`█\|`).MatchString(open) {
 		t.Errorf("the bar of an open task does not reach the edge: %q", open)
 	}
-	ended := wait(t, sim, "sealab.task reviewer")
+	ended := wait(t, sim, "reviewer")
 	if regexp.MustCompile(`█\|`).MatchString(ended) {
 		t.Errorf("the bar of a span that ended reaches the edge: %q", ended)
 	}
@@ -258,7 +258,7 @@ func TestATraceReadsAgainWhileASpanIsOpen(t *testing.T) {
 	life.Open = true
 	h := traceHost([]readapi.Span{life})
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "sealab.task worker")
+	wait(t, sim, "worker")
 	count := func() int { h.mu.Lock(); defer h.mu.Unlock(); return len(h.traced) }
 	waitFor(t, "a third read", func() bool { return count() >= 3 })
 	life.Open, life.DurationNS = false, 1e8
@@ -281,7 +281,7 @@ func TestSpanStartsOnASpanDeepInAFoldedTask(t *testing.T) {
 	wait(t, sim, "      tool")
 	selected(t, sim, "      tool")
 	for _, l := range text(sim) {
-		if strings.Contains(l, "sealab.task worker") && strings.Contains(l, "+4") {
+		if strings.Contains(l, "worker") && strings.Contains(l, "+4") {
 			return
 		}
 	}
@@ -292,7 +292,7 @@ func TestSpanThatTheTraceDoesNotHoldSaysSo(t *testing.T) {
 	h := traceHost(driverTrace())
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, sid(999))
 	wait(t, sim, "the trace holds no span "+sid(999))
-	wait(t, sim, "sealab.task driver-earlyanswer", "+2")
+	wait(t, sim, "driver-earlyanswer", "+2")
 }
 
 // A narrow pane drops the bar first, then the count of the hidden spans,
@@ -301,13 +301,13 @@ func TestANarrowPaneDropsTheBarThenTheCountThenTheMark(t *testing.T) {
 	in := driverTrace()
 	in[len(in)-1].Error = true
 	type shown struct{ bar, hid, mark bool }
-	for width, want := range map[int]shown{140: {true, true, true}, 60: {true, true, true}, 50: {false, true, true}, 45: {false, false, true}, 38: {false, false, false}} {
+	for width, want := range map[int]shown{140: {true, true, true}, 50: {true, true, true}, 45: {false, true, true}, 37: {false, false, true}, 32: {false, false, false}} {
 		h := traceHost(in)
 		sim, _ := traceScreen(t, serveHost(t, h), width, 30, "")
-		wait(t, sim, "sealab.task", "reviewer")
+		wait(t, sim, "team   reviewer")
 		var got shown
 		for _, l := range text(sim) {
-			if strings.Contains(l, "sealab.task") && strings.Contains(l, "reviewer") {
+			if strings.Contains(l, "reviewer") {
 				got = shown{strings.Contains(l, "|"), strings.Contains(l, "+4"), strings.Contains(l, "(err)")}
 			}
 		}
@@ -317,22 +317,22 @@ func TestANarrowPaneDropsTheBarThenTheCountThenTheMark(t *testing.T) {
 	}
 }
 
-func TestAPaneOf30ColumnsKeepsTheDurationAndCutsTheName(t *testing.T) {
-	h := traceHost(driverTrace())
-	sim, _ := traceScreen(t, serveHost(t, h), 30, 30, "")
-	// The name drops its part up to the dot before its end is cut.
-	line := wait(t, sim, "task driver-earlyanswer", "2.0s")
-	if strings.Contains(line, "sealab.") {
-		t.Errorf("the line that is too narrow keeps the part before the dot: %q", line)
-	}
-	wait(t, sim, "  sealab.task worker", "1.0s")
+// A pane of 30 columns has the realm, the name and the duration. A narrower one
+// drops the realm, and then cuts the name.
+func TestAPaneOf30ColumnsKeepsTheRealmAndTheDuration(t *testing.T) {
+	sim, _ := traceScreen(t, serveHost(t, traceHost(driverTrace())), 30, 30, "")
+	wait(t, sim, "team driver-earlyanswer 2.0s")
+	wait(t, sim, "team   worker", "1.0s")
 	screenLacks(t, sim, "|")
+	sim, _ = traceScreen(t, serveHost(t, traceHost(driverTrace())), 20, 30, "")
+	wait(t, sim, "║driver-early… 2.0s")
+	wait(t, sim, "║  worker", "1.0s")
 }
 
 func TestAPaneOf5RowsShowsALineAndTheStatus(t *testing.T) {
 	h := traceHost(driverTrace())
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 5, "")
-	wait(t, sim, "sealab.task driver-earlyanswer")
+	wait(t, sim, "driver-earlyanswer")
 	wait(t, sim, "sealab view trace")
 }
 
@@ -350,11 +350,11 @@ func TestTheLineOfATaskHasTheLabelThatTraceGives(t *testing.T) {
 	spans[2].Label = "from-trace"
 	h := traceHost(spans)
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "sealab.task removed-bot")
-	wait(t, sim, "sealab.task from-trace")
-	wait(t, sim, "sealab.task none")
+	wait(t, sim, "removed-bot")
+	wait(t, sim, "from-trace")
+	wait(t, sim, " none ")
 	screenLacks(t, sim, "driver-earlyanswer")
-	screenLacks(t, sim, "sealab.task gone")
+	screenLacks(t, sim, " gone ")
 }
 
 // --span with the id of a call that started one task selects the line of that
@@ -362,7 +362,7 @@ func TestTheLineOfATaskHasTheLabelThatTraceGives(t *testing.T) {
 func TestSpanOfACallThatStartedOneTaskSelectsItsTask(t *testing.T) {
 	h := traceHost(driverTrace())
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, sid(1))
-	wait(t, sim, "sealab.task driver-earlyanswer")
-	selected(t, sim, "sealab.task driver-earlyanswer")
+	wait(t, sim, "driver-earlyanswer")
+	selected(t, sim, "driver-earlyanswer")
 	screenLacks(t, sim, "the trace holds no span")
 }

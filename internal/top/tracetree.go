@@ -47,6 +47,8 @@ type tree struct {
 	spans []*tspan
 	roots []*tspan
 	byKey map[spanKey]*tspan
+	// lives holds the span of a task's life by the path of the task.
+	lives map[string]*tspan
 	// hides, when it is not nil, says of a span that its line is left out
 	// and its children stand in its place, as for a call that started one
 	// task.
@@ -83,9 +85,14 @@ type tracePart struct {
 // buildForest makes the tree of the spans of many traces, as buildTree does
 // for one.
 func buildForest(parts []tracePart) *tree {
-	t := &tree{byKey: map[spanKey]*tspan{}}
+	t := &tree{byKey: map[spanKey]*tspan{}, lives: map[string]*tspan{}}
 	for _, p := range parts {
 		t.add(p)
+	}
+	for _, s := range t.spans {
+		if s.isLife() && t.lives[s.key.path] == nil {
+			t.lives[s.key.path] = s
+		}
 	}
 	return t.link()
 }

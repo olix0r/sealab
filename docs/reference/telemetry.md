@@ -570,7 +570,7 @@ A double click on the tree selects its line when that line is not the selected o
 REALM is a name or an id, as `sealab realm show` takes it, and a realm that does not exist is refused before the screen starts.
 The upper part is the realm's name, id, limits, memory and processor time, as `Show` of `sealab.realm` with `usage` gives them.
 The lower part is one line for each trace at or below the realm's path, the newest at the bottom, which the view follows as the view of a task does.
-A line has the time of the start, `15:04`, the name, the duration, the mark of an error and `+N`; when one line is of another day than today, each line has the day too, `12-15 23:48`.
+A line has the time of the start, `15:04`, the realm and the name, the duration, the mark of an error and `+N`; when one line is of another day than today, each line has the day too, `12-15 23:48`.
 The line of a trace is the span of its first task at or below the path, or its first span when it holds no task.
 `+N` counts every other span of the trace at or below the path, its tasks too, but not a call that started one task.
 Right on that line shows the first picture of the trace, as "The view of a trace" draws it when it opens, and goes on as there.
@@ -609,14 +609,14 @@ With no read service at the socket it fails with `unavailable`.
 The pane of Rex runs `PROGRAM view trace TRACE`, with `--span SPAN` when there is one, and has the label `trace` and the first 8 digits of TRACE.
 
 ```
-sealab.task driver-earlyanswer team 1951.2s       |██████████████████████████████████| +105
-  sealab.task worker               1076.5s       |███████████████████               | +283
-  sealab.task reviewer              445.8s       |                   ████████       | +156
-  sealab.task repair                 70.8s error |                           █      | +30
+team        driver-earlyanswer 1951.2s       |██████████████████████████████████| +105
+team/work     worker           1076.5s       |███████████████████               | +283
+team/review   reviewer          445.8s       |                   ████████       | +156
+team/work     repair             70.8s error |                           █      |  +30
 ```
 
 The view is the tree of the spans of one trace, which `Trace` of the read service gives, across tasks.
-A line has the name, indented by its place on the screen, the duration, a mark for an error, the bar, and `+N`.
+A line has the realm of a task, the name, indented by its place on the screen, the duration, a mark for an error, the bar, and `+N`.
 A call of `sealab.task/Run` or `sealab.task/Spawn` of the speaker `system` that started one task, and has one child, which is the span of that task's life, and no error of its own, shows on no line, and the task stands in its place.
 `+N` does not count it.
 A call that started two tasks, and a call with an error, show their own lines.
@@ -635,14 +635,15 @@ Left folds an unfolded line, and on a folded one goes to the line above it on th
 `+N` counts the spans that the fold of the line hides: the spans below it that show on no line, but not the spans below a task's life that stands below it, which the fold of that task's line hides.
 A line that hides none has no `+N`.
 An error of a span that a fold hides shows on the folded line as `(err)`; the line's own error is `error`.
-The span of a task's life has after its name the label of the task, or its id when it has none.
+The line of a task is the span of its life: it has the label of the task, or its id when it has none, in the place of the span's name.
 The label is the one that `Trace` gives, else the one that the lists give, so a removed task has its label too, when the Linker stated it.
-After the label stands the name of the task's realm: the whole name when the lists hold the realm, and else the last part of the name that `Trace` gives as `realm_name`.
-A line that has the same realm as the line above it on the screen leaves the realm out.
+Before the name stands a column with the whole name of the task's realm, on the line of each task and on no other line: another span is of the task above it.
+A removed realm has the last part of its name from `realm_name` of `Trace`, and before it the name of the realm above it, from the lists or from a task of that realm in the view, or `…` when nothing gives one.
+A task whose realm nothing names has `-`.
 A span with the attribute `gen_ai.tool.name` has that value, `: `, and the first line of its attribute `full_command` or else of its attribute `file_path` in the place of its name, such as `Bash: go vet ./...`.
 With neither attribute it has the name of the tool alone.
 Each of these is a sender's text, and the view bounds it, keeps it on its line, and shows each control character as `?`.
-A narrow pane cuts the command of a tool first, to not less than 20 characters, then drops the realm, then the bar, then `+N`, then the mark of an error.
+A narrow pane cuts the command of a tool first, to not less than 20 characters, then shortens each realm to the last part of its name, `…/work`, then drops the bar, then `+N`, then the mark of an error, then the realm.
 A name that still does not fit drops its part up to the first dot, so `llm_request` stays of `claude_code.llm_request`, and then is cut at its end; a label and a command lose no part before the cut.
 The duration stays.
 The title holds the id of the trace.
@@ -749,7 +750,7 @@ A row has these members, and leaves out each one that is empty, false or 0, but 
 | --- | --- |
 | `depth` | how deep the row stands, 0 at the left edge; the order and the depth make the tree |
 | `trace_id`, `span_id`, `name`, `start`, `duration_ns`, `open`, `error` | as `Trace` names them; an open span has no `duration_ns` |
-| `task`, `label`, `realm` | on the span of a task's life: the id, the label, and the whole name of the realm, which a line finds as the screen does but does not cut; the realm is on each such row, also where the screen leaves it out |
+| `task`, `label`, `realm` | on the span of a task's life: the id, the label, and the whole name of the realm, which a line finds as the screen does but does not cut; the realm is on each such row, also where a narrow screen shortens it |
 | `tool`, `command` | on a span that has them on the screen: the name of the tool, and the first line of what it ran, with the bound of the screen |
 | `hidden`, `hidden_error` | the count of the spans that the fold of the row hides, which the screen shows as `+N`, and whether one of them is an error |
 

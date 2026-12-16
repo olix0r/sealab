@@ -59,12 +59,11 @@ The view of a span shows what that span did, and the trace shows who started it 
 A trace of a team, as the view draws it when it opens, from a trace of 744 spans:
 
 ```
-sealab.task/Spawn                   0.2s |█                                 |
-  sealab.task driver-earlyanswer 1951.2s |██████████████████████████████████| +105
-    sealab.task worker           1076.5s |███████████████████               | +283
-    sealab.task reviewer          445.8s |                   ████████       | +156
-    sealab.task repair             70.8s |                           █      | +30
-    sealab.task reviewer2         296.9s |                            █████ | +160
+team        driver-earlyanswer 1951.2s |██████████████████████████████████| +105
+team/work     worker           1076.5s |███████████████████               | +283
+team/review   reviewer          445.8s |                   ████████       | +156
+team/work     repair             70.8s |                           █      |  +30
+team/review   reviewer2         296.9s |                            █████ | +160
 ```
 
 - **It opens folded, and a fold never hides a task.** A folded line has the tasks that started below it directly below it, so the first picture is the tasks. The label names a task, and the number at the end of a line counts the spans that its fold hides.
@@ -117,10 +116,10 @@ So each view draws the tree of "The view of a trace", from another start, and no
 The host, at the width of a phone:
 
 ```
-23:48 driver-followlast         863s   +420
-00:16 driver-removedtask        385s   +235
-00:33 driver-ready              475s   +271
-00:45 driver-viewnear           open   +438
+23:48 …/views driver-followlast  863.1s +420
+00:16 team    driver-removedtask 385.0s +235
+00:33 team    driver-ready       475.2s +271
+00:45 …/views driver-viewnear      open +438
 ```
 
 An agent's task, while it runs:
@@ -162,11 +161,12 @@ A view loses one thing: the flat list of each span of the host, in the order in 
 ### A line says what it is
 
 - **A task's line has its label after the task is removed.** The Linker writes `sealab.task.label` on the record of a task's start and on the span of its life. A view takes the label from there, and no more from the lists alone.
-- **The Linker writes the name of the realm too,** as `sealab.realm.name`, at the same two places. The value is the realm's own name, such as `viewnear`, and not the names of the realms above it: a task reads its own telemetry, and learns nothing there of what is above its realm. A view joins a whole name from the parts that it has, and puts the id for a part that it lacks. A realm in which no task ran has no part.
+- **The Linker writes the name of the realm too,** as `sealab.realm.name`, at the same two places. The value is the realm's own name, such as `viewnear`, and not the names of the realms above it: a task reads its own telemetry, and learns nothing there of what is above its realm. A view joins a whole name from the parts that it has, and puts `…` for the parts that it lacks. A realm in which no task ran has no part.
 - **`Trace` gives both names,** as the members `label` and `realm_name` of the span of a task's life, and takes them from the Linker alone. They are no `facts`: a fact is what a service states of a call. The tables of the store keep their form.
-- **A task's line has the name of its realm after the label,** when the line above it is not of the same realm. Of 27 traces in the newest 1,000 exports of one host, most were of short tasks with no label, and an id alone says nothing.
+- **The realm of a task has a column of its own,** before the label, with its whole name and on the line of each task. A team runs its worker and its reviewer in two realms, and the realm says what a task can reach. A name after the label does not say which of the two is the realm, and a line that leaves the realm out looks like a task with none. The line of a span that is no task's leaves the column empty: the span is of the task above it.
+- **The column says that the line is a task's,** so the line has no word `sealab.task`.
 - **A tool's line says what it ran:** the tool's name, and the first line of `full_command` or of `file_path`, cut to the line. Of 3,576 tools in that store, 3,525 had one of the two. They are attributes of Claude Code and no convention of OpenTelemetry, so a tool of another harness has its name alone.
-- **A narrow line cuts the command first,** and then drops the realm. A command is the longest text of a tree, and one of them must not take the bars, the counts and the marks of an error from every line.
+- **A narrow line cuts the command first,** and then shortens each realm to its last part, `…/work`. A command is the longest text of a tree, and one of them must not take the bars, the counts and the marks of an error from every line.
 
 `List` alone would lose each name: a team's realm is removed when its work is done.
 The two attributes and the two members are built, and `view trace` reads the label from there.
@@ -285,8 +285,7 @@ Its own views work in its own task, at the task's socket, and show what the read
 
 ## What comes next
 
-1. A column for the realm in each tree.
-2. `view output` and `view usage`.
+1. `view output` and `view usage`.
 
 ## What was tried
 

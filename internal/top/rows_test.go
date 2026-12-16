@@ -99,10 +99,10 @@ func TestTheRowsOfATraceAreTheLinesOfItsFirstPicture(t *testing.T) {
 	}
 	// The screen draws the same lines.
 	sim, _ := traceScreen(t, serveHost(t, traceHost(driverTrace())), 140, 30, "")
-	wait(t, sim, "sealab.task driver-earlyanswer", "+2")
-	wait(t, sim, "sealab.task reviewer", "+4")
+	wait(t, sim, "driver-earlyanswer", "+2")
+	wait(t, sim, "reviewer", "+4")
 	var drawn []string
-	re := regexp.MustCompile(`^( *)sealab\.task (\S+) .*\+(\d+) *$`)
+	re := regexp.MustCompile(`^team ( *)(\S+) .*\+(\d+) *$`)
 	for _, l := range text(sim) {
 		if m := re.FindStringSubmatch(strings.TrimRight(strings.TrimPrefix(l, "║"), " ║")); m != nil {
 			n, _ := strconv.Atoi(m[3])
@@ -129,7 +129,7 @@ func TestTheRowsOfATraceAreTheLinesOfItsFirstPicture(t *testing.T) {
 			t.Errorf("the first row has %s: %v", k, d)
 		}
 	}
-	// The realm is on each row of a task, also where the screen leaves it out.
+	// The realm is on each row of a task.
 	if rows[1]["realm"] != "team" || rows[2]["realm"] != "team" {
 		t.Errorf("a row of a task lacks its realm: %v %v", rows[1], rows[2])
 	}

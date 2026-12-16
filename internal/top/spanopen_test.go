@@ -25,8 +25,8 @@ func traceWithRex(t *testing.T, behave string) (tcell.SimulationScreen, *rextest
 	s := rextest.New(t, behave)
 	socket := serveHost(t, h)
 	sim, _ := traceScreen(t, socket, 140, 30, "", WithRex(stubRex(t, s, socket)))
-	wait(t, sim, "sealab.task driver-earlyanswer")
-	selected(t, sim, "sealab.task driver-earlyanswer")
+	wait(t, sim, "driver-earlyanswer")
+	selected(t, sim, "driver-earlyanswer")
 	return sim, s, socket
 }
 
@@ -54,7 +54,7 @@ func TestEnterOpensAPaneForASpanAndEachNextOneReplacesIt(t *testing.T) {
 		t.Errorf("Enter changed the tree:\n%s\nbefore:\n%s", strings.Join(got, "\n"), strings.Join(before, "\n"))
 	}
 	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "sealab.task worker")
+	selected(t, sim, "worker")
 	key(sim, tcell.KeyEnter, 0)
 	callsAre(t, s,
 		openView(socket, "below", ownBlock, spanTarget(2)),
@@ -68,7 +68,7 @@ func TestEnterOpensAPaneForASpanAndEachNextOneReplacesIt(t *testing.T) {
 		openView(socket, "below", pane(2), spanTarget(110)),
 		closeOf(pane(2)),
 		focusOf(pane(4)))
-	selected(t, sim, "sealab.task worker")
+	selected(t, sim, "worker")
 }
 
 // When the pane of the span is gone, the next span opens where a new view
@@ -78,7 +78,7 @@ func TestEnterAfterThePaneOfTheSpanIsGoneOpensWhereANewViewOpens(t *testing.T) {
 	key(sim, tcell.KeyEnter, 0)
 	callsAre(t, s, openView(socket, "below", ownBlock, spanTarget(2)))
 	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "sealab.task worker")
+	selected(t, sim, "worker")
 	key(sim, tcell.KeyEnter, 0)
 	callsAre(t, s,
 		openView(socket, "below", ownBlock, spanTarget(2)),
@@ -102,7 +102,7 @@ func TestACloseThatFailsLeavesTheNewPaneAndSaysSo(t *testing.T) {
 	sim, s, socket := traceWithRex(t, `if [ "$1" = block ] && [ "$2" = close ]; then echo 'no way' >&2; exit 1; fi`)
 	key(sim, tcell.KeyEnter, 0)
 	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "sealab.task worker")
+	selected(t, sim, "worker")
 	key(sim, tcell.KeyEnter, 0)
 	callsAre(t, s,
 		openView(socket, "below", ownBlock, spanTarget(2)),
@@ -125,7 +125,7 @@ func TestACloseOfAPaneThatIsGoneIsNoFailure(t *testing.T) {
 	sim, s, socket := traceWithRex(t, `if [ "$1" = block ] && [ "$2" = close ]; then exit 3; fi`)
 	key(sim, tcell.KeyEnter, 0)
 	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "sealab.task worker")
+	selected(t, sim, "worker")
 	key(sim, tcell.KeyEnter, 0)
 	callsAre(t, s,
 		openView(socket, "below", ownBlock, spanTarget(2)),
@@ -146,7 +146,7 @@ func TestOOnATaskOpensBelowThePaneOfTheSpanAndASpanClosesNoTask(t *testing.T) {
 		openView(socket, "below", ownBlock, spanTarget(2)),
 		open(socket, "below", pane(1), "d"))
 	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "sealab.task worker")
+	selected(t, sim, "worker")
 	key(sim, tcell.KeyEnter, 0)
 	callsAre(t, s,
 		openView(socket, "below", ownBlock, spanTarget(2)),
@@ -166,7 +166,7 @@ func TestOOnATaskOpensBelowThePaneOfTheSpanAndASpanClosesNoTask(t *testing.T) {
 	// newest before the task: a new task opens below the newest pane.
 	key(sim, tcell.KeyDown, 0)
 	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "sealab.task reviewer")
+	selected(t, sim, "reviewer")
 	rune_(sim, 'o')
 	callsAre(t, s,
 		openView(socket, "below", ownBlock, spanTarget(2)),
@@ -182,15 +182,15 @@ func TestOOnATaskOpensBelowThePaneOfTheSpanAndASpanClosesNoTask(t *testing.T) {
 func TestWithNoRexEscFromASpanGivesTheTreeBackAsItWas(t *testing.T) {
 	h := traceHost(driverTrace())
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 7, "")
-	wait(t, sim, "sealab.task driver-earlyanswer")
+	wait(t, sim, "driver-earlyanswer")
 	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "  session")
 	key(sim, tcell.KeyDown, 0)
 	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "sealab.task worker")
+	selected(t, sim, "worker")
 	key(sim, tcell.KeyRight, 0)
 	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "      session")
+	selected(t, sim, "          session")
 	key(sim, tcell.KeyRight, 0)
 	key(sim, tcell.KeyDown, 0)
 	selected(t, sim, "turn")
@@ -212,16 +212,16 @@ func TestWithNoRexEscFromASpanGivesTheTreeBackAsItWas(t *testing.T) {
 // quick clicks on two lines selects its line and opens nothing.
 func TestADoubleClickOnALineOpensItsSpan(t *testing.T) {
 	sim, s, socket := traceWithRex(t, "")
-	clickOn(t, sim, "sealab.task driver-earlyanswer")
-	clickOn(t, sim, "sealab.task worker")
+	clickOn(t, sim, "driver-earlyanswer")
+	clickOn(t, sim, "worker")
 	time.Sleep(300 * time.Millisecond)
-	selected(t, sim, "sealab.task worker")
+	selected(t, sim, "worker")
 	if n := len(s.Calls()); n != 0 {
 		t.Fatalf("two clicks on two lines opened %d panes", n)
 	}
 	time.Sleep(600 * time.Millisecond)
-	clickOn(t, sim, "sealab.task worker")
-	clickOn(t, sim, "sealab.task worker")
+	clickOn(t, sim, "worker")
+	clickOn(t, sim, "worker")
 	callsAre(t, s, openView(socket, "below", ownBlock, spanTarget(110)))
 }
 
@@ -234,7 +234,7 @@ func TestASpanWithNoIdOfTheFormOpensNoView(t *testing.T) {
 	s := rextest.New(t, "")
 	socket := serveHost(t, h)
 	sim, _ := traceScreen(t, socket, 140, 30, "", WithRex(stubRex(t, s, socket)))
-	wait(t, sim, "sealab.task driver-earlyanswer")
+	wait(t, sim, "driver-earlyanswer")
 	key(sim, tcell.KeyEnter, 0)
 	wait(t, sim, "Enter opens no span")
 	if n := len(s.Calls()); n != 0 {
@@ -248,13 +248,13 @@ func TestASpanWithNoIdOfTheFormOpensNoView(t *testing.T) {
 func TestEscInATreeFoldsAndGoesUp(t *testing.T) {
 	h := traceHost(driverTrace())
 	sim, done := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "sealab.task driver-earlyanswer")
+	wait(t, sim, "driver-earlyanswer")
 	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "  session")
 	// On an unfolded line it folds.
 	key(sim, tcell.KeyEscape, 0)
 	waitFor(t, "the fold", func() bool { return !strings.Contains(strings.Join(text(sim), "\n"), "session") })
-	selected(t, sim, "sealab.task driver-earlyanswer")
+	selected(t, sim, "driver-earlyanswer")
 	// On a folded line below another it selects that line and folds it.
 	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "  session")
@@ -262,16 +262,16 @@ func TestEscInATreeFoldsAndGoesUp(t *testing.T) {
 	selected(t, sim, "session")
 	key(sim, tcell.KeyEscape, 0)
 	waitFor(t, "the fold of the line above", func() bool { return !strings.Contains(strings.Join(text(sim), "\n"), "session") })
-	selected(t, sim, "sealab.task driver-earlyanswer")
+	selected(t, sim, "driver-earlyanswer")
 	// A folded task below a folded line selects that line.
 	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "sealab.task worker")
+	selected(t, sim, "worker")
 	key(sim, tcell.KeyEscape, 0)
-	selected(t, sim, "sealab.task driver-earlyanswer")
+	selected(t, sim, "driver-earlyanswer")
 	// At the left edge it does nothing, and the view goes on.
 	key(sim, tcell.KeyEscape, 0)
 	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "sealab.task worker")
+	selected(t, sim, "worker")
 	select {
 	case err := <-done:
 		t.Fatalf("Esc ended the view: %v", err)

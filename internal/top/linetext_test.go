@@ -31,8 +31,8 @@ func toolHost(attrs ...string) *host {
 // unfolds it.
 func openDriver(t *testing.T, sim tcell.SimulationScreen) {
 	t.Helper()
-	wait(t, sim, "sealab.task driver-earlyanswer")
-	selected(t, sim, "sealab.task driver-earlyanswer")
+	wait(t, sim, "driver-earlyanswer")
+	selected(t, sim, "driver-earlyanswer")
 	key(sim, tcell.KeyRight, 0)
 }
 
@@ -109,13 +109,12 @@ func TestCommandOfBoundsAndCleansWhatItTakes(t *testing.T) {
 	}
 }
 
-// A line too narrow for its name drops the realm first, then the part of the
-// name of the span up to its first dot, and then cuts the end. The label of a
-// task and the command of a tool lose no part before the cut.
-func TestANarrowLineDropsTheRealmThenThePartOfTheNameBeforeItsDot(t *testing.T) {
-	p := nameParts{indent: "  ", name: "claude_code.llm_request", more: "worker", realm: "team"}
+// A line too narrow for its name drops the part of the name of the span up to
+// its first dot, and then cuts the end. The command of a tool loses no part
+// before the cut.
+func TestANarrowLineDropsThePartOfTheNameBeforeItsDot(t *testing.T) {
+	p := nameParts{indent: "  ", name: "claude_code.llm_request", more: "worker"}
 	for width, want := range map[int]string{
-		50: "  claude_code.llm_request worker team",
 		34: "  claude_code.llm_request worker",
 		26: "  llm_request worker",
 		12: "  llm_reque…",
@@ -124,38 +123,64 @@ func TestANarrowLineDropsTheRealmThenThePartOfTheNameBeforeItsDot(t *testing.T) 
 			t.Errorf("fit(%d) = %q, want %q", width, got, want)
 		}
 	}
-	tool := nameParts{more: "Bash: go vet ./..."}
+	tool := nameParts{more: "Bash", command: "go vet ./..."}
 	if got := tool.fit(10); got != "Bash: go …" {
 		t.Errorf("a tool at 10 cells is %q", got)
 	}
 }
 
-// A task's line has the name of its realm: the whole name when the lists hold
-// the realm, else the part that Trace gives. In a trace the line leaves it out
-// where the line above it has the same realm.
-func TestATasksLineHasItsRealmAndTheSameRealmShowsOnce(t *testing.T) {
+// realmsTrace is a trace whose tasks run in the realm sealab/team, in two
+// realms below it of which the lists hold neither, and in one whose realm
+// above nothing names.
+func realmsTrace() *host {
 	spans := []readapi.Span{
 		sp("/s/r/d", "system", sid(1), "", otlp.TaskSpanName, 0, 100),
-		sp("/s/r/d/w1", "system", sid(2), sid(1), otlp.TaskSpanName, 10, 100),
-		sp("/q/gone", "system", sid(3), "", otlp.TaskSpanName, 20, 100),
-		sp("/q/other", "system", sid(4), "", otlp.TaskSpanName, 30, 100),
+		sp("/s/r/d", "task", sid(9), sid(1), "turn", 5, 80),
+		sp("/s/r/w/w1", "system", sid(2), sid(1), otlp.TaskSpanName, 10, 100),
+		sp("/s/r/w/w1/kid", "system", sid(3), sid(2), otlp.TaskSpanName, 15, 100),
+		sp("/s/r/w/x/deep", "system", sid(4), sid(2), otlp.TaskSpanName, 17, 100),
+		sp("/q/p/gone", "system", sid(5), "", otlp.TaskSpanName, 20, 100),
+		sp("/s/r/d2", "system", sid(6), "", otlp.TaskSpanName, 30, 100),
 	}
-	spans[2].Label, spans[2].RealmName = "removed-bot", "viewnear"
-	spans[3].Label, spans[3].RealmName = "other-bot", "viewnear"
+	for i, n := range map[int][2]string{2: {"worker", "work"}, 3: {"kid", "work"}, 4: {"deep", "sandbox"}, 5: {"removed-bot", "viewnear"}} {
+		spans[i].Label, spans[i].RealmName = n[0], n[1]
+	}
 	h := traceHost(spans)
 	h.realms = `{"realms":[{"id":"s","name":"sealab"},{"id":"r","name":"sealab/team"}]}`
-	h.tasks = `{"tasks":[{"id":"d","realm":"sealab/team","label":"driver","state":"running"},{"id":"w1","realm":"sealab/team","below":"d","label":"worker","state":"running"}]}`
-	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "sealab.task driver sealab/team")
+	h.tasks = `{"tasks":[{"id":"d","realm":"sealab/team","label":"driver","state":"running"},{"id":"d2","realm":"sealab/team","label":"second","state":"running"}]}`
+	return h
+}
+
+// The realm of a task stands in a column of its own before the task, on each
+// line of a task, with its whole name. A removed realm has the names of the
+// realms above it that something names, and "…" for the rest. A line that is
+// no task's has no realm.
+func TestEachTaskHasItsRealmInAColumn(t *testing.T) {
+	sim, _ := traceScreen(t, serveHost(t, realmsTrace()), 140, 30, "")
+	wait(t, sim, "║sealab/team              driver ")
 	key(sim, tcell.KeyRight, 0)
-	wait(t, sim, "  sealab.task worker ")
-	wait(t, sim, "sealab.task removed-bot viewnear")
-	wait(t, sim, "sealab.task other-bot ")
-	for _, l := range text(sim) {
-		if strings.Contains(l, "worker") && strings.Contains(l, "sealab/team") || strings.Contains(l, "other-bot") && strings.Contains(l, "viewnear") {
-			t.Errorf("a line repeats the realm of the line above it: %q", l)
-		}
-	}
+	wait(t, sim, "║                           turn ")
+	wait(t, sim, "║sealab/team/work           worker ")
+	wait(t, sim, "║…/viewnear               removed-bot ")
+	wait(t, sim, "║sealab/team              second ")
+	clickOn(t, sim, "worker")
+	key(sim, tcell.KeyRight, 0)
+	wait(t, sim, "║sealab/team/work             kid ")
+	wait(t, sim, "║sealab/team/work/sandbox     deep ")
+	screenLacks(t, sim, "sealab.task ")
+}
+
+// A narrow pane shortens the realm to the last part of its name, and keeps the
+// column: at 44 columns each task still says its realm. A pane too narrow for
+// the names drops it.
+func TestANarrowPaneShortensTheRealm(t *testing.T) {
+	sim, _ := traceScreen(t, serveHost(t, realmsTrace()), 44, 18, "")
+	wait(t, sim, "║…/team     driver ")
+	wait(t, sim, "║…/work       worker ")
+	wait(t, sim, "║…/viewnear removed-bot ")
+	screenLacks(t, sim, "sealab/team")
+	sim, _ = traceScreen(t, serveHost(t, realmsTrace()), 26, 18, "")
+	wait(t, sim, "║removed-bot ")
 }
 
 // Each key of the line of status, with Escape, is in sight in 100 columns,
@@ -183,7 +208,7 @@ func TestTheLineOfStatusOfASpanHasTheKeysIn100Columns(t *testing.T) {
 func TestATraceAt44ColumnsAnd18Rows(t *testing.T) {
 	h := traceHost(driverTrace())
 	sim, _ := traceScreen(t, serveHost(t, h), 44, 18, "")
-	wait(t, sim, "sealab.task driver", "2.0s")
+	wait(t, sim, "driver", "2.0s")
 	wait(t, sim, "sealab view trace", "q quits")
 }
 

@@ -12,7 +12,7 @@ import (
 func TestTheViewOfATraceAsksNoLast(t *testing.T) {
 	h := traceHost(driverTrace())
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "sealab.task driver-earlyanswer")
+	wait(t, sim, "driver-earlyanswer")
 	key(sim, tcell.KeyDown, 0)
 	key(sim, tcell.KeyRight, 0)
 	waitFor(t, "a Follow", func() bool { return len(h.lasts()) > 0 })

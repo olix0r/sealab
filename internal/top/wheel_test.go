@@ -40,7 +40,7 @@ func TestTheWheelMovesTheSelectionWithTheLines(t *testing.T) {
 	}
 	h := traceHost(spans)
 	sim, _ := traceScreen(t, serveHost(t, h), 100, 13, "")
-	wait(t, sim, "sealab.task", "+40")
+	wait(t, sim, "team driver-earlyanswer", "+40")
 	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "span-00")
 	clickOn(t, sim, "span-03")
@@ -65,7 +65,7 @@ func TestTheWheelMovesTheSelectionWithTheLines(t *testing.T) {
 	wheel(sim, tcell.WheelDown, 4, 60)
 	selected(t, sim, "span-39")
 	wheel(sim, tcell.WheelUp, 4, 60)
-	selected(t, sim, "sealab.task")
+	selected(t, sim, "driver-earlyanswer")
 }
 
 // In the tree of the realms the wheel goes up to TOTAL and never to the head.

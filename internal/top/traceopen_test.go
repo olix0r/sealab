@@ -30,7 +30,7 @@ func TestTheAttributesComeFromFollowOfTheTasksPath(t *testing.T) {
 	h := traceHost(driverTrace())
 	h.byPath = map[string][]string{dPath: {exportLine(dPath, otlpSpan(traceID, sid(3), "session", strAttr(toolAttr, "Bash"), strAttr("x.y", "hello")))}}
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "sealab.task driver-earlyanswer")
+	wait(t, sim, "driver-earlyanswer")
 	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "  Bash")
 	key(sim, tcell.KeyDown, 0)
@@ -65,11 +65,11 @@ func TestAFollowOfAnEndedTaskEndsAndAMissingSpanSaysSo(t *testing.T) {
 	h := traceHost(driverTrace())
 	h.byPath = map[string][]string{w2Path: {exportLine(w2Path, otlpSpan(traceID, sid(20+101), "session", strAttr("x.y", "kept"))), `{}`}}
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "sealab.task reviewer")
+	wait(t, sim, "reviewer")
 	key(sim, tcell.KeyDown, 0)
 	key(sim, tcell.KeyDown, 0)
 	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "sealab.task reviewer")
+	selected(t, sim, "reviewer")
 	key(sim, tcell.KeyEnter, 0)
 	wait(t, sim, "the store no longer holds the attributes of this span")
 	time.Sleep(500 * time.Millisecond)
@@ -95,7 +95,7 @@ func TestAtMostEightFollowsRunAtOnce(t *testing.T) {
 	h := traceHost(spans)
 	h.tasks = tasks + `]}`
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "sealab.task t9")
+	wait(t, sim, " t9 ")
 	for range 10 {
 		key(sim, tcell.KeyRight, 0)
 		key(sim, tcell.KeyDown, 0)
@@ -115,7 +115,7 @@ func TestOOnATaskInATraceOpensTheTask(t *testing.T) {
 	s := rextest.New(t, "")
 	socket := serveHost(t, h)
 	sim, _ := traceScreen(t, socket, 140, 30, "", WithRex(stubRex(t, s, socket)))
-	wait(t, sim, "sealab.task driver-earlyanswer")
+	wait(t, sim, "driver-earlyanswer")
 	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "  session")
 	key(sim, tcell.KeyDown, 0)
@@ -123,7 +123,7 @@ func TestOOnATaskInATraceOpensTheTask(t *testing.T) {
 	rune_(sim, 'o')
 	wait(t, sim, "this line is no task")
 	key(sim, tcell.KeyUp, 0)
-	selected(t, sim, "sealab.task driver-earlyanswer")
+	selected(t, sim, "driver-earlyanswer")
 	rune_(sim, 'o')
 	waitFor(t, "the call", func() bool { return len(s.Calls()) == 1 })
 	if got, want := s.Calls()[0], open(socket, "below", ownBlock, "d"); !reflect.DeepEqual(got, want) {
@@ -141,10 +141,10 @@ func TestARemovedTasksAttributesComeFromFollow(t *testing.T) {
 	h.tasks = `{"tasks":[{"id":"d","realm":"team","label":"driver-earlyanswer","state":"running"}]}`
 	h.byPath = map[string][]string{w2Path: {exportLine(w2Path, otlpSpan(traceID, sid(20+101), "session", strAttr("x.y", "kept")))}}
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "sealab.task d")
+	wait(t, sim, "team driver-earlyanswer")
 	key(sim, tcell.KeyDown, 0)
 	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "sealab.task")
+	selected(t, sim, "w2")
 	key(sim, tcell.KeyRight, 0)
 	key(sim, tcell.KeyDown, 0)
 	selected(t, sim, "session")
@@ -165,7 +165,7 @@ func TestTheDetailOfASpanOfATraceKeepsTheStreamsBound(t *testing.T) {
 	h := traceHost(driverTrace())
 	h.byPath = map[string][]string{dPath: {exportLine(dPath, otlpSpan(traceID, sid(3), "session", attrs...))}}
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "sealab.task driver-earlyanswer")
+	wait(t, sim, "driver-earlyanswer")
 	key(sim, tcell.KeyRight, 0)
 	key(sim, tcell.KeyDown, 0)
 	selected(t, sim, "session")
@@ -195,12 +195,12 @@ func TestAFailedReadOfTheTraceKeepsTheTree(t *testing.T) {
 	life.Open = true
 	h := traceHost([]readapi.Span{life})
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "sealab.task worker")
+	wait(t, sim, "worker")
 	h.mu.Lock()
 	h.failTrace = true
 	h.mu.Unlock()
 	wait(t, sim, "the last read failed")
-	wait(t, sim, "sealab.task worker")
+	wait(t, sim, "worker")
 }
 
 // A Follow of a task that runs goes on, and starts again after a cut from the
@@ -213,7 +213,7 @@ func TestAFollowOfARunningTaskStartsAgainAfterACut(t *testing.T) {
 	h.byPath = map[string][]string{w1Path: {exportLine(w1Path, otlpSpan(traceID, sid(10+101), "session", strAttr("x.y", "kept")))}}
 	close(h.feed)
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
-	wait(t, sim, "sealab.task worker")
+	wait(t, sim, "worker")
 	key(sim, tcell.KeyDown, 0)
 	key(sim, tcell.KeyRight, 0)
 	waitFor(t, "a second Follow from the cursor", func() bool {

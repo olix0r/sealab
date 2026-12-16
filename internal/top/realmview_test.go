@@ -62,15 +62,15 @@ func TestATeamsTraceInTheViewOfTheHostIsOneLineThatUnfoldsAndFolds(t *testing.T)
 	h := realmHost(traces, exportLine(dPath, otlpSpan(traceID, sid(2), otlp.TaskSpanName)))
 	h.byPath[w1Path] = []string{exportLine(w1Path, otlpSpan(traceID, sid(10+103), "tool", jsonAttr(toolAttr, "Bash"), jsonAttr(commandAttr, "ls -l")))}
 	sim := hostScreen(t, h, 140, 30)
-	wait(t, sim, clockMin(0), "sealab.task driver-earlyanswer team", "2.0s", "+12")
+	wait(t, sim, clockMin(0), "team driver-earlyanswer", "2.0s", "+12")
 	screenLacks(t, sim, "worker")
 	screenLacks(t, sim, "sealab.task/Spawn")
 	selected(t, sim, "driver-earlyanswer")
 	key(sim, tcell.KeyRight, 0)
-	wait(t, sim, "  sealab.task worker", "+4")
-	wait(t, sim, "  sealab.task reviewer", "+4")
+	wait(t, sim, "  worker", "+4")
+	wait(t, sim, "  reviewer", "+4")
 	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "sealab.task worker")
+	selected(t, sim, "worker")
 	key(sim, tcell.KeyRight, 0)
 	key(sim, tcell.KeyDown, 0)
 	key(sim, tcell.KeyRight, 0)
@@ -218,7 +218,7 @@ func TestATraceThatTheCallerReadsAPartOfCountsThePart(t *testing.T) {
 	h.realmShow = teamRealm
 	h.byPath = map[string][]string{"/rrrr0001": {exportLine(leadPath, otlpSpan(traceA, sid(1), otlp.TaskSpanName))}}
 	sim, _ := sizedView(t, serveHost(t, h), rex.View{Kind: rex.Realm, ID: "rrrr0001"}, 140, 30)
-	wait(t, sim, "sealab.task lead team")
+	wait(t, sim, "team lead")
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, in := range h.traced {
@@ -236,7 +236,7 @@ func TestARealmWithOneTraceOpensIt(t *testing.T) {
 	h.realmShow = teamRealm
 	h.byPath = map[string][]string{"/rrrr0001": {exportLine(leadPath, otlpSpan(traceA, sid(1), otlp.TaskSpanName))}}
 	sim, _ := sizedView(t, serveHost(t, h), rex.View{Kind: rex.Realm, ID: "rrrr0001"}, 140, 30)
-	wait(t, sim, "sealab.task lead team")
+	wait(t, sim, "team lead")
 	wait(t, sim, "  session")
 	wait(t, sim, "    turn")
 	wait(t, sim, "      claude_code.llm_request")
@@ -291,7 +291,7 @@ func TestATraceOfARunningTaskShowsWithNoExport(t *testing.T) {
 	h := tracesHost(traces)
 	h.tasks = strings.Replace(fourTasks, `"id":"tttt0001"`, `"id":"tttt0001","trace_id":"`+traceA+`"`, 1)
 	sim, _ := sizedView(t, serveHost(t, h), rex.View{Kind: rex.Host}, 140, 30)
-	wait(t, sim, "sealab.task lead team")
+	wait(t, sim, "team lead")
 }
 
 // Each view at 44 columns and 18 rows, at 30 columns, and at 5 rows keeps a

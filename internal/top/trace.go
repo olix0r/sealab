@@ -1,6 +1,7 @@
 package top
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
@@ -41,6 +42,8 @@ const (
 	// minCommand is the cells of a command that a line keeps before the
 	// columns after the name lose their place.
 	minCommand = 20
+	// maxRealm is the most cells of the name of a realm on a line.
+	maxRealm = 40
 	// The marks of an error: the span's own, and one that a fold hides.
 	ownMark, hiddenMark = "error", "(err)"
 )
@@ -76,10 +79,8 @@ type traceView struct {
 	picked  spanKey
 	hasPick bool
 	filling bool
-	// realms holds the realm that each line shows. dedup says that a line
-	// leaves out the realm of the line above it.
+	// realms holds the realm that each line shows.
 	realms []string
-	dedup  bool
 	// openWhat says what o opens, for the line of status, and bars says that
 	// a line has the bar of its time.
 	openWhat string
@@ -102,7 +103,7 @@ type traceView struct {
 // newTraceView makes the view of the trace that target names. It shows
 // nothing until start. Esc calls leave at the tree, when leave is not nil.
 func newTraceView(ctx context.Context, app *tview.Application, c *client, n *nav, target rex.View, leave func()) *traceView {
-	tv := &traceView{traceData: newTraceData(ctx, app, c, strings.ToLower(target.ID)), nav: n, seek: strings.ToLower(target.Span), leave: leave, unfold: map[spanKey]bool{}, dedup: true, openWhat: "opens task", bars: true, word: "view trace"}
+	tv := &traceView{traceData: newTraceData(ctx, app, c, strings.ToLower(target.ID)), nav: n, seek: strings.ToLower(target.Span), leave: leave, unfold: map[spanKey]bool{}, openWhat: "opens task", bars: true, word: "view trace"}
 	tv.update, tv.redraw, tv.showStatus, tv.more = tv.take1, tv.rebuild, tv.fillStatus, tv.anyOpen
 	tv.tree = &fitTable{Table: tview.NewTable().SetSelectedStyle(selectedStyle).SetSelectable(false, false), fit: func(int) { tv.fillTree() }}
 	tv.tree.SetBorder(true).SetTitle(" trace " + tv.id + " ")
@@ -299,38 +300,62 @@ func (tv *traceView) fillTree() {
 
 // cols is the layout of a line: the width of each column, and 0 for a
 // column that the pane drops.
-type cols struct{ name, dur, mark, bar, hid int }
+type cols struct {
+	realm, name, dur, mark, bar, hid int
+	// shortRealm says that a realm shows by the last part of its name.
+	shortRealm bool
+}
 
-// layoutOf chooses the columns for a pane of width cells. A narrow pane drops
-// the realm of a task first, then the bar, then the count of the hidden
-// spans, then the mark of an error, and cuts the name last. The duration
-// stays. A width of 0, before the first draw, is wide.
+// layoutOf chooses the columns for a pane of width cells. A narrow pane
+// shortens the realm of a task first, then drops the bar, then the count of
+// the hidden spans, then the mark of an error, then the realm, and cuts the
+// name last. The duration stays. A width of 0, before the first draw, is wide.
 func (tv *traceView) layoutOf(width int) cols {
 	if width == 0 {
 		width = 120
 	}
-	c, whole := tv.layoutAt(width, 0)
-	if !whole {
-		c, _ = tv.layoutAt(width, 1)
+	full, short := 0, 0
+	for _, r := range tv.realms {
+		full = max(full, uniseg.StringWidth(r))
+		short = max(short, uniseg.StringWidth(shortRealm(r)))
 	}
+	c, fit := tv.layoutAt(width, full)
+	if fit == allFit {
+		return c
+	}
+	if c, fit = tv.layoutAt(width, short); fit == nameCut {
+		c, _ = tv.layoutAt(width, 0)
+	}
+	c.shortRealm = true
 	return c
 }
 
-// layoutAt chooses the columns for names of the given step, and says that no
-// column but the realm was dropped. The command of a tool is cut before a
-// column goes: it is longer than most names, and one of them would take the
-// bars and the counts from every line.
-func (tv *traceView) layoutAt(width, step int) (out cols, whole bool) {
-	var c cols
+// The ways in which the columns fit a pane: each of them does, one of them is
+// dropped, or the name has too few cells.
+const (
+	allFit = iota
+	someFit
+	nameCut
+)
+
+// layoutAt chooses the columns beside a column of the realm of the given
+// width, and says how they fit. The command of a tool is cut before a column
+// goes: it is longer than most names, and one of them would take the bars and
+// the counts from every line.
+func (tv *traceView) layoutAt(width, realm int) (out cols, fit int) {
+	c := cols{realm: realm}
 	least := 0
+	if realm > 0 {
+		width -= realm + 1
+	}
 	if len(tv.times) > 0 {
 		width -= uniseg.StringWidth(tv.times[0]) + 1
 	}
 	for i, l := range tv.lines {
 		p := tv.partsOf(i)
-		c.name = max(c.name, uniseg.StringWidth(p.text(step)))
+		c.name = max(c.name, uniseg.StringWidth(p.text(false)))
 		p.command = cut(p.command, minCommand)
-		least = max(least, uniseg.StringWidth(p.text(step)))
+		least = max(least, uniseg.StringWidth(p.text(false)))
 		c.dur = max(c.dur, uniseg.StringWidth(tv.durOf(l.s)))
 		if l.s.err || l.hiddenErr {
 			c.mark = len(ownMark)
@@ -352,9 +377,9 @@ func (tv *traceView) layoutAt(width, step int) (out cols, whole bool) {
 	used := c.name + 1 + c.dur
 	if used > width {
 		c.name = max(width-1-c.dur, 1)
-		return cols{name: c.name, dur: c.dur}, false
+		return cols{realm: c.realm, name: c.name, dur: c.dur}, nameCut
 	}
-	out = cols{name: c.name, dur: c.dur}
+	out = cols{realm: c.realm, name: c.name, dur: c.dur}
 	for _, step := range []struct {
 		w   int
 		set func(int)
@@ -363,7 +388,7 @@ func (tv *traceView) layoutAt(width, step int) (out cols, whole bool) {
 			continue
 		}
 		if used+1+step.w > width {
-			return out, false
+			return out, someFit
 		}
 		used += 1 + step.w
 		step.set(step.w)
@@ -371,24 +396,25 @@ func (tv *traceView) layoutAt(width, step int) (out cols, whole bool) {
 	if bar := width - used - 1; bar >= minBar && tv.bars {
 		out.bar = bar
 	}
-	return out, out.bar > 0 || !tv.bars
+	if out.bar == 0 && tv.bars {
+		return out, someFit
+	}
+	return out, allFit
 }
 
 // nameParts are the texts of a line's name. Each is a sender's, and bound to
 // its line.
 type nameParts struct {
 	// indent is the depth of the line, name the name of the span, more the
-	// label of a task or the name of a tool, command what the tool ran, and
-	// realm the name of a task's realm.
-	indent, name, more, command, realm string
+	// label of a task or the name of a tool, and command what the tool ran.
+	indent, name, more, command string
 }
 
-// text writes the parts for a width that falls short in steps: step 1 drops
-// the realm, and step 2 drops the part of the name of the span up to its
-// first dot, so that llm_request stays of claude_code.llm_request.
-func (p nameParts) text(step int) string {
+// text writes the parts. A short text drops the part of the name of the span
+// up to its first dot, so that llm_request stays of claude_code.llm_request.
+func (p nameParts) text(short bool) string {
 	name := p.name
-	if step >= 2 {
+	if short {
 		if _, after, ok := strings.Cut(name, "."); ok && after != "" {
 			name = after
 		}
@@ -397,12 +423,8 @@ func (p nameParts) text(step int) string {
 	if p.command != "" {
 		more += ": " + p.command
 	}
-	parts := []string{name, more}
-	if step < 1 {
-		parts = append(parts, p.realm)
-	}
 	var out []string
-	for _, part := range parts {
+	for _, part := range []string{name, more} {
 		if part != "" {
 			out = append(out, part)
 		}
@@ -410,24 +432,23 @@ func (p nameParts) text(step int) string {
 	return p.indent + strings.Join(out, " ")
 }
 
-// fit writes the parts in at most width cells: the first step that fits, and
-// else the last cut at its end.
+// fit writes the parts in at most width cells: whole when they fit, and else
+// short and cut at the end.
 func (p nameParts) fit(width int) string {
-	for step := 0; step < 3; step++ {
-		if text := p.text(step); uniseg.StringWidth(text) <= width {
-			return text
-		}
+	if text := p.text(false); uniseg.StringWidth(text) <= width {
+		return text
 	}
-	return cut(p.text(2), width)
+	return cut(p.text(true), width)
 }
 
-// partsOf returns the parts of the name of line i. A tool has the name of the
-// tool, and what it ran after ": ", in the place of the span's name.
+// partsOf returns the parts of the name of line i. The life of a task has the
+// label of the task, or its id, in the place of the span's name, and a tool has
+// the name of the tool, and what it ran after ": ".
 func (tv *traceView) partsOf(i int) nameParts {
 	l := tv.lines[i]
-	p := nameParts{indent: strings.Repeat("  ", min(l.depth, maxIndent)), name: cell(l.s.name, maxName), realm: cell(tv.realms[i], maxWhere)}
+	p := nameParts{indent: strings.Repeat("  ", min(l.depth, maxIndent)), name: cell(l.s.name, maxName)}
 	if l.s.isLife() {
-		p.more = cell(tv.taskName(l.s), maxWhere)
+		p.name, p.more = "", cell(tv.taskName(l.s), maxWhere)
 	}
 	if tool, command := tv.attrs[l.s.key].toolText(); tool != "" {
 		p.name, p.more, p.command = "", cell(tool, maxName), cell(command, maxCommand)
@@ -435,25 +456,37 @@ func (tv *traceView) partsOf(i int) nameParts {
 	return p
 }
 
-// realmsOf returns the name of the realm that each line shows. It is the
-// realm of a task's line, by the whole name when the lists hold the realm,
-// and else by the part that Trace gives, and empty for another line. A line
-// that dedup is true for leaves it out when the line above it on the screen
-// has the same realm.
+// realmsOf returns the name of the realm of each line: the realm of a task
+// for the line of its life, or "-" when nothing names it, and empty for
+// another line, which is of the task above it.
 func (tv *traceView) realmsOf() []string {
 	out := make([]string, len(tv.lines))
-	prev := ""
 	for i, l := range tv.lines {
-		realm := ""
 		if l.s.isLife() {
-			realm = tv.realmName(l.s)
+			out[i] = cell(cutFront(oneLine(cmp.Or(tv.realmName(l.s), "-")), maxRealm), maxRealm)
 		}
-		if out[i] = realm; tv.dedup && realm == prev {
-			out[i] = ""
-		}
-		prev = realm
 	}
 	return out
+}
+
+// shortRealm returns the last part of the name of a realm, after "…/" when
+// there are parts before it.
+func shortRealm(name string) string {
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		return "…" + name[i:]
+	}
+	return name
+}
+
+// cutFront returns text cut to at most max cells at its front: the last part
+// of the name of a realm says more than its first.
+func cutFront(text string, max int) string {
+	for uniseg.StringWidth(text) > max {
+		rest := strings.TrimPrefix(text, "…")
+		_, after, _, _ := uniseg.FirstGraphemeClusterInString(rest, -1)
+		text = "…" + after
+	}
+	return text
 }
 
 // durOf writes the duration of a span, or "open".
@@ -500,6 +533,13 @@ func (tv *traceView) textOf(i int, c cols, t0, t1 time.Time) string {
 			hid = "+" + strconv.Itoa(l.hidden)
 		}
 		parts = append(parts, pad(hid, c.hid, true))
+	}
+	if c.realm > 0 {
+		realm := tv.realms[i]
+		if c.shortRealm {
+			realm = shortRealm(realm)
+		}
+		parts = append([]string{pad(realm, c.realm, false)}, parts...)
 	}
 	if len(tv.times) > 0 {
 		parts = append([]string{tv.times[i]}, parts...)

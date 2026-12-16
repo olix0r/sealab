@@ -57,7 +57,7 @@ func TestAtEightyColumnsATaskThreeRealmsDeepShowsItsSpans(t *testing.T) {
 		if top, spans := rowOf(t, sim, "realm"), rowOf(t, sim, " spans "); spans <= top {
 			t.Errorf("at %dx%d the spans are on row %d, the head on row %d", size[0], size[1], spans, top)
 		}
-		wait(t, sim, clockMin(0), "task deep a/b/c")
+		wait(t, sim, clockMin(0), "a/b/c deep ")
 		sim, _ = sizedView(t, serveHost(t, h), rex.View{Kind: rex.Task, ID: "t5n1b8wq"}, size[0], size[1])
 		line := wait(t, sim, clockOf(10), "a call of the model", "1.0s")
 		if strings.Contains(line, "deep") {

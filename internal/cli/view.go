@@ -68,14 +68,14 @@ const viewRealmHelp = `Watch one realm, or the host, in a terminal.
 
 The command fills the terminal with the realm's name, id, limits, memory and
 processor time, and below them one line for each trace at or below the realm's
-path, the newest last: the time, the first task of the trace, its duration and
-+N for the other spans. Right on a line shows the trace as "sealab view trace"
-draws it, and Left folds it. REALM is a name or an id, as "sealab realm show"
-takes it. With no REALM, on the host's socket, it shows the host: its memory
-and processor time, and the traces of the path "/". At a task's socket it
-needs REALM. When the realm is removed, the view keeps what it shows, says so,
-and reads the realm no more. The keys, the end, --open, --near and --json are
-those of "sealab view task".
+path, the newest last: the time, the realm and the label of the first task of
+the trace, its duration, and +N for the other spans. Right on a line shows the
+trace as "sealab view trace" draws it, and Left folds it. REALM is a name or an
+id, as "sealab realm show" takes it. With no REALM, on the host's socket, it
+shows the host: its memory and processor time, and the traces of the path "/".
+At a task's socket it needs REALM. When the realm is removed, the view keeps
+what it shows, says so, and reads the realm no more. The keys, the end, --open,
+--near and --json are those of "sealab view task".
 
 Examples:
   sealab view realm team
@@ -105,7 +105,7 @@ const viewTraceHelp = `Watch one trace in a terminal, as a tree of its spans.
 The command fills the terminal with the spans of the trace that the caller can
 read, each below its parent: the name, the duration, a mark for an error, a bar
 for the span's time in the trace's, and +N for the spans that its fold hides.
-A task has its label and realm, a tool its name and command, and a call that
+A task has its realm and its label, a tool its name and command, and a call that
 started one task has no line. A trace opens folded, so a team shows its tasks
 alone. Right unfolds the line and Left folds it. Enter shows the span in the
 view of a span, and o on a task opens that task. Esc folds the line, or selects
