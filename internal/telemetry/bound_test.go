@@ -49,7 +49,7 @@ func countedSizes(t *testing.T, f *fixture) (counted, kept map[int64]int64) {
 			t.Fatal(err)
 		}
 		sp.links = linksOf(links)
-		sp.facts = factsOf(facts)
+		sp.setFactsColumn(facts)
 		counted[seq] += spanSize(k, speaker, sp)
 	}
 	rows.Close()

@@ -277,6 +277,12 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
   A row holds the facts of a span of the speaker `system`, as `key=value` pairs: each attribute whose key and value follow the rules of the facts of a call (`service.ValidFact`), the first 16 in the span's order.
   An attribute that breaks a rule is no fact, and a row holds no other attribute.
   The span of a task's life has no facts: its `process.exit.code` and `error.type` are the Linker's word, and not a service's.
+  A row of the span of a task's life, open or ended, of the speaker `system`, holds two more values: the label of the task, from `sealab.task.label`, and the name of its realm, from `sealab.realm.name`.
+  A value that has not the form of a part of a realm's name (`runner.ValidNamePart`) is dropped, and the row stays.
+  The row keeps them in its column `facts`, which holds no fact for such a span: the pairs `label=...` and `realm_name=...`, each when there is one.
+  A row that a build before these values wrote has the empty text there, so it has neither value; the form of the store does not change.
+  The span of the life that takes the place of an open row has both values again, from its own attributes.
+  A task that sends a span or a record with the same name, ids and attributes gives the store neither value: it reads them from the speaker `system` alone.
   A row keeps the first 16 links whose ids are 32 and 16 hexadecimal digits that are not all zero; a link with other ids is dropped and does not count, and the links after the sixteenth are dropped, with no count and no mark in `Trace`.
   A link is how a unit of work of a long task names the trace of its task (`docs/notes/spans-of-long-work.md`).
   A span has an identity, its trace, its id, its path and its speaker: an export that comes twice gives each span once, and the first export is the row.
@@ -340,11 +346,14 @@ So a task that holds the name reads what it sent itself, and the root is the one
   ```
 - **`Trace`** returns the spans of one trace that the caller can read.
   Its input has `trace_id`, 32 hexadecimal digits, and `path` and `cursor`, each optional.
-  Its answer has `spans`, in the order of their starts, each with `speaker`, `path`, `span_id`, `parent_span_id`, `name`, `start`, `duration_ns`, `error`, `trace_by`, `facts`, `links` and `open`.
+  Its answer has `spans`, in the order of their starts, each with `speaker`, `path`, `span_id`, `parent_span_id`, `name`, `start`, `duration_ns`, `error`, `trace_by`, `facts`, `label`, `realm_name`, `links` and `open`.
   Each member but `speaker`, `path`, `span_id`, `name`, `start` and `duration_ns` is absent when it is empty.
   `open` is true for the row of the record of a task's start: the span of the task's life before its end comes, with `duration_ns` 0 (see "The store").
   The answer has `rows_after` when rows went under the bound of the rows: the time of the latest export whose rows went; a span of an export that the service took up to it can be gone, and a span that came twice goes with its first export.
   `facts` is on a span of the speaker `system` alone, and holds the facts that the service of the call stated, as the Linker wrote them on its span; it is absent for a span of the speaker `task`, for the span of a task's life, and for a span with none.
+  `label` and `realm_name` are on the span of a task's life, open or ended, of the speaker `system` alone: the label of the task and the last part of the name of its realm, as the Linker wrote them on the span and on the record of the start (see "The Linker's spans" and "The store").
+  They are absent when the task has none, for a value that has not the form of a part of a realm's name, for a row that a build before them wrote, and on every other span.
+  They are no `facts`: `facts` stays absent on the span of a life.
   `links` holds `trace_id` and `span_id` of each span that the span links to, as its sender chose them, and is absent for a span that names none.
   `Trace` does not give the spans that link to a trace: a reader finds the units of work of a long task by their path, with `Follow`.
   `trace_by` is on a span of the speaker `system` alone, and says who chose the trace of the span: `linker`, `client` or `maker` (see "The Linker's spans").
@@ -410,7 +419,7 @@ A read that fails at the store has one line, `usage`, `trace` or `follow`, with 
 - It takes no gRPC and no compressed body.
 - It does not wait less than the next receiver takes: a call of a task waits for the forward, up to 5 seconds.
 - It holds no export in memory for a next receiver that is down, and sends none again.
-- It states no name of a realm and no label of a task: the path holds ids.
+- It states no name of a realm and no label of a task, but on the span and the record of a task's life: every other signal holds ids alone, and no signal names a realm above the task's.
 
 ## The view of a host
 

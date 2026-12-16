@@ -98,6 +98,7 @@ func (s *Service) ReadServices() []service.Service {
 				Description: "Returns the spans of one trace that the caller can read: for each span the path that sent it, its id, its parent's id, its name, its start, its duration, whether it states an error, the ids of each span that it links to, and for a span of the system's who chose its trace. " +
 					"It gives the facts of a span of the speaker system, which the Linker wrote on its span of a call, and no other attribute and no event of a span; of a link it gives the ids alone. Follow gives the export that holds the rest, while the service keeps it. " +
 					"A span keeps its first 16 facts that follow the rules of the facts of a call; a span of a task, and the span of a task's life, have none. " +
+					"The span of a task's life, open or ended, of the speaker system also gives label, the task's label, and realm_name, the last part of the name of its realm, from the Linker's attributes; a value that has not the form of a part of a realm's name is dropped, and they are no facts. " +
 					"A span keeps its first 16 links with valid ids; a link with other ids is dropped, and the links after the sixteenth are dropped, with no mark. " +
 					"A span of a task's life is open, with no duration, from the Linker's record of the task's start until the span comes with its end, and for good when it never comes. " +
 					"A span stays in the answer when the service no longer keeps its export, until its row goes under the bound of the rows: rows_after then says the time of the latest export whose rows went, and a span of an export that the service took up to it can be gone; a span that came twice goes with its first export. " +
@@ -309,7 +310,7 @@ func (s *Service) trace(ctx context.Context, in TraceInput) (TraceOutput, error)
 		}
 		out.Spans = append(out.Spans, Span{
 			Speaker: sp.speaker, Path: relative(caller, sp.path), SpanID: sp.spanID, ParentSpanID: sp.parent, Name: sp.name,
-			Start: instant(sp.start), DurationNS: sp.duration, Error: sp.failed, TraceBy: sp.traceBy, Facts: facts, Links: links, Open: sp.open,
+			Start: instant(sp.start), DurationNS: sp.duration, Error: sp.failed, TraceBy: sp.traceBy, Facts: facts, Label: sp.label, RealmName: sp.realm, Links: links, Open: sp.open,
 		})
 	}
 	return out, nil

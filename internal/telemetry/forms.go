@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"sealab/internal/runner"
 	"sealab/internal/service"
 	"sealab/internal/telemetry/otlp"
 )
@@ -142,6 +143,56 @@ func factsOf(text string) []service.Fact {
 	return out
 }
 
+// The keys of the two pairs that the column facts holds for the span of a
+// task's life.
+const (
+	lifeLabelKey = "label"
+	lifeRealmKey = "realm_name"
+)
+
+// factsColumn returns the text of the column facts for sp: the two pairs of a
+// task's life, or the facts of any other span.
+func (sp tracedSpan) factsColumn() string {
+	if sp.name != otlp.TaskSpanName {
+		return factsText(sp.facts)
+	}
+	var pairs []service.Fact
+	if sp.label != "" {
+		pairs = append(pairs, service.Fact{Key: lifeLabelKey, Value: sp.label})
+	}
+	if sp.realm != "" {
+		pairs = append(pairs, service.Fact{Key: lifeRealmKey, Value: sp.realm})
+	}
+	return factsText(pairs)
+}
+
+// setFactsColumn reads the column facts into sp, as factsColumn writes it.
+func (sp *tracedSpan) setFactsColumn(text string) {
+	facts := factsOf(text)
+	if sp.name != otlp.TaskSpanName {
+		sp.facts = facts
+		return
+	}
+	for _, f := range facts {
+		switch f.Key {
+		case lifeLabelKey:
+			sp.label = f.Value
+		case lifeRealmKey:
+			sp.realm = f.Value
+		}
+	}
+}
+
+// lifeName returns the value of an attribute of a task's life that must be a
+// part of a realm's name, or "" for any other value. No sign of the column
+// facts is in such a value.
+func lifeName(kv map[string]any) string {
+	if v := text(object(kv["value"])); runner.ValidNamePart(v) {
+		return v
+	}
+	return ""
+}
+
 // tracedSpans returns the spans that the resources of an export of sig hold.
 // The form is the one of OTLP, so every sender of traces has it. at is the
 // start of a span that states none.
@@ -155,7 +206,8 @@ func factsOf(text string) []service.Fact {
 // the span, each attribute that service.ValidFact takes, the first
 // maxSpanFacts. With content on, any other attribute is a prompt. The span of
 // a task's life, named otlp.TaskSpanName, has no facts: its attributes are
-// the Linker's own word, not a service's.
+// the Linker's own word, not a service's. It keeps instead the label and the
+// realm name, each when it has the form of a part of a realm's name.
 func tracedSpans(sig signal, resources []any, at int64) []tracedSpan {
 	if sig.Name != "traces" {
 		return nil
@@ -205,7 +257,16 @@ func tracedSpans(sig signal, resources []any, at int64) []tracedSpan {
 						}
 						continue
 					}
-					if f, ok := factOf(kv); ok && t.name != otlp.TaskSpanName && len(t.facts) < maxSpanFacts && !slices.ContainsFunc(t.facts, func(g service.Fact) bool { return g.Key == f.Key }) {
+					if t.name == otlp.TaskSpanName {
+						switch kv["key"] {
+						case otlp.TaskLabelAttr:
+							t.label = lifeName(kv)
+						case otlp.RealmNameAttr:
+							t.realm = lifeName(kv)
+						}
+						continue
+					}
+					if f, ok := factOf(kv); ok && len(t.facts) < maxSpanFacts && !slices.ContainsFunc(t.facts, func(g service.Fact) bool { return g.Key == f.Key }) {
 						t.facts = append(t.facts, f)
 					}
 				}
@@ -219,8 +280,8 @@ func tracedSpans(sig signal, resources []any, at int64) []tracedSpan {
 // startSpans returns the rows of the records of tasks' starts in the
 // resources of an export of logs: for each log record with the event name
 // otlp.TaskStartedEvent and valid ids, an open span of the name
-// otlp.TaskSpanName, which starts at the record's time, with the parent and
-// the word of its trace that its attributes give. The caller passes the
+// otlp.TaskSpanName, which starts at the record's time, with the parent, the
+// word of its trace, the label and the realm name that its attributes give. The caller passes the
 // resources of an export of the speaker system alone: a task's record makes
 // no row.
 func startSpans(sig signal, resources []any, at int64) []tracedSpan {
@@ -254,6 +315,10 @@ func startSpans(sig signal, resources []any, at int64) []tracedSpan {
 						case service.TraceByLinker, service.TraceByClient, service.TraceByMaker:
 							t.traceBy = by
 						}
+					case otlp.TaskLabelAttr:
+						t.label = lifeName(kv)
+					case otlp.RealmNameAttr:
+						t.realm = lifeName(kv)
 					}
 				}
 				out = append(out, t)

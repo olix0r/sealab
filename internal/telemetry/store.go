@@ -108,6 +108,11 @@ CREATE TABLE IF NOT EXISTS span(
   failed   INTEGER NOT NULL,
   trace_by TEXT NOT NULL,
   links    TEXT NOT NULL,
+  -- facts holds the facts of a span of the system, in the form of factsText.
+  -- For its span of a task's life, named otlp.TaskSpanName, which has no
+  -- facts, it holds the label and the realm name as the two pairs label=...
+  -- and realm_name=..., in this order, each when present. A row of a build
+  -- before the two members holds the empty text there.
   facts    TEXT NOT NULL,
   open     INTEGER NOT NULL) STRICT;
 CREATE UNIQUE INDEX IF NOT EXISTS span_trace ON span(trace_id, span_id, path, speaker);
@@ -219,6 +224,12 @@ type tracedSpan struct {
 	// most maxSpanFacts, in the order of the export. The store keeps them
 	// for a span of the system's alone.
 	facts []service.Fact
+	// label and realm are the label of the task and the last part of its
+	// realm's name, for the span of a task's life, named otlp.TaskSpanName,
+	// of the system. Each is empty when absent or when it has not the form
+	// of a part of a realm's name. They are no facts. The row keeps them in
+	// the column facts: see factsColumn.
+	label, realm string
 	// links are the ids of the spans that the span links to, at most
 	// maxSpanLinks, in the order of the export.
 	links []spanLink
@@ -431,7 +442,7 @@ func (s *store) put(ctx context.Context, at int64, path, speaker, signal string,
 		// export is.
 		traceBy, facts := "", ""
 		if speaker == speakerSystem {
-			traceBy, facts = sp.traceBy, factsText(sp.facts)
+			traceBy, facts = sp.traceBy, sp.factsColumn()
 		}
 		insert := spanInsert
 		if sp.open {
@@ -443,13 +454,14 @@ func (s *store) put(ctx context.Context, at int64, path, speaker, signal string,
 		var open tracedSpan
 		var openSeq int64
 		if speaker == speakerSystem && !sp.open {
-			var links string
-			err := tx.QueryRowContext(ctx, "SELECT seq, parent, name, trace_by, links FROM span WHERE trace_id = ? AND span_id = ? AND path = ? AND speaker = ? AND open = 1",
-				sp.traceID, sp.spanID, k, speaker).Scan(&openSeq, &open.parent, &open.name, &open.traceBy, &links)
+			var links, column string
+			err := tx.QueryRowContext(ctx, "SELECT seq, parent, name, trace_by, links, facts FROM span WHERE trace_id = ? AND span_id = ? AND path = ? AND speaker = ? AND open = 1",
+				sp.traceID, sp.spanID, k, speaker).Scan(&openSeq, &open.parent, &open.name, &open.traceBy, &links, &column)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
 			open.traceID, open.spanID, open.links = sp.traceID, sp.spanID, linksOf(links)
+			open.setFactsColumn(column)
 		}
 		res, err := tx.ExecContext(ctx, insert,
 			seq, k, speaker, sp.traceID, sp.spanID, sp.parent, sp.name, sp.start, sp.duration, sp.failed, traceBy, linksText(sp.links), facts, sp.open)
@@ -465,9 +477,9 @@ func (s *store) put(ctx context.Context, at int64, path, speaker, signal string,
 		}
 		kept := sp
 		kept.traceBy = traceBy
-		kept.facts = nil
+		kept.facts, kept.label, kept.realm = nil, "", ""
 		if speaker == speakerSystem {
-			kept.facts = sp.facts
+			kept.facts, kept.label, kept.realm = sp.facts, sp.label, sp.realm
 		}
 		here += spanSize(k, speaker, kept)
 		// A span of the system that states a fact of a call is one call,
@@ -683,7 +695,7 @@ func (s *store) trace(ctx context.Context, path, traceID string, afterStart, aft
 			return nil, 0, false, err
 		}
 		sp.links = linksOf(links)
-		sp.facts = factsOf(facts)
+		sp.setFactsColumn(facts)
 		out = append(out, sp)
 	}
 	return out, gone, anyGone, rows.Err()

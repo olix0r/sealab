@@ -49,7 +49,7 @@ const (
 // span_trace and span_order hold the path and the trace, and span_trace
 // the id of the span and the speaker.
 func spanSize(k, speaker string, sp tracedSpan) int64 {
-	return int64(3*len(k)+2*len(speaker)+3*len(sp.traceID)+2*len(sp.spanID)+len(sp.parent)+len(sp.name)+len(sp.traceBy)+len(linksText(sp.links))+len(factsText(sp.facts))) + spanOverhead
+	return int64(3*len(k)+2*len(speaker)+3*len(sp.traceID)+2*len(sp.spanID)+len(sp.parent)+len(sp.name)+len(sp.traceBy)+len(linksText(sp.links))+len(sp.factsColumn())) + spanOverhead
 }
 
 // callSize returns the size of the row of a model call of the path key k.
