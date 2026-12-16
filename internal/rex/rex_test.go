@@ -307,3 +307,42 @@ func TestOpenGivesRexTheViewOfAnOutput(t *testing.T) {
 		t.Errorf("rex got\n%q\nwant\n%q", got, want)
 	}
 }
+
+// The usage of a realm opens as "view usage ID", of a task as "view usage
+// --task ID", and of the host as "view usage", with the window when there is
+// one. The label is "usage ID", or "usage host", and an id of another form
+// opens nothing.
+func TestOpenGivesRexTheViewOfTheUsage(t *testing.T) {
+	r, s := newRex(t, "")
+	head := []string{"split", "-s", block, "-b", block, "--split=right", "--focus=false", "--json", "--label"}
+	tail := []string{"--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "usage"}
+	call := func(label string, args ...string) []string {
+		return append(append(append(append([]string{}, head...), label), tail...), args...)
+	}
+	for _, c := range []struct {
+		view View
+		want []string
+	}{
+		{View{Kind: Usage}, call("usage host")},
+		{View{Kind: Usage, ID: "k3v9x2ma"}, call("usage k3v9x2ma", "k3v9x2ma")},
+		{View{Kind: UsageTask, ID: "6f9yphxl"}, call("usage 6f9yphxl", "--task", "6f9yphxl")},
+		{View{Kind: Usage, ID: "k3v9x2ma", Window: "1h"}, call("usage k3v9x2ma", "--window", "1h", "k3v9x2ma")},
+	} {
+		if _, err := r.Open(context.Background(), "right", "", c.view); err != nil {
+			t.Fatal(err)
+		}
+		calls := s.Calls()
+		if got := calls[len(calls)-1]; !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%+v: rex got\n%q\nwant\n%q", c.view, got, c.want)
+		}
+	}
+	n := len(s.Calls())
+	for _, v := range []View{{Kind: Usage, ID: "a b"}, {Kind: UsageTask, ID: "--x"}, {Kind: UsageTask}, {Kind: Usage, Window: "2h"}} {
+		if _, err := r.Open(context.Background(), "right", "", v); err == nil {
+			t.Errorf("%+v opened a pane", v)
+		}
+	}
+	if got := len(s.Calls()); got != n {
+		t.Errorf("rex got %d calls for views that are none", got-n)
+	}
+}

@@ -11,11 +11,11 @@ A flag stands after the noun and the verb, before or after the arguments of the 
 `-r`, `-f`, `-d` and `-l` are short for `--realm`, `--follow`, `--detach` and `--label`, and letters do not combine.
 Verb help describes the command and its output.
 `sealab skill` gives agents the rules for working in a realm.
-`sealab top [REALM]` fills a terminal with the tree of the host's realms and tasks, or of one realm and what is below it, and `sealab view task`, `sealab view realm`, `sealab view trace`, `sealab view span` and `sealab view output` fill it with a view of one task, of one realm or of the host, of one trace, of one span, or of what one task prints; `--open` opens the view in a pane of Rex (see `docs/reference/telemetry.md`, "The view of a host", "The view of a task", "The view of a realm and of the host", "The view of a trace", "The view of a span" and "The view of an output").
+`sealab top [REALM]` fills a terminal with the tree of the host's realms and tasks, or of one realm and what is below it, and `sealab view task`, `sealab view realm`, `sealab view trace`, `sealab view span`, `sealab view output` and `sealab view usage` fill it with a view of one task, of one realm or of the host, of one trace, of one span, of what one task prints, or of what the model calls of a realm spent; `--open` opens the view in a pane of Rex (see `docs/reference/telemetry.md`, "The view of a host", "The view of a task", "The view of a realm and of the host", "The view of a trace", "The view of a span", "The view of an output" and "The view of the usage").
 `sealab top` and each verb of `view` take `--open WHERE`, `--near PANE` and `--json` alike.
-With `--open`, `--json` prints `{"pane":"ID"}`; `sealab top --json` and `sealab view output --json` without `--open` are misuses, and `sealab view trace`, `view task`, `view realm` and `view span` with `--json` and no `--open` print the rows of the view as one JSON object and need no terminal (see `docs/reference/telemetry.md`, "The rows as JSON").
+With `--open`, `--json` prints `{"pane":"ID"}`; `sealab top --json` and `sealab view output --json` without `--open` are misuses, and `sealab view trace`, `view task`, `view realm`, `view span` and `view usage` with `--json` and no `--open` print the rows of the view as one JSON object and need no terminal (see `docs/reference/telemetry.md`, "The rows as JSON").
 `--near PANE` splits the pane PANE, an id as `--open` prints it, in place of the pane of the caller, with `--open right` or `--open below`.
-`sealab top`, `sealab view task`, `sealab view realm`, `sealab view trace`, `sealab view span` and `sealab view output` fail without `--open` and without `--json` with the code `unavailable` and the status 1 when they have no terminal.
+`sealab top`, `sealab view task`, `sealab view realm`, `sealab view trace`, `sealab view span`, `sealab view output` and `sealab view usage` fail without `--open` and without `--json` with the code `unavailable` and the status 1 when they have no terminal.
 
 ## From an empty host to a removed realm
 
@@ -102,7 +102,7 @@ No guide text repeats ten words of a help.
   The codes are those of `docs/realm-contract.md`, "Errors", and two of the command line's own: `deadline_exceeded` when `task wait --for` passes, and `canceled` when an interrupt ends `task run`, `task wait`, `task list` or `task output`.
   A misuse has the code `invalid_argument`.
 - The exit status is 0 when the command is done, 1 when a call failed, 2 for a misuse of the command line, and 141 when standard output closed early.
-  An interrupt ends `task run`, `task wait`, `task list` and `task output` with 130, `sealab top`, `sealab view task`, `sealab view realm`, `sealab view trace`, `sealab view span` and `sealab view output` with 0, and another command of a noun with 1.
+  An interrupt ends `task run`, `task wait`, `task list` and `task output` with 130, `sealab top`, `sealab view task`, `sealab view realm`, `sealab view trace`, `sealab view span`, `sealab view output` and `sealab view usage` with 0, and another command of a noun with 1.
   `task wait` and `task run` exit with the task's own exit status when it ended (see `docs/reference/tasks.md`, "A task's end").
   `task wait --output` exits as `task wait` does, except that a cut result turns the status 0 into 1.
   When the Runner cuts standard output, `task output` reports the cut on standard error and exits 1, with or without `--follow` or `--json`.

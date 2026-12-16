@@ -27,6 +27,7 @@ func viewVerbs() []*verb {
 		{command{noun: "view", verb: "trace", flags: map[string]kind{"open": valueFlag, "near": valueFlag, "last": valueFlag, "span": valueFlag}}, viewTraceHelp, viewTrace},
 		{command{noun: "view", verb: "span", flags: map[string]kind{"open": valueFlag, "near": valueFlag}}, viewSpanHelp, viewSpan},
 		{command{noun: "view", verb: "output", flags: map[string]kind{"open": valueFlag, "near": valueFlag}}, viewOutputHelp, viewOutput},
+		{command{noun: "view", verb: "usage", flags: map[string]kind{"open": valueFlag, "near": valueFlag, "task": valueFlag, "window": valueFlag}}, viewUsageHelp, viewUsage},
 	}
 }
 
@@ -228,6 +229,53 @@ Options:
 
 ` + guideLine + "\n"
 
+const viewUsageHelp = `Watch what the model calls spent, by model and by time.
+
+The command fills the terminal with one line for each model, the most output
+first: its calls, its whole input, the part a cache gave, and its output.
+With more than one model, TOTAL sums them. Below, the output by time: a bar
+for each 5 minutes of the hour, each hour of the 24 hours, or each day of all,
+the newest at the right. It counts REALM and all below it; with no REALM, on
+the host's socket, the host, and at a task's socket the task's own calls, which
+are all that the read service gives it. --task counts a task and all below it.
+Left and Right change the window. A read that fails keeps the picture, and the
+line of status says so. The end, --open, --near and the refusal of a realm or a
+task that does not exist are those of "view realm" and "view task".
+
+Examples:
+  sealab view usage
+  sealab view usage team
+  sealab view usage --task helper --realm team --window 1h
+  sealab view usage --open right team
+  sealab view usage --json --window all
+
+Usage:
+  sealab view usage [options] [REALM]
+
+Options:
+  -r, --realm NAME  the realm to count, the same as REALM; with --task, the
+                    realm that the TASK is run directly in
+  --task TASK       count a task and all below it, in place of a realm; a
+                    misuse with REALM
+  --window WINDOW   where the view starts: 1h, 24h or all; when absent, 24h
+  --open WHERE      open the view in a new pane at the right of this pane
+                    (right), below it (below), or in a new tab (tab)
+  --near PANE       with --open right or below, split the pane PANE and not
+                    this one; PANE is an id as --open prints it, and a PANE
+                    that is gone fails with the code not_found
+  --json            print the first picture as one object,
+                    {"usage":{"path":...,"since":...,"until":...,"rows":[...],
+                    "bars":[...]}}, with no terminal and no Rex: a row has
+                    "model" and the counts of Usage by their names, summed
+                    over the paths; a bar has "start", "calls" and
+                    "output_tokens", the oldest first; "since" is absent for
+                    all, and "rows_after" is there when the store dropped
+                    rows; with --open, print {"pane":"ID"}; the model names
+                    are data of others
+  -h, --help        print this help
+
+` + guideLine + "\n"
+
 // executable is the path of this program; a test gives another.
 var executable = os.Executable
 
@@ -357,9 +405,12 @@ func showView(c *client, v rex.View, p place) error {
 func printRows(c *client, socket string, v rex.View, last int) error {
 	var out any
 	var err error
-	if v.Kind == rex.Span {
+	switch v.Kind {
+	case rex.Span:
 		out, err = top.ReadSpan(c.ctx, socket, v.ID, v.Span)
-	} else {
+	case rex.Usage, rex.UsageTask:
+		out, err = top.ReadUsage(c.ctx, socket, v)
+	default:
 		out, err = top.ReadRows(c.ctx, socket, v, last)
 	}
 	if err != nil {
@@ -395,16 +446,70 @@ func viewOfTask(c *client, a *args, kind string, rows bool) error {
 	if err != nil {
 		return err
 	}
-	// Show finds the task first, so that a wrong TASK opens no pane.
+	id, err := taskID(c, body)
+	if err != nil {
+		return err
+	}
+	return showView(c, rex.View{Kind: kind, ID: id}, p)
+}
+
+// taskID finds the task that body names first, so that a wrong TASK opens no
+// pane, and returns its id.
+func taskID(c *client, body map[string]string) (string, error) {
 	in := map[string]any{"usage": true}
 	for k, v := range body {
 		in[k] = v
 	}
 	var t taskOut
 	if _, err := c.call(taskService, "Show", in, &t); err != nil {
-		return c.noTask(err, body)
+		return "", c.noTask(err, body)
 	}
-	return showView(c, rex.View{Kind: kind, ID: t.ID}, p)
+	return t.ID, nil
+}
+
+// viewUsage shows the view of the usage of a realm, of the host or, with
+// --task, of a task, or with --open opens it in a pane of Rex.
+func viewUsage(c *client, a *args) error {
+	window := a.vals["window"]
+	if _, ok := a.vals["window"]; ok && !slices.Contains([]string{"1h", "24h", "all"}, window) {
+		return usagef("--window takes 1h, 24h or all, and %q is none", window)
+	}
+	task, hasTask := a.vals["task"]
+	var name string
+	switch {
+	case hasTask && len(a.pos) > 0:
+		return usagef("--task takes no REALM, and %q is one: --realm names the realm of the TASK", a.pos[0])
+	case hasTask:
+		if err := c.cmd.noRest(a); err != nil {
+			return err
+		}
+	default:
+		var err error
+		if name, err = realmArg(c.cmd, a, false); err != nil {
+			return err
+		}
+	}
+	p, err := viewWhere(c, a, true)
+	if err != nil {
+		return err
+	}
+	v := rex.View{Kind: rex.Usage, Window: window}
+	switch {
+	case hasTask:
+		body := map[string]string{"task": task}
+		if a.realm != "" {
+			body["realm"] = a.realm
+		}
+		if v.ID, err = taskID(c, body); err != nil {
+			return err
+		}
+		v.Kind = rex.UsageTask
+	case name != "":
+		if v.ID, err = realmID(c, name); err != nil {
+			return err
+		}
+	}
+	return showView(c, v, p)
 }
 
 // viewRealm shows the view of a realm, or with no REALM on the host's socket

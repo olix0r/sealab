@@ -34,6 +34,10 @@ type host struct {
 	parts map[string]readapi.UsageOutput
 	// asked lists the value of after of each call of Usage.
 	asked []string
+	// usageBy, when set, answers Usage from its input, and usageIn lists
+	// the input of each call.
+	usageBy func(in readapi.UsageInput) readapi.UsageOutput
+	usageIn []readapi.UsageInput
 	// usageError, when set, is the message of an error that Usage answers.
 	usageError string
 	// failList makes the list of the realms answer an error.
@@ -146,10 +150,13 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var in readapi.UsageInput
 		json.Unmarshal(body, &in)
 		h.asked = append(h.asked, in.After)
+		h.usageIn = append(h.usageIn, in)
 		switch {
 		case h.usageError != "":
 			w.WriteHeader(http.StatusServiceUnavailable)
 			json.NewEncoder(w).Encode(map[string]string{"code": "unavailable", "message": h.usageError})
+		case h.usageBy != nil:
+			json.NewEncoder(w).Encode(h.usageBy(in))
 		case h.parts != nil:
 			json.NewEncoder(w).Encode(h.parts[in.After])
 		default:

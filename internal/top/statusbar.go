@@ -21,6 +21,7 @@ var (
 	keyScroll = barKey{"↑↓", "Scroll"}
 	keyTrace  = barKey{"t", "Trace"}
 	keyOutput = barKey{"p", "Output"}
+	keyWindow = barKey{"←→", "Window"}
 )
 
 // keyGap is the space between two keys, and between the keys and the fact.
@@ -174,4 +175,9 @@ func spanKeys(back bool) []barKey {
 // l shows.
 func outputKeys(back bool, other string) []barKey {
 	return keysOf([]barKey{keyQuit}, escKey(back), []barKey{keyScroll, {"l", capital(other)}})
+}
+
+// usageKeys are the keys of the view of the usage.
+func usageKeys(back bool) []barKey {
+	return keysOf([]barKey{keyQuit}, escKey(back), []barKey{keyWindow})
 }

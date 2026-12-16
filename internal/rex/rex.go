@@ -1,10 +1,11 @@
 // Package rex opens the view of a task, of what it prints, of a realm, of the
-// host, of a trace or of a span in a pane of Rex, a terminal multiplexer, by the program rex, and
+// host, of the usage, of a trace or of a span in a pane of Rex, a terminal multiplexer, by the program rex, and
 // closes a pane. It holds no state: the caller keeps the panes that it opened.
 package rex
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -72,16 +73,26 @@ const (
 	Span = "span"
 	// Output is the view of what a task prints: its ID is the task's.
 	Output = "output"
+	// Usage is the view of the model calls of a realm: its ID is the realm's,
+	// or empty for the host. UsageTask is the same for the task of its ID.
+	Usage     = "usage"
+	UsageTask = "usage task"
 	// Top is the view of "sealab top": its ID is the id of the realm that it
 	// starts at, or empty for the whole host.
 	Top = "top"
 )
 
 // View is what a pane shows: the Kind, and the ID of the task, of the realm
-// or of the trace. Host has no ID, and Top has the id of a realm or none. An ID is an id, never a name or a
+// or of the trace. Host has no ID, Top and Usage have the id of a realm or
+// none, and UsageTask has the id of a task. An ID is an id, never a name or a
 // label, which a sender writes. Span is the id of a span of a trace, or empty;
 // the view of a span needs it.
-type View struct{ Kind, ID, Span string }
+type View struct {
+	Kind, ID, Span string
+	// Window is the window of a view of the usage: 1h, 24h or all, or empty
+	// for the view's own.
+	Window string
+}
 
 // IsTraceID says that id is 32 hexadecimal digits, not all zeros: the form
 // of a trace id in traceparent and in OTLP.
@@ -126,6 +137,15 @@ func (v View) check() error {
 	if v.Kind == Top && v.ID != "" && !service.ValidID(v.ID) {
 		return errors.New("the realm id is not 1 to 32 lower-case letters and digits")
 	}
+	switch v.Kind {
+	case Usage, UsageTask:
+		if v.Kind == UsageTask && v.ID == "" || v.ID != "" && !service.ValidID(v.ID) {
+			return errors.New("the id of the realm or of the task is not 1 to 32 lower-case letters and digits")
+		}
+		if !slices.Contains([]string{"", "1h", "24h", "all"}, v.Window) {
+			return errors.New("the window is not 1h, 24h or all")
+		}
+	}
 	if v.Kind != Trace && v.Kind != Span {
 		return nil
 	}
@@ -145,6 +165,10 @@ func (v View) label() string {
 		return v.Kind
 	case Top:
 		return strings.TrimSpace(v.Kind + " " + v.ID)
+	case Usage:
+		return Usage + " " + cmp.Or(v.ID, Host)
+	case UsageTask:
+		return Usage + " " + v.ID
 	case Trace:
 		return Trace + " " + v.ID[:8]
 	case Span:
@@ -160,6 +184,18 @@ func (v View) command() []string {
 		return []string{"view", "realm"}
 	case Top:
 		return slices.DeleteFunc([]string{Top, v.ID}, func(s string) bool { return s == "" })
+	case Usage, UsageTask:
+		args := []string{"view", Usage}
+		if v.Window != "" {
+			args = append(args, "--window", v.Window)
+		}
+		if v.Kind == UsageTask {
+			args = append(args, "--task")
+		}
+		if v.ID != "" {
+			args = append(args, v.ID)
+		}
+		return args
 	case Trace:
 		if v.Span != "" {
 			return []string{"view", "trace", v.ID, "--span", v.Span}

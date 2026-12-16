@@ -212,25 +212,48 @@ func (c *client) read(ctx context.Context, at time.Time) (*snapshot, error) {
 		s.noUsage = "no usage: no service of the protocol " + readapi.Protocol + " answers at " + c.socket
 		return s, nil
 	}
-	// Usage answers many rows in parts. A service that never ends its parts
-	// must not hold the view, so the parts have a bound.
-	in := readapi.UsageInput{}
+	rows, _, err := c.usage(ctx, s.reader, readapi.UsageInput{})
+	if err != nil {
+		s.noUsage = "no usage: " + err.Error()
+		return s, nil
+	}
+	s.rows = rows
+	return s, nil
+}
+
+// usage reads each part of the answer of Usage of the read service reader
+// for in, and returns the rows and the latest rows_after of the parts. A
+// service that never ends its parts must not hold the view, so the parts
+// have a bound.
+func (c *client) usage(ctx context.Context, reader string, in readapi.UsageInput) ([]readapi.UsageRow, string, error) {
+	var rows []readapi.UsageRow
+	after := ""
 	for part := 0; ; part++ {
 		var out readapi.UsageOutput
-		if err := c.call(ctx, "POST", "/"+s.reader+"/Usage", in, &out); err != nil {
-			s.rows, s.noUsage = nil, "no usage: "+err.Error()
-			return s, nil
+		if err := c.call(ctx, "POST", "/"+reader+"/Usage", in, &out); err != nil {
+			return nil, "", err
 		}
-		s.rows = append(s.rows, out.Rows...)
+		rows = append(rows, out.Rows...)
+		after = later(after, out.RowsAfter)
 		if out.More == "" {
-			return s, nil
+			return rows, after, nil
 		}
 		if part+1 == maxParts {
-			s.rows, s.noUsage = nil, fmt.Sprintf("no usage: /%s/Usage has more than %d parts", s.reader, maxParts)
-			return s, nil
+			return nil, "", fmt.Errorf("/%s/Usage has more than %d parts", reader, maxParts)
 		}
 		in.After = out.More
 	}
+}
+
+// later returns the later of two times in RFC 3339, either of which can be
+// empty. A text that is no time is the earlier.
+func later(a, b string) string {
+	ta, _ := time.Parse(time.RFC3339Nano, a)
+	tb, _ := time.Parse(time.RFC3339Nano, b)
+	if tb.After(ta) {
+		return b
+	}
+	return a
 }
 
 // followLine is one line of the answer of Follow.

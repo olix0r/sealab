@@ -138,6 +138,8 @@ func (n *nav) build(target rex.View, leave func()) *frame {
 		return newSpanView(n.ctx, n.app, n.c, n, target, leave).frame()
 	case rex.Output:
 		return newOutputView(n.ctx, n.app, n.c, target.ID, leave).frame()
+	case rex.Usage, rex.UsageTask:
+		return newUsageView(n.ctx, n.app, n.c, target, leave).frame()
 	}
 	return newObjView(n.ctx, n.app, n.c, n, subjectOf(target), leave).frame()
 }

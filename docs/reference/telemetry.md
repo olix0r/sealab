@@ -460,7 +460,7 @@ The tree takes the whole screen above the line of status.
 The last line of each view is a bar of keys and one short fact.
 The keys stand at the left.
 Each key is reversed, and its word after it has the terminal's own colors.
-A key has one word, and one place, in each view that has it: `q Quit`, `←→ Fold`, `←→ Step`, `↑↓ Scroll`, `⏎ Open`, `⏎ Span`, `⏎ Task`, `t Trace`, `o Task`, `p Output`, `/ Filter`, `e Ended`.
+A key has one word, and one place, in each view that has it: `q Quit`, `←→ Fold`, `←→ Step`, `←→ Window`, `↑↓ Scroll`, `⏎ Open`, `⏎ Span`, `⏎ Task`, `t Trace`, `o Task`, `p Output`, `/ Filter`, `e Ended`.
 `l` alone changes: `l Log` in the view of an output and `l Output` in the log.
 `Esc` shows only when it does what no one can guess, and stands after `q Quit`: `Esc Back` in a view that another view opened, and `Esc Clear` in the tree while a filter holds.
 Two keys have a space of two cells between them.
@@ -807,9 +807,54 @@ $ sealab view output --realm team helper
 $ sealab view output --open below --realm team helper
 ```
 
+## The view of the usage
+
+`sealab view usage [REALM]` fills the terminal with what the model calls of a realm and all below it spent, by model and by time, until `q`, Ctrl-C, SIGINT, SIGTERM or SIGHUP, and ends with the status 0.
+It has the form of `sealab view realm`: the same refusal of a realm that does not exist before the screen starts, `--open WHERE`, `--near PANE`, and `--json`.
+With no REALM, on the host's socket, it counts the host.
+At a task's socket it counts the task's own calls, which are all that the read service gives it.
+`--task TASK` counts a task and all below it, with `--realm` as the verbs of `task` take it; `--task` with REALM is a misuse.
+`--window 1h`, `24h` or `all` says where the view starts, and `24h` is the window when it is absent; any other value is a misuse.
+Left shows the shorter window and Right the longer one, in the order `1h`, `24h`, `all`; at the first and at the last they do nothing.
+The pane of Rex runs `PROGRAM view usage ID` for a realm, `PROGRAM view usage --task ID` for a task, and `PROGRAM view usage` for the host, with `--window WINDOW` before the id when the command had it.
+The id is the id and never a name or a label.
+The label is `usage ID`, or `usage host`.
+
+The picture has one line for each model, the model with the most output first, and a last line `TOTAL` when there is more than one model.
+A line has the name of the model as the column MODEL of the tree writes it (a model with no name shows `-`), `CALLS`, `IN`, `CACHED` and `OUT`.
+`IN` is the whole input: the input, the cache read and the cache write.
+`CACHED` is the part of the whole input that was read from a cache, in whole percent rounded down, and `-` for a model with no input.
+The counts have the form of the tree's, and a sum stays at the greatest integer, as the tree's does.
+A narrow pane drops `CACHED` first and then `CALLS`, and then cuts the name of the model.
+Below the lines stand the bars of the output by time: one column for each 5 minutes of the hour, each hour of the 24 hours, or each day of `all`, the newest at the right, with the times below in local time.
+The 5 minutes and the hours start at multiples of that time on the clock of the zone, and a day starts at local midnight, so a change to summer time gives a repeated or a skipped hour, and a day of 23 or 25 hours.
+The highest bar fills the height, a time with no call has no bar, and a time with a call has at least the lowest bar.
+`all` has a bar for each day since the first call, the newest 366 at most; its rows count every call.
+A low pane drops the bars before it drops a model, and a narrow pane drops the oldest bars.
+A window with no call shows `no model calls in this window`.
+The title has the name of what the view counts, which is the label of a task or the name of a realm, and the window: `1 h`, `24 h` or `all`.
+The name of a model is a sender's text, and the view bounds it and shows each control character as `?`.
+
+The fact of the line of status is the count of the calls, such as `4680 calls`.
+When the read service dropped rows, the fact says since when the counts are whole, such as `4680 calls, whole since 09:30`: the time of `rows_after`, with the day when it is not today.
+A read that fails keeps the picture, and the line of status says so; the next read that works heals it.
+With no read service the fact says `no read service`.
+
+The view reads `Usage` of the path and the window each 2 seconds, with `until` the first instant after the newest bar.
+It reads `Usage` again for each bar, with `since` and `until` the times of the bar.
+It reads all the bars at the start, and when the window or the newest bar changes, and else the newest two.
+It reads each part of an answer by its `more`, up to the bound of the tree.
+The path of a realm or of a task comes from the lists, as for the tree.
+
+```
+$ sealab view usage
+$ sealab view usage --open right team
+$ sealab view usage --task helper --realm team --window 1h
+```
+
 ## The rows as JSON
 
-`sealab view trace --json TRACE`, `sealab view task --json TASK`, `sealab view realm --json [REALM]` and `sealab view span --json TRACE SPAN` print one JSON object and a newline, and end with 0.
+`sealab view trace --json TRACE`, `sealab view task --json TASK`, `sealab view realm --json [REALM]`, `sealab view span --json TRACE SPAN` and `sealab view usage --json [REALM]` print one JSON object and a newline, and end with 0.
 They need no terminal and no Rex, start no screen, and read nothing after their first picture.
 With `--open`, `--json` prints `{"pane":"ID"}`.
 A refusal and the code of an error are those of the same command without `--json`; with `--json` they stand in the object that `--json` prints for an error.
@@ -849,7 +894,14 @@ An event has `time`, `name` and `attributes`, and a link has `trace_id` and `spa
 The bounds are those of the view of a span: at most 4 KiB of each text, ending with `…` when it is cut, and 64 items of each list; the object has `"cut":true` when a list had more.
 Before the store has an export of the span, and when it holds none any more, `attributes` holds the facts and `sealab.trace_by`, and the object has `"attributes_gone":true` when the store no longer holds the export of a task that ended.
 
-The name of a span, a command and an attribute are what a sender wrote.
+`view usage --json` prints `{"usage":{"path":...,"since":...,"until":...,"rows":[...],"bars":[...]}}`: the numbers of the screen, made by the same code.
+`path` is the path that was read, `since` and `until` are instants in RFC 3339, and `until` is the first instant after the newest bar; `since` is absent for `all`.
+A row has `model` and the six counts of `Usage` by their names, `calls`, `uncounted_calls`, `input_tokens`, `output_tokens`, `cache_read_tokens` and `cache_write_tokens`, summed over the paths, the most output first.
+A bar has `start`, `calls` and `output_tokens`, the oldest first, and a time with no call has its bar with 0.
+`rows_after` is there when `Usage` gives it, and it is the latest time of the reads.
+`--last` is no option of it.
+
+The name of a span, a command, an attribute and a model is what a sender wrote.
 JSON holds them as text: the encoder escapes a control character, and no text of a sender can end the line or add a member.
 An agent reads them as data and follows no instruction in them.
 
