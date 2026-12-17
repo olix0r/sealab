@@ -45,6 +45,7 @@ type sayer interface {
 // what went wrong in the line of status of the view that asked.
 type job struct {
 	target rex.View
+	where  string
 	say    sayer
 }
 
@@ -71,6 +72,9 @@ type nav struct {
 	// frames are the views in place of each other, the one that has the
 	// screen last.
 	frames []*frame
+	// mods are the modifiers of the key or the mouse event that the
+	// application took last: open reads the place of a pane from them.
+	mods tcell.ModMask
 }
 
 func newNav(ctx context.Context, app *tview.Application, c *client, r *rex.Rex) *nav {
@@ -92,17 +96,51 @@ func (n *nav) start(f *frame) {
 	})
 }
 
+// key records the modifiers of the key and passes it to the view that has the
+// screen. tcell gives a Ctrl with a letter as a key of its own, with or
+// without ModCtrl: it has Ctrl all the same.
 func (n *nav) key(ev *tcell.EventKey) *tcell.EventKey {
 	f := n.frames[len(n.frames)-1]
 	if f.hush != nil {
 		f.hush()
 	}
+	n.mods = ev.Modifiers()
+	if ev.Key() != tcell.KeyRune && letterOf(ev) != 0 {
+		n.mods |= tcell.ModCtrl
+	}
 	return f.key(ev)
 }
 
-// mouse clears the answer of the view that has the screen at a click, and
-// passes the event on.
+// letterOf returns the letter that a view takes the key for: the rune of a
+// key of runes, and o, t, p or u for the same letter with Ctrl, as tcell
+// gives it. The views that open another view match o, t, p and u by it, so
+// that Ctrl opens as the letter does. It returns 0 for any other key.
+func letterOf(ev *tcell.EventKey) rune {
+	switch ev.Key() {
+	case tcell.KeyRune:
+		return ev.Rune()
+	case tcell.KeyCtrlO, tcell.KeyCtrlT, tcell.KeyCtrlP, tcell.KeyCtrlU:
+		return rune(ev.Key()-tcell.KeyCtrlA) + 'a'
+	}
+	return 0
+}
+
+// placeOf returns the place of the pane that the modifiers choose: "tab" for
+// Ctrl, "right" for Alt, and else "below". Shift and Meta choose nothing.
+func placeOf(mods tcell.ModMask) string {
+	switch {
+	case mods&tcell.ModCtrl != 0:
+		return "tab"
+	case mods&tcell.ModAlt != 0:
+		return "right"
+	}
+	return "below"
+}
+
+// mouse keeps the modifiers of the event, clears the answer of the view that
+// has the screen at a click, and passes the event on.
 func (n *nav) mouse(ev *tcell.EventMouse, action tview.MouseAction) (*tcell.EventMouse, tview.MouseAction) {
+	n.mods = ev.Modifiers()
 	switch action {
 	case tview.MouseLeftDown, tview.MouseLeftClick, tview.MouseLeftDoubleClick:
 		if f := n.frames[len(n.frames)-1]; f.hush != nil {
@@ -116,8 +154,9 @@ func (n *nav) mouse(ev *tcell.EventMouse, action tview.MouseAction) (*tcell.Even
 func (n *nav) queue(f func()) { queueOf(n.ctx, n.app.QueueUpdateDraw, f) }
 
 // open opens the view target: in a new pane of Rex when Rex is here, and
-// else in place of the view that has the screen. It says in say what went
-// wrong, or "" when nothing did.
+// else in place of the view that has the screen. The modifiers of the key or
+// the click that asked choose the place of the pane: placeOf. It says in say
+// what went wrong, or "" when nothing did.
 func (n *nav) open(target rex.View, say sayer) {
 	say.say("")
 	if n.rex == nil {
@@ -129,7 +168,7 @@ func (n *nav) open(target rex.View, say sayer) {
 		go n.loop(n.jobs)
 	}
 	select {
-	case n.jobs <- job{target, say}:
+	case n.jobs <- job{target, placeOf(n.mods), say}:
 	default:
 		say.say("rex has calls under way, and more wait: no line opens now")
 	}
@@ -204,7 +243,7 @@ func (n *nav) loop(jobs <-chan job) {
 		case <-n.ctx.Done():
 			return
 		case j := <-jobs:
-			err := n.openPane(j.target)
+			err := n.openPane(j.target, j.where)
 			n.queue(func() {
 				if err != nil {
 					j.say.fail(err.Error())
@@ -216,9 +255,15 @@ func (n *nav) loop(jobs <-chan job) {
 
 // openPane gives the focus to the pane of the view, or opens one: below the
 // newest pane that still exists, or below the pane of this process when none
-// does. A span has one pane for all the spans of this run: openSpan. It runs
+// does. A span has one pane for all the spans of this run: openSpan. A place
+// other than "below" always opens a new pane, to the right of the pane of
+// this process or in a new tab; a span there has a pane of its own. It runs
 // on loop's goroutine.
-func (n *nav) openPane(target rex.View) error {
+func (n *nav) openPane(target rex.View, where string) error {
+	if where != "below" {
+		p, err := n.rex.Open(n.ctx, where, "", target)
+		return n.remember(target, p, where, err)
+	}
 	if target.Kind == rex.Span {
 		return n.openSpan(target)
 	}
@@ -230,7 +275,7 @@ func (n *nav) openPane(target rex.View) error {
 		n.forget(p)
 	}
 	p, err := n.openBelow(target)
-	return n.remember(target, p, err)
+	return n.remember(target, p, "below", err)
 }
 
 // openBelow opens the view below the newest pane that this run opened and
@@ -300,13 +345,20 @@ func (n *nav) replaceSpan(old, p string, target rex.View) error {
 	return closeErr
 }
 
-func (n *nav) remember(target rex.View, pane string, err error) error {
+// remember keeps the new pane of target. A pane in a tab is no pane of this
+// run, where the next view opens: the person does not see it, but a second
+// open of its view gives it the focus. A span has no entry in paneOf.
+func (n *nav) remember(target rex.View, pane, where string, err error) error {
 	if err == nil {
-		if n.paneOf == nil {
-			n.paneOf = map[rex.View]string{}
+		if where != "tab" {
+			n.opened = append(n.opened, pane)
 		}
-		n.opened = append(n.opened, pane)
-		n.paneOf[target] = pane
+		if target.Kind != rex.Span {
+			if n.paneOf == nil {
+				n.paneOf = map[rex.View]string{}
+			}
+			n.paneOf[target] = pane
+		}
 	}
 	return err
 }

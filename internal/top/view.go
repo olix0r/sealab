@@ -215,13 +215,13 @@ func (v *view) key(ev *tcell.EventKey) *tcell.EventKey {
 	switch {
 	case ev.Key() == tcell.KeyRune && ev.Rune() == 'q':
 		v.app.Stop()
-	case ev.Key() == tcell.KeyRune && ev.Rune() == 'o':
+	case letterOf(ev) == 'o':
 		v.openSelected(line.viewOf)
-	case ev.Key() == tcell.KeyRune && ev.Rune() == 't':
+	case letterOf(ev) == 't':
 		v.openSelected(line.traceOf)
-	case ev.Key() == tcell.KeyRune && ev.Rune() == 'p':
+	case letterOf(ev) == 'p':
 		v.openSelected(line.outputOf)
-	case ev.Key() == tcell.KeyRune && ev.Rune() == 'u':
+	case letterOf(ev) == 'u':
 		v.openSelected(line.usageOf)
 	case ev.Key() == tcell.KeyRune && ev.Rune() == '/':
 		v.filter.SetText(v.filterOn)
