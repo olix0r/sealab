@@ -138,6 +138,12 @@ A call sends the trace context of the enclosing unit of work as `traceparent`, a
   A unit that is entered while another is open in the same context is below it, in its trace, so units that overlap in one context, as two generators with a unit around a `yield`, are all in one trace, each below the one before.
 - A unit object is entered once, and a second entry raises `RuntimeError`.
   Units that end out of their order, or in another thread, as a generator that another thread closes, leave the calls in the nearest unit that is still open, or in none.
+- `u.set(KEY, VALUE)` states an attribute of the unit's span, and a second `set` of a key replaces the value.
+  KEY is a `str` that is not empty, and VALUE is a `str`, a `bool`, an `int` or a `float`: a wrong type raises `TypeError`, and `set` before the entry or after the end raises `RuntimeError`.
+  A key keeps 256 bytes and a value 4 KiB, cut at a whole character, and a unit takes 64 keys and drops those above.
+  An `int` outside 64 bits and a `float` that is not finite go out as text.
+  `error.type` of an exception wins over a `set` of that key, and the module sends the other keys as they are, with `sealab.` too.
+  A value is for the operator to read, so a program puts no secret there.
 - A unit around a `yield` of a generator holds the generator's caller too: the caller's calls between two `yield`s carry the unit.
 - At the end of the unit the module sends its span to `127.0.0.1:4318` as OTLP over HTTP in JSON: the kind `INTERNAL`, the time of the start, the end from a monotonic clock, and the resource's `service.name` from `OTEL_SERVICE_NAME`, else `unknown_service:` and the name of the interpreter.
   In a task the proxy serves that address (see "The proxy"); on a host the span goes to whatever listens there.

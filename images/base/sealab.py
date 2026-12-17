@@ -5,6 +5,7 @@ stream(NAME, ENDPOINT, BODY) makes one call whose answer is NDJSON and gives
 each line as a decoded object, as it comes.
 names() gives what GET / gives: about, realm, services, images and volumes.
 unit(NAME) is a unit of work: a trace of its own, sent at its end.
+u.set(KEY, VALUE) states a fact of the unit u as an attribute of its span.
 An error is a sealab.Error with code, message and status.
 The module imports the standard library alone.
 """
@@ -12,6 +13,7 @@ The module imports the standard library alone.
 import contextvars
 import http.client
 import json
+import math
 import os
 import re
 import socket
@@ -36,6 +38,11 @@ _OTLP_TIMEOUT = 10
 # The most bytes of a unit's name, the most that the telemetry service keeps
 # of a span's name.
 _MAX_NAME = 256
+
+# The most bytes of an attribute's value that a unit sends, the most that the
+# view of a span shows of a value, and the most keys that a unit takes.
+_MAX_VALUE = 4096
+_MAX_KEYS = 64
 
 # A trace context of W3C Trace Context, version 00, as the Linker reads it:
 # lower-case hexadecimal, and ids that are not all zero (internal/service,
@@ -271,6 +278,10 @@ class unit:
     proxy of a task relays to the realm's telemetry service. The send is best
     effort: it waits at most _OTLP_TIMEOUT seconds in all, and no error of it
     reaches the caller. A unit object is entered once.
+
+    u.set(KEY, VALUE) states an attribute of the span, between the entry and
+    the end. The attributes are the program's word, and the operator reads
+    them: a program sets no secret.
     """
 
     def __init__(self, name):
@@ -279,6 +290,29 @@ class unit:
         self.name = _cut(name, _MAX_NAME)
         self.traceparent = None
         self._state = "new"
+        self._attributes = {}
+
+    def set(self, key, value):
+        """State the attribute KEY of the unit's span as VALUE, a str, bool, int or float.
+
+        A second set of a key replaces the value. A wrong type raises
+        TypeError, and a unit that is not open raises RuntimeError. Nothing
+        else raises: a text is cut (_MAX_NAME bytes of a key, _MAX_VALUE of a
+        value), an int outside 64 bits and a float that is not finite go out
+        as text, and a key above the _MAX_KEYS-th is dropped.
+        """
+        if not isinstance(key, str):
+            raise TypeError("the key of an attribute is a str, not %s" % type(key).__name__)
+        if key == "":
+            raise TypeError("the key of an attribute is not empty")
+        if not isinstance(value, (str, bool, int, float)):
+            raise TypeError("the value of an attribute is a str, bool, int or float, not %s" % type(value).__name__)
+        if self._state != "open":
+            raise RuntimeError("a unit takes attributes between its entry and its end")
+        key = _cut(key, _MAX_NAME)
+        if key not in self._attributes and len(self._attributes) >= _MAX_KEYS:
+            return
+        self._attributes[key] = _value(value)
 
     def __enter__(self):
         if self._state != "new":
@@ -351,6 +385,7 @@ class unit:
             span["parentSpanId"] = self._parent
         if self._links:
             span["links"] = self._links
+        attributes = dict(self._attributes)
         # An exception that is no Exception ends the unit with no error:
         # GeneratorExit, and the cancel of a task of asyncio.
         if kind is not None and issubclass(kind, Exception):
@@ -359,8 +394,33 @@ class unit:
             if isinstance(module, str) and module not in ("", "builtins", "__main__"):
                 name = module + "." + name
             span["status"] = {"code": 2}
-            span["attributes"] = [{"key": "error.type", "value": {"stringValue": _cut(name, _MAX_NAME)}}]
+            attributes["error.type"] = {"stringValue": _cut(name, _MAX_NAME)}
+        if attributes:
+            span["attributes"] = [{"key": k, "value": v} for k, v in attributes.items()]
         return span
+
+
+def _value(value):
+    """value as the AnyValue of OTLP's JSON, cut to _MAX_VALUE bytes if text."""
+    # A bool is an int in Python, and is no int here.
+    if isinstance(value, bool):
+        return {"boolValue": bool(value)}
+    if isinstance(value, int):
+        value = int(value)
+        if -(1 << 63) <= value < (1 << 63):
+            return {"intValue": str(value)}
+        # str of a huge int raises ValueError above a limit of digits; hex
+        # has none.
+        try:
+            value = str(value)
+        except ValueError:
+            value = hex(value)
+    elif isinstance(value, float):
+        value = float(value)
+        if math.isfinite(value):
+            return {"doubleValue": value}
+        value = str(value)
+    return {"stringValue": _cut(value, _MAX_VALUE)}
 
 
 def _new_id(size):

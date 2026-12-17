@@ -690,3 +690,267 @@ print(json.dumps(out))
 		}
 	}
 }
+
+// attrsOf returns the attributes of a span as an object from key to value,
+// and fails for a key that the span states twice.
+func attrsOf(t *testing.T, sp map[string]any) map[string]any {
+	t.Helper()
+	out := map[string]any{}
+	list, _ := sp["attributes"].([]any)
+	for _, a := range list {
+		kv := a.(map[string]any)
+		key := kv["key"].(string)
+		if _, dup := out[key]; dup {
+			t.Errorf("the span states %q twice: %v", key, sp["attributes"])
+		}
+		out[key] = kv["value"]
+	}
+	return out
+}
+
+// A unit with no set sends no attributes when it ends well, and error.type
+// alone when it fails. The ids and the times are the only things left out of
+// the comparison.
+func TestAUnitWithNoSetSendsNoAttributeOfItsOwn(t *testing.T) {
+	got := runTraced(t, []string{"TRACEPARENT=" + envTrace, "OTEL_SERVICE_NAME=svc"}, true, `
+with sealab.unit("well"):
+    pass
+try:
+    with sealab.unit("fails"):
+        raise KeyError("k")
+except KeyError:
+    pass
+print("{}")
+`)
+	want := []string{
+		`{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"svc"}}]},"scopeSpans":[{"scope":{"name":"sealab"},"spans":[{"kind":1,"links":[{"spanId":"b7ad6b7169203331","traceId":"0af7651916cd43dd8448eb211c80319c"}],"name":"well"}]}]}]}`,
+		`{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"svc"}}]},"scopeSpans":[{"scope":{"name":"sealab"},"spans":[{"attributes":[{"key":"error.type","value":{"stringValue":"KeyError"}}],"kind":1,"links":[{"spanId":"b7ad6b7169203331","traceId":"0af7651916cd43dd8448eb211c80319c"}],"name":"fails","status":{"code":2}}]}]}]}`,
+	}
+	if len(got.exports) != len(want) {
+		t.Fatalf("the receiver got %d exports, want %d", len(got.exports), len(want))
+	}
+	for i, e := range got.exports {
+		sp := spansOf(t, e)[0]
+		for _, k := range []string{"traceId", "spanId", "startTimeUnixNano", "endTimeUnixNano"} {
+			delete(sp, k)
+		}
+		if b, _ := json.Marshal(e); string(b) != want[i] {
+			t.Errorf("export %d is\n%s\nwant\n%s", i, b, want[i])
+		}
+	}
+}
+
+// set states an attribute in the type of its value: a bool is no int, an int
+// is a text of digits, and a second set of a key replaces the value.
+func TestAUnitSendsWhatItSetAsAttributes(t *testing.T) {
+	got := runTraced(t, nil, true, `
+with sealab.unit("facts") as u:
+    u.set("s", "text")
+    u.set("b", True)
+    u.set("f", False)
+    u.set("i", 1200)
+    u.set("neg", -(1 << 63))
+    u.set("big", (1 << 63) - 1)
+    u.set("d", 1.5)
+    u.set("z", 0)
+    u.set("again", 1)
+    u.set("again", "two")
+print("{}")
+`)
+	if len(got.exports) != 1 {
+		t.Fatalf("the receiver got %d exports, want 1", len(got.exports))
+	}
+	have := attrsOf(t, spansOf(t, got.exports[0])[0])
+	want := map[string]string{
+		"s":     `{"stringValue":"text"}`,
+		"b":     `{"boolValue":true}`,
+		"f":     `{"boolValue":false}`,
+		"i":     `{"intValue":"1200"}`,
+		"neg":   `{"intValue":"-9223372036854775808"}`,
+		"big":   `{"intValue":"9223372036854775807"}`,
+		"d":     `{"doubleValue":1.5}`,
+		"z":     `{"intValue":"0"}`,
+		"again": `{"stringValue":"two"}`,
+	}
+	if len(have) != len(want) {
+		t.Errorf("the span has the attributes %v, want %d of them", have, len(want))
+	}
+	for k, w := range want {
+		if b, _ := json.Marshal(have[k]); string(b) != w {
+			t.Errorf("attribute %q is %s, want %s", k, b, w)
+		}
+	}
+}
+
+// A wrong type is a fault of the program and raises TypeError at the call; a
+// key that is empty is the same fault of a str, and raises it too. Nothing
+// else of set raises, and a refused call leaves no attribute.
+func TestSetRefusesAWrongTypeAtTheCall(t *testing.T) {
+	got := runTraced(t, nil, true, `
+out = {}
+with sealab.unit("refuses") as u:
+    for label, key, value in (("key bytes", b"k", 1), ("key None", None, 1), ("key int", 5, 1), ("empty key", "", 1),
+                              ("value None", "k", None), ("value bytes", "k", b"x"), ("value list", "k", [1]),
+                              ("value complex", "k", 1j), ("value dict", "k", {})):
+        try:
+            u.set(key, value)
+            out[label] = "set"
+        except TypeError:
+            out[label] = "TypeError"
+        except BaseException as e:
+            out[label] = type(e).__name__
+print(json.dumps(out))
+`)
+	for label, v := range got.out {
+		if v != "TypeError" {
+			t.Errorf("%s gives %v, want TypeError", label, v)
+		}
+	}
+	if len(got.out) != 9 {
+		t.Errorf("the program tried %d calls, want 9", len(got.out))
+	}
+	if have := attrsOf(t, spansOf(t, got.exports[0])[0]); len(have) != 0 {
+		t.Errorf("the span has the attributes %v after refused calls, want none", have)
+	}
+}
+
+// A text is cut as a name is, at a whole character: a key to 256 bytes and a
+// value to 4 KiB. An int outside 64 bits and a float that is not finite go
+// out as their text, and no value raises.
+func TestSetCutsATextAndSendsTheValuesOfNoTypeAsText(t *testing.T) {
+	got := runTraced(t, nil, true, `
+with sealab.unit("bounds") as u:
+    u.set("é" * 200, "v")
+    u.set("v", "x" + "é" * 3000)
+    u.set("lone", "a\ud800b")
+    u.set("high", 1 << 63)
+    u.set("low", -(1 << 63) - 1)
+    u.set("huge", 1 << 100000)
+    u.set("nan", float("nan"))
+    u.set("inf", float("inf"))
+    u.set("ninf", float("-inf"))
+print("{}")
+`)
+	have := attrsOf(t, spansOf(t, got.exports[0])[0])
+	str := func(k string) string {
+		s, _ := have[k].(map[string]any)["stringValue"].(string)
+		return s
+	}
+	if _, ok := have[strings.Repeat("é", 128)]; !ok || len(have) != 9 {
+		t.Errorf("the span has the attributes %v, want the key cut to 128 characters", have)
+	}
+	if v := str("v"); v != "x"+strings.Repeat("é", 2047) {
+		t.Errorf("the value has %d bytes, want 4095 of whole characters", len(v))
+	}
+	if str("lone") != "a�b" {
+		t.Errorf("a lone surrogate gives %q, want U+FFFD", str("lone"))
+	}
+	for k, w := range map[string]string{"high": "9223372036854775808", "low": "-9223372036854775809", "nan": "nan", "inf": "inf", "ninf": "-inf"} {
+		if str(k) != w {
+			t.Errorf("attribute %q is %v, want the stringValue %q", k, have[k], w)
+		}
+	}
+	if len(str("huge")) == 0 || len(str("huge")) > 4096 {
+		t.Errorf("an int of 100000 bits gives a text of %d bytes, want 1 to 4096", len(str("huge")))
+	}
+}
+
+// A unit takes 64 keys and drops those above; a key that it holds is still
+// replaced when it is full.
+func TestAUnitTakesAtMost64Keys(t *testing.T) {
+	got := runTraced(t, nil, true, `
+with sealab.unit("many") as u:
+    for i in range(100):
+        u.set("k%d" % i, i)
+    u.set("k0", "again")
+print("{}")
+`)
+	have := attrsOf(t, spansOf(t, got.exports[0])[0])
+	if len(have) != 64 {
+		t.Fatalf("the span has %d attributes, want 64", len(have))
+	}
+	if _, ok := have["k63"]; !ok {
+		t.Errorf("the span lacks k63, the 64th key")
+	}
+	if _, ok := have["k64"]; ok {
+		t.Errorf("the span has k64, the 65th key")
+	}
+	if b, _ := json.Marshal(have["k0"]); string(b) != `{"stringValue":"again"}` {
+		t.Errorf("k0 is %s, want the replaced value", b)
+	}
+}
+
+// set works from the entry to the end: before and after, it raises
+// RuntimeError, and what it raises there leaves no attribute.
+func TestSetWorksOnlyBetweenTheEntryAndTheEnd(t *testing.T) {
+	got := runTraced(t, nil, true, `
+out = {}
+def tries(label, u):
+    try:
+        u.set("late", 1)
+        out[label] = "set"
+    except RuntimeError:
+        out[label] = "RuntimeError"
+    except BaseException as e:
+        out[label] = type(e).__name__
+u = sealab.unit("window")
+tries("before", u)
+with u:
+    u.set("in", 1)
+tries("after", u)
+try:
+    with sealab.unit("fails") as w:
+        raise KeyError("k")
+except KeyError:
+    pass
+tries("after failure", w)
+print(json.dumps(out))
+`)
+	for _, label := range []string{"before", "after", "after failure"} {
+		if got.out[label] != "RuntimeError" {
+			t.Errorf("set %s gives %v, want RuntimeError", label, got.out[label])
+		}
+	}
+	if len(got.exports) != 2 {
+		t.Fatalf("the receiver got %d exports, want 2", len(got.exports))
+	}
+	if have := attrsOf(t, spansOf(t, got.exports[0])[0]); len(have) != 1 || have["in"] == nil {
+		t.Errorf("the span has the attributes %v, want in alone", have)
+	}
+}
+
+// With an exception, error.type is the module's and wins over the program's;
+// with none, the program's value stays. A key that starts with sealab. is
+// sent as it is.
+func TestErrorTypeOfAnExceptionWinsOverASet(t *testing.T) {
+	got := runTraced(t, nil, true, `
+with sealab.unit("well") as u:
+    u.set("error.type", "mine")
+    u.set("sealab.label", "x")
+try:
+    with sealab.unit("fails") as u:
+        u.set("error.type", "mine")
+        u.set("kept", 1)
+        raise KeyError("k")
+except KeyError:
+    pass
+print("{}")
+`)
+	if len(got.exports) != 2 {
+		t.Fatalf("the receiver got %d exports, want 2", len(got.exports))
+	}
+	well := attrsOf(t, spansOf(t, got.exports[0])[0])
+	if b, _ := json.Marshal(well["error.type"]); string(b) != `{"stringValue":"mine"}` {
+		t.Errorf("with no exception error.type is %s, want the program's", b)
+	}
+	if b, _ := json.Marshal(well["sealab.label"]); string(b) != `{"stringValue":"x"}` {
+		t.Errorf("sealab.label is %s, want it sent as it is", b)
+	}
+	failed := attrsOf(t, spansOf(t, got.exports[1])[0])
+	if b, _ := json.Marshal(failed["error.type"]); string(b) != `{"stringValue":"KeyError"}` {
+		t.Errorf("with an exception error.type is %s, want KeyError", b)
+	}
+	if failed["kept"] == nil {
+		t.Errorf("the span lost the other attributes: %v", failed)
+	}
+}
