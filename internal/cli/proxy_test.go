@@ -36,14 +36,18 @@ func TestProxyHelpIsItsOwn(t *testing.T) {
 		t.Fatalf("status %d, %q", status, out)
 	}
 	for _, k := range proxy.Kinds {
-		for _, s := range []string{k.Name, k.Protocol, k.Endpoint, k.ServiceVar(), k.DefaultService, proxyAddress(k)} {
+		want := []string{k.Name, k.Protocol, k.ServiceVar(), k.DefaultService, proxyAddress(k)}
+		for _, c := range k.Calls {
+			want = append(want, "call "+c.Path+", endpoint "+c.Endpoint)
+		}
+		for _, s := range want {
 			if !strings.Contains(out, s) {
 				t.Errorf("the help lacks %q of the kind %s", s, k.Name)
 			}
 		}
 	}
 	words := strings.Join(strings.Fields(out), " ")
-	for _, s := range []string{"unix " + proxy.DefaultDir + "/anthropic.sock", "tcp 127.0.0.1:11811", "A variable that is empty is not set", "requires anthropic, and that of the Codex image requires openai", "for the same kind and the same name of the realm, is left as it is", "or a proxy of another name, is a failed listen", "126", "127"} {
+	for _, s := range []string{"unix " + proxy.DefaultDir + "/anthropic.sock", "tcp 127.0.0.1:11811", "tcp 127.0.0.1:11812", "call /v1internal:streamGenerateContent, endpoint StreamGenerateContent", "A variable that is empty is not set", "requires anthropic, and that of the Codex image requires openai", "for the same kind and the same name of the realm, is left as it is", "or a proxy of another name, is a failed listen", "126", "127"} {
 		if !strings.Contains(words, s) {
 			t.Errorf("the help lacks %q", s)
 		}

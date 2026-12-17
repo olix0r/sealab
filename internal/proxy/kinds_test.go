@@ -106,6 +106,29 @@ var kindCases = []kindCase{
 		map[int]string{404: "not_found_error", 503: "api_error", 403: "permission_error", 500: "api_error", 502: "api_error", 409: "api_error"}, "not_found_error", false},
 	{"openai", "/v1/responses", "/openai/Responses", readOpenAI,
 		map[int]string{404: "invalid_request_error", 503: "server_error", 403: "permission_error", 401: "authentication_error", 429: "rate_limit_error", 500: "server_error", 502: "server_error", 409: "invalid_request_error"}, "invalid_request_error", true},
+	{"antigravity", "/v1internal:loadCodeAssist", "/antigravity/LoadCodeAssist", readGoogle,
+		map[int]string{404: "NOT_FOUND", 503: "UNAVAILABLE", 403: "PERMISSION_DENIED", 401: "UNAUTHENTICATED", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 502: "UNAVAILABLE", 409: "ABORTED"}, "NOT_FOUND", false},
+}
+
+// readGoogle reads an error in Google's form: the object with the one member
+// error, which has exactly code, message and status, and the code is the HTTP
+// status of the answer. It returns the status of the error as the type.
+func readGoogle(t *testing.T, body []byte) (typ, code, message string) {
+	t.Helper()
+	var top map[string]json.RawMessage
+	var e map[string]any
+	if err := json.Unmarshal(body, &top); err != nil || len(top) != 1 || top["error"] == nil {
+		t.Fatalf("not an error of Google's form: %q", body)
+	}
+	if err := json.Unmarshal(top["error"], &e); err != nil || len(e) != 3 {
+		t.Fatalf("not an error of Google's form: %q", body)
+	}
+	if _, ok := e["code"].(float64); !ok {
+		t.Errorf("code is %v, want a number: %q", e["code"], body)
+	}
+	typ, _ = e["status"].(string)
+	message, _ = e["message"].(string)
+	return typ, "", message
 }
 
 func TestTheTableHoldsTheKindOpenAI(t *testing.T) {
@@ -113,9 +136,9 @@ func TestTheTableHoldsTheKindOpenAI(t *testing.T) {
 	if !ok {
 		t.Fatal("the table has no kind openai")
 	}
-	if k.Protocol != "openai.com/responses/v1" || k.Endpoint != "Responses" || k.DefaultService != "openai" ||
+	if k.Protocol != "openai.com/responses/v1" || !slices.Equal(k.Calls, []Call{{"/v1/responses", "Responses"}}) || k.DefaultService != "openai" ||
 		k.ServiceVar() != "SEALAB_PROXY_OPENAI_SERVICE" || k.Network != "tcp" || k.Address != "127.0.0.1:11811" ||
-		k.Call != "/v1/responses" || k.Warmup != "" {
+		k.Warmup != "" {
 		t.Errorf("the kind: %+v", k)
 	}
 }
@@ -157,7 +180,7 @@ func TestEachKindAnswersEveryOtherRequestItselfAndSendsNothingToTheSocket(t *tes
 		t.Run(c.name, func(t *testing.T) {
 			rl := &realm{}
 			client, _, _ := proxyKind(t, rl, c.name, linker.StillTimeout, nil)
-			other := map[string]string{"anthropic": "/v1/responses", "openai": "/v1/messages"}[c.name]
+			other := map[string]string{"anthropic": "/v1/responses", "openai": "/v1/messages", "antigravity": "/v1/messages"}[c.name]
 			for _, r := range []struct{ method, path string }{
 				{http.MethodGet, "/v1/models"},
 				{http.MethodGet, c.call},
@@ -199,7 +222,7 @@ func TestEachKindAnswersEveryOtherRequestItselfAndSendsNothingToTheSocket(t *tes
 				t.Fatal(err)
 			}
 			resp.Body.Close()
-			if want := map[string]int{"anthropic": 200, "openai": 404}[c.name]; resp.StatusCode != want {
+			if want := map[string]int{"anthropic": 200, "openai": 404, "antigravity": 404}[c.name]; resp.StatusCode != want {
 				t.Errorf("HEAD /api/hello: %d, want %d", resp.StatusCode, want)
 			}
 			if n := len(rl.seen()); n != 0 {
@@ -384,8 +407,8 @@ func kindsRealm(names map[string]string, only ...string) *realm {
 	return rl
 }
 
-// bothRealm holds the default names of both kinds.
-func bothRealm() *realm { return kindsRealm(nil) }
+// allRealm holds the default names of every kind.
+func allRealm() *realm { return kindsRealm(nil) }
 
 // addressOf is a client of the kind's address as Run serves it below dir.
 func addressOf(k Kind, dir string) *http.Client {
@@ -454,6 +477,16 @@ func markOf(kind, name, call string) string {
 	return "sealab-proxy serves the kind " + kind + " for the name " + name + ": POST " + call
 }
 
+// callsOf is the text of the calls in the mark: the paths of the kind's calls,
+// in order and separated by ", ".
+func callsOf(k Kind) string {
+	var paths []string
+	for _, c := range k.Calls {
+		paths = append(paths, c.Path)
+	}
+	return strings.Join(paths, ", ")
+}
+
 func notFound(body string) string {
 	return fmt.Sprintf("HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
 }
@@ -469,13 +502,13 @@ func TestAnAddressIsServedOnlyByAHolderWithTheMarkOfTheSameKindAndName(t *testin
 			answer string
 			served bool
 		}{
-			{"the mark", notFound(`{"message":"` + markOf(k.Name, k.DefaultService, k.Call) + ` and nothing else"}`), true},
+			{"the mark", notFound(`{"message":"` + markOf(k.Name, k.DefaultService, callsOf(k)) + ` and nothing else"}`), true},
 			{"no mark", notFound(`{"message":"not found"}`), false},
-			{"the mark with the status 200", strings.Replace(notFound(`{"message":"`+markOf(k.Name, k.DefaultService, k.Call)+`"}`), "404 Not Found", "200 OK", 1), false},
-			{"the mark of another kind", notFound(`{"message":"` + markOf(other.Name, k.DefaultService, other.Call) + `"}`), false},
-			{"the mark of another name", notFound(`{"message":"` + markOf(k.Name, "oai2", k.Call) + `"}`), false},
-			{"the mark after a body above the bound", notFound(strings.Repeat("x", 2*maxSealabError) + markOf(k.Name, k.DefaultService, k.Call)), false},
-			{"the mark in a body that does not end", "HTTP/1.1 404 Not Found\r\nContent-Length: 100000\r\n\r\n" + markOf(k.Name, k.DefaultService, k.Call), false},
+			{"the mark with the status 200", strings.Replace(notFound(`{"message":"`+markOf(k.Name, k.DefaultService, callsOf(k))+`"}`), "404 Not Found", "200 OK", 1), false},
+			{"the mark of another kind", notFound(`{"message":"` + markOf(other.Name, k.DefaultService, callsOf(other)) + `"}`), false},
+			{"the mark of another name", notFound(`{"message":"` + markOf(k.Name, "oai2", callsOf(k)) + `"}`), false},
+			{"the mark after a body above the bound", notFound(strings.Repeat("x", 2*maxSealabError) + markOf(k.Name, k.DefaultService, callsOf(k))), false},
+			{"the mark in a body that does not end", "HTTP/1.1 404 Not Found\r\nContent-Length: 100000\r\n\r\n" + markOf(k.Name, k.DefaultService, callsOf(k)), false},
 		} {
 			t.Run(k.Name+" "+c.name, func(t *testing.T) {
 				mine := ownKind(t, k.Name)
@@ -557,7 +590,7 @@ func TestASecondProxyOfTheSameNameLeavesTheAddressOfTheFirstForEachKind(t *testi
 					if status, err := second.runBounded(t); err != nil || status != 5 || !second.ran() || second.errput() != "" {
 						t.Errorf("the second proxy: status %d, %v, ran %v, stderr %q", status, err, second.ran(), second.errput())
 					}
-					resp, err := addressOf(first.kind(k.Name), first.c.Dir).Post("http://localhost"+k.Call, "application/json", strings.NewReader("{}"))
+					resp, err := addressOf(first.kind(k.Name), first.c.Dir).Post("http://localhost"+k.Calls[0].Path, "application/json", strings.NewReader("{}"))
 					if err != nil {
 						t.Errorf("the address of the first proxy: %v", err)
 						return
@@ -691,14 +724,14 @@ func TestAnAddressThatAnotherProgramAnswersIsAFailedListenForEachKind(t *testing
 	}
 }
 
-// Both kinds are in the table, and a realm that holds both names gets both
-// addresses, each with its own call.
-func TestARealmThatHoldsBothNamesGetsBothAddresses(t *testing.T) {
-	rl := bothRealm()
+// Each kind is in the table, and a realm that holds every name gets every
+// address, each with its own call.
+func TestARealmThatHoldsEveryNameGetsEveryAddress(t *testing.T) {
+	rl := allRealm()
 	r := newRun(t, servicetest.Listen(t, rl), holdScript)
 	status, err := r.during(t, func() {
 		for _, k := range r.c.kinds {
-			resp, err := addressOf(k, r.c.Dir).Post("http://localhost"+k.Call, "application/json", strings.NewReader("{}"))
+			resp, err := addressOf(k, r.c.Dir).Post("http://localhost"+k.Calls[0].Path, "application/json", strings.NewReader("{}"))
 			if err != nil {
 				t.Errorf("%s: %v", k.Name, err)
 				continue
@@ -714,7 +747,7 @@ func TestARealmThatHoldsBothNamesGetsBothAddresses(t *testing.T) {
 		got = append(got, s.uri)
 	}
 	slices.Sort(got)
-	if want := []string{"/anthropic/Messages", "/openai/Responses"}; !slices.Equal(got, want) {
+	if want := []string{"/anthropic/Messages", "/antigravity/LoadCodeAssist", "/openai/Responses"}; !slices.Equal(got, want) {
 		t.Errorf("the realm saw %q, want %q", got, want)
 	}
 	o := r.kind("openai")
@@ -726,7 +759,7 @@ func TestARealmThatHoldsBothNamesGetsBothAddresses(t *testing.T) {
 // Each kind serves the name that its own variable gives, when two variables
 // give two names that are no default: no kind takes the name of the other.
 func TestTwoVariablesThatGiveNamesThatAreNoDefaultAreEachServed(t *testing.T) {
-	names := map[string]string{"anthropic": "alta", "openai": "alto"}
+	names := map[string]string{"anthropic": "alta", "openai": "alto", "antigravity": "alti"}
 	rl := kindsRealm(names)
 	r := newRun(t, servicetest.Listen(t, rl), holdScript)
 	for _, k := range Kinds {
@@ -734,7 +767,7 @@ func TestTwoVariablesThatGiveNamesThatAreNoDefaultAreEachServed(t *testing.T) {
 	}
 	status, err := r.during(t, func() {
 		for _, k := range r.c.kinds {
-			resp, err := addressOf(k, r.c.Dir).Post("http://localhost"+k.Call, "application/json", strings.NewReader("{}"))
+			resp, err := addressOf(k, r.c.Dir).Post("http://localhost"+k.Calls[0].Path, "application/json", strings.NewReader("{}"))
 			if err != nil {
 				t.Errorf("%s: %v", k.Name, err)
 				continue
@@ -750,7 +783,7 @@ func TestTwoVariablesThatGiveNamesThatAreNoDefaultAreEachServed(t *testing.T) {
 		got = append(got, s.uri)
 	}
 	slices.Sort(got)
-	if want := []string{"/alta/Messages", "/alto/Responses"}; !slices.Equal(got, want) {
+	if want := []string{"/alta/Messages", "/alti/LoadCodeAssist", "/alto/Responses"}; !slices.Equal(got, want) {
 		t.Errorf("the realm saw %q, want %q", got, want)
 	}
 }
@@ -758,7 +791,7 @@ func TestTwoVariablesThatGiveNamesThatAreNoDefaultAreEachServed(t *testing.T) {
 // A required kind that fails its listen ends the run, and the kind that was
 // listening before it stops: no address of it answers after Run returns.
 func TestARequiredKindThatFailsItsListenClosesTheListenerOfTheKindBefore(t *testing.T) {
-	r := newRun(t, servicetest.Listen(t, bothRealm()), holdScript)
+	r := newRun(t, servicetest.Listen(t, allRealm()), holdScript)
 	r.c.Require = []string{"anthropic", "openai"}
 	occupy(t, r.kind("openai"), r.c.Dir)
 	status, err := r.runBounded(t)
@@ -776,11 +809,11 @@ func TestARequiredKindThatFailsItsListenClosesTheListenerOfTheKindBefore(t *test
 func TestAFailedStartOfOneKindLeavesTheOtherServed(t *testing.T) {
 	for _, c := range []struct{ failed, served string }{{"openai", "anthropic"}, {"anthropic", "openai"}} {
 		t.Run(c.failed+" fails", func(t *testing.T) {
-			r := newRun(t, servicetest.Listen(t, bothRealm()), holdScript)
+			r := newRun(t, servicetest.Listen(t, allRealm()), holdScript)
 			served := r.kind(c.served)
 			occupy(t, r.kind(c.failed), r.c.Dir)
 			status, err := r.during(t, func() {
-				resp, err := addressOf(served, r.c.Dir).Post("http://localhost"+served.Call, "application/json", strings.NewReader("{}"))
+				resp, err := addressOf(served, r.c.Dir).Post("http://localhost"+served.Calls[0].Path, "application/json", strings.NewReader("{}"))
 				if err != nil {
 					t.Errorf("%s is not served: %v", c.served, err)
 					return
@@ -819,7 +852,7 @@ func TestTwoRequiredKindsAreEachRequired(t *testing.T) {
 			}
 		})
 	}
-	both := bothRealm()
+	both := allRealm()
 	r := newRun(t, servicetest.Listen(t, both), `: > "$DIR/ran"`)
 	r.c.Require = []string{"anthropic", "openai"}
 	if status, err := r.runBounded(t); err != nil || status != 0 || !r.ran() {
@@ -827,9 +860,9 @@ func TestTwoRequiredKindsAreEachRequired(t *testing.T) {
 	}
 }
 
-// The notes of two kinds stay apart: the same code from two kinds is two
+// The notes of the kinds stay apart: the same code from two kinds is two
 // lines, each with its own service.
-func TestTheNotesOfTwoKindsStayApart(t *testing.T) {
+func TestTheNotesOfTheKindsStayApart(t *testing.T) {
 	notes := NewNotes()
 	rl := &realm{answer: func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -845,7 +878,12 @@ func TestTheNotesOfTwoKindsStayApart(t *testing.T) {
 		resp.Body.Close()
 	}
 	lines := notes.Lines()
-	if len(lines) != 2 || !strings.Contains(lines[0], "anthropic/Messages") || !strings.Contains(lines[1], "openai/Responses") {
-		t.Errorf("notes %q", lines)
+	if len(lines) != len(kindCases) {
+		t.Fatalf("notes %q", lines)
+	}
+	for i, c := range kindCases {
+		if !strings.Contains(lines[i], strings.TrimPrefix(c.target, "/")) {
+			t.Errorf("notes %q, want the line %d to name %s", lines, i, c.target)
+		}
 	}
 }

@@ -50,6 +50,9 @@ type realm struct {
 	// no protocol, as the Linker lists a service that does not answer.
 	down   map[string]string
 	answer http.HandlerFunc
+	// through takes each request but GET / before the stand-in reads it, and
+	// answers it: a test sends the call on to a service.
+	through http.Handler
 }
 
 // anthropicService is the realm's name that the kind anthropic calls by default.
@@ -86,6 +89,10 @@ func (rl *realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			entries = append(entries, e)
 		}
 		json.NewEncoder(w).Encode(map[string]any{"about": "a realm", "realm": map[string]any{"name": "daftpunk", "task": "t1"}, "services": entries})
+		return
+	}
+	if rl.through != nil {
+		rl.through.ServeHTTP(w, r)
 		return
 	}
 	h := sha256.New()
@@ -1013,15 +1020,15 @@ func TestANoteIsKeyedByTheKindAndTheCode(t *testing.T) {
 
 // The general parts take the provider's own words from the kind.
 func TestTheGeneralPartsTakeTheProvidersWordsFromTheKind(t *testing.T) {
-	k := Kind{Name: "other", Protocol: "example.org/other/v1", Endpoint: "Other", Call: "/other/call", Warmup: "/other/hello",
+	k := Kind{Name: "other", Protocol: "example.org/other/v1", Calls: []Call{{"/other/call", "Other"}}, Warmup: "/other/hello",
 		Failure: func(status int, code, message string) any {
 			return fmt.Sprintf("OTHER %d %s %s", status, code, message)
 		}}
-	if text := k.explain("svc", "unavailable", "down"); !strings.Contains(text, "svc/Other") || strings.Contains(text, "Messages") {
+	if text := k.explain("svc", "Other", "unavailable", "down"); !strings.Contains(text, "svc/Other") || strings.Contains(text, "Messages") {
 		t.Errorf("explain: %q", text)
 	}
 	rec := httptest.NewRecorder()
-	tr := &translator{ResponseWriter: rec, kind: k, service: "svc"}
+	tr := &translator{ResponseWriter: rec, kind: k, service: "svc", endpoint: "Other"}
 	tr.Header().Set("Content-Type", "application/json")
 	tr.WriteHeader(http.StatusNotFound)
 	tr.Write([]byte(`{"code":"not_found","message":"no"}`))

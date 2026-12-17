@@ -33,8 +33,8 @@ sealab's own that the realm socket answered, and it comes once for each kind
 and code.
 
 At its start the proxy reads GET / of the realm socket once, and serves a local
-address for each kind of provider that the realm holds. A call of the
-provider's path on that address becomes a call of the realm's name on the
+address for each kind of provider that the realm holds. A call of one of the
+provider's paths on that address becomes a call of the realm's name on the
 realm socket. The kinds are:
 
 ` + kindsHelp() + `
@@ -78,8 +78,12 @@ Options:
 func kindsHelp() string {
 	var b strings.Builder
 	for _, k := range proxy.Kinds {
-		fmt.Fprintf(&b, "  %-10s protocol %s, endpoint %s\n             variable %s, default name %s\n             address %s %s\n",
-			k.Name, k.Protocol, k.Endpoint, k.ServiceVar(), k.DefaultService, k.Network, proxyAddress(k))
+		fmt.Fprintf(&b, "  %-10s protocol %s\n", k.Name, k.Protocol)
+		for _, c := range k.Calls {
+			fmt.Fprintf(&b, "             call %s, endpoint %s\n", c.Path, c.Endpoint)
+		}
+		fmt.Fprintf(&b, "             variable %s, default name %s\n             address %s %s\n",
+			k.ServiceVar(), k.DefaultService, k.Network, proxyAddress(k))
 	}
 	return b.String()
 }

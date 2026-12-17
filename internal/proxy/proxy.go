@@ -8,7 +8,7 @@
 // holds the facts of one provider, with the provider's own handler of its
 // wire, and the general parts take every word of the provider's from the
 // kind. A second kind is one entry of Kinds. It needs a handler of its own only
-// when its wire is no POST of one path.
+// when its wire is no POST of the paths of its calls.
 package proxy
 
 import (
@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"sealab/internal/inference/anthropic"
+	"sealab/internal/inference/antigravity"
 	"sealab/internal/linker"
 	"sealab/internal/service"
 	"sealab/internal/telemetry/otlp"
@@ -66,19 +67,19 @@ type Kind struct {
 	// Name is the name of the kind, which also makes the variable that
 	// names the realm's service: see ServiceVar.
 	Name string
-	// Protocol is the protocol that the realm's name must have, and Endpoint
-	// is the endpoint that a call reaches.
-	Protocol, Endpoint string
+	// Protocol is the protocol that the realm's name must have.
+	Protocol string
 	// DefaultService is the realm's name when the variable is not set.
 	DefaultService string
 	// Network and Address are the local address. For "unix", Address is a
 	// file name in the directory of the addresses; for "tcp", a host and a
 	// port.
 	Network, Address string
-	// Call is the path of the provider's call on the address, and Warmup is
-	// the path of the client's warm-up request, which the address answers
-	// itself. A kind whose client sends no warm-up has "" for Warmup.
-	Call, Warmup string
+	// Calls are the calls of the provider on the address, one or more.
+	// Warmup is the path of the client's warm-up request, which the address
+	// answers itself. A kind whose client sends no warm-up has "" for Warmup.
+	Calls  []Call
+	Warmup string
 	// Failure is the body of an error in the provider's own error format,
 	// for a status, a code and one message. The code is sealab's own, or the
 	// proxy's: a form that has no member for it leaves it out.
@@ -88,6 +89,12 @@ type Kind struct {
 	// socket, and notes each failure. It takes what is the provider's from
 	// the kind k that it serves.
 	Handler func(k Kind, socket, service string, notes *Notes) http.Handler
+}
+
+// Call is one call of a provider: the path of the call on the address, and the
+// endpoint of the realm's name that it reaches.
+type Call struct {
+	Path, Endpoint string
 }
 
 // Handle makes the handler of the kind for the realm's name service.
@@ -108,11 +115,10 @@ func (k Kind) Error(w http.ResponseWriter, status int, code, message string) {
 var Kinds = []Kind{{
 	Name:           "anthropic",
 	Protocol:       anthropic.Protocol,
-	Endpoint:       anthropic.EndpointName,
 	DefaultService: "anthropic",
 	Network:        "unix",
 	Address:        "anthropic.sock",
-	Call:           "/v1/messages",
+	Calls:          []Call{{"/v1/messages", anthropic.EndpointName}},
 	Warmup:         "/api/hello",
 	Failure:        anthropicFailure,
 	Handler:        relayHandler,
@@ -123,14 +129,35 @@ var Kinds = []Kind{{
 	// and its loopback is its own.
 	Name:           "openai",
 	Protocol:       "openai.com/responses/v1",
-	Endpoint:       "Responses",
 	DefaultService: "openai",
 	Network:        "tcp",
 	Address:        "127.0.0.1:11811",
-	Call:           "/v1/responses",
+	Calls:          []Call{{"/v1/responses", "Responses"}},
 	Failure:        openAIFailure,
 	Handler:        relayHandler,
+}, {
+	// The client dials an origin, and speaks to no unix socket, so the address
+	// is a port of the loopback. The paths are the provider's own, as the
+	// provider of the service states them.
+	Name:           "antigravity",
+	Protocol:       antigravity.Protocol,
+	DefaultService: "antigravity",
+	Network:        "tcp",
+	Address:        "127.0.0.1:11812",
+	Calls:          antigravityCalls(),
+	Failure:        googleFailure,
+	Handler:        relayHandler,
 }}
+
+// antigravityCalls are the calls of agy: each endpoint of the provider of the
+// service, at its path.
+func antigravityCalls() []Call {
+	var calls []Call
+	for _, e := range antigravity.Provider(nil).Endpoints {
+		calls = append(calls, Call{e.Path, e.Name})
+	}
+	return calls
+}
 
 // Lookup returns the kind of that name.
 func Lookup(name string) (Kind, bool) {
@@ -234,10 +261,10 @@ func serve(ln net.Listener, k Kind, h http.Handler, still time.Duration) *http.S
 	return srv
 }
 
-// relayHandler serves the address of a kind whose wire is one POST that the
-// realm's service answers. A kind with a Warmup answers it too.
-// A POST of the kind's Call path, with any query, becomes a POST of
-// /NAME/ENDPOINT with that query on the realm socket. The body and the answer
+// relayHandler serves the address of a kind whose wire is a POST of each of its
+// calls, which the realm's service answers. A kind with a Warmup answers it too.
+// A POST of the path of one of the kind's Calls, with any query, becomes a POST
+// of /NAME/ENDPOINT of that call with that query on the realm socket. The body and the answer
 // pass as they arrive, through the Linker's own relay, which holds at most
 // 32 KiB of either and frames the hop anew.
 // An error of sealab's own reaches the client in the provider's format; see
@@ -245,15 +272,16 @@ func serve(ln net.Listener, k Kind, h http.Handler, still time.Duration) *http.S
 // provider's error format, and sends nothing else to the socket.
 func relayHandler(k Kind, socket, name string, notes *Notes) http.Handler {
 	relay := linker.Upstream(socket)
-	target := "/" + name + "/" + k.Endpoint
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		i := slices.IndexFunc(k.Calls, func(c Call) bool { return c.Path == r.URL.Path })
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == k.Call && r.URL.RawPath == "":
+		case r.Method == http.MethodPost && i >= 0 && r.URL.RawPath == "":
+			endpoint := k.Calls[i].Endpoint
 			out := r.Clone(r.Context())
-			out.URL = &url.URL{Path: target, RawQuery: r.URL.RawQuery}
+			out.URL = &url.URL{Path: "/" + name + "/" + endpoint, RawQuery: r.URL.RawQuery}
 			// The Linker sets the one scope; a stated one goes nowhere.
 			out.Header.Del(service.ScopeHeader)
-			tr := &translator{ResponseWriter: w, kind: k, service: name}
+			tr := &translator{ResponseWriter: w, kind: k, service: name, endpoint: endpoint}
 			// A relay that panics has cut the answer: the panic goes
 			// on, and finish does not run.
 			relay.ServeHTTP(tr, out)
@@ -276,6 +304,12 @@ func anthropicFailure(status int, _, message string) any {
 		"type":  "error",
 		"error": map[string]string{"type": anthropicErrorType(status), "message": message},
 	}
+}
+
+// googleFailure is the body of an error in Google's format. It has no member
+// for the code.
+func googleFailure(status int, _, message string) any {
+	return antigravity.ErrorBody(status, message)
 }
 
 // openAIFailure is the body of an error in OpenAI's format, with the code.
@@ -340,9 +374,10 @@ const maxSealabError = 4 << 10
 // and its full duplex.
 type translator struct {
 	http.ResponseWriter
-	kind    Kind
-	service string
-	status  int
+	kind     Kind
+	service  string
+	endpoint string
+	status   int
 	// held says that the head waits, with the body so far in body.
 	held bool
 	body []byte
@@ -424,7 +459,7 @@ func (t *translator) finish(notes *Notes) {
 		return
 	}
 	t.held = false
-	text := t.kind.explain(t.service, code, message)
+	text := t.kind.explain(t.service, t.endpoint, code, message)
 	notes.add(t.kind.Name, code, text)
 	t.Header().Del("Content-Length")
 	t.kind.Error(t.ResponseWriter, t.status, code, "sealab: "+text)
@@ -448,8 +483,8 @@ func sealabError(body []byte) (code, message string, ok bool) {
 
 // explain says what an error of sealab's own means for a call of the kind,
 // and what a person does about it.
-func (k Kind) explain(service, code, message string) string {
-	head := fmt.Sprintf("the realm socket answered %s (%s) to %s/%s", code, message, service, k.Endpoint)
+func (k Kind) explain(service, endpoint, code, message string) string {
+	head := fmt.Sprintf("the realm socket answered %s (%s) to %s/%s", code, message, service, endpoint)
 	switch code {
 	case "not_found":
 		return head + ": " + bindLine(service, k.Protocol, "")
@@ -1015,7 +1050,11 @@ func (k Kind) heldBy(addr, service string, cause error) error {
 
 // notFoundMark is the text of the handler's own 404 by which a proxy is
 // known. It says the kind, the name of the realm that the proxy serves, and
-// the call.
+// the paths of the calls, in order and separated by ", ".
 func (k Kind) notFoundMark(service string) string {
-	return fmt.Sprintf("%s serves the kind %s for the name %s: POST %s", Name, k.Name, service, k.Call)
+	var paths []string
+	for _, c := range k.Calls {
+		paths = append(paths, c.Path)
+	}
+	return fmt.Sprintf("%s serves the kind %s for the name %s: POST %s", Name, k.Name, service, strings.Join(paths, ", "))
 }
