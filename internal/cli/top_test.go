@@ -76,6 +76,9 @@ func TestTopTakesOneRealmAndHasAHelp(t *testing.T) {
 	if !strings.Contains(topViewHelp, "\n  e                    show or hide the tasks that ended\n") {
 		t.Errorf("the help of top lacks the key e:\n%s", topViewHelp)
 	}
+	if !strings.Contains(topViewHelp, "The mark in the corner blinks while a task runs, and plays for a busy Linker.\n") {
+		t.Errorf("the help of top does not say what the mark does:\n%s", topViewHelp)
+	}
 	if !strings.Contains(topViewHelp, "The colors are those of the terminal's theme; NO_COLOR turns them off.\n") {
 		t.Errorf("the help of top does not say where its colors come from:\n%s", topViewHelp)
 	}
@@ -286,7 +289,7 @@ func (h *testHost) serveRead(t *testing.T, name string) func() []string {
 // At a task's socket, the view shows the realms and the tasks that the task
 // lists, with no calls, and the task itself on the first line under TOTAL, with the
 // calls of its own path, "/": the read service gives a task that path alone.
-// The view starts no Follow.
+// The view starts one Follow, of "/" with last 1, for its mark.
 func TestTopInATaskShowsTheTaskItself(t *testing.T) {
 	h := newTaskHost(t)
 	asked := h.serveRead(t, "telemetry_read")
@@ -310,7 +313,7 @@ func TestTopInATaskShowsTheTaskItself(t *testing.T) {
 	for _, l := range screenLines(sim) {
 		left := strings.Split(l, "║")
 		if len(left) > 1 && strings.Contains(left[1], "inner") {
-			if got := strings.Join(strings.Fields(left[1]), " "); got != "inner - - - - - - - -" {
+			if got := strings.TrimSuffix(strings.Join(strings.Fields(left[1]), " "), " ⢸"); got != "inner - - - - - - - -" {
 				t.Errorf("the line of a realm in a task is %q, want no figure", got)
 			}
 		}
@@ -320,7 +323,7 @@ func TestTopInATaskShowsTheTaskItself(t *testing.T) {
 	for _, a := range asked() {
 		got += a + "\n"
 	}
-	if strings.Contains(got, "/Follow") || !strings.Contains(got, `/Usage {}`) {
+	if strings.Count(got, "/Follow") != 1 || !strings.Contains(got, `/Follow {"path":"/","signals":["traces"],"last":1}`) || !strings.Contains(got, `/Usage {}`) {
 		t.Errorf("the read service had the calls:\n%s", got)
 	}
 }

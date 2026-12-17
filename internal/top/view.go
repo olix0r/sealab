@@ -61,7 +61,7 @@ func Run(ctx context.Context, socket string, screen tcell.Screen, opts ...Option
 	v := newView(ctx, newClient(socket))
 	v.nav.rex = cfg.rex
 	v.realmID = cfg.realm
-	return runApp(ctx, v.app, screen, func() { go v.poll(ctx) })
+	return runApp(ctx, v.app, screen, func() { go v.poll(ctx); go v.watch(ctx) })
 }
 
 // runApp runs app on screen until it stops or ctx ends, and calls start
@@ -124,6 +124,7 @@ type view struct {
 	c      *client
 	panes  *tview.Flex
 	tree   *fitTable
+	logo   *logo
 	status *statusBar
 	filter *tview.InputField
 	bottom *tview.Pages
@@ -174,6 +175,9 @@ func newView(ctx context.Context, c *client) *view {
 	// its fixed head, and the view then takes no key again.
 	v.tree = &fitTable{Table: tview.NewTable().SetSelectedStyle(selectedStyle).SetSelectable(false, false).SetFixed(2, 0), fixed: 2, fit: func(int) { v.fillTree(); v.fillStatus() }}
 	v.tree.double = v.doubleClick
+	v.logo = newLogo()
+	v.logo.ctx, v.logo.queue, v.logo.covered = ctx, v.queue, v.covered
+	v.tree.mark = v.logo
 	v.tree.SetBorder(true).SetTitle(strongTitle(" realms and tasks "))
 	v.tree.SetSelectionChangedFunc(func(row, _ int) {
 		if i := lineAt(row, len(v.shown)); !v.filling && i >= 0 {
@@ -309,7 +313,24 @@ func (v *view) update(snap *snapshot, err error) {
 	}
 	v.fillTree()
 	v.fillStatus()
+	v.logo.work(v.running())
 }
+
+// running says that a task of the tree runs.
+func (v *view) running() bool {
+	if v.gone {
+		return false
+	}
+	for _, l := range v.all {
+		if l.kind == taskLine && l.state == "running" {
+			return true
+		}
+	}
+	return false
+}
+
+// covered says that another view has the screen in place of the tree.
+func (v *view) covered() bool { return len(v.nav.frames) > 1 }
 
 // fillTree writes the lines that the filter keeps, or with no filter the
 // lines that are not hidden, and keeps the selection
@@ -781,6 +802,8 @@ type fitTable struct {
 	width int
 	// double acts on a double click on row.
 	double func(row int)
+	// mark is the mark in the corner of the box.
+	mark *logo
 	// fixed is the count of the first rows that do not scroll.
 	fixed int
 }
@@ -790,7 +813,14 @@ type fitTable struct {
 func (t *fitTable) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, func(tview.Primitive)) (bool, tview.Primitive) {
 	h := t.Table.MouseHandler()
 	return func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(tview.Primitive)) (bool, tview.Primitive) {
-		if x, y := event.Position(); action == tview.MouseLeftDoubleClick && t.double != nil && t.InRect(x, y) {
+		if x, y := event.Position(); t.mark != nil && t.mark.hit(x, y) && (action == tview.MouseLeftDown || action == tview.MouseLeftClick || action == tview.MouseLeftDoubleClick) {
+			// A double click plays one call, and a single click does nothing:
+			// it selects no line under the mark either.
+			if action == tview.MouseLeftDoubleClick {
+				t.mark.cycle()
+			}
+			return true, nil
+		} else if action == tview.MouseLeftDoubleClick && t.double != nil && t.InRect(x, y) {
 			row, _ := t.CellAt(x, y)
 			t.double(row)
 			return true, nil
@@ -837,6 +867,10 @@ func (t *fitTable) Draw(screen tcell.Screen) {
 		t.fit(w)
 	}
 	t.Table.Draw(screen)
+	if t.mark != nil {
+		x, y, w, h := t.GetRect()
+		t.mark.draw(screen, x, y, w, h)
+	}
 }
 
 func dash(s string) string {

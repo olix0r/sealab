@@ -19,6 +19,7 @@ const topViewHelp = `Watch realms, tasks and their telemetry in a terminal.
 The command fills the terminal with the tree of realms and tasks, with the
 state, processor, processor time, memory, model calls, tokens and model of each
 line. It reads the host and changes nothing.
+The mark in the corner blinks while a task runs, and plays for a busy Linker.
 The colors are those of the terminal's theme; NO_COLOR turns them off.
 MODEL names the model of a line's calls, or counts the models when there
 are more than one.

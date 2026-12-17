@@ -1,6 +1,7 @@
 package top
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -66,9 +67,9 @@ func TestTheScreenShowsTheTreeWithWhatEachLineUses(t *testing.T) {
 	}
 }
 
-// sealab top starts no Follow: a key and a click select a line, and the
-// tree shows the selection.
-func TestTopStartsNoFollow(t *testing.T) {
+// sealab top starts one Follow, for the mark, and no other: a key and a click
+// select a line, and the tree shows the selection.
+func TestTopStartsOneFollowForTheMark(t *testing.T) {
 	h := teamHost()
 	sim, _ := screen(t, serveHost(t, h))
 	selected(t, sim, "idle")
@@ -81,8 +82,8 @@ func TestTopStartsNoFollow(t *testing.T) {
 	sim.InjectMouse(4, y, tcell.ButtonNone, tcell.ModNone)
 	selected(t, sim, "tttt0001 lead")
 	time.Sleep(3 * pollEvery)
-	if f := h.follows(); len(f) != 0 {
-		t.Errorf("sealab top started the Follows %q", f)
+	if f := h.follows(); !slices.Equal(f, []string{"/ traces"}) {
+		t.Errorf("sealab top started the Follows %q, want one of / for the mark", f)
 	}
 	for _, l := range text(sim) {
 		if strings.Contains(l, "stream") {
