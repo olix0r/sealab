@@ -313,6 +313,7 @@ func (v *view) update(snap *snapshot, err error) {
 	}
 	v.fillTree()
 	v.fillStatus()
+	v.logo.shape(v.work())
 	v.logo.work(v.running())
 }
 

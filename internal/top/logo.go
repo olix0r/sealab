@@ -12,8 +12,9 @@ import (
 // The mark of brand/, drawn in braille in the bottom right corner of the
 // tree's box, one dot for each cell of the drawing. Its tether is the right
 // border, and runs on along the top border to the title. The mark rests when
-// no task runs, blinks when one runs, and plays the Game of Life when the
-// Linker is busy (see "The view of a host" in docs/reference/telemetry.md).
+// no task runs, in a form that follows the running tasks (see form.go), blinks
+// when one runs, and plays the Game of Life when the Linker is busy or the
+// tasks change (see "The view of a host" in docs/reference/telemetry.md).
 
 // The drawings, from the first that fits.
 const (
@@ -72,7 +73,8 @@ func reflect8(offs [][2]int) grid {
 	return g
 }
 
-// pulsar is where the chamber rests.
+// pulsar is where the chamber rests when no task runs. Running tasks give
+// it another form (see form.go).
 var pulsar = reflect8([][2]int{{2, 1}, {2, 6}, {3, 1}, {3, 6}, {4, 1}, {4, 6}})
 
 // seeds are what a call disturbs. After each, the pattern blooms for 14 to 17
@@ -190,9 +192,8 @@ const (
 	frameEvery = time.Second / 12
 	blinkEvery = 350 * time.Millisecond
 	pulseRows  = 4
-	// bloomMin is the generations that a bloom plays at the least, and
-	// busyKeeps how long the work that the Linker told of keeps it going.
-	bloomMin  = 14
+	// busyKeeps is how long the work that the Linker told of keeps a bloom
+	// going.
 	busyKeeps = 2 * time.Second
 )
 
@@ -217,7 +218,13 @@ type logo struct {
 
 	live  grid
 	trail [dots][dots]uint8
-	// rest counts the frames that the pulsar still stands between two blooms.
+	// form is where the chamber rests. want is the form of the work now, and
+	// wantSeed the seed that blooms into it; names is that work, and shaped
+	// says that the mark has seen some.
+	form, want, wantSeed grid
+	names                []string
+	shaped               bool
+	// rest counts the frames that the form still stands between two blooms.
 	rest int
 	// seed is the index of the seed of the last bloom, or -1.
 	seed int
@@ -252,7 +259,7 @@ type logo struct {
 }
 
 func newLogo() *logo {
-	return &logo{live: pulsar, seed: -1, intn: rand.IntN, wake: make(chan struct{}, 1), now: time.Now}
+	return &logo{live: pulsar, form: pulsar, want: pulsar, wantSeed: pulsar, seed: -1, intn: rand.IntN, wake: make(chan struct{}, 1), now: time.Now}
 }
 
 // fits returns the first drawing that covers no text, for a box at x, y of
@@ -466,7 +473,7 @@ func (l *logo) poke(now time.Time) {
 
 // cycle plays one whole call from its start.
 func (l *logo) cycle() {
-	l.phase, l.at, l.live, l.trail, l.pic = comesIn, 0, pulsar, [dots][dots]uint8{}, nil
+	l.phase, l.at, l.live, l.trail, l.pic = comesIn, 0, l.form, [dots][dots]uint8{}, nil
 	l.signal()
 	l.kick()
 }
@@ -552,7 +559,10 @@ func (l *logo) step(now time.Time) time.Duration {
 		}
 	}
 	if l.phase == blooms {
-		over := l.at > bloomMin && now.After(l.until)
+		// The first frame plants the seed, also when the work is over. No
+		// count of frames may keep a bloom going after that: some forms
+		// settle in 8 generations, and would bloom a second time.
+		over := l.at > 1 && now.After(l.until)
 		if l.grow(over) && over {
 			l.phase, l.at = goesOut, 0
 		}
@@ -563,23 +573,35 @@ func (l *logo) step(now time.Time) time.Duration {
 	case l.phase == comesIn && l.at > l.height:
 		l.phase, l.at, l.rest = blooms, 0, 0
 	case l.phase == goesOut && l.at > l.height+pulseRows:
+		// The work may have changed while the pulse went up.
 		l.phase, l.at = rests, 0
+		if l.form != l.want {
+			l.phase = blooms
+		}
 	}
 	return frameEvery
 }
 
-// grow moves the chamber by one generation, and says whether the pulsar
-// stands. While the work is not over, a new seed disturbs it after a short
-// rest, and the seed is never the one before.
+// grow moves the chamber by one generation, and says whether the form of the
+// work stands. While the work is not over, a new bloom disturbs the form
+// after a short rest. The bloom of the pulsar has a seed of the list, and
+// never the one before; the bloom of another form has the seed of its work.
+// A form that is not the form of the work gives way after the rest, also when
+// the work is over.
 func (l *logo) grow(over bool) bool {
 	var next grid
 	switch {
-	case l.live != pulsar:
+	case l.live != l.form:
 		next, l.rest = bloom(l.live), 3
-	case l.rest > 0 || over:
+	case l.rest > 0 || over && l.form == l.want:
 		l.rest = max(l.rest-1, 0)
-		return true
+		return l.form == l.want
 	default:
+		l.form = l.want
+		if l.form != pulsar {
+			next = l.wantSeed
+			break
+		}
 		i := l.intn(len(seeds) - 1)
 		if i >= l.seed && l.seed >= 0 {
 			i++
@@ -597,5 +619,5 @@ func (l *logo) grow(over bool) bool {
 		}
 	}
 	l.live = next
-	return next == pulsar
+	return next == l.form && l.form == l.want
 }
