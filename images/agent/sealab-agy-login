@@ -35,6 +35,9 @@ case "$#:${1-}" in
 	;;
 esac
 umask 077
+# The image sets CLOUD_CODE_URL for a task. The login speaks to Google, and no
+# proxy listens for it.
+unset CLOUD_CODE_URL
 # The epoch second of token.expiry in the file, or 0 for a file that has none.
 epoch() {
 	e=$(jq -er '.token.expiry' "$1" 2>/dev/null) && date -d "$e" +%s 2>/dev/null || echo 0

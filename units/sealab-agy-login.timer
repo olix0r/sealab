@@ -1,0 +1,13 @@
+[Unit]
+Description=sealab agy login: starts the renewal every 2 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+# sealab-agy-login renews a login that ends within 230 seconds. The default
+# accuracy of a timer is one minute, which would let a start come late by half
+# of the two minutes between starts.
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

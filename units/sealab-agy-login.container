@@ -1,0 +1,25 @@
+[Unit]
+Description=sealab agy login: renews the login of the service main.antigravity, once
+
+[Container]
+Image=localhost/sealab-agent:dev
+# The image is built on the host and never pulled.
+Pull=never
+Entrypoint=/usr/local/bin/sealab-agy-login
+Exec=--renew
+# The root of the container is the user of the host that owns the secret's
+# directory, so that the program writes there.
+User=0
+Volume=%h/.config/sealab/secrets/main.antigravity:/run/sealab/secret
+ReadOnly=true
+Tmpfs=/tmp
+Tmpfs=/var/tmp
+DropCapability=all
+NoNewPrivileges=true
+# The program speaks to Google itself, on podman's default network. The image
+# sets CLOUD_CODE_URL for a task, and the program unsets it before it runs agy,
+# so that agy speaks to Google and not to the address of the proxy.
+
+[Service]
+# The program renews once and exits. The timer starts it.
+Type=oneshot

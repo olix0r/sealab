@@ -374,3 +374,29 @@ exec sleep 6
 	e.held(old)
 	e.homesGone()
 }
+
+// The image sets CLOUD_CODE_URL for a task, and no proxy listens for the
+// login: agy must speak to Google, in both modes.
+func TestTheLoginUnsetsCloudCodeURLBeforeItRunsAgy(t *testing.T) {
+	for _, renew := range []bool{false, true} {
+		e := newLoginEnv(t, loginAgy)
+		e.env = append(e.env, "CLOUD_CODE_URL=http://127.0.0.1:11812")
+		e.write(filepath.Join(e.rec, "new"), login("access-fresh", now.Add(time.Hour)))
+		e.write(filepath.Join(e.secret, loginName), login("access-old", now.Add(-time.Hour)))
+		args := []string{}
+		if renew {
+			args = append(args, "--renew")
+		}
+		// The stand-in's case arms exit; the env line must come first.
+		e.write(filepath.Join(e.bin, "agy"), "#!/bin/sh\nenv > \"$REC/env\"\n"+loginAgy)
+		if err := os.Chmod(filepath.Join(e.bin, "agy"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if r := e.run(args...); r.status != 0 {
+			t.Fatalf("renew %v: status %d, stderr %q", renew, r.status, r.stderr)
+		}
+		if env := readFile(t, e.rec, "env"); strings.Contains(env, "CLOUD_CODE_URL") {
+			t.Errorf("renew %v: agy sees CLOUD_CODE_URL", renew)
+		}
+	}
+}
