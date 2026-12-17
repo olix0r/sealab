@@ -520,20 +520,25 @@ It is no command of `sealab`, and neither `sealab --help` nor the guide of `seal
 It is a wrapper for the entry point of a container, for the programs that need the address of a provider: its code knows no program, and names no flag, variable or path of a harness.
 With no command it is a usage error, and so is an unknown kind.
 
-A kind is one entry of `Kinds` in `internal/proxy`: a name, the protocol, the endpoint, the default name of the realm's service, the local address, what is the provider's own, and the handler of that address.
-What is the provider's own is the path of a call, the path of the client's warm-up, when it has one, and the form of an error.
+A kind is one entry of `Kinds` in `internal/proxy`: a name, the protocol, the calls, the default name of the realm's service, the local address, what is the provider's own, and the handler of that address.
+A kind has one call or more, and each call is a path of the provider with the endpoint of the realm's service that it reaches.
+What is the provider's own is the paths of the calls, the path of the client's warm-up, when it has one, and the form of an error.
 The general parts take these from the entry: they name no provider, and the word of an endpoint in a message is the entry's.
-A second kind is one entry; it needs a handler of its own only when its wire is not one POST to one path.
-The table has two kinds:
+A further kind is one entry; it needs a handler of its own only when its wire is not a POST to each of its paths.
+The table has three kinds:
 
-| Kind | Protocol | Endpoint | Default name | Variable | Address |
+| Kind | Protocol | Calls: path, endpoint | Default name | Variable | Address |
 | --- | --- | --- | --- | --- | --- |
-| `anthropic` | `anthropic.com/messages/v1` | `Messages` | `anthropic` | `SEALAB_PROXY_ANTHROPIC_SERVICE` | the unix socket `/tmp/sealab-proxy/anthropic.sock` |
-| `openai` | `openai.com/responses/v1` | `Responses` | `openai` | `SEALAB_PROXY_OPENAI_SERVICE` | the port `127.0.0.1:11811` |
+| `anthropic` | `anthropic.com/messages/v1` | `/v1/messages`, `Messages` | `anthropic` | `SEALAB_PROXY_ANTHROPIC_SERVICE` | the unix socket `/tmp/sealab-proxy/anthropic.sock` |
+| `openai` | `openai.com/responses/v1` | `/v1/responses`, `Responses` | `openai` | `SEALAB_PROXY_OPENAI_SERVICE` | the port `127.0.0.1:11811` |
+| `antigravity` | `google.com/antigravity/v1` | `/v1internal:loadCodeAssist`, `LoadCodeAssist`; `/v1internal:fetchAvailableModels`, `FetchAvailableModels`; `/v1internal:fetchAdminControls`, `FetchAdminControls`; `/v1internal:streamGenerateContent`, `StreamGenerateContent` | `antigravity` | `SEALAB_PROXY_ANTIGRAVITY_SERVICE` | the port `127.0.0.1:11812` |
 
 The service of the protocol `openai.com/responses/v1` is `sealab-svc-openai` (see `docs/reference/inference.md`, "The OpenAI service").
 The entry of the kind `openai` holds its strings, and `internal/proxy` imports no package of that service.
+The service of the protocol `google.com/antigravity/v1` is `sealab-svc-antigravity` (see `docs/reference/inference.md`, "The Antigravity service").
+The entry of the kind `antigravity` takes its paths and its endpoints from the provider of that service, which states them once.
 The Codex CLI speaks to no unix socket, so the address of `openai` is a fixed port of the loopback, which an image must know.
+The address of `antigravity` is a fixed port of the loopback for the same reason as that of `openai`: `agy` dials an origin.
 A task has no network and its loopback is its own, so no other task reaches the port.
 Any user of the task can connect to it, as any can call the realm socket.
 A kind whose client sends no warm-up has none.
@@ -564,22 +569,25 @@ A kind whose client sends no warm-up has none.
    A socket at the path that refuses a connect is stale, and the proxy replaces it.
    A socket that answers a connect, and a port where a listen fails with "address in use", are held by a program that runs.
    The proxy sends that program `GET /`, and reads the answer within 1 second and 4 KiB, the head and the body together.
-   The 404 of a proxy carries a mark that says the kind and the name of the realm that the proxy serves: `sealab-proxy serves the kind KIND for the name NAME: POST PATH`.
+   The 404 of a proxy carries a mark that says the kind and the name of the realm that the proxy serves: `sealab-proxy serves the kind KIND for the name NAME: POST PATH`, with the paths of the kind's calls in order, separated by `, `, for `PATH`.
    The kind counts as served only when the holder's mark says the same kind and the same name: the proxy then serves nothing for the kind, and removes nothing of it at its end.
    Any other holder is a failed listen: a proxy of another name, with one line that names the holder's name, and a program that is no proxy, one that answers with no mark or with another status than 404, and one whose answer does not end within the bound.
-   A second proxy in one container therefore acts as follows, for each kind, `anthropic` at its socket and `openai` at its port:
+   A second proxy in one container therefore acts as follows, for each kind, `anthropic` at its socket, `openai` and `antigravity` at their ports:
    - It has the same name as the first proxy: it leaves the address of the first, and serves the kinds that the first one does not.
    - It has another name than the first proxy: its listen fails, because a call that went to the first proxy would reach the first proxy's service and not the one that this proxy chose.
    A listen that fails follows the rule of the selection: for a kind that is required or whose variable is set it is an error before the command starts, and for another kind one line on standard error names the address, and the command runs.
 4. It maps `POST /v1/messages?<query>` on the address of `anthropic` to `POST /NAME/Messages?<query>` on the realm socket, which it finds as the command line does (a nonempty `SEALAB_SOCKET`, else `/run/sealab/sealab.sock` when it exists, else the host's socket below `XDG_RUNTIME_DIR`), where `NAME` is the realm's name.
    It maps `POST /v1/responses?<query>` on the address of `openai` to `POST /NAME/Responses?<query>` in the same way.
+   It maps `POST /v1internal:loadCodeAssist`, `/v1internal:fetchAvailableModels`, `/v1internal:fetchAdminControls` and `/v1internal:streamGenerateContent`, each with its query, on the address of `antigravity` to `POST /NAME/LoadCodeAssist`, `/NAME/FetchAvailableModels`, `/NAME/FetchAdminControls` and `/NAME/StreamGenerateContent` in the same way.
+   The proxy passes the query as it is, and the service decides which query an endpoint takes.
    The body and the answer pass as they arrive, through the Linker's own relay, which holds at most 32 KiB of either.
    The end-to-end headers pass both ways.
    The hop-by-hop headers pass neither way, and a `Sealab-Realm` header of the request does not pass.
    The address of `anthropic` answers `HEAD /api/hello`, exactly, with 200.
    Every other request gets a 404 in the provider's error format, `OPTIONS *` among them, and goes nowhere near the socket.
-   The address of `openai` has no warm-up, so `HEAD /api/hello` gets the 404 too.
-   The address keeps the rules of a realm socket, with the Linker's own code: at most 32 open connections, a 503 above them in the provider's error format, `api_error` for `anthropic` and `server_error` with the code `unavailable` for `openai`, and the close of a connection on which no byte moves for 15 minutes.
+   The addresses of `openai` and `antigravity` have no warm-up, so `HEAD /api/hello` gets the 404 too.
+   The address of `antigravity` answers every other request itself, and sends nothing to the socket.
+   The address keeps the rules of a realm socket, with the Linker's own code: at most 32 open connections, a 503 above them in the provider's error format, `api_error` for `anthropic`, `server_error` with the code `unavailable` for `openai` and the status `UNAVAILABLE` for `antigravity`, and the close of a connection on which no byte moves for 15 minutes.
 5. It runs the command as a child, with the task's standard input, output and error, and with its own environment as it is: it sets no variable and removes none.
    In the code, the configuration of a run holds the environment, and the command gets exactly that.
 6. It passes `SIGTERM`, `SIGINT`, `SIGHUP` and `SIGQUIT` on to the command, kills the command 8 seconds after the first, and exits with the command's status, or 128 and the signal's number.
@@ -607,6 +615,8 @@ bin/sealab task run --detach --realm try --label deaf base -- sh -c 'trap "" TER
 The harness expects the provider's error format, and reads sealab's `{"code","message"}` as a wrong model.
 When the realm socket answers a model call with an error of sealab's own, the proxy gives the client an error in the provider's format with the same status, such as `not_found_error` for a 404 and `api_error` for a 503 for `anthropic`.
 For `openai`, the error has the form `{"error":{"message":…,"type":…,"param":null,"code":…}}`, with sealab's code as `code`, and the type by the status: `authentication_error` for 401, `permission_error` for 403, `rate_limit_error` for 429, `server_error` for 500 and above, and `invalid_request_error` for any other.
+For `antigravity`, the error has Google's form `{"error":{"code":…,"message":…,"status":…}}`, where `code` is the HTTP status, and `status` is its canonical status, such as `NOT_FOUND` for 404, `UNAVAILABLE` for 503 and `RESOURCE_EXHAUSTED` for 429.
+That form has no member for sealab's code.
 The refusal of a connection above the bound is a 503 in the kind's error format, with the message `the proxy's address ADDR has 32 open connections, its bound; close one`.
 An error of sealab's own from the realm socket gives the message `sealab: the realm socket answered CODE (MESSAGE) to NAME/ENDPOINT`, and for `not_found` it adds `sealab realm bind REALM --bind NAME=SOURCE`.
 The proxy holds an answer until its end when it can be sealab's error: a status of 400 or more, the content type `application/json`, and a body of at most 4 KiB.
@@ -617,7 +627,7 @@ Every other answer, a stream among them, passes as it arrives.
 
 A note is the line for one failure: an answer of sealab's own error from the realm socket.
 The client retries failed calls, so the proxy collects one note per kind and code and writes the notes to standard error if the command fails.
-The notes of two kinds stay apart: the same code from two kinds gives two lines.
+The notes of the kinds stay apart: the same code from two kinds gives two lines.
 The proxy then writes, after the command's own output, one line for each such pair that it saw, such as a service that is down.
 A call that failed and then passed on a retry leaves a note in the run.
 A command that ends well leaves no line.

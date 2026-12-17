@@ -4,7 +4,8 @@
 
 - `cmd/sealab`: the binary `sealab`. It is the Runner, the Linker and the command line. Under the name `git-remote-sealab` it is git's helper (see `docs/reference/git.md`, "The git service"), and under the name `sealab-proxy` it is the entry wrapper of a task's container (see `docs/reference/agents.md`, "The proxy").
 - `cmd/sealab-svc-anthropic`: the binary of the inference service for one provider, Anthropic (see `docs/reference/inference.md`, "The inference service").
-- `cmd/sealab-svc-openai`: the binary of the inference service for a second provider, OpenAI (see `docs/reference/inference.md`, "The inference service").
+- `cmd/sealab-svc-openai`: the binary of the inference service for another provider, OpenAI (see `docs/reference/inference.md`, "The OpenAI service").
+- `cmd/sealab-svc-antigravity`: the binary of the inference service for the Antigravity CLI, which holds the login of an account (see `docs/reference/inference.md`, "The Antigravity service").
 - `cmd/sealab-svc-llama`: the binary of the inference service for a llama.cpp server, which it runs as its child or finds on a unix socket of the host, and which holds no key (see `docs/reference/inference.md`, "The llama service").
 - `cmd/sealab-svc-git`: the binary of the git service (see `docs/reference/git.md`, "The git service").
 - `cmd/sealab-svc-bsky`: the binary of the Bluesky service (see `docs/reference/bluesky.md`, "The Bluesky service").
@@ -24,9 +25,10 @@
   It keeps the first bytes of each task's standard output in a file, and starts a logger for each task, a second unit that copies the task's standard error to the journal, where `Output` reads the end of the log.
   It asks podman for the volumes that the label `sealab.volume` marks, makes and removes a volume that a realm owns in that realm's scope, mounts each volume of a task at its path (see `docs/reference/volumes.md`, "Volumes"), and checks that a working directory in a volume is a directory there (see `docs/reference/realms.md`, "A realm's working directory").
   Each task is in a slice of its own, below the slice of the realm that it runs in, and every call acts on the caller's realm and the realms below it.
-- `internal/inference`: the part of the inference service that does not depend on the provider: the pass-through to one origin for each kind of credential, the removal of the caller's credentials, the bounds on calls at once, the reader of the count of tokens, the record of a call and the rules of the key file.
+- `internal/inference`: the part of the inference service that does not depend on the provider: the pass-through of each endpoint of a provider to one origin for each kind of credential, the removal of the caller's credentials, the bounds on calls at once, the reader of the count of tokens, the record of a call and the rules of the key file.
 - `internal/inference/anthropic`: what is Anthropic's: the origin and the path of the Messages API, the header of an API key and of a token, the betas of a token, the prefixes of the setting `auto`, the error format and the texts of the description.
 - `internal/inference/openai`: what is OpenAI's: the origin and the path of the Responses API, the bearer header of an API key, the origin, the path and the headers of an account login, the stale test of its token, the error format and the texts of the description.
+- `internal/inference/antigravity`: what is the Antigravity CLI's backend's: the origin, the four paths and the rule of the query of each, the bearer header of the login's token, the stale test of its expiry, Google's error format and the texts of the description.
 - `internal/inference/llama`: what is the llama.cpp server's: the origin that no call leaves the host for, the dial of its unix socket, no rule of a credential and the texts of the description.
 - `internal/gitservice`: the git service and git's helper for a remote `sealab::NAME`, and the bodies and the bundles that the two share.
 - `internal/bsky`: the two modes of the Bluesky service: the mode read, with its seven endpoints, its calls to the AppView and to the image host, and its connection to Jetstream, and the mode account, with its four endpoints, the session that signs in to the account and keeps its tokens, and the bounds in an hour of the likes and the replies.
@@ -51,7 +53,8 @@
 - `internal/service/servicetest`: checks a service's description, and calls a service on a socket as the Linker does.
 - `images/sealab/Containerfile`: the image of the Linker and the Runner.
 - `images/svc-anthropic/Containerfile`: the image of the inference service, the binary `sealab-svc-anthropic` on `scratch`.
-- `images/svc-openai/Containerfile`: the image of the second inference service, the binary `sealab-svc-openai` on `scratch`.
+- `images/svc-openai/Containerfile`: the image of the OpenAI inference service, the binary `sealab-svc-openai` on `scratch`.
+- `images/svc-antigravity/Containerfile`: the image of the Antigravity inference service, the binary `sealab-svc-antigravity` on `scratch`.
 - `images/svc-llama/Containerfile`: the image of the llama service: llama.cpp's server, built with CUDA in a first stage, and the binary `sealab-svc-llama`, on Ubuntu 26.04.
 - `images/svc-git/Containerfile`: the image of the git service: the binary `sealab-svc-git`, git and the client of SSH.
 - `images/svc-bsky/Containerfile`: the image of the Bluesky service, the binary `sealab-svc-bsky` on `scratch`.

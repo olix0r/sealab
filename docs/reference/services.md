@@ -99,6 +99,7 @@ A record that names it, which no Linker writes, is held at a restore.
 A service may state its protocol in its own description, in the member `protocol`: a reference of an owner, a name and a version.
 `sealab-svc-anthropic` states `anthropic.com/messages/v1`, the constant `anthropic.Protocol` in `internal/inference/anthropic`, which the proxy checks (see `docs/reference/agents.md`, "The proxy").
 `sealab-svc-openai` states `openai.com/responses/v1`, the constant `openai.Protocol` in `internal/inference/openai`.
+`sealab-svc-antigravity` states `google.com/antigravity/v1`, the constant `antigravity.Protocol` in `internal/inference/antigravity`.
 `sealab-svc-llama` states `anthropic.com/messages/v1`, the protocol of the Anthropic service, because it passes the same call.
 The operator runs the program, so its word is the operator's.
 The Linker passes it into the entry of `GET /` and into the answer of `sealab.realm/Show`, and `sealab service list` and `sealab realm show` show it in the column `PROTOCOL`.

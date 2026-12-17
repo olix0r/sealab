@@ -2,16 +2,16 @@
 
 The inference service passes a call to the provider's API, and sets its own key on it.
 This chapter describes the Anthropic service, `sealab-svc-anthropic`, whose call is `POST https://api.anthropic.com/v1/messages`.
-"The OpenAI service" gives where the other differs, and "The llama service" gives the service that holds no key.
+"The OpenAI service" and "The Antigravity service" give where the others differ, and "The llama service" gives the service that holds no key.
 The program reaches the provider's API unless `--insecure-upstream` names another origin; the demo (`docs/reference/demo.md`) uses it for its stand-in for the provider.
 `--insecure-upstream` sends the credential of the service to the origin that it names, and the service logs a warning at its start.
 The command is `sealab-svc-anthropic --name SERVICE --socket PATH --key FILE [--kind auto|key|token] [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
 It is the entry point of the image `localhost/sealab-svc-anthropic:dev`, which holds that binary alone, and the binary `sealab` holds no inference service.
 In this document, "the provider" is the company whose API the service calls.
-Each inference service is a service of the host (see `docs/reference/services.md`, "The host's services"), such as `main.anthropic`, which states the protocol `anthropic.com/messages/v1` in its description and has one endpoint, `Messages`, in another format than sealab's own.
+Each inference service is a service of the host (see `docs/reference/services.md`, "The host's services"), such as `main.anthropic`, which states the protocol `anthropic.com/messages/v1` in its description and has one endpoint, `Messages`, in another format than sealab's own; a service has one endpoint or more.
 Two inference services are two units, so two processes, with two names, two sockets and two secrets, so that realms can draw on two accounts, of one provider or of two.
 A maker binds one or the other into a realm, as it binds any service of the host, under a name of its choice that `docs/reference/realms.md`, "A realm's services" allows: a service name that does not start with `sealab`.
-The proxy, `sealab-proxy` (see `docs/reference/agents.md`, "The proxy"), calls the name `anthropic` for the kind `anthropic` and the name `openai` for the kind `openai`, unless `SEALAB_PROXY_ANTHROPIC_SERVICE` or `SEALAB_PROXY_OPENAI_SERVICE` names another, so a realm for an agent holds a service of its harness's provider under that name.
+The proxy, `sealab-proxy` (see `docs/reference/agents.md`, "The proxy"), calls the name `anthropic` for the kind `anthropic`, the name `openai` for the kind `openai` and the name `antigravity` for the kind `antigravity`, unless `SEALAB_PROXY_ANTHROPIC_SERVICE`, `SEALAB_PROXY_OPENAI_SERVICE` or `SEALAB_PROXY_ANTIGRAVITY_SERVICE` names another, so a realm for an agent holds a service of its harness's provider under that name.
 
 `POST /main.anthropic/Messages?<query>` becomes `POST https://api.anthropic.com/v1/messages?<query>`; a realm that holds the service as `anthropic` calls `/anthropic/Messages`, and the Linker passes the call on as `/main.anthropic/Messages`.
 The body and the answer are those of the provider's format, and they pass as they arrive, in parts of at most 32 KiB, each part flushed at once.
@@ -122,20 +122,24 @@ The service gives the reader the bytes of each part after it wrote them to the c
 The reader does no I/O, holds no body and no event, and keeps only the values at its paths, each up to 4 KiB.
 A larger value gives no count, and so does a panic of the reader.
 The answer is a stream when its `Content-Type` has the media type `text/event-stream`.
-The form of the count is a member of `Provider`: Messages for the Anthropic and the llama service, Responses for the OpenAI service.
+The form of the count is a member of each endpoint of `Provider`: Messages for the Anthropic and the llama service, Responses for the OpenAI service, Gemini for `StreamGenerateContent` of the Antigravity service.
 The reader takes `usage` and `model` at these places, and nothing else:
 
 - Messages, a plain answer: the top of the answer. A stream: `message.usage` and `message.model` of `message_start`, then `usage` of each `message_delta`.
   For each kind of token the last value that is not null replaces the one before it, and nothing is added up.
   The output of `message_start` is no fact.
 - Responses, a plain answer: the top of the answer. A stream: `response.usage` and `response.model` of `response.completed` alone.
+- Gemini, a stream: `response.usageMetadata` and `response.modelVersion` of each event.
+  Each event can state the usage so far: the last value of a member holds, and nothing is added up over events.
+  Google leaves out a member that is 0, so a sum is stated when one of its members is.
+  The input is `promptTokenCount` plus `toolUsePromptTokenCount`, the cache read is `cachedContentTokenCount`, which `promptTokenCount` holds already, and the output is `candidatesTokenCount` plus `thoughtsTokenCount`.
 
 The service states the count as facts in the trailer `Sealab-Facts`, for the Linker, and writes the same facts on the line `call` under their keys:
 
 | Key | Value |
 | --- | --- |
 | `gen_ai.response.model` | The model that the answer names. |
-| `gen_ai.usage.input_tokens` | The whole input. For Messages, `input_tokens` plus the two cache counts; it is stated only when `input_tokens` is. |
+| `gen_ai.usage.input_tokens` | The whole input. For Messages, `input_tokens` plus the two cache counts; it is stated only when `input_tokens` is. For Gemini, the sum that "The count of tokens" gives. |
 | `gen_ai.usage.cache_read.input_tokens` | The part of the input that came from a cache. |
 | `gen_ai.usage.cache_write.input_tokens` | The part of the input that was written to a cache. |
 | `gen_ai.usage.output_tokens` | The output. |
@@ -180,12 +184,12 @@ The service uses the caller's scope for this line and for the bound on calls of 
 It keeps no budget.
 It reads the count of tokens and states it, and it prices nothing.
 It does not protect the key at rest.
-It offers no endpoint other than `Messages`.
+The Anthropic service offers no endpoint other than `Messages`.
 It limits no realm's use of the account: every realm that holds the service draws on that service's account. The bounds on calls at once are the one limit.
 
 ## The OpenAI service
 
-`sealab-svc-openai` is the second inference service, for OpenAI's Responses API, so that the Codex CLI can run in a task.
+`sealab-svc-openai` is an inference service for OpenAI's Responses API, so that the Codex CLI can run in a task.
 It is the mirror of `sealab-svc-anthropic`, and it shares the program of `internal/inference`: the relay, the bounds, the record and the key file work as this chapter says.
 Only the provider's part differs:
 
@@ -362,6 +366,63 @@ Nobody has seen:
 - which other model names the backend takes;
 - how long a token serves;
 - the answer of the backend at the limit of a plan, or to many calls at once.
+
+## The Antigravity service
+
+`sealab-svc-antigravity` is an inference service for the Antigravity CLI, `agy`, which runs in a task on the operator's Google subscription with no credential in the task.
+It is the like of the OpenAI service with an account login (see "An account login"), and it shares the program of `internal/inference`.
+This section says only what differs.
+No call has reached the provider.
+`agy` 1.5.31 ran a whole turn with a tool call through the proxy and the service, with made-up tokens, a stand-in of the realm socket and a stand-in of the provider.
+With a stale login it ended at once with status 1, and its error held the service's message.
+Nobody has seen which models a plan gives.
+An image, a launcher and the steps of a login come with the image of `agy`, and this section gives none.
+
+- The command is `sealab-svc-antigravity --name SERVICE --socket PATH --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
+  It has no `--kind`: the login is the one kind of credential, and the service holds no API key.
+  `--key` names the login file that `agy` writes.
+- The service states `google.com/antigravity/v1`, and has four endpoints, each to its own path of the provider, `https://daily-cloudcode-pa.googleapis.com`, the one origin of the service:
+
+  | Endpoint | Path of the provider | Query |
+  | --- | --- | --- |
+  | `LoadCodeAssist` | `/v1internal:loadCodeAssist` | none |
+  | `FetchAvailableModels` | `/v1internal:fetchAvailableModels` | none |
+  | `FetchAdminControls` | `/v1internal:fetchAdminControls` | none |
+  | `StreamGenerateContent` | `/v1internal:streamGenerateContent` | exactly `alt=sse` |
+
+  The body and the answer are the provider's, and the service reads no body.
+  A call with any other query, or with none for `StreamGenerateContent`, gets 400 `INVALID_ARGUMENT` and goes to no provider, because Google reads a credential from a query too, such as `key` and `access_token`.
+- The login is the file `agy` writes: `{"token":{"access_token","token_type","refresh_token","expiry"},"auth_method","id_token_email"}`.
+  The service reads three members at each call, `auth_method`, `token.access_token` and `token.expiry`, and no other, and it never writes and never renews.
+  A renewal by `agy` puts a new file in its place, of mode 0600, which serves from the next call.
+  The file is at most 64 KiB.
+  A file that is no such object, that lacks one of the three, that has another `auth_method` than `consumer`, or whose `expiry` is no time of RFC 3339, gets 500 `INTERNAL`, and the record names the member and never a value.
+  An `expiry` that is past, or within 60 seconds of now, gets 401 `UNAUTHENTICATED` with no call to the provider.
+  The message says that the login is stale, and that a run of `agy` that renews it, or a new login, makes it fresh.
+  At its start the service warns of a login that cannot serve, with `the login cannot serve at the start`, and starts.
+- The service serves no one account.
+  It does not read `id_token_email`, and a login of another account serves from the next call.
+- The service removes every credential of the caller by the rule above, and `X-Goog-User-Project` in any spelling that the removal of the OpenAI account headers covers.
+  It sets `Authorization: Bearer <access_token>` and adds no other header of its own.
+  The other headers of `agy` pass, such as `Content-Type` and `User-Agent`, and `X-Aicode-Account-Track`, which `agy` sends when its own login file has the member `unified` set to true.
+- A failure inside the relay has Google's error format, `{"error":{"code":429,"message":"...","status":"RESOURCE_EXHAUSTED"}}`, with the canonical status of each code:
+
+  | Code | Status |
+  | --- | --- |
+  | 400 | `INVALID_ARGUMENT` |
+  | 401 | `UNAUTHENTICATED` |
+  | 429 | `RESOURCE_EXHAUSTED` |
+  | 500 | `INTERNAL` |
+  | 502 | `UNAVAILABLE` |
+  | 504 | `DEADLINE_EXCEEDED` |
+
+  The proxy's own errors have the same form, with `NOT_FOUND` for its 404.
+- The service reads the count of tokens in the Gemini form, for `StreamGenerateContent` alone (see "The count of tokens").
+  The other three calls state no count, and their line says so with the fixed text of an unknown form.
+- The record is as for an account login: the line names `credential=account`, takes no request id from the provider, and holds no token, no part of one, no address of a person and no member of the login.
+- The service reads no body, so it does not stop a tool of the provider's own that a body asks for, such as a search of the web.
+
+The kind `antigravity` of the proxy serves the four paths at `127.0.0.1:11812` (see `docs/reference/agents.md`, "The proxy").
 
 ## The llama service
 

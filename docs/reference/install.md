@@ -71,14 +71,16 @@ The name of the secret's directory need not be the name of the service.
 ### The other services
 
 Build only the services that you want.
-Each one is a binary and an image, and its own document says how to start it.
+Each one is a binary and an image, and its own document says how to start it; the steps that start `sealab-svc-antigravity` come with the image of `agy`.
 
 ```
 CGO_ENABLED=0 go build -o bin/sealab-svc-openai ./cmd/sealab-svc-openai
+CGO_ENABLED=0 go build -o bin/sealab-svc-antigravity ./cmd/sealab-svc-antigravity
 CGO_ENABLED=0 go build -o bin/sealab-svc-llama ./cmd/sealab-svc-llama
 CGO_ENABLED=0 go build -o bin/sealab-svc-git ./cmd/sealab-svc-git
 CGO_ENABLED=0 go build -o bin/sealab-svc-bsky ./cmd/sealab-svc-bsky
 podman build -t localhost/sealab-svc-openai:dev -f images/svc-openai/Containerfile bin
+podman build -t localhost/sealab-svc-antigravity:dev -f images/svc-antigravity/Containerfile bin
 podman build -t localhost/sealab-svc-llama:dev -f images/svc-llama/Containerfile bin
 podman build -t localhost/sealab-svc-git:dev -f images/svc-git/Containerfile bin
 podman build -t localhost/sealab-svc-bsky:dev -f images/svc-bsky/Containerfile bin
@@ -162,6 +164,7 @@ Build each image again after the build that it stands on, and after each build o
 `localhost/sealab:dev` holds only the static binary `sealab`.
 `localhost/sealab-svc-anthropic:dev` holds only the static binary `sealab-svc-anthropic`.
 `localhost/sealab-svc-openai:dev` holds only the static binary `sealab-svc-openai`.
+`localhost/sealab-svc-antigravity:dev` holds only the static binary `sealab-svc-antigravity`.
 `localhost/sealab-svc-llama:dev` holds llama.cpp's server at `/opt/llama`, the CUDA run-time libraries that it loads, and the binary `sealab-svc-llama`.
 It holds no model.
 Its build fetches Ubuntu's packages and llama.cpp's source at one commit, which a sum checks.

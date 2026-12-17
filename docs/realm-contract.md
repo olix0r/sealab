@@ -626,8 +626,8 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
   This holds by what a service name can reach, and no check holds it.
   The system's services state `sealab.olix0r.net/realm/v1` (`sealab.realm`), `sealab.olix0r.net/task/v1` (`sealab.task`) and `sealab.olix0r.net/volume/v1` (`sealab.volume`), and their service names stay fixed (see "A realm's services", rule 3).
   A client may check the protocol of a service: `sealab-proxy` takes the service name of a realm's service for a kind of provider, and then checks its protocol.
-  Each kind has its own default service name: `anthropic` for the kind `anthropic`, `openai` for the kind `openai`.
-  One `sealab-proxy` may name both.
+  Each kind has its own default service name: `anthropic` for the kind `anthropic`, `openai` for the kind `openai`, and `antigravity` for the kind `antigravity`.
+  One `sealab-proxy` may name all three.
   The commands of `sealab` call the system's services by their fixed service names.
   An entry with an `error` has no protocol.
 - `images`: the realm's images, sorted by word, each with `image`, the realm's word, and `source`, the full name that it leads to; absent when it has none, and on the host's socket ("A realm's images").
