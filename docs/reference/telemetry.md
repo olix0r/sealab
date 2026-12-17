@@ -514,9 +514,9 @@ Without `--open`, and without a terminal or with one that does not start, it end
 `q`, Ctrl-C, SIGINT, SIGTERM and SIGHUP each end it with the status 0, and restore the terminal.
 
 The tree reads `List` of `sealab.realm` and `List` of `sealab.task` with `usage`, and `Usage` of the read service.
-The tree starts no `Follow`: a view reads `Follow` of the read service.
+The tree starts one `Follow` for its mark (see "The mark"), and no other: a view reads `Follow` of the read service.
 The view of a realm or of the host starts one `Follow` of its path with `last` set to 1,000, so it reads the newest exports and not the oldest that the store keeps, and it gets from them the traces that it shows.
-A `Follow` that ends starts again by itself after a wait of 1 to 30 seconds, from the cursor of its last line and with no `last`, and the line of status of the view says `Follow starts again`.
+A `Follow` of a view that ends starts again by itself after a wait of 1 to 30 seconds, from the cursor of its last line and with no `last`, and the line of status of the view says `Follow starts again`.
 On the host's socket each line has its calls and its view.
 At a task's socket, the read service gives the task its own path alone: the task's own line, the first line under `TOTAL`, has its calls and its view, and no other line has either.
 `TOTAL`, under the head, sums every line, the hidden ones too, and stays in sight when the tree scrolls.
@@ -527,6 +527,32 @@ A span holds what its sender wrote, so the view bounds each text and keeps it on
 Each control character, the newline too, and each character of Unicode's class Cf becomes `?` on one line: that holds the characters that change the direction and those of no width, ZWJ and ZWNJ too, so an emoji of several characters shows a `?`.
 Each `[` is followed by U+034F, which has no width, so the screen's library reads no style tag in the text; text copied from the screen holds it.
 `docs/notes/top-view.md` gives the bounds, and the rest of what the view shows.
+
+**The mark.**
+The mark of `brand/` stands in the bottom right corner of the box of the tree, drawn in braille.
+The right border of the box is its tether: it runs from the mark up, round the corner, and back along the top border to the title, and never covers the title.
+The first of three drawings that fits shows: the mark of 12 characters by 6, with a life; the mark of 8 by 4, with none; and the tether alone.
+A mark fits when the cells under it, with one row of air above and two columns of air at the left, hold no text, and the box is at least 3 times as wide as the mark and 4 rows higher.
+The mark never covers text, and the draw chooses it again each time, so it gives way when the table grows or the pane shrinks.
+A terminal that cannot show braille keeps the border.
+With `NO_COLOR` the mark moves and has no color.
+The mark rests when no task of the tree runs: nothing moves and no timer runs.
+While a task of the tree runs, one dot of the chamber differs for 350 ms, then none for 0.7 to 1.6 s.
+While the Linker is busy, a pulse goes down the tether, the chamber blooms by the rules of the Game of Life from one of a fixed list of seeds and settles to the pulsar, and while the Linker stays busy it blooms again from another seed; then a pulse goes back up.
+The film has 12 frames each second.
+A double click on the mark plays one whole call from its start, also while one plays.
+A single click on the mark does nothing, and the wheel over it scrolls the tree.
+While another view has the screen in place of the tree, the mark moves nothing and draws nothing.
+
+The Linker is busy when the calls that ended in the last 2 seconds took 800 ms or more together, each call counted for its part in those 2 seconds alone.
+A call counts when it ends.
+A call is a span that the Linker stated, which has the speaker `system` on its resource; the span `sealab.task`, the life of a task, is no call.
+A call of the path `/` does not count: the host's own programs make those, and this view does too.
+The mark reads the times and the speaker of an export, and no text of a sender.
+It gets them from one `Follow` of the signal `traces`, with `last` set to 1, that runs as long as the tree runs.
+The path of that `Follow` is `/` on the host, the path of the realm for `sealab top REALM`, and at a task's socket the path that the read service lets the task read, which is the task's own: its calls have the path `/`, so the mark there never sees a busy Linker.
+With no read service, or with a `Follow` that fails, the tree shows what it shows with no mark and says nothing new: the mark then rests and blinks alone.
+A `Follow` that ends starts again after a wait of 1 to 30 seconds, as those of the views do.
 
 ## The view of a task
 
@@ -702,7 +728,7 @@ A span whose id is not 16 hexadecimal digits opens no view, and the line of stat
 `Trace` gives no attributes.
 They come from `Follow` of the signal `traces`, of the path of a task, when a line of that task unfolds or the view of its span opens, and never before.
 A span of the export is the span of the trace by its path, its speaker, which is `system` when the export's resource has `sealab.speaker` as `system`, and its id.
-The view never calls `Follow` for the path of a realm or for `/`: that stream holds every task below, and the store can hold gigabytes.
+The view of a trace never calls `Follow` for the path of a realm or for `/` to read attributes: that stream holds every task below, and the store can hold gigabytes.
 A span at such a path has the detail that `Trace` gives: its name, path, ids, times, error and links, and its facts and `sealab.trace_by` as its attributes.
 The span of a task's life has first the label of the task, or its id, and the name of its realm, and the title of its pane has the label too.
 A span that no export of its task holds any more has the same detail, and a line that says that the store no longer holds its attributes.
@@ -759,7 +785,7 @@ While the span is open the view reads `Trace` and the lists again each 2 seconds
 While the parent of the span is open a span after it can come, so the view reads then too.
 When neither is open it reads no more.
 A read keeps the scroll and the span that shows.
-The attributes come as in the view of a trace: by `Follow` of the path of a task, and never of the path of a realm or of `/`.
+The attributes come as in the view of a trace: by `Follow` of the path of a task, and never of the path of a realm or of `/`; the mark of `sealab top` reads times and speakers from the path of its scope, and no attribute (see "The mark").
 
 ## The view of an output
 
@@ -924,7 +950,7 @@ A trace with no span of that id fails with `not_found`.
 An agent goes down a trace by the `span_id` of the row that it wants.
 
 `tool` and `command` come from the exports of the path of a task, by `Follow` with `once`, and only when a row is a span of a task that is no task's life: the first picture of a team calls no `Follow`.
-`Follow` is never called for the path of a realm or for `/`, but for the one call of `view realm` that finds the traces, which has `last` 1,000 and `once`.
+`Follow` is never called for the path of a realm or for `/`, but for the one call of `view realm` that finds the traces, which has `last` 1,000 and `once`, and for the one call of the mark of `sealab top` (see "The mark").
 
 `view span --json TRACE SPAN` prints `{"span":{...}}`: the members of a row but `depth`, `hidden` and `hidden_error`, and `path`, `speaker`, `parent_span_id`, `kind`, `status`, `status_message`, `attributes`, `events` and `links`, each when the span has it.
 `attributes` is an object of keys and values, each a text.

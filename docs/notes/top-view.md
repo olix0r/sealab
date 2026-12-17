@@ -46,12 +46,30 @@ It needs a terminal on standard input and standard output: without one, it ends 
   The view makes a rate from two reads of `cpu_usec`, and shows none for a first read or a counter that went down.
 - **The model calls.** `Usage` of the read service gives the calls and the tokens by path, as the inference service counted them on the Linker's spans; a harness's own count is in no sum.
   The view reads at most 1000 parts of one answer; past that it shows no calls and says why.
-- **The traces of a view.** The tree starts no `Follow`.
+- **The busy Linker.** The tree starts one `Follow` of the signal `traces` with `last` 1, for its mark, and reads the times and the speaker of each export.
+  It starts again after a wait, as the next item says.
+- **The traces of a view.**
   The view of a realm or of the host has one `Follow` of its path, with `last` 1000 at its start, that names the traces to show.
   The view of a task has one `Follow` of its path, for the attributes and for the traces that its exports name.
   A `Follow` that ends starts again after a wait, from the cursor of its last line: the wait doubles from 1 second to 30, and is 1 second again after a `Follow` that gave a line or lived longer than its wait.
 - **The trace.** `Trace` of the read service and the lists, each 2 seconds while a span of the trace is open, and `Follow` of the path of a task, at most 8 at once, when a line of that task unfolds or the view of one of its spans opens.
 - **Where the caller is.** The member `realm` of `GET /` of the socket, which names the caller's task on a task's socket.
+
+## The mark
+
+The mark of `brand/` stands in the corner of the tree and says what the host does: it rests, blinks while a task runs, and plays the Game of Life while the Linker is busy.
+`docs/reference/telemetry.md`, "The view of a host", says when and how.
+
+- **The wall has its own characters.**
+  A character of braille has one color, and a dot of the wall that shares a character with a green dot of the chamber would turn green with it.
+  So the wall's dots are always the color of the text, and the chamber's last row and last column share their characters with the wall: their cells live in the game and do not show.
+- **The seeds are a fixed list.**
+  A seed chosen at random could settle to another pattern, or to none, and the mark would never rest.
+  Each seed of the list settles to the pulsar, and a test holds that.
+- **The calls of `/` do not count.**
+  The host's own programs make them, and this view makes them with its own reads: if they counted, the mark would play for the view's own sake.
+- **A call counts when it ends.**
+  A span reaches the read service when it ends, so the view cannot know a call that is under way.
 
 ## Who sees what
 

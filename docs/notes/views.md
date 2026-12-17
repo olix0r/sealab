@@ -336,7 +336,7 @@ Its own views work in its own task, at the task's socket, and show what the read
 
 ## What it costs
 
-- `sealab top` reads the lists and `Usage` each 2 seconds, and starts no `Follow`.
+- `sealab top` reads the lists and `Usage` each 2 seconds, and starts one `Follow`, with `last` 1, for its mark.
 - `view realm` reads the lists and `Show` of the realm each 2 seconds, for the labels of new tasks, and one `Follow`.
 - `view task` reads the lists once, to find the task's path, and then `Show` of that one task each 2 seconds and one `Follow`.
 - A view of a task that ends, or that is removed, keeps its rows, says so, and stops its reads of `Show`.
