@@ -538,8 +538,13 @@ The mark never covers text, and the draw chooses it again each time, so it gives
 A terminal that cannot show braille keeps the border.
 With `NO_COLOR` the mark moves and has no color.
 The mark rests when no task of the tree runs: nothing moves and no timer runs.
+The chamber rests in the pulsar when no task of the tree runs, and in a form of its own when some do: the form follows the set of running tasks.
+Each running task has a name from the names of its realms, its label, and a count when two have one name, and no id; the same work has the same form on another day, in another order, under a filter, and with lines hidden.
+The form is the first symmetric form that comes to rest or to a short cycle by the rules of the Game of Life, clear of the edge of the chamber, with enough cells to read as a mark, from a seed that the names make; a search that finds none leaves the pulsar.
+The first list that the tree reads sets the form with no bloom.
+When a task starts or ends, the chamber blooms once and settles to the new form, also when the Linker is quiet, and when the work changes during a bloom, the newest work has the last word.
 While a task of the tree runs, one dot of the chamber differs for 350 ms, then none for 0.7 to 1.6 s.
-While the Linker is busy, a pulse goes down the tether, the chamber blooms by the rules of the Game of Life from one of a fixed list of seeds and settles to the pulsar, and while the Linker stays busy it blooms again from another seed; then a pulse goes back up.
+While the Linker is busy, a pulse goes down the tether, the chamber blooms by the rules of the Game of Life and settles to the form of the work, and while the Linker stays busy it blooms again, from one of a fixed list of seeds when the form is the pulsar; then a pulse goes back up.
 The film has 12 frames each second.
 A double click on the mark plays one whole call from its start, also while one plays.
 A single click on the mark does nothing, and the wheel over it scrolls the tree.
@@ -552,7 +557,7 @@ A call of the path `/` does not count: the host's own programs make those, and t
 The mark reads the times and the speaker of an export, and no text of a sender.
 It gets them from one `Follow` of the signal `traces`, with `last` set to 1, that runs as long as the tree runs.
 The path of that `Follow` is `/` on the host, the path of the realm for `sealab top REALM`, and at a task's socket the path that the read service lets the task read, which is the task's own: its calls have the path `/`, so the mark there never sees a busy Linker.
-With no read service, or with a `Follow` that fails, the tree shows what it shows with no mark and says nothing new: the mark then rests and blinks alone.
+With no read service, or with a `Follow` that fails, the tree shows what it shows with no mark and says nothing new: the mark then blinks while a task runs, and blooms only when a task starts or ends.
 A `Follow` that ends starts again after a wait of 1 to 30 seconds, as those of the views do.
 
 ## The view of a task

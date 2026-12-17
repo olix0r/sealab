@@ -57,7 +57,7 @@ It needs a terminal on standard input and standard output: without one, it ends 
 
 ## The mark
 
-The mark of `brand/` stands in the corner of the tree and says what the host does: it rests, blinks while a task runs, and plays the Game of Life while the Linker is busy.
+The mark of `brand/` stands in the corner of the tree and says what the host does: it rests in a form that follows the running tasks, blinks while a task runs, and plays the Game of Life while the Linker is busy or the tasks change.
 `docs/reference/telemetry.md`, "The view of a host", says when and how.
 
 - **The wall has its own characters.**
@@ -66,6 +66,10 @@ The mark of `brand/` stands in the corner of the tree and says what the host doe
 - **The seeds are a fixed list.**
   A seed chosen at random could settle to another pattern, or to none, and the mark would never rest.
   Each seed of the list settles to the pulsar, and a test holds that.
+- **The form follows the names, not the ids.**
+  A task's id is new each time, so a form from ids would be a new form for the same work, and the mark would say nothing that a reader could learn.
+  The names of the realms and the label are what the operator chose, so the same work has the same form on another day, in another process, and in any order of the list.
+  The search for a form is bounded because it runs on the application's goroutine; a work that it finds no form for keeps the pulsar.
 - **The calls of `/` do not count.**
   The host's own programs make them, and this view makes them with its own reads: if they counted, the mark would play for the view's own sake.
 - **A call counts when it ends.**
