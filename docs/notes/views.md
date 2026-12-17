@@ -251,7 +251,8 @@ rex split -s $REX_BLOCK -b $REX_BLOCK --split=below --focus=false --json \
 - **It passes the socket.** A new pane has the environment of Rex's server, and not that of the pane that opened it.
 - **It names its own program by the full path.** Rex answers with success when the program does not exist, and the pane closes at once.
 - **The first view opens below the tree, and each later one below the last that is still there.** The tree is wider than it is deep, and each view keeps the whole width.
-- **A view remembers the panes that it opened.** A second open of the same line gives that pane the focus, or opens a new one when the pane is gone. It knows nothing of the panes that another view opened.
+- **A modifier chooses the place.** Alt opens the view to the right of the pane of the tree, and Ctrl opens it in a new tab. A stack of panes is not always what a person wants, and the key that opens the view is where the person already points. A tab is not in the list of panes that a later view opens below: a pane in a tab is out of sight, and a view below it would open where the person does not look.
+- **A view remembers the panes that it opened.** A second open of the same line with no modifier gives the newest pane of that line the focus, or opens a new one when the pane is gone. It knows nothing of the panes that another view opened.
 - **A call of `rex` has 5 seconds.** A failure is one line at the foot of the view, and the view goes on.
 
 `--open` uses the same code.

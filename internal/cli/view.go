@@ -37,11 +37,12 @@ The command fills the terminal with the task's id, label, realm, image, state,
 time, memory and processor time, and below them the tree of its spans, each
 line with its start time. The tree opens on the lines of the task's turn and
 follows the newest line. Right unfolds a line, Left folds it, Enter opens the
-span in the view of a span, and o opens its trace. Fewer than 24 rows show the
-task as one line. The command ends with 0 at q, Ctrl-C, SIGINT, SIGTERM and
-SIGHUP. With --open, it opens a new pane of Rex, prints the id of the pane
-alone, and ends with 0; it needs REX_BLOCK, which a pane of Rex sets, and rex
-on the path, or fails with unavailable. A task that does not exist is refused.
+span in the view of a span, and o opens its trace; Alt opens to the right and
+Ctrl in a new tab. Fewer than 24 rows show the task as one line. The command
+ends with 0 at q, Ctrl-C, SIGINT, SIGTERM and SIGHUP. With --open, it opens a
+new pane of Rex, prints the id of the pane alone, and ends with 0; it needs
+REX_BLOCK, which a pane of Rex sets, and rex on the path, or fails with
+unavailable. A task that does not exist is refused.
 
 Examples:
   sealab view task helper
@@ -75,12 +76,12 @@ The command fills the terminal with the realm's name, id, the realms below it,
 limits, memory and processor time, and then one line for each trace at or below
 its path, the newest last: the time, the realm and the label of the first task
 of the trace, its duration, and +N for the other spans. Right on a line shows
-the tasks of the trace, and Left folds it. Enter on a task opens its view, and
-o opens its trace. REALM is a name or an id, as "sealab realm show" takes it.
-With no REALM, on the host's socket, it shows the host: its memory and
-processor time, and the traces of the path "/". At a task's socket it needs
-REALM. A view of a removed realm keeps what it shows, and says so. The end,
---open, --near and --json are those of "sealab view task".
+the tasks of the trace, and Left folds it. Enter on a task opens its view, o its
+trace; Alt opens to the right, Ctrl in a tab. REALM is a name or an id, as
+"sealab realm show" takes it. With no REALM, on the host's socket, it shows the
+host: its memory and processor time, and the traces of the path "/". At a task's
+socket it needs REALM. A view of a removed realm keeps what it shows, and says
+so. The end, --open, --near and --json are those of "sealab view task".
 
 Examples:
   sealab view realm team
@@ -111,14 +112,14 @@ const viewTraceHelp = `Watch one trace in a terminal, as a tree of its spans.
 
 The command fills the terminal with the spans of the trace that the caller can
 read, each below its parent: the name, the duration, a mark for an error, a bar
-for the span's time in the trace's, and +N for the spans that its fold hides.
-A task has its realm and its label, a tool its name and command, and a call that
+for the span's time in the trace's, and +N for the spans that its fold hides. A
+task has its realm and its label, a tool its name and command, and a call that
 started one task has no line. A trace opens folded, so a team shows its tasks
-alone. Right unfolds the line and Left folds it. Enter shows the span in the
-view of a span, and o on a task opens that task. Esc folds the line, or selects
-the line above it and folds it. TRACE is the 32 hexadecimal digits that
-"sealab task show" prints. With --span, the view starts on the first span of
-that id. A trace with no span that the caller can read fails with not_found.
+alone. Right unfolds the line, Left folds it. Enter shows the span in the view
+of a span, o on a task opens that task; Alt opens to the right, Ctrl in a tab.
+Esc folds the line, or selects the one above and folds it. TRACE is the 32
+hexadecimal digits of "sealab task show". --span starts the view on the first
+span of that id. A trace with no span for the caller fails with not_found.
 
 Examples:
   sealab view trace 0af7651916cd43dd8448eb211c80319c
@@ -162,12 +163,12 @@ The command fills the terminal with the detail of the span: what the read
 service says of it, and the attributes and the events that the export of its
 task holds. Left and Right show the span before and after it that has the same
 parent, in the order of the tree of "sealab view trace", and o opens the trace
-at the span. Esc goes back to the view before it, and with none it ends the
-command; q and Ctrl-C end it too. While the span or its parent is open, the
-view reads the span again. TRACE and SPAN are 32 and 16 hexadecimal digits.
-When the trace holds more than one span of that id, the view takes the first,
-as the option --span of "sealab view trace" does. A trace that has no span of
-that id for the caller fails with not_found.
+at the span; Alt opens to the right, Ctrl in a tab. Esc goes back to the view
+before it, and with none it ends the command; q and Ctrl-C end it too. While the
+span or its parent is open, the view reads the span again. TRACE and SPAN are 32
+and 16 hexadecimal digits. When the trace holds more than one span of that id,
+the view takes the first, as the option --span of "sealab view trace" does. A
+trace that has no span of that id for the caller fails with not_found.
 
 Examples:
   sealab view span 0af7651916cd43dd8448eb211c80319c b7ad6b7169203331

@@ -494,6 +494,7 @@ Esc clears the filter, and folds nothing.
 It reads the host and changes nothing.
 With two read services, the view reads the one whose name sorts first among those that answer.
 Enter, `o` and a double click on the line of a task, of a realm and of `TOTAL` open the view of that line: the view of a task, the view of a realm, and the view of the host.
+A modifier on the key or on the double click chooses the place of the pane (see "The view of a task").
 `t` on the line of a task opens the trace of the task, whole, by the `trace_id` that the lists give.
 On another line, on a line that has no spans, and on a task with no `trace_id`, `t` opens nothing, and the line of status says why.
 `p` on the line of a task opens what the task prints (see "The view of an output"); on another line it opens nothing and says why.
@@ -603,8 +604,18 @@ In `sealab top`, Enter, `o` and a double click on the line of a task, of a realm
 On the line `removed`, and on each line that has no spans, they open nothing, and the line of status says that the line has no spans.
 At a task's socket the task's own line opens its view, and no other line does.
 In Rex the view opens in a new pane and the focus stays on the tree.
-The first pane opens below the pane of `sealab top`, and each later one below the newest pane that this run opened and that still exists.
-A second open of the same view gives the focus to the pane that it has, and opens a new pane when that pane is gone.
+With no modifier, the first pane opens below the pane of `sealab top`, and each later one below the newest pane that this run opened and that still exists.
+A second open of the same view with no modifier gives the focus to the pane that it has, and opens a new pane when that pane is gone.
+A modifier on the key or on the double click that opens a view chooses the place: Alt opens the view to the right of the pane of this process, and Ctrl opens it in a new tab.
+With both, Ctrl wins, and Shift and Meta change nothing.
+Ctrl with `o`, `t`, `p` or `u` opens what the letter opens, in a new tab, whether the terminal sends it as a key of its own or as the letter with Ctrl.
+A modifier always opens a new pane, also when the view has one, and that pane is then the newest pane of the view.
+A pane that Alt opened is a pane of this run: the next view with no modifier opens below the newest of them.
+A pane in a tab is not: a tab is not in the list of panes to open below, so a view with no modifier never opens in a tab, where the person does not see it.
+A second open of the same view with no modifier gives the focus to its pane in the tab.
+A terminal can keep a key or a click with a modifier for itself, or send Ctrl and Enter as Enter alone, and the view then opens below; a letter takes the modifiers as Enter does, and on the line of a task in the tree `o` opens what Enter opens.
+With no Rex a modifier changes nothing.
+A double click on the mark plays one call with any modifier, and opens nothing.
 `rex` ends with the status 3 for a pane that is gone, and any other failure shows in the line of status.
 Each call of `rex` runs off the screen, one at a time, and ends after 5 seconds.
 With no Rex, the view takes the whole screen in place of the tree, and Esc gives the tree back.
@@ -723,6 +734,7 @@ When the old pane is gone, the new pane opens where a new view opens.
 Enter again on the span that this view opened last does the same and gives the new pane the focus, because Left and Right may have moved the old pane to another span.
 The view closes no pane but one that it opened for a span.
 When the old pane does not close, the new pane stays and the line of status says what failed; a pane that is already gone is no failure.
+A span that a modifier opens (see "The view of a task") has a pane of its own: it never takes the place of the pane that this view keeps for a span, and no later span closes it.
 The place of the next view of a task, of a realm or of a trace counts a pane for a span as one that this run opened.
 With no Rex, the view of the span takes the screen, and Esc gives the tree back as it was.
 A span whose id is not 16 hexadecimal digits opens no view, and the line of status says so.
@@ -751,7 +763,7 @@ When it has none, Esc does nothing.
 **What opens what.**
 `o` on the line of a task opens the view of that task, in a new pane of Rex or in place of the trace.
 On another line `o` opens nothing, and the line of status says why.
-The rules of "The view of a task" hold: in Rex the first pane opens below the pane of this view and each later one below the newest pane that this run opened and that still exists, a second open of the same view gives its pane the focus, one call of `rex` runs at a time, and a failure shows in the line of status.
+The rules of "The view of a task" hold: in Rex the first pane opens below the pane of this view and each later one below the newest pane that this run opened and that still exists, a second open of the same view with no modifier gives its pane the focus, a modifier chooses the place of the pane, one call of `rex` runs at a time, and a failure shows in the line of status.
 Only ids go into a command and into the label of a pane, and only after their form is checked: 32 and 16 hexadecimal digits for a trace and a span.
 
 ## The view of a span

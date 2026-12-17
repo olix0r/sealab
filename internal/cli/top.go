@@ -47,8 +47,9 @@ of a task has the view of "sealab view task TASK", a line of a realm the view
 of "sealab view realm REALM", and TOTAL the view of the host, "sealab view
 realm" with no REALM. The line "removed", and each line that has no spans,
 has none. The view opens in a new pane of Rex and, with no Rex, in place of
-the tree, where Esc gives the tree back. Opening a line a second time gives
-the focus to its pane.
+the tree, where Esc gives the tree back. Opening a line a second time with no
+modifier gives the focus to its pane. Alt opens a view to the right, and Ctrl
+in a new tab.
 
 Keys:
   Up, Down, a click, the wheel
