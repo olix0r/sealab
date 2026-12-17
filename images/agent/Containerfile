@@ -177,9 +177,15 @@ ENV SEALAB_KEY=sealab-placeholder-not-a-key \
 # sealab-agy writes a login with a placeholder token. The retries bound the
 # harness's retries of a failed call. A maker sets AGY_MODEL or AGY_EFFORT, or
 # AGY_HOME for a record of the session, with --env.
+# agy sends its own spans only with ANTIGRAVITY_OTEL_ENABLED=true and
+# ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT; it reads no other address. The image
+# sets the address, which the proxy serves in a realm with telemetry
+# (internal/proxy, OTLPAddress), and not the switch: a realm or a task turns it
+# on with --env.
 ENV CLOUD_CODE_URL=http://127.0.0.1:11812 \
     AGY_CLI_DISABLE_AUTO_UPDATE=true \
-    AGY_CLI_MODEL_API_MAX_RETRIES=4
+    AGY_CLI_MODEL_API_MAX_RETRIES=4 \
+    ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 ENTRYPOINT ["/usr/local/bin/sealab-agent"]
 
 FROM agent AS claude

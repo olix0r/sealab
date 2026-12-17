@@ -39,6 +39,8 @@ It sends a span for each prompt, each model call and each tool call, a log recor
 `CLAUDE_CODE_OTEL_CONTENT_MAX_LENGTH=4096` cuts each output of a tool at 4,096 characters.
 Set it with the content: outputs that are whole can make an export larger than the service takes, and the service refuses that export whole.
 
+The Antigravity CLI `agy` sends to the same address, with `ANTIGRAVITY_OTEL_ENABLED=true` in the realm's environment (see `agents.md`, "The Antigravity CLI").
+
 The command is `sealab-svc-telemetry --name SERVICE --socket PATH --state DIR [--read-name SERVICE [--read-socket PATH]] [--forward-socket PATH] [--max-bytes 536870912] [--max-rows-bytes 1073741824]`.
 `--max-bytes` bounds the exports, and `--max-rows-bytes` the rows that the service reads out of them ("The store").
 Without `--read-name` it serves the intake alone.

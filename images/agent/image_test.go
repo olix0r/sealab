@@ -195,6 +195,9 @@ func TestTheImageSetsTheHarnessesByNameAndValue(t *testing.T) {
 		"CLOUD_CODE_URL":                "http://" + antigravity.Address,
 		"AGY_CLI_DISABLE_AUTO_UPDATE":   "true",
 		"AGY_CLI_MODEL_API_MAX_RETRIES": "4",
+		// The address of the spans of agy: the proxy serves it in a realm
+		// with telemetry. The switch ANTIGRAVITY_OTEL_ENABLED is not set.
+		"ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT": "http://" + proxy.OTLPAddress,
 	}
 	got := envOf(t, "Containerfile")
 	for name, value := range want {
@@ -206,6 +209,9 @@ func TestTheImageSetsTheHarnessesByNameAndValue(t *testing.T) {
 		if _, ok := want[name]; !ok {
 			t.Errorf("ENV %s is not one of the harnesses' settings", name)
 		}
+	}
+	if v, ok := got["ANTIGRAVITY_OTEL_ENABLED"]; ok {
+		t.Errorf("ENV ANTIGRAVITY_OTEL_ENABLED is %q: a realm or a task turns it on", v)
 	}
 	codex, err := os.ReadFile("sealab-codex")
 	if err != nil {

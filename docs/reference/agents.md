@@ -454,8 +454,14 @@ The `ENV` lines of the image give the harness its variables:
   `TestTheImageSetsTheHarnessesByNameAndValue` holds the two together.
 - `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
 - The retries: `AGY_CLI_MODEL_API_MAX_RETRIES=4`.
+- The address of the spans of `agy`: `ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`, which is `OTLPAddress` (see "The proxy").
+  `agy` reads no other variable for it, and not `OTEL_EXPORTER_OTLP_ENDPOINT`.
+  The image does not set `ANTIGRAVITY_OTEL_ENABLED`.
 
 A maker changes them, and sets `AGY_MODEL`, `AGY_EFFORT` and `AGY_HOME`, with `--env` of `sealab task run` or of `sealab realm new`.
+To turn on the telemetry of `agy`, the realm holds the service `sealab.telemetry`, and the maker sets `ANTIGRAVITY_OTEL_ENABLED=true` with `--env`, as `CLAUDE_CODE_ENABLE_TELEMETRY` for Claude Code.
+With the switch alone, `agy` sends no span.
+With both variables, a real task showed the spans `invoke_agent antigravity`, `language server startup`, `start cascade` and `send user cascade message`, beside the spans of the service.
 The realm needs the name `antigravity`, bound to a service of the protocol `google.com/antigravity/v1`, whose login a person makes with `sealab-agy-login` (see `docs/reference/inference.md`, "The Antigravity service").
 `TestTheProgramStartsAgyWithTheFlagsOfAHeadlessRun` and its neighbors in `agy_test.go` run the program with a stand-in `agy` and no image.
 No test runs the real `agy` in this image.
