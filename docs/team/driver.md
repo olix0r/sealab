@@ -37,7 +37,7 @@ Where this file gives a name, a path or a number, this file holds.
    Make each of the two directories if it is not there.
 
 2. **A worker makes the change.**
-   The worker is a task of the image `claude`, a word of your realm's images.
+   The worker is a task of the image `claude`, a word of your realm's images: the tag `claude` of the agent image.
    Its one argument is its brief: the file `docs/team/worker.md`, whole, and then the change's text, whole.
    Its label is `worker`.
    The worker runs in a realm of its own below yours, named `work`.

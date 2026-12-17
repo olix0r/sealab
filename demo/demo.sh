@@ -22,7 +22,7 @@
 # exits with status 1 if a check failed. A failed step of the set-up stops it
 # with status 2.
 #
-# Every model call goes through the proxy of the Claude image, as a task of
+# Every model call goes through the proxy of the tag claude, as a task of
 # that image. A call by hand is only one that the Linker answers by itself,
 # which never reaches the provider.
 #
@@ -74,7 +74,7 @@ SVC_main=demo.main SVC_team=demo.team
 CTR_main=sealab-svc-demo.main CTR_team=sealab-svc-demo.team
 UNIT_main=$CTR_main.service UNIT_team=$CTR_team.service
 # The agent's task of a model call. Every model call of the demo goes through
-# the Claude image's proxy: a call by hand sends no header anthropic-version, and
+# the proxy of the tag claude: a call by hand sends no header anthropic-version, and
 # the provider refuses it. The stand-in's script demo/provider/ping.json plays
 # this task.
 PONG='demo: say pong'
@@ -816,7 +816,7 @@ eq "the command exits 0, and the same task, with no restart, ran its helper: bot
   "$(status_of bind6) $(end_of "$TW") $(end_of "$TWH")" "0 exited 0 self exited 0 self"
 pause
 
-note "A task of $R calls anthropic, which it holds, through the proxy: a task of the Claude image, with the agent's task as its one argument."
+note "A task of $R calls anthropic, which it holds, through the proxy: a task of the tag claude, with the agent's task as its one argument."
 note "The harness speaks the provider's format, and the proxy gives it the name anthropic. A call by hand lacks what the provider requires, such as the header anthropic-version."
 pong pong6 pong
 TP6=$PONG_ID J6P=$PONG_J R6=$PONG_R
@@ -917,7 +917,7 @@ pause
 # ---- 8. an agent as a task -------------------------------------------------------------
 
 head_ "8. An agent works as a task, and runs a helper of its own."
-note "The agent is a task of $R, of the Claude image, with its task as its one argument. It runs its helper with sealab task run, and names no service: the helper holds what $R holds."
+note "The agent is a task of $R, of the tag claude, with its task as its one argument. It runs its helper with sealab task run, and names no service: the helper holds what $R holds."
 if [ "$WAY" = standin ]; then
   note "The agent's task. Its model is the stand-in, which plays demo/provider/agent.json:"
 else

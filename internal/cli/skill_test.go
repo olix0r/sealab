@@ -373,7 +373,7 @@ func TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers(t *testing.T) {
 		"git clone sealab::NAME DIR",
 		"in an image for the work",
 		"\n- `sealab task run` ends the task with your call. When a task runs longer than your tool call may, add `--detach`, then read its result with `sealab task wait --output --for 5m helper`. At `deadline_exceeded` the task runs on: wait again.\n",
-		"An agent needs its harness's service name in its realm, by default anthropic for Claude Code or openai for Codex.",
+		"An agent's realm needs its harness's service: anthropic for Claude Code, openai for Codex, antigravity for agy.",
 		"A realm keeps at most the last 64 ended tasks that ran directly in it.",
 		"By default the Runner keeps the first 1048576 bytes of a result, and `sealab task output` exits 1 if the result was cut.",
 		"Read more: `sealab skill task`, `sealab skill realm`, `sealab skill agent`, `sealab skill team`.",
@@ -502,7 +502,8 @@ func TestTheGuideSaysWhichImageRunsACommandAndWhichAnAgent(t *testing.T) {
 	guide := wholeGuide()
 	for _, s := range []string{
 		"Find IMAGE with `sealab realm show [REALM]`, using the realm of the run. After --, a command image takes the command.",
-		"A Claude Code agent starts in the image claude, and a Codex agent in the image codex, in these examples: after --, its one argument is its task.",
+		"A Claude Code agent starts in the image claude, a Codex agent in codex, and an agy agent in agy, in these examples: after --, its one argument is its task.",
+		"A realm that wants every harness under one word uses the image agent: `sealab task run agent -- agy 'TASK'`.",
 		"sealab task run base -- sh -c 'CMD'",
 		"sealab task run --detach --label helper claude -- 'the task of the agent'",
 		"When a task runs longer than your tool call may, add `--detach`",
@@ -518,7 +519,7 @@ func TestTheGuideSaysWhichImageRunsACommandAndWhichAnAgent(t *testing.T) {
 	}
 }
 
-// The guide names the tools that the harness lacks in the Claude image, as the
+// The guide names the tools that the harness lacks in the image of the agents, as the
 // program that starts the harness gives them.
 func TestTheGuideNamesTheToolsThatTheClaudeImageRefuses(t *testing.T) {
 	guide := wholeGuide()
@@ -539,12 +540,12 @@ func TestTheGuideNamesTheToolsThatTheClaudeImageRefuses(t *testing.T) {
 // agent topic gives each harness's service name before its start example.
 func TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm(t *testing.T) {
 	_, guide, _ := run("skill", "agent")
-	for name, harness := range map[string]string{"anthropic": "Claude Code", "openai": "Codex"} {
+	for name, harness := range map[string]string{"anthropic": "a Claude Code", "openai": "a Codex", "antigravity": "an agy"} {
 		k, ok := proxy.Lookup(name)
 		if !ok {
 			t.Fatalf("the table has no kind %s", name)
 		}
-		want := "For a " + harness + " agent, the realm must hold the name " + k.DefaultService + " with the protocol " + k.Protocol +
+		want := "For " + harness + " agent, the realm must hold the name " + k.DefaultService + " with the protocol " + k.Protocol +
 			", or another name with " + k.ServiceVar() + " set to it."
 		i := strings.Index(guide, want)
 		if i < 0 {
@@ -567,6 +568,7 @@ func TestTheGuideGivesTheExampleOfAHelperForEachHarness(t *testing.T) {
 	for _, s := range []string{
 		"Start a Claude Code agent, and go on: `sealab task run --detach --label helper claude -- 'the task of the agent'`",
 		"Start a Codex agent, and go on: `sealab task run --detach --label helper codex -- 'the task of the agent'`",
+		"Start an agy agent, and go on: `sealab task run --detach --label helper agy -- 'the task of the agent'`",
 		"Change the model and the effort of a Codex agent with --env: `sealab task run --detach --env CODEX_MODEL=MODEL --env CODEX_REASONING_EFFORT=WORD codex -- 'the task of the agent'`",
 		"To start any task, your realm must hold sealab.task.",
 	} {
@@ -581,9 +583,8 @@ func TestTheGuideGivesTheExampleOfAHelperForEachHarness(t *testing.T) {
 func TestTheGuideSaysWhatACodexTaskPrints(t *testing.T) {
 	guide := wholeGuide()
 	for _, s := range []string{
-		"A Claude Code agent prints its final message alone, and writes one line for each step to standard error.\n`sealab task output --follow helper` shows the lines as they come.\nThe lines hold its commands, and the host's journal keeps them after the task and its realm are gone.",
+		"A Claude Code agent or an agy agent prints its final message alone, and writes one line for each step to standard error.\n`sealab task output --follow helper` shows the lines as they come.\nThe lines hold its commands, and the host's journal keeps them after the task and its realm are gone.",
 		"On success, Codex writes its final message to standard output and its transcript to standard error.",
-		"The Runner returns the kept prefix of the final message and the last lines of the transcript that fit in the bound.",
 		"`sealab task output helper 2>/dev/null` discards the transcript, and shows the final message only as far as the Runner keeps it.",
 		"- Read its result alone, which is its standard output: `sealab task output helper 2>/dev/null`",
 		"The Runner keeps the first 1048576 bytes of a task's standard output, when its unit sets no other limit.",
@@ -623,7 +624,7 @@ func TestTheGuideSaysHowATaskGivesItsResultAndHowItsParentReadsIt(t *testing.T) 
 	}
 }
 
-// The guide names the two variables that keep an agent's record in a volume,
+// The guide names the three variables that keep an agent's record in a volume,
 // and each entry script of an image reads the variable that the guide names for
 // it.
 func TestTheGuideNamesTheVariablesThatKeepAnAgentsRecordInAVolume(t *testing.T) {
@@ -631,6 +632,7 @@ func TestTheGuideNamesTheVariablesThatKeepAnAgentsRecordInAVolume(t *testing.T) 
 	for variable, path := range map[string]string{
 		"CLAUDE_CONFIG_DIR": "../../images/agent/sealab-claude",
 		"CODEX_HOME":        "../../images/agent/sealab-codex",
+		"AGY_HOME":          "../../images/agent/sealab-agy",
 	} {
 		if !strings.Contains(guide, variable) {
 			t.Errorf("the guide does not name %s", variable)
@@ -644,14 +646,12 @@ func TestTheGuideNamesTheVariablesThatKeepAnAgentsRecordInAVolume(t *testing.T) 
 		}
 	}
 	for _, want := range []string{
-		"An agent's record of its session stays in a volume when its realm or its task sets CLAUDE_CONFIG_DIR (Claude Code) or CODEX_HOME (Codex) to a directory the agent can write there.",
-		"Before starting an agent in helper, bind the inference service it needs into helper: anthropic for Claude Code or openai for Codex.",
+		"An agent's record of its session stays in a volume when its realm or its task sets CLAUDE_CONFIG_DIR (Claude Code), CODEX_HOME (Codex) or AGY_HOME (agy) to a directory the agent can write there.",
 		"Make the directory: `mkdir /vol/traces/helper`",
 		"`sealab realm new helper --bind sealab.task --volume traces/helper:traces --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env CODEX_HOME=/vol/traces/codex --image claude --image codex`",
-		"Claude Code writes each session record below `projects` in its config directory, for example `projects/-work/<session id>.jsonl` for `/work`.",
+		"Claude Code writes each session record below `projects` in its config directory.",
 		"Codex writes each session record at `sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl` below its home.",
 		"The realm helper reaches that directory alone, and you have its records at `/vol/traces/helper`.",
-		"Each task of the realm has the same volume and can read the records there that its user has permission to read.",
 	} {
 		if !strings.Contains(guide, want) {
 			t.Errorf("the guide does not say %q", want)

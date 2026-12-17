@@ -23,7 +23,7 @@ SEALAB_TEST_UPSTREAM_SERVICE=anthropic \
 
 The image and the service in the example are examples: the caller names the image that `docs/reference/install.md`, "Install", builds, and the inference service that the host runs.
 
-The image is a Claude image whose `sealab` is of this tree.
+The image is the tag `claude` of the agent image, built with a `sealab` of this tree.
 The socket is the named inference service's own.
 A Linker's socket passes no facts, so `Usage` would give no row.
 The test passes each model call on to that service, and it holds no key.

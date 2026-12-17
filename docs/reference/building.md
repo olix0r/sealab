@@ -62,8 +62,8 @@
 - `images/svc-telemetry/Containerfile`: the image of the telemetry service, the binary `sealab-svc-telemetry` on `scratch`.
 - `images/base/Containerfile`: the base image: the `sealab` binary with its names `sealab-proxy` and `git-remote-sealab`, a shell, `curl`, `jq`, `python3` and the module `sealab` for it; and its stage `lower`, the base image without the binary.
 - `images/base/sealab.py`: the module `sealab` for Python (see `docs/reference/agents.md`, "The module `sealab` for Python"), and `images/base/module_test.go`, `images/base/trace_test.go` and `images/base/stream_test.go`, its tests, and `images/base/changes_test.go`, which reads a stand-in for Jetstream through `sealab-svc-bsky` and the module.
-- `images/claude/Containerfile` and `images/claude/sealab-claude`: layers on the stage `lower` of a base image with Claude Code, its skill and settings, the program that starts it, and the binary `sealab` (see `docs/reference/agents.md`, "The agent").
-- `images/codex/Containerfile` and `images/codex/sealab-codex`: layers on the stage `lower` of a base image with the Codex CLI, the program that starts it, and the binary `sealab` (see `docs/reference/agents.md`, "The Codex image").
+- `images/agent/Containerfile`: layers on the stage `lower` of a base image with Claude Code, the Codex CLI and the Antigravity CLI, the programs that start them, the launcher `sealab-agent`, the binary `sealab` and the skill; and its tags `claude`, `codex` and `agy`, which set the entry point alone (see `docs/reference/agents.md`, "The agent image").
+- `images/agent/sealab-agent`, `sealab-claude`, `sealab-codex`, `sealab-agy` and `sealab-agy-login`: the launcher, the program of each harness, and the program that makes and renews the login of `agy`; and the tests of the directory, which run each program with a stand-in harness, read the Containerfile and read the two units of the renewal (see `docs/reference/inference.md`, "The Antigravity service").
 - `images/work/Containerfile`: the image for the work, the base image with git, patch, jj, Go, a C compiler and sealab's modules (see `docs/reference/agents.md`, "The image for the work"); and its stage `lower`, the image for the work without the binary.
 - `brand`: the mark, its film and its lockups: the grids, the letters, the colors and the geometry as JSON, the generator, in Python, that writes `brand/out` from them, and a player for a terminal (see `brand/README.md`).
 - `demo/provider`: a stand-in for the provider, a tool of the demo and not of the product.
@@ -71,7 +71,7 @@
 - `demo/ectoslavia.sh`: the demo of a realm that persists across a simulated reboot of the host, with its volumes and its environment (see `docs/reference/volumes.md`, "Volumes" and `docs/reference/tasks.md`, "A reboot").
 - `demo/place-key.sh`: places a key file for the inference service, and never shows the key.
 - `gomod/fill.sh`: fills a Go module proxy for a realm, on the host, with the network (see `docs/reference/agents.md`, "Go modules for a realm"), and `gomod/fill_test.go`, its tests.
-- `units/`: the Quadlet units of the Runner and the Linker, and two examples of a volume (see `docs/reference/volumes.md`, "Volumes"). `sealab host unit` prints the unit of each service of the host.
+- `units/`: the Quadlet units of the Runner and the Linker, two examples of a volume (see `docs/reference/volumes.md`, "Volumes"), and the unit and the timer that renew the login of `agy` (see `docs/reference/inference.md`, "The Antigravity service"). `sealab host unit` prints the unit of each service of the host.
 
 ## Build and test
 

@@ -28,16 +28,16 @@ import (
 // Runner's constants. The task topic states the bounds on ended tasks. The guide reads no realm: it tells the agent to run "sealab realm
 // show", which does.
 //
-// The sentences that no constant gives are the tools that the Claude Code image
+// The sentences that no constant gives are the tools that the image of the agents
 // starts Claude Code without and the lines that it writes for its steps
 // (images/agent/sealab-claude), the words of the
 // examples, which a realm of the reader may name otherwise, that /tmp, /var/tmp and /dev/shm are memory
 // (a tmpfs of the Runner), that pwd gives the working directory, the refusal of
 // a long sleep by Claude Code (docs/reference/agents.md, "The proxy"),
 // and the examples, whose commands TestTheGuideNamesEachCommandThatAnAgentUses
-// parses, and that CLAUDE_CONFIG_DIR and CODEX_HOME keep an agent's record in a
-// volume (images/agent/sealab-claude and images/agent/sealab-codex), with the
-// places of the records as the two harnesses choose them, and what the
+// parses, and that CLAUDE_CONFIG_DIR, CODEX_HOME and AGY_HOME keep an agent's record in a
+// volume (images/agent/sealab-claude, sealab-codex and sealab-agy), with the
+// places of the records as the harnesses choose them, and what the
 // lines of a success leave out: the limits of a task's "realm show" (the
 // descriptions of memory_max, processes_max and cpu_max in services.go of
 // internal/linker), the stop that has not landed (removeOutput.Done and
@@ -59,6 +59,7 @@ import (
 func guide(rexHere bool) string {
 	claude, _ := proxy.Lookup("anthropic")
 	codex, _ := proxy.Lookup("openai")
+	agy, _ := proxy.Lookup("antigravity")
 	more := "`sealab skill task`, `sealab skill realm`, `sealab skill agent`, `sealab skill team`."
 	if rexHere {
 		more = "`sealab skill TOPIC`, where TOPIC is task, realm, agent, team or view."
@@ -88,14 +89,14 @@ This table needs services that your realm may not hold: `+"`sealab.task`"+` for 
 | clone a git remote, in an image for the work | `+"`git clone %[2]s::NAME DIR`"+` |
 
 - `+"`sealab task run`"+` ends the task with your call. When a task runs longer than your tool call may, add `+"`--detach`"+`, then read its result with `+"`sealab task wait --output --for 5m helper`"+`. At `+"`deadline_exceeded`"+` the task runs on: wait again.
-- An agent needs its harness's service name in its realm, by default %[3]s for Claude Code or %[4]s for Codex.
+- An agent's realm needs its harness's service: %[3]s for Claude Code, %[4]s for Codex, %[7]s for agy.
 - A realm keeps at most the last 64 ended tasks that ran directly in it.
 - By default the Runner keeps the first %[5]d bytes of a result, and `+"`sealab task output`"+` exits 1 if the result was cut.
 
 Read more: %[6]s
 `+"`sealab --help`"+` lists each command, and "sealab NOUN VERB --help" gives the help of one.
 `, containerSocket, strings.TrimPrefix(gitservice.HelperName, "git-remote-"),
-		claude.DefaultService, codex.DefaultService, runner.DefaultOutputLimit, more)
+		claude.DefaultService, codex.DefaultService, runner.DefaultOutputLimit, more, agy.DefaultService)
 }
 
 // guideTopic returns the topic of the guide that name names, and false for a
@@ -103,6 +104,7 @@ Read more: %[6]s
 func guideTopic(name string) (string, bool) {
 	claude, _ := proxy.Lookup("anthropic")
 	codex, _ := proxy.Lookup("openai")
+	agy, _ := proxy.Lookup("antigravity")
 	switch name {
 	case "task":
 		return fmt.Sprintf(`# Tasks
@@ -233,39 +235,39 @@ You open a view, and the person in Rex drives it.
 	case "agent":
 		return fmt.Sprintf(`# Agents
 
-A Claude Code agent starts in the image claude, and a Codex agent in the image codex, in these examples: after --, its one argument is its task.
+A Claude Code agent starts in the image claude, a Codex agent in codex, and an agy agent in agy, in these examples: after --, its one argument is its task.
+A realm that wants every harness under one word uses the image agent: `+"`sealab task run agent -- agy 'TASK'`"+`.
 For a Claude Code agent, the realm must hold the name %[1]s with the protocol %[2]s, or another name with %[3]s set to it.
 For a Codex agent, the realm must hold the name %[4]s with the protocol %[5]s, or another name with %[6]s set to it.
+For an agy agent, the realm must hold the name %[7]s with the protocol %[8]s, or another name with %[9]s set to it.
 
 - Start a Claude Code agent, and go on: `+"`sealab task run --detach --label helper claude -- 'the task of the agent'`"+`
 - Start a Codex agent, and go on: `+"`sealab task run --detach --label helper codex -- 'the task of the agent'`"+`
+- Start an agy agent, and go on: `+"`sealab task run --detach --label helper agy -- 'the task of the agent'`"+`
 
 Change the model and the effort of a Codex agent with --env: `+"`sealab task run --detach --env CODEX_MODEL=MODEL --env CODEX_REASONING_EFFORT=WORD codex -- 'the task of the agent'`"+`
 
-A Claude Code agent prints its final message alone, and writes one line for each step to standard error.
+A Claude Code agent or an agy agent prints its final message alone, and writes one line for each step to standard error.
 `+"`sealab task output --follow helper`"+` shows the lines as they come.
 The lines hold its commands, and the host's journal keeps them after the task and its realm are gone.
 On success, Codex writes its final message to standard output and its transcript to standard error.
-The Runner returns the kept prefix of the final message and the last lines of the transcript that fit in the bound.
 `+"`sealab task output helper 2>/dev/null`"+` discards the transcript, and shows the final message only as far as the Runner keeps it.
 
-An agent's record of its session stays in a volume when its realm or its task sets CLAUDE_CONFIG_DIR (Claude Code) or CODEX_HOME (Codex) to a directory the agent can write there.
-This example uses your `+"`traces`"+` volume and both image words, `+"`claude`"+` and `+"`codex`"+`. For one harness, give only its image.
+An agent's record of its session stays in a volume when its realm or its task sets CLAUDE_CONFIG_DIR (Claude Code), CODEX_HOME (Codex) or AGY_HOME (agy) to a directory the agent can write there.
+This example uses your `+"`traces`"+` volume and the images `+"`claude`"+` and `+"`codex`"+`: for one harness, give its image only.
 
 Make the directory: `+"`mkdir /vol/traces/helper`"+`
 - Make a realm that keeps the records: `+"`sealab realm new helper --bind sealab.task --volume traces/helper:traces --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env CODEX_HOME=/vol/traces/codex --image claude --image codex`"+`
 The realm helper reaches that directory alone, and you have its records at `+"`/vol/traces/helper`"+`.
 
-Before starting an agent in helper, bind the inference service it needs into helper: anthropic for Claude Code or openai for Codex.
-
-Claude Code writes each session record below `+"`projects`"+` in its config directory, for example `+"`projects/-work/<session id>.jsonl`"+` for `+"`/work`"+`.
+Claude Code writes each session record below `+"`projects`"+` in its config directory.
 Codex writes each session record at `+"`sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl`"+` below its home.
-Each task of the realm has the same volume and can read the records there that its user has permission to read.
 
 The standard command and agent images lack git and jj. For work that needs them, use a work image that your realm holds.
-The image of Claude Code that sealab builds starts it without the tools AskUserQuestion, ScheduleWakeup, WebFetch, WebSearch.
+The agent image that sealab builds starts Claude Code without the tools AskUserQuestion, ScheduleWakeup, WebFetch, WebSearch.
 `, claude.DefaultService, claude.Protocol, claude.ServiceVar(),
-			codex.DefaultService, codex.Protocol, codex.ServiceVar()), true
+			codex.DefaultService, codex.Protocol, codex.ServiceVar(),
+			agy.DefaultService, agy.Protocol, agy.ServiceVar()), true
 	}
 	return "", false
 }

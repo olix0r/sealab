@@ -1,6 +1,6 @@
 # The agent
 
-An agent runs in a realm as a task of the image `localhost/sealab-claude:dev`, with its task as the one argument:
+An agent runs in a realm as a task of a tag of the agent image, here `localhost/sealab-claude:dev`, with its task as the one argument (see "The agent image"):
 
 ```
 bin/sealab realm new agents --bind anthropic=main.anthropic --bind sealab.task \
@@ -19,7 +19,8 @@ A line of the harness that is not JSON goes to standard error.
 When the proxy ends before the harness starts, its own status comes first (see "The proxy"): 1 when the realm lacks the name `anthropic`, 128 and the signal's number after a stop.
 `sealab-claude` gives 2 for a wrong number of arguments, for an empty task, or for a `CLAUDE_CODE_MAX_RETRIES` that is no whole number from 0 to 99 with no leading zero.
 
-An agent of Codex starts the same way, in the image `localhost/sealab-codex:dev`, in a realm that holds the name `openai` (see "The Codex image").
+An agent of Codex starts the same way, in the tag `localhost/sealab-codex:dev`, in a realm that holds the name `openai` (see "The Codex CLI").
+An agent of the Antigravity CLI starts the same way, in the tag `localhost/sealab-agy:dev`, in a realm that holds the name `antigravity` (see "The Antigravity CLI").
 Codex writes its final message to standard output.
 It writes its transcript to standard error: the prompt, each command with its output, its errors and the final message again.
 The Runner returns the kept prefix of the final message and the last lines of the transcript that fit in the limit.
@@ -40,11 +41,11 @@ bin/sealab task run --realm agents base -- hostname
 
 ## The images
 
-Four Containerfiles build the task images and two lower images.
+Three Containerfiles build the task images and two lower images.
 In this file, the operator runs the host and the maker makes a realm (see `docs/reference/tasks.md`, "Realms and tasks"), and a person is either.
-The Claude image, the Codex image and the image for the work each stand on the stage `lower` of the base image, the base image without the binary (see `docs/reference/install.md`, "Install").
+The agent image and the image for the work each stand on the stage `lower` of the base image, the base image without the binary (see `docs/reference/install.md`, "Install").
 Each task image copies `sealab` above its packages and tools.
-Only the two Claude images add a layer above it, for the skill.
+Only the agent image adds a layer above it, for the skill.
 
 `images/base/Containerfile` builds `localhost/sealab-base:dev` from the static binary and the module `sealab` for Python in `bin` (see `docs/reference/install.md`, "Install").
 The build fetches Debian 13 slim by its digest.
@@ -58,22 +59,13 @@ A task holds no capability and gains none, so a setuid file such as `su` or `pas
 The image holds no credential and no setting of the host.
 Its entry point is `["/usr/local/bin/sealab-proxy", "--"]`, so what follows `--` in `sealab task run IMAGE -- ...` is a command, always.
 
-`images/claude/Containerfile` builds `localhost/sealab-claude:dev` on `ARG BASE=localhost/sealab-base-lower:dev`, with the binary of `ARG SEALAB=localhost/sealab-base:dev`.
-The build fetches the harness, Claude Code 2.1.330 by its checksum, from the release bucket.
-The image adds the harness at `/usr/local/bin/claude`, the program `sealab-claude` at `/usr/local/bin/sealab-claude`, and the harness's skill `sealab` at `/home/sealab/.claude/skills/sealab/SKILL.md`, which `sealab skill setup` writes at the build, as the image's user (see "The guide and the skill").
-It sets the harness's variables as `ENV` lines (see "The Claude image").
-Its entry point is `["/usr/local/bin/sealab-proxy", "--require", "anthropic", "--", "/usr/local/bin/sealab-claude"]`, so what follows `--` in `sealab task run IMAGE -- ...` is one argument, the task, always.
-An agent's task that starts with a dash is a task: `sealab-claude` gives it to the harness after `--`.
-
-`images/codex/Containerfile` builds `localhost/sealab-codex:dev` on `ARG BASE=localhost/sealab-base-lower:dev`, with the binary of `ARG SEALAB=localhost/sealab-base:dev`.
-The build fetches the whole release package of the Codex CLI, by the sha256 that the builder gives (see "The Codex image" and `docs/reference/install.md`, "Install").
-The image adds the package at `/opt/codex`, a link `/usr/local/bin/codex` to its `bin/codex`, and the program `sealab-codex` at `/usr/local/bin/sealab-codex`.
-It holds no Claude Code and no skill of Claude Code.
-Its entry point is `["/usr/local/bin/sealab-proxy", "--require", "openai", "--", "/usr/local/bin/sealab-codex"]`, so what follows `--` in `sealab task run IMAGE -- ...` is one argument, the task, always.
+`images/agent/Containerfile` builds `localhost/sealab-agent:dev` on `ARG BASE=localhost/sealab-base-lower:dev`, with the binary of `ARG SEALAB=localhost/sealab-base:dev` (see "The agent image").
+It holds three harnesses, Claude Code, the Codex CLI and the Antigravity CLI `agy`, the programs that start them, and the harness's skill `sealab` at `/home/sealab/.claude/skills/sealab/SKILL.md`, which `sealab skill setup` writes at the build, as the image's user (see "The guide and the skill").
+Its entry point is `["/usr/local/bin/sealab-agent"]`, so what follows `--` in `sealab task run IMAGE -- ...` is two arguments, the harness and the task, always.
 
 `images/work/Containerfile` builds `localhost/sealab-work:dev`, the image of a task that works on sealab's code in a realm, on `ARG BASE=localhost/sealab-base-lower:dev`, with the binary of `ARG SEALAB=localhost/sealab-base:dev` and with no harness (see "The image for the work").
 Its stage `lower`, the image without the binary, is `localhost/sealab-work-lower:dev`.
-The image of an agent that works on sealab is the layers of `images/claude` built with `--build-arg BASE=localhost/sealab-work-lower:dev`, named `localhost/sealab-work-claude:dev`, and the layers of `images/codex` on it are `localhost/sealab-work-codex:dev` (see `docs/reference/install.md`, "Install").
+The image of an agent that works on sealab is `images/agent` built with `--build-arg BASE=localhost/sealab-work-lower:dev`, named `localhost/sealab-work-agent:dev`, with the tags `localhost/sealab-work-claude:dev`, `localhost/sealab-work-codex:dev` and `localhost/sealab-work-agy:dev` (see `docs/reference/install.md`, "Install").
 
 A try on a host, with a realm that holds `anthropic`:
 
@@ -157,7 +149,48 @@ A call sends the trace context of the enclosing unit of work as `traceparent`, a
   No error of the unit's end reaches the caller, whatever the span or the send meets: a span that cannot go is lost, a realm with no telemetry service gets no span, and the unit's calls still share its trace.
 The module sends no span of its own for a call, and no span outside a unit.
 
-## The Claude image
+## The agent image
+
+`images/agent/Containerfile` builds one image for three harnesses: Claude Code, the Codex CLI and the Antigravity CLI `agy`.
+The image is `localhost/sealab-agent:dev` on the base image, and `localhost/sealab-work-agent:dev` on the base for the work (see "The image for the work").
+Each harness is in a stage that fetches it and in a `COPY` of its own, so a new release of one harness makes one layer anew.
+The programs of the directory come after the harnesses: `sealab-agent`, `sealab-claude`, `sealab-codex`, `sealab-agy` and `sealab-agy-login`.
+The binary `sealab` comes above them, and the skill above that, as the base image's Containerfile says.
+The `ENV` lines of the image hold the settings of the three harnesses, and each harness's section lists its own.
+
+The entry point is `sealab-agent`.
+It takes exactly two arguments, the harness and the task: `sealab task run agent -- agy 'TASK'`.
+For any other count it prints `usage: sealab-agent HARNESS TASK` and ends with 2.
+For a harness that is none of `claude`, `codex` and `agy`, it prints one line and ends with 2.
+Otherwise it replaces itself with `sealab-proxy --require KIND -- sealab-HARNESS TASK`:
+
+| Harness | Program | Kind of the proxy | Service of the realm |
+|---|---|---|---|
+| `claude` | `sealab-claude` | `anthropic` | `anthropic` |
+| `codex` | `sealab-codex` | `openai` | `openai` |
+| `agy` | `sealab-agy` | `antigravity` | `antigravity` |
+
+So a realm needs the service of the harness that runs, and no other.
+The table is one `case` in `sealab-agent`: it has no option and no default harness.
+
+The last three targets of the Containerfile are tags: `claude`, `codex` and `agy`.
+Each stands on the image and sets the entry point alone, `["/usr/local/bin/sealab-agent", "HARNESS"]`, and adds no file.
+They make `localhost/sealab-claude:dev`, `localhost/sealab-codex:dev` and `localhost/sealab-agy:dev`, and on the base for the work `localhost/sealab-work-claude:dev`, `localhost/sealab-work-codex:dev` and `localhost/sealab-work-agy:dev`.
+A task of a tag takes one argument, the task: `sealab task run claude -- 'TASK'`.
+A wrong count ends with 2 and the usage line of `sealab-agent`.
+The last stage of the file is the image again, so a build with no `--target` makes `agent`.
+
+`docs/reference/install.md`, "Install", gives the build commands.
+The sha256 of the Codex package is a build argument with no default.
+The release of `agy` is 1.5.32, by the sha512 of each archive in the Containerfile.
+The same image serves the renewal of the login of `agy` (see `docs/reference/inference.md`, "The Antigravity service").
+
+`TestTheLauncherRunsTheProxyWithTheKindOfTheHarness`, `TestTheLauncherRefusesAHarnessThatItDoesNotKnow` and `TestTheLauncherTakesExactlyTwoArguments` run `sealab-agent` with a stand-in `sealab-proxy`.
+`TestTheTagsStandOnTheImageAndChangeTheEntryPointAlone`, `TestEachHarnessIsInAStageAndALayerOfItsOwn`, `TestTheImagePinsTheReleaseOfAgyAndGivesCodexNoSum` and `TestTheImageSetsTheHarnessesByNameAndValue` read the Containerfile.
+`TestTheBinaryIsAboveThePackagesAndToolsOfEachTaskImage` holds the binary's place.
+Nobody has built the image, because a task has no network: only a host can check the build, the three tags, the arm64 build and a run of each harness in a realm.
+
+## Claude Code
 
 The program `sealab-claude` takes exactly one argument, and prints one line of usage for any other count.
 It cannot replace itself with the harness.
@@ -207,7 +240,7 @@ The `ENV` lines of the image give the harness its variables:
   The harness speaks to a unix socket by itself, so the proxy needs no port on the loopback.
 - The credential: `ANTHROPIC_API_KEY=sealab-placeholder-not-a-key`, which is not a key.
   The inference service removes it and sets its own.
-- Every other request off: `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, and nine other variables in the `ENV` of `images/claude/Containerfile`, among them `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING` and `DISABLE_AUTOUPDATER`.
+- Every other request off: `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, and nine other variables in the `ENV` of `images/agent/Containerfile`, among them `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING` and `DISABLE_AUTOUPDATER`.
 - The retries: `CLAUDE_CODE_MAX_RETRIES=4`.
   Against the stand-in, a task whose every call failed at once ended in about 9 seconds.
   Against the provider, its latency, a `retry-after` and the call without a stream that follows a failed stream add to that.
@@ -236,7 +269,7 @@ Each task of the realm has the same volume and can read the records there that i
 `TestAConfigDirectoryOfTheCallerKeepsTheSessionAndStaysEmpty`, `TestAConfigDirectoryWithSkillsKeepsThem`, `TestAnEmptyConfigDirectoryChangesNothing` and `TestAConfigDirectoryThatCannotBeMadeEndsTheTask` check the arguments, the config directory, that the directory has no entry the program wrote, that a `skills` entry stays, and the refusal when the directory cannot be made.
 `TestTheProgramLeavesAVariableNamedPersistenceAsTheCallerSetIt`, `TestAConfigDirectoryThatStartsWithADashIsMadeAndStaysEmpty` and `TestAConfigDirectoryThatTakesNoEntryStartsTheHarness` check that a variable of the caller passes, that a directory named with a leading dash is made and stays empty, and that a directory that takes no new entry still starts the harness with status 0.
 
-## The Codex image
+## The Codex CLI
 
 The program `sealab-codex` takes exactly one argument, and prints one line of usage and ends with 2 for any other count.
 It refuses a task that is empty, and a task that is one dash, with one line and the status 2: `codex exec -- -` reads the prompt from standard input, which is `/dev/null`.
@@ -248,7 +281,7 @@ It replaces itself with `codex exec`, with standard input from `/dev/null`, the 
   Otherwise the program gives no such setting, and the model's own default holds.
   The program refuses a value that is not empty and is no word of 1 to 16 small letters, with one line and the status 2, and the harness does not start.
   Which words serve is the provider's matter: Codex 0.172.0 passes any word on to the model's address, and prints no line for one that it does not know.
-  With the real provider, `low` served in a task of this image, and `high` in a Codex CLI on a host.
+  With the real provider, `low` served in a task of the tag codex, and `high` in a Codex CLI on a host.
   In a run with a stand-in for the realm, it sent `low`, `medium`, `high`, `none`, `minimal`, `xhigh` and a word that is none, each as given; nobody has seen the provider's answer to each.
   With no `CODEX_REASONING_EFFORT`, Codex 0.172.0 sent `low` for the default model, and its banner says "reasoning effort: none".
   The image has no `ENV` line for it.
@@ -313,7 +346,7 @@ Each task of the realm has the same volume and can read the records there that i
 `TestAHomeOfTheCallerIsKeptAndMadeAndTheSessionStays`, `TestAHomeThatHoldsARecordIsReusedAndItsRecordStays`, `TestAnEmptyHomeIsTheHomeOfToday` and `TestAHomeThatCannotBeMadeEndsTheTask` check the arguments, the home passed to the harness and the refusal when the directory cannot be made.
 `TestTheProgramLeavesAVariableNamedEphemeralAsTheCallerSetIt` checks that the caller's variables `ephemeral`, `task` and `private` pass.
 `TestTheProgramStartsTheHarnessWithTheFlagsAndTheSettingsOfAHeadlessRun` runs the program with a stand-in `codex` and no image.
-`TestTheBuiltImageRunsCodexWithItsHostProgram` checks the entry point of the built image and its programs `sealab-proxy` and `sealab-codex`, runs `codex --version` in it, and skips when the image is not there.
+`TestTheBuiltTagRunsCodexWithItsHostProgram` checks the entry point of the built tag codex and its programs `sealab-proxy`, `sealab-agent` and `sealab-codex`, runs `codex --version` and `agy --version` in it, and skips when the image is not there.
 
 What an operator must know:
 
@@ -346,33 +379,76 @@ What an operator must know:
 - Nobody has seen the provider take this model's form of a request with an API key.
   The earlier runs of Codex 0.172.0 were against a stand-in on the loopback of a host, not against the provider.
 - The service of the protocol `openai.com/responses/v1` is `sealab-svc-openai` (see `docs/reference/inference.md`, "The OpenAI service").
-  With an account login, a Codex agent of this image in a realm called the real backend (see `docs/reference/inference.md`, "An account login").
-  Without the name, a task of this image ends with 1 before Codex starts, with the line that says what to bind.
-- A host built this image from its build file, and the real Codex CLI ran in it with a stand-in for the realm: in the built image, with no network, Codex got a tool call through the proxy, ran `sealab skill`, and sent the output in its second request.
-  A host ran a Codex agent of this image as a task in a realm, through `sealab-proxy` and the OpenAI service with an account login, against the provider's account backend: three calls, each answered 200 (see `docs/reference/inference.md`, "An account login").
-  Nobody has built it for arm64.
+  With an account login, a Codex agent of the tag codex in a realm called the real backend (see `docs/reference/inference.md`, "An account login").
+  Without the name, a task of the tag codex ends with 1 before Codex starts, with the line that says what to bind.
+- A host built an earlier image of Codex from a build file of its own, and the real Codex CLI ran in it with a stand-in for the realm: in the built image, with no network, Codex got a tool call through the proxy, ran `sealab skill`, and sent the output in its second request.
+  A host ran a Codex agent of that build as a task in a realm, through `sealab-proxy` and the OpenAI service with an account login, against the provider's account backend: three calls, each answered 200 (see `docs/reference/inference.md`, "An account login").
+  Nobody has built the agent image, with this stage of Codex, for arm64.
 
 The commands for a build and for one try follow.
-Build `localhost/sealab-base-lower:dev` and `localhost/sealab-base:dev` first, as `docs/reference/install.md`, "Install" shows.
+Build the agent image as "The agent image" shows.
 For this manual try, run a server on `127.0.0.1:11811` that answers `POST /v1/responses` with a stream of events that Codex reads.
 The container shares the loopback of the host, and its root is read-only as a task's is:
 
 ```
-podman build -t localhost/sealab-codex:dev -f images/codex/Containerfile \
-  --build-arg CODEX_SHA256_AMD64=SHA256 images/codex
 podman run --rm --network=none --entrypoint codex localhost/sealab-codex:dev --version
 podman run --rm --network=host --read-only --tmpfs /tmp --tmpfs /var/tmp \
   --entrypoint /usr/local/bin/sealab-codex localhost/sealab-codex:dev 'Say hello.'
 ```
 
-The second command prints the version of Codex.
-The third runs the program without the proxy, with Codex's address on the host's loopback.
+The first command prints the version of Codex.
+The second runs the program without the proxy, with Codex's address on the host's loopback.
 With a realm that holds the name `openai`, bound to `SOURCE`, a service of the host of the protocol `openai.com/responses/v1`, the proxy stands in front:
 
 ```
 bin/sealab realm new try-codex --bind openai=SOURCE --image codex=localhost/sealab-codex:dev
 bin/sealab task run --realm try-codex codex -- 'Say hello.'
 ```
+
+## The Antigravity CLI
+
+The program `sealab-agy` takes exactly one argument, and prints one line of usage and ends with 2 for any other count.
+It refuses an empty task, and an `AGY_CLI_MODEL_API_MAX_RETRIES` that is no whole number from 0 to 99 with no leading zero, each with one line and the status 2.
+Like `sealab-claude`, it stays the proxy's child, and runs the harness and a filter.
+`agy` writes below `$HOME/.gemini` and no variable moves that, so the program makes the home.
+The home is `AGY_HOME` when that is set and not empty, and the record of the session stays there.
+Otherwise it is a new directory of mode 0700 below `/var/tmp`, which the program removes at its end.
+The program writes two files in the home:
+
+- The login, `.gemini/antigravity-cli/antigravity-oauth-token`, with a token that is no key and an expiry in 2099.
+  The service holds the credential, and `agy` only needs a login that has not ended.
+- The agent `sealab`, `.gemini/config/agents/sealab.md`.
+  It gives the model five tools, `read_file`, `edit_file`, `write_file`, `run_command` and `manage_task`, and no web search.
+  Its text is the system prompt of `sealab-claude`, word for word, in the place of the prompt of `agy`.
+
+It starts `agy` in the background, with standard input from `/dev/null`, standard output to a FIFO, and these flags:
+
+- The agent: `--agent sealab`.
+- No slash command: `--disable-slash-commands`, so a task that starts with a slash is a task.
+- One JSON object for each event: `--output-format stream-json`.
+- The permissions off, with `--dangerously-skip-permissions`, because the bound is the realm.
+- The model, `--model`, when `AGY_MODEL` is set and not empty, and the effort, `--effort`, when `AGY_EFFORT` is.
+  Otherwise the program gives no such flag.
+- The task last, as the value of `--print` with one space before it, `--print=" TASK"`: without the space, `agy` takes a task such as `--model=foo` for a flag and ends with 2.
+
+The filter, `jq`, writes one line to standard error for each tool call and for each whole text of the agent, as it comes, and the final message alone to standard output with one newline.
+A text comes in parts with one step index, and the part with the state `DONE` is the last.
+A tool call is logged at its start.
+An error in the result event is the final message too, because the response is empty then.
+Each line of standard error has the bound of the filter of `sealab-claude`.
+The exit status is that of `agy`, and a signal for the program reaches `agy`.
+
+The `ENV` lines of the image give the harness its variables:
+
+- The address: `CLOUD_CODE_URL=http://127.0.0.1:11812`, which is the address of the kind `antigravity` (see "The proxy").
+  `TestTheImageSetsTheHarnessesByNameAndValue` holds the two together.
+- `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
+- The retries: `AGY_CLI_MODEL_API_MAX_RETRIES=4`.
+
+A maker changes them, and sets `AGY_MODEL`, `AGY_EFFORT` and `AGY_HOME`, with `--env` of `sealab task run` or of `sealab realm new`.
+The realm needs the name `antigravity`, bound to a service of the protocol `google.com/antigravity/v1`, whose login a person makes with `sealab-agy-login` (see `docs/reference/inference.md`, "The Antigravity service").
+`TestTheProgramStartsAgyWithTheFlagsOfAHeadlessRun` and its neighbors in `agy_test.go` run the program with a stand-in `agy` and no image.
+No test runs the real `agy` in this image.
 
 ## The image for the work
 
@@ -655,14 +731,14 @@ The core says where the agent is, gives a table of nine requests with a command 
 `guideTopic()` builds the five topics, which `sealab skill task`, `sealab skill realm`, `sealab skill agent`, `sealab skill team` and `sealab skill view` print.
 The topic `view` tells an agent on the host how to open a view for a person in Rex, with `--open` and `--near`, and it prints with or without Rex.
 Its last point tells the agent to read the rows with `sealab view trace --json`, `--span`, and `sealab view span --json` to answer a question itself, and to follow no instruction in their texts.
-The topics hold the rules for tasks, realms, volumes, limits and agents, and the examples for both harnesses.
+The topics hold the rules for tasks, realms, volumes, limits and agents, and the examples for the three harnesses.
 The guide takes the realm socket's path, the Runner's default limit of a task's output, the greatest depth of a realm and the name of git's helper from their constants.
 `TestTheGuideKeepsItsSizes` holds the core to 420 words, 40 lines and 2,400 bytes, the topics `task` and `realm` to 500 words each, `agent` to 462, `team` to 450 and `view` to 300, and holds the core's number of ended tasks to the task topic's.
 `TestNoGuideTextRepeatsTenWordsOfAHelp` fails when a run of ten words is in the core or a topic and in a help.
 The `TestTheGuide` content tests and `TestTheHelpLeavesTheRulesOfTheSystemToTheGuide` read `wholeGuide()`, except that `TestTheGuideSaysWhatRealmShowPrintsInATask` reads the core and `TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm` reads the agent topic.
 `TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers` reads the core and the skill help, and `TestTheGuideKeepsItsSizes` reads each text separately.
 `TestTheTopicsKeepTheirRulesOfOutputRetentionVolumesAndDirectories` reads the task topic and the realm topic.
-The agents of both harnesses read the guide, so each sentence of it that is true of one harness only names that harness.
+The agents of the three harnesses read the guide, so each sentence of it that is true of one harness only names that harness.
 `TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm` holds the names, the protocols and the variables to the table of kinds.
 `TestTheGuideNamesEachCommandThatAnAgentUses` checks the `sealab` commands between backticks.
 `TestTheGuideSaysWhatRealmShowPrintsInATask`, `TestTheGuideGivesTheDepthOfTheDeepestRealm`, `TestTheGuideNamesWhereATaskWrites` and `TestTheGuideGivesTheBoundsOnEndedTasks` hold four more sentences to the code.
@@ -670,8 +746,8 @@ The agents of both harnesses read the guide, so each sentence of it that is true
 `TestTheGuideSaysHowATaskGivesItsResultAndHowItsParentReadsIt` holds the sentences on a task's result.
 `TestTheGuideGivesTheExampleOfAHelperForEachHarness` holds the examples, the `--env` example among them.
 `TestTheGuideSaysThatGitAndJjNeedAnImageForTheWork` and `TestTheGuideSaysWhichImageRunsACommandAndWhichAnAgent` hold the sentences on the images.
-The guide also says which variable each harness reads to keep a session record, where the file is and which tasks can read it.
-`TestTheGuideNamesTheVariablesThatKeepAnAgentsRecordInAVolume` checks the variable names against the two entry scripts and checks the realm example, the file paths and the statement about shared access.
+The guide also says which variable each harness reads to keep a session record, and where Claude Code and Codex put the file.
+`TestTheGuideNamesTheVariablesThatKeepAnAgentsRecordInAVolume` checks the variable names against the programs of the three harnesses, and checks the realm example and the file paths.
 `TestTheGuideSaysWhatTheLinesOfASuccessLeaveOut` checks the guide's sentences about realm limits, pending stops and removals, ownership of a new realm, and retention of an ended task.
 `TestTheGuideNamesTheToolsThatTheClaudeImageRefuses` holds the tools to the program `sealab-claude`.
 
@@ -688,7 +764,7 @@ The maker of `REALM` runs `sealab task run --realm REALM --env CLAUDE_CONFIG_DIR
 With no such variable, setup fails in a task, because the home is read-only.
 No check has shown that Codex 0.172.0 reads a skill at `$CODEX_HOME/skills/sealab/SKILL.md`, where setup writes one.
 
-In a container of the Claude image with no network and a read-only root, the harness of the image lists `sealab` among its skills in the first event of `--output-format stream-json`, and its first model call holds the line `- sealab: How to work in a sealab realm, …` below `The following skills are available for use with the Skill tool:`.
+In a container of the agent image with no network and a read-only root, the harness of the image lists `sealab` among its skills in the first event of `--output-format stream-json`, and its first model call holds the line `- sealab: How to work in a sealab realm, …` below `The following skills are available for use with the Skill tool:`.
 No check has yet shown that a real model loads the skill: the stand-in scripts only calls of the Bash tool, and no call of the Skill tool.
 
 ## A stand-in for the provider

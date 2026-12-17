@@ -37,7 +37,7 @@ Act 6 checks that the refusal names the missing service.
 Where the demo shows a message to the person who watches, it prints the message, and the check reads the exit status and the `code`.
 The demo also reads `host_service` from the Linker's `call` record to identify the host service that served the call.
 
-Every call of the demo that reaches the provider goes through the proxy: a task of the Claude image, with the agent's task as its one argument.
+Every call of the demo that reaches the provider goes through the proxy: a task of the tag `claude`, with the agent's task as its one argument.
 A call by hand, with `sealab service call` or `curl`, sends no header `anthropic-version`, and the provider refuses it, so the demo calls by hand only where the Linker answers by itself: a name that the realm does not hold, and a service that is down.
 
 ## What each act shows
@@ -80,7 +80,7 @@ A call by hand, with `sealab service call` or `curl`, sends no header `anthropic
    `demo` holds neither `demo.main` nor `sealab.realm`, so a realm below it cannot bind either.
    The operator binds `sealab.realm` into `demo`, and a task of `demo` makes the realm `nest` and ends; `demo/nest` stays.
 8. **An agent works as a task.**
-   The Claude image runs as a task of `demo`, with the stand-in as its model, and runs a helper of its own with `sealab task run`.
+   The tag `claude` runs as a task of `demo`, with the stand-in as its model, and runs a helper of its own with `sealab task run`.
    While the helper runs, the operator looks into the agent's container: `ANTHROPIC_API_KEY` is the placeholder in each process that has it, and no key is in the environment or the arguments of any process, or in `podman inspect`.
    A second task of `demo` sees neither the agent nor its helper, and only the tasks of `demo/helper`.
    The agent ends with status 0, and its helper stays below it, ended; every model call carried the key of `demo.team`.
@@ -109,7 +109,7 @@ The script's last screen says what the demo does not prove.
 The file must have mode 0600 or 0400, in a directory of mode 0700 or 0500, and `NAME` must be the name of a service and not `demo.main` or `demo.team`.
 Both services then name that secret and call the provider, with no stand-in, and the demo makes no secret.
 `KEY_KIND` is the setting `--kind` of `sealab-svc-anthropic`, the program of each service: `auto`, the default, reads the kind from the prefix `sk-ant-api` or `sk-ant-oat`; `key` is an API key; `token` is a token of `claude setup-token`.
-Each agent has the Claude image's default model, `claude-sonnet-5-5`.
+Each agent has the default model of Claude Code in the agent image, `claude-sonnet-5-5`.
 The checks that read the stand-in's record print `skip`, and act 6 tries `https://api.anthropic.com/` from inside a container, with no check that the host itself reaches that address.
 A check that depends on what the model does says `[depends on the model]`: a real model can fail it.
 The script never prints a key, never copies a key file, and puts no key into an argument or a variable: to search for a key, it gives the key file to `grep -F -f` and prints a count.

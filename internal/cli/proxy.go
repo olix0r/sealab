@@ -54,8 +54,8 @@ have the kind's protocol. For each kind:
                line, except when the realm holds no default name, and COMMAND
                runs either way.
 
-The entry point of the Claude image requires anthropic, and that of the Codex
-image requires openai, always. When the realm socket gives no answer and no
+The entry point of the agent image, sealab-agent, requires the kind of its
+harness, always: anthropic for claude, openai for codex and antigravity for agy. When the realm socket gives no answer and no
 kind is required, no kind is served, and COMMAND runs. An address that another
 proxy of the container serves already, for the same kind and the same name of
 the realm, is left as it is: that proxy serves it, and this proxy removes

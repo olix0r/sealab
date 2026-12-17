@@ -400,6 +400,8 @@ func TestTheTaskHelpSaysEachStreamAndTheCut(t *testing.T) {
 		{taskRunHelp, "its output and log come to standard output and standard error as the task writes them"},
 		{taskRunHelp, "When the task did not exit 0, its end line comes last on standard error."},
 		{taskRunHelp, "--json goes with --detach alone."},
+		{taskRunHelp, "runs: a command, an agent's task, or HARNESS and TASK for the image agent."},
+		{taskRunHelp, "sealab task run agent -- agy 'Fix the test'"},
 		{taskShowHelp, "and byte counts for standard output. It prints the image"},
 		{taskOutputHelp, "prints the task's standard output to standard output, and the end of its standard error, the last lines from the host's journal, to standard error"},
 		{taskOutputHelp, `reports the cut on standard error and exits 1, with or without --follow or --json.`},

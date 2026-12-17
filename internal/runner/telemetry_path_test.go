@@ -34,7 +34,7 @@ import (
 // harness needs a model, and the test holds none, so it runs only when its
 // caller names all three:
 //
-//   - telemetryImage: a Claude image whose proxy is of this tree, so that it
+//   - telemetryImage: the tag claude, whose proxy is of this tree, so that it
 //     serves the address of OTLP.
 //   - upstreamSocket: the socket of an inference service of the protocol
 //     anthropic.com/messages/v1, the service's own. A Linker's socket does

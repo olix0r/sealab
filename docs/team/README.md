@@ -25,7 +25,7 @@ A line "Its start is BRANCH." makes the worker repair the work of that branch.
 A driver runs in a realm that holds:
 
 - the services `git`, `anthropic`, `sealab.realm` and `sealab.task`;
-- the images `claude`, `work` and `base`;
+- the images `claude`, `work` and `base`, where `claude` is the tag of the agent image that starts Claude Code (`docs/reference/agents.md`, "The agent image");
 - the volumes `src`, for the repository, the workspaces and the Go cache, and `trace`, which is the realm's own directory of the records, and the variable `GOCACHE=/vol/src/gocache`;
 - the volume `gomod`, read-only, which holds the Go modules that the operator filled, and the four variables that lead `go` to it (`docs/reference/agents.md`, "Go modules for a realm").
 

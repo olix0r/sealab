@@ -41,12 +41,14 @@ The directory of the host's services is empty, so the root holds `sealab.realm`,
 ### An agent with a model
 
 An agent needs an inference service on the host and an image that holds its harness.
-These commands stand on the core's, and the build of the Claude image fetches Claude Code from the network:
+These commands stand on the core's, and the build of the agent image fetches the harnesses from the network.
+The build needs the sha256 of the Codex package, whichever harness you run (see "The images"):
 
 ```
 CGO_ENABLED=0 go build -o bin/sealab-svc-anthropic ./cmd/sealab-svc-anthropic
 podman build -t localhost/sealab-svc-anthropic:dev -f images/svc-anthropic/Containerfile bin
-podman build -t localhost/sealab-claude:dev -f images/claude/Containerfile images/claude
+podman build --target claude -t localhost/sealab-claude:dev \
+  --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
 
 sh demo/place-key.sh ~/.config/sealab/secrets/anthropic/key     # paste the key, then Enter
 bin/sealab host unit anthropic --image localhost/sealab-svc-anthropic:dev \
@@ -71,7 +73,7 @@ The name of the secret's directory need not be the name of the service.
 ### The other services
 
 Build only the services that you want.
-Each one is a binary and an image, and its own document says how to start it; the steps that start `sealab-svc-antigravity` come with the image of `agy`.
+Each one is a binary and an image, and its own document says how to start it; the steps that start `sealab-svc-antigravity` and renew its login are in `docs/reference/inference.md`, "The Antigravity service".
 
 ```
 CGO_ENABLED=0 go build -o bin/sealab-svc-openai ./cmd/sealab-svc-openai
@@ -91,19 +93,38 @@ The telemetry service and the label service build in another way, with cgo and a
 ### The images
 
 The base image is a build from the same binary (see `docs/reference/agents.md`, "The images").
-Its stage `lower` is the base image without the binary, and the Claude image, the Codex image and the image for the work stand on it, as `localhost/sealab-base-lower:dev`.
+Its stage `lower` is the base image without the binary, and the agent image and the image for the work stand on it, as `localhost/sealab-base-lower:dev`.
 
 Each task image copies `sealab` above its packages and tools.
-Only the two Claude images add a layer above it, for the skill.
+Only the agent image adds a layer above it, for the skill.
 `localhost/sealab:dev` and the base image take `sealab` from `bin`, and each other task image copies it from the base image.
 The layers below the binary change seldom.
-A build after a change of sealab's code alone makes one new layer of the binary's size in each image, and one of the skill, about 5 kB, in each Claude image.
-It keeps the packages, Go and the harnesses (Claude Code and the Codex CLI): on one host, such a build made about 90 MB of new layers for the six images.
+A build after a change of sealab's code alone makes one new layer of the binary's size in each image, and one of the skill, about 5 kB, in the agent image.
+It keeps the packages, Go and the harnesses (Claude Code, the Codex CLI and the Antigravity CLI).
+On one host, a build of the earlier images, one for each of two harnesses, made about 90 MB of new layers for six images.
+Nobody has measured the agent image.
 The module `sealab` for Python is in the stage `lower`, so a change of `images/base/sealab.py` makes anew each layer of each image that stands on that stage.
 A change of a layer makes anew each layer that stands on it, so an image built on `localhost/sealab-base:dev` or on `localhost/sealab-work:dev` makes all of its own layers anew at each change of the code.
 
-The Claude image is layers on the stage `lower` of the base image, with the binary of the base image, so it needs both builds of the core (see `docs/reference/agents.md`, "The images").
-"An agent with a model" gives its command, whose build context, `images/claude`, holds the program that starts the harness.
+The agent image is layers on the stage `lower` of the base image, with the binary of the base image, so it needs both builds of the core (see `docs/reference/agents.md`, "The agent image").
+Its build context is `images/agent`, which holds the programs that start the harnesses.
+The sha256 of the release package of the Codex CLI is a build argument with no default: the build stops without it, for every tag.
+The sum is in the release's asset list on GitHub, under the tag `rust-v0.172.0`, for the asset `codex-package-x86_64-unknown-linux-musl.tar.zst`.
+For an arm64 host, give `CODEX_SHA256_ARM64`, the sha256 of `codex-package-aarch64-unknown-linux-musl.tar.zst`.
+
+```
+podman build -t localhost/sealab-agent:dev \
+  --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
+for h in claude codex agy; do
+  podman build --target $h -t localhost/sealab-$h:dev \
+    --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
+done
+```
+
+The tags `claude`, `codex` and `agy` change the entry point alone, so the three builds after the first make no layer.
+`sealab task run claude -- 'TASK'` runs a tag, and `sealab task run agent -- agy 'TASK'` runs the image.
+The release of `agy` is pinned in the Containerfile, by version and sha512.
+Nobody has built the agent image, because a task has no network: only a host can check the build, the three tags and the arm64 build.
 
 The image for the work is a build, on the stage `lower` of the base image (see `docs/reference/agents.md`, "The image for the work").
 `demo/ectoslavia.sh` needs it, with the base image.
@@ -131,33 +152,19 @@ With the same files at the same paths, a build with a context made anew kept the
 The stage `lower` holds all of the image but the binary, and the image's top layer copies the `sealab` of the base image.
 Build it again after each build of the base image, and after a change of `go.mod`.
 
-The image of an agent that works on sealab is a build: the layers of the Claude image on the stage `lower` of the image for the work.
+The image of an agent that works on sealab is a build of `images/agent` on the stage `lower` of the image for the work, with the same tags under the name `sealab-work-`:
 
 ```
-podman build --build-arg BASE=localhost/sealab-work-lower:dev -t localhost/sealab-work-claude:dev -f images/claude/Containerfile images/claude
+podman build --build-arg BASE=localhost/sealab-work-lower:dev -t localhost/sealab-work-agent:dev \
+  --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
+for h in claude codex agy; do
+  podman build --build-arg BASE=localhost/sealab-work-lower:dev --target $h -t localhost/sealab-work-$h:dev \
+    --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
+done
 ```
 
-The Codex image is a build, layers on the stage `lower` of the base image, with the binary of the base image (see `docs/reference/agents.md`, "The Codex image").
-Its build context is `images/codex`.
-The sha256 of the release package of the Codex CLI is a build argument with no default: the build stops without it.
-The sum is in the release's asset list on GitHub, under the tag `rust-v0.172.0`, for the asset `codex-package-x86_64-unknown-linux-musl.tar.zst`.
-
-```
-podman build -t localhost/sealab-codex:dev -f images/codex/Containerfile \
-  --build-arg CODEX_SHA256_AMD64=SHA256 images/codex
-```
-
-For an arm64 host, give `CODEX_SHA256_ARM64`, the sha256 of `codex-package-aarch64-unknown-linux-musl.tar.zst`.
-A host built this image from this build file, and the real Codex CLI ran in it with a stand-in for the realm.
-A host ran a Codex agent of this image as a task in a realm, through `sealab-proxy` and the OpenAI service with an account login, against the provider's account backend: three calls, each answered 200 (see `docs/reference/inference.md`, "An account login").
-Nobody has built it for arm64.
-
-The image of a Codex agent that works on sealab is the layers of `images/codex` built with `--build-arg BASE=localhost/sealab-work-lower:dev`, named `localhost/sealab-work-codex:dev`, as for the Claude layers:
-
-```
-podman build --build-arg BASE=localhost/sealab-work-lower:dev -t localhost/sealab-work-codex:dev -f images/codex/Containerfile \
-  --build-arg CODEX_SHA256_AMD64=SHA256 images/codex
-```
+A host built an earlier image of Codex from a build file of its own, and the real Codex CLI ran in it with a stand-in for the realm.
+A host ran a Codex agent of that build as a task in a realm, through `sealab-proxy` and the OpenAI service with an account login, against the provider's account backend: three calls, each answered 200 (see `docs/reference/inference.md`, "An account login").
 
 Build each image again after the build that it stands on, and after each build of the base image, whose binary it holds.
 

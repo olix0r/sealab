@@ -469,7 +469,7 @@ The two are two lanes of one pipeline, with two promises.
 | Size, with content | The body of each call repeats the conversation: it grows with the square of the session's length. | It grows with the session's length. |
 
 - **The record lane keeps every session.**
-  A realm's maker sets the harness's directory into a volume (`docs/reference/agents.md`, "The Claude image").
+  A realm's maker sets the harness's directory into a volume (`docs/reference/agents.md`, "Claude Code").
   Nothing between the harness and the disk can drop a line.
 - **The telemetry lane finds a session.**
   Every exported record of Claude Code carries `session.id`, which is the name of the session's file.

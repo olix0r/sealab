@@ -763,7 +763,7 @@ const (
 var followEvery = 2 * time.Second
 
 // lineCut is the runes that a line keeps when standard output is no terminal:
-// the bound of a line that the Claude image writes.
+// the bound of a line that the programs of the harnesses write.
 const lineCut = 200
 
 // timeCell is the time of a task as a cell: how long it has run, or ran.

@@ -376,7 +376,8 @@ No call has reached the provider.
 `agy` 1.5.31 ran a whole turn with a tool call through the proxy and the service, with made-up tokens, a stand-in of the realm socket and a stand-in of the provider.
 With a stale login it ended at once with status 1, and its error held the service's message.
 Nobody has seen which models a plan gives.
-An image, a launcher and the steps of a login come with the image of `agy`, and this section gives none.
+The steps of a login, the unit that renews it and its timer are at the end of this section.
+Nobody has run them on a host.
 
 - The command is `sealab-svc-antigravity --name SERVICE --socket PATH --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
   It has no `--kind`: the login is the one kind of credential, and the service holds no API key.
@@ -430,6 +431,61 @@ An image, a launcher and the steps of a login come with the image of `agy`, and 
 - The service reads no body, so it does not stop a tool of the provider's own that a body asks for, such as a search of the web.
 
 The kind `antigravity` of the proxy serves the five paths at `127.0.0.1:11812` (see `docs/reference/agents.md`, "The proxy").
+
+##### The steps of a login of the service's own
+
+The program `sealab-agy-login` of the agent image (see `docs/reference/agents.md`, "The agent image") makes the login and renews it.
+It runs `agy` with a private home, and writes the login into the directory of the secret as a new file of mode 0600 and a rename, so that the service never reads a part.
+The directory holds the login and nothing else.
+
+1. Make a directory of mode 0700 at an absolute path, `~/.config/sealab/secrets/main.antigravity`: `mkdir -p -m 0700 DIR`.
+2. Build the agent image (see `docs/reference/install.md`, "Install").
+3. Log in with the image, with the directory writable at `/run/sealab/secret`.
+   The root of the container is the owner of the directory, so the container runs as user 0:
+   ```
+   podman run --rm -it --pull=never --user 0:0 --read-only --tmpfs /tmp --tmpfs /var/tmp \
+     --entrypoint /usr/local/bin/sealab-agy-login \
+     -v ~/.config/sealab/secrets/main.antigravity:/run/sealab/secret localhost/sealab-agent:dev
+   ```
+   The program runs `agy login --no-browser` on your terminal, and then puts the login at `DIR/antigravity-oauth-token`.
+4. Print the unit with the directory mounted read-only:
+   ```
+   bin/sealab host unit main.antigravity --image localhost/sealab-svc-antigravity:dev \
+     --secret ~/.config/sealab/secrets/main.antigravity --network \
+     -- --key /run/sealab/secret/antigravity-oauth-token \
+     > ~/.config/containers/systemd/sealab-svc-main.antigravity.container
+   ```
+5. Make systemd read the unit, and start it:
+   ```
+   systemctl --user daemon-reload
+   systemctl --user start sealab-svc-main.antigravity.service
+   ```
+
+##### The renewal
+
+`agy models` renews a login whose token ends within 4 minutes, and makes no model call.
+`sealab-agy-login --renew` does nothing for a login that ends in more than 230 seconds, and otherwise runs `agy models` with a copy of the login in a private home.
+When the copy has a later expiry, the program puts it in place of the login.
+Under `--renew` nothing of `agy` reaches the output, because it holds a token or the address of a person.
+A login that a person made while the renewal ran stays.
+A login that does not renew gets one line, which says that the next run tries again, and that a login that keeps failing needs a new one, by step 3 above.
+
+The unit `units/sealab-agy-login.container` runs `sealab-agy-login --renew` once and exits, in the image `localhost/sealab-agent:dev`, with the secret's directory writable at `/run/sealab/secret`.
+Its root is read-only, it has a tmpfs at `/tmp` and `/var/tmp`, no capability and no new privilege, it pulls no image, and its network is podman's default, because the program speaks to Google itself.
+The image sets `CLOUD_CODE_URL` for a task, and `sealab-agy-login` unsets it before it runs `agy`, so that `agy` speaks to Google and not to the address of the proxy.
+The timer `units/sealab-agy-login.timer` starts it 2 minutes after the boot and every 2 minutes after each start, with `AccuracySec=1s`, so that the margin of 230 seconds in the program holds.
+The unit's example of the secret's directory is that of `main.antigravity`: change the `Volume=` line for another name.
+To install them:
+
+```
+cp units/sealab-agy-login.container ~/.config/containers/systemd/
+cp units/sealab-agy-login.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now sealab-agy-login.timer
+```
+
+`TestARenewalRenewsALoginThatEndsWithinTheMargin`, `TestARenewalThatFailsSaysWhatToDoAndKeepsTheOldLogin` and their neighbors in `agy_login_test.go` run the program with a stand-in `agy`.
+`TestTheLoginUnitRunsTheRenewalOnceInAClosedContainer` and `TestTheLoginTimerStartsTheUnitEveryTwoMinutes` read the two unit files.
 
 ## The llama service
 
