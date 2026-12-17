@@ -1,5 +1,5 @@
 // Package antigravity is the Antigravity CLI's backend as a provider of the
-// inference service: the four calls that agy makes of Google's Cloud Code
+// inference service: the five calls that agy makes of Google's Cloud Code
 // endpoint, with the access token of a login of a consumer account. Package
 // inference holds the rest of the service, and the command
 // sealab-svc-antigravity serves it.
@@ -29,6 +29,7 @@ const (
 	LoadCodeAssist        = "LoadCodeAssist"
 	FetchAvailableModels  = "FetchAvailableModels"
 	FetchAdminControls    = "FetchAdminControls"
+	FetchUserInfo         = "FetchUserInfo"
 	StreamGenerateContent = "StreamGenerateContent"
 )
 
@@ -85,6 +86,11 @@ const (
 		noQueryProse + common + "The service states no count for this call."
 	fetchAdminControlsProse = "Passes one call of the provider's fetchAdminControls, which agy makes to learn the controls of the account's administrator. " +
 		noQueryProse + common + "The service states no count for this call."
+	fetchUserInfoProse = "Passes one call of the provider's fetchUserInfo, which agy makes for a check of the account, and sends with the body {\"project\":\"NAME\"}. " +
+		"The service serves the call because a refusal of it ended the turn of agy with \"Eligibility check failed\": in offline runs of agy 1.5.31 and 1.5.32 through the proxy and this service, 14 of 48 runs failed when the call got a 404, and 0 of 48 failed when it got the status 200 and {}. " +
+		"The call passes to the provider, as the other calls do, so that the provider sees what agy sends by itself. " +
+		"A task can read the answer of the provider, which may hold facts of the account. Nobody has seen a real answer. " +
+		noQueryProse + common + "The service states no count for this call."
 	streamGenerateContentProse = "Passes one call of the provider's streamGenerateContent, the call of the model. " +
 		"The call has exactly the query alt=sse: a call with another query, or none, gets 400. " +
 		"The answer is a stream of server-sent events that passes as the provider sends it, and each event states the usage so far. " + common +
@@ -120,6 +126,7 @@ func Provider(now func() time.Time) inference.Provider {
 			call(LoadCodeAssist, "/v1internal:loadCodeAssist", loadCodeAssistProse, inference.NoQuery, 0),
 			call(FetchAvailableModels, "/v1internal:fetchAvailableModels", fetchAvailableModelsProse, inference.NoQuery, 0),
 			call(FetchAdminControls, "/v1internal:fetchAdminControls", fetchAdminControlsProse, inference.NoQuery, 0),
+			call(FetchUserInfo, "/v1internal:fetchUserInfo", fetchUserInfoProse, inference.NoQuery, 0),
 			call(StreamGenerateContent, "/v1internal:streamGenerateContent", streamGenerateContentProse,
 				func(raw string) bool { return raw == "alt=sse" }, inference.CountGemini),
 		},

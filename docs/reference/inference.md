@@ -381,13 +381,14 @@ An image, a launcher and the steps of a login come with the image of `agy`, and 
 - The command is `sealab-svc-antigravity --name SERVICE --socket PATH --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
   It has no `--kind`: the login is the one kind of credential, and the service holds no API key.
   `--key` names the login file that `agy` writes.
-- The service states `google.com/antigravity/v1`, and has four endpoints, each to its own path of the provider, `https://daily-cloudcode-pa.googleapis.com`, the one origin of the service:
+- The service states `google.com/antigravity/v1`, and has five endpoints, each to its own path of the provider, `https://daily-cloudcode-pa.googleapis.com`, the one origin of the service:
 
   | Endpoint | Path of the provider | Query |
   | --- | --- | --- |
   | `LoadCodeAssist` | `/v1internal:loadCodeAssist` | none |
   | `FetchAvailableModels` | `/v1internal:fetchAvailableModels` | none |
   | `FetchAdminControls` | `/v1internal:fetchAdminControls` | none |
+  | `FetchUserInfo` | `/v1internal:fetchUserInfo` | none |
   | `StreamGenerateContent` | `/v1internal:streamGenerateContent` | exactly `alt=sse` |
 
   The body and the answer are the provider's, and the service reads no body.
@@ -418,11 +419,17 @@ An image, a launcher and the steps of a login come with the image of `agy`, and 
 
   The proxy's own errors have the same form, with `NOT_FOUND` for its 404.
 - The service reads the count of tokens in the Gemini form, for `StreamGenerateContent` alone (see "The count of tokens").
-  The other three calls state no count, and their line says so with the fixed text of an unknown form.
+  The other four calls state no count, and their line says so with the fixed text of an unknown form.
 - The record is as for an account login: the line names `credential=account`, takes no request id from the provider, and holds no token, no part of one, no address of a person and no member of the login.
+- `FetchUserInfo` is the call that `agy` makes for a check of the account, with the body `{"project":"NAME"}`.
+  The service serves it, because a refusal of it ended the turn of `agy` with "Eligibility check failed".
+  Offline, with `agy` 1.5.31 and 1.5.32 through the proxy and the service, 14 of 48 runs failed when the proxy answered the call with a 404, and 0 of 48 failed when a trial proxy answered it with the status 200 and `{}`.
+  The call passes to the provider, as the other calls do, so that the provider sees what `agy` sends by itself.
+  A task can read the answer of the provider, which may hold facts of the account.
+  Nobody has seen a real answer.
 - The service reads no body, so it does not stop a tool of the provider's own that a body asks for, such as a search of the web.
 
-The kind `antigravity` of the proxy serves the four paths at `127.0.0.1:11812` (see `docs/reference/agents.md`, "The proxy").
+The kind `antigravity` of the proxy serves the five paths at `127.0.0.1:11812` (see `docs/reference/agents.md`, "The proxy").
 
 ## The llama service
 

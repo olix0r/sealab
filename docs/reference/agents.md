@@ -531,7 +531,7 @@ The table has three kinds:
 | --- | --- | --- | --- | --- | --- |
 | `anthropic` | `anthropic.com/messages/v1` | `/v1/messages`, `Messages` | `anthropic` | `SEALAB_PROXY_ANTHROPIC_SERVICE` | the unix socket `/tmp/sealab-proxy/anthropic.sock` |
 | `openai` | `openai.com/responses/v1` | `/v1/responses`, `Responses` | `openai` | `SEALAB_PROXY_OPENAI_SERVICE` | the port `127.0.0.1:11811` |
-| `antigravity` | `google.com/antigravity/v1` | `/v1internal:loadCodeAssist`, `LoadCodeAssist`; `/v1internal:fetchAvailableModels`, `FetchAvailableModels`; `/v1internal:fetchAdminControls`, `FetchAdminControls`; `/v1internal:streamGenerateContent`, `StreamGenerateContent` | `antigravity` | `SEALAB_PROXY_ANTIGRAVITY_SERVICE` | the port `127.0.0.1:11812` |
+| `antigravity` | `google.com/antigravity/v1` | `/v1internal:loadCodeAssist`, `LoadCodeAssist`; `/v1internal:fetchAvailableModels`, `FetchAvailableModels`; `/v1internal:fetchAdminControls`, `FetchAdminControls`; `/v1internal:fetchUserInfo`, `FetchUserInfo`; `/v1internal:streamGenerateContent`, `StreamGenerateContent` | `antigravity` | `SEALAB_PROXY_ANTIGRAVITY_SERVICE` | the port `127.0.0.1:11812` |
 
 The service of the protocol `openai.com/responses/v1` is `sealab-svc-openai` (see `docs/reference/inference.md`, "The OpenAI service").
 The entry of the kind `openai` holds its strings, and `internal/proxy` imports no package of that service.
@@ -578,7 +578,9 @@ A kind whose client sends no warm-up has none.
    A listen that fails follows the rule of the selection: for a kind that is required or whose variable is set it is an error before the command starts, and for another kind one line on standard error names the address, and the command runs.
 4. It maps `POST /v1/messages?<query>` on the address of `anthropic` to `POST /NAME/Messages?<query>` on the realm socket, which it finds as the command line does (a nonempty `SEALAB_SOCKET`, else `/run/sealab/sealab.sock` when it exists, else the host's socket below `XDG_RUNTIME_DIR`), where `NAME` is the realm's name.
    It maps `POST /v1/responses?<query>` on the address of `openai` to `POST /NAME/Responses?<query>` in the same way.
-   It maps `POST /v1internal:loadCodeAssist`, `/v1internal:fetchAvailableModels`, `/v1internal:fetchAdminControls` and `/v1internal:streamGenerateContent`, each with its query, on the address of `antigravity` to `POST /NAME/LoadCodeAssist`, `/NAME/FetchAvailableModels`, `/NAME/FetchAdminControls` and `/NAME/StreamGenerateContent` in the same way.
+   It maps `POST /v1internal:loadCodeAssist`, `/v1internal:fetchAvailableModels`, `/v1internal:fetchAdminControls`, `/v1internal:fetchUserInfo` and `/v1internal:streamGenerateContent`, each with its query, on the address of `antigravity` to `POST /NAME/LoadCodeAssist`, `/NAME/FetchAvailableModels`, `/NAME/FetchAdminControls`, `/NAME/FetchUserInfo` and `/NAME/StreamGenerateContent` in the same way.
+   The proxy serves `FetchUserInfo`, the check of the account that `agy` makes, because a 404 of it ended the turn of `agy` with "Eligibility check failed" in 14 of 48 offline runs of `agy` 1.5.31 and 1.5.32, and a status 200 with `{}` in 0 of 48.
+   The call passes to the provider, so a task can read the provider's answer, which may hold facts of the account, and nobody has seen a real answer.
    The proxy passes the query as it is, and the service decides which query an endpoint takes.
    The body and the answer pass as they arrive, through the Linker's own relay, which holds at most 32 KiB of either.
    The end-to-end headers pass both ways.

@@ -136,12 +136,13 @@ func startProvider(t *testing.T, upstream string, maxCalls int, provider inferen
 	return &instance{key: key, socket: servicetest.Listen(t, service.Handler(s.Services()...)), log: log, svc: s}
 }
 
-// the four endpoints, with the path that the provider has for each, and the
+// the five endpoints, with the path that the provider has for each, and the
 // query that its call has.
 var endpoints = []struct{ name, path, query string }{
 	{"LoadCodeAssist", "/v1internal:loadCodeAssist", ""},
 	{"FetchAvailableModels", "/v1internal:fetchAvailableModels", ""},
 	{"FetchAdminControls", "/v1internal:fetchAdminControls", ""},
+	{"FetchUserInfo", "/v1internal:fetchUserInfo", ""},
 	{"StreamGenerateContent", "/v1internal:streamGenerateContent", "?alt=sse"},
 }
 
@@ -301,9 +302,11 @@ func TestOnlyTheStreamTakesAQueryAndOnlyAltSse(t *testing.T) {
 		{"LoadCodeAssist", "?", false},
 		{"FetchAvailableModels", "?access_token=t", false},
 		{"FetchAdminControls", "?x=1", false},
+		{"FetchUserInfo", "?x=1", false},
 		{"LoadCodeAssist", "", true},
 		{"FetchAvailableModels", "", true},
 		{"FetchAdminControls", "", true},
+		{"FetchUserInfo", "", true},
 	} {
 		before := len(got())
 		resp := in.callURL(t, context.Background(), "http://sealab/main.antigravity/"+c.endpoint+c.query, agyHeaders(), "{}")
@@ -693,11 +696,11 @@ func TestTheStreamStatesItsCountInTheTrailerAndOnTheLine(t *testing.T) {
 	}
 }
 
-func TestTheOtherThreeCallsStateNoCountAndTheLineSaysWhy(t *testing.T) {
+func TestTheOtherFourCallsStateNoCountAndTheLineSaysWhy(t *testing.T) {
 	// The answers hold a usage, which is no count of a model call.
 	srv := answerWith(t, "application/json", `{"response":{"usageMetadata":{"promptTokenCount":1},"modelVersion":"m"}}`)
 	in := start(t, srv.URL, loginFile(testToken, time.Hour))
-	for _, name := range []string{"LoadCodeAssist", "FetchAvailableModels", "FetchAdminControls"} {
+	for _, name := range []string{"LoadCodeAssist", "FetchAvailableModels", "FetchAdminControls", "FetchUserInfo"} {
 		resp := in.call(t, name, agyHeaders(), "{}")
 		io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
@@ -705,9 +708,9 @@ func TestTheOtherThreeCallsStateNoCountAndTheLineSaysWhy(t *testing.T) {
 			t.Errorf("%s: the trailer holds %v, %v", name, facts, err)
 		}
 	}
-	waitFor(t, func() bool { return strings.Count(in.log.String(), "msg=call") == 3 })
+	waitFor(t, func() bool { return strings.Count(in.log.String(), "msg=call") == 4 })
 	log := in.log.String()
-	if n := strings.Count(log, `no_count="the answer has no count in a form that the service knows"`); n != 3 || strings.Contains(log, "gen_ai") {
+	if n := strings.Count(log, `no_count="the answer has no count in a form that the service knows"`); n != 4 || strings.Contains(log, "gen_ai") {
 		t.Errorf("%d lines have the fixed text, or a line states a count: %s", n, log)
 	}
 }
@@ -775,10 +778,10 @@ func TestAnErrorOfTheProviderPassesWithItsStatusAndItsBody(t *testing.T) {
 	}
 }
 
-func TestTheDescriptionStatesTheProtocolAndTheFourEndpoints(t *testing.T) {
+func TestTheDescriptionStatesTheProtocolAndTheFiveEndpoints(t *testing.T) {
 	in := start(t, "http://127.0.0.1:1", loginFile(testToken, time.Hour))
 	d := servicetest.Check(t, service.Handler(in.svc.Services()...), "main.antigravity")
-	if d.Protocol != "google.com/antigravity/v1" || len(d.Endpoints) != 4 {
+	if d.Protocol != "google.com/antigravity/v1" || len(d.Endpoints) != 5 {
 		t.Fatalf("the description is %+v", d)
 	}
 	var names []string
@@ -791,6 +794,16 @@ func TestTheDescriptionStatesTheProtocolAndTheFourEndpoints(t *testing.T) {
 		if names[i] != e.name {
 			t.Errorf("the endpoints are %v, want the names of %v in order", names, endpoints)
 			break
+		}
+	}
+	for _, e := range d.Endpoints {
+		if e.Name != "FetchUserInfo" {
+			continue
+		}
+		for _, want := range []string{"14 of 48", "0 of 48", "Eligibility check failed", "facts of the account", "Nobody has seen"} {
+			if !strings.Contains(e.Description, want) {
+				t.Errorf("the description of FetchUserInfo lacks %q", want)
+			}
 		}
 	}
 	for _, want := range []string{"alt=sse", "takes no query", "401", "stale", "sealab's own error form"} {
@@ -822,7 +835,7 @@ func TestTheProviderIsTheOneOriginAndHasTheLoginAsItsOnlyCredential(t *testing.T
 	for _, e := range p.Endpoints {
 		paths = append(paths, e.Path)
 	}
-	want := []string{"/v1internal:loadCodeAssist", "/v1internal:fetchAvailableModels", "/v1internal:fetchAdminControls", "/v1internal:streamGenerateContent"}
+	want := []string{"/v1internal:loadCodeAssist", "/v1internal:fetchAvailableModels", "/v1internal:fetchAdminControls", "/v1internal:fetchUserInfo", "/v1internal:streamGenerateContent"}
 	if !slices.Equal(paths, want) {
 		t.Errorf("the paths are %v, want %v", paths, want)
 	}
