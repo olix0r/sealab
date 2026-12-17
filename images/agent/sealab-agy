@@ -7,11 +7,14 @@
 # agy writes below $HOME/.gemini and no variable moves that, so the program
 # makes the home. It is AGY_HOME when that is set and not empty, and then the
 # record of the session stays. Otherwise it is a new directory of mode 0700
-# below /var/tmp, which the program removes at its end. The program writes two
-# files in the home. One is the login, with a token that is no key: the
+# below /var/tmp, which the program removes at its end. The program writes
+# three files in the home. One is the login, with a token that is no key: the
 # service holds the credential, and agy only needs a login that has not
-# ended. The other is the agent sealab, which gives the model five tools and no
-# web search, and whose text is the system prompt in place of agy's own. The
+# ended. The login is a unified login, at antigravity-oauth-token-unified,
+# with the empty file antigravity-oauth-token-unified-session beside it, so
+# that agy sends what it sends with a login of today. The third is the agent
+# sealab, which gives the model five tools and no web search, and whose text is
+# the system prompt in place of agy's own. The
 # prompt is that of sealab-claude, word for word.
 #
 # The permissions are off: the bound is the realm. The task comes last, as
@@ -60,8 +63,9 @@ mkfifo "$dir/events" || exit 1
 (
 	umask 077
 	mkdir -p -- "$home/.gemini/antigravity-cli" "$home/.gemini/config/agents" &&
-		printf '%s\n' '{"token":{"access_token":"sealab-placeholder-not-a-key","token_type":"Bearer","expiry":"2099-01-01T00:00:00Z"},"auth_method":"consumer"}' \
-			>"$home/.gemini/antigravity-cli/antigravity-oauth-token" &&
+		printf '%s\n' '{"token":{"access_token":"sealab-placeholder-not-a-key","token_type":"Bearer","expiry":"2099-01-01T00:00:00Z"},"auth_method":"consumer","unified":true}' \
+			>"$home/.gemini/antigravity-cli/antigravity-oauth-token-unified" &&
+		: >"$home/.gemini/antigravity-cli/antigravity-oauth-token-unified-session" &&
 		printf '%s\n' '---' 'name: sealab' 'description: The agent of a task in a sealab realm' \
 			'mainAgent: true' 'subagent: false' \
 			'tools: [read_file, edit_file, write_file, run_command, manage_task]' '---' "$prompt" \

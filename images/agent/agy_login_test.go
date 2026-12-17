@@ -19,23 +19,47 @@ func login(access string, expiry time.Time) string {
 		expiry.UTC().Format(time.RFC3339) + `"},"auth_method":"consumer","id_token_email":"person@example.invalid"}` + "\n"
 }
 
+// unifiedLogin is a login of the unified kind: login with the member unified.
+func unifiedLogin(access string, expiry time.Time) string {
+	l := login(access, expiry)
+	return strings.TrimSuffix(l, "}\n") + `,"unified":true,"tier_display_name":"Free"}` + "\n"
+}
+
 // A stand-in agy for sealab-agy-login. "agy login --no-browser" prints an
 // address, reads a code from standard input, and writes $REC/new as the login.
 // "agy models" records the login that it finds, prints a token, and writes
 // $REC/new as the login unless there is no such file. The stand-in records its
-// arguments and its home.
+// arguments and its home. Like agy 1.5.32, it writes the login of the kind in
+// the file $REC/kind, "unified" or "both" or none for the plain kind, and a
+// unified login is at the name with -unified, with an empty file -session
+// beside it. "both" writes $REC/plain as a plain login too. "agy models" takes
+// a unified login only when the session file is beside it, and otherwise ends
+// with no call, as agy does when it asks for a new login.
 const loginAgy = `echo "$*" >> "$REC/calls"
 printf '%s\n' "$HOME" >> "$REC/homes"
 stat -c %a "$HOME" > "$REC/homemode"
-t="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+d="$HOME/.gemini/antigravity-cli"
+t="$d/antigravity-oauth-token"
+u="$t-unified"
+kind=$(cat "$REC/kind" 2>/dev/null)
 case "$1" in
 login)
 	echo "open https://accounts.example.invalid/auth?code_challenge=secret-address"
 	read -r code; echo "$code" > "$REC/code"
 	[ -f "$REC/fail" ] && exit "$(cat "$REC/fail")"
-	[ -f "$REC/new" ] && { mkdir -p "$(dirname "$t")"; cp "$REC/new" "$t"; }
+	mkdir -p "$d/cache"; echo '{}' > "$d/cache/onboarding.json"
+	case "$kind" in
+	unified) [ -f "$REC/new" ] && { cp "$REC/new" "$u"; : > "$u-session"; } ;;
+	both) cp "$REC/new" "$u"; : > "$u-session"; cp "$REC/plain" "$t" ;;
+	*) [ -f "$REC/new" ] && cp "$REC/new" "$t" ;;
+	esac
 	exit 0 ;;
 models)
+	if [ -f "$u" ]; then
+		stat -c %a "$u-session" > "$REC/sessionmode" 2>/dev/null || exit 0
+		[ -s "$u-session" ] && exit 0
+		t=$u
+	fi
 	[ -f "$t" ] && cp "$t" "$REC/seen"
 	echo "token access-new-secret person@example.invalid" | tee /dev/stderr
 	[ -f "$REC/during" ] && sh -c "$(cat "$REC/during")"
@@ -145,6 +169,25 @@ func TestTheLoginRunsAgyOnTheCallersTerminalAndPutsTheLoginInPlace(t *testing.T)
 	e.homesGone()
 }
 
+// agy 1.5.32 writes a unified login at another name. The program takes it, and
+// takes it before a plain one that is there too.
+func TestTheLoginTakesAUnifiedLoginAndPutsItInPlaceOfTheLogin(t *testing.T) {
+	for _, kind := range []string{"unified", "both"} {
+		e := newLoginEnv(t, loginAgy)
+		fresh := unifiedLogin("access-fresh", now.Add(time.Hour))
+		e.write(filepath.Join(e.rec, "kind"), kind)
+		e.write(filepath.Join(e.rec, "new"), fresh)
+		e.write(filepath.Join(e.rec, "plain"), login("access-plain", now.Add(time.Hour)))
+		e.write(filepath.Join(e.secret, loginName), login("access-old", now.Add(-time.Hour)))
+		r := e.run()
+		if r.status != 0 {
+			t.Fatalf("%s: status %d, stderr %q", kind, r.status, r.stderr)
+		}
+		e.held(fresh)
+		e.homesGone()
+	}
+}
+
 func TestAFailedLoginChangesNothing(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -204,6 +247,43 @@ func TestARenewalRenewsALoginThatEndsWithinTheMargin(t *testing.T) {
 			t.Errorf("%v: bound %q, want 60", left, got)
 		}
 		e.homesGone()
+	}
+}
+
+// A unified login is at the name with -unified in the home, with an empty
+// session file of mode 0600 beside it, and the renewal reads the renewed login
+// from that name. A login that is not unified is at the plain name, and no
+// session file is there.
+func TestARenewalPutsAUnifiedLoginAtTheUnifiedNameWithTheSessionFile(t *testing.T) {
+	e := newLoginEnv(t, loginAgy)
+	old := unifiedLogin("access-old", now.Add(time.Minute))
+	fresh := unifiedLogin("access-fresh", now.Add(time.Hour))
+	e.write(filepath.Join(e.secret, loginName), old)
+	e.write(filepath.Join(e.rec, "kind"), "unified")
+	e.write(filepath.Join(e.rec, "new"), fresh)
+	r := e.run("--renew")
+	if r.status != 0 || r.stdout != "" || r.stderr != "" {
+		t.Errorf("status %d, stdout %q, stderr %q", r.status, r.stdout, r.stderr)
+	}
+	e.held(fresh)
+	if got := readFile(t, e.rec, "seen"); got != old {
+		t.Errorf("agy saw the login %q, want a copy of %q", got, old)
+	}
+	if got := strings.TrimSpace(readFile(t, e.rec, "sessionmode")); got != "600" {
+		t.Errorf("session file mode %q, want 600", got)
+	}
+	e.homesGone()
+}
+
+func TestARenewalPutsAPlainLoginAtThePlainNameWithNoSessionFile(t *testing.T) {
+	e := newLoginEnv(t, loginAgy)
+	e.write(filepath.Join(e.secret, loginName), login("access-old", now.Add(time.Minute)))
+	e.write(filepath.Join(e.rec, "new"), login("access-fresh", now.Add(time.Hour)))
+	if r := e.run("--renew"); r.status != 0 {
+		t.Fatalf("status %d, stderr %q", r.status, r.stderr)
+	}
+	if _, err := os.Stat(filepath.Join(e.rec, "sessionmode")); err == nil {
+		t.Error("agy found a unified login for a plain one")
 	}
 }
 

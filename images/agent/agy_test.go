@@ -49,9 +49,11 @@ const recorder = `for a; do printf '%s\n' "$a"; done > "$REC/args"
 env > "$REC/env"
 printf '%s\n' "$HOME" > "$REC/home"
 stat -c %a "$HOME" > "$REC/homemode"
-t="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+t="$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified"
 cp "$t" "$REC/token"
 stat -c %a "$t" > "$REC/tokenmode"
+stat -c '%a %s' "$t-session" > "$REC/session"
+ls "$HOME/.gemini/antigravity-cli" > "$REC/ls"
 cp "$HOME/.gemini/config/agents/sealab.md" "$REC/agent"
 if read -r line; then echo open > "$REC/stdin"; else echo end > "$REC/stdin"; fi
 `
@@ -181,10 +183,16 @@ func TestTheHomeIsNewPrivateAndRemoved(t *testing.T) {
 	if mode := strings.TrimSpace(readFile(t, rec, "tokenmode")); mode != "600" {
 		t.Errorf("login mode %s, want 600", mode)
 	}
-	jq := exec.Command("jq", "-e", `.token.access_token == "sealab-placeholder-not-a-key" and .token.token_type == "Bearer" and .auth_method == "consumer" and (.token.expiry | fromdateiso8601) > now + 86400*365`)
+	jq := exec.Command("jq", "-e", `.token.access_token == "sealab-placeholder-not-a-key" and .token.token_type == "Bearer" and .auth_method == "consumer" and .unified == true and (.token.expiry | fromdateiso8601) > now + 86400*365`)
 	jq.Stdin = strings.NewReader(token)
 	if out, err := jq.CombinedOutput(); err != nil {
 		t.Errorf("login %q: %v %s", token, err, out)
+	}
+	if got := strings.TrimSpace(readFile(t, rec, "session")); got != "600 0" {
+		t.Errorf("session file (mode, size) %q, want an empty file of mode 600", got)
+	}
+	if got := readFile(t, rec, "ls"); got != "antigravity-oauth-token-unified\nantigravity-oauth-token-unified-session\n" {
+		t.Errorf("the directory of agy holds %q", got)
 	}
 }
 
@@ -199,7 +207,7 @@ func TestAHomeOfTheCallerStays(t *testing.T) {
 	if got := strings.TrimSpace(readFile(t, rec, "home")); got != home {
 		t.Errorf("HOME %q, want %q", got, home)
 	}
-	if _, err := os.Stat(filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token")); err != nil {
+	if _, err := os.Stat(filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token-unified")); err != nil {
 		t.Error(err)
 	}
 	// A second run in the same home runs again.

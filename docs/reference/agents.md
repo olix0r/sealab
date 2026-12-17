@@ -419,10 +419,14 @@ Like `sealab-claude`, it stays the proxy's child, and runs the harness and a fil
 `agy` writes below `$HOME/.gemini` and no variable moves that, so the program makes the home.
 The home is `AGY_HOME` when that is set and not empty, and the record of the session stays there.
 Otherwise it is a new directory of mode 0700 below `/var/tmp`, which the program removes at its end.
-The program writes two files in the home:
+The program writes these files in the home:
 
-- The login, `.gemini/antigravity-cli/antigravity-oauth-token`, with a token that is no key and an expiry in 2099.
+- The login, `.gemini/antigravity-cli/antigravity-oauth-token-unified`, with a token that is no key and an expiry in 2099, and the member `"unified":true`.
+  An empty file `antigravity-oauth-token-unified-session` of mode 0600 is beside it.
   The service holds the credential, and `agy` only needs a login that has not ended.
+  `agy` 1.5.32, seen offline, writes a login of today at these names, reads a unified login only with the session file beside it, and sends `X-Aicode-Account-Track: consumer` only for a login with `"unified":true`.
+  So a task sends what `agy` sends with a login of today.
+  No real task ran with it.
 - The agent `sealab`, `.gemini/config/agents/sealab.md`.
   It gives the model five tools, `read_file`, `edit_file`, `write_file`, `run_command` and `manage_task`, and no web search.
   Its text is the system prompt of `sealab-claude`, word for word, in the place of the prompt of `agy`.

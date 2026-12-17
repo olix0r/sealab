@@ -1,7 +1,10 @@
 #!/bin/sh
 # Makes and renews the login that sealab-svc-antigravity reads, the file
 # antigravity-oauth-token in the mount of the service's secret,
-# /run/sealab/secret. SEALAB_AGY_LOGIN_DIR names another directory, for a test.
+# /run/sealab/secret. agy 1.5.32 writes a unified login, one whose member
+# unified is true, at antigravity-oauth-token-unified, and reads it only when an
+# empty file antigravity-oauth-token-unified-session is beside it. The secret
+# holds either kind at the one name antigravity-oauth-token. SEALAB_AGY_LOGIN_DIR names another directory, for a test.
 #
 #   sealab-agy-login           agy login --no-browser, on the caller's terminal
 #   sealab-agy-login --renew   renew a login that ends within 230 seconds
@@ -25,7 +28,8 @@
 secret=${SEALAB_AGY_LOGIN_DIR:-/run/sealab/secret}
 name=antigravity-oauth-token
 login=$secret/$name
-rel=.gemini/antigravity-cli/$name
+unified=$name-unified
+dir=.gemini/antigravity-cli
 case "$#:${1-}" in
 0:) renew= ;;
 1:--renew) renew=1 ;;
@@ -48,6 +52,12 @@ if [ -n "$renew" ]; then
 		exit 1
 	fi
 	old=$(epoch "$login")
+	# The kind of the login says the name for agy.
+	if jq -e '.unified == true' "$login" >/dev/null 2>&1; then
+		rel=$dir/$unified
+	else
+		rel=$dir/$name
+	fi
 	if [ $((old - $(date +%s))) -gt 230 ]; then
 		exit 0
 	fi
@@ -90,11 +100,16 @@ put() {
 	cat -- "$1" >"$tmp" && mv -f -- "$tmp" "$login" || return 1
 	tmp=
 }
-mkdir -p -- "$home/${rel%/*}" || finish 1
+mkdir -p -- "$home/$dir" || finish 1
 if [ -z "$renew" ]; then
 	start agy login --no-browser
 	if [ "$status" -ne 0 ]; then
 		finish "$status"
+	fi
+	if [ -f "$home/$dir/$unified" ]; then
+		rel=$dir/$unified
+	else
+		rel=$dir/$name
 	fi
 	if [ ! -f "$home/$rel" ]; then
 		echo "sealab-agy-login: agy made no login" >&2
@@ -104,6 +119,9 @@ if [ -z "$renew" ]; then
 	finish 0
 fi
 cp -- "$login" "$home/$rel" && cp -- "$login" "$home/before" || finish 1
+if [ "$rel" = "$dir/$unified" ]; then
+	: >"$home/$rel-session" || finish 1
+fi
 start timeout 60 agy models
 if [ "$(epoch "$home/$rel")" -gt "$old" ]; then
 	# A login of a person, or none, stays as it is.

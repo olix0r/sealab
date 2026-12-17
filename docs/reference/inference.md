@@ -378,6 +378,7 @@ With a stale login it ended at once with status 1, and its error held the servic
 Nobody has seen which models a plan gives.
 The steps of a login, the unit that renews it and its timer are at the end of this section.
 On a host, offline, `sealab-agy-login --renew` of the agent image renewed a made-up login with `agy` 1.5.32 and a stand-in of Google's token address, and kept the old login when that address gave no answer.
+These facts of the two names, the session file and the header are those of `agy` 1.5.32 seen offline with a stand-in of Google.
 Nobody has made a real login with these steps, or run the unit and the timer.
 
 - The command is `sealab-svc-antigravity --name SERVICE --socket PATH --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
@@ -396,6 +397,11 @@ Nobody has made a real login with these steps, or run the unit and the timer.
   The body and the answer are the provider's, and the service reads no body.
   A call with any other query, or with none for `StreamGenerateContent`, gets 400 `INVALID_ARGUMENT` and goes to no provider, because Google reads a credential from a query too, such as `key` and `access_token`.
 - The login is the file `agy` writes: `{"token":{"access_token","token_type","refresh_token","expiry"},"auth_method","id_token_email"}`.
+  `agy` 1.5.32, seen offline, writes a login of today, a unified login, with two more members, `"unified":true` and `tier_display_name`.
+  It writes it at `.gemini/antigravity-cli/antigravity-oauth-token-unified` and not at `antigravity-oauth-token`, with an empty file `antigravity-oauth-token-unified-session` of mode 0600 beside it.
+  `agy models` renews a unified login only when that session file is there: without it `agy` says "Please sign in" and makes no call.
+  `agy` sends `X-Aicode-Account-Track: consumer` only when its login has `"unified":true`.
+  `sealab-agy-login` puts either kind at the one name `antigravity-oauth-token` in the secret's directory, and the service reads that name.
   The service reads three members at each call, `auth_method`, `token.access_token` and `token.expiry`, and no other, and it never writes and never renews.
   A renewal by `agy` puts a new file in its place, of mode 0600, which serves from the next call.
   The file is at most 64 KiB.
@@ -452,6 +458,7 @@ The directory holds the login and nothing else.
    The second mount is the host's bundle of certificate authorities.
    The image holds none, so without the mount no certificate of Google verifies, and the login fails with "x509: certificate signed by unknown authority".
    The program runs `agy login --no-browser` on your terminal, and then puts the login at `DIR/antigravity-oauth-token`.
+   It takes the file `antigravity-oauth-token-unified` when `agy` wrote it, and otherwise `antigravity-oauth-token`.
 4. Print the unit with the directory mounted read-only:
    ```
    bin/sealab host unit main.antigravity --image localhost/sealab-svc-antigravity:dev \
@@ -469,6 +476,9 @@ The directory holds the login and nothing else.
 
 `agy models` renews a login whose token ends within 4 minutes, and makes no model call.
 `sealab-agy-login --renew` does nothing for a login that ends in more than 230 seconds, and otherwise runs `agy models` with a copy of the login in a private home.
+The copy of a login whose member `unified` is true goes to `antigravity-oauth-token-unified` in the private home, with an empty `antigravity-oauth-token-unified-session` of mode 0600 beside it.
+Any other login goes to `antigravity-oauth-token`.
+After `agy models` the program reads the renewed login from the same name.
 When the copy has a later expiry, the program puts it in place of the login.
 Under `--renew` nothing of `agy` reaches the output, because it holds a token or the address of a person.
 A login that a person made while the renewal ran stays.
