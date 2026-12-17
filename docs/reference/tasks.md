@@ -241,6 +241,10 @@ bin/sealab daemon remove live --realm team
 - `realm show`, the tree of `task list` and `sealab top` show each daemon as a row with its state, and its tasks under it.
   A daemon always has its row: `realm show` omits only the ended tasks, and `top` hides only the ended tasks.
   In `top`, a daemon that waits after a run that failed has the color of a failure.
+  In `top`, the name of a daemon ends in `(daemon)`, and the filter finds it by that word.
+  The cell of its state is `waiting 40s` while it waits, with the time to the next start, and `failed 3, next in 40s` after a run that failed with status 3, or `failed, next in 40s` when that run had no status.
+  The Enter key, `o`, `t`, `p`, `u` and a double click on the line of a daemon open the view of its live task, or of its task that started last when none is live, also when `top` hides the ended tasks or the line is folded.
+  A daemon with no task in the list opens nothing, and the line of status says `this daemon has no task to open`.
 - The caller is the maker of the daemon's realm, as for a task that is run in a named realm.
   The endpoints are those of `sealab.task`, and no service of its own and no name to bind exist for them.
   Every other caller gets `not_found`.

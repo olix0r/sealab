@@ -115,6 +115,12 @@ type line struct {
 	// failed says that a daemon's line is of a daemon that waits after a run
 	// that failed.
 	failed bool
+	// stateText is the text of the cell of a daemon's state: the state with
+	// the time to the next start. It is empty for a line of another kind.
+	stateText string
+	// opens is the line of the task that the keys of a daemon's line open,
+	// or nil when the daemon has no task in the list.
+	opens *line
 	// path is the path of the line's spans, or empty when the
 	// view knows none; noPath then says why.
 	path, noPath string
@@ -146,6 +152,7 @@ type node struct {
 type leaf struct {
 	id, label, state, path, trace string
 	daemon, failed                bool
+	of                            daemon
 	sums                          sums
 	use                           use
 	// below are the tasks that this task ran with no realm named.
@@ -227,7 +234,7 @@ func (s *snapshot) lines(cpu map[string]float64) []line {
 		if l, ok := leafOf[t.ID]; ok {
 			return l
 		}
-		l := &leaf{id: t.ID, label: t.Label, state: t.State, trace: strings.ToLower(t.TraceID), daemon: t.daemon, failed: t.failed}
+		l := &leaf{id: t.ID, label: t.Label, state: t.State, trace: strings.ToLower(t.TraceID), daemon: t.daemon, failed: t.failed, of: t.of}
 		l.use = useOf(t.MemoryBytes, t.CPUUsec, cpu, t.ID)
 		leafOf[t.ID] = l
 		placing[t.ID] = true
@@ -306,6 +313,8 @@ func (s *snapshot) lines(cpu map[string]float64) []line {
 	sum(root)
 
 	var out []line
+	// opens is the key of the task that each daemon's line opens.
+	opens := map[string]string{}
 	var walkTasks func(tasks []*leaf, depth int)
 	walkTasks = func(tasks []*leaf, depth int) {
 		// The tasks that spent the most tokens come first, the whole input
@@ -318,7 +327,10 @@ func (s *snapshot) lines(cpu map[string]float64) []line {
 		})
 		for _, l := range tasks {
 			if l.daemon {
-				out = append(out, line{kind: daemonLine, depth: depth, name: l.id, label: l.label, state: l.state, failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)})
+				out = append(out, line{kind: daemonLine, depth: depth, name: l.id, label: strings.TrimSpace(l.label + " (daemon)"), state: l.state, stateText: l.of.status(s.at), failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)})
+				if t := opened(l, taskOf); t != "" {
+					opens["daemon "+l.id] = "task " + t
+				}
 				walkTasks(l.below, depth+1)
 				continue
 			}
@@ -350,6 +362,16 @@ func (s *snapshot) lines(cpu map[string]float64) []line {
 			out[i].path, out[i].counted, out[i].noPath = "", false, noPathInTask
 		}
 	}
+	byKey := map[string]int{}
+	for i, l := range out {
+		byKey[l.key] = i
+	}
+	for i := range out {
+		if j, ok := byKey[opens[out[i].key]]; ok {
+			t := out[j]
+			out[i].opens = &t
+		}
+	}
 	if s.self != "" {
 		out = append([]line{{kind: taskLine, name: s.self, label: "this task", path: "/", key: "self", sums: self.sums, counted: true}}, out...)
 		total = self.sums
@@ -364,6 +386,22 @@ func (s *snapshot) lines(cpu map[string]float64) []line {
 		totalLine.path, totalLine.noPath = "", noPathInTask
 	}
 	return append(out, totalLine)
+}
+
+// opened returns the id of the task that the keys of the daemon d's line
+// open: the task that the daemon names as live, or else the task of the daemon
+// that started last, or empty when the list holds none.
+func opened(d *leaf, taskOf map[string]task) string {
+	best := ""
+	for _, b := range d.below {
+		if b.id == d.of.Task {
+			return b.id
+		}
+		if t, u := taskOf[b.id], taskOf[best]; best == "" || t.StartedAt.After(u.StartedAt) || t.StartedAt.Equal(u.StartedAt) && b.id > best {
+			best = b.id
+		}
+	}
+	return best
 }
 
 // realmAbove returns the realm with the longest path that is a prefix of

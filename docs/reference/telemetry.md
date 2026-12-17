@@ -495,9 +495,9 @@ It reads the host and changes nothing.
 With two read services, the view reads the one whose name sorts first among those that answer.
 Enter, `o` and a double click on the line of a task, of a realm and of `TOTAL` open the view of that line: the view of a task, the view of a realm, and the view of the host.
 A modifier on the key or on the double click chooses the place of the pane (see "The view of a task").
-`t` on the line of a task opens the trace of the task, whole, by the `trace_id` that the lists give.
-On another line, on a line that has no spans, and on a task with no `trace_id`, `t` opens nothing, and the line of status says why.
-`p` on the line of a task opens what the task prints (see "The view of an output"); on another line it opens nothing and says why.
+`t` on the line of a task opens the trace of the task, whole, by the `trace_id` that the lists give, and on the line of a daemon the trace of the task that Enter opens there.
+On another line, on a line that has no spans, on a task with no `trace_id`, and on a daemon with no task in the list, `t` opens nothing, and the line of status says why.
+`p` on the line of a task opens what the task prints (see "The view of an output"), and on the line of a daemon what the task that Enter opens there prints; on another line it opens nothing and says why.
 In each of those views, `o` or `t` on a span opens the view of its trace (see "The view of a trace").
 Tab does nothing.
 In each list a step of the wheel moves the lines and the selection by one line, so the selection stays in sight and a read does not bring the list back to it.
@@ -605,7 +605,7 @@ The command that runs is `rex split -s $REX_BLOCK -b $REX_BLOCK --split=right --
 It is a list of arguments with no shell.
 ID is the task's id and never its label, SOCKET is the absolute path of the socket that this process reads, and PROGRAM is the absolute path of this program.
 
-In `sealab top`, Enter, `o` and a double click on the line of a task, of a realm and of `TOTAL` open the view of that line.
+In `sealab top`, Enter, `o` and a double click on the line of a task, of a realm and of `TOTAL` open the view of that line, and on the line of a daemon the view of one task of the daemon (see `docs/reference/tasks.md`, "A daemon").
 On the line `removed`, and on each line that has no spans, they open nothing, and the line of status says that the line has no spans.
 At a task's socket the task's own line opens its view, and no other line does.
 In Rex the view opens in a new pane and the focus stays on the tree.
@@ -860,8 +860,8 @@ At a task's socket it counts the task's own calls, which are all that the read s
 `--task TASK` counts a task and all below it, with `--realm` as the verbs of `task` take it; `--task` with REALM is a misuse.
 `--window 1h`, `24h` or `all` says where the view starts, and `24h` is the window when it is absent; any other value is a misuse.
 Left shows the shorter window and Right the longer one, in the order `1h`, `24h`, `all`; at the first and at the last they do nothing.
-In `sealab top`, `u` opens the view of the usage of the selected line, which is a realm, a task or `TOTAL`, in a new pane of Rex, and with no Rex in place of the tree, where Esc gives the tree back.
-On the line `removed`, and on a line that has no path, `u` opens nothing, and the line of status says why.
+In `sealab top`, `u` opens the view of the usage of the selected line, which is a realm, a task or `TOTAL`, and on the line of a daemon the usage of the task that Enter opens there, in a new pane of Rex, and with no Rex in place of the tree, where Esc gives the tree back.
+On the line `removed`, on a line that has no path, and on a daemon with no task in the list, `u` opens nothing, and the line of status says why.
 At a task's socket the task's own line opens its usage, and `TOTAL` opens nothing.
 The pane of Rex runs `PROGRAM view usage ID` for a realm, `PROGRAM view usage --task ID` for a task, and `PROGRAM view usage` for the host, with `--window WINDOW` before the id when the command had it.
 The id is the id and never a name or a label.

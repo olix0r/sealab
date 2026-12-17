@@ -19,6 +19,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"time"
 
 	"sealab/internal/telemetry/readapi"
@@ -133,10 +134,15 @@ type task struct {
 	State       string  `json:"state"`
 	MemoryBytes *uint64 `json:"memory_bytes"`
 	CPUUsec     *uint64 `json:"cpu_usec"`
+	// StartedAt is when the system accepted the task. A daemon's task that
+	// started last is the one that its line opens when no task is live.
+	StartedAt time.Time `json:"started_at"`
 	// daemon says that this is a daemon of the Linker's list. It stands in
 	// the place of a task, and its tasks have its id in Below. failed says that
 	// the daemon waits after a run that failed.
 	daemon, failed bool
+	// of is the daemon's own entry of the list, when daemon is true.
+	of daemon
 }
 
 // daemon is a daemon of the Linker's list.
@@ -146,6 +152,12 @@ type daemon struct {
 	Realm     string `json:"realm"`
 	State     string `json:"state"`
 	LastState string `json:"last_state"`
+	// NextAt is when the next task starts, and zero unless the daemon waits.
+	NextAt time.Time `json:"next_at"`
+	// Task is the id of the task that is live, or empty.
+	Task string `json:"task"`
+	// LastExitCode is the exit status of the last run, or nil.
+	LastExitCode *int `json:"last_exit_code"`
 }
 
 // snapshot is one read of the socket.
@@ -188,7 +200,7 @@ func (c *client) lists(ctx context.Context, at time.Time) (*snapshot, error) {
 	}
 	s.realms, s.tasks = realms.Realms, tasks.Tasks
 	for _, d := range tasks.Daemons {
-		s.tasks = append(s.tasks, task{ID: d.ID, Realm: d.Realm, Label: d.Name, State: d.State, daemon: true,
+		s.tasks = append(s.tasks, task{ID: d.ID, Realm: d.Realm, Label: d.Name, State: d.State, daemon: true, of: d,
 			failed: d.State == "waiting" && d.LastState == "failed"})
 	}
 	var listing struct {
@@ -326,4 +338,37 @@ func (c *client) follow(ctx context.Context, reader, path, cursor string, last i
 		return err
 	}
 	return io.EOF
+}
+
+// status is the text of the cell of the state of the daemon: its state, and
+// while it waits the time to its next start at the time at, with the exit
+// status of the last run when that run failed. The time is padded to the
+// width of its longest form, so that the cell keeps its width from one read
+// to the next.
+func (d daemon) status(at time.Time) string {
+	if d.State != "waiting" || d.NextAt.IsZero() {
+		return d.State
+	}
+	left := d.NextAt.Sub(at)
+	var wait string
+	switch {
+	case left <= 0:
+		wait = "0s"
+	case left < time.Minute:
+		wait = strconv.Itoa(int((left+time.Second-1)/time.Second)) + "s"
+	case left < time.Hour:
+		wait = strconv.Itoa(int(left/time.Minute)) + "m"
+	case left < 24*time.Hour:
+		wait = strconv.Itoa(int(left/time.Hour)) + "h"
+	default:
+		wait = strconv.Itoa(int(left/(24*time.Hour))) + "d"
+	}
+	wait = fmt.Sprintf("%-3s", wait)
+	if d.LastState != "failed" {
+		return "waiting " + wait
+	}
+	if d.LastExitCode != nil {
+		return "failed " + strconv.Itoa(*d.LastExitCode) + ", next in " + wait
+	}
+	return "failed, next in " + wait
 }

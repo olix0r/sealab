@@ -382,7 +382,7 @@ func (v *view) fillTree() {
 		if n := v.hiddenBy[l.key]; n > 0 {
 			more = " +" + strconv.Itoa(n)
 		}
-		cells := []string{cell(name, maxTreeName-len(more)) + more, cell(dash(l.state), 16), "-", "-", "-", "-", "-", "-", "-"}
+		cells := []string{cell(name, maxTreeName-len(more)) + more, cell(dash(cmp.Or(l.stateText, l.state)), maxTreeState), "-", "-", "-", "-", "-", "-", "-"}
 		if l.use.hasCPU {
 			cells[2] = fmt.Sprintf("%.0f%%", l.use.cpu*100)
 		}
@@ -734,7 +734,9 @@ func (v *view) fact() (string, bool) {
 const (
 	maxTreeName = 48
 	maxModel    = 24
-	maxTitle    = 32
+	// maxTreeState holds "failed 255, next in 99d".
+	maxTreeState = 24
+	maxTitle     = 32
 )
 
 // treeHead names the tree's columns, and treeStays is the order in which

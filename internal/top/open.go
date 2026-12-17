@@ -33,8 +33,6 @@ func (l line) viewOf() (rex.View, string) {
 	switch {
 	case l.path == "":
 		return rex.View{}, "this line has no spans: " + l.noPath
-	case l.kind == daemonLine:
-		return rex.View{}, "a daemon has no view: open a task that it started"
 	case l.kind == taskLine:
 		return rex.View{Kind: rex.Task, ID: l.name}, ""
 	case l.kind == realmLine || l.kind == topLine:
@@ -44,11 +42,19 @@ func (l line) viewOf() (rex.View, string) {
 }
 
 // openSelected opens the view of the selected line that of names: in a new
-// pane of Rex when Rex is here, and in place of the tree when it is not.
+// pane of Rex when Rex is here, and in place of the tree when it is not. The
+// line of a daemon stands for the task that it opens.
 func (v *view) openSelected(of func(line) (rex.View, string)) {
 	l, ok := v.selectedLine()
 	if !ok {
 		return
+	}
+	if l.kind == daemonLine {
+		if l.opens == nil {
+			v.say("this daemon has no task to open")
+			return
+		}
+		l = *l.opens
 	}
 	target, why := of(l)
 	if why != "" {
@@ -78,8 +84,6 @@ func (l line) usageOf() (rex.View, string) {
 	switch {
 	case l.path == "":
 		return rex.View{}, "this line has no path to count: " + l.noPath
-	case l.kind == daemonLine:
-		return rex.View{}, "a daemon has no usage view: open a task that it started"
 	case l.kind == taskLine:
 		return rex.View{Kind: rex.UsageTask, ID: l.name}, ""
 	case l.kind == realmLine || l.kind == topLine:
