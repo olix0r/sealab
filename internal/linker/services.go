@@ -160,6 +160,7 @@ type realmOutput struct {
 	MemoryMax    uint64            `json:"memory_max,omitempty" jsonschema:"The realm's memory limit in bytes, as its maker gave it. Absent when it has none of its own. In an answer about the caller's realm: the limit that binds the caller."`
 	ProcessesMax uint64            `json:"processes_max,omitempty" jsonschema:"The realm's limit on processes and threads. Absent when it has none of its own. In an answer about the caller's realm: the limit that binds the caller."`
 	CPUMax       uint64            `json:"cpu_max,omitempty" jsonschema:"The realm's bound on CPU in thousandths of one core, as its maker gave it. Absent when it has none of its own. In an answer about the caller's realm: the bound that binds the caller."`
+	Daemons      []daemonOutput    `json:"daemons,omitempty" jsonschema:"The daemons in the realm, in the form of sealab.task/ListDaemons. The tasks that they started are in tasks, each below its daemon. A daemon in a realm below is not here. Absent when it has none, and in an answer about the caller's realm."`
 	Tasks        []taskOutput      `json:"tasks,omitempty" jsonschema:"The tasks in the realm, that run and that ended, as a tree in the form of sealab.task/List. A task in a realm below is not here. Absent when it has none, and in an answer about the caller's realm. Absent from an answer of New or Bind that cannot read the tasks."`
 	Realms       []realmEntry      `json:"realms,omitempty" jsonschema:"The realms below the realm, at any depth, sorted by name, in the form of List. Absent when there are none, and in an answer about the caller's realm."`
 	Images       []imageEntry      `json:"images,omitempty" jsonschema:"The realm's images, sorted by word. Absent when it has none."`
@@ -236,7 +237,8 @@ type taskShowInput struct {
 
 type taskOutput struct {
 	ID            string            `json:"id" jsonschema:"The task's id."`
-	Below         string            `json:"below,omitempty" jsonschema:"In a list: the id of the task above this one in the list, which ran it with no realm named. Absent for a task at the top of the list."`
+	Below         string            `json:"below,omitempty" jsonschema:"In a list: the id of the task above this one in the list, which ran it with no realm named, or the id of its daemon. Absent for a task at the top of the list."`
+	Daemon        string            `json:"daemon,omitempty" jsonschema:"The name of the daemon that started the task. Absent for a task that no daemon started."`
 	Label         string            `json:"label,omitempty" jsonschema:"The task's label. Absent when it has none."`
 	Realm         string            `json:"realm,omitempty" jsonschema:"The name of the realm that the task is in, when the caller made that realm. Absent for a task in the caller's own realm, or in a realm that the caller did not make."`
 	Image         string            `json:"image" jsonschema:"The full name of the image that the task runs."`
@@ -257,7 +259,8 @@ type taskOutput struct {
 }
 
 type taskListOutput struct {
-	Tasks []taskOutput `json:"tasks" jsonschema:"The tasks as a tree: each task, then the tasks below it, each with below. It is empty when there are none."`
+	Tasks   []taskOutput   `json:"tasks" jsonschema:"The tasks as a tree: each task, then the tasks below it, each with below. A task that a daemon started has the daemon's id in below. It is empty when there are none."`
+	Daemons []daemonOutput `json:"daemons,omitempty" jsonschema:"The daemons that the caller reads, in the same realms as the tasks. Absent when there are none."`
 }
 
 type stopOutput struct {
@@ -426,6 +429,72 @@ func (l *Linker) taskService(self *child, realm *Realm) service.Service {
 					return struct{}{}, l.removeTask(ctx, self, in.Task, in.Realm)
 				}),
 			},
+			{
+				Name:        "NewDaemon",
+				Description: "Makes a daemon: a standing order to run a task in a realm that the caller made. The daemon holds what its realm holds, under the same names. It starts a task at once, and each time its task has ended, after a wait: 1 second, which doubles to at most 60 seconds, and is 1 second again after a run of 60 seconds or more. It starts no task while an earlier one may still run. Each start is a task as any other, with its own id, which the daemon has as its parent: Show, Wait, Output and Stop take it, and a task that it runs with no realm named ends with it. A daemon is no service: it is no API that a realm calls. A daemon lasts across a restart of the system and a reboot. Errors: invalid_argument for a name or a workdir or a variable of no form, a missing realm or image, and a realm too deep for its tasks; already_exists when the realm has a daemon of that name; not_found when the caller made no realm of that name or id, and when the realm does not hold the word that image gives; unavailable when the realm is being removed, and when the host's cap on live realms and tasks or on starts in flight is reached; internal when the daemon cannot be recorded.",
+				Examples: []service.Example{{
+					Input:  `{"name":"live","realm":"daftpunk","image":"tools","args":["python3","-m","app.live"]}`,
+					Output: `{"id":"q4m8d2xk","name":"live","realm":"daftpunk","image":"localhost/tools:dev","word":"tools","args":["python3","-m","app.live"],"state":"waiting","next_at":"2026-12-12T09:14:05Z","starts":0}`,
+				}},
+				Call: service.Typed(func(ctx context.Context, in daemonNewInput) (daemonOutput, error) {
+					return l.newDaemon(ctx, self, realm, in)
+				}),
+			},
+			{
+				Name:        "ListDaemons",
+				Description: "Lists the daemons that the caller reads, each with its state, the number of its starts and the end of its last run. With realm, it lists the daemons in that realm and below it. Errors: not_found when the caller made no realm of that name or id.",
+				Examples: []service.Example{{
+					Input:  `{"realm":"daftpunk"}`,
+					Output: `{"daemons":[{"id":"q4m8d2xk","name":"live","realm":"daftpunk","image":"localhost/tools:dev","word":"tools","state":"running","task":"w2c9s7ne","starts":3,"last_state":"failed","last_exit_code":1,"last_ended_at":"2026-12-12T09:12:40Z"}]}`,
+				}},
+				Call: service.Typed(func(ctx context.Context, in daemonListInput) (daemonListOutput, error) {
+					return l.listDaemons(ctx, self, in.Realm)
+				}),
+			},
+			{
+				Name:        "ShowDaemon",
+				Description: "Shows one daemon: what it runs, its state, the id of its task while it runs, the time of its next start while it waits, the number of its starts and the end of its last run. With usage, it also gives the memory and the processor time of the daemon with all its runs. Errors: not_found when the caller made no realm of that name or id, and no daemon of that name or id is one that the caller reads.",
+				Examples: []service.Example{{
+					Input:  `{"daemon":"live","realm":"daftpunk"}`,
+					Output: `{"id":"q4m8d2xk","name":"live","realm":"daftpunk","image":"localhost/tools:dev","word":"tools","state":"waiting","next_at":"2026-12-12T09:12:41Z","starts":3,"last_state":"failed","last_exit_code":1,"last_ended_at":"2026-12-12T09:12:40Z"}`,
+				}},
+				Call: service.Typed(func(ctx context.Context, in daemonShowInput) (daemonOutput, error) {
+					return l.showDaemon(ctx, self, in)
+				}),
+			},
+			{
+				Name:        "StopDaemon",
+				Description: "Stops a daemon: it records the stop, ends the daemon's task, and waits for the end. The stop is final until StartDaemon: the daemon starts no task, also after a restart of the system. The daemon, its ended tasks and what they printed stay. A daemon that waits is stopped as well. When the end does not land in time, done is false: the stop is accepted and goes on. A call that changes nothing is no error. Errors: not_found when the caller made no realm of that name or id, and no daemon of that name or id is one that the caller may stop; internal when the stop cannot be recorded, and nothing changed.",
+				Examples: []service.Example{{
+					Input:  `{"daemon":"live","realm":"daftpunk"}`,
+					Output: `{"done":true}`,
+				}},
+				Call: service.Typed(func(ctx context.Context, in daemonInput) (daemonStopOutput, error) {
+					return l.stopDaemon(ctx, self, in)
+				}),
+			},
+			{
+				Name:        "StartDaemon",
+				Description: "Ends the stop of a daemon, and starts its task with no wait. A call for a daemon that is not stopped changes nothing and is no error. Errors: not_found when the caller made no realm of that name or id, and no daemon of that name or id is one that the caller may start; internal when the start cannot be recorded, and nothing changed.",
+				Examples: []service.Example{{
+					Input:  `{"daemon":"live","realm":"daftpunk"}`,
+					Output: `{"id":"q4m8d2xk","name":"live","realm":"daftpunk","image":"localhost/tools:dev","word":"tools","state":"waiting","next_at":"2026-12-12T09:14:05Z","starts":3}`,
+				}},
+				Call: service.Typed(func(ctx context.Context, in daemonInput) (daemonOutput, error) {
+					return l.startDaemon(ctx, self, in)
+				}),
+			},
+			{
+				Name:        "RemoveDaemon",
+				Description: "Removes a daemon: it stops its task, waits for it, and removes the daemon with its ended tasks and what they printed. Its name is free at once. When the stop does not land in time, done is false: the removal goes on. Errors: not_found when the caller made no realm of that name or id, and no daemon of that name or id is one that the caller may remove; internal when the removal cannot be recorded, and nothing changed.",
+				Examples: []service.Example{{
+					Input:  `{"daemon":"live","realm":"daftpunk"}`,
+					Output: `{"tasks_stopped":1,"tasks_removed":3,"done":true}`,
+				}},
+				Call: service.Typed(func(ctx context.Context, in daemonInput) (daemonRemoveOutput, error) {
+					return l.removeDaemon(ctx, self, in)
+				}),
+			},
 		},
 	}
 }
@@ -514,16 +583,16 @@ func (l *Linker) taskNamed(caller *child, ref, realm string, own bool) (*child, 
 	}
 	if ref != "" {
 		for _, d := range l.realms {
-			if !d.isRealm() && d.parent == holder && d.label == ref {
+			if d.isTask() && d.parent == holder && d.label == ref {
 				return d, nil
 			}
 		}
 	}
 	d, ok := l.realms[ref]
 	switch {
-	case !ok || d.isRealm():
+	case !ok || !d.isTask():
 		return nil, noTask(ref)
-	case realm != "" && d.parent != holder:
+	case realm != "" && d.parent != holder && !(d.parent.isDaemon() && d.parent.parent == holder):
 		return nil, noTask(ref)
 	case own && !mayStop(caller, d):
 		return nil, noTask(ref)
@@ -706,6 +775,25 @@ func checkRealmDepth(depth int, spawns bool) error {
 	return nil
 }
 
+// checkDaemonDepth refuses a realm at depth that holds a daemon, or that a
+// daemon is made in, when the tasks of the daemon, two levels below the realm,
+// pass the greatest depth or sit at it with the realm holding the services that
+// spawn. The name of the daemon is empty when it is not made yet.
+func checkDaemonDepth(depth int, spawns bool, daemon string) error {
+	tasks := depth + 2
+	who, verb, tail := "its daemon "+daemon, "are", "it cannot hold %s or %s"
+	if daemon == "" {
+		who, verb, tail = "a daemon in it", "would be", "a realm that holds %s or %s cannot hold a daemon"
+	}
+	switch {
+	case tasks > runner.MaxDepth:
+		return service.Errorf(service.InvalidArgument, "the realm is %d levels below the root, and the tasks of %s %s %d, and the greatest depth is %d", depth, who, verb, tasks, runner.MaxDepth)
+	case tasks == runner.MaxDepth && spawns:
+		return service.Errorf(service.InvalidArgument, "the realm is %d levels below the root, and the tasks of %s %s %d, the greatest depth; "+tail, depth, who, verb, tasks, RealmService, TaskService)
+	}
+	return nil
+}
+
 // describeRealm answers Show of the realm x for caller, served by callerRealm.
 // When it fails, it returns with the error the answer that it has: the names
 // with no protocols when protocols fails, and no tasks when runsOf fails.
@@ -715,11 +803,17 @@ func (l *Linker) describeRealm(ctx context.Context, caller *child, callerRealm *
 	names, tos := leadsTo(x, b)
 	var tasks []*child
 	for _, d := range l.realms {
-		if !d.isRealm() && d.inRealm() == x {
+		if d.isTask() && d.inRealm() == x {
 			tasks = append(tasks, d)
 		}
 	}
 	out := realmOutput{ID: x.id, Name: x.nameFrom(b), MemoryMax: x.rec.MemoryMax, ProcessesMax: x.rec.ProcessesMax, CPUMax: x.rec.CPUMax, Realms: l.realmEntriesLocked(caller, x), Volumes: shownVolumes(x, true), Images: shownImages(x.held.load()), Owned: slices.Clone(x.rec.Owned), Env: x.rec.Env, Workdir: x.rec.Workdir}
+	for _, d := range l.realms {
+		if d.isDaemon() && d.parent == x {
+			out.Daemons = append(out.Daemons, l.daemonOut(caller, d))
+		}
+	}
+	slices.SortFunc(out.Daemons, func(a, b daemonOutput) int { return strings.Compare(a.Name, b.Name) })
 	l.mu.Unlock()
 	out.Services = make([]nameEntry, len(names))
 	for i, name := range names {
@@ -825,7 +919,7 @@ func (l *Linker) realmEntriesLocked(caller, top *child) []realmEntry {
 		byRealm[d] = &out[i]
 	}
 	for _, d := range l.realms {
-		if d.isRealm() {
+		if !d.isTask() {
 			continue
 		}
 		if e := byRealm[d.inRealm()]; e != nil {
@@ -988,6 +1082,12 @@ func (l *Linker) runWith(ctx context.Context, caller *child, in runInput, begin 
 		// realm named holds the caller's names.
 		return nil, service.Errorf(service.InvalidArgument, "the task would be %d levels below the root, the greatest depth, and hold %s", depth, TaskService)
 	}
+	return l.runIn(ctx, holder, in, begin)
+}
+
+// runIn draws the task's child below holder, a realm, a task or a daemon, and
+// launches it. See runWith.
+func (l *Linker) runIn(ctx context.Context, holder *child, in runInput, begin func(context.Context, service.RealmPath, runner.StartInput) error) (*child, error) {
 	// A word leads to a full name through the realm that the task runs in:
 	// holder, or the realm of the caller, which the caller's task shares.
 	images := holder.held.load().images
@@ -1042,7 +1142,7 @@ func (l *Linker) runWith(ctx context.Context, caller *child, in runInput, begin 
 		in.Workdir = x.rec.Workdir
 	}
 	l.mu.Unlock()
-	rec := record{ID: id, Parent: holder.name(), Label: label, Image: in.Image, Word: word, Args: own.Args, Env: own.Env, Workdir: own.Workdir, Inherits: true, StartedAt: time.Now(), Trace: trace, TraceBy: traceBy, Span: life}
+	rec := record{ID: id, Parent: holder.name(), Label: label, Image: in.Image, Word: word, Args: own.Args, Env: own.Env, Workdir: own.Workdir, Inherits: true, StartedAt: l.clock.Now(), Trace: trace, TraceBy: traceBy, Span: life}
 	c := &child{id: id, path: path, dir: filepath.Join(l.dir, id), parent: holder, rec: rec, label: in.Label, held: holder.held, served: make(chan struct{})}
 	realm, err := l.realmOf(c, id, path, c.held)
 	if err != nil {
@@ -1110,6 +1210,9 @@ func (l *Linker) taskOut(caller *child, c *child, run runner.Task) taskOutput {
 	if runner.Ended(run.State) {
 		out.EndedAt = c.rec.EndedAt
 	}
+	if c.parent.isDaemon() {
+		out.Daemon = c.parent.part
+	}
 	if r := c.inRealm(); inReach(caller, r) {
 		b, _ := base(caller)
 		out.Realm = r.nameFrom(b)
@@ -1143,7 +1246,7 @@ func (l *Linker) listTasks(ctx context.Context, caller *child, ref string, usage
 	var tasks []*child
 	for _, d := range l.realms {
 		switch {
-		case d.isRealm() || d == top || !mayRead(caller, d):
+		case !d.isTask() || d == top || !mayRead(caller, d):
 		case ref == "" || top.realmPath().Contains(d.path):
 			tasks = append(tasks, d)
 		}
@@ -1165,6 +1268,11 @@ func (l *Linker) listTasks(ctx context.Context, caller *child, ref string, usage
 		}
 		out.Tasks = append(out.Tasks, e)
 	}
+	var ofRealm *child
+	if ref != "" {
+		ofRealm = top
+	}
+	out.Daemons = l.daemonsLocked(caller, ofRealm)
 	return out, nil
 }
 

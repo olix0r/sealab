@@ -410,6 +410,12 @@ func TestEveryExampleOfTheSystemsServicesIsACallThatWorks(t *testing.T) {
 	send(root, task+"/Spawn", 0)
 	send(root, task+"/List", 0)
 	send(root, task+"/Show", 0)
+	send(root, task+"/NewDaemon", 0)
+	send(root, task+"/ListDaemons", 0)
+	send(root, task+"/ShowDaemon", 0)
+	send(root, task+"/StopDaemon", 0)
+	send(root, task+"/StartDaemon", 0)
+	send(root, task+"/RemoveDaemon", 0)
 	// A task asks about its own realm and runs a task below itself: its
 	// realm must hold the two services that it calls.
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"daftpunk","bind":["`+RealmService+`"]}`)

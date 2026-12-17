@@ -1,0 +1,668 @@
+package linker
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"sealab/internal/runner"
+	"sealab/internal/service"
+)
+
+// A daemon is a standing order to run a task in a realm: when its task has
+// ended, the Linker starts the next. The daemon is a realm with no process to
+// the Runner and the parent of its tasks to the Linker, so a task of a daemon
+// is a task as any other, and the Runner's slice of the daemon gives the use
+// of memory and processor of all its runs. To the callers of the Linker the
+// daemon is no realm: no name leads to it, and its tasks are in the realm
+// that it is in, which holds its names, its volumes, its environment, its
+// working directory and its limits.
+
+const (
+	// daemonDelayFirst is the wait before the next start after a run that
+	// ended, and each next wait doubles, to daemonDelayMax. A run of
+	// daemonRunLong or more makes the next wait daemonDelayFirst again.
+	daemonDelayFirst = time.Second
+	daemonDelayMax   = time.Minute
+	daemonRunLong    = time.Minute
+)
+
+// The states of a daemon.
+const (
+	daemonRunning = "running"
+	daemonWaiting = "waiting"
+	daemonStopped = "stopped"
+)
+
+// clock is the time of a task's start and end and of a daemon's waits. A test
+// replaces it to move time.
+type clock interface {
+	Now() time.Time
+	// After returns a channel that receives when d has passed, and the
+	// function that ends the wait.
+	After(d time.Duration) (<-chan time.Time, func() bool)
+}
+
+type systemClock struct{}
+
+func (systemClock) Now() time.Time { return time.Now() }
+
+func (systemClock) After(d time.Duration) (<-chan time.Time, func() bool) {
+	t := time.NewTimer(d)
+	return t.C, t.Stop
+}
+
+// daemonRun is the state of a daemon that the Linker does not record. The
+// record holds what a start needs and what is shown. A restart begins with no
+// wait, so the waits are not recorded.
+type daemonRun struct {
+	// kick wakes the daemon's loop: a task ended or a stop of it landed, or a
+	// daemon start, a stop or a removal came.
+	kick chan struct{}
+	// startMu is held while the loop makes a start. A stop of the daemon takes
+	// it after it records the stop, so that no start is still going on when
+	// the stop looks for the tasks to end.
+	startMu sync.Mutex
+	// The members below are guarded by Linker.mu.
+	//
+	// delay is the last wait, and nextAt when the next start comes.
+	delay  time.Duration
+	nextAt time.Time
+	// now says that the next start comes with no wait.
+	now bool
+}
+
+func newDaemonRun() *daemonRun { return &daemonRun{kick: make(chan struct{}, 1)} }
+
+// ended notes the end of a run that took ran, at at: the next start waits
+// daemonDelayFirst after a run of daemonRunLong or more and after the first
+// run, and else twice the last wait, to daemonDelayMax.
+func (m *daemonRun) ended(ran time.Duration, at time.Time) {
+	if ran >= daemonRunLong || m.delay == 0 {
+		m.delay = daemonDelayFirst
+	} else {
+		m.delay = min(2*m.delay, daemonDelayMax)
+	}
+	m.nextAt = at.Add(m.delay)
+}
+
+// kickLocked wakes the loop of d, when d is a daemon. A wake that is already
+// waiting is enough.
+func (l *Linker) kickLocked(d *child) {
+	if !d.isDaemon() || d.run == nil {
+		return
+	}
+	select {
+	case d.run.kick <- struct{}{}:
+	default:
+	}
+}
+
+// hasPart reports whether c has a name that is a part of a path of names: a
+// realm and a daemon do, and a task has a label.
+func (c *child) hasPart() bool { return c.isRealm() || c.isDaemon() }
+
+// noteRunEndLocked records the end of the run c of the daemon d, at at: end is
+// what the Runner reported, or nil for a stop by the Linker. Unless restoring,
+// it also sets the next start, and it wakes the loop. The caller holds l.mu.
+func (l *Linker) noteRunEndLocked(d, c *child, end *runner.Task, at time.Time, restoring bool) {
+	state, exit := runner.StateStopped, (*int)(nil)
+	if end != nil {
+		state, exit = end.State, end.ExitCode
+	}
+	d.rec.LastState, d.rec.LastExit, d.rec.LastEndedAt = state, exit, at
+	if !restoring {
+		d.run.ended(at.Sub(c.rec.StartedAt), at)
+	}
+	l.writeDaemonLocked(d)
+	l.kickLocked(d)
+}
+
+// writeDaemonLocked writes the record of d. A write that fails is only
+// logged: what the record holds for the next start does not change. The
+// caller holds l.mu.
+func (l *Linker) writeDaemonLocked(d *child) {
+	if d.closing {
+		return
+	}
+	if err := l.writeRecord(d.rec); err != nil {
+		l.log.Error("the state of a daemon cannot be written", slog.String("realm", d.id), slog.Any("error", err))
+	}
+}
+
+// superviseDaemons starts the loop of each daemon that a restore made.
+func (l *Linker) superviseDaemons() {
+	l.mu.Lock()
+	var daemons []*child
+	for _, c := range l.realms {
+		if c.isDaemon() && !c.closing {
+			daemons = append(daemons, c)
+		}
+	}
+	l.mu.Unlock()
+	for _, d := range daemons {
+		l.superviseDaemon(d)
+	}
+}
+
+// superviseDaemon runs the loop of d until d goes or the Linker closes. The
+// first step after the loop begins, as after a start of the Linker, starts a
+// task with no wait when none runs. The wait for a next start holds no lock
+// and makes no call.
+func (l *Linker) superviseDaemon(d *child) {
+	l.background(func() {
+		first := true
+		for {
+			act, until := l.daemonStep(d, first)
+			first = false
+			switch act {
+			case daemonEnd:
+				return
+			case daemonStart:
+				l.startDaemonTask(d)
+				continue
+			case daemonStop:
+				_, err := l.stopDaemonTasks(l.cascadeCtx, d, func(*child) service.RealmPath { return service.RootPath() }, "stopped with daemon "+d.part)
+				if err == nil {
+					continue
+				}
+				l.log.Warn("the Linker could not stop a task of a stopped daemon; it tries again", slog.String("realm", d.id), slog.String("name", d.part), slog.Any("error", err))
+				until = l.clock.Now().Add(l.retryFirst)
+			}
+			var timer <-chan time.Time
+			stop := func() bool { return true }
+			if !until.IsZero() {
+				timer, stop = l.clock.After(until.Sub(l.clock.Now()))
+			}
+			select {
+			case <-d.run.kick:
+			case <-timer:
+			case <-l.cascadeCtx.Done():
+				stop()
+				return
+			}
+			stop()
+		}
+	})
+}
+
+// The steps of the loop of a daemon.
+type daemonAct int
+
+const (
+	// daemonWait waits until a time, or with a zero time until a kick.
+	daemonWait daemonAct = iota
+	// daemonStart starts a task now.
+	daemonStart
+	// daemonStop stops the tasks that run below a stopped daemon.
+	daemonStop
+	// daemonEnd ends the loop.
+	daemonEnd
+)
+
+// daemonStep decides what the loop of d does next, and until when it waits.
+func (l *Linker) daemonStep(d *child, first bool) (daemonAct, time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed || d.closing {
+		return daemonEnd, time.Time{}
+	}
+	live := l.liveTasksLocked(d)
+	if d.rec.Stopped {
+		// A task that runs below a stopped daemon, as after a crash between
+		// the record of the stop and the stop of the task, ends here. A task
+		// whose stop has not landed has its own retry.
+		for _, c := range live {
+			if l.realms[c.id] == c && !c.ended {
+				return daemonStop, time.Time{}
+			}
+		}
+		return daemonWait, time.Time{}
+	}
+	if len(live) > 0 {
+		return daemonWait, time.Time{}
+	}
+	if first || d.run.now || !l.clock.Now().Before(d.run.nextAt) {
+		d.run.now = false
+		return daemonStart, time.Time{}
+	}
+	return daemonWait, d.run.nextAt
+}
+
+// startDaemonTask starts one task of d, unless d is stopped or goes. A start
+// that fails counts as a run that failed.
+func (l *Linker) startDaemonTask(d *child) {
+	d.run.startMu.Lock()
+	defer d.run.startMu.Unlock()
+	l.mu.Lock()
+	if l.closed || d.closing || d.rec.Stopped {
+		l.mu.Unlock()
+		return
+	}
+	in := runInput{Image: d.rec.Word, Args: d.rec.Args, Env: maps.Clone(d.rec.Env), Workdir: d.rec.Workdir}
+	l.mu.Unlock()
+	// Each start is a trace of its own, which the Linker chose.
+	next, _ := service.NextHop(nil)
+	ctx := context.WithValue(context.WithValue(l.cascadeCtx, traceKey{}, next), traceByKey{}, service.TraceByLinker)
+	ctx, cancel := context.WithTimeout(ctx, l.callTimeout)
+	defer cancel()
+	_, err := l.runIn(ctx, d, in, l.runner.Start)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed || d.closing {
+		return
+	}
+	if err == nil {
+		d.rec.Starts++
+		l.writeDaemonLocked(d)
+		return
+	}
+	l.log.Warn("a daemon did not start its task; the Linker tries again after a wait", slog.String("realm", d.id), slog.String("name", d.part), slog.Any("error", err))
+	now := l.clock.Now()
+	d.rec.LastState, d.rec.LastExit, d.rec.LastEndedAt = runner.StateFailed, nil, now
+	d.run.ended(0, now)
+	l.writeDaemonLocked(d)
+}
+
+// restoreDaemon restores the daemon of r below parent, as restoreRealm
+// restores a realm. It returns the daemon, or nil and the reason that it is
+// not restored, or an error of I/O, which fails the start.
+func (l *Linker) restoreDaemon(r record, parent *child, again bool) (*child, string, error) {
+	if !parent.isRealm() {
+		l.log.Error("a daemon cannot be restored", slog.String("realm", r.ID), slog.String("error", "it is not below a realm"))
+		return nil, "it is not below a realm", nil
+	}
+	path, err := parent.realmPath().Child(r.ID)
+	if err != nil {
+		l.log.Error("a daemon cannot be restored", slog.String("realm", r.ID), slog.Any("error", err))
+		return nil, "it cannot be restored", nil
+	}
+	if again {
+		var e *service.Error
+		if err := l.makeAgain(l.cascadeCtx, r, parent); errors.As(err, &e) && e.Code == service.InvalidArgument {
+			l.log.Error("the Runner cannot make a daemon again", slog.String("realm", r.ID), slog.Any("error", err))
+			return nil, reasonNotMade, nil
+		} else if err != nil {
+			l.log.Warn("the Runner did not make a daemon again; it is restored with its record, and a start of its task makes it again", slog.String("realm", r.ID), slog.Any("error", err))
+		}
+	}
+	c := &child{id: r.ID, path: path, dir: filepath.Join(l.dir, r.ID), parent: parent, rec: r, part: r.Name, held: parent.held, served: make(chan struct{}), run: newDaemonRun()}
+	l.mu.Lock()
+	if gone := l.parentGoneLocked(parent); gone != "" {
+		l.mu.Unlock()
+		return nil, gone, nil
+	}
+	if !validNamePart(c.part) || c.taken(l.allLocked()) {
+		l.mu.Unlock()
+		l.log.Error("a daemon cannot be restored", slog.String("realm", r.ID), slog.String("name", r.Name), slog.String("error", "its name is no name, or another daemon of its realm has it"))
+		return nil, "it cannot be restored", nil
+	}
+	err = c.reopen(nil, nil, l.log)
+	if err == nil {
+		l.realms[r.ID] = c
+	}
+	l.mu.Unlock()
+	if err != nil {
+		return nil, "", err
+	}
+	l.log.Info("daemon restored", slog.String("realm", r.ID), slog.String("name", c.part), slog.String("parent", parent.name()), slog.Bool("stopped", r.Stopped))
+	return c, "", nil
+}
+
+type daemonNewInput struct {
+	Name    string            `json:"name" jsonschema:"The daemon's name: one part, a lower-case letter, then lower-case letters, digits or -, at most 63 bytes. A name is unique among the daemons of one realm."`
+	Realm   string            `json:"realm" jsonschema:"The realm that the daemon is in, a realm that the caller made: its name as the caller writes it, such as daftpunk, or its id. The daemon holds what the realm holds, and the realm is always named."`
+	Image   string            `json:"image" jsonschema:"The image that each task of the daemon runs: a word of the realm's images, as Show of sealab.realm lists them, such as claude."`
+	Args    []string          `json:"args,omitempty" jsonschema:"What the image runs: the command and its arguments, as for Spawn and Run. When absent, the image's own command runs."`
+	Env     map[string]string `json:"env,omitempty" jsonschema:"Environment variables of each task of the daemon, by name, as for Spawn and Run."`
+	Workdir string            `json:"workdir,omitempty" jsonschema:"The working directory in which each task of the daemon starts, in place of its realm's, as for Spawn and Run."`
+}
+
+type daemonInput struct {
+	Daemon string `json:"daemon" jsonschema:"The daemon: its name in its realm, or its id."`
+	Realm  string `json:"realm" jsonschema:"The realm that the daemon is in: its name as the caller writes it, or its id."`
+}
+
+type daemonShowInput struct {
+	Daemon string `json:"daemon" jsonschema:"The daemon: its name in its realm, or its id."`
+	Realm  string `json:"realm" jsonschema:"The realm that the daemon is in: its name as the caller writes it, or its id."`
+	Usage  bool   `json:"usage,omitempty" jsonschema:"true asks for memory_bytes and cpu_usec of the daemon: the figures of the daemon with every run of it, as the kernel counts them for the daemon's slice. The system then reads them from the host, so a caller that does not show them leaves this out. When absent or false, the daemon has neither."`
+}
+
+type daemonListInput struct {
+	Realm string `json:"realm,omitempty" jsonschema:"The realm: its name as the caller writes it, or its id. With realm, List gives the daemons in that realm and in the realms below it. Without realm, List gives every readable daemon."`
+}
+
+type daemonOutput struct {
+	ID           string            `json:"id" jsonschema:"The daemon's id. Each task of the daemon has it as its parent."`
+	Name         string            `json:"name" jsonschema:"The daemon's name in its realm."`
+	Realm        string            `json:"realm,omitempty" jsonschema:"The name of the realm that the daemon is in, when the caller made that realm."`
+	Image        string            `json:"image" jsonschema:"The full name of the image that each task of the daemon runs."`
+	Word         string            `json:"word" jsonschema:"The word of the realm's images that the daemon was made with."`
+	Args         []string          `json:"args,omitempty" jsonschema:"What each task runs. Absent when the daemon gave none."`
+	Env          map[string]string `json:"env,omitempty" jsonschema:"The env that the daemon gave, without the realm's. Absent when it gave none."`
+	Workdir      string            `json:"workdir,omitempty" jsonschema:"The workdir that the daemon gave, and not the realm's. Absent when it gave none."`
+	State        string            `json:"state" jsonschema:"running: a task of the daemon is starting or running, or its stop has not landed. waiting: the next task starts at next_at. stopped: daemon stop is in force, and no task starts until daemon start. A task may still run until its stop lands: see task."`
+	NextAt       time.Time         `json:"next_at,omitzero" jsonschema:"When the next task starts, as RFC 3339 text. Present while the daemon waits."`
+	Task         string            `json:"task,omitempty" jsonschema:"The id of the task that is starting or runs, or whose stop has not landed, also while the state is stopped. Absent when no task of the daemon is live."`
+	Starts       int               `json:"starts" jsonschema:"The number of tasks that the daemon started."`
+	LastState    string            `json:"last_state,omitempty" jsonschema:"How the last run ended: the state of its task, exited, failed or stopped. A start that failed is a run that failed. Absent before the first run ends."`
+	LastExitCode *int              `json:"last_exit_code,omitempty" jsonschema:"The exit status of the last run. Absent when it ended with no status, and before the first run ends."`
+	LastEndedAt  time.Time         `json:"last_ended_at,omitzero" jsonschema:"When the system learned that the last run ended, as RFC 3339 text."`
+	MemoryBytes  *uint64           `json:"memory_bytes,omitempty" jsonschema:"The resident memory of the processes of the daemon now, in bytes, with the tasks that run in it: as the kernel counts it for the daemon's slice. Only Show with usage gives it. Absent when the host gives none, with no error."`
+	CPUUsec      *uint64           `json:"cpu_usec,omitempty" jsonschema:"The processor time that the daemon's runs have used, in microseconds, since the daemon was made, as the kernel counts it for the daemon's slice. Only Show with usage gives it. Absent when the host gives none, with no error."`
+}
+
+type daemonListOutput struct {
+	Daemons []daemonOutput `json:"daemons" jsonschema:"Each readable daemon, sorted by path. It is empty when there are none."`
+}
+
+type daemonStopOutput struct {
+	Done bool `json:"done" jsonschema:"true when the system confirms that the task of the daemon has ended, and false when it cannot confirm it: the stop is accepted and goes on, and the daemon starts no other task."`
+}
+
+type daemonRemoveOutput struct {
+	TasksStopped int  `json:"tasks_stopped" jsonschema:"The number of tasks that were starting or running, which the removal stopped."`
+	TasksRemoved int  `json:"tasks_removed" jsonschema:"The number of tasks that had ended, which the removal removed with what they printed."`
+	Done         bool `json:"done" jsonschema:"true when every task has ended and everything is gone, and false when the removal is accepted and goes on."`
+}
+
+func noDaemon(ref string) error {
+	return service.Errorf(service.NotFound, "daemon %s not found", ref)
+}
+
+// daemonNamed returns the daemon that ref names in the realm that realm names,
+// for caller: a name read first, or an id. With own, it must be one that
+// caller acts on, see mayStop, and without, one that it reads, see mayRead.
+// Every other daemon answers noDaemon, as one that does not exist.
+func (l *Linker) daemonNamed(caller *child, ref, realm string, own bool) (*child, error) {
+	if realm == "" {
+		return nil, service.Errorf(service.InvalidArgument, "a daemon is named in a realm: give realm")
+	}
+	x, err := l.realmNamed(caller, realm)
+	if err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return nil, errStopping
+	}
+	var found *child
+	for _, d := range l.realms {
+		if d.isDaemon() && d.parent == x && d.part == ref {
+			found = d
+		}
+	}
+	if d := l.realms[ref]; found == nil && d.isDaemon() && d.parent == x {
+		found = d
+	}
+	switch {
+	case found == nil:
+		return nil, noDaemon(ref)
+	case own && !mayStop(caller, found):
+		return nil, noDaemon(ref)
+	case !own && !mayRead(caller, found):
+		return nil, noDaemon(ref)
+	}
+	return found, nil
+}
+
+// newDaemon makes a daemon for caller. See NewDaemon.
+func (l *Linker) newDaemon(ctx context.Context, caller *child, callerRealm *Realm, in daemonNewInput) (daemonOutput, error) {
+	if !validNamePart(in.Name) {
+		return daemonOutput{}, service.Errorf(service.InvalidArgument, "%q is not a daemon's name: a lower-case letter, then lower-case letters, digits or \"-\", at most %d bytes", in.Name, maxNamePart)
+	}
+	if in.Realm == "" {
+		return daemonOutput{}, service.Errorf(service.InvalidArgument, "a daemon is in a realm: give realm")
+	}
+	if in.Image == "" {
+		return daemonOutput{}, service.Errorf(service.InvalidArgument, "a daemon needs an image")
+	}
+	if err := checkEnv(in.Env); err != nil {
+		return daemonOutput{}, err
+	}
+	if err := checkWorkdir(in.Workdir); err != nil {
+		return daemonOutput{}, err
+	}
+	x, err := l.realmNamed(caller, in.Realm)
+	if err != nil {
+		return daemonOutput{}, err
+	}
+	if err := checkDaemonDepth(x.realmPath().Depth(), x.rec.Services.spawns(), ""); err != nil {
+		return daemonOutput{}, err
+	}
+	full, err := imageOf(x, in.Image)
+	if err != nil {
+		return daemonOutput{}, err
+	}
+	id := l.freeID()
+	path, err := x.realmPath().Child(id)
+	if err != nil {
+		return daemonOutput{}, err
+	}
+	rec := record{ID: id, Parent: x.name(), Name: in.Name, Word: in.Image, Image: full, Args: in.Args, Env: in.Env, Workdir: in.Workdir, IsDaemon: true}
+	c := &child{id: id, path: path, dir: filepath.Join(l.dir, id), parent: x, rec: rec, part: in.Name, held: x.held, served: make(chan struct{}), run: newDaemonRun()}
+	if _, err := l.launch(ctx, c, nil, func(ctx context.Context) error {
+		return l.runner.Make(ctx, x.realmPath(), runner.MakeInput{ID: id, Label: &in.Name})
+	}); err != nil {
+		return daemonOutput{}, err
+	}
+	l.log.Info("daemon made", slog.String("realm", id), slog.String("name", in.Name), slog.String("parent", x.name()), slog.String("image", full))
+	l.superviseDaemon(c)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.daemonOut(caller, c), nil
+}
+
+// imageOf returns the full name that the word of the images of the realm x
+// leads to, or the refusal that Spawn gives.
+func imageOf(x *child, word string) (string, error) {
+	images := x.held.load().images
+	if full, ok := images[word]; ok {
+		return full, nil
+	}
+	list := "none"
+	if len(images) > 0 {
+		list = strings.Join(slices.Sorted(maps.Keys(images)), ", ")
+	}
+	if !validNamePart(word) {
+		return "", service.Errorf(service.InvalidArgument, "%.256q is no word of the realm's images: a daemon runs an image by the realm's word; its images: %s", word, list)
+	}
+	return "", service.Errorf(service.NotFound, "the realm holds no image %s; its images: %s", word, list)
+}
+
+// daemonOut is the answer about the daemon d for caller. The caller holds
+// l.mu.
+func (l *Linker) daemonOut(caller, d *child) daemonOutput {
+	out := daemonOutput{ID: d.id, Name: d.part, Image: d.rec.Image, Word: d.rec.Word, Args: d.rec.Args, Env: d.rec.Env, Workdir: d.rec.Workdir,
+		Starts: d.rec.Starts, LastState: d.rec.LastState, LastExitCode: d.rec.LastExit, LastEndedAt: d.rec.LastEndedAt}
+	if r := d.inRealm(); inReach(caller, r) {
+		b, _ := base(caller)
+		out.Realm = r.nameFrom(b)
+	}
+	live := l.liveTasksLocked(d)
+	if len(live) > 0 {
+		out.Task = live[0].id
+	}
+	switch {
+	case d.rec.Stopped:
+		out.State = daemonStopped
+	case len(live) > 0:
+		out.State = daemonRunning
+	default:
+		out.State, out.NextAt = daemonWaiting, d.run.nextAt
+		if d.run.now || d.run.nextAt.Before(l.clock.Now()) {
+			out.NextAt = l.clock.Now()
+		}
+	}
+	return out
+}
+
+// listDaemons answers List of NewDaemon's service for caller.
+func (l *Linker) listDaemons(ctx context.Context, caller *child, ref string) (daemonListOutput, error) {
+	var top *child
+	if ref != "" {
+		x, err := l.realmNamed(caller, ref)
+		if err != nil {
+			return daemonListOutput{}, err
+		}
+		top = x
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return daemonListOutput{Daemons: l.daemonsLocked(caller, top)}, nil
+}
+
+// daemonsLocked returns the daemons that caller reads, in the realm top and
+// below it, or everywhere for a nil top, sorted by path. The caller holds
+// l.mu.
+func (l *Linker) daemonsLocked(caller, top *child) []daemonOutput {
+	var ds []*child
+	for _, d := range l.realms {
+		if d.isDaemon() && (caller == nil || mayRead(caller, d)) && (top == nil || top.realmPath().Contains(d.path)) {
+			ds = append(ds, d)
+		}
+	}
+	slices.SortFunc(ds, func(a, b *child) int { return strings.Compare(a.path.String(), b.path.String()) })
+	out := make([]daemonOutput, len(ds))
+	for i, d := range ds {
+		out[i] = l.daemonOut(caller, d)
+	}
+	return out
+}
+
+// showDaemon answers Show of the daemon service for caller.
+func (l *Linker) showDaemon(ctx context.Context, caller *child, in daemonShowInput) (daemonOutput, error) {
+	d, err := l.daemonNamed(caller, in.Daemon, in.Realm, false)
+	if err != nil {
+		return daemonOutput{}, err
+	}
+	l.mu.Lock()
+	out := l.daemonOut(caller, d)
+	l.mu.Unlock()
+	if !in.Usage {
+		return out, nil
+	}
+	getCtx, cancel := context.WithTimeout(ctx, l.callTimeout)
+	defer cancel()
+	run, err := l.runner.Get(getCtx, scopeOf(caller, d), d.id, true)
+	switch {
+	case isNotFound(err):
+	case err != nil:
+		return daemonOutput{}, err
+	case run.State == runner.StateOpen:
+		out.MemoryBytes, out.CPUUsec = run.MemoryBytes, run.CPUUsec
+	}
+	return out, nil
+}
+
+// stopDaemon records the stop of the daemon, and then ends its task. The stop
+// is final until startDaemon.
+func (l *Linker) stopDaemon(ctx context.Context, caller *child, in daemonInput) (daemonStopOutput, error) {
+	d, err := l.daemonNamed(caller, in.Daemon, in.Realm, true)
+	if err != nil {
+		return daemonStopOutput{}, err
+	}
+	l.mu.Lock()
+	if d.closing {
+		l.mu.Unlock()
+		return daemonStopOutput{}, noDaemon(in.Daemon)
+	}
+	if !d.rec.Stopped {
+		rec := d.rec
+		rec.Stopped = true
+		if err := l.writeRecord(rec); err != nil {
+			l.mu.Unlock()
+			l.log.Error("a daemon stop cannot be recorded", slog.String("realm", d.id), slog.Any("error", err))
+			return daemonStopOutput{}, errNotRecorded
+		}
+		d.rec.Stopped = true
+	}
+	l.mu.Unlock()
+	// A start that began before the record is whole when this returns, and
+	// none begins after it.
+	d.run.startMu.Lock()
+	d.run.startMu.Unlock()
+	done, err := l.stopDaemonTasks(ctx, d, func(c *child) service.RealmPath { return scopeOf(caller, c) }, "stopped with daemon "+d.part+" by "+caller.name())
+	if err != nil {
+		return daemonStopOutput{}, err
+	}
+	return daemonStopOutput{Done: done}, nil
+}
+
+// stopDaemonTasks stops each task of d that the Linker serves or whose stop has
+// not landed, in the scope that scope gives, and reports whether every stop
+// landed. A task that is starting or whose removal has not landed is not
+// stopped here, and the answer is false.
+func (l *Linker) stopDaemonTasks(ctx context.Context, d *child, scope func(*child) service.RealmPath, reason string) (bool, error) {
+	l.mu.Lock()
+	live := l.liveTasksLocked(d)
+	var held []*child
+	for _, c := range live {
+		if l.realms[c.id] == c {
+			held = append(held, c)
+		}
+	}
+	l.mu.Unlock()
+	done := len(held) == len(live)
+	for _, c := range held {
+		ok, err := l.stopChild(ctx, c, scope(c), reason)
+		if err != nil {
+			return false, err
+		}
+		done = done && ok
+	}
+	return done, nil
+}
+
+// startDaemon ends the stop of the daemon and starts a task with no wait. It
+// changes nothing for a daemon that is not stopped.
+func (l *Linker) startDaemon(ctx context.Context, caller *child, in daemonInput) (daemonOutput, error) {
+	d, err := l.daemonNamed(caller, in.Daemon, in.Realm, true)
+	if err != nil {
+		return daemonOutput{}, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if d.closing {
+		return daemonOutput{}, noDaemon(in.Daemon)
+	}
+	if d.rec.Stopped {
+		rec := d.rec
+		rec.Stopped = false
+		if err := l.writeRecord(rec); err != nil {
+			l.log.Error("a daemon start cannot be recorded", slog.String("realm", d.id), slog.Any("error", err))
+			return daemonOutput{}, errNotRecorded
+		}
+		d.rec.Stopped = false
+		d.run.now = true
+		l.kickLocked(d)
+	}
+	return l.daemonOut(caller, d), nil
+}
+
+// removeDaemon removes the daemon and its tasks, as removeRealm removes a
+// realm.
+func (l *Linker) removeDaemon(ctx context.Context, caller *child, in daemonInput) (daemonRemoveOutput, error) {
+	d, err := l.daemonNamed(caller, in.Daemon, in.Realm, true)
+	if err != nil {
+		return daemonRemoveOutput{}, err
+	}
+	job, err := l.beginClose(d, "removed by "+caller.name(), nil, true)
+	if err != nil {
+		return daemonRemoveOutput{}, err
+	}
+	if job == nil {
+		return daemonRemoveOutput{}, noDaemon(in.Daemon)
+	}
+	out := daemonRemoveOutput{TasksStopped: job.stopped, TasksRemoved: job.removed}
+	out.Done = l.removeNow(ctx, job, scopeOf(caller, d)) == nil
+	return out, nil
+}

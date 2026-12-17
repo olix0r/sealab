@@ -40,6 +40,10 @@ func (l *Linker) launch(ctx context.Context, c *child, h http.Handler, begin fun
 		if counted {
 			l.mu.Lock()
 			delete(l.launching, c)
+			// The daemon above c waits while c counts as a start, with no
+			// timer. A removal of c that landed before this has woken it too
+			// early.
+			l.kickLocked(daemonOf(c))
 			l.mu.Unlock()
 		}
 	}()
@@ -59,7 +63,7 @@ func (l *Linker) launch(ctx context.Context, c *child, h http.Handler, begin fun
 	// a realm: the Runner may never have made it, and no task of it would
 	// start.
 	rec := c.rec
-	rec.Closing = c.isRealm()
+	rec.Closing = c.isSlice()
 	err := l.writeRecord(rec)
 	l.mu.Unlock()
 	if err != nil {
@@ -85,7 +89,7 @@ func (l *Linker) launch(ctx context.Context, c *child, h http.Handler, begin fun
 	l.mu.Lock()
 	ok := l.liveLocked(c.parent)
 	var recErr error
-	if ok && c.isRealm() {
+	if ok && c.isSlice() {
 		// Under the lock, as Bind writes the record.
 		if recErr = l.writeRecord(c.rec); recErr != nil {
 			l.log.Error("a record cannot be written", slog.String("realm", c.id), slog.Any("error", recErr))
@@ -102,7 +106,7 @@ func (l *Linker) launch(ctx context.Context, c *child, h http.Handler, begin fun
 		// The record of a task's start is made here, under the lock: once
 		// the task is in l.realms, the watch can end it and write c.rec,
 		// and no read of c.rec outside the lock is safe.
-		if !c.isRealm() {
+		if c.isTask() {
 			start = startOf(c, c.rec)
 		}
 	}
@@ -170,21 +174,63 @@ func (l *Linker) liveCountLocked() int {
 	return n
 }
 
+// liveTasksLocked returns each task at or below top, a realm or a daemon, that
+// the Runner may hold as running: one that is starting, one that has not
+// ended, one whose stop has not landed, and one whose removal has not landed.
+// The tasks nearest to top come first, and then those with the least id. The
+// caller holds l.mu.
+func (l *Linker) liveTasksLocked(top *child) []*child {
+	set := map[*child]bool{}
+	for _, c := range l.realms {
+		if !c.ended || c.stopPending {
+			set[c] = true
+		}
+	}
+	for c := range l.launching {
+		set[c] = true
+	}
+	for c := range l.removing {
+		set[c] = true
+	}
+	var tasks []*child
+	for c := range set {
+		if c.isTask() && top.path.Contains(c.path) {
+			tasks = append(tasks, c)
+		}
+	}
+	slices.SortFunc(tasks, func(a, b *child) int {
+		return cmp.Or(cmp.Compare(a.path.Depth(), b.path.Depth()), strings.Compare(a.id, b.id))
+	})
+	return tasks
+}
+
+// daemonOf returns the daemon that the task c is below, at any depth, or nil.
+func daemonOf(c *child) *child {
+	p := c.parent
+	for p != nil && p.isTask() {
+		p = p.parent
+	}
+	if p.isDaemon() {
+		return p
+	}
+	return nil
+}
+
 // uniqueLocked refuses c when a realm of the same parent has c's name, for a
-// realm, or a task of the same parent has c's label, for a task. It counts
-// what has entered and what is starting, and not what is being removed: a
-// name and a label are free again from the start of a removal. It also
-// refuses a name or a label that is an id; see handleIsIDLocked. The caller
-// holds l.mu.
+// realm, or a daemon of the same parent has it, for a daemon, or a task of the
+// same parent has c's label, for a task. It counts what has entered and what is
+// starting, and not what is being removed: a name and a label are free again
+// from the start of a removal. It also refuses a name or a label that is an id;
+// see handleIsIDLocked. The caller holds l.mu.
 func (l *Linker) uniqueLocked(c *child) error {
 	if c.taken(l.allLocked()) {
-		if c.isRealm() {
-			return service.Errorf(service.AlreadyExists, "realm %s already exists", c.part)
+		if c.hasPart() {
+			return service.Errorf(service.AlreadyExists, "%s %s already exists", kindOf(c), c.part)
 		}
 		return service.Errorf(service.AlreadyExists, "task %s already exists", c.label)
 	}
 	if l.handleIsIDLocked(c) {
-		if c.isRealm() {
+		if c.hasPart() {
 			return service.Errorf(service.InvalidArgument, "name %s is the id of a realm or a task", c.part)
 		}
 		return service.Errorf(service.InvalidArgument, "label %s is the id of a realm or a task", c.label)
@@ -232,7 +278,7 @@ func (l *Linker) allLocked() []*child {
 // is below the parent.
 func (l *Linker) handleIsIDLocked(c *child) bool {
 	handle, scope := c.label, c.parent.realmPath()
-	if c.isRealm() {
+	if c.hasPart() {
 		handle = c.part
 	}
 	if handle == "" {
@@ -242,7 +288,7 @@ func (l *Linker) handleIsIDLocked(c *child) bool {
 		if d == c || d.id != handle || !scope.Contains(d.path) {
 			continue
 		}
-		if c.isRealm() && c.parent != nil && !d.isRealm() && d.inRealm() == c.parent {
+		if c.hasPart() && c.parent != nil && d.isTask() && d.inRealm() == c.parent {
 			continue
 		}
 		return true
@@ -254,7 +300,7 @@ func (l *Linker) handleIsIDLocked(c *child) bool {
 // task anywhere on the host. The caller holds l.mu.
 func (l *Linker) handleOfLocked(id string) bool {
 	for _, d := range l.allLocked() {
-		if d.isRealm() && d.part == id || !d.isRealm() && d.label == id {
+		if d.hasPart() && d.part == id || d.isTask() && d.label == id {
 			return true
 		}
 	}
@@ -291,10 +337,10 @@ func (l *Linker) idHeldLocked(id string) bool {
 // c's label.
 func (c *child) taken(others []*child) bool {
 	for _, d := range others {
-		if d == c || d.parent != c.parent || d.isRealm() != c.isRealm() {
+		if d == c || d.parent != c.parent || d.isDaemon() != c.isDaemon() || d.isRealm() != c.isRealm() {
 			continue
 		}
-		if c.isRealm() && c.part != "" && d.part == c.part || !c.isRealm() && c.label != "" && d.label == c.label {
+		if c.hasPart() && c.part != "" && d.part == c.part || c.isTask() && c.label != "" && d.label == c.label {
 			return true
 		}
 	}
@@ -369,7 +415,7 @@ func (l *Linker) endTaskAs(c *child, reason string, run *runner.Task, stop bool,
 		return nil, nil
 	}
 	tasks := l.belowTasksLocked(c)
-	now := time.Now()
+	now := l.clock.Now()
 	ended := c.rec
 	ended.Ended, ended.EndedAt = true, now
 	// The record is written under the lock: a removal of c sets closing
@@ -385,6 +431,9 @@ func (l *Linker) endTaskAs(c *child, reason string, run *runner.Task, stop bool,
 		l.log.Error("the end of a task cannot be written", slog.String("realm", c.id), slog.Any("error", err))
 	}
 	c.rec.Ended, c.rec.EndedAt, c.ended, c.endedAt = true, now, true, now
+	if c.parent.isDaemon() {
+		l.noteRunEndLocked(c.parent, c, end, now, false)
+	}
 	lives := []callSpan{lifeOf(c, ended, now, end)}
 	for _, d := range tasks {
 		rec := d.rec
@@ -437,7 +486,7 @@ func (l *Linker) belowTasksLocked(c *child) []*child {
 		p := front[0]
 		front = front[1:]
 		for _, d := range l.realms {
-			if d.parent == p && !d.isRealm() && !d.ended {
+			if d.parent == p && d.isTask() && !d.ended {
 				tasks = append(tasks, d)
 				front = append(front, d)
 			}
@@ -462,7 +511,7 @@ func (l *Linker) trimEnded(holder *child) {
 	l.mu.Lock()
 	var ended []*child
 	for _, d := range l.realms {
-		if d.parent == holder && d.ended && !d.isRealm() {
+		if d.parent == holder && d.ended && d.isTask() {
 			ended = append(ended, d)
 		}
 	}
@@ -486,7 +535,7 @@ func (l *Linker) trimHost() {
 	l.mu.Lock()
 	var ended []*child
 	for _, d := range l.realms {
-		if d.ended && !d.isRealm() {
+		if d.ended && d.isTask() {
 			ended = append(ended, d)
 		}
 	}
@@ -520,6 +569,7 @@ func (l *Linker) tryStopTask(ctx context.Context, job *stopJob, scope service.Re
 		l.mu.Lock()
 		for _, d := range job.pending {
 			d.stopPending = false
+			l.kickLocked(daemonOf(d))
 		}
 		job.pending = nil
 		l.mu.Unlock()
@@ -601,6 +651,9 @@ type closeJob struct {
 	// removal lands, and then none. An ended task counts here too: until the
 	// Runner confirms the removal, the Runner still holds it.
 	counted int
+	// live holds the tasks of the removal that count in Linker.removing until
+	// it lands, guarded by Linker.mu.
+	live []*child
 }
 
 // closeNow removes c and everything below it, and tries once to remove c in
@@ -699,7 +752,7 @@ func (l *Linker) beginCloseAs(c *child, reason string, ended *runner.Task, mustR
 	var lives []callSpan
 	now := time.Now()
 	take := func(d *child, end *runner.Task) {
-		if !d.isRealm() && !d.ended && l.realms[d.id] == d {
+		if d.isTask() && !d.ended && l.realms[d.id] == d {
 			if end == nil {
 				end = &runner.Task{State: runner.StateRemoved}
 			}
@@ -709,7 +762,13 @@ func (l *Linker) beginCloseAs(c *child, reason string, ended *runner.Task, mustR
 		if l.realms[d.id] == d {
 			delete(l.realms, d.id)
 		}
+		if d.isTask() && (!d.ended || d.stopPending) {
+			l.removing[d] = true
+			job.live = append(job.live, d)
+		}
 		switch {
+		case d.isDaemon():
+			l.kickLocked(d)
 		case d.isRealm():
 			job.realms++
 		case d.ended:
@@ -823,6 +882,11 @@ func (l *Linker) dropRecords(job *closeJob) {
 	l.mu.Lock()
 	l.closing -= job.counted
 	job.counted = 0
+	for _, d := range job.live {
+		delete(l.removing, d)
+		l.kickLocked(daemonOf(d))
+	}
+	job.live = nil
 	l.mu.Unlock()
 }
 

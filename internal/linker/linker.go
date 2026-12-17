@@ -291,6 +291,9 @@ type Config struct {
 	// synced, when set, runs after each sync of a file or a directory in
 	// the state directory, with its path.
 	synced func(path string)
+	// clock, when set, replaces the system clock for the start and the end
+	// of a task and for the waits of a daemon, so that a test moves time.
+	clock clock
 }
 
 // Linker owns the realms and the tasks. It serves the root realm through
@@ -341,6 +344,8 @@ type Linker struct {
 	synced     func(path string)
 	// drawID draws a new id: newID, or Config.drawID.
 	drawID func() string
+	// clock is the time of a task's start and end, and of a daemon's waits.
+	clock clock
 
 	// cascade holds a context, which Close cancels, and counts the
 	// goroutines that try a stop or a removal again, and that stop tasks
@@ -380,6 +385,9 @@ type Linker struct {
 	// could hold more tasks than the cap by removing realms and making new
 	// ones.
 	closing int
+	// removing holds each task that was live when its removal began and whose
+	// removal has not landed. See liveTasksLocked.
+	removing map[*child]bool
 	// early holds the ends that the watch saw of tasks that are no realm's,
 	// by id. A task can end before its Run returns, and so before it enters
 	// realms; launch then ends it. See ended.
@@ -453,14 +461,28 @@ type child struct {
 	// A removal takes it out of Linker.realms and counts it in
 	// Linker.closing instead, so it counts once.
 	stopPending bool
+	// run is a daemon's own state, which the Linker does not record. It is nil
+	// for a realm and a task.
+	run *daemonRun
 
 	stopOnce  sync.Once
 	closeOnce sync.Once
 	closeErr  error
 }
 
-// isRealm reports whether c is a realm, and not a task or the root.
+// isRealm reports whether c is a realm, and not a daemon, a task or the root.
 func (c *child) isRealm() bool { return c != nil && c.rec.IsRealm }
+
+// isDaemon reports whether c is a daemon.
+func (c *child) isDaemon() bool { return c != nil && c.rec.IsDaemon }
+
+// isTask reports whether c is a task.
+func (c *child) isTask() bool { return c != nil && !c.rec.IsRealm && !c.rec.IsDaemon }
+
+// isSlice reports whether the Runner holds c as a realm with no process: a
+// realm or a daemon. A daemon is no realm to its callers: no name leads to
+// it, and the tasks that it started are in the realm that it is in.
+func (c *child) isSlice() bool { return c.isRealm() || c.isDaemon() }
 
 // base returns the realm whose realms caller acts on. The host, a nil
 // caller, acts on every realm, and base is nil. A task acts on the realms
@@ -499,7 +521,12 @@ func mayRead(caller, d *child) bool {
 // caller acts on, whoever ran it. A task that d ran with no realm named is
 // d's to stop: a stop of d ends it.
 func mayStop(caller, d *child) bool {
-	return caller != nil && d.parent == caller || inReach(caller, d.parent)
+	// A task that a daemon started was run in the daemon's realm.
+	holder := d.parent
+	if holder.isDaemon() {
+		holder = holder.parent
+	}
+	return caller != nil && d.parent == caller || inReach(caller, holder)
 }
 
 // scopeOf returns the path in whose scope the Runner reads, stops and removes
@@ -589,6 +616,7 @@ func New(cfg Config) (*Linker, error) {
 		log:       log,
 		realms:    map[string]*child{},
 		launching: map[*child]bool{},
+		removing:  map[*child]bool{},
 		early:     map[string]earlyEnd{},
 		watched:   make(chan struct{}),
 		restoring: true,
@@ -657,6 +685,10 @@ func New(cfg Config) (*Linker, error) {
 	l.restored = cfg.restored
 	l.synced = cfg.synced
 	l.drawID = newID
+	l.clock = systemClock{}
+	if cfg.clock != nil {
+		l.clock = cfg.clock
+	}
 	if cfg.drawID != nil {
 		l.drawID = cfg.drawID
 	}
@@ -686,6 +718,7 @@ func New(cfg Config) (*Linker, error) {
 	} else {
 		go l.watch(ctx)
 	}
+	l.superviseDaemons()
 	return l, nil
 }
 
@@ -899,7 +932,7 @@ func (l *Linker) ended(ev runner.Event) {
 	}
 	l.mu.Unlock()
 	if gone {
-		if !c.isRealm() {
+		if c.isTask() {
 			l.loseLater(c)
 		}
 		return
@@ -948,7 +981,7 @@ func (l *Linker) reconcile(ctx context.Context) error {
 		run, ok := byID[c.id]
 		var e *service.Error
 		switch {
-		case !ok && c.isRealm():
+		case !ok && c.isSlice():
 			switch err := l.ensureOne(ctx, c); {
 			case errors.As(err, &e) && e.Code == service.InvalidArgument:
 				l.closeLater(c, reasonNotMade, nil)
@@ -962,7 +995,7 @@ func (l *Linker) reconcile(ctx context.Context) error {
 			l.loseLater(c)
 		case parentDiffers(c.rec.Parent, run):
 			l.hold(c, run)
-		case c.isRealm() != (run.State == runner.StateOpen):
+		case c.isSlice() != (run.State == runner.StateOpen):
 			l.closeLater(c, reasonDiffer, nil)
 		case ended[c]:
 			// An ended task stays until a Remove.
@@ -1018,6 +1051,7 @@ func (l *Linker) hold(c *child, run runner.Task) {
 		return
 	}
 	c.closing = true
+	l.kickLocked(c)
 	rec := c.rec
 	if l.realms[c.id] == c {
 		delete(l.realms, c.id)
@@ -1044,10 +1078,14 @@ func (l *Linker) logHeld(r record, run runner.Task) {
 		slog.String("realm", r.ID), labelAttr(r.Label), slog.String("parent", r.Parent), slog.String("runner_parent", run.Parent))
 }
 
-// kindOf returns "realm" for a realm and "task" for a task.
+// kindOf returns "realm" for a realm, "daemon" for a daemon and "task" for a
+// task.
 func kindOf(c *child) string {
-	if c.isRealm() {
+	switch {
+	case c.isRealm():
 		return "realm"
+	case c.isDaemon():
+		return "daemon"
 	}
 	return "task"
 }

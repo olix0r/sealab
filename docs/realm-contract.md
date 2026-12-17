@@ -34,7 +34,7 @@ Through the Linker, a realm reaches exactly the services that it holds, and noth
 - The Linker serves each task that runs on a socket of its own.
 - This contract lets the Linker, a service, and a client be built and tested apart.
 
-A realm survives a reboot of the host, and a task does not: see "A reboot".
+A realm and a daemon survive a reboot of the host, and a task does not: see "A reboot".
 
 The contract binds what the Linker needs to route a call and to log it, and what keeps one service from another.
 The format of a body, the format of an answer and a service's errors are that service's own matter.
@@ -72,7 +72,8 @@ The format of a body, the format of an answer and a service's errors are that se
 - A part of a service name matches `[A-Za-z][A-Za-z0-9_]*`. The letters are ASCII.
 - Names are compared byte for byte. `List` and `list` are two names.
 - An id is 1 to 32 characters of `[a-z0-9]`. The Linker makes one for each realm and each task, and it is unique on the host. An id is no credential: to know an id gives no access.
-- A realm path names a realm or a task by the ids from the root down to it: `/` is the root realm, and `/k3v9x2ma/p07dq4ze` is a task in the realm `k3v9x2ma`. A path has one spelling, with no escape and no empty element.
+- A realm path names a realm, a daemon or a task by the ids from the root down to it: `/` is the root realm, and `/k3v9x2ma/p07dq4ze` is a task in the realm `k3v9x2ma`.
+  The path of a task that a daemon started has the daemon's id before the task's: `/k3v9x2ma/q4m8d2xk/w2c9s7ne`. A path has one spelling, with no escape and no empty element.
 
 ### A realm's name
 
@@ -96,6 +97,18 @@ The format of a body, the format of an answer and a service's errors are that se
   `Spawn` refuses such a label with `invalid_argument`.
   `Spawn` refuses a label that is taken with `already_exists`, and a label of the wrong form with `invalid_argument`.
 - A new id is never a realm's name or a task's label: the Linker draws again an id that is one.
+
+### A daemon's name
+
+- A daemon has a name, which its maker gives at `sealab.task/NewDaemon`. It has the form of one segment of a realm's name.
+- A daemon's name is unique among the daemons of one realm.
+  It does not clash with the label of a task, or with the name of a realm.
+  It is free again from the moment that a removal of its daemon begins.
+- A daemon's name is never the id of a realm or of a daemon below its realm.
+  The check skips tasks in the realm, for the reason that a realm's name skips them.
+- `NewDaemon` refuses a name that is taken with `already_exists`, and a name of the wrong form with `invalid_argument`.
+- The member `daemon` takes a daemon's name or its id, and the member `realm` names the realm that the daemon is in.
+  A realm is always named.
 
 ### Which call takes which
 
@@ -311,9 +324,10 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
 
 - A call whose result differs from the realm only in added service names and added words of images is taken at any time, and reaches a running task as before.
   A call that changes nothing is no error.
-- Any other call is refused with `invalid_argument` when a task runs or starts in the realm or in a realm below it.
+- Any other call is refused with `invalid_argument` when a task runs or starts in the realm or in a realm below it, and when a daemon there is not stopped.
   A task runs when it has not ended, or when it has ended in the Linker and the Runner's stop has not landed. A task starts while its `Run` or `Spawn` is in flight.
-  The message names one such task by its id, by its label when it has one, and its realm as the caller writes it. Nothing changes.
+  The message names one such task by its id, by its label when it has one, and its realm as the caller writes it, or the daemon that is not stopped by its name. Nothing changes.
+  A daemon that is stopped does not hold the call, and a call that is taken reaches the next task of a daemon that starts after it.
 - A realm below follows. The Linker resolves the service names, the images and the volumes of the realm, and then of each realm below it, parents first, against the set of its source after the change.
   A realm below that would hold a service name, an image or a volume that leads nowhere, or more parts than a realm holds, refuses the call with `invalid_argument`. The message names the realm below, as the caller writes it, and the reason. Nothing changes.
   The record of a realm below holds the service names, the words of images and the volume names of its source, and is not written.
@@ -527,6 +541,59 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - `sealab.realm/Remove` stops every task in the realm and in every realm below it, waits, and removes the realms with every ended task. Its answer counts the tasks that it stopped, the ended tasks that it removed, and the realms. When the stops do not land in time, `done` is `false`: the removal goes on. No call reaches the removed realm or its tasks again, and its name is free at once.
 - A stop and a removal are recorded before they act. One that cannot be recorded answers `internal`, and nothing changes.
 
+## A daemon
+
+A daemon is a standing order to run a task.
+A task ends once and nothing starts it again.
+A daemon starts a task, and when that task has ended, it starts the next.
+It is in a realm that the caller made, and it holds what that realm holds, by the same names: the realm's services, volumes, images, environment, working directory and limits.
+It has no names and no limits of its own.
+A daemon is no service: a realm cannot call it.
+
+- A daemon has an id, a name ("A daemon's name"), an image word of its realm, and the arguments, the environment and the working directory of its tasks.
+  `NewDaemon` takes them, and no call changes them: a daemon with another command is removed and made again.
+  The environment and the working directory of the daemon replace those of the realm, as those of `Spawn` do.
+- The daemon is the parent of its tasks.
+  Each start is a task as any other, with its own id, trace, output and end, and every endpoint of `sealab.task` that takes a task works on it by its id.
+  `Show` of such a task names its daemon in `daemon`, and `List` gives its id in `below`.
+  A task that such a task ran with no realm named ends with it.
+- To the Runner, a daemon is a realm with no limit of its own, below the realm that it is in.
+  So the use of memory and processor of all its runs is that of its slice, and the daemon's `Show` with `usage` gives it.
+  A task that a daemon started is in the realm of the daemon for every rule of this contract.
+  Its realm path has the daemon's id before its own.
+  The daemon is no realm for a caller: no realm name leads to it, and a task of its realm that holds `sealab.realm` sees it in no list of realms.
+- The rule is one: the next task starts when the last one has ended.
+  A task starts at once when the daemon is made.
+  The Linker never starts a task while the Runner may hold a task of the daemon as running: a task that is starting, a task that has not ended, a task below another task of the daemon, a task whose stop has not landed and a task whose removal has not landed count as running.
+- How the last task ended does not matter.
+  Status 0, a failure, a `Stop` of the task, a stop from outside of sealab and `lost` are one case.
+- The wait before the next start is 1 second after the first run.
+  It doubles after each run, to at most 60 seconds, and is 1 second again after a run of 60 seconds or more.
+  A start that fails, as for an image that is gone, counts as a run that failed.
+  The first start after a start of the Linker has no wait.
+  The wait holds no lock and no call.
+- The state of a daemon is `running` while a task of it runs or starts, `waiting` with `next_at`, the time of the next start, or `stopped`.
+  `Show` and `List` give beside it the number of starts, and the end of the last run: its state, its exit status and when the Linker learned it.
+  They give in `task` the id of a task of the daemon that is starting or runs, or whose stop has not landed, also when the state is `stopped`.
+- `StopDaemon` is final until `StartDaemon`.
+  It records the stop first, then ends the daemon's task, and it also stops a daemon that waits.
+  A task that runs below a stopped daemon, as after a crash between the record and the stop, is stopped by the Linker, which tries again until the stop has landed.
+  A start that began before the record lands first, and the stop ends its task.
+  `StartDaemon` ends the stop and starts a task with no wait.
+  A stop of a daemon that is stopped, and a start of a daemon that is not, change nothing and are no error.
+- `RemoveDaemon` stops the daemon's task and removes the daemon with its ended tasks and what they printed, as `sealab.realm/Remove` removes a realm.
+  A removal of the realm removes the daemons in it and in the realms below it.
+- A realm holds at most 64 ended tasks of each daemon, apart from every other daemon and from the tasks that ran directly in the realm.
+  A daemon counts toward the cap on live realms and tasks.
+- The tasks of a daemon are one level below the tasks of its realm, so `NewDaemon` and `Bind` refuse with `invalid_argument` what would break the rule on depth for them ("The system's services").
+- The caller of `NewDaemon`, `ListDaemons`, `ShowDaemon`, `StopDaemon`, `StartDaemon` and `RemoveDaemon` is the maker of the daemon's realm, as for a task that is run in a named realm ("A realm's maker").
+  Every other caller gets `not_found`.
+- A daemon is recorded before the Runner makes it.
+  The record holds what a start needs, whether the daemon is stopped, the number of starts and the end of the last run.
+- A daemon covers no program that hangs: a task that runs and does nothing is a running task.
+  It sends no message to a person when its tasks fail.
+  A caller that needs either reads `Show` and `Wait`.
+
 ## A reboot
 
 - A realm's record is on the disk, and it is what is true.
@@ -542,6 +609,9 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - A removal that a restart or a reboot cut short is finished after it, with the volumes that the realm owns, and the realm does not come back.
 - If a restart or a reboot cuts a `New` short before the Linker records that the realm is made, the `New` makes no realm: the next start removes what it made.
   If it cuts the `New` short after that record and before the answer, the realm stays, and `List` shows it by its name.
+- A daemon persists with its realm, with its stop in force or not.
+  After a restart of the Linker, a daemon whose task still runs keeps that task and starts no other.
+  After a reboot, or when its task ended while the Linker was away, the daemon starts the next task once, with no wait.
 - A task does not persist. A task that the host no longer holds, as after a reboot, ends and stays as an ended task stays ("A task's end"): `Show`, `Wait` and `List` give it `stopped`, with the reason `lost` and no exit status, and `Output` gives an empty answer. Nothing starts it again. A task that ended before the reboot is `lost` too: its state, its status and what it printed were the host's.
 
 ## The system's services
@@ -553,6 +623,8 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 | `sealab task run` | `sealab.task/Run` |
 | `sealab task run --detach` | `sealab.task/Spawn` |
 | `sealab task list`, `show`, `wait`, `output`, `stop`, `remove` | `sealab.task/List`, `Show`, `Wait`, `Output`, `Stop`, `Remove` |
+| `sealab daemon new` | `sealab.task/NewDaemon` |
+| `sealab daemon list`, `show`, `stop`, `start`, `remove` | `sealab.task/ListDaemons`, `ShowDaemon`, `StopDaemon`, `StartDaemon`, `RemoveDaemon` |
 | `sealab volume new` | `sealab.volume/New` |
 | `sealab volume list`, `show`, `remove` | `sealab.volume/List`, `Show`, `Remove` |
 

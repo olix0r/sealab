@@ -162,6 +162,22 @@ type record struct {
 	// The member's name is older than the word "task": do not rename it,
 	// or the records of a live system no longer restore as realms.
 	IsRealm bool `json:"no_run,omitempty"`
+	// IsDaemon says that this is a daemon, which the Runner lists as open,
+	// as it lists a realm. A daemon records Name, Word, Image, Args, Env and
+	// Workdir as the task that it starts is to have them, and its tasks have
+	// it as their parent. The members below are a daemon's alone.
+	IsDaemon bool `json:"daemon,omitempty"`
+	// Stopped says that a `daemon stop` is in force: no task starts until
+	// `daemon start`. The stop is written before anything is stopped.
+	Stopped bool `json:"stopped,omitempty"`
+	// Starts counts the tasks that the daemon started.
+	Starts int `json:"starts,omitempty"`
+	// LastState, LastExit and LastEndedAt say how the last run ended: the
+	// task's state and exit status, and the time at which the Linker learned
+	// of the end. A start that failed is a run that ended failed.
+	LastState   string    `json:"last_state,omitempty"`
+	LastExit    *int      `json:"last_exit,omitempty"`
+	LastEndedAt time.Time `json:"last_ended_at,omitzero"`
 }
 
 // stateDir checks the state directory, makes it when it is absent, and sets
@@ -552,12 +568,16 @@ func (l *Linker) restore() error {
 		switch {
 		case !listed && r.IsRealm:
 			c, reason, err = l.restoreRealm(r, it.parent, true)
+		case !listed && r.IsDaemon:
+			c, reason, err = l.restoreDaemon(r, it.parent, true)
 		case !listed:
 			c, reason, err = l.restoreTask(r, it.parent, lostRun(r.ID))
-		case r.IsRealm != (run.State == runner.StateOpen):
+		case (r.IsRealm || r.IsDaemon) != (run.State == runner.StateOpen):
 			reason = reasonDiffer
 		case r.IsRealm:
 			c, reason, err = l.restoreRealm(r, it.parent, false)
+		case r.IsDaemon:
+			c, reason, err = l.restoreDaemon(r, it.parent, false)
 		default:
 			c, reason, err = l.restoreTask(r, it.parent, run)
 		}
@@ -795,7 +815,7 @@ func (l *Linker) makeAgain(ctx context.Context, r record, parent *child) error {
 func (l *Linker) ensure(ctx context.Context, c *child) error {
 	var realms []*child
 	for d := c; d != nil; d = d.parent {
-		if d.isRealm() {
+		if d.isSlice() {
 			realms = append(realms, d)
 		}
 	}
@@ -883,7 +903,7 @@ func (l *Linker) restoreTask(r record, parent *child, run runner.Task) (*child, 
 		newly := !c.rec.Ended
 		c.rec.Ended = true
 		if newly {
-			c.rec.EndedAt = time.Now()
+			c.rec.EndedAt = l.clock.Now()
 			// The task ended while no Linker ran, or with its parent:
 			// its life has its span now, with the end that the Linker
 			// learned and the time at which it learned it.
@@ -897,6 +917,9 @@ func (l *Linker) restoreTask(r record, parent *child, run runner.Task) (*child, 
 			// end from the Runner or from the parent again.
 			if err := l.writeRecord(c.rec); err != nil {
 				l.log.Error("the end of a task cannot be written", slog.String("realm", r.ID), slog.Any("error", err))
+			}
+			if parent.isDaemon() {
+				l.noteRunEndLocked(parent, c, end, c.rec.EndedAt, true)
 			}
 		}
 		c.ended, c.endedAt = true, c.rec.EndedAt

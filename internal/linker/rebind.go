@@ -254,7 +254,11 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 		err = rec.Services.check()
 	}
 	if err == nil {
-		err = checkRealmDepth(x.path.Depth(), rec.Services.spawns())
+		if d := l.daemonIn(x); d != nil {
+			err = checkDaemonDepth(x.path.Depth(), rec.Services.spawns(), d.part)
+		} else {
+			err = checkRealmDepth(x.path.Depth(), rec.Services.spawns())
+		}
 	}
 	if err == nil {
 		err = rec.Services.checkVolumeService()
@@ -312,6 +316,9 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 		ch.same = len(rec.Services) == len(x.rec.Services) && len(rec.Images) == len(x.rec.Images)
 		return ch, nil
 	}
+	if d := l.daemonBelow(x); d != nil {
+		return change{}, service.Errorf(service.InvalidArgument, "the daemon %s runs in the realm %s: only a change that adds names or images is taken while a daemon is not stopped; stop it with daemon stop", d.part, d.inRealm().nameFrom(b))
+	}
 	if d := l.taskBelow(x); d != nil {
 		var label string
 		if d.label != "" {
@@ -346,23 +353,33 @@ func subsetOf[M ~map[string]string](a, b M) bool {
 }
 
 // taskBelow returns a task that runs or starts in the realm x or a realm below
-// it, the one with the least id, or nil. A task runs while it has not ended, or
-// has ended in the Linker and the Runner's stop of it has not landed, and it
-// starts while its Run or Spawn is in flight. The caller holds l.mu.
+// it, or nil: the first of liveTasksLocked. The caller holds l.mu.
 func (l *Linker) taskBelow(x *child) *child {
+	if tasks := l.liveTasksLocked(x); len(tasks) > 0 {
+		return tasks[0]
+	}
+	return nil
+}
+
+// daemonIn returns a daemon of the realm x that is not closing, or nil. Its
+// tasks are one level deeper than the tasks of x. The caller holds l.mu.
+func (l *Linker) daemonIn(x *child) *child {
+	for _, d := range l.allLocked() {
+		if d.isDaemon() && d.parent == x && !d.closing {
+			return d
+		}
+	}
+	return nil
+}
+
+// daemonBelow returns a daemon in the realm x or in a realm below it that is
+// not stopped, the one with the least id, or nil. The caller holds l.mu.
+func (l *Linker) daemonBelow(x *child) *child {
 	var found *child
-	take := func(d *child) {
-		if !d.isRealm() && x.path.Contains(d.path) && (found == nil || d.id < found.id) {
+	for _, d := range l.allLocked() {
+		if d.isDaemon() && !d.closing && !d.rec.Stopped && x.path.Contains(d.path) && (found == nil || d.id < found.id) {
 			found = d
 		}
-	}
-	for _, d := range l.realms {
-		if !d.ended || d.stopPending {
-			take(d)
-		}
-	}
-	for d := range l.launching {
-		take(d)
 	}
 	return found
 }
