@@ -1,0 +1,375 @@
+package agent
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+const loginName = "antigravity-oauth-token"
+
+// login is a login file with made-up tokens that ends at expiry.
+func login(access string, expiry time.Time) string {
+	return `{"token":{"access_token":"` + access + `","token_type":"Bearer","refresh_token":"refresh-` + access + `","expiry":"` +
+		expiry.UTC().Format(time.RFC3339) + `"},"auth_method":"consumer","id_token_email":"person@example.invalid"}` + "\n"
+}
+
+// A stand-in agy for sealab-agy-login. "agy login --no-browser" prints an
+// address, reads a code from standard input, and writes $REC/new as the login.
+// "agy models" records the login that it finds, prints a token, and writes
+// $REC/new as the login unless there is no such file. The stand-in records its
+// arguments and its home.
+const loginAgy = `echo "$*" >> "$REC/calls"
+printf '%s\n' "$HOME" >> "$REC/homes"
+stat -c %a "$HOME" > "$REC/homemode"
+t="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+case "$1" in
+login)
+	echo "open https://accounts.example.invalid/auth?code_challenge=secret-address"
+	read -r code; echo "$code" > "$REC/code"
+	[ -f "$REC/fail" ] && exit "$(cat "$REC/fail")"
+	[ -f "$REC/new" ] && { mkdir -p "$(dirname "$t")"; cp "$REC/new" "$t"; }
+	exit 0 ;;
+models)
+	[ -f "$t" ] && cp "$t" "$REC/seen"
+	echo "token access-new-secret person@example.invalid" | tee /dev/stderr
+	[ -f "$REC/during" ] && sh -c "$(cat "$REC/during")"
+	[ -f "$REC/new" ] && { rm -f "$t"; cp "$REC/new" "$t"; }
+	exit 0 ;;
+esac
+`
+
+// timeoutShim is a timeout that records its bound, and runs the command.
+const timeoutShim = `echo "$1" > "$REC/bound"
+shift
+exec "$@"
+`
+
+type loginEnv struct {
+	t        *testing.T
+	rec, bin string
+	secret   string
+	env      []string
+}
+
+func newLoginEnv(t *testing.T, agy string) *loginEnv {
+	t.Helper()
+	rec, bin := standIn(t, agy)
+	if err := os.WriteFile(filepath.Join(bin, "timeout"), []byte("#!/bin/sh\n"+timeoutShim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secret := t.TempDir()
+	return &loginEnv{t, rec, bin, secret, []string{"SEALAB_AGY_LOGIN_DIR=" + secret}}
+}
+
+func (e *loginEnv) write(path, text string) {
+	e.t.Helper()
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *loginEnv) run(args ...string) result {
+	e.t.Helper()
+	return run(e.t, e.bin, e.rec, e.env, "sealab-agy-login", args...)
+}
+
+// held checks that the secret's directory holds the login with the text, in
+// the mode 0600, and nothing else.
+func (e *loginEnv) held(want string) {
+	e.t.Helper()
+	es, err := os.ReadDir(e.secret)
+	if err != nil || len(es) != 1 || es[0].Name() != loginName {
+		e.t.Fatalf("the directory holds %v, %v; want the login alone", es, err)
+	}
+	info, _ := es[0].Info()
+	if info.Mode().Perm() != 0o600 {
+		e.t.Errorf("login mode %v, want 0600", info.Mode().Perm())
+	}
+	if got := readFile(e.t, e.secret, loginName); got != want {
+		e.t.Errorf("login %q, want %q", got, want)
+	}
+}
+
+// homesGone checks that each home of agy is removed.
+func (e *loginEnv) homesGone() {
+	e.t.Helper()
+	data, err := os.ReadFile(filepath.Join(e.rec, "homes"))
+	if err != nil {
+		e.t.Fatalf("agy did not run: %v", err)
+	}
+	for _, h := range lines(string(data)) {
+		if !strings.HasPrefix(h, "/var/tmp/") {
+			e.t.Errorf("home %q is not below /var/tmp", h)
+		}
+		if _, err := os.Stat(h); err == nil {
+			e.t.Errorf("home %s stays", h)
+		}
+	}
+	if got := strings.TrimSpace(readFile(e.t, e.rec, "homemode")); got != "700" {
+		e.t.Errorf("home mode %s, want 700", got)
+	}
+}
+
+func (e *loginEnv) ran() bool {
+	_, err := os.Stat(filepath.Join(e.rec, "calls"))
+	return err == nil
+}
+
+var now = time.Now()
+
+func TestTheLoginRunsAgyOnTheCallersTerminalAndPutsTheLoginInPlace(t *testing.T) {
+	e := newLoginEnv(t, loginAgy)
+	fresh := login("access-fresh", now.Add(time.Hour))
+	e.write(filepath.Join(e.rec, "new"), fresh)
+	e.write(filepath.Join(e.secret, loginName), login("access-old", now.Add(-time.Hour)))
+	r := e.run()
+	if r.status != 0 {
+		t.Fatalf("status %d, stderr %q", r.status, r.stderr)
+	}
+	e.held(fresh)
+	if got := readFile(t, e.rec, "calls"); got != "login --no-browser\n" {
+		t.Errorf("agy ran as %q", got)
+	}
+	if got := readFile(t, e.rec, "code"); got != "a line\n" {
+		t.Errorf("agy read the code %q from standard input", got)
+	}
+	if !strings.Contains(r.stdout, "https://accounts.example.invalid/auth") {
+		t.Errorf("the address of agy does not reach the person: %q", r.stdout)
+	}
+	e.homesGone()
+}
+
+func TestAFailedLoginChangesNothing(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		fail   string
+		status int
+	}{{"status of agy", "7", 7}, {"no file", "", 1}} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newLoginEnv(t, loginAgy)
+			old := login("access-old", now.Add(-time.Hour))
+			e.write(filepath.Join(e.secret, loginName), old)
+			if c.fail != "" {
+				e.write(filepath.Join(e.rec, "fail"), c.fail)
+				e.write(filepath.Join(e.rec, "new"), login("access-bad", now.Add(time.Hour)))
+			}
+			r := e.run()
+			if r.status != c.status {
+				t.Errorf("status %d, want %d; stderr %q", r.status, c.status, r.stderr)
+			}
+			e.held(old)
+			e.homesGone()
+		})
+	}
+}
+
+func TestARenewalOfAFreshLoginStartsNoAgy(t *testing.T) {
+	for _, left := range []time.Duration{240 * time.Second, 10 * time.Minute} {
+		e := newLoginEnv(t, loginAgy)
+		l := login("access-old", now.Add(left))
+		e.write(filepath.Join(e.secret, loginName), l)
+		r := e.run("--renew")
+		if r.status != 0 || r.stdout != "" || r.stderr != "" || e.ran() {
+			t.Errorf("%v: status %d, stdout %q, stderr %q, agy ran %v", left, r.status, r.stdout, r.stderr, e.ran())
+		}
+		e.held(l)
+	}
+}
+
+func TestARenewalRenewsALoginThatEndsWithinTheMargin(t *testing.T) {
+	for _, left := range []time.Duration{200 * time.Second, 225 * time.Second, -time.Hour} {
+		e := newLoginEnv(t, loginAgy)
+		old := login("access-old", now.Add(left))
+		fresh := login("access-fresh", now.Add(time.Hour))
+		e.write(filepath.Join(e.secret, loginName), old)
+		e.write(filepath.Join(e.rec, "new"), fresh)
+		r := e.run("--renew")
+		if r.status != 0 || r.stdout != "" || r.stderr != "" {
+			t.Errorf("%v: status %d, stdout %q, stderr %q", left, r.status, r.stdout, r.stderr)
+		}
+		e.held(fresh)
+		if got := readFile(t, e.rec, "calls"); got != "models\n" {
+			t.Errorf("%v: agy ran as %q", left, got)
+		}
+		if got := readFile(t, e.rec, "seen"); got != old {
+			t.Errorf("%v: agy saw the login %q, want a copy of %q", left, got, old)
+		}
+		if got := strings.TrimSpace(readFile(t, e.rec, "bound")); got != "60" {
+			t.Errorf("%v: bound %q, want 60", left, got)
+		}
+		e.homesGone()
+	}
+}
+
+// Under --renew nothing of agy reaches the output, and nothing of the login.
+func TestARenewalThatFailsSaysWhatToDoAndKeepsTheOldLogin(t *testing.T) {
+	old := login("access-old", now.Add(time.Minute))
+	for _, c := range []struct {
+		name string
+		new  string
+	}{
+		{"no new file", ""},
+		{"the same expiry", old},
+		{"an earlier expiry", login("access-earlier", now.Add(30*time.Second))},
+		{"no login", "{}\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newLoginEnv(t, loginAgy)
+			e.write(filepath.Join(e.secret, loginName), old)
+			if c.new != "" {
+				e.write(filepath.Join(e.rec, "new"), c.new)
+			}
+			r := e.run("--renew")
+			if r.status != 1 || r.stdout != "" || strings.Count(r.stderr, "\n") != 1 || !strings.Contains(r.stderr, "sealab-agy-login") ||
+				strings.Contains(r.stderr, "secret") || strings.Contains(r.stderr, "person@") || strings.Contains(r.stderr, "refresh-") {
+				t.Errorf("status %d, stdout %q, stderr %q", r.status, r.stdout, r.stderr)
+			}
+			e.held(old)
+			e.homesGone()
+		})
+	}
+}
+
+func TestARenewalWithNoLoginSaysWhatToDo(t *testing.T) {
+	e := newLoginEnv(t, loginAgy)
+	r := e.run("--renew")
+	if r.status != 1 || r.stdout != "" || strings.Count(r.stderr, "\n") != 1 || e.ran() {
+		t.Errorf("status %d, stdout %q, stderr %q, agy ran %v", r.status, r.stdout, r.stderr, e.ran())
+	}
+	if es, _ := os.ReadDir(e.secret); len(es) != 0 {
+		t.Errorf("the directory holds %v", es)
+	}
+}
+
+// A login that a person made while --renew ran stays.
+func TestARenewalKeepsALoginThatChangedWhileItRan(t *testing.T) {
+	e := newLoginEnv(t, loginAgy)
+	e.write(filepath.Join(e.secret, loginName), login("access-old", now.Add(time.Minute)))
+	e.write(filepath.Join(e.rec, "new"), login("access-renewed", now.Add(time.Hour)))
+	person := login("access-person", now.Add(2*time.Hour))
+	e.write(filepath.Join(e.rec, "person"), person)
+	e.write(filepath.Join(e.rec, "during"), `cp "$REC/person" "`+e.secret+`/x" && mv "`+e.secret+`/x" "`+e.secret+`/`+loginName+`"`)
+	r := e.run("--renew")
+	if r.stdout != "" || r.stderr != "" {
+		t.Errorf("status %d, stdout %q, stderr %q", r.status, r.stdout, r.stderr)
+	}
+	e.held(person)
+	e.homesGone()
+}
+
+func TestTheOtherArgumentsAreRefused(t *testing.T) {
+	for _, args := range [][]string{{"--renewal"}, {"--renew", "x"}, {""}} {
+		e := newLoginEnv(t, loginAgy)
+		r := e.run(args...)
+		if r.status != 2 || strings.Count(r.stderr, "\n") != 1 || e.ran() {
+			t.Errorf("%q: status %d, stderr %q, agy ran %v", args, r.status, r.stderr, e.ran())
+		}
+	}
+}
+
+func TestTheDirectoryIsTheMountOfTheSecretByDefault(t *testing.T) {
+	data, err := os.ReadFile("sealab-agy-login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "/run/sealab/secret") {
+		t.Error("the program does not name /run/sealab/secret")
+	}
+}
+
+// A signal for the program reaches agy, and the program removes the home and
+// leaves the directory as it was.
+func TestASignalEndsTheProgramAndRemovesTheHome(t *testing.T) {
+	for _, args := range [][]string{nil, {"--renew"}} {
+		e := newLoginEnv(t, `trap 'exit 1' TERM
+printf '%s\n' "$HOME" >> "$REC/homes"
+stat -c %a "$HOME" > "$REC/homemode"
+echo up > "$REC/up"
+while :; do sleep 0.05; done
+`)
+		old := login("access-old", now.Add(time.Minute))
+		e.write(filepath.Join(e.secret, loginName), old)
+		script, err := filepath.Abs("sealab-agy-login")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("/bin/sh", append([]string{script}, args...)...)
+		cmd.Env = append([]string{"PATH=" + e.bin + ":/usr/bin:/bin", "REC=" + e.rec}, e.env...)
+		cmd.Stdin = strings.NewReader("")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 100; i++ {
+			if _, err := os.Stat(filepath.Join(e.rec, "up")); err == nil {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case err := <-done:
+			var xe *exec.ExitError
+			if !errors.As(err, &xe) || xe.ExitCode() != 1 {
+				t.Errorf("%q: end %v, want status 1", args, err)
+			}
+		case <-time.After(10 * time.Second):
+			cmd.Process.Kill()
+			t.Fatalf("%q: the program does not end", args)
+		}
+		e.held(old)
+		e.homesGone()
+	}
+}
+
+// A Ctrl-C at the terminal goes to the whole process group. A shell starts a
+// command in the background with INT ignored, so the stand-in leaves INT as it
+// finds it, and the program must end it by another signal.
+func TestAnInterruptOfTheProcessGroupEndsTheProgramAndRemovesTheHome(t *testing.T) {
+	e := newLoginEnv(t, `printf '%s\n' "$HOME" >> "$REC/homes"
+stat -c %a "$HOME" > "$REC/homemode"
+echo up > "$REC/up"
+exec sleep 6
+`)
+	old := login("access-old", now.Add(time.Minute))
+	e.write(filepath.Join(e.secret, loginName), old)
+	script, err := filepath.Abs("sealab-agy-login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", script)
+	cmd.Env = append([]string{"PATH=" + e.bin + ":/usr/bin:/bin", "REC=" + e.rec}, e.env...)
+	cmd.Stdin = strings.NewReader("")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 100; i++ {
+		if _, err := os.Stat(filepath.Join(e.rec, "up")); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		t.Fatal("the program does not end at INT")
+	}
+	e.held(old)
+	e.homesGone()
+}

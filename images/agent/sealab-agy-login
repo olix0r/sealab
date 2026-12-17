@@ -1,0 +1,113 @@
+#!/bin/sh
+# Makes and renews the login that sealab-svc-antigravity reads, the file
+# antigravity-oauth-token in the mount of the service's secret,
+# /run/sealab/secret. SEALAB_AGY_LOGIN_DIR names another directory, for a test.
+#
+#   sealab-agy-login           agy login --no-browser, on the caller's terminal
+#   sealab-agy-login --renew   renew a login that ends within 230 seconds
+#
+# agy writes below $HOME/.gemini and takes no other place, so the program runs
+# it with a private home, a new directory of mode 0700 that it removes at its
+# end, also after a signal. The secret's directory holds the login and nothing
+# else: the program writes a login there only as a new file of mode 0600 in the
+# same directory and a rename, so that the service never reads a part.
+#
+# "agy models" renews a login whose token ends within 4 minutes, and makes no
+# model call. The margin of 230 seconds is a little less than that, so that a
+# run that starts at the margin still renews. Under --renew nothing of agy
+# reaches the output: the output holds a token or an address of a person. The
+# renewal ends with one line that says what to do.
+#
+# A login that is in the directory at the end of a renewal and is not the one
+# at its start is a login that a person made, and it stays. Between the test
+# and the rename a person's login can still come and be replaced: the window
+# is the time of one rename, and the person's login was fresh.
+secret=${SEALAB_AGY_LOGIN_DIR:-/run/sealab/secret}
+name=antigravity-oauth-token
+login=$secret/$name
+rel=.gemini/antigravity-cli/$name
+case "$#:${1-}" in
+0:) renew= ;;
+1:--renew) renew=1 ;;
+*)
+	echo "usage: sealab-agy-login [--renew]" >&2
+	exit 2
+	;;
+esac
+umask 077
+# The epoch second of token.expiry in the file, or 0 for a file that has none.
+epoch() {
+	e=$(jq -er '.token.expiry' "$1" 2>/dev/null) && date -d "$e" +%s 2>/dev/null || echo 0
+}
+if [ -n "$renew" ]; then
+	if [ ! -f "$login" ]; then
+		echo "sealab-agy-login: there is no login to renew: run sealab-agy-login with no argument" >&2
+		exit 1
+	fi
+	old=$(epoch "$login")
+	if [ $((old - $(date +%s))) -gt 230 ]; then
+		exit 0
+	fi
+fi
+home=$(mktemp -d /var/tmp/sealab-agy-login.XXXXXX) || exit 1
+tmp=
+# Removes the home and the new file, if any, and ends with the status.
+finish() {
+	rm -rf -- "$home" ${tmp:+"$tmp"}
+	exit "$1"
+}
+# Runs the command in the background with the home. Under --renew its
+# standard input is /dev/null, and its output is lost. Otherwise it has the
+# caller's: the standard input goes by the descriptor 3, because a command in
+# the background has /dev/null otherwise.
+if [ -n "$renew" ]; then
+	exec 3</dev/null 4>/dev/null 5>/dev/null
+else
+	exec 3<&0 4>&1 5>&2
+fi
+# Sets status to the command's, and passes a signal on to it as TERM: the shell
+# starts a command in the background with INT and QUIT ignored, so the command
+# would not end at a Ctrl-C of the terminal. A trapped signal
+# interrupts wait with a status above 128 while the command still runs, so
+# wait again until it has ended.
+start() {
+	HOME=$home "$@" <&3 >&4 2>&5 3<&- 4>&- 5>&- &
+	pid=$!
+	trap "kill -TERM $pid 2>/dev/null" TERM INT HUP QUIT
+	wait "$pid"
+	status=$?
+	while kill -0 "$pid" 2>/dev/null; do
+		wait "$pid"
+		status=$?
+	done
+}
+# Puts the file $1 in place as the login.
+put() {
+	tmp=$(mktemp "$secret/.$name.XXXXXX") || return 1
+	cat -- "$1" >"$tmp" && mv -f -- "$tmp" "$login" || return 1
+	tmp=
+}
+mkdir -p -- "$home/${rel%/*}" || finish 1
+if [ -z "$renew" ]; then
+	start agy login --no-browser
+	if [ "$status" -ne 0 ]; then
+		finish "$status"
+	fi
+	if [ ! -f "$home/$rel" ]; then
+		echo "sealab-agy-login: agy made no login" >&2
+		finish 1
+	fi
+	put "$home/$rel" || finish 1
+	finish 0
+fi
+cp -- "$login" "$home/$rel" && cp -- "$login" "$home/before" || finish 1
+start timeout 60 agy models
+if [ "$(epoch "$home/$rel")" -gt "$old" ]; then
+	# A login of a person, or none, stays as it is.
+	if cmp -s "$login" "$home/before"; then
+		put "$home/$rel" || finish 1
+	fi
+	finish 0
+fi
+echo "sealab-agy-login: the login did not renew: run sealab-agy-login with no argument" >&2
+finish 1
