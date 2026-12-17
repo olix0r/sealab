@@ -49,7 +49,7 @@ func Provider() inference.Provider {
 	p, _ := anthropic.Provider(anthropic.KindKey)
 	p.Origin = "http://localhost"
 	p.Description = serviceProse
-	p.EndpointDescription = endpointProse
+	p.Endpoints[0].Description = endpointProse
 	p.SetCredential = nil
 	return p
 }

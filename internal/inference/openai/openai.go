@@ -18,7 +18,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -153,17 +152,16 @@ func Provider(kind Kind, now func() time.Time) (inference.Provider, error) {
 		now = time.Now
 	}
 	return inference.Provider{
-		Origin:              Origin,
-		Path:                path,
-		NoQuery:             true,
-		Protocol:            Protocol,
-		Endpoint:            EndpointName,
-		Description:         serviceProse,
-		EndpointDescription: endpointProse,
-		RequestID:           "X-Request-Id",
-		Count:               inference.CountResponses,
-		HeadTimeout:         headTimeout,
-		Stillness:           stillness,
+		Origin:      Origin,
+		Protocol:    Protocol,
+		Description: serviceProse,
+		Endpoints: []inference.Endpoint{{
+			Name: EndpointName, Description: endpointProse, Path: path, AccountPath: accountPath,
+			Query: inference.NoQuery, Count: inference.CountResponses,
+		}},
+		RequestID:   "X-Request-Id",
+		HeadTimeout: headTimeout,
+		Stillness:   stillness,
 		SetCredential: func(h http.Header, key []byte) *inference.Refusal {
 			// A login is a JSON object. Under --kind key it must not go
 			// out as a bearer key, which keyBytes allows for a one-line
@@ -178,7 +176,6 @@ func Provider(kind Kind, now func() time.Time) (inference.Provider, error) {
 		WriteError: writeError,
 		Account: &inference.Account{
 			Origin:  AccountOrigin,
-			Path:    accountPath,
 			MaxFile: maxLoginFile,
 			Holds:   kind.holds,
 			SetCredential: func(h http.Header, data []byte) (string, *inference.Refusal) {
@@ -332,12 +329,5 @@ func writeError(w http.ResponseWriter, f inference.Failure) int64 {
 // provider removes them.
 var accountHeaders = []string{"openai-organization", "openai-project", "chatgpt-account-id", "x-openai-account-routing-override", "x-openai-fedramp"}
 
-// removeAccount removes each header of accountHeaders from h, in any case of
-// letters and with "_" for "-", as a server reads a name.
-func removeAccount(h http.Header) {
-	for name := range h {
-		if slices.Contains(accountHeaders, strings.ReplaceAll(strings.ToLower(name), "_", "-")) {
-			delete(h, name)
-		}
-	}
-}
+// removeAccount removes each header of accountHeaders from h.
+func removeAccount(h http.Header) { inference.RemoveNamed(h, accountHeaders) }

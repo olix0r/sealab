@@ -148,18 +148,15 @@ func Provider(kind Kind) (inference.Provider, error) {
 		return inference.Provider{}, err
 	}
 	return inference.Provider{
-		Origin:              Origin,
-		Path:                path,
-		Protocol:            Protocol,
-		Endpoint:            EndpointName,
-		Description:         serviceProse,
-		EndpointDescription: endpointProse,
-		RequestID:           "Request-Id",
-		Count:               inference.CountMessages,
-		HeadTimeout:         headTimeout,
-		Stillness:           stillness,
-		SetCredential:       func(h http.Header, key []byte) *inference.Refusal { return setCredential(h, key, kind) },
-		WriteError:          writeError,
+		Origin:        Origin,
+		Protocol:      Protocol,
+		Description:   serviceProse,
+		Endpoints:     []inference.Endpoint{{Name: EndpointName, Description: endpointProse, Path: path, Count: inference.CountMessages}},
+		RequestID:     "Request-Id",
+		HeadTimeout:   headTimeout,
+		Stillness:     stillness,
+		SetCredential: func(h http.Header, key []byte) *inference.Refusal { return setCredential(h, key, kind) },
+		WriteError:    writeError,
 	}, nil
 }
 

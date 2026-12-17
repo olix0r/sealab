@@ -1,5 +1,5 @@
 // Package inference is the part of the inference service that does not depend
-// on the provider: a pass-through of one endpoint of a provider's API, at one origin for each
+// on the provider: a pass-through of each endpoint of a provider's API, at one origin for each
 // kind of credential, which removes every credential of a call and sets the
 // credential of its service when the service holds one. docs/epochs/2026-11-20-cornelius.md, "Decisions", "The
 // inference service", gives its rules.
@@ -9,7 +9,7 @@
 // of a call and the rules of the key file. A Provider holds what is the
 // provider's own: its origin, its path, its rule for the header of a
 // credential, its error format and the texts of the description. Packages
-// anthropic, openai and llama hold the providers.
+// anthropic, openai, antigravity and llama hold the providers.
 //
 // The service puts the credential in none of its own log lines, errors or
 // descriptions. It passes the provider's body and most of its headers as they
@@ -32,6 +32,7 @@ import (
 	"net/http/httptrace"
 	"net/textproto"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -74,28 +75,20 @@ const (
 )
 
 // Provider is what a service knows of the provider whose API it passes on.
-// A provider has one endpoint, and one origin and one credential for each
-// kind of credential.
+// A provider has one endpoint or more, and one origin and one credential for
+// each kind of credential.
 type Provider struct {
 	// Origin is the provider's own address. A service with another
 	// Upstream sends its credential there, and logs a warning at its start.
 	Origin string
-	// Path is the provider's path of the endpoint. A call goes to this path
-	// with the query of the call, unless NoQuery is set.
-	Path string
-	// NoQuery is set for a provider whose endpoint takes no query: a call
-	// that has one gets 400, and goes to no provider.
-	NoQuery bool
 	// Protocol is what a service speaks to its clients, which its
 	// description states.
 	Protocol string
-	// Endpoint is the name of the service's one endpoint, and Description
-	// and EndpointDescription are the texts of its description. No text
-	// holds a credential, and none names a host or a path that holds for one
-	// kind of credential alone.
-	Endpoint            string
-	Description         string
-	EndpointDescription string
+	// Description is the text of the service's description, and Endpoints are
+	// its endpoints. No text holds a credential, and none names a host or a
+	// path that holds for one kind of credential alone.
+	Description string
+	Endpoints   []Endpoint
 	// RequestID is the header of the provider's answer that names the call
 	// for the provider. For a call with a key, when Service.relay passes the
 	// answer, the record holds one of three values: its value; "?" when
@@ -113,15 +106,11 @@ type Provider struct {
 	// Account is a second kind of credential, which a file can hold in place
 	// of a key. It is nil for a provider that has one kind.
 	Account *Account
-	// Count is the form in which the provider states the count of tokens in
-	// its answer. With the zero value the service states no count, and the
-	// line of the call says so.
-	Count CountForm
 	// SetCredential sets key in header, the header of a call from which the
 	// service has removed every credential. It returns a Refusal when the
 	// provider's rule cannot send key; the call then goes to no provider.
-	// It is nil for a provider whose service holds no key: see
-	// Config.KeyFile. Such a provider has no Account.
+	// It is nil for a provider that has no key: one whose service holds no
+	// key file, and one whose only credential is its Account.
 	SetCredential func(header http.Header, key []byte) *Refusal
 	// WriteError answers with an error of the service's own in the
 	// provider's format: it adds its headers to w.Header(), which holds only
@@ -130,20 +119,44 @@ type Provider struct {
 	WriteError func(w http.ResponseWriter, f Failure) int64
 }
 
+// Endpoint is one endpoint of a provider, which the service passes on as one
+// endpoint of its own.
+type Endpoint struct {
+	// Name is the name of the service's endpoint, and Description is the
+	// text of its description.
+	Name, Description string
+	// Path is the provider's path of the endpoint. A call goes to this path
+	// with the query of the call. AccountPath is the path of a call with an
+	// Account, and Path when it is empty.
+	Path, AccountPath string
+	// Query says whether the endpoint takes the query of a call, as it comes
+	// after "?". A call with a query that it refuses gets 400, and goes to no
+	// provider: a provider can read a credential from a query. A nil Query
+	// takes any query. A query of "" is no query, and "?" alone is a query that
+	// Query refuses.
+	Query func(raw string) bool
+	// Count is the form in which the provider states the count of tokens in
+	// the answer of this endpoint. With the zero value the service states no
+	// count, and the line of the call says so.
+	Count CountForm
+}
+
+// NoQuery is the Query of an endpoint that takes no query.
+func NoQuery(raw string) bool { return raw == "" }
+
 // Account is a kind of credential that is a login of a person's account, which
 // the file holds in a form of its own and which goes to an origin of its own.
 // The service reads the file at each call, as for a key, and the kind of the
 // file at that call decides which rule serves the call.
 type Account struct {
 	// Origin is the address that a call with this kind goes to. A service
-	// with another Upstream sends the call there instead. Path is the path
-	// of the call.
-	Origin, Path string
+	// with another Upstream sends the call there instead.
+	Origin string
 	// MaxFile bounds the file of this kind, in bytes. It must be at least
 	// the bound of a key.
 	MaxFile int
 	// Holds reports whether the content of the file is of this kind and not
-	// a key.
+	// a key. It is always true for a provider that has no key.
 	Holds func(data []byte) bool
 	// SetCredential sets the credential that data holds in header, as
 	// Provider.SetCredential does for a key. It returns the id of the
@@ -188,7 +201,8 @@ type Config struct {
 	// KeyFile is the path of the file that holds the credential. An empty
 	// KeyFile means that the service holds no key: it reads no file, sets no
 	// credential, and still removes every credential of a call. A provider
-	// with a SetCredential needs a KeyFile, and one without it needs none.
+	// with a SetCredential or an Account needs a KeyFile, and one with
+	// neither needs none.
 	KeyFile string
 	// Provider is the provider whose API the service passes on.
 	Provider Provider
@@ -196,8 +210,8 @@ type Config struct {
 	// port, with no path. When it is not Provider.Origin, as for a stand-in,
 	// every call of every kind goes to this host and to no other. When it is
 	// Provider.Origin, a call with a key goes to it, and a call with a login
-	// goes to Provider.Account.Origin. The path of a call is Provider.Path
-	// for a key and Provider.Account.Path for a login, in both cases.
+	// goes to Provider.Account.Origin. The path of a call is Endpoint.Path
+	// for a key and Endpoint.AccountPath for a login, in both cases.
 	Upstream string
 	// MaxCalls bounds the calls at once of the service, and
 	// MaxCallsPerRealm those of one caller's realm path. Zero means the
@@ -253,12 +267,19 @@ func New(c Config) (*Service, error) {
 		return nil, fmt.Errorf("%q is not a service name: one or more parts joined by dots, each a letter and then letters, digits and underscores", c.Name)
 	}
 	p := c.Provider
-	if _, err := parseOrigin(p.Origin); err != nil || !strings.HasPrefix(p.Path, "/") || p.Endpoint == "" || p.RequestID == "" ||
+	if _, err := parseOrigin(p.Origin); err != nil || len(p.Endpoints) == 0 || p.RequestID == "" ||
 		p.HeadTimeout <= 0 || p.Stillness <= 0 || p.WriteError == nil {
-		return nil, errors.New("the provider lacks its origin, its path, its endpoint, its header of a request id, a bound of time or its error format")
+		return nil, errors.New("the provider lacks its origin, its endpoint, its header of a request id, a bound of time or its error format")
 	}
-	if noKey := c.KeyFile == ""; noKey != (p.SetCredential == nil) || noKey && p.Account != nil {
-		return nil, errors.New("a service has a key file if and only if its provider has a rule of a credential, and a provider with an account has a key file")
+	names := map[string]bool{}
+	for _, e := range p.Endpoints {
+		if e.Name == "" || names[e.Name] || !strings.HasPrefix(e.Path, "/") || e.AccountPath != "" && !strings.HasPrefix(e.AccountPath, "/") {
+			return nil, errors.New("an endpoint of the provider lacks its name or its path, or has the name of another")
+		}
+		names[e.Name] = true
+	}
+	if noKey := c.KeyFile == ""; noKey != (p.SetCredential == nil && p.Account == nil) {
+		return nil, errors.New("a service has a key file if and only if its provider has a rule of a credential or an account")
 	}
 	origin, err := parseOrigin(c.Upstream)
 	if err != nil {
@@ -274,8 +295,8 @@ func New(c Config) (*Service, error) {
 		return nil, errors.New("a bound on calls at once must be at least 1")
 	}
 	if a := p.Account; a != nil {
-		if _, err := parseOrigin(a.Origin); err != nil || !strings.HasPrefix(a.Path, "/") || a.MaxFile < maxKeyFile || a.Holds == nil || a.SetCredential == nil {
-			return nil, errors.New("the provider's account lacks its origin, its path, a bound of its file, its test of the file or its rule of a credential")
+		if _, err := parseOrigin(a.Origin); err != nil || a.MaxFile < maxKeyFile || a.Holds == nil || a.SetCredential == nil {
+			return nil, errors.New("the provider's account lacks its origin, a bound of its file, its test of the file or its rule of a credential")
 		}
 	}
 	s := &Service{
@@ -501,15 +522,19 @@ func (s *Service) setLogin(header http.Header, data []byte) *Refusal {
 
 // Services returns the one service that this Service serves.
 func (s *Service) Services() []service.Service {
+	var endpoints []service.Endpoint
+	for _, e := range s.provider.Endpoints {
+		endpoints = append(endpoints, service.Endpoint{
+			Name:        e.Name,
+			Description: e.Description,
+			Call:        service.Stream(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.relay(e, w, r) })),
+		})
+	}
 	return []service.Service{{
 		Name:        s.name,
 		Protocol:    s.provider.Protocol,
 		Description: s.provider.Description,
-		Endpoints: []service.Endpoint{{
-			Name:        s.provider.Endpoint,
-			Description: s.provider.EndpointDescription,
-			Call:        service.Stream(http.HandlerFunc(s.relay)),
-		}},
+		Endpoints:   endpoints,
 	}}
 }
 
@@ -537,8 +562,9 @@ type record struct {
 	ended   bool
 }
 
-// relay passes one call to the provider and its answer to the client.
-func (s *Service) relay(w http.ResponseWriter, r *http.Request) {
+// relay passes one call of the endpoint e to the provider and its answer to
+// the client.
+func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 	began := time.Now()
 	scope, err := service.Scope(r.Context())
 	if err != nil {
@@ -600,9 +626,9 @@ func (s *Service) relay(w http.ResponseWriter, r *http.Request) {
 		s.log.Info("call", append(attrs, slog.String("error", rec.err))...)
 	}()
 
-	if s.provider.NoQuery && (r.URL.RawQuery != "" || r.URL.ForceQuery) {
+	if e.Query != nil && (r.URL.ForceQuery && r.URL.RawQuery == "" || !e.Query(r.URL.RawQuery)) {
 		rec.err = "the call has a query, which the endpoint does not take"
-		fail(http.StatusBadRequest, "this endpoint takes no query", RetryUnsaid, http.Header{})
+		fail(http.StatusBadRequest, "this endpoint does not take the query of this call", RetryUnsaid, http.Header{})
 		return
 	}
 
@@ -624,15 +650,17 @@ func (s *Service) relay(w http.ResponseWriter, r *http.Request) {
 	}
 	header := outboundHeader(r.Header)
 	to := &route{origin: s.origin, transport: s.transport}
-	path := s.provider.Path
+	path := e.Path
 	var refused *Refusal
 	if s.provider.Account != nil {
 		rec.credential = "key"
 	}
 	if account {
 		rec.credential = "account"
-		to, path = s.account, s.provider.Account.Path
-		refused = s.setLogin(header, key)
+		to, refused = s.account, s.setLogin(header, key)
+		if e.AccountPath != "" {
+			path = e.AccountPath
+		}
 	} else if s.provider.SetCredential != nil {
 		refused = s.provider.SetCredential(header, key)
 	}
@@ -746,7 +774,7 @@ func (s *Service) relay(w http.ResponseWriter, r *http.Request) {
 		down.Set("Connection", "close")
 	}
 	switch {
-	case s.provider.Count == 0:
+	case e.Count == 0:
 		rec.noCount = noForm
 	case !ok2xx:
 		rec.noCount = noStatus
@@ -754,7 +782,7 @@ func (s *Service) relay(w http.ResponseWriter, r *http.Request) {
 		rec.noCount = noEncoding
 	default:
 		mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-		rec.reader, rec.noCount = newCountReader(s.provider.Count, mt == "text/event-stream"), ""
+		rec.reader, rec.noCount = newCountReader(e.Count, mt == "text/event-stream"), ""
 	}
 	w.WriteHeader(resp.StatusCode)
 	rec.status = resp.StatusCode
@@ -953,6 +981,18 @@ func IsCredential(name string) bool {
 		}
 	}
 	return n == credentialLastWord || strings.HasSuffix(n, "-"+credentialLastWord)
+}
+
+// RemoveNamed removes each header of names from h, in any case of letters and
+// with "_" for "-", as a server reads a name. A name is lower-case and has "-".
+// A provider uses it for the headers that select an account, which IsCredential
+// does not match.
+func RemoveNamed(h http.Header, names []string) {
+	for name := range h {
+		if slices.Contains(names, strings.ReplaceAll(strings.ToLower(name), "_", "-")) {
+			delete(h, name)
+		}
+	}
 }
 
 // isTraceContext reports whether name is a header that carries the trace

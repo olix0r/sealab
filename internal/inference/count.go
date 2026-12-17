@@ -20,6 +20,11 @@ const (
 	// CountResponses is the form of the OpenAI Responses API. The input
 	// holds the cached tokens already.
 	CountResponses
+	// CountGemini is the form of Google's streamGenerateContent with the
+	// query alt=sse, and of the Antigravity CLI's call. Each event states the
+	// usage so far in response.usageMetadata. Google leaves out a member that
+	// is 0.
+	CountGemini
 )
 
 // The keys of the facts of a model call.
@@ -55,6 +60,9 @@ const (
 	kCacheRead
 	kCacheWrite
 	kOutput
+	// The members that CountGemini adds to the input and to the output.
+	kToolUse
+	kThoughts
 	kinds
 )
 
@@ -98,6 +106,8 @@ func newCountReader(form CountForm, stream bool) *countReader {
 	c := &countReader{form: form, stream: stream}
 	c.paths = []path{{"usage"}, {"model"}}
 	switch {
+	case form == CountGemini:
+		c.paths = []path{{"response", "usageMetadata"}, {"response", "modelVersion"}}
 	case !stream:
 	case form == CountMessages:
 		c.paths = append(c.paths, path{"type"}, path{"message", "usage"}, path{"message", "model"})
@@ -211,6 +221,8 @@ func (c *countReader) take() {
 	var usage, model *capture
 	withOutput := true
 	switch {
+	case c.form == CountGemini:
+		usage, model = c.doc.get(path{"response", "usageMetadata"}), c.doc.get(path{"response", "modelVersion"})
 	case !c.stream:
 		usage, model = c.doc.get(path{"usage"}), c.doc.get(path{"model"})
 	case c.form == CountMessages:
@@ -251,6 +263,14 @@ func (c *countReader) usage(raw []byte, withOutput bool) {
 		return
 	}
 	set := func(k int, raw json.RawMessage) { c.counts[k].set(raw) }
+	if c.form == CountGemini {
+		set(kInput, m["promptTokenCount"])
+		set(kToolUse, m["toolUsePromptTokenCount"])
+		set(kCacheRead, m["cachedContentTokenCount"])
+		set(kOutput, m["candidatesTokenCount"])
+		set(kThoughts, m["thoughtsTokenCount"])
+		return
+	}
 	if c.form == CountMessages {
 		set(kInput, m["input_tokens"])
 		set(kCacheRead, m["cache_read_input_tokens"])
@@ -283,6 +303,21 @@ func (k *count) set(raw json.RawMessage) {
 	k.v, k.ok = v, true
 }
 
+// sum adds the counts that are stated, and states the sum when one of them is.
+// A count that is bad, or a sum that does not fit in an int64, is not stated.
+func sum(parts ...count) count {
+	var total count
+	for _, p := range parts {
+		if p.bad || p.ok && total.v > 1<<63-1-p.v {
+			return count{}
+		}
+		if p.ok {
+			total.v, total.ok = total.v+p.v, true
+		}
+	}
+	return total
+}
+
 // Result returns the facts of the answer in the order of their keys in the
 // vocabulary, or no facts and the text of the cause. Call it after End.
 func (c *countReader) Result() ([]service.Fact, string) {
@@ -303,8 +338,13 @@ func (c *countReader) Result() ([]service.Fact, string) {
 		}
 		k[kInput].v = sum
 	}
+	if c.form == CountGemini {
+		// The cache read is a part of promptTokenCount already.
+		k[kInput] = sum(k[kInput], k[kToolUse])
+		k[kOutput] = sum(k[kOutput], k[kThoughts])
+	}
 	var facts []service.Fact
-	for i, key := range [kinds]string{factInput, factCacheRead, factCacheWrite, factOutput} {
+	for i, key := range [kOutput + 1]string{factInput, factCacheRead, factCacheWrite, factOutput} {
 		if k[i].ok {
 			facts = append(facts, service.Fact{Key: key, Value: strconv.FormatInt(k[i].v, 10)})
 		}

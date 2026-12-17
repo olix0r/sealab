@@ -165,3 +165,27 @@ func TestAReaderThatPanicsReadsNoMore(t *testing.T) {
 		t.Fatalf("the result is %v and %q", facts, why)
 	}
 }
+
+func TestAGeminiStreamStatesTheSumsAndTheLastValueOfEachMember(t *testing.T) {
+	// Google leaves out a member that is 0, and each event states the usage so
+	// far: the last value holds, and no event adds to another.
+	answer := sse(
+		`data: {"response":{"candidates":[{"content":{}}],"usageMetadata":{"promptTokenCount":100,"cachedContentTokenCount":40,"candidatesTokenCount":2,"thoughtsTokenCount":5},"modelVersion":"gemini-3.8-flash","responseId":"r1"}}`,
+		`data: {"response":{"candidates":[{"content":{}}],"usageMetadata":{"promptTokenCount":100,"toolUsePromptTokenCount":30,"cachedContentTokenCount":40,"candidatesTokenCount":9,"thoughtsTokenCount":5},"modelVersion":"gemini-3.8-flash","responseId":"r1"}}`,
+	)
+	want := "gen_ai.response.model=gemini-3.8-flash,gen_ai.usage.input_tokens=130,gen_ai.usage.cache_read.input_tokens=40,gen_ai.usage.output_tokens=14"
+	wantRead(t, CountGemini, true, answer, want, "")
+	wantRead(t, CountGemini, true, strings.ReplaceAll(answer, "\n", "\r\n"), want, "")
+	// A sum is stated when one of its members is.
+	wantRead(t, CountGemini, true, sse(`data: {"response":{"usageMetadata":{"toolUsePromptTokenCount":7,"thoughtsTokenCount":3}}}`),
+		"gen_ai.usage.input_tokens=7,gen_ai.usage.output_tokens=3", "")
+	// An event with no usage leaves what the earlier ones stated.
+	wantRead(t, CountGemini, true, sse(
+		`data: {"response":{"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":1}}}`,
+		`data: {"response":{"candidates":[]}}`),
+		"gen_ai.usage.input_tokens=4,gen_ai.usage.output_tokens=1", "")
+	// A member that is no count states no sum that holds it.
+	wantRead(t, CountGemini, true, sse(`data: {"response":{"usageMetadata":{"promptTokenCount":4,"toolUsePromptTokenCount":-1,"candidatesTokenCount":1}}}`),
+		"gen_ai.usage.output_tokens=1", "")
+	wantRead(t, CountGemini, true, sse(`data: {"response":{"candidates":[]}}`), "", noForm)
+}

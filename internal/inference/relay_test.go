@@ -56,8 +56,7 @@ const origin = "https://provider.example"
 func testProvider() Provider {
 	return Provider{
 		Origin:        origin,
-		Path:          "/v1/call",
-		Endpoint:      "Call",
+		Endpoints:     []Endpoint{{Name: "Call", Path: "/v1/call"}},
 		RequestID:     "Request-Id",
 		HeadTimeout:   time.Minute,
 		Stillness:     time.Minute,
@@ -71,8 +70,10 @@ func TestNewRefusesAProviderThatLacksAPart(t *testing.T) {
 	for name, lack := range map[string]func(*Provider){
 		"origin":        func(p *Provider) { p.Origin = "" },
 		"origin's form": func(p *Provider) { p.Origin = origin + "/v1" },
-		"path":          func(p *Provider) { p.Path = "v1/call" },
-		"endpoint":      func(p *Provider) { p.Endpoint = "" },
+		"endpoint":      func(p *Provider) { p.Endpoints = nil },
+		"path":          func(p *Provider) { p.Endpoints = []Endpoint{{Name: "Call", Path: "v1/call"}} },
+		"name":          func(p *Provider) { p.Endpoints = []Endpoint{{Path: "/v1/call"}} },
+		"distinct name": func(p *Provider) { p.Endpoints = []Endpoint{{Name: "Call", Path: "/a"}, {Name: "Call", Path: "/b"}} },
 		"request id":    func(p *Provider) { p.RequestID = "" },
 		"head timeout":  func(p *Provider) { p.HeadTimeout = 0 },
 		"stillness":     func(p *Provider) { p.Stillness = 0 },
@@ -354,9 +355,14 @@ func TestNewTakesAnEmptyKeyFileOnlyWithAProviderThatHasNoRule(t *testing.T) {
 		t.Error("a provider with no rule of a credential serves with a key file")
 	}
 	p := noKeyProvider()
-	p.Account = &Account{Origin: origin, Path: "/v1/login", MaxFile: maxKeyFile, Holds: func([]byte) bool { return false }, SetCredential: func(http.Header, []byte) (string, *Refusal) { return "", nil }}
+	p.Account = &Account{Origin: origin, MaxFile: maxKeyFile, Holds: func([]byte) bool { return false }, SetCredential: func(http.Header, []byte) (string, *Refusal) { return "", nil }}
 	if _, err := New(Config{Name: "main.llama", Provider: p, Upstream: origin, Log: log}); err == nil {
 		t.Error("a provider with an account serves with no key file")
+	}
+	// An account can be the only credential of a provider.
+	p.Account.Holds = func([]byte) bool { return true }
+	if _, err := New(Config{Name: "main.llama", KeyFile: keyFile(t, testKey, 0o600), Provider: p, Upstream: origin, Log: log}); err != nil {
+		t.Errorf("a provider with an account alone: %v", err)
 	}
 }
 
