@@ -20,6 +20,7 @@ const guideLine = "The guide to work in a realm: sealab skill"
 var nounLines = map[string]string{
 	"realm":   "Make, show and remove realms: closed sets of services.",
 	"task":    "Run tasks in a realm, and read what they printed.",
+	"daemon":  "A daemon is a standing order to run a task.",
 	"volume":  "Make, show and remove the volumes of the host and of realms.",
 	"service": "List the services that a realm holds, and call them.",
 	"host":    "Print a systemd unit for a service of the host.",
@@ -35,8 +36,8 @@ func firstLine(help string) string {
 // commonOptions are the options that the top help and the help of a noun give,
 // each with its text. A line break in a text starts a line under its first.
 var commonOptions = []struct{ option, text string }{
-	{"--json", "print the result as JSON; each verb of realm, task, volume,\nservice and host takes it, each verb of view takes it\nwith --open or alone, and top with --open; task output\nand calls to endpoints without schemas copy their\nstreams unchanged"},
-	{"-r, --realm NAME", "the verbs of realm, task, volume and service,\nand view task, view realm, view output,\nview usage and top accept it"},
+	{"--json", "print the result as JSON; each verb of realm, task,\ndaemon, volume, service and host takes it, each verb\nof view takes it with --open or alone, and top with\n--open; task output and calls to endpoints without\nschemas copy their streams unchanged"},
+	{"-r, --realm NAME", "the verbs of realm, task, daemon, volume and\nservice, and view task, view realm, view output,\nview usage and top accept it"},
 	{"-h, --help", "print this help"},
 }
 
@@ -155,8 +156,8 @@ leads among the caller's own names. It prints the realm's limits, the memory and
 processor time of the realm with every task and realm below it, the volumes that
 it owns, its working directory, images, volumes and environment, and the realms
 below it that the caller made, with their names and counts of tasks. It counts
-the realm's own tasks, and lists those that have not ended: "sealab task list"
-and --json give the ended tasks too.
+the realm's own tasks, and lists each daemon of the realm and the tasks that
+have not ended: "sealab task list" and --json give the ended tasks too.
 
 Inside a realm, with neither NAME nor --realm: the caller's realm, with its
 name, the caller's task, its limits, its services with their protocols, its
@@ -187,8 +188,9 @@ rest stays, and nothing is taken away. With --exact, the realm becomes what
 volumes that the realm owns, the realms below it and its tasks stay.
 
 A change that adds names and images is taken at any time. Any other change is
-refused while a task runs in the realm or below it, or when it leaves a realm
-below with a name that leads nowhere. One of NAME and --realm is required.
+refused while a task runs in the realm or below it, or while a daemon in the
+realm or below it is not stopped, or when it leaves a realm below with a name
+that leads nowhere. One of NAME and --realm is required.
 Give each SOURCE as for "sealab realm new".
 
 Examples:
@@ -233,9 +235,9 @@ The guide to work in a realm: sealab skill
 	realmRemoveHelp = `Remove a realm, with its tasks.
 
 The command stops every task that runs in the realm and in every realm below it,
-waits for them, and removes the realms with every ended task and its output. It
-asks nothing, and --json gives how many of each it removed. One of NAME and
---realm is required.
+waits for them, and removes the realms with every ended task and its output. The
+daemons of the realm go too. It asks nothing, and --json gives how many of each
+it removed. One of NAME and --realm is required.
 
 It prints "realm NAME removed" when the removal is done. It prints
 "realm NAME removing" and exits 0 when the removal goes on.
@@ -292,19 +294,159 @@ Options:
 The guide to work in a realm: sealab skill
 `
 
+	daemonNewHelp = `Make a daemon: a standing order to run a task.
+
+The daemon starts a task of IMAGE at once, and starts the next when that task
+has ended, however it ended. Each start is a task as any other, with its own id
+and output, and "sealab task show" names its daemon. The wait before a start is
+1 second, doubles after each run to 60 seconds, and is 1 second again after a
+run of 60 seconds or more. The daemon lasts: a restart of sealab keeps the task
+that runs, and a reboot is followed by one start. It holds what its realm holds.
+IMAGE is a word of the realm's images, and ARG... is what the image runs. It
+does not watch a task that hangs, and it sends no message when a task fails. To
+change a daemon, remove it and make it again.
+
+Examples:
+  sealab daemon new live --realm team base -- python3 -m app.live
+  sealab daemon new live --realm team --env LEVEL=info base -- sh -c 'serve'
+
+Usage:
+  sealab daemon new [options] NAME IMAGE [-- ARG...]
+
+Options:
+  -r, --realm NAME  the realm of the daemon; required
+  --env KEY=VALUE   an environment variable of each task of the daemon; not for
+                    a secret
+  --workdir PATH    the directory where each task starts, in place of its
+                    realm's
+  --json            print the result as JSON
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	daemonListHelp = `List daemons.
+
+The command lists the daemons that the caller reads, with the state of each:
+running, waiting until the time of its next start, or stopped. STARTS is the
+number of its starts, and LAST is how its last run ended. "sealab task list"
+and "sealab realm show" show each daemon with its tasks.
+
+Examples:
+  sealab daemon list
+  sealab daemon list --realm team
+
+Usage:
+  sealab daemon list [options]
+
+Options:
+  -r, --realm NAME  list the daemons in NAME and below it
+  --json            print the result as JSON
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	daemonShowHelp = `Show one daemon.
+
+The command prints what the daemon runs, its state, the id of its task while the
+task starts or runs or its stop has not landed, also when the daemon is stopped,
+the time of its next start while it waits, the number of its starts, how its
+last run ended, and the memory and the processor time of the daemon with all its
+runs.
+
+Examples:
+  sealab daemon show live --realm team
+
+Usage:
+  sealab daemon show [options] NAME
+
+Options:
+  -r, --realm NAME  the realm of the daemon; required
+  --json            print the result as JSON
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	daemonStopHelp = `Stop a daemon, and end its task.
+
+The stop is final until "sealab daemon start": the command records it, ends the
+daemon's task, and waits for the end. A daemon that waits is stopped too. A
+stop of a daemon that is stopped changes nothing and is no error.
+
+It prints "daemon NAME stopped" when the task has ended. It prints
+"daemon NAME stopping" and exits 0 when the stop goes on.
+
+Examples:
+  sealab daemon stop live --realm team
+
+Usage:
+  sealab daemon stop [options] NAME
+
+Options:
+  -r, --realm NAME  the realm of the daemon; required
+  --json            print the result as JSON
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	daemonStartHelp = `Start a daemon that is stopped.
+
+The command ends the stop and starts a task with no wait. A start of a daemon
+that is not stopped changes nothing and is no error.
+
+Examples:
+  sealab daemon start live --realm team
+
+Usage:
+  sealab daemon start [options] NAME
+
+Options:
+  -r, --realm NAME  the realm of the daemon; required
+  --json            print the result as JSON
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	daemonRemoveHelp = `Remove a daemon, with its tasks.
+
+The command stops the daemon's task, waits for it, and removes the daemon with
+every ended task and its output. "sealab realm remove" removes the daemons of
+the realm too.
+
+It prints "daemon NAME removed" when the removal is done. It prints
+"daemon NAME removing" and exits 0 when the removal goes on.
+
+Examples:
+  sealab daemon remove live --realm team
+
+Usage:
+  sealab daemon remove [options] NAME
+
+Options:
+  -r, --realm NAME  the realm of the daemon; required
+  --json            print the result as JSON
+  -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
 	taskListHelp = `List tasks.
 
 The caller sees the tasks that it ran without --realm, the tasks in the realms
 that "sealab realm list" lists, and the tasks below them.
 
-The command lists tasks as a tree. The REALM column shows a dash for a task in
-the caller's own realm. The IMAGE column shows the task's image word, or the
-full name when its record has no word. TIME is how long a task has run or ran.
-LOG is the last line of its standard error, cut to the terminal's width or to
-200 runes. A dash says that the cell has no value. The command reads the lines
-of at most 64 rows, running rows first, and says on standard error what it left
-out. --json gives the times and no line. --follow prints the table, then a row
-for each change, and the header again when a column widens, until no task runs.
+The command lists tasks as a tree. A daemon has a row: its name under LABEL, its
+state, its last exit status, and under LOG its starts and next start; its tasks
+are under it. REALM shows a dash for the caller's own realm. The IMAGE column
+shows the task's image word, or the full name when its record has no word. TIME
+is how long a task has run or ran. LOG is the last line of its standard error,
+cut to the terminal's width or to 200 runes. A dash is an empty cell. The lines
+of at most 64 rows are read, running rows first, and standard error names the
+rest. --json gives the times and no line. --follow runs until no task runs.
 
 Examples:
   sealab task list

@@ -33,6 +33,8 @@ func (l line) viewOf() (rex.View, string) {
 	switch {
 	case l.path == "":
 		return rex.View{}, "this line has no spans: " + l.noPath
+	case l.kind == daemonLine:
+		return rex.View{}, "a daemon has no view: open a task that it started"
 	case l.kind == taskLine:
 		return rex.View{Kind: rex.Task, ID: l.name}, ""
 	case l.kind == realmLine || l.kind == topLine:
@@ -76,6 +78,8 @@ func (l line) usageOf() (rex.View, string) {
 	switch {
 	case l.path == "":
 		return rex.View{}, "this line has no path to count: " + l.noPath
+	case l.kind == daemonLine:
+		return rex.View{}, "a daemon has no usage view: open a task that it started"
 	case l.kind == taskLine:
 		return rex.View{Kind: rex.UsageTask, ID: l.name}, ""
 	case l.kind == realmLine || l.kind == topLine:

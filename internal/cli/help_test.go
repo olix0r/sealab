@@ -350,7 +350,7 @@ func TestEachCommandThatTheHelpShowsParses(t *testing.T) {
 // names no realm, and refuses the flag.
 func TestTheTopHelpNamesTheCommandsThatRefuseRealm(t *testing.T) {
 	top := topHelp()
-	if !regexp.MustCompile(`(?m)^  -r, --realm NAME +the verbs of realm, task, volume and service,\n +and view task, view realm, view output,\n +view usage and top accept it$`).MatchString(top) {
+	if !regexp.MustCompile(`(?m)^  -r, --realm NAME +the verbs of realm, task, daemon, volume and\n +service, and view task, view realm, view output,\n +view usage and top accept it$`).MatchString(top) {
 		t.Errorf("the top help does not name the commands that take --realm:\n%s", top)
 	}
 	if code, _, errb := run("host", "unit", "x", "--image", "i", "--realm", "daftpunk"); code != 2 || !strings.Contains(errb, "--realm") {
@@ -422,6 +422,7 @@ func TestTheNounHelpGivesItsLineItsUsageAndEachOptionWithItsVerbs(t *testing.T) 
 	want := map[string][]string{
 		"realm":   {"--json", "-r, --realm NAME", "-h, --help"},
 		"task":    {"--json", "-r, --realm NAME", "-h, --help"},
+		"daemon":  {"--json", "-r, --realm NAME", "-h, --help"},
 		"service": {"--json", "-r, --realm NAME", "-h, --help"},
 		"host":    {"--json", "-h, --help"},
 		"volume":  {"--json", "-r, --realm NAME", "-h, --help"},
@@ -678,6 +679,9 @@ func TestTheHelpSaysThatTaskRunTakesAWordAndWhatListAndShowPrint(t *testing.T) {
 	}
 	for _, c := range []struct{ what, help, says string }{
 		{"task list", taskListHelp, "The IMAGE column shows the task's image word, or the full name when its record has no word."},
+		{"task list", taskListHelp, "A dash is an empty cell. The lines of at most 64 rows are read, running rows first, and standard error names the rest."},
+		{"task list", taskListHelp, "--follow runs until no task runs."},
+		{"realm remove", realmRemoveHelp, "The daemons of the realm go too."},
 		{"task show", taskShowHelp, "It prints the image as WORD=FULL NAME when the record holds a word and as the full name alone otherwise."},
 	} {
 		if !strings.Contains(strings.Join(strings.Fields(c.help), " "), c.says) {

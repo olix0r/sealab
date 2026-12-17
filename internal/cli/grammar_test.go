@@ -28,7 +28,7 @@ var wordRefusals = []refusal{
 	{[]string{"realms"}, `invalid_argument: "realms" is no noun; the noun is realm`, "  sealab NOUN VERB [options] [ARGUMENT]...\n  sealab help [NOUN [VERB]]\n"},
 	{[]string{"tasks"}, `invalid_argument: "tasks" is no noun; the noun is task`, "  sealab NOUN VERB [options] [ARGUMENT]...\n  sealab help [NOUN [VERB]]\n"},
 	{[]string{"services"}, `invalid_argument: "services" is no noun; the noun is service`, "  sealab NOUN VERB [options] [ARGUMENT]...\n  sealab help [NOUN [VERB]]\n"},
-	{[]string{"inference", "--name", "x"}, `invalid_argument: "inference" is no noun; the nouns are realm, task, volume, service, host, view`, "  sealab NOUN VERB [options] [ARGUMENT]...\n  sealab help [NOUN [VERB]]\n"},
+	{[]string{"inference", "--name", "x"}, `invalid_argument: "inference" is no noun; the nouns are realm, task, daemon, volume, service, host, view`, "  sealab NOUN VERB [options] [ARGUMENT]...\n  sealab help [NOUN [VERB]]\n"},
 	{[]string{"--json", "realm", "list"}, `invalid_argument: "--json" comes before a noun`, "  sealab NOUN VERB [options] [ARGUMENT]...\n  sealab help [NOUN [VERB]]\n"},
 	{[]string{"task", "start", "x"}, `invalid_argument: "sealab task start" is no command; the verb is "run"`, "  sealab task VERB [options] [ARGUMENT]...\n"},
 	{[]string{"task", "logs", "x"}, `invalid_argument: "sealab task logs" is no command; the verb is "output"`, "  sealab task VERB [options] [ARGUMENT]...\n"},

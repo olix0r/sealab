@@ -54,6 +54,7 @@ type taskOut struct {
 	ID            string    `json:"id"`
 	Below         string    `json:"below"`
 	Label         string    `json:"label"`
+	Daemon        string    `json:"daemon"`
 	Realm         string    `json:"realm"`
 	Image         string    `json:"image"`
 	Word          string    `json:"word"`
@@ -71,6 +72,10 @@ type taskOut struct {
 	Args    []string          `json:"args"`
 	Env     map[string]string `json:"env"`
 	Workdir string            `json:"workdir"`
+	// isDaemon says that the row is a daemon's, which treeOf puts in a tree of
+	// tasks, and note is what the daemon's row has in the place of a log line.
+	isDaemon bool
+	note     string
 }
 
 // maxShownArg is the most bytes of one argument that task show prints.
@@ -114,7 +119,7 @@ func (t *taskOut) imageWord() string {
 }
 
 func (t *taskOut) ended() bool {
-	return t.State == "exited" || t.State == "failed" || t.State == "stopped"
+	return !t.isDaemon && (t.State == "exited" || t.State == "failed" || t.State == "stopped")
 }
 
 // status is the exit status of a task as a cell: the number, or "-".
@@ -826,7 +831,8 @@ type taskRows struct {
 // list asks for the tasks of the realm in in, and returns the answer as it came.
 func (c *client) list(in map[string]string) (*taskRows, []byte, error) {
 	var out struct {
-		Tasks []taskOut `json:"tasks"`
+		Tasks   []taskOut   `json:"tasks"`
+		Daemons []daemonOut `json:"daemons"`
 	}
 	answer, err := c.call(taskService, "List", in, &out)
 	if err != nil {
@@ -835,7 +841,7 @@ func (c *client) list(in map[string]string) (*taskRows, []byte, error) {
 		}
 		return nil, nil, err
 	}
-	l := &taskRows{c: c, tasks: out.Tasks, depth: map[string]int{}}
+	l := &taskRows{c: c, tasks: treeOf(out.Tasks, out.Daemons), depth: map[string]int{}}
 	for _, t := range l.tasks {
 		d := 0
 		if t.Below != "" {
@@ -854,7 +860,7 @@ func (c *client) interrupted() error {
 // running reports whether a task of the list is starting or running.
 func (l *taskRows) running() bool {
 	for _, t := range l.tasks {
-		if !t.ended() {
+		if !t.ended() && !t.isDaemon {
 			return true
 		}
 	}
@@ -869,7 +875,7 @@ func (l *taskRows) readLines(want []int) (lines map[string]string, left, failed 
 	var order []int
 	for _, ended := range []bool{false, true} {
 		for _, i := range want {
-			if l.tasks[i].ended() == ended {
+			if l.tasks[i].ended() == ended && !l.tasks[i].isDaemon {
 				order = append(order, i)
 			}
 		}
@@ -919,6 +925,9 @@ func (c *client) lastLineOf(id string) (string, error) {
 
 // cells is the row of a task: its cells, with line under LOG cut to n runes.
 func (l *taskRows) cells(t *taskOut, line string, n int, now time.Time) []string {
+	if t.isDaemon {
+		line = t.note
+	}
 	return []string{strings.Repeat("  ", l.depth[t.ID]) + t.ID, dash(t.Label), dash(t.Realm), t.imageWord(), t.State, t.status(), t.timeCell(now), dash(cutRunes(line, n))}
 }
 
@@ -1101,6 +1110,9 @@ func taskShow(c *client, a *args) error {
 		fmt.Fprintf(&b, "task    %s\n", t.ID)
 		if t.Label != "" {
 			fmt.Fprintf(&b, "label   %s\n", t.Label)
+		}
+		if t.Daemon != "" {
+			fmt.Fprintf(&b, "daemon  %s\n", t.Daemon)
 		}
 		if t.Realm != "" {
 			fmt.Fprintf(&b, "realm   %s\n", t.Realm)

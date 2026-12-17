@@ -89,6 +89,9 @@ type kind int
 const (
 	realmLine kind = iota
 	taskLine
+	// daemonLine is the line of a daemon: it is no task, so the view never
+	// hides it as the line of a task that ended.
+	daemonLine
 	// removedLine sums the calls of every path that the lists no longer
 	// hold.
 	removedLine
@@ -109,6 +112,9 @@ type line struct {
 	// trace is the id of the trace of a task's line, as the lists give it, or
 	// empty.
 	trace string
+	// failed says that a daemon's line is of a daemon that waits after a run
+	// that failed.
+	failed bool
 	// path is the path of the line's spans, or empty when the
 	// view knows none; noPath then says why.
 	path, noPath string
@@ -139,6 +145,7 @@ type node struct {
 // tasks below it.
 type leaf struct {
 	id, label, state, path, trace string
+	daemon, failed                bool
 	sums                          sums
 	use                           use
 	// below are the tasks that this task ran with no realm named.
@@ -220,7 +227,7 @@ func (s *snapshot) lines(cpu map[string]float64) []line {
 		if l, ok := leafOf[t.ID]; ok {
 			return l
 		}
-		l := &leaf{id: t.ID, label: t.Label, state: t.State, trace: strings.ToLower(t.TraceID)}
+		l := &leaf{id: t.ID, label: t.Label, state: t.State, trace: strings.ToLower(t.TraceID), daemon: t.daemon, failed: t.failed}
 		l.use = useOf(t.MemoryBytes, t.CPUUsec, cpu, t.ID)
 		leafOf[t.ID] = l
 		placing[t.ID] = true
@@ -310,6 +317,11 @@ func (s *snapshot) lines(cpu map[string]float64) []line {
 			return tasks[i].id < tasks[j].id
 		})
 		for _, l := range tasks {
+			if l.daemon {
+				out = append(out, line{kind: daemonLine, depth: depth, name: l.id, label: l.label, state: l.state, failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)})
+				walkTasks(l.below, depth+1)
+				continue
+			}
 			out = append(out, line{kind: taskLine, depth: depth, name: l.id, label: l.label, state: l.state, path: l.path, trace: l.trace, key: "task " + l.id, sums: l.sums, use: useLeaf(l)})
 			walkTasks(l.below, depth+1)
 		}

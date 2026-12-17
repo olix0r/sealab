@@ -21,11 +21,12 @@ type verb struct {
 var nouns = map[string][]*verb{}
 
 // nounOrder is the order of the nouns in the help.
-var nounOrder = []string{"realm", "task", "volume", "service", "host", "view"}
+var nounOrder = []string{"realm", "task", "daemon", "volume", "service", "host", "view"}
 
 func init() {
 	nouns["realm"] = realmVerbs()
 	nouns["task"] = taskVerbs()
+	nouns["daemon"] = daemonVerbs()
 	nouns["volume"] = volumeVerbs()
 	nouns["service"] = serviceVerbs()
 	nouns["host"] = hostVerbs()
@@ -101,13 +102,14 @@ var nounOf = map[string]string{
 	"output": "task", "stop": "task", "ps": "task",
 	"describe": "service", "call": "service",
 	"unit":   "host",
-	"realms": "realm", "tasks": "task", "volumes": "volume", "services": "service",
+	"realms": "realm", "tasks": "task", "daemons": "daemon", "volumes": "volume", "services": "service",
 }
 
 // verbOf names the verb for a word that a person may try in its place.
 var verbOf = map[string]map[string]string{
 	"realm":   {"make": "new", "create": "new", "add": "new", "init": "new", "ls": "list", "get": "show", "describe": "show", "delete": "remove", "rm": "remove"},
 	"task":    {"start": "run", "exec": "run", "ls": "list", "ps": "list", "get": "show", "status": "show", "describe": "show", "logs": "output", "log": "output", "kill": "stop", "delete": "remove", "rm": "remove"},
+	"daemon":  {"make": "new", "create": "new", "add": "new", "ls": "list", "get": "show", "describe": "show", "delete": "remove", "rm": "remove", "kill": "stop"},
 	"volume":  {"make": "new", "create": "new", "add": "new", "ls": "list", "get": "show", "describe": "show", "delete": "remove", "rm": "remove"},
 	"service": {"ls": "list", "show": "describe", "get": "describe", "invoke": "call"},
 	"host":    {"service": "unit"},

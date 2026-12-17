@@ -451,8 +451,8 @@ func cellStyle(l line, head, stateShown bool, j int, text string) tcell.Style {
 		return styleOf(rolePlace)
 	case j == 0 && l.kind == totalLine:
 		return styleOf(roleStrong)
-	case j == 1 || j == 0 && l.kind == taskLine:
-		if r, ok := stateRole(l.state); ok && (j == 1 || r != roleRunning && stateShown) {
+	case j == 1 || j == 0 && (l.kind == taskLine || l.kind == daemonLine):
+		if r, ok := l.stateRole(); ok && (j == 1 || r != roleRunning && stateShown) {
 			return styleOf(r)
 		}
 	case j == 8 && text != "-":
@@ -507,7 +507,7 @@ func filtered(all []line, text string) []line {
 				keep[a] = true
 			}
 		}
-		if l.kind == realmLine || l.kind == taskLine {
+		if l.kind == realmLine || l.kind == taskLine || l.kind == daemonLine {
 			above = append(above, i)
 		}
 	}
@@ -518,6 +518,16 @@ func filtered(all []line, text string) []line {
 		}
 	}
 	return out
+}
+
+// stateRole returns the role of the state of the line: the role of the state
+// of a task, and for a daemon that waits after a run that failed the role
+// failed.
+func (l line) stateRole() (role, bool) {
+	if l.kind == daemonLine && l.failed {
+		return roleFailed, true
+	}
+	return stateRole(l.state)
 }
 
 // ended says that the line is of a task that ended.
@@ -556,7 +566,7 @@ func withoutEnded(all []line, selected string) []line {
 // foldable says that a line can fold: the line of a realm, and the line of a
 // task but the task of a task's own socket. TOTAL and removed are neither.
 func (l line) foldable() bool {
-	return l.kind == realmLine || l.kind == taskLine && l.key != "self"
+	return l.kind == realmLine || (l.kind == taskLine || l.kind == daemonLine) && l.key != "self"
 }
 
 // scopedTo returns the lines of the tree that starts at the realm with the id:

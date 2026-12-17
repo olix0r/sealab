@@ -50,6 +50,7 @@ type realmOut struct {
 	MemoryMax    uint64            `json:"memory_max,omitempty"`
 	ProcessesMax uint64            `json:"processes_max,omitempty"`
 	CPUMax       uint64            `json:"cpu_max,omitempty"`
+	Daemons      []daemonOut       `json:"daemons,omitempty"`
 	Tasks        []taskOut         `json:"tasks,omitempty"`
 	Realms       []realmEntry      `json:"realms,omitempty"`
 	Images       []imageOut        `json:"images,omitempty"`
@@ -461,9 +462,10 @@ func envValue(v string) string {
 }
 
 // printRealmTasks prints what Show gave below a realm: the realms below it
-// that the caller made, when there are any, and its own tasks as a tree. A
-// task that ended has a row only when a task below it has not: a realm holds
-// each ended task until it is removed, and printRealm counts them.
+// that the caller made, when there are any, and its own tasks as a tree, with
+// a row for each daemon before the tasks that it started. A task that ended
+// has a row only when a task below it has not: a realm holds each ended task
+// until it is removed, and printRealm counts them. A daemon always has a row.
 func printRealmTasks(w io.Writer, r *realmOut) error {
 	var b strings.Builder
 	if len(r.Realms) > 0 {
@@ -480,8 +482,8 @@ func printRealmTasks(w io.Writer, r *realmOut) error {
 	}
 	depth := map[string]int{}
 	var rows [][]string
-	for _, t := range r.Tasks {
-		if !shown[t.ID] {
+	for _, t := range treeOf(r.Tasks, r.Daemons) {
+		if !shown[t.ID] && !t.isDaemon {
 			continue
 		}
 		d := 0

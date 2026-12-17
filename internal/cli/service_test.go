@@ -14,7 +14,7 @@ func TestServiceVerbsOnTheHost(t *testing.T) {
 	out := h.must(t, "service", "list")
 	want := "SERVICE         PROTOCOL                     ENDPOINTS\n" +
 		"sealab.realm    sealab.olix0r.net/realm/v1   New, List, Show, Bind, Remove\n" +
-		"sealab.task     sealab.olix0r.net/task/v1    Run, Spawn, List, Show, Wait, Output, Stop, Remove\n" +
+		"sealab.task     sealab.olix0r.net/task/v1    Run, Spawn, List, Show, Wait, Output, Stop, Remove, NewDaemon, ListDaemons, ShowDaemon, StopDaemon, StartDaemon, RemoveDaemon\n" +
 		"sealab.volume   sealab.olix0r.net/volume/v1  New, List, Show, Remove\n" +
 		"team.anthropic  anthropic.com/messages/v1    Ask\n"
 	if out != want {
@@ -67,7 +67,7 @@ func TestServiceVerbsForARealm(t *testing.T) {
 	out := h.must(t, "service", "list", "--realm", "daftpunk")
 	want := "SERVICE      PROTOCOL                   ENDPOINTS\n" +
 		"anthropic    anthropic.com/messages/v1  Ask\n" +
-		"sealab.task  sealab.olix0r.net/task/v1  Run, Spawn, List, Show, Wait, Output, Stop, Remove\n"
+		"sealab.task  sealab.olix0r.net/task/v1  Run, Spawn, List, Show, Wait, Output, Stop, Remove, NewDaemon, ListDaemons, ShowDaemon, StopDaemon, StartDaemon, RemoveDaemon\n"
 	if out != want {
 		t.Errorf("service list --realm:\n%s\nwant:\n%s", out, want)
 	}
@@ -120,7 +120,7 @@ func TestServiceVerbsInsideARealm(t *testing.T) {
 	_, out, _ := h.in(id, "service", "list")
 	want := "SERVICE      PROTOCOL                   ENDPOINTS\n" +
 		"anthropic    anthropic.com/messages/v1  Ask\n" +
-		"sealab.task  sealab.olix0r.net/task/v1  Run, Spawn, List, Show, Wait, Output, Stop, Remove\n"
+		"sealab.task  sealab.olix0r.net/task/v1  Run, Spawn, List, Show, Wait, Output, Stop, Remove, NewDaemon, ListDaemons, ShowDaemon, StopDaemon, StartDaemon, RemoveDaemon\n"
 	if out != want {
 		t.Errorf("service list inside:\n%s\nwant:\n%s", out, want)
 	}

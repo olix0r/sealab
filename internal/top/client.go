@@ -133,6 +133,19 @@ type task struct {
 	State       string  `json:"state"`
 	MemoryBytes *uint64 `json:"memory_bytes"`
 	CPUUsec     *uint64 `json:"cpu_usec"`
+	// daemon says that this is a daemon of the Linker's list. It stands in
+	// the place of a task, and its tasks have its id in Below. failed says that
+	// the daemon waits after a run that failed.
+	daemon, failed bool
+}
+
+// daemon is a daemon of the Linker's list.
+type daemon struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Realm     string `json:"realm"`
+	State     string `json:"state"`
+	LastState string `json:"last_state"`
 }
 
 // snapshot is one read of the socket.
@@ -165,7 +178,8 @@ func (c *client) lists(ctx context.Context, at time.Time) (*snapshot, error) {
 		return nil, err
 	}
 	var tasks struct {
-		Tasks []task `json:"tasks"`
+		Tasks   []task   `json:"tasks"`
+		Daemons []daemon `json:"daemons"`
 	}
 	// The view shows the memory and the processor of each task, so it asks
 	// for them.
@@ -173,6 +187,10 @@ func (c *client) lists(ctx context.Context, at time.Time) (*snapshot, error) {
 		return nil, err
 	}
 	s.realms, s.tasks = realms.Realms, tasks.Tasks
+	for _, d := range tasks.Daemons {
+		s.tasks = append(s.tasks, task{ID: d.ID, Realm: d.Realm, Label: d.Name, State: d.State, daemon: true,
+			failed: d.State == "waiting" && d.LastState == "failed"})
+	}
 	var listing struct {
 		// Realm says where the caller is: on a task's socket, Task is the
 		// caller's task; on the host it is absent.
