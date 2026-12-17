@@ -188,7 +188,11 @@ The same image serves the renewal of the login of `agy` (see `docs/reference/inf
 `TestTheLauncherRunsTheProxyWithTheKindOfTheHarness`, `TestTheLauncherRefusesAHarnessThatItDoesNotKnow` and `TestTheLauncherTakesExactlyTwoArguments` run `sealab-agent` with a stand-in `sealab-proxy`.
 `TestTheTagsStandOnTheImageAndChangeTheEntryPointAlone`, `TestEachHarnessIsInAStageAndALayerOfItsOwn`, `TestTheImagePinsTheReleaseOfAgyAndGivesCodexNoSum` and `TestTheImageSetsTheHarnessesByNameAndValue` read the Containerfile.
 `TestTheBinaryIsAboveThePackagesAndToolsOfEachTaskImage` holds the binary's place.
-Nobody has built the image, because a task has no network: only a host can check the build, the three tags, the arm64 build and a run of each harness in a realm.
+A host built the image and its three tags for amd64, and the four have the same layers.
+Claude Code ran a task in a realm with a real model, by the tag `claude` and by `agent -- claude`.
+Codex started by the tag `codex` and by `agent -- codex` and reached its service, whose login was stale, so nobody has seen an answer of a model to Codex in this image.
+`agy` ran offline alone (see "The Antigravity CLI").
+Nobody has built the image for arm64.
 
 ## Claude Code
 
@@ -449,6 +453,9 @@ A maker changes them, and sets `AGY_MODEL`, `AGY_EFFORT` and `AGY_HOME`, with `-
 The realm needs the name `antigravity`, bound to a service of the protocol `google.com/antigravity/v1`, whose login a person makes with `sealab-agy-login` (see `docs/reference/inference.md`, "The Antigravity service").
 `TestTheProgramStartsAgyWithTheFlagsOfAHeadlessRun` and its neighbors in `agy_test.go` run the program with a stand-in `agy` and no image.
 No test runs the real `agy` in this image.
+On a host, with no network, made-up tokens and a stand-in of the provider, `agy` 1.5.32 ran whole turns with a tool call in this image, by `sealab-agent`, the proxy and the service.
+The model got the five tools and no other, and the task arrived as it was given, also `--model=foo` and `/help me`.
+Nobody has run it against the real provider.
 
 ## The image for the work
 

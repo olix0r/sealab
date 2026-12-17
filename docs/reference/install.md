@@ -124,7 +124,8 @@ done
 The tags `claude`, `codex` and `agy` change the entry point alone, so the three builds after the first make no layer.
 `sealab task run claude -- 'TASK'` runs a tag, and `sealab task run agent -- agy 'TASK'` runs the image.
 The release of `agy` is pinned in the Containerfile, by version and sha512.
-Nobody has built the agent image, because a task has no network: only a host can check the build, the three tags and the arm64 build.
+A host built the image and its three tags for amd64, and the four have the same layers.
+Nobody has built them for arm64.
 
 The image for the work is a build, on the stage `lower` of the base image (see `docs/reference/agents.md`, "The image for the work").
 `demo/ectoslavia.sh` needs it, with the base image.

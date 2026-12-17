@@ -377,7 +377,8 @@ No call has reached the provider.
 With a stale login it ended at once with status 1, and its error held the service's message.
 Nobody has seen which models a plan gives.
 The steps of a login, the unit that renews it and its timer are at the end of this section.
-Nobody has run them on a host.
+On a host, offline, `sealab-agy-login --renew` of the agent image renewed a made-up login with `agy` 1.5.32 and a stand-in of Google's token address, and kept the old login when that address gave no answer.
+Nobody has made a real login with these steps, or run the unit and the timer.
 
 - The command is `sealab-svc-antigravity --name SERVICE --socket PATH --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
   It has no `--kind`: the login is the one kind of credential, and the service holds no API key.

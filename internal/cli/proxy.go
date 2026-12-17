@@ -55,11 +55,11 @@ have the kind's protocol. For each kind:
                runs either way.
 
 The entry point of the agent image, sealab-agent, requires the kind of its
-harness, always: anthropic for claude, openai for codex and antigravity for agy. When the realm socket gives no answer and no
-kind is required, no kind is served, and COMMAND runs. An address that another
-proxy of the container serves already, for the same kind and the same name of
-the realm, is left as it is: that proxy serves it, and this proxy removes
-nothing of it. An address that a program holds that is no such proxy, or a proxy
+harness, always: anthropic for claude, openai for codex and antigravity for agy.
+When the realm socket gives no answer and no kind is required, no kind is
+served, and COMMAND runs. An address that another proxy of the container serves
+already, for the same kind and the same name of the realm, is left as it is:
+that proxy serves it, and this proxy removes nothing of it. An address that a program holds that is no such proxy, or a proxy
 of another name, is a failed listen: an error for a required kind, and a line
 on standard error for any other.
 
