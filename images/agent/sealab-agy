@@ -23,7 +23,8 @@
 # agy prints one JSON object on each line of its standard output, a FIFO. The
 # filter, jq, writes one line for each tool call and for each whole text of
 # the agent to standard error, the task's log, as it comes, and the final
-# message alone to standard output. A text comes in parts with one step_index,
+# message alone to standard output, with one newline: the filter cuts the ones
+# that the message ends with. A text comes in parts with one step_index,
 # and the part with the state DONE is the last one. An error in the result
 # event is the final message too, because the result's response is empty then.
 #
@@ -101,7 +102,7 @@ jq -nrR --unbuffered '
 				| if $s.state == "DONE" then .say = .buf[$k] | del(.buf[$k]) else . end
 			  else . end
 		  elif $e.event == "result" then
-			.out = ($e.result.error // $e.result.response | strings)
+			.out = ($e.result.error // $e.result.response | strings | sub("\\n+$"; ""))
 		  else . end;
 		(.say | strings | select(. != "") | say), (.out | strings))' <"$dir/events" &
 filter=$!

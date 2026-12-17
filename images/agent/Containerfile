@@ -1,0 +1,194 @@
+# The image of the agents: the files of the base image, with three harnesses,
+# Claude Code, the Codex CLI and the Antigravity CLI agy, the program of each
+# (sealab-claude, sealab-codex and sealab-agy), the launcher sealab-agent, the
+# program of the login of agy, sealab-agy-login, and the skill of Claude Code.
+# Its entry point is the launcher, so a task of this image takes two arguments,
+# the harness and the agent's task: `sealab task run agent -- agy
+# 'TASK'` (docs/reference/agents.md, "The agent image").
+#
+# The tags claude, codex and agy are the last targets. Each stands on the image
+# and changes its entry point alone, so a task of a tag takes the task alone:
+# `sealab task run claude -- 'TASK'`. The last stage is the image again, so that
+# a build with no --target makes the image and not the tag agy.
+#
+# Each harness is in a stage that fetches it and in a COPY of its own, so that
+# a new release makes one layer anew. The programs of this directory come after
+# the harnesses, and the binary sealab after them, as the base image's
+# Containerfile says.
+#
+# The ENV lines hold the settings of the three harnesses. The proxy serves a
+# fixed address for each kind, so that a process that starts later needs
+# nothing from the proxy's environment. The address ANTHROPIC_UNIX_SOCKET is
+# that of the kind anthropic, and CLOUD_CODE_URL is that of the kind
+# antigravity (internal/proxy, Kinds); a test holds each to its kind. The
+# harness of Codex speaks to no unix socket, so sealab-codex gives it the
+# address of the kind openai.
+#
+# The image stands on BASE, an image without the binary sealab. The binary is
+# in a layer of its own above every other layer but the skill that it writes:
+# the layer copies it from the base image, SEALAB. images/base/Containerfile
+# says why. Do not build this image FROM localhost/sealab-base:dev or
+# localhost/sealab-work:dev: each change of sealab's code would then make the
+# harnesses' layers anew.
+#
+# Build from the repository root, after the base image and its stage lower. The
+# sha256 of the Codex release package has no default, because nobody has
+# fetched the package here: it is in the release's asset list on GitHub, under
+# the tag rust-v$CODEX_VERSION.
+#   podman build -t localhost/sealab-agent:dev \
+#     --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
+#   podman build --target claude -t localhost/sealab-claude:dev \
+#     --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
+# For an agent that works on sealab, build on the stage lower of the image for
+# the work, and name the image localhost/sealab-work-agent:dev:
+#   podman build --build-arg BASE=localhost/sealab-work-lower:dev \
+#     -t localhost/sealab-work-agent:dev \
+#     --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
+#
+# The build fetches the harnesses; a task fetches nothing.
+# The image holds no credential and no setting of the host.
+
+ARG BASE=localhost/sealab-base-lower:dev
+ARG SEALAB=localhost/sealab-base:dev
+# Debian 13, slim, by the digest of its index.
+ARG DEBIAN=docker.io/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+
+FROM ${SEALAB} AS sealab
+
+FROM ${DEBIAN} AS claude-release
+# Claude Code, the native build, from the release bucket. The sums are those
+# of the release's manifest.json. The harness is the tree /out/usr/local/bin.
+ARG CLAUDE_VERSION=2.1.330
+ARG CLAUDE_SHA256_AMD64=f390eaa0814e6a1bff74cbb47acb74cb9c89d30ced809fe0af5af00c7bfe8ebb
+ARG CLAUDE_SHA256_ARM64=6016f90cac783e367fb1aa97c768a2efb94a0128a5b46b70fb3d8fcbbd9dd444
+ARG TARGETARCH
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) platform=linux-x64;   sum="$CLAUDE_SHA256_AMD64" ;; \
+      arm64) platform=linux-arm64; sum="$CLAUDE_SHA256_ARM64" ;; \
+      *) echo "no build of Claude Code for $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /out/usr/local/bin; \
+    curl -fsSL -o /out/usr/local/bin/claude "https://downloads.claude.ai/claude-code-releases/$CLAUDE_VERSION/$platform/claude"; \
+    echo "$sum  /out/usr/local/bin/claude" | sha256sum -c -; \
+    chmod 0755 /out/usr/local/bin/claude
+
+FROM ${DEBIAN} AS codex-release
+# Codex CLI, the release's whole package: bin/codex, bin/codex-code-mode-host,
+# bin/codex-exec-server, codex-path/rg and codex-resources/. The default model
+# runs each tool call through codex-code-mode-host, which codex finds beside
+# itself. The programs are statically linked, so they need no library of the
+# image. codex-resources/voice is left out: a task cannot use it. The package
+# is the tree /out/opt/codex, and codex on the PATH is a link to the file of the
+# package's layout, so that it finds the programs beside it.
+ARG CODEX_VERSION=0.172.0
+ARG CODEX_SHA256_AMD64
+ARG CODEX_SHA256_ARM64
+ARG TARGETARCH
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl zstd \
+ && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) target=x86_64-unknown-linux-musl;  sum="${CODEX_SHA256_AMD64:-}" ;; \
+      arm64) target=aarch64-unknown-linux-musl; sum="${CODEX_SHA256_ARM64:-}" ;; \
+      *) echo "no build of Codex for $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    [ -n "$sum" ] || { echo "give the sha256 of the package as a build argument: CODEX_SHA256_AMD64 or CODEX_SHA256_ARM64" >&2; exit 1; }; \
+    curl -fsSL -o /codex.tar.zst "https://github.com/openai/codex/releases/download/rust-v$CODEX_VERSION/codex-package-$target.tar.zst"; \
+    echo "$sum  /codex.tar.zst" | sha256sum -c -; \
+    mkdir -p /out/opt/codex /out/usr/local/bin; \
+    zstd -dc /codex.tar.zst | tar -x -C /out/opt/codex; \
+    rm -rf /out/opt/codex/codex-resources/voice; \
+    for f in bin/codex bin/codex-code-mode-host bin/codex-exec-server codex-path/rg; do \
+      [ -x "/out/opt/codex/$f" ] || { echo "the package lacks $f" >&2; ls -R /out/opt/codex >&2; exit 1; }; \
+    done; \
+    ln -s /opt/codex/bin/codex /out/usr/local/bin/codex
+
+FROM ${DEBIAN} AS agy-release
+# The Antigravity CLI agy, from the release bucket. The archive holds one file,
+# antigravity, which is agy. The sums are sha512. The harness is the tree
+# /out/usr/local/bin.
+ARG AGY_VERSION=1.5.32-6473668667244544
+ARG AGY_SHA512_AMD64=f6ad9a71eaedf44327e9923336b5997566d2c42a960871b7dc900b38fd6a8087b37f5d2a69d155ef885292c76de655cd70d0c4c29c9e0f5592bb7f6895125545
+ARG AGY_SHA512_ARM64=b70c88fcc428517080a2b3978b517a85bcbded6ce90d72feb7b377ee3561536fcb58a18e4a250cc853ca2ee06a338a592541c940ae51c905bf6beec41232ee16
+ARG TARGETARCH
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) platform=linux-x64; archive=cli_linux_x64.tar.gz;   sum="$AGY_SHA512_AMD64" ;; \
+      arm64) platform=linux-arm; archive=cli_linux_arm64.tar.gz; sum="$AGY_SHA512_ARM64" ;; \
+      *) echo "no build of agy for $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /agy.tar.gz "https://storage.googleapis.com/antigravity-public/antigravity-cli/$AGY_VERSION/$platform/$archive"; \
+    echo "$sum  /agy.tar.gz" | sha512sum -c -; \
+    mkdir -p /unpack /out/usr/local/bin; \
+    tar -xzf /agy.tar.gz -C /unpack; \
+    [ "$(ls /unpack)" = antigravity ] || { echo "the archive holds more or less than antigravity" >&2; ls -R /unpack >&2; exit 1; }; \
+    install -m 0755 /unpack/antigravity /out/usr/local/bin/agy
+
+FROM ${BASE} AS agent
+COPY --from=claude-release /out/ /
+COPY --from=codex-release /out/ /
+COPY --from=agy-release /out/ /
+COPY --chmod=0755 sealab-agent sealab-claude sealab-codex sealab-agy sealab-agy-login /usr/local/bin/
+COPY --from=sealab /usr/local/bin/sealab /usr/local/bin/sealab
+# The skill sealab of Claude Code, which the image's user owns, at
+# ~/.claude/skills/sealab/SKILL.md. Its body says to run "sealab skill", so
+# the guide that an agent reads is that of the binary in the image.
+RUN /usr/local/bin/sealab skill setup
+# Claude Code speaks to the address of the kind anthropic by itself, with
+# ANTHROPIC_UNIX_SOCKET. The key is a placeholder, not a key: the inference
+# service removes every credential of a call and sets its own. The settings
+# turn off every request but the model call: a recorded run of Claude Code
+# 2.1.330 with no network sent only the model call when these settings were on.
+# CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC alone gave the same result; the others stay so that a later release
+# that splits the switch still sends nothing. The retries bound the harness's
+# retries of a failed call: with its backoff of about 0.5, 1, 2.4 and 4.7
+# seconds, a task whose every call failed at once ended in about 9 seconds.
+# A maker changes CLAUDE_CODE_MAX_RETRIES, or sets ANTHROPIC_MODEL, with --env
+# of "sealab task run" or of a realm.
+ENV ANTHROPIC_BASE_URL=http://localhost \
+    ANTHROPIC_UNIX_SOCKET=/tmp/sealab-proxy/anthropic.sock \
+    ANTHROPIC_API_KEY=sealab-placeholder-not-a-key \
+    CLAUDE_CODE_MAX_RETRIES=4 \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+    DISABLE_TELEMETRY=1 \
+    DISABLE_ERROR_REPORTING=1 \
+    DISABLE_AUTOUPDATER=1 \
+    DISABLE_UPDATES=1 \
+    DISABLE_GROWTHBOOK=1 \
+    CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1 \
+    DISABLE_INSTALLATION_CHECKS=1 \
+    CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK=1 \
+    DISABLE_COST_WARNINGS=1
+# The credential of Codex is a placeholder, not a key, for the same reason. The
+# harness reads it from the variable that sealab-codex names. A maker changes
+# CODEX_MAX_RETRIES, or sets CODEX_MODEL, CODEX_REASONING_EFFORT or
+# CODEX_CYBER_ACCESS_PROGRAM, with --env of "sealab task run" or of a realm.
+ENV SEALAB_KEY=sealab-placeholder-not-a-key \
+    CODEX_MAX_RETRIES=4
+# agy speaks to CLOUD_CODE_URL, the address of the kind antigravity, and
+# sealab-agy writes a login with a placeholder token. The retries bound the
+# harness's retries of a failed call. A maker sets AGY_MODEL or AGY_EFFORT, or
+# AGY_HOME for a record of the session, with --env.
+ENV CLOUD_CODE_URL=http://127.0.0.1:11812 \
+    AGY_CLI_DISABLE_AUTO_UPDATE=true \
+    AGY_CLI_MODEL_API_MAX_RETRIES=4
+ENTRYPOINT ["/usr/local/bin/sealab-agent"]
+
+FROM agent AS claude
+ENTRYPOINT ["/usr/local/bin/sealab-agent", "claude"]
+
+FROM agent AS codex
+ENTRYPOINT ["/usr/local/bin/sealab-agent", "codex"]
+
+FROM agent AS agy
+ENTRYPOINT ["/usr/local/bin/sealab-agent", "agy"]
+
+FROM agent

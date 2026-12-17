@@ -227,6 +227,7 @@ func TestARenewalThatFailsSaysWhatToDoAndKeepsTheOldLogin(t *testing.T) {
 			}
 			r := e.run("--renew")
 			if r.status != 1 || r.stdout != "" || strings.Count(r.stderr, "\n") != 1 || !strings.Contains(r.stderr, "sealab-agy-login") ||
+				!strings.Contains(r.stderr, "the next run tries again") || !strings.Contains(r.stderr, "needs a new one: run sealab-agy-login with no argument") ||
 				strings.Contains(r.stderr, "secret") || strings.Contains(r.stderr, "person@") || strings.Contains(r.stderr, "refresh-") {
 				t.Errorf("status %d, stdout %q, stderr %q", r.status, r.stdout, r.stderr)
 			}

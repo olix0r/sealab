@@ -1,5 +1,4 @@
-// Package claude holds the tests of the Claude image's files. It has no code.
-package claude
+package agent
 
 import (
 	"bytes"
@@ -13,16 +12,10 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"sealab/internal/proxy"
 )
 
-// The system prompt, word for word, and the other arguments of the harness.
-const systemPrompt = "You work in a task, a container with no network, of a sealab realm. " +
-	"Before you do anything else, run `sealab skill`, and follow the guide that it prints: it says how to work here. " +
-	"No person reads your questions: decide, act, and end with your answer."
-
-func wantArgs(model, task string) []string {
+// The other arguments of the harness: the system prompt is systemPrompt.
+func claudeWantArgs(model, task string) []string {
 	return []string{
 		"-p",
 		"--model", model,
@@ -36,20 +29,20 @@ func wantArgs(model, task string) []string {
 	}
 }
 
-// standIn writes a claude that records its arguments, its environment and
+// claudeStandIn writes a claude that records its arguments, its environment and
 // whether its standard input is at its end, and returns the directory of the
 // record and the directory that holds the stand-in, for the PATH.
-func standIn(t *testing.T) (rec, bin string) {
+func claudeStandIn(t *testing.T) (rec, bin string) {
 	t.Helper()
-	return standInRunning(t, `for a; do printf '%s\n' "$a"; done > "$REC/args"
+	return claudeStandInRunning(t, `for a; do printf '%s\n' "$a"; done > "$REC/args"
 env > "$REC/env"
 if read -r line; then echo open > "$REC/stdin"; else echo end > "$REC/stdin"; fi
 `)
 }
 
-// standInRunning writes a claude that runs script, and returns the directory
+// claudeStandInRunning writes a claude that runs script, and returns the directory
 // of the record and the directory that holds the stand-in.
-func standInRunning(t *testing.T, script string) (rec, bin string) {
+func claudeStandInRunning(t *testing.T, script string) (rec, bin string) {
 	t.Helper()
 	rec, bin = t.TempDir(), t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
@@ -58,9 +51,9 @@ func standInRunning(t *testing.T, script string) (rec, bin string) {
 	return rec, bin
 }
 
-// start runs sealab-claude with args under a made-up environment, with a
+// claudeStart runs sealab-claude with args under a made-up environment, with a
 // standard input that holds a line, so that only /dev/null is at its end.
-func start(t *testing.T, bin, rec string, env []string, args ...string) error {
+func claudeStart(t *testing.T, bin, rec string, env []string, args ...string) error {
 	t.Helper()
 	script, err := filepath.Abs("sealab-claude")
 	if err != nil {
@@ -83,13 +76,13 @@ func TestTheProgramStartsTheHarnessWithTheFlagsOfAHeadlessRun(t *testing.T) {
 		{"model of the environment", []string{"ANTHROPIC_MODEL=m-1"}, "m-1"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			rec, bin := standIn(t)
+			rec, bin := claudeStandIn(t)
 			env := append([]string{"CLAUDE_CODE_MAX_RETRIES=2", "ANTHROPIC_BASE_URL=http://elsewhere"}, c.env...)
-			if err := start(t, bin, rec, env, "-a task that starts with a dash"); err != nil {
+			if err := claudeStart(t, bin, rec, env, "-a task that starts with a dash"); err != nil {
 				t.Fatal(err)
 			}
 			args := strings.Split(strings.TrimSuffix(readFile(t, rec, "args"), "\n"), "\n")
-			if want := wantArgs(c.model, "-a task that starts with a dash"); !slices.Equal(args, want) {
+			if want := claudeWantArgs(c.model, "-a task that starts with a dash"); !slices.Equal(args, want) {
 				t.Errorf("arguments:\n%q\nwant\n%q", args, want)
 			}
 			if got := readFile(t, rec, "stdin"); got != "end\n" {
@@ -114,11 +107,11 @@ func TestTheProgramStartsTheHarnessWithTheFlagsOfAHeadlessRun(t *testing.T) {
 	}
 }
 
-// refused runs sealab-claude with args and env, and returns its exit status
+// claudeRefused runs sealab-claude with args and env, and returns its exit status
 // and its standard error. The stand-in harness records whether it ran.
-func refused(t *testing.T, env []string, args ...string) (status int, stderr string, ran bool) {
+func claudeRefused(t *testing.T, env []string, args ...string) (status int, stderr string, ran bool) {
 	t.Helper()
-	rec, bin := standIn(t)
+	rec, bin := claudeStandIn(t)
 	cmd := exec.Command("/bin/sh", "sealab-claude")
 	cmd.Args = append([]string{"sh", "sealab-claude"}, args...)
 	cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "REC=" + rec}, env...)
@@ -135,9 +128,9 @@ func refused(t *testing.T, env []string, args ...string) (status int, stderr str
 	return status, buf.String(), statErr == nil
 }
 
-func TestTheProgramTakesExactlyOneArgument(t *testing.T) {
+func TestTheClaudeProgramTakesExactlyOneArgument(t *testing.T) {
 	for _, args := range [][]string{nil, {"a", "b"}} {
-		status, stderr, ran := refused(t, nil, args...)
+		status, stderr, ran := claudeRefused(t, nil, args...)
 		if status != 2 || stderr != "usage: sealab-claude TASK\n" || ran {
 			t.Errorf("%q: status %d, stderr %q, harness ran %v", args, status, stderr, ran)
 		}
@@ -147,15 +140,15 @@ func TestTheProgramTakesExactlyOneArgument(t *testing.T) {
 // The retries are the harness's own variable, which the image sets. The
 // program refuses a value that is no whole number from 0 to 99 with no leading
 // zero, and does not start the harness.
-func TestTheProgramRefusesARetryCountThatIsNoWholeNumber(t *testing.T) {
+func TestTheClaudeProgramRefusesARetryCountThatIsNoWholeNumber(t *testing.T) {
 	for _, v := range []string{"", "-1", "x", "1.5", " 2", "2 ", "0x2", "1e3", "00", "04", "007", "100", "999999999999999999999", "+4"} {
-		status, stderr, ran := refused(t, []string{"CLAUDE_CODE_MAX_RETRIES=" + v}, "task")
+		status, stderr, ran := claudeRefused(t, []string{"CLAUDE_CODE_MAX_RETRIES=" + v}, "task")
 		if status != 2 || ran || strings.Count(stderr, "\n") != 1 || !strings.HasPrefix(stderr, "sealab-claude: CLAUDE_CODE_MAX_RETRIES") {
 			t.Errorf("%q: status %d, stderr %q, harness ran %v", v, status, stderr, ran)
 		}
 	}
 	for _, v := range []string{"0", "4", "12", "99"} {
-		if status, stderr, ran := refused(t, []string{"CLAUDE_CODE_MAX_RETRIES=" + v}, "task"); status != 0 || stderr != "" || !ran {
+		if status, stderr, ran := claudeRefused(t, []string{"CLAUDE_CODE_MAX_RETRIES=" + v}, "task"); status != 0 || stderr != "" || !ran {
 			t.Errorf("%q: status %d, stderr %q, harness ran %v", v, status, stderr, ran)
 		}
 	}
@@ -187,121 +180,17 @@ func TestThePromptIsShortAndNamesTheGuide(t *testing.T) {
 	}
 }
 
-func readFile(t *testing.T, dir, name string) string {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(dir, name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
-}
-
-// The ENV lines of the image hold the address of the kind, which the proxy
-// serves in every task, and the entry points hold the proxy's usage.
-func TestTheClaudeImageHoldsTheAddressOfTheKind(t *testing.T) {
-	k, _ := proxy.Lookup("anthropic")
-	data, err := os.ReadFile("Containerfile")
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(data)
-	for _, want := range []string{
-		"ANTHROPIC_UNIX_SOCKET=" + proxy.DefaultDir + "/" + k.Address,
-		"CLAUDE_CODE_MAX_RETRIES=4",
-		`ENTRYPOINT ["/usr/local/bin/sealab-proxy", "--require", "` + k.Name + `", "--", "/usr/local/bin/sealab-claude"]`,
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("images/claude/Containerfile lacks %q", want)
-		}
-	}
-	base, err := os.ReadFile(filepath.Join("..", "base", "Containerfile"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(base), `ENTRYPOINT ["/usr/local/bin/sealab-proxy", "--"]`) {
-		t.Errorf("images/base/Containerfile has not the entry point of a command")
-	}
-}
-
-// envOf reads the ENV instruction of a Containerfile into the names and the
-// values that it sets.
-func envOf(t *testing.T, text string) map[string]string {
-	t.Helper()
-	env := map[string]string{}
-	var words []string
-	in := false
-	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(line, "ENV ") {
-			in = true
-			line = strings.TrimPrefix(line, "ENV ")
-		} else if !in {
-			continue
-		}
-		cont := strings.HasSuffix(line, `\`)
-		words = append(words, strings.Fields(strings.TrimSuffix(line, `\`))...)
-		if !cont {
-			in = false
-		}
-	}
-	for _, w := range words {
-		name, value, ok := strings.Cut(w, "=")
-		if !ok {
-			t.Fatalf("the ENV word %q is no NAME=VALUE", w)
-		}
-		env[name] = value
-	}
-	return env
-}
-
-// The image holds the harness's settings: the address of the kind and the
-// placeholder key, the retries, and the ten switches that turn off every
-// request but the model call. Each is held by name and value, and no other.
-func TestTheClaudeImageSetsTheHarnessByNameAndValue(t *testing.T) {
-	k, _ := proxy.Lookup("anthropic")
-	data, err := os.ReadFile("Containerfile")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]string{
-		"ANTHROPIC_BASE_URL":                       "http://localhost",
-		"ANTHROPIC_UNIX_SOCKET":                    proxy.DefaultDir + "/" + k.Address,
-		"ANTHROPIC_API_KEY":                        "sealab-placeholder-not-a-key",
-		"CLAUDE_CODE_MAX_RETRIES":                  "4",
-		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-		"DISABLE_TELEMETRY":                        "1",
-		"DISABLE_ERROR_REPORTING":                  "1",
-		"DISABLE_AUTOUPDATER":                      "1",
-		"DISABLE_UPDATES":                          "1",
-		"DISABLE_GROWTHBOOK":                       "1",
-		"CLAUDE_CODE_DISABLE_FEATURE_FLAGS":        "1",
-		"DISABLE_INSTALLATION_CHECKS":              "1",
-		"CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK":     "1",
-		"DISABLE_COST_WARNINGS":                    "1",
-	}
-	got := envOf(t, string(data))
-	for name, value := range want {
-		if v, ok := got[name]; !ok || v != value {
-			t.Errorf("ENV %s is %q (set %v), want %q", name, v, ok, value)
-		}
-	}
-	for name := range got {
-		if _, ok := want[name]; !ok {
-			t.Errorf("ENV %s is not one of the harness's settings", name)
-		}
-	}
-}
-
 // An empty task is no task: the program refuses it with one line, and does not
 // start the harness.
 func TestTheProgramRefusesAnEmptyTask(t *testing.T) {
-	status, stderr, ran := refused(t, nil, "")
+	status, stderr, ran := claudeRefused(t, nil, "")
 	if status != 2 || ran || strings.Count(stderr, "\n") != 1 || !strings.HasPrefix(stderr, "sealab-claude: ") {
 		t.Errorf("status %d, stderr %q, harness ran %v", status, stderr, ran)
 	}
 }
 
-// withoutFlag returns args without the flag.
-func withoutFlag(args []string, flag string) []string {
+// claudeWithoutFlag returns args without the flag.
+func claudeWithoutFlag(args []string, flag string) []string {
 	return slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == flag })
 }
 
@@ -309,15 +198,15 @@ func withoutFlag(args []string, flag string) []string {
 // record there: the program makes the directory, writes nothing in it, and
 // drops --no-session-persistence.
 func TestAConfigDirectoryOfTheCallerKeepsTheSessionAndStaysEmpty(t *testing.T) {
-	rec, bin := standIn(t)
+	rec, bin := claudeStandIn(t)
 	home := t.TempDir()
 	dir := filepath.Join(t.TempDir(), "a", "claude")
 	env := []string{"CLAUDE_CODE_MAX_RETRIES=2", "HOME=" + home, "CLAUDE_CONFIG_DIR=" + dir}
-	if err := start(t, bin, rec, env, "task"); err != nil {
+	if err := claudeStart(t, bin, rec, env, "task"); err != nil {
 		t.Fatal(err)
 	}
 	args := strings.Split(strings.TrimSuffix(readFile(t, rec, "args"), "\n"), "\n")
-	if want := withoutFlag(wantArgs("claude-sonnet-5-5", "task"), "--no-session-persistence"); !slices.Equal(args, want) {
+	if want := claudeWithoutFlag(claudeWantArgs("claude-sonnet-5-5", "task"), "--no-session-persistence"); !slices.Equal(args, want) {
 		t.Errorf("arguments:\n%q\nwant\n%q", args, want)
 	}
 	if !slices.Contains(strings.Split(readFile(t, rec, "env"), "\n"), "CLAUDE_CONFIG_DIR="+dir) {
@@ -333,7 +222,7 @@ func TestAConfigDirectoryOfTheCallerKeepsTheSessionAndStaysEmpty(t *testing.T) {
 
 // An entry at skills stays as it was: the program does not link over it.
 func TestAConfigDirectoryWithSkillsKeepsThem(t *testing.T) {
-	rec, bin := standIn(t)
+	rec, bin := claudeStandIn(t)
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "skills"), 0o755); err != nil {
 		t.Fatal(err)
@@ -342,7 +231,7 @@ func TestAConfigDirectoryWithSkillsKeepsThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := []string{"CLAUDE_CODE_MAX_RETRIES=2", "HOME=" + t.TempDir(), "CLAUDE_CONFIG_DIR=" + dir}
-	if err := start(t, bin, rec, env, "task"); err != nil {
+	if err := claudeStart(t, bin, rec, env, "task"); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Lstat(filepath.Join(dir, "skills"))
@@ -356,13 +245,13 @@ func TestAConfigDirectoryWithSkillsKeepsThem(t *testing.T) {
 
 // An empty CLAUDE_CONFIG_DIR is no directory: the harness receives --no-session-persistence.
 func TestAnEmptyConfigDirectoryChangesNothing(t *testing.T) {
-	rec, bin := standIn(t)
+	rec, bin := claudeStandIn(t)
 	env := []string{"CLAUDE_CODE_MAX_RETRIES=2", "HOME=" + t.TempDir(), "CLAUDE_CONFIG_DIR="}
-	if err := start(t, bin, rec, env, "task"); err != nil {
+	if err := claudeStart(t, bin, rec, env, "task"); err != nil {
 		t.Fatal(err)
 	}
 	args := strings.Split(strings.TrimSuffix(readFile(t, rec, "args"), "\n"), "\n")
-	if want := wantArgs("claude-sonnet-5-5", "task"); !slices.Equal(args, want) {
+	if want := claudeWantArgs("claude-sonnet-5-5", "task"); !slices.Equal(args, want) {
 		t.Errorf("arguments:\n%q\nwant\n%q", args, want)
 	}
 }
@@ -373,7 +262,7 @@ func TestAConfigDirectoryThatCannotBeMadeEndsTheTask(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	status, stderr, ran := refused(t, []string{"CLAUDE_CODE_MAX_RETRIES=2", "CLAUDE_CONFIG_DIR=" + file + "/x"}, "task")
+	status, stderr, ran := claudeRefused(t, []string{"CLAUDE_CODE_MAX_RETRIES=2", "CLAUDE_CONFIG_DIR=" + file + "/x"}, "task")
 	if status != 1 || ran || stderr == "" {
 		t.Errorf("status %d, stderr %q, harness ran %v", status, stderr, ran)
 	}
@@ -383,9 +272,9 @@ func TestAConfigDirectoryThatCannotBeMadeEndsTheTask(t *testing.T) {
 // it is, with a config directory of the caller and without.
 func TestTheProgramLeavesAVariableNamedPersistenceAsTheCallerSetIt(t *testing.T) {
 	for _, extra := range [][]string{nil, {"CLAUDE_CONFIG_DIR="}, {"CLAUDE_CONFIG_DIR=" + filepath.Join(t.TempDir(), "c")}} {
-		rec, bin := standIn(t)
+		rec, bin := claudeStandIn(t)
 		env := append([]string{"CLAUDE_CODE_MAX_RETRIES=2", "HOME=" + t.TempDir(), "persistence=caller"}, extra...)
-		if err := start(t, bin, rec, env, "task"); err != nil {
+		if err := claudeStart(t, bin, rec, env, "task"); err != nil {
 			t.Fatal(err)
 		}
 		if !slices.Contains(strings.Split(readFile(t, rec, "env"), "\n"), "persistence=caller") {
@@ -398,7 +287,7 @@ func TestTheProgramLeavesAVariableNamedPersistenceAsTheCallerSetIt(t *testing.T)
 // A relative name that starts with a dash is a directory, and not an option of
 // mkdir.
 func TestAConfigDirectoryThatStartsWithADashIsMadeAndStaysEmpty(t *testing.T) {
-	rec, bin := standIn(t)
+	rec, bin := claudeStandIn(t)
 	work, home := t.TempDir(), t.TempDir()
 	script, err := filepath.Abs("sealab-claude")
 	if err != nil {
@@ -422,28 +311,28 @@ func TestAConfigDirectoryThatTakesNoEntryStartsTheHarness(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("root writes to a directory of mode 0555")
 	}
-	rec, bin := standIn(t)
+	rec, bin := claudeStandIn(t)
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o555); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(dir, 0o755) })
 	env := []string{"CLAUDE_CODE_MAX_RETRIES=2", "HOME=" + t.TempDir(), "CLAUDE_CONFIG_DIR=" + dir}
-	if err := start(t, bin, rec, env, "task"); err != nil {
+	if err := claudeStart(t, bin, rec, env, "task"); err != nil {
 		t.Fatal(err)
 	}
 	args := strings.Split(strings.TrimSuffix(readFile(t, rec, "args"), "\n"), "\n")
-	if want := withoutFlag(wantArgs("claude-sonnet-5-5", "task"), "--no-session-persistence"); !slices.Equal(args, want) {
+	if want := claudeWithoutFlag(claudeWantArgs("claude-sonnet-5-5", "task"), "--no-session-persistence"); !slices.Equal(args, want) {
 		t.Errorf("arguments:\n%q\nwant\n%q", args, want)
 	}
 }
 
-// run starts sealab-claude with a stand-in harness that runs harness, and
+// claudeRun starts sealab-claude with a stand-in harness that runs harness, and
 // returns the command, with its standard output and standard error in the
 // buffers.
-func run(t *testing.T, harness string) (cmd *exec.Cmd, rec string, stdout, stderr *bytes.Buffer) {
+func claudeRun(t *testing.T, harness string) (cmd *exec.Cmd, rec string, stdout, stderr *bytes.Buffer) {
 	t.Helper()
-	rec, bin := standInRunning(t, harness)
+	rec, bin := claudeStandInRunning(t, harness)
 	script, err := filepath.Abs("sealab-claude")
 	if err != nil {
 		t.Fatal(err)
@@ -467,7 +356,7 @@ not json at all
 {"type":"user","message":{"content":[{"type":"tool_result","content":"ignored"}]}}
 {"type":"result","result":"the final message"}
 `
-	cmd, _, stdout, stderr := run(t, "cat <<'EOF'\n"+events+"EOF\n")
+	cmd, _, stdout, stderr := claudeRun(t, "cat <<'EOF'\n"+events+"EOF\n")
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("%v: %s", err, stderr)
 	}
@@ -482,7 +371,7 @@ not json at all
 
 // The exit status of the script is the harness's.
 func TestTheProgramExitsWithTheStatusOfTheHarness(t *testing.T) {
-	cmd, _, _, _ := run(t, "exit 3")
+	cmd, _, _, _ := claudeRun(t, "exit 3")
 	err := cmd.Run()
 	var xe *exec.ExitError
 	if !errors.As(err, &xe) || xe.ExitCode() != 3 {
@@ -495,7 +384,7 @@ func TestTheProgramExitsWithTheStatusOfTheHarness(t *testing.T) {
 func TestATermToTheProgramReachesTheHarness(t *testing.T) {
 	// The sleep holds no pipe of the script, so that the test ends with the
 	// harness and not with the sleep.
-	cmd, rec, _, _ := run(t, `trap 'echo term > "$REC/term"; kill $!; exit 9' TERM
+	cmd, rec, _, _ := claudeRun(t, `trap 'echo term > "$REC/term"; kill $!; exit 9' TERM
 echo up > "$REC/up"
 sleep 30 >/dev/null 2>&1 & wait
 `)
@@ -541,7 +430,7 @@ func TestTheProgramBoundsEachLineAndWritesNoResultThatIsNoString(t *testing.T) {
 	events := `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{}},{"type":"tool_use","name":"X","input":{"a":{"b":["deep"]}}},{"type":"text","text":"a\u001bb\u0007\u0000c\u0085d"},{"type":"text","text":"` + strings.Repeat("é", 250) + `"}]}}
 {"type":"result","is_error":true}
 `
-	cmd, _, stdout, stderr := run(t, "cat <<'EOF'\n"+events+"EOF\n")
+	cmd, _, stdout, stderr := claudeRun(t, "cat <<'EOF'\n"+events+"EOF\n")
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("%v: %s", err, stderr)
 	}
@@ -557,7 +446,7 @@ func TestTheProgramBoundsEachLineAndWritesNoResultThatIsNoString(t *testing.T) {
 // A directory of temporary files that the program cannot make ends the task
 // with status 1, and the harness does not run.
 func TestATemporaryDirectoryThatCannotBeMadeEndsTheTask(t *testing.T) {
-	cmd, rec, _, _ := run(t, "echo ran > \"$REC/ran\"\n")
+	cmd, rec, _, _ := claudeRun(t, "echo ran > \"$REC/ran\"\n")
 	cmd.Env = append(cmd.Env, "TMPDIR="+filepath.Join(t.TempDir(), "missing"))
 	err := cmd.Run()
 	var xe *exec.ExitError

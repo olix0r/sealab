@@ -3,7 +3,7 @@
 # A task has no network, so the image holds every module that "go build ./..." and
 # "go test" read. Its entry point is the base's: the arguments after -- are a
 # command (docs/reference/agents.md, "The image for the work"). The image of an agent that
-# works on sealab is images/claude built on the stage lower of this one.
+# works on sealab is images/agent built on the stage lower of this one.
 #
 # The build context holds three things from the host:
 #   jj   the static binary of jj
@@ -13,8 +13,8 @@
 # docs/reference/install.md, "Install", gives the commands. The build fetches git, patch and the
 # C compiler from Debian; a task fetches nothing.
 #
-# Each task image copies sealab above its packages and tools, and only the two
-# Claude images add a layer above it, for the skill: images/base/Containerfile
+# Each task image copies sealab above its packages and tools, and only the image
+# of the agents adds a layer above it, for the skill: images/base/Containerfile
 # says why. The stage lower stands on the base image without the binary,
 # BASE, and holds everything else. The top layer copies the binary from the
 # base image, SEALAB. The stage lower, as the image

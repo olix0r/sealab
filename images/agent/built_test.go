@@ -1,4 +1,4 @@
-package codex
+package agent
 
 import (
 	"encoding/json"
@@ -8,15 +8,15 @@ import (
 	"testing"
 )
 
-// image is the image that images/codex/Containerfile builds.
+// image is the tag that the target codex of images/agent/Containerfile builds.
 const image = "localhost/sealab-codex:dev"
 
-// TestTheBuiltImageRunsCodexWithItsHostProgram runs the image's own programs.
+// TestTheBuiltTagRunsCodexWithItsHostProgram runs the image's own programs.
 // The default model runs each tool call through codex-code-mode-host, which
 // the release ships beside codex, so codex must be the file of that layout.
 // It skips when podman or the image is missing, as the tests of the other
 // images do: docs/reference/install.md, "Install", builds the image.
-func TestTheBuiltImageRunsCodexWithItsHostProgram(t *testing.T) {
+func TestTheBuiltTagRunsCodexWithItsHostProgram(t *testing.T) {
 	podman, err := exec.LookPath("podman")
 	if err != nil {
 		t.Skip("podman is missing")
@@ -32,17 +32,17 @@ func TestTheBuiltImageRunsCodexWithItsHostProgram(t *testing.T) {
 		}
 		return string(out)
 	}
-	// An image of another build can hold codex and no proxy, or another entry
+	// An image of another build can hold codex and no launcher, or another entry
 	// point.
 	out, err := exec.Command(podman, "image", "inspect", "--format", "{{json .Config.Entrypoint}}", image).Output()
 	if err != nil {
 		t.Fatalf("podman image inspect: %v", err)
 	}
 	var entry []string
-	if err := json.Unmarshal(out, &entry); err != nil || !slices.Equal(entry, []string{"/usr/local/bin/sealab-proxy", "--require", "openai", "--", "/usr/local/bin/sealab-codex"}) {
+	if err := json.Unmarshal(out, &entry); err != nil || !slices.Equal(entry, []string{"/usr/local/bin/sealab-agent", "codex"}) {
 		t.Errorf("the entry point of the image: %s", out)
 	}
-	for _, program := range []string{"sealab-proxy", "sealab-codex"} {
+	for _, program := range []string{"sealab-proxy", "sealab-agent", "sealab-codex"} {
 		run("test", "-x", "/usr/local/bin/"+program)
 	}
 	if got := run("codex", "--version"); !strings.HasPrefix(got, "codex-cli ") {
@@ -52,7 +52,7 @@ func TestTheBuiltImageRunsCodexWithItsHostProgram(t *testing.T) {
 	if got := run("sh", "-c", `test -x "$1/codex-code-mode-host" && echo beside`, "sh", dir); strings.TrimSpace(got) != "beside" {
 		t.Errorf("codex-code-mode-host is not beside codex in %s: %q", dir, got)
 	}
-	if got := run("sh", "-c", `command -v claude || echo none`); strings.TrimSpace(got) != "none" {
-		t.Errorf("the image holds claude: %q", got)
+	if got := run("agy", "--version"); strings.TrimSpace(got) == "" {
+		t.Error("agy --version printed nothing")
 	}
 }

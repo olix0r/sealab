@@ -231,7 +231,7 @@ func TestTheAgentHoldsTheFiveToolsAndThePromptOfClaude(t *testing.T) {
 	if !ok || strings.TrimSpace(body) != systemPrompt {
 		t.Errorf("the agent's prompt %q, want %q", body, systemPrompt)
 	}
-	claude, err := os.ReadFile("../claude/sealab-claude")
+	claude, err := os.ReadFile("sealab-claude")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,6 +266,20 @@ a line that is no JSON
 	wantErr := "run_command: ls -l\nHello, world! ok\nmanage_task: {\"N\":3}\n" + long[:200] + "\na line that is no JSON\n"
 	if r.status != 0 || r.stderr != wantErr || r.stdout != "the final\nmessage\n" {
 		t.Errorf("status %d\nstderr %q\nwant   %q\nstdout %q", r.status, r.stderr, wantErr, r.stdout)
+	}
+}
+
+// A final message that ends with a newline gets no second one: standard output
+// ends with exactly one newline.
+func TestTheFinalMessageEndsWithOneNewline(t *testing.T) {
+	for _, response := range []string{`done\n`, `done\n\n`, `done`} {
+		events := `{"event":"result","result":{"status":"SUCCESS","response":"` + response + `"}}
+`
+		rec, bin := standIn(t, emitter(events, 0))
+		r := run(t, bin, rec, nil, "sealab-agy", "task")
+		if r.status != 0 || r.stdout != "done\n" {
+			t.Errorf("response %q: status %d, stdout %q, want %q", response, r.status, r.stdout, "done\n")
+		}
 	}
 }
 

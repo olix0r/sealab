@@ -1,0 +1,22 @@
+#!/bin/sh
+# The entry point of the image of the agents: runs one harness under the proxy,
+# with the task. The proxy requires the kind of the harness, so a realm needs
+# the service of the harness that runs, and no other. The table below is the
+# one place that pairs a harness with its kind (internal/proxy, Kinds).
+#
+# A tag of the image, such as claude, gives the harness as the entry point's
+# first argument, so a task of the tag takes the task alone.
+if [ "$#" -ne 2 ]; then
+	echo "usage: sealab-agent HARNESS TASK" >&2
+	exit 2
+fi
+case "$1" in
+claude) kind=anthropic ;;
+codex) kind=openai ;;
+agy) kind=antigravity ;;
+*)
+	echo "sealab-agent: unknown harness: $1 (claude, codex or agy)" >&2
+	exit 2
+	;;
+esac
+exec sealab-proxy --require "$kind" -- "sealab-$1" "$2"

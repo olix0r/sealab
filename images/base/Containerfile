@@ -1,16 +1,16 @@
 # The base image of a task: the sealab binary and its names sealab-proxy and
 # git-remote-sealab, a shell, curl, jq, python3 with the module sealab, and sleep.
 # Its entry point is the proxy, so a task of this image runs the arguments after -- as a command, always
-# (docs/reference/agents.md, "The proxy"). The images of an agent, such as images/claude,
-# hold the files of this one, with entry points of their own.
+# (docs/reference/agents.md, "The proxy"). The image of the agents, images/agent,
+# holds the files of this one, with an entry point of its own.
 #
-# Each task image copies sealab above its packages and tools. Only the two
-# Claude images add a layer above it, for the skill. The layers below the
+# Each task image copies sealab above its packages and tools. Only the image
+# of the agents adds a layer above it, for the skill. The layers below the
 # binary change seldom. The stage lower is this image without the binary. The
-# images above this one, images/work, images/claude and images/codex, stand on
+# images above this one, images/work and images/agent, stand on
 # that stage as the image localhost/sealab-base-lower:dev, and each copies the
 # binary from this image. So a change of sealab's code makes one new layer of
-# the binary's size in each image, and in each image of images/claude one more,
+# the binary's size in each image, and in the image of images/agent one more,
 # of the skill that the binary writes.
 # The module sealab for Python is in the stage lower, so a change of sealab.py
 # makes anew each layer of each image that stands on that stage.

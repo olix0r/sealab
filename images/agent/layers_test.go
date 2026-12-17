@@ -1,4 +1,4 @@
-package claude
+package agent
 
 import (
 	"os"
@@ -7,6 +7,13 @@ import (
 	"strings"
 	"testing"
 )
+
+// layerStage is a stage of a Containerfile for this test: the image or stage
+// that it stands on, and its instructions.
+type layerStage struct {
+	from string
+	body []string
+}
 
 // instructions reads a Containerfile into its instructions, one string for
 // each, with the continuations joined and the comments left out.
@@ -57,8 +64,8 @@ func copiesBinary(in string) bool {
 	return f[len(f)-1] == "/usr/local/bin/sealab"
 }
 
-// Each task image copies sealab above its packages and tools. Only the two
-// Claude images add a layer above it, for the skill. A change of a layer makes
+// Each task image copies sealab above its packages and tools. Only the image
+// of the agents adds a layer above it, for the skill. A change of a layer makes
 // anew each layer that stands on it, so a change of sealab's code then keeps
 // the layers of the packages and tools. After the COPY of the binary, the last
 // stage holds only instructions that make no layer, and the skill that the
@@ -69,18 +76,14 @@ func TestTheBinaryIsAboveThePackagesAndToolsOfEachTaskImage(t *testing.T) {
 	noLayer := map[string]bool{"ENV": true, "ENTRYPOINT": true, "CMD": true, "USER": true, "WORKDIR": true, "LABEL": true}
 	withBinary := map[string]bool{"localhost/sealab-base:dev": true, "localhost/sealab-work:dev": true}
 	const lower = "localhost/sealab-base-lower:dev"
-	for _, dir := range []string{"base", "work", "claude", "codex"} {
+	for _, dir := range []string{"base", "work", "agent"} {
 		name := "images/" + dir + "/Containerfile"
 		ins := instructions(t, filepath.Join("..", dir, "Containerfile"))
 		args := map[string]string{}
 		// The instructions of each named stage, and the image or stage that
 		// it stands on.
-		type stage struct {
-			from string
-			body []string
-		}
-		stages := map[string]*stage{}
-		var cur *stage
+		stages := map[string]*layerStage{}
+		var cur *layerStage
 		last := -1
 		for i, in := range ins {
 			if rest, ok := strings.CutPrefix(in, "ARG "); ok && last < 0 {
@@ -90,7 +93,7 @@ func TestTheBinaryIsAboveThePackagesAndToolsOfEachTaskImage(t *testing.T) {
 			if rest, ok := strings.CutPrefix(in, "FROM "); ok {
 				last = i
 				f := strings.Fields(rest)
-				cur = &stage{from: f[0]}
+				cur = &layerStage{from: f[0]}
 				if len(f) == 3 && strings.EqualFold(f[1], "AS") {
 					stages[f[2]] = cur
 				}
@@ -106,6 +109,10 @@ func TestTheBinaryIsAboveThePackagesAndToolsOfEachTaskImage(t *testing.T) {
 		}
 		if base := args["BASE"]; dir != "base" && base != lower {
 			t.Errorf("%s: the default of ARG BASE is %q, not %s", name, base, lower)
+		}
+		// The image agent has tags after it: its stage is the one to follow.
+		if a := stages["agent"]; dir == "agent" && a != nil {
+			cur = a
 		}
 		// Follow the last stage through the stages of this file to the image
 		// that the first of them stands on. A stage name leaves the map when
@@ -126,7 +133,7 @@ func TestTheBinaryIsAboveThePackagesAndToolsOfEachTaskImage(t *testing.T) {
 		if withBinary[from] {
 			t.Errorf("%s: the last stage stands on %s, which holds the binary", name, from)
 		}
-		top := ins[last+1:]
+		top := cur.body
 		at := -1
 		for i, in := range top {
 			if strings.HasPrefix(in, "COPY ") && strings.HasSuffix(in, " /usr/local/bin/sealab") {

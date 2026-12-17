@@ -30,13 +30,13 @@ import (
 //
 // The sentences that no constant gives are the tools that the Claude Code image
 // starts Claude Code without and the lines that it writes for its steps
-// (images/claude/sealab-claude), the words of the
+// (images/agent/sealab-claude), the words of the
 // examples, which a realm of the reader may name otherwise, that /tmp, /var/tmp and /dev/shm are memory
 // (a tmpfs of the Runner), that pwd gives the working directory, the refusal of
 // a long sleep by Claude Code (docs/reference/agents.md, "The proxy"),
 // and the examples, whose commands TestTheGuideNamesEachCommandThatAnAgentUses
 // parses, and that CLAUDE_CONFIG_DIR and CODEX_HOME keep an agent's record in a
-// volume (images/claude/sealab-claude and images/codex/sealab-codex), with the
+// volume (images/agent/sealab-claude and images/agent/sealab-codex), with the
 // places of the records as the two harnesses choose them, and what the
 // lines of a success leave out: the limits of a task's "realm show" (the
 // descriptions of memory_max, processes_max and cpu_max in services.go of

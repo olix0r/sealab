@@ -1,10 +1,8 @@
-// Package codex holds the tests of the Codex image's files. It has no code.
-package codex
+package agent
 
 import (
 	"bytes"
 	"errors"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,14 +15,9 @@ import (
 	"sealab/internal/proxy"
 )
 
-// The system prompt, word for word: the words of sealab-claude.
-const systemPrompt = "You work in a task, a container with no network, of a sealab realm. " +
-	"Before you do anything else, run `sealab skill`, and follow the guide that it prints: it says how to work here. " +
-	"No person reads your questions: decide, act, and end with your answer."
-
-// wantArgs is the argument list of the harness: the flags, the model, each
+// codexWantArgs is the argument list of the harness: the flags, the model, each
 // setting as -c KEY=VALUE with VALUE in TOML, and the task after "--".
-func wantArgs(t *testing.T, model, retries, task string) []string {
+func codexWantArgs(t *testing.T, model, retries, task string) []string {
 	t.Helper()
 	k, _ := proxy.Lookup("openai")
 	p := "model_providers.sealab."
@@ -56,11 +49,11 @@ func wantArgs(t *testing.T, model, retries, task string) []string {
 	return append(args, "--", task)
 }
 
-// standIn writes a codex that records its arguments, each ended by a NUL, its
+// codexStandIn writes a codex that records its arguments, each ended by a NUL, its
 // environment, whether its standard input is at its end, and its home with the
 // mode of the home. It returns the directory of the record and the directory
 // that holds the stand-in, for the PATH.
-func standIn(t *testing.T) (rec, bin string) {
+func codexStandIn(t *testing.T) (rec, bin string) {
 	t.Helper()
 	rec, bin = t.TempDir(), t.TempDir()
 	script := `for a; do printf '%s\0' "$a"; done > "$REC/args"
@@ -82,10 +75,10 @@ if read -r line; then echo open > "$REC/stdin"; else echo end > "$REC/stdin"; fi
 	return rec, bin
 }
 
-// start runs sealab-codex with args under a made-up environment, with a
+// codexStart runs sealab-codex with args under a made-up environment, with a
 // standard input that holds a line, so that only /dev/null is at its end.
 // TMPDIR is a directory of the test, which the home must not be below.
-func start(t *testing.T, bin, rec, tmp string, env []string, args ...string) (status int, stderr string) {
+func codexStart(t *testing.T, bin, rec, tmp string, env []string, args ...string) (status int, stderr string) {
 	t.Helper()
 	script, err := filepath.Abs("sealab-codex")
 	if err != nil {
@@ -126,13 +119,13 @@ func TestTheProgramStartsTheHarnessWithTheFlagsAndTheSettingsOfAHeadlessRun(t *t
 		{"a task of lines and quotes", nil, "gpt-6.2-astra", "line one\nline \"two\" and 'three' and $HOME and `four`\n\\five"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			rec, bin := standIn(t)
+			rec, bin := codexStandIn(t)
 			tmp := t.TempDir()
 			env := append([]string{"CODEX_MAX_RETRIES=2", "SEALAB_KEY=sealab-placeholder-not-a-key"}, c.env...)
-			if status, stderr := start(t, bin, rec, tmp, env, c.task); status != 0 || stderr != "" {
+			if status, stderr := codexStart(t, bin, rec, tmp, env, c.task); status != 0 || stderr != "" {
 				t.Fatalf("status %d, stderr %q", status, stderr)
 			}
-			if got, want := argsOf(t, rec), wantArgs(t, c.model, "2", c.task); !slices.Equal(got, want) {
+			if got, want := argsOf(t, rec), codexWantArgs(t, c.model, "2", c.task); !slices.Equal(got, want) {
 				t.Errorf("arguments:\n%q\nwant\n%q", got, want)
 			}
 			if got := readFile(t, rec, "stdin"); got != "end\n" {
@@ -170,9 +163,9 @@ func TestTheHomeIsANewPrivateDirectoryBelowVarTmpAndNotBelowTheTemporaryDirector
 	}
 	var homes []string
 	for range 2 {
-		rec, bin := standIn(t)
+		rec, bin := codexStandIn(t)
 		tmp := t.TempDir()
-		if status, stderr := start(t, bin, rec, tmp, []string{"CODEX_MAX_RETRIES=4"}, "task"); status != 0 || stderr != "" {
+		if status, stderr := codexStart(t, bin, rec, tmp, []string{"CODEX_MAX_RETRIES=4"}, "task"); status != 0 || stderr != "" {
 			t.Fatalf("status %d, stderr %q", status, stderr)
 		}
 		home := readFile(t, rec, "home")
@@ -192,21 +185,21 @@ func TestTheHomeIsANewPrivateDirectoryBelowVarTmpAndNotBelowTheTemporaryDirector
 	}
 }
 
-// refused runs sealab-codex with args and env, and returns its exit status and
+// codexRefused runs sealab-codex with args and env, and returns its exit status and
 // its standard error. The stand-in harness records whether it ran.
-func refused(t *testing.T, env []string, args ...string) (status int, stderr string, ran bool) {
+func codexRefused(t *testing.T, env []string, args ...string) (status int, stderr string, ran bool) {
 	t.Helper()
-	rec, bin := standIn(t)
-	status, stderr = start(t, bin, rec, t.TempDir(), env, args...)
+	rec, bin := codexStandIn(t)
+	status, stderr = codexStart(t, bin, rec, t.TempDir(), env, args...)
 	if _, err := os.Stat(filepath.Join(rec, "args")); err == nil {
 		ran = true
 	}
 	return status, stderr, ran
 }
 
-func TestTheProgramTakesExactlyOneArgument(t *testing.T) {
+func TestTheCodexProgramTakesExactlyOneArgument(t *testing.T) {
 	for _, args := range [][]string{nil, {"a", "b"}, {"a", "b", "c"}} {
-		status, stderr, ran := refused(t, []string{"CODEX_MAX_RETRIES=4"}, args...)
+		status, stderr, ran := codexRefused(t, []string{"CODEX_MAX_RETRIES=4"}, args...)
 		if status != 2 || stderr != "usage: sealab-codex TASK\n" || ran {
 			t.Errorf("%q: status %d, stderr %q, harness ran %v", args, status, stderr, ran)
 		}
@@ -216,9 +209,9 @@ func TestTheProgramTakesExactlyOneArgument(t *testing.T) {
 // The retries are the program's own variable, which the image sets. The
 // program refuses a value that is no whole number from 0 to 99 with no leading
 // zero, and a variable that is not set, and does not start the harness.
-func TestTheProgramRefusesARetryCountThatIsNoWholeNumber(t *testing.T) {
+func TestTheCodexProgramRefusesARetryCountThatIsNoWholeNumber(t *testing.T) {
 	check := func(env []string, label string) {
-		status, stderr, ran := refused(t, env, "task")
+		status, stderr, ran := codexRefused(t, env, "task")
 		if status != 2 || ran || strings.Count(stderr, "\n") != 1 || !strings.HasPrefix(stderr, "sealab-codex: CODEX_MAX_RETRIES") {
 			t.Errorf("%s: status %d, stderr %q, harness ran %v", label, status, stderr, ran)
 		}
@@ -228,7 +221,7 @@ func TestTheProgramRefusesARetryCountThatIsNoWholeNumber(t *testing.T) {
 		check([]string{"CODEX_MAX_RETRIES=" + v}, strconv.Quote(v))
 	}
 	for _, v := range []string{"0", "4", "12", "99"} {
-		if status, stderr, ran := refused(t, []string{"CODEX_MAX_RETRIES=" + v}, "task"); status != 0 || stderr != "" || !ran {
+		if status, stderr, ran := codexRefused(t, []string{"CODEX_MAX_RETRIES=" + v}, "task"); status != 0 || stderr != "" || !ran {
 			t.Errorf("%q: status %d, stderr %q, harness ran %v", v, status, stderr, ran)
 		}
 	}
@@ -239,8 +232,8 @@ func TestTheProgramRefusesARetryCountThatIsNoWholeNumber(t *testing.T) {
 // with two quotes around it. A change of the prompt that breaks that fails
 // here.
 func TestThePromptIsATomlBasicStringAsItStands(t *testing.T) {
-	rec, bin := standIn(t)
-	if status, stderr := start(t, bin, rec, t.TempDir(), []string{"CODEX_MAX_RETRIES=4"}, "task"); status != 0 {
+	rec, bin := codexStandIn(t)
+	if status, stderr := codexStart(t, bin, rec, t.TempDir(), []string{"CODEX_MAX_RETRIES=4"}, "task"); status != 0 {
 		t.Fatalf("status %d, stderr %q", status, stderr)
 	}
 	var value string
@@ -265,7 +258,7 @@ func TestThePromptIsATomlBasicStringAsItStands(t *testing.T) {
 
 // The prompt of sealab-codex and that of sealab-claude are the same words.
 func TestThePromptIsThatOfSealabClaude(t *testing.T) {
-	claude, err := os.ReadFile(filepath.Join("..", "claude", "sealab-claude"))
+	claude, err := os.ReadFile("sealab-claude")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,75 +276,18 @@ func TestThePromptIsThatOfSealabClaude(t *testing.T) {
 	}
 }
 
-func readFile(t *testing.T, dir, name string) string {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(dir, name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
-}
-
-// The base address of the harness is the address of the kind, which the proxy
-// serves in every task, and the build file holds the entry point, the ENV
-// lines and nothing of Claude Code.
-func TestTheCodexImageHoldsTheEntryPointTheSettingsAndNoClaude(t *testing.T) {
-	data, err := os.ReadFile("Containerfile")
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(data)
-	k, _ := proxy.Lookup("openai")
-	for _, want := range []string{
-		"ARG BASE=localhost/sealab-base-lower:dev",
-		`ENTRYPOINT ["/usr/local/bin/sealab-proxy", "--require", "` + k.Name + `", "--", "/usr/local/bin/sealab-codex"]`,
-		"COPY --chmod=0755 sealab-codex /usr/local/bin/sealab-codex",
-		"codex-package-$target.tar.zst",
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("images/codex/Containerfile lacks %q", want)
-		}
-	}
-	// The digests are build arguments with no default.
-	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(line, "ARG CODEX_SHA256") && strings.Contains(line, "=") {
-			t.Errorf("%q gives a digest a default", line)
-		}
-	}
-	env := map[string]string{}
-	for _, line := range strings.Split(strings.ReplaceAll(text, "\\\n", " "), "\n") {
-		if rest, ok := strings.CutPrefix(line, "ENV "); ok {
-			for _, w := range strings.Fields(rest) {
-				name, value, _ := strings.Cut(w, "=")
-				env[name] = value
-			}
-		}
-	}
-	if want := map[string]string{"SEALAB_KEY": "sealab-placeholder-not-a-key", "CODEX_MAX_RETRIES": "4"}; !maps.Equal(env, want) {
-		t.Errorf("the ENV lines are %v, want %v", env, want)
-	}
-	code := regexp.MustCompile(`(?m)^#.*$`).ReplaceAllString(text, "")
-	if m := regexp.MustCompile(`(?i)claude|anthropic|skill`).FindString(code); m != "" {
-		t.Errorf("the build file names %q outside its comments", m)
-	}
-	script, _ := os.ReadFile("sealab-codex")
-	if !strings.Contains(string(script), `"http://`+k.Address+`/v1"`) {
-		t.Errorf("sealab-codex does not give the harness the address %s of the kind", k.Address)
-	}
-}
-
 // `codex exec -- -` reads the prompt from standard input, which is /dev/null,
 // and an empty task is no task. The program refuses both with one line, and
 // does not start the harness. A dash with more after it is a task.
 func TestTheProgramRefusesATaskThatIsOneDashOrEmpty(t *testing.T) {
 	for _, task := range []string{"", "-"} {
-		status, stderr, ran := refused(t, []string{"CODEX_MAX_RETRIES=4"}, task)
+		status, stderr, ran := codexRefused(t, []string{"CODEX_MAX_RETRIES=4"}, task)
 		if status != 2 || ran || strings.Count(stderr, "\n") != 1 || !strings.HasPrefix(stderr, "sealab-codex: ") {
 			t.Errorf("%q: status %d, stderr %q, harness ran %v", task, status, stderr, ran)
 		}
 	}
 	for _, task := range []string{"--", "- ", "-a", " "} {
-		if status, stderr, ran := refused(t, []string{"CODEX_MAX_RETRIES=4"}, task); status != 0 || stderr != "" || !ran {
+		if status, stderr, ran := codexRefused(t, []string{"CODEX_MAX_RETRIES=4"}, task); status != 0 || stderr != "" || !ran {
 			t.Errorf("%q: status %d, stderr %q, harness ran %v", task, status, stderr, ran)
 		}
 	}
@@ -365,8 +301,8 @@ func TestATestThatStartsTheProgramLeavesNoHomeBehind(t *testing.T) {
 	}
 	var home string
 	t.Run("a start", func(t *testing.T) {
-		rec, bin := standIn(t)
-		if status, stderr := start(t, bin, rec, t.TempDir(), []string{"CODEX_MAX_RETRIES=4"}, "task"); status != 0 {
+		rec, bin := codexStandIn(t)
+		if status, stderr := codexStart(t, bin, rec, t.TempDir(), []string{"CODEX_MAX_RETRIES=4"}, "task"); status != 0 {
 			t.Fatalf("status %d, stderr %q", status, stderr)
 		}
 		home = readFile(t, rec, "home")
@@ -397,12 +333,12 @@ func TestTheProgramGivesTheReasoningEffortOnlyWhenItIsSetAndNotEmpty(t *testing.
 		{"16 letters", []string{"CODEX_REASONING_EFFORT=abcdefghijklmnop"}, "abcdefghijklmnop"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			rec, bin := standIn(t)
+			rec, bin := codexStandIn(t)
 			env := append([]string{"CODEX_MAX_RETRIES=2"}, c.env...)
-			if status, stderr := start(t, bin, rec, t.TempDir(), env, "a task"); status != 0 || stderr != "" {
+			if status, stderr := codexStart(t, bin, rec, t.TempDir(), env, "a task"); status != 0 || stderr != "" {
 				t.Fatalf("status %d, stderr %q", status, stderr)
 			}
-			want := wantArgs(t, "gpt-6.2-astra", "2", "a task")
+			want := codexWantArgs(t, "gpt-6.2-astra", "2", "a task")
 			if c.want != "" {
 				// The setting comes after the last fixed setting, before "--".
 				n := len(want) - 2
@@ -441,9 +377,9 @@ func tomlBasicString(v string) (string, error) {
 // is: it keeps no variable of that name of its own.
 func TestTheProgramLeavesAVariableNamedEffortAsTheCallerSetIt(t *testing.T) {
 	for _, extra := range [][]string{nil, {"CODEX_REASONING_EFFORT=low"}, {"CODEX_REASONING_EFFORT="}} {
-		rec, bin := standIn(t)
+		rec, bin := codexStandIn(t)
 		env := append([]string{"CODEX_MAX_RETRIES=2", "effort=caller"}, extra...)
-		if status, stderr := start(t, bin, rec, t.TempDir(), env, "a task"); status != 0 || stderr != "" {
+		if status, stderr := codexStart(t, bin, rec, t.TempDir(), env, "a task"); status != 0 || stderr != "" {
 			t.Fatalf("%q: status %d, stderr %q", extra, status, stderr)
 		}
 		if !slices.Contains(strings.Split(readFile(t, rec, "env"), "\n"), "effort=caller") {
@@ -457,9 +393,9 @@ func TestTheProgramLeavesAVariableNamedEffortAsTheCallerSetIt(t *testing.T) {
 // keeps no variable of those names of its own.
 func TestTheProgramLeavesAVariableNamedEphemeralAsTheCallerSetIt(t *testing.T) {
 	for _, extra := range [][]string{nil, {"CODEX_HOME="}, {"CODEX_HOME=" + filepath.Join(t.TempDir(), "h")}} {
-		rec, bin := standIn(t)
+		rec, bin := codexStandIn(t)
 		env := append([]string{"CODEX_MAX_RETRIES=2", "ephemeral=caller", "task=from-maker", "private=from-maker"}, extra...)
-		if status, stderr := start(t, bin, rec, t.TempDir(), env, "a task"); status != 0 || stderr != "" {
+		if status, stderr := codexStart(t, bin, rec, t.TempDir(), env, "a task"); status != 0 || stderr != "" {
 			t.Fatalf("%q: status %d, stderr %q", extra, status, stderr)
 		}
 		got := strings.Split(readFile(t, rec, "env"), "\n")
@@ -475,25 +411,25 @@ func TestTheProgramLeavesAVariableNamedEphemeralAsTheCallerSetIt(t *testing.T) {
 // nonempty value with one line and the status 2, and does not start the harness.
 func TestTheProgramRefusesAnEffortThatIsNoWordOfOneToSixteenSmallLetters(t *testing.T) {
 	for _, v := range []string{"High", "HIGH", "hi gh", " low", "low ", "low\nhigh", "low\n", "1", "low1", "high-2", "x_y", "\"low\"", "lo\"w", "low\\", "$HOME", "`id`", "abcdefghijklmnopq", "é", "-", "*", "[a-z]"} {
-		status, stderr, ran := refused(t, []string{"CODEX_MAX_RETRIES=4", "CODEX_REASONING_EFFORT=" + v}, "task")
+		status, stderr, ran := codexRefused(t, []string{"CODEX_MAX_RETRIES=4", "CODEX_REASONING_EFFORT=" + v}, "task")
 		if status != 2 || ran || strings.Count(stderr, "\n") != 1 || !strings.HasPrefix(stderr, "sealab-codex: CODEX_REASONING_EFFORT") {
 			t.Errorf("%q: status %d, stderr %q, harness ran %v", v, status, stderr, ran)
 		}
 	}
 }
 
-// withoutFlag returns args without the flag.
-func withoutFlag(args []string, flag string) []string {
+// codexWithoutFlag returns args without the flag.
+func codexWithoutFlag(args []string, flag string) []string {
 	return slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == flag })
 }
 
 // When CODEX_HOME is set and not empty, the program keeps it, makes it, and
 // drops --ephemeral, so that the harness keeps its session record there.
 func TestAHomeOfTheCallerIsKeptAndMadeAndTheSessionStays(t *testing.T) {
-	rec, bin := standIn(t)
+	rec, bin := codexStandIn(t)
 	home := filepath.Join(t.TempDir(), "a", "codex")
 	env := []string{"CODEX_MAX_RETRIES=2", "CODEX_HOME=" + home}
-	if status, stderr := start(t, bin, rec, t.TempDir(), env, "a task"); status != 0 || stderr != "" {
+	if status, stderr := codexStart(t, bin, rec, t.TempDir(), env, "a task"); status != 0 || stderr != "" {
 		t.Fatalf("status %d, stderr %q", status, stderr)
 	}
 	if got := readFile(t, rec, "home"); got != home {
@@ -502,7 +438,7 @@ func TestAHomeOfTheCallerIsKeptAndMadeAndTheSessionStays(t *testing.T) {
 	if info, err := os.Stat(home); err != nil || !info.IsDir() {
 		t.Errorf("the home %s: %v", home, err)
 	}
-	if got, want := argsOf(t, rec), withoutFlag(wantArgs(t, "gpt-6.2-astra", "2", "a task"), "--ephemeral"); !slices.Equal(got, want) {
+	if got, want := argsOf(t, rec), codexWithoutFlag(codexWantArgs(t, "gpt-6.2-astra", "2", "a task"), "--ephemeral"); !slices.Equal(got, want) {
 		t.Errorf("arguments:\n%q\nwant\n%q", got, want)
 	}
 }
@@ -510,14 +446,14 @@ func TestAHomeOfTheCallerIsKeptAndMadeAndTheSessionStays(t *testing.T) {
 // A home that holds a record is reused as it is: the program keeps what is
 // there, passes the same home, and gives no --ephemeral.
 func TestAHomeThatHoldsARecordIsReusedAndItsRecordStays(t *testing.T) {
-	rec, bin := standIn(t)
+	rec, bin := codexStandIn(t)
 	home := t.TempDir()
 	marker := filepath.Join(home, "marker")
 	if err := os.WriteFile(marker, []byte("first"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	env := []string{"CODEX_MAX_RETRIES=2", "CODEX_HOME=" + home}
-	if status, stderr := start(t, bin, rec, t.TempDir(), env, "a task"); status != 0 || stderr != "" {
+	if status, stderr := codexStart(t, bin, rec, t.TempDir(), env, "a task"); status != 0 || stderr != "" {
 		t.Fatalf("status %d, stderr %q", status, stderr)
 	}
 	if got := readFile(t, rec, "home"); got != home {
@@ -526,7 +462,7 @@ func TestAHomeThatHoldsARecordIsReusedAndItsRecordStays(t *testing.T) {
 	if got := readFile(t, home, "marker"); got != "first" {
 		t.Errorf("the marker is %q, want %q", got, "first")
 	}
-	if got, want := argsOf(t, rec), withoutFlag(wantArgs(t, "gpt-6.2-astra", "2", "a task"), "--ephemeral"); !slices.Equal(got, want) {
+	if got, want := argsOf(t, rec), codexWithoutFlag(codexWantArgs(t, "gpt-6.2-astra", "2", "a task"), "--ephemeral"); !slices.Equal(got, want) {
 		t.Errorf("arguments:\n%q\nwant\n%q", got, want)
 	}
 }
@@ -537,15 +473,15 @@ func TestAnEmptyHomeIsTheHomeOfToday(t *testing.T) {
 	if info, err := os.Stat("/var/tmp"); err != nil || !info.IsDir() {
 		t.Skip("there is no /var/tmp")
 	}
-	rec, bin := standIn(t)
+	rec, bin := codexStandIn(t)
 	env := []string{"CODEX_MAX_RETRIES=2", "CODEX_HOME="}
-	if status, stderr := start(t, bin, rec, t.TempDir(), env, "a task"); status != 0 || stderr != "" {
+	if status, stderr := codexStart(t, bin, rec, t.TempDir(), env, "a task"); status != 0 || stderr != "" {
 		t.Fatalf("status %d, stderr %q", status, stderr)
 	}
 	if home := readFile(t, rec, "home"); filepath.Dir(home) != "/var/tmp" {
 		t.Errorf("the home %q is not below /var/tmp", home)
 	}
-	if got, want := argsOf(t, rec), wantArgs(t, "gpt-6.2-astra", "2", "a task"); !slices.Equal(got, want) {
+	if got, want := argsOf(t, rec), codexWantArgs(t, "gpt-6.2-astra", "2", "a task"); !slices.Equal(got, want) {
 		t.Errorf("arguments:\n%q\nwant\n%q", got, want)
 	}
 }
@@ -556,7 +492,7 @@ func TestAHomeThatCannotBeMadeEndsTheTask(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	status, stderr, ran := refused(t, []string{"CODEX_MAX_RETRIES=2", "CODEX_HOME=" + file + "/x"}, "task")
+	status, stderr, ran := codexRefused(t, []string{"CODEX_MAX_RETRIES=2", "CODEX_HOME=" + file + "/x"}, "task")
 	if status != 1 || ran || stderr == "" {
 		t.Errorf("status %d, stderr %q, harness ran %v", status, stderr, ran)
 	}
@@ -575,12 +511,12 @@ func TestTheProgramAsksForAnAccessProgramOnlyWhenTheVariableIsSetAndNotEmpty(t *
 		{"after the effort", []string{"CODEX_REASONING_EFFORT=low", "CODEX_CYBER_ACCESS_PROGRAM=daybreak_blue"}, "daybreak_blue"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			rec, bin := standIn(t)
+			rec, bin := codexStandIn(t)
 			env := append([]string{"CODEX_MAX_RETRIES=2"}, c.env...)
-			if status, stderr := start(t, bin, rec, t.TempDir(), env, "a task"); status != 0 || stderr != "" {
+			if status, stderr := codexStart(t, bin, rec, t.TempDir(), env, "a task"); status != 0 || stderr != "" {
 				t.Fatalf("status %d, stderr %q", status, stderr)
 			}
-			want := wantArgs(t, "gpt-6.2-astra", "2", "a task")
+			want := codexWantArgs(t, "gpt-6.2-astra", "2", "a task")
 			n := len(want) - 2
 			if slices.Contains(c.env, "CODEX_REASONING_EFFORT=low") {
 				want = slices.Concat(want[:n:n], []string{"-c", `model_reasoning_effort="low"`}, want[n:])
@@ -601,7 +537,7 @@ func TestTheProgramAsksForAnAccessProgramOnlyWhenTheVariableIsSetAndNotEmpty(t *
 
 func TestTheProgramRefusesAnAccessProgramThatIsNoWordOfSmallLettersDigitsAndUnderscores(t *testing.T) {
 	for _, v := range []string{"Daybreak_blue", "daybreak-blue", "daybreak blue", " x", "x\n", "-x", "\"x\"", "$HOME", "é", "x;y", "[a-z]", "*"} {
-		status, stderr, ran := refused(t, []string{"CODEX_MAX_RETRIES=4", "CODEX_CYBER_ACCESS_PROGRAM=" + v}, "task")
+		status, stderr, ran := codexRefused(t, []string{"CODEX_MAX_RETRIES=4", "CODEX_CYBER_ACCESS_PROGRAM=" + v}, "task")
 		if status != 2 || ran || strings.Count(stderr, "\n") != 1 || !strings.HasPrefix(stderr, "sealab-codex: CODEX_CYBER_ACCESS_PROGRAM") {
 			t.Errorf("%q: status %d, stderr %q, harness ran %v", v, status, stderr, ran)
 		}

@@ -522,7 +522,7 @@ func TestTheGuideSaysWhichImageRunsACommandAndWhichAnAgent(t *testing.T) {
 // program that starts the harness gives them.
 func TestTheGuideNamesTheToolsThatTheClaudeImageRefuses(t *testing.T) {
 	guide := wholeGuide()
-	script, err := os.ReadFile("../../images/claude/sealab-claude")
+	script, err := os.ReadFile("../../images/agent/sealab-claude")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -629,8 +629,8 @@ func TestTheGuideSaysHowATaskGivesItsResultAndHowItsParentReadsIt(t *testing.T) 
 func TestTheGuideNamesTheVariablesThatKeepAnAgentsRecordInAVolume(t *testing.T) {
 	guide := wholeGuide()
 	for variable, path := range map[string]string{
-		"CLAUDE_CONFIG_DIR": "../../images/claude/sealab-claude",
-		"CODEX_HOME":        "../../images/codex/sealab-codex",
+		"CLAUDE_CONFIG_DIR": "../../images/agent/sealab-claude",
+		"CODEX_HOME":        "../../images/agent/sealab-codex",
 	} {
 		if !strings.Contains(guide, variable) {
 			t.Errorf("the guide does not name %s", variable)

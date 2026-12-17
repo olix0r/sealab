@@ -109,5 +109,5 @@ if [ "$(epoch "$home/$rel")" -gt "$old" ]; then
 	fi
 	finish 0
 fi
-echo "sealab-agy-login: the login did not renew: run sealab-agy-login with no argument" >&2
+echo "sealab-agy-login: the login did not renew; the next run tries again, and a login that keeps failing needs a new one: run sealab-agy-login with no argument" >&2
 finish 1
