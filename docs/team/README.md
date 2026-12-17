@@ -74,10 +74,12 @@ An agent whose `/vol/src` holds no clone makes it there with the same three comm
 A team starts as one agent does.
 The task's text is `start.md` and then the change:
 
-    sealab task run --detach --label driver-NAME --realm sealab/TRACK \
+    sealab task run --detach --label driver --realm sealab/TRACK \
       --workdir /vol/src/sealab --env CLAUDE_CONFIG_DIR=/vol/trace/NAME-driver \
       claude -- "$(cat docs/team/start.md change.md)"
 
+The label needs no name of the track: the realm has it.
+A second driver in the same realm has the label `driver2`.
 The driver starts in the clone, so its harness reads `AGENTS.md` there before the driver's first step.
 The realm's own working directory stays `/vol/src`: a task's `--workdir` is the task's alone.
 A start while the volume holds no clone is refused, with a message that names the path, and starts no task.
@@ -85,7 +87,7 @@ A start while the volume holds no clone is refused, with a message that names th
 Watch the team, and read the driver's report when it has ended:
 
     sealab task list --follow --realm sealab/TRACK
-    sealab task output driver-NAME --realm sealab/TRACK
+    sealab task output driver --realm sealab/TRACK
 
 The report begins with PASS or with OPEN FINDINGS.
 The branch is a proposal: the owner fetches it, runs the tests on the host, reads it, and merges it.
