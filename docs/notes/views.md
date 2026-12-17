@@ -80,11 +80,11 @@ q Quit  ←→ Fold  ⏎ Open  t Trace  p Output  / Filter  e Ended        39 en
 A trace of a team, as the view draws it when it opens, from a trace of 744 spans:
 
 ```
-team        driver-earlyanswer 1951.2s |██████████████████████████████████| +105
-team/work     worker           1076.5s |███████████████████               | +283
-team/review   reviewer          445.8s |                   ████████       | +156
-team/work     repair             70.8s |                           █      |  +30
-team/review   reviewer2         296.9s |                            █████ | +160
+team        driver-earlyanswer  32m31s |██████████████████████████████████| +105
+team/work     worker            17m57s |███████████████████               | +283
+team/review   reviewer           7m26s |                   ████████       | +156
+team/work     repair             1m11s |                           █      |  +30
+team/review   reviewer2          4m57s |                            █████ | +160
 ```
 
 - **It opens folded, and a fold never hides a task.** A folded line has the tasks that started below it directly below it, so the first picture is the tasks. The label names a task, and the number at the end of a line counts the spans that its fold hides.
@@ -173,9 +173,9 @@ So each view draws the tree of "The view of a trace", from another start, and no
 The host, at the width of a phone:
 
 ```
-23:48 …/views driver-followlast  863.1s +420
-00:16 team    driver-removedtask 385.0s +235
-00:33 team    driver-ready       475.2s +271
+23:48 …/views driver-followlast  14m23s +420
+00:16 team    driver-removedtask  6m25s +235
+00:33 team    driver-ready        7m55s +271
 00:45 …/views driver-viewnear      open +438
 ```
 

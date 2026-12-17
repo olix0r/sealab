@@ -498,13 +498,17 @@ func cutFront(text string, max int) string {
 	return text
 }
 
-// durOf writes the duration of a span, or "open".
+// durOf writes the duration of a span, or "open". From a minute on it has
+// hours, minutes and whole seconds: a long count of seconds is hard to read.
 func (tv *traceView) durOf(s *tspan) string {
 	switch {
 	case s.open:
 		return "open"
 	case s.dur < 100*time.Millisecond:
 		return strconv.FormatInt(s.dur.Milliseconds(), 10) + "ms"
+	}
+	if s.dur.Round(100*time.Millisecond) >= time.Minute {
+		return s.dur.Round(time.Second).String()
 	}
 	return strconv.FormatFloat(s.dur.Seconds(), 'f', 1, 64) + "s"
 }

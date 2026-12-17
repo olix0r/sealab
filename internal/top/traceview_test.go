@@ -366,3 +366,28 @@ func TestSpanOfACallThatStartedOneTaskSelectsItsTask(t *testing.T) {
 	selected(t, sim, "driver-earlyanswer")
 	screenLacks(t, sim, "no span ")
 }
+
+// A duration of a minute or more has its hours, minutes and seconds, as Go
+// writes it; a shorter one has seconds with one decimal, or milliseconds.
+func TestTheDurationOfASpan(t *testing.T) {
+	for _, c := range []struct {
+		dur  time.Duration
+		want string
+	}{
+		{52 * time.Millisecond, "52ms"},
+		{100 * time.Millisecond, "0.1s"},
+		{1640 * time.Millisecond, "1.6s"},
+		{59940 * time.Millisecond, "59.9s"},
+		{59960 * time.Millisecond, "1m0s"},
+		{540300 * time.Millisecond, "9m0s"},
+		{1951200 * time.Millisecond, "32m31s"},
+		{2*time.Hour + 5*time.Second, "2h0m5s"},
+	} {
+		if got := (&traceView{}).durOf(&tspan{dur: c.dur}); got != c.want {
+			t.Errorf("the duration %v shows as %q, want %q", c.dur, got, c.want)
+		}
+	}
+	if got := (&traceView{}).durOf(&tspan{open: true}); got != "open" {
+		t.Errorf("the duration of an open span shows as %q", got)
+	}
+}

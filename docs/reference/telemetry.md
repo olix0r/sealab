@@ -662,10 +662,10 @@ With no read service at the socket it fails with `unavailable`.
 The pane of Rex runs `PROGRAM view trace TRACE`, with `--span SPAN` when there is one, and has the label `trace` and the first 8 digits of TRACE.
 
 ```
-team        driver-earlyanswer 1951.2s       |██████████████████████████████████| +105
-team/work     worker           1076.5s       |███████████████████               | +283
-team/review   reviewer          445.8s       |                   ████████       | +156
-team/work     repair             70.8s error |                           █      |  +30
+team        driver-earlyanswer  32m31s       |██████████████████████████████████| +105
+team/work     worker            17m57s       |███████████████████               | +283
+team/review   reviewer           7m26s       |                   ████████       | +156
+team/work     repair             1m11s error |                           █      |  +30
 ```
 
 The view is the tree of the spans of one trace, which `Trace` of the read service gives, across tasks.
@@ -677,6 +677,7 @@ A call that started two tasks, and a call with an error, show their own lines.
 The bar is the time of the span within the time of the trace, from the start of its first span to the end of its last, and at least one cell wide.
 An open span, and a trace that holds one, reach to now.
 The duration of an open span is `open`.
+A duration of a minute or more is in hours, minutes and whole seconds, such as `32m31s`; a shorter one is in seconds, such as `1.6s`, and one below a tenth of a second in milliseconds.
 
 **The first picture is folded.**
 A fold never hides a task: below a folded line stand the nearest spans below it that are the span of a task's life, each folded in its turn.
