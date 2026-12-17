@@ -108,19 +108,27 @@ It holds back no other stream and no call of `Apply`.
 
 The bounds: at most `--max-streams` streams at once, and one above gets status 503; a head of at most 16 KiB; and 10 seconds for the head.
 
-Four points are beliefs that nobody checked against Bluesky:
+Bluesky reads the stream of a labeler that runs this service and shows its labels on accounts.
+That confirms three points of the format:
 
 - The signature is ECDSA on secp256k1 with a low S, over SHA-256 of the deterministic DAG-CBOR of the label without `sig`, where the keys of a map stand by length and then by bytes, and `sig` is the 64 bytes of r and s.
-  The functions `Label.cbor` and `Label.sign` in `cbor.go` hold this belief.
+  The functions `Label.cbor` and `Label.sign` in `cbor.go` hold it.
+- A frame is one binary message of two CBOR values, the header `{"op": 1, "t": "#labels"}` and the body `{"seq", "labels": [label]}`, one entry in each frame.
+  The function `labelsFrame` in `cbor.go` holds it.
+- The public key as `z`, base58btc, over the bytes 0xe7 0x01 and the 33 bytes of the compressed key is what a DID document's `#atproto_label` entry holds.
+  The function `publicKeyMultibase` in `cbor.go` holds it.
+
+Three points are beliefs that nobody checked against Bluesky:
+
 - In the JSON of `queryLabels`, `sig` is `{"$bytes": BASE64}` with no padding.
   The function `jsonOf` in `public.go` holds this belief.
-- A frame is one binary message of two CBOR values, the header `{"op": 1, "t": "#labels"}` and the body `{"seq", "labels": [label]}`, one entry in each frame.
-  The functions `labelsFrame` and `errorFrame` in `cbor.go` hold this belief.
-- A value of the form above is inside what Bluesky takes for a value of a labeler, and the public key as `z`, base58btc, over the bytes 0xe7 0x01 and the 33 bytes of the compressed key is what a DID document's `#atproto_label` entry holds.
-  The variable `valueForm` in `command.go` and the function `publicKeyMultibase` in `cbor.go` hold this belief.
+- The frame of an error has the form that the function `errorFrame` in `cbor.go` gives it.
+- Each value of the form above is inside what Bluesky takes for a value of a labeler.
+  Bluesky takes the one value that the labeler uses.
+  The variable `valueForm` in `command.go` holds this belief.
 
 The tests hold one label, encoded and signed, as a literal (`TestASignedLabelHasTheBytesOfALiteral`), and a client that shares no code with the encoder and reads the stream and `queryLabels` and checks each signature against the public key (`client_test.go`).
-Both show that the service is consistent with itself and with this description of the format, and neither shows that Bluesky accepts the labels.
+Both show that the service is consistent with itself and with this description of the format, and neither is a check against Bluesky.
 
 ## What it does not do yet
 
