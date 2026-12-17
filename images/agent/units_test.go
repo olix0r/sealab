@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"sealab/internal/host"
 )
 
 // unitLines reads a unit file into its lines, with the comments and the blank
@@ -52,9 +54,19 @@ func TestTheLoginUnitRunsTheRenewalOnceInAClosedContainer(t *testing.T) {
 		if strings.HasPrefix(line, "Network=") || strings.Contains(line, "CLOUD_CODE_URL") {
 			t.Errorf("sealab-agy-login.container has %q: the network is podman's default, and the program speaks to Google itself", line)
 		}
-		if strings.HasPrefix(line, "Volume=") && strings.HasSuffix(line, ":ro") {
+		if strings.HasPrefix(line, "Volume=%h/") && strings.HasSuffix(line, ":ro") {
 			t.Errorf("%q mounts the secret's directory read-only", line)
 		}
+	}
+}
+
+// The image holds no certificate authority, so the unit mounts the host's
+// bundle, read-only, at the same path. Without it no certificate of Google
+// verifies.
+func TestTheLoginUnitMountsTheHostsBundleOfCertificateAuthorities(t *testing.T) {
+	want := "Volume=" + host.CAFile + ":" + host.CAFile + ":ro"
+	if lines := unitLines(t, "sealab-agy-login.container"); !contains(lines, want) {
+		t.Errorf("sealab-agy-login.container lacks %q", want)
 	}
 }
 

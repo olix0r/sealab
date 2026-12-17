@@ -446,8 +446,11 @@ The directory holds the login and nothing else.
    ```
    podman run --rm -it --pull=never --user 0:0 --read-only --tmpfs /tmp --tmpfs /var/tmp \
      --entrypoint /usr/local/bin/sealab-agy-login \
-     -v ~/.config/sealab/secrets/main.antigravity:/run/sealab/secret localhost/sealab-agent:dev
+     -v ~/.config/sealab/secrets/main.antigravity:/run/sealab/secret \
+     -v /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro localhost/sealab-agent:dev
    ```
+   The second mount is the host's bundle of certificate authorities.
+   The image holds none, so without the mount no certificate of Google verifies, and the login fails with "x509: certificate signed by unknown authority".
    The program runs `agy login --no-browser` on your terminal, and then puts the login at `DIR/antigravity-oauth-token`.
 4. Print the unit with the directory mounted read-only:
    ```
@@ -471,7 +474,7 @@ Under `--renew` nothing of `agy` reaches the output, because it holds a token or
 A login that a person made while the renewal ran stays.
 A login that does not renew gets one line, which says that the next run tries again, and that a login that keeps failing needs a new one, by step 3 above.
 
-The unit `units/sealab-agy-login.container` runs `sealab-agy-login --renew` once and exits, in the image `localhost/sealab-agent:dev`, with the secret's directory writable at `/run/sealab/secret`.
+The unit `units/sealab-agy-login.container` runs `sealab-agy-login --renew` once and exits, in the image `localhost/sealab-agent:dev`, with the secret's directory writable at `/run/sealab/secret`, and the host's bundle of certificate authorities mounted read-only at `/etc/ssl/certs/ca-certificates.crt`.
 Its root is read-only, it has a tmpfs at `/tmp` and `/var/tmp`, no capability and no new privilege, it pulls no image, and its network is podman's default, because the program speaks to Google itself.
 The image sets `CLOUD_CODE_URL` for a task, and `sealab-agy-login` unsets it before it runs `agy`, so that `agy` speaks to Google and not to the address of the proxy.
 The timer `units/sealab-agy-login.timer` starts it 2 minutes after the boot and every 2 minutes after each start, with `AccuracySec=1s`, so that the margin of 230 seconds in the program holds.

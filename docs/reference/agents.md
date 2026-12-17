@@ -184,6 +184,8 @@ The last stage of the file is the image again, so a build with no `--target` mak
 The sha256 of the Codex package is a build argument with no default.
 The release of `agy` is 1.5.32, by the sha512 of each archive in the Containerfile.
 The same image serves the renewal of the login of `agy` (see `docs/reference/inference.md`, "The Antigravity service").
+The image holds no certificate authority, because a task has no network and the base installs no bundle.
+A container that speaks to a server by TLS itself, as the login does, mounts the host's bundle read-only.
 
 `TestTheLauncherRunsTheProxyWithTheKindOfTheHarness`, `TestTheLauncherRefusesAHarnessThatItDoesNotKnow` and `TestTheLauncherTakesExactlyTwoArguments` run `sealab-agent` with a stand-in `sealab-proxy`.
 `TestTheTagsStandOnTheImageAndChangeTheEntryPointAlone`, `TestEachHarnessIsInAStageAndALayerOfItsOwn`, `TestTheImagePinsTheReleaseOfAgyAndGivesCodexNoSum` and `TestTheImageSetsTheHarnessesByNameAndValue` read the Containerfile.
