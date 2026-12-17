@@ -5,6 +5,7 @@ package label
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -28,6 +29,10 @@ const (
 	defaultListLimit = 100
 )
 
+// MaxFirstSeq is the highest first number of a log: it leaves room below 2^53,
+// the largest whole number that a client of JSON reads exactly.
+const MaxFirstSeq = 1<<53 - 1<<32
+
 // refusalLogEvery is the shortest time between two lines that say that a
 // bound refused a call.
 const refusalLogEvery = time.Minute
@@ -46,6 +51,9 @@ type Config struct {
 	// MaxPerHour and MaxPerSecond bound the changes in an hour and in a
 	// second. A bound of 0 refuses each change.
 	MaxPerHour, MaxPerSecond int
+	// FirstSeq is the number of the first entry of an empty log, from 1 to
+	// MaxFirstSeq. 0 means 1. A log with entries ignores it.
+	FirstSeq int64
 	// MaxStreams bounds the streams of subscribeLabels at once, and it is at least 1.
 	MaxStreams int
 	// Log receives the lines of the service. It may be nil.
@@ -75,6 +83,12 @@ func New(c Config) (*Labeler, error) {
 	if c.Now == nil {
 		c.Now = time.Now
 	}
+	if c.FirstSeq == 0 {
+		c.FirstSeq = 1
+	}
+	if c.FirstSeq < 1 || c.FirstSeq > MaxFirstSeq {
+		return nil, fmt.Errorf("label: the first number is %d, and it must be from 1 to %d", c.FirstSeq, int64(MaxFirstSeq))
+	}
 	if c.PingEvery == 0 {
 		c.PingEvery = 20 * time.Second
 	}
@@ -85,7 +99,7 @@ func New(c Config) (*Labeler, error) {
 		return nil, errors.New("label: a service needs a key, a DID, a value and at least one stream")
 	}
 	l := &Labeler{c: c, pubkey: publicKeyMultibase(c.Key.PubKey())}
-	s, err := openStore(c.Dir, c.DID, l.pubkey, c.Now, c.Key)
+	s, err := openStore(c.Dir, c.DID, l.pubkey, c.Now, c.Key, c.FirstSeq)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +118,8 @@ func (l *Labeler) Close() error {
 // it.
 func (l *Labeler) PublicKey() string { return l.pubkey }
 
-// Newest returns the number of the newest entry of the log, or 0.
+// Newest returns the number of the newest entry of the log. An empty log has
+// the number below its first one: 0 unless the first number is set.
 func (l *Labeler) Newest() (int64, error) { return l.store.newest() }
 
 func (l *Labeler) entries(after int64, limit int) ([]entry, error) {

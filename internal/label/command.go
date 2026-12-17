@@ -14,6 +14,7 @@ import (
 	ossignal "os/signal"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -71,6 +72,15 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	perHour := fs.Int("max-changes-per-hour", 4000, "the most changes of the log in an hour, 0 or more")
 	perSecond := fs.Int("max-changes-per-second", 4, "the most changes of the log in a second, 0 or more")
 	maxStreams := fs.Int("max-streams", 64, "the most streams of subscribeLabels at once, 1 or more")
+	firstSeq := int64(1)
+	fs.Func("first-seq", fmt.Sprintf("the sequence number of the first entry of an empty log, a whole number from 1 to %d (default 1); a log with entries goes on from its newest entry", int64(MaxFirstSeq)), func(v string) error {
+		n, err := strconv.ParseUint(v, 10, 63)
+		if err != nil || n < 1 || n > MaxFirstSeq {
+			return fmt.Errorf("it must be a whole number from 1 to %d", int64(MaxFirstSeq))
+		}
+		firstSeq = int64(n)
+		return nil
+	})
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fs.SetOutput(stdout)
@@ -121,7 +131,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("%s is not a directory", publicDir)
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	l, err := New(Config{Name: *name, Dir: *dir, DID: *did, Key: key, Values: values, MaxPerHour: *perHour, MaxPerSecond: *perSecond, MaxStreams: *maxStreams, Log: log})
+	l, err := New(Config{Name: *name, Dir: *dir, DID: *did, Key: key, Values: values, MaxPerHour: *perHour, MaxPerSecond: *perSecond, MaxStreams: *maxStreams, FirstSeq: firstSeq, Log: log})
 	if err != nil {
 		return err
 	}

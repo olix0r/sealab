@@ -7,7 +7,7 @@ The service holds the signing key, signs each label, keeps the log of labels, an
 A task asks it to apply or to remove a label, and the task never holds the key.
 Its description states the protocol `sealab.olix0r.net/bluesky/label/v1`, the constant `label.Protocol` in `internal/label`.
 
-The command is `sealab-svc-label --name SERVICE --socket PATH --state DIR --key FILE --did DID --value VALUE [--value VALUE]... [--max-changes-per-hour 4000] [--max-changes-per-second 4] [--max-streams 64]`.
+The command is `sealab-svc-label --name SERVICE --socket PATH --state DIR --key FILE --did DID --value VALUE [--value VALUE]... [--max-changes-per-hour 4000] [--max-changes-per-second 4] [--max-streams 64] [--first-seq 1]`.
 
 - `--value` is required and repeats. A value matches `^[a-z]([a-z-]{0,62}[a-z])?$`.
 - The key file holds 32 bytes as 64 hexadecimal digits, and the program reads it with the rules of the other key files (see `docs/reference/inference.md`, "The key file").
@@ -15,6 +15,10 @@ The command is `sealab-svc-label --name SERVICE --socket PATH --state DIR --key 
 - `--did` is a DID in the form that `docs/reference/bluesky.md` gives for an account.
 - A bound of 0 refuses each change.
 - `--max-streams` is at least 1.
+- `--first-seq` is the sequence number of the first entry of an empty log: a whole number from 1 to 2^53 - 2^32, and 1 when absent.
+  Another value stops the program.
+  A log with entries goes on from its newest entry, and the flag changes nothing in it, so the unit may keep the flag over each restart.
+  An empty log with `--first-seq N` has the newest number N - 1 wherever the service names the newest number: the line `the label service serves`, and the check of a cursor.
 
 ## The calls
 
@@ -50,6 +54,7 @@ An entry has a sequence number, the label and its signature.
 One transaction reads what holds for the subject and the value, counts the bounds, takes the next number, signs and stores.
 Two calls at once for one subject and value make one entry.
 Numbers grow by one, and no number is used twice, also after a restart.
+The first number is 1, or the value of `--first-seq`.
 A label that is removed stays in the log, and a signed negation follows it.
 The database syncs at each commit, so a label that a caller saw as applied survives a stop without a warning.
 
@@ -94,6 +99,8 @@ The service is the one source, so `sources` that lack its DID give no label.
 With a cursor it sends each entry after that number, oldest first, and then each new one.
 With 0 it sends the whole log, and with none it sends only what comes from now on.
 Each entry goes once and in order, also when an entry is written while the old ones are sent.
+An empty log with `--first-seq N` has the newest number N - 1, so a cursor of at most N - 1 waits for the entry N.
+A cursor below the first entry of a log gets the log from its first entry.
 A cursor above the newest number gets one frame `{"op": -1}` with `{"error": "FutureCursor", "message": …}`, and the stream ends.
 The stream sends a ping every 20 seconds.
 A stream that does not answer a ping in 10 seconds, or does not take a write in 10 seconds, is closed.
@@ -117,8 +124,19 @@ Both show that the service is consistent with itself and with this description o
 
 ## What it does not do yet
 
-- It does not take over the log of an older labeler: its first sequence number is 1.
+- It does not read the log of an older labeler: the operator applies its labels again (see "Taking over from an older labeler").
 - It does not limit a realm to some of the values: one list holds for the whole service.
+
+## Taking over from an older labeler
+
+A subscriber holds a cursor into the log of the older labeler, and skips each label whose number is not above that cursor.
+To take its place:
+
+1. Give the same DID and the same key.
+2. Give `--first-seq` a number above the last number of the older log, with room to spare.
+3. Apply again each label that the older log held, so that a later removal has a label to remove.
+
+The service does not read the older log: the operator reads it and calls `Apply` for each label.
 
 ## The build
 

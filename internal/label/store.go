@@ -80,6 +80,8 @@ type store struct {
 	now  func() time.Time
 	did  string
 	key  *secp256k1.PrivateKey
+	// first is the number of the first entry of an empty log.
+	first int64
 
 	mu      sync.Mutex
 	changed chan struct{}
@@ -87,7 +89,7 @@ type store struct {
 
 // openStore opens the database of dir, and makes it when it is not there. It
 // fails when the database was made for another DID or another key.
-func openStore(dir, did, pubkey string, now func() time.Time, key *secp256k1.PrivateKey) (*store, error) {
+func openStore(dir, did, pubkey string, now func() time.Time, key *secp256k1.PrivateKey, first int64) (*store, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
@@ -119,7 +121,7 @@ func openStore(dir, did, pubkey string, now func() time.Time, key *secp256k1.Pri
 		return nil, err
 	}
 	r.SetMaxOpenConns(8)
-	s := &store{w: w, r: r, now: now, did: did, key: key, changed: make(chan struct{})}
+	s := &store{w: w, r: r, now: now, did: did, key: key, first: first, changed: make(chan struct{})}
 	if err := s.init(did, pubkey); err != nil {
 		s.close()
 		return nil, err
@@ -167,6 +169,24 @@ func (s *store) init(did, pubkey string) error {
 		}
 		if k != pubkey {
 			return fmt.Errorf("the database holds the log of the key %s, and this start has the key %s: the log would break for each subscriber, so give the key of the log, or an empty state directory", k, pubkey)
+		}
+	}
+	// AUTOINCREMENT gives the first entry the number above the one in
+	// sqlite_sequence. Entries are never deleted, so a log without entries
+	// has had none, and this start sets its first number. A log with entries
+	// keeps its own.
+	var entries int
+	if err := tx.QueryRow("SELECT count(*) FROM entry").Scan(&entries); err != nil {
+		return err
+	}
+	if entries == 0 {
+		if _, err := tx.Exec("DELETE FROM sqlite_sequence WHERE name = 'entry'"); err != nil {
+			return err
+		}
+		if s.first > 1 {
+			if _, err := tx.Exec("INSERT INTO sqlite_sequence (name, seq) VALUES ('entry', ?)", s.first-1); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()
@@ -330,9 +350,10 @@ func (s *store) exclude(ctx context.Context, subject, value string, undo bool) (
 	return e, nil
 }
 
-// newest returns the number of the newest entry, or 0 for an empty log.
+// newest returns the number of the newest entry. An empty log has the number
+// below its first one.
 func (s *store) newest() (n int64, err error) {
-	err = s.r.QueryRow("SELECT coalesce(max(seq), 0) FROM entry").Scan(&n)
+	err = s.r.QueryRow("SELECT coalesce(max(seq), ?) FROM entry", s.first-1).Scan(&n)
 	return n, err
 }
 
