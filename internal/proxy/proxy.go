@@ -7,7 +7,7 @@
 // rule of the mapping. The package knows no program that it serves: a Kind
 // holds the facts of one provider, with the provider's own handler of its
 // wire, and the general parts take every word of the provider's from the
-// kind. A second kind is one entry of Kinds. It needs a handler of its own only
+// kind. A further kind is one entry of Kinds. It needs a handler of its own only
 // when its wire is no POST of the paths of its calls.
 package proxy
 

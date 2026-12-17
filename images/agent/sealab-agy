@@ -1,0 +1,118 @@
+#!/bin/sh
+# Starts the harness, the Antigravity CLI agy, headless, with the agent's task,
+# the one argument. Like sealab-claude, it stays the proxy's child, runs the
+# harness and a filter, and ends after both: the filter must not be cut. See
+# sealab-claude for why. Standard input is /dev/null.
+#
+# agy writes below $HOME/.gemini and no variable moves that, so the program
+# makes the home. It is AGY_HOME when that is set and not empty, and then the
+# record of the session stays. Otherwise it is a new directory of mode 0700
+# below /var/tmp, which the program removes at its end. The program writes two
+# files in the home. One is the login, with a token that is no key: the
+# service holds the credential, and agy only needs a login that has not
+# ended. The other is the agent sealab, which gives the model five tools and no
+# web search, and whose text is the system prompt in place of agy's own. The
+# prompt is that of sealab-claude, word for word.
+#
+# The permissions are off: the bound is the realm. The task comes last, as
+# the value of --print with one space before it. Without the space, agy takes a
+# task such as --model=foo for a flag and ends with status 2, and with it each
+# task is a task. --disable-slash-commands keeps a task that starts with a
+# slash from being a command.
+#
+# agy prints one JSON object on each line of its standard output, a FIFO. The
+# filter, jq, writes one line for each tool call and for each whole text of
+# the agent to standard error, the task's log, as it comes, and the final
+# message alone to standard output. A text comes in parts with one step_index,
+# and the part with the state DONE is the last one. An error in the result
+# event is the final message too, because the result's response is empty then.
+#
+# The retries are AGY_CLI_MODEL_API_MAX_RETRIES, which the image sets and which
+# the program refuses when it is set and is no whole number from 0 to 99 with
+# no leading zero.
+if [ "$#" -ne 1 ]; then
+	echo "usage: sealab-agy TASK" >&2
+	exit 2
+fi
+if [ -z "$1" ]; then
+	echo "sealab-agy: the task must not be empty" >&2
+	exit 2
+fi
+case "${AGY_CLI_MODEL_API_MAX_RETRIES-0}" in
+[0-9] | [1-9][0-9]) ;;
+*)
+	echo "sealab-agy: AGY_CLI_MODEL_API_MAX_RETRIES must be a whole number from 0 to 99 with no leading zero" >&2
+	exit 2
+	;;
+esac
+prompt='You work in a task, a container with no network, of a sealab realm. Before you do anything else, run `sealab skill`, and follow the guide that it prints: it says how to work here. No person reads your questions: decide, act, and end with your answer.'
+owned=
+if [ -n "${AGY_HOME-}" ]; then
+	home=$AGY_HOME
+	mkdir -p -- "$home" || exit 1
+else
+	home=$(mktemp -d /var/tmp/sealab-agy.XXXXXX) || exit 1
+	owned=$home
+fi
+dir=$(mktemp -d) || exit 1
+mkfifo "$dir/events" || exit 1
+(
+	umask 077
+	mkdir -p -- "$home/.gemini/antigravity-cli" "$home/.gemini/config/agents" &&
+		printf '%s\n' '{"token":{"access_token":"sealab-placeholder-not-a-key","token_type":"Bearer","expiry":"2099-01-01T00:00:00Z"},"auth_method":"consumer"}' \
+			>"$home/.gemini/antigravity-cli/antigravity-oauth-token" &&
+		printf '%s\n' '---' 'name: sealab' 'description: The agent of a task in a sealab realm' \
+			'mainAgent: true' 'subagent: false' \
+			'tools: [read_file, edit_file, write_file, run_command, manage_task]' '---' "$prompt" \
+			>"$home/.gemini/config/agents/sealab.md"
+) || exit 1
+set -- \
+	--agent sealab \
+	--disable-slash-commands \
+	--output-format stream-json \
+	--dangerously-skip-permissions \
+	${AGY_MODEL:+--model "$AGY_MODEL"} \
+	${AGY_EFFORT:+--effort "$AGY_EFFORT"} \
+	--print=" $1"
+HOME=$home agy "$@" </dev/null >"$dir/events" &
+harness=$!
+# A signal for the script goes to the harness: the proxy sends it to the
+# script alone.
+for sig in TERM INT HUP QUIT; do
+	trap "kill -$sig $harness 2>/dev/null" "$sig"
+done
+# Each line of the log has each run of white space or control characters as one
+# space, and at most 200 characters. A line that is not JSON is a line of the
+# log, under the same bound. A tool call is logged at its start, with the state
+# ACTIVE: the same call comes again with DONE.
+jq -nrR --unbuffered '
+	def say: gsub("[\\s\\p{Cc}]+"; " ") | .[:200] + "\n" | stderr | empty;
+	foreach inputs as $line ({buf: {}};
+		(try ($line | fromjson) catch $line) as $e
+		| .say = null | .out = null
+		| if ($e | type) != "object" then .say = $line
+		  elif $e.event == "step_update" then
+			$e.step_update as $s
+			| if $s.step_type == "tool" and $s.state == "ACTIVE" then
+				.say = "\($s.tool_name): \(first($s.tool_info.parameters | .. | strings) // ($s.tool_info.parameters | tojson))"
+			  elif $s.step_type == "agent_response" then
+				($s.step_index | tostring) as $k
+				| .buf[$k] += ($s.text_delta // "")
+				| if $s.state == "DONE" then .say = .buf[$k] | del(.buf[$k]) else . end
+			  else . end
+		  elif $e.event == "result" then
+			.out = ($e.result.error // $e.result.response | strings)
+		  else . end;
+		(.say | strings | select(. != "") | say), (.out | strings))' <"$dir/events" &
+filter=$!
+# A trapped signal interrupts wait with a status above 128 while the harness
+# still runs, so wait again until it has ended.
+wait "$harness"
+status=$?
+while kill -0 "$harness" 2>/dev/null; do
+	wait "$harness"
+	status=$?
+done
+wait "$filter"
+rm -rf -- "$dir" ${owned:+"$owned"}
+exit "$status"

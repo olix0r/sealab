@@ -7,7 +7,7 @@
 // A service of the host is one process with one service name, one socket and one key
 // file, or no key file when its provider has no rule of a credential. This package holds the relay, the bounds on calls at once, the reader of the count of tokens, the record
 // of a call and the rules of the key file. A Provider holds what is the
-// provider's own: its origin, its path, its rule for the header of a
+// provider's own: its origin, its endpoints, its rule for the header of a
 // credential, its error format and the texts of the description. Packages
 // anthropic, openai, antigravity and llama hold the providers.
 //
