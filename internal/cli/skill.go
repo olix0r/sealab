@@ -113,7 +113,6 @@ func guideTopic(name string) (string, bool) {
 An error with the code unavailable can pass: the same call can succeed later.
 Find IMAGE with `+"`sealab realm show [REALM]`"+`, using the realm of the run. After --, a command image takes the command.
 When you give IMAGE no arguments, it uses its default command, if it has one.
-A task runs in a container with no network, and its root is read-only.
 A task's --workdir wins; else it starts in its realm's working directory, else the image's.
 A task you run without --realm holds your names and ends with you.
 A task you run with --realm belongs to that realm, and with --detach it can continue after you end.
@@ -131,6 +130,7 @@ A task with no status, or removed during the wait, gives 1.
 When the stop has not landed, `+"`sealab task stop helper`"+` prints "task helper stopping": the stop goes on, and `+"`sealab task wait helper`"+` tells when the task has ended.
 An interrupt ends `+"`sealab task wait`"+` and `+"`sealab task output --follow`"+`, and not the task; it ends `+"`sealab task run`"+` without `+"`--detach`"+`, and its task.
 An ended task stays with its output until you remove the task, a task above it, or its realm, or until a bound drops it.
+Nothing starts a task again but a daemon: `+"`sealab skill team`"+`.
 One realm holds 64 ended tasks that ran directly in it, and one task holds 64 that it ran without --realm.
 The host holds 512 in all, and the one that ended first goes when one more ends.
 
@@ -204,6 +204,8 @@ A Codex reviewer sets CODEX_MODEL, uses the image codex, and its realm binds ope
 - Make the directory: ` + "`mkdir /vol/traces/review`" + `
 - Make the realm of a reviewer: ` + "`sealab realm new review --bind anthropic --volume src:src --volume traces/review:traces --image claude --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env ANTHROPIC_MODEL=MODEL --workdir /vol/src/DIR --processes 256`" + `
 - Start the reviewer: ` + "`sealab task run --realm review --detach --label reviewer claude -- 'the task of the reviewer'`" + `
+
+A daemon runs a task again when the last has ended. ` + "`sealab daemon new NAME --realm REALM IMAGE -- ARG...`" + ` makes one, and ` + "`sealab daemon list`" + ` shows it. It is no API that a realm calls. It cannot tell that a task hangs, and it tells no person when a task fails.
 
 A label stays taken after its task ends, and ` + "`sealab task remove --realm work worker`" + ` frees it. A second worker in the same realm gets a label of its own.
 

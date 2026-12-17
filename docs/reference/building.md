@@ -17,8 +17,9 @@
   `skill.go` holds the guide of an agent and the harness's skill.
   `TestTheGuideKeepsItsSizes` holds the budgets of the guide, and `TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers` holds the core's nine requests.
   `TestNoGuideTextRepeatsTenWordsOfAHelp` checks the core and each topic against the help texts.
-  The verbs of `realm`, `task` and `volume` call `sealab.realm`, `sealab.task` and `sealab.volume`; the verbs of `service` know no service, and render what a realm's socket describes; the verbs of `view` find a task by `sealab.task`, a realm by `sealab.realm`, or a trace or a span by the read service, and start the view of `internal/top`, or with `--open` run `rex`.
+  The verbs of `realm`, `task`, `daemon` and `volume` call `sealab.realm`, `sealab.task` (the verbs of `task` and of `daemon`) and `sealab.volume`; the verbs of `service` know no service, and render what a realm's socket describes; the verbs of `view` find a task by `sealab.task`, a realm by `sealab.realm`, or a trace or a span by the read service, and start the view of `internal/top`, or with `--open` run `rex`.
 - `internal/linker`: serves a realm's socket and forwards a request only to a service that one of the realm's names reaches.
+  `daemon.go` holds the daemon: its six endpoints of `sealab.task` and the loop that starts the next task when the last has ended (see `docs/reference/tasks.md`, "A daemon").
 - `internal/host`: what sealab knows of the host's services: the rule of a service's name, the directory where the Linker finds each service by its socket, and the Quadlet unit that `sealab host unit` prints.
 - `internal/runner`: starts and lists tasks as transient user units, over D-Bus, and learns of their ends from systemd's signals.
   It makes the slice of a realm with no task, a slice with no unit.

@@ -194,15 +194,79 @@ The outer task writes the inner task's hello on standard output and the line of 
 The Runner's own events are the Linker's alone: `sealab.runner.Read/Wait` holds a call until a task in the caller's scope changes, and the Linker holds it in the root's scope to learn each end.
 No realm holds the Runner's services, and `GET /` of no socket lists them.
 
+## A daemon
+
+A task starts once, runs once and ends once, and nothing starts it again.
+A daemon is a standing order to run a task: it starts a task, and when that task has ended, it starts the next.
+It is the way to keep a program running across its own end, a restart of the Linker and a reboot.
+
+```
+bin/sealab daemon new live --realm team base -- python3 -m app.live
+bin/sealab daemon list --realm team
+bin/sealab daemon show live --realm team
+bin/sealab daemon stop live --realm team
+bin/sealab daemon start live --realm team
+bin/sealab daemon remove live --realm team
+```
+
+- A daemon is in a realm, which is always named, and holds what that realm holds: its names, volumes, images, environment, working directory and limits.
+  It has no names and no limits of its own.
+  `--env` and `--workdir` of `daemon new` are those of `task run`, and they win over the realm's.
+  A name is unique among the daemons of one realm, and has the form of a realm's name.
+  No verb changes a daemon: a daemon with another command is removed and made again.
+- Each start is a task as any other, with its own id, trace, output and end.
+  Every command of `task` works on it by its id, and `task show` names its daemon.
+  A task that it runs with no realm named ends with it.
+- The next task starts when the last has ended, however it ended: status 0, a failure, `task stop` of it, a stop from outside of sealab, and `lost` are one case.
+  The Linker never starts a task while the Runner may still hold a task of the daemon as running: one that is starting, one below another task of the daemon, one whose stop has not landed, and one whose removal has not landed.
+  One case is not covered: a crash of the Linker while it removes a task that still runs.
+  The next Linker goes on with the removal, and can start the next task before it lands.
+- The wait before the next start is 1 second.
+  It doubles after each run, to at most 60 seconds, and is 1 second again after a run of 60 seconds or more.
+  The first start after a start of the Linker has no wait.
+  A start that fails, as with an image that is gone, counts as a run that failed.
+- The state of a daemon is `running`, `waiting` with the time of its next start, or `stopped`.
+  `daemon show` and `daemon list` give beside it the number of starts and how the last run ended.
+  They give the task too while it is starting or runs, or while its stop has not landed, also when the state is `stopped`.
+  `daemon show` also gives the memory and the processor time of the daemon with all its runs: to the Runner, a daemon is a realm with no limit of its own, and the figures are those of its slice.
+- `daemon stop` is final until `daemon start`.
+  It records the stop first, ends the task that runs, and stops a daemon that waits.
+  A task that runs below a stopped daemon, as after a crash between the record and the stop, is stopped by the Linker, which tries again until the stop has landed.
+  `daemon start` starts a task with no wait.
+  A stop of a daemon that is stopped and a start of a daemon that is not change nothing, and they are no error.
+- `daemon remove` stops the task of the daemon and removes it with its ended tasks.
+  `realm remove` removes the daemons of the realm too.
+  A change of a realm that is refused while a task runs is refused while a daemon in it, or in a realm below it, is not stopped, and the message names the daemon.
+- A realm holds at most 64 ended tasks of each daemon, apart from the tasks of every other daemon and of the realm itself.
+- `realm show`, the tree of `task list` and `sealab top` show each daemon as a row with its state, and its tasks under it.
+  A daemon always has its row: `realm show` omits only the ended tasks, and `top` hides only the ended tasks.
+  In `top`, a daemon that waits after a run that failed has the color of a failure.
+- The caller is the maker of the daemon's realm, as for a task that is run in a named realm.
+  The endpoints are those of `sealab.task`, and no service of its own and no name to bind exist for them.
+  Every other caller gets `not_found`.
+- The path of a task that a daemon started has the daemon's id before its own: `/REALM/DAEMON/TASK`.
+  The telemetry service keeps and reads a path by its prefix, so a reader in the realm sees the calls of such a task under `DAEMON/TASK`.
+  No other service of this repository reads the shape of a path: the others write it in a log line, and the label service tests only for the root.
+
+A daemon is no service.
+A service is an API that a realm can call, by a name that it holds, and a daemon is a task that the Linker starts again: no realm calls it, and it needs no name.
+
+A daemon does not cover a program that hangs: a task that runs and does nothing is a running task, and the daemon starts nothing while it runs.
+It sends no message to a person when its tasks fail.
+A person or an agent that supervises a realm reads `daemon list` and `daemon show`, and `task output` of the last task, and acts on them.
+
 ## A reboot
 
 A realm's record is on the disk, and it is what is true: the Runner's slice of the realm follows it.
 A realm ends only by `sealab realm remove`, or with the realm that it is below.
-A task does not persist.
+A daemon persists with its realm, and a task does not.
 
 - **At a start of the Linker,** each recorded realm that the Runner does not list is made again in the Runner, from the top down, with its id, its name and its limits, and then restored with its names.
   The Linker logs "realm made again" for each.
   So after a reboot every realm comes back, with its names, its images, its volumes, the volumes that it owns, its environment and its working directory, and with no task.
+- **A daemon** is made again in the Runner as a realm is, below its realm, and keeps its stop.
+  A daemon that is not stopped starts one task at once, with no wait, when the Linker starts and finds no task of it that runs: after a reboot, or when its task ended while the Linker was away.
+  A task of it that still runs is kept, and no other starts.
 - **A task that the Runner no longer holds** ends, and stays: its record says that it ended, and nothing starts it again.
   `task show` gives the state `stopped` and the reason `lost`; `task list` shows `stopped` with status `-`.
   `task wait` prints `task ID stopped` and exits 1, and `task output` returns no bytes, with or without `--follow`: its unit, and what it printed, are gone.

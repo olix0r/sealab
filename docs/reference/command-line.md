@@ -82,11 +82,11 @@ No guide text repeats ten words of a help.
 
 ## What a command prints
 
-- In text mode, the list commands print tables with header rows, and `realm show` and `task show` print keys and values.
+- In text mode, the list commands print tables with header rows, and `realm show`, `task show`, `daemon show` and `daemon new` print keys and values.
   `volume show` and `volume new` print the line `volume NAME`, the line `owner NAME` when the volume has an owner other than the caller's realm, an empty line, and a table with the header `REALM NAME MODE PART`.
   `volume list` prints a table with the header `VOLUME OWNER REALMS`, and `-` under `OWNER` for a volume that the caller's own realm owns and for a volume that the host offers.
   `realm show NAME`, and `realm show` in a task, print the line `owns A, B` among their first lines when the realm owns volumes.
-  `task stop`, `task remove`, `realm remove` and `volume remove` each print one short status line.
+  `task stop`, `task remove`, `daemon stop`, `daemon start`, `daemon remove`, `realm remove` and `volume remove` each print one short status line.
   `skill remove` prints one status message for each path it handles successfully, with the path printed verbatim.
   `task run --detach` prints the new id alone.
   `task run` prints the task's output and log, and the end line of a task that did not exit 0, and no id otherwise.
@@ -94,6 +94,7 @@ No guide text repeats ten words of a help.
   A list with no row prints its header row alone.
   `task list` reads the last line of the log of each row, for at most 64 rows, the rows that run first, and writes on standard error how many rows it left without a line and how many reads failed.
   `task list --follow` with `--json` is a misuse.
+  `task list` and `realm show` draw each daemon as a row before its tasks, and `daemon list` gives the daemons alone.
 - In text mode, the CLI writes `sealab: CODE: MESSAGE` to standard error.
   In text mode, a misuse (status 2) prints the error line, an empty line, `Usage:`, and the usage from the command's help.
   A misuse of `sealab skill` prints only the error line.
@@ -124,7 +125,7 @@ No guide text repeats ten words of a help.
   - `view trace`, `view task` and `view realm` without `--open` print `{"spans":[...]}`, and `view span` prints `{"span":{...}}` (see `docs/reference/telemetry.md`, "The rows as JSON").
 
 The command line finds its socket in `$SEALAB_SOCKET`, then at `/run/sealab/sealab.sock` when that exists, which is a task's own, and then at `$XDG_RUNTIME_DIR/sealab/linker/linker.sock`, which is the host's.
-The verbs of `realm`, `task` and `volume` are a plain mapping of the system's services: `sealab realm new` calls `sealab.realm/New`, `sealab task run` calls `sealab.task/Run`, `sealab task run --detach` calls `sealab.task/Spawn`, and `sealab volume new` calls `sealab.volume/New` (see `docs/realm-contract.md`, "The system's services").
+The verbs of `realm`, `task`, `daemon` and `volume` are a plain mapping of the system's services: `sealab realm new` calls `sealab.realm/New`, `sealab task run` calls `sealab.task/Run`, `sealab task run --detach` calls `sealab.task/Spawn`, `sealab daemon new` calls `sealab.task/NewDaemon`, and `sealab volume new` calls `sealab.volume/New` (see `docs/realm-contract.md`, "The system's services").
 `service` is the generic layer: it knows no service, and renders what a socket describes.
 
 The commands `sealab runner` and `sealab linker` run the system's own parts in their units (see `docs/reference/install.md`, "Install").

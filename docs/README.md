@@ -9,7 +9,7 @@
 | Install on a host, stop and uninstall | [reference/install.md](reference/install.md) |
 | Realms: their names, images, environment, changes and limits | [reference/realms.md](reference/realms.md) |
 | Volumes | [reference/volumes.md](reference/volumes.md) |
-| Tasks: how they run, how they end, and a reboot | [reference/tasks.md](reference/tasks.md) |
+| Tasks: how they run, how they end, daemons, and a reboot | [reference/tasks.md](reference/tasks.md) |
 | The services of the host, and how to add one | [reference/services.md](reference/services.md) |
 | The inference services: Anthropic, OpenAI, Antigravity and llama.cpp | [reference/inference.md](reference/inference.md) |
 | The git service | [reference/git.md](reference/git.md) |

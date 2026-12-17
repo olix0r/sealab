@@ -189,7 +189,7 @@ Each option sets what it names, and the rest stays.
 `--exact` makes the realm what `realm new` with the same options makes, with its defaults, and what the options do not name goes.
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.
 A call that only adds service names and images that the realm does not hold is taken at any time, and a call that changes nothing is no error.
-Any other call is refused with `invalid_argument` while a task runs or starts in the realm or in a realm below it, and the message names one such task.
+Any other call is refused with `invalid_argument` while a task runs or starts in the realm or in a realm below it, and while a daemon there is not stopped, and the message names one such task or the daemon (see `docs/reference/tasks.md`, "A daemon").
 A realm below follows: the Linker resolves its service names, images and volumes again through the realm above, and refuses a change that leaves one with a service name, an image or a volume that leads nowhere.
 The message names that realm.
 A call that changes a limit sets it on the realm's slice before it writes the record.
