@@ -41,9 +41,9 @@ bin/sealab task run --realm agents base -- hostname
 
 ## The images
 
-Three Containerfiles build the task images and two lower images.
+Four Containerfiles build the task images and two lower images.
 In this file, the operator runs the host and the maker makes a realm (see `docs/reference/tasks.md`, "Realms and tasks"), and a person is either.
-The agent image and the image for the work each stand on the stage `lower` of the base image, the base image without the binary (see `docs/reference/install.md`, "Install").
+The agent image, the image for the work and the Tinker image each stand on the stage `lower` of the base image, the base image without the binary (see `docs/reference/install.md`, "Install").
 Each task image copies `sealab` above its packages and tools.
 Only the agent image adds a layer above it, for the skill.
 

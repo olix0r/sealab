@@ -1,0 +1,47 @@
+# The image of a task that trains and samples with Thinking Machines' Python
+# SDK, tinker. It is the stage lower of the base image with a venv at
+# /opt/tinker that holds the locked list of requirements.txt, with torch for
+# the CPU, and the binary of the base image above it. The entry point is the
+# proxy, so with a realm that holds the service tinker, the kind tinker serves
+# the SDK at TINKER_BASE_URL, and the task holds no key
+# (docs/reference/inference.md, "The Tinker service").
+#
+# Build from the repository root, with the base image and its stage lower built
+# (docs/reference/install.md, "Install"):
+#   podman build -t localhost/sealab-tinker:dev -f images/tinker/Containerfile .
+#
+# The build needs the network: it fetches Debian's packages, and the packages of
+# the list from PyPI and from PyTorch's index. A task fetches nothing.
+# The list gives each package a hash, and pip refuses a file with another hash.
+# The image holds no credential, and no compiler.
+#
+# The binary is the top layer, so a change of sealab's code makes anew that
+# layer alone, and not the apt layer or the 1.2 GB layer of pip. Do not build
+# this image FROM localhost/sealab-base:dev: images/base/Containerfile says why.
+ARG BASE=localhost/sealab-base-lower:dev
+ARG SEALAB=localhost/sealab-base:dev
+FROM ${SEALAB} AS sealab
+
+FROM ${BASE}
+# The install writes below /opt, and the base image's user cannot.
+USER 0
+# The SDK's HTTP client, pyqwest, refuses to start without the system's CA
+# certificates, also for the loopback address of the kind tinker.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates python3-venv \
+ && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/apt /var/log/dpkg.log
+COPY images/tinker/requirements.txt /tmp/requirements.txt
+RUN python3 -m venv /opt/tinker \
+ && /opt/tinker/bin/pip install --require-hashes --no-cache-dir \
+      --index-url https://pypi.org/simple \
+      --extra-index-url https://download.pytorch.org/whl/cpu \
+      -r /tmp/requirements.txt \
+ && rm /tmp/requirements.txt
+# The key is a placeholder of the form that the SDK needs: the service removes
+# it from each call. The SDK's own telemetry goes to the provider, so it is off.
+ENV PATH=/opt/tinker/bin:$PATH \
+    TINKER_BASE_URL=http://127.0.0.1:11813 \
+    TINKER_API_KEY=tml-sealab-placeholder \
+    TINKER_TELEMETRY=0
+USER 1000:1000
+COPY --from=sealab /usr/local/bin/sealab /usr/local/bin/sealab

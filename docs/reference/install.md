@@ -97,7 +97,7 @@ The telemetry service and the label service build in another way, with cgo and a
 ### The images
 
 The base image is a build from the same binary (see `docs/reference/agents.md`, "The images").
-Its stage `lower` is the base image without the binary, and the agent image and the image for the work stand on it, as `localhost/sealab-base-lower:dev`.
+Its stage `lower` is the base image without the binary, and the agent image, the image for the work and the Tinker image stand on it, as `localhost/sealab-base-lower:dev`.
 
 Each task image copies `sealab` above its packages and tools.
 Only the agent image adds a layer above it, for the skill.

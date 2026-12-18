@@ -644,6 +644,32 @@ The SDK takes the service's own JWT, and the provider takes the service's JWT on
 The provider answers a refused credential with 401 and `{"detail":"Unable to validate credential"}`.
 The SDK's HTTP client needs the system's CA certificates in the image, also for the loopback address of the kind.
 
+The image `localhost/sealab-tinker:dev` holds the SDK (`images/tinker/Containerfile`).
+It is the stage `lower` of the base image with the Debian packages `ca-certificates` and `python3-venv`, a venv at `/opt/tinker` that holds the packages of `images/tinker/requirements.txt`: tinker 0.43.0, tml-renderers 0.5.2, torch 2.15.0+cpu for the CPU, and their dependencies, each with its hashes, and the binary of the base image above them.
+The build runs `pip install --require-hashes` and needs the network.
+The image sets `PATH`, `TINKER_BASE_URL=http://127.0.0.1:11813`, `TINKER_API_KEY=tml-sealab-placeholder` and `TINKER_TELEMETRY=0`, and its user is `1000:1000`.
+The base image's entry point is the proxy, so the kind `tinker` serves the SDK when the realm holds the service.
+Build the base image and its stage `lower` first (see `docs/reference/install.md`, "Install"), then, from the repository root:
+
+```
+podman build -t localhost/sealab-tinker:dev -f images/tinker/Containerfile .
+```
+
+A realm that holds the service `tinker` and the image runs a Python program in a task:
+
+```
+sealab realm new R --bind tinker --image tinker=localhost/sealab-tinker:dev
+sealab task run --realm R tinker -- python3 - < program.py
+```
+
+The entry point is `sealab-proxy --` with no `--require tinker`.
+In a realm without the service `tinker`, the SDK gets a refused connection at `127.0.0.1:11813` and no line that names the missing bind.
+The command `sealab-proxy --require tinker -- python3 - < program.py` fails at its start instead, with that name.
+
+The image is 1.2 GB, mostly torch.
+A prototype of the image ran the program of the real run above.
+Nobody has built the image from this Containerfile: only the host can, and nobody has run the SDK in it.
+
 What nobody has seen: the life of the provider's JWT, its `WWW-Authenticate` for a JWT that has run out, its limits, and the headers of its answers.
 
 To install it, build the binary and the image (see `docs/reference/install.md`, "The other services"), then print the unit and start it:

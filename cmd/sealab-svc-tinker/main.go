@@ -23,7 +23,7 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) int {
 	return inference.Command{
 		Name:    name,
-		Example: "main.tinker",
+		Example: "tinker",
 		KeyHelp: "the file that holds the key for Tinker's API, which starts with tml-, read at each call; the group and others must have no access to it or to its directory",
 		Origin:  tinker.Origin,
 		Flags: func(*flag.FlagSet) func() (inference.Provider, []any, error) {

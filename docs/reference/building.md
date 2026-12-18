@@ -62,6 +62,7 @@
 - `images/svc-antigravity/Containerfile`: the image of the Antigravity inference service, the binary `sealab-svc-antigravity` on `scratch`.
 - `images/svc-jev/Containerfile`: the image of the Jev inference service, the binary `sealab-svc-jev` on `scratch`.
 - `images/svc-tinker/Containerfile`: the image of the Tinker inference service, the binary `sealab-svc-tinker` on `scratch`.
+- `images/tinker/Containerfile`: the image of a task that trains and samples with Thinking Machines' Python SDK: the stage `lower` of the base image, with a venv at `/opt/tinker` that holds the locked list `images/tinker/requirements.txt` (tinker, tml-renderers and torch for the CPU, with their hashes), and the binary of the base image above it; and `images/tinker/image_test.go`, which reads both (see `docs/reference/inference.md`, "The Tinker service").
 - `images/svc-llama/Containerfile`: the image of the llama service: llama.cpp's server, built with CUDA in a first stage, and the binary `sealab-svc-llama`, on Ubuntu 26.04.
 - `images/svc-git/Containerfile`: the image of the git service: the binary `sealab-svc-git`, git and the client of SSH.
 - `images/svc-bsky/Containerfile`: the image of the Bluesky service, the binary `sealab-svc-bsky` on `scratch`.

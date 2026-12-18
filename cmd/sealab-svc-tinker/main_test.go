@@ -23,7 +23,7 @@ func TestTheInstanceRefusesToStartWithAKeyFileThatOthersCanRead(t *testing.T) {
 	}
 	var stderr strings.Builder
 	sock := filepath.Join(t.TempDir(), "inference.sock")
-	code := run([]string{"--name", "main.tinker", "--socket", sock, "--key", p}, io.Discard, &stderr)
+	code := run([]string{"--name", "tinker", "--socket", sock, "--key", p}, io.Discard, &stderr)
 	if code != 1 || !strings.Contains(stderr.String(), "0644") || strings.Contains(stderr.String(), key) {
 		t.Fatalf("exit %d, stderr %q; want 1 and a message that names the mode and not the key", code, stderr.String())
 	}
@@ -34,7 +34,7 @@ func TestTheHelpNamesTheBinaryTheKeyAndTheOrigin(t *testing.T) {
 	if code := run([]string{"--help"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, stderr.String())
 	}
-	for _, want := range []string{"usage: sealab-svc-tinker", "-key", "-insecure-upstream", "https://tinker.thinkingmachines.dev", "main.tinker"} {
+	for _, want := range []string{"usage: sealab-svc-tinker", "-key", "-insecure-upstream", "https://tinker.thinkingmachines.dev", "such as tinker"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("the help lacks %q: %s", want, stdout.String())
 		}
