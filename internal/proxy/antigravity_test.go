@@ -36,7 +36,7 @@ func TestTheTableHoldsTheKindAntigravity(t *testing.T) {
 	}
 	var calls []Call
 	for _, c := range theFiveCalls {
-		calls = append(calls, Call{c.path, c.endpoint})
+		calls = append(calls, Call{Path: c.path, Endpoint: c.endpoint})
 	}
 	if k.Protocol != "google.com/antigravity/v1" || k.DefaultService != "antigravity" ||
 		k.ServiceVar() != "SEALAB_PROXY_ANTIGRAVITY_SERVICE" || k.Network != "tcp" || k.Address != "127.0.0.1:11812" ||

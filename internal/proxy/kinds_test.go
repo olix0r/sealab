@@ -108,6 +108,19 @@ var kindCases = []kindCase{
 		map[int]string{404: "invalid_request_error", 503: "server_error", 403: "permission_error", 401: "authentication_error", 429: "rate_limit_error", 500: "server_error", 502: "server_error", 409: "invalid_request_error"}, "invalid_request_error", true},
 	{"antigravity", "/v1internal:loadCodeAssist", "/antigravity/LoadCodeAssist", readGoogle,
 		map[int]string{404: "NOT_FOUND", 503: "UNAVAILABLE", 403: "PERMISSION_DENIED", 401: "UNAUTHENTICATED", 429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 502: "UNAVAILABLE", 409: "ABORTED"}, "NOT_FOUND", false},
+	{"tinker", "/api/v1/client/config", "/tinker/ClientConfig", readTinker,
+		map[int]string{404: "", 503: "", 403: "", 401: "", 429: "", 500: "", 502: "", 409: ""}, "", false},
+}
+
+// readTinker reads an error in the form of the Tinker service's own failures:
+// the object with the one member detail. It has no type and no code.
+func readTinker(t *testing.T, body []byte) (typ, code, message string) {
+	t.Helper()
+	var e map[string]string
+	if err := json.Unmarshal(body, &e); err != nil || len(e) != 1 {
+		t.Fatalf("not an error of the Tinker service's form: %q", body)
+	}
+	return "", "", e["detail"]
 }
 
 // readGoogle reads an error in Google's form: the object with the one member
@@ -136,7 +149,7 @@ func TestTheTableHoldsTheKindOpenAI(t *testing.T) {
 	if !ok {
 		t.Fatal("the table has no kind openai")
 	}
-	if k.Protocol != "openai.com/responses/v1" || !slices.Equal(k.Calls, []Call{{"/v1/responses", "Responses"}}) || k.DefaultService != "openai" ||
+	if k.Protocol != "openai.com/responses/v1" || !slices.Equal(k.Calls, []Call{{Path: "/v1/responses", Endpoint: "Responses"}}) || k.DefaultService != "openai" ||
 		k.ServiceVar() != "SEALAB_PROXY_OPENAI_SERVICE" || k.Network != "tcp" || k.Address != "127.0.0.1:11811" ||
 		k.Warmup != "" {
 		t.Errorf("the kind: %+v", k)
@@ -180,7 +193,7 @@ func TestEachKindAnswersEveryOtherRequestItselfAndSendsNothingToTheSocket(t *tes
 		t.Run(c.name, func(t *testing.T) {
 			rl := &realm{}
 			client, _, _ := proxyKind(t, rl, c.name, linker.StillTimeout, nil)
-			other := map[string]string{"anthropic": "/v1/responses", "openai": "/v1/messages", "antigravity": "/v1/messages"}[c.name]
+			other := map[string]string{"anthropic": "/v1/responses", "openai": "/v1/messages", "antigravity": "/v1/messages", "tinker": "/v1/messages"}[c.name]
 			for _, r := range []struct{ method, path string }{
 				{http.MethodGet, "/v1/models"},
 				{http.MethodGet, c.call},
@@ -222,7 +235,7 @@ func TestEachKindAnswersEveryOtherRequestItselfAndSendsNothingToTheSocket(t *tes
 				t.Fatal(err)
 			}
 			resp.Body.Close()
-			if want := map[string]int{"anthropic": 200, "openai": 404, "antigravity": 404}[c.name]; resp.StatusCode != want {
+			if want := map[string]int{"anthropic": 200, "openai": 404, "antigravity": 404, "tinker": 404}[c.name]; resp.StatusCode != want {
 				t.Errorf("HEAD /api/hello: %d, want %d", resp.StatusCode, want)
 			}
 			if n := len(rl.seen()); n != 0 {
@@ -319,8 +332,10 @@ func TestAConnectionAboveTheBoundGetsTheRefusalInTheKindsForm(t *testing.T) {
 	for _, c := range kindCases {
 		t.Run(c.name, func(t *testing.T) {
 			_, network, address := proxyKind(t, &realm{}, c.name, linker.StillTimeout, nil)
+			k, _ := Lookup(c.name)
+			bound := k.bound()
 			get := "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"
-			for i := range MaxConnections {
+			for i := range bound {
 				conn, err := net.Dial(network, address)
 				if err != nil {
 					t.Fatal(err)
@@ -339,13 +354,13 @@ func TestAConnectionAboveTheBoundGetsTheRefusalInTheKindsForm(t *testing.T) {
 			io.WriteString(conn, get)
 			resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: "GET"})
 			if err != nil {
-				t.Fatalf("connection %d: %v", MaxConnections+1, err)
+				t.Fatalf("connection %d: %v", bound+1, err)
 			}
 			body, _ := io.ReadAll(resp.Body)
 			typ, code, message := c.read(t, body)
 			if resp.StatusCode != http.StatusServiceUnavailable || typ != c.types[503] || (c.code && code != "unavailable") ||
-				!strings.Contains(message, "the proxy's address "+address+" has 32 open connections") || strings.Contains(message, "realm's socket") || resp.Header.Get("Content-Type") != "application/json" {
-				t.Errorf("connection %d: %d %s", MaxConnections+1, resp.StatusCode, body)
+				!strings.Contains(message, "the proxy's address "+address+fmt.Sprintf(" has %d open connections", bound)) || strings.Contains(message, "realm's socket") || resp.Header.Get("Content-Type") != "application/json" {
+				t.Errorf("connection %d: %d %s", bound+1, resp.StatusCode, body)
 			}
 		})
 	}
@@ -747,7 +762,7 @@ func TestARealmThatHoldsEveryNameGetsEveryAddress(t *testing.T) {
 		got = append(got, s.uri)
 	}
 	slices.Sort(got)
-	if want := []string{"/anthropic/Messages", "/antigravity/LoadCodeAssist", "/openai/Responses"}; !slices.Equal(got, want) {
+	if want := []string{"/anthropic/Messages", "/antigravity/LoadCodeAssist", "/openai/Responses", "/tinker/ClientConfig"}; !slices.Equal(got, want) {
 		t.Errorf("the realm saw %q, want %q", got, want)
 	}
 	o := r.kind("openai")
@@ -759,7 +774,7 @@ func TestARealmThatHoldsEveryNameGetsEveryAddress(t *testing.T) {
 // Each kind serves the name that its own variable gives, when two variables
 // give two names that are no default: no kind takes the name of the other.
 func TestTwoVariablesThatGiveNamesThatAreNoDefaultAreEachServed(t *testing.T) {
-	names := map[string]string{"anthropic": "alta", "openai": "alto", "antigravity": "alti"}
+	names := map[string]string{"anthropic": "alta", "openai": "alto", "antigravity": "alti", "tinker": "tinke"}
 	rl := kindsRealm(names)
 	r := newRun(t, servicetest.Listen(t, rl), holdScript)
 	for _, k := range Kinds {
@@ -783,7 +798,7 @@ func TestTwoVariablesThatGiveNamesThatAreNoDefaultAreEachServed(t *testing.T) {
 		got = append(got, s.uri)
 	}
 	slices.Sort(got)
-	if want := []string{"/alta/Messages", "/alti/LoadCodeAssist", "/alto/Responses"}; !slices.Equal(got, want) {
+	if want := []string{"/alta/Messages", "/alti/LoadCodeAssist", "/alto/Responses", "/tinke/ClientConfig"}; !slices.Equal(got, want) {
 		t.Errorf("the realm saw %q, want %q", got, want)
 	}
 }

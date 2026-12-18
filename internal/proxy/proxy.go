@@ -8,7 +8,7 @@
 // holds the facts of one provider, with the provider's own handler of its
 // wire, and the general parts take every word of the provider's from the
 // kind. A further kind is one entry of Kinds. It needs a handler of its own only
-// when its wire is no POST of the paths of its calls.
+// when its wire is no call of a method and a path that a Call states.
 package proxy
 
 import (
@@ -36,6 +36,7 @@ import (
 
 	"sealab/internal/inference/anthropic"
 	"sealab/internal/inference/antigravity"
+	"sealab/internal/inference/tinker"
 	"sealab/internal/linker"
 	"sealab/internal/service"
 	"sealab/internal/telemetry/otlp"
@@ -80,6 +81,10 @@ type Kind struct {
 	// answers itself. A kind whose client sends no warm-up has "" for Warmup.
 	Calls  []Call
 	Warmup string
+	// Connections bounds the open connections to the address. Zero means
+	// MaxConnections. A kind whose client runs many calls at once, each on a
+	// connection of its own, sets a higher bound.
+	Connections int
 	// Failure is the body of an error in the provider's own error format,
 	// for a status, a code and one message. The code is sealab's own, or the
 	// proxy's: a form that has no member for it leaves it out.
@@ -92,9 +97,42 @@ type Kind struct {
 }
 
 // Call is one call of a provider: the path of the call on the address, and the
-// endpoint of the realm's name that it reaches.
+// endpoint of the realm's name that it reaches. Method is the method of the
+// call, POST when empty. A call with a Part ends its Path in "/", and the rest
+// of the request's path is the ID: the call reaches the endpoint with the query
+// Part=ID, and the request's own query after it.
 type Call struct {
 	Path, Endpoint string
+	Method, Part   string
+}
+
+// method returns the method of the call.
+func (c Call) method() string {
+	if c.Method == "" {
+		return http.MethodPost
+	}
+	return c.Method
+}
+
+// match reports whether the request is a call c, and returns the query that
+// the call has at the realm socket. An ID holds no "/" and no "..", and is not
+// empty: the service checks the rest of it.
+func (c Call) match(r *http.Request) (query string, ok bool) {
+	if r.Method != c.method() || r.URL.RawPath != "" {
+		return "", false
+	}
+	if c.Part == "" {
+		return r.URL.RawQuery, r.URL.Path == c.Path
+	}
+	id, found := strings.CutPrefix(r.URL.Path, c.Path)
+	if !found || id == "" || strings.Contains(id, "/") || strings.Contains(id, "..") {
+		return "", false
+	}
+	query = c.Part + "=" + url.QueryEscape(id)
+	if r.URL.RawQuery != "" {
+		query += "&" + r.URL.RawQuery
+	}
+	return query, true
 }
 
 // Handle makes the handler of the kind for the realm's name service.
@@ -118,7 +156,7 @@ var Kinds = []Kind{{
 	DefaultService: "anthropic",
 	Network:        "unix",
 	Address:        "anthropic.sock",
-	Calls:          []Call{{"/v1/messages", anthropic.EndpointName}},
+	Calls:          []Call{{Path: "/v1/messages", Endpoint: anthropic.EndpointName}},
 	Warmup:         "/api/hello",
 	Failure:        anthropicFailure,
 	Handler:        relayHandler,
@@ -132,7 +170,7 @@ var Kinds = []Kind{{
 	DefaultService: "openai",
 	Network:        "tcp",
 	Address:        "127.0.0.1:11811",
-	Calls:          []Call{{"/v1/responses", "Responses"}},
+	Calls:          []Call{{Path: "/v1/responses", Endpoint: "Responses"}},
 	Failure:        openAIFailure,
 	Handler:        relayHandler,
 }, {
@@ -147,14 +185,39 @@ var Kinds = []Kind{{
 	Calls:          antigravityCalls(),
 	Failure:        googleFailure,
 	Handler:        relayHandler,
+}, {
+	// The SDK takes one base address, so the address is a port of the
+	// loopback. The paths are /api/v1/ and the provider's path below its base.
+	Name:           "tinker",
+	Protocol:       tinker.Protocol,
+	DefaultService: "tinker",
+	Network:        "tcp",
+	Address:        "127.0.0.1:11813",
+	Calls:          tinkerCalls(),
+	Connections:    TinkerConnections,
+	Failure:        tinkerFailure,
+	Handler:        relayHandler,
 }}
+
+// tinkerCalls are the calls of the SDK: each endpoint of the provider of the
+// service, at /api/v1/ and its path below the provider's base. A path that ends
+// in "{}" is a call with the Part of the endpoint.
+func tinkerCalls() []Call {
+	var calls []Call
+	for _, e := range tinker.Provider(nil).Endpoints {
+		path := "/api/v1/" + strings.TrimPrefix(e.Path, tinker.Base)
+		path, _ = strings.CutSuffix(path, "{}")
+		calls = append(calls, Call{Path: path, Endpoint: e.Name, Method: e.Method, Part: e.Part})
+	}
+	return calls
+}
 
 // antigravityCalls are the calls of agy: each endpoint of the provider of the
 // service, at its path.
 func antigravityCalls() []Call {
 	var calls []Call
 	for _, e := range antigravity.Provider(nil).Endpoints {
-		calls = append(calls, Call{e.Path, e.Name})
+		calls = append(calls, Call{Path: e.Path, Endpoint: e.Name})
 	}
 	return calls
 }
@@ -174,11 +237,24 @@ func (k Kind) ServiceVar() string {
 	return "SEALAB_PROXY_" + strings.ToUpper(k.Name) + "_SERVICE"
 }
 
-// MaxConnections bounds the open connections to an address. A client holds
-// one connection for a whole run, and a few more while it retries; the bound
-// leaves a margin above that, and keeps a tool that opens connections in a
-// loop from holding the proxy's descriptors.
+// MaxConnections bounds the open connections to an address, unless the kind
+// sets its own bound. A client holds one connection for a whole run, and a few
+// more while it retries; the bound leaves a margin above that, and keeps a tool
+// that opens connections in a loop from holding the proxy's descriptors.
 const MaxConnections = 32
+
+// TinkerConnections is the bound for the kind tinker. The SDK runs up to 400
+// calls at once, and over HTTP/1.1 each call holds a connection, a long poll
+// for up to about 45 seconds. The bound leaves a margin above 400.
+const TinkerConnections = 512
+
+// bound returns the bound on the open connections to the address of the kind.
+func (k Kind) bound() int {
+	if k.Connections > 0 {
+		return k.Connections
+	}
+	return MaxConnections
+}
 
 // ErrServed is what Listen returns for an address that another sealab-proxy of
 // the container serves already, for the same kind and the same name of the
@@ -247,7 +323,7 @@ func (k Kind) Listen(dir, service string) (net.Listener, error) {
 }
 
 // serve serves h on ln with the rules of a realm socket: the Linker's own
-// listener and server, with MaxConnections in place of a realm's bound, and
+// listener and server, with the kind's bound in place of a realm's bound, and
 // the stillness still. The Linker's server speaks HTTP/2 too, and this one is
 // set to HTTP/1.1 alone. It bounds the head of a request, and passes
 // "OPTIONS *" to h, which answers it with a 404 like any other request. A connection above the bound gets unavailable
@@ -257,14 +333,15 @@ func serve(ln net.Listener, k Kind, h http.Handler, still time.Duration) *http.S
 	srv := linker.NewServer(h, nil)
 	srv.Protocols = new(http.Protocols)
 	srv.Protocols.SetHTTP1(true)
-	go srv.Serve(linker.BoundListener(ln, MaxConnections, still, "the proxy's address "+ln.Addr().String(), quiet, k.Failure))
+	go srv.Serve(linker.BoundListener(ln, k.bound(), still, "the proxy's address "+ln.Addr().String(), quiet, k.Failure))
 	return srv
 }
 
-// relayHandler serves the address of a kind whose wire is a POST of each of its
-// calls, which the realm's service answers. A kind with a Warmup answers it too.
-// A POST of the path of one of the kind's Calls, with any query, becomes a POST
-// of /NAME/ENDPOINT of that call with that query on the realm socket. The body and the answer
+// relayHandler serves the address of a kind whose wire is a call of each of its
+// Calls, which the realm's service answers. A kind with a Warmup answers it too.
+// A request that is one of the kind's Calls, with any query, becomes a POST
+// of /NAME/ENDPOINT of that call with that query on the realm socket, also when
+// the call of the provider is a GET. The body and the answer
 // pass as they arrive, through the Linker's own relay, which holds at most
 // 32 KiB of either and frames the hop anew.
 // An error of sealab's own reaches the client in the provider's format; see
@@ -273,12 +350,19 @@ func serve(ln net.Listener, k Kind, h http.Handler, still time.Duration) *http.S
 func relayHandler(k Kind, socket, name string, notes *Notes) http.Handler {
 	relay := linker.Upstream(socket)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		i := slices.IndexFunc(k.Calls, func(c Call) bool { return c.Path == r.URL.Path })
+		var endpoint, query string
+		matched := slices.ContainsFunc(k.Calls, func(c Call) bool {
+			q, ok := c.match(r)
+			endpoint, query = c.Endpoint, q
+			return ok
+		})
 		switch {
-		case r.Method == http.MethodPost && i >= 0 && r.URL.RawPath == "":
-			endpoint := k.Calls[i].Endpoint
+		case matched:
 			out := r.Clone(r.Context())
-			out.URL = &url.URL{Path: "/" + name + "/" + endpoint, RawQuery: r.URL.RawQuery}
+			// The realm socket takes a call with POST alone, and the service
+			// makes the call of the provider's own method.
+			out.Method = http.MethodPost
+			out.URL = &url.URL{Path: "/" + name + "/" + endpoint, RawQuery: query}
 			// The Linker sets the one scope; a stated one goes nowhere.
 			out.Header.Del(service.ScopeHeader)
 			tr := &translator{ResponseWriter: w, kind: k, service: name, endpoint: endpoint}
@@ -304,6 +388,12 @@ func anthropicFailure(status int, _, message string) any {
 		"type":  "error",
 		"error": map[string]string{"type": anthropicErrorType(status), "message": message},
 	}
+}
+
+// tinkerFailure is the body of an error in the form of the Tinker service's own
+// failures. It has no member for the code.
+func tinkerFailure(_ int, _, message string) any {
+	return map[string]string{"detail": message}
 }
 
 // googleFailure is the body of an error in Google's format. It has no member
@@ -1003,7 +1093,7 @@ var markPattern = regexp.MustCompile(regexp.QuoteMeta(Name) + ` serves the kind 
 // that holds the address answers a connect, so the connect alone says
 // nothing. The read of the head and the body together is bound in time by
 // probeTimeout and in bytes by maxSealabError, and an answer that does not end
-// within them is no proxy's. A proxy that holds MaxConnections connections
+// within them is no proxy's. A proxy that holds the bound of connections
 // answers with its refusal, which is no mark: the start then fails.
 func probe(network, addr string) (kind, service string, ok bool) {
 	conn, err := net.DialTimeout(network, addr, probeTimeout)
@@ -1050,11 +1140,26 @@ func (k Kind) heldBy(addr, service string, cause error) error {
 
 // notFoundMark is the text of the handler's own 404 by which a proxy is
 // known. It says the kind, the name of the realm that the proxy serves, and
-// the paths of the calls, in order and separated by ", ".
+// the calls: for each method, in the order of its first call, the method and
+// the paths of its calls, separated by ", ", and the methods separated by "; ".
+// The path of a call with a Part ends in ID. The first call of a kind is a
+// POST, because markPattern reads ": POST ".
 func (k Kind) notFoundMark(service string) string {
-	var paths []string
+	var methods []string
+	paths := map[string][]string{}
 	for _, c := range k.Calls {
-		paths = append(paths, c.Path)
+		path := c.Path
+		if c.Part != "" {
+			path += "ID"
+		}
+		if _, ok := paths[c.method()]; !ok {
+			methods = append(methods, c.method())
+		}
+		paths[c.method()] = append(paths[c.method()], path)
 	}
-	return fmt.Sprintf("%s serves the kind %s for the name %s: POST %s", Name, k.Name, service, strings.Join(paths, ", "))
+	var calls []string
+	for _, m := range methods {
+		calls = append(calls, m+" "+strings.Join(paths[m], ", "))
+	}
+	return fmt.Sprintf("%s serves the kind %s for the name %s: %s", Name, k.Name, service, strings.Join(calls, "; "))
 }

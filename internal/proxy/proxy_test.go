@@ -1020,7 +1020,7 @@ func TestANoteIsKeyedByTheKindAndTheCode(t *testing.T) {
 
 // The general parts take the provider's own words from the kind.
 func TestTheGeneralPartsTakeTheProvidersWordsFromTheKind(t *testing.T) {
-	k := Kind{Name: "other", Protocol: "example.org/other/v1", Calls: []Call{{"/other/call", "Other"}}, Warmup: "/other/hello",
+	k := Kind{Name: "other", Protocol: "example.org/other/v1", Calls: []Call{{Path: "/other/call", Endpoint: "Other"}}, Warmup: "/other/hello",
 		Failure: func(status int, code, message string) any {
 			return fmt.Sprintf("OTHER %d %s %s", status, code, message)
 		}}

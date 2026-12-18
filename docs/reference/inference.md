@@ -11,7 +11,7 @@ In this document, "the provider" is the company whose API the service calls.
 Each inference service is a service of the host (see `docs/reference/services.md`, "The host's services"), such as `main.anthropic`, which states the protocol `anthropic.com/messages/v1` in its description and has one endpoint, `Messages`, in another format than sealab's own; a service has one endpoint or more.
 Two inference services are two units, so two processes, with two names, two sockets and two secrets, so that realms can draw on two accounts, of one provider or of two.
 A maker binds one or the other into a realm, as it binds any service of the host, under a name of its choice that `docs/reference/realms.md`, "A realm's services" allows: a service name that does not start with `sealab`.
-The proxy, `sealab-proxy` (see `docs/reference/agents.md`, "The proxy"), calls the name `anthropic` for the kind `anthropic`, the name `openai` for the kind `openai` and the name `antigravity` for the kind `antigravity`, unless `SEALAB_PROXY_ANTHROPIC_SERVICE`, `SEALAB_PROXY_OPENAI_SERVICE` or `SEALAB_PROXY_ANTIGRAVITY_SERVICE` names another, so a realm for an agent holds a service of its harness's provider under that name.
+The proxy, `sealab-proxy` (see `docs/reference/agents.md`, "The proxy"), calls the name `anthropic` for the kind `anthropic`, the name `openai` for the kind `openai`, the name `antigravity` for the kind `antigravity` and the name `tinker` for the kind `tinker`, unless `SEALAB_PROXY_ANTHROPIC_SERVICE`, `SEALAB_PROXY_OPENAI_SERVICE`, `SEALAB_PROXY_ANTIGRAVITY_SERVICE` or `SEALAB_PROXY_TINKER_SERVICE` names another, so a realm for an agent holds a service of its harness's provider under that name.
 
 `POST /main.anthropic/Messages?<query>` becomes `POST https://api.anthropic.com/v1/messages?<query>`; a realm that holds the service as `anthropic` calls `/anthropic/Messages`, and the Linker passes the call on as `/main.anthropic/Messages`.
 The body and the answer are those of the provider's format, and they pass as they arrive, in parts of at most 32 KiB, each part flushed at once.
@@ -620,6 +620,17 @@ The SDK runs up to 400 calls at once, and the service refuses a call above its b
 A realm that trains needs `--max-calls` and `--max-calls-per-realm` above the defaults of 64 and 16, such as `--max-calls 512 --max-calls-per-realm 400`.
 Each call holds a connection to the provider and some tens of KiB while it lasts, and a long poll lasts about 30 seconds.
 
+A task reaches the service through the kind `tinker` of the proxy (see `docs/reference/agents.md`, "The proxy"), at `http://127.0.0.1:11813`:
+
+- The SDK takes `TINKER_BASE_URL`, drops a trailing `/` and adds `/api/v1/NAME` for each call.
+  With `TINKER_BASE_URL=http://127.0.0.1:11813` its calls reach `/api/v1/client/config`, `/api/v1/auth/token` and the rest.
+  The proxy maps each path to the endpoint of that name, and `GET /api/v1/get_server_capabilities` and `GET /api/v1/samplers/ID` to `GetServerCapabilities` and `Samplers?id=ID`.
+  Every other request gets 404 in the form `{"detail":"..."}`, and no call goes to the realm socket.
+- The task sets `TINKER_API_KEY=tml-sealab-placeholder`, a key of the form that the SDK needs, which the service removes, and `TINKER_TELEMETRY=0`, because the SDK's own telemetry goes to the provider.
+- A program runs under the proxy with no harness: `sealab-proxy --require tinker -- python train.py`, in a realm that binds the service under the name `tinker`, or under the name that `SEALAB_PROXY_TINKER_SERVICE` gives.
+- The tests of the kind run against stand-ins of the realm socket, of the service and of the provider, with the calls that the SDK is known to make.
+  Nobody has seen the real SDK through the proxy.
+
 The form of the service's own errors is `{"detail":"..."}`: the provider's documents give no form of its own, so this one is a guess.
 The statuses are those of the table of failures at the start of this chapter.
 The record takes the request id from `X-Request-Id`, which is also a guess.
@@ -640,7 +651,7 @@ systemctl --user start sealab-svc-tinker.service
 
 Add `--max-calls` and `--max-calls-per-realm` to the unit's command for a realm that trains.
 A maker binds `tinker` into a realm as it binds any service of the host.
-The proxy has no kind for `tinker`, so a task calls the endpoints through the Linker with a client of its own.
+A task reaches the endpoints through the kind `tinker` of the proxy, as this section says above, or through the Linker with a client of its own.
 
 ## The llama service
 

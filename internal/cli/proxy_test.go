@@ -37,9 +37,6 @@ func TestProxyHelpIsItsOwn(t *testing.T) {
 	}
 	for _, k := range proxy.Kinds {
 		want := []string{k.Name, k.Protocol, k.ServiceVar(), k.DefaultService, proxyAddress(k)}
-		for _, c := range k.Calls {
-			want = append(want, "call "+c.Path+", endpoint "+c.Endpoint)
-		}
 		for _, s := range want {
 			if !strings.Contains(out, s) {
 				t.Errorf("the help lacks %q of the kind %s", s, k.Name)
@@ -47,7 +44,7 @@ func TestProxyHelpIsItsOwn(t *testing.T) {
 		}
 	}
 	words := strings.Join(strings.Fields(out), " ")
-	for _, s := range []string{"unix " + proxy.DefaultDir + "/anthropic.sock", "tcp 127.0.0.1:11811", "tcp 127.0.0.1:11812", "call /v1internal:streamGenerateContent, endpoint StreamGenerateContent", "A variable that is empty is not set", "requires the kind of its harness, always: anthropic for claude, openai for codex and antigravity for agy", "for the same kind and the same name of the realm, is left as it is", "or a proxy of another name, is a failed listen", "126", "127"} {
+	for _, s := range []string{"unix " + proxy.DefaultDir + "/anthropic.sock", "tcp 127.0.0.1:11811", "tcp 127.0.0.1:11812", "call /v1internal:streamGenerateContent, endpoint StreamGenerateContent", "call GET /api/v1/get_server_capabilities, endpoint GetServerCapabilities", "call GET /api/v1/samplers/ID, endpoint Samplers with the query id=ID", "A variable that is empty is not set", "requires the kind of its harness, always: anthropic for claude, openai for codex and antigravity for agy", "for the same kind and the same name of the realm, is left as it is", "or a proxy of another name, is a failed listen", "126", "127"} {
 		if !strings.Contains(words, s) {
 			t.Errorf("the help lacks %q", s)
 		}

@@ -80,7 +80,15 @@ func kindsHelp() string {
 	for _, k := range proxy.Kinds {
 		fmt.Fprintf(&b, "  %-10s protocol %s\n", k.Name, k.Protocol)
 		for _, c := range k.Calls {
-			fmt.Fprintf(&b, "             call %s, endpoint %s\n", c.Path, c.Endpoint)
+			call, endpoint := c.Path, c.Endpoint
+			if c.Method != "" {
+				call = c.Method + " " + call
+			}
+			if c.Part != "" {
+				call += "ID"
+				endpoint += " with the query " + c.Part + "=ID"
+			}
+			fmt.Fprintf(&b, "             call %s, endpoint %s\n", call, endpoint)
 		}
 		fmt.Fprintf(&b, "             variable %s, default name %s\n             address %s %s\n",
 			k.ServiceVar(), k.DefaultService, k.Network, proxyAddress(k))
