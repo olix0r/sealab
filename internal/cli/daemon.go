@@ -17,7 +17,7 @@ import (
 func daemonVerbs() []*verb {
 	return []*verb{
 		{command{noun: "daemon", verb: "new",
-			flags: map[string]kind{"env": multiFlag, "workdir": valueFlag},
+			flags: map[string]kind{"env": multiFlag, "workdir": valueFlag, "cron": valueFlag},
 			hints: map[string]string{"image": "IMAGE is an argument", "args": "the task's own arguments go after --", "arg": "the task's own arguments go after --", "label": "a daemon's name is the argument NAME"},
 		}, daemonNewHelp, daemonNew},
 		{command{noun: "daemon", verb: "list"}, daemonListHelp, daemonList},
@@ -38,6 +38,7 @@ type daemonOut struct {
 	Args         []string          `json:"args"`
 	Env          map[string]string `json:"env"`
 	Workdir      string            `json:"workdir"`
+	Cron         string            `json:"cron"`
 	State        string            `json:"state"`
 	NextAt       time.Time         `json:"next_at"`
 	Task         string            `json:"task"`
@@ -75,6 +76,9 @@ func (d *daemonOut) last() string {
 func (d *daemonOut) row() taskOut {
 	t := taskOut{ID: d.ID, Label: d.Name, Realm: d.Realm, Image: d.Image, Word: d.Word, State: d.State, ExitCode: d.LastExitCode, isDaemon: true}
 	t.note = fmt.Sprintf("%s, %s", plural(d.Starts, "start"), d.stateCell())
+	if d.Cron != "" {
+		t.note += ", cron " + d.Cron
+	}
 	if d.LastState != "" {
 		t.note += ", last run " + d.last()
 	}
@@ -185,7 +189,8 @@ func daemonNew(c *client, a *args) error {
 		Args    []string          `json:"args,omitempty"`
 		Env     map[string]string `json:"env,omitempty"`
 		Workdir string            `json:"workdir,omitempty"`
-	}{a.pos[0], a.realm, a.pos[1], a.rest, env, a.vals["workdir"]}
+		Cron    string            `json:"cron,omitempty"`
+	}{a.pos[0], a.realm, a.pos[1], a.rest, env, a.vals["workdir"], a.vals["cron"]}
 	var out daemonOut
 	answer, err := c.call(taskService, "NewDaemon", in, &out)
 	if err != nil {
@@ -221,9 +226,9 @@ func daemonList(c *client, a *args) error {
 			if word == "" {
 				word = d.Image
 			}
-			rows = append(rows, []string{d.Name, d.ID, dash(d.Realm), word, d.stateCell(), strconv.Itoa(d.Starts), d.last()})
+			rows = append(rows, []string{d.Name, d.ID, dash(d.Realm), word, d.stateCell(), strconv.Itoa(d.Starts), d.last(), dash(d.Cron)})
 		}
-		return table(w, []string{"DAEMON", "ID", "REALM", "IMAGE", "STATE", "STARTS", "LAST"}, rows)
+		return table(w, []string{"DAEMON", "ID", "REALM", "IMAGE", "STATE", "STARTS", "LAST", "CRON"}, rows)
 	})
 }
 
@@ -253,6 +258,9 @@ func printDaemon(w io.Writer, d *daemonOut) error {
 	}
 	for _, k := range slices.Sorted(maps.Keys(d.Env)) {
 		fmt.Fprintf(&b, "env     %s=%s\n", k, envValue(d.Env[k]))
+	}
+	if d.Cron != "" {
+		fmt.Fprintf(&b, "cron    %s  (UTC)\n", d.Cron)
 	}
 	fmt.Fprintf(&b, "state   %s\n", d.stateCell())
 	if d.Task != "" {

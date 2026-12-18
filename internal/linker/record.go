@@ -178,6 +178,13 @@ type record struct {
 	LastState   string    `json:"last_state,omitempty"`
 	LastExit    *int      `json:"last_exit,omitempty"`
 	LastEndedAt time.Time `json:"last_ended_at,omitzero"`
+	// Cron is the daemon's expression, in UTC, and empty for a daemon with
+	// no schedule. CronSince is the time from which the next matching time
+	// is counted: when the daemon was made, and then the time of each
+	// scheduled start, and of a `daemon start` that ends a stop. A matching
+	// time after it that the daemon has not served is a missed time.
+	Cron      string    `json:"cron,omitempty"`
+	CronSince time.Time `json:"cron_since,omitzero"`
 }
 
 // stateDir checks the state directory, makes it when it is absent, and sets

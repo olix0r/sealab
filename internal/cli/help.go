@@ -296,18 +296,27 @@ The guide to work in a realm: sealab skill
 
 	daemonNewHelp = `Make a daemon: a standing order to run a task.
 
-The daemon starts a task of IMAGE at once, and starts the next when that task
-has ended, however it ended. Each start is a task as any other, with its own id
-and output, and "sealab task show" names its daemon. The wait before a start is
-1 second, doubles after each run to 60 seconds, and is 1 second again after a
-run of 60 seconds or more. The daemon lasts: a restart of sealab keeps the task
-that runs, and a reboot is followed by one start. It holds what its realm holds.
-IMAGE is a word of the realm's images, and ARG... is what the image runs. It
-does not watch a task that hangs, and it sends no message when a task fails. To
-change a daemon, remove it and make it again.
+Without --cron, the daemon starts a task of IMAGE at once, and starts the next
+when that task has ended, however it ended. Each start is a task as any other,
+with its own id and output, and "sealab task show" names its daemon. The wait
+before a start is 1 second, doubles after each run to 60 seconds, and is 1
+second again after a run of 60 seconds or more. The daemon lasts: a restart of
+sealab keeps the task that runs, and a reboot is followed by one start. It holds
+what its realm holds. IMAGE is a word of the realm's images, and ARG... is what
+the image runs. It does not watch a task that hangs, and it sends no message
+when a task fails. To change a daemon, remove it and make it again.
+
+With --cron EXPR, the daemon starts no task at once: it starts one at each
+minute that EXPR matches, in UTC, with no wait. EXPR has five fields: minute,
+hour, day of the month, month and day of the week (0-6, 0 is Sunday). A field
+takes numbers, *, lists with ",", ranges with "-" and steps with "/", and no
+names. Times that pass during a run give one start. After a restart of sealab
+or a reboot, the daemon starts one task at once only when it missed a time.
 
 Examples:
   sealab daemon new live --realm team base -- python3 -m app.live
+  sealab daemon new refresh --realm team --cron '0 3 1 * *' base -- \
+    python3 -m app.refresh
   sealab daemon new live --realm team --env LEVEL=info base -- sh -c 'serve'
 
 Usage:
@@ -315,6 +324,7 @@ Usage:
 
 Options:
   -r, --realm NAME  the realm of the daemon; required
+  --cron EXPR       start a task at each minute that EXPR matches, in UTC
   --env KEY=VALUE   an environment variable of each task of the daemon; not for
                     a secret
   --workdir PATH    the directory where each task starts, in place of its
@@ -329,7 +339,8 @@ The guide to work in a realm: sealab skill
 
 The command lists the daemons that the caller reads, with the state of each:
 running, waiting until the time of its next start, or stopped. STARTS is the
-number of its starts, and LAST is how its last run ended. "sealab task list"
+number of its starts, LAST is how its last run ended, and CRON is its schedule
+in UTC, or "-" for a daemon with none. "sealab task list"
 and "sealab realm show" show each daemon with its tasks.
 
 Examples:
@@ -351,9 +362,9 @@ The guide to work in a realm: sealab skill
 
 The command prints what the daemon runs, its state, the id of its task while the
 task starts or runs or its stop has not landed, also when the daemon is stopped,
-the time of its next start while it waits, the number of its starts, how its
-last run ended, and the memory and the processor time of the daemon with all its
-runs.
+its schedule in UTC when it has one, the time of its next start while it waits,
+the number of its starts, how its last run ended, and the memory and the
+processor time of the daemon with all its runs.
 
 Examples:
   sealab daemon show live --realm team

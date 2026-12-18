@@ -193,6 +193,8 @@ func TestAWaitingDaemonSaysUntilWhen(t *testing.T) {
 		{daemon{State: "waiting"}, "waiting"},
 		{daemon{State: "running", NextAt: in(time.Minute), LastState: "failed"}, "running"},
 		{daemon{State: "stopped"}, "stopped"},
+		{daemon{State: "waiting", NextAt: in(40 * time.Second), Cron: "0 3 1 * *"}, "waiting 40s (cron 0 3 1 * *)"},
+		{daemon{State: "running", Cron: "0 3 1 * *"}, "running (cron 0 3 1 * *)"},
 	} {
 		if got := strings.TrimRight(c.d.status(at), " "); got != c.want {
 			t.Errorf("%+v: the cell is %q, want %q", c.d, got, c.want)

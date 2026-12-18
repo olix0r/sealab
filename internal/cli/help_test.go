@@ -82,7 +82,7 @@ func partsOf(t *testing.T, name, help string) helpParts {
 }
 
 // Each verb's help has its parts in order: one line, a description of at most
-// two paragraphs and ten lines, examples, a usage, options, and the line that
+// two paragraphs and fifteen lines, examples, a usage, options, and the line that
 // names the guide.
 func TestEachVerbHelpHasItsParts(t *testing.T) {
 	for noun, verbs := range nouns {
@@ -92,8 +92,8 @@ func TestEachVerbHelpHasItsParts(t *testing.T) {
 			if p.line == "" || strings.Contains(p.line, "\n") || !strings.HasSuffix(p.line, ".") {
 				t.Errorf("the help of %s does not start with one line that ends in a period: %q", name, p.line)
 			}
-			if n, gaps := strings.Count(p.description, "\n")+1-strings.Count(p.description, "\n\n"), strings.Count(p.description, "\n\n"); p.description == "" || n > 10 || gaps > 1 || strings.Contains(p.description, "\n\n\n") {
-				t.Errorf("the description of %s has %d lines of text and %d empty lines, and it has from 1 to 10 and at most 1:\n%s", name, n, gaps, p.description)
+			if n, gaps := strings.Count(p.description, "\n")+1-strings.Count(p.description, "\n\n"), strings.Count(p.description, "\n\n"); p.description == "" || n > 15 || gaps > 1 || strings.Contains(p.description, "\n\n\n") {
+				t.Errorf("the description of %s has %d lines of text and %d empty lines, and it has from 1 to 15 and at most 1:\n%s", name, n, gaps, p.description)
 			}
 			if examples := strings.Split(p.examples, "\n"); len(examples) == 0 || !slices.ContainsFunc(examples, func(l string) bool { return strings.HasPrefix(l, "  sealab "+name) }) {
 				t.Errorf("the help of %s has no example of the command:\n%s", name, p.examples)

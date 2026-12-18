@@ -562,8 +562,8 @@ A daemon is no service: a realm cannot call it.
   A task that a daemon started is in the realm of the daemon for every rule of this contract.
   Its realm path has the daemon's id before its own.
   The daemon is no realm for a caller: no realm name leads to it, and a task of its realm that holds `sealab.realm` sees it in no list of realms.
-- The rule is one: the next task starts when the last one has ended.
-  A task starts at once when the daemon is made.
+- The rule is one: the next task starts when the last one has ended, and for a daemon with `cron`, at the first matching time after its last start, or at once when the last one ends after that time.
+  A task starts at once when the daemon is made, unless the daemon has `cron`.
   The Linker never starts a task while the Runner may hold a task of the daemon as running: a task that is starting, a task that has not ended, a task below another task of the daemon, a task whose stop has not landed and a task whose removal has not landed count as running.
 - How the last task ended does not matter.
   Status 0, a failure, a `Stop` of the task, a stop from outside of sealab and `lost` are one case.
@@ -572,6 +572,9 @@ A daemon is no service: a realm cannot call it.
   A start that fails, as for an image that is gone, counts as a run that failed.
   The first start after a start of the Linker has no wait.
   The wait holds no lock and no call.
+- A daemon may have a schedule: the member `cron` of `NewDaemon`, an expression of five fields in UTC.
+  The member is `invalid_argument` when it is no expression, and the message names the field.
+  `ListDaemons` and `ShowDaemon` give it in `cron`, and give `next_at` as the next time that it matches.
 - The state of a daemon is `running` while a task of it runs or starts, `waiting` with `next_at`, the time of the next start, or `stopped`.
   `Show` and `List` give beside it the number of starts, and the end of the last run: its state, its exit status and when the Linker learned it.
   They give in `task` the id of a task of the daemon that is starting or runs, or whose stop has not landed, also when the state is `stopped`.
@@ -590,6 +593,14 @@ A daemon is no service: a realm cannot call it.
   Every other caller gets `not_found`.
 - A daemon is recorded before the Runner makes it.
   The record holds what a start needs, whether the daemon is stopped, the number of starts and the end of the last run.
+- A daemon with `cron` has no wait: it starts one task at each minute that the expression matches, in UTC, and starts no task when it is made.
+  The expression has five fields: minute, hour, day of the month, month and day of the week, where 0 is Sunday.
+  A field takes numbers, `*`, lists, ranges and steps, and no names.
+  When neither day field begins with `*`, a time matches when either day field matches.
+  A time that comes while a task of the daemon runs starts no second task: one task starts at once when the last has ended, however many times passed.
+  The end of a task, a failure included, moves no time.
+  `StartDaemon` ends a stop and starts a task now.
+  The record holds the expression and the time from which the next matching time counts, and a daemon that is not stopped and missed a time after a restart of the Linker or a reboot starts one task at once.
 - A daemon covers no program that hangs: a task that runs and does nothing is a running task.
   It sends no message to a person when its tasks fail.
   A caller that needs either reads `Show` and `Wait`.
@@ -612,6 +623,7 @@ A daemon is no service: a realm cannot call it.
 - A daemon persists with its realm, with its stop in force or not.
   After a restart of the Linker, a daemon whose task still runs keeps that task and starts no other.
   After a reboot, or when its task ended while the Linker was away, the daemon starts the next task once, with no wait.
+  A daemon with `cron` does so only when it missed a time.
 - A task does not persist. A task that the host no longer holds, as after a reboot, ends and stays as an ended task stays ("A task's end"): `Show`, `Wait` and `List` give it `stopped`, with the reason `lost` and no exit status, and `Output` gives an empty answer. Nothing starts it again. A task that ended before the reboot is `lost` too: its state, its status and what it printed were the host's.
 
 ## The system's services

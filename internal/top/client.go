@@ -154,6 +154,8 @@ type daemon struct {
 	LastState string `json:"last_state"`
 	// NextAt is when the next task starts, and zero unless the daemon waits.
 	NextAt time.Time `json:"next_at"`
+	// Cron is the daemon's schedule in UTC, or empty.
+	Cron string `json:"cron"`
 	// Task is the id of the task that is live, or empty.
 	Task string `json:"task"`
 	// LastExitCode is the exit status of the last run, or nil.
@@ -342,10 +344,19 @@ func (c *client) follow(ctx context.Context, reader, path, cursor string, last i
 
 // status is the text of the cell of the state of the daemon: its state, and
 // while it waits the time to its next start at the time at, with the exit
-// status of the last run when that run failed. The time is padded to the
-// width of its longest form, so that the cell keeps its width from one read
-// to the next.
+// status of the last run when that run failed, and then its schedule when it
+// has one. The time is padded to the width of its longest form, so that the
+// cell keeps its width from one read to the next.
 func (d daemon) status(at time.Time) string {
+	s := d.state(at)
+	if d.Cron != "" {
+		s += " (cron " + d.Cron + ")"
+	}
+	return s
+}
+
+// state is status without the schedule.
+func (d daemon) state(at time.Time) string {
 	if d.State != "waiting" || d.NextAt.IsZero() {
 		return d.State
 	}

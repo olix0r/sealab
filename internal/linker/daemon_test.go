@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -224,10 +225,14 @@ func (d *daemonTest) held() int {
 
 // restart closes the Linker and makes a new one on the same directories, with
 // a clock of its own.
-func (d *daemonTest) restart() {
+func (d *daemonTest) restart() { d.restartAt(newFakeClock().now) }
+
+// restartAt is restart with a clock that is at now.
+func (d *daemonTest) restartAt(now time.Time) {
 	d.t.Helper()
 	d.l.Close()
 	d.clk = newFakeClock()
+	d.clk.now = now
 	d.l = relink(d.t, d.fr, d.l, d.config)
 	d.root = rootCaller(d.l)
 }
@@ -1006,6 +1011,204 @@ func TestTheDepthRefusalsOfADaemonNameTheRealmAndTheTasks(t *testing.T) {
 		e, ok := c.err.(*service.Error)
 		if !ok || e.Code != service.InvalidArgument || e.Message != c.want {
 			t.Errorf("%s: %v, want invalid_argument %q", c.name, c.err, c.want)
+		}
+	}
+}
+
+// cronEvery5 is the member of NewDaemon that gives a schedule of every five
+// minutes. The fake clock begins at 03:04:05.
+const cronEvery5 = `,"cron":"*/5 * * * *"`
+
+// nextAt returns the time that show gives for the next start.
+func (d *daemonTest) nextAt(name string) time.Time {
+	d.t.Helper()
+	got := d.show(name)
+	next, err := time.Parse(time.RFC3339, got["next_at"].(string))
+	if got["state"] != daemonWaiting || err != nil {
+		d.t.Fatalf("the daemon is %v, want one that waits", got)
+	}
+	return next
+}
+
+func clockAt(h, m, s int) time.Time { return time.Date(2030, 1, 2, h, m, s, 0, time.UTC) }
+
+func TestNewDaemonWithCronStartsNoTaskAndShowsTheNextTime(t *testing.T) {
+	d := newDaemonTest(t)
+	d.make("live", cronEvery5)
+	d.clk.waitWaits(t, 1)
+	d.settle("live")
+	if n := len(d.fr.started()); n != 0 {
+		t.Fatalf("daemon new started %d tasks", n)
+	}
+	got := d.show("live")
+	if got["cron"] != "*/5 * * * *" || !d.nextAt("live").Equal(clockAt(3, 5, 0)) {
+		t.Fatalf("the daemon is %v, want its expression and the next time 03:05", got)
+	}
+	list := callOK(t, d.root, taskSvc+"/ListDaemons", `{}`)["daemons"].([]any)[0].(map[string]any)
+	if list["cron"] != "*/5 * * * *" || list["next_at"] == nil {
+		t.Fatalf("the list gives %v", list)
+	}
+}
+
+func TestADaemonWithCronStartsATaskAtAMatchingTime(t *testing.T) {
+	d := newDaemonTest(t)
+	d.make("live", cronEvery5)
+	d.clk.waitWaits(t, 1)
+	d.clk.advance(55 * time.Second) // 03:05:00
+	d.starts(1)
+	d.end(d.fr.started()[0].ID, runner.StateExited, ptr(0))
+	d.clk.waitWaits(t, 1)
+	// The wait of the other daemons does not apply: the next start is a
+	// matching time, and not a second later.
+	if got := d.nextAt("live"); !got.Equal(clockAt(3, 10, 0)) {
+		t.Fatalf("the next start is %v, want 03:10", got)
+	}
+	d.clk.advance(5 * time.Minute)
+	d.starts(2)
+}
+
+func TestTimesThatPassDuringOneTaskGiveOneStart(t *testing.T) {
+	d := newDaemonTest(t)
+	d.make("live", cronEvery5)
+	d.clk.waitWaits(t, 1)
+	d.clk.advance(55 * time.Second)
+	id := d.starts(1)[0]
+	d.clk.advance(12 * time.Minute) // 03:17: the times 03:10 and 03:15 pass
+	d.settle("live")
+	if n := len(d.fr.started()); n != 1 {
+		t.Fatalf("a time came while a task ran, and %d tasks started", n)
+	}
+	d.end(id, runner.StateExited, ptr(0))
+	id = d.starts(2)[1]
+	d.end(id, runner.StateExited, ptr(0))
+	d.clk.waitWaits(t, 1)
+	if n := len(d.fr.started()); n != 2 {
+		t.Fatalf("the two times gave %d starts, want 2 in all", n)
+	}
+	if got := d.nextAt("live"); !got.Equal(clockAt(3, 20, 0)) {
+		t.Fatalf("the next start is %v, want 03:20", got)
+	}
+}
+
+func TestAFailureDoesNotMoveTheCronSchedule(t *testing.T) {
+	d := newDaemonTest(t)
+	d.make("live", cronEvery5)
+	d.clk.waitWaits(t, 1)
+	d.clk.advance(55 * time.Second)
+	id := d.starts(1)[0]
+	d.clk.advance(time.Second)
+	d.end(id, runner.StateFailed, ptr(1))
+	d.clk.waitWaits(t, 1)
+	if got := d.nextAt("live"); !got.Equal(clockAt(3, 10, 0)) {
+		t.Fatalf("after a failure the next start is %v, want 03:10", got)
+	}
+	d.clk.advance(2 * time.Second) // the wait of other daemons would have ended
+	d.settle("live")
+	if n := len(d.fr.started()); n != 1 {
+		t.Fatalf("a task started after the wait of a daemon with no cron: %d starts", n)
+	}
+	// A start that fails does not move it either.
+	d.fr.onStart = func(runner.StartInput) error { return service.Errorf(service.InvalidArgument, "the image is gone") }
+	d.clk.advance(5*time.Minute - time.Second - 2*time.Second)
+	d.clk.waitWaits(t, 1)
+	if got := d.show("live"); got["last_state"] != runner.StateFailed || !d.nextAt("live").Equal(clockAt(3, 15, 0)) {
+		t.Fatalf("after a start that failed the daemon is %v, want a wait to 03:15", got)
+	}
+}
+
+func TestACronDaemonThatMissedATimeStartsOnceAfterARestart(t *testing.T) {
+	d := newDaemonTest(t)
+	d.make("live", cronEvery5)
+	d.clk.waitWaits(t, 1)
+	d.clk.advance(55 * time.Second)
+	d.end(d.starts(1)[0], runner.StateExited, ptr(0))
+	d.clk.waitWaits(t, 1)
+	// The times 03:10 and 03:15 pass while the Linker is away.
+	d.restartAt(clockAt(3, 17, 0))
+	id := d.starts(2)[1]
+	d.end(id, runner.StateExited, ptr(0))
+	d.clk.waitWaits(t, 1)
+	if got := d.nextAt("live"); !got.Equal(clockAt(3, 20, 0)) {
+		t.Fatalf("after the catch-up the next start is %v, want 03:20", got)
+	}
+	// It is once: a next restart before 03:20 starts nothing.
+	d.restartAt(clockAt(3, 19, 0))
+	d.clk.waitWaits(t, 1)
+	d.settle("live")
+	if n := len(d.fr.started()); n != 2 {
+		t.Fatalf("a restart with no time missed started a task: %d starts", n)
+	}
+}
+
+func TestARebootStartsACronDaemonOnlyWhenItMissedATime(t *testing.T) {
+	d := newDaemonTest(t)
+	d.make("live", cronEvery5)
+	d.clk.waitWaits(t, 1)
+	d.clk.advance(55 * time.Second)
+	d.starts(1)
+	d.l.Close()
+	reboot(t, d.fr, d.dir)
+	d.restartAt(clockAt(3, 7, 0))
+	d.clk.waitWaits(t, 1)
+	d.settle("live")
+	if n := len(d.fr.started()); n != 1 {
+		t.Fatalf("a reboot with no time missed started a task: %d starts", n)
+	}
+	if got := d.nextAt("live"); !got.Equal(clockAt(3, 10, 0)) {
+		t.Fatalf("after the reboot the next start is %v, want 03:10", got)
+	}
+	d.l.Close()
+	reboot(t, d.fr, d.dir)
+	d.restartAt(clockAt(3, 12, 0))
+	d.starts(2)
+}
+
+func TestAStoppedCronDaemonMissesNoTime(t *testing.T) {
+	d := newDaemonTest(t)
+	d.make("live", cronEvery5)
+	d.clk.waitWaits(t, 1)
+	d.call("StopDaemon", "live")
+	d.clk.advance(time.Hour)
+	d.restartAt(clockAt(4, 4, 5))
+	d.settle("live")
+	if n := len(d.fr.started()); n != 0 {
+		t.Fatalf("a stopped daemon started %d tasks", n)
+	}
+	// A start begins a task now, and the times that passed during the stop
+	// give no second one.
+	d.call("StartDaemon", "live")
+	id := d.starts(1)[0]
+	d.end(id, runner.StateExited, ptr(0))
+	d.clk.waitWaits(t, 1)
+	d.settle("live")
+	if n := len(d.fr.started()); n != 1 {
+		t.Fatalf("%d tasks started, want 1", n)
+	}
+	if got := d.nextAt("live"); !got.Equal(clockAt(4, 5, 0)) {
+		t.Fatalf("the next start is %v, want 04:05", got)
+	}
+}
+
+func TestADaemonWithoutCronGivesNoExpressionAndStartsAtOnce(t *testing.T) {
+	d := newDaemonTest(t)
+	d.make("live", "")
+	d.starts(1)
+	if _, ok := d.show("live")["cron"]; ok {
+		t.Fatalf("a daemon with no cron shows one: %v", d.show("live"))
+	}
+	raw, err := os.ReadFile(recordFile(d.l, d.show("live")["id"].(string)))
+	if err != nil || strings.Contains(string(raw), "cron") {
+		t.Fatalf("the record of a daemon with no cron holds cron: %v %s", err, raw)
+	}
+}
+
+func TestNewDaemonRefusesAnExpressionThatItNames(t *testing.T) {
+	d := newDaemonTest(t)
+	for expr, field := range map[string]string{"61 * * * *": "minute", "* * * * 7": "day of the week", "@daily": "five fields", "* * * jan *": "month"} {
+		a := mustCall(t, d.root, "POST", taskSvc+"/NewDaemon", `{"name":"x","realm":"a","image":"img","cron":"`+expr+`"}`)
+		wantCodeOf(t, a, 400, "invalid_argument")
+		if !strings.Contains(string(a.body), field) {
+			t.Errorf("the refusal of %q does not name %q: %s", expr, field, a.body)
 		}
 	}
 }

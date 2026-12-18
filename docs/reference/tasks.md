@@ -207,6 +207,7 @@ bin/sealab daemon show live --realm team
 bin/sealab daemon stop live --realm team
 bin/sealab daemon start live --realm team
 bin/sealab daemon remove live --realm team
+bin/sealab daemon new refresh --realm team --cron '0 3 1 * *' base -- python3 -m app.refresh
 ```
 
 - A daemon is in a realm, which is always named, and holds what that realm holds: its names, volumes, images, environment, working directory and limits.
@@ -225,7 +226,26 @@ bin/sealab daemon remove live --realm team
   It doubles after each run, to at most 60 seconds, and is 1 second again after a run of 60 seconds or more.
   The first start after a start of the Linker has no wait.
   A start that fails, as with an image that is gone, counts as a run that failed.
+- `--cron EXPR` gives a daemon a schedule, as cron does, and the rules of the wait above do not apply to it.
+  Every time is UTC: the expression is read in UTC, and `next_at` and the other times that the daemon shows are UTC, whatever the time zone of the host.
+  `EXPR` has five fields, in this order: minute (0 to 59), hour (0 to 23), day of the month (1 to 31), month (1 to 12) and day of the week (0 to 6, where 0 is Sunday; 7 is refused).
+  A field takes numbers, `*`, lists with `,`, ranges with `-`, and steps with `/` after `*` or a range.
+  It takes no names of months or days, no `@` forms and no sixth field.
+  When neither day field begins with `*`, a time matches when either day field matches.
+  A day field that begins with `*`, as `*/2`, restricts the day with the other day field: both must match.
+  An expression that matches no day, as `0 0 31 4 *`, is refused with `invalid_argument`, and so is every other bad expression, with a message that names the field.
+  `0 3 1 * *` is 03:00 UTC on the first of each month.
+  `daemon new` starts no task: the first task starts at the first time that matches after the daemon is made.
+  The daemon starts a task at each minute that matches.
+  A time that comes while a task runs starts no second task: when the task ends, the daemon starts one task at once, however many times passed during the run.
+  The end of a task, a failure included, moves no time, and no wait of 1 to 60 seconds follows it.
+  `daemon start` of a stopped daemon ends the stop and starts a task now, and the daemon then waits for the next matching time; `daemon start` of a daemon that is not stopped changes nothing.
+  The record keeps the expression and the time from which the next matching time counts: the time that the daemon was made, then the time of each scheduled start.
+  After a restart of the Linker or a reboot, a daemon that is not stopped and missed a time starts one task at once, and one that missed none waits for its next time.
+  A daemon with `--cron` does not start a task at once after a reboot, as a daemon without it does.
+  A daemon that is stopped misses no time: `daemon start` ends the stop, and times that passed during the stop give no start.
 - The state of a daemon is `running`, `waiting` with the time of its next start, or `stopped`.
+  A daemon with `--cron` gives its expression in `cron` of the JSON, and `daemon show`, `daemon list` and `sealab top` show it; `next_at` is its next matching time.
   `daemon show` and `daemon list` give beside it the number of starts and how the last run ended.
   They give the task too while it is starting or runs, or while its stop has not landed, also when the state is `stopped`.
   `daemon show` also gives the memory and the processor time of the daemon with all its runs: to the Runner, a daemon is a realm with no limit of its own, and the figures are those of its slice.
@@ -270,6 +290,7 @@ A daemon persists with its realm, and a task does not.
   So after a reboot every realm comes back, with its names, its images, its volumes, the volumes that it owns, its environment and its working directory, and with no task.
 - **A daemon** is made again in the Runner as a realm is, below its realm, and keeps its stop.
   A daemon that is not stopped starts one task at once, with no wait, when the Linker starts and finds no task of it that runs: after a reboot, or when its task ended while the Linker was away.
+  A daemon with a schedule starts one task at once only when it missed a time ("A daemon").
   A task of it that still runs is kept, and no other starts.
 - **A task that the Runner no longer holds** ends, and stays: its record says that it ended, and nothing starts it again.
   `task show` gives the state `stopped` and the reason `lost`; `task list` shows `stopped` with status `-`.

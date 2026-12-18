@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"sealab/internal/cron"
 	"sealab/internal/runner"
 	"sealab/internal/service"
 )
@@ -76,9 +77,28 @@ type daemonRun struct {
 	nextAt time.Time
 	// now says that the next start comes with no wait.
 	now bool
+	// sched is the daemon's schedule, or nil for a daemon with none. A
+	// daemon with a schedule has no delay and no nextAt: its next start is
+	// the first time of sched after the record's CronSince.
+	sched *cron.Schedule
 }
 
 func newDaemonRun() *daemonRun { return &daemonRun{kick: make(chan struct{}, 1)} }
+
+// newScheduledRun is newDaemonRun for the daemon with the record rec.
+func newScheduledRun(rec record) (*daemonRun, error) {
+	m := newDaemonRun()
+	if rec.Cron == "" {
+		return m, nil
+	}
+	var err error
+	m.sched, err = cron.Parse(rec.Cron)
+	return m, err
+}
+
+// nextCronLocked returns the next scheduled start of d, which has a schedule.
+// The caller holds l.mu.
+func (d *child) nextCronLocked() time.Time { return d.run.sched.Next(d.rec.CronSince) }
 
 // ended notes the end of a run that took ran, at at: the next start waits
 // daemonDelayFirst after a run of daemonRunLong or more and after the first
@@ -117,7 +137,7 @@ func (l *Linker) noteRunEndLocked(d, c *child, end *runner.Task, at time.Time, r
 		state, exit = end.State, end.ExitCode
 	}
 	d.rec.LastState, d.rec.LastExit, d.rec.LastEndedAt = state, exit, at
-	if !restoring {
+	if !restoring && d.run.sched == nil {
 		d.run.ended(at.Sub(c.rec.StartedAt), at)
 	}
 	l.writeDaemonLocked(d)
@@ -153,7 +173,8 @@ func (l *Linker) superviseDaemons() {
 
 // superviseDaemon runs the loop of d until d goes or the Linker closes. The
 // first step after the loop begins, as after a start of the Linker, starts a
-// task with no wait when none runs. The wait for a next start holds no lock
+// task with no wait when none runs, unless the daemon has a schedule: that
+// daemon starts one task at once only when it missed a time. The wait for a next start holds no lock
 // and makes no call.
 func (l *Linker) superviseDaemon(d *child) {
 	l.background(func() {
@@ -228,7 +249,20 @@ func (l *Linker) daemonStep(d *child, first bool) (daemonAct, time.Time) {
 	if len(live) > 0 {
 		return daemonWait, time.Time{}
 	}
-	if first || d.run.now || !l.clock.Now().Before(d.run.nextAt) {
+	now := l.clock.Now()
+	if d.run.sched != nil {
+		// A time that passed during a run is served once, when the run
+		// has ended: CronSince moves to now, past every time that passed.
+		next := d.nextCronLocked()
+		if !d.run.now && now.Before(next) {
+			return daemonWait, next
+		}
+		d.run.now = false
+		d.rec.CronSince = now
+		l.writeDaemonLocked(d)
+		return daemonStart, time.Time{}
+	}
+	if first || d.run.now || !now.Before(d.run.nextAt) {
 		d.run.now = false
 		return daemonStart, time.Time{}
 	}
@@ -266,7 +300,9 @@ func (l *Linker) startDaemonTask(d *child) {
 	l.log.Warn("a daemon did not start its task; the Linker tries again after a wait", slog.String("realm", d.id), slog.String("name", d.part), slog.Any("error", err))
 	now := l.clock.Now()
 	d.rec.LastState, d.rec.LastExit, d.rec.LastEndedAt = runner.StateFailed, nil, now
-	d.run.ended(0, now)
+	if d.run.sched == nil {
+		d.run.ended(0, now)
+	}
 	l.writeDaemonLocked(d)
 }
 
@@ -292,7 +328,12 @@ func (l *Linker) restoreDaemon(r record, parent *child, again bool) (*child, str
 			l.log.Warn("the Runner did not make a daemon again; it is restored with its record, and a start of its task makes it again", slog.String("realm", r.ID), slog.Any("error", err))
 		}
 	}
-	c := &child{id: r.ID, path: path, dir: filepath.Join(l.dir, r.ID), parent: parent, rec: r, part: r.Name, held: parent.held, served: make(chan struct{}), run: newDaemonRun()}
+	run, err := newScheduledRun(r)
+	if err != nil {
+		l.log.Error("a daemon cannot be restored", slog.String("realm", r.ID), slog.String("cron", r.Cron), slog.Any("error", err))
+		return nil, "its schedule is none", nil
+	}
+	c := &child{id: r.ID, path: path, dir: filepath.Join(l.dir, r.ID), parent: parent, rec: r, part: r.Name, held: parent.held, served: make(chan struct{}), run: run}
 	l.mu.Lock()
 	if gone := l.parentGoneLocked(parent); gone != "" {
 		l.mu.Unlock()
@@ -322,6 +363,7 @@ type daemonNewInput struct {
 	Args    []string          `json:"args,omitempty" jsonschema:"What the image runs: the command and its arguments, as for Spawn and Run. When absent, the image's own command runs."`
 	Env     map[string]string `json:"env,omitempty" jsonschema:"Environment variables of each task of the daemon, by name, as for Spawn and Run."`
 	Workdir string            `json:"workdir,omitempty" jsonschema:"The working directory in which each task of the daemon starts, in place of its realm's, as for Spawn and Run."`
+	Cron    string            `json:"cron,omitempty" jsonschema:"A schedule in UTC, as cron has it: five fields separated by spaces, minute (0 to 59), hour (0 to 23), day of the month (1 to 31), month (1 to 12) and day of the week (0 to 6, 0 is Sunday), such as 0 3 1 * * for 03:00 UTC on the first of each month. A field is a number, *, a list with commas, a range with -, or a step with / after * or a range. There are no names, no @ forms and no sixth field. When both day fields do not begin with *, a time matches when either day field matches. With cron, the daemon starts no task at once, and starts one at each time that the expression matches. Absent: the daemon starts a task at once, and each time that its task has ended."`
 }
 
 type daemonInput struct {
@@ -349,7 +391,8 @@ type daemonOutput struct {
 	Env          map[string]string `json:"env,omitempty" jsonschema:"The env that the daemon gave, without the realm's. Absent when it gave none."`
 	Workdir      string            `json:"workdir,omitempty" jsonschema:"The workdir that the daemon gave, and not the realm's. Absent when it gave none."`
 	State        string            `json:"state" jsonschema:"running: a task of the daemon is starting or running, or its stop has not landed. waiting: the next task starts at next_at. stopped: daemon stop is in force, and no task starts until daemon start. A task may still run until its stop lands: see task."`
-	NextAt       time.Time         `json:"next_at,omitzero" jsonschema:"When the next task starts, as RFC 3339 text. Present while the daemon waits."`
+	Cron         string            `json:"cron,omitempty" jsonschema:"The daemon's schedule in UTC, as NewDaemon took it. Absent for a daemon with none."`
+	NextAt       time.Time         `json:"next_at,omitzero" jsonschema:"When the next task starts, as RFC 3339 text. Present while the daemon waits. With cron, it is the next time that the expression matches, or the present time when a time was missed."`
 	Task         string            `json:"task,omitempty" jsonschema:"The id of the task that is starting or runs, or whose stop has not landed, also while the state is stopped. Absent when no task of the daemon is live."`
 	Starts       int               `json:"starts" jsonschema:"The number of tasks that the daemon started."`
 	LastState    string            `json:"last_state,omitempty" jsonschema:"How the last run ended: the state of its task, exited, failed or stopped. A start that failed is a run that failed. Absent before the first run ends."`
@@ -431,6 +474,13 @@ func (l *Linker) newDaemon(ctx context.Context, caller *child, callerRealm *Real
 	if err := checkWorkdir(in.Workdir); err != nil {
 		return daemonOutput{}, err
 	}
+	var sched *cron.Schedule
+	if in.Cron != "" {
+		var err error
+		if sched, err = cron.Parse(in.Cron); err != nil {
+			return daemonOutput{}, service.Errorf(service.InvalidArgument, "cron: %v", err)
+		}
+	}
 	x, err := l.realmNamed(caller, in.Realm)
 	if err != nil {
 		return daemonOutput{}, err
@@ -447,8 +497,13 @@ func (l *Linker) newDaemon(ctx context.Context, caller *child, callerRealm *Real
 	if err != nil {
 		return daemonOutput{}, err
 	}
-	rec := record{ID: id, Parent: x.name(), Name: in.Name, Word: in.Image, Image: full, Args: in.Args, Env: in.Env, Workdir: in.Workdir, IsDaemon: true}
-	c := &child{id: id, path: path, dir: filepath.Join(l.dir, id), parent: x, rec: rec, part: in.Name, held: x.held, served: make(chan struct{}), run: newDaemonRun()}
+	run := newDaemonRun()
+	run.sched = sched
+	rec := record{ID: id, Parent: x.name(), Name: in.Name, Word: in.Image, Image: full, Args: in.Args, Env: in.Env, Workdir: in.Workdir, IsDaemon: true, Cron: in.Cron}
+	if in.Cron != "" {
+		rec.Cron, rec.CronSince = sched.String(), l.clock.Now()
+	}
+	c := &child{id: id, path: path, dir: filepath.Join(l.dir, id), parent: x, rec: rec, part: in.Name, held: x.held, served: make(chan struct{}), run: run}
 	if _, err := l.launch(ctx, c, nil, func(ctx context.Context) error {
 		return l.runner.Make(ctx, x.realmPath(), runner.MakeInput{ID: id, Label: &in.Name})
 	}); err != nil {
@@ -481,7 +536,7 @@ func imageOf(x *child, word string) (string, error) {
 // daemonOut is the answer about the daemon d for caller. The caller holds
 // l.mu.
 func (l *Linker) daemonOut(caller, d *child) daemonOutput {
-	out := daemonOutput{ID: d.id, Name: d.part, Image: d.rec.Image, Word: d.rec.Word, Args: d.rec.Args, Env: d.rec.Env, Workdir: d.rec.Workdir,
+	out := daemonOutput{ID: d.id, Name: d.part, Cron: d.rec.Cron, Image: d.rec.Image, Word: d.rec.Word, Args: d.rec.Args, Env: d.rec.Env, Workdir: d.rec.Workdir,
 		Starts: d.rec.Starts, LastState: d.rec.LastState, LastExitCode: d.rec.LastExit, LastEndedAt: d.rec.LastEndedAt}
 	if r := d.inRealm(); inReach(caller, r) {
 		b, _ := base(caller)
@@ -498,7 +553,10 @@ func (l *Linker) daemonOut(caller, d *child) daemonOutput {
 		out.State = daemonRunning
 	default:
 		out.State, out.NextAt = daemonWaiting, d.run.nextAt
-		if d.run.now || d.run.nextAt.Before(l.clock.Now()) {
+		if d.run.sched != nil {
+			out.NextAt = d.nextCronLocked()
+		}
+		if d.run.now || out.NextAt.Before(l.clock.Now()) {
 			out.NextAt = l.clock.Now()
 		}
 	}
@@ -637,11 +695,14 @@ func (l *Linker) startDaemon(ctx context.Context, caller *child, in daemonInput)
 	if d.rec.Stopped {
 		rec := d.rec
 		rec.Stopped = false
+		if d.run.sched != nil {
+			rec.CronSince = l.clock.Now()
+		}
 		if err := l.writeRecord(rec); err != nil {
 			l.log.Error("a daemon start cannot be recorded", slog.String("realm", d.id), slog.Any("error", err))
 			return daemonOutput{}, errNotRecorded
 		}
-		d.rec.Stopped = false
+		d.rec.Stopped, d.rec.CronSince = false, rec.CronSince
 		d.run.now = true
 		l.kickLocked(d)
 	}
