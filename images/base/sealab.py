@@ -6,7 +6,6 @@ each line as a decoded object, as it comes.
 names() gives what GET / gives: about, realm, services, images and volumes.
 span(NAME) is a span of the task's trace, sent at its end.
 s.set(KEY, VALUE) states a fact of the span s as an attribute.
-unit is the earlier name of span.
 An error is a sealab.Error with code, message and status.
 The module imports the standard library alone.
 """
@@ -284,9 +283,6 @@ class span:
     s.set(KEY, VALUE) states an attribute of the span, between the entry and
     the end. The attributes are the program's word, and the operator reads
     them: a program sets no secret.
-
-    unit is the earlier name of this class, kept for programs that use it.
-    Use span.
     """
 
     def __init__(self, name):
@@ -496,6 +492,3 @@ def _export(span, traceparent):
     finally:
         sock.close()
 
-
-# The earlier name of span.
-unit = span

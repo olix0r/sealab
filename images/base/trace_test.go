@@ -209,11 +209,11 @@ print(json.dumps({"inside": inside}))
 	}
 }
 
-// unit is the name that programs use today, and it is the class span.
-func TestUnitIsSpan(t *testing.T) {
-	got := runTraced(t, nil, true, `print(json.dumps({"same": sealab.unit is sealab.span, "name": sealab.span.__name__}))`)
-	if got.out["same"] != true || got.out["name"] != "span" {
-		t.Errorf("unit is span: %v, the class is named %v, want true and span", got.out["same"], got.out["name"])
+// The module has no name unit: span is the one name of the class.
+func TestTheModuleHasNoUnit(t *testing.T) {
+	got := runTraced(t, nil, true, `print(json.dumps({"unit": hasattr(sealab, "unit"), "name": sealab.span.__name__}))`)
+	if got.out["unit"] != false || got.out["name"] != "span" {
+		t.Errorf("the module has unit: %v, the class is named %v, want false and span", got.out["unit"], got.out["name"])
 	}
 }
 

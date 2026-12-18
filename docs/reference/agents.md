@@ -114,7 +114,6 @@ It does not quote NAME or ENDPOINT, and `json.dumps` raises its own error for a 
 
 A call sends the trace context of the enclosing span as `traceparent`, and else the `TRACEPARENT` of the environment, which the module drops when it is no trace context of version 00 in lower case (see `docs/reference/realms.md`, "A realm's environment").
 `with sealab.span(NAME) as s:` is a span of the program's own work, as `docs/notes/spans-of-long-work.md`, "The recommendation", says a program that loops states one.
-`sealab.unit` is a second name of the same class, for programs that use it; use `span`.
 - The outermost span is a child of the span of `TRACEPARENT`: it has that trace id, that span as its parent, and no link.
   So a program's work is in its task's trace.
   With no valid `TRACEPARENT` the outermost span is the root of a trace of its own.
