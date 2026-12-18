@@ -86,8 +86,8 @@ func cut(s string, most int) string {
 const maxSpanName = 256
 
 // maxSpanLinks is the most links of one span that the service keeps, the
-// first in their order. A link is how a unit of work names the trace that
-// started it, and a unit names one; a consumer of a batch names one for each
+// first in their order. A link is how a span names a trace that it does not
+// belong to, and a span names one; a consumer of a batch names one for each
 // message, and a row has a bound.
 const maxSpanLinks = 16
 

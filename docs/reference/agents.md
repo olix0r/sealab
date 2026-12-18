@@ -112,43 +112,48 @@ for line in sealab.stream("bsky.read", "Changes", {"cursor": cursor}):
 The module has no function for each endpoint, no retry, no timeout and no bound on an answer of `call`.
 It does not quote NAME or ENDPOINT, and `json.dumps` raises its own error for a body that it cannot write, and sends `NaN` and `Infinity` as they are, though they are not JSON.
 
-A call sends the trace context of the enclosing unit of work as `traceparent`, and else the `TRACEPARENT` of the environment, which the module drops when it is no trace context of version 00 in lower case (see `docs/reference/realms.md`, "A realm's environment").
-`with sealab.unit(NAME) as u:` is a unit of work, as `docs/notes/spans-of-long-work.md`, "The recommendation", says a program that loops states one:
-- The outermost unit is a trace of its own: its span has no parent, and has a link to the trace context of `TRACEPARENT` when the environment names one.
-- The module sends the export of a unit with the unit's own trace context as `traceparent`, so the telemetry service does not move the unit into the task's trace (`telemetry.md`, "The intake").
-- A unit inside a unit is a span of the same trace, below it, with no link.
-- The outermost unit has the flags of the environment's trace context, and `01` with none.
-- `u.traceparent` is the unit's trace context.
-  A program that the unit starts has the environment's `TRACEPARENT`, and is in the unit's trace only when the caller passes `u.traceparent` as `TRACEPARENT` in that program's environment.
-- NAME is a `str`, and `unit` raises `TypeError` for another type.
+A call sends the trace context of the enclosing span as `traceparent`, and else the `TRACEPARENT` of the environment, which the module drops when it is no trace context of version 00 in lower case (see `docs/reference/realms.md`, "A realm's environment").
+`with sealab.span(NAME) as s:` is a span of the program's own work, as `docs/notes/spans-of-long-work.md`, "The recommendation", says a program that loops states one.
+`sealab.unit` is a second name of the same class, for programs that use it; use `span`.
+- The outermost span is a child of the span of `TRACEPARENT`: it has that trace id, that span as its parent, and no link.
+  So a program's work is in its task's trace.
+  With no valid `TRACEPARENT` the outermost span is the root of a trace of its own.
+- The module sends the export of a span with the span's own trace context as `traceparent`, so the telemetry service finds the span in its trace and moves none (`telemetry.md`, "The intake").
+- A span inside a span is a child of it, in the same trace, with no link.
+- The outermost span has the flags of the environment's trace context, and `01` with none.
+- `s.traceparent` is the span's trace context.
+  A program that the span starts has the environment's `TRACEPARENT`, and is in the span's trace only when the caller passes `s.traceparent` as `TRACEPARENT` in that program's environment.
+- NAME is a `str`, and `span` raises `TypeError` for another type.
   The span keeps at most 256 bytes of it as UTF-8, cut at a whole character, and a lone surrogate, which UTF-8 cannot hold, becomes U+FFFD.
   The telemetry service keeps the name with the export, so a name holds no secret.
-- The module holds the unit in a context variable.
-  In the base image, whose Python is 3.13, a thread that `threading` starts does not carry the unit.
-  On Python 3.14 it carries the unit when `sys.flags.thread_inherit_context` is set.
-  `asyncio.to_thread` and a task of asyncio that the unit makes carry it, until the unit ends; after its end no call carries it.
-  A unit holds the nearest unit outside it that is still open, so units that overlap without end hold no chain of ended units: the units that a unit holds are at most the units that are open.
-  A unit that is entered while another is open in the same context is below it, in its trace, so units that overlap in one context, as two generators with a unit around a `yield`, are all in one trace, each below the one before.
-- A unit object is entered once, and a second entry raises `RuntimeError`.
-  Units that end out of their order, or in another thread, as a generator that another thread closes, leave the calls in the nearest unit that is still open, or in none.
-- `u.set(KEY, VALUE)` states an attribute of the unit's span, and a second `set` of a key replaces the value.
+- The module holds the span in a context variable.
+  In the base image, whose Python is 3.13, a thread that `threading` starts does not carry the span.
+  On Python 3.14 it carries the span when `sys.flags.thread_inherit_context` is set.
+  `asyncio.to_thread` and a task of asyncio that the span makes carry it, until the span ends; after its end no call carries it.
+  A span holds the nearest span outside it that is still open, so spans that overlap without end hold no chain of ended spans: the spans that a span holds are at most the spans that are open.
+  A span that is entered while another is open in the same context is below it, in its trace, so spans that overlap in one context, as two generators with a span around a `yield`, are all in one trace, each below the one before.
+- A span object is entered once, and a second entry raises `RuntimeError`.
+  Spans that end out of their order, or in another thread, as a generator that another thread closes, leave the calls in the nearest span that is still open, or in none.
+- `s.set(KEY, VALUE)` states an attribute of the span, and a second `set` of a key replaces the value.
   KEY is a `str` that is not empty, and VALUE is a `str`, a `bool`, an `int` or a `float`: a wrong type raises `TypeError`, and `set` before the entry or after the end raises `RuntimeError`.
-  A key keeps 256 bytes and a value 4 KiB, cut at a whole character, and a unit takes 64 keys and drops those above.
+  A key keeps 256 bytes and a value 4 KiB, cut at a whole character, and a span takes 64 keys and drops those above.
   An `int` outside 64 bits and a `float` that is not finite go out as text.
   `error.type` of an exception wins over a `set` of that key, and the module sends the other keys as they are, with `sealab.` too.
   A value is for the operator to read, so a program puts no secret there.
-- A unit around a `yield` of a generator holds the generator's caller too: the caller's calls between two `yield`s carry the unit.
-- At the end of the unit the module sends its span to `127.0.0.1:4318` as OTLP over HTTP in JSON: the kind `INTERNAL`, the time of the start, the end from a monotonic clock, and the resource's `service.name` from `OTEL_SERVICE_NAME`, else `unknown_service:` and the name of the interpreter.
+- A span around a `yield` of a generator holds the generator's caller too: the caller's calls between two `yield`s carry the span.
+- At its end the module sends a span to `127.0.0.1:4318` as OTLP over HTTP in JSON: the kind `INTERNAL`, the time of the start, the end from a monotonic clock, and the resource's `service.name` from `OTEL_SERVICE_NAME`, else `unknown_service:` and the name of the interpreter.
   In a task the proxy serves that address (see "The proxy"); on a host the span goes to whatever listens there.
   The module reads no `OTEL_EXPORTER_OTLP_ENDPOINT`.
-- A unit that ends with an `Exception` has the status of an error and `error.type` with the class of the exception, with its module when its `__module__` is text that is not empty, `builtins` or `__main__`, cut to 256 bytes as a name is, and not its message; the exception goes on.
-  `GeneratorExit` and the cancel of a task of asyncio end the unit with no error.
-  A unit that `SystemExit` or `KeyboardInterrupt` ends sends no span: the process ends, and its end waits for no receiver.
-  Under `asyncio.run` an interrupt reaches a unit in a task as the cancel of the task, so that unit sends its span, and waits up to 10 seconds for a receiver that does not answer.
+- A span that ends with an `Exception` has the status of an error and `error.type` with the class of the exception, with its module when its `__module__` is text that is not empty, `builtins` or `__main__`, cut to 256 bytes as a name is, and not its message; the exception goes on.
+  `GeneratorExit` and the cancel of a task of asyncio end the span with no error.
+  `SystemExit` and `KeyboardInterrupt` end the process, and the span that they end sends nothing, so that its end waits for no receiver.
+  Under `asyncio.run` an interrupt reaches a span in a task as the cancel of the task, so that span sends itself, and waits up to 10 seconds for a receiver that does not answer.
 - The whole send, from the connect to the status line of the answer, has one deadline of 10 seconds, and the module reads at most 1024 bytes of the answer.
   The send blocks the thread, and in asyncio the loop, for that time.
-  No error of the unit's end reaches the caller, whatever the span or the send meets: a span that cannot go is lost, a realm with no telemetry service gets no span, and the unit's calls still share its trace.
-The module sends no span of its own for a call, and no span outside a unit.
+  No error of the span's end reaches the caller, whatever the send meets: a span that cannot go is lost, a realm with no telemetry service gets no span, and the span's calls still share its trace.
+A task that runs for days keeps one trace for its life: its spans are in the trace of `TRACEPARENT`, below the span of the task.
+A daemon whose work comes in tasks, each with its own `TRACEPARENT`, has a trace for each task, and each task of a daemon starts a trace of its own.
+The module sends no span of its own for a call, and no span outside a `span`.
 
 ## The agent image
 

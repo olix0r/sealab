@@ -64,11 +64,11 @@ The service sends no span of its own for its call to Bluesky: the Linker is the 
 
 A bot that runs for weeks is one task, and a call with no `traceparent` is in the trace of its task.
 So every call that it ever makes is in one trace.
-One trace for each mention, with `Like`, `Thread`, the model's call and `Reply` in it, needs the bot to start a trace for each mention and to send a `traceparent` on those calls.
-`sealab.unit` of the module `sealab` does both.
+One span for each mention, with `Like`, `Thread`, the model's call and `Reply` below it, needs the bot to start a span for each mention and to send its `traceparent` on those calls.
+`sealab.span` of the module `sealab` does both: the span is a child of the task's span, in the task's trace.
 `Notifications` stays outside: one call of it gives many mentions.
 The bot's realm holds `sealab.telemetry`, which takes the span of the mention itself.
-The Linker takes it, and marks the span with `client`.
+The intake keeps it in the task's trace, as it is.
 This is the caller's work, and no service can do it.
 
 ## The steps

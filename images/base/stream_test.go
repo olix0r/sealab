@@ -273,7 +273,7 @@ func TestStreamCarriesTheTraceContextOfTheUnit(t *testing.T) {
 	}, "", `
 import json, sealab
 sealab._OTLP = ("127.0.0.1", 1)
-with sealab.unit("work") as u:
+with sealab.span("work") as u:
     list(sealab.stream("svc", "E", {}))
     print(json.dumps({"tp": u.traceparent}))
 `)

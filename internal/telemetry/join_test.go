@@ -107,6 +107,27 @@ func TestASpanOfTheTasksTraceStaysAsItIs(t *testing.T) {
 	}
 }
 
+// A span of the module for Python, below the span of the task's life, is in
+// the task's trace already: the join leaves it, with its parent and no link.
+// The test above has roots alone, and a join that read a parent as a mark of a
+// foreign span would pass it.
+func TestASpanBelowTheSpanOfTheTaskStaysAsItIs(t *testing.T) {
+	h, dir, _ := newService(t, nil)
+	body := tracesOf(
+		spanOf(taskTrace, spanID(1), taskSpan, "outer", noon, time.Second, ""),
+		spanOf(taskTrace, spanID(2), spanID(1), "inner", noon, time.Second, ""))
+	if c := exportWith(h, "/ab/t1", "Traces", "application/json", body, taskContext, ""); c != http.StatusOK {
+		t.Fatalf("the answer is %d", c)
+	}
+	spans := keptSpans(t, dir)
+	for name, want := range map[string]string{"outer": taskSpan, "inner": spanID(1)} {
+		s := spanNamed(t, spans, name)
+		if s["traceId"] != taskTrace || s["parentSpanId"] != want || s["links"] != nil {
+			t.Errorf("the span %s is %v, want the trace %s, the parent %s and no link", name, s, taskTrace, want)
+		}
+	}
+}
+
 func sendForeign(t *testing.T, h http.Handler) {
 	t.Helper()
 	body := tracesOf(

@@ -4,8 +4,9 @@ call(NAME, ENDPOINT, BODY) makes one call and gives the decoded answer.
 stream(NAME, ENDPOINT, BODY) makes one call whose answer is NDJSON and gives
 each line as a decoded object, as it comes.
 names() gives what GET / gives: about, realm, services, images and volumes.
-unit(NAME) is a unit of work: a trace of its own, sent at its end.
-u.set(KEY, VALUE) states a fact of the unit u as an attribute of its span.
+span(NAME) is a span of the task's trace, sent at its end.
+s.set(KEY, VALUE) states a fact of the span s as an attribute.
+unit is the earlier name of span.
 An error is a sealab.Error with code, message and status.
 The module imports the standard library alone.
 """
@@ -25,22 +26,22 @@ import time
 # does not check that it exists: a missing socket is an error of the call.
 _TASK_SOCKET = "/run/sealab/sealab.sock"
 
-# Where a unit sends its span: the address of OTLP that the proxy of a task
+# Where a span sends itself: the address of OTLP that the proxy of a task
 # serves, and relays to the realm's telemetry service (docs/reference/agents.md, "The
 # proxy"). On a host, whatever listens there gets the span.
 _OTLP = ("127.0.0.1", 4318)
 
-# The bound in seconds of the whole send at the end of a unit, from the
+# The bound in seconds of the whole send at the end of a span, from the
 # connect to the status line of the answer. The telemetry service waits up to
 # 5 seconds for its next receiver before it answers.
 _OTLP_TIMEOUT = 10
 
-# The most bytes of a unit's name, the most that the telemetry service keeps
+# The most bytes of a span's name, the most that the telemetry service keeps
 # of a span's name.
 _MAX_NAME = 256
 
-# The most bytes of an attribute's value that a unit sends, the most that the
-# view of a span shows of a value, and the most keys that a unit takes.
+# The most bytes of an attribute's value that a span sends, the most that the
+# view of a span shows of a value, and the most keys that a span takes.
 _MAX_VALUE = 4096
 _MAX_KEYS = 64
 
@@ -49,9 +50,9 @@ _MAX_KEYS = 64
 # ParseTraceParent).
 _TRACEPARENT = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})")
 
-# The unit of work that encloses the running code, or None. A context
+# The span that encloses the running code, or None. A context
 # variable, and no global: each thread and each task of asyncio has its own.
-_current = contextvars.ContextVar("sealab_unit", default=None)
+_current = contextvars.ContextVar("sealab_span", default=None)
 
 # The codes of docs/realm-contract.md, "Errors". A client reads any other as
 # internal.
@@ -97,24 +98,24 @@ def _env_trace():
     return m.groups()
 
 
-def _open_unit():
-    """The unit that encloses the running code and has not ended, or None.
+def _open_span():
+    """The span that encloses the running code and has not ended, or None.
 
-    The context variable can name a unit that has ended: a task of asyncio
-    that the unit made keeps the unit in its copy of the context, and units
-    can end out of their order. Such a unit is passed over for its outer one.
+    The context variable can name a span that has ended: a task of asyncio
+    that the span made keeps the span in its copy of the context, and spans
+    can end out of their order. Such a span is passed over for its outer one.
     """
-    u = _current.get()
-    while u is not None and u._state != "open":
-        u = u._outer
-    return u
+    s = _current.get()
+    while s is not None and s._state != "open":
+        s = s._outer
+    return s
 
 
 def _traceparent():
-    """The trace header of a call: the enclosing unit's, or the environment's."""
-    u = _open_unit()
-    if u is not None:
-        return u.traceparent
+    """The trace header of a call: the enclosing span's, or the environment's."""
+    s = _open_span()
+    if s is not None:
+        return s.traceparent
     t = _env_trace()
     return None if t is None else "00-%s-%s-%s" % t
 
@@ -264,39 +265,43 @@ def names():
     return _request("GET", "/")
 
 
-class unit:
-    """A unit of work, as a context manager: with sealab.unit("NAME") as u: ...
+class span:
+    """A span, as a context manager: with sealab.span("NAME") as s: ...
 
-    The outermost unit is a trace of its own, with a span that has a link to
-    the trace context of TRACEPARENT. A unit inside a unit is a span of the
-    same trace, below it. Each call inside a unit carries the unit's trace
-    context, and u.traceparent gives it, for a program that the unit starts:
-    such a program has the environment's TRACEPARENT unless the caller passes
-    u.traceparent in its place.
+    The outermost span is a child of the span of TRACEPARENT: it has that
+    trace id and that span as its parent, and no link. With no valid
+    TRACEPARENT it is the root of a trace of its own. A span inside a span is
+    a child of it, in the same trace. Each call inside a span carries the
+    span's trace context, and s.traceparent gives it, for a program that the
+    span starts: such a program has the environment's TRACEPARENT unless the
+    caller passes s.traceparent in its place.
 
-    At its end the unit sends its span as OTLP to 127.0.0.1:4318, which the
+    At its end the span sends itself as OTLP to 127.0.0.1:4318, which the
     proxy of a task relays to the realm's telemetry service. The send is best
     effort: it waits at most _OTLP_TIMEOUT seconds in all, and no error of it
-    reaches the caller. A unit object is entered once.
+    reaches the caller. A span object is entered once.
 
-    u.set(KEY, VALUE) states an attribute of the span, between the entry and
+    s.set(KEY, VALUE) states an attribute of the span, between the entry and
     the end. The attributes are the program's word, and the operator reads
     them: a program sets no secret.
+
+    unit is the earlier name of this class, kept for programs that use it.
+    Use span.
     """
 
     def __init__(self, name):
         if not isinstance(name, str):
-            raise TypeError("the name of a unit is a str, not %s" % type(name).__name__)
+            raise TypeError("the name of a span is a str, not %s" % type(name).__name__)
         self.name = _cut(name, _MAX_NAME)
         self.traceparent = None
         self._state = "new"
         self._attributes = {}
 
     def set(self, key, value):
-        """State the attribute KEY of the unit's span as VALUE, a str, bool, int or float.
+        """State the attribute KEY of the span as VALUE, a str, bool, int or float.
 
         A second set of a key replaces the value. A wrong type raises
-        TypeError, and a unit that is not open raises RuntimeError. Nothing
+        TypeError, and a span that is not open raises RuntimeError. Nothing
         else raises: a text is cut (_MAX_NAME bytes of a key, _MAX_VALUE of a
         value), an int outside 64 bits and a float that is not finite go out
         as text, and a key above the _MAX_KEYS-th is dropped.
@@ -308,7 +313,7 @@ class unit:
         if not isinstance(value, (str, bool, int, float)):
             raise TypeError("the value of an attribute is a str, bool, int or float, not %s" % type(value).__name__)
         if self._state != "open":
-            raise RuntimeError("a unit takes attributes between its entry and its end")
+            raise RuntimeError("a span takes attributes between its entry and its end")
         key = _cut(key, _MAX_NAME)
         if key not in self._attributes and len(self._attributes) >= _MAX_KEYS:
             return
@@ -316,17 +321,16 @@ class unit:
 
     def __enter__(self):
         if self._state != "new":
-            raise RuntimeError("a unit is entered once")
+            raise RuntimeError("a span is entered once")
         self._state = "open"
-        outer = _open_unit()
+        outer = _open_span()
         self._outer = outer
-        self._links = []
         if outer is None:
-            self._trace, self._parent, self._flags = _new_id(16), None, "01"
             env = _env_trace()
-            if env is not None:
-                self._links = [{"traceId": env[0], "spanId": env[1]}]
-                self._flags = env[2]
+            if env is None:
+                self._trace, self._parent, self._flags = _new_id(16), None, "01"
+            else:
+                self._trace, self._parent, self._flags = env
         else:
             self._trace, self._parent, self._flags = outer._trace, outer._span, outer._flags
         self._span = _new_id(8)
@@ -341,31 +345,31 @@ class unit:
             return False
         self._state = "ended"
         took = time.monotonic_ns() - self._clock
-        # An ended unit holds the nearest unit outside it that is still
-        # open, and no ended one: units that overlap, as two generators
-        # with a unit around a yield, would else make a chain of ended units
-        # that grows with each unit. _open_unit walks from an ended unit to
+        # An ended span holds the nearest span outside it that is still
+        # open, and no ended one: spans that overlap, as two generators
+        # with a span around a yield, would else make a chain of ended spans
+        # that grows with each span. _open_span walks from an ended span to
         # that one.
         outer = self._outer
         while outer is not None and outer._state != "open":
             outer = outer._outer
         self._outer = outer
-        # The context variable goes back to the nearest unit that is still
-        # open, when it names this unit. It names another one when units end
-        # out of their order, or when the unit ends in another context, as a
-        # generator that another thread closes: _open_unit then passes over
-        # this unit, which has ended.
+        # The context variable goes back to the nearest span that is still
+        # open, when it names this span. It names another one when spans end
+        # out of their order, or when the span ends in another context, as a
+        # generator that another thread closes: _open_span then passes over
+        # this span, which has ended.
         if _current.get() is self:
-            _current.set(_open_unit())
-        # SystemExit and KeyboardInterrupt end the process: the unit sends
+            _current.set(_open_span())
+        # SystemExit and KeyboardInterrupt end the process: the span sends
         # nothing, so that the end waits for no receiver. Under asyncio.run
-        # an interrupt reaches a unit in a task as CancelledError, which is
-        # also the cancel of one task; the unit sends then, and waits up to
+        # an interrupt reaches a span in a task as CancelledError, which is
+        # also the cancel of one task; the span sends then, and waits up to
         # _OTLP_TIMEOUT for a receiver that does not answer.
         if kind is not None and issubclass(kind, (KeyboardInterrupt, SystemExit)):
             return False
         # Everything that the span needs is made inside the guard: no error
-        # of the unit's own takes the place of the body's exception.
+        # of the span's own takes the place of the body's exception.
         try:
             _export(self._span_of(kind, took), self.traceparent)
         except Exception:
@@ -373,7 +377,7 @@ class unit:
         return False
 
     def _span_of(self, kind, took):
-        span = {
+        sp = {
             "traceId": self._trace,
             "spanId": self._span,
             "name": self.name,
@@ -382,22 +386,20 @@ class unit:
             "endTimeUnixNano": str(self._start + took),
         }
         if self._parent is not None:
-            span["parentSpanId"] = self._parent
-        if self._links:
-            span["links"] = self._links
+            sp["parentSpanId"] = self._parent
         attributes = dict(self._attributes)
-        # An exception that is no Exception ends the unit with no error:
+        # An exception that is no Exception ends the span with no error:
         # GeneratorExit, and the cancel of a task of asyncio.
         if kind is not None and issubclass(kind, Exception):
             name = str(kind.__qualname__)
             module = kind.__module__
             if isinstance(module, str) and module not in ("", "builtins", "__main__"):
                 name = module + "." + name
-            span["status"] = {"code": 2}
+            sp["status"] = {"code": 2}
             attributes["error.type"] = {"stringValue": _cut(name, _MAX_NAME)}
         if attributes:
-            span["attributes"] = [{"key": k, "value": v} for k, v in attributes.items()]
-        return span
+            sp["attributes"] = [{"key": k, "value": v} for k, v in attributes.items()]
+        return sp
 
 
 def _value(value):
@@ -451,12 +453,13 @@ def _export(span, traceparent):
     """Send span to _OTLP as OTLP over HTTP in JSON, and read the status line.
 
     The export names the span's own trace context, so that the telemetry
-    service finds the span in the trace that its unit chose and moves nothing.
+    service finds the span in the trace that it has and moves nothing: a span
+    of a trace of its own is not moved into the task's trace.
 
     One deadline bounds the whole send, and the read takes at most 1024 bytes:
-    the answer says nothing that the unit needs. http.client bounds each read
+    the answer says nothing that the span needs. http.client bounds each read
     of the socket alone, so a receiver that answers one byte at a time would
-    hold the unit without end.
+    hold the span without end.
     """
     body = json.dumps({
         "resourceSpans": [{
@@ -492,3 +495,7 @@ def _export(span, traceparent):
             got += part
     finally:
         sock.close()
+
+
+# The earlier name of span.
+unit = span

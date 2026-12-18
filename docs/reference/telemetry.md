@@ -161,7 +161,7 @@ No test starts the unit itself.
   - A span id is unique only within its trace.
     A moved span can have the id of a span that T holds already, and then the view of T holds two spans of one id, and a child of that id has two parents.
     The service does not check for it: the ids have 64 bits, and it is a belief that a program does not meet one by chance.
-  - The module `sealab` sends the export of a unit with the unit's own trace context as `traceparent`, so the Linker keeps that trace as T and a unit stays a trace of its own (`agents.md`, "The module `sealab` for Python").
+  - The module `sealab` sends the export of a span with the span's own trace context as `traceparent`, so the Linker keeps that trace as T: a span below the span of its task is in the task's trace and is not moved, and a span with no `TRACEPARENT` stays a trace of its own (`agents.md`, "The module `sealab` for Python").
   - An export that the store already holds does not change.
 - It reads and keeps 4 exports at one time, and the others wait: the tree of one export takes many times its bytes.
 - It keeps the export in the store, with the model calls that it read out of it, in one transaction.
@@ -307,7 +307,7 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
   The span of the life that takes the place of an open row has both values again, from its own attributes.
   A task that sends a span or a record with the same name, ids and attributes gives the store neither value: it reads them from the speaker `system` alone.
   A row keeps the first 16 links whose ids are 32 and 16 hexadecimal digits that are not all zero; a link with other ids is dropped and does not count, and the links after the sixteenth are dropped, with no count and no mark in `Trace`.
-  A link is how a unit of work of a long task names the trace of its task (`docs/notes/spans-of-long-work.md`).
+  A link is how a span names a trace that it does not belong to, as a consumer names the message that it handles.
   A span has an identity, its trace, its id, its path and its speaker: an export that comes twice gives each span once, and the first export is the row.
   One row is not the first export: the open row of the record of a task's start.
   The service makes it of a log record with the event name `sealab.task.started` and valid ids from the speaker `system` alone: a span named `sealab.task`, which starts at the record's time, with the parent of `sealab.parent_span_id` and the word of `sealab.trace_by`, no duration and no error.
@@ -379,7 +379,7 @@ So a task that holds the name reads what it sent itself, and the root is the one
   They are no `facts`: `facts` stays absent on the span of a life.
   `links` holds `trace_id` and `span_id` of each span that the span links to: first those that its sender chose, in its sender's order, then the link that the intake adds to a span that it moved (see "The intake").
   It is absent for a span that names none.
-  `Trace` does not give the spans that link to a trace: a reader finds the units of work of a long task by their path, with `Follow`.
+  `Trace` does not give the spans of another trace that link to the trace that it reads.
   `trace_by` is on a span of the speaker `system` alone, and says who chose the trace of the span: `linker`, `client` or `maker` (see "The Linker's spans").
   The service keeps the word from an export of the speaker `system` alone, so a task that states it on a span of its own states nothing; at the root, a caller of the host's socket is of that speaker and can state it.
   `speaker` says who stated the span: `task` for a span that a program of the path sent, and `system` for a span that the Linker stated of a call that the path made.

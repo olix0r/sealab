@@ -14,7 +14,7 @@ sealab has one carrier for each of the three, and uses each carrier for that one
 | Fact | Carrier | Who states it |
 |---|---|---|
 | Whose work it is | The path, on the resource | The telemetry service, from the connection |
-| One unit of work | A trace; each span of it is sent once, at its end | The party that knows where the unit ends: the Linker for a task and for a call, a program for a unit of its own |
+| One unit of work | A span, sent once, at its end; a task's span and the spans below it are one trace | The party that knows where the unit ends: the Linker for a task and for a call, a program for a span of its own |
 | That work started, and that it runs | A log record at the start, and the state of `List` | The Linker |
 
 Five points follow.
@@ -26,28 +26,29 @@ Five points follow.
    A reader that holds the record and no span shows a span that started and has no stated end.
    Whether the task runs is the answer of `List`.
    The store can make a row from the record; that row is the store's form, and no export.
-3. **A task that does not end is a resource, and each unit of its work is a trace.**
-   A program that loops states each unit: a root span with a new trace id, `traceparent` on each call of the unit, and the root span sent by OTLP when the unit ends, with a link to the `TRACEPARENT` of its environment.
+3. **A task that does not end is a resource, and each unit of its work is a span of the task's trace.**
+   A program that loops states each unit as a span: a child of the span of the `TRACEPARENT` of its environment, `traceparent` on each call of the span, and the span sent by OTLP when the unit ends.
+   With no valid `TRACEPARENT` the span is the root of a trace of its own.
    For simbot (a bot that answers on Bluesky, and the second project that sealab hosts) the unit is the answer to one post, and a pass that finds no post states nothing.
-   The path ties the traces to the task, and the Linker's spans of those calls say `client`, which is true.
-   In a realm with no telemetry service the root span goes nowhere, and the Linker's spans still share the unit's trace.
+   A task that runs for days keeps one trace for its life, and each task of a daemon starts a trace of its own.
+   In a realm with no telemetry service the span goes nowhere, and the Linker's spans still share the span's trace.
 4. **The interface is the wire alone:** the header `traceparent`, the variable `TRACEPARENT`, and OTLP at `127.0.0.1:4318`.
    The CLI and the module for Python are clients of the wire, and no second interface.
    Each sends the `TRACEPARENT` of its environment as `traceparent` on a call.
-   The module gets one helper for a unit of work, which does what point 3 says with the standard library alone.
+   The module gets one helper for a unit of work, the class `span`, which does what point 3 says with the standard library alone.
    A program that holds an OpenTelemetry SDK uses the SDK, and needs neither.
 5. **The intake takes OTLP over HTTP as protobuf.**
    Protobuf is the default of an exporter by the specification, and JSON is optional.
    So "a standard SDK with no code of sealab's" holds for a sender in either form.
 
 The Linker gets no rule by time and no mode for a daemon.
-A daemon that states no unit keeps the form of today: each of its calls is in the task's trace, below a span that has not come.
+A daemon that states no span keeps the form of today: each of its calls is in the task's trace, below a span that has not come.
 The one bound of the store limits that trace (Decided 14).
 
 ### Three questions
 
 - **Does a long task make spans of its own?**
-  Yes, when its units of work are to show as units: one trace for each.
+  Yes, when its units of work are to show as units: one span for each, in the task's trace.
   With none, its calls still show by path.
 - **Is that in the module for Python, or in the CLI?**
   In both, and thin: the header from the variable, and one helper in the module.
@@ -105,7 +106,7 @@ The one bound of the store limits that trace (Decided 14).
 - **A call with no header is in its task's trace.**
   A proxy of a mesh starts a new trace there, because it does not know which request made the call.
   The Linker knows the task from the socket, so a task of bounded work has its calls below it with no code.
-  The cost is the daemon that states no unit.
+  The cost is the task that runs for days: it has one trace for its life, whether it states spans or not.
 - **`sealab.speaker` and `sealab.trace_by`.**
   The standard has no word for who states a span, or for who chose its trace.
   An attribute under a name of one's own is the standard's way to add one.
@@ -121,16 +122,16 @@ A bridge sends what the store holds to a collector, and `--forward-socket` is it
 - Each resource needs `service.name`: the Linker's has `sealab-linker`, and a task's export with none gets one from the bridge.
 - `sealab.speaker`, `sealab.trace_by` and the path go as attributes, and a standard viewer shows them as it shows any attribute.
 - A span below a task's span that has not ended shows as a root, or as a trace with no root, until the task ends.
-- The task's trace of a daemon that states no unit can pass a receiver's bound, and the receiver then refuses it; the bridge drops such a trace, or the daemon states its units.
+- The trace of a task that runs for days can pass a receiver's bound, whether the task states spans or not, and the receiver then refuses it; the bridge drops such a trace, or the work runs as the tasks of a daemon, each with a trace of its own.
 - The intake takes no compressed body, so a Collector that sends to it, as an agent in a task, sets `compression: none`: its exporter `otlphttp` sends gzip by default, which is to be checked against the Collector's source.
 
 ## Decided
 
 1. The Linker states a task's start as a log record, and never as a second export of the span.
-2. A unit of a daemon's work is a trace of its own with a link to the task, and not a span in the task's trace.
+2. A unit of a task's work is a span in the task's trace, a child of the task's span, and not a trace of its own with a link.
 3. The CLI and the module for Python send the `TRACEPARENT` of their environment on each call.
    On the host, a `TRACEPARENT` that a shell holds then puts the operator's calls in that trace, with the word `client`.
-4. The module for Python has one helper for a unit of work, with no dependency.
+4. The module for Python has one helper for a unit of work, `span`, with no dependency; `unit` is its earlier name.
 5. The intake takes protobuf, through the Go modules `google.golang.org/protobuf` and `go.opentelemetry.io/proto/otlp`, and not through a decoder by hand.
    It imports no package of the OTLP module that imports gRPC.
 6. A call with no header stays in its task's trace however old the task is, and the store's one bound limits that trace (14).

@@ -146,13 +146,14 @@ func TestACallCarriesTheTraceContextOfTheEnvironment(t *testing.T) {
 	}
 }
 
-// A unit of work is a trace of its own: its calls carry the unit's context and
-// not the environment's, a call after the unit carries the environment's
-// again, and at the unit's end one span goes to the receiver as OTLP in JSON,
-// with a link to the trace context of the environment.
-func TestAUnitOfWorkIsATraceOfItsOwnWithALinkToTheTask(t *testing.T) {
+// An outermost span is a child of the span of the environment's trace context:
+// the same trace, that span as its parent, and no link. Its calls carry its
+// context and not the environment's, a call after it carries the
+// environment's again, and at its end one span goes to the receiver as OTLP in
+// JSON.
+func TestAnOutermostSpanIsAChildOfTheSpanOfTheTask(t *testing.T) {
 	got := runTraced(t, []string{"TRACEPARENT=" + envTrace, "OTEL_SERVICE_NAME=bot"}, true, `
-with sealab.unit("answer a post") as u:
+with sealab.span("answer a post") as u:
     sealab.call("a", "B", {})
     inside = u.traceparent
 sealab.call("a", "B", {})
@@ -160,13 +161,13 @@ print(json.dumps({"inside": inside}))
 `)
 	inside, _ := got.out["inside"].(string)
 	trace, span := parts(t, inside)
-	if trace == "0af7651916cd43dd8448eb211c80319c" {
-		t.Errorf("the unit is in the trace of the environment, want a trace of its own")
+	if trace != "0af7651916cd43dd8448eb211c80319c" {
+		t.Errorf("the span is in the trace %s, want the trace of the environment", trace)
 	}
 	if len(got.headers) != 2 || len(got.headers[0]) != 1 || got.headers[0][0] != inside {
-		t.Errorf("the call in the unit has the trace header %q, want %q", got.headers, inside)
+		t.Errorf("the call in the span has the trace header %q, want %q", got.headers, inside)
 	} else if len(got.headers[1]) != 1 || got.headers[1][0] != envTrace {
-		t.Errorf("the call after the unit has the trace header %q, want %q", got.headers[1], envTrace)
+		t.Errorf("the call after the span has the trace header %q, want %q", got.headers[1], envTrace)
 	}
 	if len(got.exports) != 1 {
 		t.Fatalf("the receiver got %d exports, want 1", len(got.exports))
@@ -175,7 +176,7 @@ print(json.dumps({"inside": inside}))
 		t.Errorf("the export is %q with the content type %q, want POST /v1/traces and application/json", got.paths[0], got.ctypes[0])
 	}
 	if len(got.tps[0]) != 1 || got.tps[0][0] != inside {
-		t.Errorf("the export has the trace header %q, want %q: the telemetry service keeps a unit in its own trace only when the export names it", got.tps[0], inside)
+		t.Errorf("the export has the trace header %q, want %q: the span's own context", got.tps[0], inside)
 	}
 	spans := spansOf(t, got.exports[0])
 	if len(spans) != 1 {
@@ -185,8 +186,11 @@ print(json.dumps({"inside": inside}))
 	if sp["traceId"] != trace || sp["spanId"] != span || sp["name"] != "answer a post" {
 		t.Errorf("the span is %v of %v named %v, want %s of %s named %q", sp["spanId"], sp["traceId"], sp["name"], span, trace, "answer a post")
 	}
-	if _, has := sp["parentSpanId"]; has {
-		t.Errorf("the span of a unit has the parent %v, want none: it is the root of its trace", sp["parentSpanId"])
+	if sp["parentSpanId"] != "b7ad6b7169203331" {
+		t.Errorf("the span has the parent %v, want the span of the environment", sp["parentSpanId"])
+	}
+	if links, has := sp["links"]; has {
+		t.Errorf("the span has the links %v, want none", links)
 	}
 	if kind, _ := sp["kind"].(float64); kind != 1 {
 		t.Errorf("the span has the kind %v, want 1", sp["kind"])
@@ -196,16 +200,8 @@ print(json.dumps({"inside": inside}))
 	if len(start) != 19 || len(end) != 19 || end < start {
 		t.Errorf("the span runs from %q to %q, want two times in nanoseconds as text, the end not before the start", start, end)
 	}
-	links, _ := sp["links"].([]any)
-	if len(links) != 1 {
-		t.Fatalf("the span has %d links, want 1: %v", len(links), sp)
-	}
-	link := links[0].(map[string]any)
-	if link["traceId"] != "0af7651916cd43dd8448eb211c80319c" || link["spanId"] != "b7ad6b7169203331" {
-		t.Errorf("the link is to %v of %v, want the trace context of the environment", link["spanId"], link["traceId"])
-	}
 	if code := sp["status"]; code != nil {
-		t.Errorf("a unit that ended well has the status %v, want none", code)
+		t.Errorf("a span that ended well has the status %v, want none", code)
 	}
 	res := got.exports[0]["resourceSpans"].([]any)[0].(map[string]any)["resource"].(map[string]any)
 	if b, _ := json.Marshal(res); !strings.Contains(string(b), `{"key":"service.name","value":{"stringValue":"bot"}}`) {
@@ -213,20 +209,28 @@ print(json.dumps({"inside": inside}))
 	}
 }
 
-// A unit with no trace context in the environment has no link, and two units
-// are two traces.
-func TestTwoUnitsAreTwoTracesAndAUnitWithNoTaskTraceHasNoLink(t *testing.T) {
+// unit is the name that programs use today, and it is the class span.
+func TestUnitIsSpan(t *testing.T) {
+	got := runTraced(t, nil, true, `print(json.dumps({"same": sealab.unit is sealab.span, "name": sealab.span.__name__}))`)
+	if got.out["same"] != true || got.out["name"] != "span" {
+		t.Errorf("unit is span: %v, the class is named %v, want true and span", got.out["same"], got.out["name"])
+	}
+}
+
+// A span with no trace context in the environment is the root of a trace of
+// its own, with no link, and two such spans are two traces.
+func TestTwoSpansAreTwoTracesAndASpanWithNoTaskTraceIsARoot(t *testing.T) {
 	got := runTraced(t, nil, true, `
-with sealab.unit("one") as a:
+with sealab.span("one") as a:
     pass
-with sealab.unit("two") as b:
+with sealab.span("two") as b:
     pass
 print(json.dumps({"a": a.traceparent, "b": b.traceparent, "current": sealab._current.get() is None}))
 `)
 	ta, _ := parts(t, got.out["a"].(string))
 	tb, _ := parts(t, got.out["b"].(string))
 	if ta == tb {
-		t.Errorf("two units share the trace %s, want two traces", ta)
+		t.Errorf("two spans share the trace %s, want two traces", ta)
 	}
 	if got.out["current"] != true {
 		t.Errorf("after two units that ended in their order, the context variable holds a unit, want none")
@@ -235,19 +239,23 @@ print(json.dumps({"a": a.traceparent, "b": b.traceparent, "current": sealab._cur
 		t.Fatalf("the receiver got %d exports, want 2", len(got.exports))
 	}
 	for _, e := range got.exports {
-		if links, has := spansOf(t, e)[0]["links"]; has {
-			t.Errorf("a unit with no trace context in the environment has the links %v, want none", links)
+		sp := spansOf(t, e)[0]
+		if links, has := sp["links"]; has {
+			t.Errorf("a span with no trace context in the environment has the links %v, want none", links)
+		}
+		if p, has := sp["parentSpanId"]; has {
+			t.Errorf("a span with no trace context in the environment has the parent %v, want none: it is a root", p)
 		}
 	}
 }
 
-// A unit inside a unit is a span of the same trace, below the outer one, with
+// A span inside a span is a child of the outer one, in its trace, with
 // no link, and it is sent before the outer one. A call in it carries its
 // context, and a call after it the outer unit's.
 func TestAUnitInsideAUnitIsASpanBelowIt(t *testing.T) {
 	got := runTraced(t, []string{"TRACEPARENT=" + envTrace}, true, `
-with sealab.unit("outer") as o:
-    with sealab.unit("inner") as i:
+with sealab.span("outer") as o:
+    with sealab.span("inner") as i:
         sealab.call("a", "B", {})
     sealab.call("a", "B", {})
 print(json.dumps({"o": o.traceparent, "i": i.traceparent}))
@@ -270,8 +278,8 @@ print(json.dumps({"o": o.traceparent, "i": i.traceparent}))
 	if _, has := inner["links"]; has {
 		t.Errorf("the inner unit has the links %v, want none", inner["links"])
 	}
-	if outer["spanId"] != so {
-		t.Errorf("the second span is %v, want the outer unit %s", outer["spanId"], so)
+	if outer["spanId"] != so || outer["parentSpanId"] != "b7ad6b7169203331" {
+		t.Errorf("the second span is %v below %v, want the outer span %s below the span of the environment", outer["spanId"], outer["parentSpanId"], so)
 	}
 }
 
@@ -281,7 +289,7 @@ print(json.dumps({"o": o.traceparent, "i": i.traceparent}))
 func TestAUnitThatFailsSaysSoAndTheExceptionGoesOn(t *testing.T) {
 	got := runTraced(t, []string{"TRACEPARENT=" + envTrace}, true, `
 try:
-    with sealab.unit("fails"):
+    with sealab.span("fails"):
         raise KeyError("k")
 except KeyError:
     sealab.call("a", "B", {})
@@ -309,7 +317,7 @@ except KeyError:
 // calls still carry its context, and the program learns nothing of the loss.
 func TestAUnitWithNoReceiverEndsAsItWould(t *testing.T) {
 	got := runTraced(t, nil, false, `
-with sealab.unit("alone") as u:
+with sealab.span("alone") as u:
     sealab.call("a", "B", {})
 print(json.dumps({"u": u.traceparent}))
 `)
@@ -325,20 +333,20 @@ func TestAUnitRefusesANameThatIsNoTextAndItsSendRaisesNothing(t *testing.T) {
 out = {}
 for name in (b"x", None, 5):
     try:
-        sealab.unit(name)
+        sealab.span(name)
         out[repr(name)] = "made"
     except TypeError:
         out[repr(name)] = "TypeError"
 # A send that fails in a way that is no error of the network.
 sealab._OTLP = (1, 2)
 try:
-    with sealab.unit("body fails"):
+    with sealab.span("body fails"):
         raise KeyError("body")
 except KeyError:
     out["body"] = "KeyError"
 except BaseException as e:
     out["body"] = type(e).__name__
-u = sealab.unit("renamed")
+u = sealab.span("renamed")
 try:
     with u:
         u.name = b"x"
@@ -347,7 +355,7 @@ except KeyError:
     out["renamed"] = "KeyError"
 except BaseException as e:
     out["renamed"] = type(e).__name__
-with sealab.unit("ends well"):
+with sealab.span("ends well"):
     pass
 out["after"] = sealab._traceparent()
 print(json.dumps(out))
@@ -375,7 +383,7 @@ print(json.dumps(out))
 func TestTheNameOfAUnitIsCutToWholeCharacters(t *testing.T) {
 	got := runTraced(t, nil, true, `
 for name in ("é" * 200, "x" + "é" * 200, "a\ud800b", ""):
-    with sealab.unit(name):
+    with sealab.span(name):
         pass
 print("{}")
 `)
@@ -443,7 +451,7 @@ import time
 sealab._OTLP = ("`+host+`", `+port+`)
 sealab._OTLP_TIMEOUT = 1
 t = time.monotonic()
-with sealab.unit("slow"):
+with sealab.span("slow"):
     pass
 print(json.dumps({"took": time.monotonic() - t}))
 `)
@@ -467,7 +475,7 @@ func TestAUnitIsOfItsContextAndEndsForEachOfThem(t *testing.T) {
 	got := runTraced(t, nil, true, `
 import asyncio, sys, threading
 out = {"inherit": bool(getattr(sys.flags, "thread_inherit_context", 0))}
-with sealab.unit("t") as u:
+with sealab.span("t") as u:
     res = {}
     th = threading.Thread(target=lambda: res.setdefault("h", sealab._traceparent()))
     th.start(); th.join()
@@ -479,7 +487,7 @@ async def main():
         await gate.wait()
         return early, sealab._traceparent()
     gate = asyncio.Event()
-    with sealab.unit("a") as a:
+    with sealab.span("a") as a:
         task = asyncio.create_task(child(gate))
         await asyncio.sleep(0)
         out["to_thread"] = await asyncio.to_thread(sealab._traceparent) == a.traceparent
@@ -510,7 +518,7 @@ func TestAUnitThatIsMisusedLeavesNoCallInAnEndedUnit(t *testing.T) {
 	got := runTraced(t, []string{"TRACEPARENT=" + envTrace}, true, `
 import threading
 out = {}
-u = sealab.unit("twice")
+u = sealab.span("twice")
 with u:
     try:
         with u:
@@ -520,14 +528,14 @@ with u:
         out["twice"] = "RuntimeError"
     out["inside"] = sealab._traceparent() == u.traceparent
 out["after twice"] = sealab._traceparent()
-a, b = sealab.unit("a"), sealab.unit("b")
+a, b = sealab.span("a"), sealab.span("b")
 a.__enter__(); b.__enter__()
 a.__exit__(None, None, None)
 out["b after a"] = sealab._traceparent() == b.traceparent
 b.__exit__(None, None, None)
 out["after both"] = sealab._traceparent()
 def gen():
-    with sealab.unit("g") as g:
+    with sealab.span("g") as g:
         yield g.traceparent
         yield None
 g = gen()
@@ -536,8 +544,8 @@ out["between"] = sealab._traceparent() == tp
 th = threading.Thread(target=g.close)
 th.start(); th.join()
 out["after close"] = sealab._traceparent()
-with sealab.unit("next") as n:
-    out["next below g"] = n.traceparent[3:35] == tp[3:35]
+with sealab.span("next") as n:
+    out["next below g"] = n._parent == tp[36:52]
 print(json.dumps(out))
 `)
 	if got.out["twice"] != "RuntimeError" || got.out["inside"] != true {
@@ -552,7 +560,7 @@ print(json.dumps(out))
 		t.Errorf("after the outer unit ended first, a call does not carry the inner unit")
 	}
 	if got.out["next below g"] != false {
-		t.Errorf("a unit entered after the generator's unit ended elsewhere is in that unit's trace, want a trace of its own")
+		t.Errorf("a unit entered after the generator's unit ended elsewhere is below that unit, want a child of the environment's span")
 	}
 	if got.out["between"] != true {
 		t.Errorf("between the yields of a generator in a unit, the caller's call does not carry the unit")
@@ -583,7 +591,7 @@ class Seven(Exception, metaclass=Meta):
     pass
 for exc in (json.JSONDecodeError("a secret message", "doc", 0), Odd("a secret message"), Empty(), Long(), Seven(), GeneratorExit(), asyncio.CancelledError(), SystemExit(0), KeyboardInterrupt()):
     try:
-        with sealab.unit(type(exc).__name__):
+        with sealab.span(type(exc).__name__):
             raise exc
     except BaseException as e:
         assert e is exc, (e, exc)
@@ -623,12 +631,12 @@ func TestAUnitKeepsTheFlagsOfTheEnvironmentAndNamesItsService(t *testing.T) {
 	got := runTraced(t, []string{"TRACEPARENT=" + notSampled}, true, `
 import os
 out = {}
-with sealab.unit("f") as u:
+with sealab.span("f") as u:
     out["flags"] = u.traceparent[-2:]
 os.environ["TRACEPARENT"] = "`+envTrace+`"
 out["changed"] = sealab._traceparent()
 del os.environ["TRACEPARENT"]
-with sealab.unit("g") as u:
+with sealab.span("g") as u:
     out["none"] = u.traceparent[-2:]
 print(json.dumps(out))
 `)
@@ -657,7 +665,7 @@ out = {}
 sealab._OTLP = ("127.0.0.1", 1)
 def units(n):
     for i in range(n):
-        with sealab.unit("p"):
+        with sealab.span("p"):
             yield i
 most = 0
 for x, y in zip(units(2000), units(2000)):
@@ -665,7 +673,7 @@ for x, y in zip(units(2000), units(2000)):
 out["zip"] = most
 prev, most = None, 0
 for i in range(2000):
-    u = sealab.unit("h")
+    u = sealab.span("h")
     u.__enter__()
     if prev:
         prev.__exit__(None, None, None)
@@ -676,7 +684,7 @@ out["hand over"] = most
 async def chain(n):
     done, most = asyncio.Event(), [0]
     async def handle(i):
-        with sealab.unit("post"):
+        with sealab.span("post"):
             most[0] = max(most[0], depth())
             if i < n:
                 asyncio.create_task(handle(i + 1))
@@ -718,18 +726,18 @@ func attrsOf(t *testing.T, sp map[string]any) map[string]any {
 // the comparison.
 func TestAUnitWithNoSetSendsNoAttributeOfItsOwn(t *testing.T) {
 	got := runTraced(t, []string{"TRACEPARENT=" + envTrace, "OTEL_SERVICE_NAME=svc"}, true, `
-with sealab.unit("well"):
+with sealab.span("well"):
     pass
 try:
-    with sealab.unit("fails"):
+    with sealab.span("fails"):
         raise KeyError("k")
 except KeyError:
     pass
 print("{}")
 `)
 	want := []string{
-		`{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"svc"}}]},"scopeSpans":[{"scope":{"name":"sealab"},"spans":[{"kind":1,"links":[{"spanId":"b7ad6b7169203331","traceId":"0af7651916cd43dd8448eb211c80319c"}],"name":"well"}]}]}]}`,
-		`{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"svc"}}]},"scopeSpans":[{"scope":{"name":"sealab"},"spans":[{"attributes":[{"key":"error.type","value":{"stringValue":"KeyError"}}],"kind":1,"links":[{"spanId":"b7ad6b7169203331","traceId":"0af7651916cd43dd8448eb211c80319c"}],"name":"fails","status":{"code":2}}]}]}]}`,
+		`{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"svc"}}]},"scopeSpans":[{"scope":{"name":"sealab"},"spans":[{"kind":1,"name":"well","parentSpanId":"b7ad6b7169203331"}]}]}]}`,
+		`{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"svc"}}]},"scopeSpans":[{"scope":{"name":"sealab"},"spans":[{"attributes":[{"key":"error.type","value":{"stringValue":"KeyError"}}],"kind":1,"name":"fails","parentSpanId":"b7ad6b7169203331","status":{"code":2}}]}]}]}`,
 	}
 	if len(got.exports) != len(want) {
 		t.Fatalf("the receiver got %d exports, want %d", len(got.exports), len(want))
@@ -749,7 +757,7 @@ print("{}")
 // is a text of digits, and a second set of a key replaces the value.
 func TestAUnitSendsWhatItSetAsAttributes(t *testing.T) {
 	got := runTraced(t, nil, true, `
-with sealab.unit("facts") as u:
+with sealab.span("facts") as u:
     u.set("s", "text")
     u.set("b", True)
     u.set("f", False)
@@ -793,7 +801,7 @@ print("{}")
 func TestSetRefusesAWrongTypeAtTheCall(t *testing.T) {
 	got := runTraced(t, nil, true, `
 out = {}
-with sealab.unit("refuses") as u:
+with sealab.span("refuses") as u:
     for label, key, value in (("key bytes", b"k", 1), ("key None", None, 1), ("key int", 5, 1), ("empty key", "", 1),
                               ("value None", "k", None), ("value bytes", "k", b"x"), ("value list", "k", [1]),
                               ("value complex", "k", 1j), ("value dict", "k", {})):
@@ -824,7 +832,7 @@ print(json.dumps(out))
 // out as their text, and no value raises.
 func TestSetCutsATextAndSendsTheValuesOfNoTypeAsText(t *testing.T) {
 	got := runTraced(t, nil, true, `
-with sealab.unit("bounds") as u:
+with sealab.span("bounds") as u:
     u.set("é" * 200, "v")
     u.set("v", "x" + "é" * 3000)
     u.set("lone", "a\ud800b")
@@ -864,7 +872,7 @@ print("{}")
 // replaced when it is full.
 func TestAUnitTakesAtMost64Keys(t *testing.T) {
 	got := runTraced(t, nil, true, `
-with sealab.unit("many") as u:
+with sealab.span("many") as u:
     for i in range(100):
         u.set("k%d" % i, i)
     u.set("k0", "again")
@@ -898,13 +906,13 @@ def tries(label, u):
         out[label] = "RuntimeError"
     except BaseException as e:
         out[label] = type(e).__name__
-u = sealab.unit("window")
+u = sealab.span("window")
 tries("before", u)
 with u:
     u.set("in", 1)
 tries("after", u)
 try:
-    with sealab.unit("fails") as w:
+    with sealab.span("fails") as w:
         raise KeyError("k")
 except KeyError:
     pass
@@ -929,11 +937,11 @@ print(json.dumps(out))
 // sent as it is.
 func TestErrorTypeOfAnExceptionWinsOverASet(t *testing.T) {
 	got := runTraced(t, nil, true, `
-with sealab.unit("well") as u:
+with sealab.span("well") as u:
     u.set("error.type", "mine")
     u.set("sealab.label", "x")
 try:
-    with sealab.unit("fails") as u:
+    with sealab.span("fails") as u:
         u.set("error.type", "mine")
         u.set("kept", 1)
         raise KeyError("k")

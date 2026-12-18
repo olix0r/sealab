@@ -504,7 +504,7 @@ Each step is of use alone, and each later step stands on the ones before.
 5. **The Linker's spans** ("One sender"). Built.
    The Linker sends a span for a call, the service states its facts in its answer, and the inference service counts the tokens ("The count of a model call").
 6. **Long work** (`spans-of-long-work.md`). Built.
-   The CLI and the module for Python send the `TRACEPARENT` of their environment, the module has a unit of work, the store keeps the links of a span, and the Linker states a task's start as a log record.
+   The CLI and the module for Python send the `TRACEPARENT` of their environment, the module has `span`, a span of the task's trace, the store keeps the links of a span, and the Linker states a task's start as a log record.
    The span of a task's life has the names of the standard for its exit status and its error.
    The intake takes protobuf.
    A task whose maker names a trace context in `TRACEPARENT` is below the span of its life, in the maker's trace.
@@ -535,7 +535,7 @@ Each step is of use alone, and each later step stands on the ones before.
 - **The trace of a task that runs for days.**
   A call with no trace context of its own is in the trace of its task, so a task that never ends, such as a bot, has one trace for all of its calls, and the trace has no end.
   The bound of the rows limits what such a trace keeps: its first spans go first, as the store takes new rows of every path.
-  The Linker has no rule that starts a new trace inside a task, by time or by a word of the task: a program that loops states each unit of its work as a trace of its own (`spans-of-long-work.md`, "The recommendation").
+  The Linker has no rule that starts a new trace inside a task, by time or by a word of the task: a program that loops states each unit of its work as a span of the task's trace (`spans-of-long-work.md`, "The recommendation").
 - **Whether a span says that its parent is a claim.**
   A call that brings a header in the trace of its own task has the word of that trace, and its parent is the client's choice.
   The span does not say that its call brought a header, so a reader cannot tell such a parent from the Linker's statement.
