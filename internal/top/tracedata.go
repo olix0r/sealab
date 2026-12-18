@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"sync"
@@ -470,10 +471,22 @@ func (d *traceData) taskEnded(path string) bool {
 // spans. At most maxFollows run at once.
 func (d *traceData) runFollow(ctx context.Context, path, reader string, e *followState) {
 	// It asks no last: it needs the attributes of every span of the task.
-	d.followOn(ctx, path, reader, 0, d.sem, "the stream of the attributes", func(fl followLine) {
-		infos, traces := attrsOf(fl, d.accept, false)
-		alive := len(fl.Export) == 0 && !fl.Gone
-		d.queueOnly(func() { d.discover(traces); d.followed(path, e, infos, alive) })
+	d.followOn(ctx, path, reader, 0, d.sem, "the stream of the attributes", func(fl followLine) { d.onLine(path, e, fl) })
+}
+
+// onLine takes a line of Follow of the path. The lines that arrive before the
+// application's goroutine runs the update are one update: it takes all of
+// them, and no line waits for a place in the queue of updates.
+func (d *traceData) onLine(path string, e *followState, fl followLine) {
+	infos, traces := attrsOf(fl, d.accept, false)
+	alive := len(fl.Export) == 0 && !fl.Gone
+	if !e.gather(infos, traces, alive) {
+		return
+	}
+	d.queueOnly(func() {
+		infos, traces, alive := e.take()
+		d.discover(traces)
+		d.followed(path, e, infos, alive)
 	})
 }
 
@@ -485,8 +498,13 @@ func (d *traceData) followed(path string, e *followState, infos map[spanKey]attr
 		return
 	}
 	for k, a := range infos {
-		if _, ok := d.attrs[k]; ok || len(d.attrs) < maxTraceSpans {
-			d.attrs[k] = a
+		old, ok := d.attrs[k]
+		if !ok && len(d.attrs) >= maxTraceSpans {
+			continue
+		}
+		d.attrs[k] = a
+		// Only what the view shows makes it draw again.
+		if !ok || old.detail != a.detail || old.tool != a.tool || old.cmd != a.cmd {
 			d.dirty.Store(true)
 		}
 	}
@@ -627,6 +645,41 @@ func commandOf(command, file string) string {
 type followState struct {
 	cancel context.CancelFunc
 	done   bool
+
+	// The fields below hold the lines that the view has not taken: what they
+	// said of the spans, the traces that they named, and whether one said
+	// that the call lives. queued says that an update to take them is on its
+	// way. mu guards them.
+	mu     sync.Mutex
+	infos  map[spanKey]attrInfo
+	traces []string
+	alive  bool
+	queued bool
+}
+
+// gather adds what a line said to what the view has not taken, and says
+// whether the caller must queue an update to take it: only the first line
+// after a take must.
+func (e *followState) gather(infos map[spanKey]attrInfo, traces []string, alive bool) (ask bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.infos == nil {
+		e.infos = map[spanKey]attrInfo{}
+	}
+	maps.Copy(e.infos, infos)
+	e.traces = append(e.traces, traces...)
+	e.alive = e.alive || alive
+	ask, e.queued = !e.queued, true
+	return ask
+}
+
+// take returns what gather gathered, and starts again.
+func (e *followState) take() (infos map[spanKey]attrInfo, traces []string, alive bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	infos, traces, alive = e.infos, e.traces, e.alive
+	e.infos, e.traces, e.alive, e.queued = nil, nil, false, false
+	return infos, traces, alive
 }
 
 // taskInfo is a task of the lists.

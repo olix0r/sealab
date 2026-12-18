@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -316,7 +317,7 @@ func TestTheLastRowAndColumnOfTheChamberDoNotShow(t *testing.T) {
 func TestWithNoColorTheMarkMovesAndHasNoColor(t *testing.T) {
 	v, sim := markView(t, 100, 30, 3, "running")
 	l := v.logo
-	mono := started{sim, true}
+	mono := started{sim, true, new(atomic.Bool)}
 	now := time.Unix(100, 0)
 	l.poke(now)
 	seen := map[string]bool{}
@@ -673,5 +674,115 @@ func TestOnlyTheTasksOfTheScopeRealmRunTheMark(t *testing.T) {
 	v.update(&snapshot{at: at, realms: realms[:1], tasks: []task{{ID: "tttt0001", Realm: "a", State: "running"}}}, nil)
 	if !v.gone || v.running() {
 		t.Errorf("a removed realm: gone %v, running %v", v.gone, v.running())
+	}
+}
+
+// recordScreen is a screen that lists each cell that SetContent writes.
+type recordScreen struct {
+	tcell.Screen
+	set [][2]int
+}
+
+func (r *recordScreen) SetContent(x, y int, primary rune, combining []rune, style tcell.Style) {
+	r.set = append(r.set, [2]int{x, y})
+	r.Screen.SetContent(x, y, primary, combining, style)
+}
+
+// A step of the mark that changes only the mark writes the cells of the mark
+// and of its tether, and no other cell.
+func TestAStepOfTheMarkWritesNoCellOutsideTheMark(t *testing.T) {
+	for _, size := range [][2]int{{100, 30}, {30, 10}, {20, 10}} {
+		v, sim := markView(t, size[0], size[1], 3, "running")
+		rec := &recordScreen{Screen: sim}
+		l := v.logo
+		v.tree.Draw(rec)
+		now := time.Unix(100, 0)
+		l.poke(now)
+		for i := range 40 {
+			rec.set = nil
+			now = now.Add(frameEvery)
+			l.advance(now)
+			if len(rec.set) == 0 {
+				t.Fatalf("%dx%d, mark %q, step %d: the step wrote no cell", size[0], size[1], l.shown, i)
+			}
+			for _, c := range rec.set {
+				onTether := c[0] == size[0]-1 || c[1] == 0 && c[0] >= l.from
+				if !onTether && !l.hit(c[0], c[1]) {
+					t.Fatalf("%dx%d, mark %q, step %d: the step wrote the cell %v outside the mark", size[0], size[1], l.shown, i, c)
+				}
+			}
+		}
+	}
+}
+
+// A step shows the same cells that a whole draw shows.
+func TestAStepOfTheMarkShowsWhatAWholeDrawShows(t *testing.T) {
+	v, sim := markView(t, 100, 30, 3, "running")
+	l := v.logo
+	now := time.Unix(100, 0)
+	l.poke(now)
+	for range 25 {
+		now = now.Add(frameEvery)
+		l.advance(now)
+		sim.Show()
+		got := text(sim)
+		whole := initialized(100, 30)
+		redraw(v, whole)
+		l.screen = sim
+		if want := text(whole); !slices.Equal(got, want) {
+			t.Fatalf("at step %d the screen is\n%s\nwant\n%s", l.at, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+}
+
+// A mark that no draw has placed asks for a whole draw.
+func TestAMarkNotDrawnAsksForAWholeDraw(t *testing.T) {
+	l := newLogo()
+	asked := 0
+	l.redraw = func() { asked++ }
+	l.poke(time.Unix(100, 0))
+	l.advance(time.Unix(100, 0).Add(frameEvery))
+	if asked != 1 {
+		t.Errorf("a mark with no draw asked %d times for a whole draw, want 1", asked)
+	}
+}
+
+// A step while another view covers the tree writes no cell: the screen is the
+// other view's.
+func TestACoveredStepWritesNoCell(t *testing.T) {
+	v, sim := markView(t, 100, 30, 3, "running")
+	rec := &recordScreen{Screen: sim}
+	l := v.logo
+	v.tree.Draw(rec)
+	l.poke(time.Unix(100, 0))
+	l.covered = func() bool { return true }
+	rec.set = nil
+	if d := l.advance(time.Unix(100, 0).Add(frameEvery)); d != 0 {
+		t.Errorf("a covered step names the time %v, want 0", d)
+	}
+	if len(rec.set) != 0 {
+		t.Errorf("a covered step wrote %d cells, want 0", len(rec.set))
+	}
+}
+
+// endedScreen is a screen that says that Fini ran.
+type endedScreen struct {
+	tcell.Screen
+}
+
+func (endedScreen) finished() bool { return true }
+
+// A step writes no cell on a screen that Stop finalized.
+func TestAStepAfterFiniWritesNoCell(t *testing.T) {
+	v, sim := markView(t, 100, 30, 3, "running")
+	rec := &recordScreen{Screen: sim}
+	l := v.logo
+	v.tree.Draw(rec)
+	l.poke(time.Unix(100, 0))
+	l.screen = endedScreen{rec}
+	rec.set = nil
+	l.advance(time.Unix(100, 0).Add(frameEvery))
+	if len(rec.set) != 0 {
+		t.Errorf("a step after Fini wrote %d cells, want 0", len(rec.set))
 	}
 }

@@ -226,6 +226,10 @@ func (tv *traceView) rebuildAt(follow bool) {
 		return
 	}
 	atEnd := follow && (!tv.hasPick || len(tv.lines) == 0 || tv.lines[len(tv.lines)-1].s.key == tv.picked)
+	was := -1
+	if tv.hasPick {
+		was = tv.indexOfKey(tv.picked)
+	}
 	tv.lines = tv.tr.lines(tv.unfold)
 	if s, ok := tv.tr.byKey[tv.picked]; ok && tv.hasPick && tv.indexOfKey(s.key) < 0 {
 		tv.reveal(s)
@@ -233,6 +237,12 @@ func (tv *traceView) rebuildAt(follow bool) {
 	}
 	if atEnd && len(tv.lines) > 0 {
 		tv.picked, tv.hasPick = tv.lines[len(tv.lines)-1].s.key, true
+	}
+	// The selected line keeps its place on the screen: lines that come above
+	// it move the offset by as many rows.
+	if now := tv.indexOfKey(tv.picked); was >= 0 && now >= 0 && now != was {
+		off, col := tv.tree.GetOffset()
+		tv.tree.SetOffset(max(off+now-was, 0), col)
 	}
 	tv.fillTree()
 	tv.fillStatus()

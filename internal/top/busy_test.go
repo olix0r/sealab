@@ -31,6 +31,9 @@ func TestACallIsASpanThatTheLinkerStated(t *testing.T) {
 	}{
 		{"a call of the Linker", "system", "sealab.task.Run", 1},
 		{"the life of a task", "system", "sealab.task", 0},
+		{"an export of the telemetry service", "system", "sealab.telemetry/Traces", 0},
+		{"a log export of the telemetry service", "system", "sealab.telemetry/Logs", 0},
+		{"a call of another service", "system", "sealab.read/Trace", 1},
 		{"a span of a task", "task", "chat", 0},
 		{"no speaker", "", "chat", 0},
 	} {

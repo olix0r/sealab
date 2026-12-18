@@ -3,6 +3,7 @@ package top
 import (
 	"context"
 	"math/rand/v2"
+	"sync"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
@@ -211,10 +212,16 @@ type markPicture [6][12]pixel
 type logo struct {
 	// shown is the drawing of the last draw: markLife, markTiny or markBar,
 	// or empty when it drew none. x, y, cols and rows are the place of the
-	// mark, and height the length of the tether in characters.
+	// mark, and height the length of the tether in characters. The tether
+	// runs from the cell from of the top border, which stands at row top, to
+	// the right border, at column right, and down to the row end.
 	shown            string
 	x, y, cols, rows int
 	height           int
+	from, top        int
+	right, end       int
+	// screen is the screen of the last draw.
+	screen tcell.Screen
 
 	live  grid
 	trail [dots][dots]uint8
@@ -245,15 +252,20 @@ type logo struct {
 
 	// covered says that another view has the screen in place of the tree.
 	covered func() bool
+	// lock is the application's lock. A step takes it to paint, as a draw of
+	// tview does, because Stop takes it before it finalizes the screen.
+	lock sync.Locker
 	// intn returns a number from 0 below n.
 	intn func(int) int
 
 	// The clock runs while moving is set. ctx ends it, and queue runs a
-	// function on the application's goroutine and draws. A nil ctx is a mark
-	// with no clock. wake ends the wait of the clock early.
+	// function on the application's goroutine, and draws nothing. redraw asks
+	// for a whole draw. A nil ctx is a mark with no clock. wake ends the wait
+	// of the clock early.
 	moving bool
 	ctx    context.Context
 	queue  func(func())
+	redraw func()
 	now    func() time.Time
 	wake   chan struct{}
 }
@@ -307,6 +319,7 @@ func (l *logo) draw(screen tcell.Screen, x, y, w, h int) {
 		end = bottom - l.rows + 1 + 2
 	}
 	l.x, l.y = right-l.cols+1, bottom-l.rows+1
+	l.screen, l.top, l.right, l.end = screen, y, right, end
 
 	// The tether, from the title along the top border, round the corner, and
 	// down to the mark: it takes the cells of the border that the mark
@@ -318,8 +331,15 @@ func (l *logo) draw(screen tcell.Screen, x, y, w, h int) {
 		}
 		from--
 	}
-	across := right - from
-	l.height = across + 1 + max(end-y-1, 0)
+	l.from = from
+	l.height = right - from + 1 + max(end-y-1, 0)
+	l.paint(screen)
+}
+
+// paint draws the cells of the mark and of its tether, and no other, in the
+// place that the last draw gave them.
+func (l *logo) paint(screen tcell.Screen) {
+	across, right, y, from, end := l.right-l.from, l.right, l.top, l.from, l.end
 	head := -100
 	switch l.phase {
 	case comesIn:
@@ -355,6 +375,29 @@ func (l *logo) draw(screen tcell.Screen, x, y, w, h int) {
 			}
 		}
 	}
+}
+
+// advance steps the mark, and draws the cells of the mark alone. It asks for a
+// whole draw when no draw placed the mark: the mark has no cells then.
+func (l *logo) advance(now time.Time) time.Duration {
+	d := l.step(now)
+	if l.covered != nil && l.covered() {
+		return d
+	}
+	if l.screen != nil && l.shown != "" {
+		if l.lock != nil {
+			l.lock.Lock()
+			defer l.lock.Unlock()
+		}
+		if s, ok := l.screen.(interface{ finished() bool }); ok && s.finished() {
+			return d
+		}
+		l.paint(l.screen)
+		l.screen.Show()
+	} else if l.redraw != nil {
+		l.redraw()
+	}
+	return d
 }
 
 // dots returns the kind of each dot of the drawing that shows.
@@ -511,7 +554,7 @@ func (l *logo) kick() {
 func (l *logo) clock() {
 	next := make(chan time.Duration, 1)
 	for {
-		l.queue(func() { next <- l.step(l.now()) })
+		l.queue(func() { next <- l.advance(l.now()) })
 		var d time.Duration
 		select {
 		case d = <-next:

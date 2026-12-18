@@ -569,6 +569,7 @@ When a task starts or ends, the chamber blooms once and settles to the new form,
 While a task of the tree runs, one dot of the chamber differs for 350 ms, then none for 0.7 to 1.6 s.
 While the Linker is busy, a pulse goes down the tether, the chamber blooms by the rules of the Game of Life and settles to the form of the work, and while the Linker stays busy it blooms again, from one of a fixed list of seeds when the form is the pulsar; then a pulse goes back up.
 The film has 12 frames each second.
+A frame draws the cells of the mark and of its tether, and no other cell of the screen; a draw of the whole screen draws the mark as well.
 A double click on the mark plays one whole call from its start, also while one plays.
 A single click on the mark does nothing, and the wheel over it scrolls the tree.
 While another view has the screen in place of the tree, the mark moves nothing and draws nothing.
@@ -577,7 +578,8 @@ The Linker is busy when the calls that ended in the last 2 seconds took 800 ms o
 A call counts when it ends.
 A call is a span that the Linker stated, which has the speaker `system` on its resource; the span `sealab.task`, the life of a task, is no call.
 A call of the path `/` does not count: the host's own programs make those, and this view does too.
-The mark reads the times and the speaker of an export, and no text of a sender.
+A call to the service `sealab.telemetry` does not count either: an export of spans says that work happened, and is not work.
+The mark reads the times, the speaker and the name of each span of an export, and no other text of a sender.
 It gets them from one `Follow` of the signal `traces`, with `last` set to 1, that runs as long as the tree runs.
 The path of that `Follow` is `/` on the host, the path of the realm for `sealab top REALM`, and at a task's socket the path that the read service lets the task read, which is the task's own: its calls have the path `/`, so the mark there never sees a busy Linker.
 With no read service, or with a `Follow` that fails, the tree shows what it shows with no mark and says nothing new: the mark then blinks while a task runs, and blooms only when a task starts or ends.
@@ -775,12 +777,14 @@ The span of a task's life has first the label of the task, or its id, and the na
 A span that no export of its task holds any more has the same detail, and a line that says that the store no longer holds its attributes.
 A `Follow` of a task that has ended ends when each span of that path that the tree holds has its attributes, or at the first line that says that the call lives.
 A `Follow` of a task that runs goes on, and starts again after a wait, from the cursor of its last line.
+The lines of one `Follow` that arrive before the view takes them are one update, and the view draws the tree again at most each 100 ms, and only when an attribute that it shows has changed.
 At most 8 `Follow` calls run at once; the others wait.
 
 **A trace that grows.**
 While a span of the trace is open, the view reads `Trace` and the lists each 2 seconds, so a task that starts shows with its label.
 When none is open, it reads no more.
 The selection, each fold and the scroll stay across a read.
+Lines that arrive above the selected line move the scroll by as many lines, so the selected line keeps its place on the screen.
 
 **Esc.**
 With a view before this one, which is so with no Rex alone, Esc gives that view back, and the line of status shows `Esc Back`.

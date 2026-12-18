@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
+	sealabhost "sealab/internal/host"
 	"sealab/internal/telemetry/otlp"
 )
 
@@ -21,8 +23,11 @@ const (
 type linkerCall struct{ start, end time.Time }
 
 // callsIn returns the calls of an export: the spans of a resource whose
-// speaker is the Linker, but the span of a task's life. Only times and the
-// speaker are read: no text of a sender reaches the mark.
+// speaker is the Linker, but the span of a task's life and the calls to the
+// telemetry service: an export of spans says that work happened, and is not
+// work, and agents that send their own telemetry make such calls all the
+// time. Only times, the speaker and the name are read: no text of a sender
+// reaches the mark.
 func callsIn(export json.RawMessage) []linkerCall {
 	var e struct {
 		ResourceSpans []struct {
@@ -50,7 +55,7 @@ func callsIn(export json.RawMessage) []linkerCall {
 			for _, sp := range ss.Spans {
 				from, okFrom := nanos(sp["startTimeUnixNano"])
 				to, okTo := nanos(sp["endTimeUnixNano"])
-				if name, _ := sp["name"].(string); okFrom && okTo && to > from && name != otlp.TaskSpanName {
+				if name, _ := sp["name"].(string); okFrom && okTo && to > from && name != otlp.TaskSpanName && !strings.HasPrefix(name, sealabhost.TelemetryName+"/") {
 					out = append(out, linkerCall{time.Unix(0, from), time.Unix(0, to)})
 				}
 			}
@@ -114,7 +119,7 @@ func (v *view) watch(ctx context.Context) {
 				}
 				got = got || len(l.Export) > 0
 				if now := time.Now(); b.line(now, l) {
-					v.queue(func() { v.logo.poke(now) })
+					v.queueOnly(func() { v.logo.poke(now) })
 				}
 			})
 		}

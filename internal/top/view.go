@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
@@ -67,7 +68,7 @@ func Run(ctx context.Context, socket string, screen tcell.Screen, opts ...Option
 // runApp runs app on screen until it stops or ctx ends, and calls start
 // when app is about to run.
 func runApp(ctx context.Context, app *tview.Application, screen tcell.Screen, start func()) error {
-	app.SetScreen(started{screen, screen.Colors() < 8})
+	app.SetScreen(started{screen, screen.Colors() < 8, new(atomic.Bool)})
 	// tview's EnableMouse sets the screen's mode only when the screen is
 	// there, and its Run does so only for a screen that it makes: so after
 	// SetScreen.
@@ -94,7 +95,18 @@ func runApp(ctx context.Context, app *tview.Application, screen tcell.Screen, st
 type started struct {
 	tcell.Screen
 	mono bool
+	// ended is set by Fini: a use of the screen after it races with the
+	// terminal's restore.
+	ended *atomic.Bool
 }
+
+func (s started) Fini() {
+	s.ended.Store(true)
+	s.Screen.Fini()
+}
+
+// finished says that Fini ran.
+func (s started) finished() bool { return s.ended.Load() }
 
 func (s started) SetContent(x, y int, r rune, comb []rune, style tcell.Style) {
 	if s.mono {
@@ -176,7 +188,8 @@ func newView(ctx context.Context, c *client) *view {
 	v.tree = &fitTable{Table: tview.NewTable().SetSelectedStyle(selectedStyle).SetSelectable(false, false).SetFixed(2, 0), fixed: 2, fit: func(int) { v.fillTree(); v.fillStatus() }}
 	v.tree.double = v.doubleClick
 	v.logo = newLogo()
-	v.logo.ctx, v.logo.queue, v.logo.covered = ctx, v.queue, v.covered
+	v.logo.ctx, v.logo.queue, v.logo.covered, v.logo.lock = ctx, v.queueOnly, v.covered, v.app
+	v.logo.redraw = func() { go v.app.Draw() }
 	v.tree.mark = v.logo
 	v.tree.SetBorder(true).SetTitle(strongTitle(" realms and tasks "))
 	v.tree.SetSelectionChangedFunc(func(row, _ int) {
@@ -255,6 +268,9 @@ func (v *view) key(ev *tcell.EventKey) *tcell.EventKey {
 // queue runs f on the application's goroutine and draws, and returns when f
 // is queued or ctx has ended.
 func (v *view) queue(f func()) { queueOf(v.ctx, v.app.QueueUpdateDraw, f) }
+
+// queueOnly is queue with no draw.
+func (v *view) queueOnly(f func()) { queueOf(v.ctx, v.app.QueueUpdate, f) }
 
 // poll reads the socket each v.every until ctx ends.
 func (v *view) poll(ctx context.Context) {
