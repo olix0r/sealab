@@ -406,6 +406,13 @@ func TestAnErrorKeepsItsCodeWhenWrapped(t *testing.T) {
 	}
 }
 
+func TestUnknownIsConnectsCodeWithStatus500(t *testing.T) {
+	var e *Error
+	if err := Errorf(Unknown, "lost"); !errors.As(err, &e) || e.Code != "unknown" || e.Status() != http.StatusInternalServerError {
+		t.Fatalf("error %v", err)
+	}
+}
+
 type nullOut struct {
 	Items []string       `json:"items" jsonschema:"Items."`
 	Code  *int           `json:"code,omitempty" jsonschema:"A code."`

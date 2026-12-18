@@ -22,14 +22,15 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
-// The error codes of docs/realm-contract.md, "Errors", and the two more that
-// the services of this repository use. They are Connect's codes.
+// The error codes of docs/realm-contract.md, "Errors". They are Connect's
+// codes.
 const (
 	InvalidArgument = "invalid_argument"
 	NotFound        = "not_found"
 	AlreadyExists   = "already_exists"
 	Internal        = "internal"
 	Unavailable     = "unavailable"
+	Unknown         = "unknown"
 )
 
 var statuses = map[string]int{
@@ -38,6 +39,7 @@ var statuses = map[string]int{
 	AlreadyExists:   http.StatusConflict,
 	Internal:        http.StatusInternalServerError,
 	Unavailable:     http.StatusServiceUnavailable,
+	Unknown:         http.StatusInternalServerError,
 }
 
 // Error is an error that a client sees as it is.

@@ -142,7 +142,7 @@ func TestRootExplainsTheRealmInOneRequest(t *testing.T) {
 		}
 	}
 	for _, s := range []string{"GET /", "GET /<service>", "POST /<service>/<endpoint>", `"code"`, `"message"`,
-		"invalid_argument", "not_found", "already_exists", "internal", "unavailable"} {
+		"invalid_argument", "not_found", "already_exists", "internal", "unavailable", "unknown"} {
 		if !strings.Contains(r.About, s) {
 			t.Errorf("about does not say %q:\n%s", s, r.About)
 		}

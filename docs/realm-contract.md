@@ -990,8 +990,12 @@ A client of such a service therefore sees errors in two formats on one socket: t
 | `already_exists` | 409 | The object that a call would make exists. |
 | `internal` | 500 | The service failed. |
 | `unavailable` | 503 | The call cannot be served now: the Linker cannot reach the service, or a bound or a restore holds it. A later call can succeed. |
+| `unknown` | 500 | The request may have reached the service's own server, and the call cannot tell whether the act happened: the server did not answer, did not answer in full, or answered with a status that does not say. Only a service gives it. A caller that sends the call again may do the act twice, unless the call has a key that makes the act happen once. |
 
-These five codes and their statuses are borrowed from the Connect protocol.
+A service uses `unknown` only for an endpoint that states it.
+In the mode `account` of the Bluesky service, only `Like` and `Reply` give it (`docs/reference/bluesky.md`, "The mode account"); every other endpoint of both modes keeps `unavailable` for the same causes.
+
+These six codes and their statuses are borrowed from the Connect protocol.
 A service in the convention uses no other code. A client treats a code that it does not know as `internal`.
 The contract borrows only this table from Connect. It does not claim that a Connect client can call a service.
 

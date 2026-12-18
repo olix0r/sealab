@@ -215,7 +215,7 @@ func errorOf(answer []byte) *apiError {
 	}
 	e := apiError{Code: *shape.Code, Message: *shape.Message}
 	switch e.Code {
-	case "invalid_argument", "not_found", "already_exists", "internal", "unavailable":
+	case "invalid_argument", "not_found", "already_exists", "internal", "unavailable", "unknown":
 	default:
 		e.Message = fmt.Sprintf("%s (code %q)", e.Message, e.Code)
 		e.Code = "internal"

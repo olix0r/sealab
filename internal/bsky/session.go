@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"sync"
 	"time"
@@ -90,26 +92,39 @@ func (s *Session) Account(ctx context.Context) (did, handle string, err error) {
 // request once more, and returns that answer whatever it is. A non-nil body
 // goes as JSON. Call returns the code unavailable only when the session has no
 // tokens, when the server does not answer, or when the answer is not in full;
-// a request that is not valid is internal.
+// a request that is not valid is internal. When the request may have reached
+// the server and the answer fails, the error is a sentError.
 func (s *Session) Call(ctx context.Context, method, nsid string, query url.Values, body []byte) (int, []byte, error) {
 	token, err := s.token(ctx)
 	if err != nil {
 		return 0, nil, err
 	}
-	status, ans, err := s.send(ctx, method, nsid, query, body, token)
+	status, ans, sent, err := s.send(ctx, method, nsid, query, body, token)
 	if err == nil && expired(status, ans) {
 		if token, err = s.renew(ctx, token); err != nil {
 			return 0, nil, err
 		}
-		status, ans, err = s.send(ctx, method, nsid, query, body, token)
+		status, ans, sent, err = s.send(ctx, method, nsid, query, body, token)
 	}
 	if err != nil {
 		stateErrorType(ctx, errUpstream)
+		var e *service.Error
+		if sent && errors.As(err, &e) {
+			err = sentError{e}
+		}
 	} else {
 		stateStatus(ctx, status)
 	}
 	return status, ans, err
 }
+
+// sentError is the error of a request that may have reached the server, and
+// whose answer failed. It unwraps to the unavailable of send, so that a caller
+// that does not tell the two apart sees that code.
+type sentError struct{ cause *service.Error }
+
+func (e sentError) Error() string { return e.cause.Error() }
+func (e sentError) Unwrap() error { return e.cause }
 
 // expired reports whether a status and a body are the server's refusal of an
 // access token as expired. This is a belief that nobody checked against a
@@ -142,7 +157,7 @@ func (s *Session) renew(ctx context.Context, stale string) (string, error) {
 		return s.access, nil
 	}
 	if s.refresh != "" {
-		status, body, err := s.send(ctx, http.MethodPost, "com.atproto.server.refreshSession", nil, nil, s.refresh)
+		status, body, _, err := s.send(ctx, http.MethodPost, "com.atproto.server.refreshSession", nil, nil, s.refresh)
 		var r struct{ AccessJwt, RefreshJwt string }
 		if err == nil && status == http.StatusOK && len(body) <= maxAnswer && json.Unmarshal(body, &r) == nil && r.AccessJwt != "" && r.RefreshJwt != "" {
 			s.access, s.refresh = r.AccessJwt, r.RefreshJwt
@@ -185,7 +200,7 @@ func (s *Session) signInOnce(ctx context.Context) error {
 	if err != nil {
 		return service.Errorf(service.Internal, "the sign-in request is not valid")
 	}
-	status, body, err := s.send(ctx, http.MethodPost, "com.atproto.server.createSession", nil, req, "")
+	status, body, _, err := s.send(ctx, http.MethodPost, "com.atproto.server.createSession", nil, req, "")
 	if err != nil {
 		s.log.Warn("the sign-in failed: the server did not answer")
 		stateErrorType(ctx, errUpstream)
@@ -212,8 +227,11 @@ func (s *Session) signInOnce(ctx context.Context) error {
 }
 
 // send makes one request and reads at most maxAnswer+1 bytes of the answer.
-// Its errors name no header and no body.
-func (s *Session) send(ctx context.Context, method, nsid string, query url.Values, body []byte, token string) (int, []byte, error) {
+// Its errors name no header and no body. sent is true when the session had a
+// connection to the server, so that the server may have got the request: a
+// refused connection leaves it false, and a time-out after the connection does
+// not.
+func (s *Session) send(ctx context.Context, method, nsid string, query url.Values, body []byte, token string) (status int, ans []byte, sent bool, err error) {
 	u := *s.origin
 	u.Path = "/xrpc/" + nsid
 	u.RawQuery = query.Encode()
@@ -221,9 +239,10 @@ func (s *Session) send(ctx context.Context, method, nsid string, query url.Value
 	if body != nil {
 		rd = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u.String(), rd)
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { sent = true }}
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), method, u.String(), rd)
 	if err != nil {
-		return 0, nil, service.Errorf(service.Internal, "the request is not valid")
+		return 0, nil, false, service.Errorf(service.Internal, "the request is not valid")
 	}
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
@@ -234,12 +253,12 @@ func (s *Session) send(ctx context.Context, method, nsid string, query url.Value
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return 0, nil, service.Errorf(service.Unavailable, "the server did not answer")
+		return 0, nil, sent, service.Errorf(service.Unavailable, "the server did not answer")
 	}
 	defer resp.Body.Close()
-	ans, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
+	ans, err = io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil {
-		return 0, nil, service.Errorf(service.Unavailable, "the server did not answer in full")
+		return 0, nil, true, service.Errorf(service.Unavailable, "the server did not answer in full")
 	}
-	return resp.StatusCode, ans, nil
+	return resp.StatusCode, ans, true, nil
 }

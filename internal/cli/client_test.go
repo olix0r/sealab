@@ -499,6 +499,14 @@ func TestErrorAnswer(t *testing.T) {
 	if code != 1 || errb != "sealab: invalid_argument: bad body\n" {
 		t.Errorf("exit %d, stderr %q", code, errb)
 	}
+	sock = unixListen(t, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		w.WriteHeader(500)
+		io.WriteString(w, `{"code":"unknown","message":"may exist"}`)
+	}))
+	code, _, errb = runAt(sock, "service", "call", "x.Y/Z", "{}")
+	if code != 1 || errb != "sealab: unknown: may exist\n" {
+		t.Errorf("exit %d, stderr %q", code, errb)
+	}
 	// An unknown code is internal.
 	sock = unixListen(t, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		w.WriteHeader(418)

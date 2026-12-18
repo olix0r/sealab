@@ -252,7 +252,7 @@ func TestTheServersRefusalsMapToCodes(t *testing.T) {
 		in     string
 	}{
 		{"400", 400, `{"error":"InvalidRecord","message":"bad"}`, "invalid_argument", `InvalidRecord`},
-		{"500", 500, `{}`, "unavailable", "500"},
+		{"500", 500, `{}`, "unknown", "500"},
 		{"no cid", 200, `{"uri":"at://x"}`, "internal", "cid"},
 		{"no uri", 200, `{"cid":"c"}`, "internal", "uri"},
 		{"array", 200, `[1]`, "internal", "object"},

@@ -55,7 +55,7 @@ _current = contextvars.ContextVar("sealab_unit", default=None)
 
 # The codes of docs/realm-contract.md, "Errors". A client reads any other as
 # internal.
-_CODES = ("invalid_argument", "not_found", "already_exists", "internal", "unavailable")
+_CODES = ("invalid_argument", "not_found", "already_exists", "internal", "unavailable", "unknown")
 
 
 class Error(Exception):

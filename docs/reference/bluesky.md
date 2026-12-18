@@ -10,7 +10,7 @@ A call of either mode states at most two facts in the trailer `Sealab-Facts`, fo
 `upstream.status_code` is the status that the server gave.
 A call states it when the server answers the request that decides the call.
 A sign-in that succeeds states no status, so the first call of `Account` states no fact.
-`error.type` names the cause of an `unavailable`, and it has one of three words.
+`error.type` names the cause of an `unavailable`, or of an `unknown` of `Like` or `Reply`, and it has one of three words.
 `bound` means that the bound of an act in an hour refuses the call, or that the bound of calls of `Changes` at once does.
 `sign-in` means that the session has no sign-in: the key file cannot serve, the server refuses the sign-in or answers it without a member, or the session waits after a sign-in that failed.
 `upstream` means that the server does not answer, or answers with a status that the call cannot use, or that the service waits because Bluesky asked it to.
@@ -229,8 +229,8 @@ Two points are beliefs that nobody checked against a real server:
 
 | Endpoint | Body | Record |
 | --- | --- | --- |
-| `Like` | `uri`, `cid` | `app.bsky.feed.like` with `subject` (`uri`, `cid`) and `createdAt` |
-| `Reply` | `root` and `parent`, each with `uri` and `cid`; `text` | `app.bsky.feed.post` with `text`, `reply` (`root` and `parent`) and `createdAt`; no facet, embed, label or language |
+| `Like` | `uri`, `cid`; `key` (optional) | `app.bsky.feed.like` with `subject` (`uri`, `cid`) and `createdAt` |
+| `Reply` | `root` and `parent`, each with `uri` and `cid`; `text`; `key` (optional) | `app.bsky.feed.post` with `text`, `reply` (`root` and `parent`) and `createdAt`; no facet, embed, label or language |
 
 The service builds each record from Go structs with fixed fields.
 A body allows no member other than those above, at any depth, and an unknown member is `invalid_argument`.
@@ -244,11 +244,43 @@ The service counts no graphemes.
 Anything else is `invalid_argument` with a message that names the member, and the service sends nothing.
 
 The answer of status 200 is `{"uri": …, "cid": …}` of the new record, and nothing else of the server's answer.
+
+A caller that sends a call again after a lost answer may make two records.
+The member `key` makes a retry safe.
+The caller picks a key of the form `tid`, which is 13 characters of base32 in lower case (`tidForm` in `act.go`, the form of the key of a post in `postURI`), stores it, and sends the same key on each try of one act.
+With `key`, the `createRecord` carries `rkey` equal to the key.
+Without `key`, the server picks the key, and the service never reads a record.
+A `key` that does not match the form, also an empty one, is `invalid_argument`, and the service sends nothing and counts nothing.
+
+When a call with `key` gets status 400 from `createRecord`, the service sends one `GET` of `ORIGIN/xrpc/com.atproto.repo.getRecord` with `repo` (the `did` of the session), the act's collection and `rkey` equal to the key.
+The service compares the record with the act, and it does not compare `createdAt`:
+
+- For `Like`, the same act is the same `subject.uri` and `subject.cid`.
+- For `Reply`, the same act is the same `text`, `reply.root` and `reply.parent`.
+- When the record exists and is the same act, the call succeeds with the `uri` and the `cid` of that record, and the line `act` has `existing=true`.
+  A record that the server made before it lost its answer is the case of this rule, and a second call makes no second record.
+- When the record exists and is another act, the call is `already_exists`, and the message says that the key names another record.
+- When `getRecord` answers status 400, the call gives the refusal of `createRecord`, as a call without `key` does.
+- When `getRecord` does not answer, or answers with another status than 200 and 400, the call is `unavailable`, and the caller may send the same key again: the read changes nothing.
+- When the answer of `getRecord` has no `uri`, no `cid` or no `value`, the call is `internal`.
+
+The fact `upstream.status_code` of such a call is 400, the status of `createRecord`.
+
 The errors:
 
-- `invalid_argument` for a body or a value that does not fit, and when the server answers with status 400, with the `error` and the `message` of the server quoted;
-- `unavailable` when the bound of the act is reached, when the session has no sign-in, when the server answers with another status than 200 and 400, or when it does not answer;
-- `internal` when an answer of status 200 is above 1 MiB, is not one JSON object, or lacks a `uri` or a `cid`.
+- `invalid_argument` for a body or a value that does not fit, and when the server answers with status 400 and the key, if any, names no record, with the `error` and the `message` of the server quoted;
+- `already_exists` when the `key` names another record;
+- `unavailable` when nothing was sent: the bound of the act is reached, the session has no sign-in, or the server refuses the connection; and when the read of the key by `getRecord` gets no answer or another status than 200 and 400;
+- `unknown` when the record may exist: the server does not answer within 30 seconds after the connection is made, or does not answer in full, or answers with another status than 200 and 400;
+- `internal` when an answer of status 200 is above 1 MiB, is not one JSON object, or lacks a `uri` or a `cid`, and when the answer of `getRecord` lacks a `uri`, a `cid` or a `value`.
+
+`unknown` is Connect's code for an error whose effect is not known (`docs/realm-contract.md`, "Errors"), and its HTTP status is 500.
+`send` in `session.go` tells the two causes apart: a request is sent when the session has a connection to the server, so that a refused connection is `unavailable` and a time-out after the connection is `unknown`.
+A call whose sign-in or refresh fails is `unavailable`, because the record was not sent.
+Only `Like` and `Reply` give `unknown`.
+`Account`, `Notifications` and `Labeler` of this mode, and every endpoint of the mode `read`, keep `unavailable` for the same causes.
+A caller that holds `unknown` or `unavailable` for a call with `key` sends the same call again with the same `key`. A call without `key` that gets `unavailable` made no record, and the caller may send it again.
+A call without `key` that gets `unknown` may have made a record, and the service cannot say.
 
 Each act has its own bound: `--max-likes-per-hour` for `Like`, `--max-replies-per-hour` for `Reply` and `--max-labeler-per-hour` for `Labeler`.
 The service keeps, in memory, the times of the calls that passed the bound in the last hour, and it drops a time when it is an hour old.
@@ -259,17 +291,23 @@ So each call that may send a `createRecord` or a `putRecord` counts, whatever it
 A restart sets the counts to zero.
 
 Each call that reaches `Like`, `Reply` or `Labeler` writes one line `act` to the log with `realm` (the caller's realm), `trace_id` and `parent_span_id` (from the `traceparent` that the Linker sets, and absent when the call has no valid one), `act` (`like`, `reply` or `labeler`), `on` (the `uri` of the liked post, or of the `parent` of a reply, when it passed the check), and `record` (the new `uri`) or `error` (the code).
+A call of `Like` or `Reply` that succeeds with a record that the key named has `existing=true`.
 A call of `Labeler` has no `on`, and it has `values`, the count of `labelValues`.
 The line holds no text.
 A call whose body the service refuses before the body reaches `Like`, `Reply` or `Labeler`, such as a body with an unknown member, writes no line.
 No log line, error or answer holds the password or a token.
 
-Two points are beliefs that nobody checked against a real server:
+Four points are beliefs that nobody checked against a real server:
 
 - A `did:plc` identifier is 24 characters of base32 in lower case, and a record of `app.bsky.feed.post` has a key of the form `tid`, 13 such characters.
   The variable `postURI` in `act.go` holds this belief.
 - The server takes `createdAt` in the form `2006-01-02T15:04:05.000Z`.
   The constant `createdAtLayout` in `act.go` holds this belief.
+- The server answers `createRecord` with status 400 for an `rkey` that exists.
+  The function `create` in `act.go` holds this belief.
+  When the server answers another status, the call is `unknown`, and the retry is not safe.
+- The server takes an `rkey` of the form `tid` for `app.bsky.feed.like` and `app.bsky.feed.post`.
+  The constant `tidForm` in `act.go` holds this belief.
 
 A labeler needs the record `app.bsky.labeler.service` with the key `self` in its account's repository.
 Its `policies` declare the label values and the text that Bluesky shows for each.
@@ -293,7 +331,7 @@ It keeps each member of the old record other than `policies` and `$type` as raw 
 It sets `policies` to the body's and `$type` to `app.bsky.labeler.service`, and it sends one `POST` of `ORIGIN/xrpc/com.atproto.repo.putRecord` with the members `repo`, `collection`, `rkey` (`self`), `record` and `swapRecord`, which is the `cid` of the old record.
 When the server says that the record does not exist, the call writes a new record with `$type`, `createdAt` as in `Like`, and `policies`, and no `swapRecord`.
 The answer is `{"uri": …, "cid": …}` of the new record.
-The errors are those of `Like` and `Reply`, for the answers to both requests, and one more: an answer of status 200 to `getRecord` that has no `cid` or no object `value` is `internal`.
+The errors are those of `Like` and `Reply` for the answers to both requests, with `unavailable` in place of `unknown` and without `already_exists`, and one more: an answer of status 200 to `getRecord` that has no `cid` or no object `value` is `internal`.
 The bound counts a call after its input checks pass, and before any request.
 
 Two points are beliefs that nobody checked against a real server, and the repository holds neither lexicon `app.bsky.labeler.service` nor `com.atproto.label.defs`:

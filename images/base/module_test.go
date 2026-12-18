@@ -123,6 +123,10 @@ func TestErrorsInSealabsForm(t *testing.T) {
 	if got["code"] != "already_exists" || got["message"] != "m" || got["status"] != 409.0 || got["str"] != "already_exists: m" {
 		t.Errorf("got %v", got)
 	}
+	got = run(t, answer(500, `{"code":"unknown","message":"m"}`), "", fmt.Sprintf(tryCall, `call("a", "B", {})`))
+	if got["code"] != "unknown" || got["message"] != "m" || got["status"] != 500.0 {
+		t.Errorf("unknown: %v", got)
+	}
 	got = run(t, answer(418, `{"code":"teapot","message":"m"}`), "", fmt.Sprintf(tryCall, `call("a", "B", {})`))
 	if got["code"] != "internal" || got["message"] != `m (code "teapot")` || got["status"] != 418.0 {
 		t.Errorf("unknown code: %v", got)

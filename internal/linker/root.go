@@ -30,7 +30,8 @@ const about = `This socket serves one realm: a list of services, which its maker
 	`not_found (404), the realm holds no such service, or the service has no such endpoint or object; ` +
 	`already_exists (409), the object that the call would make exists; ` +
 	`internal (500), the service failed; ` +
-	`unavailable (503), the service cannot be reached now. ` +
+	`unavailable (503), the service cannot be reached now; ` +
+	`unknown (500), a call of a service may have had its effect, and the service cannot tell. ` +
 	`A service that this realm does not hold answers not_found, exactly as one that does not exist. ` +
 	`An entry of "services" that has an "error" in place of a description is a service that the realm holds whose description could not be read. Ask GET / again later. ` +
 	`"volumes", apart from the services, holds the realm's volumes: each a directory on the host's disk that the realm has under "name", and that each task of the realm has at "path", which is /vol/NAME, read-write, or read-only when "mode" is ro. On the host's socket, it holds each source of a volume that the host offers. ` +

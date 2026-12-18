@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -20,7 +21,16 @@ import (
 // that nobody checked against a real server: a did:plc identifier is 24
 // characters of base32 in lower case, and the lexicon of app.bsky.feed.post
 // gives each record a key of the form tid, which is 13 such characters.
-var postURI = regexp.MustCompile(`^at://` + didForm + `/app\.bsky\.feed\.post/[a-z2-7]{13}$`)
+var postURI = regexp.MustCompile(`^at://` + didForm + `/app\.bsky\.feed\.post/` + tidForm + `$`)
+
+// tidForm is the form of a record key that a call may name, without anchors.
+// This is a belief that nobody checked against a real server: createRecord
+// takes a key of the form tid, 13 characters of base32 in lower case, for
+// app.bsky.feed.like and app.bsky.feed.post.
+const tidForm = `[a-z2-7]{13}`
+
+// keyForm is the form of the member key of Like and Reply.
+var keyForm = regexp.MustCompile(`^` + tidForm + `$`)
 
 // didForm is the form of a DID that a call may name, without anchors. This is
 // a belief that nobody checked against a real server, as for postURI. A
@@ -46,12 +56,14 @@ type postRef struct {
 
 type likeInput struct {
 	postRef
+	Key *string `json:"key,omitempty" jsonschema:"The record key, 13 characters of base32 in lower case. The caller picks it and sends the same key on each try of one act: when the record of the key exists and is the same act, the call succeeds with that record. Absent: the server picks the key, and a second call makes a second record."`
 }
 
 type replyInput struct {
 	Root   postRef `json:"root" jsonschema:"The post that starts the thread."`
 	Parent postRef `json:"parent" jsonschema:"The post that the reply answers."`
 	Text   string  `json:"text" jsonschema:"The text of the reply: valid UTF-8 without U+FFFD, from 1 to 3000 bytes."`
+	Key    *string `json:"key,omitempty" jsonschema:"The record key, 13 characters of base32 in lower case. The caller picks it and sends the same key on each try of one act: when the record of the key exists and is the same act, the call succeeds with that record. Absent: the server picks the key, and a second call makes a second record."`
 }
 
 type createdAnswer struct {
@@ -87,6 +99,7 @@ type replyRecord struct {
 type createRecord struct {
 	Repo       string `json:"repo"`
 	Collection string `json:"collection"`
+	RKey       string `json:"rkey,omitempty"`
 	Record     any    `json:"record"`
 }
 
@@ -103,16 +116,18 @@ type actor struct {
 // endpoints returns the endpoints Like, Reply and Labeler.
 func (a *actor) endpoints() []service.Endpoint {
 	const failures = " Errors: invalid_argument for a body that does not fit the input, for a value of the form above that it does not have, or when the server refuses the record with status 400; unavailable when the service's bound in an hour is reached, when the session has no sign-in, because the key file cannot serve or the server refuses the sign-in, when the server answers with a status other than 200 and 400, or when it refuses the connection or does not answer within 30 seconds; internal when an answer of status 200 is above 1 MiB, is not one JSON object, or has no uri or no cid."
+	const actFailures = " Errors: invalid_argument for a body that does not fit the input, for a value of the form above that it does not have, or when the server refuses the record with status 400 and the key names no record; already_exists when the key names another record; unavailable when the service's bound in an hour is reached, when the session has no sign-in, because the key file cannot serve or the server refuses the sign-in, or when the server refuses the connection, and nothing was sent; and, with key, when the read of the record of the key gets no answer or a status other than 200 and 400, and the caller may then send the same key again; unknown when the record may exist: the server does not answer within 30 seconds or not in full, or answers with a status other than 200 and 400, and the caller then sends the same key again; internal when an answer of status 200 is above 1 MiB, is not one JSON object, or has no uri or no cid, or when the answer of the read of the key has no uri, no cid or no value."
+	const key = " With the member key, the service sends the key as the rkey of the record. When the server refuses the record with status 400, the service reads the record of the key: when it is the same act (for Like the same uri and cid, for Reply the same text, root and parent), the call succeeds with the uri and the cid of that record, and createdAt is not compared."
 	const answer = " The answer holds the uri and the cid of the new record, and nothing else of the server's answer."
 	return []service.Endpoint{
 		{
 			Name:        "Like",
-			Description: "Likes one post with the record app.bsky.feed.like. The uri must have the form at://did:plc:IDENTIFIER/app.bsky.feed.post/KEY, where IDENTIFIER is 24 characters of base32 in lower case (or did:web:HOST) and KEY is 13 such characters; the cid is one or more ASCII letters and digits." + answer + " The service refuses the call when it has made the bound of likes in the last hour, and it counts each call that may send a record, whatever its end." + failures,
+			Description: "Likes one post with the record app.bsky.feed.like. The uri must have the form at://did:plc:IDENTIFIER/app.bsky.feed.post/KEY, where IDENTIFIER is 24 characters of base32 in lower case (or did:web:HOST) and KEY is 13 such characters; the cid is one or more ASCII letters and digits." + key + answer + " The service refuses the call when it has made the bound of likes in the last hour, and it counts each call that may send a record, whatever its end." + actFailures,
 			Call:        service.Typed(a.like),
 		},
 		{
 			Name:        "Reply",
-			Description: "Replies to one post with the record app.bsky.feed.post, which holds the text, the root and the parent, and no facet, embed, label or language. Each uri must have the form at://did:plc:IDENTIFIER/app.bsky.feed.post/KEY, where IDENTIFIER is 24 characters of base32 in lower case (or did:web:HOST) and KEY is 13 such characters; each cid is one or more ASCII letters and digits. The text must be valid UTF-8 without U+FFFD, from 1 to 3000 bytes." + answer + " The service refuses the call when it has made the bound of replies in the last hour, and it counts each call that may send a record, whatever its end." + failures,
+			Description: "Replies to one post with the record app.bsky.feed.post, which holds the text, the root and the parent, and no facet, embed, label or language. Each uri must have the form at://did:plc:IDENTIFIER/app.bsky.feed.post/KEY, where IDENTIFIER is 24 characters of base32 in lower case (or did:web:HOST) and KEY is 13 such characters; each cid is one or more ASCII letters and digits. The text must be valid UTF-8 without U+FFFD, from 1 to 3000 bytes." + key + answer + " The service refuses the call when it has made the bound of replies in the last hour, and it counts each call that may send a record, whatever its end." + actFailures,
 			Call:        service.Typed(a.reply),
 		},
 		{
@@ -125,24 +140,34 @@ func (a *actor) endpoints() []service.Endpoint {
 
 func (a *actor) like(ctx context.Context, in likeInput) (out createdAnswer, err error) {
 	var on string
-	defer func() { a.record(ctx, "like", on, out, err) }()
+	var found bool
+	defer func() { a.record(ctx, "like", on, out, err, existing(found)...) }()
 	if postURI.MatchString(in.URI) {
 		on = in.URI
 	}
 	if err := checkRef("", in.postRef); err != nil {
 		return out, err
 	}
+	key, err := checkKey(in.Key)
+	if err != nil {
+		return out, err
+	}
 	if err := a.admit(ctx, &a.likes, a.c.MaxLikesPerHour, "like", "likes"); err != nil {
 		return out, err
 	}
-	return a.create(ctx, "app.bsky.feed.like", func(now string) any {
+	out, found, err = a.create(ctx, "app.bsky.feed.like", key, func(now string) any {
 		return likeRecord{Type: "app.bsky.feed.like", Subject: refRecord(in.postRef), CreatedAt: now}
+	}, func(raw []byte) bool {
+		var r likeRecord
+		return json.Unmarshal(raw, &r) == nil && r.Subject == refRecord(in.postRef)
 	})
+	return out, err
 }
 
 func (a *actor) reply(ctx context.Context, in replyInput) (out createdAnswer, err error) {
 	var on string
-	defer func() { a.record(ctx, "reply", on, out, err) }()
+	var found bool
+	defer func() { a.record(ctx, "reply", on, out, err, existing(found)...) }()
 	if postURI.MatchString(in.Parent.URI) {
 		on = in.Parent.URI
 	}
@@ -155,17 +180,42 @@ func (a *actor) reply(ctx context.Context, in replyInput) (out createdAnswer, er
 	if err := checkText(in.Text); err != nil {
 		return out, err
 	}
+	key, err := checkKey(in.Key)
+	if err != nil {
+		return out, err
+	}
 	if err := a.admit(ctx, &a.replies, a.c.MaxRepliesPerHour, "reply", "replies"); err != nil {
 		return out, err
 	}
-	return a.create(ctx, "app.bsky.feed.post", func(now string) any {
-		return replyRecord{
-			Type:      "app.bsky.feed.post",
-			Text:      in.Text,
-			Reply:     replyRef{Root: refRecord(in.Root), Parent: refRecord(in.Parent)},
-			CreatedAt: now,
-		}
+	want := replyRecord{Text: in.Text, Reply: replyRef{Root: refRecord(in.Root), Parent: refRecord(in.Parent)}}
+	out, found, err = a.create(ctx, "app.bsky.feed.post", key, func(now string) any {
+		want.Type, want.CreatedAt = "app.bsky.feed.post", now
+		return want
+	}, func(raw []byte) bool {
+		var r replyRecord
+		return json.Unmarshal(raw, &r) == nil && r.Text == want.Text && r.Reply == want.Reply
 	})
+	return out, err
+}
+
+// checkKey returns the key of a call, or "" for a call without one.
+func checkKey(k *string) (string, error) {
+	if k == nil {
+		return "", nil
+	}
+	if !keyForm.MatchString(*k) {
+		return "", service.Errorf(service.InvalidArgument, "key is %q, and it must be 13 characters of base32 in lower case", *k)
+	}
+	return *k, nil
+}
+
+// existing is the extra attribute of the line act for a call that found its
+// record already made.
+func existing(found bool) []any {
+	if !found {
+		return nil
+	}
+	return []any{slog.Bool("existing", true)}
 }
 
 func checkRef(prefix string, r postRef) error {
@@ -218,21 +268,76 @@ func (a *actor) admit(ctx context.Context, times *[]time.Time, bound int, one, m
 	return nil
 }
 
-// create sends the record to the server and reads its answer.
-func (a *actor) create(ctx context.Context, collection string, record func(now string) any) (createdAnswer, error) {
+// create sends the record to the server and reads its answer. With a key, it
+// sends the key as the rkey, and a status 400 sends it to found, which reads
+// the record of the key. same tells whether the record that found reads is the
+// act of the call. existed is true when the answer is that record.
+//
+// A request that may have reached the server and has no usable answer is
+// unknown here, and unavailable only where nothing was sent. Labeler does not
+// call create, and keeps unavailable.
+func (a *actor) create(ctx context.Context, collection, key string, record func(now string) any, same func(raw []byte) bool) (out createdAnswer, existed bool, err error) {
 	did, _, err := a.c.Session.Account(ctx)
 	if err != nil {
-		return createdAnswer{}, err
+		return out, false, err
 	}
-	body, err := json.Marshal(createRecord{Repo: did, Collection: collection, Record: record(time.Now().UTC().Format(createdAtLayout))})
+	body, err := json.Marshal(createRecord{Repo: did, Collection: collection, RKey: key, Record: record(time.Now().UTC().Format(createdAtLayout))})
 	if err != nil {
-		return createdAnswer{}, service.Errorf(service.Internal, "the service cannot encode the record")
+		return out, false, service.Errorf(service.Internal, "the service cannot encode the record")
 	}
 	status, ans, err := a.c.Session.Call(ctx, http.MethodPost, "com.atproto.repo.createRecord", nil, body)
-	if err != nil {
-		return createdAnswer{}, err
+	var sent sentError
+	switch {
+	case errors.As(err, &sent):
+		return out, false, service.Errorf(service.Unknown, "%s, and the server may have made the record", sent.cause.Message)
+	case err != nil:
+		return out, false, err
+	case status == http.StatusBadRequest && key != "":
+		return a.found(ctx, did, collection, key, same, ans)
+	case status != http.StatusOK && status != http.StatusBadRequest:
+		stateErrorType(ctx, errUpstream)
+		return out, false, service.Errorf(service.Unknown, "the server answered with the status %d, and it may have made the record", status)
 	}
-	return createdOf(ctx, status, ans)
+	out, err = createdOf(ctx, status, ans)
+	return out, false, err
+}
+
+// found reads the record of a key after the server refused createRecord with
+// status 400, and refused is the body of that refusal. A record that same accepts is the
+// call's success, and another record is already_exists. A status 400 of the
+// read means that the server has no record to give, and the call gives the
+// refusal of createRecord. The read sends no record, so a failure of it is
+// unavailable, and the caller may send the same key again.
+func (a *actor) found(ctx context.Context, did, collection, key string, same func(raw []byte) bool, refused []byte) (out createdAnswer, existed bool, err error) {
+	q := url.Values{"repo": {did}, "collection": {collection}, "rkey": {key}}
+	status, ans, err := a.c.Session.Call(ctx, http.MethodGet, "com.atproto.repo.getRecord", q, nil)
+	var sent sentError
+	if errors.As(err, &sent) {
+		return out, false, sent.cause
+	}
+	switch {
+	case err != nil:
+		return out, false, err
+	case status == http.StatusBadRequest:
+		_, err = createdOf(ctx, http.StatusBadRequest, refused)
+		return out, false, err
+	case status != http.StatusOK:
+		stateErrorType(ctx, errUpstream)
+		return out, false, service.Errorf(service.Unavailable, "the server answered the read of the key with the status %d", status)
+	case len(ans) > maxAnswer:
+		return out, false, service.Errorf(service.Internal, "the server's answer is above 1 MiB")
+	}
+	var r struct {
+		createdAnswer
+		Value json.RawMessage `json:"value"`
+	}
+	if json.Unmarshal(ans, &r) != nil || r.URI == "" || r.CID == "" || r.Value == nil {
+		return out, false, service.Errorf(service.Internal, "the server's answer has no uri, no cid or no value")
+	}
+	if !same(r.Value) {
+		return out, false, service.Errorf(service.AlreadyExists, "the key %q names another record", key)
+	}
+	return r.createdAnswer, true, nil
 }
 
 // createdOf maps the server's answer to createRecord. It differs from
