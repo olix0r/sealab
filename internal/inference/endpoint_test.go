@@ -153,7 +153,7 @@ func TestALocalEndpointAnswersWithNoCallToTheProvider(t *testing.T) {
 func exchangeProvider(exchanged *[]http.Header) Provider {
 	p := testProvider()
 	p.SetCredential = nil
-	p.Exchange = func(_ context.Context, _ Do, h http.Header, _ []byte, rejected http.Header) *Refusal {
+	p.Exchange = func(_ context.Context, _ Do, _ string, h http.Header, _ []byte, rejected http.Header) *Refusal {
 		*exchanged = append(*exchanged, rejected)
 		h.Set("Authorization", "Bearer t"+strconv.Itoa(len(*exchanged)))
 		return nil
@@ -204,7 +204,7 @@ func TestARefusalWithAnAnswerGivesTheCallTheProvidersAnswer(t *testing.T) {
 	in, up := serve(t, ok)
 	p := testProvider()
 	p.SetCredential = nil
-	p.Exchange = func(context.Context, Do, http.Header, []byte, http.Header) *Refusal {
+	p.Exchange = func(context.Context, Do, string, http.Header, []byte, http.Header) *Refusal {
 		return &Refusal{Record: "r", Answer: &Reply{Status: 429, Header: http.Header{"Retry-After": {"7"}}, Body: []byte(`{"e":1}`)}}
 	}
 	w := callOf(t, p, up, "/main.test/Call", "{}", nil)
@@ -224,7 +224,7 @@ func TestExchangeCallsTheProviderWithDo(t *testing.T) {
 	})
 	p := testProvider()
 	p.SetCredential = nil
-	p.Exchange = func(ctx context.Context, do Do, h http.Header, key []byte, _ http.Header) *Refusal {
+	p.Exchange = func(ctx context.Context, do Do, _ string, h http.Header, key []byte, _ http.Header) *Refusal {
 		req, _ := http.NewRequestWithContext(ctx, "POST", "/token", strings.NewReader("{}"))
 		req.URL.Path = "/token"
 		req.Header = http.Header{"X-Key": {string(key)}}

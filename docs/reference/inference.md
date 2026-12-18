@@ -578,7 +578,7 @@ The tests run against a stand-in of the provider, built from the SDK `tinker` 0.
   The key file follows "The key file".
 - The service states `thinkingmachines.dev/tinker/v1`, the constant `tinker.Protocol` in `internal/inference/tinker`.
   It has one endpoint for each call that a training, a sampling and an evaluation make, below `https://tinker.thinkingmachines.dev/services/tinker-prod/api/v1/`:
-  `ClientConfig`, `ClientDynamicConfig`, `CreateSession`, `SessionHeartbeat`, `Telemetry`, `CreateModel`, `LoadWeights`, `ForwardBackward`, `OptimStep`, `SaveWeights`, `SaveWeightsForSampler`, `CreateSamplingSession`, `JoinSamplingSession`, `Asample`, `RetrieveFuture`, `RetrieveFutures` and `CancelFuture` are `POST` to the path of the same name in snake case, such as `POST .../create_model`.
+  `ClientConfig`, `ClientDynamicConfig`, `CreateSession`, `SessionHeartbeat`, `Telemetry`, `CreateModel`, `GetInfo`, `LoadWeights`, `ForwardBackward`, `OptimStep`, `SaveWeights`, `SaveWeightsForSampler`, `CreateSamplingSession`, `JoinSamplingSession`, `Asample`, `RetrieveFuture`, `RetrieveFutures` and `CancelFuture` are `POST` to the path of the same name in snake case, such as `POST .../create_model`.
   `GetServerCapabilities` is `GET .../get_server_capabilities`.
   `Samplers` is `GET .../samplers/ID`, and the call carries the ID in the query, `Samplers?id=ID`, because every call reaches the service as a `POST` with no part of the path after the endpoint's name.
   The service checks the ID: at most 256 bytes of letters, digits and `-`, `_`, `:` and `.`, the first a letter or a digit.
@@ -604,11 +604,13 @@ The credential:
   The SDK reads the payload and does not check the signature, takes the JWT, renews it at half of its life and sends it in `X-API-Key`.
   The provider would refuse that JWT, and the service removes it from every call.
 - The service sets its own credential.
-  At the first call it sends `POST .../auth/token` with the body `{}` and the key in `X-API-Key`, and keeps the JWT of the answer in memory, never in a file.
+  At the first call other than `ClientConfig` it sends `POST .../auth/token` with the body `{}` and the key in `X-API-Key`, and keeps the JWT of the answer in memory, never in a file.
   It sends that JWT in `X-API-Key` and renews it when half of its life has passed (`exp - iat` of its payload) or when 60 seconds or less remain, and when the key file holds another key.
   Calls at once wait for one renewal, which ends within 30 seconds: a request for a JWT that has no answer by then is 502.
   A JWT whose payload has no `iat` and no `exp` is refused with 502.
-  Nobody knows whether the provider takes the key itself in `X-API-Key`, so the service does not rely on it: it sends the key to `auth/token` only.
+  `ClientConfig` gets the key itself in `X-API-Key`, and no JWT, as the SDK sends it.
+  The SDK calls `client/config` before it asks for a JWT, and the provider answers a JWT there with 401 and `{"detail":"Unable to validate credential"}`.
+  Every other call gets the JWT.
 - When the provider answers 401 with `error="invalid_token"` in `WWW-Authenticate`, the service drops that JWT, gets a new one and sends the call once more, with the same body.
   It keeps a body of at most 8 MiB for that.
   For a larger body, or a body that the provider answered before it ended, the service passes the 401, and the SDK then asks `AuthToken` again and sends the call once more itself.
@@ -635,7 +637,14 @@ The form of the service's own errors is `{"detail":"..."}`: the provider's docum
 The statuses are those of the table of failures at the start of this chapter.
 The record takes the request id from `X-Request-Id`, which is also a guess.
 
-What nobody has seen: a call to the real provider, whether `auth/token` takes the JWT of a task or the key alone, the life of its JWT, its `WWW-Authenticate` for a refused JWT, its limits, the form of its errors, the headers of its answers, and whether the SDK takes the service's JWT and the answers of `ClientConfig` as the stand-in's.
+Seen with the real provider on 2026-12-18, with the SDK 0.43.0 in a task through the kind `tinker`: a sampling from a base model, a training of a LoRA of rank 8 for 12 steps, a save of its weights for a sampler and a sampling from them.
+The run made 99 calls: 70 answered 200, 27 answered 202 and 2 answered 408, the long polls of `RetrieveFuture`.
+`auth/token` takes the key and answers `{"jwt":"..."}`.
+The SDK takes the service's own JWT, and the provider takes the service's JWT on every call but `client/config`.
+The provider answers a refused credential with 401 and `{"detail":"Unable to validate credential"}`.
+The SDK's HTTP client needs the system's CA certificates in the image, also for the loopback address of the kind.
+
+What nobody has seen: the life of the provider's JWT, its `WWW-Authenticate` for a JWT that has run out, its limits, and the headers of its answers.
 
 To install it, build the binary and the image (see `docs/reference/install.md`, "The other services"), then print the unit and start it:
 

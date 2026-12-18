@@ -55,6 +55,7 @@ const (
 	SessionHeartbeat      = "SessionHeartbeat"
 	Telemetry             = "Telemetry"
 	CreateModel           = "CreateModel"
+	GetInfo               = "GetInfo"
 	LoadWeights           = "LoadWeights"
 	ForwardBackward       = "ForwardBackward"
 	OptimStep             = "OptimStep"
@@ -85,6 +86,7 @@ var calls = []call{
 	{name: SessionHeartbeat, path: "session_heartbeat", prose: "Keeps a session open. The SDK sends it every 10 seconds."},
 	{name: Telemetry, path: "telemetry", prose: "The SDK's report of its own events to the provider."},
 	{name: CreateModel, path: "create_model", prose: "Creates a model to train."},
+	{name: GetInfo, path: "get_info", prose: "Reads the facts of a model, such as its base model and its LoRA rank. The SDK calls it when it creates a training client."},
 	{name: LoadWeights, path: "load_weights", prose: "Loads weights into a model."},
 	{name: ForwardBackward, path: "forward_backward", prose: "Runs a forward and a backward pass. The body can be protobuf, with or without Content-Encoding zstd."},
 	{name: OptimStep, path: "optim_step", prose: "Steps the optimizer."},
@@ -112,7 +114,7 @@ const authTokenProse = "Answers {\"jwt\":\"...\"} with no call to the provider. 
 const callProse = "Passes one call to the provider's %s %s%s, below the base address that the provider documents, with the body as it arrives. " +
 	"The body and the answer are those of the Tinker API, in JSON or protobuf, and in no format of sealab's. " +
 	"The provider's status, its headers and its body pass, error bodies too, and the service asks the provider for no encoding of the answer, so that an encoded answer arrives as the provider sent it. " +
-	"The service gets a JWT from the provider's auth/token with its key, and sends it as X-API-Key. When the provider answers 401 with error=\"invalid_token\", the service gets a new JWT and sends the call once more, if it still holds the whole body, which it does up to 8 MiB. " +
+	"The service gets a JWT from the provider's auth/token with its key, and sends it as X-API-Key; ClientConfig gets the key itself, as the SDK sends it. When the provider answers 401 with error=\"invalid_token\", the service gets a new JWT and sends the call once more, if it still holds the whole body, which it does up to 8 MiB. " +
 	"When the provider's auth/token answers with a status of 400 or above, the call gets that answer. The service counts no tokens. " +
 	"A failure inside the relay has the form {\"detail\":\"...\"}, which the provider's documents do not give: 429, with retry-after: 1, when the service or the caller's realm has as many calls at once as its bound allows, " +
 	"500 when the service cannot read its key, 502 when it cannot reach the provider or the provider redirects, 504 when an answer does not begin within 11 minutes, and 400 when the body of the call breaks off. %s"
@@ -202,7 +204,15 @@ func (x *exchanger) fresh(key string) bool {
 // exchange sets the JWT for key in header. It gets a new JWT when it holds none
 // that is fresh, and when rejected carries the JWT in hand, which the provider
 // has refused.
-func (x *exchanger) exchange(ctx context.Context, do inference.Do, header http.Header, key []byte, rejected http.Header) *inference.Refusal {
+//
+// ClientConfig gets the key itself, as the SDK sends it: the SDK calls
+// client/config before it asks for a JWT, and the provider answers a JWT there
+// with 401.
+func (x *exchanger) exchange(ctx context.Context, do inference.Do, endpoint string, header http.Header, key []byte, rejected http.Header) *inference.Refusal {
+	if endpoint == ClientConfig {
+		header.Set(apiKey, string(key))
+		return nil
+	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if rejected != nil && rejected.Get(apiKey) == x.jwt {

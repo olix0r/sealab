@@ -116,10 +116,12 @@ type Provider struct {
 	// Exchange is the rule of a provider whose credential is not the key
 	// itself but what the provider gives for the key. It does what
 	// SetCredential does, and may call the provider with do, which sends
-	// a request to the route of the call. rejected is the header that the
-	// provider refused on the previous try of this call, and nil on the
-	// first. A provider has Exchange or SetCredential, not both.
-	Exchange func(ctx context.Context, do Do, header http.Header, key []byte, rejected http.Header) *Refusal
+	// a request to the route of the call. endpoint is the Name of the
+	// call's Endpoint, for a provider that wants another credential on some
+	// calls. rejected is the header that the provider refused on the
+	// previous try of this call, and nil on the first. A provider has
+	// Exchange or SetCredential, not both.
+	Exchange func(ctx context.Context, do Do, endpoint string, header http.Header, key []byte, rejected http.Header) *Refusal
 	// Stale reports whether an answer says that the credential that
 	// Exchange set has run out. The service then calls Exchange again with
 	// the header that the provider refused, and sends the call once more, if
@@ -777,7 +779,7 @@ func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 	if s.provider.Exchange != nil {
-		refused = s.provider.Exchange(ctx, s.do(to), header, key, nil)
+		refused = s.provider.Exchange(ctx, s.do(to), e.Name, header, key, nil)
 	}
 	if refuse(refused) {
 		return
@@ -817,7 +819,7 @@ func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 			conn.Store(nil)
 			informational.Store(0)
 			fresh := outboundHeader(r.Header)
-			if refuse(s.provider.Exchange(ctx, s.do(to), fresh, key, header)) {
+			if refuse(s.provider.Exchange(ctx, s.do(to), e.Name, fresh, key, header)) {
 				return
 			}
 			if up = again; up != nil {
@@ -830,7 +832,7 @@ func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 			// provider must not meet it on the next call. The result is
 			// the provider's rule's own business, and the caller gets the
 			// answer that it has.
-			s.provider.Exchange(ctx, s.do(to), outboundHeader(r.Header), key, header)
+			s.provider.Exchange(ctx, s.do(to), e.Name, outboundHeader(r.Header), key, header)
 		}
 	}
 	if err != nil {

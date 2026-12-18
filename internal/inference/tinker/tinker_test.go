@@ -183,6 +183,7 @@ func TestEachCallReachesItsPathWithItsMethod(t *testing.T) {
 		CreateSamplingSession: "POST create_sampling_session", JoinSamplingSession: "POST join_sampling_session",
 		Asample: "POST asample", RetrieveFuture: "POST retrieve_future", RetrieveFutures: "POST retrieve_futures",
 		CancelFuture: "POST cancel_future", GetServerCapabilities: "GET get_server_capabilities",
+		GetInfo: "POST get_info",
 	}
 	for name, w := range want {
 		in := startService(t, &provider{})
@@ -203,7 +204,7 @@ func TestEachCallReachesItsPathWithItsMethod(t *testing.T) {
 func TestTheServiceHasTheseEndpointsAndNoOther(t *testing.T) {
 	in := startService(t, &provider{})
 	d := servicetest.Check(t, in.h, "main.tinker")
-	if len(d.Endpoints) != 20 || d.Protocol != Protocol {
+	if len(d.Endpoints) != 21 || d.Protocol != Protocol {
 		t.Fatalf("the service has %d endpoints and protocol %q", len(d.Endpoints), d.Protocol)
 	}
 	for _, e := range []string{"Billing", "Admin", "Checkpoints", "Sessions", "Weights", "Checkpoint", "ListSessions"} {
@@ -281,8 +282,25 @@ func TestTheProviderGetsTheServicesJWTAndNoCredentialOfTheCaller(t *testing.T) {
 	}
 	for _, c := range calls[1:] {
 		if bytes.Contains([]byte(fmt.Sprint(c.header)), []byte(testKey)) {
-			t.Error("a call to the provider other than auth/token carries the key")
+			t.Error("a call to the provider other than auth/token and client/config carries the key")
 		}
+	}
+}
+
+// The SDK calls client/config with its key, before it asks for a JWT, and the
+// provider refuses a JWT there with 401.
+func TestClientConfigCarriesTheKeyAndGetsNoJWT(t *testing.T) {
+	in := startService(t, &provider{})
+	h := http.Header{"X-Api-Key": {"tml-placeholder-of-the-task"}}
+	if w := in.call(ClientConfig, "", []byte(`{"sdk_version":"0.43.0"}`), h); w.Code != 200 {
+		t.Fatalf("answer %d", w.Code)
+	}
+	calls := in.p.calls
+	if len(calls) != 1 || calls[0].uri != Base+"client/config" {
+		t.Fatalf("the provider got %v; want client/config alone", in.p.paths())
+	}
+	if v := calls[0].header.Values("X-API-Key"); len(v) != 1 || v[0] != testKey {
+		t.Errorf("client/config carries X-API-Key %d times, and not the key of the file", len(v))
 	}
 }
 
@@ -476,7 +494,7 @@ func TestARequestForAJWTThatHangsEndsWithinItsBound(t *testing.T) {
 		return nil, req.Context().Err()
 	}
 	start := time.Now()
-	refused := x.exchange(context.Background(), hang, http.Header{}, []byte("tml-test-not-a-key"), nil)
+	refused := x.exchange(context.Background(), hang, CreateModel, http.Header{}, []byte("tml-test-not-a-key"), nil)
 	if refused == nil || refused.Status != http.StatusBadGateway {
 		t.Fatalf("the refusal is %+v, want 502", refused)
 	}
