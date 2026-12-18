@@ -13,7 +13,6 @@ import (
 	"os"
 	ossignal "os/signal"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -32,12 +31,6 @@ const (
 	PublicDir    = "public"
 	PublicSocket = "label.sock"
 )
-
-// valueForm is the form of a label value that the service takes. Belief:
-// this is inside what Bluesky takes for the value of a labeler, which allows
-// at most 128 bytes and makes no label of a value that starts with "!" or
-// has a character other than a-z and -. Nobody checked this against Bluesky.
-var valueForm = regexp.MustCompile(`^[a-z]([a-z-]{0,62}[a-z])?$`)
 
 // Run runs the service and returns its exit status: 0 after a stop, and 1
 // when it cannot start or cannot serve. It prints the help on stdout and
@@ -103,8 +96,8 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	seen := map[string]bool{}
 	for _, v := range values {
-		if !valueForm.MatchString(v) {
-			return fmt.Errorf("--value is %q, and it must match %s", v, valueForm)
+		if !bsky.LabelValueForm.MatchString(v) {
+			return fmt.Errorf("--value is %q, and it must match %s", v, bsky.LabelValueForm)
 		}
 		if seen[v] {
 			return fmt.Errorf("--value %q is given twice", v)

@@ -30,6 +30,8 @@ func TestTheServiceNeedsItsFlags(t *testing.T) {
 		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--pds", "http://h"}:                     "--pds",
 		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--max-likes-per-hour", "-1"}:            "--max-likes-per-hour",
 		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--max-replies-per-hour", "-1"}:          "--max-replies-per-hour",
+		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--max-labeler-per-hour", "-1"}:          "--max-labeler-per-hour",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--max-labeler-per-hour", "5"}:                                                            "--max-labeler-per-hour",
 		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--max-replies-per-hour", "5"}:                                                            "--max-replies-per-hour",
 		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--max-likes-per-hour", "5"}:                                                              "--max-likes-per-hour",
 		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--key", "/k"}:                                                                            "--key",
@@ -145,9 +147,9 @@ func TestTheServiceStartsInEachModeAndWarnsOfAnotherOrigin(t *testing.T) {
 		warn bool
 		want string
 	}{
-		{"account default", account, false, "origin=https://bsky.social account=bot.example max_likes_per_hour=20 max_replies_per_hour=20"},
+		{"account default", account, false, "origin=https://bsky.social account=bot.example max_likes_per_hour=20 max_replies_per_hour=20 max_labeler_per_hour=4"},
 		{"account pds in capitals", append(append([]string{}, account...), "--pds", "HTTPS://bsky.social"), false, "origin=https://bsky.social"},
-		{"account bounds", append(append([]string{}, account...), "--max-likes-per-hour", "0", "--max-replies-per-hour", "3"), false, "max_likes_per_hour=0 max_replies_per_hour=3"},
+		{"account bounds", append(append([]string{}, account...), "--max-likes-per-hour", "0", "--max-replies-per-hour", "3", "--max-labeler-per-hour", "0"), false, "max_likes_per_hour=0 max_replies_per_hour=3 max_labeler_per_hour=0"},
 		{"account upstream", append(append([]string{}, account...), "--insecure-upstream", "http://127.0.0.1:1"), true, "origin=http://127.0.0.1:1"},
 		{"read default", read, false, "origin=https://public.api.bsky.app image_origin=https://cdn.bsky.app stream_origin=wss://jetstream.us-east.bsky.network"},
 		{"read stream upstream", append(append([]string{}, read...), "--insecure-stream-upstream", "ws://127.0.0.1:1"), true, "stream_origin=ws://127.0.0.1:1"},

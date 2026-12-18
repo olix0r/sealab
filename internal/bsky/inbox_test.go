@@ -27,7 +27,7 @@ func TestTheAccountDescriptionIsComplete(t *testing.T) {
 	for _, e := range d.Endpoints {
 		names = append(names, e.Name)
 	}
-	if strings.Join(names, " ") != "Account Notifications Like Reply" {
+	if strings.Join(names, " ") != "Account Notifications Like Reply Labeler" {
 		t.Errorf("the endpoints are %v", names)
 	}
 	if n := len(p.requests()); n != 0 {

@@ -3,7 +3,7 @@
 The Bluesky service is a service of the host that serves Bluesky in one of two modes.
 The program is `sealab-svc-bsky`, the entry point of the image `localhost/sealab-svc-bsky:dev`.
 The mode `read` reads public data from one AppView, the image of a post from one image host, and the changes of profiles from Jetstream, with no account.
-The mode `account` reads the notifications of one account and makes likes and replies for it, through one session, and holds that account's app password, which a caller never sees.
+The mode `account` reads the notifications of one account and makes likes and replies for it and sets the policies of its labeler record, through one session, and holds that account's app password, which a caller never sees.
 `--mode` takes `read` or `account`; any other value is an error that names the two.
 
 A call of either mode states at most two facts in the trailer `Sealab-Facts`, for the Linker to put on its span of the call.
@@ -31,7 +31,7 @@ With another image origin, the service logs a warning that names the `image_orig
 With another stream origin, the service logs a warning that names the `stream_origin` at its start.
 The start line also names the `image_origin` and the `stream_origin`.
 The mode `account` refuses `--insecure-image-upstream` and `--insecure-stream-upstream`.
-The mode `read` refuses `--account`, `--key`, `--pds`, `--max-likes-per-hour` and `--max-replies-per-hour`, with an error that names the flag.
+The mode `read` refuses `--account`, `--key`, `--pds`, `--max-likes-per-hour`, `--max-replies-per-hour` and `--max-labeler-per-hour`, with an error that names the flag.
 Its description states the protocol `sealab.olix0r.net/bluesky/read/v1`, the constant `bsky.ReadProtocol` in `internal/bsky`.
 
 `Thread`, `Profile`, `Follows`, `Search` and `Profiles` each make one `GET` of `ORIGIN/xrpc/QUERY` at the AppView, one query of the lexicon that atproto's lexicons define.
@@ -183,16 +183,16 @@ Build the image as `docs/reference/install.md`, "Install", shows, and install an
 
 The mode `account` is the service `bsky.account`.
 It is the one place where the system writes in public under a person's account.
-It serves one account through one session, with the endpoints `Account`, `Notifications`, `Like` and `Reply`.
-The command is `sealab-svc-bsky --name SERVICE --socket PATH --mode account --account HANDLE --key FILE [--pds URL] [--insecure-upstream URL] [--max-likes-per-hour N] [--max-replies-per-hour N]`.
+It serves one account through one session, with the endpoints `Account`, `Notifications`, `Like`, `Reply` and `Labeler`.
+The command is `sealab-svc-bsky --name SERVICE --socket PATH --mode account --account HANDLE --key FILE [--pds URL] [--insecure-upstream URL] [--max-likes-per-hour N] [--max-replies-per-hour N] [--max-labeler-per-hour N]`.
 `--account` and `--key` are required.
 `--pds` is the account's server, an `https` origin without a path, and it defaults to `https://bsky.social`.
 `--insecure-upstream` defaults to the empty string, and then the service calls the `--pds` origin.
 With another origin, the service logs a warning that names the origin at its start.
 It takes `http` or `https`, and the sign-in sends the app password to it.
-`--max-likes-per-hour` and `--max-replies-per-hour` default to 20.
+`--max-likes-per-hour` and `--max-replies-per-hour` default to 20, and `--max-labeler-per-hour` defaults to 4.
 A bound is 0 or more, and a bound of 0 refuses each call of its act.
-The start line names the account and the two bounds.
+The start line names the account and the three bounds.
 Its description states the protocol `sealab.olix0r.net/bluesky/account/v1`, the constant `bsky.AccountProtocol` in `internal/bsky`.
 
 | Endpoint | Query | Body |
@@ -234,7 +234,7 @@ Two points are beliefs that nobody checked against a real server:
 
 The service builds each record from Go structs with fixed fields.
 A body allows no member other than those above, at any depth, and an unknown member is `invalid_argument`.
-A call sends one `POST` of `ORIGIN/xrpc/com.atproto.repo.createRecord` with the members `repo` (the `did` of the session), `collection` and `record`.
+A call of `Like` or `Reply` sends one `POST` of `ORIGIN/xrpc/com.atproto.repo.createRecord` with the members `repo` (the `did` of the session), `collection` and `record`.
 `createdAt` is the time of the call in UTC, as `2006-01-02T15:04:05.000Z`.
 
 Each `uri` must match `postURI` as a whole: `at://`, a `did:plc` identifier or a `did:web` host, the collection `app.bsky.feed.post`, and a key of 13 characters.
@@ -250,17 +250,18 @@ The errors:
 - `unavailable` when the bound of the act is reached, when the session has no sign-in, when the server answers with another status than 200 and 400, or when it does not answer;
 - `internal` when an answer of status 200 is above 1 MiB, is not one JSON object, or lacks a `uri` or a `cid`.
 
-Each act has its own bound.
+Each act has its own bound: `--max-likes-per-hour` for `Like`, `--max-replies-per-hour` for `Reply` and `--max-labeler-per-hour` for `Labeler`.
 The service keeps, in memory, the times of the calls that passed the bound in the last hour, and it drops a time when it is an hour old.
 A call comes to the bound after its input checks pass, and before the sign-in.
 At the bound, the call is `unavailable` and sends nothing, not even a sign-in.
 Otherwise the call counts, under one mutex, and then goes on.
-So each call that may send a `createRecord` counts, whatever its end: a call that the server refuses counts, a call whose sign-in fails counts, and the one retry after an expired token is one count.
+So each call that may send a `createRecord` or a `putRecord` counts, whatever its end: a call that the server refuses counts, a call whose sign-in fails counts, and the one retry after an expired token is one count.
 A restart sets the counts to zero.
 
-Each call that reaches `Like` or `Reply` writes one line `act` to the log with `realm` (the caller's realm), `trace_id` and `parent_span_id` (from the `traceparent` that the Linker sets, and absent when the call has no valid one), `act` (`like` or `reply`), `on` (the `uri` of the liked post, or of the `parent` of a reply, when it passed the check), and `record` (the new `uri`) or `error` (the code).
+Each call that reaches `Like`, `Reply` or `Labeler` writes one line `act` to the log with `realm` (the caller's realm), `trace_id` and `parent_span_id` (from the `traceparent` that the Linker sets, and absent when the call has no valid one), `act` (`like`, `reply` or `labeler`), `on` (the `uri` of the liked post, or of the `parent` of a reply, when it passed the check), and `record` (the new `uri`) or `error` (the code).
+A call of `Labeler` has no `on`, and it has `values`, the count of `labelValues`.
 The line holds no text.
-A call whose body the service refuses before the body reaches `Like` or `Reply`, such as a body with an unknown member, writes no line.
+A call whose body the service refuses before the body reaches `Like`, `Reply` or `Labeler`, such as a body with an unknown member, writes no line.
 No log line, error or answer holds the password or a token.
 
 Two points are beliefs that nobody checked against a real server:
@@ -269,6 +270,41 @@ Two points are beliefs that nobody checked against a real server:
   The variable `postURI` in `act.go` holds this belief.
 - The server takes `createdAt` in the form `2006-01-02T15:04:05.000Z`.
   The constant `createdAtLayout` in `act.go` holds this belief.
+
+A labeler needs the record `app.bsky.labeler.service` with the key `self` in its account's repository.
+Its `policies` declare the label values and the text that Bluesky shows for each.
+The label service (`docs/reference/label.md`) signs the labels, and it writes no such record.
+A second instance of the mode `account`, for the labeler's own account, serves `Labeler`.
+
+The body is `{"policies": {"labelValues": [...], "labelValueDefinitions": [...]}}`.
+Each definition has `identifier`, `severity` (`inform`, `alert` or `none`), `blurs` (`content`, `media` or `none`), `defaultSetting` (`ignore`, `warn` or `hide`), `adultOnly` (a bool) and `locales`, a list of `{lang, name, description}`.
+The body has fixed Go structs, and an unknown member at any depth is `invalid_argument`.
+The checks are each `invalid_argument` with a message that names the value, and the service sends nothing:
+
+- each label value and each `identifier` matches the form of a label value, `^[a-z]([a-z-]{0,62}[a-z])?$`, which the label service also takes: the variable `LabelValueForm` in `internal/bsky`;
+- `labelValues` has no value twice;
+- each `identifier` is one of `labelValues` and appears once;
+- `severity`, `blurs` and `defaultSetting` have one of the values above;
+- `locales` has at least one entry, and each `lang` is not empty;
+- each `name` has at most 64 bytes, and each `description` has at most 10,000 bytes.
+
+The call reads the current record with one `GET` of `ORIGIN/xrpc/com.atproto.repo.getRecord` with `repo` (the `did` of the session), `collection` and `rkey` `self`.
+It keeps each member of the old record other than `policies` and `$type` as raw JSON, byte for byte: it does not compact or escape a kept member.
+It sets `policies` to the body's and `$type` to `app.bsky.labeler.service`, and it sends one `POST` of `ORIGIN/xrpc/com.atproto.repo.putRecord` with the members `repo`, `collection`, `rkey` (`self`), `record` and `swapRecord`, which is the `cid` of the old record.
+When the server says that the record does not exist, the call writes a new record with `$type`, `createdAt` as in `Like`, and `policies`, and no `swapRecord`.
+The answer is `{"uri": …, "cid": …}` of the new record.
+The errors are those of `Like` and `Reply`, for the answers to both requests, and one more: an answer of status 200 to `getRecord` that has no `cid` or no object `value` is `internal`.
+The bound counts a call after its input checks pass, and before any request.
+
+Two points are beliefs that nobody checked against a real server, and the repository holds neither lexicon `app.bsky.labeler.service` nor `com.atproto.label.defs`:
+
+- Bluesky takes a `name` of 64 graphemes and a `description` of 10,000 graphemes in a definition.
+  The service counts bytes, which are at least as many as graphemes, so each limit is inside what Bluesky takes.
+  The constants `maxLocaleName` and `maxLocaleDescription` in `labeler.go` hold this belief.
+  The service does not check the form of a `lang`, and it does not limit the number of values.
+- The server answers `getRecord` for a record that does not exist with status 400 and the member `error` equal to `RecordNotFound`.
+  The function `currentLabeler` in `labeler.go` holds this belief.
+  The form of a label value is a belief too: see the comment of `LabelValueForm`.
 
 The key file holds the app password, which the account's owner makes in the account's settings.
 The one unit has one key file.

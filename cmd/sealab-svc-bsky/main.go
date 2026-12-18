@@ -68,10 +68,11 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	pds := fs.String("pds", "", "account: the account's server, an https origin; default "+defaultPDS)
 	maxLikes := fs.Int("max-likes-per-hour", 20, "account: the most calls of Like in an hour, 0 or more")
 	maxReplies := fs.Int("max-replies-per-hour", 20, "account: the most calls of Reply in an hour, 0 or more")
+	maxLabeler := fs.Int("max-labeler-per-hour", 4, "account: the most calls of Labeler in an hour, 0 or more")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fs.SetOutput(stdout)
-			fmt.Fprintf(stdout, "usage: %s --name SERVICE --socket PATH --mode read [--insecure-upstream URL] [--insecure-image-upstream URL] [--insecure-stream-upstream URL]\n       %s --name SERVICE --socket PATH --mode account --account HANDLE --key FILE [--pds URL] [--insecure-upstream URL] [--max-likes-per-hour N] [--max-replies-per-hour N]\n\nOptions:\n", name, name)
+			fmt.Fprintf(stdout, "usage: %s --name SERVICE --socket PATH --mode read [--insecure-upstream URL] [--insecure-image-upstream URL] [--insecure-stream-upstream URL]\n       %s --name SERVICE --socket PATH --mode account --account HANDLE --key FILE [--pds URL] [--insecure-upstream URL] [--max-likes-per-hour N] [--max-replies-per-hour N] [--max-labeler-per-hour N]\n\nOptions:\n", name, name)
 			fs.PrintDefaults()
 		}
 		return err
@@ -98,7 +99,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	switch *mode {
 	case "read":
-		for _, f := range []string{"account", "key", "pds", "max-likes-per-hour", "max-replies-per-hour"} {
+		for _, f := range []string{"account", "key", "pds", "max-likes-per-hour", "max-replies-per-hour", "max-labeler-per-hour"} {
 			if set[f] {
 				return fmt.Errorf("--%s is for the mode account, and the mode read takes none", f)
 			}
@@ -119,7 +120,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 		svcDef = bsky.New(bsky.Config{Name: *svc, Origin: origin, ImageOrigin: imageOrigin, StreamOrigin: streamOrigin, Log: log})
 	case "account":
-		for f, n := range map[string]int{"max-likes-per-hour": *maxLikes, "max-replies-per-hour": *maxReplies} {
+		for f, n := range map[string]int{"max-likes-per-hour": *maxLikes, "max-replies-per-hour": *maxReplies, "max-labeler-per-hour": *maxLabeler} {
 			if n < 0 {
 				return fmt.Errorf("--%s is %d, and it must be 0 or more", f, n)
 			}
@@ -129,7 +130,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			return err
 		}
 		defaultOrigin, origin = def, o
-		svcDef = bsky.NewAccount(bsky.AccountConfig{Name: *svc, Session: sess, Log: log, MaxLikesPerHour: *maxLikes, MaxRepliesPerHour: *maxReplies})
+		svcDef = bsky.NewAccount(bsky.AccountConfig{Name: *svc, Session: sess, Log: log, MaxLikesPerHour: *maxLikes, MaxRepliesPerHour: *maxReplies, MaxLabelerPerHour: *maxLabeler})
 	}
 	if origin.String() != defaultOrigin {
 		log.Warn("the service calls an origin that is not the default of its mode", slog.String("origin", origin.String()))
@@ -145,7 +146,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if *mode == "read" {
 		attrs = append(attrs, slog.String("image_origin", imageOrigin.String()), slog.String("stream_origin", streamOrigin.String()))
 	} else {
-		attrs = append(attrs, slog.String("account", *account), slog.Int("max_likes_per_hour", *maxLikes), slog.Int("max_replies_per_hour", *maxReplies))
+		attrs = append(attrs, slog.String("account", *account), slog.Int("max_likes_per_hour", *maxLikes), slog.Int("max_replies_per_hour", *maxReplies), slog.Int("max_labeler_per_hour", *maxLabeler))
 	}
 	log.Info("the Bluesky service serves", attrs...)
 	return service.ServeUnix(ctx, *socket, srv)

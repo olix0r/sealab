@@ -94,12 +94,13 @@ type createRecord struct {
 type actor struct {
 	c AccountConfig
 
-	mu      sync.Mutex
-	likes   []time.Time
-	replies []time.Time
+	mu       sync.Mutex
+	likes    []time.Time
+	replies  []time.Time
+	labelers []time.Time
 }
 
-// endpoints returns the endpoints Like and Reply.
+// endpoints returns the endpoints Like, Reply and Labeler.
 func (a *actor) endpoints() []service.Endpoint {
 	const failures = " Errors: invalid_argument for a body that does not fit the input, for a value of the form above that it does not have, or when the server refuses the record with status 400; unavailable when the service's bound in an hour is reached, when the session has no sign-in, because the key file cannot serve or the server refuses the sign-in, when the server answers with a status other than 200 and 400, or when it refuses the connection or does not answer within 30 seconds; internal when an answer of status 200 is above 1 MiB, is not one JSON object, or has no uri or no cid."
 	const answer = " The answer holds the uri and the cid of the new record, and nothing else of the server's answer."
@@ -113,6 +114,11 @@ func (a *actor) endpoints() []service.Endpoint {
 			Name:        "Reply",
 			Description: "Replies to one post with the record app.bsky.feed.post, which holds the text, the root and the parent, and no facet, embed, label or language. Each uri must have the form at://did:plc:IDENTIFIER/app.bsky.feed.post/KEY, where IDENTIFIER is 24 characters of base32 in lower case (or did:web:HOST) and KEY is 13 such characters; each cid is one or more ASCII letters and digits. The text must be valid UTF-8 without U+FFFD, from 1 to 3000 bytes." + answer + " The service refuses the call when it has made the bound of replies in the last hour, and it counts each call that may send a record, whatever its end." + failures,
 			Call:        service.Typed(a.reply),
+		},
+		{
+			Name:        "Labeler",
+			Description: "Sets the policies of the labeler in the record app.bsky.labeler.service with the key self, in the account's repository. The body holds policies, with labelValues and labelValueDefinitions. Each label value must match ^[a-z]([a-z-]{0,62}[a-z])?$ and appear once; each definition has an identifier that is one of labelValues and appears once, a severity (inform, alert or none), blurs (content, media or none), defaultSetting (ignore, warn or hide), adultOnly, and at least one locale with a lang that is not empty, a name of at most 64 bytes and a description of at most 10000 bytes. The service reads the current record, keeps each member other than policies as it is, and writes the record with the new policies and the cid of the old record as swapRecord; when the record does not exist, it writes a new one with createdAt." + answer + " The service refuses the call when it has made the bound of labeler writes in the last hour, and it counts each call that may send a record, whatever its end." + failures,
+			Call:        service.Typed(a.labeler),
 		},
 	}
 }
@@ -255,7 +261,7 @@ func createdOf(ctx context.Context, status int, body []byte) (createdAnswer, err
 
 // record logs one call. It holds no text. It holds the trace id and the
 // parent span id of a call that brought a valid trace context.
-func (a *actor) record(ctx context.Context, act, on string, out createdAnswer, err error) {
+func (a *actor) record(ctx context.Context, act, on string, out createdAnswer, err error, extra ...any) {
 	if a.c.Log == nil {
 		return
 	}
@@ -270,6 +276,7 @@ func (a *actor) record(ctx context.Context, act, on string, out createdAnswer, e
 	if on != "" {
 		attrs = append(attrs, slog.String("on", on))
 	}
+	attrs = append(attrs, extra...)
 	if err != nil {
 		code := service.Internal
 		var e *service.Error

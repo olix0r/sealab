@@ -2,7 +2,8 @@
 // one AppView, and the image of a post from one image host, with no account
 // and no secret.
 // The mode account serves one account through a Session: it reads the
-// account's notifications and makes likes and replies.
+// account's notifications, makes likes and replies, and sets the policies of
+// a labeler.
 // docs/reference/bluesky.md, "The Bluesky service", says what each mode does.
 package bsky
 

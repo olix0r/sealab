@@ -125,7 +125,7 @@ Three points are beliefs that nobody checked against Bluesky:
 - The frame of an error has the form that the function `errorFrame` in `cbor.go` gives it.
 - Each value of the form above is inside what Bluesky takes for a value of a labeler.
   Bluesky takes the one value that the labeler uses.
-  The variable `valueForm` in `command.go` holds this belief.
+  The variable `LabelValueForm` in `internal/bsky`, `labeler.go`, holds this belief.
 
 The tests hold one label, encoded and signed, as a literal (`TestASignedLabelHasTheBytesOfALiteral`), and a client that shares no code with the encoder and reads the stream and `queryLabels` and checks each signature against the public key (`client_test.go`).
 Both show that the service is consistent with itself and with this description of the format, and neither is a check against Bluesky.

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"sealab/internal/bsky"
 	"sealab/internal/service/servicetest"
 )
 
@@ -99,7 +100,7 @@ func TestTheProgramNeedsItsFlagsAndRefusesWhatItCannotServe(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(c.state, PublicDir)); err == nil {
 		t.Error("a start that failed on its key made the public directory")
 	}
-	if !valueForm.MatchString(strings.Repeat("a", 64)) || valueForm.MatchString(strings.Repeat("a", 65)) {
+	if !bsky.LabelValueForm.MatchString(strings.Repeat("a", 64)) || bsky.LabelValueForm.MatchString(strings.Repeat("a", 65)) {
 		t.Error("a value has 1 to 64 characters")
 	}
 }
