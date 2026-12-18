@@ -9,7 +9,7 @@
 // of a call and the rules of the key file. A Provider holds what is the
 // provider's own: its origin, its endpoints, its rule for the header of a
 // credential, its error format and the texts of the description. Packages
-// anthropic, openai, antigravity and llama hold the providers.
+// anthropic, openai, antigravity, jev and llama hold the providers.
 //
 // The service puts the credential in none of its own log lines, errors or
 // descriptions. It passes the provider's body and most of its headers as they

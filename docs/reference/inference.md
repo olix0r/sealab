@@ -2,7 +2,7 @@
 
 The inference service passes a call to the provider's API, and sets its own key on it.
 This chapter describes the Anthropic service, `sealab-svc-anthropic`, whose call is `POST https://api.anthropic.com/v1/messages`.
-"The OpenAI service" and "The Antigravity service" give where the others differ, and "The llama service" gives the service that holds no key.
+"The OpenAI service", "The Antigravity service" and "The Jev service" give where the others differ, and "The llama service" gives the service that holds no key.
 The program reaches the provider's API unless `--insecure-upstream` names another origin; the demo (`docs/reference/demo.md`) uses it for its stand-in for the provider.
 `--insecure-upstream` sends the credential of the service to the origin that it names, and the service logs a warning at its start.
 The command is `sealab-svc-anthropic --name SERVICE --socket PATH --key FILE [--kind auto|key|token] [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
@@ -122,7 +122,7 @@ The service gives the reader the bytes of each part after it wrote them to the c
 The reader does no I/O, holds no body and no event, and keeps only the values at its paths, each up to 4 KiB.
 A larger value gives no count, and so does a panic of the reader.
 The answer is a stream when its `Content-Type` has the media type `text/event-stream`.
-The form of the count is a member of each endpoint of `Provider`: Messages for the Anthropic and the llama service, Responses for the OpenAI service, Gemini for `StreamGenerateContent` of the Antigravity service.
+The form of the count is a member of each endpoint of `Provider`: Messages for the Anthropic, the Jev and the llama service, Responses for the OpenAI service, Gemini for `StreamGenerateContent` of the Antigravity service.
 The reader takes `usage` and `model` at these places, and nothing else:
 
 - Messages, a plain answer: the top of the answer. A stream: `message.usage` and `message.model` of `message_start`, then `usage` of each `message_delta`.
@@ -517,6 +517,55 @@ The model of each task was `gemini-4-neon-control`, the default of `agy` for tha
 A small task made 3 calls of `StreamGenerateContent`, with about 8,900 tokens of input, about 3,600 of them from a cache, and about 300 of output.
 `sealab view usage` counted the calls by that model, and the view of each task showed a span for each call of the service.
 
+## The Jev service
+
+`sealab-svc-jev` is an inference service for Jev, TypeSafe's model of judgments, which a task asks questions about a text with no key in the task.
+It shares the program of `internal/inference` and the rules of the Anthropic service, and this section says only what differs.
+Its tests run against a stand-in of the provider, built from the provider's published documents (docs.typesafe.ai, read on 2026-12-18).
+On a host, the service with a real key passed two calls to the provider.
+A call with three questions, one of each of the kinds choice, noul and score, got 200, an answer by `jev-1.16.0` with all three, and its count of tokens in `Sealab-Facts`.
+A call with no question got 422 with the provider's body `{"detail":[...]}`, and a bearer that the call carried did not reach the provider.
+Each answer had the header `X-Typesafe-Request-Id`.
+Nobody has seen a 429 or 529 of the provider, a header `Retry-After`, or the limits that the two headers `TypeSafe-Danger-Zone-Images` and `TypeSafe-Danger-Zone-Long-Context` change.
+
+- The command is `sealab-svc-jev --name SERVICE --socket PATH --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
+  It has no `--kind`: the key is the one kind of credential.
+  The key file follows "The key file".
+- The service states `typesafe.ai/systemone/v1`, the constant `jev.Protocol` in `internal/inference/jev`, and has one endpoint, `SystemOne`, to `POST /v1/systemone` of `https://api.typesafe.ai`.
+  The endpoint takes any query, and the service reads no body.
+  The body is JSON or multipart, as the provider defines it, and passes as it arrives: the service does not apply the limit of 32 MiB, and the provider answers 413 for a larger body.
+- The service removes every credential of the caller by the rule above, and sets `Authorization: Bearer KEY` with the content of the key file.
+  The other headers pass, such as `Content-Type` and the two headers `TypeSafe-Danger-Zone-Images` and `TypeSafe-Danger-Zone-Long-Context`, which are no credential.
+  A task can set them, so a task can lift the limits that they change.
+- The status, the headers and the body of the provider's answer pass, an error too: 400, 401, 413, 415, 422, 429 and 529.
+  The service retries none of them.
+  A task that gets 429 or 529 must wait before it tries again, as the provider asks.
+- A failure inside the relay has the provider's form of an error, `{"detail":"..."}`, which its documents give for 400 and 422.
+  The statuses are those of the table of failures at the start of this chapter, and no answer has a header `x-should-retry`.
+- The count of tokens is in the form of a plain answer of Messages: `model` and `usage.input_tokens` and `usage.output_tokens` at the top of the answer.
+  The answer has no stream, and no cache member, so the input is `input_tokens` alone.
+- The record is as for a key.
+  The provider documents no header that names a call; the line takes the request id from `X-Typesafe-Request-Id`, which real answers had.
+- The service holds no list of the models: `jev-1.16.0`, `jev-1.14.0`, `jev-1.13.0`, `jev-latest` and `jev-preview` are the request's own member `model`, and the provider decides.
+  The service offers no `GET /v1/models`, and no regional address.
+- The time that the service waits for the head of an answer and between the bytes of an answer is 11 minutes, as for the other providers.
+  The provider documents no time, so this bound is a guess.
+
+To install it, build the binary and the image (see `docs/reference/install.md`, "The other services"), then print the unit and start it:
+
+```
+mkdir -p -m 0700 ~/.config/sealab/secrets/jev
+# put the key in ~/.config/sealab/secrets/jev/key, of mode 0600
+bin/sealab host unit jev --image localhost/sealab-svc-jev:dev \
+  --secret ~/.config/sealab/secrets/jev --network \
+  > ~/.config/containers/systemd/sealab-svc-jev.container
+systemctl --user daemon-reload
+systemctl --user start sealab-svc-jev.service
+```
+
+A maker binds `jev` into a realm as it binds any service of the host.
+The proxy has no kind for `jev`, so a task calls the endpoint through the Linker with a client of its own.
+
 ## The llama service
 
 `sealab-svc-llama` passes each `Messages` call to `POST /v1/messages` of a llama.cpp server, on a unix socket.
@@ -587,7 +636,7 @@ The Linker and the Runner have no network, and the inference service needs one.
 The llama service has none.
 The service's unit uses podman's default network, and that network lets the container connect to any host.
 Rootless podman offers no simple limit to one host: pasta has no list of allowed destinations, and a podman network is either open or internal, with no way out at all.
-The limit to the provider's host (`api.anthropic.com`, `api.openai.com`, or `chatgpt.com` for an account login of the OpenAI service) on port 443 is therefore a rule in the service's code, and not a wall: the service dials the host of the origin of the call's kind and no other, and `--insecure-upstream` alone changes that origin.
+The limit to the provider's host (`api.anthropic.com`, `api.openai.com`, `chatgpt.com` for an account login of the OpenAI service, `daily-cloudcode-pa.googleapis.com` for the Antigravity service, or `api.typesafe.ai` for the Jev service) on port 443 is therefore a rule in the service's code, and not a wall: the service dials the host of the origin of the call's kind and no other, and `--insecure-upstream` alone changes that origin.
 A process that took over the service could connect anywhere.
 
 ## Install a service

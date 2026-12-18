@@ -100,6 +100,7 @@ A service may state its protocol in its own description, in the member `protocol
 `sealab-svc-anthropic` states `anthropic.com/messages/v1`, the constant `anthropic.Protocol` in `internal/inference/anthropic`, which the proxy checks (see `docs/reference/agents.md`, "The proxy").
 `sealab-svc-openai` states `openai.com/responses/v1`, the constant `openai.Protocol` in `internal/inference/openai`.
 `sealab-svc-antigravity` states `google.com/antigravity/v1`, the constant `antigravity.Protocol` in `internal/inference/antigravity`.
+`sealab-svc-jev` states `typesafe.ai/systemone/v1`, the constant `jev.Protocol` in `internal/inference/jev`.
 `sealab-svc-llama` states `anthropic.com/messages/v1`, the protocol of the Anthropic service, because it passes the same call.
 The operator runs the program, so its word is the operator's.
 The Linker passes it into the entry of `GET /` and into the answer of `sealab.realm/Show`, and `sealab service list` and `sealab realm show` show it in the column `PROTOCOL`.

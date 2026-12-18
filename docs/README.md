@@ -11,7 +11,7 @@
 | Volumes | [reference/volumes.md](reference/volumes.md) |
 | Tasks: how they run, how they end, daemons, and a reboot | [reference/tasks.md](reference/tasks.md) |
 | The services of the host, and how to add one | [reference/services.md](reference/services.md) |
-| The inference services: Anthropic, OpenAI, Antigravity and llama.cpp | [reference/inference.md](reference/inference.md) |
+| The inference services: Anthropic, OpenAI, Antigravity, Jev and llama.cpp | [reference/inference.md](reference/inference.md) |
 | The git service | [reference/git.md](reference/git.md) |
 | The Bluesky service | [reference/bluesky.md](reference/bluesky.md) |
 | The label service of a Bluesky labeler | [reference/label.md](reference/label.md) |

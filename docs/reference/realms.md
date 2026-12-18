@@ -47,7 +47,7 @@ The Linker sets that member alone.
 The prose of a description, and the headers and the bodies of a service's answers, pass as the service wrote them, so a service of the host that names itself there tells a realm its name.
 `docs/realm-contract.md`, "What a realm can learn about names", gives the limit.
 `sealab-svc-anthropic` gives its service name only in the member `service`.
-`sealab-svc-openai` and `sealab-svc-antigravity` do the same.
+`sealab-svc-openai`, `sealab-svc-antigravity` and `sealab-svc-jev` do the same.
 
 A task learns its own services with `sealab realm show`, which reads `GET /` and needs neither `sealab.realm` nor `sealab.task`.
 A maker learns the services of a realm that it made with `sealab realm show NAME`.

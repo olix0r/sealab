@@ -6,6 +6,7 @@
 - `cmd/sealab-svc-anthropic`: the binary of the inference service for one provider, Anthropic (see `docs/reference/inference.md`, "The inference service").
 - `cmd/sealab-svc-openai`: the binary of the inference service for another provider, OpenAI (see `docs/reference/inference.md`, "The OpenAI service").
 - `cmd/sealab-svc-antigravity`: the binary of the inference service for the Antigravity CLI, which holds the login of an account (see `docs/reference/inference.md`, "The Antigravity service").
+- `cmd/sealab-svc-jev`: the binary of the inference service for TypeSafe's Jev (see `docs/reference/inference.md`, "The Jev service").
 - `cmd/sealab-svc-llama`: the binary of the inference service for a llama.cpp server, which it runs as its child or finds on a unix socket of the host, and which holds no key (see `docs/reference/inference.md`, "The llama service").
 - `cmd/sealab-svc-git`: the binary of the git service (see `docs/reference/git.md`, "The git service").
 - `cmd/sealab-svc-bsky`: the binary of the Bluesky service (see `docs/reference/bluesky.md`, "The Bluesky service").
@@ -29,6 +30,7 @@
 - `internal/inference`: the part of the inference service that does not depend on the provider: the pass-through of each endpoint of a provider to one origin for each kind of credential, the removal of the caller's credentials, the bounds on calls at once, the reader of the count of tokens, the record of a call and the rules of the key file.
 - `internal/inference/anthropic`: what is Anthropic's: the origin and the path of the Messages API, the header of an API key and of a token, the betas of a token, the prefixes of the setting `auto`, the error format and the texts of the description.
 - `internal/inference/openai`: what is OpenAI's: the origin and the path of the Responses API, the bearer header of an API key, the origin, the path and the headers of an account login, the stale test of its token, the error format and the texts of the description.
+- `internal/inference/jev`: what is TypeSafe's: the origin, the one path, the bearer header of the key and the form of the service's own errors.
 - `internal/inference/antigravity`: what is the Antigravity CLI's backend's: the origin, the five paths and the rule of the query of each, the bearer header of the login's token, the stale test of its expiry, Google's error format and the texts of the description.
 - `internal/inference/llama`: what is the llama.cpp server's: the origin that no call leaves the host for, the dial of its unix socket, no rule of a credential and the texts of the description.
 - `internal/gitservice`: the git service and git's helper for a remote `sealab::NAME`, and the bodies and the bundles that the two share.
@@ -56,6 +58,7 @@
 - `images/svc-anthropic/Containerfile`: the image of the inference service, the binary `sealab-svc-anthropic` on `scratch`.
 - `images/svc-openai/Containerfile`: the image of the OpenAI inference service, the binary `sealab-svc-openai` on `scratch`.
 - `images/svc-antigravity/Containerfile`: the image of the Antigravity inference service, the binary `sealab-svc-antigravity` on `scratch`.
+- `images/svc-jev/Containerfile`: the image of the Jev inference service, the binary `sealab-svc-jev` on `scratch`.
 - `images/svc-llama/Containerfile`: the image of the llama service: llama.cpp's server, built with CUDA in a first stage, and the binary `sealab-svc-llama`, on Ubuntu 26.04.
 - `images/svc-git/Containerfile`: the image of the git service: the binary `sealab-svc-git`, git and the client of SSH.
 - `images/svc-bsky/Containerfile`: the image of the Bluesky service, the binary `sealab-svc-bsky` on `scratch`.
