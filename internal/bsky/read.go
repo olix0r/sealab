@@ -50,10 +50,11 @@ const (
 	maxLimit            = 100
 	maxQuery            = 300
 	maxActors           = 25
+	maxPosts            = 25
 )
 
 // ReadProtocol is what the read service speaks: the endpoints Thread, Profile,
-// Follows, Posts, Image, Search, Profiles and Changes, with the bodies, answers and
+// Follows, AuthorFeed, Posts, Image, Search, Profiles and Changes, with the bodies, answers and
 // errors that their descriptions state.
 const ReadProtocol = "sealab.olix0r.net/bluesky/read/v1"
 
@@ -92,7 +93,7 @@ func parseOrigin(s string, schemes ...string) (*url.URL, error) {
 }
 
 type threadInput struct {
-	URI          string `json:"uri" jsonschema:"The at:// URI of the post, such as at://did:plc:abc/app.bsky.feed.post/3k."`
+	URI          string `json:"uri" jsonschema:"The at:// URI of the post, such as at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3kaaaaaaaaaaa."`
 	ParentHeight *int   `json:"parentHeight,omitempty" jsonschema:"How many levels of parents to include, from 0 to 32. Absent: 8."`
 }
 
@@ -112,6 +113,10 @@ type searchInput struct {
 	Cursor string `json:"cursor,omitempty" jsonschema:"The cursor of an earlier answer, to read the next page. Absent: the first page."`
 }
 
+type postsInput struct {
+	URIs []string `json:"uris" jsonschema:"The at:// URIs of the posts, each of the form at://DID/app.bsky.feed.post/TID, such as at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3kaaaaaaaaaaa: from 1 to 25."`
+}
+
 type profilesInput struct {
 	Actors []string `json:"actors" jsonschema:"The accounts, each its handle, such as bsky.app, or its DID: from 1 to 25."`
 }
@@ -126,7 +131,7 @@ type followsInput struct {
 	Cursor string `json:"cursor,omitempty" jsonschema:"The cursor of an earlier answer, to read the next page. Absent: the first page."`
 }
 
-type postsInput struct {
+type authorFeedInput struct {
 	Actor  string `json:"actor" jsonschema:"The account: its handle, such as bsky.app, or its DID."`
 	Limit  *int   `json:"limit,omitempty" jsonschema:"How many entries of the feed to return at most, from 1 to 100. Absent: the AppView's own default."`
 	Cursor string `json:"cursor,omitempty" jsonschema:"The cursor of an earlier answer, to read the next page. Absent: the first page."`
@@ -155,12 +160,13 @@ func (a answer) MarshalJSON() ([]byte, error) { return a.raw, nil }
 // The output types are one for each query, so that each schema names its
 // query. They promote MarshalJSON from answer.
 type (
-	threadAnswer   struct{ answer }
-	profileAnswer  struct{ answer }
-	followsAnswer  struct{ answer }
-	postsAnswer    struct{ answer }
-	searchAnswer   struct{ answer }
-	profilesAnswer struct{ answer }
+	threadAnswer     struct{ answer }
+	profileAnswer    struct{ answer }
+	followsAnswer    struct{ answer }
+	authorFeedAnswer struct{ answer }
+	postsAnswer      struct{ answer }
+	searchAnswer     struct{ answer }
+	profilesAnswer   struct{ answer }
 )
 
 func outputSchema(query string) *jsonschema.Schema {
@@ -177,8 +183,12 @@ func (followsAnswer) JSONSchema() *jsonschema.Schema {
 	return outputSchema("app.bsky.graph.getFollows")
 }
 
-func (postsAnswer) JSONSchema() *jsonschema.Schema {
+func (authorFeedAnswer) JSONSchema() *jsonschema.Schema {
 	return outputSchema("app.bsky.feed.getAuthorFeed")
+}
+
+func (postsAnswer) JSONSchema() *jsonschema.Schema {
+	return outputSchema("app.bsky.feed.getPosts")
 }
 
 func (searchAnswer) JSONSchema() *jsonschema.Schema {
@@ -241,7 +251,7 @@ func New(c Config) service.Service {
 	return service.Service{
 		Name:        c.Name,
 		Protocol:    ReadProtocol,
-		Description: "Reads public data of Bluesky, with no account. Thread, Profile, Follows and Posts are each one query of the lexicon at one AppView, which atproto's lexicons define, and each answer is the query's output, unchanged. Image is one call to the image host. Search and Profiles are each one query of the lexicon as well. Changes is one connection to Jetstream. The service bounds no rate of its own, and it bounds the calls at once of Changes only: the other endpoints are limited only by the Linker's bound on the open calls of a task's socket and by the wait that Bluesky asks for, so a caller that reads many accounts sets its own pace. The service states the status of the server's answer, and the cause of an unavailable, in the trailer Sealab-Facts for the Linker.",
+		Description: "Reads public data of Bluesky, with no account. Thread, Profile, Follows, AuthorFeed and Posts are each one query of the lexicon at one AppView, which atproto's lexicons define, and each answer is the query's output, unchanged. Image is one call to the image host. Search and Profiles are each one query of the lexicon as well. Changes is one connection to Jetstream. The service bounds no rate of its own, and it bounds the calls at once of Changes only: the other endpoints are limited only by the Linker's bound on the open calls of a task's socket and by the wait that Bluesky asks for, so a caller that reads many accounts sets its own pace. The service states the status of the server's answer, and the cause of an unavailable, in the trailer Sealab-Facts for the Linker.",
 		Endpoints: []service.Endpoint{
 			{
 				Name:        "Thread",
@@ -286,13 +296,13 @@ func New(c Config) service.Service {
 				}),
 			},
 			{
-				Name:        "Posts",
+				Name:        "AuthorFeed",
 				Description: "Makes the query app.bsky.feed.getAuthorFeed for one account: the entries of its feed, one page at a time. filter is one of " + strings.Join(authorFeedFilters, ", ") + "; any other value is invalid_argument, and the service makes no call." + failures,
-				Call: service.Typed(func(ctx context.Context, in postsInput) (postsAnswer, error) {
+				Call: service.Typed(func(ctx context.Context, in authorFeedInput) (authorFeedAnswer, error) {
 					q := url.Values{"actor": {in.Actor}}
 					if in.Limit != nil {
 						if *in.Limit < 1 || *in.Limit > maxLimit {
-							return postsAnswer{}, service.Errorf(service.InvalidArgument, "limit is %d, and it must be from 1 to %d", *in.Limit, maxLimit)
+							return authorFeedAnswer{}, service.Errorf(service.InvalidArgument, "limit is %d, and it must be from 1 to %d", *in.Limit, maxLimit)
 						}
 						q.Set("limit", strconv.Itoa(*in.Limit))
 					}
@@ -301,11 +311,27 @@ func New(c Config) service.Service {
 					}
 					if in.Filter != "" {
 						if !slices.Contains(authorFeedFilters, in.Filter) {
-							return postsAnswer{}, service.Errorf(service.InvalidArgument, "filter is %q, and it must be one of %s", in.Filter, strings.Join(authorFeedFilters, ", "))
+							return authorFeedAnswer{}, service.Errorf(service.InvalidArgument, "filter is %q, and it must be one of %s", in.Filter, strings.Join(authorFeedFilters, ", "))
 						}
 						q.Set("filter", in.Filter)
 					}
 					a, err := r.get(ctx, "app.bsky.feed.getAuthorFeed", q)
+					return authorFeedAnswer{a}, err
+				}),
+			},
+			{
+				Name:        "Posts",
+				Description: "Makes the query app.bsky.feed.getPosts for up to 25 posts, and gives each one that the AppView gives. Each uri must have the form at://DID/app.bsky.feed.post/TID, as for Like and Reply; any other form, and a count other than 1 to 25, is invalid_argument, and the service makes no call. A post that the AppView does not give is absent from the answer, and the call does not fail for it. The service sends uris as the parameter that repeats, once for each post, in the order of the body." + failures,
+				Call: service.Typed(func(ctx context.Context, in postsInput) (postsAnswer, error) {
+					if n := len(in.URIs); n < 1 || n > maxPosts {
+						return postsAnswer{}, service.Errorf(service.InvalidArgument, "uris has %d posts, and it must have from 1 to %d", n, maxPosts)
+					}
+					for _, u := range in.URIs {
+						if !postURI.MatchString(u) {
+							return postsAnswer{}, service.Errorf(service.InvalidArgument, "uri is %q, and it must have the form at://DID/app.bsky.feed.post/TID", u)
+						}
+					}
+					a, err := r.get(ctx, "app.bsky.feed.getPosts", url.Values{"uris": in.URIs})
 					return postsAnswer{a}, err
 				}),
 			},

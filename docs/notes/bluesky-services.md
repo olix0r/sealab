@@ -9,7 +9,7 @@ All of this design is built, and one question under "Open questions" stays open.
 
 | Service | Protocol | Secret | Endpoints |
 |---|---|---|---|
-| `bsky.read` | `sealab.olix0r.net/bluesky/read/v1` | none | `Thread`, `Profile`, `Follows`, `Posts`, `Image` |
+| `bsky.read` | `sealab.olix0r.net/bluesky/read/v1` | none | `Thread`, `Profile`, `Follows`, `AuthorFeed`, `Posts`, `Image` |
 | `bsky.account` | `sealab.olix0r.net/bluesky/account/v1` | one app password | `Account`, `Notifications`, `Like`, `Reply`, `Labeler` |
 
 - The line between the two is the credential.

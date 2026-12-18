@@ -103,7 +103,7 @@ func TestTheDescriptionIsComplete(t *testing.T) {
 	for _, e := range d.Endpoints {
 		names = append(names, e.Name)
 	}
-	if strings.Join(names, " ") != "Thread Profile Follows Posts Image Search Profiles Changes" {
+	if strings.Join(names, " ") != "Thread Profile Follows AuthorFeed Posts Image Search Profiles Changes" {
 		t.Errorf("the endpoints are %v", names)
 	}
 }
@@ -116,8 +116,8 @@ func TestEachEndpointSendsItsPathAndItsParameters(t *testing.T) {
 		{"Profile", `{"actor":"bsky.app"}`, "/xrpc/app.bsky.actor.getProfile", "actor=bsky.app"},
 		{"Follows", `{"actor":"bsky.app","limit":5,"cursor":"c 1"}`, "/xrpc/app.bsky.graph.getFollows", "actor=bsky.app&cursor=c+1&limit=5"},
 		{"Follows", `{"actor":"bsky.app"}`, "/xrpc/app.bsky.graph.getFollows", "actor=bsky.app"},
-		{"Posts", `{"actor":"bsky.app","limit":5,"cursor":"c 1","filter":"posts_no_replies"}`, "/xrpc/app.bsky.feed.getAuthorFeed", "actor=bsky.app&cursor=c+1&filter=posts_no_replies&limit=5"},
-		{"Posts", `{"actor":"bsky.app"}`, "/xrpc/app.bsky.feed.getAuthorFeed", "actor=bsky.app"},
+		{"AuthorFeed", `{"actor":"bsky.app","limit":5,"cursor":"c 1","filter":"posts_no_replies"}`, "/xrpc/app.bsky.feed.getAuthorFeed", "actor=bsky.app&cursor=c+1&filter=posts_no_replies&limit=5"},
+		{"AuthorFeed", `{"actor":"bsky.app"}`, "/xrpc/app.bsky.feed.getAuthorFeed", "actor=bsky.app"},
 	} {
 		n := len(a.calls())
 		if w := call(h, c.endpoint, c.body); w.Code != 200 {
@@ -157,11 +157,11 @@ func TestAValueOutOfItsRangeMakesNoCall(t *testing.T) {
 		{"Thread", `{"uri":"at://x","parentHeight":-1}`},
 		{"Follows", `{"actor":"a","limit":0}`},
 		{"Follows", `{"actor":"a","limit":101}`},
-		{"Posts", `{"actor":"a","limit":0}`},
-		{"Posts", `{"actor":"a","limit":101}`},
-		{"Posts", `{"actor":"a","filter":"everything"}`},
-		{"Posts", `{"actor":"a","filter":"POSTS_WITH_MEDIA"}`},
-		{"Posts", `{}`},
+		{"AuthorFeed", `{"actor":"a","limit":0}`},
+		{"AuthorFeed", `{"actor":"a","limit":101}`},
+		{"AuthorFeed", `{"actor":"a","filter":"everything"}`},
+		{"AuthorFeed", `{"actor":"a","filter":"POSTS_WITH_MEDIA"}`},
+		{"AuthorFeed", `{}`},
 	} {
 		w := call(h, c.endpoint, c.body)
 		if w.Code != 400 || code(t, w) != service.InvalidArgument {
@@ -173,11 +173,11 @@ func TestAValueOutOfItsRangeMakesNoCall(t *testing.T) {
 	}
 }
 
-func TestPostsAcceptsEachFilterAndTheLimitBounds(t *testing.T) {
+func TestAuthorFeedAcceptsEachFilterAndTheLimitBounds(t *testing.T) {
 	a := newAppView(t, ok(`{"feed":[],"cursor":"next"}`))
 	h := handlerFor(t, a.srv.URL)
 	for i, f := range []string{"posts_with_replies", "posts_no_replies", "posts_with_media", "posts_and_author_threads", "posts_with_video"} {
-		w := call(h, "Posts", `{"actor":"a","filter":"`+f+`"}`)
+		w := call(h, "AuthorFeed", `{"actor":"a","filter":"`+f+`"}`)
 		if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"feed":[],"cursor":"next"}` {
 			t.Fatalf("filter %s: %d %s", f, w.Code, w.Body.String())
 		}
@@ -186,22 +186,22 @@ func TestPostsAcceptsEachFilterAndTheLimitBounds(t *testing.T) {
 		}
 	}
 	for _, l := range []string{"1", "100"} {
-		if w := call(h, "Posts", `{"actor":"a","limit":`+l+`}`); w.Code != 200 {
+		if w := call(h, "AuthorFeed", `{"actor":"a","limit":`+l+`}`); w.Code != 200 {
 			t.Errorf("limit %s: %d %s", l, w.Code, w.Body.String())
 		}
 	}
 }
 
-func TestPostsPassesOnAnErrorOfTheAppView(t *testing.T) {
+func TestAuthorFeedPassesOnAnErrorOfTheAppView(t *testing.T) {
 	a := newAppView(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		w.Write([]byte(`{"error":"InvalidRequest","message":"Profile not found"}`))
 	})
-	if w := call(handlerFor(t, a.srv.URL), "Posts", `{"actor":"x"}`); w.Code != 404 || code(t, w) != service.NotFound || !strings.Contains(w.Body.String(), "Profile not found") {
+	if w := call(handlerFor(t, a.srv.URL), "AuthorFeed", `{"actor":"x"}`); w.Code != 404 || code(t, w) != service.NotFound || !strings.Contains(w.Body.String(), "Profile not found") {
 		t.Errorf("400: %d %s", w.Code, w.Body.String())
 	}
 	b := newAppView(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) })
-	if w := call(handlerFor(t, b.srv.URL), "Posts", `{"actor":"x"}`); w.Code != 503 || code(t, w) != service.Unavailable {
+	if w := call(handlerFor(t, b.srv.URL), "AuthorFeed", `{"actor":"x"}`); w.Code != 503 || code(t, w) != service.Unavailable {
 		t.Errorf("500: %d %s", w.Code, w.Body.String())
 	}
 }
