@@ -193,7 +193,7 @@ A container that speaks to a server by TLS itself, as the login does, mounts the
 A host built the image and its three tags for amd64, and the four have the same layers.
 Claude Code ran a task in a realm with a real model, by the tag `claude` and by `agent -- claude`.
 Codex started by the tag `codex` and by `agent -- codex` and reached its service, whose login was stale, so nobody has seen an answer of a model to Codex in this image.
-`agy` ran offline alone (see "The Antigravity CLI").
+`agy` ran offline, and then as a task against the real provider (see "The Antigravity CLI").
 Nobody has built the image for arm64.
 
 ## Claude Code
@@ -426,7 +426,7 @@ The program writes these files in the home:
   The service holds the credential, and `agy` only needs a login that has not ended.
   `agy` 1.5.32, seen offline, writes a login of today at these names, reads a unified login only with the session file beside it, and sends `X-Aicode-Account-Track: consumer` only for a login with `"unified":true`.
   So a task sends what `agy` sends with a login of today.
-  No real task ran with it.
+  Real tasks ran with it (see "The Antigravity CLI").
 - The agent `sealab`, `.gemini/config/agents/sealab.md`.
   It gives the model five tools, `read_file`, `edit_file`, `write_file`, `run_command` and `manage_task`, and no web search.
   Its text is the system prompt of `sealab-claude`, word for word, in the place of the prompt of `agy`.
@@ -469,7 +469,8 @@ The realm needs the name `antigravity`, bound to a service of the protocol `goog
 No test runs the real `agy` in this image.
 On a host, with no network, made-up tokens and a stand-in of the provider, `agy` 1.5.32 ran whole turns with a tool call in this image, by `sealab-agent`, the proxy and the service.
 The model got the five tools and no other, and the task arrived as it was given, also `--model=foo` and `/help me`.
-Nobody has run it against the real provider.
+On a host, five tasks ran `agy` 1.5.32 in this image against the real provider, by `agent -- agy`, and each ended with status 0 and a right answer (see `docs/reference/inference.md`, "Tasks of a real run").
+Nobody has seen which models a plan offers, the header `X-Aicode-Account-Track` at the real provider, or a build for arm64.
 
 ## The image for the work
 
@@ -677,7 +678,7 @@ A kind whose client sends no warm-up has none.
    It maps `POST /v1/responses?<query>` on the address of `openai` to `POST /NAME/Responses?<query>` in the same way.
    It maps `POST /v1internal:loadCodeAssist`, `/v1internal:fetchAvailableModels`, `/v1internal:fetchAdminControls`, `/v1internal:fetchUserInfo` and `/v1internal:streamGenerateContent`, each with its query, on the address of `antigravity` to `POST /NAME/LoadCodeAssist`, `/NAME/FetchAvailableModels`, `/NAME/FetchAdminControls`, `/NAME/FetchUserInfo` and `/NAME/StreamGenerateContent` in the same way.
    The proxy serves `FetchUserInfo`, the check of the account that `agy` makes, because a 404 of it ended the turn of `agy` with "Eligibility check failed" in 14 of 48 offline runs of `agy` 1.5.31 and 1.5.32, and a status 200 with `{}` in 0 of 48.
-   The call passes to the provider, so a task can read the provider's answer, which may hold facts of the account, and nobody has seen a real answer.
+   The call passes to the provider, so a task can read the provider's answer, which may hold facts of the account, and nobody has read a real answer, which is about 47 bytes.
    The proxy passes the query as it is, and the service decides which query an endpoint takes.
    The body and the answer pass as they arrive, through the Linker's own relay, which holds at most 32 KiB of either.
    The end-to-end headers pass both ways.

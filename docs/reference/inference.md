@@ -372,14 +372,14 @@ Nobody has seen:
 `sealab-svc-antigravity` is an inference service for the Antigravity CLI, `agy`, which runs in a task on the operator's Google subscription with no credential in the task.
 It is the like of the OpenAI service with an account login (see "An account login"), and it shares the program of `internal/inference`.
 This section says only what differs.
-No call has reached the provider.
-`agy` 1.5.31 ran a whole turn with a tool call through the proxy and the service, with made-up tokens, a stand-in of the realm socket and a stand-in of the provider.
-With a stale login it ended at once with status 1, and its error held the service's message.
-Nobody has seen which models a plan gives.
+A host has run `agy` 1.5.32 against the real provider, in the agent image, with a consumer plan of Google.
+The steps of a login made a real login, the unit and the timer renewed it, and five tasks ran on it (see "The renewal" and "Tasks of a real run" below).
+Nobody has seen which models a plan offers, or the header `X-Aicode-Account-Track` at the real provider.
 The steps of a login, the unit that renews it and its timer are at the end of this section.
-On a host, offline, `sealab-agy-login --renew` of the agent image renewed a made-up login with `agy` 1.5.32 and a stand-in of Google's token address, and kept the old login when that address gave no answer.
-These facts of the two names, the session file and the header are those of `agy` 1.5.32 seen offline with a stand-in of Google.
-Nobody has made a real login with these steps, or run the unit and the timer.
+Offline, `agy` 1.5.31 ran a whole turn with a tool call through the proxy and the service, with made-up tokens, a stand-in of the realm socket and a stand-in of the provider.
+With a stale login it ended at once with status 1, and its error held the service's message.
+Offline, `sealab-agy-login --renew` renewed a made-up login with `agy` 1.5.32 and a stand-in of Google's token address, and kept the old login when that address gave no answer.
+The facts of the two names, the session file and the header are those of `agy` 1.5.32 seen offline with a stand-in of Google.
 
 - The command is `sealab-svc-antigravity --name SERVICE --socket PATH --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
   It has no `--kind`: the login is the one kind of credential, and the service holds no API key.
@@ -434,7 +434,9 @@ Nobody has made a real login with these steps, or run the unit and the timer.
   Offline, with `agy` 1.5.31 and 1.5.32 through the proxy and the service, 14 of 48 runs failed when the proxy answered the call with a 404, and 0 of 48 failed when a trial proxy answered it with the status 200 and `{}`.
   The call passes to the provider, as the other calls do, so that the provider sees what `agy` sends by itself.
   A task can read the answer of the provider, which may hold facts of the account.
-  Nobody has seen a real answer.
+  In a real run, about four of the seven calls of `FetchUserInfo` in each task show an error and the status 503 in the view of the task.
+  The service's record says that the client went away for each: `agy` ends those calls itself, and the task does not suffer.
+  Nobody has read the answer, which is about 47 bytes.
 - The service reads no body, so it does not stop a tool of the provider's own that a body asks for, such as a search of the web.
 
 The kind `antigravity` of the proxy serves the five paths at `127.0.0.1:11812` (see `docs/reference/agents.md`, "The proxy").
@@ -497,6 +499,20 @@ cp units/sealab-agy-login.timer ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now sealab-agy-login.timer
 ```
+
+On a host, with a real login, the unit and the timer ran every 2 minutes.
+While the login had more than 230 seconds left, each run ended at once.
+The first run within the margin renewed the login: it took about 3 seconds, ended with success, and replaced the file.
+A task after it ran on the renewed login.
+
+##### Tasks of a real run
+
+On a host, five tasks ran in a realm with `antigravity` bound to the service, by `sealab task run ... agent -- agy 'TASK'`.
+Each ended with status 0 and a right answer, and two of them ran a command with `run_command`.
+The login was a unified login that `sealab-agy-login` put in the secret's directory as `antigravity-oauth-token`, mode 0600, the one file there.
+The model of each task was `gemini-4-neon-control`, the default of `agy` for that plan: no task named a model.
+A small task made 3 calls of `StreamGenerateContent`, with about 8,900 tokens of input, about 3,600 of them from a cache, and about 300 of output.
+`sealab view usage` counted the calls by that model, and the view of each task showed a span for each call of the service.
 
 `TestARenewalRenewsALoginThatEndsWithinTheMargin`, `TestARenewalThatFailsSaysWhatToDoAndKeepsTheOldLogin` and their neighbors in `agy_login_test.go` run the program with a stand-in `agy`.
 `TestTheLoginUnitRunsTheRenewalOnceInAClosedContainer` and `TestTheLoginTimerStartsTheUnitEveryTwoMinutes` read the two unit files.
