@@ -505,6 +505,9 @@ While the login had more than 230 seconds left, each run ended at once.
 The first run within the margin renewed the login: it took about 3 seconds, ended with success, and replaced the file.
 A task after it ran on the renewed login.
 
+`TestARenewalRenewsALoginThatEndsWithinTheMargin`, `TestARenewalThatFailsSaysWhatToDoAndKeepsTheOldLogin` and their neighbors in `agy_login_test.go` run the program with a stand-in `agy`.
+`TestTheLoginUnitRunsTheRenewalOnceInAClosedContainer` and `TestTheLoginTimerStartsTheUnitEveryTwoMinutes` read the two unit files.
+
 ##### Tasks of a real run
 
 On a host, five tasks ran in a realm with `antigravity` bound to the service, by `sealab task run ... agent -- agy 'TASK'`.
@@ -513,9 +516,6 @@ The login was a unified login that `sealab-agy-login` put in the secret's direct
 The model of each task was `gemini-4-neon-control`, the default of `agy` for that plan: no task named a model.
 A small task made 3 calls of `StreamGenerateContent`, with about 8,900 tokens of input, about 3,600 of them from a cache, and about 300 of output.
 `sealab view usage` counted the calls by that model, and the view of each task showed a span for each call of the service.
-
-`TestARenewalRenewsALoginThatEndsWithinTheMargin`, `TestARenewalThatFailsSaysWhatToDoAndKeepsTheOldLogin` and their neighbors in `agy_login_test.go` run the program with a stand-in `agy`.
-`TestTheLoginUnitRunsTheRenewalOnceInAClosedContainer` and `TestTheLoginTimerStartsTheUnitEveryTwoMinutes` read the two unit files.
 
 ## The llama service
 
