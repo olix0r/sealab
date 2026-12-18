@@ -2,7 +2,7 @@
 
 The inference service passes a call to the provider's API, and sets its own key on it.
 This chapter describes the Anthropic service, `sealab-svc-anthropic`, whose call is `POST https://api.anthropic.com/v1/messages`.
-"The OpenAI service", "The Antigravity service" and "The Jev service" give where the others differ, and "The llama service" gives the service that holds no key.
+"The OpenAI service", "The Antigravity service", "The Jev service" and "The Tinker service" give where the others differ, and "The llama service" gives the service that holds no key.
 The program reaches the provider's API unless `--insecure-upstream` names another origin; the demo (`docs/reference/demo.md`) uses it for its stand-in for the provider.
 `--insecure-upstream` sends the credential of the service to the origin that it names, and the service logs a warning at its start.
 The command is `sealab-svc-anthropic --name SERVICE --socket PATH --key FILE [--kind auto|key|token] [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
@@ -122,7 +122,7 @@ The service gives the reader the bytes of each part after it wrote them to the c
 The reader does no I/O, holds no body and no event, and keeps only the values at its paths, each up to 4 KiB.
 A larger value gives no count, and so does a panic of the reader.
 The answer is a stream when its `Content-Type` has the media type `text/event-stream`.
-The form of the count is a member of each endpoint of `Provider`: Messages for the Anthropic, the Jev and the llama service, Responses for the OpenAI service, Gemini for `StreamGenerateContent` of the Antigravity service.
+The form of the count is a member of each endpoint of `Provider`: Messages for the Anthropic, the Jev and the llama service, none for the Tinker service, Responses for the OpenAI service, Gemini for `StreamGenerateContent` of the Antigravity service.
 The reader takes `usage` and `model` at these places, and nothing else:
 
 - Messages, a plain answer: the top of the answer. A stream: `message.usage` and `message.model` of `message_start`, then `usage` of each `message_delta`.
@@ -566,6 +566,82 @@ systemctl --user start sealab-svc-jev.service
 A maker binds `jev` into a realm as it binds any service of the host.
 The proxy has no kind for `jev`, so a task calls the endpoint through the Linker with a client of its own.
 
+## The Tinker service
+
+`sealab-svc-tinker` is an inference service for Tinker, the training API of Thinking Machines, which the Python SDK `tinker` calls.
+A task trains and samples with the SDK and holds neither the key of the provider nor a JWT of the provider.
+It shares the program of `internal/inference`, and this section says only what differs.
+The tests run against a stand-in of the provider, built from the SDK `tinker` 0.43.0, which no task holds and no one ran against the service.
+
+- The command is `sealab-svc-tinker --name SERVICE --socket PATH --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
+  It has no `--kind`: the key, which starts with `tml-`, is the one kind of credential.
+  The key file follows "The key file".
+- The service states `thinkingmachines.dev/tinker/v1`, the constant `tinker.Protocol` in `internal/inference/tinker`.
+  It has one endpoint for each call that a training, a sampling and an evaluation make, below `https://tinker.thinkingmachines.dev/services/tinker-prod/api/v1/`:
+  `ClientConfig`, `ClientDynamicConfig`, `CreateSession`, `SessionHeartbeat`, `Telemetry`, `CreateModel`, `LoadWeights`, `ForwardBackward`, `OptimStep`, `SaveWeights`, `SaveWeightsForSampler`, `CreateSamplingSession`, `JoinSamplingSession`, `Asample`, `RetrieveFuture`, `RetrieveFutures` and `CancelFuture` are `POST` to the path of the same name in snake case, such as `POST .../create_model`.
+  `GetServerCapabilities` is `GET .../get_server_capabilities`.
+  `Samplers` is `GET .../samplers/ID`, and the call carries the ID in the query, `Samplers?id=ID`, because every call reaches the service as a `POST` with no part of the path after the endpoint's name.
+  The service checks the ID: at most 256 bytes of letters, digits and `-`, `_`, `:` and `.`, the first a letter or a digit.
+  A call with another ID, with another query, with the parameter twice or with none gets 400, and no call goes to the provider.
+- The service passes no other path of the provider.
+  There is no endpoint for billing, administration, checkpoints, sessions of others or weights to other hosts, and a call to a name that is not in the list gets the answer of the service for an unknown endpoint.
+  The command `tinker checkpoint download` has no endpoint, and so does not work.
+- The body of a call and the answer pass as they come, JSON or protobuf, with or without `Content-Encoding: zstd`.
+  The service reads no body, asks the provider for no encoding of the answer, and decodes none.
+  `RetrieveFuture` and `RetrieveFutures` are long polls that the provider holds up to about 30 seconds, and 408 means ask again: the status and the body pass.
+  The bounds of time of an answer are 11 minutes, as for the other providers, and there is no stream and no websocket.
+- The service counts no tokens: no endpoint has a form of the count, so no answer has the trailer `Sealab-Facts`, and the record of each call has `no_count`.
+  It prices nothing.
+
+The credential:
+
+- The service removes every credential of a call by the rule above, `X-API-Key` among them.
+  The task holds no key.
+  The SDK needs a key that starts with `tml-`, so the task sets `TINKER_API_KEY` to any value of that form, which the service removes.
+- `AuthToken` is answered by the service itself, with no call to the provider.
+  The SDK calls `ClientConfig` and, when the answer says `pjwt_auth_enabled`, `AuthToken` with the body `{}`.
+  The answer is `{"jwt":"..."}`, a JWT of `alg` `none` whose payload has `iat` now and `exp` one hour later and which has no valid signature.
+  The SDK reads the payload and does not check the signature, takes the JWT, renews it at half of its life and sends it in `X-API-Key`.
+  The provider would refuse that JWT, and the service removes it from every call.
+- The service sets its own credential.
+  At the first call it sends `POST .../auth/token` with the body `{}` and the key in `X-API-Key`, and keeps the JWT of the answer in memory, never in a file.
+  It sends that JWT in `X-API-Key` and renews it when half of its life has passed (`exp - iat` of its payload) or when 60 seconds or less remain, and when the key file holds another key.
+  Calls at once wait for one renewal, which ends within 30 seconds: a request for a JWT that has no answer by then is 502.
+  A JWT whose payload has no `iat` and no `exp` is refused with 502.
+  Nobody knows whether the provider takes the key itself in `X-API-Key`, so the service does not rely on it: it sends the key to `auth/token` only.
+- When the provider answers 401 with `error="invalid_token"` in `WWW-Authenticate`, the service drops that JWT, gets a new one and sends the call once more, with the same body.
+  It keeps a body of at most 8 MiB for that.
+  For a larger body, or a body that the provider answered before it ended, the service passes the 401, and the SDK then asks `AuthToken` again and sends the call once more itself.
+  The service does not send a call a third time.
+- When the provider's `auth/token` answers with a status of 400 or above, the call gets the provider's answer: its status and body, and its headers `Content-Type`, `Retry-After` and `WWW-Authenticate`.
+  A failure to reach the provider is 502.
+
+The SDK runs up to 400 calls at once, and the service refuses a call above its bounds with 429.
+A realm that trains needs `--max-calls` and `--max-calls-per-realm` above the defaults of 64 and 16, such as `--max-calls 512 --max-calls-per-realm 400`.
+Each call holds a connection to the provider and some tens of KiB while it lasts, and a long poll lasts about 30 seconds.
+
+The form of the service's own errors is `{"detail":"..."}`: the provider's documents give no form of its own, so this one is a guess.
+The statuses are those of the table of failures at the start of this chapter.
+The record takes the request id from `X-Request-Id`, which is also a guess.
+
+What nobody has seen: a call to the real provider, whether `auth/token` takes the JWT of a task or the key alone, the life of its JWT, its `WWW-Authenticate` for a refused JWT, its limits, the form of its errors, the headers of its answers, and whether the SDK takes the service's JWT and the answers of `ClientConfig` as the stand-in's.
+
+To install it, build the binary and the image (see `docs/reference/install.md`, "The other services"), then print the unit and start it:
+
+```
+mkdir -p -m 0700 ~/.config/sealab/secrets/tinker
+# put the key in ~/.config/sealab/secrets/tinker/key, of mode 0600
+bin/sealab host unit tinker --image localhost/sealab-svc-tinker:dev \
+  --secret ~/.config/sealab/secrets/tinker --network \
+  > ~/.config/containers/systemd/sealab-svc-tinker.container
+systemctl --user daemon-reload
+systemctl --user start sealab-svc-tinker.service
+```
+
+Add `--max-calls` and `--max-calls-per-realm` to the unit's command for a realm that trains.
+A maker binds `tinker` into a realm as it binds any service of the host.
+The proxy has no kind for `tinker`, so a task calls the endpoints through the Linker with a client of its own.
+
 ## The llama service
 
 `sealab-svc-llama` passes each `Messages` call to `POST /v1/messages` of a llama.cpp server, on a unix socket.
@@ -636,7 +712,7 @@ The Linker and the Runner have no network, and the inference service needs one.
 The llama service has none.
 The service's unit uses podman's default network, and that network lets the container connect to any host.
 Rootless podman offers no simple limit to one host: pasta has no list of allowed destinations, and a podman network is either open or internal, with no way out at all.
-The limit to the provider's host (`api.anthropic.com`, `api.openai.com`, `chatgpt.com` for an account login of the OpenAI service, `daily-cloudcode-pa.googleapis.com` for the Antigravity service, or `api.typesafe.ai` for the Jev service) on port 443 is therefore a rule in the service's code, and not a wall: the service dials the host of the origin of the call's kind and no other, and `--insecure-upstream` alone changes that origin.
+The limit to the provider's host (`api.anthropic.com`, `api.openai.com`, `chatgpt.com` for an account login of the OpenAI service, `daily-cloudcode-pa.googleapis.com` for the Antigravity service, `api.typesafe.ai` for the Jev service, or `tinker.thinkingmachines.dev` for the Tinker service) on port 443 is therefore a rule in the service's code, and not a wall: the service dials the host of the origin of the call's kind and no other, and `--insecure-upstream` alone changes that origin.
 A process that took over the service could connect anywhere.
 
 ## Install a service

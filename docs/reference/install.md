@@ -73,18 +73,20 @@ The name of the secret's directory need not be the name of the service.
 ### The other services
 
 Build only the services that you want.
-Each one is a binary and an image, and its own document says how to start it; the steps that start `sealab-svc-antigravity` and renew its login are in `docs/reference/inference.md`, "The Antigravity service", and those that start `sealab-svc-jev` are in "The Jev service".
+Each one is a binary and an image, and its own document says how to start it; the steps that start `sealab-svc-antigravity` and renew its login are in `docs/reference/inference.md`, "The Antigravity service", those that start `sealab-svc-jev` are in "The Jev service", and those that start `sealab-svc-tinker` are in "The Tinker service".
 
 ```
 CGO_ENABLED=0 go build -o bin/sealab-svc-openai ./cmd/sealab-svc-openai
 CGO_ENABLED=0 go build -o bin/sealab-svc-antigravity ./cmd/sealab-svc-antigravity
 CGO_ENABLED=0 go build -o bin/sealab-svc-jev ./cmd/sealab-svc-jev
+CGO_ENABLED=0 go build -o bin/sealab-svc-tinker ./cmd/sealab-svc-tinker
 CGO_ENABLED=0 go build -o bin/sealab-svc-llama ./cmd/sealab-svc-llama
 CGO_ENABLED=0 go build -o bin/sealab-svc-git ./cmd/sealab-svc-git
 CGO_ENABLED=0 go build -o bin/sealab-svc-bsky ./cmd/sealab-svc-bsky
 podman build -t localhost/sealab-svc-openai:dev -f images/svc-openai/Containerfile bin
 podman build -t localhost/sealab-svc-antigravity:dev -f images/svc-antigravity/Containerfile bin
 podman build -t localhost/sealab-svc-jev:dev -f images/svc-jev/Containerfile bin
+podman build -t localhost/sealab-svc-tinker:dev -f images/svc-tinker/Containerfile bin
 podman build -t localhost/sealab-svc-llama:dev -f images/svc-llama/Containerfile bin
 podman build -t localhost/sealab-svc-git:dev -f images/svc-git/Containerfile bin
 podman build -t localhost/sealab-svc-bsky:dev -f images/svc-bsky/Containerfile bin
@@ -176,6 +178,7 @@ Build each image again after the build that it stands on, and after each build o
 `localhost/sealab-svc-openai:dev` holds only the static binary `sealab-svc-openai`.
 `localhost/sealab-svc-antigravity:dev` holds only the static binary `sealab-svc-antigravity`.
 `localhost/sealab-svc-jev:dev` holds only the static binary `sealab-svc-jev`.
+`localhost/sealab-svc-tinker:dev` holds only the static binary `sealab-svc-tinker`.
 `localhost/sealab-svc-llama:dev` holds llama.cpp's server at `/opt/llama`, the CUDA run-time libraries that it loads, and the binary `sealab-svc-llama`.
 It holds no model.
 Its build fetches Ubuntu's packages and llama.cpp's source at one commit, which a sum checks.
