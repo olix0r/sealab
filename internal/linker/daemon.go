@@ -77,6 +77,9 @@ type daemonRun struct {
 	nextAt time.Time
 	// now says that the next start comes with no wait.
 	now bool
+	// retry says that the last start of a daemon with a schedule failed: its
+	// time is not served, and the next start comes at nextAt.
+	retry bool
 	// sched is the daemon's schedule, or nil for a daemon with none. A
 	// daemon with a schedule has no delay and no nextAt: its next start is
 	// the first time of sched after the record's CronSince.
@@ -253,13 +256,18 @@ func (l *Linker) daemonStep(d *child, first bool) (daemonAct, time.Time) {
 	if d.run.sched != nil {
 		// A time that passed during a run is served once, when the run
 		// has ended: CronSince moves to now, past every time that passed.
+		// A start that fails serves no time: CronSince moves when a start
+		// passes, so a restart after a failed start still finds the time
+		// missed, and the daemon tries again after the wait of the other
+		// daemons.
 		next := d.nextCronLocked()
+		if d.run.retry {
+			next = d.run.nextAt
+		}
 		if !d.run.now && now.Before(next) {
 			return daemonWait, next
 		}
 		d.run.now = false
-		d.rec.CronSince = now
-		l.writeDaemonLocked(d)
 		return daemonStart, time.Time{}
 	}
 	if first || d.run.now || !now.Before(d.run.nextAt) {
@@ -294,14 +302,20 @@ func (l *Linker) startDaemonTask(d *child) {
 	}
 	if err == nil {
 		d.rec.Starts++
+		if d.run.sched != nil {
+			// The start serves each time up to now.
+			d.rec.CronSince = l.clock.Now()
+			d.run.retry, d.run.delay = false, 0
+		}
 		l.writeDaemonLocked(d)
 		return
 	}
 	l.log.Warn("a daemon did not start its task; the Linker tries again after a wait", slog.String("realm", d.id), slog.String("name", d.part), slog.Any("error", err))
 	now := l.clock.Now()
 	d.rec.LastState, d.rec.LastExit, d.rec.LastEndedAt = runner.StateFailed, nil, now
-	if d.run.sched == nil {
-		d.run.ended(0, now)
+	d.run.ended(0, now)
+	if d.run.sched != nil {
+		d.run.retry = true
 	}
 	l.writeDaemonLocked(d)
 }
@@ -553,7 +567,7 @@ func (l *Linker) daemonOut(caller, d *child) daemonOutput {
 		out.State = daemonRunning
 	default:
 		out.State, out.NextAt = daemonWaiting, d.run.nextAt
-		if d.run.sched != nil {
+		if d.run.sched != nil && !d.run.retry {
 			out.NextAt = d.nextCronLocked()
 		}
 		if d.run.now || out.NextAt.Before(l.clock.Now()) {

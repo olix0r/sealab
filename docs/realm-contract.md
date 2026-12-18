@@ -599,6 +599,7 @@ A daemon is no service: a realm cannot call it.
   When neither day field begins with `*`, a time matches when either day field matches.
   A time that comes while a task of the daemon runs starts no second task: one task starts at once when the last has ended, however many times passed.
   The end of a task, a failure included, moves no time.
+  A start that fails serves no time: the daemon tries again after the wait of 1 to 60 seconds, until a start passes.
   `StartDaemon` ends a stop and starts a task now.
   The record holds the expression and the time from which the next matching time counts, and a daemon that is not stopped and missed a time after a restart of the Linker or a reboot starts one task at once.
 - A daemon covers no program that hangs: a task that runs and does nothing is a running task.

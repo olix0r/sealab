@@ -239,8 +239,9 @@ bin/sealab daemon new refresh --realm team --cron '0 3 1 * *' base -- python3 -m
   The daemon starts a task at each minute that matches.
   A time that comes while a task runs starts no second task: when the task ends, the daemon starts one task at once, however many times passed during the run.
   The end of a task, a failure included, moves no time, and no wait of 1 to 60 seconds follows it.
+  A start that fails, as with an image that is gone, runs no task and serves no time: the daemon tries again after the wait of 1 to 60 seconds, until a start passes.
   `daemon start` of a stopped daemon ends the stop and starts a task now, and the daemon then waits for the next matching time; `daemon start` of a daemon that is not stopped changes nothing.
-  The record keeps the expression and the time from which the next matching time counts: the time that the daemon was made, then the time of each scheduled start.
+  The record keeps the expression and the time from which the next matching time counts: the time that the daemon was made, then the time of each start that passed.
   After a restart of the Linker or a reboot, a daemon that is not stopped and missed a time starts one task at once, and one that missed none waits for its next time.
   A daemon with `--cron` does not start a task at once after a reboot, as a daemon without it does.
   A daemon that is stopped misses no time: `daemon start` ends the stop, and times that passed during the stop give no start.

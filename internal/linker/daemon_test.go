@@ -1107,13 +1107,59 @@ func TestAFailureDoesNotMoveTheCronSchedule(t *testing.T) {
 	if n := len(d.fr.started()); n != 1 {
 		t.Fatalf("a task started after the wait of a daemon with no cron: %d starts", n)
 	}
-	// A start that fails does not move it either.
-	d.fr.onStart = func(runner.StartInput) error { return service.Errorf(service.InvalidArgument, "the image is gone") }
-	d.clk.advance(5*time.Minute - time.Second - 2*time.Second)
+}
+
+// A start that fails ran no task, so it does not serve its time: the daemon
+// tries again after the wait of the other daemons, until a start passes. A
+// monthly daemon must not lose its month to one error of the Runner.
+func TestACronStartThatFailsTriesAgainAfterAWait(t *testing.T) {
+	d := newDaemonTest(t)
+	d.make("live", cronEvery5)
 	d.clk.waitWaits(t, 1)
-	if got := d.show("live"); got["last_state"] != runner.StateFailed || !d.nextAt("live").Equal(clockAt(3, 15, 0)) {
-		t.Fatalf("after a start that failed the daemon is %v, want a wait to 03:15", got)
+	d.fr.mu.Lock()
+	d.fr.onStart = func(runner.StartInput) error { return service.Errorf(service.InvalidArgument, "the image is gone") }
+	d.fr.mu.Unlock()
+	d.clk.advance(55 * time.Second) // 03:05:00
+	d.clk.waitWaits(t, 1)
+	if got := d.show("live"); got["last_state"] != runner.StateFailed || !d.nextAt("live").Equal(clockAt(3, 5, 1)) {
+		t.Fatalf("after a start that failed the daemon is %v, want a wait to 03:05:01", got)
 	}
+	d.clk.advance(time.Second)
+	d.clk.waitWaits(t, 1)
+	if got := d.nextAt("live"); !got.Equal(clockAt(3, 5, 3)) {
+		t.Fatalf("after a second start that failed the next start is %v, want 03:05:03", got)
+	}
+	d.fr.mu.Lock()
+	d.fr.onStart = nil
+	d.fr.mu.Unlock()
+	d.clk.advance(2 * time.Second)
+	id := d.starts(3)[2]
+	if got := d.show("live"); got["state"] != daemonRunning || got["starts"] != float64(1) {
+		t.Fatalf("after a start that passed the daemon is %v", got)
+	}
+	d.end(id, runner.StateExited, ptr(0))
+	d.clk.waitWaits(t, 1)
+	if got := d.nextAt("live"); !got.Equal(clockAt(3, 10, 0)) {
+		t.Fatalf("after the run the next start is %v, want 03:10", got)
+	}
+}
+
+// After a start that failed, a restart of the Linker finds the time unserved
+// and starts one task at once.
+func TestACronTimeWhoseStartFailedIsServedAfterARestart(t *testing.T) {
+	d := newDaemonTest(t)
+	d.make("live", cronEvery5)
+	d.clk.waitWaits(t, 1)
+	d.fr.mu.Lock()
+	d.fr.onStart = func(runner.StartInput) error { return service.Errorf(service.Unavailable, "the Runner is away") }
+	d.fr.mu.Unlock()
+	d.clk.advance(55 * time.Second) // 03:05:00
+	d.clk.waitWaits(t, 1)
+	d.fr.mu.Lock()
+	d.fr.onStart = nil
+	d.fr.mu.Unlock()
+	d.restartAt(d.clk.Now())
+	d.starts(2)
 }
 
 func TestACronDaemonThatMissedATimeStartsOnceAfterARestart(t *testing.T) {
