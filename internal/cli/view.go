@@ -36,7 +36,8 @@ const viewTaskHelp = `Watch one task in a terminal.
 The command fills the terminal with the task's id, label, realm, image, state,
 time, memory and processor time, and below them the tree of its spans, each
 line with its start time. The tree opens on the lines of the task's turn and
-follows the newest line. Right unfolds a line, Left folds it, Enter opens the
+follows the newest line. Right unfolds a line, Left folds it, n and N select the
+next and the previous sibling, Enter opens the
 span in the view of a span, and o opens its trace; Alt opens to the right and
 Ctrl in a new tab. Fewer than 24 rows show the task as one line. The command
 ends with 0 at q, Ctrl-C, SIGINT, SIGTERM and SIGHUP. With --open, it opens a
@@ -76,7 +77,8 @@ The command fills the terminal with the realm's name, id, the realms below it,
 limits, memory and processor time, and then one line for each trace at or below
 its path, the newest last: the time, the realm and the label of the first task
 of the trace, its duration, and +N for the other spans. Right on a line shows
-the tasks of the trace, and Left folds it. Enter on a task opens its view, o its
+the tasks of the trace, and Left folds it. n and N select the next and the
+previous sibling. Enter on a task opens its view, o its
 trace; Alt opens to the right, Ctrl in a tab. REALM is a name or an id, as
 "sealab realm show" takes it. With no REALM, on the host's socket, it shows the
 host: its memory and processor time, and the traces of the path "/". At a task's
@@ -115,11 +117,15 @@ read, each below its parent: the name, the duration, a mark for an error, a bar
 for the span's time in the trace's, and +N for the spans that its fold hides. A
 task has its realm and its label, a tool its name and command, and a call that
 started one task has no line. A trace opens folded, so a team shows its tasks
-alone. Right unfolds the line, Left folds it. Enter shows the span in the view
-of a span, o on a task opens that task; Alt opens to the right, Ctrl in a tab.
-Esc folds the line, or selects the one above and folds it. TRACE is the 32
-hexadecimal digits of "sealab task show". --span starts the view on the first
-span of that id. A trace with no span for the caller fails with not_found.
+alone. Right unfolds the line, Left folds it. Below one parent, the spans of
+one name and one outcome are one line with ×N, the longest and the total time,
+and a span with one child is one line with that child while the chain goes on:
+Right opens such a line. n and N select the next and the previous sibling.
+Enter shows the span in the view of a span, o on a task opens that task; Alt
+opens to the right, Ctrl in a tab. Esc folds the line, or selects the one above
+and folds it. TRACE is the 32 hexadecimal digits of "sealab task show". --span
+starts the view on the first span of that id. A trace with no span for the
+caller fails with not_found.
 
 Examples:
   sealab view trace 0af7651916cd43dd8448eb211c80319c

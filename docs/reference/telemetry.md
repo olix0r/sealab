@@ -483,7 +483,7 @@ The tree takes the whole screen above the line of status.
 The last line of each view is a bar of keys and one short fact.
 The keys stand at the left.
 Each key is reversed, and its word after it has the terminal's own colors.
-A key has one word, and one place, in each view that has it: `q Quit`, `←→ Fold`, `←→ Step`, `←→ Window`, `↑↓ Scroll`, `⏎ Open`, `⏎ Span`, `⏎ Task`, `t Trace`, `o Task`, `p Output`, `u Usage`, `/ Filter`, `e Ended`.
+A key has one word, and one place, in each view that has it: `q Quit`, `←→ Fold`, `←→ Step`, `←→ Window`, `↑↓ Scroll`, `nN Sibling`, `⏎ Open`, `⏎ Span`, `⏎ Task`, `t Trace`, `o Task`, `p Output`, `u Usage`, `/ Filter`, `e Ended`.
 `l` alone changes: `l Log` in the view of an output and `l Output` in the log.
 `Esc` shows only when it does what no one can guess, and stands after `q Quit`: `Esc Back` in a view that another view opened, and `Esc Clear` in the tree while a filter holds.
 Two keys have a space of two cells between them.
@@ -695,7 +695,7 @@ ID is the realm's id and never its name.
 ## The view of a trace
 
 `sealab view trace TRACE` has the form of `sealab view task`: the same end, the same refusal before the screen starts, `--open WHERE`, `--near PANE` and `--json`.
-`--json` without `--open` prints the rows of the first picture, and with `--span` the rows below that span (see "The rows as JSON").
+`--json` without `--open` prints the rows of the first picture, and with `--span` the rows below that span, with the repeats and the chains as the screen shows them (see "The rows as JSON").
 TRACE is 32 hexadecimal digits, not all zeros, as `sealab task show` prints it; any other text is a misuse.
 `--span SPAN`, 16 hexadecimal digits, not all zeros, starts with the first span of that id selected and the lines above it unfolded; when the trace holds no such span, the view starts as without it, and the line of status says so.
 A trace of which the caller can read no span fails with the code `not_found` and the status 1, before the screen starts and with `--open` too.
@@ -726,9 +726,30 @@ The span of a task's life has the name `sealab.task` and the speaker `system`.
 So a trace of a team opens with its tasks alone.
 Right unfolds a line: its own children show, each folded.
 On a line with nothing to unfold it does nothing.
-Left folds an unfolded line, and on a folded one goes to the line above it on the screen.
+Left folds an unfolded line, and on a folded one goes to the line of its parent.
+`n` selects the next sibling of the selected line and `N` the previous one, and each skips all that a sibling holds.
+At the last or the first sibling they do nothing.
+`nN Sibling` stands in the bar of keys after `←→ Fold`.
 `+N` counts the spans that the fold of the line hides: the spans below it that show on no line, but not the spans below a task's life that stands below it, which the fold of that task's line hides.
 A line that hides none has no `+N`.
+
+**Repeats.**
+Below one parent, the children of one name and one outcome, an error or none, are one line: the name, `×N`, the longest of the spans, and the total time of those that ended, as in `poll ×412 (longest 1.2s)`.
+A child that differs by its name or by its outcome is a line of its own, and the lines stand in the order of the first start of each, so a different name between two repeats splits nothing but itself.
+A group of one is a plain line.
+The bar of the line runs from the first start to the last end.
+The line is a running line when one of its spans runs, and its time is `open` when none has ended.
+A span of the life of a task, and a span that has one below it, are never repeats: a fold hides no task.
+Right on the line opens it into its spans, each folded, and Left on one of these spans, when the span is not open itself, closes the group and selects its line.
+The group stays open or closed by its parent, its name and its outcome while the trace grows.
+
+**Chains.**
+A span with exactly one child, and that child, are one line while the chain goes on: `round 41 › level 1 › … › level 8`, with the time of the first.
+The line shows the first two names and the last, and all of them when there are three or fewer.
+The chain ends at a span with no child or with more than one, at a task's life, at a span that is unfolded, and at a call whose line is left out.
+`+N` counts the spans of the chain after the first and the spans that the fold of its last span hides.
+Right opens the chain into its levels, each a line of its own and the last folded.
+Left on the first level closes the levels that are open one below the other, and the chain is one line again.
 An error of a span that a fold hides shows on the folded line as `(err)`; the line's own error is `error`.
 The line of a task is the span of its life: it has the label of the task, or its id when it has none, in the place of the span's name.
 The label is the one that `Trace` gives, else the one that the lists give, so a removed task has its label too, when the Linker stated it.
@@ -750,9 +771,11 @@ A span is one by its path, its speaker and its id together.
 Its parent is the span of the parent's id in its own path, the span of its own speaker first, and else the first span of that id in another path.
 A span that is its own parent, and spans that name each other in a ring, have no parent at the break: the span that came first stands at the left edge, and each span shows once.
 A span whose parent the trace does not hold stands below the open or ended span of the life of its own task, when the trace holds it, and else at the left edge.
-A tool arrives before the turn that holds it, because a span is sent when it ends: it moves below its turn when the turn comes, and the selection stays on it, with the lines above it unfolded.
+A tool arrives before the turn that holds it, because a span is sent when it ends: it moves below its turn when the turn comes, and the selection stays on the line that shows it: its own line, or the line of the chain or of the repeats that it is one of, and else the lines above it unfold and the repeats that hold it open until it has a line of its own.
 In the same way, a task that a call of `Run` started stands at the left edge until that call ends, and then below the task that made the call.
 Children are in the order of their starts.
+The view builds the lines of what is open alone: a span that comes below a closed line or a closed group changes the count and the times of that line and no other line, and a key never waits for the tree of the whole trace.
+The selection stays on the line of its span, or on the line of the repeats or of the chain that holds it, while spans arrive.
 The view holds at most 10,000 spans and says so in the line of status when the trace has more.
 It reads each part of the answer of `Trace` by its `cursor`.
 
@@ -789,7 +812,8 @@ Lines that arrive above the selected line move the scroll by as many lines, so t
 **Esc.**
 With a view before this one, which is so with no Rex alone, Esc gives that view back, and the line of status shows `Esc Back`.
 Otherwise Esc folds the selected line when it is unfolded, and the line of status shows no Esc.
-When the line is folded and has a line above it in the tree, Esc selects that line and folds it.
+On a span of an open group Esc closes the group.
+When the line is folded and has a line of a parent, Esc selects that line and folds it.
 When it has none, Esc does nothing.
 
 **What opens what.**
@@ -980,6 +1004,8 @@ A row has these members, and leaves out each one that is empty, false or 0, but 
 | `task`, `label`, `realm` | on the span of a task's life: the id, the label, and the whole name of the realm, found as the screen finds it and not cut: a removed realm can start with `…/`, and a task whose realm nothing names has no `realm`; the realm is on each such row, also where a narrow screen shortens it |
 | `tool`, `command` | on a span that has them on the screen: the name of the tool, and the first line of what it ran, with the bound of the screen |
 | `hidden`, `hidden_error` | the count of the spans that the fold of the row hides, which the screen shows as `+N`, and whether one of them is an error |
+| `count`, `longest_ns` | on the row of repeats: the count of its spans, and the longest time of those that ended; the row has the members of the first span, and its `duration_ns` is the total time of those that ended |
+| `levels` | on the row of a chain: the count of its levels; the row has the members of the first level |
 
 The object has the newest 200 rows, or with `--last N` the newest N, and before them the rows that stand above the first of them, so the depths always make a tree.
 `omitted` is the count of the older rows that it leaves out, and is not there when it leaves out none.
@@ -997,7 +1023,7 @@ An agent goes down a trace by the `span_id` of the row that it wants.
 `tool` and `command` come from the exports of the path of a task, by `Follow` with `once`, and only when a row is a span of a task that is no task's life: the first picture of a team calls no `Follow`.
 `Follow` is never called for the path of a realm or for `/`, but for the one call of `view realm` that finds the traces, which has `last` 1,000 and `once`, and for the one call of the mark of `sealab top` (see "The mark").
 
-`view span --json TRACE SPAN` prints `{"span":{...}}`: the members of a row but `depth`, `hidden` and `hidden_error`, and `path`, `speaker`, `parent_span_id`, `kind`, `status`, `status_message`, `attributes`, `events` and `links`, each when the span has it.
+`view span --json TRACE SPAN` prints `{"span":{...}}`: the members of a row but `depth`, `hidden`, `hidden_error`, `count`, `longest_ns` and `levels`, and `path`, `speaker`, `parent_span_id`, `kind`, `status`, `status_message`, `attributes`, `events` and `links`, each when the span has it.
 `attributes` is an object of keys and values, each a text.
 An event has `time`, `name` and `attributes`, and a link has `trace_id` and `span_id`.
 The bounds are those of the view of a span: at most 4 KiB of each text, ending with `…` when it is cut, and 64 items of each list; the object has `"cut":true` when a list had more.

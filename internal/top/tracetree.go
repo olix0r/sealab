@@ -38,6 +38,44 @@ type tspan struct {
 	// parent is nil for a span at the left edge.
 	parent *tspan
 	kids   []*tspan
+	// folds and rows memoize what lines asks of the span: the tree is one
+	// read, so they hold until the next read makes another.
+	folds *foldInfo
+	rows  []kidRow
+}
+
+// foldInfo is what the fold of a span leaves: the nearest spans of a task's
+// life below it, the count of the spans that it hides, and whether one of them
+// is an error.
+type foldInfo struct {
+	lives  []*tspan
+	hidden int
+	err    bool
+}
+
+// repeats are the spans below one parent that have one name and one outcome:
+// they are one row, which Right opens into the spans.
+type repeats struct {
+	// key is the key of the unfold map that says the row is open.
+	key     spanKey
+	members []*tspan
+	// total and longest are the times of the members that ended, and end is the
+	// latest end among them.
+	total, longest time.Duration
+	end            time.Time
+	open           bool
+	// ended says that a member ended, so that longest is a time.
+	ended bool
+	// hidden counts the spans below the members, and hiddenErr says that one
+	// of them is an error.
+	hidden    int
+	hiddenErr bool
+}
+
+// kidRow is what stands for the spans below a span: one span, or repeats.
+type kidRow struct {
+	s   *tspan
+	rep *repeats
 }
 
 // tree is the spans of a trace, each below its parent.
@@ -51,18 +89,68 @@ type tree struct {
 	// and its children stand in its place, as for a call that started one
 	// task.
 	hides func(*tspan) bool
+	// built counts the lines that lines made.
+	built int
+	// span is the time of the spans, which bounds memoizes.
+	span *spanTime
+}
+
+// spanTime is the time that the spans of a tree cover: the first start, the
+// last end of the spans that ended, the last start of the spans that run, and
+// whether any runs. A span that runs reaches to now.
+type spanTime struct {
+	first, ended, lastOpen time.Time
+	running                bool
+}
+
+// times returns the spanTime of the tree, which it counts once: a read makes a
+// new tree.
+func (t *tree) times() *spanTime {
+	if t.span != nil {
+		return t.span
+	}
+	st := &spanTime{}
+	for i, s := range t.spans {
+		if i == 0 || s.start.Before(st.first) {
+			st.first = s.start
+		}
+		if s.open {
+			st.running = true
+			st.lastOpen = maxTime(st.lastOpen, s.start)
+		} else if e := s.start.Add(s.dur); e.After(st.ended) {
+			st.ended = e
+		}
+	}
+	t.span = st
+	return st
+}
+
+// bounds returns the time of the trace: from the start of its first span to
+// the end of its last, and to now for an open span.
+func (t *tree) bounds(now time.Time) (t0, t1 time.Time) {
+	st := t.times()
+	t1 = st.ended
+	if st.running {
+		t1 = maxTime(t1, maxTime(now, st.lastOpen))
+	}
+	return st.first, t1
 }
 
 // tline is a line of the tree on the screen.
 type tline struct {
 	s *tspan
 	// depth is the place of the line on the screen, and up the index of the
-	// line above it on the screen, or -1.
+	// line of its parent on the screen, or -1.
 	depth, up int
 	// hidden counts the spans that the fold of the line hides, and
 	// hiddenErr says that one of them is an error.
 	hidden    int
 	hiddenErr bool
+	// group is set for the closed line of repeats, whose span is the first of
+	// them, and member for a line of the spans of repeats that are open.
+	group, member *repeats
+	// chain holds the levels of a line that is a chain, the first of them s.
+	chain []*tspan
 }
 
 // tracePart is the spans of one trace.
@@ -249,38 +337,248 @@ func isAbove(a, s *tspan) bool {
 // unfolded is folded: a fold never hides a task, so below a folded line stand
 // the nearest spans of a task's life, each folded in its turn unless the
 // person unfolded it. An unfolded line has its own children, each folded.
+// Below one parent, the children of one name and one outcome are one line
+// until the person opens it, and a span with one child is one line with that
+// child while the chain goes on.
 func (t *tree) lines(unfolded map[spanKey]bool) []tline {
 	type item struct {
-		s         *tspan
+		row       kidRow
+		member    *repeats
 		depth, up int
 	}
 	var out []tline
 	var todo []item
-	for i := len(t.roots) - 1; i >= 0; i-- {
-		todo = append(todo, item{t.roots[i], 0, -1})
+	push := func(rows []kidRow, depth, up int) {
+		for i := len(rows) - 1; i >= 0; i-- {
+			r := rows[i]
+			if r.rep == nil || !unfolded[r.rep.key] {
+				todo = append(todo, item{row: r, depth: depth, up: up})
+				continue
+			}
+			for j := len(r.rep.members) - 1; j >= 0; j-- {
+				todo = append(todo, item{row: kidRow{s: r.rep.members[j]}, member: r.rep, depth: depth, up: up})
+			}
+		}
 	}
+	push(t.rootRows(), 0, -1)
 	for len(todo) > 0 {
 		it := todo[len(todo)-1]
 		todo = todo[:len(todo)-1]
-		if t.skipped(it.s) {
-			for i := len(it.s.kids) - 1; i >= 0; i-- {
-				todo = append(todo, item{it.s.kids[i], it.depth, it.up})
-			}
+		t.built++
+		if r := it.row.rep; r != nil {
+			out = append(out, tline{s: it.row.s, depth: it.depth, up: it.up, hidden: r.hidden, hiddenErr: r.hiddenErr, group: r})
 			continue
 		}
-		l := tline{s: it.s, depth: it.depth, up: it.up}
-		below := it.s.kids
-		if !unfolded[it.s.key] {
-			below, l.hidden, l.hiddenErr = t.foldOf(it.s)
-			l.hidden += it.s.extra
-			l.hiddenErr = l.hiddenErr || it.s.extraErr
+		l := tline{s: it.row.s, depth: it.depth, up: it.up, member: it.member}
+		chain := t.chainFrom(l.s, unfolded)
+		tail := chain[len(chain)-1]
+		if len(chain) > 1 {
+			l.chain = chain
+			l.hidden = len(chain) - 1
+			for _, c := range chain[1:] {
+				l.hiddenErr = l.hiddenErr || c.err
+			}
+		}
+		var below []kidRow
+		if unfolded[tail.key] {
+			below = t.kidRows(tail)
+		} else {
+			f := t.foldOf(tail)
+			l.hidden += f.hidden + tail.extra
+			l.hiddenErr = l.hiddenErr || f.err || tail.extraErr
+			for _, life := range f.lives {
+				below = append(below, kidRow{s: life})
+			}
 		}
 		out = append(out, l)
-		for i := len(below) - 1; i >= 0; i-- {
-			todo = append(todo, item{below[i], it.depth + 1, len(out) - 1})
+		push(below, it.depth+1, len(out)-1)
+	}
+	return out
+}
+
+// rootRows returns the rows of the spans at the left edge: each is a row of
+// its own.
+func (t *tree) rootRows() []kidRow {
+	var rows []kidRow
+	for _, s := range t.flatten(t.roots) {
+		rows = append(rows, kidRow{s: s})
+	}
+	return rows
+}
+
+// flatten returns the spans of list in order, with a span whose line is left
+// out replaced by its children.
+func (t *tree) flatten(list []*tspan) []*tspan {
+	var out []*tspan
+	todo := slices.Clone(list)
+	slices.Reverse(todo)
+	for len(todo) > 0 {
+		c := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		if !t.skipped(c) {
+			out = append(out, c)
+			continue
+		}
+		for i := len(c.kids) - 1; i >= 0; i-- {
+			todo = append(todo, c.kids[i])
 		}
 	}
 	return out
+}
+
+// kidRows returns the rows of the children of p, in the order of the first
+// span of each. Children of one name and one outcome are one row of repeats,
+// but a span of a task's life stays alone, and so does a span that has a task's
+// life below it: a fold of repeats must not hide a task.
+func (t *tree) kidRows(p *tspan) []kidRow {
+	if p.rows != nil {
+		return p.rows
+	}
+	type shape struct {
+		name string
+		err  bool
+	}
+	var rows []kidRow
+	at := map[shape]int{}
+	for _, c := range t.flatten(p.kids) {
+		f := t.foldOf(c)
+		if c.isLife() || len(f.lives) > 0 {
+			rows = append(rows, kidRow{s: c})
+			continue
+		}
+		k := shape{c.name, c.err}
+		i, ok := at[k]
+		if !ok {
+			at[k] = len(rows)
+			rows = append(rows, kidRow{s: c, rep: &repeats{key: groupKey(p, c)}})
+			i = len(rows) - 1
+		}
+		rows[i].rep.add(c, f)
+	}
+	for i, r := range rows {
+		if r.rep != nil && len(r.rep.members) == 1 {
+			rows[i].rep = nil
+		}
+	}
+	if rows == nil {
+		rows = []kidRow{}
+	}
+	p.rows = rows
+	return rows
+}
+
+// groupKey returns the key of the unfold map for the repeats of the span c
+// below p. An id is a sender's text, and a key that it forges at worst opens
+// or closes repeats.
+func groupKey(p, c *tspan) spanKey {
+	k := p.key
+	k.id += "\x00" + c.name
+	if c.err {
+		k.id += "\x00error"
+	}
+	return k
+}
+
+// add takes the span c, whose fold is f, as a member.
+func (r *repeats) add(c *tspan, f *foldInfo) {
+	r.members = append(r.members, c)
+	r.hidden += f.hidden + c.extra
+	r.hiddenErr = r.hiddenErr || f.err || c.extraErr
+	if c.open {
+		r.open = true
+		return
+	}
+	r.ended = true
+	r.total += c.dur
+	r.longest = max(r.longest, c.dur)
+	if e := c.end(time.Time{}); e.After(r.end) {
+		r.end = e
+	}
+}
+
+// chainFrom returns the levels of the chain that starts at s: s alone when it is
+// unfolded, is the life of a task or has more or less than one child, and else s
+// and its child while that child is no life and has no line of its own to leave
+// out. An unfolded span ends a chain: the person opened it.
+func (t *tree) chainFrom(s *tspan, unfolded map[spanKey]bool) []*tspan {
+	chain := []*tspan{s}
+	if s.isLife() {
+		return chain
+	}
+	for cur := s; !unfolded[cur.key] && cur.extra == 0 && len(cur.kids) == 1; {
+		c := cur.kids[0]
+		if t.skipped(c) || c.isLife() {
+			break
+		}
+		chain = append(chain, c)
+		cur = c
+	}
+	return chain
+}
+
+// opens returns the keys that Right sets to open the line, or none for a line
+// with nothing to open.
+func (t *tree) opens(l tline) []spanKey {
+	switch {
+	case l.group != nil:
+		return []spanKey{l.group.key}
+	case len(l.chain) > 1:
+		var keys []spanKey
+		for _, c := range l.chain[:len(l.chain)-1] {
+			keys = append(keys, c.key)
+		}
+		return keys
+	case l.hidden > 0:
+		return []spanKey{l.s.key}
+	}
+	return nil
+}
+
+// shuts returns the keys that Left deletes to close the line, or none for a
+// line that is closed. A line that was a chain opened into levels closes with
+// the levels below it that are open and have one child.
+func (t *tree) shuts(l tline, unfolded map[spanKey]bool) []spanKey {
+	switch {
+	case l.group != nil:
+		return nil
+	case len(l.chain) > 1:
+		if tail := l.chain[len(l.chain)-1]; unfolded[tail.key] {
+			return []spanKey{tail.key}
+		}
+	case unfolded[l.s.key]:
+		keys := []spanKey{l.s.key}
+		for cur := l.s; len(cur.kids) == 1 && unfolded[cur.kids[0].key] && !cur.kids[0].isLife() && !t.skipped(cur.kids[0]); {
+			cur = cur.kids[0]
+			keys = append(keys, cur.key)
+		}
+		return keys
+	}
+	return nil
+}
+
+// running says that the line shows a span that runs, or repeats of which one
+// runs.
+func (l tline) running() bool { return l.s.open || l.group != nil && l.group.open }
+
+// holds says that the line stands for the span: it is the line's span, or one
+// of the spans of its repeats or of its chain.
+func (l tline) holds(k spanKey) bool {
+	if l.s.key == k {
+		return true
+	}
+	for _, c := range l.chain {
+		if c.key == k {
+			return true
+		}
+	}
+	if l.group != nil {
+		for _, m := range l.group.members {
+			if m.key == k {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // opening returns the lines of a view that starts with the lines given: a
@@ -291,12 +589,21 @@ func (t *tree) opening(lines []tline, unfold map[spanKey]bool, unfolded func(*ts
 	if len(lines) != 1 {
 		return lines
 	}
-	for cur := lines[0]; cur.hidden > 0; {
-		unfold[cur.s.key] = true
+	for cur := lines[0]; ; {
+		keys := t.opens(cur)
+		if len(keys) == 0 {
+			break
+		}
+		for _, k := range keys {
+			unfold[k] = true
+		}
 		if unfolded != nil {
 			unfolded(cur.s)
 		}
 		lines = t.lines(unfold)
+		if cur.group != nil {
+			break
+		}
 		var below []tline
 		for i, l := range lines {
 			if l.s == cur.s {
@@ -315,30 +622,30 @@ func (t *tree) opening(lines []tline, unfold map[spanKey]bool, unfolded func(*ts
 	return lines
 }
 
-// foldOf returns what the fold of s leaves on the screen: the nearest spans
-// of a task's life below it, in order, and the count of the spans that it
-// hides and whether one of them is an error. The spans below a life are the
-// life's to hide. A span whose line is left out counts for nothing, and its
-// children stand in its place.
-func (t *tree) foldOf(s *tspan) (lives []*tspan, hidden int, hiddenErr bool) {
-	todo := slices.Clone(s.kids)
-	slices.Reverse(todo)
-	for len(todo) > 0 {
-		c := todo[len(todo)-1]
-		todo = todo[:len(todo)-1]
+// foldOf returns what the fold of s leaves on the screen. The spans below a
+// life are the life's to hide. A span whose line is left out counts for
+// nothing, and its children stand in its place.
+func (t *tree) foldOf(s *tspan) *foldInfo {
+	if s.folds != nil {
+		return s.folds
+	}
+	f := &foldInfo{}
+	for _, c := range s.kids {
 		if !t.skipped(c) {
 			if c.isLife() {
-				lives = append(lives, c)
+				f.lives = append(f.lives, c)
 				continue
 			}
-			hidden++
-			hiddenErr = hiddenErr || c.err
+			f.hidden++
+			f.err = f.err || c.err
 		}
-		for i := len(c.kids) - 1; i >= 0; i-- {
-			todo = append(todo, c.kids[i])
-		}
+		g := t.foldOf(c)
+		f.lives = append(f.lives, g.lives...)
+		f.hidden += g.hidden
+		f.err = f.err || g.err
 	}
-	return lives, hidden, hiddenErr
+	s.folds = f
+	return f
 }
 
 // isLife says that the span is the span of a task's life.

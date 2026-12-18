@@ -42,7 +42,7 @@ func BenchmarkDrawTraceTree(b *testing.B) {
 	app := tview.NewApplication()
 	c := newClient("")
 	tv := newTraceView(ctx, app, c, newNav(ctx, app, c, nil), rex.View{ID: traceA}, nil)
-	spans := agentTrace(leadPath, 0, 66, false)
+	spans := distinct(agentTrace(leadPath, 0, 66, false))
 	tv.take1(traceRead{snap: &snapshot{at: time.Now(), reader: "x"}, parts: []tracePart{{id: traceA, spans: spans}}, got: true, path: leadPath, at: time.Now()})
 	for _, s := range tv.tr.spans {
 		tv.unfold[s.key] = true

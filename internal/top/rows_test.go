@@ -174,16 +174,22 @@ func TestTheRowsBelowATaskAreItsChildrenEachFolded(t *testing.T) {
 	}
 }
 
-// On a turn with two tools, of which one has a command, the rows are the tools
-// with their names, and one Follow with once of the path of the task gave
-// them.
+// On a turn with two tools of two names, of which one has a command, the rows
+// are the tools with their names, and one Follow with once of the path of the
+// task gave them.
 func TestTheRowsBelowATurnHaveTheToolsAndOneFollowOfThePathWithOnce(t *testing.T) {
-	h := traceHost(driverTrace())
+	spans := driverTrace()
+	for i := range spans {
+		if spans[i].SpanID == sid(114) {
+			spans[i].Name = "think"
+		}
+	}
+	h := traceHost(spans)
 	h.byPath = map[string][]string{w1Path: {exportLine(w1Path,
 		otlpSpan(traceID, sid(113), "tool", jsonAttr(toolAttr, "Bash"), jsonAttr(commandAttr, "go vet ./...\nsecond"+"\x1b[31m")),
 		otlpSpan(traceID, sid(114), "tool", jsonAttr(toolAttr, "Think")))}}
 	rows := spansOf(t, readJSON(t, serveHost(t, h), rex.View{Kind: rex.Trace, ID: traceID, Span: sid(112)}))
-	if got, want := summary(rows, "name"), []string{"0 turn +0", "1 tool +0", "1 tool +0"}; !reflect.DeepEqual(got, want) {
+	if got, want := summary(rows, "name"), []string{"0 turn +0", "1 tool +0", "1 think +0"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("below the turn: %q, want %q", got, want)
 	}
 	if rows[1]["tool"] != "Bash" || rows[1]["command"] != "go vet ./..." {

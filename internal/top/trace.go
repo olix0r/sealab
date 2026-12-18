@@ -87,6 +87,8 @@ type traceView struct {
 	picked  spanKey
 	hasPick bool
 	filling bool
+	// fills counts the whole writes of the table.
+	fills int
 	// realms holds the realm that each line shows.
 	realms []string
 	// bars says that a line has the bar of its time.
@@ -176,12 +178,7 @@ func (tv *traceView) openOne() {
 
 // anyOpen says that a span of the trace is open: such a trace changes.
 func (tv *traceView) anyOpen() bool {
-	for _, s := range tv.tr.spans {
-		if s.open {
-			return true
-		}
-	}
-	return false
+	return tv.tr.times().running
 }
 
 // seekSpan selects the first span of the id that the view starts on, with
@@ -199,10 +196,20 @@ func (tv *traceView) seekSpan() {
 	tv.missed = "no span " + tv.seek
 }
 
-// reveal unfolds each line above s.
+// reveal unfolds each line above s, and opens the repeats that hold s or one
+// of the spans above it.
 func (tv *traceView) reveal(s *tspan) {
-	for p := s.parent; p != nil; p = p.parent {
-		tv.unfoldSpan(p)
+	for c := s; c != nil; c = c.parent {
+		if c != s {
+			tv.unfoldSpan(c)
+		}
+		p := c.parent
+		for p != nil && tv.tr.skipped(p) {
+			p = p.parent
+		}
+		if p != nil {
+			tv.unfold[groupKey(p, c)] = true
+		}
 	}
 }
 
@@ -213,8 +220,9 @@ func (tv *traceView) unfoldSpan(s *tspan) {
 }
 
 // rebuild writes the tree again from the lists and the spans. The selection
-// stays on its span: when a fold hides that span, as when a tool comes below
-// its turn, the lines above it unfold.
+// stays on the line that shows its span: when no line shows that span, as
+// when a tool comes below a member of repeats, the lines above it unfold and
+// the repeats that hold it open.
 func (tv *traceView) rebuild() { tv.rebuildAt(false) }
 
 // refresh is rebuild for data that came: a selection on the last line moves
@@ -248,29 +256,21 @@ func (tv *traceView) rebuildAt(follow bool) {
 	tv.fillStatus()
 }
 
-// indexOfKey returns the index of the line of the span, or -1.
+// indexOfKey returns the index of the line of the span: the line that has it
+// as its span, and else the line of the repeats or of the chain that holds it,
+// or -1.
 func (tv *traceView) indexOfKey(k spanKey) int {
 	for i, l := range tv.lines {
 		if l.s.key == k {
 			return i
 		}
 	}
-	return -1
-}
-
-// bounds returns the time of the trace: from the start of its first span to
-// the end of its last, and to now for an open span.
-func (tv *traceView) bounds() (t0, t1 time.Time) {
-	for i, s := range tv.tr.spans {
-		end := s.end(tv.at)
-		if i == 0 || s.start.Before(t0) {
-			t0 = s.start
-		}
-		if i == 0 || end.After(t1) {
-			t1 = end
+	for i, l := range tv.lines {
+		if l.holds(k) {
+			return i
 		}
 	}
-	return t0, t1
+	return -1
 }
 
 // end returns the end of the span, or now for an open span.
@@ -291,6 +291,7 @@ func maxTime(a, b time.Time) time.Time {
 // fillTree writes the lines of the tree to the table, for the width that the
 // table has.
 func (tv *traceView) fillTree() {
+	tv.fills++
 	tv.filling = true
 	defer func() { tv.filling = false }()
 	tv.tree.Clear()
@@ -302,16 +303,16 @@ func (tv *traceView) fillTree() {
 	if tv.tr == nil || len(tv.lines) == 0 {
 		return
 	}
-	t0, t1 := tv.bounds()
+	t0, t1 := tv.tr.bounds(tv.at)
 	cols := tv.layoutOf(tv.tree.width)
-	at := 0
-	for i, l := range tv.lines {
+	for i := range tv.lines {
 		for j, c := range tv.cellsOf(i, cols, t0, t1) {
 			tv.tree.SetCell(i, j, c)
 		}
-		if tv.hasPick && l.s.key == tv.picked {
-			at = i
-		}
+	}
+	at := 0
+	if tv.hasPick {
+		at = max(tv.indexOfKey(tv.picked), 0)
 	}
 	tv.tree.Select(at, 0)
 	tv.picked, tv.hasPick = tv.lines[at].s.key, true
@@ -375,7 +376,7 @@ func (tv *traceView) layoutAt(width, realm int) (out cols, fit int) {
 		c.name = max(c.name, uniseg.StringWidth(p.text(false)))
 		p.command = cut(p.command, minCommand)
 		least = max(least, uniseg.StringWidth(p.text(false)))
-		c.dur = max(c.dur, uniseg.StringWidth(tv.durOf(l.s)))
+		c.dur = max(c.dur, uniseg.StringWidth(tv.lineDur(l)))
 		if l.s.err || l.hiddenErr {
 			c.mark = len(ownMark)
 		}
@@ -426,7 +427,8 @@ func (tv *traceView) layoutAt(width, realm int) (out cols, fit int) {
 type nameParts struct {
 	// indent is the depth of the line, name the name of the span, more the
 	// label of a task or the name of a tool, and command what the tool ran.
-	indent, name, more, command string
+	// levels is what follows them on the line of a chain.
+	indent, name, more, command, levels string
 }
 
 // text writes the parts. A short text drops the part of the name of the span
@@ -448,7 +450,7 @@ func (p nameParts) text(short bool) string {
 			out = append(out, part)
 		}
 	}
-	return p.indent + strings.Join(out, " ")
+	return p.indent + strings.Join(out, " ") + p.levels
 }
 
 // fit writes the parts in at most width cells: whole when they fit, and else
@@ -462,15 +464,33 @@ func (p nameParts) fit(width int) string {
 
 // partsOf returns the parts of the name of line i. The life of a task has the
 // label of the task, or its id, in the place of the span's name, and a tool has
-// the name of the tool, and what it ran after ": ".
+// the name of the tool, and what it ran after ": ". Repeats have the name, the
+// count and the longest, and a chain has after its first span the names of its
+// second level, "…", and its last.
 func (tv *traceView) partsOf(i int) nameParts {
 	l := tv.lines[i]
 	p := nameParts{indent: strings.Repeat("  ", min(l.depth, maxIndent)), name: cell(l.s.name, maxName)}
+	switch {
+	case l.group != nil:
+		p.more = fmt.Sprintf("×%d", len(l.group.members))
+		if l.group.ended {
+			p.more += fmt.Sprintf(" (longest %s)", durText(l.group.longest, false))
+		}
+		return p
+	}
 	if l.s.isLife() {
 		p.name, p.more = "", cell(tv.taskName(l.s), maxWhere)
 	}
 	if tool, command := tv.attrs[l.s.key].toolText(); tool != "" {
 		p.name, p.more, p.command = "", cell(tool, maxName), cell(command, maxCommand)
+	}
+	for j, c := range l.chain {
+		switch {
+		case j == 1 || j == len(l.chain)-1:
+			p.levels += " › " + cell(c.name, maxName)
+		case j == 2:
+			p.levels += " › …"
+		}
 	}
 	return p
 }
@@ -510,17 +530,29 @@ func cutFront(text string, max int) string {
 
 // durOf writes the duration of a span, or "open". From a minute on it has
 // hours, minutes and whole seconds: a long count of seconds is hard to read.
-func (tv *traceView) durOf(s *tspan) string {
+func (tv *traceView) durOf(s *tspan) string { return durText(s.dur, s.open) }
+
+// lineDur writes the duration of a line: of repeats, the total of the spans
+// that ended, or "open" when none ended.
+func (tv *traceView) lineDur(l tline) string {
+	if r := l.group; r != nil {
+		return durText(r.total, r.total == 0 && r.open)
+	}
+	return tv.durOf(l.s)
+}
+
+// durText writes a duration as durOf does.
+func durText(d time.Duration, open bool) string {
 	switch {
-	case s.open:
+	case open:
 		return "open"
-	case s.dur < 100*time.Millisecond:
-		return strconv.FormatInt(s.dur.Milliseconds(), 10) + "ms"
+	case d < 100*time.Millisecond:
+		return strconv.FormatInt(d.Milliseconds(), 10) + "ms"
 	}
-	if s.dur.Round(100*time.Millisecond) >= time.Minute {
-		return s.dur.Round(time.Second).String()
+	if d.Round(100*time.Millisecond) >= time.Minute {
+		return d.Round(time.Second).String()
 	}
-	return strconv.FormatFloat(s.dur.Seconds(), 'f', 1, 64) + "s"
+	return strconv.FormatFloat(d.Seconds(), 'f', 1, 64) + "s"
 }
 
 // roleOf returns the role of a line of the tree, or false for a line with
@@ -533,7 +565,7 @@ func (tv *traceView) roleOf(l tline) (role, bool) {
 	switch {
 	case s.err:
 		return roleFailed, true
-	case s.open:
+	case l.running():
 		return roleRunning, true
 	case strings.HasSuffix(s.name, "llm_request"):
 		return roleModel, true
@@ -584,7 +616,7 @@ func (tv *traceView) cellsOf(i int, c cols, t0, t1 time.Time) []*tview.TableCell
 		add(pad(realm, c.realm, false), rolePlace, realm != "")
 	}
 	add(pad(tv.partsOf(i).fit(c.name), c.name, false), lineRole, has)
-	add(pad(tv.durOf(l.s), c.dur, true), 0, false)
+	add(pad(tv.lineDur(l), c.dur, true), 0, false)
 	if c.mark > 0 {
 		mark := ""
 		switch {
@@ -598,7 +630,7 @@ func (tv *traceView) cellsOf(i int, c cols, t0, t1 time.Time) []*tview.TableCell
 	if c.bar > 0 {
 		// A bar is colored where its line failed or runs: a color of a model
 		// or of a tool on a bar says nothing more than on the name.
-		add("|"+tv.barOf(l.s, c.bar-2, t0, t1)+"|", lineRole, has && (lineRole == roleFailed || lineRole == roleRunning))
+		add("|"+tv.barOf(l, c.bar-2, t0, t1)+"|", lineRole, has && (lineRole == roleFailed || lineRole == roleRunning))
 	}
 	if c.hid > 0 {
 		hid := ""
@@ -635,15 +667,23 @@ func (tv *traceView) timesOf() []string {
 	return out
 }
 
-// barOf draws the time of a span within the time of the trace in w cells,
-// at least one cell wide.
-func (tv *traceView) barOf(s *tspan, w int, t0, t1 time.Time) string {
+// barOf draws the time of a line within the time of the trace in w cells, at
+// least one cell wide. The time of repeats is from the start of the first to
+// the end of the last.
+func (tv *traceView) barOf(l tline, w int, t0, t1 time.Time) string {
+	start, end := l.s.start, l.s.end(tv.at)
+	if r := l.group; r != nil {
+		end = r.end
+		if r.open {
+			end = maxTime(tv.at, end)
+		}
+	}
 	total := float64(t1.Sub(t0))
 	if total <= 0 {
 		total = 1
 	}
-	from := int(math.Floor(float64(s.start.Sub(t0)) / total * float64(w)))
-	to := int(math.Ceil(float64(s.end(tv.at).Sub(t0)) / total * float64(w)))
+	from := int(math.Floor(float64(start.Sub(t0)) / total * float64(w)))
+	to := int(math.Ceil(float64(end.Sub(t0)) / total * float64(w)))
 	from = min(max(from, 0), w-1)
 	to = min(max(to, from+1), w)
 	return strings.Repeat(" ", from) + strings.Repeat("█", to-from) + strings.Repeat(" ", w-to)
@@ -727,6 +767,10 @@ func (tv *traceView) key(ev *tcell.EventKey) *tcell.EventKey {
 		tv.unfoldPicked()
 	case ev.Key() == tcell.KeyLeft:
 		tv.foldPicked()
+	case ev.Key() == tcell.KeyRune && ev.Rune() == 'n':
+		tv.step(1)
+	case ev.Key() == tcell.KeyRune && ev.Rune() == 'N':
+		tv.step(-1)
 	default:
 		return ev
 	}
@@ -739,58 +783,111 @@ func (tv *traceView) current() (int, bool) {
 	return row, row >= 0 && row < len(tv.lines)
 }
 
-// unfoldPicked shows the children of the selected line, each folded. A line
-// with nothing to unfold does nothing.
+// unfoldPicked opens the selected line: a folded line shows its children, each
+// folded, repeats show their spans, and a chain shows its levels. A line with
+// nothing to open does nothing.
 func (tv *traceView) unfoldPicked() {
 	i, ok := tv.current()
-	if !ok || tv.unfold[tv.lines[i].s.key] || tv.lines[i].hidden == 0 {
+	if !ok {
+		return
+	}
+	l := tv.lines[i]
+	keys := tv.tr.opens(l)
+	if len(keys) == 0 {
 		return
 	}
 	if tv.rs != nil {
 		// A task is the end of this tree: its view has its spans.
-		tv.rs.unfoldEntry(tv, tv.lines[i].s)
+		tv.rs.unfoldEntry(tv, l.s)
 		return
 	}
-	tv.unfoldSpan(tv.lines[i].s)
+	for _, k := range keys {
+		tv.unfold[k] = true
+	}
+	for _, s := range tv.membersOf(l) {
+		tv.want(s.key.path)
+	}
 	tv.rebuild()
 }
 
-// foldPicked folds the selected line when it is unfolded, and else selects
-// the line above it on the screen.
+// membersOf returns the spans that a line stands for.
+func (tv *traceView) membersOf(l tline) []*tspan {
+	switch {
+	case l.group != nil:
+		return l.group.members
+	case l.chain != nil:
+		return l.chain
+	}
+	return []*tspan{l.s}
+}
+
+// foldPicked closes the selected line when it is open, and the repeats that it
+// is a span of when it is not, and else selects the line of its parent.
 func (tv *traceView) foldPicked() {
 	i, ok := tv.current()
 	if !ok {
 		return
 	}
 	l := tv.lines[i]
-	switch {
-	case tv.unfold[l.s.key]:
-		delete(tv.unfold, l.s.key)
+	switch keys := tv.tr.shuts(l, tv.unfold); {
+	case len(keys) > 0:
+		for _, k := range keys {
+			delete(tv.unfold, k)
+		}
 		tv.rebuild()
 	case tv.rs != nil && tv.rs.foldEntry(tv, l.s):
+	case l.member != nil:
+		delete(tv.unfold, l.member.key)
+		tv.rebuild()
 	case l.up >= 0:
 		tv.tree.Select(l.up, 0)
 	}
 }
 
-// back folds the selected line when it is unfolded. A folded line that has a
-// line above it on the screen selects that line and folds it, and a line at
-// the left edge does nothing.
+// step selects the next sibling of the selected line, or with a negative way
+// the previous one: the next line of the same parent, which skips all that the
+// line holds. It does nothing at the last or the first sibling.
+func (tv *traceView) step(way int) {
+	i, ok := tv.current()
+	if !ok {
+		return
+	}
+	up := tv.lines[i].up
+	for j := i + way; j >= 0 && j < len(tv.lines) && j != up; j += way {
+		switch {
+		case tv.lines[j].up == up:
+			tv.tree.Select(j, 0)
+			return
+		case way > 0 && tv.lines[j].up < up:
+			return
+		}
+	}
+}
+
+// back closes the selected line when it is open. A closed line that has a line
+// of its parent selects that line and closes it, and a line at the left edge
+// does nothing.
 func (tv *traceView) back() {
 	i, ok := tv.current()
 	if !ok {
 		return
 	}
 	l := tv.lines[i]
-	switch {
-	case tv.unfold[l.s.key]:
-		delete(tv.unfold, l.s.key)
+	switch keys := tv.tr.shuts(l, tv.unfold); {
+	case len(keys) > 0:
+		for _, k := range keys {
+			delete(tv.unfold, k)
+		}
 	case tv.rs != nil && tv.rs.foldEntry(tv, l.s):
 		return
+	case l.member != nil:
+		delete(tv.unfold, l.member.key)
 	case l.up >= 0:
-		above := tv.lines[l.up].s.key
-		tv.picked, tv.hasPick = above, true
-		delete(tv.unfold, above)
+		above := tv.lines[l.up]
+		tv.picked, tv.hasPick = above.s.key, true
+		for _, k := range tv.tr.shuts(above, tv.unfold) {
+			delete(tv.unfold, k)
+		}
 	default:
 		return
 	}

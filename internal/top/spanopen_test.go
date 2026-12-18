@@ -193,7 +193,7 @@ func TestWithNoRexEscFromASpanGivesTheTreeBackAsItWas(t *testing.T) {
 	selected(t, sim, "          session")
 	key(sim, tcell.KeyRight, 0)
 	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "turn")
+	selected(t, sim, "             turn")
 	before := text(sim)
 	if strings.Contains(strings.Join(before, "\n"), "driver-earlyanswer") {
 		t.Fatalf("the tree is not scrolled:\n%s", strings.Join(before, "\n"))

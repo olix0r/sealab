@@ -229,9 +229,8 @@ func TestAToolBeforeItsTurnMovesBelowTheTurnAndStaysSelected(t *testing.T) {
 	selected(t, sim, "tool")
 	turn := sp(w1Path, "task", sid(2), sid(1), "turn", 10, 100)
 	setSpans(h, []readapi.Span{life, turn, tool})
-	wait(t, sim, "  turn")
-	wait(t, sim, "    tool")
-	selected(t, sim, "tool")
+	wait(t, sim, "  turn › tool")
+	selected(t, sim, "turn › tool")
 }
 
 // An open task's bar reaches the right edge of the bar.

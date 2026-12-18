@@ -13,16 +13,17 @@ type barKey struct{ key, word string }
 
 // The keys of the views. One key has one word in each view that has it.
 var (
-	keyQuit   = barKey{"q", "Quit"}
-	keyBack   = barKey{"Esc", "Back"}
-	keyClear  = barKey{"Esc", "Clear"}
-	keyFold   = barKey{"←→", "Fold"}
-	keyStep   = barKey{"←→", "Step"}
-	keyScroll = barKey{"↑↓", "Scroll"}
-	keyTrace  = barKey{"t", "Trace"}
-	keyOutput = barKey{"p", "Output"}
-	keyUsage  = barKey{"u", "Usage"}
-	keyWindow = barKey{"←→", "Window"}
+	keyQuit    = barKey{"q", "Quit"}
+	keyBack    = barKey{"Esc", "Back"}
+	keyClear   = barKey{"Esc", "Clear"}
+	keyFold    = barKey{"←→", "Fold"}
+	keyStep    = barKey{"←→", "Step"}
+	keyScroll  = barKey{"↑↓", "Scroll"}
+	keyTrace   = barKey{"t", "Trace"}
+	keyOutput  = barKey{"p", "Output"}
+	keyUsage   = barKey{"u", "Usage"}
+	keyWindow  = barKey{"←→", "Window"}
+	keySibling = barKey{"nN", "Sibling"}
 )
 
 // keyGap is the space between two keys, and between the keys and the fact.
@@ -178,7 +179,7 @@ func spansKeys(kind viewKind, back bool) []barKey {
 	case realmKind:
 		enter = barKey{"⏎", "Task"}
 	}
-	return keysOf([]barKey{keyQuit}, escKey(back), []barKey{keyFold, enter, open, keyOutput})
+	return keysOf([]barKey{keyQuit}, escKey(back), []barKey{keyFold, keySibling, enter, open, keyOutput})
 }
 
 // spanKeys are the keys of the view of a span.

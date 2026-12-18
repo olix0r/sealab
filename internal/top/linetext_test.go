@@ -209,7 +209,7 @@ func TestATraceAt44ColumnsAnd18Rows(t *testing.T) {
 	h := traceHost(driverTrace())
 	sim, _ := traceScreen(t, serveHost(t, h), 44, 18, "")
 	wait(t, sim, "driver", "2.0s")
-	wait(t, sim, "q Quit  ←→ Fold  ⏎ Span  o Task")
+	wait(t, sim, "q Quit  ←→ Fold  nN Sibling")
 }
 
 // The command of a tool yields its cells to the columns of the other lines:

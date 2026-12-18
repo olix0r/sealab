@@ -40,12 +40,18 @@ type Members struct {
 }
 
 // Row is a row of the first picture of a view: how deep it stands, what its
-// span says of itself, and what the fold of its line hides.
+// span says of itself, and what the fold of its line hides. The row of
+// repeats has the members of the first of them, with the total time of those
+// that ended in duration_ns, their count, and the longest time. The row of a
+// chain has the members of its first span and the count of its levels.
 type Row struct {
 	Depth int `json:"depth"`
 	Members
-	Hidden      int  `json:"hidden,omitempty"`
-	HiddenError bool `json:"hidden_error,omitempty"`
+	Hidden      int   `json:"hidden,omitempty"`
+	HiddenError bool  `json:"hidden_error,omitempty"`
+	Count       int   `json:"count,omitempty"`
+	LongestNS   int64 `json:"longest_ns,omitempty"`
+	Levels      int   `json:"levels,omitempty"`
 }
 
 // Rows is the first picture of a view as rows, in the order of the screen.
@@ -393,8 +399,14 @@ func (rd *rowReader) rows(cut bool) (*Rows, error) {
 
 // rowOf writes the row of a line.
 func (rd *rowReader) rowOf(l tline) Row {
-	s := l.s
-	return Row{Depth: l.depth, Members: rd.membersOf(s), Hidden: l.hidden, HiddenError: l.hiddenErr}
+	r := Row{Depth: l.depth, Members: rd.membersOf(l.s), Hidden: l.hidden, HiddenError: l.hiddenErr}
+	if g := l.group; g != nil {
+		r.Count, r.LongestNS, r.DurationNS, r.Open = len(g.members), int64(g.longest), int64(g.total), g.open
+	}
+	if len(l.chain) > 1 {
+		r.Levels = len(l.chain)
+	}
+	return r
 }
 
 // membersOf writes what a span says of itself.

@@ -3,6 +3,7 @@ package top
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -134,9 +135,9 @@ func TestSpansAboveTheSelectionLeaveItWhereItIs(t *testing.T) {
 	c := newClient("")
 	tv := newTraceView(ctx, app, c, newNav(ctx, app, c, nil), rex.View{ID: traceA}, nil)
 	read := func(extra int) traceRead {
-		spans := agentTrace(leadPath, 0, 66, false)
+		spans := distinct(agentTrace(leadPath, 0, 66, false))
 		for i := range extra {
-			spans = append(spans, sp(leadPath, "task", sid(5000+i), sid(2), "turn", 1+i, 1))
+			spans = append(spans, sp(leadPath, "task", sid(5000+i), sid(2), fmt.Sprintf("early %d", i), 1+i, 1))
 		}
 		return traceRead{snap: &snapshot{at: time.Now(), reader: "x"}, parts: []tracePart{{id: traceA, spans: spans}}, got: true, path: leadPath, at: time.Now()}
 	}
