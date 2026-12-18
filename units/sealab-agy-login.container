@@ -1,5 +1,5 @@
 [Unit]
-Description=sealab agy login: renews the login of the service main.antigravity, once
+Description=sealab agy login: renews the login of the service antigravity, once
 
 [Container]
 Image=localhost/sealab-agent:dev
@@ -10,7 +10,7 @@ Exec=--renew
 # The root of the container is the user of the host that owns the secret's
 # directory, so that the program writes there.
 User=0
-Volume=%h/.config/sealab/secrets/main.antigravity:/run/sealab/secret
+Volume=%h/.config/sealab/secrets/antigravity:/run/sealab/secret
 # The image holds no certificate authority, because a task has no network and
 # the base installs no bundle. Without the host's bundle, read-only at the same
 # path, no certificate of Google verifies.

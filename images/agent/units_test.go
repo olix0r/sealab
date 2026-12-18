@@ -37,7 +37,7 @@ func TestTheLoginUnitRunsTheRenewalOnceInAClosedContainer(t *testing.T) {
 		"Entrypoint=/usr/local/bin/sealab-agy-login",
 		"Exec=--renew",
 		"User=0",
-		"Volume=%h/.config/sealab/secrets/main.antigravity:/run/sealab/secret",
+		"Volume=%h/.config/sealab/secrets/antigravity:/run/sealab/secret",
 		"ReadOnly=true",
 		"Tmpfs=/tmp",
 		"Tmpfs=/var/tmp",

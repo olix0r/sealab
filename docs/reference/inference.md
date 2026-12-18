@@ -447,14 +447,14 @@ The program `sealab-agy-login` of the agent image (see `docs/reference/agents.md
 It runs `agy` with a private home, and writes the login into the directory of the secret as a new file of mode 0600 and a rename, so that the service never reads a part.
 The directory holds the login and nothing else.
 
-1. Make a directory of mode 0700 at an absolute path, `~/.config/sealab/secrets/main.antigravity`: `mkdir -p -m 0700 DIR`.
+1. Make a directory of mode 0700 at an absolute path, `~/.config/sealab/secrets/antigravity`: `mkdir -p -m 0700 DIR`.
 2. Build the agent image (see `docs/reference/install.md`, "Install").
 3. Log in with the image, with the directory writable at `/run/sealab/secret`.
    The root of the container is the owner of the directory, so the container runs as user 0:
    ```
    podman run --rm -it --pull=never --user 0:0 --read-only --tmpfs /tmp --tmpfs /var/tmp \
      --entrypoint /usr/local/bin/sealab-agy-login \
-     -v ~/.config/sealab/secrets/main.antigravity:/run/sealab/secret \
+     -v ~/.config/sealab/secrets/antigravity:/run/sealab/secret \
      -v /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro localhost/sealab-agent:dev
    ```
    The second mount is the host's bundle of certificate authorities.
@@ -463,15 +463,15 @@ The directory holds the login and nothing else.
    It takes the file `antigravity-oauth-token-unified` when `agy` wrote it, and otherwise `antigravity-oauth-token`.
 4. Print the unit with the directory mounted read-only:
    ```
-   bin/sealab host unit main.antigravity --image localhost/sealab-svc-antigravity:dev \
-     --secret ~/.config/sealab/secrets/main.antigravity --network \
+   bin/sealab host unit antigravity --image localhost/sealab-svc-antigravity:dev \
+     --secret ~/.config/sealab/secrets/antigravity --network \
      -- --key /run/sealab/secret/antigravity-oauth-token \
-     > ~/.config/containers/systemd/sealab-svc-main.antigravity.container
+     > ~/.config/containers/systemd/sealab-svc-antigravity.container
    ```
 5. Make systemd read the unit, and start it:
    ```
    systemctl --user daemon-reload
-   systemctl --user start sealab-svc-main.antigravity.service
+   systemctl --user start sealab-svc-antigravity.service
    ```
 
 ##### The renewal
@@ -490,7 +490,7 @@ The unit `units/sealab-agy-login.container` runs `sealab-agy-login --renew` once
 Its root is read-only, it has a tmpfs at `/tmp` and `/var/tmp`, no capability and no new privilege, it pulls no image, and its network is podman's default, because the program speaks to Google itself.
 The image sets `CLOUD_CODE_URL` for a task, and `sealab-agy-login` unsets it before it runs `agy`, so that `agy` speaks to Google and not to the address of the proxy.
 The timer `units/sealab-agy-login.timer` starts it 2 minutes after the boot and every 2 minutes after each start, with `AccuracySec=1s`, so that the margin of 230 seconds in the program holds.
-The unit's example of the secret's directory is that of `main.antigravity`: change the `Volume=` line for another name.
+The unit's example of the secret's directory is that of `antigravity`: change the `Volume=` line for another name.
 To install them:
 
 ```
