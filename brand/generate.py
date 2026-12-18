@@ -12,11 +12,10 @@ import sys
 import zlib
 from pathlib import Path
 
-import preview
 from model import HERE, GridError, System
 from motion import Realm, draw
 from render import Scene, film_png
-from sheet import large, lockup, sheet, small
+from compose import large, lockup, small
 
 OUT = HERE / "out"
 ICON_SIZES = (16, 32, 48, 192)
@@ -43,10 +42,6 @@ def build(system, realm):
                 # The large mark needs one pixel for each of its cells.
                 scene = small(grid, theme) if size < realm.size else large(stills[state], palette)
                 files[f"icon/{state}-{name}-{size}.png"] = scene.png(size // scene.width)
-    scene = sheet(system, realm)
-    files["sheet.svg"] = scene.svg("Sealab: the mark, its states and the lockup")
-    files["sheet.png"] = scene.png()
-    files["preview.html"] = preview.page(system, realm)
     return {path: data.encode() if isinstance(data, str) else data for path, data in files.items()}
 
 

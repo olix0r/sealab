@@ -9,7 +9,7 @@ import terminal
 from model import Grid, GridError, System, _read, around
 from motion import Realm
 from render import Scene, film_png, outline
-from sheet import lockup, small
+from compose import lockup, small
 
 LEGEND = _read("grids.json")["legend"]
 

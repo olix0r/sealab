@@ -95,8 +95,6 @@ Each drawing leaves its ground transparent.
 
 | Path | It holds |
 |---|---|
-| `preview.html` | the film in the lockup, as a mark and as a terminal shows it |
-| `sheet.svg`, `sheet.png` | everything on one sheet |
 | `lockup/lockup-*` | the mark, the name and the tagline, from 220px wide |
 | `lockup/name-*` | the mark and the name |
 | `film/` | the lockup and the mark as animated PNG files |
