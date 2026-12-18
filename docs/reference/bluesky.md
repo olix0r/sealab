@@ -34,26 +34,31 @@ The mode `account` refuses `--insecure-image-upstream` and `--insecure-stream-up
 The mode `read` refuses `--account`, `--key`, `--pds`, `--max-likes-per-hour`, `--max-replies-per-hour` and `--max-labeler-per-hour`, with an error that names the flag.
 Its description states the protocol `sealab.olix0r.net/bluesky/read/v1`, the constant `bsky.ReadProtocol` in `internal/bsky`.
 
-`Thread`, `Profile`, `Follows`, `Search` and `Profiles` each make one `GET` of `ORIGIN/xrpc/QUERY` at the AppView, one query of the lexicon that atproto's lexicons define.
+`Thread`, `Profile`, `Follows`, `Posts`, `Search` and `Profiles` each make one `GET` of `ORIGIN/xrpc/QUERY` at the AppView, one query of the lexicon that atproto's lexicons define.
 The body's members are the query's parameters, and the answer is the query's output, with the same members and values: the service removes the white space between tokens.
 `Image` makes one `GET` at the image host.
 The service uses no proxy from the environment and follows no redirect, and a call to the AppView or to the image host ends after 30 seconds.
+The service bounds no rate of its own, and it bounds the calls at once of `Changes` only (below).
+The service puts no bound of its own on the calls of the other endpoints at once.
+The Linker bounds the open calls of one task's socket to 256, for all its services together (`realm-contract.md`, "The socket"), and the wait that Bluesky asks for (below) stops each call while it lasts.
+A program that reads the feeds of many accounts sets its own pace.
 
 | Endpoint | Query | Body |
 | --- | --- | --- |
 | `Thread` | `app.bsky.feed.getPostThread` | `uri`; `parentHeight`, from 0 to 32, 8 when absent; the service sets `depth` to 0 |
 | `Profile` | `app.bsky.actor.getProfile` | `actor` |
 | `Follows` | `app.bsky.graph.getFollows` | `actor`; `limit`, from 1 to 100; `cursor` |
+| `Posts` | `app.bsky.feed.getAuthorFeed` | `actor`; `limit`, from 1 to 100; `cursor`; `filter`, one of `posts_with_replies`, `posts_no_replies`, `posts_with_media`, `posts_and_author_threads` and `posts_with_video` |
 | `Search` | `app.bsky.actor.searchActors` | `q`, from 1 to 300 bytes; `limit`, from 1 to 100; `cursor` |
 | `Profiles` | `app.bsky.actor.getProfiles` | `actors`, a list of 1 to 25 handles or DIDs; the service sends the parameter `actors` once for each, in the order of the list |
 | `Image` | none: `GET` of `IMAGE_ORIGIN/img/feed_thumbnail/plain/DID/CID@jpeg` | `did`, `cid`; the answer is `{"mime": …, "data": …}`, with the image in base64 |
 
 `Profiles` gives the query's output.
 An account that the AppView does not give is absent from the answer, and the call does not fail for it.
-The service reads at most 1 MiB of an answer of `Thread`, `Profile`, `Follows`, `Search` and `Profiles`.
+The service reads at most 1 MiB of an answer of `Thread`, `Profile`, `Follows`, `Posts`, `Search` and `Profiles`.
 The errors are these:
 
-- `invalid_argument`: the body does not fit the endpoint's input, or `parentHeight`, `limit`, the length of `q` or the count of `actors` is out of its range.
+- `invalid_argument`: the body does not fit the endpoint's input, or `parentHeight`, `limit`, `filter`, the length of `q` or the count of `actors` is out of its range.
   The service makes no call to the AppView.
 - `not_found`: the AppView answers with status 400, as it does for a post or an account that it does not have.
   Its status alone decides, because its `error` member does not tell a missing object from a malformed parameter.
@@ -202,7 +207,7 @@ Its description states the protocol `sealab.olix0r.net/bluesky/account/v1`, the 
 
 `Notifications` makes one `GET` of `ORIGIN/xrpc/app.bsky.notification.listNotifications` and gives the query's output, unchanged.
 It reads at most 1 MiB of an answer, as the mode `read` does.
-The errors of `Notifications` are those of `Thread`, `Profile` and `Follows` in the mode `read`, and one more: `unavailable` also covers a session that has no sign-in.
+The errors of `Notifications` are those of `Thread`, `Profile`, `Follows` and `Posts` in the mode `read`, and one more: `unavailable` also covers a session that has no sign-in.
 `Account` gives `invalid_argument` for a body that is not the empty object, and `unavailable` when the session has no sign-in.
 A `limit` out of its range is `invalid_argument`, and the service makes no call.
 

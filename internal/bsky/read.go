@@ -53,7 +53,7 @@ const (
 )
 
 // ReadProtocol is what the read service speaks: the endpoints Thread, Profile,
-// Follows, Image, Search, Profiles and Changes, with the bodies, answers and
+// Follows, Posts, Image, Search, Profiles and Changes, with the bodies, answers and
 // errors that their descriptions state.
 const ReadProtocol = "sealab.olix0r.net/bluesky/read/v1"
 
@@ -126,6 +126,17 @@ type followsInput struct {
 	Cursor string `json:"cursor,omitempty" jsonschema:"The cursor of an earlier answer, to read the next page. Absent: the first page."`
 }
 
+type postsInput struct {
+	Actor  string `json:"actor" jsonschema:"The account: its handle, such as bsky.app, or its DID."`
+	Limit  *int   `json:"limit,omitempty" jsonschema:"How many entries of the feed to return at most, from 1 to 100. Absent: the AppView's own default."`
+	Cursor string `json:"cursor,omitempty" jsonschema:"The cursor of an earlier answer, to read the next page. Absent: the first page."`
+	Filter string `json:"filter,omitempty" jsonschema:"Which entries to return: one of posts_with_replies, posts_no_replies, posts_with_media, posts_and_author_threads, posts_with_video. Absent: the AppView's own default."`
+}
+
+// authorFeedFilters are the values of the parameter filter that the lexicon
+// app.bsky.feed.getAuthorFeed names.
+var authorFeedFilters = []string{"posts_with_replies", "posts_no_replies", "posts_with_media", "posts_and_author_threads", "posts_with_video"}
+
 // The forms of the members of imageInput. These are beliefs that nobody
 // checked against a real server: atproto's specification, "Data Model", gives
 // the CID of a blob as CIDv1 in base32 with the multibase prefix b, and
@@ -147,6 +158,7 @@ type (
 	threadAnswer   struct{ answer }
 	profileAnswer  struct{ answer }
 	followsAnswer  struct{ answer }
+	postsAnswer    struct{ answer }
 	searchAnswer   struct{ answer }
 	profilesAnswer struct{ answer }
 )
@@ -163,6 +175,10 @@ func (profileAnswer) JSONSchema() *jsonschema.Schema {
 }
 func (followsAnswer) JSONSchema() *jsonschema.Schema {
 	return outputSchema("app.bsky.graph.getFollows")
+}
+
+func (postsAnswer) JSONSchema() *jsonschema.Schema {
+	return outputSchema("app.bsky.feed.getAuthorFeed")
 }
 
 func (searchAnswer) JSONSchema() *jsonschema.Schema {
@@ -225,7 +241,7 @@ func New(c Config) service.Service {
 	return service.Service{
 		Name:        c.Name,
 		Protocol:    ReadProtocol,
-		Description: "Reads public data of Bluesky, with no account. Thread, Profile and Follows are each one query of the lexicon at one AppView, which atproto's lexicons define, and each answer is the query's output, unchanged. Image is one call to the image host. Search and Profiles are each one query of the lexicon as well. Changes is one connection to Jetstream. The service states the status of the server's answer, and the cause of an unavailable, in the trailer Sealab-Facts for the Linker.",
+		Description: "Reads public data of Bluesky, with no account. Thread, Profile, Follows and Posts are each one query of the lexicon at one AppView, which atproto's lexicons define, and each answer is the query's output, unchanged. Image is one call to the image host. Search and Profiles are each one query of the lexicon as well. Changes is one connection to Jetstream. The service bounds no rate of its own, and it bounds the calls at once of Changes only: the other endpoints are limited only by the Linker's bound on the open calls of a task's socket and by the wait that Bluesky asks for, so a caller that reads many accounts sets its own pace. The service states the status of the server's answer, and the cause of an unavailable, in the trailer Sealab-Facts for the Linker.",
 		Endpoints: []service.Endpoint{
 			{
 				Name:        "Thread",
@@ -267,6 +283,30 @@ func New(c Config) service.Service {
 					}
 					a, err := r.get(ctx, "app.bsky.graph.getFollows", q)
 					return followsAnswer{a}, err
+				}),
+			},
+			{
+				Name:        "Posts",
+				Description: "Makes the query app.bsky.feed.getAuthorFeed for one account: the entries of its feed, one page at a time. filter is one of " + strings.Join(authorFeedFilters, ", ") + "; any other value is invalid_argument, and the service makes no call." + failures,
+				Call: service.Typed(func(ctx context.Context, in postsInput) (postsAnswer, error) {
+					q := url.Values{"actor": {in.Actor}}
+					if in.Limit != nil {
+						if *in.Limit < 1 || *in.Limit > maxLimit {
+							return postsAnswer{}, service.Errorf(service.InvalidArgument, "limit is %d, and it must be from 1 to %d", *in.Limit, maxLimit)
+						}
+						q.Set("limit", strconv.Itoa(*in.Limit))
+					}
+					if in.Cursor != "" {
+						q.Set("cursor", in.Cursor)
+					}
+					if in.Filter != "" {
+						if !slices.Contains(authorFeedFilters, in.Filter) {
+							return postsAnswer{}, service.Errorf(service.InvalidArgument, "filter is %q, and it must be one of %s", in.Filter, strings.Join(authorFeedFilters, ", "))
+						}
+						q.Set("filter", in.Filter)
+					}
+					a, err := r.get(ctx, "app.bsky.feed.getAuthorFeed", q)
+					return postsAnswer{a}, err
 				}),
 			},
 			{
