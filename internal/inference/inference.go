@@ -20,6 +20,7 @@
 package inference
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -112,6 +113,19 @@ type Provider struct {
 	// It is nil for a provider that has no key: one whose service holds no
 	// key file, and one whose only credential is its Account.
 	SetCredential func(header http.Header, key []byte) *Refusal
+	// Exchange is the rule of a provider whose credential is not the key
+	// itself but what the provider gives for the key. It does what
+	// SetCredential does, and may call the provider with do, which sends
+	// a request to the route of the call. rejected is the header that the
+	// provider refused on the previous try of this call, and nil on the
+	// first. A provider has Exchange or SetCredential, not both.
+	Exchange func(ctx context.Context, do Do, header http.Header, key []byte, rejected http.Header) *Refusal
+	// Stale reports whether an answer says that the credential that
+	// Exchange set has run out. The service then calls Exchange again with
+	// the header that the provider refused, and sends the call once more, if
+	// it still holds the whole body: see maxReplay. A nil Stale never
+	// sends a call again.
+	Stale func(status int, header http.Header) bool
 	// WriteError answers with an error of the service's own in the
 	// provider's format: it adds its headers to w.Header(), which holds only
 	// the service's, writes f.Status and the body, and returns the number of
@@ -126,8 +140,10 @@ type Endpoint struct {
 	// text of its description.
 	Name, Description string
 	// Path is the provider's path of the endpoint. A call goes to this path
-	// with the query of the call. AccountPath is the path of a call with an
-	// Account, and Path when it is empty.
+	// with the query of the call, unless the endpoint has a Part: then the
+	// value of the Part replaces the "{}" in Path, and the call goes with no
+	// query. An endpoint with a Local makes no call. AccountPath is the path
+	// of a call with an Account, and Path when it is empty.
 	Path, AccountPath string
 	// Query says whether the endpoint takes the query of a call, as it comes
 	// after "?". A call with a query that it refuses gets 400, and goes to no
@@ -135,6 +151,18 @@ type Endpoint struct {
 	// takes any query. A query of "" is no query, and "?" alone is a query that
 	// Query refuses.
 	Query func(raw string) bool
+	// Method is the method of the provider's call. It is POST when empty.
+	Method string
+	// Part is the name of the one query parameter of the call whose value
+	// replaces the "{}" in Path. The value holds letters, digits and "-", "_",
+	// ":" and ".", begins with a letter or a digit, and has at most maxPart
+	// bytes. A call with another query, with this parameter twice or with none
+	// gets 400, and the provider's call has no query. An endpoint with a Part
+	// has no Query, and its Path has one "{}".
+	Part string
+	// Local, when it is not nil, is the whole answer of this endpoint: the
+	// body of a 200 answer of JSON. The service makes no call to the provider.
+	Local func() []byte
 	// Count is the form in which the provider states the count of tokens in
 	// the answer of this endpoint. With the zero value the service states no
 	// count, and the line of the call says so.
@@ -173,7 +201,23 @@ type Account struct {
 type Refusal struct {
 	Record, Message string
 	Status          int
+	// Answer, when it is not nil, is the provider's own answer, which the call
+	// gets in place of an error of the service's own. It holds no credential.
+	Answer *Reply
 }
+
+// Reply is an answer of the provider that the service holds whole.
+type Reply struct {
+	Status int
+	Header http.Header
+	Body   []byte
+}
+
+// Do sends a request to the provider on the route of the call, with the
+// provider's origin, and returns the answer whole. Its body is at most
+// maxReply bytes, and a longer one is an error. The request needs a method, a
+// path, a header and a body: Do sets the rest.
+type Do func(req *http.Request) (*Reply, error)
 
 // A Failure is an error answer of the service's own.
 type Failure struct {
@@ -194,6 +238,17 @@ const (
 	RetryNever
 )
 
+const (
+	// maxPart bounds the value of Endpoint.Part.
+	maxPart = 256
+	// maxReply bounds a Reply.
+	maxReply = 64 << 10
+	// maxReplay bounds the body that the service keeps to send a call again.
+	// A call with a longer body is not sent again, and gets the answer that
+	// says the credential is stale.
+	maxReplay = 8 << 20
+)
+
 // Config is the configuration of one service.
 type Config struct {
 	// Name is the service name, such as main.anthropic.
@@ -201,8 +256,8 @@ type Config struct {
 	// KeyFile is the path of the file that holds the credential. An empty
 	// KeyFile means that the service holds no key: it reads no file, sets no
 	// credential, and still removes every credential of a call. A provider
-	// with a SetCredential or an Account needs a KeyFile, and one with
-	// neither needs none.
+	// with a SetCredential, an Exchange or an Account needs a KeyFile, and
+	// one with none of them needs none.
 	KeyFile string
 	// Provider is the provider whose API the service passes on.
 	Provider Provider
@@ -260,8 +315,8 @@ type route struct {
 // service name, a provider that lacks a part, an address that is not an
 // origin, and a key file that cannot serve, such as one that the group or
 // others can read. It takes an empty KeyFile only with a provider that has no
-// SetCredential and no Account, and such a provider only with an empty
-// KeyFile. Its error never holds the content of the key file.
+// SetCredential, no Exchange and no Account, and such a provider only with an
+// empty KeyFile. Its error never holds the content of the key file.
 func New(c Config) (*Service, error) {
 	if !service.ValidServiceName(c.Name) {
 		return nil, fmt.Errorf("%q is not a service name: one or more parts joined by dots, each a letter and then letters, digits and underscores", c.Name)
@@ -276,9 +331,15 @@ func New(c Config) (*Service, error) {
 		if e.Name == "" || names[e.Name] || !strings.HasPrefix(e.Path, "/") || e.AccountPath != "" && !strings.HasPrefix(e.AccountPath, "/") {
 			return nil, errors.New("an endpoint of the provider lacks its name or its path, or has the name of another")
 		}
+		if e.Part != "" && (e.Query != nil || strings.Count(e.Path, "{}") != 1) || e.Part == "" && strings.Contains(e.Path, "{}") {
+			return nil, errors.New("an endpoint has a Part if and only if its path has one {}, and then it has no Query")
+		}
 		names[e.Name] = true
 	}
-	if noKey := c.KeyFile == ""; noKey != (p.SetCredential == nil && p.Account == nil) {
+	if p.Exchange != nil && p.SetCredential != nil || p.Stale != nil && p.Exchange == nil {
+		return nil, errors.New("a provider has an Exchange or a SetCredential, not both, and a Stale only with an Exchange")
+	}
+	if noKey := c.KeyFile == ""; noKey != (p.SetCredential == nil && p.Account == nil && p.Exchange == nil) {
 		return nil, errors.New("a service has a key file if and only if its provider has a rule of a credential or an account")
 	}
 	origin, err := parseOrigin(c.Upstream)
@@ -626,9 +687,28 @@ func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 		s.log.Info("call", append(attrs, slog.String("error", rec.err))...)
 	}()
 
+	path, query := e.Path, r.URL.RawQuery
+	if e.Part != "" {
+		id, ok := partOf(e.Part, r.URL)
+		if !ok {
+			rec.err = "the call lacks its " + e.Part + ", or it is not valid, or the call has another query"
+			fail(http.StatusBadRequest, "this endpoint takes the query "+e.Part+"=ID, with an ID of letters, digits, - _ : and . alone", RetryUnsaid, http.Header{})
+			return
+		}
+		path, query = strings.Replace(path, "{}", id, 1), ""
+	}
 	if e.Query != nil && (r.URL.ForceQuery && r.URL.RawQuery == "" || !e.Query(r.URL.RawQuery)) {
 		rec.err = "the call has a query, which the endpoint does not take"
 		fail(http.StatusBadRequest, "this endpoint does not take the query of this call", RetryUnsaid, http.Header{})
+		return
+	}
+
+	if e.Local != nil {
+		body := e.Local()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		n, _ := w.Write(body)
+		rec.status, rec.down, rec.noCount = http.StatusOK, int64(n), noForm
 		return
 	}
 
@@ -650,7 +730,6 @@ func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 	}
 	header := outboundHeader(r.Header)
 	to := &route{origin: s.origin, transport: s.transport}
-	path := e.Path
 	var refused *Refusal
 	if s.provider.Account != nil {
 		rec.credential = "key"
@@ -664,23 +743,51 @@ func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 	} else if s.provider.SetCredential != nil {
 		refused = s.provider.SetCredential(header, key)
 	}
-	if refused != nil {
-		// Unless the refusal says another status, the same status as a key
-		// file that cannot serve: another try cannot succeed until the
-		// operator acts.
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	// refuse answers a refusal of the provider's rule of a credential, and
+	// reports whether there was one. Unless the refusal says another status,
+	// it has the same status as a key file that cannot serve: another try
+	// cannot succeed until the operator acts.
+	refuse := func(refused *Refusal) bool {
+		if refused == nil {
+			return false
+		}
 		rec.err = refused.Record
+		if a := refused.Answer; a != nil {
+			down := w.Header()
+			clear(down)
+			for name, values := range a.Header {
+				down[name] = values
+			}
+			down.Set("Content-Length", strconv.Itoa(len(a.Body)))
+			if hasBody && (up == nil || up.stop()) {
+				down.Set("Connection", "close")
+			}
+			w.WriteHeader(a.Status)
+			n, _ := w.Write(a.Body)
+			rec.status, rec.down = a.Status, int64(n)
+			return true
+		}
 		status := refused.Status
 		if status == 0 {
 			status = http.StatusInternalServerError
 		}
 		fail(status, refused.Message, RetryNever, http.Header{})
+		return true
+	}
+	if s.provider.Exchange != nil {
+		refused = s.provider.Exchange(ctx, s.do(to), header, key, nil)
+	}
+	if refuse(refused) {
 		return
 	}
 
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
 	if hasBody {
 		up = &upBody{src: r.Body, length: r.ContentLength, done: make(chan struct{})}
+		if s.provider.Stale != nil {
+			up.keepMax = maxReplay
+		}
 		defer up.release()
 	}
 	var wrote atomic.Bool
@@ -700,9 +807,32 @@ func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 		},
 		WroteRequest: func(httptrace.WroteRequestInfo) { wrote.Store(true) },
 	}
-	out := s.outbound(httptrace.WithClientTrace(ctx, trace), r, to.origin, path, header, up)
+	out := s.outbound(httptrace.WithClientTrace(ctx, trace), e.Method, to.origin, path, query, header, up)
 
 	resp, err := to.transport.RoundTrip(out)
+	if err == nil && s.provider.Stale != nil && s.provider.Stale(resp.StatusCode, resp.Header) {
+		if again, ok := up.replay(); ok {
+			resp.Body.Close()
+			wrote.Store(false)
+			conn.Store(nil)
+			informational.Store(0)
+			fresh := outboundHeader(r.Header)
+			if refuse(s.provider.Exchange(ctx, s.do(to), fresh, key, header)) {
+				return
+			}
+			if up = again; up != nil {
+				defer up.release()
+			}
+			out = s.outbound(httptrace.WithClientTrace(ctx, trace), e.Method, to.origin, path, query, fresh, up)
+			resp, err = to.transport.RoundTrip(out)
+		} else {
+			// The call cannot go again, but the credential is no good: the
+			// provider must not meet it on the next call. The result is
+			// the provider's rule's own business, and the caller gets the
+			// answer that it has.
+			s.provider.Exchange(ctx, s.do(to), outboundHeader(r.Header), key, header)
+		}
+	}
 	if err != nil {
 		var ne net.Error
 		switch {
@@ -929,12 +1059,15 @@ func outboundHeader(in http.Header) http.Header {
 }
 
 // outbound returns the request to the provider: the method, the provider's
-// path, the query of the call, header, which outboundHeader made and the
+// path, its query, header, which outboundHeader made and the
 // provider's rule gave the credential of the service, and the body.
-func (s *Service) outbound(ctx context.Context, r *http.Request, origin *url.URL, path string, header http.Header, up *upBody) *http.Request {
-	u := &url.URL{Scheme: origin.Scheme, Host: origin.Host, Path: path, RawQuery: r.URL.RawQuery}
+func (s *Service) outbound(ctx context.Context, method string, origin *url.URL, path, query string, header http.Header, up *upBody) *http.Request {
+	if method == "" {
+		method = http.MethodPost
+	}
+	u := &url.URL{Scheme: origin.Scheme, Host: origin.Host, Path: path, RawQuery: query}
 	out := (&http.Request{
-		Method:     http.MethodPost,
+		Method:     method,
 		URL:        u,
 		Proto:      "HTTP/1.1",
 		ProtoMajor: 1,
@@ -945,8 +1078,8 @@ func (s *Service) outbound(ctx context.Context, r *http.Request, origin *url.URL
 	}).WithContext(ctx)
 	if up != nil {
 		out.Body = up
-		out.ContentLength = r.ContentLength
-		if r.ContentLength < 0 {
+		out.ContentLength = up.length
+		if up.length < 0 {
 			out.TransferEncoding = []string{"chunked"}
 		}
 	}
@@ -1084,6 +1217,11 @@ type upBody struct {
 	err     error
 	done    chan struct{}
 	once    sync.Once
+	// keepMax, when it is above zero, bounds the part of the body that
+	// kept holds, for replay. over says that the body passed the bound.
+	keepMax int
+	kept    []byte
+	over    bool
 }
 
 var errStopped = errors.New("the provider answered before the body ended")
@@ -1112,6 +1250,13 @@ func (b *upBody) Read(p []byte) (int, error) {
 		return 0, errStopped
 	}
 	b.n += int64(n)
+	if b.keepMax > 0 && !b.over {
+		if len(b.kept)+n > b.keepMax {
+			b.over, b.kept = true, nil
+		} else {
+			b.kept = append(b.kept, p[:n]...)
+		}
+	}
 	if err == io.EOF || b.length >= 0 && b.n >= b.length {
 		b.ended = true
 	}
@@ -1124,6 +1269,22 @@ func (b *upBody) Read(p []byte) (int, error) {
 
 // Close does not close the client's body: the server owns it.
 func (b *upBody) Close() error { return nil }
+
+// replay returns a body that holds the same bytes, to send the call again,
+// and reports whether it can: the body must have ended whole within the
+// bound. A call with no body, which is a nil upBody, can always be sent
+// again.
+func (b *upBody) replay() (*upBody, bool) {
+	if b == nil {
+		return nil, true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.ended || b.stopped || b.over || b.keepMax == 0 || b.err != nil {
+		return nil, false
+	}
+	return &upBody{src: bytes.NewReader(b.kept), length: int64(len(b.kept)), keepMax: b.keepMax, done: make(chan struct{})}, true
+}
 
 // stop closes the gate unless the body has ended, and reports whether it did.
 func (b *upBody) stop() bool {
@@ -1161,4 +1322,63 @@ func identity(values []string) bool {
 		}
 	}
 	return true
+}
+
+// partOf returns the value of the one query parameter name of u, if the query
+// holds it once and holds nothing else, and the value is an id that a path may
+// carry: letters, digits and "-", "_", ":" and ".", with a letter or a digit
+// first, so that it is never "." or "..".
+func partOf(name string, u *url.URL) (string, bool) {
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil || len(q) != 1 || len(q[name]) != 1 {
+		return "", false
+	}
+	v := q[name][0]
+	if v == "" || len(v) > maxPart {
+		return "", false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case i > 0 && (c == '-' || c == '_' || c == ':' || c == '.'):
+		default:
+			return "", false
+		}
+	}
+	return v, true
+}
+
+// do makes the Do of a call on the route to: one request to the provider, with
+// the same transport as the call, and its answer, whole.
+func (s *Service) do(to *route) Do {
+	return func(req *http.Request) (*Reply, error) {
+		req = req.Clone(req.Context())
+		req.URL.Scheme, req.URL.Host, req.Host = to.origin.Scheme, to.origin.Host, to.origin.Host
+		req.Header.Set("Accept-Encoding", "identity")
+		if _, ok := req.Header["User-Agent"]; !ok {
+			req.Header["User-Agent"] = []string{""}
+		}
+		var conn atomic.Pointer[providerConn]
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+			GotConn: func(info httptrace.GotConnInfo) {
+				if pc, ok := info.Conn.(*providerConn); ok {
+					conn.Store(pc)
+				}
+			},
+		}))
+		resp, err := to.transport.RoundTrip(req)
+		if err != nil {
+			return nil, errors.New(diagnosis(err))
+		}
+		defer resp.Body.Close()
+		if pc := conn.Load(); pc != nil {
+			pc.head.Done()
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
+		if err != nil || len(body) > maxReply {
+			return nil, errors.New("the answer of the provider broke off or is too long")
+		}
+		return &Reply{Status: resp.StatusCode, Header: resp.Header, Body: body}, nil
+	}
 }
