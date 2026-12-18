@@ -73,6 +73,9 @@ func TestATasksExportIsKeptWithThePathThatTheLinkerStates(t *testing.T) {
 			t.Fatal(err)
 		}
 		req.Header.Set("Content-Type", "application/json")
+		// The span is in the trace of the call: the telemetry service moves a
+		// span of another trace to the task's.
+		req.Header.Set(service.TraceHeader, service.TraceParent{TraceID: traces[id], SpanID: "00f067aa0ba902b7", Flags: "01"}.String())
 		// A task that states a scope of its own gets the Linker's.
 		req.Header.Set(service.ScopeHeader, "/")
 		resp, err := client.Do(req)
@@ -341,7 +344,15 @@ func TestATasksExportOfProtobufPassesTheLinker(t *testing.T) {
 		},
 		DisableKeepAlives: true,
 	}}
-	resp, err := client.Post("http://sealab/"+serviceA+"/Traces", "application/x-protobuf", bytes.NewReader(body))
+	req, err := http.NewRequest("POST", "http://sealab/"+serviceA+"/Traces", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-protobuf")
+	// The span is in the trace of the call: the telemetry service moves a
+	// span of another trace to the task's.
+	req.Header.Set(service.TraceHeader, service.TraceParent{TraceID: trace, SpanID: "00f067aa0ba902b7", Flags: "01"}.String())
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

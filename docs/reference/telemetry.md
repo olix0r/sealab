@@ -40,7 +40,8 @@ It sends a span for each prompt, each model call and each tool call, a log recor
 Set it with the content: outputs that are whole can make an export larger than the service takes, and the service refuses that export whole.
 
 The Antigravity CLI `agy` sends to the same address, with `ANTIGRAVITY_OTEL_ENABLED=true` in the realm's environment (see `agents.md`, "The Antigravity CLI").
-Its spans are not in the trace of the task, but each in a trace of its own; the view of the task shows them.
+`agy` reads no trace context, and each of its spans starts a trace of its own; the intake puts them in the task's trace (see "The intake"), with a link to the place that each came from.
+No real task of `agy` has run with this rule.
 
 The command is `sealab-svc-telemetry --name SERVICE --socket PATH --state DIR [--read-name SERVICE [--read-socket PATH]] [--forward-socket PATH] [--max-bytes 536870912] [--max-rows-bytes 1073741824]`.
 `--max-bytes` bounds the exports, and `--max-rows-bytes` the rows that the service reads out of them ("The store").
@@ -144,6 +145,24 @@ No test starts the unit itself.
   Down to the attributes of a resource it writes the members that OTLP names, and no other: of an element `resource`, the scopes of the signal and `schemaUrl`; of a resource `attributes` and `droppedAttributesCount`; of an attribute `key` and `value`.
   Go's `encoding/json` reads `Resource`, and `resource` with U+017F in the place of its `s`, as `resource`, so such a member would carry a forged resource to a reader that decodes into a struct.
   Below a scope the service reads nothing, and everything passes.
+- It puts the spans of a task in the task's trace.
+  The rule is for an export of traces or of logs whose speaker is `task` and whose call carries a valid `Traceparent`: its trace T, which is the task's trace unless the program named another, and its span S, which the Linker names for the call of the export and of which the Linker sends no span.
+  An export with no such header, an export of the system (the Linker's own), and an export of metrics do not change.
+  - A span whose trace is T does not change.
+  - A span whose trace is another, X, goes to T: its trace id becomes T, and so does that of every span of X in the export, so a parent and its child stay joined.
+  - A span of X with no parent gets S as its parent.
+    No row holds S, and each export has its own, so the view of the trace shows such a span below the span of the task's life (see "The view of a trace").
+    A span of X with a parent keeps it, also when that span is not in the export.
+  - A span that moved gets a link in the member `links` of OTLP, to the trace id X and to its own span id, after the links that it had.
+    The service adds no attribute and changes no name.
+  - A log record whose trace id is another than T goes to T the same way, and keeps its span id, so a log stays with its span.
+  - A span whose trace id or span id is no id stays where it is.
+  - The store keeps, and `--forward-socket` sends, the export after the move: the same text.
+  - A span id is unique only within its trace.
+    A moved span can have the id of a span that T holds already, and then the view of T holds two spans of one id, and a child of that id has two parents.
+    The service does not check for it: the ids have 64 bits, and it is a belief that a program does not meet one by chance.
+  - The module `sealab` sends the export of a unit with the unit's own trace context as `traceparent`, so the Linker keeps that trace as T and a unit stays a trace of its own (`agents.md`, "The module `sealab` for Python").
+  - An export that the store already holds does not change.
 - It reads and keeps 4 exports at one time, and the others wait: the tree of one export takes many times its bytes.
 - It keeps the export in the store, with the model calls that it read out of it, in one transaction.
   An export that it cannot keep gets `unavailable`.
@@ -358,7 +377,8 @@ So a task that holds the name reads what it sent itself, and the root is the one
   `label` and `realm_name` are on the span of a task's life, open or ended, of the speaker `system` alone: the label of the task and the last part of the name of its realm, as the Linker wrote them on the span and on the record of the start (see "The Linker's spans" and "The store").
   They are absent when the task has none, for a value that has not the form of a part of a realm's name, for a row that a build before them wrote, and on every other span.
   They are no `facts`: `facts` stays absent on the span of a life.
-  `links` holds `trace_id` and `span_id` of each span that the span links to, as its sender chose them, and is absent for a span that names none.
+  `links` holds `trace_id` and `span_id` of each span that the span links to: first those that its sender chose, in its sender's order, then the link that the intake adds to a span that it moved (see "The intake").
+  It is absent for a span that names none.
   `Trace` does not give the spans that link to a trace: a reader finds the units of work of a long task by their path, with `Follow`.
   `trace_by` is on a span of the speaker `system` alone, and says who chose the trace of the span: `linker`, `client` or `maker` (see "The Linker's spans").
   The service keeps the word from an export of the speaker `system` alone, so a task that states it on a span of its own states nothing; at the root, a caller of the host's socket is of that speaker and can state it.

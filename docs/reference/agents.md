@@ -115,6 +115,7 @@ It does not quote NAME or ENDPOINT, and `json.dumps` raises its own error for a 
 A call sends the trace context of the enclosing unit of work as `traceparent`, and else the `TRACEPARENT` of the environment, which the module drops when it is no trace context of version 00 in lower case (see `docs/reference/realms.md`, "A realm's environment").
 `with sealab.unit(NAME) as u:` is a unit of work, as `docs/notes/spans-of-long-work.md`, "The recommendation", says a program that loops states one:
 - The outermost unit is a trace of its own: its span has no parent, and has a link to the trace context of `TRACEPARENT` when the environment names one.
+- The module sends the export of a unit with the unit's own trace context as `traceparent`, so the telemetry service does not move the unit into the task's trace (`telemetry.md`, "The intake").
 - A unit inside a unit is a span of the same trace, below it, with no link.
 - The outermost unit has the flags of the environment's trace context, and `01` with none.
 - `u.traceparent` is the unit's trace context.
@@ -463,7 +464,8 @@ To turn on the telemetry of `agy`, the realm holds the service `sealab.telemetry
 With the switch alone, `agy` sends no span.
 With both variables, a real task showed the spans `invoke_agent antigravity`, `language server startup`, `start cascade` and `send user cascade message`, beside the spans of the service.
 `agy` does not read the trace context of the task, and no setting of it that does so is known: each of its spans starts a trace of its own.
-So the view of the task shows them, and the view of the task's trace shows the calls of the service alone.
+The telemetry service puts them in the task's trace, with a link to the trace that each came from (`telemetry.md`, "The intake"), so the view of the task's trace shows them.
+No real task of `agy` has run with this rule.
 The realm needs the name `antigravity`, bound to a service of the protocol `google.com/antigravity/v1`, whose login a person makes with `sealab-agy-login` (see `docs/reference/inference.md`, "The Antigravity service").
 `TestTheProgramStartsAgyWithTheFlagsOfAHeadlessRun` and its neighbors in `agy_test.go` run the program with a stand-in `agy` and no image.
 No test runs the real `agy` in this image.

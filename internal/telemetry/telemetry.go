@@ -223,7 +223,8 @@ func (s *Service) Services() []service.Service {
 				"The service keeps an export of protobuf as the same JSON. " +
 				"invalid_argument: the body is not such an export, or it is above the bound, or as JSON with the service's attributes on each resource it is above " + strconv.Itoa(MaxKept) + " bytes, " +
 				"or as protobuf it has more than " + strconv.Itoa(MaxMessages) + " messages, nests them deeper than " + strconv.Itoa(maxDepth) + ", or has a field of the wrong wire type; the export is not kept. " +
-				"The service writes its own attributes of the prefix sealab. on each resource, and removes each one that the client wrote there.",
+				"The service writes its own attributes of the prefix sealab. on each resource, and removes each one that the client wrote there. " +
+				"For a task's export of traces or logs with a Traceparent header, it puts each span and log record of another trace in the trace of that header, which is the task's trace unless the program named another, and links a moved span to its place.",
 			Call: service.Stream(s.take(sig)),
 		})
 	}
@@ -285,7 +286,11 @@ func (s *Service) take(sig signal) http.Handler {
 			fail(service.Errorf(service.InvalidArgument, "the header %s is not %s", service.SpeakerHeader, service.SpeakerSystem))
 			return
 		}
-		stamped, err := s.keep(r.Context(), rec, sig, scope.String(), speaker, body, asProtobuf, began.UnixNano())
+		var task *service.TraceParent
+		if tp, ok := service.ParseTraceParent(r.Header.Values(service.TraceHeader)); ok && speaker == speakerTask {
+			task = &tp
+		}
+		stamped, err := s.keep(r.Context(), rec, sig, scope.String(), speaker, task, body, asProtobuf, began.UnixNano())
 		if err != nil {
 			// The line keeps the cause that keep wrote, which the caller
 			// does not get.
@@ -320,7 +325,7 @@ func (s *Service) take(sig signal) http.Handler {
 // for an export that holds no resource. It holds a place of the gate from
 // the read of the tree to the end of the write, and not while the export
 // goes to the next receiver: that wait is the receiver's.
-func (s *Service) keep(ctx context.Context, rec *record, sig signal, path, speaker string, body []byte, asProtobuf bool, at int64) ([]byte, error) {
+func (s *Service) keep(ctx context.Context, rec *record, sig signal, path, speaker string, task *service.TraceParent, body []byte, asProtobuf bool, at int64) ([]byte, error) {
 	select {
 	case s.gate <- struct{}{}:
 	case <-ctx.Done():
@@ -331,7 +336,7 @@ func (s *Service) keep(ctx context.Context, rec *record, sig signal, path, speak
 		s.stamping(true)
 		defer s.stamping(false)
 	}
-	stamped, resources, err := stamp(body, asProtobuf, sig, path, speaker)
+	stamped, resources, err := stamp(body, asProtobuf, sig, path, speaker, task)
 	if err != nil {
 		return nil, err
 	}
@@ -383,6 +388,10 @@ func readExport(r *http.Request) ([]byte, bool, error) {
 // becomes the tree of OTLP's JSON first, in fromProtobuf, and the rest is
 // one for both forms.
 //
+// With task, the trace context of a task's export, it puts the spans and the
+// log records of other traces in the task's trace first (join), so that the
+// store and the next receiver get the same text.
+//
 // It reads the export as a tree of JSON and writes the tree again, so a
 // member that a client gave twice has one value for every later reader. A
 // number keeps its text.
@@ -398,7 +407,7 @@ func readExport(r *http.Request) ([]byte, bool, error) {
 // its s, as resource, and takes the last of them. Such a member would give
 // that reader a resource with a path that the sender chose. Below a scope
 // the stamp reads nothing and vouches for nothing, so everything passes.
-func stamp(body []byte, asProtobuf bool, sig signal, path, speaker string) ([]byte, []any, error) {
+func stamp(body []byte, asProtobuf bool, sig signal, path, speaker string, task *service.TraceParent) ([]byte, []any, error) {
 	bad := func(format string, args ...any) ([]byte, []any, error) {
 		return nil, nil, service.Errorf(service.InvalidArgument, "the body is no export of "+sig.Name+": "+format, args...)
 	}
@@ -484,6 +493,9 @@ func stamp(body []byte, asProtobuf bool, sig signal, path, speaker string) ([]by
 		el = known(el, scopes, "schemaUrl")
 		el["resource"] = res
 		list[i] = el
+	}
+	if task != nil {
+		join(list, sig, *task)
 	}
 	var out bytes.Buffer
 	enc := json.NewEncoder(&out)

@@ -367,7 +367,7 @@ class unit:
         # Everything that the span needs is made inside the guard: no error
         # of the unit's own takes the place of the body's exception.
         try:
-            _export(self._span_of(kind, took))
+            _export(self._span_of(kind, took), self.traceparent)
         except Exception:
             pass
         return False
@@ -447,8 +447,11 @@ def _service_name():
     return "unknown_service:" + exe if exe else "unknown_service"
 
 
-def _export(span):
+def _export(span, traceparent):
     """Send span to _OTLP as OTLP over HTTP in JSON, and read the status line.
+
+    The export names the span's own trace context, so that the telemetry
+    service finds the span in the trace that its unit chose and moves nothing.
 
     One deadline bounds the whole send, and the read takes at most 1024 bytes:
     the answer says nothing that the unit needs. http.client bounds each read
@@ -474,7 +477,7 @@ def _export(span):
 
     head = (
         "POST /v1/traces HTTP/1.1\r\nHost: %s:%d\r\nContent-Type: application/json\r\n"
-        "Content-Length: %d\r\nConnection: close\r\n\r\n" % (host, port, len(body))
+        "traceparent: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (host, port, traceparent, len(body))
     ).encode()
     sock = socket.create_connection((host, port), timeout=left())
     try:

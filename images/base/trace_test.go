@@ -27,6 +27,7 @@ type traced struct {
 	exports []map[string]any
 	paths   []string
 	ctypes  []string
+	tps     [][]string
 }
 
 func runTraced(t *testing.T, env []string, receiver bool, program string) traced {
@@ -65,6 +66,7 @@ func runTraced(t *testing.T, env []string, receiver bool, program string) traced
 		got.exports = append(got.exports, body)
 		got.paths = append(got.paths, r.Method+" "+r.URL.Path)
 		got.ctypes = append(got.ctypes, r.Header.Get("Content-Type"))
+		got.tps = append(got.tps, r.Header.Values("Traceparent"))
 		mu.Unlock()
 		io.WriteString(w, "{}")
 	}))
@@ -171,6 +173,9 @@ print(json.dumps({"inside": inside}))
 	}
 	if got.paths[0] != "POST /v1/traces" || got.ctypes[0] != "application/json" {
 		t.Errorf("the export is %q with the content type %q, want POST /v1/traces and application/json", got.paths[0], got.ctypes[0])
+	}
+	if len(got.tps[0]) != 1 || got.tps[0][0] != inside {
+		t.Errorf("the export has the trace header %q, want %q: the telemetry service keeps a unit in its own trace only when the export names it", got.tps[0], inside)
 	}
 	spans := spansOf(t, got.exports[0])
 	if len(spans) != 1 {
