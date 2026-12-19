@@ -174,9 +174,9 @@ func TestADaemonWithNoTaskOpensNothing(t *testing.T) {
 	}
 }
 
-// The cell of a state is short: the word of a task that runs, nothing for a
+// The cell of a state is short: the word of a task that runs, "-" for a
 // daemon that runs, whose task's line below says run, the time to the next
-// start of a daemon that waits, and "-" for a schedule with no next time.
+// start of a daemon that waits, and "never" for a schedule with no next time.
 func TestTheStateCellIsShort(t *testing.T) {
 	at := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	in := func(d time.Duration) time.Time { return at.Add(d) }
@@ -185,9 +185,9 @@ func TestTheStateCellIsShort(t *testing.T) {
 		d    daemon
 		want string
 	}{
-		{daemon{State: "running"}, ""},
-		{daemon{State: "running", Cron: "0 3 1 * *"}, ""},
-		{daemon{State: "running", NextAt: in(time.Minute), LastState: "failed"}, ""},
+		{daemon{State: "running"}, "-"},
+		{daemon{State: "running", Cron: "0 3 1 * *"}, "-"},
+		{daemon{State: "running", NextAt: in(time.Minute), LastState: "failed"}, "-"},
 		{daemon{State: "waiting", NextAt: in(40 * time.Second)}, "40s"},
 		{daemon{State: "waiting", NextAt: in(39*time.Second + time.Millisecond)}, "40s"},
 		{daemon{State: "waiting", NextAt: in(-time.Second)}, "0s"},
@@ -195,8 +195,8 @@ func TestTheStateCellIsShort(t *testing.T) {
 		{daemon{State: "waiting", NextAt: in(5 * time.Hour)}, "5h"},
 		{daemon{State: "waiting", NextAt: in(13*24*time.Hour + time.Hour), Cron: "0 3 1 * *"}, "13d"},
 		{daemon{State: "waiting", NextAt: in(40 * time.Second), LastState: "failed", LastExitCode: &three}, "40s"},
-		{daemon{State: "waiting"}, "-"},
-		{daemon{State: "waiting", Cron: "0 3 1 * *"}, "-"},
+		{daemon{State: "waiting"}, "never"},
+		{daemon{State: "waiting", Cron: "0 3 1 * *"}, "never"},
 		{daemon{State: "stopped"}, "stop"},
 	} {
 		if got := c.d.cell(at); got != c.want {

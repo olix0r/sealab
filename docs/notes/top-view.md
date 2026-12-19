@@ -12,7 +12,7 @@ This note says what an operator sees and does, what the view reads, what it does
    It takes the whole screen above the line of status.
    Each line has the state, in at most 6 cells, the processor as a share of one core, the time, the memory, the model calls, the tokens in and out, and the model.
    A pane too narrow for every column drops whole columns, in this order of what stays: the name, the state, the memory, the processor, the time, the calls, the tokens out, the tokens in, the model.
-   The cell of a state is `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), or `-` with none; a daemon whose task runs shows nothing, and its task's line says `run`.
+   The cell of a state is `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), or `never` with none; a daemon whose task runs shows `-`, and its task's line says `run`.
    A daemon's line has a mark before its name: `↻` for a daemon, `◷` for one with a schedule.
    The key `i` says in the line of status what the line shows in short: for a daemon the state in full, the time of the next start, the schedule, and the last state and exit status.
    A realm's line sums what is below it, and the first line under the head, `TOTAL`, sums the tree.
