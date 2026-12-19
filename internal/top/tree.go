@@ -116,12 +116,13 @@ type line struct {
 	// that failed.
 	failed bool
 	// stateText is the text of the cell of the state of a task or a daemon:
-	// at most 6 cells. It is empty for a line of another kind.
+	// at most 6 cells, before which stands the mark of a daemon. It is empty
+	// for a line of another kind.
 	stateText string
 	// opens is the line of the task that the keys of a daemon's line open,
 	// or nil when the daemon has no task in the list.
 	opens *line
-	// mark is the cell before the name of a daemon's line, and empty for a
+	// mark is the cell before the state of a daemon's line, and empty for a
 	// line of another kind.
 	mark string
 	// detail is the line that the key i shows for the line, in words.

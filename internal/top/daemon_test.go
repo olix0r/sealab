@@ -76,13 +76,18 @@ func TestADaemonThatWaitsAfterAFailureIsRed(t *testing.T) {
 	wantLook(t, sim, "dddd0003 cut", "1h", plain, 0, dim|rev)
 }
 
-// The mark before the name of a daemon's line says that it is a daemon, and the
-// filter finds the line by that word.
+// The mark in the cell of the state of a daemon's line says that it is a
+// daemon, the name keeps its place, and the filter finds the line by that word.
 func TestADaemonLineSaysThatItIsADaemon(t *testing.T) {
 	h := colorHost()
 	h.tasks = `{"tasks":[],"daemons":[{"id":"dddd0001","name":"bot","realm":"team","state":"stopped"}]}`
 	sim, _ := topScreen(t, serveHost(t, h), 140)
-	wait(t, sim, "↻ dddd0001 bot", "stop")
+	wait(t, sim, "dddd0001 bot", "↻ stop")
+	for _, l := range text(sim) {
+		if strings.Contains(l, "↻ dddd0001") {
+			t.Errorf("the mark stands before the name: %q", l)
+		}
+	}
 	s := &snapshot{realms: []realm{{ID: "rrrr0001", Name: "team"}}, tasks: []task{
 		{ID: "dddd0001", Realm: "team", Label: "bot", State: "stopped", daemon: true},
 		{ID: "tttt0001", Realm: "team", Label: "lead", State: "running"},
@@ -123,7 +128,7 @@ func TestTheOpenKeysOpenATaskOfTheDaemon(t *testing.T) {
 			s := rextest.New(t, "")
 			socket := serveHost(t, daemonOpenHost())
 			sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
-			wait(t, sim, "↻ dddd0001 bot")
+			wait(t, sim, "dddd0001 bot", "↻")
 			if strings.Contains(strings.Join(text(sim), "\n"), "tttt0002") {
 				t.Fatal("the tasks that ended are shown")
 			}
@@ -165,7 +170,7 @@ func TestADaemonWithNoTaskOpensNothing(t *testing.T) {
 	s := rextest.New(t, "")
 	socket := serveHost(t, daemonOpenHost())
 	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
-	wait(t, sim, "↻ dddd0002 idle")
+	wait(t, sim, "dddd0002 idle", "↻")
 	clickOn(t, sim, "dddd0002 idle")
 	key(sim, tcell.KeyEnter, 0)
 	wait(t, sim, "this daemon has no task to open")
@@ -242,10 +247,10 @@ func TestTheScreenShowsWhenADaemonStarts(t *testing.T) {
 	 {"id":"dddd0001","name":"bad","realm":"team","state":"waiting","next_at":"` + next + `","last_state":"failed","last_exit_code":3},
 	 {"id":"dddd0002","name":"calm","realm":"team","state":"waiting","next_at":"` + next + `","cron":"0 3 1 * *"}]}`
 	sim, _ := topScreen(t, serveHost(t, h), 140)
-	wait(t, sim, "↻ dddd0001 bad", "59m")
-	wait(t, sim, "◷ dddd0002 calm", "59m")
-	wantLook(t, sim, "↻ dddd0001 bad", "59m", red, 0, dim|rev)
-	wantLook(t, sim, "◷ dddd0002 calm", "59m", plain, 0, dim|rev)
+	wait(t, sim, "dddd0001 bad", "↻ 59m")
+	wait(t, sim, "dddd0002 calm", "◷ 59m")
+	wantLook(t, sim, "dddd0001 bad", "59m", red, 0, dim|rev)
+	wantLook(t, sim, "dddd0002 calm", "59m", plain, 0, dim|rev)
 	for _, l := range text(sim) {
 		for _, word := range []string{"(daemon)", "(cron", "waiting", "next in"} {
 			if strings.Contains(l, word) {
@@ -263,7 +268,7 @@ func TestTheDetailOfADaemonWithASchedule(t *testing.T) {
 	h.tasks = `{"tasks":[],"daemons":[
 	 {"id":"dddd0001","name":"bad","realm":"team","state":"waiting","next_at":"` + next.Format(time.RFC3339) + `","cron":"0 3 1 * *","last_state":"failed","last_exit_code":3}]}`
 	sim, _ := topScreen(t, serveHost(t, h), 80)
-	wait(t, sim, "◷ dddd0001 bad")
+	wait(t, sim, "dddd0001 bad", "◷")
 	clickOn(t, sim, "dddd0001 bad")
 	rune_(sim, 'i')
 	wait(t, sim, "waiting, next 13d ("+next.Format("2006-01-02 15:04")+" UTC), cron 0 3 1 * *, last failed exit 3")

@@ -392,11 +392,7 @@ func (v *view) fillTree() {
 	usage := v.snap != nil && v.snap.noUsage == ""
 	at := 0
 	for i, l := range v.shown {
-		name := strings.Repeat("  ", l.depth)
-		if l.mark != "" {
-			name += l.mark + " "
-		}
-		name += l.name
+		name := strings.Repeat("  ", l.depth) + l.name
 		if l.label != "" {
 			name += " " + l.label
 		}
@@ -404,7 +400,7 @@ func (v *view) fillTree() {
 		if n := v.hiddenBy[l.key]; n > 0 {
 			more = " +" + strconv.Itoa(n)
 		}
-		cells := []string{cell(name, maxTreeName-len(more)) + more, cell(dash(cmp.Or(l.stateText, l.state)), maxTreeState), "-", "-", "-", "-", "-", "-", "-"}
+		cells := []string{cell(name, maxTreeName-len(more)) + more, cell(stateOf(l), maxTreeState), "-", "-", "-", "-", "-", "-", "-"}
 		if l.use.hasCPU {
 			cells[2] = fmt.Sprintf("%.0f%%", l.use.cpu*100)
 		}
@@ -756,8 +752,8 @@ func (v *view) fact() (string, bool) {
 const (
 	maxTreeName = 48
 	maxModel    = 24
-	// maxTreeState holds "stop" and "100d".
-	maxTreeState = 6
+	// maxTreeState holds a daemon's mark and its state, as "◷ never" and "↻ 100d".
+	maxTreeState = 8
 	maxTitle     = 32
 )
 
@@ -911,6 +907,16 @@ func (t *fitTable) Draw(screen tcell.Screen) {
 func dash(s string) string {
 	if s == "" {
 		return "-"
+	}
+	return s
+}
+
+// stateOf is the text of the cell of the state of l: a daemon's mark before
+// the state, so that the names of all lines keep their place.
+func stateOf(l line) string {
+	s := dash(cmp.Or(l.stateText, l.state))
+	if l.mark != "" {
+		return l.mark + " " + s
 	}
 	return s
 }

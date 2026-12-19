@@ -266,7 +266,7 @@ bin/sealab daemon new refresh --realm team --cron '0 3 1 * *' base -- python3 -m
 - `realm show`, the tree of `task list` and `sealab top` show each daemon as a row with its state, and its tasks under it.
   A daemon always has its row: `realm show` omits only the ended tasks, and `top` hides only the ended tasks.
   In `top`, a daemon that waits after a run that failed has the color of a failure.
-  In `top`, a mark of one cell stands before the name of a daemon: `↻` for a daemon, and `◷` for a daemon with a schedule.
+  In `top`, a mark of one cell stands before the state of a daemon: `↻` for a daemon, and `◷` for a daemon with a schedule.
   The filter finds a daemon by the word `daemon`.
   In `top`, the cell of the state of a daemon is `-` while its task runs, since the task's line below says `run`; it is `stop` while it is stopped, the time to its next start while it waits (`45s`, `12m`, `3h`, `13d`), and `never` when it has no next time.
   The time is red after a run that failed.

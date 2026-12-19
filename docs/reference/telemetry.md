@@ -460,8 +460,8 @@ A read that fails at the store has one line, `usage`, `trace` or `follow`, with 
 
 `sealab top` fills the terminal with a view of the socket, until `q` or Ctrl-C.
 The view is the tree of realms and tasks, with the state, the processor, the processor time, the memory, the model calls, the tokens and the model of each line, read each 2 seconds.
-The state is at most 6 cells: `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), red after a run that failed, or `never` with no next time; a daemon whose task runs shows `-`, and its task's line says `run`.
-A daemon's line has a mark before its name: `↻` for a daemon, and `◷` for a daemon with a schedule.
+The state is at most 8 cells: `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), red after a run that failed, or `never` with no next time; a daemon whose task runs shows `-`, and its task's line says `run`.
+A daemon's state has a mark before it, `↻` for a daemon and `◷` for a daemon with a schedule, so that every name keeps its place.
 `i` says in the line of status the state of the selected line in full, and for a daemon the time of the next start, the schedule, and the last state and exit status.
 MODEL names the model of a line's calls, as the service of the call names it, or counts the models when there are more than one.
 A realm's line shows the realm as a whole: the figures of its slice include every task and realm below it.
