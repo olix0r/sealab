@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -226,16 +227,16 @@ func (b *bound) in() string {
 	return "a second"
 }
 
-// errExcluded is the refusal of Apply for a pair that the operator excluded.
-var errExcluded = errors.New("the operator excluded the pair")
+// errExcluded is the refusal of Apply for a pair that the operator excluded,
+// or that an appeal of the account did.
+var errExcluded = errors.New("the pair is excluded")
 
 // limits are the bounds on changes.
 type limits struct{ perHour, perSecond int }
 
 // set makes the label of the pair hold when neg is false, and not hold when
 // neg is true. It returns the new entry, or nil when the pair already is as
-// asked. A caller that passes a nil limits is the operator: it is held back by
-// no exclusion and no bound.
+// asked. A nil limits holds nothing back: no exclusion and no bound.
 func (s *store) set(ctx context.Context, subject, value string, neg bool, lim *limits) (*entry, error) {
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
@@ -323,7 +324,7 @@ func (s *store) write(tx *sql.Tx, subject, value string, neg bool, lim *limits) 
 	return &entry{seq, l}, nil
 }
 
-// exclude records or lifts the operator's exclusion of a pair. It removes the
+// exclude records or lifts the exclusion of a pair, for the operator. It removes the
 // label when it holds, and no bound holds it back. It returns the removal's
 // entry, or nil.
 func (s *store) exclude(ctx context.Context, subject, value string, undo bool) (*entry, error) {
@@ -335,8 +336,8 @@ func (s *store) exclude(ctx context.Context, subject, value string, undo bool) (
 	var e *entry
 	if undo {
 		_, err = tx.Exec("DELETE FROM excluded WHERE subject = ? AND value = ?", subject, value)
-	} else if _, err = tx.Exec("INSERT OR IGNORE INTO excluded VALUES (?, ?)", subject, value); err == nil {
-		e, err = s.write(tx, subject, value, true, nil)
+	} else {
+		e, err = s.excludePair(tx, subject, value)
 	}
 	if err != nil {
 		return nil, err
@@ -348,6 +349,63 @@ func (s *store) exclude(ctx context.Context, subject, value string, undo bool) (
 		s.notify()
 	}
 	return e, nil
+}
+
+// excludePair is the part of exclude and of excludeAll that runs in the
+// transaction: it records the exclusion of a pair, and removes its label when
+// it holds.
+func (s *store) excludePair(tx *sql.Tx, subject, value string) (*entry, error) {
+	if _, err := tx.Exec("INSERT OR IGNORE INTO excluded VALUES (?, ?)", subject, value); err != nil {
+		return nil, err
+	}
+	return s.write(tx, subject, value, true, nil)
+}
+
+// appealable reports whether a label of the account holds, or a pair of it is
+// excluded.
+func (s *store) appealable(ctx context.Context, subject string) (ok bool, err error) {
+	err = s.r.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM entry WHERE subject = ? AND live = 1)
+		OR EXISTS (SELECT 1 FROM excluded WHERE subject = ?)`, subject, subject).Scan(&ok)
+	return ok, err
+}
+
+// excludeAll excludes the account for each of values in one transaction, and
+// returns the entries of the removals. It does the same for a label that holds
+// with another value, one that the operator took out of the service, because
+// the account appeals against each label that a subscriber sees.
+func (s *store) excludeAll(ctx context.Context, subject string, values []string) ([]*entry, error) {
+	tx, err := s.w.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	held, err := s.scan(tx.Query("SELECT "+entryColumns+" FROM entry WHERE subject = ? AND live = 1 ORDER BY seq", subject))
+	if err != nil {
+		return nil, err
+	}
+	values = slices.Clone(values)
+	for _, e := range held {
+		if !slices.Contains(values, e.label.Val) {
+			values = append(values, e.label.Val)
+		}
+	}
+	var out []*entry
+	for _, v := range values {
+		e, err := s.excludePair(tx, subject, v)
+		if err != nil {
+			return nil, err
+		}
+		if e != nil {
+			out = append(out, e)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	if len(out) > 0 {
+		s.notify()
+	}
+	return out, nil
 }
 
 // newest returns the number of the newest entry. An empty log has the number

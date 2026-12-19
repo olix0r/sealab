@@ -19,7 +19,8 @@ import (
 	"github.com/coder/websocket"
 )
 
-// The two paths of the public side, and no other.
+// The two paths of the public side that read. appealPath and reportPath are the
+// other two, and a service without a directory does not have them.
 const (
 	queryPath     = "/xrpc/com.atproto.label.queryLabels"
 	subscribePath = "/xrpc/com.atproto.label.subscribeLabels"
@@ -83,7 +84,8 @@ func (s *streams) release() int {
 }
 
 // PublicServer returns the server of the second socket: the two paths of
-// Bluesky's label lexicon, read only. It has its own bounds on the head.
+// Bluesky's label lexicon, read only, and with a directory the two paths of an
+// appeal. It has its own bounds on the head.
 func (l *Labeler) PublicServer() *http.Server {
 	timeout := l.c.HeadTimeout
 	if timeout == 0 {
@@ -108,13 +110,19 @@ func (l *Labeler) public(w http.ResponseWriter, r *http.Request) {
 		h = l.queryLabels
 	case subscribePath:
 		h = l.subscribeLabels
-	default:
+	case appealPath, reportPath:
+		if l.c.Directory != nil {
+			l.appeal(w, r)
+			return
+		}
+	}
+	if h == nil {
 		http.NotFound(w, r)
 		return
 	}
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
-		http.Error(w, "a path of this socket is read with GET", http.StatusMethodNotAllowed)
+		http.Error(w, "this path is read with GET", http.StatusMethodNotAllowed)
 		return
 	}
 	h(w, r)

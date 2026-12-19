@@ -560,8 +560,8 @@ func TestAUnitServesBothNamesOfTheTelemetryService(t *testing.T) {
 }
 
 // TestTheUnitOfTheLabelServiceGivesTheKeyAndTheStateAndNoNetwork holds the
-// unit that docs/reference/label.md, "The image and the unit", prints: the
-// label service needs no option of its own.
+// unit that docs/reference/label.md, "The image and the unit", prints for a
+// service without --appeals: the label service needs no option of its own.
 func TestTheUnitOfTheLabelServiceGivesTheKeyAndTheStateAndNoNetwork(t *testing.T) {
 	text := mustUnit(t, UnitSpec{
 		Name:   "bsky.label",
@@ -577,5 +577,26 @@ func TestTheUnitOfTheLabelServiceGivesTheKeyAndTheStateAndNoNetwork(t *testing.T
 		if !strings.Contains(text, want) {
 			t.Errorf("the unit lacks %q:\n%s", want, text)
 		}
+	}
+}
+
+// TestTheUnitOfTheLabelServiceWithAppealsDiffersByTheNetwork holds the second
+// unit of that section: the program calls the directory of accounts.
+func TestTheUnitOfTheLabelServiceWithAppealsDiffersByTheNetwork(t *testing.T) {
+	text := mustUnit(t, UnitSpec{
+		Name:    "bsky.label",
+		Image:   "localhost/sealab-svc-label:dev",
+		Secret:  "/home/u/.config/sealab/secrets/bsky.label",
+		State:   true,
+		Network: true,
+		Args:    []string{"--did", "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa", "--value", "spam", "--appeals"},
+	})
+	for _, want := range []string{"--value spam --appeals\n", "Volume=" + CAFile + ":" + CAFile + ":ro\n", "ReadOnly=true\n", "DropCapability=all\n", "ip -4 route show default"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the unit lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "Network=") {
+		t.Errorf("the unit names a network, and podman's default needs no line:\n%s", text)
 	}
 }

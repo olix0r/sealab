@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	ossignal "os/signal"
 	"path/filepath"
@@ -74,6 +75,8 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		firstSeq = int64(n)
 		return nil
 	})
+	appeals := fs.Bool("appeals", false, "take the appeal of an account on the public socket, and exclude the account from each value; the service then calls the directory of accounts, and needs a network")
+	directoryUpstream := fs.String("insecure-directory-upstream", "", "with --appeals: the origin of the directory of accounts, a scheme (http or https) and a host without a path; the default is "+DefaultDirectory+", and another origin is for a stand-in, which can appeal for each account")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fs.SetOutput(stdout)
@@ -112,6 +115,10 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if *maxStreams < 1 {
 		return fmt.Errorf("--max-streams is %d, and it must be 1 or more", *maxStreams)
 	}
+	directory, err := directoryOf(fs, *appeals, *directoryUpstream)
+	if err != nil {
+		return err
+	}
 	key, err := ReadKey(*keyFile)
 	if err != nil {
 		return fmt.Errorf("--key: %w", err)
@@ -124,7 +131,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("%s is not a directory", publicDir)
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	l, err := New(Config{Name: *name, Dir: *dir, DID: *did, Key: key, Values: values, MaxPerHour: *perHour, MaxPerSecond: *perSecond, MaxStreams: *maxStreams, FirstSeq: firstSeq, Log: log})
+	l, err := New(Config{Name: *name, Dir: *dir, DID: *did, Key: key, Values: values, MaxPerHour: *perHour, MaxPerSecond: *perSecond, MaxStreams: *maxStreams, FirstSeq: firstSeq, Directory: directory, Log: log})
 	if err != nil {
 		return err
 	}
@@ -133,9 +140,16 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	log.Info("the label service serves", slog.String("service", *name), slog.String("did", *did), slog.String("values", strings.Join(values, ",")),
+	attrs := []any{slog.String("service", *name), slog.String("did", *did), slog.String("values", strings.Join(values, ",")),
 		slog.Int("max_changes_per_hour", *perHour), slog.Int("max_changes_per_second", *perSecond), slog.Int("max_streams", *maxStreams),
-		slog.Int64("newest_seq", newest), slog.String("public_key", l.PublicKey()))
+		slog.Int64("newest_seq", newest), slog.String("public_key", l.PublicKey())}
+	if directory != nil {
+		attrs = append(attrs, slog.String("directory_origin", directory.String()))
+		if directory.String() != DefaultDirectory {
+			log.Warn("the service calls a directory origin that is not the default", slog.String("directory_origin", directory.String()))
+		}
+	}
+	log.Info("the label service serves", attrs...)
 	// Each socket has its server, and one that cannot serve ends both.
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -146,4 +160,27 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	err = <-done
 	stop()
 	return errors.Join(err, <-done)
+}
+
+// directoryOf returns the origin of the directory that the two flags of an
+// appeal give, and nil without --appeals.
+func directoryOf(fs *flag.FlagSet, appeals bool, upstream string) (*url.URL, error) {
+	const name = "insecure-directory-upstream"
+	if !appeals {
+		var err error
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == name {
+				err = errors.New("--" + name + " is for --appeals, and a service without it calls no directory")
+			}
+		})
+		return nil, err
+	}
+	if upstream == "" {
+		upstream = DefaultDirectory
+	}
+	o, err := bsky.ParseOrigin(upstream)
+	if err != nil {
+		return nil, fmt.Errorf("--%s: %w", name, err)
+	}
+	return o, nil
 }

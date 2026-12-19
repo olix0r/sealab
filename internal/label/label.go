@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,7 +36,7 @@ const (
 const MaxFirstSeq = 1<<53 - 1<<32
 
 // refusalLogEvery is the shortest time between two lines that say that a
-// bound refused a call.
+// bound refused a call, and between two that say that an appeal was refused.
 const refusalLogEvery = time.Minute
 
 // Config is the configuration of a label service.
@@ -64,6 +66,13 @@ type Config struct {
 	// bounds one write to a stream and one wait for a pong. They default to
 	// 20 and 10 seconds.
 	PingEvery, WriteTimeout, HeadTimeout time.Duration
+	// Directory is the origin of the directory of accounts, from
+	// bsky.ParseOrigin. With it, the public side takes appeals. Nil means no
+	// appeal, and then the service calls nobody.
+	Directory *url.URL
+	// BodyTimeout bounds the time to read the body of an appeal, and
+	// LookupTimeout a request to the directory. They default to 10 seconds.
+	BodyTimeout, LookupTimeout time.Duration
 }
 
 // Labeler is a label service.
@@ -72,10 +81,15 @@ type Labeler struct {
 	store  *store
 	pubkey string
 
-	mu          sync.Mutex
-	lastRefusal time.Time
+	mu                             sync.Mutex
+	lastRefusal, lastAppealRefusal time.Time
 
 	streams streams
+
+	// directory makes the requests to c.Directory, and lookups holds one
+	// element for each that is in progress.
+	directory *http.Client
+	lookups   chan struct{}
 }
 
 // New opens the log of c.Dir, and makes it when it is not there.
@@ -95,10 +109,17 @@ func New(c Config) (*Labeler, error) {
 	if c.WriteTimeout == 0 {
 		c.WriteTimeout = 10 * time.Second
 	}
+	if c.BodyTimeout == 0 {
+		c.BodyTimeout = defaultBodyTimeout
+	}
+	if c.LookupTimeout == 0 {
+		c.LookupTimeout = defaultLookupTimeout
+	}
 	if c.Key == nil || !bsky.ValidDID(c.DID) || len(c.Values) == 0 || c.MaxStreams < 1 {
 		return nil, errors.New("label: a service needs a key, a DID, a value and at least one stream")
 	}
-	l := &Labeler{c: c, pubkey: publicKeyMultibase(c.Key.PubKey())}
+	l := &Labeler{c: c, pubkey: publicKeyMultibase(c.Key.PubKey()),
+		directory: newDirectoryClient(c.LookupTimeout), lookups: make(chan struct{}, maxLookups)}
 	s, err := openStore(c.Dir, c.DID, l.pubkey, c.Now, c.Key, c.FirstSeq)
 	if err != nil {
 		return nil, err
@@ -168,7 +189,7 @@ func (l *Labeler) Service() service.Service {
 		Endpoints: []service.Endpoint{
 			{
 				Name:        "Apply",
-				Description: "Makes the account have the label of the value." + changed + " An account that the operator excluded for the value is refused with invalid_argument." + failures,
+				Description: "Makes the account have the label of the value." + changed + " An account that the operator excluded for the value, or that appealed to the labeler itself, is refused with invalid_argument." + failures,
 				Examples: []service.Example{{
 					Input:  `{"subject":"did:plc:aaaaaaaaaaaaaaaaaaaaaaaa","value":"spam"}`,
 					Output: `{"changed":true}`,
@@ -195,7 +216,7 @@ func (l *Labeler) Service() service.Service {
 			},
 			{
 				Name:        "Exclude",
-				Description: "For the operator: the caller's scope must be the root, and any other caller gets invalid_argument and changes nothing. Removes the label when it holds, and from then on Apply of the pair is invalid_argument, with a message that says that the operator excluded it. With undo true, it ends the exclusion and applies nothing. The bounds do not hold it back. The answer is changed, true when the call removed a label, and an exclusion that removes none is false.",
+				Description: "For the operator: the caller's scope must be the root, and any other caller gets invalid_argument and changes nothing. Removes the label when it holds, and from then on Apply of the pair is invalid_argument, with a message that says that the pair is excluded. With undo true, it ends the exclusion, also one that an appeal of the account made, and applies nothing. The bounds do not hold it back. The answer is changed, true when the call removed a label, and an exclusion that removes none is false.",
 				Examples: []service.Example{{
 					Input:  `{"subject":"did:plc:aaaaaaaaaaaaaaaaaaaaaaaa","value":"spam"}`,
 					Output: `{"changed":true}`,
@@ -242,7 +263,7 @@ func (l *Labeler) change(ctx context.Context, in changeInput, neg bool) (changeA
 	var b *bound
 	switch {
 	case errors.Is(err, errExcluded):
-		return changeAnswer{}, service.Errorf(service.InvalidArgument, "the operator excluded the value %q for this subject, and Apply refuses the pair", in.Value)
+		return changeAnswer{}, service.Errorf(service.InvalidArgument, "the operator excluded the value %q for this subject, or the account appealed, and Apply refuses the pair", in.Value)
 	case errors.As(err, &b):
 		service.FactsOf(ctx).Add("error.type", "bound")
 		l.logRefusal(ctx, in.Value, neg, b.per)
@@ -345,18 +366,21 @@ func (l *Labeler) logChange(ctx context.Context, e *entry, value string) {
 // logRefusal writes the line of a refusal for a bound, at most one in a
 // minute.
 func (l *Labeler) logRefusal(ctx context.Context, value string, neg bool, per string) {
-	if l.c.Log == nil {
-		return
-	}
-	now := l.c.Now()
-	l.mu.Lock()
-	skip := !l.lastRefusal.IsZero() && now.Sub(l.lastRefusal) < refusalLogEvery && !now.Before(l.lastRefusal)
-	if !skip {
-		l.lastRefusal = now
-	}
-	l.mu.Unlock()
-	if skip {
+	if l.c.Log == nil || !l.due(&l.lastRefusal) {
 		return
 	}
 	l.c.Log.Info("label refused", append(callAttrs(ctx), slog.String("value", value), slog.Bool("neg", neg), slog.String("bound", per))...)
+}
+
+// due reports whether a line that comes at most once in refusalLogEvery may be
+// written now, and then sets its last time.
+func (l *Labeler) due(last *time.Time) bool {
+	now := l.c.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !last.IsZero() && now.Sub(*last) < refusalLogEvery && !now.Before(*last) {
+		return false
+	}
+	*last = now
+	return true
 }

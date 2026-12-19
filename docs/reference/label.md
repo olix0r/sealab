@@ -5,9 +5,10 @@ A labeler is an account of Bluesky that puts labels on other accounts.
 The program is `sealab-svc-label`, the entry point of the image `localhost/sealab-svc-label:dev`.
 The service holds the signing key, signs each label, keeps the log of labels, and serves the labels to Bluesky on a second socket.
 A task asks it to apply or to remove a label, and the task never holds the key.
+With `--appeals`, an account that has a label can have it removed itself (see "Appeals").
 Its description states the protocol `sealab.olix0r.net/bluesky/label/v1`, the constant `label.Protocol` in `internal/label`.
 
-The command is `sealab-svc-label --name SERVICE --socket PATH --state DIR --key FILE --did DID --value VALUE [--value VALUE]... [--max-changes-per-hour 4000] [--max-changes-per-second 4] [--max-streams 64] [--first-seq 1]`.
+The command is `sealab-svc-label --name SERVICE --socket PATH --state DIR --key FILE --did DID --value VALUE [--value VALUE]... [--max-changes-per-hour 4000] [--max-changes-per-second 4] [--max-streams 64] [--first-seq 1] [--appeals [--insecure-directory-upstream URL]]`.
 
 - `--value` is required and repeats. A value matches `^[a-z]([a-z-]{0,62}[a-z])?$`.
 - The key file holds 32 bytes as 64 hexadecimal digits, and the program reads it with the rules of the other key files (see `docs/reference/inference.md`, "The key file").
@@ -19,6 +20,12 @@ The command is `sealab-svc-label --name SERVICE --socket PATH --state DIR --key 
   Another value stops the program.
   A log with entries goes on from its newest entry, and the flag changes nothing in it, so the unit may keep the flag over each restart.
   An empty log with `--first-seq N` has the newest number N - 1 wherever the service names the newest number: the line `the label service serves`, and the check of a cursor.
+- `--appeals` takes the appeal of an account on the public socket (see "Appeals").
+  Without it, the two paths of an appeal give 404 and the service makes no connection.
+- `--insecure-directory-upstream` is the origin of the directory of accounts, a scheme (`http` or `https`) and a host without a path, and it defaults to `https://plc.directory`.
+  With another origin, the service logs a warning that names the `directory_origin` at its start.
+  Whoever answers at that origin can appeal for each account, so another origin is for a stand-in.
+  Without `--appeals` the flag stops the program.
 
 ## The calls
 
@@ -42,8 +49,8 @@ A label that changes between two parts does not make the list skip or repeat ano
 
 `Exclude` is for the operator.
 A caller whose scope is not the root gets `invalid_argument` and changes nothing.
-It removes the label when it holds, and from then on `Apply` of the pair is `invalid_argument`, with a message that says that the operator excluded it.
-With `undo` true it ends the exclusion and applies nothing.
+It removes the label when it holds, and from then on `Apply` of the pair is `invalid_argument`, with a message that says that the operator excluded it or that the account appealed.
+With `undo` true it ends the exclusion, also one that an appeal made, and applies nothing.
 The answer is `changed`: true when the call removed a label.
 The bounds do not hold it back, and its removal counts in the log.
 
@@ -71,22 +78,27 @@ The service takes at most `--max-changes-per-hour` changes in an hour and `--max
 Above one, `Apply` and `Remove` answer `unavailable`, the message names the bound, and nothing changes.
 The call states the fact `error.type` with the word `bound` in the trailer `Sealab-Facts`, as `docs/reference/bluesky.md` describes for its services.
 The counts come from the log, so a restart does not clear them.
-Each entry counts, `Exclude`'s too, but `Exclude` is never refused.
+Each entry counts, also one of `Exclude` or of an appeal, but the bounds never refuse those two.
 
 ## The log of the service
 
 Each change writes one line `label` to the log of the service, with `realm`, `trace_id` and `parent_span_id` as the line `act` of the Bluesky service has them, `value`, `neg` and `seq`.
 It names no subject.
+A removal by an appeal has an empty `realm` and no trace.
 A refusal for a bound writes a line `label refused` with the same members and `bound` (`hour` or `second`), at most one in a minute.
+A refused appeal writes a line `appeal refused` with `reason`, the name of its error, and no other member, at most one in a minute.
 The key is in no line, no error and no answer.
 At its start the line `the label service serves` names the DID, the values, the bounds, the newest sequence number, and the public key as an `#atproto_label` entry of a DID document has it.
+With `--appeals` it also names the `directory_origin`.
 A stream writes one line when it opens and one when it ends, with the count of open streams, and names no address.
 
 ## The public side
 
 A second unix socket, `public/label.sock` below `--state`, serves HTTP for Bluesky.
 The program makes the directory `public`, and the database is not in it, so the unit of a tunnel can mount `DIR/public` alone.
-It serves two paths and no other, both with `GET`, and no path of it can change the log.
+It serves two paths with `GET`, and neither can change the log.
+With `--appeals` it also serves the two paths of an appeal, with `POST`, and no other path.
+An appeal can exclude the one account that signs it, and nothing else: no path can apply a label, end an exclusion or change another account.
 No path of the first socket is on it, and no path of it is on the first.
 
 `GET /xrpc/com.atproto.label.queryLabels` takes `uriPatterns` (repeats, at most 100; each a whole text, or a prefix with `*` at its end), `sources` (repeats), `limit` (1 to 250, 50 when absent) and `cursor`.
@@ -107,6 +119,7 @@ A stream that does not answer a ping in 10 seconds, or does not take a write in 
 It holds back no other stream and no call of `Apply`.
 
 The bounds: at most `--max-streams` streams at once, and one above gets status 503; a head of at most 16 KiB; and 10 seconds for the head.
+"Appeals" gives the bounds of an appeal.
 
 Bluesky reads the stream of a labeler that runs this service and shows its labels on accounts.
 That confirms three points of the format:
@@ -130,10 +143,95 @@ Three points are beliefs that nobody checked against Bluesky:
 The tests hold one label, encoded and signed, as a literal (`TestASignedLabelHasTheBytesOfALiteral`), and a client that shares no code with the encoder and reads the stream and `queryLabels` and checks each signature against the public key (`client_test.go`).
 Both show that the service is consistent with itself and with this description of the format, and neither is a check against Bluesky.
 
+## Appeals
+
+With `--appeals`, an account that has a label of the labeler can appeal, and the service then excludes the account from each value of `--value`.
+No person decides, and the reason that the account gives changes nothing: the service neither keeps it nor logs it.
+In one transaction the service excludes each value and removes each label that holds, with a signed negation in the log, as `Exclude` does.
+A label of a value that is no longer in `--value` goes the same way.
+A value that the operator adds later is not excluded: the account can appeal again when it gets that label.
+A second appeal succeeds, and writes nothing to the log.
+The operator can end an exclusion with `Exclude` and `undo`.
+
+Both paths take the same token and the same subject, and do the same.
+
+| Path | Body |
+| --- | --- |
+| `/xrpc/tools.ozone.inbox.appealActionedSubject` | `subject`; `action`, `reason` and `modTool` are ignored |
+| `/xrpc/com.atproto.moderation.createReport` | `subject`, `reasonType`; `reason` and `modTool` are ignored |
+
+`subject` is `{"$type": "com.atproto.admin.defs#repoRef", "did": DID}`, the account that appeals.
+`reasonType` is `com.atproto.moderation.defs#reasonAppeal` or `tools.ozone.report.defs#reasonAppeal`: the service takes no other report.
+`action` does not decide what is excluded, so an appeal against one label removes each label.
+
+The first path answers with a `tools.ozone.inbox.defs#subjectView` that says that the appeal is approved and that no label is left.
+The second answers with `id`, `reasonType`, `subject`, `reportedBy` and `createdAt`.
+The service keeps no reports, so `id` is the sequence number of the last negation that the call wrote, and 0 when it wrote none.
+Each time in an answer is the time of the call.
+
+### The checks
+
+The service makes the checks in this order, and a failure changes nothing:
+
+1. The body has at most 32 KiB, arrives in 10 seconds after the head, and is one JSON object.
+2. The header `Authorization` is `Bearer` and a JWT of three parts.
+   Its `alg` is `ES256K` or `ES256`, and its `typ` is not `at+jwt`, `refresh+jwt` or `dpop+jwt`.
+   `iss` is a `did:plc` with no fragment, and the service refuses a `did:web`.
+   `aud` is the DID of the labeler, alone or with `#atproto_labeler`.
+   `lxm` is the method of the call.
+   `exp` is a number that is not past and not more than an hour ahead.
+3. The `reasonType` of a report is one of an appeal, and the subject is a `repoRef` whose `did` is `iss`.
+4. The account has a label of the labeler now, or an exclusion.
+   This comes before the next check, so that a stranger cannot make the service ask the directory for any DID.
+5. The directory gives the DID document of the account: one `GET` of `ORIGIN/DID`, through no proxy, with no redirect, in 10 seconds, with at most 64 KiB, and at most 4 at once.
+   The `id` of the document is the DID.
+   The signing key is the first entry of `verificationMethod` with the id `#atproto` or `DID#atproto`, a `Multikey` on secp256k1 or P-256.
+   The service keeps no key, so a key that the account changed or took back does not count.
+6. The signature is the 64 bytes of r and s over SHA-256 of the first two parts of the token as they were sent, by that key, whose curve fits `alg`.
+   A high S is valid, as the reference server of atproto takes it in a token.
+
+An error is `{"error", "message"}`, and no part of it comes from the caller or from the directory:
+
+| Status | `error` | When |
+| --- | --- | --- |
+| 400 | `InvalidRequest` | the body, or a report that is no appeal |
+| 400 | `InvalidAppealSubject` | a record, or another account |
+| 401 | `AuthenticationRequired`, `BadJwt`, `BadJwtType`, `BadJwtIss`, `BadJwtAudience`, `BadJwtLexiconMethod`, `JwtExpired`, `BadJwtSignature` | the token, or an account with no key that the service reads |
+| 403 | `NotAppealable` | the account has no label and no exclusion |
+| 405 | `MethodNotAllowed` | another method than `POST` |
+| 500 | `InternalServerError` | the service cannot use its log |
+| 502 | `UpstreamFailure` | the directory gives no document of the account |
+| 503 | `ServiceUnavailable` | 4 requests to the directory are in progress |
+
+The checks leave three things open:
+
+- The labels are public, so a stranger can name a labeled account in a token with no valid signature, and each such call makes one request to the directory.
+  Such calls can take the 4 places, and then an appeal gets 503.
+- The answer to such a token tells whether the service has a label or an exclusion of the account: 403 for neither, and another error otherwise.
+- The service does not remember a token, so whoever holds one can send it again until its `exp`.
+  It can only repeat the appeal of the same account.
+
+### What the app does
+
+The app of Bluesky sends the appeal of a label to the account's server, which signs the token and passes the call on to the labeler.
+The app calls `appealActionedSubject`, as its source says, and checks the answer against the lexicon.
+An app from before that method calls `createReport` with `reasonAppeal`.
+
+These points are beliefs, because nobody saw a real appeal reach the service:
+
+- The account's server sends the call to the endpoint of the `#atproto_labeler` entry in the labeler's DID document, so the public socket must be behind that endpoint for `POST` too.
+- It signs with the key of `#atproto`, with the bare DID of the labeler as `aud` and an `exp` a minute ahead, as the source of the reference server says.
+- The app takes the two answers as they are.
+- The directory answers a `GET` of `/DID` with a document of the form above.
+
+The tests use a stand-in for the directory, keys that they make, and the signatures of the fixtures of atproto (`TestTheSignaturesOfTheFixturesOfAtprotoVerify`).
+
 ## What it does not do yet
 
 - It does not read the log of an older labeler: the operator applies its labels again (see "Taking over from an older labeler").
 - It does not limit a realm to some of the values: one list holds for the whole service.
+- It takes no appeal of a `did:web` account.
+- It does not say which exclusions the operator made and which an appeal made.
 
 ## Taking over from an older labeler
 
@@ -165,7 +263,7 @@ CGO_ENABLED=1 go build -tags 'sqlite_omit_load_extension netgo osusergo' \
 podman build -t localhost/sealab-svc-label:dev -f images/svc-label/Containerfile bin
 ```
 
-The unit has no network, a read-only root and no capability.
+The unit has a read-only root and no capability, and without `--appeals` it has no network.
 `--secret` and `--state` give `--key` and `--state`:
 
 ```
@@ -173,6 +271,16 @@ bin/sealab host unit bsky.label --image localhost/sealab-svc-label:dev \
   --secret ~/.config/sealab/secrets/bsky.label --state \
   -- --did did:plc:IDENTIFIER --value spam
 ```
+
+With `--appeals` the service calls the directory, so the unit needs `--network`, which also mounts the host's certificate authorities:
+
+```
+bin/sealab host unit bsky.label --image localhost/sealab-svc-label:dev \
+  --secret ~/.config/sealab/secrets/bsky.label --state --network \
+  -- --did did:plc:IDENTIFIER --value spam --appeals
+```
+
+The process that holds the signing key then has a way out to the network, and takes `POST` from whoever reaches the public socket.
 
 The key file is `~/.config/sealab/secrets/bsky.label/key`, in a directory of mode 0700, with 64 hexadecimal digits.
 The state is `%S/sealab/services/bsky.label`, and the public socket is `%S/sealab/services/bsky.label/public/label.sock`.

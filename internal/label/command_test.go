@@ -195,3 +195,59 @@ func TestTheProgramServesTwoSocketsAndTheDatabaseIsNotInThePublicDirectory(t *te
 		t.Errorf("another DID: %d %q", code, msg)
 	}
 }
+
+func TestTheFlagAppealsServesThePathsAndNamesTheDirectory(t *testing.T) {
+	c := newCommandRig(t)
+	for _, bad := range []string{"plc.directory", "https://plc.directory/", "ftp://plc.directory", "https://u@plc.directory", "https://plc.directory?x"} {
+		if code, msg := runOnce(c.with("--appeals", "--insecure-directory-upstream", bad)); code != 1 || !strings.Contains(msg, "--insecure-directory-upstream") {
+			t.Errorf("%s: %d %q", bad, code, msg)
+		}
+	}
+	for _, origin := range []string{DefaultDirectory, "http://127.0.0.1:1"} {
+		if code, msg := runOnce(c.with("--insecure-directory-upstream", origin)); code != 1 || !strings.Contains(msg, "--appeals") {
+			t.Errorf("the directory without --appeals: %d %q", code, msg)
+		}
+	}
+	if DefaultDirectory != "https://plc.directory" {
+		t.Errorf("the default is %q", DefaultDirectory)
+	}
+	const warning = "the service calls a directory origin that is not the default"
+	for _, s := range []struct {
+		args          []string
+		origin        string
+		warns         bool
+		status, other int
+	}{
+		{nil, "", false, 404, 404},
+		{[]string{"--appeals"}, DefaultDirectory, false, 405, 401},
+		{[]string{"--appeals", "--insecure-directory-upstream", "http://127.0.0.1:1"}, "http://127.0.0.1:1", true, 405, 401},
+	} {
+		stderr, stop := start(t, c.with(s.args...), c.state, c.sock)
+		line := stderr.String()
+		if has := strings.Contains(line, "directory_origin="); has != (s.origin != "") || !strings.Contains(line, s.origin) {
+			t.Errorf("%v: the start line is %s", s.args, line)
+		}
+		if strings.Contains(line, warning) != s.warns {
+			t.Errorf("%v: the warning: %s", s.args, line)
+		}
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(c.state, PublicDir, PublicSocket))
+		}}}
+		for _, path := range []string{"/xrpc/tools.ozone.inbox.appealActionedSubject", "/xrpc/com.atproto.moderation.createReport"} {
+			for method, want := range map[string]int{"GET": s.status, "POST": s.other} {
+				req, _ := http.NewRequest(method, "http://label"+path, strings.NewReader("{}"))
+				resp, err := client.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+				if resp.StatusCode != want {
+					t.Errorf("%v: %s %s: %d, want %d", s.args, method, path, resp.StatusCode, want)
+				}
+			}
+		}
+		if err := stop(); err != nil {
+			t.Errorf("%v: %v", s.args, err)
+		}
+	}
+}
