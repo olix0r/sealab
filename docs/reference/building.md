@@ -54,7 +54,7 @@
   `service.Scope` is the one place where a service learns its caller.
   `service.TraceHeader` names the trace context of a call, which the Linker sets on each request that it forwards, and `service.ParseTraceParent` reads it for a service's own line of the call.
   `service.Typed` makes an endpoint in the convention of sealab's own services, and `service.Stream` makes an endpoint in another format (see `docs/reference/services.md`, "A stream").
-  `service.ServeUnix` serves the handler on a unix socket.
+  `service.ServeUnix` serves the handler on a unix socket, and `service.Stopping` tells a stream that the service stops.
 - `internal/service/servicetest`: checks a service's description, and calls a service on a socket as the Linker does.
 - `images/sealab/Containerfile`: the image of the Linker and the Runner.
 - `images/svc-anthropic/Containerfile`: the image of the inference service, the binary `sealab-svc-anthropic` on `scratch`.

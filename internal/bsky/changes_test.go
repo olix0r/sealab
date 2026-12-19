@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -469,5 +471,54 @@ func TestParseStreamOriginTakesWsAndWss(t *testing.T) {
 		if _, err := ParseStreamOrigin(s); err == nil {
 			t.Errorf("%q passes", s)
 		}
+	}
+}
+
+func TestChangesEndsWithAnErrorLineWhenTheServiceStops(t *testing.T) {
+	j := newJetstream(t, sends())
+	dir, err := os.MkdirTemp("", "st")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "s.sock")
+	u, err := ParseOrigin("http://127.0.0.1:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := service.Handler(New(Config{Name: "bsky.test", Origin: u, ImageOrigin: u, StreamOrigin: j.origin(), timing: fastTiming}))
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	served := make(chan error, 1)
+	go func() { served <- service.ServeUnix(ctx, socket, &http.Server{Handler: h}) }()
+	for i := 0; ; i++ {
+		if _, err := os.Stat(socket); err == nil {
+			break
+		}
+		if i > 500 {
+			t.Fatal("the service made no socket")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	l := linesOf(t, changes(t, socket, "/", `{}`))
+	for i := 0; j.open.Load() == 0; i++ {
+		if i > 500 {
+			t.Fatal("the service made no connection")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	stop()
+	code, msg := l.errorLine()
+	if code != service.Unavailable || !strings.Contains(msg, "cursor") {
+		t.Errorf("the error is %s %q", code, msg)
+	}
+	l.ends()
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Errorf("ServeUnix: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the service still serves 2 seconds after its stop, and its one call is a stream")
 	}
 }

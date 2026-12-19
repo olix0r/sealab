@@ -337,6 +337,9 @@ func (r *reader) changes(w http.ResponseWriter, req *http.Request) {
 				fail(service.Unavailable, "Jetstream did not answer a ping, so the connection is taken as dead: call again with the last cursor")
 			}
 			return
+		case <-service.Stopping(ctx):
+			fail(service.Unavailable, "the service is stopping: call again with the last cursor")
+			return
 		case <-alive.C:
 			out = []line{{}}
 		case f := <-msgs:

@@ -13,6 +13,25 @@ import (
 // shutdownGrace bounds the wait for requests in progress at shutdown.
 const shutdownGrace = 10 * time.Second
 
+// stoppingKey is the key of the channel of Stopping in a request's context.
+type stoppingKey struct{}
+
+// Stopping returns a channel that closes when the server of ctx's request
+// begins to stop, and nil for a context that no server of ServeUnix made. A
+// call that has no end of its own, such as a stream, ends when it closes, so
+// that the stop need not wait out its grace. A call that ends by itself may
+// go on: it has the grace to finish.
+//
+// The stop must not cancel the request's context instead: that would end
+// every call in progress, and leave none its grace.
+func Stopping(ctx context.Context) <-chan struct{} {
+	c, _ := ctx.Value(stoppingKey{}).(chan struct{})
+	if c == nil {
+		return nil
+	}
+	return c
+}
+
 // ServeUnix serves srv on a unix socket at path until ctx ends, then shuts
 // srv down. A stale socket file at path is replaced. Any other file at path is
 // an error, and ServeUnix leaves it alone. The socket has mode 0600.
@@ -25,7 +44,9 @@ func ServeUnix(ctx context.Context, path string, srv *http.Server) error {
 // READY=1 to that socket once the listener has its mode, so that a unit of
 // type notify counts as started when the socket takes a connection. A program
 // with two sockets says ready at its first. If the send fails, it closes the
-// listener and returns the error.
+// listener and returns the error. At the stop, it closes the channel of
+// Stopping of each request, and then waits for the calls in progress for at
+// most shutdownGrace. It sets srv.BaseContext.
 func ServeUnixWith(ctx context.Context, path string, srv *http.Server, wrap func(net.Listener) net.Listener) error {
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode().Type() != os.ModeSocket {
@@ -53,6 +74,15 @@ func ServeUnixWith(ctx context.Context, path string, srv *http.Server, wrap func
 	if wrap != nil {
 		served = wrap(ln)
 	}
+	stopping := make(chan struct{})
+	base := srv.BaseContext
+	srv.BaseContext = func(l net.Listener) context.Context {
+		ctx := context.Background()
+		if base != nil {
+			ctx = base(l)
+		}
+		return context.WithValue(ctx, stoppingKey{}, stopping)
+	}
 	failed := make(chan error, 1)
 	go func() { failed <- srv.Serve(served) }()
 	select {
@@ -60,6 +90,7 @@ func ServeUnixWith(ctx context.Context, path string, srv *http.Server, wrap func
 		return err
 	case <-ctx.Done():
 	}
+	close(stopping)
 	shutdown, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 	defer cancel()
 	if err := srv.Shutdown(shutdown); err != nil {

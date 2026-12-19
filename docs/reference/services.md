@@ -172,3 +172,6 @@ It reads the body before it writes the answer: once the handler has written the 
 The framework keeps the rules of `docs/realm-contract.md`, "What a service does", for it: the `Sealab-Realm` check, the path matched byte for byte, `POST` alone, no redirect and no `101`.
 A `3xx` or a `101` that the handler writes becomes `internal`, and the handler cannot take the connection.
 The handler must hold at most 1 MiB of a body or of an answer in memory.
+A handler whose answer has no end of its own ends it when `service.Stopping` of the request's context closes.
+`service.ServeUnix` closes that channel when the service begins to stop, and then waits at most 10 seconds for the calls in progress.
+A stream that waits on nothing else holds the stop for those 10 seconds, and a container's stop kills the program at the same time.

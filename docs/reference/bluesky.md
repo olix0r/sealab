@@ -148,7 +148,7 @@ The lines are these:
 | `{}` | Nothing else came in the last minute. It keeps the Linker from cutting the call. |
 | `{"error": {"code", "message"}}` | It ends the answer. |
 
-An `error` line comes when the connection to Jetstream breaks, when Jetstream sends an error such as `ConsumerTooSlow`, when a message of Jetstream is above 2 MiB, when Jetstream does not answer a ping, and when the cursor is above the newest change (`invalid_argument`).
+An `error` line comes when the connection to Jetstream breaks, when Jetstream sends an error such as `ConsumerTooSlow`, when a message of Jetstream is above 2 MiB, when Jetstream does not answer a ping, when the service stops (`unavailable`), and when the cursor is above the newest change (`invalid_argument`).
 The service does not connect again by itself: the caller calls again with the cursor of its last line.
 The service does not start at the present for a cursor above the newest change, because the caller would lose changes and not know it.
 

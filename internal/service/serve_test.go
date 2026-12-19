@@ -204,3 +204,107 @@ func TestServeUnixWithFailsAndLeavesNoListenerWhenTheNotifySocketIsGone(t *testi
 		t.Error("a listener remains")
 	}
 }
+
+// serveForStop serves h on a new socket until the test calls the returned
+// stop, which gives what ServeUnix returned, or fails the test when ServeUnix
+// has not returned within within.
+func serveForStop(t *testing.T, h http.Handler) (*http.Client, func(within time.Duration) error) {
+	t.Helper()
+	dir := shortDir(t)
+	sock := filepath.Join(dir, "a.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan error, 1)
+	go func() { done <- ServeUnix(ctx, sock, &http.Server{Handler: h}) }()
+	for i := 0; ; i++ {
+		if _, err := os.Stat(sock); err == nil {
+			break
+		}
+		if i > 500 {
+			t.Fatal("no socket")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	c := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+	}}}
+	return c, func(within time.Duration) error {
+		t.Helper()
+		cancel()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(within):
+			t.Fatalf("ServeUnix did not return within %v of its stop", within)
+			return nil
+		}
+	}
+}
+
+func TestServeUnixEndsAStreamAtItsStop(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "a\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-Stopping(r.Context()):
+			io.WriteString(w, "stopping\n")
+		case <-r.Context().Done():
+		}
+	})
+	c, stop := serveForStop(t, h)
+	resp, err := c.Get("http://x/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	first := make([]byte, 2)
+	if _, err := io.ReadFull(resp.Body, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := stop(2 * time.Second); err != nil {
+		t.Errorf("ServeUnix: %v", err)
+	}
+	if rest, err := io.ReadAll(resp.Body); err != nil || string(rest) != "stopping\n" {
+		t.Errorf("after the stop the stream gave %q, %v", rest, err)
+	}
+}
+
+// A stop must not end a call that ends by itself: it has its grace.
+// Stopping is a signal that a handler reads, not an end of the request's
+// context.
+func TestServeUnixLetsACallInProgressEndAtItsStop(t *testing.T) {
+	started := make(chan struct{})
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-time.After(300 * time.Millisecond):
+			io.WriteString(w, "done")
+		case <-r.Context().Done():
+		}
+	})
+	c, stop := serveForStop(t, h)
+	got := make(chan string, 1)
+	go func() {
+		resp, err := c.Get("http://x/")
+		if err != nil {
+			got <- err.Error()
+			return
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		got <- string(b)
+	}()
+	<-started
+	if err := stop(5 * time.Second); err != nil {
+		t.Errorf("ServeUnix: %v", err)
+	}
+	if s := <-got; s != "done" {
+		t.Errorf("the call gave %q", s)
+	}
+}
+
+func TestStoppingIsNilOutsideAServer(t *testing.T) {
+	if Stopping(context.Background()) != nil {
+		t.Error("Stopping of a context of no server is not nil")
+	}
+}
