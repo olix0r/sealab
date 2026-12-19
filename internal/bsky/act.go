@@ -139,7 +139,7 @@ func (a *actor) endpoints() []service.Endpoint {
 		},
 		{
 			Name:        "Post",
-			Description: "Starts a thread with one record " + post + ", which holds the text, and no reply, facet, embed, label or language. The text must be valid UTF-8 without U+FFFD, from 1 to 3000 bytes." + key + answer + " The service refuses the call when it has made the bound of posts in the last hour, which is 0 unless the operator sets it, and it counts each call that may send a record, whatever its end." + actFailures,
+			Description: "Writes one post that answers no other, with the record " + post + ", which holds the text, and no reply, facet, embed, label or language. The text must be valid UTF-8 without U+FFFD, from 1 to 3000 bytes." + key + answer + " The service refuses the call when it has made the bound of posts in the last hour, which is 0 unless the operator sets it, and it counts each call that may send a record, whatever its end." + actFailures,
 			Call:        service.Typed(a.post),
 		},
 	}
