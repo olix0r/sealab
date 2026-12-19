@@ -256,6 +256,7 @@ Two points are beliefs that nobody checked against a real server:
 | `Follow` | `did`; `key` (optional) | `app.bsky.graph.follow` with `subject` (the `did`) and `createdAt` |
 
 The service builds each record from Go structs with fixed fields.
+It does not check whether the `did` of a `Follow` is the account's own, so the caller leaves that one out.
 A body allows no member other than those above, at any depth, and an unknown member is `invalid_argument`.
 A call of `Like`, `Reply`, `Post` or `Follow` sends one `POST` of `ORIGIN/xrpc/com.atproto.repo.createRecord` with the members `repo` (the `did` of the session), `collection` and `record`.
 `createdAt` is the time of the call in UTC, as `2006-01-02T15:04:05.000Z`.
