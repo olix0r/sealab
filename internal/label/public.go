@@ -39,6 +39,9 @@ const (
 	// queryLabels.
 	maxQueryLimit     = 250
 	defaultQueryLimit = 50
+	// maxURIPatterns bounds the patterns of one query of queryLabels, so
+	// that one request cannot make the store match without end.
+	maxURIPatterns = 100
 	// streamBatch is how many entries a stream reads from the log at once.
 	streamBatch = 100
 )
@@ -176,6 +179,10 @@ func (l *Labeler) queryLabels(w http.ResponseWriter, r *http.Request) {
 	after, _, err := cursorOf(q)
 	if err != nil {
 		invalid(w, "%v", err)
+		return
+	}
+	if len(q["uriPatterns"]) > maxURIPatterns {
+		invalid(w, "uriPatterns takes at most %d patterns", maxURIPatterns)
 		return
 	}
 	var whole, prefixes []string

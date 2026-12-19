@@ -89,7 +89,7 @@ The program makes the directory `public`, and the database is not in it, so the 
 It serves two paths and no other, both with `GET`, and no path of it can change the log.
 No path of the first socket is on it, and no path of it is on the first.
 
-`GET /xrpc/com.atproto.label.queryLabels` takes `uriPatterns` (repeats; each a whole text, or a prefix with `*` at its end), `sources` (repeats), `limit` (1 to 250, 50 when absent) and `cursor`.
+`GET /xrpc/com.atproto.label.queryLabels` takes `uriPatterns` (repeats, at most 100; each a whole text, or a prefix with `*` at its end), `sources` (repeats), `limit` (1 to 250, 50 when absent) and `cursor`.
 It gives `{"cursor", "labels"}` with the labels that hold now, and `cursor` only when more follow.
 An error is status 400 with `{"error": "InvalidRequest", "message": …}`.
 Absent `uriPatterns` match each subject.

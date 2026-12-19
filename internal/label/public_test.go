@@ -263,6 +263,27 @@ func TestQueryLabelsGivesTheLabelsThatHoldWithTheirSignatures(t *testing.T) {
 	}
 }
 
+func TestQueryLabelsRefusesMoreThan100URIPatterns(t *testing.T) {
+	r := newRig(t)
+	p := r.serve()
+	patterns := func(n int) string {
+		q := url.Values{}
+		for i := 0; i < n; i++ {
+			q.Add("uriPatterns", fmt.Sprintf("did:plc:%024d", i))
+		}
+		return q.Encode()
+	}
+	if status, body := p.get(queryPath + "?" + patterns(100)); status != 200 {
+		t.Errorf("100 patterns: %d %s", status, body)
+	}
+	status, body := p.get(queryPath + "?" + patterns(101))
+	var e struct{ Error, Message string }
+	json.Unmarshal(body, &e)
+	if status != 400 || e.Error != "InvalidRequest" || e.Message == "" {
+		t.Errorf("101 patterns: %d %s", status, body)
+	}
+}
+
 func TestQueryLabelsGives50LabelsWithNoLimitAndSigIsBase64WithNoPadding(t *testing.T) {
 	r := newRig(t)
 	p := r.serve()
