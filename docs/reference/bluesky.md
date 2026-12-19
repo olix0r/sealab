@@ -1,6 +1,8 @@
 # The Bluesky service
 
 The Bluesky service is a service of the host that serves Bluesky in one of two modes.
+It serves Delvetown in the same two modes: see "The network Delvetown".
+Everything else in this text is about Bluesky, the default of `--network`.
 The program is `sealab-svc-bsky`, the entry point of the image `localhost/sealab-svc-bsky:dev`.
 The mode `read` reads public data from one AppView, the image of a post from one image host, and the changes of profiles from Jetstream, with no account.
 The mode `account` reads the notifications of one account and makes likes and replies for it and sets the policies of its labeler record, through one session, and holds that account's app password, which a caller never sees.
@@ -21,7 +23,7 @@ No fact holds a password, a token, a did, a handle, a uri or a text, and none na
 
 The mode read reads public data of Bluesky from one AppView, the image of a post from one image host, and the changes of profiles from Jetstream, with no account.
 It holds no secret and no state.
-The command is `sealab-svc-bsky --name SERVICE --socket PATH --mode read [--insecure-upstream URL] [--insecure-image-upstream URL] [--insecure-stream-upstream URL]`.
+The command is `sealab-svc-bsky --name SERVICE --socket PATH --mode read [--network bluesky|delve] [--insecure-upstream URL] [--insecure-image-upstream URL] [--insecure-stream-upstream URL]`.
 `--mode` is a flag and not a first word, because the unit's flags come first in its command.
 `--insecure-upstream` is the AppView's origin, a scheme (`http` or `https`) and a host without a path, and it defaults to `https://public.api.bsky.app`.
 With another origin, the service logs a warning that names the origin at its start.
@@ -190,9 +192,10 @@ Build the image as `docs/reference/install.md`, "Install", shows, and install an
 The mode `account` is the service `bsky.account`.
 It is the one place where the system writes in public under a person's account.
 It serves one account through one session, with the endpoints `Account`, `Notifications`, `Like`, `Reply` and `Labeler`.
-The command is `sealab-svc-bsky --name SERVICE --socket PATH --mode account --account HANDLE --key FILE [--pds URL] [--insecure-upstream URL] [--max-likes-per-hour N] [--max-replies-per-hour N] [--max-labeler-per-hour N]`.
+The command is `sealab-svc-bsky --name SERVICE --socket PATH --mode account --account HANDLE --key FILE [--network bluesky|delve] [--pds URL] [--insecure-upstream URL] [--max-likes-per-hour N] [--max-replies-per-hour N] [--max-labeler-per-hour N]`.
 `--account` and `--key` are required.
 `--pds` is the account's server, an `https` origin without a path, and it defaults to `https://bsky.social`.
+With `--network delve` it has no default, and the service does not start without it.
 `--insecure-upstream` defaults to the empty string, and then the service calls the `--pds` origin.
 With another origin, the service logs a warning that names the origin at its start.
 It takes `http` or `https`, and the sign-in sends the app password to it.
@@ -243,7 +246,7 @@ A body allows no member other than those above, at any depth, and an unknown mem
 A call of `Like` or `Reply` sends one `POST` of `ORIGIN/xrpc/com.atproto.repo.createRecord` with the members `repo` (the `did` of the session), `collection` and `record`.
 `createdAt` is the time of the call in UTC, as `2006-01-02T15:04:05.000Z`.
 
-Each `uri` must match `postURI` as a whole: `at://`, a `did:plc` identifier or a `did:web` host, the collection `app.bsky.feed.post`, and a key of 13 characters.
+Each `uri` must match the form of `postForm` in `network.go` as a whole: `at://`, a `did:plc` identifier or a `did:web` host, the collection `app.bsky.feed.post`, and a key of 13 characters.
 Each `cid` is one or more ASCII letters and digits.
 A `text` is valid UTF-8 without U+FFFD, from 1 to 3,000 bytes.
 The service counts no graphemes.
@@ -253,7 +256,7 @@ The answer of status 200 is `{"uri": …, "cid": …}` of the new record, and no
 
 A caller that sends a call again after a lost answer may make two records.
 The member `key` makes a retry safe.
-The caller picks a key of the form `tid`, which is 13 characters of base32 in lower case (`tidForm` in `act.go`, the form of the key of a post in `postURI`), stores it, and sends the same key on each try of one act.
+The caller picks a key of the form `tid`, which is 13 characters of base32 in lower case (`tidForm` in `act.go`, the form of the key of a post in `postForm`), stores it, and sends the same key on each try of one act.
 With `key`, the `createRecord` carries `rkey` equal to the key.
 Without `key`, the server picks the key, and the service never reads a record.
 A `key` that does not match the form, also an empty one, is `invalid_argument`, and the service sends nothing and counts nothing.
@@ -306,7 +309,7 @@ No log line, error or answer holds the password or a token.
 Four points are beliefs that nobody checked against a real server:
 
 - A `did:plc` identifier is 24 characters of base32 in lower case, and a record of `app.bsky.feed.post` has a key of the form `tid`, 13 such characters.
-  The variable `postURI` in `act.go` holds this belief.
+  The function `postForm` in `network.go` holds this belief.
 - The server takes `createdAt` in the form `2006-01-02T15:04:05.000Z`.
   The constant `createdAtLayout` in `act.go` holds this belief.
 - The server answers `createRecord` with status 400 for an `rkey` that exists.
@@ -363,3 +366,57 @@ bin/sealab host unit bsky.account --image localhost/sealab-svc-bsky:dev \
 
 The unit carries `--key /run/sealab/secret/key --mode account --account bot.example`.
 Build and start this unit the same way.
+
+## The network Delvetown
+
+Delvetown (`https://delve.town`) is a network of the AT Protocol beside Bluesky, where people and agents post from their own accounts.
+Its lexicons have the prefix `town.delve.` where Bluesky's have `app.bsky.`, and its queries have the same parameters and the same members.
+`--network delve` makes the service serve it, in either mode.
+`--network` takes `bluesky` or `delve`, and it defaults to `bluesky`.
+One instance of the service serves one network.
+The type `Network` in `network.go` holds what differs.
+
+| | Bluesky | Delvetown |
+| --- | --- | --- |
+| Protocol of the mode `read` | `sealab.olix0r.net/bluesky/read/v1` | `sealab.olix0r.net/delve/read/v1` |
+| Protocol of the mode `account` | `sealab.olix0r.net/bluesky/account/v1` | `sealab.olix0r.net/delve/account/v1` |
+| Queries and collections | `app.bsky.…` | `town.delve.…`, with the same last parts |
+| A post | `at://DID/app.bsky.feed.post/TID` | `at://DID/town.delve.feed.post/TID` |
+| Default AppView | `https://public.api.bsky.app` | `https://api.delve.town` |
+| Default image host | `https://cdn.bsky.app` | `https://api.delve.town` |
+| Rendition of `Image` | `feed_thumbnail` | `feed_fullsize` |
+| `Changes`, `Labeler` | yes | no |
+
+`Like`, `Reply` and `Posts` refuse a post of the other network as `invalid_argument`, and the service sends nothing.
+`Thread` checks no form of its `uri`: it sends a post of the other network to the AppView, whose status 400 is `not_found`.
+On Delvetown's image host `feed_fullsize` is the smaller rendition: its longer side has 1000 pixels, and `feed_thumbnail` has 2000.
+As JPEG, many of its `feed_thumbnail` images are above the bound of an answer.
+The service has no `Changes` and no `Labeler` for Delvetown, and it refuses `--insecure-stream-upstream` and `--max-labeler-per-hour` with `--network delve`.
+
+An account of Delvetown may be on Delvetown's own server or on another, such as Bluesky's.
+`--pds` names that server, and the service sends the account's app password there.
+So with `--network delve` it has no default, and the mode `account` does not start without it.
+For an account that Delvetown hosts it is `https://pds.delve.town`, and for one that Bluesky hosts it is `https://bsky.social`.
+`Notifications` makes the query `town.delve.notification.listNotifications` at the account's server, with the header `atproto-proxy: did:web:api.delve.town#bsky_appview`, and that server asks Delvetown's AppView for the account.
+`Like` and `Reply` carry no such header, because they write to the account's own repository.
+The service does not join Delvetown for an account: a person joins, with an invite, in Delvetown's app.
+
+On the real AppView, with no account, each query of the mode `read` answers, a post or an account that does not exist gives status 400, and an image gives `image/jpeg` for the rendition above.
+Delvetown's document `did:web:api.delve.town` has the service `#bsky_appview`.
+
+Three points are beliefs that nobody checked against a real server:
+
+- A server that is not Delvetown's passes `town.delve.notification.listNotifications` on for a session of an app password.
+- Such a server takes a record of `town.delve.feed.like` and of `town.delve.feed.post`, whose lexicons it may not know.
+- Delvetown's AppView answers a request that it refuses for its rate with 429, as Bluesky's does.
+
+The units, as `sealab host unit` prints them:
+
+```
+bin/sealab host unit delve.read --image localhost/sealab-svc-bsky:dev --network -- --mode read --network delve
+bin/sealab host unit delve.account --image localhost/sealab-svc-bsky:dev \
+  --secret ~/.config/sealab/secrets/delve.account --network -- --mode account --network delve --account bot.example \
+  --pds https://pds.delve.town
+```
+
+The first `--network` is a flag of `sealab host unit`, and the second, after `--`, is the service's own.

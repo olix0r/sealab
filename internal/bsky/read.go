@@ -1,4 +1,5 @@
-// Package bsky is the Bluesky service: the mode read reads public data from
+// Package bsky is the Bluesky service, which serves one network, Bluesky or
+// Delvetown (Network). The mode read reads public data from
 // one AppView, and the image of a post from one image host, with no account
 // and no secret.
 // The mode account serves one account through a Session: it reads the
@@ -62,11 +63,14 @@ const ReadProtocol = "sealab.olix0r.net/bluesky/read/v1"
 type Config struct {
 	// Name is the service's name, such as bsky.read.
 	Name string
+	// Network is the network to read. The zero value is Bluesky.
+	Network Network
 	// Origin is the AppView's address, from ParseOrigin.
 	Origin *url.URL
 	// ImageOrigin is the image host's address, from ParseOrigin.
 	ImageOrigin *url.URL
-	// StreamOrigin is Jetstream's address, from ParseStreamOrigin.
+	// StreamOrigin is Jetstream's address, from ParseStreamOrigin. Only
+	// Bluesky has one.
 	StreamOrigin *url.URL
 	// Log receives the line that says that a wait begins. Nil means no log.
 	Log *slog.Logger
@@ -93,7 +97,7 @@ func parseOrigin(s string, schemes ...string) (*url.URL, error) {
 }
 
 type threadInput struct {
-	URI          string `json:"uri" jsonschema:"The at:// URI of the post, such as at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3kaaaaaaaaaaa."`
+	URI          string `json:"uri" jsonschema:"The at:// URI of the post, of the form at://DID/COLLECTION/TID, where COLLECTION is the network's collection of posts."`
 	ParentHeight *int   `json:"parentHeight,omitempty" jsonschema:"How many levels of parents to include, from 0 to 32. Absent: 8."`
 }
 
@@ -114,7 +118,7 @@ type searchInput struct {
 }
 
 type postsInput struct {
-	URIs []string `json:"uris" jsonschema:"The at:// URIs of the posts, each of the form at://DID/app.bsky.feed.post/TID, such as at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.post/3kaaaaaaaaaaa: from 1 to 25."`
+	URIs []string `json:"uris" jsonschema:"The at:// URIs of the posts, each of the form at://DID/COLLECTION/TID, where COLLECTION is the collection of posts that the endpoint names: from 1 to 25."`
 }
 
 type profilesInput struct {
@@ -138,8 +142,8 @@ type authorFeedInput struct {
 	Filter string `json:"filter,omitempty" jsonschema:"Which entries to return: one of posts_with_replies, posts_no_replies, posts_with_media, posts_and_author_threads, posts_with_video. Absent: the AppView's own default."`
 }
 
-// authorFeedFilters are the values of the parameter filter that the lexicon
-// app.bsky.feed.getAuthorFeed names.
+// authorFeedFilters are the values of the parameter filter that the query
+// getAuthorFeed names.
 var authorFeedFilters = []string{"posts_with_replies", "posts_no_replies", "posts_with_media", "posts_and_author_threads", "posts_with_video"}
 
 // The forms of the members of imageInput. These are beliefs that nobody
@@ -169,38 +173,41 @@ type (
 	profilesAnswer   struct{ answer }
 )
 
+// outputSchema describes the output of a query, named without the prefix of
+// the network's lexicons: a type has one schema for every network.
 func outputSchema(query string) *jsonschema.Schema {
-	return &jsonschema.Schema{Type: "object", Description: "The output of the lexicon query " + query + ", unchanged: one JSON object with the members that the query defines."}
+	return &jsonschema.Schema{Type: "object", Description: "The output of the query that the endpoint names, " + query + " below the prefix of the network's lexicons, unchanged: one JSON object with the members that the query defines."}
 }
 
 func (threadAnswer) JSONSchema() *jsonschema.Schema {
-	return outputSchema("app.bsky.feed.getPostThread")
+	return outputSchema("feed.getPostThread")
 }
 func (profileAnswer) JSONSchema() *jsonschema.Schema {
-	return outputSchema("app.bsky.actor.getProfile")
+	return outputSchema("actor.getProfile")
 }
 func (followsAnswer) JSONSchema() *jsonschema.Schema {
-	return outputSchema("app.bsky.graph.getFollows")
+	return outputSchema("graph.getFollows")
 }
 
 func (authorFeedAnswer) JSONSchema() *jsonschema.Schema {
-	return outputSchema("app.bsky.feed.getAuthorFeed")
+	return outputSchema("feed.getAuthorFeed")
 }
 
 func (postsAnswer) JSONSchema() *jsonschema.Schema {
-	return outputSchema("app.bsky.feed.getPosts")
+	return outputSchema("feed.getPosts")
 }
 
 func (searchAnswer) JSONSchema() *jsonschema.Schema {
-	return outputSchema("app.bsky.actor.searchActors")
+	return outputSchema("actor.searchActors")
 }
 func (profilesAnswer) JSONSchema() *jsonschema.Schema {
-	return outputSchema("app.bsky.actor.getProfiles")
+	return outputSchema("actor.getProfiles")
 }
 
 // reader is a read service.
 type reader struct {
 	name   string
+	net    Network
 	origin *url.URL
 	// imageOrigin is the image host.
 	imageOrigin *url.URL
@@ -212,7 +219,7 @@ type reader struct {
 	streams      streamBounds
 	log          *slog.Logger
 	clock        func() time.Time
-	// appWait and imageWait are the waits that Bluesky asks for, one for
+	// appWait and imageWait are the waits that the network asks for, one for
 	// each server that the service calls.
 	appWait, imageWait wait
 }
@@ -228,7 +235,9 @@ func New(c Config) service.Service {
 	if c.Clock == nil {
 		c.Clock = time.Now
 	}
+	c.Network = c.Network.orBluesky()
 	r := &reader{
+		net:          c.Network,
 		log:          c.Log,
 		clock:        c.Clock,
 		name:         c.Name,
@@ -246,16 +255,20 @@ func New(c Config) service.Service {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
-	const failures = " Errors: invalid_argument for a body that does not fit the input, or a value out of its range; not_found when the AppView answers with status 400, as it does for a post or an account that it does not have; unavailable for a status other than 200 and 400, or while the service waits because Bluesky asked it to (429, or 503 with Retry-After: the service then makes no call to the AppView, for any endpoint and any realm, until the time has passed, and the message says for about how many seconds more), or when the AppView refuses the connection or does not answer within 30 seconds; internal when an answer of status 200 is above 1 MiB or is not one JSON object."
-	const imageFailures = " Errors: invalid_argument for a body that does not fit the input, or a did or a cid that does not have its form, and the service makes no call; not_found when the image host answers with status 404; unavailable for another status than 200 and 404, or while the service waits because Bluesky asked it to, by the same rule as for the AppView and with a wait of its own for the image host, or when the image host refuses the connection or does not answer within 30 seconds, or when its body cannot be read in full; internal when an answer of status 200 has a Content-Type that is not an image type, or when the answer of this endpoint is above 1 MiB."
-	return service.Service{
+	failures := " Errors: invalid_argument for a body that does not fit the input, or a value out of its range; not_found when the AppView answers with status 400, as it does for a post or an account that it does not have; unavailable for a status other than 200 and 400, or while the service waits because " + c.Network.name + " asked it to (429, or 503 with Retry-After: the service then makes no call to the AppView, for any endpoint and any realm, until the time has passed, and the message says for about how many seconds more), or when the AppView refuses the connection or does not answer within 30 seconds; internal when an answer of status 200 is above 1 MiB or is not one JSON object."
+	imageFailures := " Errors: invalid_argument for a body that does not fit the input, or a did or a cid that does not have its form, and the service makes no call; not_found when the image host answers with status 404; unavailable for another status than 200 and 404, or while the service waits because " + c.Network.name + " asked it to, by the same rule as for the AppView and with a wait of its own for the image host, or when the image host refuses the connection or does not answer within 30 seconds, or when its body cannot be read in full; internal when an answer of status 200 has a Content-Type that is not an image type, or when the answer of this endpoint is above 1 MiB."
+	bounds := "The service bounds no rate of its own: the endpoints are"
+	if c.Network.full {
+		bounds = "Changes is one connection to Jetstream. The service bounds no rate of its own, and it bounds the calls at once of Changes only: the other endpoints are"
+	}
+	svc := service.Service{
 		Name:        c.Name,
-		Protocol:    ReadProtocol,
-		Description: "Reads public data of Bluesky, with no account. Thread, Profile, Follows, AuthorFeed and Posts are each one query of the lexicon at one AppView, which atproto's lexicons define, and each answer is the query's output, unchanged. Image is one call to the image host. Search and Profiles are each one query of the lexicon as well. Changes is one connection to Jetstream. The service bounds no rate of its own, and it bounds the calls at once of Changes only: the other endpoints are limited only by the Linker's bound on the open calls of a task's socket and by the wait that Bluesky asks for, so a caller that reads many accounts sets its own pace. The service states the status of the server's answer, and the cause of an unavailable, in the trailer Sealab-Facts for the Linker.",
+		Protocol:    c.Network.readProtocol,
+		Description: "Reads public data of " + c.Network.name + ", with no account. Thread, Profile, Follows, AuthorFeed and Posts are each one query of the network's lexicons at one AppView, and each answer is the query's output, unchanged. Image is one call to the image host. Search and Profiles are each one such query as well. " + bounds + " limited only by the Linker's bound on the open calls of a task's socket and by the wait that " + c.Network.name + " asks for, so a caller that reads many accounts sets its own pace. The service states the status of the server's answer, and the cause of an unavailable, in the trailer Sealab-Facts for the Linker.",
 		Endpoints: []service.Endpoint{
 			{
 				Name:        "Thread",
-				Description: "Makes the query app.bsky.feed.getPostThread for one post, and sets depth to 0 so that the answer holds the post and its parents, and no replies." + failures,
+				Description: "Makes the query " + c.Network.id("feed.getPostThread") + " for one post, and sets depth to 0 so that the answer holds the post and its parents, and no replies." + failures,
 				Call: service.Typed(func(ctx context.Context, in threadInput) (threadAnswer, error) {
 					height := defaultParentHeight
 					if in.ParentHeight != nil {
@@ -265,21 +278,21 @@ func New(c Config) service.Service {
 						return threadAnswer{}, service.Errorf(service.InvalidArgument, "parentHeight is %d, and it must be from 0 to %d", height, maxParentHeight)
 					}
 					q := url.Values{"uri": {in.URI}, "depth": {"0"}, "parentHeight": {strconv.Itoa(height)}}
-					a, err := r.get(ctx, "app.bsky.feed.getPostThread", q)
+					a, err := r.get(ctx, c.Network.id("feed.getPostThread"), q)
 					return threadAnswer{a}, err
 				}),
 			},
 			{
 				Name:        "Profile",
-				Description: "Makes the query app.bsky.actor.getProfile for one account." + failures,
+				Description: "Makes the query " + c.Network.id("actor.getProfile") + " for one account." + failures,
 				Call: service.Typed(func(ctx context.Context, in profileInput) (profileAnswer, error) {
-					a, err := r.get(ctx, "app.bsky.actor.getProfile", url.Values{"actor": {in.Actor}})
+					a, err := r.get(ctx, c.Network.id("actor.getProfile"), url.Values{"actor": {in.Actor}})
 					return profileAnswer{a}, err
 				}),
 			},
 			{
 				Name:        "Follows",
-				Description: "Makes the query app.bsky.graph.getFollows for one account: the accounts that it follows, one page at a time." + failures,
+				Description: "Makes the query " + c.Network.id("graph.getFollows") + " for one account: the accounts that it follows, one page at a time." + failures,
 				Call: service.Typed(func(ctx context.Context, in followsInput) (followsAnswer, error) {
 					q := url.Values{"actor": {in.Actor}}
 					if in.Limit != nil {
@@ -291,13 +304,13 @@ func New(c Config) service.Service {
 					if in.Cursor != "" {
 						q.Set("cursor", in.Cursor)
 					}
-					a, err := r.get(ctx, "app.bsky.graph.getFollows", q)
+					a, err := r.get(ctx, c.Network.id("graph.getFollows"), q)
 					return followsAnswer{a}, err
 				}),
 			},
 			{
 				Name:        "AuthorFeed",
-				Description: "Makes the query app.bsky.feed.getAuthorFeed for one account: the entries of its feed, one page at a time. filter is one of " + strings.Join(authorFeedFilters, ", ") + "; any other value is invalid_argument, and the service makes no call." + failures,
+				Description: "Makes the query " + c.Network.id("feed.getAuthorFeed") + " for one account: the entries of its feed, one page at a time. filter is one of " + strings.Join(authorFeedFilters, ", ") + "; any other value is invalid_argument, and the service makes no call." + failures,
 				Call: service.Typed(func(ctx context.Context, in authorFeedInput) (authorFeedAnswer, error) {
 					q := url.Values{"actor": {in.Actor}}
 					if in.Limit != nil {
@@ -315,29 +328,29 @@ func New(c Config) service.Service {
 						}
 						q.Set("filter", in.Filter)
 					}
-					a, err := r.get(ctx, "app.bsky.feed.getAuthorFeed", q)
+					a, err := r.get(ctx, c.Network.id("feed.getAuthorFeed"), q)
 					return authorFeedAnswer{a}, err
 				}),
 			},
 			{
 				Name:        "Posts",
-				Description: "Makes the query app.bsky.feed.getPosts for up to 25 posts, and gives each one that the AppView gives. Each uri must have the form at://DID/app.bsky.feed.post/TID, as for Like and Reply; any other form, and a count other than 1 to 25, is invalid_argument, and the service makes no call. A post that the AppView does not give is absent from the answer, and the call does not fail for it. The service sends uris as the parameter that repeats, once for each post, in the order of the body." + failures,
+				Description: "Makes the query " + c.Network.id("feed.getPosts") + " for up to 25 posts, and gives each one that the AppView gives. Each uri must have the form at://DID/" + c.Network.id("feed.post") + "/TID, as for Like and Reply; any other form, and a count other than 1 to 25, is invalid_argument, and the service makes no call. A post that the AppView does not give is absent from the answer, and the call does not fail for it. The service sends uris as the parameter that repeats, once for each post, in the order of the body." + failures,
 				Call: service.Typed(func(ctx context.Context, in postsInput) (postsAnswer, error) {
 					if n := len(in.URIs); n < 1 || n > maxPosts {
 						return postsAnswer{}, service.Errorf(service.InvalidArgument, "uris has %d posts, and it must have from 1 to %d", n, maxPosts)
 					}
 					for _, u := range in.URIs {
-						if !postURI.MatchString(u) {
-							return postsAnswer{}, service.Errorf(service.InvalidArgument, "uri is %q, and it must have the form at://DID/app.bsky.feed.post/TID", u)
+						if !c.Network.postURI.MatchString(u) {
+							return postsAnswer{}, service.Errorf(service.InvalidArgument, "uri is %q, and it must have the form at://DID/%s/TID", u, c.Network.id("feed.post"))
 						}
 					}
-					a, err := r.get(ctx, "app.bsky.feed.getPosts", url.Values{"uris": in.URIs})
+					a, err := r.get(ctx, c.Network.id("feed.getPosts"), url.Values{"uris": in.URIs})
 					return postsAnswer{a}, err
 				}),
 			},
 			{
 				Name:        "Image",
-				Description: "Gets the thumbnail of one image of a post from the image host: one GET of the path /img/feed_thumbnail/plain/DID/CID@jpeg, where DID is the did, and CID is the cid. The did must match did:plc:IDENTIFIER, with 24 characters of base32 in lower case for IDENTIFIER, or did:web:HOST. The cid must be the prefix b and 7 to 255 characters of base32 in lower case. The answer is mime, the media type of the image without parameters, and data, the image in base64." + imageFailures,
+				Description: "Gets a small rendition of one image of a post from the image host: one GET of the path /img/" + c.Network.image + "/plain/DID/CID@jpeg, where DID is the did, and CID is the cid. The did must match did:plc:IDENTIFIER, with 24 characters of base32 in lower case for IDENTIFIER, or did:web:HOST. The cid must be the prefix b and 7 to 255 characters of base32 in lower case. The answer is mime, the media type of the image without parameters, and data, the image in base64." + imageFailures,
 				Call: service.Typed(func(ctx context.Context, in imageInput) (imageAnswer, error) {
 					if !didRE.MatchString(in.DID) {
 						return imageAnswer{}, service.Errorf(service.InvalidArgument, "did is %q, and it must have the form did:plc:IDENTIFIER, with 24 characters of base32 in lower case for IDENTIFIER (or did:web:HOST)", in.DID)
@@ -350,7 +363,7 @@ func New(c Config) service.Service {
 			},
 			{
 				Name:        "Search",
-				Description: "Makes the query app.bsky.actor.searchActors: the accounts that match a text, one page at a time. q is from 1 to 300 bytes." + failures,
+				Description: "Makes the query " + c.Network.id("actor.searchActors") + ": the accounts that match a text, one page at a time. q is from 1 to 300 bytes." + failures,
 				Call: service.Typed(func(ctx context.Context, in searchInput) (searchAnswer, error) {
 					if n := len(in.Q); n < 1 || n > maxQuery {
 						return searchAnswer{}, service.Errorf(service.InvalidArgument, "q has %d bytes, and it must have from 1 to %d", n, maxQuery)
@@ -365,34 +378,37 @@ func New(c Config) service.Service {
 					if in.Cursor != "" {
 						q.Set("cursor", in.Cursor)
 					}
-					a, err := r.get(ctx, "app.bsky.actor.searchActors", q)
+					a, err := r.get(ctx, c.Network.id("actor.searchActors"), q)
 					return searchAnswer{a}, err
 				}),
 			},
 			{
 				Name:        "Profiles",
-				Description: "Makes the query app.bsky.actor.getProfiles for up to 25 accounts, and gives the profile of each one that the AppView gives. An account that the AppView does not give is absent from the answer, and the call does not fail for it. The service sends actors as the parameter that repeats, once for each account, in the order of the body." + failures,
+				Description: "Makes the query " + c.Network.id("actor.getProfiles") + " for up to 25 accounts, and gives the profile of each one that the AppView gives. An account that the AppView does not give is absent from the answer, and the call does not fail for it. The service sends actors as the parameter that repeats, once for each account, in the order of the body." + failures,
 				Call: service.Typed(func(ctx context.Context, in profilesInput) (profilesAnswer, error) {
 					if n := len(in.Actors); n < 1 || n > maxActors {
 						return profilesAnswer{}, service.Errorf(service.InvalidArgument, "actors has %d accounts, and it must have from 1 to %d", n, maxActors)
 					}
-					a, err := r.get(ctx, "app.bsky.actor.getProfiles", url.Values{"actors": in.Actors})
+					a, err := r.get(ctx, c.Network.id("actor.getProfiles"), url.Values{"actors": in.Actors})
 					return profilesAnswer{a}, err
 				}),
 			},
-			{
-				Name:        "Changes",
-				Description: changesDescription,
-				Call:        service.Stream(http.HandlerFunc(r.changes)),
-			},
 		},
 	}
+	if c.Network.full {
+		svc.Endpoints = append(svc.Endpoints, service.Endpoint{
+			Name:        "Changes",
+			Description: changesDescription,
+			Call:        service.Stream(http.HandlerFunc(r.changes)),
+		})
+	}
+	return svc
 }
 
-// image makes one GET of the thumbnail of an image and returns its bytes.
+// image makes one GET of the rendition of an image and returns its bytes.
 func (r *reader) image(ctx context.Context, in imageInput) (imageAnswer, error) {
 	u := *r.imageOrigin
-	u.Path = "/img/feed_thumbnail/plain/" + in.DID + "/" + in.CID + "@jpeg"
+	u.Path = "/img/" + r.net.image + "/plain/" + in.DID + "/" + in.CID + "@jpeg"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return imageAnswer{}, service.Errorf(service.Internal, "the request is not valid")

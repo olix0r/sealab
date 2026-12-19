@@ -15,6 +15,8 @@ const AccountProtocol = "sealab.olix0r.net/bluesky/account/v1"
 type AccountConfig struct {
 	// Name is the service's name, such as bsky.account.
 	Name string
+	// Network is the network of the account. The zero value is Bluesky.
+	Network Network
 	// Session is the account's session. Account and Notifications answer
 	// unavailable when it is nil, and Like, Reply and Labeler need it.
 	Session *Session
@@ -37,11 +39,16 @@ func NewAccount(c AccountConfig) service.Service {
 }
 
 func newAccount(c AccountConfig) (service.Service, *actor) {
+	c.Network = c.Network.orBluesky()
 	a := &actor{c: c}
+	labeler := ""
+	if c.Network.full {
+		labeler = " Labeler sets the policies of the labeler record of the account and keeps the record's other members."
+	}
 	return service.Service{
 		Name:        c.Name,
-		Protocol:    AccountProtocol,
-		Description: "Reads and acts for one Bluesky account, which the service signs in to, once, with an app password that the caller never sees. Account gives the account's did and handle, and Notifications reads its notifications, and the answer of Notifications is the output of the server's query, unchanged. Like and Reply make likes and replies: the service builds each record itself, a caller names a post and, for a reply, gives the text, and no other member of a call reaches the record. A caller may give a key, which makes a retry safe: Like and Reply give unknown when the record may exist, and the same key then gives the record that the first try made. Labeler sets the policies of the labeler record of the account and keeps the record's other members. Each act has its own bound in an hour. The service states the status of the server's answer, and the cause of an unavailable or an unknown, in the trailer Sealab-Facts for the Linker.",
-		Endpoints:   append(readEndpoints(c.Session), a.endpoints()...),
+		Protocol:    c.Network.accountProtocol,
+		Description: "Reads and acts for one account of " + c.Network.name + ", which the service signs in to, once, with an app password that the caller never sees. Account gives the account's did and handle, and Notifications reads its notifications, and the answer of Notifications is the output of the server's query, unchanged. Like and Reply make likes and replies: the service builds each record itself, a caller names a post and, for a reply, gives the text, and no other member of a call reaches the record. A caller may give a key, which makes a retry safe: Like and Reply give unknown when the record may exist, and the same key then gives the record that the first try made." + labeler + " Each act has its own bound in an hour. The service states the status of the server's answer, and the cause of an unavailable or an unknown, in the trailer Sealab-Facts for the Linker.",
+		Endpoints:   append(readEndpoints(c.Session, c.Network), a.endpoints()...),
 	}, a
 }

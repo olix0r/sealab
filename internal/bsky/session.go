@@ -95,16 +95,26 @@ func (s *Session) Account(ctx context.Context) (did, handle string, err error) {
 // a request that is not valid is internal. When the request may have reached
 // the server and the answer fails, the error is a sentError.
 func (s *Session) Call(ctx context.Context, method, nsid string, query url.Values, body []byte) (int, []byte, error) {
+	return s.call(ctx, method, nsid, query, body, "")
+}
+
+// Query sends one GET as Call does. A proxy that is not "" goes as the header
+// atproto-proxy, which names the service that the account's server asks.
+func (s *Session) Query(ctx context.Context, nsid string, query url.Values, proxy string) (int, []byte, error) {
+	return s.call(ctx, http.MethodGet, nsid, query, nil, proxy)
+}
+
+func (s *Session) call(ctx context.Context, method, nsid string, query url.Values, body []byte, proxy string) (int, []byte, error) {
 	token, err := s.token(ctx)
 	if err != nil {
 		return 0, nil, err
 	}
-	status, ans, sent, err := s.send(ctx, method, nsid, query, body, token)
+	status, ans, sent, err := s.send(ctx, method, nsid, query, body, token, proxy)
 	if err == nil && expired(status, ans) {
 		if token, err = s.renew(ctx, token); err != nil {
 			return 0, nil, err
 		}
-		status, ans, sent, err = s.send(ctx, method, nsid, query, body, token)
+		status, ans, sent, err = s.send(ctx, method, nsid, query, body, token, proxy)
 	}
 	if err != nil {
 		stateErrorType(ctx, errUpstream)
@@ -157,7 +167,7 @@ func (s *Session) renew(ctx context.Context, stale string) (string, error) {
 		return s.access, nil
 	}
 	if s.refresh != "" {
-		status, body, _, err := s.send(ctx, http.MethodPost, "com.atproto.server.refreshSession", nil, nil, s.refresh)
+		status, body, _, err := s.send(ctx, http.MethodPost, "com.atproto.server.refreshSession", nil, nil, s.refresh, "")
 		var r struct{ AccessJwt, RefreshJwt string }
 		if err == nil && status == http.StatusOK && len(body) <= maxAnswer && json.Unmarshal(body, &r) == nil && r.AccessJwt != "" && r.RefreshJwt != "" {
 			s.access, s.refresh = r.AccessJwt, r.RefreshJwt
@@ -200,7 +210,7 @@ func (s *Session) signInOnce(ctx context.Context) error {
 	if err != nil {
 		return service.Errorf(service.Internal, "the sign-in request is not valid")
 	}
-	status, body, _, err := s.send(ctx, http.MethodPost, "com.atproto.server.createSession", nil, req, "")
+	status, body, _, err := s.send(ctx, http.MethodPost, "com.atproto.server.createSession", nil, req, "", "")
 	if err != nil {
 		s.log.Warn("the sign-in failed: the server did not answer")
 		stateErrorType(ctx, errUpstream)
@@ -231,7 +241,7 @@ func (s *Session) signInOnce(ctx context.Context) error {
 // connection to the server, so that the server may have got the request: a
 // refused connection leaves it false, and a time-out after the connection does
 // not.
-func (s *Session) send(ctx context.Context, method, nsid string, query url.Values, body []byte, token string) (status int, ans []byte, sent bool, err error) {
+func (s *Session) send(ctx context.Context, method, nsid string, query url.Values, body []byte, token, proxy string) (status int, ans []byte, sent bool, err error) {
 	u := *s.origin
 	u.Path = "/xrpc/" + nsid
 	u.RawQuery = query.Encode()
@@ -250,6 +260,9 @@ func (s *Session) send(ctx context.Context, method, nsid string, query url.Value
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if proxy != "" {
+		req.Header.Set("atproto-proxy", proxy)
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {

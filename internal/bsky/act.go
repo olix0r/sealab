@@ -17,23 +17,17 @@ import (
 	"sealab/internal/service"
 )
 
-// postURI is the one form of a post that a call may name. This is a belief
-// that nobody checked against a real server: a did:plc identifier is 24
-// characters of base32 in lower case, and the lexicon of app.bsky.feed.post
-// gives each record a key of the form tid, which is 13 such characters.
-var postURI = regexp.MustCompile(`^at://` + didForm + `/app\.bsky\.feed\.post/` + tidForm + `$`)
-
 // tidForm is the form of a record key that a call may name, without anchors.
 // This is a belief that nobody checked against a real server: createRecord
-// takes a key of the form tid, 13 characters of base32 in lower case, for
-// app.bsky.feed.like and app.bsky.feed.post.
+// takes a key of the form tid, 13 characters of base32 in lower case, for a
+// like and for a post.
 const tidForm = `[a-z2-7]{13}`
 
 // keyForm is the form of the member key of Like and Reply.
 var keyForm = regexp.MustCompile(`^` + tidForm + `$`)
 
 // didForm is the form of a DID that a call may name, without anchors. This is
-// a belief that nobody checked against a real server, as for postURI. A
+// a belief that nobody checked against a real server, as for postForm. A
 // did:web with a port does not match.
 const didForm = `did:(plc:[a-z2-7]{24}|web:[a-z0-9.-]{1,253})`
 
@@ -50,7 +44,7 @@ const actWindow = time.Hour
 const createdAtLayout = "2006-01-02T15:04:05.000Z"
 
 type postRef struct {
-	URI string `json:"uri" jsonschema:"The at:// URI of the post, in the form at://did:plc:IDENTIFIER/app.bsky.feed.post/KEY, where IDENTIFIER is 24 characters of base32 in lower case (or did:web:HOST) and KEY is 13 such characters."`
+	URI string `json:"uri" jsonschema:"The at:// URI of the post, in the form at://did:plc:IDENTIFIER/COLLECTION/KEY, where IDENTIFIER is 24 characters of base32 in lower case (or did:web:HOST), COLLECTION is the collection of posts that the endpoint names, and KEY is 13 such characters."`
 	CID string `json:"cid" jsonschema:"The CID of the post: one or more ASCII letters and digits."`
 }
 
@@ -113,39 +107,43 @@ type actor struct {
 	labelers []time.Time
 }
 
-// endpoints returns the endpoints Like, Reply and Labeler.
+// endpoints returns the endpoints Like, Reply and, for Bluesky, Labeler.
 func (a *actor) endpoints() []service.Endpoint {
 	const failures = " Errors: invalid_argument for a body that does not fit the input, for a value of the form above that it does not have, or when the server refuses the record with status 400; unavailable when the service's bound in an hour is reached, when the session has no sign-in, because the key file cannot serve or the server refuses the sign-in, when the server answers with a status other than 200 and 400, or when it refuses the connection or does not answer within 30 seconds; internal when an answer of status 200 is above 1 MiB, is not one JSON object, or has no uri or no cid."
 	const actFailures = " Errors: invalid_argument for a body that does not fit the input, for a value of the form above that it does not have, or when the server refuses the record with status 400 and the key names no record; already_exists when the key names another record; unavailable when the service's bound in an hour is reached, when the session has no sign-in, because the key file cannot serve or the server refuses the sign-in, or when the server refuses the connection, and nothing was sent; and, with key, when the read of the record of the key gets no answer or a status other than 200 and 400, and the caller may then send the same key again; unknown when the record may exist: the server does not answer within 30 seconds or not in full, or answers with a status other than 200 and 400, and the caller then sends the same key again; internal when an answer of status 200 is above 1 MiB, is not one JSON object, or has no uri or no cid, or when the answer of the read of the key has no uri, no cid or no value."
 	const key = " With the member key, the service sends the key as the rkey of the record. When the server refuses the record with status 400, the service reads the record of the key: when it is the same act (for Like the same uri and cid, for Reply the same text, root and parent), the call succeeds with the uri and the cid of that record, and createdAt is not compared."
 	const answer = " The answer holds the uri and the cid of the new record, and nothing else of the server's answer."
-	return []service.Endpoint{
+	like, post := a.c.Network.id("feed.like"), a.c.Network.id("feed.post")
+	out := []service.Endpoint{
 		{
 			Name:        "Like",
-			Description: "Likes one post with the record app.bsky.feed.like. The uri must have the form at://did:plc:IDENTIFIER/app.bsky.feed.post/KEY, where IDENTIFIER is 24 characters of base32 in lower case (or did:web:HOST) and KEY is 13 such characters; the cid is one or more ASCII letters and digits." + key + answer + " The service refuses the call when it has made the bound of likes in the last hour, and it counts each call that may send a record, whatever its end." + actFailures,
+			Description: "Likes one post with the record " + like + ". The uri must have the form at://did:plc:IDENTIFIER/" + post + "/KEY, where IDENTIFIER is 24 characters of base32 in lower case (or did:web:HOST) and KEY is 13 such characters; the cid is one or more ASCII letters and digits." + key + answer + " The service refuses the call when it has made the bound of likes in the last hour, and it counts each call that may send a record, whatever its end." + actFailures,
 			Call:        service.Typed(a.like),
 		},
 		{
 			Name:        "Reply",
-			Description: "Replies to one post with the record app.bsky.feed.post, which holds the text, the root and the parent, and no facet, embed, label or language. Each uri must have the form at://did:plc:IDENTIFIER/app.bsky.feed.post/KEY, where IDENTIFIER is 24 characters of base32 in lower case (or did:web:HOST) and KEY is 13 such characters; each cid is one or more ASCII letters and digits. The text must be valid UTF-8 without U+FFFD, from 1 to 3000 bytes." + key + answer + " The service refuses the call when it has made the bound of replies in the last hour, and it counts each call that may send a record, whatever its end." + actFailures,
+			Description: "Replies to one post with the record " + post + ", which holds the text, the root and the parent, and no facet, embed, label or language. Each uri must have the form at://did:plc:IDENTIFIER/" + post + "/KEY, where IDENTIFIER is 24 characters of base32 in lower case (or did:web:HOST) and KEY is 13 such characters; each cid is one or more ASCII letters and digits. The text must be valid UTF-8 without U+FFFD, from 1 to 3000 bytes." + key + answer + " The service refuses the call when it has made the bound of replies in the last hour, and it counts each call that may send a record, whatever its end." + actFailures,
 			Call:        service.Typed(a.reply),
 		},
-		{
+	}
+	if a.c.Network.full {
+		out = append(out, service.Endpoint{
 			Name:        "Labeler",
 			Description: "Sets the policies of the labeler in the record app.bsky.labeler.service with the key self, in the account's repository. The body holds policies, with labelValues and labelValueDefinitions. Each label value must match ^[a-z]([a-z-]{0,62}[a-z])?$ and appear once; each definition has an identifier that is one of labelValues and appears once, a severity (inform, alert or none), blurs (content, media or none), defaultSetting (ignore, warn or hide), adultOnly, and at least one locale with a lang that is not empty, a name of at most 64 bytes and a description of at most 10000 bytes. The service reads the current record, keeps each member other than policies as it is, and writes the record with the new policies and the cid of the old record as swapRecord; when the record does not exist, it writes a new one with createdAt." + answer + " The service refuses the call when it has made the bound of labeler writes in the last hour, and it counts each call that may send a record, whatever its end." + failures,
 			Call:        service.Typed(a.labeler),
-		},
+		})
 	}
+	return out
 }
 
 func (a *actor) like(ctx context.Context, in likeInput) (out createdAnswer, err error) {
 	var on string
 	var found bool
 	defer func() { a.record(ctx, "like", on, out, err, existing(found)...) }()
-	if postURI.MatchString(in.URI) {
+	if a.c.Network.postURI.MatchString(in.URI) {
 		on = in.URI
 	}
-	if err := checkRef("", in.postRef); err != nil {
+	if err := a.checkRef("", in.postRef); err != nil {
 		return out, err
 	}
 	key, err := checkKey(in.Key)
@@ -155,8 +153,8 @@ func (a *actor) like(ctx context.Context, in likeInput) (out createdAnswer, err 
 	if err := a.admit(ctx, &a.likes, a.c.MaxLikesPerHour, "like", "likes"); err != nil {
 		return out, err
 	}
-	out, found, err = a.create(ctx, "app.bsky.feed.like", key, func(now string) any {
-		return likeRecord{Type: "app.bsky.feed.like", Subject: refRecord(in.postRef), CreatedAt: now}
+	out, found, err = a.create(ctx, a.c.Network.id("feed.like"), key, func(now string) any {
+		return likeRecord{Type: a.c.Network.id("feed.like"), Subject: refRecord(in.postRef), CreatedAt: now}
 	}, func(raw []byte) bool {
 		var r likeRecord
 		return json.Unmarshal(raw, &r) == nil && r.Subject == refRecord(in.postRef)
@@ -168,13 +166,13 @@ func (a *actor) reply(ctx context.Context, in replyInput) (out createdAnswer, er
 	var on string
 	var found bool
 	defer func() { a.record(ctx, "reply", on, out, err, existing(found)...) }()
-	if postURI.MatchString(in.Parent.URI) {
+	if a.c.Network.postURI.MatchString(in.Parent.URI) {
 		on = in.Parent.URI
 	}
-	if err := checkRef("root.", in.Root); err != nil {
+	if err := a.checkRef("root.", in.Root); err != nil {
 		return out, err
 	}
-	if err := checkRef("parent.", in.Parent); err != nil {
+	if err := a.checkRef("parent.", in.Parent); err != nil {
 		return out, err
 	}
 	if err := checkText(in.Text); err != nil {
@@ -188,8 +186,8 @@ func (a *actor) reply(ctx context.Context, in replyInput) (out createdAnswer, er
 		return out, err
 	}
 	want := replyRecord{Text: in.Text, Reply: replyRef{Root: refRecord(in.Root), Parent: refRecord(in.Parent)}}
-	out, found, err = a.create(ctx, "app.bsky.feed.post", key, func(now string) any {
-		want.Type, want.CreatedAt = "app.bsky.feed.post", now
+	out, found, err = a.create(ctx, a.c.Network.id("feed.post"), key, func(now string) any {
+		want.Type, want.CreatedAt = a.c.Network.id("feed.post"), now
 		return want
 	}, func(raw []byte) bool {
 		var r replyRecord
@@ -218,9 +216,9 @@ func existing(found bool) []any {
 	return []any{slog.Bool("existing", true)}
 }
 
-func checkRef(prefix string, r postRef) error {
-	if !postURI.MatchString(r.URI) {
-		return service.Errorf(service.InvalidArgument, "%suri is %q, and it must have the form at://did:plc:IDENTIFIER/app.bsky.feed.post/KEY, with 24 characters of base32 in lower case for IDENTIFIER (or did:web:HOST) and 13 for KEY", prefix, r.URI)
+func (a *actor) checkRef(prefix string, r postRef) error {
+	if !a.c.Network.postURI.MatchString(r.URI) {
+		return service.Errorf(service.InvalidArgument, "%suri is %q, and it must have the form at://did:plc:IDENTIFIER/%s/KEY, with 24 characters of base32 in lower case for IDENTIFIER (or did:web:HOST) and 13 for KEY", prefix, r.URI, a.c.Network.id("feed.post"))
 	}
 	if r.CID == "" || strings.IndexFunc(r.CID, func(c rune) bool {
 		return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9')

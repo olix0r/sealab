@@ -12,7 +12,7 @@ import (
 	"sealab/internal/service"
 )
 
-// The length of a wait that Bluesky asks for: defaultWait when Retry-After is
+// The length of a wait that the network asks for: defaultWait when Retry-After is
 // absent or cannot be read, and at most maxWait.
 const (
 	defaultWait = 60 * time.Second
@@ -21,7 +21,7 @@ const (
 
 // wait is the time until which the service makes no call to one server. One
 // wait serves every endpoint and every realm, because the service is one
-// client of Bluesky.
+// client of the network.
 type wait struct {
 	mu    sync.Mutex
 	until time.Time
@@ -65,15 +65,15 @@ func retryAfter(status int, h http.Header, now time.Time) (time.Duration, bool) 
 }
 
 // waitError is the refusal of a call during a wait.
-func waitError(ctx context.Context, who string, left time.Duration) error {
+func (r *reader) waitError(ctx context.Context, who string, left time.Duration) error {
 	stateErrorType(ctx, errUpstream)
-	return service.Errorf(service.Unavailable, "Bluesky asked the service to wait, and it makes no call to %s for about %d seconds more", who, int(math.Ceil(left.Seconds())))
+	return service.Errorf(service.Unavailable, "%s asked the service to wait, and it makes no call to %s for about %d seconds more", r.net.name, who, int(math.Ceil(left.Seconds())))
 }
 
 // refusal returns the error of a call that the wait w refuses, or nil.
 func (r *reader) refusal(ctx context.Context, w *wait, who string) error {
 	if left := w.left(r.clock()); left > 0 {
-		return waitError(ctx, who, left)
+		return r.waitError(ctx, who, left)
 	}
 	return nil
 }
@@ -90,5 +90,5 @@ func (r *reader) asked(ctx context.Context, w *wait, who string, resp *http.Resp
 	if w.extend(now, d) {
 		r.log.LogAttrs(ctx, slog.LevelInfo, "the service waits before its next call", slog.String("to", who), slog.Int("seconds", int(d/time.Second)))
 	}
-	return waitError(ctx, who, w.left(now))
+	return r.waitError(ctx, who, w.left(now))
 }

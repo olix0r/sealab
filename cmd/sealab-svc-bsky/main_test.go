@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -13,37 +14,42 @@ import (
 	"testing"
 	"time"
 
+	"sealab/internal/bsky"
 	"sealab/internal/service/servicetest"
 )
 
 func TestTheServiceNeedsItsFlags(t *testing.T) {
 	for args, want := range map[*[]string]string{
-		&[]string{"--mode", "read", "--socket", "/s"}:                                                                                                                  "--name",
-		&[]string{"--name", "bsky.read", "--mode", "read"}:                                                                                                             "--socket",
-		&[]string{"--name", "bsky.read", "--socket", "/s"}:                                                                                                             "--mode",
-		&[]string{"--name", "bsky.read", "--socket", "s", "--mode", "read"}:                                                                                            "absolute --socket",
-		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "post"}:                                                                                           "read and account",
-		&[]string{"--name", "bsky.inbox", "--socket", "/s", "--mode", "inbox", "--account", "bot.example", "--key", "/k"}:                                              "read and account",
-		&[]string{"--name", "bsky.act", "--socket", "/s", "--mode", "act", "--account", "bot.example", "--key", "/k"}:                                                  "read and account",
-		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--key", "/k"}:                                                                      "--account",
-		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example"}:                                                         "--key",
-		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--pds", "http://h"}:                     "--pds",
-		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--max-likes-per-hour", "-1"}:            "--max-likes-per-hour",
-		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--max-replies-per-hour", "-1"}:          "--max-replies-per-hour",
-		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--max-labeler-per-hour", "-1"}:          "--max-labeler-per-hour",
-		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--max-labeler-per-hour", "5"}:                                                            "--max-labeler-per-hour",
-		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--max-replies-per-hour", "5"}:                                                            "--max-replies-per-hour",
-		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--max-likes-per-hour", "5"}:                                                              "--max-likes-per-hour",
-		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--key", "/k"}:                                                                            "--key",
-		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--account", "bot.example"}:                                                               "--account",
-		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--pds", "https://h"}:                                                                     "--pds",
-		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--insecure-upstream", "https://h/p"}:                                                     "https://h/p",
-		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--insecure-image-upstream", "https://h/p"}:                                               "--insecure-image-upstream",
-		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--insecure-image-upstream", "http://h"}: "--insecure-image-upstream",
-		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--insecure-stream-upstream", "http://h"}:                                                 "ws or wss",
-		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--insecure-stream-upstream", "wss://h/p"}:                                                "wss://h/p",
-		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--insecure-stream-upstream", "ws://h"}:  "--insecure-stream-upstream",
-		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "extra"}:                                                                                  "no argument",
+		&[]string{"--mode", "read", "--socket", "/s"}:                                                                                                                               "--name",
+		&[]string{"--name", "bsky.read", "--mode", "read"}:                                                                                                                          "--socket",
+		&[]string{"--name", "bsky.read", "--socket", "/s"}:                                                                                                                          "--mode",
+		&[]string{"--name", "bsky.read", "--socket", "s", "--mode", "read"}:                                                                                                         "absolute --socket",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "post"}:                                                                                                        "read and account",
+		&[]string{"--name", "bsky.inbox", "--socket", "/s", "--mode", "inbox", "--account", "bot.example", "--key", "/k"}:                                                           "read and account",
+		&[]string{"--name", "bsky.act", "--socket", "/s", "--mode", "act", "--account", "bot.example", "--key", "/k"}:                                                               "read and account",
+		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--key", "/k"}:                                                                                   "--account",
+		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example"}:                                                                      "--key",
+		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--pds", "http://h"}:                                  "--pds",
+		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--max-likes-per-hour", "-1"}:                         "--max-likes-per-hour",
+		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--max-replies-per-hour", "-1"}:                       "--max-replies-per-hour",
+		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--max-labeler-per-hour", "-1"}:                       "--max-labeler-per-hour",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--max-labeler-per-hour", "5"}:                                                                         "--max-labeler-per-hour",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--max-replies-per-hour", "5"}:                                                                         "--max-replies-per-hour",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--max-likes-per-hour", "5"}:                                                                           "--max-likes-per-hour",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--key", "/k"}:                                                                                         "--key",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--account", "bot.example"}:                                                                            "--account",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--pds", "https://h"}:                                                                                  "--pds",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--insecure-upstream", "https://h/p"}:                                                                  "https://h/p",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--insecure-image-upstream", "https://h/p"}:                                                            "--insecure-image-upstream",
+		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--insecure-image-upstream", "http://h"}:              "--insecure-image-upstream",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--insecure-stream-upstream", "http://h"}:                                                              "ws or wss",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--insecure-stream-upstream", "wss://h/p"}:                                                             "wss://h/p",
+		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--insecure-stream-upstream", "ws://h"}:               "--insecure-stream-upstream",
+		&[]string{"--name", "delve.read", "--socket", "/s", "--mode", "read", "--network", "other"}:                                                                                 "bluesky and delve",
+		&[]string{"--name", "delve.read", "--socket", "/s", "--mode", "read", "--network", "delve", "--insecure-stream-upstream", "ws://h"}:                                         "--insecure-stream-upstream",
+		&[]string{"--name", "delve.account", "--socket", "/s", "--mode", "account", "--network", "delve", "--account", "bot.example", "--key", "/k", "--max-labeler-per-hour", "1"}: "--max-labeler-per-hour",
+		&[]string{"--name", "delve.account", "--socket", "/s", "--mode", "account", "--network", "delve", "--account", "bot.example", "--key", "/k"}:                                "needs --pds",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "extra"}:                                                                                               "no argument",
 	} {
 		var stderr strings.Builder
 		if code := run(*args, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), want) {
@@ -152,6 +158,10 @@ func TestTheServiceStartsInEachModeAndWarnsOfAnotherOrigin(t *testing.T) {
 		{"account bounds", append(append([]string{}, account...), "--max-likes-per-hour", "0", "--max-replies-per-hour", "3", "--max-labeler-per-hour", "0"), false, "max_likes_per_hour=0 max_replies_per_hour=3 max_labeler_per_hour=0"},
 		{"account upstream", append(append([]string{}, account...), "--insecure-upstream", "http://127.0.0.1:1"), true, "origin=http://127.0.0.1:1"},
 		{"read default", read, false, "origin=https://public.api.bsky.app image_origin=https://cdn.bsky.app stream_origin=wss://jetstream.us-east.bsky.network"},
+		{"read delve", append(append([]string{}, read...), "--network", "delve"), false, "network=delve origin=https://api.delve.town image_origin=https://api.delve.town\n"},
+		{"read delve upstream", append(append([]string{}, read...), "--network", "delve", "--insecure-upstream", "https://public.api.bsky.app"), true, "network=delve origin=https://public.api.bsky.app"},
+		{"account delve, Bluesky's server", append(append([]string{}, account...), "--network", "delve", "--pds", "https://bsky.social"), false, "network=delve origin=https://bsky.social account=bot.example max_likes_per_hour=20 max_replies_per_hour=20\n"},
+		{"account delve, its own server", append(append([]string{}, account...), "--network", "delve", "--pds", "https://pds.delve.town"), false, "network=delve origin=https://pds.delve.town"},
 		{"read stream upstream", append(append([]string{}, read...), "--insecure-stream-upstream", "ws://127.0.0.1:1"), true, "stream_origin=ws://127.0.0.1:1"},
 		{"read image upstream", append(append([]string{}, read...), "--insecure-image-upstream", "http://127.0.0.1:1"), true, "image_origin=http://127.0.0.1:1"},
 		{"read upstream", append(append([]string{}, read...), "--insecure-upstream", "http://127.0.0.1:1"), true, "origin=http://127.0.0.1:1"},
@@ -160,6 +170,14 @@ func TestTheServiceStartsInEachModeAndWarnsOfAnotherOrigin(t *testing.T) {
 		if err != nil || !strings.Contains(log, c.want) || strings.Contains(log, warning) != c.warn || strings.Contains(log, "pw-app-password") {
 			t.Errorf("%s: err %v, log %q", c.name, err, log)
 		}
+	}
+}
+
+// The start line holds the origins that the service got.
+func TestTheReadServiceOfDelveCallsNoHostOfBluesky(t *testing.T) {
+	err, log := serveAndStop(t, "--name", "delve.read", "--mode", "read", "--network", "delve")
+	if err != nil || strings.Count(log, "origin=") != 2 || strings.Count(log, "origin=https://api.delve.town") != 2 || strings.Contains(log, "bsky") {
+		t.Errorf("err %v, log %q", err, log)
 	}
 }
 
@@ -197,5 +215,64 @@ func TestTheReadServiceLogsTheLineThatAWaitBegins(t *testing.T) {
 	resp.Body.Close()
 	if log := stderr.String(); !strings.Contains(log, "wait") || !strings.Contains(log, "seconds=5") {
 		t.Errorf("the log has no line for a wait: %q", log)
+	}
+}
+
+// The start line reads the network from the flag, so only the description
+// shows which network the service itself got.
+func TestTheServiceServesTheNetworkOfItsFlag(t *testing.T) {
+	key := goodKey(t)
+	for _, c := range []struct{ mode, network, want string }{
+		{"read", "", bsky.ReadProtocol},
+		{"read", "bluesky", bsky.ReadProtocol},
+		{"read", "delve", bsky.DelveReadProtocol},
+		{"account", "", bsky.AccountProtocol},
+		{"account", "bluesky", bsky.AccountProtocol},
+		{"account", "delve", bsky.DelveAccountProtocol},
+	} {
+		t.Run(c.mode+" "+c.network, func(t *testing.T) {
+			name := "bsky." + c.mode
+			sock := filepath.Join(t.TempDir(), "s")
+			args := []string{"--name", name, "--mode", c.mode, "--socket", sock}
+			if c.mode == "account" {
+				args = append(args, "--account", "bot.example", "--key", key)
+			}
+			if c.network != "" {
+				args = append(args, "--network", c.network)
+			}
+			if c.mode == "account" && c.network == "delve" {
+				args = append(args, "--pds", "https://pds.delve.town")
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			var stderr syncBuffer
+			done := make(chan error, 1)
+			go func() { done <- serve(ctx, args, io.Discard, &stderr) }()
+			defer func() {
+				cancel()
+				<-done
+			}()
+			for i := 0; i < 500; i++ {
+				if _, err := os.Stat(sock); err == nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+			}}}
+			req := servicetest.NewRequest("/", "GET", "/"+name, "")
+			req.RequestURI = ""
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("%v, log %q", err, stderr.String())
+			}
+			defer resp.Body.Close()
+			var got struct {
+				Protocol string `json:"protocol"`
+			}
+			if err := json.NewDecoder(resp.Body).Decode(&got); err != nil || resp.StatusCode != http.StatusOK || got.Protocol != c.want {
+				t.Fatalf("status %d, err %v, protocol %q, want %q", resp.StatusCode, err, got.Protocol, c.want)
+			}
+		})
 	}
 }

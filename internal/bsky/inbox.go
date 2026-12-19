@@ -2,7 +2,6 @@ package bsky
 
 import (
 	"context"
-	"net/http"
 	"net/url"
 	"strconv"
 
@@ -11,11 +10,12 @@ import (
 	"sealab/internal/service"
 )
 
-// notificationsQuery is the query of the endpoint Notifications. This is a
-// belief that nobody checked against a real server: the server of the
-// account passes this query on to the AppView for the account, with no header
-// of atproto-proxy.
-const notificationsQuery = "app.bsky.notification.listNotifications"
+// notificationsQuery is the query of the endpoint Notifications, below the
+// prefix of the network. This is a belief that nobody checked against a real
+// server: the server of an account of Bluesky passes this query on to the
+// AppView for the account, with no header of atproto-proxy. For Delvetown the
+// header names the AppView (Network.proxy).
+const notificationsQuery = "notification.listNotifications"
 
 type accountInput struct{}
 
@@ -35,8 +35,8 @@ type notificationsAnswer struct{ answer }
 func (notificationsAnswer) JSONSchema() *jsonschema.Schema { return outputSchema(notificationsQuery) }
 
 // readEndpoints returns the endpoints Account and Notifications, which read
-// through the session sess.
-func readEndpoints(sess *Session) []service.Endpoint {
+// through the session sess, for an account of the network n.
+func readEndpoints(sess *Session, n Network) []service.Endpoint {
 	const failures = " Errors: invalid_argument for a body that does not fit the input, or a value out of its range; not_found when the server answers with status 400; unavailable when the session has no sign-in, because the key file cannot serve or the server refuses the sign-in, when the server answers with a status other than 200 and 400, or when it refuses the connection or does not answer within 30 seconds; internal when an answer of status 200 is above 1 MiB or is not one JSON object."
 	return []service.Endpoint{
 		{
@@ -52,7 +52,7 @@ func readEndpoints(sess *Session) []service.Endpoint {
 		},
 		{
 			Name:        "Notifications",
-			Description: "Makes the query " + notificationsQuery + " for the account: its notifications, one page at a time." + failures,
+			Description: "Makes the query " + n.id(notificationsQuery) + " for the account: its notifications, one page at a time." + failures,
 			Call: service.Typed(func(ctx context.Context, in notificationsInput) (notificationsAnswer, error) {
 				q := url.Values{}
 				if in.Limit != nil {
@@ -67,7 +67,7 @@ func readEndpoints(sess *Session) []service.Endpoint {
 				if sess == nil {
 					return notificationsAnswer{}, service.Errorf(service.Unavailable, "the service has no session")
 				}
-				status, body, err := sess.Call(ctx, http.MethodGet, notificationsQuery, q, nil)
+				status, body, err := sess.Query(ctx, n.id(notificationsQuery), q, n.proxy)
 				if err != nil {
 					return notificationsAnswer{}, err
 				}
