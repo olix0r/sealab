@@ -10,7 +10,7 @@ All of this design is built, and one question under "Open questions" stays open.
 | Service | Protocol | Secret | Endpoints |
 |---|---|---|---|
 | `bsky.read` | `sealab.olix0r.net/bluesky/read/v1` | none | `Thread`, `Profile`, `Follows`, `AuthorFeed`, `Feed`, `Posts`, `Image`, `Search`, `Profiles`, `Changes` |
-| `bsky.account` | `sealab.olix0r.net/bluesky/account/v1` | one app password | `Account`, `Notifications`, `Like`, `Reply`, `Labeler` |
+| `bsky.account` | `sealab.olix0r.net/bluesky/account/v1` | one app password | `Account`, `Notifications`, `Feed`, `Like`, `Reply`, `Post`, `Labeler` |
 
 - The line between the two is the credential.
   A service that holds no secret can be lent to any realm, and one that holds an account is lent to the realm that acts as that account.
@@ -24,7 +24,7 @@ All of this design is built, and one question under "Open questions" stays open.
 - One sign-in, one session and one refresh for an account, in place of two that do not know of each other.
 - One key file, one unit and one mode fewer.
 - A realm that can read the notifications can also like and reply.
-  Nothing in the realm divides the two any more, and the operator still can: `--max-likes-per-hour 0 --max-replies-per-hour 0 --max-labeler-per-hour 0` makes an account service that only reads.
+  Nothing in the realm divides the two any more, and the operator still can: `--max-likes-per-hour 0 --max-replies-per-hour 0 --max-labeler-per-hour 0` makes an account service that only reads, because `--max-posts-per-hour` is 0 by default.
 - The bounds on the acts stay, with the same defaults.
 
 ## The protocols

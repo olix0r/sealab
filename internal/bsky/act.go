@@ -60,6 +60,11 @@ type replyInput struct {
 	Key    *string `json:"key,omitempty" jsonschema:"The record key, 13 characters of base32 in lower case. The caller picks it and sends the same key on each try of one act: when the record of the key exists and is the same act, the call succeeds with that record. Absent: the server picks the key, and a second call makes a second record."`
 }
 
+type postInput struct {
+	Text string  `json:"text" jsonschema:"The text of the post: valid UTF-8 without U+FFFD, from 1 to 3000 bytes."`
+	Key  *string `json:"key,omitempty" jsonschema:"The record key, 13 characters of base32 in lower case. The caller picks it and sends the same key on each try of one act: when the record of the key exists and is the same act, the call succeeds with that record. Absent: the server picks the key, and a second call makes a second record."`
+}
+
 type createdAnswer struct {
 	URI string `json:"uri" jsonschema:"The URI of the new record."`
 	CID string `json:"cid" jsonschema:"The CID of the new record."`
@@ -90,6 +95,12 @@ type replyRecord struct {
 	CreatedAt string   `json:"createdAt"`
 }
 
+type threadRecord struct {
+	Type      string `json:"$type"`
+	Text      string `json:"text"`
+	CreatedAt string `json:"createdAt"`
+}
+
 type createRecord struct {
 	Repo       string `json:"repo"`
 	Collection string `json:"collection"`
@@ -104,14 +115,15 @@ type actor struct {
 	mu       sync.Mutex
 	likes    []time.Time
 	replies  []time.Time
+	posts    []time.Time
 	labelers []time.Time
 }
 
-// endpoints returns the endpoints Like, Reply and, for Bluesky, Labeler.
+// endpoints returns the endpoints Like, Reply, Post and, for Bluesky, Labeler.
 func (a *actor) endpoints() []service.Endpoint {
 	const failures = " Errors: invalid_argument for a body that does not fit the input, for a value of the form above that it does not have, or when the server refuses the record with status 400; unavailable when the service's bound in an hour is reached, when the session has no sign-in, because the key file cannot serve or the server refuses the sign-in, when the server answers with a status other than 200 and 400, or when it refuses the connection or does not answer within 30 seconds; internal when an answer of status 200 is above 1 MiB, is not one JSON object, or has no uri or no cid."
 	const actFailures = " Errors: invalid_argument for a body that does not fit the input, for a value of the form above that it does not have, or when the server refuses the record with status 400 and the key names no record; already_exists when the key names another record; unavailable when the service's bound in an hour is reached, when the session has no sign-in, because the key file cannot serve or the server refuses the sign-in, or when the server refuses the connection, and nothing was sent; and, with key, when the read of the record of the key gets no answer or a status other than 200 and 400, and the caller may then send the same key again; unknown when the record may exist: the server does not answer within 30 seconds or not in full, or answers with a status other than 200 and 400, and the caller then sends the same key again; internal when an answer of status 200 is above 1 MiB, is not one JSON object, or has no uri or no cid, or when the answer of the read of the key has no uri, no cid or no value."
-	const key = " With the member key, the service sends the key as the rkey of the record. When the server refuses the record with status 400, the service reads the record of the key: when it is the same act (for Like the same uri and cid, for Reply the same text, root and parent), the call succeeds with the uri and the cid of that record, and createdAt is not compared."
+	const key = " With the member key, the service sends the key as the rkey of the record. When the server refuses the record with status 400, the service reads the record of the key: when it is the same act (for Like the same uri and cid, for Reply the same text, root and parent, for Post the same text and no reply), the call succeeds with the uri and the cid of that record, and createdAt is not compared."
 	const answer = " The answer holds the uri and the cid of the new record, and nothing else of the server's answer."
 	like, post := a.c.Network.id("feed.like"), a.c.Network.id("feed.post")
 	out := []service.Endpoint{
@@ -124,6 +136,11 @@ func (a *actor) endpoints() []service.Endpoint {
 			Name:        "Reply",
 			Description: "Replies to one post with the record " + post + ", which holds the text, the root and the parent, and no facet, embed, label or language. Each uri must have the form at://did:plc:IDENTIFIER/" + post + "/KEY, where IDENTIFIER is 24 characters of base32 in lower case (or did:web:HOST) and KEY is 13 such characters; each cid is one or more ASCII letters and digits. The text must be valid UTF-8 without U+FFFD, from 1 to 3000 bytes." + key + answer + " The service refuses the call when it has made the bound of replies in the last hour, and it counts each call that may send a record, whatever its end." + actFailures,
 			Call:        service.Typed(a.reply),
+		},
+		{
+			Name:        "Post",
+			Description: "Starts a thread with one record " + post + ", which holds the text, and no reply, facet, embed, label or language. The text must be valid UTF-8 without U+FFFD, from 1 to 3000 bytes." + key + answer + " The service refuses the call when it has made the bound of posts in the last hour, which is 0 unless the operator sets it, and it counts each call that may send a record, whatever its end." + actFailures,
+			Call:        service.Typed(a.post),
 		},
 	}
 	if a.c.Network.full {
@@ -192,6 +209,32 @@ func (a *actor) reply(ctx context.Context, in replyInput) (out createdAnswer, er
 	}, func(raw []byte) bool {
 		var r replyRecord
 		return json.Unmarshal(raw, &r) == nil && r.Text == want.Text && r.Reply == want.Reply
+	})
+	return out, err
+}
+
+func (a *actor) post(ctx context.Context, in postInput) (out createdAnswer, err error) {
+	var found bool
+	defer func() { a.record(ctx, "post", "", out, err, existing(found)...) }()
+	if err := checkText(in.Text); err != nil {
+		return out, err
+	}
+	key, err := checkKey(in.Key)
+	if err != nil {
+		return out, err
+	}
+	if err := a.admit(ctx, &a.posts, a.c.MaxPostsPerHour, "post", "posts"); err != nil {
+		return out, err
+	}
+	collection := a.c.Network.id("feed.post")
+	out, found, err = a.create(ctx, collection, key, func(now string) any {
+		return threadRecord{Type: collection, Text: in.Text, CreatedAt: now}
+	}, func(raw []byte) bool {
+		var r struct {
+			Text  string          `json:"text"`
+			Reply json.RawMessage `json:"reply"`
+		}
+		return json.Unmarshal(raw, &r) == nil && r.Text == in.Text && r.Reply == nil
 	})
 	return out, err
 }

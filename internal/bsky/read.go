@@ -151,6 +151,26 @@ type feedInput struct {
 	Cursor string `json:"cursor,omitempty" jsonschema:"The cursor of an earlier answer, to read the next page. Absent: the first page."`
 }
 
+// feedQuery is the query of the endpoint Feed of both modes, below the prefix
+// of the network.
+const feedQuery = "feed.getFeed"
+
+// query returns the parameters of the query, or an error for a limit out of
+// its range.
+func (in feedInput) query() (url.Values, error) {
+	q := url.Values{"feed": {in.Feed}}
+	if in.Limit != nil {
+		if *in.Limit < 1 || *in.Limit > maxLimit {
+			return nil, service.Errorf(service.InvalidArgument, "limit is %d, and it must be from 1 to %d", *in.Limit, maxLimit)
+		}
+		q.Set("limit", strconv.Itoa(*in.Limit))
+	}
+	if in.Cursor != "" {
+		q.Set("cursor", in.Cursor)
+	}
+	return q, nil
+}
+
 // authorFeedFilters are the values of the parameter filter that the query
 // getAuthorFeed names.
 var authorFeedFilters = []string{"posts_with_replies", "posts_no_replies", "posts_with_media", "posts_and_author_threads", "posts_with_video"}
@@ -204,7 +224,7 @@ func (authorFeedAnswer) JSONSchema() *jsonschema.Schema {
 }
 
 func (feedAnswer) JSONSchema() *jsonschema.Schema {
-	return outputSchema("feed.getFeed")
+	return outputSchema(feedQuery)
 }
 
 func (postsAnswer) JSONSchema() *jsonschema.Schema {
@@ -355,19 +375,13 @@ func New(c Config) service.Service {
 			},
 			{
 				Name:        "Feed",
-				Description: "Makes the query " + c.Network.id("feed.getFeed") + " for one feed that a feed generator makes: its entries, one page at a time. The service has no account, so a feed that needs one fails." + failures,
+				Description: "Makes the query " + c.Network.id(feedQuery) + " for one feed that a feed generator makes: its entries, one page at a time. The service has no account, so a feed that needs one fails, or answers with a post that says so." + failures,
 				Call: service.Typed(func(ctx context.Context, in feedInput) (feedAnswer, error) {
-					q := url.Values{"feed": {in.Feed}}
-					if in.Limit != nil {
-						if *in.Limit < 1 || *in.Limit > maxLimit {
-							return feedAnswer{}, service.Errorf(service.InvalidArgument, "limit is %d, and it must be from 1 to %d", *in.Limit, maxLimit)
-						}
-						q.Set("limit", strconv.Itoa(*in.Limit))
+					q, err := in.query()
+					if err != nil {
+						return feedAnswer{}, err
 					}
-					if in.Cursor != "" {
-						q.Set("cursor", in.Cursor)
-					}
-					a, err := r.get(ctx, c.Network.id("feed.getFeed"), q)
+					a, err := r.get(ctx, c.Network.id(feedQuery), q)
 					return feedAnswer{a}, err
 				}),
 			},

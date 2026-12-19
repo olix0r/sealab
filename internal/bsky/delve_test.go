@@ -37,7 +37,7 @@ func TestTheDescriptionsOfDelveNameItsEndpointsAndItsProtocols(t *testing.T) {
 		protocol, endpoints string
 	}{
 		{delveReader(t, "http://127.0.0.1:1"), DelveReadProtocol, "Thread Profile Follows AuthorFeed Feed Posts Image Search Profiles"},
-		{delveAccount(nil), DelveAccountProtocol, "Account Notifications Like Reply"},
+		{delveAccount(nil), DelveAccountProtocol, "Account Notifications Feed Like Reply Post"},
 	} {
 		d := servicetest.Check(t, c.h, "bsky.test")
 		if d.Protocol != c.protocol || !host.ValidProtocol(d.Protocol) {
