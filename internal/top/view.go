@@ -912,11 +912,14 @@ func dash(s string) string {
 }
 
 // stateOf is the text of the cell of the state of l: a daemon's mark before
-// the state, so that the names of all lines keep their place.
+// the state, so that the names of all lines keep their place, and the mark
+// alone for a daemon whose task runs.
 func stateOf(l line) string {
-	s := dash(cmp.Or(l.stateText, l.state))
 	if l.mark != "" {
-		return l.mark + " " + s
+		if l.stateText == "" {
+			return l.mark
+		}
+		return l.mark + " " + l.stateText
 	}
-	return s
+	return dash(cmp.Or(l.stateText, l.state))
 }

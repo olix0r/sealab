@@ -179,7 +179,7 @@ func TestADaemonWithNoTaskOpensNothing(t *testing.T) {
 	}
 }
 
-// The cell of a state is short: the word of a task that runs, "-" for a
+// The cell of a state is short: the word of a task that runs, nothing for a
 // daemon that runs, whose task's line below says run, the time to the next
 // start of a daemon that waits, and "never" for a schedule with no next time.
 func TestTheStateCellIsShort(t *testing.T) {
@@ -190,9 +190,9 @@ func TestTheStateCellIsShort(t *testing.T) {
 		d    daemon
 		want string
 	}{
-		{daemon{State: "running"}, "-"},
-		{daemon{State: "running", Cron: "0 3 1 * *"}, "-"},
-		{daemon{State: "running", NextAt: in(time.Minute), LastState: "failed"}, "-"},
+		{daemon{State: "running"}, ""},
+		{daemon{State: "running", Cron: "0 3 1 * *"}, ""},
+		{daemon{State: "running", NextAt: in(time.Minute), LastState: "failed"}, ""},
 		{daemon{State: "waiting", NextAt: in(40 * time.Second)}, "40s"},
 		{daemon{State: "waiting", NextAt: in(39*time.Second + time.Millisecond)}, "40s"},
 		{daemon{State: "waiting", NextAt: in(-time.Second)}, "0s"},
@@ -308,4 +308,22 @@ func TestTheDetailOfARealm(t *testing.T) {
 	clickOn(t, sim, "team")
 	rune_(sim, 'i')
 	wait(t, sim, "this line has no state")
+}
+
+// A daemon whose task runs shows its mark alone in STATE, with no dash after it.
+func TestARunningDaemonShowsItsMarkAlone(t *testing.T) {
+	for _, c := range []struct {
+		l    line
+		want string
+	}{
+		{line{mark: "↻", state: "running"}, "↻"},
+		{line{mark: "◷", state: "running"}, "◷"},
+		{line{mark: "◷", state: "waiting", stateText: "13d"}, "◷ 13d"},
+		{line{state: "running", stateText: "run"}, "run"},
+		{line{}, "-"},
+	} {
+		if got := stateOf(c.l); got != c.want {
+			t.Errorf("%+v: the state is %q, want %q", c.l, got, c.want)
+		}
+	}
 }
