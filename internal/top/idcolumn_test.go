@@ -22,7 +22,7 @@ func TestTheTreeShowsTheIdAndTheNameInTheirOwnColumns(t *testing.T) {
 		{`^\S*\s*rrrr0002   sub\s`, "a realm below a realm"},
 		{`^\S*\s*tttt0001   lead\s+run`, "a task with a label"},
 		{`^\S*\s*tttt0002\s+run`, "a task with no label"},
-		{`^\S*\s*dddd0001   bot\s+↻ stop`, "a daemon"},
+		{`^\S*\s*dddd0001   bot\s+stop ↻`, "a daemon"},
 		{`^\S*\s*TOTAL\s`, "TOTAL"},
 	} {
 		re := regexp.MustCompile(c.re)

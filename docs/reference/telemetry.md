@@ -465,10 +465,12 @@ The column widens for a longer id, and shows it whole.
 NAME holds the indentation of the tree and the name alone: the name of a realm, the label of a task, the name of a daemon.
 A task with no label has an empty NAME.
 A pane too narrow for every column drops ID first, and NAME stays.
-`/` filters the tree by a part of an id, a name, a label or a state, or by the word `daemon`.
-The state is at most 8 cells: `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), red after a run that failed, or `never` with no next time; a daemon whose task runs shows its mark alone, and its task's line says `run`.
-A daemon's state has a mark before it, `↻` for a daemon and `◷` for a daemon with a schedule, so that every name keeps its place.
-`i` says in the line of status the state of the selected line in full, and for a daemon the time of the next start, the schedule, and the last state and exit status.
+`/` filters the tree by a part of an id, a name, a label or a state, or by the word `daemon`; a daemon whose task runs is found also by the id of that task.
+The state is at most 8 cells: `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), red after a run that failed, or `never` with no next time; a daemon whose task runs shows `run`.
+A daemon's state has a mark after it, `↻` for a daemon and `◷` for a daemon with a schedule, as `run ↻` and `12d ◷`, so that every name keeps its place and the words of the states line up.
+A daemon whose task runs has one line: the line shows the processor, the time, the memory, the calls, the tokens and the model of that task, and the tasks that the task ran stand below it, one step in.
+The task of that line has no line of its own, and a fold of the line counts the calls of the task and of the tasks below it.
+`i` says in the line of status the state of the selected line in full, and for a daemon the time of the next start, the schedule, the last state and exit status, and the id of its running task.
 MODEL names the model of a line's calls, as the service of the call names it, or counts the models when there are more than one.
 A realm's line shows the realm as a whole: the figures of its slice include every task and realm below it.
 A line of a task sums the memory, the processor and the time of the task with those of the tasks below it, and shows the task's own calls, tokens and models.

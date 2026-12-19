@@ -12,9 +12,10 @@ This note says what an operator sees and does, what the view reads, what it does
    It takes the whole screen above the line of status.
    Each line has the id, the name, the state, in at most 8 cells, the processor as a share of one core, the time, the memory, the model calls, the tokens in and out, and the model.
    A pane too narrow for every column drops whole columns, in this order of what stays: the name, the state, the memory, the processor, the time, the calls, the tokens out, the tokens in, the model, the id.
-   The cell of a state is `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), or `never` with none; a daemon whose task runs shows its mark alone, and its task's line says `run`.
-   A daemon's line has a mark before its state: `↻` for a daemon, `◷` for one with a schedule.
-   The key `i` says in the line of status what the line shows in short: for a daemon the state in full, the time of the next start, the schedule, and the last state and exit status.
+   The cell of a state is `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), or `never` with none; a daemon whose task runs shows `run`.
+   A daemon's line has a mark after its state: `↻` for a daemon, `◷` for one with a schedule.
+   A daemon whose task runs has one line: the line shows the processor, the time, the memory, the calls, the tokens and the model of that task, and the tasks that the task ran stand below it, one step in.
+   The key `i` says in the line of status what the line shows in short: for a daemon the state in full, the time of the next start, the schedule, the last state and exit status, and the id of its running task.
    A realm's line sums what is below it, and the first line under the head, `TOTAL`, sums the tree.
    A task's line counts its own calls, and a folded one counts those of the tasks in its fold too.
    With a REALM, `sealab top REALM` shows the line of that realm in the place of `TOTAL`, and what is below it.

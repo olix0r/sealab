@@ -82,7 +82,7 @@ func TestADaemonLineSaysThatItIsADaemon(t *testing.T) {
 	h := colorHost()
 	h.tasks = `{"tasks":[],"daemons":[{"id":"dddd0001","name":"bot","realm":"team","state":"stopped"}]}`
 	sim, _ := topScreen(t, serveHost(t, h), 140)
-	wait(t, sim, "dddd0001   bot", "↻ stop")
+	wait(t, sim, "dddd0001   bot", "stop ↻")
 	for _, l := range text(sim) {
 		if strings.Contains(l, "↻ dddd0001") {
 			t.Errorf("the mark stands before the name: %q", l)
@@ -143,7 +143,7 @@ func TestTheOpenKeysOpenATaskOfTheDaemon(t *testing.T) {
 }
 
 // The line of a daemon opens the task that the daemon names as live, and not
-// the one that started last, with the line folded.
+// the one that started last.
 func TestTheOpenKeysOpenTheLiveTaskOfTheDaemon(t *testing.T) {
 	h := teamHost()
 	h.tasks = `{"tasks":[
@@ -154,10 +154,7 @@ func TestTheOpenKeysOpenTheLiveTaskOfTheDaemon(t *testing.T) {
 	socket := serveHost(t, h)
 	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
 	wait(t, sim, "dddd0001   bot")
-	wait(t, sim, "tttt0001")
 	clickOn(t, sim, "dddd0001   bot")
-	key(sim, tcell.KeyLeft, 0)
-	waitFor(t, "the fold", func() bool { return !strings.Contains(strings.Join(text(sim), "\n"), "tttt0001") })
 	key(sim, tcell.KeyEnter, 0)
 	waitFor(t, "the call", func() bool { return len(s.Calls()) == 1 })
 	if got, want := s.Calls()[0], open(socket, "below", ownBlock, "tttt0001"); !reflect.DeepEqual(got, want) {
@@ -179,9 +176,9 @@ func TestADaemonWithNoTaskOpensNothing(t *testing.T) {
 	}
 }
 
-// The cell of a state is short: the word of a task that runs, nothing for a
-// daemon that runs, whose task's line below says run, the time to the next
-// start of a daemon that waits, and "never" for a schedule with no next time.
+// The cell of a state is short: the word of a task or a daemon that runs, the
+// time to the next start of a daemon that waits, and "never" for a schedule
+// with no next time.
 func TestTheStateCellIsShort(t *testing.T) {
 	at := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	in := func(d time.Duration) time.Time { return at.Add(d) }
@@ -190,9 +187,9 @@ func TestTheStateCellIsShort(t *testing.T) {
 		d    daemon
 		want string
 	}{
-		{daemon{State: "running"}, ""},
-		{daemon{State: "running", Cron: "0 3 1 * *"}, ""},
-		{daemon{State: "running", NextAt: in(time.Minute), LastState: "failed"}, ""},
+		{daemon{State: "running"}, "run"},
+		{daemon{State: "running", Cron: "0 3 1 * *"}, "run"},
+		{daemon{State: "running", NextAt: in(time.Minute), LastState: "failed"}, "run"},
 		{daemon{State: "waiting", NextAt: in(40 * time.Second)}, "40s"},
 		{daemon{State: "waiting", NextAt: in(39*time.Second + time.Millisecond)}, "40s"},
 		{daemon{State: "waiting", NextAt: in(-time.Second)}, "0s"},
@@ -247,8 +244,8 @@ func TestTheScreenShowsWhenADaemonStarts(t *testing.T) {
 	 {"id":"dddd0001","name":"bad","realm":"team","state":"waiting","next_at":"` + next + `","last_state":"failed","last_exit_code":3},
 	 {"id":"dddd0002","name":"calm","realm":"team","state":"waiting","next_at":"` + next + `","cron":"0 3 1 * *"}]}`
 	sim, _ := topScreen(t, serveHost(t, h), 140)
-	wait(t, sim, "dddd0001   bad", "↻ 59m")
-	wait(t, sim, "dddd0002   calm", "◷ 59m")
+	wait(t, sim, "dddd0001   bad", "59m ↻")
+	wait(t, sim, "dddd0002   calm", "59m ◷")
 	wantLook(t, sim, "dddd0001   bad", "59m", red, 0, dim|rev)
 	wantLook(t, sim, "dddd0002   calm", "59m", plain, 0, dim|rev)
 	for _, l := range text(sim) {
@@ -310,15 +307,18 @@ func TestTheDetailOfARealm(t *testing.T) {
 	wait(t, sim, "this line has no state")
 }
 
-// A daemon whose task runs shows its mark alone in STATE, with no dash after it.
-func TestARunningDaemonShowsItsMarkAlone(t *testing.T) {
+// A daemon's mark stands after its state, so that the words of the states
+// line up in the column.
+func TestADaemonsMarkStandsAfterItsState(t *testing.T) {
 	for _, c := range []struct {
 		l    line
 		want string
 	}{
-		{line{mark: "↻", state: "running"}, "↻"},
-		{line{mark: "◷", state: "running"}, "◷"},
-		{line{mark: "◷", state: "waiting", stateText: "13d"}, "◷ 13d"},
+		{line{mark: "↻", state: "running", stateText: "run"}, "run ↻"},
+		{line{mark: "◷", state: "running", stateText: "run"}, "run ◷"},
+		{line{mark: "◷", state: "waiting", stateText: "13d"}, "13d ◷"},
+		{line{mark: "◷", state: "waiting", stateText: "never"}, "never ◷"},
+		{line{mark: "↻", state: "stopped", stateText: "stop"}, "stop ↻"},
 		{line{state: "running", stateText: "run"}, "run"},
 		{line{}, "-"},
 	} {

@@ -29,9 +29,10 @@ The colors are those of the terminal's theme; NO_COLOR turns them off.
 STATE is short: run, stop, exit, fail, lost, or the first 4 letters of
 another state. For a daemon that waits it is the time to its next start, as
 45s, 12m, 3h or 13d, in the color of a failure after a run that failed, and
-never when it has no next time. A daemon's state has a mark before it: ↻ for a
-daemon and ◷ for a daemon with a schedule, alone while its task runs. The key i
-gives them in words.
+never when it has no next time. A daemon's state has a mark after it: ↻ for a
+daemon and ◷ for a daemon with a schedule, as run ↻ or 12d ◷. A daemon whose
+task runs has one line, with the use of that task, and the tasks that the task
+ran stand below it. The key i gives the state of a daemon in words.
 MODEL names the model of a line's calls, or counts the models when there
 are more than one.
 TOTAL, under the head, sums every line, hidden ones too, and stays in sight.
@@ -72,7 +73,8 @@ Keys:
   p                    open the output of the selected task
   u                    open the usage of the selected realm, task or TOTAL
   i                    say the state of the selected line in the line of status
-  /                    filter the tree by a part of an id, a name or a label
+  /                    filter the tree by a part of an id, a name or a label, and a
+                       daemon whose task runs by the id of that task
   e                    show or hide the tasks that ended
   Esc                  clear the filter
   q, Ctrl-C            quit

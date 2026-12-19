@@ -361,14 +361,13 @@ func stateCell(state string) string {
 	return state
 }
 
-// cell is the text of the cell of the state of the daemon: nothing while it
-// runs, since its mark stands in the cell and the line of its task below says
-// run, and while it waits the time to its next start at the time at, or "never"
-// when it has none. The time is the only text of a wait, so a time in the cell
-// always means that the daemon waits.
+// cell is the text of the cell of the state of the daemon: "run" while its
+// task runs, and while it waits the time to its next start at the time at, or
+// "never" when it has none. The time is the only text of a wait, so a time in
+// the cell always means that the daemon waits.
 func (d daemon) cell(at time.Time) string {
 	if d.State == "running" {
-		return ""
+		return "run"
 	}
 	if d.State != "waiting" {
 		return stateCell(d.State)

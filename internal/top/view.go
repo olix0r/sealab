@@ -319,7 +319,7 @@ func (v *view) update(snap *snapshot, err error) {
 		rate(t.ID, t.CPUUsec)
 	}
 	v.cpuBefore = next
-	v.all = snap.lines(cpu)
+	v.all = snap.treeLines(cpu)
 	if v.realmID != "" {
 		if scoped, ok := scopedTo(v.all, v.realmID); ok {
 			v.all, v.gone = scoped, false
@@ -503,7 +503,7 @@ func lineAt(row, n int) int {
 	return row - 2
 }
 
-// filtered returns the lines whose id, name, label, state or kind word holds text, with
+// filtered returns the lines whose id, name, label, state, kind word or running task holds text, with
 // the lines above each of them, and the lines of the removed paths and of
 // the total. An empty text keeps every line.
 func filtered(all []line, text string) []line {
@@ -517,7 +517,7 @@ func filtered(all []line, text string) []line {
 		for len(above) > 0 && all[above[len(above)-1]].depth >= l.depth {
 			above = above[:len(above)-1]
 		}
-		if l.kind == removedLine || l.kind == totalLine || l.kind == topLine || strings.Contains(strings.ToLower(l.id+" "+l.name+" "+l.label+" "+l.state+" "+l.kindWord()), text) {
+		if l.kind == removedLine || l.kind == totalLine || l.kind == topLine || strings.Contains(strings.ToLower(l.id+" "+l.name+" "+l.label+" "+l.state+" "+l.kindWord()+" "+l.task), text) {
 			keep[i] = true
 			for _, a := range above {
 				keep[a] = true
@@ -649,10 +649,10 @@ func withoutFolded(all []line, folded map[string]bool) ([]line, map[string]int) 
 	return out, hidden
 }
 
-// foldedSums returns the calls of a line: its own, and for a folded task
-// those of the tasks below it, which its fold hides.
+// foldedSums returns the calls of a line: its own, and for a folded task or
+// a daemon with a running task those of the tasks below it, which its fold hides.
 func (v *view) foldedSums(l line) sums {
-	if l.kind != taskLine || !v.folded[l.key] || v.filterOn != "" {
+	if l.kind != taskLine && l.task == "" || !v.folded[l.key] || v.filterOn != "" {
 		return l.sums
 	}
 	s := l.sums
@@ -750,7 +750,7 @@ func (v *view) fact() (string, bool) {
 const (
 	maxTreeName = 48
 	maxModel    = 24
-	// maxTreeState holds a daemon's mark and its state, as "◷ never" and "↻ 100d".
+	// maxTreeState holds a daemon's state and its mark, as "never ◷" and "100d ↻".
 	maxTreeState = 8
 	maxTitle     = 32
 )
@@ -934,15 +934,12 @@ func dash(s string) string {
 	return s
 }
 
-// stateOf is the text of the cell of the state of l: a daemon's mark before
-// the state, so that the names of all lines keep their place, and the mark
-// alone for a daemon whose task runs.
+// stateOf is the text of the cell of the state of l: a daemon's mark after
+// its state, so that the words of the states line up in the column.
 func stateOf(l line) string {
+	s := dash(cmp.Or(l.stateText, l.state))
 	if l.mark != "" {
-		if l.stateText == "" {
-			return l.mark
-		}
-		return l.mark + " " + l.stateText
+		return s + " " + l.mark
 	}
-	return dash(cmp.Or(l.stateText, l.state))
+	return s
 }

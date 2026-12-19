@@ -116,13 +116,16 @@ type line struct {
 	// that failed.
 	failed bool
 	// stateText is the text of the cell of the state of a task or a daemon:
-	// at most 6 cells, before which stands the mark of a daemon. It is empty
+	// at most 6 cells, after which stands the mark of a daemon. It is empty
 	// for a line of another kind.
 	stateText string
 	// opens is the line of the task that the keys of a daemon's line open,
 	// or nil when the daemon has no task in the list.
 	opens *line
-	// mark is the cell before the state of a daemon's line, and empty for a
+	// task is the id of the running task of a daemon's line, whose use the
+	// line shows, or empty: the task has no line of its own.
+	task string
+	// mark is the cell after the state of a daemon's line, and empty for a
 	// line of another kind.
 	mark string
 	// detail is the line that the key i shows for the line, in words.
@@ -184,6 +187,18 @@ const (
 // the task's. So in a task, no line of the lists has a path or calls, and
 // the first line is the task itself, at "/".
 func (s *snapshot) lines(cpu map[string]float64) []line {
+	return s.build(cpu, false)
+}
+
+// treeLines returns the lines of the tree of top. It differs from lines in one
+// way: the running task of a daemon has no line of its own, and the line of the
+// daemon holds its use. The lookups by task id read lines, which keeps that
+// line.
+func (s *snapshot) treeLines(cpu map[string]float64) []line {
+	return s.build(cpu, true)
+}
+
+func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 	// The path of a realm is the ids from the root, and its name is the
 	// names from the root, so the two agree part by part.
 	root := &node{}
@@ -321,6 +336,8 @@ func (s *snapshot) lines(cpu map[string]float64) []line {
 	var out []line
 	// opens is the key of the task that each daemon's line opens.
 	opens := map[string]string{}
+	// live is the line of the running task that each daemon's line holds.
+	live := map[string]line{}
 	var walkTasks func(tasks []*leaf, depth int)
 	walkTasks = func(tasks []*leaf, depth int) {
 		// The tasks that spent the most tokens come first, the whole input
@@ -333,11 +350,28 @@ func (s *snapshot) lines(cpu map[string]float64) []line {
 		})
 		for _, l := range tasks {
 			if l.daemon {
-				out = append(out, line{kind: daemonLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: l.of.cell(s.at), detail: l.of.detail(s.at), mark: markOf(l.of), failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)})
-				if t := opened(l, taskOf); t != "" {
+				d := line{kind: daemonLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: l.of.cell(s.at), detail: l.of.detail(s.at), mark: markOf(l.of), failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)}
+				below := l.below
+				if run := liveTask(l); merge && run != nil {
+					// The running task shares the daemon's line: its use
+					// stands there, and the tasks that it ran stand below
+					// the line with the tasks of the daemon that ended.
+					d.task, d.sums, d.use = run.id, run.sums, useLeaf(run)
+					d.sums.add(l.sums)
+					d.detail += ", task " + run.id
+					below = nil
+					for _, b := range l.below {
+						if b != run {
+							below = append(below, b)
+						}
+					}
+					below = append(below, run.below...)
+					live["daemon "+l.id] = line{kind: taskLine, name: run.id, label: run.label, state: run.state, stateText: stateCell(run.state), path: run.path, trace: run.trace, key: "task " + run.id, sums: run.sums, use: useLeaf(run)}
+				} else if t := opened(l, taskOf); t != "" {
 					opens["daemon "+l.id] = "task " + t
 				}
-				walkTasks(l.below, depth+1)
+				out = append(out, d)
+				walkTasks(below, depth+1)
 				continue
 			}
 			out = append(out, line{kind: taskLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: stateCell(l.state), path: l.path, trace: l.trace, key: "task " + l.id, sums: l.sums, use: useLeaf(l)})
@@ -362,18 +396,24 @@ func (s *snapshot) lines(cpu map[string]float64) []line {
 			totalUse.add(l.use)
 		}
 	}
-	for i := range out {
-		out[i].counted, out[i].noPath = true, noPathKnown
+	scope := func(l *line) {
+		l.counted, l.noPath = true, noPathKnown
 		if s.self != "" {
-			out[i].path, out[i].counted, out[i].noPath = "", false, noPathInTask
+			l.path, l.counted, l.noPath = "", false, noPathInTask
 		}
+	}
+	for i := range out {
+		scope(&out[i])
 	}
 	byKey := map[string]int{}
 	for i, l := range out {
 		byKey[l.key] = i
 	}
 	for i := range out {
-		if j, ok := byKey[opens[out[i].key]]; ok {
+		if t, ok := live[out[i].key]; ok {
+			scope(&t)
+			out[i].opens = &t
+		} else if j, ok := byKey[opens[out[i].key]]; ok {
 			t := out[j]
 			out[i].opens = &t
 		}
@@ -401,6 +441,17 @@ func markOf(d daemon) string {
 		return "◷"
 	}
 	return "↻"
+}
+
+// liveTask returns the task of the daemon d that the daemon names as live, or
+// nil when the daemon names none or the list does not hold it.
+func liveTask(d *leaf) *leaf {
+	for _, b := range d.below {
+		if d.of.State == "running" && b.id == d.of.Task {
+			return b
+		}
+	}
+	return nil
 }
 
 // opened returns the id of the task that the keys of the daemon d's line
