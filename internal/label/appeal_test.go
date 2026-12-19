@@ -10,14 +10,19 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
-	"sealab/internal/bsky"
+	"sealab/internal/host"
+	"sealab/internal/service"
 )
 
 const (
@@ -28,86 +33,130 @@ const (
 
 var bothMethods = []string{appealMethod, reportMethod}
 
-// directory is a stand-in for the directory of the accounts. It holds the key
-// of each account, and counts each request.
-type directory struct {
+// keysName is the name of the service that gives the keys.
+const keysName = "bsky.read"
+
+// keyService is a stand-in for the service that gives the key of an account,
+// on a real socket below services, a directory of the host's services. It
+// records each request as it came.
+type keyService struct {
+	t        *testing.T
+	services string
+	ln       net.Listener
+	srv      *http.Server
+
 	mu   sync.Mutex
-	docs map[string]any
+	keys map[string]string
 	hits []string
-	// answer, when it is set, answers in the place of docs.
+	// answer, when it is set, answers in the place of keys.
 	answer http.HandlerFunc
-	origin *url.URL
 }
 
-func newDirectory(t *testing.T) *directory {
+// servicesDir makes a directory for services that is short enough for a
+// socket below it to bind.
+func servicesDir(t *testing.T) string {
 	t.Helper()
-	d := &directory{docs: map[string]any{}}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		d.mu.Lock()
-		d.hits = append(d.hits, r.Method+" "+r.RequestURI)
-		doc, ok := d.docs[strings.TrimPrefix(r.URL.Path, "/")]
-		answer := d.answer
-		d.mu.Unlock()
-		switch {
-		case answer != nil:
-			answer(w, r)
-		case !ok:
-			http.Error(w, "their-text", http.StatusNotFound)
-		default:
-			w.Header().Set("Content-Type", "application/did+ld+json")
-			json.NewEncoder(w).Encode(doc)
-		}
-	}))
-	t.Cleanup(srv.Close)
-	var err error
-	if d.origin, err = bsky.ParseOrigin(srv.URL); err != nil {
+	dir, err := os.MkdirTemp("", "lk")
+	if err != nil {
 		t.Fatal(err)
 	}
-	return d
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
 }
 
-func (d *directory) set(did string, doc any) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.docs[did] = doc
+func newKeyService(t *testing.T) *keyService {
+	t.Helper()
+	k := &keyService{t: t, services: servicesDir(t), keys: map[string]string{}}
+	k.start()
+	return k
 }
 
-func (d *directory) answerWith(h http.HandlerFunc) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.answer = h
+func (k *keyService) socket() string { return host.SocketPath(k.services, keysName) }
+
+func (k *keyService) start() {
+	k.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(k.socket()), 0o700); err != nil {
+		k.t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", k.socket())
+	if err != nil {
+		k.t.Fatal(err)
+	}
+	k.ln, k.srv = ln, &http.Server{Handler: http.HandlerFunc(k.serve)}
+	go k.srv.Serve(ln)
+	k.t.Cleanup(k.stop)
 }
 
-func (d *directory) seen() []string {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return slices.Clone(d.hits)
+// stop removes the socket. It closes the listener itself: a server that has
+// not yet begun to serve does not know its listener, and would leave it open.
+func (k *keyService) stop() {
+	k.ln.Close()
+	k.srv.Close()
 }
 
-func methodOf(id, typ, key string) obj {
-	return obj{"id": id, "type": typ, "controller": subjectA, "publicKeyMultibase": key}
+func (k *keyService) serve(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	var in struct{ DID string }
+	json.Unmarshal(body, &in)
+	k.mu.Lock()
+	k.hits = append(k.hits, fmt.Sprintf("%s %s %s=%q %s", r.Method, r.RequestURI, service.ScopeHeader, r.Header.Values(service.ScopeHeader), body))
+	key, ok := k.keys[in.DID]
+	answer := k.answer
+	k.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	switch {
+	case answer != nil:
+		answer(w, r)
+	case !ok:
+		service.WriteError(w, service.Errorf(service.NotFound, "their-text"))
+	default:
+		json.NewEncoder(w).Encode(obj{"key": key})
+	}
 }
 
-func docOf(did string, methods ...any) obj {
-	return obj{"@context": []string{"https://www.w3.org/ns/did/v1"}, "id": did, "alsoKnownAs": []string{"at://a.example"}, "verificationMethod": methods}
+func (k *keyService) set(did, key string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.keys[did] = key
+}
+
+func (k *keyService) answerWith(h http.HandlerFunc) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.answer = h
+}
+
+func (k *keyService) seen() []string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return slices.Clone(k.hits)
+}
+
+// asks is the one request that a lookup of did makes.
+func asks(did string) string {
+	return `POST /bsky.read/SigningKey Sealab-Realm=["/"] {"did":"` + did + `"}`
 }
 
 // appealRig is a service that takes appeals, with a label of each value on
 // subjectA, whose key is key, and one label on subjectB.
 type appealRig struct {
 	*rig
-	p   *pub
-	dir *directory
-	key signer
+	p    *pub
+	keys *keyService
+	key  signer
 }
 
 func newAppealRig(t *testing.T, mod ...func(*Config)) *appealRig {
 	t.Helper()
-	d := newDirectory(t)
-	r := newRig(t, append([]func(*Config){func(c *Config) { c.Directory = d.origin }}, mod...)...)
-	a := &appealRig{rig: r, dir: d, key: newK256(t)}
+	k := newKeyService(t)
+	services, err := host.DirAt(k.services)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRig(t, append([]func(*Config){func(c *Config) { c.KeyService, c.Services = keysName, services }}, mod...)...)
+	a := &appealRig{rig: r, keys: k, key: newK256(t)}
 	a.p = r.serve()
-	d.set(subjectA, docOf(subjectA, methodOf(subjectA+"#atproto", "Multikey", a.key.multikey)))
+	k.set(subjectA, a.key.multikey)
 	r.change("Apply", subjectA, "spam")
 	r.change("Apply", subjectB, "spam")
 	r.change("Apply", subjectA, "other")
@@ -214,7 +263,7 @@ func TestAnAppealRemovesEachValueAndExcludesTheAccountWithBothMethodsAndBothCurv
 			t.Run(method+" "+name, func(t *testing.T) {
 				a := newAppealRig(t)
 				a.key = newKey(t)
-				a.dir.set(subjectA, docOf(subjectA, methodOf(subjectA+"#atproto", "Multikey", a.key.multikey)))
+				a.keys.set(subjectA, a.key.multikey)
 				a.clock.add(time.Minute)
 				a.approved("the appeal", a.appeal(method))
 				if got := a.list(""); !slices.Equal(got, []string{subjectB + " spam"}) {
@@ -233,8 +282,8 @@ func TestAnAppealRemovesEachValueAndExcludesTheAccountWithBothMethodsAndBothCurv
 				if !a.change("Apply", subjectB, "other") {
 					t.Error("another account is excluded")
 				}
-				if got := a.dir.seen(); !slices.Equal(got, []string{"GET /" + subjectA}) {
-					t.Errorf("the requests to the directory: %v", got)
+				if got := a.keys.seen(); !slices.Equal(got, []string{asks(subjectA)}) {
+					t.Errorf("the requests to the service of the keys: %v", got)
 				}
 				// The exclusion survives a stop without a warning.
 				a.crash()
@@ -255,8 +304,8 @@ func TestASecondAppealSucceedsAndWritesNothingToTheLog(t *testing.T) {
 		if a.newest() != n || a.exclusions() != x {
 			t.Errorf("a second appeal: %d entries and %d exclusions, before %d and %d", a.newest(), a.exclusions(), n, x)
 		}
-		if len(a.dir.seen()) != 3 {
-			t.Errorf("%d lookups for 3 appeals; no key is kept", len(a.dir.seen()))
+		if len(a.keys.seen()) != 3 {
+			t.Errorf("%d lookups for 3 appeals; no key is kept", len(a.keys.seen()))
 		}
 	}
 }
@@ -458,7 +507,7 @@ func TestABadTokenIsRefusedBeforeAnyLookup(t *testing.T) {
 		}
 	}
 	a.unchanged("the bad headers")
-	if got := a.dir.seen(); len(got) != 0 {
+	if got := a.keys.seen(); len(got) != 0 {
 		t.Errorf("the bad tokens made %d lookups: %v", len(got), got)
 	}
 }
@@ -518,17 +567,17 @@ func TestABodyThatIsNoSelfAppealIsRefusedBeforeAnyLookup(t *testing.T) {
 			t.Errorf("reasonType: %s", got.text)
 		}
 	}
-	if got := a.dir.seen(); len(got) != 0 {
+	if got := a.keys.seen(); len(got) != 0 {
 		t.Errorf("%d lookups: %v", len(got), got)
 	}
 }
 
 // An account with no label and no exclusion makes the service look up nothing,
-// so a stranger cannot make it ask the directory for any DID.
+// so a stranger cannot make it ask for the key of any DID.
 func TestAnAccountWithNoLabelMakesNoLookup(t *testing.T) {
 	a := newAppealRig(t)
 	key := newK256(t)
-	a.dir.set(subjectC, docOf(subjectC, methodOf("#atproto", "Multikey", key.multikey)))
+	a.keys.set(subjectC, key.multikey)
 	for _, method := range bothMethods {
 		got := a.p.call("POST", method, key.tokenOf(jwtHeader, with(a.claims(method), obj{"iss": subjectC})), jsonText(bodyOf(method, subjectC)))
 		a.refused("no label", got, 403, "NotAppealable")
@@ -539,7 +588,7 @@ func TestAnAccountWithNoLabelMakesNoLookup(t *testing.T) {
 	if got.status != 403 || a.exclusions() != 0 {
 		t.Errorf("a label that is gone: %d %s", got.status, got.text)
 	}
-	if hits := a.dir.seen(); len(hits) != 0 {
+	if hits := a.keys.seen(); len(hits) != 0 {
 		t.Errorf("lookups: %v", hits)
 	}
 }
@@ -547,20 +596,23 @@ func TestAnAccountWithNoLabelMakesNoLookup(t *testing.T) {
 func TestASignatureOfAnotherKeyIsRefused(t *testing.T) {
 	a := newAppealRig(t)
 	k256, p256 := newK256(t), newP256(t)
-	ok := func(key signer) any { return methodOf(subjectA+"#atproto", "Multikey", key.multikey) }
-	good := docOf(subjectA, ok(a.key))
+	good := a.key.multikey
 	for _, method := range bothMethods {
 		body := jsonText(bodyOf(method, subjectA))
-		send := func(what, token string, doc any) {
+		send := func(what, token, key string) {
 			t.Helper()
-			a.dir.set(subjectA, doc)
-			a.refused(what, a.p.call("POST", method, token, body), 401, "BadJwtSignature")
+			a.keys.set(subjectA, key)
+			got := a.p.call("POST", method, token, body)
+			a.refused(what, got, 401, "BadJwtSignature")
+			if strings.Contains(got.text, "MARK") {
+				t.Errorf("%s: %s", what, got.text)
+			}
 		}
 		token := a.token(method)
 		parts := strings.Split(token, ".")
 		send("another key signs", k256.tokenOf(jwtHeader, a.claims(method)), good)
 		// subjectB signs, with its own key, a token that names subjectA.
-		a.dir.set(subjectB, docOf(subjectB, methodOf(subjectB+"#atproto", "Multikey", k256.multikey)))
+		a.keys.set(subjectB, k256.multikey)
 		send("the key of another account signs", k256.tokenOf(jwtHeader, a.claims(method)), good)
 		send("the claims are not those that were signed", parts[0]+"."+b64([]byte(jsonText(with(a.claims(method), obj{"jti": "other"}))))+"."+parts[2], good)
 		send("the header is not the one that was signed", b64([]byte(`{"alg":"ES256K"}`))+"."+parts[1]+"."+parts[2], good)
@@ -568,37 +620,31 @@ func TestASignatureOfAnotherKeyIsRefused(t *testing.T) {
 		send("zeros", parts[0]+"."+parts[1]+"."+b64(make([]byte, 64)), good)
 		send("a long signature", parts[0]+"."+parts[1]+"."+b64(append(a.key.sign([]byte(parts[0]+"."+parts[1])), 0)), good)
 		send("the alg of the other curve", a.key.tokenOf(obj{"alg": "ES256"}, a.claims(method)), good)
-		send("the key of the other curve", token, docOf(subjectA, ok(p256)))
-		send("P-256 signs and the alg says secp256k1", p256.tokenOf(jwtHeader, a.claims(method)), docOf(subjectA, ok(p256)))
+		send("the key of the other curve", token, p256.multikey)
+		send("P-256 signs and the alg says secp256k1", p256.tokenOf(jwtHeader, a.claims(method)), p256.multikey)
 		// A key that the account had before.
-		send("a rotated key", token, docOf(subjectA, ok(k256)))
-		for what, methods := range map[string][]any{
-			"the key of labels alone":                {methodOf(subjectA+"#atproto_label", "Multikey", a.key.multikey)},
-			"the key of labels beside another":       {methodOf(subjectA+"#atproto_label", "Multikey", a.key.multikey), ok(k256)},
-			"the key of another document":            {methodOf(subjectB+"#atproto", "Multikey", a.key.multikey)},
-			"a name with no mark":                    {methodOf("atproto", "Multikey", a.key.multikey)},
-			"another type":                           {methodOf("#atproto", "EcdsaSecp256k1VerificationKey2019", a.key.multikey)},
-			"no type":                                {obj{"id": "#atproto", "publicKeyMultibase": a.key.multikey}},
-			"no key":                                 {obj{"id": "#atproto", "type": "Multikey"}},
-			"a key of no form":                       {methodOf("#atproto", "Multikey", "zMARK")},
-			"odd entries":                            {nil, 5, "x", []any{}, obj{"id": 5}},
-			"no entries":                             {},
-			"a good entry after one of another type": {methodOf("#atproto", "X", a.key.multikey), ok(a.key)},
-			"a second entry of the same name":        {ok(k256), ok(a.key)},
-		} {
-			send(what, token, docOf(subjectA, methods...))
-		}
-		send("no list of keys", token, obj{"id": subjectA})
-		send("a list of no form", token, obj{"id": subjectA, "verificationMethod": obj{"id": "#atproto"}})
+		send("a rotated key", token, k256.multikey)
+		// The service does not trust the form of the key that it gets.
+		send("an empty key", token, "")
+		send("a key of no form", token, "zMARK")
+		send("a key in another base", token, "f"+good[1:])
+		send("a key of another kind", token, multikeyOf(0xed, 0x01, make([]byte, 32)))
+		send("a key with more", token, good+"1")
 	}
-	// Both names of the entry serve, beside others.
-	a.dir.set(subjectA, docOf(subjectA, methodOf(subjectA+"#atproto_label", "Multikey", k256.multikey), methodOf("#atproto", "Multikey", a.key.multikey)))
-	a.approved("the short name", a.appeal(appealMethod))
+	// An account that the service of the keys does not find has no key.
+	a.keys.answerWith(func(w http.ResponseWriter, r *http.Request) {
+		service.WriteError(w, service.Errorf(service.NotFound, "their-text"))
+	})
+	got := a.appeal(appealMethod)
+	a.refused("not_found", got, 401, "BadJwtSignature")
+	if strings.Contains(got.text, "their-text") {
+		t.Errorf("not_found: %s", got.text)
+	}
 }
 
-func TestADirectoryThatGivesNoDocumentIsA502AndNothingChanges(t *testing.T) {
+func TestAServiceOfTheKeysThatGivesNoAnswerOfItsFormIsA502AndNothingChanges(t *testing.T) {
 	a := newAppealRig(t, func(c *Config) { c.LookupTimeout = 300 * time.Millisecond })
-	good := jsonText(docOf(subjectA, methodOf(subjectA+"#atproto", "Multikey", a.key.multikey)))
+	good := `{"key":"` + a.key.multikey + `"}`
 	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("the service followed a redirect")
 		io.WriteString(w, good)
@@ -607,22 +653,35 @@ func TestADirectoryThatGivesNoDocumentIsA502AndNothingChanges(t *testing.T) {
 	text := func(status int, body string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status); io.WriteString(w, body) }
 	}
+	redirect := func(status int, to string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, to, status) }
+	}
 	for what, h := range map[string]http.HandlerFunc{
-		"404":                                text(404, `{"message":"their-text"}`),
-		"410":                                text(410, good),
-		"500":                                text(500, good),
-		"201":                                text(201, good),
-		"a redirect":                         func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, elsewhere.URL+r.URL.Path, 302) },
-		"a redirect to itself":               func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/did:plc:x", 307) },
-		"no JSON":                            text(200, "their-text"),
-		"null":                               text(200, "null"),
-		"a list":                             text(200, "["+good+"]"),
-		"two documents":                      text(200, good+good),
-		"the document of another account":    text(200, strings.Replace(good, `"id":"`+subjectA+`"`, `"id":"`+subjectB+`"`, 1)),
-		"no id":                              text(200, strings.Replace(good, `"id":"`+subjectA+`"`, `"ID":"`+subjectA+`"`, 1)),
-		"a big document":                     text(200, good[:len(good)-1]+`,"pad":"`+strings.Repeat("a", maxDocument)+`"}`),
-		"a big document that is white space": text(200, good+strings.Repeat(" ", maxDocument+1-len(good))),
-		"a big document that does not end": func(w http.ResponseWriter, r *http.Request) {
+		"unavailable":                       text(503, `{"code":"unavailable","message":"their-text"}`),
+		"internal":                          text(500, `{"code":"internal","message":"their-text"}`),
+		"invalid_argument":                  text(400, `{"code":"invalid_argument","message":"their-text"}`),
+		"500 with a key":                    text(500, good),
+		"201 with a key":                    text(201, good),
+		"not_found with another status":     text(500, `{"code":"not_found","message":"their-text"}`),
+		"404 of another code":               text(404, `{"code":"unavailable","message":"their-text"}`),
+		"404 that is no error of a service": text(404, "404 page not found"),
+		"404 with a code of another name":   text(404, `{"Code":"not_found"}`),
+		"404 with a key":                    text(404, good),
+		"a redirect":                        redirect(302, elsewhere.URL),
+		"a redirect that keeps the method":  redirect(307, elsewhere.URL),
+		"a redirect to itself":              redirect(307, "/bsky.read/SigningKey"),
+		"no body":                           text(200, ""),
+		"no JSON":                           text(200, "their-text"),
+		"null":                              text(200, "null"),
+		"a list":                            text(200, "["+good+"]"),
+		"two answers":                       text(200, good+good),
+		"no key":                            text(200, `{}`),
+		"a null key":                        text(200, `{"key":null}`),
+		"a key that is a number":            text(200, `{"key":5}`),
+		"a key that is a list":              text(200, `{"key":["`+a.key.multikey+`"]}`),
+		"a key of another name":             text(200, `{"Key":"`+a.key.multikey+`"}`),
+		"a big answer":                      text(200, good+strings.Repeat(" ", 4<<10+1-len(good))),
+		"a big answer that does not end": func(w http.ResponseWriter, r *http.Request) {
 			for r.Context().Err() == nil {
 				if _, err := io.WriteString(w, strings.Repeat(" ", 4096)); err != nil {
 					return
@@ -630,7 +689,7 @@ func TestADirectoryThatGivesNoDocumentIsA502AndNothingChanges(t *testing.T) {
 			}
 		},
 		"a big head": func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("X-Pad", strings.Repeat("a", 2*maxDocument))
+			w.Header().Set("X-Pad", strings.Repeat("a", 64<<10))
 			io.WriteString(w, good)
 		},
 		"no answer": func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
@@ -641,48 +700,192 @@ func TestADirectoryThatGivesNoDocumentIsA502AndNothingChanges(t *testing.T) {
 		},
 		"a connection that ends": func(w http.ResponseWriter, r *http.Request) { panic(http.ErrAbortHandler) },
 	} {
-		a.dir.answerWith(h)
-		start := time.Now()
+		a.keys.answerWith(h)
+		n, start := len(a.keys.seen()), time.Now()
 		got := a.appeal(appealMethod)
 		a.refused(what, got, 502, "UpstreamFailure")
-		if strings.Contains(got.text, "their-text") || strings.Contains(got.text, "did:plc:") || strings.Contains(got.text, "127.0.0.1") {
-			t.Errorf("%s: %s", what, got.text)
+		for _, bad := range []string{"their-text", "did:plc:", a.keys.services, keysName, "unavailable"} {
+			if strings.Contains(got.text, bad) {
+				t.Errorf("%s: the answer holds %q: %s", what, bad, got.text)
+			}
 		}
 		if d := time.Since(start); d > 5*time.Second {
 			t.Errorf("%s took %v", what, d)
 		}
+		if made := len(a.keys.seen()) - n; made != 1 {
+			t.Errorf("%s: %d requests, want 1", what, made)
+		}
 	}
-	// The next appeal finds each place of a lookup free.
-	a.dir.answerWith(nil)
+	// The next appeal finds each place of a lookup free, and reads an answer
+	// of the most bytes.
+	a.keys.answerWith(text(200, good+strings.Repeat(" ", 4<<10-len(good))))
 	a.approved("the appeal after the failures", a.appeal(appealMethod))
 }
 
-func TestADocumentOfTheMostBytesIsRead(t *testing.T) {
+// The service of the keys can be down at the start, go and come back: each
+// appeal finds it as it is then, and the labeler starts once.
+func TestTheServiceOfTheKeysMayBeDownAndComeBack(t *testing.T) {
 	a := newAppealRig(t)
-	good := jsonText(docOf(subjectA, methodOf(subjectA+"#atproto", "Multikey", a.key.multikey)))
-	a.dir.answerWith(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, good+strings.Repeat(" ", maxDocument-len(good)))
+	k := a.keys
+	k.stop()
+	if err := os.RemoveAll(k.services); err != nil {
+		t.Fatal(err)
+	}
+	a.crash()
+	a.p = a.serve()
+	down := func(what string) {
+		t.Helper()
+		start := time.Now()
+		a.refused(what, a.appeal(appealMethod), 502, "UpstreamFailure")
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("%s: the appeal waited %v", what, d)
+		}
+	}
+	down("no directory of services")
+	if err := os.MkdirAll(filepath.Dir(k.socket()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	down("a service with no socket")
+	k.answerWith(func(w http.ResponseWriter, r *http.Request) {
+		service.WriteError(w, service.Errorf(service.Unavailable, "their-text"))
 	})
+	k.start()
+	down("a service that is up and cannot answer")
+	k.stop()
+	// A program that is killed leaves its socket behind.
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: k.socket()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.SetUnlinkOnClose(false)
+	ln.Close()
+	down("a socket that nobody serves")
+	if err := os.Remove(k.socket()); err != nil {
+		t.Fatal(err)
+	}
+	k.answerWith(nil)
+	k.start()
+	a.approved("the service is back", a.appeal(appealMethod))
+}
+
+// A program that owns the directory of the service of the keys can put
+// anything at the path of its socket. The labeler then connects to nothing.
+func TestWhatIsNoSocketInPlaceOfTheServiceOfTheKeysIsA502(t *testing.T) {
+	a := newAppealRig(t)
+	k := a.keys
+	k.stop()
+	dir := filepath.Dir(k.socket())
+	// The decoy is a service that gives the right key, at another path.
+	decoy := newKeyService(t)
+	decoy.set(subjectA, a.key.multikey)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for what, put := range map[string]func(){
+		"a link to a socket":            func() { must(os.Symlink(decoy.socket(), k.socket())) },
+		"a link to nothing":             func() { must(os.Symlink("/nowhere", k.socket())) },
+		"a file":                        func() { must(os.WriteFile(k.socket(), []byte("x"), 0o600)) },
+		"a directory":                   func() { must(os.Mkdir(k.socket(), 0o700)) },
+		"a FIFO":                        func() { must(syscall.Mkfifo(k.socket(), 0o600)) },
+		"a link in place of its parent": func() { must(os.RemoveAll(dir)); must(os.Symlink(filepath.Dir(decoy.socket()), dir)) },
+		"a file in place of its parent": func() { must(os.RemoveAll(dir)); must(os.WriteFile(dir, nil, 0o600)) },
+	} {
+		must(os.RemoveAll(dir))
+		must(os.Mkdir(dir, 0o700))
+		put()
+		start := time.Now()
+		a.refused(what, a.appeal(appealMethod), 502, "UpstreamFailure")
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("%s: the appeal waited %v", what, d)
+		}
+	}
+	if got := decoy.seen(); len(got) != 0 {
+		t.Errorf("the labeler followed a link: %v", got)
+	}
+}
+
+// A socket that takes a connection and never reads it holds an appeal no
+// longer than the bound, and 4 of them hold the appeals of others no longer.
+func TestASocketThatHangsIsA502InTime(t *testing.T) {
+	a := newAppealRig(t, func(c *Config) { c.LookupTimeout = 300 * time.Millisecond })
+	a.keys.stop()
+	ln, err := net.Listen("unix", a.keys.socket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	start := time.Now()
+	a.refused("a socket that nobody reads", a.appeal(appealMethod), 502, "UpstreamFailure")
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("the appeal took %v", d)
+	}
+}
+
+// The labeler makes its connections to the one socket: not to a service
+// beside it, and not to a proxy of the environment.
+func TestALookupTakesNoProxyAndReachesNoOtherService(t *testing.T) {
+	proxy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.Close()
+	var dials atomic.Int32
+	count := func(ln net.Listener) {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			dials.Add(1)
+			c.Close()
+		}
+	}
+	go count(proxy)
+	for _, v := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "ALL_PROXY"} {
+		t.Setenv(v, "http://"+proxy.Addr().String())
+	}
+	a := newAppealRig(t)
+	for _, name := range []string{"bsky.account", "label", "bsky"} {
+		path := host.SocketPath(a.keys.services, name)
+		if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		ln, err := net.Listen("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		go count(ln)
+	}
 	a.approved("the appeal", a.appeal(appealMethod))
+	if n := dials.Load(); n != 0 {
+		t.Errorf("%d connections to another service or to a proxy", n)
+	}
+	if tr := a.l.keys.Transport.(*http.Transport); tr.Proxy != nil || !tr.DisableKeepAlives {
+		t.Error("the client takes a proxy from the environment, or keeps a connection")
+	}
 }
 
 func TestOneLookupAboveTheBoundIsA503AndMakesNoRequest(t *testing.T) {
 	a := newAppealRig(t)
 	release := make(chan struct{})
-	doc := jsonText(docOf(subjectA, methodOf(subjectA+"#atproto", "Multikey", a.key.multikey)))
-	a.dir.answerWith(func(w http.ResponseWriter, r *http.Request) { <-release; io.WriteString(w, doc) })
+	key := jsonText(obj{"key": a.key.multikey})
+	a.keys.answerWith(func(w http.ResponseWriter, r *http.Request) { <-release; io.WriteString(w, key) })
 	done := make(chan reply, maxLookups)
 	for range maxLookups {
 		go func() { done <- a.appeal(appealMethod) }()
 	}
-	for i := 0; len(a.dir.seen()) < maxLookups; i++ {
+	for i := 0; len(a.keys.seen()) < maxLookups; i++ {
 		if i > 500 {
-			t.Fatalf("%d lookups at once, want %d", len(a.dir.seen()), maxLookups)
+			t.Fatalf("%d lookups at once, want %d", len(a.keys.seen()), maxLookups)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	a.refused("one more", a.appeal(reportMethod), 503, "ServiceUnavailable")
-	if n := len(a.dir.seen()); n != maxLookups {
+	if n := len(a.keys.seen()); n != maxLookups {
 		t.Errorf("%d lookups, want %d", n, maxLookups)
 	}
 	close(release)
@@ -700,7 +903,7 @@ func TestABodyIsBoundedInSize(t *testing.T) {
 	}
 	a.refused("a byte above 32 KiB", a.p.call("POST", appealMethod, a.token(appealMethod), body(32<<10+1)), 400, "InvalidRequest")
 	a.refused("1 MiB", a.p.call("POST", appealMethod, a.token(appealMethod), body(1<<20)), 400, "InvalidRequest")
-	if n := len(a.dir.seen()); n != 0 {
+	if n := len(a.keys.seen()); n != 0 {
 		t.Errorf("%d lookups", n)
 	}
 	a.approved("32 KiB", a.p.call("POST", appealMethod, a.token(appealMethod), body(32<<10)))
@@ -745,15 +948,15 @@ func TestTheWholeRequestIsBoundedInTime(t *testing.T) {
 // The bound on the body does not end a lookup that takes longer.
 func TestALookupMayTakeLongerThanTheBodyMay(t *testing.T) {
 	a := newAppealRig(t, func(c *Config) { c.BodyTimeout = 200 * time.Millisecond })
-	doc := jsonText(docOf(subjectA, methodOf(subjectA+"#atproto", "Multikey", a.key.multikey)))
-	a.dir.answerWith(func(w http.ResponseWriter, r *http.Request) {
+	key := jsonText(obj{"key": a.key.multikey})
+	a.keys.answerWith(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(700 * time.Millisecond)
-		io.WriteString(w, doc)
+		io.WriteString(w, key)
 	})
 	a.approved("the appeal", a.appeal(appealMethod))
 }
 
-func TestWithoutADirectoryThePathsAreNotThereAndWithOneTheyTakePostAlone(t *testing.T) {
+func TestWithoutAServiceOfTheKeysThePathsAreNotThereAndWithOneTheyTakePostAlone(t *testing.T) {
 	a := newAppealRig(t)
 	for _, method := range bothMethods {
 		for _, verb := range []string{"GET", "PUT", "DELETE", "OPTIONS", "PATCH"} {
@@ -776,18 +979,18 @@ func TestWithoutADirectoryThePathsAreNotThereAndWithOneTheyTakePostAlone(t *test
 			t.Errorf("the first socket serves %s: %d", method, w.Code)
 		}
 	}
-	a.mod = append(a.mod, func(c *Config) { c.Directory = nil })
+	a.mod = append(a.mod, func(c *Config) { c.KeyService, c.Services = "", nil })
 	a.crash()
 	a.p = a.serve()
 	for _, method := range bothMethods {
 		for _, verb := range []string{"GET", "POST"} {
 			if got := a.p.call(verb, method, a.token(method), jsonText(bodyOf(method, subjectA))); got.status != 404 {
-				t.Errorf("without a directory, %s %s: %d", verb, method, got.status)
+				t.Errorf("without a service of the keys, %s %s: %d", verb, method, got.status)
 			}
 		}
 	}
 	a.unchanged("a service that takes no appeal")
-	if got := a.dir.seen(); len(got) != 0 {
+	if got := a.keys.seen(); len(got) != 0 {
 		t.Errorf("lookups: %v", got)
 	}
 }
@@ -864,7 +1067,7 @@ func TestTheLogNamesNoAccountNoTokenAndNoReasonAndOneRefusalInAMinute(t *testing
 		}
 	}
 	parts := strings.Split(token, ".")
-	for _, secret := range []string{"did:", "bbbbbbbb", theirWords, "Bearer", parts[0], parts[1], parts[2], a.key.multikey, "127.0.0.1", "@"} {
+	for _, secret := range []string{"did:", "bbbbbbbb", theirWords, "Bearer", parts[0], parts[1], parts[2], a.key.multikey, a.keys.services, "@"} {
 		if strings.Contains(logs, secret) {
 			t.Errorf("the log holds %q: %s", secret, logs)
 		}

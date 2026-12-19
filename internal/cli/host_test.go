@@ -468,6 +468,46 @@ func TestHostUnitGivesASecondName(t *testing.T) {
 	}
 }
 
+// host unit passes the service that the program calls to the unit, which then
+// mounts the directory of that service alone, and --json has the same unit.
+func TestHostUnitGivesAServiceToCall(t *testing.T) {
+	want, err := host.Unit(host.UnitSpec{Name: "bsky.label", Calls: "bsky.read", Image: "localhost/sealab-svc-label:dev", State: true, Args: []string{"--appeals", "bsky.read"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"host", "unit", "bsky.label", "--calls", "bsky.read", "--image", "localhost/sealab-svc-label:dev", "--state"}
+	program := []string{"--", "--appeals", "bsky.read"}
+	var out, errb strings.Builder
+	if code := Run(slices.Concat(args, program), strings.NewReader(""), &out, &errb, noEnv); code != 0 || out.String() != want {
+		t.Fatalf("exit %d, printed\n%s\nwant\n%s\n%s", code, out.String(), want, errb.String())
+	}
+	if !strings.Contains(out.String(), "Volume=%t/sealab/services/bsky.read:%t/sealab/services/bsky.read:ro\n") {
+		t.Fatalf("the unit does not mount the directory of the service to call:\n%s", out.String())
+	}
+	out.Reset()
+	if code := Run(slices.Concat(args, []string{"--json"}, program), strings.NewReader(""), &out, &errb, noEnv); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	var got struct{ Name, File, Unit string }
+	if err := json.Unmarshal([]byte(out.String()), &got); err != nil || got.Unit != want || got.Name != "bsky.label" {
+		t.Errorf("--json gives %+v %v", got, err)
+	}
+	plain, err := host.Unit(host.UnitSpec{Name: "a.b", Image: "localhost/a:dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if code := Run([]string{"host", "unit", "a.b", "--calls", "", "--image", "localhost/a:dev"}, strings.NewReader(""), &out, &errb, noEnv); code != 0 || out.String() != plain {
+		t.Errorf("an empty --calls: exit %d, printed\n%s", code, out.String())
+	}
+	for _, bad := range [][]string{{"--calls", "a.b"}, {"--calls", "sealab.task"}, {"--calls", "../x"}, {"--also", "c", "--calls", "c"}} {
+		out.Reset()
+		if code := Run(append([]string{"host", "unit", "a.b", "--image", "localhost/a:dev"}, bad...), strings.NewReader(""), &out, &errb, noEnv); code == 0 || out.String() != "" {
+			t.Errorf("%v: exit %d, printed %q", bad, code, out.String())
+		}
+	}
+}
+
 func TestHostUnitGivesAGPUAndADataDirectory(t *testing.T) {
 	want, err := host.Unit(host.UnitSpec{Name: "llama", Image: "localhost/sealab-svc-llama:dev", GPU: true, Data: "/srv/models", Args: []string{"--", "--model", "/run/sealab/data/m.gguf"}})
 	if err != nil {

@@ -3,36 +3,39 @@
 package label
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"time"
+
+	"sealab/internal/host"
+	"sealab/internal/service"
 )
 
 // The two paths of an appeal. They are on the public socket when the service
-// has a directory, and each does the same with another form of the answer.
+// has a service of the keys (Config.KeyService), and each does the same with
+// another form of the answer.
 const (
 	appealPath = "/xrpc/tools.ozone.inbox.appealActionedSubject"
 	reportPath = "/xrpc/com.atproto.moderation.createReport"
 )
 
-// DefaultDirectory is the directory of the accounts of the form did:plc.
-const DefaultDirectory = "https://plc.directory"
-
 // The bounds of an appeal.
 const (
-	// maxBody is the most bytes of the body, and maxDocument of the head and
-	// of the body of the directory's answer.
-	maxBody     = 32 << 10
-	maxDocument = 64 << 10
-	// maxLookups is the most requests to the directory at once.
+	// maxBody is the most bytes of the body, and maxKeyAnswer of the head and
+	// of the body of an answer of the service of the keys.
+	maxBody      = 32 << 10
+	maxKeyAnswer = 4 << 10
+	// maxLookups is the most calls of the service of the keys at once.
 	maxLookups = 4
 	// defaultBodyTimeout bounds the time to read the body, after that of the
-	// head, and defaultLookupTimeout a request to the directory.
+	// head, and defaultLookupTimeout a call of the service of the keys.
 	defaultBodyTimeout   = 10 * time.Second
 	defaultLookupTimeout = 10 * time.Second
 )
@@ -43,12 +46,23 @@ const repoRef = "com.atproto.admin.defs#repoRef"
 // The reasons of a report that is an appeal.
 var appealReasons = []string{"com.atproto.moderation.defs#reasonAppeal", "tools.ozone.report.defs#reasonAppeal"}
 
-// newDirectoryClient returns the client of the directory. It takes no proxy
-// from the environment and follows no redirect, so it calls one origin alone.
-func newDirectoryClient(timeout time.Duration) *http.Client {
+// newKeyClient returns the client of the service called name in dir. Each of
+// its connections is to that service's socket, whatever the address of a
+// request says. It opens the socket anew for each call, so a service that
+// comes back is found, and Dial follows no link. It takes no proxy from the
+// environment and follows no redirect.
+func newKeyClient(dir *host.Dir, name string, timeout time.Duration) *http.Client {
 	return &http.Client{
-		Timeout:       timeout,
-		Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true, MaxResponseHeaderBytes: maxDocument},
+		Timeout: timeout,
+		Transport: &http.Transport{
+			Proxy:                  nil,
+			DisableKeepAlives:      true,
+			DisableCompression:     true,
+			MaxResponseHeaderBytes: maxKeyAnswer,
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return dir.Dial(ctx, name)
+			},
+		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
@@ -78,7 +92,7 @@ func (l *Labeler) appeal(w http.ResponseWriter, r *http.Request) {
 }
 
 // takeAppeal makes each check in its order, and then excludes the account. The
-// order matters: what costs the service or asks the directory comes after what
+// order matters: what costs the service or asks for a key comes after what
 // a stranger cannot pass, and nothing before the last check changes the log.
 func (l *Labeler) takeAppeal(w http.ResponseWriter, r *http.Request) (any, *refusal) {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
@@ -107,18 +121,14 @@ func (l *Labeler) takeAppeal(w http.ResponseWriter, r *http.Request) (any, *refu
 
 	failed := &refusal{http.StatusInternalServerError, "InternalServerError", "the service cannot read or write its log"}
 	// The check of a label comes before the lookup, so a stranger cannot make
-	// the service ask the directory for any DID.
+	// the service ask for the key of any DID.
 	if ok, err := l.store.appealable(r.Context(), tok.iss); err != nil {
 		return nil, failed
 	} else if !ok {
 		return nil, &refusal{http.StatusForbidden, "NotAppealable", "the account has no label of this labeler"}
 	}
 
-	doc, no := l.lookup(r.Context(), tok.iss)
-	if no != nil {
-		return nil, no
-	}
-	key, no := signingKeyOf(doc, tok.iss)
+	key, no := l.lookup(r.Context(), tok.iss)
 	if no != nil {
 		return nil, no
 	}
@@ -159,36 +169,61 @@ func selfAppeal(subject any, iss string) *refusal {
 	return nil
 }
 
-// lookup gets the DID document of an account. It keeps none: a key that the
-// account changed or took back must not count.
-func (l *Labeler) lookup(ctx context.Context, did string) ([]byte, *refusal) {
+// lookup gets the key that signs for an account from the service of the keys.
+// It keeps none: a key that the account changed or took back must not count.
+// The answer comes from another program, so the labeler checks its form, and
+// an account that the service does not find is one with no key.
+func (l *Labeler) lookup(ctx context.Context, did string) (signingKey, *refusal) {
 	select {
 	case l.lookups <- struct{}{}:
 		defer func() { <-l.lookups }()
 	default:
-		return nil, &refusal{http.StatusServiceUnavailable, "ServiceUnavailable", "the service checks as many appeals as it takes at once: try again later"}
+		return signingKey{}, &refusal{http.StatusServiceUnavailable, "ServiceUnavailable", "the service checks as many appeals as it takes at once: try again later"}
 	}
-	u := *l.c.Directory
-	u.Path = "/" + did
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	body, err := json.Marshal(map[string]string{"did": did})
 	if err != nil {
-		return nil, badDirectory
+		return signingKey{}, noAnswer
 	}
-	req.Header.Set("Accept", "application/did+ld+json,application/json")
-	resp, err := l.directory.Do(req)
+	// The host of the address is no address: each connection is to the socket.
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://sealab/"+l.c.KeyService+"/SigningKey", bytes.NewReader(body))
 	if err != nil {
-		return nil, badDirectory
+		return signingKey{}, noAnswer
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(service.ScopeHeader, service.RootPath().String())
+	resp, err := l.keys.Do(req)
+	if err != nil {
+		return signingKey{}, noAnswer
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, badDirectory
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxKeyAnswer+1))
+	if err != nil || len(raw) > maxKeyAnswer {
+		return signingKey{}, noAnswer
 	}
-	doc, err := io.ReadAll(io.LimitReader(resp.Body, maxDocument+1))
-	if err != nil || len(doc) > maxDocument {
-		return nil, badDirectory
+	answer := objectOf(raw)
+	noKey := badToken("BadJwtSignature", "the account has no signing key that this labeler reads")
+	switch resp.StatusCode {
+	case http.StatusOK:
+		text, ok := answer["key"].(string)
+		if !ok {
+			return signingKey{}, noAnswer
+		}
+		key, err := parseMultikey(text)
+		if err != nil {
+			return signingKey{}, noKey
+		}
+		return key, nil
+	case http.StatusNotFound:
+		if code, _ := answer["code"].(string); code == service.NotFound {
+			return signingKey{}, noKey
+		}
 	}
-	return doc, nil
+	return signingKey{}, noAnswer
 }
+
+// noAnswer is the refusal when the service of the keys cannot say which key an
+// account has.
+var noAnswer = &refusal{http.StatusBadGateway, "UpstreamFailure", "the service cannot look up the key of the account: try again later"}
 
 // accountRef is a com.atproto.admin.defs#repoRef.
 type accountRef struct {

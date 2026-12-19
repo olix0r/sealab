@@ -7,20 +7,25 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"sealab/internal/bsky"
+	"sealab/internal/host"
+	"sealab/internal/service"
 	"sealab/internal/service/servicetest"
 )
 
 // commandRig is a state directory, a key file and the flags that name them.
 type commandRig struct {
-	state, sock string
-	args        []string
+	state, sock, services string
+	args                  []string
 }
 
 func newCommandRig(t *testing.T) *commandRig {
@@ -41,8 +46,12 @@ func newCommandRig(t *testing.T) *commandRig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(sd) })
-	sock := filepath.Join(sd, "s.sock")
-	return &commandRig{state, sock, []string{"--name", "label", "--socket", sock, "--state", state, "--key", key, "--did", didLabeler, "--value", "spam"}}
+	// The directory above that of the socket is the directory of the services.
+	sock := host.SocketPath(sd, "label")
+	if err := os.Mkdir(filepath.Dir(sock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return &commandRig{state, sock, sd, []string{"--name", "label", "--socket", sock, "--state", state, "--key", key, "--did", didLabeler, "--value", "spam"}}
 }
 
 func (c *commandRig) with(extra ...string) []string {
@@ -196,58 +205,168 @@ func TestTheProgramServesTwoSocketsAndTheDatabaseIsNotInThePublicDirectory(t *te
 	}
 }
 
-func TestTheFlagAppealsServesThePathsAndNamesTheDirectory(t *testing.T) {
+func TestTheFlagAppealsTakesTheNameOfAnotherService(t *testing.T) {
 	c := newCommandRig(t)
-	for _, bad := range []string{"plc.directory", "https://plc.directory/", "ftp://plc.directory", "https://u@plc.directory", "https://plc.directory?x"} {
-		if code, msg := runOnce(c.with("--appeals", "--insecure-directory-upstream", bad)); code != 1 || !strings.Contains(msg, "--insecure-directory-upstream") {
-			t.Errorf("%s: %d %q", bad, code, msg)
+	for _, bad := range []string{"", "label", "sealab.realm", "a b", "../x", "a/b", "/a", "bsky.", "--value", strings.Repeat("a", 49)} {
+		if code, msg := runOnce(c.with("--appeals", bad)); code != 1 || !strings.Contains(msg, "appeals") {
+			t.Errorf("%q: %d %q", bad, code, msg)
 		}
 	}
-	for _, origin := range []string{DefaultDirectory, "http://127.0.0.1:1"} {
-		if code, msg := runOnce(c.with("--insecure-directory-upstream", origin)); code != 1 || !strings.Contains(msg, "--appeals") {
-			t.Errorf("the directory without --appeals: %d %q", code, msg)
-		}
+	// A socket in the directory of the name is the labeler's own.
+	own := append([]string{}, c.args...)
+	own[1] = "other"
+	if code, msg := runOnce(append(own, "--appeals", "label")); code != 1 || !strings.Contains(msg, "own socket") {
+		t.Errorf("its own socket: %d %q", code, msg)
 	}
-	if DefaultDirectory != "https://plc.directory" {
-		t.Errorf("the default is %q", DefaultDirectory)
+	// Its own name is refused also when its socket is in another directory.
+	if code, msg := runOnce(append(own, "--appeals", "other")); code != 1 || !strings.Contains(msg, "names this service") {
+		t.Errorf("its own name: %d %q", code, msg)
 	}
-	const warning = "the service calls a directory origin that is not the default"
+	if code, msg := runOnce(c.with("--appeals", "bsky.read", "--insecure-directory-upstream", "http://127.0.0.1:1")); code != 1 || !strings.Contains(msg, "insecure-directory-upstream") {
+		t.Errorf("a flag for a directory: %d %q", code, msg)
+	}
 	for _, s := range []struct {
 		args          []string
-		origin        string
-		warns         bool
 		status, other int
 	}{
-		{nil, "", false, 404, 404},
-		{[]string{"--appeals"}, DefaultDirectory, false, 405, 401},
-		{[]string{"--appeals", "--insecure-directory-upstream", "http://127.0.0.1:1"}, "http://127.0.0.1:1", true, 405, 401},
+		{nil, 404, 404},
+		{[]string{"--appeals", "bsky.read"}, 405, 401},
 	} {
+		// No service has the name, and the start neither fails nor waits.
 		stderr, stop := start(t, c.with(s.args...), c.state, c.sock)
 		line := stderr.String()
-		if has := strings.Contains(line, "directory_origin="); has != (s.origin != "") || !strings.Contains(line, s.origin) {
+		if has := strings.Contains(line, "key_service=bsky.read\n"); has != (len(s.args) > 0) || strings.Contains(line, "level=WARN") {
 			t.Errorf("%v: the start line is %s", s.args, line)
 		}
-		if strings.Contains(line, warning) != s.warns {
-			t.Errorf("%v: the warning: %s", s.args, line)
-		}
-		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(c.state, PublicDir, PublicSocket))
-		}}}
 		for _, path := range []string{"/xrpc/tools.ozone.inbox.appealActionedSubject", "/xrpc/com.atproto.moderation.createReport"} {
 			for method, want := range map[string]int{"GET": s.status, "POST": s.other} {
-				req, _ := http.NewRequest(method, "http://label"+path, strings.NewReader("{}"))
-				resp, err := client.Do(req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				resp.Body.Close()
-				if resp.StatusCode != want {
-					t.Errorf("%v: %s %s: %d, want %d", s.args, method, path, resp.StatusCode, want)
+				if got, body := c.public(t, method, path, "", "{}"); got != want {
+					t.Errorf("%v: %s %s: %d %s, want %d", s.args, method, path, got, body, want)
 				}
 			}
 		}
 		if err := stop(); err != nil {
 			t.Errorf("%v: %v", s.args, err)
 		}
+	}
+}
+
+// public makes one request to the public socket.
+func (c *commandRig) public(t *testing.T, method, path, token, body string) (int, string) {
+	t.Helper()
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(c.state, PublicDir, PublicSocket))
+	}}}
+	req, err := http.NewRequest(method, "http://label"+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+// TestASignedAppealBecomesANegationThroughTheRealReadService runs the program
+// with the read service of Bluesky beside it, on the sockets where two units
+// have them, and a stand-in for the directory of the accounts alone.
+func TestASignedAppealBecomesANegationThroughTheRealReadService(t *testing.T) {
+	key, stale := newK256(t), newK256(t)
+	document := func(k signer) string {
+		return jsonText(obj{"@context": []string{"https://www.w3.org/ns/did/v1"}, "id": subjectA, "verificationMethod": []obj{
+			{"id": subjectA + "#atproto", "type": "Multikey", "controller": subjectA, "publicKeyMultibase": k.multikey},
+		}})
+	}
+	var mu sync.Mutex
+	var hits []string
+	status, doc := 200, document(stale)
+	directory := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		hits = append(hits, r.Method+" "+r.RequestURI)
+		w.WriteHeader(status)
+		io.WriteString(w, doc)
+	}))
+	defer directory.Close()
+	set := func(s int, d string) {
+		mu.Lock()
+		defer mu.Unlock()
+		status, doc = s, d
+	}
+	origin, err := bsky.ParseOrigin(directory.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newCommandRig(t)
+	stderr, stop := start(t, c.with("--appeals", "bsky.read"), c.state, c.sock)
+	defer stop()
+	post := servicetest.Post(t, c.sock, "/", "/label/Apply", strings.NewReader(pair(subjectA, "spam")))
+	post.Body.Close()
+	if post.StatusCode != 200 {
+		t.Fatalf("Apply: %d", post.StatusCode)
+	}
+	appeal := func(what, did string, want int, name string) {
+		t.Helper()
+		now := time.Now().Unix()
+		token := key.tokenOf(obj{"typ": "JWT", "alg": key.alg}, obj{"iss": did, "aud": didLabeler, "lxm": appealMethod, "iat": now, "exp": now + 60})
+		got, body := c.public(t, "POST", "/xrpc/"+appealMethod, token, jsonText(bodyOf(appealMethod, did)))
+		if got != want || !strings.Contains(body, name) {
+			t.Errorf("%s: %d %s, want %d %s", what, got, body, want, name)
+		}
+	}
+	appeal("the read service is down", subjectA, 502, "UpstreamFailure")
+
+	sock := host.SocketPath(c.services, "bsky.read")
+	if err := os.Mkdir(filepath.Dir(sock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	read := bsky.New(bsky.Config{Name: "bsky.read", Origin: origin, ImageOrigin: origin, DirectoryOrigin: origin})
+	go func() { done <- service.ServeUnix(ctx, sock, &http.Server{Handler: service.Handler(read)}) }()
+	defer func() { cancel(); <-done }()
+	for i := 0; ; i++ {
+		if conn, err := net.Dial("unix", sock); err == nil {
+			conn.Close()
+			break
+		} else if i > 500 {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	appeal("an account with no label", subjectB, 403, "NotAppealable")
+	mu.Lock()
+	early := slices.Clone(hits)
+	mu.Unlock()
+	if len(early) != 0 {
+		t.Errorf("requests to the directory before the first lookup: %v", early)
+	}
+	appeal("the key of the document is another", subjectA, 401, "BadJwtSignature")
+	set(200, jsonText(obj{"id": subjectA}))
+	appeal("a document with no key", subjectA, 401, "BadJwtSignature")
+	set(404, `{"message":"their-text"}`)
+	appeal("no such account", subjectA, 401, "BadJwtSignature")
+	set(500, "")
+	appeal("the directory fails", subjectA, 502, "UpstreamFailure")
+	set(200, "their-text")
+	appeal("the directory gives no document", subjectA, 502, "UpstreamFailure")
+	set(200, document(key))
+	appeal("the good key", subjectA, 200, `"labelRemoved"`)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(hits) != 6 || slices.ContainsFunc(hits, func(h string) bool { return h != "GET /"+subjectA }) {
+		t.Errorf("the requests to the directory: %v", hits)
+	}
+	if _, body := c.public(t, "GET", queryPath+"?uriPatterns=*", "", ""); strings.Contains(body, subjectA) {
+		t.Errorf("the label holds after the appeal: %s", body)
+	}
+	if log := stderr.String(); !strings.Contains(log, "value=spam neg=true seq=2") || strings.Contains(log, subjectA) {
+		t.Errorf("the log: %s", log)
 	}
 }

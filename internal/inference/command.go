@@ -60,7 +60,7 @@ func (c Command) serve(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
 	svc := fs.String("name", "", "the name of this service of the host, such as "+c.Example)
-	socket := fs.String("socket", "", "the unix socket to serve, in a directory that only the Linker also mounts")
+	socket := fs.String("socket", "", "the unix socket to serve, in a directory that no task mounts")
 	key := fs.String("key", "", c.KeyHelp)
 	insecureUpstream := fs.String("insecure-upstream", c.Origin, "INSECURE: send every call, with the credential of this service, to this origin instead of the provider's API, over plain http if the origin says so; the service logs a warning at its start")
 	maxCalls := fs.Int("max-calls", DefaultMaxCalls, "the most calls at once of this service; a call above it gets 429")

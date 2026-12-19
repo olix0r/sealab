@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +16,7 @@ import (
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 
 	"sealab/internal/bsky"
+	"sealab/internal/host"
 	"sealab/internal/service"
 )
 
@@ -66,12 +66,15 @@ type Config struct {
 	// bounds one write to a stream and one wait for a pong. They default to
 	// 20 and 10 seconds.
 	PingEvery, WriteTimeout, HeadTimeout time.Duration
-	// Directory is the origin of the directory of accounts, from
-	// bsky.ParseOrigin. With it, the public side takes appeals. Nil means no
-	// appeal, and then the service calls nobody.
-	Directory *url.URL
+	// KeyService is the name of the service of the host that gives the key
+	// that signs for an account, with the endpoint SigningKey, and Services is
+	// the directory of the host's services, which holds its socket. With them,
+	// the public side takes appeals. An empty name means no appeal, and then
+	// the service calls nobody.
+	KeyService string
+	Services   *host.Dir
 	// BodyTimeout bounds the time to read the body of an appeal, and
-	// LookupTimeout a request to the directory. They default to 10 seconds.
+	// LookupTimeout a call of KeyService. They default to 10 seconds.
 	BodyTimeout, LookupTimeout time.Duration
 }
 
@@ -86,10 +89,10 @@ type Labeler struct {
 
 	streams streams
 
-	// directory makes the requests to c.Directory, and lookups holds one
-	// element for each that is in progress.
-	directory *http.Client
-	lookups   chan struct{}
+	// keys makes the calls of c.KeyService, and lookups holds one element for
+	// each that is in progress.
+	keys    *http.Client
+	lookups chan struct{}
 }
 
 // New opens the log of c.Dir, and makes it when it is not there.
@@ -115,11 +118,14 @@ func New(c Config) (*Labeler, error) {
 	if c.LookupTimeout == 0 {
 		c.LookupTimeout = defaultLookupTimeout
 	}
+	if (c.KeyService == "") != (c.Services == nil) {
+		return nil, errors.New("label: the name of the service of the keys and the directory of the services go together")
+	}
 	if c.Key == nil || !bsky.ValidDID(c.DID) || len(c.Values) == 0 || c.MaxStreams < 1 {
 		return nil, errors.New("label: a service needs a key, a DID, a value and at least one stream")
 	}
 	l := &Labeler{c: c, pubkey: publicKeyMultibase(c.Key.PubKey()),
-		directory: newDirectoryClient(c.LookupTimeout), lookups: make(chan struct{}, maxLookups)}
+		keys: newKeyClient(c.Services, c.KeyService, c.LookupTimeout), lookups: make(chan struct{}, maxLookups)}
 	s, err := openStore(c.Dir, c.DID, l.pubkey, c.Now, c.Key, c.FirstSeq)
 	if err != nil {
 		return nil, err

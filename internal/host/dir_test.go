@@ -299,3 +299,33 @@ func TestASwapBetweenTheProbeAndTheConnectDoesNotRedirectTheConnect(t *testing.T
 		})
 	}
 }
+
+// DirAt reads and changes nothing, so the directory may be absent at first,
+// and its mode stays: a program that mounts one service's directory alone
+// does not own the directory above it.
+func TestDirAtTakesADirectoryThatIsNotThereYetAndChangesNoMode(t *testing.T) {
+	base := servicesDir(t).Path()
+	path := filepath.Join(base, "later")
+	d, err := DirAt(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reads(t, d, "a"); err == nil {
+		t.Error("a dial in a directory that is absent")
+	}
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	listen(t, filepath.Join(path, "a", SocketName), "a")
+	if got, err := reads(t, d, "a"); got != "a" || err != nil {
+		t.Errorf("%q %v", got, err)
+	}
+	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o755 {
+		t.Errorf("the mode is %v %v", st, err)
+	}
+	for _, bad := range []string{"", "services", "/a/", "/a/../b", "/a//b"} {
+		if _, err := DirAt(bad); err == nil {
+			t.Errorf("DirAt takes %q", bad)
+		}
+	}
+}

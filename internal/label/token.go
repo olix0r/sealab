@@ -19,8 +19,8 @@ import (
 )
 
 // This file reads the token of an appeal and the key that must have signed it.
-// Each text in it comes from a stranger or from the directory, so a refusal
-// holds no part of them. docs/reference/label.md, "Appeals", gives the checks.
+// Each text in it comes from a stranger or from the document of an account, so
+// a refusal holds no part of them. docs/reference/label.md, "Appeals", gives the checks.
 
 // refusal is why an appeal is refused: the status, and the name and the
 // message of the error of XRPC. Each is a constant of the program, so the name
@@ -201,31 +201,3 @@ func parseMultikey(s string) (signingKey, error) {
 	}
 	return signingKey{}, errors.New("the key is of another kind")
 }
-
-// signingKeyOf returns the key that signs for the account did, from its DID
-// document: the entry #atproto. The entry #atproto_label signs labels alone.
-func signingKeyOf(doc []byte, did string) (signingKey, *refusal) {
-	m := objectOf(doc)
-	if id, _ := m["id"].(string); id != did {
-		return signingKey{}, badDirectory
-	}
-	methods, _ := m["verificationMethod"].([]any)
-	for _, e := range methods {
-		entry, _ := e.(map[string]any)
-		if id, _ := entry["id"].(string); id != "#atproto" && id != did+"#atproto" {
-			continue
-		}
-		// The first entry of the name decides, as in the reference server.
-		typ, _ := entry["type"].(string)
-		text, _ := entry["publicKeyMultibase"].(string)
-		if key, err := parseMultikey(text); err == nil && typ == "Multikey" {
-			return key, nil
-		}
-		break
-	}
-	return signingKey{}, badToken("BadJwtSignature", "the DID document of the account has no signing key that this labeler reads")
-}
-
-// badDirectory is the refusal when the directory gives no DID document of the
-// account.
-var badDirectory = &refusal{http.StatusBadGateway, "UpstreamFailure", "the directory of accounts gave no document of the account: try again later"}

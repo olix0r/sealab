@@ -4,7 +4,7 @@ The Bluesky service is a service of the host that serves Bluesky in one of two m
 It serves Delvetown in the same two modes: see "The network Delvetown".
 Everything else in this text is about Bluesky, the default of `--network`.
 The program is `sealab-svc-bsky`, the entry point of the image `localhost/sealab-svc-bsky:dev`.
-The mode `read` reads public data from one AppView, the image of a post from one image host, and the changes of profiles from Jetstream, with no account.
+The mode `read` reads public data from one AppView, the image of a post from one image host, the changes of profiles from Jetstream, and the signing key of an account from the directory of accounts, with no account.
 The mode `account` reads the notifications of one account and a feed as that account, makes likes, replies, posts and follows for it, and sets the policies of its labeler record, through one session, and holds that account's app password, which a caller never sees.
 `--mode` takes `read` or `account`; any other value is an error that names the two.
 
@@ -21,9 +21,9 @@ No fact holds a password, a token, a did, a handle, a uri or a text, and none na
 
 ## The mode read
 
-The mode read reads public data of Bluesky from one AppView, the image of a post from one image host, and the changes of profiles from Jetstream, with no account.
+The mode read reads public data of Bluesky from one AppView, the image of a post from one image host, the changes of profiles from Jetstream, and the signing key of an account from the directory of accounts, with no account.
 It holds no secret and no state.
-The command is `sealab-svc-bsky --name SERVICE --socket PATH --mode read [--network bluesky|delve] [--insecure-upstream URL] [--insecure-image-upstream URL] [--insecure-stream-upstream URL]`.
+The command is `sealab-svc-bsky --name SERVICE --socket PATH --mode read [--network bluesky|delve] [--insecure-upstream URL] [--insecure-image-upstream URL] [--insecure-stream-upstream URL] [--insecure-directory-upstream URL]`.
 `--mode` is a flag and not a first word, because the unit's flags come first in its command.
 `--insecure-upstream` is the AppView's origin, a scheme (`http` or `https`) and a host without a path, and it defaults to `https://public.api.bsky.app`.
 With another origin, the service logs a warning that names the origin at its start.
@@ -31,15 +31,18 @@ With another origin, the service logs a warning that names the origin at its sta
 With another image origin, the service logs a warning that names the `image_origin` at its start.
 `--insecure-stream-upstream` is Jetstream's origin, a scheme (`ws` or `wss`) and a host without a path, and it defaults to `wss://jetstream.us-east.bsky.network`.
 With another stream origin, the service logs a warning that names the `stream_origin` at its start.
-The start line also names the `image_origin` and the `stream_origin`.
-The mode `account` refuses `--insecure-image-upstream` and `--insecure-stream-upstream`.
+`--insecure-directory-upstream` is the origin of the directory of accounts, with the same rules as `--insecure-upstream`, and it defaults to `https://plc.directory`.
+With another directory origin, the service logs a warning that names the `directory_origin` at its start.
+Whoever answers at that origin names the key of each account, so another origin is for a stand-in.
+The start line also names the `image_origin`, the `stream_origin` and the `directory_origin`.
+The mode `account` refuses `--insecure-image-upstream`, `--insecure-stream-upstream` and `--insecure-directory-upstream`.
 The mode `read` refuses `--account`, `--key`, `--pds`, `--max-likes-per-hour`, `--max-replies-per-hour`, `--max-posts-per-hour`, `--max-follows-per-hour` and `--max-labeler-per-hour`, with an error that names the flag.
 Its description states the protocol `sealab.olix0r.net/bluesky/read/v1`, the constant `bsky.ReadProtocol` in `internal/bsky`.
 
 `Thread`, `Profile`, `Follows`, `AuthorFeed`, `Feed`, `Posts`, `Search` and `Profiles` each make one `GET` of `ORIGIN/xrpc/QUERY` at the AppView, one query of the lexicon that atproto's lexicons define.
 The body's members are the query's parameters, and the answer is the query's output, with the same members and values: the service removes the white space between tokens.
-`Image` makes one `GET` at the image host.
-The service uses no proxy from the environment and follows no redirect, and a call to the AppView or to the image host ends after 30 seconds.
+`Image` makes one `GET` at the image host, and `SigningKey` one at the directory of accounts.
+The service uses no proxy from the environment and follows no redirect, and a call to the AppView or to the image host ends after 30 seconds, and one to the directory after 10.
 The service bounds no rate of its own, and it bounds the calls at once of `Changes` only (below).
 The service puts no bound of its own on the calls of the other endpoints at once.
 The Linker bounds the open calls of one task's socket to 256, for all its services together (`realm-contract.md`, "The socket"), and the wait that Bluesky asks for (below) stops each call while it lasts.
@@ -101,7 +104,7 @@ The wait is at most 15 minutes, and a 503 with no `Retry-After` is no wait.
 A `Retry-After` of 0 seconds, or a date that has passed, is no wait: the call is `unavailable` with the status in its message.
 An answer that asks for a wait that ends earlier than the one that runs does not shorten it.
 The log has one line when a wait begins, with its length in `seconds`, and none for a refusal.
-The image host has a wait of its own, with the same rule, which does not hold the calls to the AppView, and the other way round.
+The image host and the directory of accounts each have a wait of their own, with the same rule: the wait of one server holds no call to another.
 `Changes` makes no call to the AppView and keeps no wait.
 The service keeps the wait in memory, and a restart ends it.
 
@@ -122,6 +125,32 @@ Three points of the mode `read` are beliefs that nobody checked against the serv
   A `did:web` with a port does not match.
 - A `cid` of an image is CIDv1 in base32 with the prefix `b`, at most 256 characters long.
   A CID of another form, such as CIDv0 or base58, does not match.
+
+## The endpoint `SigningKey`
+
+`SigningKey` gives the public key that signs for an account, from the account's DID document.
+The body is `{"did": DID}`, and the answer is `{"key": "z…"}`.
+`did` must be `did:plc:` and 24 characters of base32 in lower case: the endpoint takes no `did:web`.
+Each call makes one `GET` of `DIRECTORY_ORIGIN/DID`, and the service keeps no key, so the answer is the key of that moment.
+The service bounds no rate of this endpoint and no count of its calls at once, so a caller bounds its own.
+The one thing that holds a call back is the wait that the directory asks for ("The wait that Bluesky asks for").
+
+The key is the `publicKeyMultibase` of the first entry of `verificationMethod` whose `id` is `#atproto` or `DID#atproto`, when its `type` is `Multikey`.
+A later entry of the same name does not count, and neither does the entry `#atproto_label`, which signs labels alone.
+The service checks that the key is `z` and 1 to 128 digits in base58btc, and nothing else of it: a caller checks the curve and the point.
+
+The service reads at most 64 KiB of the head and of the body of an answer.
+The errors are these, and none holds text of the directory:
+
+- `invalid_argument`: the body does not fit the input, or `did` has another form.
+  The service makes no call to the directory.
+- `not_found`: the directory answers with status 404, or the document has no such key.
+  The message tells the two apart.
+- `unavailable`: a status other than 200 and 404, a redirect, a refused connection, no answer in full within 10 seconds, or a wait that the directory asked for.
+- `internal`: status 200 with more than 64 KiB, with anything that is not one JSON object, or with a document whose `id` is not the DID.
+
+That the directory answers a `GET` of `/DID` with a document of this form is a belief that nobody checked against the service's own call to the real directory.
+The function `signingKeyOf` in `signingkey.go` holds it.
 
 ## The endpoint `Changes`
 
@@ -403,13 +432,13 @@ The type `Network` in `network.go` holds what differs.
 | Default AppView | `https://public.api.bsky.app` | `https://api.delve.town` |
 | Default image host | `https://cdn.bsky.app` | `https://api.delve.town` |
 | Rendition of `Image` | `feed_thumbnail` | `feed_fullsize` |
-| `Changes`, `Labeler` | yes | no |
+| `Changes`, `SigningKey`, `Labeler` | yes | no |
 
 `Like`, `Reply` and `Posts` refuse a post of the other network as `invalid_argument`, and the service sends nothing.
 `Thread` checks no form of its `uri`, and `Feed` none of its `feed`: each sends a uri of the other network to the AppView, whose status 400 is `not_found`.
 On Delvetown's image host `feed_fullsize` is the smaller rendition: its longer side has 1000 pixels, and `feed_thumbnail` has 2000.
 As JPEG, many of its `feed_thumbnail` images are above the bound of an answer.
-The service has no `Changes` and no `Labeler` for Delvetown, and it refuses `--insecure-stream-upstream` and `--max-labeler-per-hour` with `--network delve`.
+The service has no `Changes`, no `SigningKey` and no `Labeler` for Delvetown, and it refuses `--insecure-stream-upstream`, `--insecure-directory-upstream` and `--max-labeler-per-hour` with `--network delve`.
 
 An account of Delvetown may be on Delvetown's own server or on another, such as Bluesky's.
 `--pds` names that server, and the service sends the account's app password there.

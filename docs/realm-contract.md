@@ -906,6 +906,9 @@ A path that a service would normalize, such as `/team.read/../team.write/Start`,
 These rules bind every service, whatever its format.
 
 - It listens on a unix socket that only the Linker can reach. Whatever can reach that socket can state any scope.
+  There is one exception: the operator may mount the directory of one service into the unit of another, which then calls it.
+  The caller then holds all of that service, in any scope, and no realm's grant bounds it.
+  So this is only for a service that gives no scope any power, such as one that reads public data, and never for a service that acts as an account, holds a key or a credential for its callers, or keeps the objects of a realm.
 - It refuses a request that has no `Sealab-Realm` header, more than one, or a value that is not a realm path. It never takes a missing header to mean the root.
 - It refuses a call whose stated realm does not exist, when it can know which realms exist.
 - It answers `GET /<service>` with its description, as "Descriptions" defines it.

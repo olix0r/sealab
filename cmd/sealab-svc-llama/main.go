@@ -54,7 +54,7 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
 	svc := fs.String("name", "", "the name of this service of the host, such as main.llama")
-	socket := fs.String("socket", "", "the unix socket to serve, in a directory that only the Linker also mounts")
+	socket := fs.String("socket", "", "the unix socket to serve, in a directory that no task mounts")
 	upstream := fs.String("upstream", "", "the unix socket of the llama.cpp server; the default is upstream.sock in the directory of --socket")
 	server := fs.String("server", "", "the absolute path of the llama.cpp server, which the service runs as its child with the arguments after --, then --host and the upstream path; the service serves at once, so a call before the server listens gets 502; the service ends when the server ends")
 	maxCalls := fs.Int("max-calls", inference.DefaultMaxCalls, "the most calls at once of this service; a call above it gets 429")

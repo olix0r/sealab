@@ -769,8 +769,8 @@ The service `main.anthropic` serves on `$XDG_RUNTIME_DIR/sealab/services/main.an
 The unit mounts the secret's directory read-only at `/run/sealab/secret`, and the service reads `/run/sealab/secret/key` at each call.
 The service refuses a directory of another mode than 0700 or 0500, a directory that is a link, and a key file of another mode than 0600 or 0400.
 Each service sees only its own secret.
-The socket of each service is in a directory of its own, below `$XDG_RUNTIME_DIR/sealab/services`, which only the Linker's unit also mounts.
-No task mounts it.
+The socket of each service is in a directory of its own, below `$XDG_RUNTIME_DIR/sealab/services`, which the Linker's unit also mounts.
+No task mounts it, and the unit of another service mounts it only when the operator gives that unit `--calls` with the service's name (see `docs/reference/services.md`, "sealab host unit"), which is never for a service that holds a key.
 
 To point the service at a credential of another kind or at a stand-in of the provider, print its unit again with the program's flags after `--`, put it in place of the old one, reload systemd and restart the service:
 

@@ -75,7 +75,7 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
 	svc := fs.String("name", "", "the name of this service of the host, such as git.sealab")
-	socket := fs.String("socket", "", "the unix socket to serve, in a directory that only the Linker also mounts")
+	socket := fs.String("socket", "", "the unix socket to serve, in a directory that no task mounts")
 	state := fs.String("state", "", "the service's directory on the disk; the copy of the remote is "+copyDir+" in it")
 	remote := fs.String("remote", "", "the URL of the remote, as git takes it, such as src@localhost:sealab.git")
 	key := fs.String("key", "", "the file of the private key of SSH, of mode 0600 or 0400; the file "+gitservice.KnownHosts+" in its directory holds the remote's host key")

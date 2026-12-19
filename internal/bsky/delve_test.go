@@ -52,7 +52,7 @@ func TestTheDescriptionsOfDelveNameItsEndpointsAndItsProtocols(t *testing.T) {
 		if strings.Join(names, " ") != c.endpoints {
 			t.Errorf("the endpoints are %v, want %s", names, c.endpoints)
 		}
-		for _, wrong := range []string{"app.bsky.", "Bluesky", "Jetstream", "Changes", "Labeler"} {
+		for _, wrong := range []string{"app.bsky.", "Bluesky", "Jetstream", "Changes", "Labeler", "directory"} {
 			if strings.Contains(text, wrong) {
 				t.Errorf("a description for Delvetown names %q: %s", wrong, text)
 			}

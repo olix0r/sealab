@@ -103,8 +103,11 @@ func TestTheDescriptionIsComplete(t *testing.T) {
 	for _, e := range d.Endpoints {
 		names = append(names, e.Name)
 	}
-	if strings.Join(names, " ") != "Thread Profile Follows Followers AuthorFeed Feed Posts Image Search Profiles Changes" {
+	if strings.Join(names, " ") != "Thread Profile Follows Followers AuthorFeed Feed Posts Image Search Profiles Changes SigningKey" {
 		t.Errorf("the endpoints are %v", names)
+	}
+	if k := d.Endpoints[len(d.Endpoints)-1]; k.Name == "SigningKey" && len(k.Examples) != 1 {
+		t.Errorf("SigningKey has %d examples", len(k.Examples))
 	}
 }
 

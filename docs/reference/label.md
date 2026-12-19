@@ -8,7 +8,7 @@ A task asks it to apply or to remove a label, and the task never holds the key.
 With `--appeals`, an account that has a label can have it removed itself (see "Appeals").
 Its description states the protocol `sealab.olix0r.net/bluesky/label/v1`, the constant `label.Protocol` in `internal/label`.
 
-The command is `sealab-svc-label --name SERVICE --socket PATH --state DIR --key FILE --did DID --value VALUE [--value VALUE]... [--max-changes-per-hour 4000] [--max-changes-per-second 4] [--max-streams 64] [--first-seq 1] [--appeals [--insecure-directory-upstream URL]]`.
+The command is `sealab-svc-label --name SERVICE --socket PATH --state DIR --key FILE --did DID --value VALUE [--value VALUE]... [--max-changes-per-hour 4000] [--max-changes-per-second 4] [--max-streams 64] [--first-seq 1] [--appeals NAME]`.
 
 - `--value` is required and repeats. A value matches `^[a-z]([a-z-]{0,62}[a-z])?$`.
 - The key file holds 32 bytes as 64 hexadecimal digits, and the program reads it with the rules of the other key files (see `docs/reference/inference.md`, "The key file").
@@ -20,12 +20,12 @@ The command is `sealab-svc-label --name SERVICE --socket PATH --state DIR --key 
   Another value stops the program.
   A log with entries goes on from its newest entry, and the flag changes nothing in it, so the unit may keep the flag over each restart.
   An empty log with `--first-seq N` has the newest number N - 1 wherever the service names the newest number: the line `the label service serves`, and the check of a cursor.
-- `--appeals` takes the appeal of an account on the public socket (see "Appeals").
-  Without it, the two paths of an appeal give 404 and the service makes no connection.
-- `--insecure-directory-upstream` is the origin of the directory of accounts, a scheme (`http` or `https`) and a host without a path, and it defaults to `https://plc.directory`.
-  With another origin, the service logs a warning that names the `directory_origin` at its start.
-  Whoever answers at that origin can appeal for each account, so another origin is for a stand-in.
-  Without `--appeals` the flag stops the program.
+- `--appeals NAME` takes the appeal of an account on the public socket (see "Appeals").
+  `NAME` is another service of the host, which gives the key of an account with the endpoint `SigningKey`: the Bluesky service in its mode `read`, such as `bsky.read` (see `docs/reference/bluesky.md`, "The endpoint `SigningKey`").
+  Its socket is beside the service's own: `NAME/service.sock` in the directory above the directory of `--socket`.
+  A `NAME` that is no name of a service of the host, or that is the service's own, stops the program.
+  The other service may be down at the start, and may stop and come back: the labeler looks for the socket at each appeal.
+  Without `--appeals`, the two paths of an appeal give 404 and the service makes no connection.
 
 ## The calls
 
@@ -89,7 +89,7 @@ A refusal for a bound writes a line `label refused` with the same members and `b
 A refused appeal writes a line `appeal refused` with `reason`, the name of its error, and no other member, at most one in a minute.
 The key is in no line, no error and no answer.
 At its start the line `the label service serves` names the DID, the values, the bounds, the newest sequence number, and the public key as an `#atproto_label` entry of a DID document has it.
-With `--appeals` it also names the `directory_origin`.
+With `--appeals` it also names the `key_service`.
 A stream writes one line when it opens and one when it ends, with the count of open streams, and names no address.
 
 ## The public side
@@ -182,15 +182,16 @@ The service makes the checks in this order, and a failure changes nothing:
    `exp` is a number that is not past and not more than an hour ahead.
 3. The `reasonType` of a report is one of an appeal, and the subject is a `repoRef` whose `did` is `iss`.
 4. The account has a label of the labeler now, or an exclusion.
-   This comes before the next check, so that a stranger cannot make the service ask the directory for any DID.
-5. The directory gives the DID document of the account: one `GET` of `ORIGIN/DID`, through no proxy, with no redirect, in 10 seconds, with at most 64 KiB, and at most 4 at once.
-   The `id` of the document is the DID.
-   The signing key is the first entry of `verificationMethod` with the id `#atproto` or `DID#atproto`, a `Multikey` on secp256k1 or P-256.
+   This comes before the next check, so that a stranger cannot make the service ask for the key of any DID.
+5. The service `NAME` of `--appeals` gives the key that signs for the account: one call `POST /NAME/SigningKey` with `{"did": DID}` and the scope `/`, on its unix socket, in 10 seconds, with an answer of at most 4 KiB, and at most 4 calls at once.
+   The call follows no redirect and no link in place of the socket, uses no proxy, and goes to no other socket.
+   The labeler does not trust the form of the answer: the key is a Multikey on secp256k1 or P-256, a point of its curve.
+   An account that the other service does not find, or that has no key of this form, gets 401, and any other failure gives 502.
    The service keeps no key, so a key that the account changed or took back does not count.
 6. The signature is the 64 bytes of r and s over SHA-256 of the first two parts of the token as they were sent, by that key, whose curve fits `alg`.
    A high S is valid, as the reference server of atproto takes it in a token.
 
-An error is `{"error", "message"}`, and no part of it comes from the caller or from the directory:
+An error is `{"error", "message"}`, and no part of it comes from the caller or from the other service:
 
 | Status | `error` | When |
 | --- | --- | --- |
@@ -200,13 +201,14 @@ An error is `{"error", "message"}`, and no part of it comes from the caller or f
 | 403 | `NotAppealable` | the account has no label and no exclusion |
 | 405 | `MethodNotAllowed` | another method than `POST` |
 | 500 | `InternalServerError` | the service cannot use its log |
-| 502 | `UpstreamFailure` | the directory gives no document of the account |
-| 503 | `ServiceUnavailable` | 4 requests to the directory are in progress |
+| 502 | `UpstreamFailure` | the service `NAME` is down, or does not answer as it must |
+| 503 | `ServiceUnavailable` | 4 lookups of a key are in progress |
 
 The checks leave three things open:
 
-- The labels are public, so a stranger can name a labeled account in a token with no valid signature, and each such call makes one request to the directory.
+- The labels are public, so a stranger can name a labeled account in a token with no valid signature, and each such call makes the service `NAME` send one request to the directory of accounts.
   Such calls can take the 4 places, and then an appeal gets 503.
+  When the directory answers that it gets too many requests, `SigningKey` waits as long as the directory asks, at most 15 minutes, and until then each appeal that reaches the lookup gets 502.
 - The answer to such a token tells whether the service has a label or an exclusion of the account: 403 for neither, and another error otherwise.
 - The service does not remember a token, so whoever holds one can send it again until its `exp`.
   It can only repeat the appeal of the same account.
@@ -222,9 +224,22 @@ These points are beliefs, because nobody saw a real appeal reach the service:
 - The account's server sends the call to the endpoint of the `#atproto_labeler` entry in the labeler's DID document, so the public socket must be behind that endpoint for `POST` too.
 - It signs with the key of `#atproto`, with the bare DID of the labeler as `aud` and an `exp` a minute ahead, as the source of the reference server says.
 - The app takes the two answers as they are.
-- The directory answers a `GET` of `/DID` with a document of the form above.
 
-The tests use a stand-in for the directory, keys that they make, and the signatures of the fixtures of atproto (`TestTheSignaturesOfTheFixturesOfAtprotoVerify`).
+The tests use a stand-in for the service `NAME`, keys that they make, and the signatures of the fixtures of atproto (`TestTheSignaturesOfTheFixturesOfAtprotoVerify`).
+One test runs the program beside the real read service of Bluesky, with a stand-in for the directory of accounts (`TestASignedAppealBecomesANegationThroughTheRealReadService`).
+
+### What a broken-into labeler could do
+
+The process that holds the signing key takes `POST` from the internet, so the unit gives it no network.
+That makes a leak of the key harder and does not rule it out.
+A stranger who controls the process can still send the key out in two ways:
+
+- In an answer of its public side, which goes to whoever asks.
+- In the input of a call of the service `NAME`.
+  The labeler holds each endpoint of that service, and `Search`, for one, sends its text to Bluesky.
+
+Such a process can also sign any label and write to its own log, with or without a network.
+The labeler calls `NAME` on its socket and not through the Linker, so these calls have no span and no line in the Linker's log.
 
 ## What it does not do yet
 
@@ -263,7 +278,7 @@ CGO_ENABLED=1 go build -tags 'sqlite_omit_load_extension netgo osusergo' \
 podman build -t localhost/sealab-svc-label:dev -f images/svc-label/Containerfile bin
 ```
 
-The unit has a read-only root and no capability, and without `--appeals` it has no network.
+The unit has a read-only root, no capability and no network, with `--appeals` too.
 `--secret` and `--state` give `--key` and `--state`:
 
 ```
@@ -272,15 +287,18 @@ bin/sealab host unit bsky.label --image localhost/sealab-svc-label:dev \
   -- --did did:plc:IDENTIFIER --value spam
 ```
 
-With `--appeals` the service calls the directory, so the unit needs `--network`, which also mounts the host's certificate authorities:
+With `--appeals` the labeler calls another service, so the unit needs `--calls` with the same name, which mounts the directory of that service read-only (see `docs/reference/services.md`, "sealab host unit"):
 
 ```
 bin/sealab host unit bsky.label --image localhost/sealab-svc-label:dev \
-  --secret ~/.config/sealab/secrets/bsky.label --state --network \
-  -- --did did:plc:IDENTIFIER --value spam --appeals
+  --secret ~/.config/sealab/secrets/bsky.label --state --calls bsky.read \
+  -- --did did:plc:IDENTIFIER --value spam --appeals bsky.read
 ```
 
-The process that holds the signing key then has a way out to the network, and takes `POST` from whoever reaches the public socket.
+The unit of `bsky.read` is the one in `docs/reference/bluesky.md`, "The endpoint `Changes`", and it needs no flag for this.
+The two units start in any order.
+With `--appeals` and no `--calls`, each appeal that passes the checks before the lookup gives 502.
+A `bsky.read` from before `SigningKey` answers `not_found`, as for an account that it does not find, so such an appeal gives 401: renew `bsky.read` first.
 
 The key file is `~/.config/sealab/secrets/bsky.label/key`, in a directory of mode 0700, with 64 hexadecimal digits.
 The state is `%S/sealab/services/bsky.label`, and the public socket is `%S/sealab/services/bsky.label/public/label.sock`.

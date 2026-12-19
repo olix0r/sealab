@@ -256,10 +256,10 @@ func TestAMultikeyThatIsNoCompressedPointOfTheTwoCurvesIsRefused(t *testing.T) {
 func FuzzNoInputPanics(f *testing.F) {
 	s := newK256(f)
 	now := time.Unix(1_800_000_000, 0)
-	f.Add("Bearer "+s.tokenOf(obj{"alg": "ES256K"}, obj{"iss": didSubject, "aud": didLabeler, "lxm": "m", "exp": now.Unix() + 60}), s.multikey, []byte(`{"id":"`+didSubject+`","verificationMethod":[{"id":"#atproto","type":"Multikey","publicKeyMultibase":"`+s.multikey+`"}]}`))
-	f.Add("Bearer bnVsbA.bnVsbA.", "z", []byte(`null`))
-	f.Add("Bearer ..", "", []byte(`{"id":"`+didSubject+`","verificationMethod":[null,[],{"id":3}]}`))
-	f.Fuzz(func(t *testing.T, auth, multikey string, doc []byte) {
+	f.Add("Bearer "+s.tokenOf(obj{"alg": "ES256K"}, obj{"iss": didSubject, "aud": didLabeler, "lxm": "m", "exp": now.Unix() + 60}), s.multikey, []byte("text"))
+	f.Add("Bearer bnVsbA.bnVsbA.", "z", []byte("null"))
+	f.Add("Bearer ..", "", []byte{})
+	f.Fuzz(func(t *testing.T, auth, multikey string, msg []byte) {
 		tok, no := readToken([]string{auth}, didLabeler, "m", now)
 		if (tok == nil) == (no == nil) {
 			t.Fatalf("a token is read or refused: %v %v", tok, no)
@@ -269,11 +269,8 @@ func FuzzNoInputPanics(f *testing.F) {
 		}
 		for _, alg := range []string{"ES256", "ES256K"} {
 			if key, err := parseMultikey(multikey); err == nil {
-				key.verify(alg, doc, doc)
+				key.verify(alg, msg, msg)
 			}
-		}
-		if key, no := signingKeyOf(doc, didSubject); no == nil && key.k256 == nil && key.p256 == nil {
-			t.Fatal("no key and no refusal")
 		}
 	})
 }

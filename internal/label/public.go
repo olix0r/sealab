@@ -111,7 +111,7 @@ func (l *Labeler) public(w http.ResponseWriter, r *http.Request) {
 	case subscribePath:
 		h = l.subscribeLabels
 	case appealPath, reportPath:
-		if l.c.Directory != nil {
+		if l.c.KeyService != "" {
 			l.appeal(w, r)
 			return
 		}

@@ -580,23 +580,105 @@ func TestTheUnitOfTheLabelServiceGivesTheKeyAndTheStateAndNoNetwork(t *testing.T
 	}
 }
 
-// TestTheUnitOfTheLabelServiceWithAppealsDiffersByTheNetwork holds the second
-// unit of that section: the program calls the directory of accounts.
-func TestTheUnitOfTheLabelServiceWithAppealsDiffersByTheNetwork(t *testing.T) {
+// A program that calls another service of the host has the directory of that
+// service, read-only, and the unit makes it, so that neither unit waits for
+// the other at a boot. The unit gives no network and no flag for it.
+func TestAUnitOfAProgramThatCallsAService(t *testing.T) {
+	// The unit that docs/reference/label.md, "The image and the unit", prints
+	// for a label service with --appeals.
 	text := mustUnit(t, UnitSpec{
-		Name:    "bsky.label",
-		Image:   "localhost/sealab-svc-label:dev",
-		Secret:  "/home/u/.config/sealab/secrets/bsky.label",
-		State:   true,
-		Network: true,
-		Args:    []string{"--did", "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa", "--value", "spam", "--appeals"},
+		Name:   "bsky.label",
+		Calls:  "bsky.read",
+		Image:  "localhost/sealab-svc-label:dev",
+		Secret: "/home/u/.config/sealab/secrets/bsky.label",
+		State:  true,
+		Args:   []string{"--did", "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa", "--value", "spam", "--appeals", "bsky.read"},
 	})
-	for _, want := range []string{"--value spam --appeals\n", "Volume=" + CAFile + ":" + CAFile + ":ro\n", "ReadOnly=true\n", "DropCapability=all\n", "ip -4 route show default"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("the unit lacks %q:\n%s", want, text)
+	for _, line := range []string{
+		"Exec=--name bsky.label --socket %t/sealab/services/bsky.label/service.sock --key /run/sealab/secret/key --state %S/sealab/services/bsky.label --did did:plc:aaaaaaaaaaaaaaaaaaaaaaaa --value spam --appeals bsky.read",
+		"Volume=%t/sealab/services/bsky.label:%t/sealab/services/bsky.label",
+		"Volume=%t/sealab/services/bsky.read:%t/sealab/services/bsky.read:ro",
+		"ExecStartPre=/usr/bin/mkdir -p -m 0700 %t/sealab/services/bsky.label",
+		"ExecStartPre=/usr/bin/mkdir -p -m 0700 %t/sealab/services/bsky.read",
+		"Network=none", "ReadOnly=true", "DropCapability=all",
+	} {
+		if !slices.Contains(lines(text), line) {
+			t.Errorf("the unit lacks the line %q:\n%s", line, text)
 		}
 	}
-	if strings.Contains(text, "Network=") {
-		t.Errorf("the unit names a network, and podman's default needs no line:\n%s", text)
+	if strings.Contains(text, CAFile) || strings.Contains(text, "After=") || strings.Contains(text, "Requires=") {
+		t.Errorf("the unit has a network's certificates, or an order of units:\n%s", text)
+	}
+	// Nothing mounts the directory of every service.
+	if strings.Contains(text, "Volume=%t/sealab/services:") {
+		t.Errorf("the unit mounts every service:\n%s", text)
+	}
+	for what, calls := range map[string]string{
+		"the same name":             "a",
+		"the second name":           "a.also",
+		"no name of a service":      "a b",
+		"a name of the system":      "sealab.realm",
+		"a name with a directive":   "b\nVolume=/:/host",
+		"a name that is a path":     "../b",
+		"a name with an expansion":  "%t",
+		"a name with a mode":        "b:rw",
+		"a name that is too long":   strings.Repeat("b", 300),
+		"a name that ends in a dot": "b.",
+	} {
+		_, err := Unit(UnitSpec{Name: "a", Also: "a.also", Calls: calls, Image: "localhost/a:dev"})
+		if err == nil {
+			t.Errorf("a unit calls %s", what)
+		} else if !strings.Contains(err.Error(), "--calls") || strings.Contains(err.Error(), "Volume=") {
+			t.Errorf("the refusal of %s: %v", what, err)
+		}
+	}
+}
+
+// The service that a program calls adds lines to a unit and changes none: the
+// unit without it is the unit with it, less each line that names that service
+// or the comment below it.
+func TestAServiceToCallAddsLinesAndChangesNone(t *testing.T) {
+	for _, spec := range []UnitSpec{
+		{Name: "a", Image: "localhost/a:dev"},
+		{Name: "a", Also: "b", Image: "localhost/a:dev", State: true, Secret: "/s", Network: true, Data: "/d", Args: []string{"--x"}},
+		{Name: "a", Image: "localhost/a:dev", GPU: true, HostNetwork: true},
+	} {
+		plain := mustUnit(t, spec)
+		spec.Calls = "main.called"
+		var kept []string
+		var added int
+		for _, line := range strings.SplitAfter(mustUnit(t, spec), "\n") {
+			if strings.Contains(line, "main.called") || strings.Contains(line, "can make each call of it") {
+				added++
+				continue
+			}
+			kept = append(kept, line)
+		}
+		if got := strings.Join(kept, ""); got != plain || added != 4 {
+			t.Errorf("the unit with a service to call, less the %d lines that name it, is\n%s\nwant the unit without it:\n%s", added, got, plain)
+		}
+	}
+}
+
+func TestQuadletReadsTheServiceToCall(t *testing.T) {
+	quadlet := "/usr/libexec/podman/quadlet"
+	if _, err := os.Stat(quadlet); err != nil {
+		t.Skipf("no Quadlet here: %v", err)
+	}
+	dir := t.TempDir()
+	text := mustUnit(t, UnitSpec{Name: "bsky.label", Calls: "bsky.read", Image: "localhost/sealab-svc-label:dev", Args: []string{"--appeals", "bsky.read"}})
+	if err := os.WriteFile(filepath.Join(dir, UnitFile("bsky.label")), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(quadlet, "-dryrun", "-user")
+	cmd.Env = append(os.Environ(), "QUADLET_UNIT_DIRS="+dir)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("quadlet: %v\n%s", err, out)
+	}
+	for _, want := range []string{"-v %t/sealab/services/bsky.read:%t/sealab/services/bsky.read:ro ", "--network none", "--read-only"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("the unit of systemd lacks %q:\n%s", want, out)
+		}
 	}
 }

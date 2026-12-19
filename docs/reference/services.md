@@ -19,7 +19,7 @@ Two names of the system's are services of the directory: `sealab.telemetry`, the
 `sealab host unit` prints a Quadlet unit (a file that podman turns into a unit of systemd) for one service on standard output, and does nothing else: it writes no file, keeps no state and calls no `systemctl`.
 
 ```
-sealab host unit NAME --image IMAGE [--also NAME] [--secret DIR] [--network | --host-network] [--state] [--gpu] [--data DIR] [-- ARG...]
+sealab host unit NAME --image IMAGE [--also NAME] [--calls NAME] [--secret DIR] [--network | --host-network] [--state] [--gpu] [--data DIR] [-- ARG...]
 ```
 
 - `NAME` is the service's name.
@@ -30,6 +30,14 @@ sealab host unit NAME --image IMAGE [--also NAME] [--secret DIR] [--network | --
   The unit, its container and its state have the first name alone.
   The command checks that the second name is a service name and is not the first. It cannot check that no other unit has the name: the operator keeps it apart (see `docs/reference/telemetry.md`, "The image and the unit").
   An empty `--also` is no second name, as an empty `--secret` is no secret.
+- `--calls NAME` is another service of the host that the program calls, as `sealab-svc-label` does with `--appeals`.
+  The unit makes the directory of that name and mounts it read-only, and passes no flag for it: the program learns the name from its own arguments.
+  The unit gets no network for it and no order with the other unit, so each of the two starts and stops alone, and the program finds the socket while the other service is up.
+  The program then holds all of that service: it can make each call, and state any scope.
+  So `--calls` is only for a service that gives no scope any power, such as one that reads public data, and never for one that acts as an account or holds a key (see `docs/realm-contract.md`, "What a service does").
+  The Linker does not see such a call, so it has no span and no line in the Linker's log.
+  The command checks that the name is a service name, and neither `NAME` nor that of `--also`. It cannot check what the service does.
+  An empty `--calls` is no service to call.
 - `--secret DIR` is the directory of the program's secret on the host, for a program that takes a key. The unit mounts it read-only at `/run/sealab/secret`, and passes `--key /run/sealab/secret/key`.
 - `--network` gives the program podman's default network, and mounts the host's certificate authorities read-only. The unit then waits for a default route of the host before each start, because podman makes the network at the start from the host's routes of that moment, and a start before the host has a route gives the program no route out until the next start. Without `--network`, the program has no network.
 - `--host-network` gives the program the host's own network, where `localhost` is the host, and mounts the host's certificate authorities read-only. A unit has one network: the command refuses both flags.
@@ -53,6 +61,7 @@ The unit:
 - runs the container `sealab-svc-NAME`, with a read-only root (except with `--gpu`), no capability and no new privileges;
 - mounts the service's own directory, `%t/sealab/services/NAME`, at the same path, and makes it and its parent with mode 0700 before each start when either is absent; a directory that exists keeps its mode, and the Linker sets the mode of `services` to 0700 at its start;
 - with `--also`, does the same for the directory of the second name;
+- with `--calls`, makes the directory of that service with mode 0700 before each start when it is absent, and mounts it read-only at the same path; the mount is of the directory and not of the socket, so a service that starts again is found, and a directory that is removed and made again is found only after the next start of this unit;
 - with `--data`, mounts `DIR` read-only at `/run/sealab/data`, and with `--gpu` has `AddDevice=nvidia.com/gpu=all`;
 - mounts the secret's directory read-only, and with `--network` or `--host-network` the host's `/etc/ssl/certs/ca-certificates.crt` read-only; the mount is of the directory and not of the key file, so a key that is renamed onto the file serves from the next call;
 - with `--state`, mounts `%S/sealab/services/NAME` read-write at the same path, and makes it and its parent with mode 0700 before each start when either is absent;

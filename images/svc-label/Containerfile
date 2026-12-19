@@ -13,8 +13,7 @@
 # The image names no user, so the service runs as root of the container. In
 # rootless podman that root is the host user, which owns the state directory,
 # of mode 0700, and the directory of the service's socket. The unit drops
-# every capability, forbids new privileges, and gives the program a network only
-# for --appeals.
+# every capability, forbids new privileges, and gives the program no network.
 #
 # The image holds no directory for a temporary file, and the unit's root is
 # read-only: the service tells SQLite to keep in memory what a sort needs.

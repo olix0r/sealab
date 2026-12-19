@@ -10,7 +10,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"os"
 	ossignal "os/signal"
 	"path/filepath"
@@ -19,6 +18,7 @@ import (
 	"syscall"
 
 	"sealab/internal/bsky"
+	"sealab/internal/host"
 	"sealab/internal/service"
 )
 
@@ -54,7 +54,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
 	name := fs.String("name", "", "the name of this service of the host, such as bsky.label")
-	socket := fs.String("socket", "", "the unix socket of the calls, in a directory that only the Linker also mounts")
+	socket := fs.String("socket", "", "the unix socket of the calls, in a directory that no task mounts")
 	dir := fs.String("state", "", "the directory of the log, the database "+storeFile+"; it exists, and the group and others have no access to it; the program makes "+PublicDir+" in it, for the public socket")
 	keyFile := fs.String("key", "", "the file that holds the signing key: 32 bytes as 64 hexadecimal digits")
 	did := fs.String("did", "", "the DID of the labeler")
@@ -75,8 +75,14 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		firstSeq = int64(n)
 		return nil
 	})
-	appeals := fs.Bool("appeals", false, "take the appeal of an account on the public socket, and exclude the account from each value; the service then calls the directory of accounts, and needs a network")
-	directoryUpstream := fs.String("insecure-directory-upstream", "", "with --appeals: the origin of the directory of accounts, a scheme (http or https) and a host without a path; the default is "+DefaultDirectory+", and another origin is for a stand-in, which can appeal for each account")
+	var appeals string
+	fs.Func("appeals", "take the appeal of an account on the public socket, and exclude the account from each value; `NAME` is the service of the host that gives the key of an account, with the endpoint SigningKey, such as bsky.read, and its socket is NAME/"+host.SocketName+" in the directory above that of --socket; it may be down, and an appeal then fails", func(v string) error {
+		if !host.ValidName(v) {
+			return errors.New("it must be the name of a service of the host")
+		}
+		appeals = v
+		return nil
+	})
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fs.SetOutput(stdout)
@@ -115,9 +121,18 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if *maxStreams < 1 {
 		return fmt.Errorf("--max-streams is %d, and it must be 1 or more", *maxStreams)
 	}
-	directory, err := directoryOf(fs, *appeals, *directoryUpstream)
-	if err != nil {
-		return err
+	var services *host.Dir
+	if appeals != "" {
+		// The Linker finds each service in a directory of its name, and those
+		// directories are in one directory.
+		dir := filepath.Dir(filepath.Dir(*socket))
+		if appeals == *name || host.SocketPath(dir, appeals) == filepath.Clean(*socket) {
+			return errors.New("--appeals names this service or its own socket, and it must name another service")
+		}
+		var err error
+		if services, err = host.DirAt(dir); err != nil {
+			return fmt.Errorf("--appeals: %w", err)
+		}
 	}
 	key, err := ReadKey(*keyFile)
 	if err != nil {
@@ -131,7 +146,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("%s is not a directory", publicDir)
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	l, err := New(Config{Name: *name, Dir: *dir, DID: *did, Key: key, Values: values, MaxPerHour: *perHour, MaxPerSecond: *perSecond, MaxStreams: *maxStreams, FirstSeq: firstSeq, Directory: directory, Log: log})
+	l, err := New(Config{Name: *name, Dir: *dir, DID: *did, Key: key, Values: values, MaxPerHour: *perHour, MaxPerSecond: *perSecond, MaxStreams: *maxStreams, FirstSeq: firstSeq, KeyService: appeals, Services: services, Log: log})
 	if err != nil {
 		return err
 	}
@@ -143,11 +158,8 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	attrs := []any{slog.String("service", *name), slog.String("did", *did), slog.String("values", strings.Join(values, ",")),
 		slog.Int("max_changes_per_hour", *perHour), slog.Int("max_changes_per_second", *perSecond), slog.Int("max_streams", *maxStreams),
 		slog.Int64("newest_seq", newest), slog.String("public_key", l.PublicKey())}
-	if directory != nil {
-		attrs = append(attrs, slog.String("directory_origin", directory.String()))
-		if directory.String() != DefaultDirectory {
-			log.Warn("the service calls a directory origin that is not the default", slog.String("directory_origin", directory.String()))
-		}
+	if appeals != "" {
+		attrs = append(attrs, slog.String("key_service", appeals))
 	}
 	log.Info("the label service serves", attrs...)
 	// Each socket has its server, and one that cannot serve ends both.
@@ -160,27 +172,4 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	err = <-done
 	stop()
 	return errors.Join(err, <-done)
-}
-
-// directoryOf returns the origin of the directory that the two flags of an
-// appeal give, and nil without --appeals.
-func directoryOf(fs *flag.FlagSet, appeals bool, upstream string) (*url.URL, error) {
-	const name = "insecure-directory-upstream"
-	if !appeals {
-		var err error
-		fs.Visit(func(f *flag.Flag) {
-			if f.Name == name {
-				err = errors.New("--" + name + " is for --appeals, and a service without it calls no directory")
-			}
-		})
-		return nil, err
-	}
-	if upstream == "" {
-		upstream = DefaultDirectory
-	}
-	o, err := bsky.ParseOrigin(upstream)
-	if err != nil {
-		return nil, fmt.Errorf("--%s: %w", name, err)
-	}
-	return o, nil
 }

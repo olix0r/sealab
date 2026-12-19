@@ -57,7 +57,7 @@ const (
 )
 
 // ReadProtocol is what the read service speaks: the endpoints Thread, Profile,
-// Follows, Followers, AuthorFeed, Posts, Image, Search, Profiles and Changes, with the bodies, answers and
+// Follows, Followers, AuthorFeed, Posts, Image, Search, Profiles, Changes and SigningKey, with the bodies, answers and
 // errors that their descriptions state.
 const ReadProtocol = "sealab.olix0r.net/bluesky/read/v1"
 
@@ -74,6 +74,12 @@ type Config struct {
 	// StreamOrigin is Jetstream's address, from ParseStreamOrigin. Only
 	// Bluesky has one.
 	StreamOrigin *url.URL
+	// DirectoryOrigin is the address of the directory of accounts, from
+	// ParseOrigin. Only Bluesky has one.
+	DirectoryOrigin *url.URL
+	// directoryTimeout bounds one request to the directory, and a test
+	// shortens it. 0 means defaultDirectoryTimeout.
+	directoryTimeout time.Duration
 	// Log receives the line that says that a wait begins. Nil means no log.
 	Log *slog.Logger
 	// Clock gives the time of a wait. Nil means time.Now; a test moves it.
@@ -258,9 +264,13 @@ type reader struct {
 	streams      streamBounds
 	log          *slog.Logger
 	clock        func() time.Time
-	// appWait and imageWait are the waits that the network asks for, one for
-	// each server that the service calls.
-	appWait, imageWait wait
+	// directoryOrigin is the directory of accounts. directory makes the
+	// requests to it.
+	directoryOrigin *url.URL
+	directory       *http.Client
+	// appWait, imageWait and directoryWait are the waits that the network asks
+	// for, one for each server that the service calls with GET.
+	appWait, imageWait, directoryWait wait
 }
 
 // New returns the read service.
@@ -276,14 +286,16 @@ func New(c Config) service.Service {
 	}
 	c.Network = c.Network.orBluesky()
 	r := &reader{
-		net:          c.Network,
-		log:          c.Log,
-		clock:        c.Clock,
-		name:         c.Name,
-		origin:       c.Origin,
-		imageOrigin:  c.ImageOrigin,
-		streamOrigin: c.StreamOrigin,
-		timing:       c.timing,
+		net:             c.Network,
+		log:             c.Log,
+		clock:           c.Clock,
+		name:            c.Name,
+		origin:          c.Origin,
+		imageOrigin:     c.ImageOrigin,
+		streamOrigin:    c.StreamOrigin,
+		timing:          c.timing,
+		directoryOrigin: c.DirectoryOrigin,
+		directory:       newDirectoryClient(c.directoryTimeout),
 		dialer: &http.Client{
 			Transport:     &http.Transport{Proxy: nil},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -298,7 +310,7 @@ func New(c Config) service.Service {
 	imageFailures := " Errors: invalid_argument for a body that does not fit the input, or a did or a cid that does not have its form, and the service makes no call; not_found when the image host answers with status 404; unavailable for another status than 200 and 404, or while the service waits because " + c.Network.name + " asked it to, by the same rule as for the AppView and with a wait of its own for the image host, or when the image host refuses the connection or does not answer within 30 seconds, or when its body cannot be read in full; internal when an answer of status 200 has a Content-Type that is not an image type, or when the answer of this endpoint is above 1 MiB."
 	bounds := "The service bounds no rate of its own: the endpoints are"
 	if c.Network.full {
-		bounds = "Changes is one connection to Jetstream. The service bounds no rate of its own, and it bounds the calls at once of Changes only: the other endpoints are"
+		bounds = "Changes is one connection to Jetstream. SigningKey is one call to the directory of accounts. The service bounds no rate of its own, and it bounds the calls at once of Changes only: the other endpoints are"
 	}
 	svc := service.Service{
 		Name:        c.Name,
@@ -456,7 +468,7 @@ func New(c Config) service.Service {
 			Name:        "Changes",
 			Description: changesDescription,
 			Call:        service.Stream(http.HandlerFunc(r.changes)),
-		})
+		}, r.signingKeyEndpoint())
 	}
 	return svc
 }

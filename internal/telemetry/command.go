@@ -61,9 +61,9 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
 	name := fs.String("name", "", "the name of the service of the host that takes the exports; the Linker sends its spans to the name sealab.telemetry alone")
-	socket := fs.String("socket", "", "the unix socket of that service, in a directory that only the Linker also mounts")
+	socket := fs.String("socket", "", "the unix socket of that service, in a directory that no task mounts")
 	readName := fs.String("read-name", "", "the name of the service of the host that answers a reader, such as sealab.telemetry.read; without it, the program serves no reader")
-	readSocket := fs.String("read-socket", "", "the unix socket of the read service, in a directory of its own that only the Linker also mounts; without it, the socket is where the Linker finds the read name: in the directory of that name beside the directory of --socket, under the file name of --socket")
+	readSocket := fs.String("read-socket", "", "the unix socket of the read service, in a directory of its own that no task mounts; without it, the socket is where the Linker finds the read name: in the directory of that name beside the directory of --socket, under the file name of --socket")
 	dir := fs.String("state", "", "the directory of the store, the database "+storeFile+" and the files that SQLite keeps beside it; it exists, and the group and others have no access to it")
 	forward := fs.String("forward-socket", "", "the unix socket of the next receiver of OTLP over HTTP, such as a standard collector; each kept export goes to it too")
 	maxBytes := fs.Int64("max-bytes", DefaultMaxBytes, "the most bytes of exports to keep; above it the oldest exports go, and the rows that the service read out of them stay")

@@ -803,6 +803,11 @@ Options:
   --image IMAGE   the image of the service's program
   --also NAME     a second name that the program serves: the unit makes and
                   mounts the directory of that name too
+  --calls NAME    another service of the host that the program calls: the unit
+                  makes the directory of that name and mounts it read-only.
+                  The program can then make each call of that service for any
+                  realm, so use it only for a service that gives no realm any
+                  power, and never for one that holds an account or a key
   --secret DIR    the directory of the service's secret, an absolute path
   --network       give the program podman's default network; choose at most
                   one of --network and --host-network
