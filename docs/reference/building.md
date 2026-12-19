@@ -94,6 +94,13 @@ The tests of the Runner start real units of systemd and real containers, each te
 They need the systemd user manager on the session bus and rootless podman with the image `docker.io/library/ubuntu:24.04`, and `localhost/sealab-nonroot:dev` for a task whose user is not root; a test whose need is missing skips.
 The image `localhost/sealab-nonroot:dev` is `quay.io/podman/stable` with `USER 1000`: build it with `podman build -t localhost/sealab-nonroot:dev -` from the two lines `FROM quay.io/podman/stable` and `USER 1000` on standard input.
 
+The property test of the realm tree, `TestTheLinkerAgreesWithTheModelOfTheTree` in `internal/linker`, draws sequences of calls of the host from a seed and compares the Linker with the model of `tree_model_test.go` after each step.
+`go test` runs 300 sequences, or 30 with `-race`.
+`SEALAB_TREE_SEQUENCES=20000` sets the number of sequences for a long run, and `SEALAB_TREE_FROM` sets the first seed (1 by default).
+A failure names its seed, cuts the sequence down to the steps that it needs, and prints them as Go source.
+`SEALAB_TREE_SEED=N` runs the one seed N and logs its sequence, and `SEALAB_TREE_NOSHRINK=1` prints the failure with no cut-down.
+Give the long run a timeout of its own, because `go test` stops a test binary after 10 minutes: for example `SEALAB_TREE_SEQUENCES=20000 go test -timeout 60m -run TestTheLinkerAgreesWithTheModelOfTheTree -count=1 ./internal/linker/`.
+
 The tests of the module `sealab` for Python, in `images/base`, need `python3` and skip without it.
 
 The tests of `gomod` run `gomod/fill.sh` against Go's module proxy and Go's checksum database, and skip where the proxy does not answer, as in a task.
