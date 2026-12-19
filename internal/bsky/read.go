@@ -44,8 +44,10 @@ const callTimeout = 30 * time.Second
 // reads one byte more, to tell an answer of this size from a longer one.
 const maxAnswer = 1 << 20
 
-// The bounds of the parameters, and the default of parentHeight.
+// The bounds of the parameters, and the default of parentHeight. The default
+// of depth is 0.
 const (
+	maxDepth            = 32
 	maxParentHeight     = 32
 	defaultParentHeight = 8
 	maxLimit            = 100
@@ -99,6 +101,7 @@ func parseOrigin(s string, schemes ...string) (*url.URL, error) {
 type threadInput struct {
 	URI          string `json:"uri" jsonschema:"The at:// URI of the post, of the form at://DID/COLLECTION/TID, where COLLECTION is the network's collection of posts."`
 	ParentHeight *int   `json:"parentHeight,omitempty" jsonschema:"How many levels of parents to include, from 0 to 32. Absent: 8."`
+	Depth        *int   `json:"depth,omitempty" jsonschema:"How many levels of replies to include, from 0 to 32. Absent: 0, which is no reply."`
 }
 
 type imageInput struct {
@@ -142,6 +145,12 @@ type authorFeedInput struct {
 	Filter string `json:"filter,omitempty" jsonschema:"Which entries to return: one of posts_with_replies, posts_no_replies, posts_with_media, posts_and_author_threads, posts_with_video. Absent: the AppView's own default."`
 }
 
+type feedInput struct {
+	Feed   string `json:"feed" jsonschema:"The at:// URI of the feed, of the form at://DID/COLLECTION/KEY, where COLLECTION is the network's collection of feed generators."`
+	Limit  *int   `json:"limit,omitempty" jsonschema:"How many entries of the feed to return at most, from 1 to 100. Absent: the AppView's own default."`
+	Cursor string `json:"cursor,omitempty" jsonschema:"The cursor of an earlier answer, to read the next page. Absent: the first page."`
+}
+
 // authorFeedFilters are the values of the parameter filter that the query
 // getAuthorFeed names.
 var authorFeedFilters = []string{"posts_with_replies", "posts_no_replies", "posts_with_media", "posts_and_author_threads", "posts_with_video"}
@@ -168,6 +177,7 @@ type (
 	profileAnswer    struct{ answer }
 	followsAnswer    struct{ answer }
 	authorFeedAnswer struct{ answer }
+	feedAnswer       struct{ answer }
 	postsAnswer      struct{ answer }
 	searchAnswer     struct{ answer }
 	profilesAnswer   struct{ answer }
@@ -191,6 +201,10 @@ func (followsAnswer) JSONSchema() *jsonschema.Schema {
 
 func (authorFeedAnswer) JSONSchema() *jsonschema.Schema {
 	return outputSchema("feed.getAuthorFeed")
+}
+
+func (feedAnswer) JSONSchema() *jsonschema.Schema {
+	return outputSchema("feed.getFeed")
 }
 
 func (postsAnswer) JSONSchema() *jsonschema.Schema {
@@ -264,11 +278,11 @@ func New(c Config) service.Service {
 	svc := service.Service{
 		Name:        c.Name,
 		Protocol:    c.Network.readProtocol,
-		Description: "Reads public data of " + c.Network.name + ", with no account. Thread, Profile, Follows, AuthorFeed and Posts are each one query of the network's lexicons at one AppView, and each answer is the query's output, unchanged. Image is one call to the image host. Search and Profiles are each one such query as well. " + bounds + " limited only by the Linker's bound on the open calls of a task's socket and by the wait that " + c.Network.name + " asks for, so a caller that reads many accounts sets its own pace. The service states the status of the server's answer, and the cause of an unavailable, in the trailer Sealab-Facts for the Linker.",
+		Description: "Reads public data of " + c.Network.name + ", with no account. Thread, Profile, Follows, AuthorFeed, Feed and Posts are each one query of the network's lexicons at one AppView, and each answer is the query's output, unchanged. Image is one call to the image host. Search and Profiles are each one such query as well. " + bounds + " limited only by the Linker's bound on the open calls of a task's socket and by the wait that " + c.Network.name + " asks for, so a caller that reads many accounts sets its own pace. The service states the status of the server's answer, and the cause of an unavailable, in the trailer Sealab-Facts for the Linker.",
 		Endpoints: []service.Endpoint{
 			{
 				Name:        "Thread",
-				Description: "Makes the query " + c.Network.id("feed.getPostThread") + " for one post, and sets depth to 0 so that the answer holds the post and its parents, and no replies." + failures,
+				Description: "Makes the query " + c.Network.id("feed.getPostThread") + " for one post: the post, its parents, and with a depth above 0 the replies below it. The AppView may give fewer replies than there are." + failures,
 				Call: service.Typed(func(ctx context.Context, in threadInput) (threadAnswer, error) {
 					height := defaultParentHeight
 					if in.ParentHeight != nil {
@@ -277,7 +291,14 @@ func New(c Config) service.Service {
 					if height < 0 || height > maxParentHeight {
 						return threadAnswer{}, service.Errorf(service.InvalidArgument, "parentHeight is %d, and it must be from 0 to %d", height, maxParentHeight)
 					}
-					q := url.Values{"uri": {in.URI}, "depth": {"0"}, "parentHeight": {strconv.Itoa(height)}}
+					depth := 0
+					if in.Depth != nil {
+						depth = *in.Depth
+					}
+					if depth < 0 || depth > maxDepth {
+						return threadAnswer{}, service.Errorf(service.InvalidArgument, "depth is %d, and it must be from 0 to %d", depth, maxDepth)
+					}
+					q := url.Values{"uri": {in.URI}, "depth": {strconv.Itoa(depth)}, "parentHeight": {strconv.Itoa(height)}}
 					a, err := r.get(ctx, c.Network.id("feed.getPostThread"), q)
 					return threadAnswer{a}, err
 				}),
@@ -330,6 +351,24 @@ func New(c Config) service.Service {
 					}
 					a, err := r.get(ctx, c.Network.id("feed.getAuthorFeed"), q)
 					return authorFeedAnswer{a}, err
+				}),
+			},
+			{
+				Name:        "Feed",
+				Description: "Makes the query " + c.Network.id("feed.getFeed") + " for one feed that a feed generator makes: its entries, one page at a time. The service has no account, so a feed that needs one fails." + failures,
+				Call: service.Typed(func(ctx context.Context, in feedInput) (feedAnswer, error) {
+					q := url.Values{"feed": {in.Feed}}
+					if in.Limit != nil {
+						if *in.Limit < 1 || *in.Limit > maxLimit {
+							return feedAnswer{}, service.Errorf(service.InvalidArgument, "limit is %d, and it must be from 1 to %d", *in.Limit, maxLimit)
+						}
+						q.Set("limit", strconv.Itoa(*in.Limit))
+					}
+					if in.Cursor != "" {
+						q.Set("cursor", in.Cursor)
+					}
+					a, err := r.get(ctx, c.Network.id("feed.getFeed"), q)
+					return feedAnswer{a}, err
 				}),
 			},
 			{

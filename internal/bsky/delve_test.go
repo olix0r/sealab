@@ -36,7 +36,7 @@ func TestTheDescriptionsOfDelveNameItsEndpointsAndItsProtocols(t *testing.T) {
 		h                   http.Handler
 		protocol, endpoints string
 	}{
-		{delveReader(t, "http://127.0.0.1:1"), DelveReadProtocol, "Thread Profile Follows AuthorFeed Posts Image Search Profiles"},
+		{delveReader(t, "http://127.0.0.1:1"), DelveReadProtocol, "Thread Profile Follows AuthorFeed Feed Posts Image Search Profiles"},
 		{delveAccount(nil), DelveAccountProtocol, "Account Notifications Like Reply"},
 	} {
 		d := servicetest.Check(t, c.h, "bsky.test")
@@ -73,6 +73,7 @@ func TestTheReadEndpointsOfDelveMakeItsQueries(t *testing.T) {
 		{"Profile", `{"actor":"a.example"}`, "town.delve.actor.getProfile"},
 		{"Follows", `{"actor":"a.example"}`, "town.delve.graph.getFollows"},
 		{"AuthorFeed", `{"actor":"a.example"}`, "town.delve.feed.getAuthorFeed"},
+		{"Feed", `{"feed":"at://did:plc:abcdefghijklmnopqrstuvwx/town.delve.feed.generator/town"}`, "town.delve.feed.getFeed"},
 		{"Posts", `{"uris":["` + townPostA + `"]}`, "town.delve.feed.getPosts"},
 		{"Search", `{"q":"a"}`, "town.delve.actor.searchActors"},
 		{"Profiles", `{"actors":["a.example"]}`, "town.delve.actor.getProfiles"},

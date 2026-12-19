@@ -103,7 +103,7 @@ func TestTheDescriptionIsComplete(t *testing.T) {
 	for _, e := range d.Endpoints {
 		names = append(names, e.Name)
 	}
-	if strings.Join(names, " ") != "Thread Profile Follows AuthorFeed Posts Image Search Profiles Changes" {
+	if strings.Join(names, " ") != "Thread Profile Follows AuthorFeed Feed Posts Image Search Profiles Changes" {
 		t.Errorf("the endpoints are %v", names)
 	}
 }
@@ -113,6 +113,9 @@ func TestEachEndpointSendsItsPathAndItsParameters(t *testing.T) {
 	h := handlerFor(t, a.srv.URL)
 	for _, c := range []struct{ endpoint, body, path, query string }{
 		{"Thread", `{"uri":"at://did:plc:x/app.bsky.feed.post/3k","parentHeight":2}`, "/xrpc/app.bsky.feed.getPostThread", "depth=0&parentHeight=2&uri=at%3A%2F%2Fdid%3Aplc%3Ax%2Fapp.bsky.feed.post%2F3k"},
+		{"Thread", `{"uri":"at://x","depth":6}`, "/xrpc/app.bsky.feed.getPostThread", "depth=6&parentHeight=8&uri=at%3A%2F%2Fx"},
+		{"Feed", `{"feed":"at://did:plc:x/app.bsky.feed.generator/town","limit":5,"cursor":"c 1"}`, "/xrpc/app.bsky.feed.getFeed", "cursor=c+1&feed=at%3A%2F%2Fdid%3Aplc%3Ax%2Fapp.bsky.feed.generator%2Ftown&limit=5"},
+		{"Feed", `{"feed":"at://x"}`, "/xrpc/app.bsky.feed.getFeed", "feed=at%3A%2F%2Fx"},
 		{"Profile", `{"actor":"bsky.app"}`, "/xrpc/app.bsky.actor.getProfile", "actor=bsky.app"},
 		{"Follows", `{"actor":"bsky.app","limit":5,"cursor":"c 1"}`, "/xrpc/app.bsky.graph.getFollows", "actor=bsky.app&cursor=c+1&limit=5"},
 		{"Follows", `{"actor":"bsky.app"}`, "/xrpc/app.bsky.graph.getFollows", "actor=bsky.app"},
@@ -155,6 +158,11 @@ func TestAValueOutOfItsRangeMakesNoCall(t *testing.T) {
 	for _, c := range []struct{ endpoint, body string }{
 		{"Thread", `{"uri":"at://x","parentHeight":33}`},
 		{"Thread", `{"uri":"at://x","parentHeight":-1}`},
+		{"Thread", `{"uri":"at://x","depth":-1}`},
+		{"Thread", `{"uri":"at://x","depth":33}`},
+		{"Feed", `{"feed":"at://x","limit":0}`},
+		{"Feed", `{"feed":"at://x","limit":101}`},
+		{"Feed", `{}`},
 		{"Follows", `{"actor":"a","limit":0}`},
 		{"Follows", `{"actor":"a","limit":101}`},
 		{"AuthorFeed", `{"actor":"a","limit":0}`},

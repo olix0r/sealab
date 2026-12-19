@@ -36,7 +36,7 @@ The mode `account` refuses `--insecure-image-upstream` and `--insecure-stream-up
 The mode `read` refuses `--account`, `--key`, `--pds`, `--max-likes-per-hour`, `--max-replies-per-hour` and `--max-labeler-per-hour`, with an error that names the flag.
 Its description states the protocol `sealab.olix0r.net/bluesky/read/v1`, the constant `bsky.ReadProtocol` in `internal/bsky`.
 
-`Thread`, `Profile`, `Follows`, `AuthorFeed`, `Posts`, `Search` and `Profiles` each make one `GET` of `ORIGIN/xrpc/QUERY` at the AppView, one query of the lexicon that atproto's lexicons define.
+`Thread`, `Profile`, `Follows`, `AuthorFeed`, `Feed`, `Posts`, `Search` and `Profiles` each make one `GET` of `ORIGIN/xrpc/QUERY` at the AppView, one query of the lexicon that atproto's lexicons define.
 The body's members are the query's parameters, and the answer is the query's output, with the same members and values: the service removes the white space between tokens.
 `Image` makes one `GET` at the image host.
 The service uses no proxy from the environment and follows no redirect, and a call to the AppView or to the image host ends after 30 seconds.
@@ -47,10 +47,11 @@ A program that reads the feeds of many accounts sets its own pace.
 
 | Endpoint | Query | Body |
 | --- | --- | --- |
-| `Thread` | `app.bsky.feed.getPostThread` | `uri`; `parentHeight`, from 0 to 32, 8 when absent; the service sets `depth` to 0 |
+| `Thread` | `app.bsky.feed.getPostThread` | `uri`; `parentHeight`, from 0 to 32, 8 when absent; `depth`, the levels of replies, from 0 to 32, 0 when absent |
 | `Profile` | `app.bsky.actor.getProfile` | `actor` |
 | `Follows` | `app.bsky.graph.getFollows` | `actor`; `limit`, from 1 to 100; `cursor` |
 | `AuthorFeed` | `app.bsky.feed.getAuthorFeed` | `actor`; `limit`, from 1 to 100; `cursor`; `filter`, one of `posts_with_replies`, `posts_no_replies`, `posts_with_media`, `posts_and_author_threads` and `posts_with_video` |
+| `Feed` | `app.bsky.feed.getFeed` | `feed`, the uri of a feed generator; `limit`, from 1 to 100; `cursor` |
 | `Posts` | `app.bsky.feed.getPosts` | `uris`, a list of 1 to 25 uris of posts, each of the form `at://DID/app.bsky.feed.post/TID`; the service sends the parameter `uris` once for each, in the order of the list |
 | `Search` | `app.bsky.actor.searchActors` | `q`, from 1 to 300 bytes; `limit`, from 1 to 100; `cursor` |
 | `Profiles` | `app.bsky.actor.getProfiles` | `actors`, a list of 1 to 25 handles or DIDs; the service sends the parameter `actors` once for each, in the order of the list |
@@ -58,10 +59,13 @@ A program that reads the feeds of many accounts sets its own pace.
 
 `Profiles` and `Posts` give the query's output.
 An account or a post that the AppView does not give is absent from the answer, and the call does not fail for it.
-The service reads at most 1 MiB of an answer of `Thread`, `Profile`, `Follows`, `AuthorFeed`, `Posts`, `Search` and `Profiles`.
+A thread with a `depth` above 0 can lack replies: the AppView decides how many it gives.
+`Feed` has no account, so a feed that needs one fails.
+The service reads at most 1 MiB of an answer of `Thread`, `Profile`, `Follows`, `AuthorFeed`, `Feed`, `Posts`, `Search` and `Profiles`.
+A large thread can be above that at a great `depth`, and a smaller `depth` gives an answer.
 The errors are these:
 
-- `invalid_argument`: the body does not fit the endpoint's input, or `parentHeight`, `limit`, `filter`, the length of `q`, the count of `actors` or the count of `uris` is out of its range, or a uri in `uris` has another form.
+- `invalid_argument`: the body does not fit the endpoint's input, or `parentHeight`, `depth`, `limit`, `filter`, the length of `q`, the count of `actors` or the count of `uris` is out of its range, or a uri in `uris` has another form.
   The service makes no call to the AppView.
 - `not_found`: the AppView answers with status 400, as it does for a post or an account that it does not have.
   Its status alone decides, because its `error` member does not tell a missing object from a malformed parameter.
@@ -211,7 +215,7 @@ Its description states the protocol `sealab.olix0r.net/bluesky/account/v1`, the 
 
 `Notifications` makes one `GET` of `ORIGIN/xrpc/app.bsky.notification.listNotifications` and gives the query's output, unchanged.
 It reads at most 1 MiB of an answer, as the mode `read` does.
-The errors of `Notifications` are those of `Thread`, `Profile`, `Follows`, `AuthorFeed` and `Posts` in the mode `read`, and one more: `unavailable` also covers a session that has no sign-in.
+The errors of `Notifications` are those of `Thread`, `Profile`, `Follows`, `AuthorFeed`, `Feed` and `Posts` in the mode `read`, and one more: `unavailable` also covers a session that has no sign-in.
 `Account` gives `invalid_argument` for a body that is not the empty object, and `unavailable` when the session has no sign-in.
 A `limit` out of its range is `invalid_argument`, and the service makes no call.
 
@@ -388,7 +392,7 @@ The type `Network` in `network.go` holds what differs.
 | `Changes`, `Labeler` | yes | no |
 
 `Like`, `Reply` and `Posts` refuse a post of the other network as `invalid_argument`, and the service sends nothing.
-`Thread` checks no form of its `uri`: it sends a post of the other network to the AppView, whose status 400 is `not_found`.
+`Thread` checks no form of its `uri`, and `Feed` none of its `feed`: each sends a uri of the other network to the AppView, whose status 400 is `not_found`.
 On Delvetown's image host `feed_fullsize` is the smaller rendition: its longer side has 1000 pixels, and `feed_thumbnail` has 2000.
 As JPEG, many of its `feed_thumbnail` images are above the bound of an answer.
 The service has no `Changes` and no `Labeler` for Delvetown, and it refuses `--insecure-stream-upstream` and `--max-labeler-per-hour` with `--network delve`.
