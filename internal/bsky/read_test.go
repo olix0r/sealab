@@ -103,7 +103,7 @@ func TestTheDescriptionIsComplete(t *testing.T) {
 	for _, e := range d.Endpoints {
 		names = append(names, e.Name)
 	}
-	if strings.Join(names, " ") != "Thread Profile Follows AuthorFeed Feed Posts Image Search Profiles Changes" {
+	if strings.Join(names, " ") != "Thread Profile Follows Followers AuthorFeed Feed Posts Image Search Profiles Changes" {
 		t.Errorf("the endpoints are %v", names)
 	}
 }
@@ -118,6 +118,7 @@ func TestEachEndpointSendsItsPathAndItsParameters(t *testing.T) {
 		{"Feed", `{"feed":"at://x"}`, "/xrpc/app.bsky.feed.getFeed", "feed=at%3A%2F%2Fx"},
 		{"Profile", `{"actor":"bsky.app"}`, "/xrpc/app.bsky.actor.getProfile", "actor=bsky.app"},
 		{"Follows", `{"actor":"bsky.app","limit":5,"cursor":"c 1"}`, "/xrpc/app.bsky.graph.getFollows", "actor=bsky.app&cursor=c+1&limit=5"},
+		{"Followers", `{"actor":"bsky.app","limit":5,"cursor":"c 1"}`, "/xrpc/app.bsky.graph.getFollowers", "actor=bsky.app&cursor=c+1&limit=5"},
 		{"Follows", `{"actor":"bsky.app"}`, "/xrpc/app.bsky.graph.getFollows", "actor=bsky.app"},
 		{"AuthorFeed", `{"actor":"bsky.app","limit":5,"cursor":"c 1","filter":"posts_no_replies"}`, "/xrpc/app.bsky.feed.getAuthorFeed", "actor=bsky.app&cursor=c+1&filter=posts_no_replies&limit=5"},
 		{"AuthorFeed", `{"actor":"bsky.app"}`, "/xrpc/app.bsky.feed.getAuthorFeed", "actor=bsky.app"},
@@ -164,6 +165,7 @@ func TestAValueOutOfItsRangeMakesNoCall(t *testing.T) {
 		{"Feed", `{"feed":"at://x","limit":101}`},
 		{"Feed", `{}`},
 		{"Follows", `{"actor":"a","limit":0}`},
+		{"Followers", `{"actor":"a","limit":101}`},
 		{"Follows", `{"actor":"a","limit":101}`},
 		{"AuthorFeed", `{"actor":"a","limit":0}`},
 		{"AuthorFeed", `{"actor":"a","limit":101}`},

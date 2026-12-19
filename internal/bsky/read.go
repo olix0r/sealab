@@ -57,7 +57,7 @@ const (
 )
 
 // ReadProtocol is what the read service speaks: the endpoints Thread, Profile,
-// Follows, AuthorFeed, Posts, Image, Search, Profiles and Changes, with the bodies, answers and
+// Follows, Followers, AuthorFeed, Posts, Image, Search, Profiles and Changes, with the bodies, answers and
 // errors that their descriptions state.
 const ReadProtocol = "sealab.olix0r.net/bluesky/read/v1"
 
@@ -196,6 +196,7 @@ type (
 	threadAnswer     struct{ answer }
 	profileAnswer    struct{ answer }
 	followsAnswer    struct{ answer }
+	followersAnswer  struct{ answer }
 	authorFeedAnswer struct{ answer }
 	feedAnswer       struct{ answer }
 	postsAnswer      struct{ answer }
@@ -217,6 +218,10 @@ func (profileAnswer) JSONSchema() *jsonschema.Schema {
 }
 func (followsAnswer) JSONSchema() *jsonschema.Schema {
 	return outputSchema("graph.getFollows")
+}
+
+func (followersAnswer) JSONSchema() *jsonschema.Schema {
+	return outputSchema("graph.getFollowers")
 }
 
 func (authorFeedAnswer) JSONSchema() *jsonschema.Schema {
@@ -298,7 +303,7 @@ func New(c Config) service.Service {
 	svc := service.Service{
 		Name:        c.Name,
 		Protocol:    c.Network.readProtocol,
-		Description: "Reads public data of " + c.Network.name + ", with no account. Thread, Profile, Follows, AuthorFeed, Feed and Posts are each one query of the network's lexicons at one AppView, and each answer is the query's output, unchanged. Image is one call to the image host. Search and Profiles are each one such query as well. " + bounds + " limited only by the Linker's bound on the open calls of a task's socket and by the wait that " + c.Network.name + " asks for, so a caller that reads many accounts sets its own pace. The service states the status of the server's answer, and the cause of an unavailable, in the trailer Sealab-Facts for the Linker.",
+		Description: "Reads public data of " + c.Network.name + ", with no account. Thread, Profile, Follows, Followers, AuthorFeed, Feed and Posts are each one query of the network's lexicons at one AppView, and each answer is the query's output, unchanged. Image is one call to the image host. Search and Profiles are each one such query as well. " + bounds + " limited only by the Linker's bound on the open calls of a task's socket and by the wait that " + c.Network.name + " asks for, so a caller that reads many accounts sets its own pace. The service states the status of the server's answer, and the cause of an unavailable, in the trailer Sealab-Facts for the Linker.",
 		Endpoints: []service.Endpoint{
 			{
 				Name:        "Thread",
@@ -335,18 +340,16 @@ func New(c Config) service.Service {
 				Name:        "Follows",
 				Description: "Makes the query " + c.Network.id("graph.getFollows") + " for one account: the accounts that it follows, one page at a time." + failures,
 				Call: service.Typed(func(ctx context.Context, in followsInput) (followsAnswer, error) {
-					q := url.Values{"actor": {in.Actor}}
-					if in.Limit != nil {
-						if *in.Limit < 1 || *in.Limit > maxLimit {
-							return followsAnswer{}, service.Errorf(service.InvalidArgument, "limit is %d, and it must be from 1 to %d", *in.Limit, maxLimit)
-						}
-						q.Set("limit", strconv.Itoa(*in.Limit))
-					}
-					if in.Cursor != "" {
-						q.Set("cursor", in.Cursor)
-					}
-					a, err := r.get(ctx, c.Network.id("graph.getFollows"), q)
+					a, err := r.graph(ctx, c.Network.id("graph.getFollows"), in)
 					return followsAnswer{a}, err
+				}),
+			},
+			{
+				Name:        "Followers",
+				Description: "Makes the query " + c.Network.id("graph.getFollowers") + " for one account: the accounts that follow it, one page at a time." + failures,
+				Call: service.Typed(func(ctx context.Context, in followsInput) (followersAnswer, error) {
+					a, err := r.graph(ctx, c.Network.id("graph.getFollowers"), in)
+					return followersAnswer{a}, err
 				}),
 			},
 			{
@@ -501,6 +504,21 @@ func (r *reader) image(ctx context.Context, in imageInput) (imageAnswer, error) 
 		return imageAnswer{}, service.Errorf(service.Internal, "the answer is above 1 MiB")
 	}
 	return out, nil
+}
+
+// graph makes one query of the graph of accounts, one page at a time.
+func (r *reader) graph(ctx context.Context, query string, in followsInput) (answer, error) {
+	q := url.Values{"actor": {in.Actor}}
+	if in.Limit != nil {
+		if *in.Limit < 1 || *in.Limit > maxLimit {
+			return answer{}, service.Errorf(service.InvalidArgument, "limit is %d, and it must be from 1 to %d", *in.Limit, maxLimit)
+		}
+		q.Set("limit", strconv.Itoa(*in.Limit))
+	}
+	if in.Cursor != "" {
+		q.Set("cursor", in.Cursor)
+	}
+	return r.get(ctx, query, q)
 }
 
 // get makes one GET of a query and returns its answer.

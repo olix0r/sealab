@@ -34,7 +34,7 @@ func TestEachBoundOfTheCommandReachesItsAct(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- serve(ctx, []string{"--name", "bsky.account", "--mode", "account", "--account", "bot.example", "--key", goodKey(t), "--socket", sock, "--insecure-upstream", srv.URL,
-			"--max-likes-per-hour", "1", "--max-replies-per-hour", "2", "--max-posts-per-hour", "3"}, io.Discard, io.Discard)
+			"--max-likes-per-hour", "1", "--max-replies-per-hour", "2", "--max-posts-per-hour", "3", "--max-follows-per-hour", "4"}, io.Discard, io.Discard)
 	}()
 	defer func() {
 		cancel()
@@ -59,6 +59,7 @@ func TestEachBoundOfTheCommandReachesItsAct(t *testing.T) {
 		{"Like", ref, 1},
 		{"Reply", `{"root":` + ref + `,"parent":` + ref + `,"text":"hi"}`, 2},
 		{"Post", `{"text":"hi"}`, 3},
+		{"Follow", `{"did":"did:plc:abcdefghijklmnopqrstuvwx"}`, 4},
 	} {
 		for n := 1; n <= c.bound+1; n++ {
 			req, _ := http.NewRequest("POST", "http://s/bsky.account/"+c.endpoint, strings.NewReader(c.body))

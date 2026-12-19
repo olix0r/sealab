@@ -5,14 +5,14 @@ It serves Delvetown in the same two modes: see "The network Delvetown".
 Everything else in this text is about Bluesky, the default of `--network`.
 The program is `sealab-svc-bsky`, the entry point of the image `localhost/sealab-svc-bsky:dev`.
 The mode `read` reads public data from one AppView, the image of a post from one image host, and the changes of profiles from Jetstream, with no account.
-The mode `account` reads the notifications of one account and a feed as that account, makes likes, replies and posts for it, and sets the policies of its labeler record, through one session, and holds that account's app password, which a caller never sees.
+The mode `account` reads the notifications of one account and a feed as that account, makes likes, replies, posts and follows for it, and sets the policies of its labeler record, through one session, and holds that account's app password, which a caller never sees.
 `--mode` takes `read` or `account`; any other value is an error that names the two.
 
 A call of either mode states at most two facts in the trailer `Sealab-Facts`, for the Linker to put on its span of the call.
 `upstream.status_code` is the status that the server gave.
 A call states it when the server answers the request that decides the call.
 A sign-in that succeeds states no status, so the first call of `Account` states no fact.
-`error.type` names the cause of an `unavailable`, or of an `unknown` of `Like`, `Reply` or `Post`, and it has one of three words.
+`error.type` names the cause of an `unavailable`, or of an `unknown` of `Like`, `Reply`, `Post` or `Follow`, and it has one of three words.
 `bound` means that the bound of an act in an hour refuses the call, or that the bound of calls of `Changes` at once does.
 `sign-in` means that the session has no sign-in: the key file cannot serve, the server refuses the sign-in or answers it without a member, or the session waits after a sign-in that failed.
 `upstream` means that the server does not answer, or answers with a status that the call cannot use, or that the service waits because Bluesky asked it to.
@@ -33,7 +33,7 @@ With another image origin, the service logs a warning that names the `image_orig
 With another stream origin, the service logs a warning that names the `stream_origin` at its start.
 The start line also names the `image_origin` and the `stream_origin`.
 The mode `account` refuses `--insecure-image-upstream` and `--insecure-stream-upstream`.
-The mode `read` refuses `--account`, `--key`, `--pds`, `--max-likes-per-hour`, `--max-replies-per-hour`, `--max-posts-per-hour` and `--max-labeler-per-hour`, with an error that names the flag.
+The mode `read` refuses `--account`, `--key`, `--pds`, `--max-likes-per-hour`, `--max-replies-per-hour`, `--max-posts-per-hour`, `--max-follows-per-hour` and `--max-labeler-per-hour`, with an error that names the flag.
 Its description states the protocol `sealab.olix0r.net/bluesky/read/v1`, the constant `bsky.ReadProtocol` in `internal/bsky`.
 
 `Thread`, `Profile`, `Follows`, `AuthorFeed`, `Feed`, `Posts`, `Search` and `Profiles` each make one `GET` of `ORIGIN/xrpc/QUERY` at the AppView, one query of the lexicon that atproto's lexicons define.
@@ -50,6 +50,7 @@ A program that reads the feeds of many accounts sets its own pace.
 | `Thread` | `app.bsky.feed.getPostThread` | `uri`; `parentHeight`, from 0 to 32, 8 when absent; `depth`, the levels of replies, from 0 to 32, 0 when absent |
 | `Profile` | `app.bsky.actor.getProfile` | `actor` |
 | `Follows` | `app.bsky.graph.getFollows` | `actor`; `limit`, from 1 to 100; `cursor` |
+| `Followers` | `app.bsky.graph.getFollowers` | `actor`; `limit`, from 1 to 100; `cursor` |
 | `AuthorFeed` | `app.bsky.feed.getAuthorFeed` | `actor`; `limit`, from 1 to 100; `cursor`; `filter`, one of `posts_with_replies`, `posts_no_replies`, `posts_with_media`, `posts_and_author_threads` and `posts_with_video` |
 | `Feed` | `app.bsky.feed.getFeed` | `feed`, the uri of a feed generator; `limit`, from 1 to 100; `cursor` |
 | `Posts` | `app.bsky.feed.getPosts` | `uris`, a list of 1 to 25 uris of posts, each of the form `at://DID/app.bsky.feed.post/TID`; the service sends the parameter `uris` once for each, in the order of the list |
@@ -195,8 +196,8 @@ Build the image as `docs/reference/install.md`, "Install", shows, and install an
 
 The mode `account` is the service `bsky.account`.
 It is the one place where the system writes in public under a person's account.
-It serves one account through one session, with the endpoints `Account`, `Notifications`, `Feed`, `Like`, `Reply`, `Post` and `Labeler`.
-The command is `sealab-svc-bsky --name SERVICE --socket PATH --mode account --account HANDLE --key FILE [--network bluesky|delve] [--pds URL] [--insecure-upstream URL] [--max-likes-per-hour N] [--max-replies-per-hour N] [--max-posts-per-hour N] [--max-labeler-per-hour N]`.
+It serves one account through one session, with the endpoints `Account`, `Notifications`, `Feed`, `Like`, `Reply`, `Post`, `Follow` and `Labeler`.
+The command is `sealab-svc-bsky --name SERVICE --socket PATH --mode account --account HANDLE --key FILE [--network bluesky|delve] [--pds URL] [--insecure-upstream URL] [--max-likes-per-hour N] [--max-replies-per-hour N] [--max-posts-per-hour N] [--max-follows-per-hour N] [--max-labeler-per-hour N]`.
 `--account` and `--key` are required.
 `--pds` is the account's server, an `https` origin without a path, and it defaults to `https://bsky.social`.
 With `--network delve` it has no default, and the service does not start without it.
@@ -205,6 +206,7 @@ With another origin, the service logs a warning that names the origin at its sta
 It takes `http` or `https`, and the sign-in sends the app password to it.
 `--max-likes-per-hour` and `--max-replies-per-hour` default to 20, and `--max-labeler-per-hour` defaults to 4.
 `--max-posts-per-hour` defaults to 0, so a service starts no thread unless its operator says so.
+`--max-follows-per-hour` defaults to 0 as well, and only the network `bluesky` takes it.
 A bound is 0 or more, and a bound of 0 refuses each call of its act.
 The start line names the account and the bounds.
 Its description states the protocol `sealab.olix0r.net/bluesky/account/v1`, the constant `bsky.AccountProtocol` in `internal/bsky`.
@@ -251,10 +253,11 @@ Two points are beliefs that nobody checked against a real server:
 | `Like` | `uri`, `cid`; `key` (optional) | `app.bsky.feed.like` with `subject` (`uri`, `cid`) and `createdAt` |
 | `Reply` | `root` and `parent`, each with `uri` and `cid`; `text`; `key` (optional) | `app.bsky.feed.post` with `text`, `reply` (`root` and `parent`) and `createdAt`; no facet, embed, label or language |
 | `Post` | `text`; `key` (optional) | `app.bsky.feed.post` with `text` and `createdAt`; no reply, facet, embed, label or language |
+| `Follow` | `did`; `key` (optional) | `app.bsky.graph.follow` with `subject` (the `did`) and `createdAt` |
 
 The service builds each record from Go structs with fixed fields.
 A body allows no member other than those above, at any depth, and an unknown member is `invalid_argument`.
-A call of `Like`, `Reply` or `Post` sends one `POST` of `ORIGIN/xrpc/com.atproto.repo.createRecord` with the members `repo` (the `did` of the session), `collection` and `record`.
+A call of `Like`, `Reply`, `Post` or `Follow` sends one `POST` of `ORIGIN/xrpc/com.atproto.repo.createRecord` with the members `repo` (the `did` of the session), `collection` and `record`.
 `createdAt` is the time of the call in UTC, as `2006-01-02T15:04:05.000Z`.
 
 Each `uri` must match the form of `postForm` in `network.go` as a whole: `at://`, a `did:plc` identifier or a `did:web` host, the collection `app.bsky.feed.post`, and a key of 13 characters.
@@ -278,6 +281,7 @@ The service compares the record with the act, and it does not compare `createdAt
 - For `Like`, the same act is the same `subject.uri` and `subject.cid`.
 - For `Reply`, the same act is the same `text`, `reply.root` and `reply.parent`.
 - For `Post`, the same act is the same `text` and no `reply`.
+- For `Follow`, the same act is the same `subject`.
 - When the record exists and is the same act, the call succeeds with the `uri` and the `cid` of that record, and the line `act` has `existing=true`.
   A record that the server made before it lost its answer is the case of this rule, and a second call makes no second record.
 - When the record exists and is another act, the call is `already_exists`, and the message says that the key names another record.
@@ -298,12 +302,12 @@ The errors:
 `unknown` is Connect's code for an error whose effect is not known (`docs/realm-contract.md`, "Errors"), and its HTTP status is 500.
 `send` in `session.go` tells the two causes apart: a request is sent when the session has a connection to the server, so that a refused connection is `unavailable` and a time-out after the connection is `unknown`.
 A call whose sign-in or refresh fails is `unavailable`, because the record was not sent.
-Only `Like`, `Reply` and `Post` give `unknown`.
+Only `Like`, `Reply`, `Post` and `Follow` give `unknown`.
 `Account`, `Notifications`, `Feed` and `Labeler` of this mode, and every endpoint of the mode `read`, keep `unavailable` for the same causes.
 A caller that holds `unknown` or `unavailable` for a call with `key` sends the same call again with the same `key`. A call without `key` that gets `unavailable` made no record, and the caller may send it again.
 A call without `key` that gets `unknown` may have made a record, and the service cannot say.
 
-Each act has its own bound: `--max-likes-per-hour` for `Like`, `--max-replies-per-hour` for `Reply`, `--max-posts-per-hour` for `Post` and `--max-labeler-per-hour` for `Labeler`.
+Each act has its own bound: `--max-likes-per-hour` for `Like`, `--max-replies-per-hour` for `Reply`, `--max-posts-per-hour` for `Post`, `--max-follows-per-hour` for `Follow` and `--max-labeler-per-hour` for `Labeler`.
 The service keeps, in memory, the times of the calls that passed the bound in the last hour, and it drops a time when it is an hour old.
 A call comes to the bound after its input checks pass, and before the sign-in.
 At the bound, the call is `unavailable` and sends nothing, not even a sign-in.
@@ -311,12 +315,12 @@ Otherwise the call counts, under one mutex, and then goes on.
 So each call that may send a `createRecord` or a `putRecord` counts, whatever its end: a call that the server refuses counts, a call whose sign-in fails counts, and the one retry after an expired token is one count.
 A restart sets the counts to zero.
 
-Each call that reaches `Like`, `Reply`, `Post` or `Labeler` writes one line `act` to the log with `realm` (the caller's realm), `trace_id` and `parent_span_id` (from the `traceparent` that the Linker sets, and absent when the call has no valid one), `act` (`like`, `reply`, `post` or `labeler`), `on` (the `uri` of the liked post, or of the `parent` of a reply, when it passed the check), and `record` (the new `uri`) or `error` (the code).
-A call of `Like`, `Reply` or `Post` that succeeds with a record that the key named has `existing=true`.
+Each call that reaches `Like`, `Reply`, `Post`, `Follow` or `Labeler` writes one line `act` to the log with `realm` (the caller's realm), `trace_id` and `parent_span_id` (from the `traceparent` that the Linker sets, and absent when the call has no valid one), `act` (`like`, `reply`, `post`, `follow` or `labeler`), `on` (the `uri` of the liked post or of the `parent` of a reply, or the `did` of a follow, when it passed the check), and `record` (the new `uri`) or `error` (the code).
+A call of `Like`, `Reply`, `Post` or `Follow` that succeeds with a record that the key named has `existing=true`.
 A call of `Post` has no `on`.
 A call of `Labeler` has no `on`, and it has `values`, the count of `labelValues`.
 The line holds no text.
-A call whose body the service refuses before the body reaches `Like`, `Reply`, `Post` or `Labeler`, such as a body with an unknown member, writes no line.
+A call whose body the service refuses before the body reaches `Like`, `Reply`, `Post`, `Follow` or `Labeler`, such as a body with an unknown member, writes no line.
 No log line, error or answer holds the password or a token.
 
 Four points are beliefs that nobody checked against a real server:
@@ -415,7 +419,7 @@ The account's DID document names that host, in the service `#atproto_pds`.
 `https://bsky.social` signs such an account in, but it passes no query of Delvetown on: it answers `Notifications` with status 501, which is `unavailable`.
 `Notifications` makes the query `town.delve.notification.listNotifications` at the account's server, with the header `atproto-proxy: did:web:api.delve.town#bsky_appview`, and that server asks Delvetown's AppView for the account.
 `Feed` makes its query in the same way.
-`Like`, `Reply` and `Post` carry no such header, because they write to the account's own repository.
+`Like`, `Reply`, `Post` and `Follow` carry no such header, because they write to the account's own repository.
 The service does not join Delvetown for an account: a person joins, with an invite, in Delvetown's app.
 
 On the real AppView, with no account, each query of the mode `read` answers, a post or an account that does not exist gives status 400, and an image gives `image/jpeg` for the rendition above.

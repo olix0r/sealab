@@ -65,6 +65,11 @@ type postInput struct {
 	Key  *string `json:"key,omitempty" jsonschema:"The record key, 13 characters of base32 in lower case. The caller picks it and sends the same key on each try of one act: when the record of the key exists and is the same act, the call succeeds with that record. Absent: the server picks the key, and a second call makes a second record."`
 }
 
+type followInput struct {
+	DID string  `json:"did" jsonschema:"The DID of the account to follow: did:plc: and 24 characters of base32 in lower case, or did:web:HOST."`
+	Key *string `json:"key,omitempty" jsonschema:"The record key, 13 characters of base32 in lower case. The caller picks it and sends the same key on each try of one act: when the record of the key exists and is the same act, the call succeeds with that record. Absent: the server picks the key, and a second call makes a second record."`
+}
+
 type createdAnswer struct {
 	URI string `json:"uri" jsonschema:"The URI of the new record."`
 	CID string `json:"cid" jsonschema:"The CID of the new record."`
@@ -101,6 +106,12 @@ type threadRecord struct {
 	CreatedAt string `json:"createdAt"`
 }
 
+type followRecord struct {
+	Type      string `json:"$type"`
+	Subject   string `json:"subject"`
+	CreatedAt string `json:"createdAt"`
+}
+
 type createRecord struct {
 	Repo       string `json:"repo"`
 	Collection string `json:"collection"`
@@ -116,14 +127,16 @@ type actor struct {
 	likes    []time.Time
 	replies  []time.Time
 	posts    []time.Time
+	follows  []time.Time
 	labelers []time.Time
 }
 
-// endpoints returns the endpoints Like, Reply, Post and, for Bluesky, Labeler.
+// endpoints returns the endpoints Like, Reply, Post and, for Bluesky, Follow
+// and Labeler.
 func (a *actor) endpoints() []service.Endpoint {
 	const failures = " Errors: invalid_argument for a body that does not fit the input, for a value of the form above that it does not have, or when the server refuses the record with status 400; unavailable when the service's bound in an hour is reached, when the session has no sign-in, because the key file cannot serve or the server refuses the sign-in, when the server answers with a status other than 200 and 400, or when it refuses the connection or does not answer within 30 seconds; internal when an answer of status 200 is above 1 MiB, is not one JSON object, or has no uri or no cid."
 	const actFailures = " Errors: invalid_argument for a body that does not fit the input, for a value of the form above that it does not have, or when the server refuses the record with status 400 and the key names no record; already_exists when the key names another record; unavailable when the service's bound in an hour is reached, when the session has no sign-in, because the key file cannot serve or the server refuses the sign-in, or when the server refuses the connection, and nothing was sent; and, with key, when the read of the record of the key gets no answer or a status other than 200 and 400, and the caller may then send the same key again; unknown when the record may exist: the server does not answer within 30 seconds or not in full, or answers with a status other than 200 and 400, and the caller then sends the same key again; internal when an answer of status 200 is above 1 MiB, is not one JSON object, or has no uri or no cid, or when the answer of the read of the key has no uri, no cid or no value."
-	const key = " With the member key, the service sends the key as the rkey of the record. When the server refuses the record with status 400, the service reads the record of the key: when it is the same act (for Like the same uri and cid, for Reply the same text, root and parent, for Post the same text and no reply), the call succeeds with the uri and the cid of that record, and createdAt is not compared."
+	const key = " With the member key, the service sends the key as the rkey of the record. When the server refuses the record with status 400, the service reads the record of the key: when it is the same act (for Like the same uri and cid, for Reply the same text, root and parent, for Post the same text and no reply, for Follow the same account), the call succeeds with the uri and the cid of that record, and createdAt is not compared."
 	const answer = " The answer holds the uri and the cid of the new record, and nothing else of the server's answer."
 	like, post := a.c.Network.id("feed.like"), a.c.Network.id("feed.post")
 	out := []service.Endpoint{
@@ -145,6 +158,10 @@ func (a *actor) endpoints() []service.Endpoint {
 	}
 	if a.c.Network.full {
 		out = append(out, service.Endpoint{
+			Name:        "Follow",
+			Description: "Follows one account with the record " + a.c.Network.id("graph.follow") + ", which holds the account's DID. The did must be did:plc: and 24 characters of base32 in lower case, or did:web:HOST. The service does not know whom the account follows, so a second call with no key, or with another one, makes a second record." + key + answer + " The service refuses the call when it has made the bound of follows in the last hour, which is 0 unless the operator sets it, and it counts each call that may send a record, whatever its end." + actFailures,
+			Call:        service.Typed(a.follow),
+		}, service.Endpoint{
 			Name:        "Labeler",
 			Description: "Sets the policies of the labeler in the record app.bsky.labeler.service with the key self, in the account's repository. The body holds policies, with labelValues and labelValueDefinitions. Each label value must match ^[a-z]([a-z-]{0,62}[a-z])?$ and appear once; each definition has an identifier that is one of labelValues and appears once, a severity (inform, alert or none), blurs (content, media or none), defaultSetting (ignore, warn or hide), adultOnly, and at least one locale with a lang that is not empty, a name of at most 64 bytes and a description of at most 10000 bytes. The service reads the current record, keeps each member other than policies as it is, and writes the record with the new policies and the cid of the old record as swapRecord; when the record does not exist, it writes a new one with createdAt." + answer + " The service refuses the call when it has made the bound of labeler writes in the last hour, and it counts each call that may send a record, whatever its end." + failures,
 			Call:        service.Typed(a.labeler),
@@ -235,6 +252,31 @@ func (a *actor) post(ctx context.Context, in postInput) (out createdAnswer, err 
 			Reply json.RawMessage `json:"reply"`
 		}
 		return json.Unmarshal(raw, &r) == nil && r.Text == in.Text && r.Reply == nil
+	})
+	return out, err
+}
+
+func (a *actor) follow(ctx context.Context, in followInput) (out createdAnswer, err error) {
+	var on string
+	var found bool
+	defer func() { a.record(ctx, "follow", on, out, err, existing(found)...) }()
+	if !didRE.MatchString(in.DID) {
+		return out, service.Errorf(service.InvalidArgument, "did is %q, and it must be did:plc: and 24 characters of base32 in lower case, or did:web:HOST", in.DID)
+	}
+	on = in.DID
+	key, err := checkKey(in.Key)
+	if err != nil {
+		return out, err
+	}
+	if err := a.admit(ctx, &a.follows, a.c.MaxFollowsPerHour, "follow", "follows"); err != nil {
+		return out, err
+	}
+	collection := a.c.Network.id("graph.follow")
+	out, found, err = a.create(ctx, collection, key, func(now string) any {
+		return followRecord{Type: collection, Subject: in.DID, CreatedAt: now}
+	}, func(raw []byte) bool {
+		var r followRecord
+		return json.Unmarshal(raw, &r) == nil && r.Subject == in.DID
 	})
 	return out, err
 }
