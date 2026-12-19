@@ -175,6 +175,8 @@ The name of a volume that a realm owns, the `NAME` of `sealab volume new NAME`, 
 A realm owns at most 16 volumes, and the realms of the host own at most 512 in all, a bound that follows from the Runner's read of podman's list and that no operator changes.
 A realm that holds a volume under a name cannot own one of that name.
 A volume goes with its owner: a removal of the realm removes the volumes that it owns, and a restart and a reboot keep them.
+Before the Runner removes a volume, it removes each stopped container of its own names, `sealab-task-ID`, that names the volume, such as the container of a task that failed: podman refuses to remove a volume that any container names.
+A running container, and a container of another name, stay, and the removal of the volume then fails.
 The record of the realm holds the names that it owns, sorted, and `realm show NAME` prints them as `owns`, and `realm show` in a task prints the ones of its own realm as `owns`.
 
 The Runner makes the volume as a volume of podman named `sealab-rvol-ID-NAME`, with `ID` the owner's id and each `.` of the name written as `-`.

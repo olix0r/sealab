@@ -42,10 +42,13 @@ type fakeManager struct {
 	// its words. A create of a name that volumes has answers nothing, and a
 	// create adds its name to volumes, also a refused one, as a create whose
 	// answer is lost.
-	asked   string
-	asks    [][]string
-	refuse  string
-	volumes map[string]bool
+	asked string
+	// containers is what Ask answers to podman ps, in podman's JSON, or no
+	// container. podman rm of containers answers their names.
+	containers string
+	asks       [][]string
+	refuse     string
+	volumes    map[string]bool
 	// stopErr, when set, is the answer of Stop.
 	stopErr error
 	// dirs holds the host's paths that are directories. Ask answers
@@ -167,6 +170,15 @@ func (f *fakeManager) Ask(_ context.Context, _ string, argv []string) ([]byte, e
 			}
 		}
 		return []byte(out.String()), nil
+	}
+	switch argv[1] {
+	case "ps":
+		if f.containers == "" {
+			return []byte("[]"), nil
+		}
+		return []byte(f.containers), nil
+	case "rm":
+		return []byte(strings.Join(argv[slices.Index(argv, "--")+1:], "\n") + "\n"), nil
 	}
 	verb, last := argv[2], argv[len(argv)-1]
 	exists := f.volumes[last]

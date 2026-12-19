@@ -533,7 +533,7 @@ func (r *Runner) Services() []service.Service {
 				},
 				{
 					Name:        "Remove",
-					Description: "Clears a task in the scope of the call that has ended, or a realm with no task, with every task and realm below it and what each printed, and waits until they are gone. A task below it that still runs is ended first, and its end is stopped. Each task that it clears makes the event removed. Once every task below has ended, it removes each volume that a realm that it clears owns, also of a realm that systemd no longer holds. Errors: internal when podman does not remove a volume: a Remove again tries again; invalid_argument when the id is not 1 to 32 lower-case letters and digits, and when the task is starting or running: stop it first; not_found when no task or realm with no task in the scope has the id.",
+					Description: "Clears a task in the scope of the call that has ended, or a realm with no task, with every task and realm below it and what each printed, and waits until they are gone. A task below it that still runs is ended first, and its end is stopped. Each task that it clears makes the event removed. Once every task below has ended, it removes each stopped container of a task that names a volume that a realm that it clears owns, and then each such volume, also of a realm that systemd no longer holds. Errors: internal when podman does not list the containers that name a volume, does not remove a stopped container of a task that names it, or does not remove a volume: a Remove again tries again; invalid_argument when the id is not 1 to 32 lower-case letters and digits, and when the task is starting or running: stop it first; not_found when no task or realm with no task in the scope has the id.",
 					Examples: []service.Example{{
 						Input:  `{"id":"k3v9x2ma"}`,
 						Output: `{}`,
@@ -551,7 +551,7 @@ func (r *Runner) Services() []service.Service {
 				},
 				{
 					Name:        "RemoveVolume",
-					Description: "Removes the volume that the host offers under the name, by the name that podman gives it, also when a unit or a person made it. It does not ask whether a realm holds the volume. In the scope of a realm, it removes the volume that the realm owns under the name, and no other. Errors: invalid_argument when the name is not a service name; not_found when the host offers no volume under the name, or in a realm's scope when the realm owns none; internal when podman's volumes cannot be listed, and when podman does not answer that it removed the volume.",
+					Description: "Removes the volume that the host offers under the name, by the name that podman gives it, also when a unit or a person made it. It does not ask whether a realm holds the volume. In the scope of a realm, it removes the volume that the realm owns under the name, and no other. Before it removes the volume, it removes each stopped container of the Runner's names, the base name then -task- and the id, that names the volume; a running container, and a container of another name, stay, and podman then refuses the removal. Errors: invalid_argument when the name is not a service name; not_found when the host offers no volume under the name, or in a realm's scope when the realm owns none; internal when podman's volumes, or the containers that name the volume, cannot be listed, when podman does not answer that it removed each stopped container that it was asked to remove, and when podman does not answer that it removed the volume.",
 					Examples: []service.Example{{
 						Input:  `{"name":"main.src"}`,
 						Output: `{}`,

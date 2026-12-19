@@ -283,8 +283,47 @@ func (r *Runner) removeScopeVolume(ctx context.Context, in volumeNameInput) (str
 	return struct{}{}, r.removeVolume(ctx, name)
 }
 
-// removeVolume removes the volume of podman that has the name.
+// clearVolume removes each stopped container of the Runner's names that names
+// the volume of podman. podman refuses to remove a volume that a container
+// names, also a stopped one, such as that of a task that failed. A running
+// container stays, and so does a container of another name: the removal of the
+// volume then fails as podman fails it.
+func (r *Runner) clearVolume(ctx context.Context, volume string) error {
+	unit := r.names.baseName() + "-volume-" + strings.ToLower(rand.Text()) + serviceSuffix
+	out, err := r.Manager.Ask(ctx, unit, []string{r.Podman, "ps", "--all", "--format=json", "--filter=volume=" + volume})
+	if err != nil {
+		return service.Errorf(service.Internal, "podman did not list the containers of the volume %s", volume)
+	}
+	var all []struct {
+		Names []string
+		State string
+	}
+	if err := json.Unmarshal(out, &all); err != nil {
+		return service.Errorf(service.Internal, "podman did not list the containers of the volume %s", volume)
+	}
+	argv := []string{r.Podman, "rm", "--"}
+	prefix := r.names.container("")
+	for _, c := range all {
+		if len(c.Names) == 1 && strings.HasPrefix(c.Names[0], prefix) && slices.Contains([]string{"created", "exited", "stopped"}, c.State) {
+			argv = append(argv, c.Names[0])
+		}
+	}
+	if len(argv) == 3 {
+		return nil
+	}
+	unit = r.names.baseName() + "-volume-" + strings.ToLower(rand.Text()) + serviceSuffix
+	if out, err := r.Manager.Ask(ctx, unit, argv); err != nil || string(out) != strings.Join(argv[3:], "\n")+"\n" {
+		return service.Errorf(service.Internal, "podman did not remove each of the containers %s", strings.Join(argv[3:], ", "))
+	}
+	return nil
+}
+
+// removeVolume removes the volume of podman that has the name, after
+// clearVolume.
 func (r *Runner) removeVolume(ctx context.Context, name string) error {
+	if err := r.clearVolume(ctx, name); err != nil {
+		return err
+	}
 	unit := r.names.baseName() + "-volume-" + strings.ToLower(rand.Text()) + serviceSuffix
 	if out, err := r.Manager.Ask(ctx, unit, []string{r.Podman, "volume", "rm", name}); err != nil || string(out) != name+"\n" {
 		return service.Errorf(service.Internal, "podman did not remove the volume %s", name)
@@ -451,6 +490,9 @@ func (r *Runner) removeVolumes(ctx context.Context, scope service.RealmPath, id 
 	}
 	for _, name := range slices.Sorted(maps.Keys(owned)) {
 		if below(owned[name]) {
+			if err := r.clearVolume(ctx, name); err != nil {
+				return err
+			}
 			argv = append(argv, name)
 		}
 	}

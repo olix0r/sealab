@@ -880,3 +880,67 @@ func TestStartChecksAWorkingDirectoryFromTheDirectoryOfItsPart(t *testing.T) {
 	w := callAs(t, h, "/ab12", "/sealab.runner.Write/Start", `{"id":"ef56","image":"localhost/client:dev","workdir":"/vol/src/gone",`+vols+`}`, nil)
 	wantCode(t, w, service.InvalidArgument)
 }
+
+// podman refuses to remove a volume that a container names, also a stopped
+// one. Before it removes a volume, the Runner removes the stopped containers
+// of its own names that name the volume, and no other container.
+func TestRemoveVolumeRemovesTheStoppedContainersOfItsNamesThatNameTheVolume(t *testing.T) {
+	h, f, _ := newRunner(t)
+	f.asked = listed
+	f.containers = `[
+  {"Names": ["sealab-task-x"], "State": "exited"},
+  {"Names": ["sealab-task-y"], "State": "created"},
+  {"Names": ["sealab-task-z"], "State": "running"},
+  {"Names": ["other-task-x"], "State": "exited"},
+  {"Names": ["mine"], "State": "exited"}
+]`
+	call(t, h, "/sealab.runner.Write/RemoveVolume", `{"name":"team.src"}`, &struct{}{})
+	var rm [][]string
+	for _, ask := range f.asks {
+		if ask[1] == "rm" {
+			rm = append(rm, ask)
+		}
+	}
+	want := [][]string{{"/usr/bin/podman", "rm", "--", "sealab-task-x", "sealab-task-y"}}
+	if !reflect.DeepEqual(rm, want) {
+		t.Fatalf("the Runner removed the containers %q, want %q", rm, want)
+	}
+	if last, want := f.asks[len(f.asks)-1], []string{"/usr/bin/podman", "volume", "rm", "sealab-vol-src"}; !slices.Equal(last, want) {
+		t.Fatalf("the Runner asked %q last, want %q", last, want)
+	}
+}
+
+// A running container still blocks the removal of its volume: the Runner does
+// not remove it, and the removal fails as podman fails it.
+func TestRemoveVolumeLeavesARunningContainerAndFails(t *testing.T) {
+	h, f, _ := newRunner(t)
+	f.asked = listed
+	f.refuse = "rm"
+	f.containers = `[{"Names": ["sealab-task-z"], "State": "running"}]`
+	wantCode(t, call(t, h, "/sealab.runner.Write/RemoveVolume", `{"name":"team.src"}`, nil), service.Internal)
+	for _, ask := range f.asks {
+		if ask[1] == "rm" {
+			t.Fatalf("the Runner asked %q", ask)
+		}
+	}
+}
+
+// A Remove of a realm clears the stopped containers that name each volume that
+// the realm owns, before it removes them.
+func TestARemoveClearsTheStoppedContainersThatNameTheVolumesOfTheRealm(t *testing.T) {
+	h, f, _ := newRunner(t)
+	f.asked = listedOwned
+	f.containers = `[{"Names": ["sealab-task-x"], "State": "exited"}]`
+	call(t, h, "/sealab.runner.Write/Make", `{"id":"ab12"}`, &struct{}{})
+	callAs(t, h, "/ab12", "/sealab.runner.Write/Make", `{"id":"cd34"}`, &struct{}{})
+	callAs(t, h, "/ab12/cd34", "/sealab.runner.Write/Remove", `{"id":"cd34"}`, &struct{}{})
+	var kinds []string
+	for _, ask := range f.asks {
+		if ask[1] == "rm" || ask[1] == "volume" && ask[2] == "rm" {
+			kinds = append(kinds, ask[1])
+		}
+	}
+	if !slices.Equal(kinds, []string{"rm", "volume"}) {
+		t.Fatalf("the Runner removed %v, want the container, then the volume", f.asks)
+	}
+}
