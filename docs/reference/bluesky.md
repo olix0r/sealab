@@ -400,7 +400,10 @@ The service has no `Changes` and no `Labeler` for Delvetown, and it refuses `--i
 An account of Delvetown may be on Delvetown's own server or on another, such as Bluesky's.
 `--pds` names that server, and the service sends the account's app password there.
 So with `--network delve` it has no default, and the mode `account` does not start without it.
-For an account that Delvetown hosts it is `https://pds.delve.town`, and for one that Bluesky hosts it is `https://bsky.social`.
+For an account that Delvetown hosts it is `https://pds.delve.town`.
+For one that Bluesky hosts it is the account's own host, such as `https://NAME.host.bsky.network`, and not `https://bsky.social`.
+The account's DID document names that host, in the service `#atproto_pds`.
+`https://bsky.social` signs such an account in, but it passes no query of Delvetown on: it answers `Notifications` with status 501, which is `unavailable`.
 `Notifications` makes the query `town.delve.notification.listNotifications` at the account's server, with the header `atproto-proxy: did:web:api.delve.town#bsky_appview`, and that server asks Delvetown's AppView for the account.
 `Like` and `Reply` carry no such header, because they write to the account's own repository.
 The service does not join Delvetown for an account: a person joins, with an invite, in Delvetown's app.
@@ -408,10 +411,11 @@ The service does not join Delvetown for an account: a person joins, with an invi
 On the real AppView, with no account, each query of the mode `read` answers, a post or an account that does not exist gives status 400, and an image gives `image/jpeg` for the rendition above.
 Delvetown's document `did:web:api.delve.town` has the service `#bsky_appview`.
 
-Three points are beliefs that nobody checked against a real server:
+A host of Bluesky passes `town.delve.notification.listNotifications` on for a session of an app password.
 
-- A server that is not Delvetown's passes `town.delve.notification.listNotifications` on for a session of an app password.
-- Such a server takes a record of `town.delve.feed.like` and of `town.delve.feed.post`, whose lexicons it may not know.
+Two points are beliefs that nobody checked against a real server:
+
+- A server that is not Delvetown's takes a record of `town.delve.feed.like` and of `town.delve.feed.post`, whose lexicons it may not know.
 - Delvetown's AppView answers a request that it refuses for its rate with 429, as Bluesky's does.
 
 The units, as `sealab host unit` prints them:

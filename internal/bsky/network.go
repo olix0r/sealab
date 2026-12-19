@@ -46,9 +46,9 @@ var Bluesky = Network{
 // JPEG it is often above the bound of an answer.
 //
 // An account of Delvetown may be on any server, and that server knows no query
-// of Delvetown: the header names the AppView that the server asks. This is a
-// belief that nobody checked against a real server: a server of Bluesky passes
-// such a query on for a session of an app password.
+// of Delvetown: the header names the AppView that the server asks. A host of
+// Bluesky passes such a query on for a session of an app password, and
+// bsky.social, which stands before those hosts, does not.
 var Delve = Network{
 	name:            "Delvetown",
 	lexicon:         "town.delve.",
