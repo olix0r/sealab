@@ -54,12 +54,12 @@ func TestTheScreenShowsTheTreeWithWhatEachLineUses(t *testing.T) {
 	h := teamHost()
 	sim, _ := screen(t, serveHost(t, h))
 	wait(t, sim, "NAME", "STATE", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL")
-	wait(t, sim, "tttt0001 lead", "running", "0:00:01", "16.0 MiB", "5", "82.8k", "244", "big")
+	wait(t, sim, "tttt0001 lead", "run", "0:00:01", "16.0 MiB", "5", "82.8k", "244", "big")
 	wait(t, sim, "team", "0:00:03", "25.0 MiB", "5")
-	wait(t, sim, "tttt0003 worker", "running", "8.0 MiB")
+	wait(t, sim, "tttt0003 worker", "run", "8.0 MiB")
 	// The processor of the lead: the stand-in's count does not move, so its
 	// rate is 0 from the second read on.
-	wait(t, sim, "tttt0001 lead", "running", "0%", "16.0 MiB")
+	wait(t, sim, "tttt0001 lead", "run", "0%", "16.0 MiB")
 	for _, l := range text(sim) {
 		if strings.Contains(l, "tttt0004") {
 			t.Errorf("a task that ended and called no model has a line: %q", l)
@@ -97,7 +97,7 @@ func TestTopStartsOneFollowForTheMark(t *testing.T) {
 func TestWithNoReadServiceTheTreeStaysAndTheStatusSaysWhy(t *testing.T) {
 	h := &host{realms: twoRealms, tasks: fourTasks}
 	sim, _ := screen(t, serveHost(t, h))
-	wait(t, sim, "tttt0001 lead", "running", "16.0 MiB", "-", "-", "-")
+	wait(t, sim, "tttt0001 lead", "run", "16.0 MiB", "-", "-", "-")
 	wantBar(t, sim, 140, topKeysText, "no read service")
 }
 
@@ -106,7 +106,7 @@ func TestWithNoReadServiceTheTreeStaysAndTheStatusSaysWhy(t *testing.T) {
 func TestAUsageThatFailsIsSaidAndTheTreeStays(t *testing.T) {
 	h := &host{read: "main.read", realms: twoRealms, tasks: fourTasks, usageError: "the store\x1b[2J cannot\x07 be read"}
 	sim, _ := screen(t, serveHost(t, h))
-	wait(t, sim, "tttt0001 lead", "running")
+	wait(t, sim, "tttt0001 lead", "run")
 	wait(t, sim, "no usage: /main.read/Usage answers 503 unavailable: the store?[2J cannot? be read")
 }
 

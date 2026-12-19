@@ -104,3 +104,27 @@ func (v *view) fail(text string) {
 	v.note, v.noteFailed = text, true
 	v.fillStatus()
 }
+
+// info says in the line of status what the row of the selected line shows in
+// short: the detail of a daemon, and the state of a task.
+func (v *view) info() {
+	l, ok := v.selectedLine()
+	switch {
+	case !ok:
+	case l.detail != "":
+		v.say(l.detail)
+	case l.state != "":
+		v.say(l.state)
+	default:
+		v.say("this line has no state")
+	}
+}
+
+// kindWord is the word that the filter finds a daemon's line by: its mark says
+// what it is, and shows no word.
+func (l line) kindWord() string {
+	if l.kind == daemonLine {
+		return "daemon"
+	}
+	return ""
+}

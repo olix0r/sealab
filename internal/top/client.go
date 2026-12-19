@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"sealab/internal/telemetry/readapi"
@@ -342,44 +343,79 @@ func (c *client) follow(ctx context.Context, reader, path, cursor string, last i
 	return io.EOF
 }
 
-// status is the text of the cell of the state of the daemon: its state, and
-// while it waits the time to its next start at the time at, with the exit
-// status of the last run when that run failed, and then its schedule when it
-// has one. The time is padded to the width of its longest form, so that the
-// cell keeps its width from one read to the next.
-func (d daemon) status(at time.Time) string {
-	s := d.state(at)
-	if d.Cron != "" {
-		s += " (cron " + d.Cron + ")"
+// stateCell is the text of the cell of a state that is no daemon's wait: the
+// word of the state for the states that the Runner names, and the first 4
+// letters of any other.
+func stateCell(state string) string {
+	switch state {
+	case "running":
+		return "run"
+	case "stopped":
+		return "stop"
+	case "exited":
+		return "exit"
 	}
-	return s
+	if r := []rune(state); len(r) > 4 {
+		return string(r[:4])
+	}
+	return state
 }
 
-// state is status without the schedule.
-func (d daemon) state(at time.Time) string {
-	if d.State != "waiting" || d.NextAt.IsZero() {
-		return d.State
+// cell is the text of the cell of the state of the daemon: nothing while it
+// runs, since the line of its task below says run, and while it waits the time
+// to its next start at the time at, or "-" when it has none. The time is the
+// only text of a wait, so a time in the cell always means that the daemon
+// waits.
+func (d daemon) cell(at time.Time) string {
+	if d.State == "running" {
+		return ""
 	}
-	left := d.NextAt.Sub(at)
-	var wait string
+	if d.State != "waiting" {
+		return stateCell(d.State)
+	}
+	if d.NextAt.IsZero() {
+		return "-"
+	}
+	return until(d.NextAt.Sub(at))
+}
+
+// until writes the time left as the greatest whole unit of s, m, h and d,
+// with 0s for a time that has passed.
+func until(left time.Duration) string {
 	switch {
 	case left <= 0:
-		wait = "0s"
+		return "0s"
 	case left < time.Minute:
-		wait = strconv.Itoa(int((left+time.Second-1)/time.Second)) + "s"
+		return strconv.Itoa(int((left+time.Second-1)/time.Second)) + "s"
 	case left < time.Hour:
-		wait = strconv.Itoa(int(left/time.Minute)) + "m"
+		return strconv.Itoa(int(left/time.Minute)) + "m"
 	case left < 24*time.Hour:
-		wait = strconv.Itoa(int(left/time.Hour)) + "h"
-	default:
-		wait = strconv.Itoa(int(left/(24*time.Hour))) + "d"
+		return strconv.Itoa(int(left/time.Hour)) + "h"
 	}
-	wait = fmt.Sprintf("%-3s", wait)
-	if d.LastState != "failed" {
-		return "waiting " + wait
+	return strconv.Itoa(int(left/(24*time.Hour))) + "d"
+}
+
+// detail says in words what the cell and the mark do not: the state in full,
+// the time of the next start, the schedule, and the state and the exit status
+// of the last run.
+func (d daemon) detail(at time.Time) string {
+	parts := []string{d.State}
+	if d.State == "waiting" {
+		if d.NextAt.IsZero() {
+			parts = append(parts, "no next start")
+		} else {
+			parts = append(parts, "next "+until(d.NextAt.Sub(at))+" ("+d.NextAt.UTC().Format("2006-01-02 15:04")+" UTC)")
+		}
 	}
-	if d.LastExitCode != nil {
-		return "failed " + strconv.Itoa(*d.LastExitCode) + ", next in " + wait
+	if d.Cron != "" {
+		parts = append(parts, "cron "+d.Cron)
 	}
-	return "failed, next in " + wait
+	if d.LastState != "" {
+		last := "last " + d.LastState
+		if d.LastExitCode != nil {
+			last += " exit " + strconv.Itoa(*d.LastExitCode)
+		}
+		parts = append(parts, last)
+	}
+	return strings.Join(parts, ", ")
 }

@@ -167,7 +167,7 @@ func topKeys(filtered bool) []barKey {
 	if filtered {
 		esc = []barKey{keyClear}
 	}
-	return keysOf([]barKey{keyQuit}, esc, []barKey{keyFold, {"⏎", "Open"}, keyTrace, keyOutput, keyUsage, {"/", "Filter"}, {"e", "Ended"}})
+	return keysOf([]barKey{keyQuit}, esc, []barKey{keyFold, {"⏎", "Open"}, keyTrace, keyOutput, keyUsage, {"i", "Info"}, {"/", "Filter"}, {"e", "Ended"}})
 }
 
 // spansKeys are the keys of a view of a trace, of a task and of a realm.

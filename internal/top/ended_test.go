@@ -101,8 +101,8 @@ func TestEShowsAndHidesTheEndedTasks(t *testing.T) {
 	wait(t, sim, "2 ended")
 	waitFor(t, "no line of the ended task", func() bool { return !strings.Contains(strings.Join(text(sim), "\n"), "tttt0002") })
 	key(sim, tcell.KeyRune, 'e')
-	wait(t, sim, "tttt0002", "exited")
-	wait(t, sim, "tttt0004", "exited")
+	wait(t, sim, "tttt0002", "exit")
+	wait(t, sim, "tttt0004", "exit")
 	key(sim, tcell.KeyRune, 'e')
 	wait(t, sim, "2 ended")
 	waitFor(t, "no line of the ended task", func() bool { return !strings.Contains(strings.Join(text(sim), "\n"), "tttt0002") })
@@ -118,8 +118,8 @@ func TestAFilterSearchesTheHiddenTasks(t *testing.T) {
 	}
 	key(sim, tcell.KeyEnter, 0)
 	wait(t, sim, "filter exited")
-	wait(t, sim, "tttt0002", "exited")
-	wait(t, sim, "tttt0004", "exited")
+	wait(t, sim, "tttt0002", "exit")
+	wait(t, sim, "tttt0004", "exit")
 	if all := strings.Join(text(sim), "\n"); strings.Contains(all, "2 ended") {
 		t.Errorf("the status counts the hidden under a filter:\n%s", all)
 	}

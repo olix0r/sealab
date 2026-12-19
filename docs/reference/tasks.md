@@ -266,8 +266,11 @@ bin/sealab daemon new refresh --realm team --cron '0 3 1 * *' base -- python3 -m
 - `realm show`, the tree of `task list` and `sealab top` show each daemon as a row with its state, and its tasks under it.
   A daemon always has its row: `realm show` omits only the ended tasks, and `top` hides only the ended tasks.
   In `top`, a daemon that waits after a run that failed has the color of a failure.
-  In `top`, the name of a daemon ends in `(daemon)`, and the filter finds it by that word.
-  The cell of its state is `waiting 40s` while it waits, with the time to the next start, and `failed 3, next in 40s` after a run that failed with status 3, or `failed, next in 40s` when that run had no status.
+  In `top`, a mark of one cell stands before the name of a daemon: `↻` for a daemon, and `◷` for a daemon with a schedule.
+  The filter finds a daemon by the word `daemon`.
+  In `top`, the cell of the state of a daemon is empty while its task runs, since the task's line below says `run`; it is `stop` while it is stopped, the time to its next start while it waits (`45s`, `12m`, `3h`, `13d`), and `-` when it has no next time.
+  The time is red after a run that failed.
+  The key `i` says in the line of status the state in full, the time of the next start, the schedule, and the last state and exit status.
   The Enter key, `o`, `t`, `p`, `u` and a double click on the line of a daemon open the view of its live task, or of its task that started last when none is live, also when `top` hides the ended tasks or the line is folded.
   A daemon with no task in the list opens nothing, and the line of status says `this daemon has no task to open`.
 - The caller is the maker of the daemon's realm, as for a task that is run in a named realm.

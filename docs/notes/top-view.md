@@ -10,8 +10,11 @@ This note says what an operator sees and does, what the view reads, what it does
 1. **One screen shows the host as it is now.**
    The screen is the tree of realms, with the tasks of each realm below it, and a task that a task ran with no realm named below that task.
    It takes the whole screen above the line of status.
-   Each line has the state, the processor as a share of one core, the time, the memory, the model calls, the tokens in and out, and the model.
+   Each line has the state, in at most 6 cells, the processor as a share of one core, the time, the memory, the model calls, the tokens in and out, and the model.
    A pane too narrow for every column drops whole columns, in this order of what stays: the name, the state, the memory, the processor, the time, the calls, the tokens out, the tokens in, the model.
+   The cell of a state is `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), or `-` with none; a daemon whose task runs shows nothing, and its task's line says `run`.
+   A daemon's line has a mark before its name: `↻` for a daemon, `◷` for one with a schedule.
+   The key `i` says in the line of status what the line shows in short: for a daemon the state in full, the time of the next start, the schedule, and the last state and exit status.
    A realm's line sums what is below it, and the first line under the head, `TOTAL`, sums the tree.
    A task's line counts its own calls, and a folded one counts those of the tasks in its fold too.
    With a REALM, `sealab top REALM` shows the line of that realm in the place of `TOTAL`, and what is below it.
@@ -27,7 +30,7 @@ This note says what an operator sees and does, what the view reads, what it does
    The view of a span has the span's ids, times, kind and status, and its attributes, events and links as the export holds them.
    For a tool call of Claude Code, the attributes hold the tool, and its input and output when the realm's maker turned that content on.
 4. **The keyboard does everything, and the mouse selects and opens.**
-   In the tree, the arrows and `j`/`k` move, Left folds the line of a realm or of a task that has lines below it and Right unfolds it, Enter and `o` open the view of the selected line, Escape clears the filter, `/` filters the tree by a part of a name, `e` shows or hides the tasks that ended, and `q` or Ctrl-C ends.
+   In the tree, the arrows and `j`/`k` move, Left folds the line of a realm or of a task that has lines below it and Right unfolds it, Enter and `o` open the view of the selected line, `i` says its state in the line of status, Escape clears the filter, `/` filters the tree by a part of a name, `e` shows or hides the tasks that ended, and `q` or Ctrl-C ends.
    A click selects a line, and a double click on the selected line opens its view.
    In a view, Right unfolds a line, Left folds it, Enter and a double click on a span open the view of that span, `o` opens its trace, and Escape goes back.
 5. **It reads the host and changes nothing on it.**

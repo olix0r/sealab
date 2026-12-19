@@ -21,6 +21,11 @@ state, processor, processor time, memory, model calls, tokens and model of each
 line. It reads the host and changes nothing.
 The mark in the corner blinks while a task runs, and plays for a busy Linker.
 The colors are those of the terminal's theme; NO_COLOR turns them off.
+STATE is short: run, stop, exit, fail, lost, or the first 4 letters of
+another state. For a daemon that waits it is the time to its next start, as
+45s, 12m, 3h or 13d, in the color of a failure after a run that failed, and -
+when it has no next time. A daemon's name has a mark before it: ↻ for a daemon
+and ◷ for a daemon with a schedule. The key i gives them in words.
 MODEL names the model of a line's calls, or counts the models when there
 are more than one.
 TOTAL, under the head, sums every line, hidden ones too, and stays in sight.
@@ -60,6 +65,7 @@ Keys:
   t                    open the trace of the selected task
   p                    open the output of the selected task
   u                    open the usage of the selected realm, task or TOTAL
+  i                    say the state of the selected line in the line of status
   /                    filter the tree by a part of a name
   e                    show or hide the tasks that ended
   Esc                  clear the filter

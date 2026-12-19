@@ -115,12 +115,17 @@ type line struct {
 	// failed says that a daemon's line is of a daemon that waits after a run
 	// that failed.
 	failed bool
-	// stateText is the text of the cell of a daemon's state: the state with
-	// the time to the next start. It is empty for a line of another kind.
+	// stateText is the text of the cell of the state of a task or a daemon:
+	// at most 6 cells. It is empty for a line of another kind.
 	stateText string
 	// opens is the line of the task that the keys of a daemon's line open,
 	// or nil when the daemon has no task in the list.
 	opens *line
+	// mark is the cell before the name of a daemon's line, and empty for a
+	// line of another kind.
+	mark string
+	// detail is the line that the key i shows for the line, in words.
+	detail string
 	// path is the path of the line's spans, or empty when the
 	// view knows none; noPath then says why.
 	path, noPath string
@@ -327,14 +332,14 @@ func (s *snapshot) lines(cpu map[string]float64) []line {
 		})
 		for _, l := range tasks {
 			if l.daemon {
-				out = append(out, line{kind: daemonLine, depth: depth, name: l.id, label: strings.TrimSpace(l.label + " (daemon)"), state: l.state, stateText: l.of.status(s.at), failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)})
+				out = append(out, line{kind: daemonLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: l.of.cell(s.at), detail: l.of.detail(s.at), mark: markOf(l.of), failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)})
 				if t := opened(l, taskOf); t != "" {
 					opens["daemon "+l.id] = "task " + t
 				}
 				walkTasks(l.below, depth+1)
 				continue
 			}
-			out = append(out, line{kind: taskLine, depth: depth, name: l.id, label: l.label, state: l.state, path: l.path, trace: l.trace, key: "task " + l.id, sums: l.sums, use: useLeaf(l)})
+			out = append(out, line{kind: taskLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: stateCell(l.state), path: l.path, trace: l.trace, key: "task " + l.id, sums: l.sums, use: useLeaf(l)})
 			walkTasks(l.below, depth+1)
 		}
 	}
@@ -386,6 +391,15 @@ func (s *snapshot) lines(cpu map[string]float64) []line {
 		totalLine.path, totalLine.noPath = "", noPathInTask
 	}
 	return append(out, totalLine)
+}
+
+// markOf is the mark of a daemon's line, of one cell: a daemon with a schedule
+// has another mark than one without.
+func markOf(d daemon) string {
+	if d.Cron != "" {
+		return "◷"
+	}
+	return "↻"
 }
 
 // opened returns the id of the task that the keys of the daemon d's line

@@ -111,7 +111,7 @@ func TestTheViewReadsABoundedCountOfParts(t *testing.T) {
 	h := &host{read: "main.read", realms: twoRealms, tasks: fourTasks, parts: map[string]readapi.UsageOutput{"": one, "again": one}}
 	sim, _ := screen(t, serveHost(t, h))
 	wait(t, sim, "no usage: /main.read/Usage has more than 3 parts")
-	wait(t, sim, "tttt0001 lead", "running", "16.0 MiB", "-", "-", "-")
+	wait(t, sim, "tttt0001 lead", "run", "16.0 MiB", "-", "-", "-")
 	h.mu.Lock()
 	asked := len(h.asked)
 	h.mu.Unlock()

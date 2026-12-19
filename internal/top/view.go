@@ -244,6 +244,8 @@ func (v *view) key(ev *tcell.EventKey) *tcell.EventKey {
 		v.fold()
 	case ev.Key() == tcell.KeyRight:
 		v.unfold()
+	case ev.Key() == tcell.KeyRune && ev.Rune() == 'i':
+		v.info()
 	case ev.Key() == tcell.KeyRune && ev.Rune() == 'e':
 		v.endedShown = !v.endedShown
 		v.fillTree()
@@ -390,7 +392,11 @@ func (v *view) fillTree() {
 	usage := v.snap != nil && v.snap.noUsage == ""
 	at := 0
 	for i, l := range v.shown {
-		name := strings.Repeat("  ", l.depth) + l.name
+		name := strings.Repeat("  ", l.depth)
+		if l.mark != "" {
+			name += l.mark + " "
+		}
+		name += l.name
 		if l.label != "" {
 			name += " " + l.label
 		}
@@ -458,7 +464,7 @@ func (v *view) fillTree() {
 // has the role of the state, a zero and the "-" of an empty cell are quiet,
 // and a model is a model. The name of a task that failed has the role failed,
 // and the name of a task that ended well is quiet. The name of a task takes
-// the role of its state only where the column of the state shows its word.
+// the role of its state only where the column of the state shows its short form.
 func cellStyle(l line, head, stateShown bool, j int, text string) tcell.Style {
 	switch {
 	case head:
@@ -503,7 +509,7 @@ func lineAt(row, n int) int {
 	return row - 2
 }
 
-// filtered returns the lines whose name, label or state holds text, with
+// filtered returns the lines whose name, label, state or kind word holds text, with
 // the lines above each of them, and the lines of the removed paths and of
 // the total. An empty text keeps every line.
 func filtered(all []line, text string) []line {
@@ -517,7 +523,7 @@ func filtered(all []line, text string) []line {
 		for len(above) > 0 && all[above[len(above)-1]].depth >= l.depth {
 			above = above[:len(above)-1]
 		}
-		if l.kind == removedLine || l.kind == totalLine || l.kind == topLine || strings.Contains(strings.ToLower(l.name+" "+l.label+" "+l.state), text) {
+		if l.kind == removedLine || l.kind == totalLine || l.kind == topLine || strings.Contains(strings.ToLower(l.name+" "+l.label+" "+l.state+" "+l.kindWord()), text) {
 			keep[i] = true
 			for _, a := range above {
 				keep[a] = true
@@ -750,8 +756,8 @@ func (v *view) fact() (string, bool) {
 const (
 	maxTreeName = 48
 	maxModel    = 24
-	// maxTreeState holds "failed 255, next in 99d".
-	maxTreeState = 24
+	// maxTreeState holds "stop" and "100d".
+	maxTreeState = 6
 	maxTitle     = 32
 )
 
