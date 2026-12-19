@@ -318,7 +318,8 @@ func TestTopInATaskShowsTheTaskItself(t *testing.T) {
 	for _, l := range screenLines(sim) {
 		left := strings.Split(l, "║")
 		if len(left) > 1 && strings.Contains(left[1], "inner") {
-			if got := strings.TrimSuffix(strings.Join(strings.Fields(left[1]), " "), " ⢸"); got != "inner - - - - - - - -" {
+			// The first field is the id of the realm.
+			if got := strings.TrimSuffix(strings.Join(strings.Fields(left[1])[1:], " "), " ⢸"); got != "inner - - - - - - - -" {
 				t.Errorf("the line of a realm in a task is %q, want no figure", got)
 			}
 		}

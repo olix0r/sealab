@@ -19,7 +19,7 @@ func TestAFailedCallOfRexTakesTheLineInRed(t *testing.T) {
 	s := rextest.New(t, `echo 'Error: no server' >&2; exit 1`)
 	socket := serveHost(t, teamHost())
 	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
-	clickOn(t, sim, "tttt0001 lead")
+	clickOn(t, sim, "tttt0001   lead")
 	rune_(sim, 'o')
 	wait(t, sim, "rex split failed: Error: no server")
 	wantLook(t, sim, "rex split failed", "rex split failed: Error: no server", red, 0, rev|dim)
@@ -143,7 +143,7 @@ func TestTheOutputColorsItsFacts(t *testing.T) {
 // TOTAL in the tree is bold.
 func TestTotalInTheTreeIsBold(t *testing.T) {
 	sim, _ := topScreen(t, serveHost(t, colorHost()), 140)
-	wait(t, sim, "tttt0001 lead")
+	wait(t, sim, "tttt0001   lead")
 	wantLook(t, sim, "TOTAL", "TOTAL", plain, bold, dim)
 	if s := strings.Join(text(sim), "\n"); !strings.Contains(s, "TOTAL") {
 		t.Fatal("no TOTAL")

@@ -54,12 +54,12 @@ func TestTheScreenShowsTheTreeWithWhatEachLineUses(t *testing.T) {
 	h := teamHost()
 	sim, _ := screen(t, serveHost(t, h))
 	wait(t, sim, "NAME", "STATE", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL")
-	wait(t, sim, "tttt0001 lead", "run", "0:00:01", "16.0 MiB", "5", "82.8k", "244", "big")
+	wait(t, sim, "tttt0001   lead", "run", "0:00:01", "16.0 MiB", "5", "82.8k", "244", "big")
 	wait(t, sim, "team", "0:00:03", "25.0 MiB", "5")
-	wait(t, sim, "tttt0003 worker", "run", "8.0 MiB")
+	wait(t, sim, "tttt0003     worker", "run", "8.0 MiB")
 	// The processor of the lead: the stand-in's count does not move, so its
 	// rate is 0 from the second read on.
-	wait(t, sim, "tttt0001 lead", "run", "0%", "16.0 MiB")
+	wait(t, sim, "tttt0001   lead", "run", "0%", "16.0 MiB")
 	for _, l := range text(sim) {
 		if strings.Contains(l, "tttt0004") {
 			t.Errorf("a task that ended and called no model has a line: %q", l)
@@ -77,10 +77,10 @@ func TestTopStartsOneFollowForTheMark(t *testing.T) {
 	selected(t, sim, "team")
 	key(sim, tcell.KeyDown, 0)
 	selected(t, sim, "sub")
-	y := rowOf(t, sim, "tttt0001 lead")
+	y := rowOf(t, sim, "tttt0001   lead")
 	sim.InjectMouse(4, y, tcell.Button1, tcell.ModNone)
 	sim.InjectMouse(4, y, tcell.ButtonNone, tcell.ModNone)
-	selected(t, sim, "tttt0001 lead")
+	selected(t, sim, "tttt0001   lead")
 	time.Sleep(3 * pollEvery)
 	if f := h.follows(); !slices.Equal(f, []string{"/ traces"}) {
 		t.Errorf("sealab top started the Follows %q, want one of / for the mark", f)
@@ -97,7 +97,7 @@ func TestTopStartsOneFollowForTheMark(t *testing.T) {
 func TestWithNoReadServiceTheTreeStaysAndTheStatusSaysWhy(t *testing.T) {
 	h := &host{realms: twoRealms, tasks: fourTasks}
 	sim, _ := screen(t, serveHost(t, h))
-	wait(t, sim, "tttt0001 lead", "run", "16.0 MiB", "-", "-", "-")
+	wait(t, sim, "tttt0001   lead", "run", "16.0 MiB", "-", "-", "-")
 	wantBar(t, sim, 140, topKeysText, "no read service")
 }
 
@@ -106,7 +106,7 @@ func TestWithNoReadServiceTheTreeStaysAndTheStatusSaysWhy(t *testing.T) {
 func TestAUsageThatFailsIsSaidAndTheTreeStays(t *testing.T) {
 	h := &host{read: "main.read", realms: twoRealms, tasks: fourTasks, usageError: "the store\x1b[2J cannot\x07 be read"}
 	sim, _ := screen(t, serveHost(t, h))
-	wait(t, sim, "tttt0001 lead", "run")
+	wait(t, sim, "tttt0001   lead", "run")
 	wait(t, sim, "no usage: /main.read/Usage answers 503 unavailable: the store?[2J cannot? be read")
 }
 
@@ -115,19 +115,19 @@ func TestAUsageThatFailsIsSaidAndTheTreeStays(t *testing.T) {
 func TestAReadThatFailsKeepsTheTree(t *testing.T) {
 	h := teamHost()
 	sim, _ := screen(t, serveHost(t, h))
-	wait(t, sim, "tttt0001 lead")
+	wait(t, sim, "tttt0001   lead")
 	h.mu.Lock()
 	h.failList = true
 	h.mu.Unlock()
 	wait(t, sim, "read failed: /sealab.realm/List answers 503 unavailable: the Runner does not answer")
-	wait(t, sim, "tttt0001 lead")
+	wait(t, sim, "tttt0001   lead")
 }
 
 // A terminal that changes size gets the view at its new size.
 func TestATerminalThatChangesSizeIsDrawnAgain(t *testing.T) {
 	h := teamHost()
 	sim, _ := screen(t, serveHost(t, h))
-	wait(t, sim, "tttt0001 lead")
+	wait(t, sim, "tttt0001   lead")
 	sim.SetSize(70, 12)
 	sim.PostEvent(tcell.NewEventResize(70, 12))
 	waitFor(t, "the screen at 70 by 12", func() bool {
@@ -149,16 +149,16 @@ func TestSlashFiltersTheTree(t *testing.T) {
 	wait(t, sim, "filter worker")
 	waitFor(t, "the tree without idle and the lead", func() bool {
 		all := strings.Join(text(sim), "\n")
-		return !strings.Contains(all, "idle") && !strings.Contains(all, "tttt0001") && strings.Contains(all, "tttt0003 worker")
+		return !strings.Contains(all, "idle") && !strings.Contains(all, "tttt0001") && strings.Contains(all, "tttt0003     worker")
 	})
 	key(sim, tcell.KeyEscape, 0)
-	wait(t, sim, "tttt0001 lead")
+	wait(t, sim, "tttt0001   lead")
 }
 
 // q ends the view, and Run returns with no error.
 func TestQEndsTheView(t *testing.T) {
 	sim, done := screen(t, serveHost(t, teamHost()))
-	wait(t, sim, "tttt0001 lead")
+	wait(t, sim, "tttt0001   lead")
 	key(sim, tcell.KeyRune, 'q')
 	select {
 	case err := <-done:

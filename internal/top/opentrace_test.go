@@ -29,7 +29,7 @@ func TestTInTheTreeOpensTheTraceOfTheTask(t *testing.T) {
 	s := rextest.New(t, "")
 	socket := serveHost(t, tracedHost())
 	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
-	clickOn(t, sim, "tttt0001 lead")
+	clickOn(t, sim, "tttt0001   lead")
 	rune_(sim, 't')
 	waitFor(t, "the trace", func() bool { return len(s.Calls()) == 1 })
 	rune_(sim, 'o')
@@ -50,12 +50,12 @@ func TestTInTheTreeOpensTheTraceOfTheTask(t *testing.T) {
 // back.
 func TestTWithNoRexOpensTheTraceInPlaceOfTheTree(t *testing.T) {
 	sim, _ := screen(t, serveHost(t, tracedHost()))
-	clickOn(t, sim, "tttt0001 lead")
+	clickOn(t, sim, "tttt0001   lead")
 	rune_(sim, 't')
 	wait(t, sim, "⏎ Span  o Task")
 	key(sim, tcell.KeyEscape, 0)
 	wait(t, sim, "realms and tasks")
-	selected(t, sim, "tttt0001 lead")
+	selected(t, sim, "tttt0001   lead")
 }
 
 // On a line that names no trace, t opens nothing and says why.
@@ -65,7 +65,7 @@ func TestTOnALineWithNoTraceSaysWhy(t *testing.T) {
 	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
 	for _, c := range []struct{ line, why string }{
 		{"team", "this line is no task: t opens the trace of a task"},
-		{"tttt0003 worker", "the lists give no trace of this task"},
+		{"tttt0003     worker", "the lists give no trace of this task"},
 		{"TOTAL", "this line is no task"},
 	} {
 		clickOn(t, sim, c.line)
@@ -83,7 +83,7 @@ func TestTAtATasksSocketOpensNoTraceOfAnotherTask(t *testing.T) {
 	h := tracedHost()
 	h.self = "ssss0001"
 	sim, _ := screen(t, serveHost(t, h))
-	clickOn(t, sim, "tttt0001 lead")
+	clickOn(t, sim, "tttt0001   lead")
 	rune_(sim, 't')
 	wait(t, sim, noPathInTask)
 }

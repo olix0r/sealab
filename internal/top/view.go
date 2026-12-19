@@ -392,28 +392,26 @@ func (v *view) fillTree() {
 	usage := v.snap != nil && v.snap.noUsage == ""
 	at := 0
 	for i, l := range v.shown {
-		name := strings.Repeat("  ", l.depth) + l.name
-		if l.label != "" {
-			name += " " + l.label
-		}
+		id, name := l.idName()
+		name = strings.Repeat("  ", l.depth) + name
 		more := ""
 		if n := v.hiddenBy[l.key]; n > 0 {
 			more = " +" + strconv.Itoa(n)
 		}
-		cells := []string{cell(name, maxTreeName-len(more)) + more, cell(stateOf(l), maxTreeState), "-", "-", "-", "-", "-", "-", "-"}
+		cells := []string{id, cell(name, maxTreeName-len(more)) + more, cell(stateOf(l), maxTreeState), "-", "-", "-", "-", "-", "-", "-"}
 		if l.use.hasCPU {
-			cells[2] = fmt.Sprintf("%.0f%%", l.use.cpu*100)
+			cells[colCPU] = fmt.Sprintf("%.0f%%", l.use.cpu*100)
 		}
 		if l.use.hasUsec {
-			cells[3] = clock(l.use.usec)
+			cells[colTime] = clock(l.use.usec)
 		}
 		if l.use.hasMem {
-			cells[4] = bytesOf(l.use.mem)
+			cells[colMem] = bytesOf(l.use.mem)
 		}
 		if usage && l.counted {
 			sums := v.foldedSums(l)
-			cells[5], cells[6], cells[7] = count(sums.calls), count(plus(sums.input, plus(sums.cacheRead, sums.cacheWrite))), count(sums.output)
-			cells[8] = cell(modelsOf(sums), maxModel)
+			cells[colCalls], cells[colIn], cells[colOut] = count(sums.calls), count(plus(sums.input, plus(sums.cacheRead, sums.cacheWrite))), count(sums.output)
+			cells[colModel] = cell(modelsOf(sums), maxModel)
 		}
 		cellsOf[i] = cells
 		if l.key == v.selected {
@@ -435,13 +433,13 @@ func (v *view) fillTree() {
 			if !shown[j] {
 				continue
 			}
-			c := tview.NewTableCell(text).SetStyle(cellStyle(rowLines[i], i == 0, shown[1], j, text))
+			c := tview.NewTableCell(text).SetStyle(cellStyle(rowLines[i], i == 0, shown[colState], j, text))
 			switch {
 			case i == 0:
 				c.SetSelectable(false)
-			case j == 0:
+			case j == colName:
 				c.SetMaxWidth(nameWidth)
-			case j >= 2 && j != 8:
+			case j >= colCPU && j != colModel:
 				c.SetAlign(tview.AlignRight)
 			}
 			v.tree.SetCell(i, col, c)
@@ -458,25 +456,25 @@ func (v *view) fillTree() {
 // cellStyle returns the style of column j of the row of line l, or of the head
 // for head: the head is quiet, a realm is a place, TOTAL is strong, the state
 // has the role of the state, a zero and the "-" of an empty cell are quiet,
-// and a model is a model. The name of a task that failed has the role failed,
-// and the name of a task that ended well is quiet. The name of a task takes
-// the role of its state only where the column of the state shows its short form.
+// and a model is a model. The id and the name of a task that failed have the
+// role failed, and those of a task that ended well are quiet. They take
+// the role of the state only where the column of the state shows its short form.
 func cellStyle(l line, head, stateShown bool, j int, text string) tcell.Style {
 	switch {
 	case head:
 		return styleOf(roleQuiet)
-	case j == 0 && (l.kind == realmLine || l.kind == topLine):
+	case j <= colName && (l.kind == realmLine || l.kind == topLine):
 		return styleOf(rolePlace)
-	case j == 0 && l.kind == totalLine:
+	case j <= colName && l.kind == totalLine:
 		return styleOf(roleStrong)
-	case j == 1 || j == 0 && (l.kind == taskLine || l.kind == daemonLine):
-		if r, ok := l.stateRole(); ok && (j == 1 || r != roleRunning && stateShown) {
+	case j == colState || j <= colName && (l.kind == taskLine || l.kind == daemonLine):
+		if r, ok := l.stateRole(); ok && (j == colState || r != roleRunning && stateShown) {
 			return styleOf(r)
 		}
-	case j == 8 && text != "-":
+	case j == colModel && text != "-":
 		return styleOf(roleModel)
 	}
-	if j > 0 && quietText(text) {
+	if j > colName && quietText(text) {
 		return styleOf(roleQuiet)
 	}
 	return textStyle
@@ -505,7 +503,7 @@ func lineAt(row, n int) int {
 	return row - 2
 }
 
-// filtered returns the lines whose name, label, state or kind word holds text, with
+// filtered returns the lines whose id, name, label, state or kind word holds text, with
 // the lines above each of them, and the lines of the removed paths and of
 // the total. An empty text keeps every line.
 func filtered(all []line, text string) []line {
@@ -519,7 +517,7 @@ func filtered(all []line, text string) []line {
 		for len(above) > 0 && all[above[len(above)-1]].depth >= l.depth {
 			above = above[:len(above)-1]
 		}
-		if l.kind == removedLine || l.kind == totalLine || l.kind == topLine || strings.Contains(strings.ToLower(l.name+" "+l.label+" "+l.state+" "+l.kindWord()), text) {
+		if l.kind == removedLine || l.kind == totalLine || l.kind == topLine || strings.Contains(strings.ToLower(l.id+" "+l.name+" "+l.label+" "+l.state+" "+l.kindWord()), text) {
 			keep[i] = true
 			for _, a := range above {
 				keep[a] = true
@@ -759,11 +757,36 @@ const (
 
 // treeHead names the tree's columns, and treeStays is the order in which
 // they stay on a narrow pane: the name, the state, the memory, the processor
-// and the time, then the calls, the tokens out and in, and the model.
+// and the time, then the calls, the tokens out and in, the model, and the id.
 var (
-	treeHead  = [9]string{"NAME", "STATE", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL"}
-	treeStays = []int{0, 1, 4, 2, 3, 5, 7, 6, 8}
+	treeHead  = [10]string{"ID", "NAME", "STATE", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL"}
+	treeStays = []int{colName, colState, colMem, colCPU, colTime, colCalls, colOut, colIn, colModel, colID}
 )
+
+// The columns of the tree, in the order that they show.
+const (
+	colID = iota
+	colName
+	colState
+	colCPU
+	colTime
+	colMem
+	colCalls
+	colIn
+	colOut
+	colModel
+)
+
+// idName returns the id of the line for the column ID, and its name for the
+// column NAME: the name of a realm, the label of a task or of a daemon, which
+// is empty for a task with no label. A line with no id, as TOTAL, has none.
+func (l line) idName() (id, name string) {
+	switch l.kind {
+	case taskLine, daemonLine:
+		return l.name, l.label
+	}
+	return l.id, l.name
+}
 
 // modelsOf writes the models of s for the MODEL column: the name of the one
 // model, "N models" for more, and "-" for none. A name with a "/", as
@@ -804,15 +827,15 @@ func fitColumns(rows [][]string, width int) (int, []bool) {
 		}
 	}
 	shown := make([]bool, len(treeHead))
-	shown[0] = true
-	name := widths[0]
+	shown[colName] = true
+	name := widths[colName]
 	if width == 0 {
 		for j := range shown {
 			shown[j] = true
 		}
 		return name, shown
 	}
-	name = max(min(name, width-widths[1]-widths[4]-2), 8)
+	name = max(min(name, width-widths[colState]-widths[colMem]-2), 8)
 	used := name
 	for _, j := range treeStays[1:] {
 		if used+1+widths[j] > width {

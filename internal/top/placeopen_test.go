@@ -137,7 +137,7 @@ func placeCases() []placeCase {
 		{"u", rex.View{Kind: rex.UsageTask, ID: "tttt0001"}},
 		{"double click", task("tttt0001")},
 	} {
-		cs = append(cs, placeCase{"tree", c.how, "tttt0001 lead", treeSetup, c.want})
+		cs = append(cs, placeCase{"tree", c.how, "tttt0001   lead", treeSetup, c.want})
 	}
 	span := rex.View{Kind: rex.Span, ID: traceA, Span: sid(12)}
 	trace := rex.View{Kind: rex.Trace, ID: traceA, Span: sid(12)}
@@ -243,7 +243,7 @@ func TestAModifierAlwaysOpensANewPane(t *testing.T) {
 	s := rextest.New(t, "")
 	socket := serveHost(t, teamHost())
 	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
-	clickOn(t, sim, "tttt0001 lead")
+	clickOn(t, sim, "tttt0001   lead")
 	rune_(sim, 'o')
 	callsAre(t, s, open(socket, "below", ownBlock, "tttt0001"))
 	sim.InjectKey(tcell.KeyRune, 'o', tcell.ModAlt)
@@ -263,10 +263,10 @@ func TestAPaneOfAnAltOpenIsOfTheRunAndATabIsNot(t *testing.T) {
 	s := rextest.New(t, "")
 	socket := serveHost(t, teamHost())
 	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
-	clickOn(t, sim, "tttt0001 lead")
+	clickOn(t, sim, "tttt0001   lead")
 	sim.InjectKey(tcell.KeyRune, 'o', tcell.ModAlt)
 	callsAre(t, s, openWhere(socket, "right", rex.View{Kind: rex.Task, ID: "tttt0001"}))
-	clickOn(t, sim, "tttt0003 worker")
+	clickOn(t, sim, "tttt0003     worker")
 	sim.InjectKey(tcell.KeyRune, 'o', tcell.ModCtrl)
 	callsAre(t, s,
 		openWhere(socket, "right", rex.View{Kind: rex.Task, ID: "tttt0001"}),
@@ -281,7 +281,7 @@ func TestAPaneOfAnAltOpenIsOfTheRunAndATabIsNot(t *testing.T) {
 		openWhere(socket, "tab", rex.View{Kind: rex.Task, ID: "tttt0003"}),
 		open(socket, "below", pane(1), "tttt0002"),
 		focusOf(pane(3)))
-	clickOn(t, sim, "tttt0003 worker")
+	clickOn(t, sim, "tttt0003     worker")
 	rune_(sim, 'o')
 	callsAre(t, s,
 		openWhere(socket, "right", rex.View{Kind: rex.Task, ID: "tttt0001"}),
@@ -318,7 +318,7 @@ func TestWithNoRexAModifierOpensInPlaceOfTheTree(t *testing.T) {
 			return 200, `{"id":"` + id + `","label":"lead","realm":"team","image":"docker.io/library/ubuntu:24.04","word":"base","state":"running"}`
 		}
 		sim, _ := screen(t, serveHost(t, h))
-		clickOn(t, sim, "tttt0001 lead")
+		clickOn(t, sim, "tttt0001   lead")
 		sim.InjectKey(tcell.KeyRune, 'o', mod)
 		wait(t, sim, "base=docker.io/library/ubuntu:24.04")
 		screenLacks(t, sim, "realms and tasks")
@@ -330,7 +330,7 @@ func TestAFailureOfRexWithAModifierIsSaid(t *testing.T) {
 	s := rextest.New(t, `echo 'Error: no server' >&2; exit 1`)
 	socket := serveHost(t, teamHost())
 	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
-	clickOn(t, sim, "tttt0001 lead")
+	clickOn(t, sim, "tttt0001   lead")
 	sim.InjectKey(tcell.KeyRune, 'o', tcell.ModAlt)
 	wait(t, sim, "rex split failed: Error: no server")
 	sim.InjectKey(tcell.KeyRune, 'o', tcell.ModCtrl)
@@ -343,7 +343,7 @@ func TestInTheFilterCtrlKeysKeepTheirMeaning(t *testing.T) {
 	s := rextest.New(t, "")
 	socket := serveHost(t, teamHost())
 	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
-	clickOn(t, sim, "tttt0001 lead")
+	clickOn(t, sim, "tttt0001   lead")
 	rune_(sim, '/')
 	wait(t, sim, "filter: ")
 	for _, r := range "lead" {

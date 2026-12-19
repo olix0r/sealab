@@ -30,9 +30,9 @@ func foldHost() *host {
 // after its name, which counts the lines that it hides; its numbers stay.
 func TestLeftFoldsTheLineOfARealmAndRightUnfoldsIt(t *testing.T) {
 	sim, _ := screen(t, serveHost(t, foldHost()))
-	wait(t, sim, "tttt0001 lead")
-	wait(t, sim, "tttt0005 kid1")
-	wait(t, sim, "tttt0003 worker")
+	wait(t, sim, "tttt0001   lead")
+	wait(t, sim, "tttt0005     kid1")
+	wait(t, sim, "tttt0003     worker")
 	// The second read of the lists gives the processor: the numbers stay
 	// the same from there.
 	team := wait(t, sim, "team ", "0%", "10 ")
@@ -47,12 +47,12 @@ func TestLeftFoldsTheLineOfARealmAndRightUnfoldsIt(t *testing.T) {
 	}
 	// Right on a folded line unfolds it, and on an unfolded line it does nothing.
 	key(sim, tcell.KeyRight, 0)
-	wait(t, sim, "tttt0001 lead")
-	wait(t, sim, "tttt0005 kid1")
-	wait(t, sim, "tttt0003 worker")
+	wait(t, sim, "tttt0001   lead")
+	wait(t, sim, "tttt0005     kid1")
+	wait(t, sim, "tttt0003     worker")
 	screenLacks(t, sim, " +")
 	key(sim, tcell.KeyRight, 0)
-	wait(t, sim, "tttt0001 lead")
+	wait(t, sim, "tttt0001   lead")
 	selected(t, sim, "team")
 }
 
@@ -61,16 +61,16 @@ func TestLeftFoldsTheLineOfARealmAndRightUnfoldsIt(t *testing.T) {
 // too. It has its own again when it unfolds, and TOTAL does not change.
 func TestAFoldedTaskCountsTheTasksInItsFold(t *testing.T) {
 	sim, _ := screen(t, serveHost(t, foldHost()))
-	own := wait(t, sim, "tttt0001 lead", "big")
+	own := wait(t, sim, "tttt0001   lead", "big")
 	if f := strings.Fields(own); !contains(f, "5") || contains(f, "10") {
 		t.Fatalf("the line of lead is %q", own)
 	}
 	// The second read of the lists gives the processor: the line stays the
 	// same from there.
 	total := wait(t, sim, "TOTAL", "0%", "10")
-	clickOn(t, sim, "tttt0001 lead")
+	clickOn(t, sim, "tttt0001   lead")
 	key(sim, tcell.KeyLeft, 0)
-	folded := wait(t, sim, "tttt0001 lead +1", "2 models")
+	folded := wait(t, sim, "tttt0001   lead +1", "2 models")
 	if f := strings.Fields(folded); !contains(f, "10") || !contains(f, "9") || !contains(f, "24") {
 		t.Errorf("the folded line counts %q, want 10 calls, 9 tokens in and 24 out", folded)
 	}
@@ -79,7 +79,7 @@ func TestAFoldedTaskCountsTheTasksInItsFold(t *testing.T) {
 		t.Errorf("TOTAL changed with the fold: %q, was %q", got, total)
 	}
 	key(sim, tcell.KeyRight, 0)
-	again := wait(t, sim, "tttt0001 lead", "big")
+	again := wait(t, sim, "tttt0001   lead", "big")
 	if strings.Contains(again, "+1") || !contains(strings.Fields(again), "5") {
 		t.Errorf("the unfolded line is %q", again)
 	}
@@ -89,13 +89,13 @@ func TestAFoldedTaskCountsTheTasksInItsFold(t *testing.T) {
 // above it in the tree. TOTAL and a line at the left edge have none.
 func TestLeftOnAFoldedLineOrALeafSelectsTheLineAbove(t *testing.T) {
 	sim, _ := screen(t, serveHost(t, foldHost()))
-	wait(t, sim, "tttt0005 kid1")
-	clickOn(t, sim, "tttt0005 kid1")
-	selected(t, sim, "tttt0005 kid1")
+	wait(t, sim, "tttt0005     kid1")
+	clickOn(t, sim, "tttt0005     kid1")
+	selected(t, sim, "tttt0005     kid1")
 	key(sim, tcell.KeyLeft, 0)
-	selected(t, sim, "tttt0001 lead")
+	selected(t, sim, "tttt0001   lead")
 	key(sim, tcell.KeyLeft, 0)
-	wait(t, sim, "tttt0001 lead +1")
+	wait(t, sim, "tttt0001   lead +1")
 	key(sim, tcell.KeyLeft, 0)
 	selected(t, sim, "team")
 	key(sim, tcell.KeyLeft, 0)
@@ -114,18 +114,18 @@ func TestLeftOnAFoldedLineOrALeafSelectsTheLineAbove(t *testing.T) {
 func TestAFoldStaysWhileTheTasksBelowItChange(t *testing.T) {
 	h := foldHost()
 	sim, _ := screen(t, serveHost(t, h))
-	clickOn(t, sim, "tttt0001 lead")
+	clickOn(t, sim, "tttt0001   lead")
 	key(sim, tcell.KeyLeft, 0)
-	wait(t, sim, "tttt0001 lead +1")
+	wait(t, sim, "tttt0001   lead +1")
 	h.mu.Lock()
 	h.tasks = strings.Replace(h.tasks, `{"id":"tttt0003"`, `{"id":"tttt0007","realm":"team","below":"tttt0001","label":"kid3","state":"running"},{"id":"tttt0003"`, 1)
 	h.mu.Unlock()
-	wait(t, sim, "tttt0001 lead +2")
+	wait(t, sim, "tttt0001   lead +2")
 	screenLacks(t, sim, "kid3")
 	h.mu.Lock()
 	h.tasks = strings.Replace(h.tasks, `"label":"kid1","state":"running"`, `"label":"kid1","state":"exited"`, 1)
 	h.mu.Unlock()
-	wait(t, sim, "tttt0001 lead +1")
+	wait(t, sim, "tttt0001   lead +1")
 	screenLacks(t, sim, "kid1")
 }
 
@@ -148,19 +148,19 @@ func TestASelectionInsideAFoldMovesToTheFold(t *testing.T) {
 // folds are as they were. Esc clears the filter and folds nothing.
 func TestAFilterShowsALineBelowAFold(t *testing.T) {
 	sim, _ := screen(t, serveHost(t, foldHost()))
-	clickOn(t, sim, "tttt0001 lead")
+	clickOn(t, sim, "tttt0001   lead")
 	key(sim, tcell.KeyLeft, 0)
-	wait(t, sim, "tttt0001 lead +1")
+	wait(t, sim, "tttt0001   lead +1")
 	key(sim, tcell.KeyRune, '/')
 	for _, r := range "kid1" {
 		key(sim, tcell.KeyRune, r)
 	}
 	key(sim, tcell.KeyEnter, 0)
-	wait(t, sim, "tttt0005 kid1")
+	wait(t, sim, "tttt0005     kid1")
 	screenLacks(t, sim, "+1")
 	key(sim, tcell.KeyEscape, 0)
-	wait(t, sim, "tttt0001 lead +1")
+	wait(t, sim, "tttt0001   lead +1")
 	screenLacks(t, sim, "kid1")
 	key(sim, tcell.KeyEscape, 0)
-	wait(t, sim, "tttt0001 lead +1")
+	wait(t, sim, "tttt0001   lead +1")
 }

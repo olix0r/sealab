@@ -16,8 +16,8 @@ func TestUOpensTheUsageOfATaskARealmAndTotal(t *testing.T) {
 	s := rextest.New(t, "")
 	socket := serveHost(t, teamHost())
 	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
-	wait(t, sim, "tttt0001 lead")
-	for i, line := range []string{"tttt0001 lead", "team", "TOTAL"} {
+	wait(t, sim, "tttt0001   lead")
+	for i, line := range []string{"tttt0001   lead", "team", "TOTAL"} {
 		clickOn(t, sim, line)
 		rune_(sim, 'u')
 		waitFor(t, "u on "+line, func() bool { return len(s.Calls()) == i+1 })
@@ -75,5 +75,5 @@ func TestUWithNoRexOpensTheUsageInPlaceOfTheTree(t *testing.T) {
 	wait(t, sim, "big")
 	wantBar(t, sim, 110, "q Quit  Esc Back  ←→ Window", "5 calls")
 	key(sim, tcell.KeyEscape, 0)
-	wait(t, sim, "tttt0001 lead")
+	wait(t, sim, "tttt0001   lead")
 }

@@ -71,9 +71,9 @@ func TestTheWheelMovesTheSelectionWithTheLines(t *testing.T) {
 // In the tree of the realms the wheel goes up to TOTAL and never to the head.
 func TestTheWheelMovesTheSelectionInTheTreeOfTheRealms(t *testing.T) {
 	sim, _ := screen(t, serveHost(t, teamHost()))
-	wait(t, sim, "tttt0001 lead")
-	clickOn(t, sim, "tttt0001 lead")
-	selected(t, sim, "tttt0001 lead")
+	wait(t, sim, "tttt0001   lead")
+	clickOn(t, sim, "tttt0001   lead")
+	selected(t, sim, "tttt0001   lead")
 	wheel(sim, tcell.WheelUp, 4, 30)
 	selected(t, sim, "TOTAL")
 	wheel(sim, tcell.WheelDown, 4, 1)

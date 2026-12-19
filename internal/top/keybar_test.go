@@ -130,7 +130,7 @@ func TestAViewThatAnotherOpenedHasEscBack(t *testing.T) {
 	h := tracesHost(map[string][]readapi.Span{traceA: agentTrace(leadPath, 0, 1, true)})
 	h.tasks = strings.Replace(fourTasks, `"id":"tttt0001"`, `"id":"tttt0001","trace_id":"`+traceA+`"`, 1)
 	sim, _ := topScreen(t, serveHost(t, h), w)
-	clickOn(t, sim, "tttt0001 lead")
+	clickOn(t, sim, "tttt0001   lead")
 	rune_(sim, 'o')
 	wait(t, sim, "claude_code.tool")
 	wantBar(t, sim, w, "q Quit  Esc Back  ←→ Fold  nN Sibling  ⏎ Span  t Trace  p Output", "5 spans")
@@ -150,9 +150,9 @@ func TestEachKindOfViewThatAnotherOpenedHasEscBack(t *testing.T) {
 		want       string
 	}{
 		{"realm", "team", func(sim tcell.SimulationScreen) { rune_(sim, 'o') }, realmKeysText},
-		{"trace", "tttt0001 lead", func(sim tcell.SimulationScreen) { rune_(sim, 't') }, traceKeysText},
-		{"output", "tttt0001 lead", func(sim tcell.SimulationScreen) { rune_(sim, 'p') }, outputKeysText},
-		{"span", "tttt0001 lead", func(sim tcell.SimulationScreen) {
+		{"trace", "tttt0001   lead", func(sim tcell.SimulationScreen) { rune_(sim, 't') }, traceKeysText},
+		{"output", "tttt0001   lead", func(sim tcell.SimulationScreen) { rune_(sim, 'p') }, outputKeysText},
+		{"span", "tttt0001   lead", func(sim tcell.SimulationScreen) {
 			rune_(sim, 't')
 			wait(t, sim, "⏎ Span  o Task")
 			wait(t, sim, "lead open |")
@@ -207,7 +207,7 @@ func TestTheAnswerToAKeyTakesTheLineAndGoesAtTheNextKeyOrClick(t *testing.T) {
 	wait(t, sim, topKeysText)
 	rune_(sim, 't')
 	wantTaken(t, sim, why)
-	clickOn(t, sim, "tttt0001 lead")
+	clickOn(t, sim, "tttt0001   lead")
 	wait(t, sim, topKeysText)
 
 	h.mu.Lock()

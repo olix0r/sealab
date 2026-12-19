@@ -97,7 +97,7 @@ func TestEShowsAndHidesTheEndedTasks(t *testing.T) {
 	pollEvery = 10 * waitMost
 	t.Cleanup(func() { pollEvery = old })
 	sim, _ := screen(t, serveHost(t, endedHost()))
-	wait(t, sim, "tttt0001 lead")
+	wait(t, sim, "tttt0001   lead")
 	wait(t, sim, "2 ended")
 	waitFor(t, "no line of the ended task", func() bool { return !strings.Contains(strings.Join(text(sim), "\n"), "tttt0002") })
 	key(sim, tcell.KeyRune, 'e')

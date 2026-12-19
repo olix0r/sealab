@@ -150,16 +150,16 @@ func TestOnlyTheThemeNamesAColor(t *testing.T) {
 // model in magenta, and the head, what ended well and the empty cells dim.
 func TestTheTreeColorsEachRole(t *testing.T) {
 	sim, _ := topScreen(t, serveHost(t, colorHost()), 140)
-	wait(t, sim, "tttt0001 lead", "run")
+	wait(t, sim, "tttt0001   lead", "run")
 	rune_(sim, 'e')
-	wait(t, sim, "tttt0003 done", "exit")
+	wait(t, sim, "tttt0003   done", "exit")
 	clickOn(t, sim, "TOTAL")
-	wantLook(t, sim, "tttt0001 lead", "run", green, 0, dim|rev)
-	wantLook(t, sim, "tttt0002 broke", "fail", red, 0, dim|rev)
-	wantLook(t, sim, "tttt0002 broke", "tttt0002", red, 0, dim|rev)
-	wantLook(t, sim, "tttt0003 done", "exit", plain, dim, rev)
-	wantLook(t, sim, "tttt0003 done", "-", plain, dim, rev)
-	wantLook(t, sim, "tttt0001 lead", "big", magenta, 0, dim|rev)
+	wantLook(t, sim, "tttt0001   lead", "run", green, 0, dim|rev)
+	wantLook(t, sim, "tttt0002   broke", "fail", red, 0, dim|rev)
+	wantLook(t, sim, "tttt0002   broke", "tttt0002", red, 0, dim|rev)
+	wantLook(t, sim, "tttt0003   done", "exit", plain, dim, rev)
+	wantLook(t, sim, "tttt0003   done", "-", plain, dim, rev)
+	wantLook(t, sim, "tttt0001   lead", "big", magenta, 0, dim|rev)
 	wantLook(t, sim, "NAME", "NAME", plain, dim, rev)
 	wantLook(t, sim, "team  ", "team", blue, 0, dim|rev)
 	wantLook(t, sim, "TOTAL", "TOTAL", plain, rev, dim)
@@ -169,20 +169,20 @@ func TestTheTreeColorsEachRole(t *testing.T) {
 // role, and each is reversed.
 func TestTheSelectedLineIsOneStyle(t *testing.T) {
 	sim, _ := topScreen(t, serveHost(t, colorHost()), 140)
-	wait(t, sim, "tttt0001 lead")
+	wait(t, sim, "tttt0001   lead")
 	rune_(sim, 'e')
-	wait(t, sim, "tttt0002 broke")
-	clickOn(t, sim, "tttt0001 lead")
-	selected(t, sim, "tttt0001 lead")
+	wait(t, sim, "tttt0002   broke")
+	clickOn(t, sim, "tttt0001   lead")
+	selected(t, sim, "tttt0001   lead")
 	for _, x := range []string{"tttt0001", "run", "big", "16.0 MiB"} {
-		wantLook(t, sim, "tttt0001 lead", x, plain, rev, dim|bold)
+		wantLook(t, sim, "tttt0001   lead", x, plain, rev, dim|bold)
 	}
-	clickOn(t, sim, "tttt0002 broke")
+	clickOn(t, sim, "tttt0002   broke")
 	for _, x := range []string{"tttt0002", "fail"} {
-		wantLook(t, sim, "tttt0002 broke", x, plain, rev, dim|bold)
+		wantLook(t, sim, "tttt0002   broke", x, plain, rev, dim|bold)
 	}
 	// The line that is no more selected has its colors again.
-	wantLook(t, sim, "tttt0001 lead", "run", green, 0, dim|rev)
+	wantLook(t, sim, "tttt0001   lead", "run", green, 0, dim|rev)
 }
 
 // An error in the line of status is red, a state that lasts and is no error
@@ -216,7 +216,7 @@ func openTask(t *testing.T, mono bool) tcell.SimulationScreen {
 	h := tracesHost(map[string][]readapi.Span{traceA: spans})
 	h.tasks = strings.Replace(fourTasks, `"id":"tttt0001"`, `"id":"tttt0001","trace_id":"`+traceA+`"`, 1)
 	sim, _ := screen(t, serveHost(t, h))
-	clickOn(t, sim, "tttt0001 lead")
+	clickOn(t, sim, "tttt0001   lead")
 	rune_(sim, 'o')
 	wait(t, sim, "⏎ Span  t Trace")
 	wait(t, sim, "claude_code.llm_request")
@@ -354,15 +354,15 @@ func TestWithNoColorsTheViewsKeepTheirAttributes(t *testing.T) {
 			ended := make(chan struct{})
 			go func() { Run(ctx, serveHost(t, colorHost()), fewColors{monochrome{sim}, n}); close(ended) }()
 			t.Cleanup(func() { cancel(); <-ended })
-			wait(t, sim, "tttt0001 lead", "run")
+			wait(t, sim, "tttt0001   lead", "run")
 			rune_(sim, 'e')
-			wait(t, sim, "tttt0003 done")
-			clickOn(t, sim, "tttt0002 broke")
-			selected(t, sim, "tttt0002 broke")
+			wait(t, sim, "tttt0003   done")
+			clickOn(t, sim, "tttt0002   broke")
+			selected(t, sim, "tttt0002   broke")
 			waitFor(t, "no color", func() bool { return noColorOnScreen(sim) == "" })
 			wantLook(t, sim, "NAME", "NAME", plain, dim, rev)
-			wantLook(t, sim, "tttt0002 broke", "fail", plain, rev, dim)
-			wantLook(t, sim, "tttt0003 done", "exit", plain, dim, rev)
+			wantLook(t, sim, "tttt0002   broke", "fail", plain, rev, dim)
+			wantLook(t, sim, "tttt0003   done", "exit", plain, dim, rev)
 			wantLook(t, sim, " realms and tasks ", "realms", plain, bold, dim)
 			wantLook(t, sim, "q Quit", "q", plain, rev, dim)
 		})
@@ -451,9 +451,12 @@ func TestTcellSendsAPaletteColorAsItsIndex(t *testing.T) {
 // the state, or for the mark of an error, leaves the line in the text color.
 func TestAColorNeverStandsAlone(t *testing.T) {
 	sim, _ := topScreen(t, serveHost(t, colorHost()), 12)
-	wait(t, sim, "tttt0")
+	wait(t, sim, "lead")
 	rune_(sim, 'e')
-	waitFor(t, "the three tasks", func() bool { return strings.Count(strings.Join(text(sim), "\n"), "tttt0") == 3 })
+	waitFor(t, "the three tasks", func() bool {
+		all := strings.Join(text(sim), "\n")
+		return strings.Contains(all, "lead") && strings.Contains(all, "broke") && strings.Contains(all, "done")
+	})
 	for _, l := range text(sim) {
 		if strings.Contains(l, "failed") {
 			t.Fatalf("the pane shows the state: %q", l)

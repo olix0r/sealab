@@ -385,7 +385,7 @@ func TestPOpensTheOutputOfTheTask(t *testing.T) {
 		clickOn(t, sim, "team")
 		rune_(sim, 'p')
 		wait(t, sim, "this line is no task: p opens the output of a task")
-		clickOn(t, sim, "tttt0003 worker")
+		clickOn(t, sim, "tttt0003     worker")
 		rune_(sim, 'p')
 		callsAre(t, s, openView(socket, "below", ownBlock, target("tttt0003")))
 	})
@@ -441,11 +441,11 @@ func TestPWithNoRexOpensTheOutputInPlaceOfTheTree(t *testing.T) {
 	}
 	key(sim, tcell.KeyEscape, 0)
 	wait(t, sim, "realms and tasks")
-	clickOn(t, sim, "tttt0001 lead")
+	clickOn(t, sim, "tttt0001   lead")
 	rune_(sim, 'p')
 	wait(t, sim, "the report")
 	wait(t, sim, "q Quit  Esc Back  ↑↓ Scroll")
 	key(sim, tcell.KeyEscape, 0)
 	wait(t, sim, "realms and tasks")
-	selected(t, sim, "tttt0001 lead")
+	selected(t, sim, "tttt0001   lead")
 }
