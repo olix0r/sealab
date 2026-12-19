@@ -213,7 +213,7 @@ func Unit(u UnitSpec) (string, error) {
 	line("Image=%s", u.Image)
 	line("# The image holds the program as its entry point, so Exec gives its arguments alone.")
 	line("Exec=%s", strings.Join(exec, " "))
-	line("# The service's own directory, which only the Linker's unit also mounts.")
+	line("# The service's own directory. The Linker's unit mounts it too, and so does the unit of a service that calls this one.")
 	line("Volume=%s:%s", own, own)
 	if u.Also != "" {
 		line("# The directory of the second name that the program serves.")
