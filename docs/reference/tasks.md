@@ -234,6 +234,8 @@ bin/sealab daemon new refresh --realm team --cron '0 3 1 * *' base -- python3 -m
   When neither day field begins with `*`, a time matches when either day field matches.
   A day field that begins with `*`, as `*/2`, restricts the day with the other day field: both must match.
   An expression that matches no day, as `0 0 31 4 *`, is refused with `invalid_argument`, and so is every other bad expression, with a message that names the field.
+  An expression whose matches are years apart, as `0 0 */31 2 0` (1 February that is a Sunday, which comes next after 2043 in 2054), is valid: the next time is found however far it is.
+  `Parse` refuses each expression that has no match, so this case does not arise; as a guard, a daemon whose schedule has no next time starts no task and shows no `next_at`.
   `0 3 1 * *` is 03:00 UTC on the first of each month.
   `daemon new` starts no task: the first task starts at the first time that matches after the daemon is made.
   The daemon starts a task at each minute that matches.
@@ -248,6 +250,8 @@ bin/sealab daemon new refresh --realm team --cron '0 3 1 * *' base -- python3 -m
 - The state of a daemon is `running`, `waiting` with the time of its next start, or `stopped`.
   A daemon with `--cron` gives its expression in `cron` of the JSON, and `daemon show`, `daemon list` and `sealab top` show it; `next_at` is its next matching time.
   `daemon show` and `daemon list` give beside it the number of starts and how the last run ended.
+  `daemon show` and `daemon list` give in `image` the full name that the next start uses: the one that the word leads to in the images of the realm now, so a `realm bind` that gives the word another image changes it.
+  `image` is empty when the realm no longer holds the word, and a start then fails.
   They give the task too while it is starting or runs, or while its stop has not landed, also when the state is `stopped`.
   `daemon show` also gives the memory and the processor time of the daemon with all its runs: to the Runner, a daemon is a realm with no limit of its own, and the figures are those of its slice.
 - `daemon stop` is final until `daemon start`.

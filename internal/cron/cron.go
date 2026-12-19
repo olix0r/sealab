@@ -52,8 +52,8 @@ func Parse(expr string) (*Schedule, error) {
 	}
 	s := &Schedule{expr: strings.Join(parts, " "), minute: sets[0], hour: sets[1], dom: sets[2], mon: sets[3], dow: sets[4],
 		domStar: strings.HasPrefix(parts[2], "*"), dowStar: strings.HasPrefix(parts[4], "*")}
-	// 2000 is a leap year, and no gap between two matches is longer than
-	// the eight years around a year that is no leap year.
+	// The calendar repeats every 400 years, so an expression with a match
+	// has one within 400 years of any time.
 	if s.Next(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)).IsZero() {
 		return nil, fmt.Errorf("day of the month: %q matches no day of the months that month allows", parts[2])
 	}
@@ -135,13 +135,17 @@ func (s *Schedule) dayMatches(d time.Time) bool {
 	return dom && dow
 }
 
+// daysIn400Years is the number of days in 400 years of the Gregorian calendar.
+const daysIn400Years = 146097
+
 // Next returns the first time after t that the expression matches, in UTC,
-// or the zero time when no time within nine years does. A time has whole
-// minutes.
+// or the zero time when the expression matches no time. The Gregorian
+// calendar repeats every 400 years, and the search covers them. A time has
+// whole minutes.
 func (s *Schedule) Next(t time.Time) time.Time {
 	t = t.UTC().Truncate(time.Minute).Add(time.Minute)
 	day := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
-	for range 9 * 366 {
+	for range daysIn400Years {
 		if s.mon&(1<<int(day.Month())) != 0 && s.dayMatches(day) {
 			for h := 0; h < 24; h++ {
 				if s.hour&(1<<h) == 0 {

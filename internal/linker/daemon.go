@@ -264,6 +264,10 @@ func (l *Linker) daemonStep(d *child, first bool) (daemonAct, time.Time) {
 		if d.run.retry {
 			next = d.run.nextAt
 		}
+		if next.IsZero() && !d.run.now {
+			// The schedule has no next time: the daemon waits for a kick.
+			return daemonWait, time.Time{}
+		}
 		if !d.run.now && now.Before(next) {
 			return daemonWait, next
 		}
@@ -399,14 +403,14 @@ type daemonOutput struct {
 	ID           string            `json:"id" jsonschema:"The daemon's id. Each task of the daemon has it as its parent."`
 	Name         string            `json:"name" jsonschema:"The daemon's name in its realm."`
 	Realm        string            `json:"realm,omitempty" jsonschema:"The name of the realm that the daemon is in, when the caller made that realm."`
-	Image        string            `json:"image" jsonschema:"The full name of the image that each task of the daemon runs."`
+	Image        string            `json:"image" jsonschema:"The full name of the image that the next task of the daemon runs: the one that the realm's word leads to now. Empty when the realm holds no such word."`
 	Word         string            `json:"word" jsonschema:"The word of the realm's images that the daemon was made with."`
 	Args         []string          `json:"args,omitempty" jsonschema:"What each task runs. Absent when the daemon gave none."`
 	Env          map[string]string `json:"env,omitempty" jsonschema:"The env that the daemon gave, without the realm's. Absent when it gave none."`
 	Workdir      string            `json:"workdir,omitempty" jsonschema:"The workdir that the daemon gave, and not the realm's. Absent when it gave none."`
 	State        string            `json:"state" jsonschema:"running: a task of the daemon is starting or running, or its stop has not landed. waiting: the next task starts at next_at. stopped: daemon stop is in force, and no task starts until daemon start. A task may still run until its stop lands: see task."`
 	Cron         string            `json:"cron,omitempty" jsonschema:"The daemon's schedule in UTC, as NewDaemon took it. Absent for a daemon with none."`
-	NextAt       time.Time         `json:"next_at,omitzero" jsonschema:"When the next task starts, as RFC 3339 text. Present while the daemon waits. With cron, it is the next time that the expression matches, or the present time when a time was missed."`
+	NextAt       time.Time         `json:"next_at,omitzero" jsonschema:"When the next task starts, as RFC 3339 text. Present while the daemon waits, and absent when its schedule has no next time. With cron, it is the next time that the expression matches, or the present time when a time was missed."`
 	Task         string            `json:"task,omitempty" jsonschema:"The id of the task that is starting or runs, or whose stop has not landed, also while the state is stopped. Absent when no task of the daemon is live."`
 	Starts       int               `json:"starts" jsonschema:"The number of tasks that the daemon started."`
 	LastState    string            `json:"last_state,omitempty" jsonschema:"How the last run ended: the state of its task, exited, failed or stopped. A start that failed is a run that failed. Absent before the first run ends."`
@@ -550,8 +554,10 @@ func imageOf(x *child, word string) (string, error) {
 // daemonOut is the answer about the daemon d for caller. The caller holds
 // l.mu.
 func (l *Linker) daemonOut(caller, d *child) daemonOutput {
-	out := daemonOutput{ID: d.id, Name: d.part, Cron: d.rec.Cron, Image: d.rec.Image, Word: d.rec.Word, Args: d.rec.Args, Env: d.rec.Env, Workdir: d.rec.Workdir,
+	out := daemonOutput{ID: d.id, Name: d.part, Cron: d.rec.Cron, Word: d.rec.Word, Args: d.rec.Args, Env: d.rec.Env, Workdir: d.rec.Workdir,
 		Starts: d.rec.Starts, LastState: d.rec.LastState, LastExitCode: d.rec.LastExit, LastEndedAt: d.rec.LastEndedAt}
+	// The image is the one that a start takes now, as startDaemonTask does.
+	out.Image = d.held.load().images[d.rec.Word]
 	if r := d.inRealm(); inReach(caller, r) {
 		b, _ := base(caller)
 		out.Realm = r.nameFrom(b)
@@ -570,7 +576,9 @@ func (l *Linker) daemonOut(caller, d *child) daemonOutput {
 		if d.run.sched != nil && !d.run.retry {
 			out.NextAt = d.nextCronLocked()
 		}
-		if d.run.now || out.NextAt.Before(l.clock.Now()) {
+		// A schedule with no next time leaves next_at absent.
+		never := d.run.sched != nil && !d.run.retry && out.NextAt.IsZero()
+		if d.run.now || !never && out.NextAt.Before(l.clock.Now()) {
 			out.NextAt = l.clock.Now()
 		}
 	}

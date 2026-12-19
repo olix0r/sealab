@@ -163,3 +163,14 @@ func TestStringGivesTheExpression(t *testing.T) {
 		t.Fatalf("String is %q", s)
 	}
 }
+
+func TestNextFindsAMatchBeyondNineYears(t *testing.T) {
+	s, err := Parse("0 0 */31 2 0") // 1 February that is a Sunday
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := s.Next(time.Date(2043, 2, 1, 0, 0, 0, 0, time.UTC))
+	if want := time.Date(2054, 2, 1, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Fatalf("Next = %v, want %v", got, want)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"sealab/internal/cron"
 	"sealab/internal/runner"
 	"sealab/internal/service"
 )
@@ -1256,5 +1257,80 @@ func TestNewDaemonRefusesAnExpressionThatItNames(t *testing.T) {
 		if !strings.Contains(string(a.body), field) {
 			t.Errorf("the refusal of %q does not name %q: %s", expr, field, a.body)
 		}
+	}
+}
+
+func TestACronDaemonWithNoNextTimeDoesNotStart(t *testing.T) {
+	d := newDaemonTest(t)
+	d.make("live", cronEvery5)
+	d.clk.waitWaits(t, 1)
+	id := d.show("live")["id"].(string)
+	d.l.mu.Lock()
+	c := d.l.realms[id]
+	c.run.sched = &cron.Schedule{} // matches no time
+	d.l.mu.Unlock()
+	act, until := d.l.daemonStep(c, false)
+	d.l.mu.Lock()
+	out := d.l.daemonOut(nil, c)
+	d.l.mu.Unlock()
+	if act != daemonWait || !until.IsZero() {
+		t.Fatalf("daemonStep = %v, %v; want a wait with no time", act, until)
+	}
+	if out.State != daemonWaiting || !out.NextAt.IsZero() {
+		t.Fatalf("Show gives %v with next_at %v; want waiting with no next_at", out.State, out.NextAt)
+	}
+}
+
+func TestACronDaemonAtTheLastMatchOfNineYearsStartsNoTask(t *testing.T) {
+	d := newDaemonTest(t)
+	d.clk.now = time.Date(2043, 2, 1, 0, 0, 0, 0, time.UTC)
+	d.make("live", `,"cron":"0 0 */31 2 0"`)
+	d.clk.waitWaits(t, 1)
+	d.settle("live")
+	if n := len(d.fr.started()); n != 0 {
+		t.Fatalf("the daemon started %d tasks, and its next time is in 2054", n)
+	}
+	if got := d.nextAt("live"); !got.Equal(time.Date(2054, 2, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("next_at = %v, want 2054-02-01", got)
+	}
+}
+
+func TestShowOfADaemonGivesTheImageThatAStartUsesNow(t *testing.T) {
+	d := newDaemonTest(t)
+	d.make("live", "")
+	id := d.starts(1)[0]
+	d.call("StopDaemon", "live")
+	d.end(id, runner.StateStopped, nil)
+	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","images":{"img":"localhost/other"}}`)
+	if got := d.show("live")["image"]; got != "localhost/other" {
+		t.Fatalf("Show gives the image %v, want localhost/other", got)
+	}
+	if got := callOK(t, d.root, taskSvc+"/ListDaemons", `{}`)["daemons"].([]any)[0].(map[string]any)["image"]; got != "localhost/other" {
+		t.Fatalf("List gives the image %v, want localhost/other", got)
+	}
+	d.call("StartDaemon", "live")
+	d.starts(2)
+	if got := d.fr.started()[1].Image; got != "localhost/other" {
+		t.Fatalf("the start sent the image %v, want localhost/other", got)
+	}
+}
+
+func TestShowOfADaemonWhoseWordIsNotHeldGivesNoImageAndAStartFails(t *testing.T) {
+	d := newDaemonTest(t)
+	d.make("live", "")
+	id := d.starts(1)[0]
+	d.call("StopDaemon", "live")
+	d.end(id, runner.StateStopped, nil)
+	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","exact":true,"images":{"other":"localhost/other"}}`)
+	if got := d.show("live")["image"]; got != "" {
+		t.Fatalf("Show gives the image %v, want none", got)
+	}
+	if got := callOK(t, d.root, taskSvc+"/ListDaemons", `{}`)["daemons"].([]any)[0].(map[string]any)["image"]; got != "" {
+		t.Fatalf("List gives the image %v, want none", got)
+	}
+	d.call("StartDaemon", "live")
+	waitFor(t, func() bool { return d.show("live")["last_state"] == runner.StateFailed })
+	if n := len(d.fr.started()); n != 1 {
+		t.Fatalf("%d tasks started, want only the first", n)
 	}
 }
