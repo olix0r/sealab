@@ -54,6 +54,7 @@ type provider struct {
 	tokenS    int    // when not zero, the status of auth/token
 	tokenBody string // when not empty, the body of auth/token with a status of 2xx
 	handle    func(w http.ResponseWriter, r *http.Request)
+	log       slog.Handler // when not nil, the service's log
 }
 
 func (p *provider) paths() []string {
@@ -154,7 +155,11 @@ func startService(t *testing.T, p *provider) *instance {
 	if err := os.WriteFile(key, []byte(testKey+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := inference.New(inference.Config{Name: "main.tinker", KeyFile: key, Provider: Provider(clk.now), Upstream: srv.URL, Log: slog.New(slog.DiscardHandler)})
+	var lh slog.Handler = slog.DiscardHandler
+	if p.log != nil {
+		lh = p.log
+	}
+	s, err := inference.New(inference.Config{Name: "main.tinker", KeyFile: key, Provider: Provider(clk.now), Upstream: srv.URL, Log: slog.New(lh)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -500,5 +505,32 @@ func TestARequestForAJWTThatHangsEndsWithinItsBound(t *testing.T) {
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("the request for a JWT took %v", d)
+	}
+}
+
+// The service sends the provider its JWT, and not the key: a provider that
+// answers with a part of the JWT in its request id must not put it in the
+// record.
+func TestARequestIdThatHoldsPartOfTheJWTIsLeftOutOfTheRecord(t *testing.T) {
+	var buf bytes.Buffer
+	var jwt string
+	p := &provider{
+		log: slog.NewTextHandler(&buf, nil),
+		handle: func(w http.ResponseWriter, r *http.Request) {
+			jwt = r.Header.Get("X-API-Key")
+			w.Header().Set("X-Request-Id", jwt[20:36])
+			io.WriteString(w, "{}")
+		},
+	}
+	in := startService(t, p)
+	if w := in.call(CreateModel, "", []byte("{}"), nil); w.Code != 200 {
+		t.Fatalf("answer %d", w.Code)
+	}
+	got := buf.String()
+	if !strings.Contains(got, `request_id=?`) {
+		t.Errorf("the record lacks request_id=?: %s", got)
+	}
+	if jwt == "" || strings.Contains(got, jwt[20:36]) {
+		t.Errorf("the record holds a run of the JWT: %s", got)
 	}
 }

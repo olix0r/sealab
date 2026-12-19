@@ -99,8 +99,9 @@ With the setting `auto`, the prefix of the line gives the kind at each call, so 
 The key is never in the environment, the argument list or a unit file.
 The service keeps the key out of its own log lines, its own errors and its description.
 It passes the provider's body and its headers, with the changes that the relay makes, and so trusts the configured provider not to send a credential back in an answer.
-The service leaves a request id that holds a run of 8 bytes or more of the key out of its log line.
-A key of fewer than 8 bytes is one run: an id that holds the whole key stays out too.
+The service leaves a request id that holds a run of 8 bytes or more of a credential that it sent upstream for the call out of its log line.
+Those credentials are the key, and each token that the service got with the key, such as the JWT that the `auth/token` of Tinker answers.
+A credential of fewer than 8 bytes is one run: an id that holds the whole of it stays out too.
 
 The file must be a regular file of mode 0600 or 0400 exactly.
 The key file holds at most 4096 bytes, and after the white space at its ends is cut, each byte is visible ASCII or a space; the service refuses another file with a message that names the fault and holds no part of the key.
@@ -163,8 +164,8 @@ It holds `trace_id` and `parent_span_id` when the call arrived with exactly one 
 The Linker's line of the same call has the same `trace_id`, and that span as its `span_id`.
 `bytes_up` counts the bytes of the body that the service read from the caller, and `bytes_down` the bytes of the body that it wrote to the caller, its own error answers among them.
 When the relay passes the provider's answer, the record holds one of three values for the request id.
-It holds the provider's request id header, when the id is at most 128 bytes of visible ASCII and holds no run of 8 bytes or more of the key of the call.
-A key of fewer than 8 bytes is one run: an id that holds the whole of it, also an id that is the whole of it, is left out.
+It holds the provider's request id header, when the id is at most 128 bytes of visible ASCII and holds no run of 8 bytes or more of a credential that the call sent upstream: the key, or a token that the service got with the key.
+A credential of fewer than 8 bytes is one run: an id that holds the whole of it, also an id that is the whole of it, is left out.
 It holds `?` when the service leaves the id out for what it holds.
 It holds nothing when the provider gave no id, also when the provider's `Connection` header names the id's header: the relay removes the headers of one hop before it reads the id.
 A call that the relay answers with 502 for a redirect has no id in the record.
@@ -250,7 +251,7 @@ Only the provider's part differs:
   A 429 of the service's own bounds has another body, and `Retry-After: 1`.
 - The line of a call in the record names the kind of its credential, `credential=key` or `credential=account`, and never the token, the account id, or a part of either.
   A call whose file cannot be read has no `credential=` in its line, because the service has not read the kind.
-  The request id leaves the line when it holds a run of 8 bytes or more of the key, or the whole of a key of fewer than 8 bytes (see "The record").
+  The request id leaves the line when it holds a run of 8 bytes or more of a credential that the call sent upstream, or the whole of one of fewer than 8 bytes (see "The record").
   For a call with a login, the line takes no request id from the provider at all, and its `request_id` is empty: the service cannot tell which part of a login a provider may send back.
   The service still trusts the provider with the answer: its headers, but for the changes that "The inference service" lists for the relay, and its body pass to the task as they come, and a provider that sent a credential back there would pass it on.
   The line at the start, `the inference service serves`, names the setting, `kind=auto`, `kind=key` or `kind=account`.

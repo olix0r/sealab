@@ -14,8 +14,8 @@
 // The service puts the credential in none of its own log lines, errors or
 // descriptions. It passes the provider's body and most of its headers as they
 // come, and so trusts the provider not to send a credential back. It leaves
-// a request id that holds a run of 8 bytes or more of the key (see requestID)
-// out of its log line, and for a call
+// a request id that holds a run of 8 bytes or more of a credential that the
+// call sent upstream (see requestID) out of its log line, and for a call
 // with an account login it takes no request id from the provider at all.
 package inference
 
@@ -781,6 +781,20 @@ func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 	if s.provider.Exchange != nil {
 		refused = s.provider.Exchange(ctx, s.do(to), e.Name, header, key, nil)
 	}
+	// creds is every credential that the call sends upstream: the key, and
+	// each value that SetCredential, Exchange or the login set in a header.
+	creds := [][]byte{key}
+	sent := func(h http.Header) {
+		base := outboundHeader(r.Header)
+		for name, values := range h {
+			for _, v := range values {
+				if !slices.Contains(base[name], v) {
+					creds = append(creds, []byte(v))
+				}
+			}
+		}
+	}
+	sent(header)
 	if refuse(refused) {
 		return
 	}
@@ -819,7 +833,9 @@ func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 			conn.Store(nil)
 			informational.Store(0)
 			fresh := outboundHeader(r.Header)
-			if refuse(s.provider.Exchange(ctx, s.do(to), e.Name, fresh, key, header)) {
+			refused := s.provider.Exchange(ctx, s.do(to), e.Name, fresh, key, header)
+			sent(fresh)
+			if refuse(refused) {
 				return
 			}
 			if up = again; up != nil {
@@ -893,7 +909,7 @@ func (s *Service) relay(e Endpoint, w http.ResponseWriter, r *http.Request) {
 		// A login holds more than a header can echo, and the service cannot
 		// tell which part a provider may send back: the record takes no id
 		// from the provider for a call with a login.
-		rec.requestID = requestID(down.Get(s.provider.RequestID), key)
+		rec.requestID = requestID(down.Get(s.provider.RequestID), creds...)
 	}
 	if account && resp.StatusCode == http.StatusUnauthorized {
 		// The service knows only that its own check let the call out.
@@ -1152,11 +1168,13 @@ func bodyAllowed(status int) bool {
 
 // requestID returns the provider's request id for a log line: at most
 // maxRequestID bytes of visible ASCII, or "?" for any other value, and for a
-// value that holds a run of minKeyRun bytes of the key, or the whole key when
-// it is shorter: a provider that sends a part of the key back must not write
-// it into the log. A service with no key has none to leak.
-func requestID(v string, key []byte) string {
-	if len(v) > maxRequestID || leaks(v, key) {
+// value that holds a run of minKeyRun bytes of a credential, or the whole
+// credential when it is shorter: a provider that sends a part of a credential
+// back must not write it into the log. The credentials are the key and
+// whatever else the call sent upstream. A service with no key has none to
+// leak.
+func requestID(v string, creds ...[]byte) string {
+	if len(v) > maxRequestID || leaks(v, creds) {
 		return "?"
 	}
 	for i := 0; i < len(v); i++ {
@@ -1171,14 +1189,13 @@ func requestID(v string, key []byte) string {
 // A key that is shorter is one run, and the id may not hold all of it.
 const minKeyRun = 8
 
-func leaks(v string, key []byte) bool {
-	if len(key) == 0 {
-		return false
-	}
-	n := min(minKeyRun, len(key))
-	for i := 0; i+n <= len(key); i++ {
-		if strings.Contains(v, string(key[i:i+n])) {
-			return true
+func leaks(v string, creds [][]byte) bool {
+	for _, key := range creds {
+		n := min(minKeyRun, len(key))
+		for i := 0; n > 0 && i+n <= len(key); i++ {
+			if strings.Contains(v, string(key[i:i+n])) {
+				return true
+			}
 		}
 	}
 	return false
