@@ -199,8 +199,11 @@ A restore refuses a target that is neither empty nor of the form `REALM/NAME`, w
 A daemon's record holds the names that it serves, and each belongs to the realm that the daemon is in.
 A maker lends such a name to a realm below with `bind`, as it lends any name that it holds.
 A name of either kind leads to no service of the host.
-A call of it answers `unavailable`, with no connection made.
-In `Show` it has no `to` and no `protocol`, and `GET /` lists it with no description.
+It leads to a server: the socket that a task of a daemon binds ("What the Linker does", "A call into a served name").
+In `Show` it has no `to` and no `protocol`.
+`GET /` lists it with the description that the server gives, and the entry has `"server": true`, which says that the description is a claim of a task.
+The entry has no `protocol`: the Linker takes none from a server.
+A server that gives no description in time, or one that names another service, gets an entry with an error, as any service does.
 No answer, description, span or log line names what it leads to.
 
 No realm reaches a service of the Runner: no realm holds one, so no maker can bind one, and the check of rule 3 refuses each on the left.
@@ -392,6 +395,9 @@ What the Linker itself writes names no id above the caller's realm, and no servi
 - The member `service` of each description that `GET /` and `GET /<service>` give. The Linker sets it to the service name that the task holds.
 - The answers of `sealab.realm` and `sealab.task`, and the Linker's own errors.
 - The Linker's log. Its line "call" has `host_service`, and no realm can read the log.
+
+From the Linker, a server learns of a caller only the served name in the path, the realm path `/` in `Sealab-Realm`, and in `traceparent` the trace of the call, which is the same for every call of one task that brings no `traceparent`.
+A server that must tell its callers apart by realm serves one name for each, and the realm that wires them lends each name to one realm.
 
 Everything else of a service passes through the Linker unchanged: the prose and the schemas of its description, the end-to-end headers of its answers, and the bodies of its answers and of its errors.
 A service of the host that names itself there tells the task that name, and the Linker cannot stop it.
@@ -746,11 +752,12 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
   The rest of the description passes as the service wrote it ("What a realm can learn about names").
   A service therefore cannot put another service's service name, or content of its own choosing, at the top of a realm's answer.
   When the Linker cannot get a description, or the description fails this check, the entry has the `service` member and an `error` in the shape that "Errors" gives.
-  An entry also has the member `protocol` when the description of a service states one: a reference of an owner, a name and a version, such as `anthropic.com/messages/v1` for Anthropic's Messages API.
+  An entry also has the member `protocol` when the description of a service of the host or of the system's states one: a reference of an owner, a name and a version, such as `anthropic.com/messages/v1` for Anthropic's Messages API.
   A reference is at most 128 bytes: a lower-case domain with a dot, then one or more segments that each start with a lower-case letter, then `/vN`, as in `^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(/[a-z][a-z0-9-]*)+/v[0-9]+$`.
   A description of more than 256 KiB, and one that the Linker does not read within 5 seconds, gives an entry with an `error`.
   The Linker passes on the protocol of any service when it is a reference, and refuses a description whose protocol is not one: it holds no service to a value.
-  A realm below the root reaches only the services of the host and the system's three, so each protocol is the operator's word or the system's.
+  A realm below the root reaches the services of the host, the system's three, and servers, and the Linker takes no protocol from a server, so each protocol is the operator's word or the system's.
+  The entry of a name that leads to a server has the member `server`, `true`: its description is a claim of a task ("A realm's services").
   This holds by what a service name can reach, and no check holds it.
   The system's services state `sealab.olix0r.net/realm/v1` (`sealab.realm`), `sealab.olix0r.net/task/v1` (`sealab.task`) and `sealab.olix0r.net/volume/v1` (`sealab.volume`), and their service names stay fixed (see "A realm's services", rule 3).
   A client may check the protocol of a service: `sealab-proxy` takes the service name of a realm's service for a kind of provider, and then checks its protocol.
@@ -931,7 +938,7 @@ When it forwards:
 
 It writes one log line for each request that reaches these rules: realm, service, endpoint and the final status.
 The service and the endpoint in that line are the service name and the endpoint name that the client asked for. They do not say that such a service exists.
-For a service name that the realm holds, the line also has `host_service`: the service name of the service of the host that the realm's service name reaches.
+For a service name that the realm holds and that leads to a service of the host, the line also has `host_service`: the service name of the service of the host that the realm's service name reaches.
 Every line has `trace_id` and `span_id`, the trace of the call and the Linker's span of it.
 A line has `parent_span_id` when the call has a parent: the client's span, when the client sent a valid `traceparent`; else the span of the task's life, or, for a task whose record holds no such span, the span that its trace context names.
 A line of a trace that the Linker started has no `parent_span_id`.
@@ -943,6 +950,27 @@ The log is the operator's and no realm can read it.
 A realm's service names bound what it reaches only through the rule on the form of a path.
 Several services can share one upstream socket, as the Runner's two services do.
 A path that a service would normalize, such as `/team.read/../team.write/Start`, must therefore never reach it.
+
+### A call into a served name
+
+A served name and an inward name lead to a server, and rule 7 forwards a call of either to a server and not to a service of the host.
+The Linker resolves the name at each call, by names alone, under its lock.
+For a served name of a realm, it takes the daemon of that realm whose record serves the name now, when the daemon is not stopped.
+For an inward name `REALM/NAME`, it takes the realm below by its name, and then that realm's daemon that serves `NAME`.
+An inward name never leads to another inward name.
+It then connects to the socket `NAME.sock` in the daemon's directory `serve`, and the Linker opens each part of the path without following a link, and checks that the file is a socket of mode 0666 exactly.
+No daemon, a daemon that is stopped, no file, a file that is not a socket of mode 0666, a link and a failed connect each give `unavailable` at once.
+
+The call carries the served name in its path in place of the name that the realm holds, and `Sealab-Realm: /`.
+The Linker reads no `Sealab-Facts` from the answer of a server, and takes no `protocol` from its description.
+The span of the call has no `sealab.host_service`.
+Nothing that the Linker holds in place of the name reaches the server or the caller.
+
+The Linker counts the open calls into one served name, from before the connect until the call ends: at most 256 in all, and at most 32 from each calling realm.
+The calling realm is the realm of the caller's task, so two tasks of one realm share its 32.
+A call above either bound gets `unavailable` and makes no connect.
+A fetch of a description for `GET /` and `GET /<service>` counts under the same bounds.
+A call into a server has no timeout but the stillness.
 
 ## What a service does
 

@@ -74,7 +74,7 @@ func checkRealmRef(ref string) error {
 // nameEntry is one name in an answer about a realm.
 type nameEntry struct {
 	Name     string `json:"name" jsonschema:"A name that the realm holds, which a task in it calls by that name."`
-	Protocol string `json:"protocol,omitempty" jsonschema:"The protocol of the service that the name leads to, as GET / gives it: what the service states in its description, read now, such as anthropic.com/messages/v1. Absent when its description states none, or cannot be read now."`
+	Protocol string `json:"protocol,omitempty" jsonschema:"The protocol of the service that the name leads to, as GET / gives it: what the service states in its description, read now, such as anthropic.com/messages/v1. Absent when its description states none, when it cannot be read now, and for a name that leads to a server."`
 	To       string `json:"to,omitempty" jsonschema:"The caller's own name that this name leads to. Absent in an answer about the caller's realm, and for a name that leads to no service of the host."`
 }
 

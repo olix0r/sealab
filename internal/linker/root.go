@@ -144,8 +144,7 @@ func (m *Realm) describeAll(ctx, logCtx context.Context, fetches *sync.WaitGroup
 	targets := make([]string, len(names))
 	for i, name := range names {
 		target, held := m.target(name)
-		// A name that leads to a token has no service of the host to ask.
-		if !held || isToken(target) {
+		if !held {
 			continue
 		}
 		targets[i] = target
@@ -162,7 +161,7 @@ func (m *Realm) describeAll(ctx, logCtx context.Context, fetches *sync.WaitGroup
 	for i, name := range names {
 		f := byTarget[targets[i]]
 		if f == nil {
-			out[i] = described{m.unavailable(logCtx, name, gone), gone}
+			out[i] = described{m.unavailable(logCtx, name, gone, false), gone}
 			continue
 		}
 		out[i] = m.await(ctx, logCtx, name, targets[i], f)
@@ -245,26 +244,33 @@ type fetch struct {
 // entry when ctx ends first. A result that is also ready wins over the
 // timeout.
 func (m *Realm) await(ctx, logCtx context.Context, name, target string, f *fetch) described {
+	server := isToken(target)
 	select {
 	case <-f.done:
 	case <-ctx.Done():
 		select {
 		case <-f.done:
 		default:
-			return described{m.unavailable(logCtx, name, slowDescription), slowDescription}
+			return described{m.unavailable(logCtx, name, slowDescription, server), slowDescription}
 		}
 	}
 	if f.got.down {
 		message := "the program that serves " + name + " does not answer"
-		return described{m.unavailable(logCtx, name, message), message}
+		return described{m.unavailable(logCtx, name, message, server), message}
 	}
 	if f.got.failure != "" {
-		return described{m.unavailable(logCtx, name, f.got.failure), f.got.failure}
+		return described{m.unavailable(logCtx, name, f.got.failure, server), f.got.failure}
 	}
-	entry, err := checkDescription(target, name, f.got.body)
+	// A server names its served name, which is not the token that the
+	// realm holds.
+	own := target
+	if server {
+		own = f.got.served
+	}
+	entry, err := checkDescription(own, name, f.got.body, server)
 	if err != nil {
 		message := "the service's description does not follow the contract: " + err.Error()
-		return described{m.unavailable(logCtx, name, message), message}
+		return described{m.unavailable(logCtx, name, message, server), message}
 	}
 	return described{entry: entry}
 }
@@ -286,6 +292,9 @@ type fetched struct {
 	// down says that no program serves the service's socket. The entry of
 	// each name then says so under that name.
 	down bool
+	// served is the name that a server serves, for a fetch from a server.
+	// The description must name it.
+	served string
 }
 
 // fetchDescription asks the service target of the table for its description,
@@ -294,7 +303,13 @@ type fetched struct {
 func (m *Realm) fetchDescription(ctx context.Context, target string) (f fetched) {
 	h := m.t.lookup(target)
 	if h == nil {
+		if isToken(target) {
+			return fetched{failure: goneServer}
+		}
 		return fetched{failure: gone}
+	}
+	if call, ok := h.(*serverCall); ok {
+		defer func() { f.served = call.key.name }()
 	}
 	rec := &capture{header: http.Header{}}
 	defer func() {
@@ -303,7 +318,12 @@ func (m *Realm) fetchDescription(ctx context.Context, target string) (f fetched)
 		// recovers it, and an unrecovered panic would end the Linker.
 		if v := recover(); v != nil {
 			if v != http.ErrAbortHandler {
-				m.log.Error("a description panicked", slog.String("realm", m.name), slog.String("host_service", target), slog.Any("panic", v))
+				// The log line carries the served name for a server, and never the token.
+				attrs := []any{slog.String("realm", m.name), slog.String("host_service", target), slog.Any("panic", v)}
+				if call, ok := h.(*serverCall); ok {
+					attrs = []any{slog.String("realm", m.name), slog.String("served", call.key.name), slog.Any("panic", v)}
+				}
+				m.log.Error("a description panicked", attrs...)
 			}
 			f = fetched{failure: "the service's description cannot be read"}
 			if rec.tooLarge {
@@ -330,6 +350,9 @@ func (m *Realm) fetchDescription(ctx context.Context, target string) (f fetched)
 
 var tooLarge = fmt.Sprintf("the service's description is larger than %d bytes", maxDescription)
 
+// goneServer is the message for a served or an inward name that no live daemon serves.
+const goneServer = "no task serves this name now"
+
 // gone is the message for a name that the realm holds and that no service of
 // the host has now. The realm keeps the name: the service may come back.
 const gone = "the host has no service of this name now"
@@ -338,8 +361,14 @@ const gone = "the host has no service of this name now"
 // read, and logs why. message is the Linker's own text, and never the
 // service's. The entry has no protocol: a protocol is the service's own
 // word, and the service did not give it.
-func (m *Realm) unavailable(ctx context.Context, name, message string) json.RawMessage {
-	m.log.LogAttrs(ctx, slog.LevelWarn, "no description",
+func (m *Realm) unavailable(ctx context.Context, name, message string, server bool) json.RawMessage {
+	// A server is a task, and its failure to describe is no fault of the
+	// host's.
+	level := slog.LevelWarn
+	if server {
+		level = slog.LevelDebug
+	}
+	m.log.LogAttrs(ctx, level, "no description",
 		slog.String("realm", m.name), slog.String("service", name), slog.String("reason", message))
 	entry, _ := json.Marshal(struct {
 		Service string        `json:"service"`
@@ -374,6 +403,7 @@ type (
 	listedService struct {
 		Service     string              `json:"service"`
 		Protocol    string              `json:"protocol,omitempty"`
+		Server      bool                `json:"server,omitempty"`
 		Description string              `json:"description"`
 		Endpoints   []describedEndpoint `json:"endpoints"`
 	}
@@ -387,9 +417,12 @@ type (
 // A service may state its protocol, and the entry carries it. The check takes
 // the protocol of any service when it is a reference by host.ValidProtocol,
 // and refuses a description whose protocol is not one. It holds no service to
-// a value: a realm's names reach only the services of the host and the
-// system's, so each protocol is the operator's word or the system's, and
-// no check holds that.
+// a value: the names of a realm reach the services of the host and the
+// system's, and servers. The protocol of a service of the host is the
+// operator's word or the system's, and no check holds that. A server is a task and not a service of the host: with
+// server set, the entry carries no protocol, whatever the description says,
+// and it says "server": true, which marks the description as the claim of a
+// task.
 //
 // The entry sits in the realm's answer beside the entries of other services,
 // so a service must not be able to speak for another or for the Linker. The
@@ -403,7 +436,7 @@ type (
 // What passes is the service's own description, and the schemas and examples
 // within it pass as the service wrote them. The prose must be text; what it
 // says is the service's own statement, and the Linker does not vouch for it.
-func checkDescription(own, as string, body []byte) (json.RawMessage, error) {
+func checkDescription(own, as string, body []byte, server bool) (json.RawMessage, error) {
 	var d describedService
 	if err := service.Decode(body, &d); err != nil {
 		return nil, errors.New("it is not a JSON object with exactly the members of a description")
@@ -422,7 +455,7 @@ func checkDescription(own, as string, body []byte) (json.RawMessage, error) {
 		return nil, errors.New("it names another service")
 	}
 	protocol := ""
-	if d.Protocol != nil {
+	if d.Protocol != nil && !server {
 		if json.Unmarshal(d.Protocol, &protocol) != nil || !host.ValidProtocol(protocol) {
 			return nil, errors.New("its protocol is not a protocol: an owner, a name and a version, such as anthropic.com/messages/v1")
 		}
@@ -470,7 +503,7 @@ func checkDescription(own, as string, body []byte) (json.RawMessage, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(listedService{Service: as, Protocol: protocol, Description: d.Description, Endpoints: d.Endpoints}); err != nil {
+	if err := enc.Encode(listedService{Service: as, Protocol: protocol, Server: server, Description: d.Description, Endpoints: d.Endpoints}); err != nil {
 		return nil, errors.New("it cannot be encoded")
 	}
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil

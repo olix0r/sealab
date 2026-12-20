@@ -177,15 +177,16 @@ It reads the host's directory at each call, as it does for every name: with no d
 A realm needs no name for this: each call of a task passes the Linker.
 
 - `sealab.task/Run` and `sealab.task/Spawn` make a span, from every caller: the task that they start has that span above its own.
-  A call of an endpoint of a service of the host makes a span when a realm or a task makes the call.
+  A call of an endpoint of a service of the host, or of a server, makes a span when a realm or a task makes the call.
   From the host's socket it makes none: the root is the operator and no task, and `sealab top` polls the read service there, so its reads would fill the store that it reads.
   Every other call of the system's own services makes none, so a view that polls `List` adds nothing, and a call of `sealab.telemetry` makes none, so an export makes no span of itself.
   A call of the read service from a realm makes a span in that realm's path, as a call of any service of the host does.
 - The span has the ids of the Linker's line of the call: `traceId` and `spanId` are `trace_id` and `span_id`, and `parentSpanId` is `parent_span_id`.
   A call that brings no trace context is in the trace of its task, below the span of the task's life, so the Linker states the trace of such a span (`docs/realm-contract.md`, "What the Linker does").
   A harness that sends no `traceparent` on its model calls has those spans beside its own steps in the trace, and not below them.
-  Its name is the host's service and the endpoint, such as `anthropic/Messages`.
-  Its attributes are `sealab.service`, `sealab.host_service`, `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up`, `sealab.bytes_down` and `sealab.trace_by`.
+  Its name is the host's service and the endpoint, such as `anthropic/Messages`; for a call into a server, it is the service name that the caller holds and the endpoint.
+  Its attributes are `sealab.service`, `sealab.host_service`, `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up`, `sealab.bytes_down` and `sealab.trace_by`; a span of a call into a server has no `sealab.host_service`.
+  A span of a call into a server has no fact: the Linker does not read a server's trailer.
   It has each fact of the service's trailer `Sealab-Facts`, after those, under the fact's own key: a whole number as an integer, and any other value as a string.
   A list that breaks a rule is dropped whole, and the span has `sealab.facts_dropped`, true.
   `docs/notes/observability.md`, "What the Linker carries", gives the form.

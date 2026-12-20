@@ -118,7 +118,8 @@ The Linker passes on the protocol of any service when it is a reference, and ref
 It holds no service to a value.
 The system's three services state `sealab.olix0r.net/realm/v1`, `sealab.olix0r.net/task/v1` and `sealab.olix0r.net/volume/v1`, the constants `RealmProtocol`, `TaskProtocol` and `VolumeProtocol` in `internal/linker`.
 Their names stay fixed.
-No task serves a description: a realm's names reach only the services of the host and the system's, so no program in a realm can claim a protocol.
+A task serves a description for a served name, and the Linker takes no protocol from it: the entry of `GET /` has no `protocol` and has `"server": true` (`docs/realm-contract.md`, "A realm's services").
+No other name that a realm holds reaches a program in a realm, so no program in a realm can claim a protocol.
 An entry whose description cannot be read has no protocol.
 Nothing checks that the program speaks the protocol that it states.
 

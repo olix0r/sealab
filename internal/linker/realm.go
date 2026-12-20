@@ -254,6 +254,9 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// not return, and the line and the span of a call that was cut name the
 	// service too.
 	target := ""
+	// server says that the call goes to a server, which is a task and no
+	// service of the host: target stays empty, and the span has no facts.
+	server := false
 	// When a relay fails after the status is sent, Upstream aborts the
 	// handler with panic(http.ErrAbortHandler), and the line must still be
 	// written. Do not recover here: the server must see the panic to cut the
@@ -295,11 +298,16 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// service states, which the line does not hold. It goes after the
 		// line: the line is the record of the call, and the span is best
 		// effort.
-		if path := m.path.String(); m.spans.wanted(path == "/", target, endpoint) {
-			// The error is not kept: it can quote the service's words.
-			facts, err := sealabservice.ReadFacts(rec.trailer)
+		if path := m.path.String(); m.spans.wanted(path == "/", target, server, endpoint) {
+			// The error is not kept: it can quote the service's words. A
+			// server's trailer is the claim of a task and is not read.
+			var facts []sealabservice.Fact
+			var err error
+			if !server {
+				facts, err = sealabservice.ReadFacts(rec.trailer)
+			}
 			m.spans.add(callSpan{
-				facts: facts, factsDropped: err != nil,
+				facts: facts, factsDropped: err != nil, server: server,
 				path: path, trace: trace.next, parent: trace.parent, traceBy: trace.by,
 				service: service, target: target, endpoint: endpoint,
 				status: rec.final(finished), aborted: !finished,
@@ -308,7 +316,7 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}()
-	m.serve(rec, r, path, service, endpoint, wellFormed, trace, &target)
+	m.serve(rec, r, path, service, endpoint, wellFormed, trace, &target, &server)
 	finished = true
 }
 
@@ -399,12 +407,12 @@ func (b *countedBody) count() int64 {
 
 // serve answers one request by the rules of docs/realm-contract.md, "What the
 // Linker does", in their order, and sets reached to the name of the host's
-// service that the asked name reaches, when the last rules read one. It sets
-// it before it answers, so that a caller whose service aborts the handler
+// service that the asked name reaches, when the last rules read one, and sets
+// server when the name reaches a server. It sets them before it answers, so that a caller whose service aborts the handler
 // still learns the name. Only GET / and the last rules read what the realm
 // holds, so the answer of every other rule does not depend on which services
 // exist.
-func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path, service, endpoint string, wellFormed bool, trace callTrace, reached *string) {
+func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path, service, endpoint string, wellFormed bool, trace callTrace, reached *string, server *bool) {
 	switch {
 	case asksUpgrade(r.Header):
 		// An upgraded connection is a byte tunnel that these rules no
@@ -424,13 +432,19 @@ func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path, service, end
 		if held && !isToken(target) {
 			*reached = target
 		}
+		*server = held && isToken(target)
 		switch {
 		case !held:
 			writeError(w, http.StatusNotFound, "not_found", "not found")
 		case h == nil:
-			// The realm holds the name, and no service of the host has
-			// it now: the operator removed it, and may bring it back.
-			writeError(w, http.StatusServiceUnavailable, "unavailable", gone)
+			// The realm holds the name, and nothing serves it now: no
+			// service of the host has it, or no live daemon serves the
+			// name. Either may come back.
+			msg := gone
+			if isToken(target) {
+				msg = goneServer
+			}
+			writeError(w, http.StatusServiceUnavailable, "unavailable", msg)
 		case r.Method == http.MethodGet && endpoint == "":
 			// The description passes the check of GET /, so the two
 			// answers agree.

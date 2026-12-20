@@ -180,8 +180,9 @@ func (b boundNames) checkVolumeService() error {
 
 // token is what a held name leads to when the realm id holds the name as an
 // inward name or as a name that its daemons serve. It is the Linker's own
-// word and no name of the host: no table has it, and it never leaves the
-// Linker. A call of a name that leads to one answers unavailable.
+// word and no name of the host: the host has no service of this name, and the
+// token never leaves the Linker. realmTable.lookup resolves it at each call to
+// a server, or to nothing, which answers unavailable.
 func token(id, name string) string { return "@" + id + ":" + name }
 
 // isToken reports whether target is a token.

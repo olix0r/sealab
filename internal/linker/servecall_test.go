@@ -1,0 +1,449 @@
+package linker
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"sealab/internal/service"
+)
+
+// Each test binds the socket of a server itself, where a task of a daemon
+// would, and writes the record that serves the name, as servednames_test.go
+// does.
+
+// serverSeen is what a server got of one call.
+type serverSeen struct {
+	method, path, scope string
+	header              http.Header
+}
+
+// serverStandIn is a server that a test binds: it records each call and
+// answers with the handler.
+type serverStandIn struct {
+	mu      sync.Mutex
+	seen    []serverSeen
+	accepts atomic.Int64
+}
+
+func (s *serverStandIn) calls() []serverSeen {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]serverSeen(nil), s.seen...)
+}
+
+type countingAccept struct {
+	net.Listener
+	n *atomic.Int64
+}
+
+func (c countingAccept) Accept() (net.Conn, error) {
+	conn, err := c.Listener.Accept()
+	if err == nil {
+		c.n.Add(1)
+	}
+	return conn, err
+}
+
+// serveDir makes the serve directory of the daemon, as the daemon half does.
+func (f *serveFixture) serveDir(t *testing.T, daemon string) string {
+	t.Helper()
+	dir := filepath.Join(f.dir, daemon, "serve")
+	if err := os.MkdirAll(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// bind binds NAME.sock in the serve directory of the daemon, with mode 0666,
+// and serves h on it. The server also answers GET /NAME with a description.
+func (f *serveFixture) bind(t *testing.T, daemon, name string, h http.Handler) *serverStandIn {
+	t.Helper()
+	s := &serverStandIn{}
+	path := filepath.Join(f.serveDir(t, daemon), name+".sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		s.seen = append(s.seen, serverSeen{r.Method, r.URL.Path, r.Header.Get(service.ScopeHeader), r.Header.Clone()})
+		s.mu.Unlock()
+		h.ServeHTTP(w, r)
+	})}
+	go srv.Serve(countingAccept{ln, &s.accepts})
+	t.Cleanup(func() { srv.Close() })
+	return s
+}
+
+// answersOK answers each call with a body and the fact of a service.
+var answersOK = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Trailer", service.FactsTrailer)
+	io.WriteString(w, `{"ok":true}`)
+	w.Header().Set(service.FactsTrailer, "gen_ai.usage.output_tokens=42")
+})
+
+// wired serves inbox with the daemon, lends it to a/b/c, and holds it as bot
+// in a. It returns the ids of a task in a, in a/b and in a/b/c.
+func (f *serveFixture) wired(t *testing.T) (inA, inB, inC string) {
+	t.Helper()
+	root := rootCaller(f.l)
+	c := newNamed(t, root, `{"name":"a/b/c"}`)
+	f.restart(t, map[string]map[string]any{
+		f.daemon: {"serve": []string{"inbox"}},
+		f.a:      {"own": map[string]string{"bot": "b/inbox"}},
+		c:        {"services": map[string]string{"inbox": "inbox"}},
+	})
+	root = rootCaller(f.l)
+	return spawnIn(t, root, `{"realm":"a","image":"img"}`), spawnIn(t, root, `{"realm":"a/b","image":"img"}`), spawnIn(t, root, `{"realm":"a/b/c","image":"img"}`)
+}
+
+// A call from a task of the realm that serves, from a realm below that is
+// lent the name and by an inward name reaches the server with the served name
+// in the path and the root as the caller. No token reaches the server or the
+// caller.
+func TestACallReachesTheServerWithTheServedName(t *testing.T) {
+	f := newServeFixture(t)
+	inA, inB, inC := f.wired(t)
+	s := f.bind(t, f.daemon, "inbox", answersOK)
+	for _, c := range []struct{ task, name string }{{inB, "inbox"}, {inC, "inbox"}, {inA, "bot"}} {
+		a := mustCall(t, socketCaller(socketOf(f.dir, c.task)), "POST", "/"+c.name+"/Call?x=1", `{}`)
+		if a.status != http.StatusOK || string(a.body) != `{"ok":true}` {
+			t.Fatalf("a call of %s answers %d %s", c.name, a.status, a.body)
+		}
+		leaks(t, "the answer of "+c.name, fmt.Sprint(a.header, string(a.body)))
+	}
+	got := s.calls()
+	if len(got) != 3 {
+		t.Fatalf("the server got %d calls, want 3", len(got))
+	}
+	for _, c := range got {
+		if c.path != "/inbox/Call" || c.scope != "/" {
+			t.Errorf("the server got the path %q and the realm %q, want /inbox/Call and /", c.path, c.scope)
+		}
+		leaks(t, "the call at the server", fmt.Sprint(c.path, c.header))
+	}
+	leaks(t, "the log", f.log.String())
+}
+
+// Each case answers unavailable at once, and the server is not reached when
+// one is bound.
+func TestACallOfAServerThatNothingServesAnswersUnavailable(t *testing.T) {
+	cases := []string{"no file", "mode 0755", "a link", "not live", "no daemon", "other name", "empty target"}
+	for _, name := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newServeFixture(t)
+			_, inB, _ := f.wired(t)
+			var s *serverStandIn
+			dir := f.serveDir(t, f.daemon)
+			switch name {
+			case "no file":
+			case "mode 0755":
+				s = f.bind(t, f.daemon, "inbox", answersOK)
+				os.Chmod(filepath.Join(dir, "inbox.sock"), 0o755)
+			case "a link":
+				s = f.bind(t, f.daemon, "real", answersOK)
+				os.Symlink(filepath.Join(dir, "real.sock"), filepath.Join(dir, "inbox.sock"))
+			case "not live":
+				s = f.bind(t, f.daemon, "inbox", answersOK)
+				f.restart(t, map[string]map[string]any{f.daemon: {"stopped": true}})
+				inB = spawnIn(t, rootCaller(f.l), `{"realm":"a/b","image":"img"}`)
+			case "no daemon":
+				s = f.bind(t, f.daemon, "inbox", answersOK)
+				f.restart(t, map[string]map[string]any{f.daemon: {"serve": []string{}}})
+				inB = spawnIn(t, rootCaller(f.l), `{"realm":"a/b","image":"img"}`)
+			case "other name":
+				s = f.bind(t, f.daemon, "inbox", answersOK)
+				f.restart(t, map[string]map[string]any{f.daemon: {"serve": []string{"admin"}}})
+				inB = spawnIn(t, rootCaller(f.l), `{"realm":"a/b","image":"img"}`)
+			case "empty target":
+				s = f.bind(t, f.daemon, "inbox", answersOK)
+				f.restart(t, map[string]map[string]any{f.a: {"own": map[string]string{"bot": ""}}, f.daemon: {"serve": []string{"inbox"}}})
+				inA := spawnIn(t, rootCaller(f.l), `{"realm":"a","image":"img"}`)
+				a := mustCall(t, socketCaller(socketOf(f.dir, inA)), "POST", "/bot/Call", `{}`)
+				wantCodeOf(t, a, http.StatusServiceUnavailable, "unavailable")
+				return
+			}
+			from, path := inB, "/inbox/Call"
+			if name == "no daemon" || name == "other name" {
+				// The realm a/b no longer holds the name, so a holds it as
+				// its inward name.
+				from, path = spawnIn(t, rootCaller(f.l), `{"realm":"a","image":"img"}`), "/bot/Call"
+			}
+			a := mustCall(t, socketCaller(socketOf(f.dir, from)), "POST", path, `{}`)
+			wantCodeOf(t, a, http.StatusServiceUnavailable, "unavailable")
+			if name == "not live" || name == "no daemon" {
+				wantMessage(t, a, goneServer)
+			}
+			leaks(t, "the answer", string(a.body))
+			if s != nil && len(s.calls()) != 0 {
+				t.Errorf("the server got %v", s.calls())
+			}
+		})
+	}
+}
+
+// An inward name leads to a name that a daemon below serves, and never to
+// another inward name.
+func TestAnInwardNameNeverLeadsToAnInwardName(t *testing.T) {
+	f := newServeFixture(t)
+	c := newNamed(t, rootCaller(f.l), `{"name":"a/b/c"}`)
+	d := callOK(t, rootCaller(f.l), taskSvc+"/NewDaemon", `{"name":"srv","realm":"a/b/c","image":"img","args":["run"]}`)["id"].(string)
+	f.restart(t, map[string]map[string]any{
+		d:   {"serve": []string{"inbox"}},
+		f.a: {"own": map[string]string{"bot": "b/again"}},
+		f.b: {"own": map[string]string{"again": "c/inbox"}},
+		c:   {},
+	})
+	s := f.bind(t, d, "inbox", answersOK)
+	inA := spawnIn(t, rootCaller(f.l), `{"realm":"a","image":"img"}`)
+	// a holds bot, which leads to the name again of a/b. The daemon of a/b
+	// does not serve again, and again is an inward name that leads on to a
+	// live server in a/b/c. The call does not follow it.
+	a := mustCall(t, socketCaller(socketOf(f.dir, inA)), "POST", "/bot/Call", `{}`)
+	wantCodeOf(t, a, http.StatusServiceUnavailable, "unavailable")
+	if len(s.calls()) != 0 {
+		t.Errorf("the server got %v", s.calls())
+	}
+}
+
+// A call counts from before the dial until the call ends: two tasks of one
+// realm share 32, and the call above the bound answers unavailable with no
+// dial. The count of another realm is apart.
+func TestTheCallsFromOneRealmAreBoundedAtThirtyTwo(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	c := newNamed(t, root, `{"name":"a/b/c"}`)
+	d := newNamed(t, root, `{"name":"a/b/d"}`)
+	f.restart(t, map[string]map[string]any{
+		f.daemon: {"serve": []string{"inbox"}},
+		c:        {"services": map[string]string{"inbox": "inbox"}},
+		d:        {"services": map[string]string{"inbox": "inbox"}},
+	})
+	root = rootCaller(f.l)
+	release := make(chan struct{})
+	s := f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		io.WriteString(w, `{}`)
+	}))
+	one := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a/b/c","image":"img"}`)))
+	two := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a/b/c","image":"img"}`)))
+	other := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a/b/d","image":"img"}`)))
+	var wg sync.WaitGroup
+	for i := range maxServeCallsFrom {
+		who := one
+		if i%2 == 1 {
+			who = two
+		}
+		wg.Go(func() { mustCall(t, who, "POST", "/inbox/Call", `{}`) })
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(s.calls()) < maxServeCallsFrom && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := len(s.calls()); n != maxServeCallsFrom {
+		t.Fatalf("the server got %d calls, want %d", n, maxServeCallsFrom)
+	}
+	accepts := s.accepts.Load()
+	wantCodeOf(t, mustCall(t, two, "POST", "/inbox/Call", `{}`), http.StatusServiceUnavailable, "unavailable")
+	wantCodeOf(t, mustCall(t, one, "GET", "/inbox", ``), http.StatusServiceUnavailable, "unavailable")
+	if s.accepts.Load() != accepts {
+		t.Error("a call above the bound dialed")
+	}
+	// A call of another realm is under its own bound.
+	go func() { mustCall(t, other, "POST", "/inbox/Call", `{}`) }()
+	deadline = time.Now().Add(5 * time.Second)
+	for len(s.calls()) <= maxServeCallsFrom && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(s.calls()) <= maxServeCallsFrom {
+		t.Error("a call of another realm did not reach the server")
+	}
+	close(release)
+	wg.Wait()
+	// The calls ended, so the count is free again.
+	if a := mustCall(t, one, "POST", "/inbox/Call", `{}`); a.status != http.StatusOK {
+		t.Errorf("a call after the others ended answers %d %s", a.status, a.body)
+	}
+}
+
+// The calls into one served name are bounded at 256 in all, and each count
+// goes when its call ends.
+func TestTheCallsIntoOneServedNameAreBoundedAt256(t *testing.T) {
+	l := &Linker{}
+	key := serveKey{"r", "inbox"}
+	var releases []func()
+	for i := range maxServeCalls {
+		release, ok := l.takeServeCall(key, fmt.Sprint("caller", i/maxServeCallsFrom))
+		if !ok {
+			t.Fatalf("the call %d is refused", i)
+		}
+		releases = append(releases, release)
+	}
+	if _, ok := l.takeServeCall(key, "another"); ok {
+		t.Error("the call above 256 is taken")
+	}
+	if _, ok := l.takeServeCall(serveKey{"r", "admin"}, "another"); !ok {
+		t.Error("the count of another name is not apart")
+	}
+	releases[0]()
+	releases[0]()
+	if _, ok := l.takeServeCall(key, "another"); !ok {
+		t.Error("the call after an end is refused")
+	}
+	if _, ok := l.takeServeCall(key, "another"); ok {
+		t.Error("a release that ran twice freed two places")
+	}
+}
+
+// The Linker reads no facts from a server, and the span of the call names no
+// service of the host and holds no token.
+func TestTheSpanOfACallIntoAServerHoldsNoFactsAndNoHostService(t *testing.T) {
+	f := newServeFixture(t)
+	_, inB, _ := f.wired(t)
+	f.bind(t, f.daemon, "inbox", answersOK)
+	mustCall(t, socketCaller(socketOf(f.dir, inB)), "POST", "/inbox/Call", `{}`)
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case s := <-f.telemetry:
+			for _, sp := range s.spans {
+				leaks(t, "a span", fmt.Sprint(sp))
+				if attrValue(sp, "sealab.service")["stringValue"] != "inbox" {
+					continue
+				}
+				if attrValue(sp, "sealab.host_service")["stringValue"] != nil && attrValue(sp, "sealab.host_service")["stringValue"] != "" {
+					t.Errorf("the span names the host service %v", attrValue(sp, "sealab.host_service"))
+				}
+				if attrValue(sp, "gen_ai.usage.output_tokens") != nil {
+					t.Errorf("the span holds a fact of the server: %v", sp)
+				}
+				if attrValue(sp, "sealab.facts_dropped") != nil {
+					t.Errorf("the span says that facts were dropped: %v", sp)
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatal("no span of the call into the server")
+		}
+	}
+}
+
+// describes is a description that a server gives, with a protocol that the
+// Linker does not take.
+const describes = `{"service":"inbox","protocol":"x.example/inbox/v1","description":"A server.","endpoints":[{"name":"Call","description":"Calls."}]}`
+
+// GET / gives a served name with the description of the server, marked as the
+// claim of a task, with no protocol. The server is asked with the served name.
+func TestGETRootDescribesAServerAsAClaim(t *testing.T) {
+	f := newServeFixture(t)
+	_, inB, inC := f.wired(t)
+	s := f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, describes)
+	}))
+	for _, task := range []string{inB, inC} {
+		a := mustCall(t, socketCaller(socketOf(f.dir, task)), "GET", "/", "")
+		leaks(t, "GET /", string(a.body))
+		var out struct {
+			Services []map[string]any `json:"services"`
+		}
+		if err := json.Unmarshal(a.body, &out); err != nil {
+			t.Fatal(err)
+		}
+		var entry map[string]any
+		for _, e := range out.Services {
+			if e["service"] == "inbox" {
+				entry = e
+			}
+		}
+		if entry == nil || entry["server"] != true || entry["protocol"] != nil || entry["description"] != "A server." {
+			t.Errorf("GET / gives the entry %v", entry)
+		}
+	}
+	for _, c := range s.calls() {
+		if c.method != "GET" || c.path != "/inbox" || c.scope != "/" {
+			t.Errorf("the server was asked %s %s as %s", c.method, c.path, c.scope)
+		}
+	}
+	if len(s.calls()) == 0 {
+		t.Error("the server was not asked")
+	}
+	// The description of a service of the host has no server member.
+	a := mustCall(t, socketCaller(socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"a","image":"img"}`))), "GET", "/", "")
+	if strings.Contains(string(a.body), `"server"`) && strings.Contains(string(a.body), serviceA+`","server"`) {
+		t.Errorf("a service of the host is marked as a server: %s", a.body)
+	}
+}
+
+// A server that does not answer within describeTimeout, and one that names
+// another service in its description, each give an error entry.
+func TestGETRootRefusesAServerThatDoesNotDescribeItsName(t *testing.T) {
+	f := newServeFixture(t)
+	_, inB, _ := f.wired(t)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	var wrong atomic.Bool
+	f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if wrong.Load() {
+			io.WriteString(w, strings.Replace(describes, `"service":"inbox"`, `"service":"other"`, 1))
+			return
+		}
+		<-release
+	}))
+	f.l.describeTimeout = 200 * time.Millisecond
+	inB = spawnIn(t, rootCaller(f.l), `{"realm":"a/b","image":"img"}`)
+	c := socketCaller(socketOf(f.dir, inB))
+	start := time.Now()
+	a := mustCall(t, c, "GET", "/inbox", "")
+	if time.Since(start) > 3*time.Second {
+		t.Errorf("the description took %v", time.Since(start))
+	}
+	wantCodeOf(t, a, http.StatusServiceUnavailable, "unavailable")
+	leaks(t, "the answer", string(a.body))
+	wrong.Store(true)
+	a = mustCall(t, c, "GET", "/inbox", "")
+	wantCodeOf(t, a, http.StatusServiceUnavailable, "unavailable")
+	if !strings.Contains(string(a.body), "names another service") {
+		t.Errorf("the answer is %s, want a description that names another service", a.body)
+	}
+}
+
+// A served name with no daemon socket gives an error entry in GET /, logged at
+// Debug and not at Warn.
+func TestAMissingDescriptionOfAServedNameIsLoggedAtDebug(t *testing.T) {
+	f := newServeFixture(t)
+	_, inB, _ := f.wired(t)
+	mustCall(t, socketCaller(socketOf(f.dir, inB)), "GET", "/", "")
+	for _, line := range logLines(t, f.log, "no description") {
+		if line["service"] == "inbox" {
+			t.Errorf("the log holds %v for a served name", line)
+		}
+	}
+}
+
+// The root's table resolves no token: a realm made below the root cannot take
+// a token as its source, and no call of it reaches a server.
+func TestTheRootRefusesATokenAsASource(t *testing.T) {
+	f := newServeFixture(t)
+	f.wired(t)
+	f.bind(t, f.daemon, "inbox", answersOK)
+	root := rootCaller(f.l)
+	a := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","images":{"img":"localhost/img"},"bind":{"inbox":"@`+f.b+`:inbox"}}`)
+	wantCodeOf(t, a, http.StatusNotFound, "not_found")
+	leaks(t, "the answer", string(a.body))
+}

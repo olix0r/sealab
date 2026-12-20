@@ -28,7 +28,7 @@ func jsonOf(v any) string {
 	return string(data)
 }
 
-func serveDir(f *serveFixture, id string) string { return filepath.Join(f.dir, id, "serve") }
+func daemonServeDir(f *serveFixture, id string) string { return filepath.Join(f.dir, id, "serve") }
 
 // Each refusal of NewDaemon that serve causes, with its code.
 func TestNewDaemonRefusesAServeThatBreaksARule(t *testing.T) {
@@ -99,7 +99,7 @@ func TestADaemonThatServesHasTheDirectoryAndItsTaskTheMount(t *testing.T) {
 	f.fr.mu.Unlock()
 	root := rootCaller(f.l)
 	id := callOK(t, root, taskSvc+"/NewDaemon", serveBody("srv2", "inbox", "admin"))["id"].(string)
-	info, err := os.Lstat(serveDir(f, id))
+	info, err := os.Lstat(daemonServeDir(f, id))
 	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o777 {
 		t.Fatalf("the directory serve of the daemon is %v, %v; want a directory of mode 0777", info, err)
 	}
@@ -268,18 +268,18 @@ func TestARestoreMakesTheDirectoryServeAgainAndEmptiesItWhenNoTaskRuns(t *testin
 	for _, s := range f.fr.started() {
 		endRun(f.fr, s.ID, runner.StateExited, nil)
 	}
-	fillServe(t, serveDir(f, id))
+	fillServe(t, daemonServeDir(f, id))
 	f.l = relink(t, f.fr, f.l, f.config)
-	waitFor(t, func() bool { return len(entriesOf(t, serveDir(f, id))) == 0 })
+	waitFor(t, func() bool { return len(entriesOf(t, daemonServeDir(f, id))) == 0 })
 	// A reboot loses the directories of the realms.
 	if err := f.l.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(serveDir(f, id)); err != nil {
+	if err := os.RemoveAll(daemonServeDir(f, id)); err != nil {
 		t.Fatal(err)
 	}
 	f.l = relink(t, f.fr, f.l, f.config)
-	info, err := os.Lstat(serveDir(f, id))
+	info, err := os.Lstat(daemonServeDir(f, id))
 	if err != nil || info.Mode().Perm() != 0o777 {
 		t.Errorf("after a restore with no directory it is %v, %v; want mode 0777", info, err)
 	}

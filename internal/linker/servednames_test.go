@@ -101,15 +101,15 @@ func TestARealmHoldsANameThatADaemonOfTheRealmAboveServes(t *testing.T) {
 		leaks(t, "the answer of "+path, string(a.body))
 	}
 	leaks(t, "the log", f.log.String())
-	// No span of the call: the Linker names no service of the host in it.
+	// The call has a span, and the Linker names no service of the host in it.
 	deadline := time.After(300 * time.Millisecond)
 	for done := false; !done; {
 		select {
 		case s := <-f.telemetry:
 			for _, sp := range s.spans {
 				leaks(t, "a span", fmt.Sprint(sp))
-				if strings.HasPrefix(fmt.Sprint(sp["name"]), "inbox") {
-					t.Errorf("the call of inbox made the span %v", sp)
+				if v := attrValue(sp, "sealab.host_service"); strings.HasPrefix(fmt.Sprint(sp["name"]), "inbox") && v != nil {
+					t.Errorf("the span of the call of inbox names the host service %v", v)
 				}
 			}
 		case <-deadline:

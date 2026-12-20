@@ -53,8 +53,10 @@ type callSpan struct {
 	// record names none. The span then has no such attribute.
 	traceBy string
 	// service is the name that the caller asked for, and target the name
-	// of the host's service that it reached.
+	// of the host's service that it reached. A call into a server has no
+	// target, and server says so.
 	service, target, endpoint string
+	server                    bool
 	status                    int
 	aborted                   bool
 	began                     time.Time
@@ -214,7 +216,9 @@ func newSpanSender(h HostServices, log *slog.Logger) *spanSender {
 }
 
 // wanted reports whether a span of a call to target, at endpoint, is sent.
-// root says that the caller is the root: the host's socket.
+// root says that the caller is the root: the host's socket. server says that
+// the call goes to a server, which has no target: the span is sent, and it
+// names no service of the host.
 //
 // Run and Spawn make a span, from every caller: they start a task, and the
 // task has that span above its own. A call of an endpoint of a host's
@@ -224,9 +228,9 @@ func newSpanSender(h HostServices, log *slog.Logger) *spanSender {
 // reads. A read of the system's own services makes none, for the same
 // reason. A call of the telemetry service makes none: each export would
 // make a span, and that span an export.
-func (s *spanSender) wanted(root bool, target, endpoint string) bool {
+func (s *spanSender) wanted(root bool, target string, server bool, endpoint string) bool {
 	switch {
-	case s == nil, target == "", endpoint == "", target == host.TelemetryName:
+	case s == nil, target == "" && !server, endpoint == "", target == host.TelemetryName:
 		return false
 	case target == TaskService:
 		if endpoint != "Run" && endpoint != "Spawn" {
@@ -441,14 +445,16 @@ func exportOf(spans []callSpan) map[string]any {
 			list = append(list, lifeSpan(sp, str, num))
 			continue
 		}
-		attrs := []any{
-			str("sealab.service", sp.service),
-			str("sealab.host_service", sp.target),
+		attrs := []any{str("sealab.service", sp.service)}
+		if !sp.server {
+			attrs = append(attrs, str("sealab.host_service", sp.target))
+		}
+		attrs = append(attrs,
 			str("sealab.endpoint", sp.endpoint),
 			num("http.response.status_code", int64(sp.status)),
 			num("sealab.bytes_up", sp.up),
 			num("sealab.bytes_down", sp.down),
-		}
+		)
 		if sp.traceBy != "" {
 			attrs = append(attrs, str(sealabservice.TraceByAttr, sp.traceBy))
 		}
@@ -465,7 +471,7 @@ func exportOf(spans []callSpan) map[string]any {
 		span := map[string]any{
 			"traceId": sp.trace.TraceID,
 			"spanId":  sp.trace.SpanID,
-			"name":    sp.target + "/" + sp.endpoint,
+			"name":    sp.name(),
 			// The Linker serves the call of the task: SPAN_KIND_SERVER.
 			"kind":              2,
 			"startTimeUnixNano": strconv.FormatInt(sp.began.UnixNano(), 10),
@@ -585,4 +591,13 @@ func lifeSpan(sp callSpan, str func(key, value string) map[string]any, num func(
 		span["attributes"] = attrs
 	}
 	return span
+}
+
+// name is the name of the span of a call: the service that it reached and the
+// endpoint, or for a call into a server the name that the caller asked for.
+func (sp callSpan) name() string {
+	if sp.server {
+		return sp.service + "/" + sp.endpoint
+	}
+	return sp.target + "/" + sp.endpoint
 }

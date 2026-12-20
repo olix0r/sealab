@@ -357,6 +357,12 @@ type Linker struct {
 
 	mu     sync.Mutex
 	closed bool
+	// serveCalls counts the open calls into each served name. Its own lock
+	// guards it, so that the end of a call never waits for mu.
+	serveCalls serveCalls
+	// describeTimeout replaces the constant of that name for each realm made
+	// from now on, when it is not zero. Tests set it.
+	describeTimeout time.Duration
 	// restoring is true while New restores. restore serves each task as
 	// soon as it is restored, before the realms and the tasks below it, so
 	// until the restore is whole every call of RealmService and TaskService
@@ -756,6 +762,13 @@ func reservedName(name string) bool { return strings.HasPrefix(strings.ToLower(n
 type realmTable struct {
 	l   *Linker
 	own http.Handler
+	// caller is the id of the realm that the calls through the table are
+	// from, or "" for the root and a task below the root. It counts a
+	// call into a served name; see serverCall.
+	caller string
+	// root is true for the root's own table. The root holds names of the
+	// host, and a token is never its source: lookup resolves none there.
+	root bool
 }
 
 func (t *realmTable) names() ([]string, error) {
@@ -774,9 +787,15 @@ func (t *realmTable) names() ([]string, error) {
 	return slices.Compact(names), nil
 }
 
-// lookup returns the handler of name.
+// lookup returns the handler of name, which is the name of a service of the host
+// or a token. A token leads to a server, or to nothing now.
 func (t *realmTable) lookup(name string) http.Handler {
 	switch {
+	case isToken(name):
+		if t.root {
+			return nil
+		}
+		return t.l.serverCall(name, t.caller)
 	case systemName(name), name == VolumeService:
 		return t.own
 	case !host.ValidName(name):
@@ -1117,7 +1136,12 @@ func (l *Linker) realmOf(self *child, name string, path service.RealmPath, held 
 	if err := checkSystemNames(name, held.load().bound); err != nil {
 		return nil, err
 	}
-	t := &realmTable{l: l}
+	t := &realmTable{l: l, root: self == nil}
+	if self != nil {
+		if r := self.inRealm(); r != nil {
+			t.caller = r.id
+		}
+	}
 	realm, err := newRealmHeld(name, path, t, held, self == nil, l.log)
 	if err != nil {
 		return nil, err
@@ -1135,6 +1159,9 @@ func (l *Linker) realmOf(self *child, name string, path service.RealmPath, held 
 		case service.TraceByLinker, service.TraceByClient, service.TraceByMaker:
 			realm.traceBy = by
 		}
+	}
+	if l.describeTimeout != 0 {
+		realm.describeTimeout = l.describeTimeout
 	}
 	realm.volumes = func(ctx context.Context) ([]volumeEntry, error) { return l.volumesOf(ctx, self) }
 	realm.spans = l.spans

@@ -1,0 +1,148 @@
+package linker
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+
+	"sealab/internal/host"
+	sealabservice "sealab/internal/service"
+)
+
+const (
+	// maxServeCalls bounds the open calls into one served name, and
+	// maxServeCallsFrom the open calls into it from one calling realm.
+	maxServeCalls     = 256
+	maxServeCallsFrom = 32
+)
+
+// serveKey names a served name: the id of the realm whose daemon serves it,
+// and the name.
+type serveKey struct{ realm, name string }
+
+// serveOpen counts the open calls into one served name.
+type serveOpen struct {
+	total int
+	from  map[string]int
+}
+
+// serveCalls counts the open calls into each served name.
+type serveCalls struct {
+	mu   sync.Mutex
+	open map[serveKey]*serveOpen
+}
+
+// takeServeCall counts one call from the realm caller into key, and returns
+// the function that ends the count. It reports false, and counts nothing,
+// above either bound.
+func (l *Linker) takeServeCall(key serveKey, caller string) (release func(), ok bool) {
+	c := &l.serveCalls
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	o := c.open[key]
+	if o == nil {
+		if c.open == nil {
+			c.open = map[serveKey]*serveOpen{}
+		}
+		o = &serveOpen{from: map[string]int{}}
+		c.open[key] = o
+	}
+	if o.total >= maxServeCalls || o.from[caller] >= maxServeCallsFrom {
+		return nil, false
+	}
+	o.total++
+	o.from[caller]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			o.total--
+			if o.from[caller]--; o.from[caller] == 0 {
+				delete(o.from, caller)
+			}
+			if o.total == 0 {
+				delete(c.open, key)
+			}
+		})
+	}, true
+}
+
+// serverCall is the handler of a call into a served name: the daemon that
+// serves the name now, and the name as the server knows it. The Linker's token
+// goes no further than this handler.
+type serverCall struct {
+	l *Linker
+	// token is what the realm holds, which is in the path of the request that
+	// the handler gets.
+	token string
+	// caller is the id of the calling realm, which the bound for each caller
+	// counts.
+	caller string
+	key    serveKey
+	daemon string
+}
+
+// serverCall resolves token now, by names alone, and returns the handler of
+// the call, or nil when nothing serves the name: the realm is gone, the name
+// is no served name and no inward name, the realm below or its live daemon
+// that serves the name is absent, or the target of an inward name is empty.
+// An inward name leads to a name that a daemon serves, and never to another
+// inward name.
+func (l *Linker) serverCall(token, caller string) http.Handler {
+	id, name, ok := strings.Cut(strings.TrimPrefix(token, "@"), ":")
+	if !ok {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	x := l.realms[id]
+	if x == nil || !x.isRealm() || x.closing {
+		return nil
+	}
+	if to, inward := x.rec.Own[name]; inward {
+		part, served, _ := strings.Cut(to, "/")
+		if part == "" || served == "" {
+			return nil
+		}
+		all := l.allLocked()
+		below := slices.IndexFunc(all, func(d *child) bool {
+			return d.isRealm() && d.parent == x && !d.closing && d.part == part
+		})
+		if below < 0 {
+			return nil
+		}
+		x, name = all[below], served
+	}
+	var daemon *child
+	for _, d := range l.allLocked() {
+		if d.isDaemon() && d.parent == x && !d.closing && !d.rec.Stopped && slices.Contains(d.rec.Serve, name) && (daemon == nil || d.id < daemon.id) {
+			daemon = d
+		}
+	}
+	if daemon == nil {
+		return nil
+	}
+	return &serverCall{l: l, token: token, caller: caller, key: serveKey{x.id, name}, daemon: daemon.id}
+}
+
+func (s *serverCall) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	release, ok := s.l.takeServeCall(s.key, s.caller)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "too many calls are open into this name")
+		return
+	}
+	defer release()
+	// The server learns the served name and the root as the caller, and
+	// nothing else of the caller or the Linker.
+	r = r.Clone(r.Context())
+	r.URL.Path = "/" + s.key.name + strings.TrimPrefix(r.URL.Path, "/"+s.token)
+	r.URL.RawPath = ""
+	r.Header.Set(sealabservice.ScopeHeader, sealabservice.RootPath().String())
+	UpstreamDial(func(ctx context.Context) (net.Conn, error) {
+		return host.DialBelow(ctx, s.l.dir, s.daemon, serveName, s.key.name+".sock")
+	}).ServeHTTP(w, r)
+}
