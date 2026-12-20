@@ -71,6 +71,7 @@ func (f *serveFixture) serveDir(t *testing.T, daemon string) string {
 // and serves h on it. The server also answers GET /NAME with a description.
 func (f *serveFixture) bind(t *testing.T, daemon, name string, h http.Handler) *serverStandIn {
 	t.Helper()
+	f.daemonLive(t, daemon)
 	s := &serverStandIn{}
 	path := filepath.Join(f.serveDir(t, daemon), name+".sock")
 	ln, err := net.Listen("unix", path)
@@ -446,4 +447,68 @@ func TestTheRootRefusesATokenAsASource(t *testing.T) {
 	a := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","images":{"img":"localhost/img"},"bind":{"inbox":"@`+f.b+`:inbox"}}`)
 	wantCodeOf(t, a, http.StatusNotFound, "not_found")
 	leaks(t, "the answer", string(a.body))
+}
+
+// A name that a realm kept (its own entry has the empty target) reaches the
+// server of a new daemon that serves the name again.
+func TestAKeptNameReachesTheNewDaemonThatServesItAgain(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	old := callOK(t, root, taskSvc+"/NewDaemon", `{"name":"srv2","realm":"a","image":"img","args":["run"],"serve":["inbox"]}`)["id"].(string)
+	c := newNamed(t, root, `{"name":"a/c"}`)
+	f.restart(t, map[string]map[string]any{c: {"services": map[string]string{"inbox": "inbox"}}})
+	root = rootCaller(f.l)
+	callOK(t, root, taskSvc+"/RemoveDaemon", `{"daemon":"srv2","realm":"a"}`)
+	if rec := readRecordMap(t, f.l, f.a); fmt.Sprint(rec["own"]) != "map[inbox:]" {
+		t.Fatalf("the realm a holds %v after the remove of %s, want the kept name", rec["own"], old)
+	}
+	again := callOK(t, root, taskSvc+"/NewDaemon", `{"name":"again","realm":"a","image":"img","args":["run"],"serve":["inbox"]}`)["id"].(string)
+	s := f.bind(t, again, "inbox", answersOK)
+	inA := spawnIn(t, root, `{"realm":"a","image":"img"}`)
+	inC := spawnIn(t, root, `{"realm":"a/c","image":"img"}`)
+	for _, task := range []string{inA, inC} {
+		a := mustCall(t, socketCaller(socketOf(f.dir, task)), "POST", "/inbox/Call", `{}`)
+		if a.status != http.StatusOK {
+			t.Errorf("a call answers %d %s, want 200", a.status, a.body)
+		}
+	}
+	if n := len(s.calls()); n != 2 {
+		t.Errorf("the server got %d calls, want 2", n)
+	}
+}
+
+// All the realms below one realm that holds a name share one count of 32.
+func TestTheRealmsBelowOneRealmShareItsThirtyTwoCalls(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	c := newNamed(t, root, `{"name":"a/b/c"}`)
+	x := newNamed(t, root, `{"name":"a/b/c/x"}`)
+	y := newNamed(t, root, `{"name":"a/b/c/y"}`)
+	f.restart(t, map[string]map[string]any{
+		f.daemon: {"serve": []string{"inbox"}},
+		c:        {"services": map[string]string{"inbox": "inbox"}},
+		x:        {"services": map[string]string{"inbox": "inbox"}},
+		y:        {"services": map[string]string{"inbox": "inbox"}},
+	})
+	root = rootCaller(f.l)
+	release := make(chan struct{})
+	s := f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		io.WriteString(w, `{}`)
+	}))
+	inX := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a/b/c/x","image":"img"}`)))
+	inY := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a/b/c/y","image":"img"}`)))
+	var wg sync.WaitGroup
+	for i := range maxServeCallsFrom {
+		who := inX
+		if i%2 == 1 {
+			who = inY
+		}
+		wg.Go(func() { mustCall(t, who, "POST", "/inbox/Call", `{}`) })
+	}
+	waitFor(t, func() bool { return len(s.calls()) >= maxServeCallsFrom })
+	wantCodeOf(t, mustCall(t, inX, "POST", "/inbox/Call", `{}`), http.StatusServiceUnavailable, "unavailable")
+	wantCodeOf(t, mustCall(t, inY, "POST", "/inbox/Call", `{}`), http.StatusServiceUnavailable, "unavailable")
+	close(release)
+	wg.Wait()
 }

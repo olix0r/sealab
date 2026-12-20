@@ -103,7 +103,11 @@ func (l *Linker) serverCall(token, caller string) http.Handler {
 	if x == nil || !x.isRealm() || x.closing {
 		return nil
 	}
-	if to, inward := x.rec.Own[name]; inward {
+	// The bound counts the realm directly below the holder on the caller's
+	// path, and the holder itself for a task of the holder: all the realms
+	// below one realm share one count.
+	caller = l.countedCallerLocked(x, caller)
+	if to, inward := x.rec.Own[name]; inward && to != "" {
 		part, served, _ := strings.Cut(to, "/")
 		if part == "" || served == "" {
 			return nil
@@ -127,6 +131,22 @@ func (l *Linker) serverCall(token, caller string) http.Handler {
 		return nil
 	}
 	return &serverCall{l: l, token: token, caller: caller, key: serveKey{x.id, name}, daemon: daemon.id}
+}
+
+// countedCallerLocked returns the id that the bound of calls counts for a call
+// from the realm caller into a name that the realm holder holds: the id of the
+// realm directly below holder on the path of the caller, or holder's own id
+// for a task of holder. A caller that is not below holder counts as itself.
+func (l *Linker) countedCallerLocked(holder *child, caller string) string {
+	for c := l.realms[caller]; c != nil && c != holder; c = c.parent {
+		if c.parent == holder {
+			return c.id
+		}
+	}
+	if caller == holder.id {
+		return holder.id
+	}
+	return caller
 }
 
 func (s *serverCall) ServeHTTP(w http.ResponseWriter, r *http.Request) {

@@ -580,9 +580,11 @@ func (l *Linker) newDaemon(ctx context.Context, caller *child, callerRealm *Real
 		return daemonOutput{}, err
 	}
 	l.log.Info("daemon made", slog.String("realm", id), slog.String("name", in.Name), slog.String("parent", x.name()), slog.String("image", full))
-	l.mu.Lock()
-	l.refreshHeldLocked(x)
-	l.mu.Unlock()
+	if len(in.Serve) > 0 {
+		l.mu.Lock()
+		l.refreshHeldLocked(x)
+		l.mu.Unlock()
+	}
 	l.superviseDaemon(c)
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -793,6 +795,7 @@ func (l *Linker) removeDaemon(ctx context.Context, caller *child, in daemonInput
 	if err != nil {
 		return daemonRemoveOutput{}, err
 	}
+	serves := len(d.rec.Serve) > 0
 	job, err := l.beginCloseWith(d, "removed by "+caller.name(), nil, true, nil, func() error { return l.keepServedLocked(d) })
 	if err != nil {
 		return daemonRemoveOutput{}, err
@@ -800,9 +803,11 @@ func (l *Linker) removeDaemon(ctx context.Context, caller *child, in daemonInput
 	if job == nil {
 		return daemonRemoveOutput{}, noDaemon(in.Daemon)
 	}
-	l.mu.Lock()
-	l.refreshHeldLocked(d.parent)
-	l.mu.Unlock()
+	if serves {
+		l.mu.Lock()
+		l.refreshHeldLocked(d.parent)
+		l.mu.Unlock()
+	}
 	out := daemonRemoveOutput{TasksStopped: job.stopped, TasksRemoved: job.removed}
 	out.Done = l.removeNow(ctx, job, scopeOf(caller, d)) == nil
 	return out, nil

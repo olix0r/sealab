@@ -32,6 +32,9 @@ type serveFixture struct {
 	log          *lockedBuffer
 	a, b, daemon string
 	telemetry    chan sent
+	// seenCalls is the number of calls that the Runner had when the Linker
+	// last stopped.
+	seenCalls int
 }
 
 func newServeFixture(t *testing.T) *serveFixture {
@@ -59,10 +62,28 @@ func (f *serveFixture) restart(t *testing.T, set map[string]map[string]any) {
 	if err := f.l.Close(); err != nil {
 		t.Fatal(err)
 	}
+	f.seenCalls = len(f.fr.callLog())
 	for id, m := range set {
 		putRecord(t, f.l, id, m)
 	}
 	f.l = relink(t, f.fr, f.l, f.config)
+}
+
+// daemonLive waits until the Linker has started a task of the daemon since
+// the last restart: a start whose scope ends in the daemon's id. The Linker
+// makes and empties the directory serve before it starts the task, and no more
+// while the task runs, so a socket that a test binds after this stays.
+func (f *serveFixture) daemonLive(t *testing.T, daemon string) {
+	t.Helper()
+	waitFor(t, func() bool {
+		calls := f.fr.callLog()
+		for _, c := range calls[min(f.seenCalls, len(calls)):] {
+			if w := strings.Fields(c); len(w) == 3 && w[0] == "Start" && strings.HasSuffix(w[1], daemon) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // leaks fails the test when text holds a token of the Linker's own.

@@ -967,7 +967,8 @@ The span of the call has no `sealab.host_service`.
 Nothing that the Linker holds in place of the name reaches the server or the caller.
 
 The Linker counts the open calls into one served name, from before the connect until the call ends: at most 256 in all, and at most 32 from each calling realm.
-The calling realm is the realm of the caller's task, so two tasks of one realm share its 32.
+The calling realm is the realm directly below the realm that holds the name, on the caller's path, and the holder itself for a task of the holder.
+So two tasks of one realm share its 32, and all the realms below one realm that holds the name share that realm's 32.
 A call above either bound gets `unavailable` and makes no connect.
 A fetch of a description for `GET /` and `GET /<service>` counts under the same bounds.
 A call into a server has no timeout but the stillness.
