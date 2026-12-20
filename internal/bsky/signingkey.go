@@ -75,11 +75,14 @@ func (r *reader) signingKey(ctx context.Context, did string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	stateStatus(ctx, http.StatusOK)
 	return signingKeyOf(doc, did)
 }
 
 // document makes one GET of the DID document of an account of the form did:plc
-// at the directory. No error holds text of the directory.
+// at the directory. No error holds text of the directory. It states the status
+// 200 only with an error: without one, the caller knows if this request decides
+// the call.
 func (r *reader) document(ctx context.Context, did string) ([]byte, error) {
 	const who = "the directory of accounts"
 	u := *r.directoryOrigin
@@ -98,7 +101,9 @@ func (r *reader) document(ctx context.Context, did string) ([]byte, error) {
 		return nil, service.Errorf(service.Unavailable, "%s did not answer", who)
 	}
 	defer resp.Body.Close()
-	stateStatus(ctx, resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		stateStatus(ctx, resp.StatusCode)
+	}
 	if err := r.asked(ctx, &r.directoryWait, who, resp); err != nil {
 		return nil, err
 	}
@@ -111,10 +116,12 @@ func (r *reader) document(ctx context.Context, did string) ([]byte, error) {
 	}
 	doc, err := io.ReadAll(io.LimitReader(resp.Body, maxDocument+1))
 	if err != nil {
+		stateStatus(ctx, http.StatusOK)
 		stateErrorType(ctx, errUpstream)
 		return nil, service.Errorf(service.Unavailable, "%s did not answer in full", who)
 	}
 	if len(doc) > maxDocument {
+		stateStatus(ctx, http.StatusOK)
 		return nil, service.Errorf(service.Internal, "the answer of %s is above 64 KiB", who)
 	}
 	return doc, nil

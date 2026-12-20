@@ -1,129 +1,170 @@
 package bsky
 
 import (
-	"encoding/binary"
 	"errors"
-	"math"
-	"unicode/utf8"
+	"strings"
 )
+
+// The functions of this file read DAG-CBOR where it is. They build no value of
+// it: a map of 3 bytes is hundreds of bytes in Go, and a stranger writes the
+// blocks. They take a length that is not the shortest one, and keys in any
+// order: the CID of a block, and not its form, says that it is the block.
 
 // link is a CID in DAG-CBOR: the bytes of the CID, without the prefix 0.
 type link string
 
-// maxNesting is the most levels of lists and maps that decodeCBOR reads.
+// maxNesting is the most levels of lists, maps and tags in a value.
 const maxNesting = 32
 
 var errCBOR = errors.New("not DAG-CBOR")
 
-// decodeCBOR reads one value of DAG-CBOR that fills data. It gives uint64,
-// int64, float64, []byte, string, link, []any, map[string]any, bool or nil. It
-// takes a length that is not the shortest one, and keys in any order: the CID
-// of a block, and not its form, says that it is the block.
-func decodeCBOR(data []byte) (any, error) {
-	v, rest, err := cborValue(data, 0)
-	if err == nil && len(rest) != 0 {
-		err = errCBOR
+// The major types of CBOR that this file names.
+const (
+	cborUint  = 0
+	cborBytes = 2
+	cborText  = 3
+	cborList  = 4
+	cborMap   = 5
+	cborTag   = 6
+	cborOther = 7
+)
+
+// cborNull is the value null.
+const cborNull = "\xf6"
+
+// cborStart reads the start of a value: its major type, and its number, which
+// is the length of a text, of bytes, of a list or of a map.
+func cborStart(b []byte) (major byte, n uint64, rest []byte, err error) {
+	if len(b) == 0 {
+		return 0, 0, nil, errCBOR
 	}
-	if err != nil {
-		return nil, err
+	major, n, b = b[0]>>5, uint64(b[0]&31), b[1:]
+	if major == cborOther {
+		// false, true, null and a float of 64 bits are the ones of DAG-CBOR.
+		switch {
+		case n >= 20 && n <= 22:
+			return major, n, b, nil
+		case n == 27 && len(b) >= 8:
+			return major, n, b[8:], nil
+		}
+		return 0, 0, nil, errCBOR
 	}
-	return v, nil
+	if n < 24 {
+		return major, n, b, nil
+	}
+	if n > 27 || len(b) < 1<<(n-24) {
+		return 0, 0, nil, errCBOR
+	}
+	size := 1 << (n - 24)
+	n = 0
+	for _, c := range b[:size] {
+		n = n<<8 | uint64(c)
+	}
+	return major, n, b[size:], nil
 }
 
-func cborValue(b []byte, depth int) (any, []byte, error) {
-	if len(b) == 0 || depth > maxNesting {
+// cborNext splits b after its first value.
+func cborNext(b []byte, depth int) (value, rest []byte, err error) {
+	if depth > maxNesting {
 		return nil, nil, errCBOR
 	}
-	major, info := b[0]>>5, b[0]&31
-	b = b[1:]
-	if major == 7 {
-		switch {
-		case info == 20:
-			return false, b, nil
-		case info == 21:
-			return true, b, nil
-		case info == 22:
-			return nil, b, nil
-		case info == 27 && len(b) >= 8:
-			return math.Float64frombits(binary.BigEndian.Uint64(b)), b[8:], nil
-		}
-		return nil, nil, errCBOR
-	}
-	n := uint64(info)
-	if info >= 24 {
-		size := 1 << (info - 24)
-		if info > 27 || len(b) < size {
-			return nil, nil, errCBOR
-		}
-		n = 0
-		for _, c := range b[:size] {
-			n = n<<8 | uint64(c)
-		}
-		b = b[size:]
-	}
-	switch major {
-	case 0:
-		return n, b, nil
-	case 1:
-		if n > math.MaxInt64 {
-			return nil, nil, errCBOR
-		}
-		return -1 - int64(n), b, nil
-	case 2, 3:
-		if n > uint64(len(b)) {
-			return nil, nil, errCBOR
-		}
-		if major == 2 {
-			return b[:n], b[n:], nil
-		}
-		if !utf8.Valid(b[:n]) {
-			return nil, nil, errCBOR
-		}
-		return string(b[:n]), b[n:], nil
-	case 4:
-		// Each item has at least one byte, so this bounds the list.
-		if n > uint64(len(b)) {
-			return nil, nil, errCBOR
-		}
-		out := []any{}
-		for range n {
-			v, rest, err := cborValue(b, depth+1)
-			if err != nil {
-				return nil, nil, err
-			}
-			out, b = append(out, v), rest
-		}
-		return out, b, nil
-	case 5:
-		if n > uint64(len(b)) {
-			return nil, nil, errCBOR
-		}
-		out := map[string]any{}
-		for range n {
-			k, rest, err := cborValue(b, depth+1)
-			if err != nil {
-				return nil, nil, err
-			}
-			key, ok := k.(string)
-			if _, twice := out[key]; !ok || twice {
-				return nil, nil, errCBOR
-			}
-			v, rest, err := cborValue(rest, depth+1)
-			if err != nil {
-				return nil, nil, err
-			}
-			out[key], b = v, rest
-		}
-		return out, b, nil
-	}
-	// Major type 6: the tag 42, a CID, is the one tag of DAG-CBOR.
-	v, rest, err := cborValue(b, depth+1)
+	major, n, rest, err := cborStart(b)
 	if err != nil {
 		return nil, nil, err
 	}
-	c, ok := v.([]byte)
-	if n != 42 || !ok || len(c) < 2 || c[0] != 0 {
-		return nil, nil, errCBOR
+	items := uint64(0)
+	switch major {
+	case cborBytes, cborText:
+		if n > uint64(len(rest)) {
+			return nil, nil, errCBOR
+		}
+		rest = rest[n:]
+	case cborList, cborMap:
+		// Each item has at least one byte.
+		if n > uint64(len(rest)) {
+			return nil, nil, errCBOR
+		}
+		if items = n; major == cborMap {
+			items = 2 * n
+		}
+	case cborTag:
+		items = 1
 	}
-	return link(c[1:]), rest, nil
+	for range items {
+		if _, rest, err = cborNext(rest, depth+1); err != nil {
+			return nil, nil, err
+		}
+	}
+	return b[:len(b)-len(rest)], rest, nil
+}
+
+// cborMember is a member of a map that a caller of cborMembers asks for, and value
+// is nil when the map lacks it.
+type cborMember struct {
+	name  string
+	value []byte
+}
+
+// cborMembers reads the map that fills b, and sets the value of each member of
+// want. A member of want that the map has twice is an error.
+func cborMembers(b []byte, want []cborMember) error {
+	major, n, b, err := cborStart(b)
+	if err != nil || major != cborMap || n > uint64(len(b)) {
+		return errCBOR
+	}
+	for range n {
+		key, rest, err := cborNext(b, 1)
+		if err != nil {
+			return err
+		}
+		name, ok := cborString(key, cborText)
+		if !ok {
+			return errCBOR
+		}
+		value, rest, err := cborNext(rest, 1)
+		if err != nil {
+			return err
+		}
+		for i := range want {
+			if want[i].name == string(name) {
+				if want[i].value != nil {
+					return errCBOR
+				}
+				want[i].value = value
+			}
+		}
+		b = rest
+	}
+	if len(b) != 0 {
+		return errCBOR
+	}
+	return nil
+}
+
+// cborString gives the content of a value that cborNext gave, when it is of
+// the major type: cborText or cborBytes.
+func cborString(value []byte, major byte) ([]byte, bool) {
+	m, _, rest, err := cborStart(value)
+	return rest, err == nil && m == major
+}
+
+// cborNumber gives the number of a value that cborNext gave, when it is one
+// of 0 or more.
+func cborNumber(value []byte) (uint64, bool) {
+	m, n, _, err := cborStart(value)
+	return n, err == nil && m == cborUint
+}
+
+// cborLink gives the CID of a value that cborNext gave, when the value is one
+// of the kind that a repository uses. The bytes are those of value.
+func cborLink(value []byte) ([]byte, bool) {
+	m, n, rest, err := cborStart(value)
+	if err != nil || m != cborTag || n != 42 {
+		return nil, false
+	}
+	c, ok := cborString(rest, cborBytes)
+	if !ok || len(c) != cidSize+1 || c[0] != 0 || !strings.HasPrefix(string(c[1:1+len(cidHead)]), cidHead) {
+		return nil, false
+	}
+	return c[1:], true
 }

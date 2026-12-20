@@ -29,15 +29,19 @@ const (
 	followStart      = followCollection + "/"
 	followEnd        = followCollection + "0"
 
-	// maxRepo is the most bytes of a repository, maxBlock of one block of it,
-	// and maxKept of the blocks that the service holds at once for a call.
+	// maxRepo is the most bytes of a repository, and maxBlock of one block.
 	maxRepo  = 512 << 20
 	maxBlock = 4 << 20
-	maxKept  = 64 << 20
-	// maxNodeLine is the most bytes of a line of the answer, and maxNodeLines
-	// of all its lines: a key in the tree can be much shorter than in a line.
-	maxNodeLine  = 2 << 20
-	maxNodeLines = 64 << 20
+	// maxUsed is the most bytes of a commit, a node or a follow record. A block
+	// above it counts as one that is not there.
+	maxUsed = 256 << 10
+	// maxKept is the most bytes that a call keeps at once, with its answer,
+	// beyond one block. blockCost is what a block costs in a map beyond its
+	// own bytes.
+	maxKept   = 64 << 20
+	blockCost = 200
+	// maxNodeLine is the most bytes of a line of the answer.
+	maxNodeLine = 2 << 20
 	// maxRepoHead is the most bytes of the header of a repository's file.
 	maxRepoHead = 64 << 10
 	// maxTreeDepth is the most levels of a tree. A tree of a billion records
@@ -51,7 +55,7 @@ const (
 	maxSinceBody = 1 << 10
 )
 
-// The bounds on calls of FollowRecords at once. Each can hold maxKept bytes.
+// The bounds on calls of FollowRecords at once. Each can keep maxKept bytes.
 const (
 	maxRepos         = 8
 	maxReposPerRealm = 4
@@ -67,10 +71,10 @@ const cidSize = len(cidHead) + sha256.Size
 var keyOfRecord = regexp.MustCompile(`^[A-Za-z0-9._:~-]{1,512}$`)
 
 const followRecordsDescription = "Gives the follow records of one account from the server that holds its repository, and no other record. It makes one GET of the DID document, at the directory of accounts for did:plc or at the host of a did:web, and one GET of com.atproto.sync.getRepo at the server that the document names. With since, the rev of an earlier answer, the server sends only what is new after it, which is small." +
-	" The records of a repository are the leaves of a tree, and a node of it never changes: a change makes new nodes from the leaf to the root, with new names. The answer is the part of the tree that can hold follows, as a stream of JSON objects, one to a line, with the content type application/x-ndjson. A line with the member node is one node: node is its CID, and entries is what it holds, in order. An entry with key is one follow: key is its record key, and did is the account that it follows. An entry with node is a node below. The last line has the member end: commit, the CID of the commit, rev, for a later since, and root, the CID of the top node. An answer with no such line is cut." +
-	" With no since the answer holds each node and each did. With since, a node or a did that it lacks is as in the earlier answers: the caller keeps the nodes, walks from root, and takes the did of a key from its own list. A follow that the walk does not reach is gone. When the caller has not kept such a node or did, it calls again with no since. An end with no root says that the server has nothing after since. It may hold commit, and when that is not the one that the caller has, the caller calls again with no since. A did of no valid form is empty." +
+	" The records of a repository are the leaves of a tree, and a node of it never changes: a change makes new nodes from the leaf to the root, with new names. The answer is the part of the tree that can hold follows, as a stream of JSON objects, one to a line, with the content type application/x-ndjson. A line with the member node is one node: node is its CID, and entries is what it holds, in order. An entry with key is one follow: key is its record key, record is the CID of the record, and did is the account that it follows. An entry with node is a node below. The last line has the member end: commit, the CID of the commit, rev, for a later since, and root, the CID of the top node. An answer with no such line is cut." +
+	" With no since the answer holds each node and each did. With since, a node or a did that it lacks is one that the caller may have: the caller keeps the nodes and the did of each record, walks from root, and takes a did that the answer lacks by the record, and never by the key. A follow that the walk does not reach is gone. When the caller has not kept such a node or record, it calls again with no since. An end with no root says that the server sent nothing new. The list of the caller then stands only when commit is there and is the one that the caller has, and else it calls again with no since. A did of no valid form is empty." +
 	" The service checks that each node and record is the one that its CID names. It does not check the signature of the commit, so it believes the server that the DID document names. It connects only to a host with a name, at port 443 with TLS, and only at a public address, and it follows no redirect. At most 8 calls run at once, and 4 for one realm path." +
-	" Errors: invalid_argument for a body that does not fit the input; not_found when the directory or the host has no such document, when the document names no server that the service may call, or when the server answers with status 400 or 404, as it does for an account that is gone or not active; unavailable for another status than 200, a redirect included, when a host does not answer in full within 5 minutes or has no public address, when a bound is reached, or while the service waits after a 429, or a 503 with Retry-After: it then makes no call to that host until the time has passed; internal when the repository is above 512 MiB, makes a line above 2 MiB or an answer above 64 MiB, is not in its form, or lacks a node or a record with no since. All errors come before the first line."
+	" Errors: invalid_argument for a body that does not fit the input; not_found when the directory or the host has no such document, when the document names no server that the service may call, or when the server answers with status 400 or 404, as it does for an account that is gone or not active; unavailable for another status than 200, a redirect included, when a host does not answer in full within 5 minutes or has no public address, when a bound is reached, or while the service waits after a 429, or a 503 with Retry-After: it then makes no call to that host until the time has passed; internal when the repository is above 512 MiB, makes a line above 2 MiB, needs more than 64 MiB of memory, is not in its form, or with no since lacks a node or a follow record. All errors come before the first line."
 
 type followRecordsInput struct {
 	DID   string `json:"did"`
@@ -78,11 +82,14 @@ type followRecordsInput struct {
 }
 
 // followEntry is one entry of a node: a follow, or a node below. DID is nil
-// when the answer does not hold the record.
+// when the server did not send the record. The record of a key can be one that
+// the server left out because another key had it, so only Record, and not Key,
+// tells the caller which account it is.
 type followEntry struct {
-	Key  string  `json:"key,omitempty"`
-	DID  *string `json:"did,omitempty"`
-	Node string  `json:"node,omitempty"`
+	Key    string  `json:"key,omitempty"`
+	Record string  `json:"record,omitempty"`
+	DID    *string `json:"did,omitempty"`
+	Node   string  `json:"node,omitempty"`
 }
 
 type followNode struct {
@@ -96,37 +103,62 @@ type followsEnd struct {
 	Root   string `json:"root,omitempty"`
 }
 
+// maxHostWaits is the most waits of hosts: a stranger can name any number of
+// hosts that ask for one.
+const maxHostWaits = 1024
+
 // hostWaits are the waits that the servers of accounts ask for, one for each
-// host. A wait that has passed leaves the map at the next one that begins.
+// host that asked.
 type hostWaits struct {
 	mu sync.Mutex
 	m  map[string]*wait
 }
 
-func (h *hostWaits) of(host string, now time.Time) *wait {
+// of returns the wait of a host, which is a new one when the host asked for
+// none.
+func (h *hostWaits) of(host string) *wait {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for k, w := range h.m {
-		if k != host && w.left(now) == 0 {
-			delete(h.m, k)
-		}
+	if w := h.m[host]; w != nil {
+		return w
 	}
+	return &wait{}
+}
+
+// keep keeps the wait of a host, and drops the waits that have passed. At the
+// bound it drops one that has not: the host then gets one request too early.
+func (h *hostWaits) keep(host string, w *wait, now time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if h.m == nil {
 		h.m = map[string]*wait{}
 	}
-	if h.m[host] == nil {
-		h.m[host] = &wait{}
+	if len(h.m) >= maxHostWaits {
+		for k, w := range h.m {
+			if w.left(now) == 0 {
+				delete(h.m, k)
+			}
+		}
 	}
-	return h.m[host]
+	for k := range h.m {
+		if len(h.m) < maxHostWaits {
+			break
+		}
+		delete(h.m, k)
+	}
+	h.m[host] = w
 }
 
+// globalIPv6 is the one range of IPv6 that IANA gives to the public internet.
+var globalIPv6 = netip.MustParsePrefix("2000::/3")
+
 // notPublic are the ranges that netip's own tests do not name and that no
-// server of an account has: the reserved ranges of IANA, and the ranges whose
-// addresses hold an IPv4 address that a gateway may connect to.
+// server of an account has: the reserved ranges of IPv4 and of globalIPv6, and
+// the ranges whose addresses hold an IPv4 address that a gateway may connect to.
 var notPublic = func() (out []netip.Prefix) {
 	for _, s := range []string{
 		"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4",
-		"::/96", "64:ff9b::/96", "64:ff9b:1::/48", "100::/64", "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20", "fec0::/10",
+		"2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20",
 	} {
 		out = append(out, netip.MustParsePrefix(s))
 	}
@@ -137,8 +169,11 @@ var notPublic = func() (out []netip.Prefix) {
 // stranger names the server of an account, so the service must not connect to
 // its own host or network for them.
 func publicAddress(a netip.Addr) bool {
+	if a.Zone() != "" {
+		return false
+	}
 	a = a.Unmap()
-	if !a.IsGlobalUnicast() || a.IsPrivate() || a.Zone() != "" {
+	if !a.IsGlobalUnicast() || a.IsPrivate() || a.Is6() && !globalIPv6.Contains(a) {
 		return false
 	}
 	for _, p := range notPublic {
@@ -178,8 +213,9 @@ func hostOf(endpoint string) (*url.URL, bool) {
 	if err != nil || u.Port() != "" && u.Port() != "443" {
 		return nil, false
 	}
-	name := strings.ToLower(u.Hostname())
-	if _, err := netip.ParseAddr(name); err == nil || !strings.Contains(strings.TrimSuffix(name, "."), ".") {
+	// A name with a dot at its end is the same name.
+	name := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if _, err := netip.ParseAddr(name); err == nil || !strings.Contains(name, ".") || strings.HasSuffix(name, ".") {
 		return nil, false
 	}
 	return &url.URL{Scheme: "https", Host: name}, true
@@ -212,9 +248,10 @@ func serverOf(doc []byte, did string) (*url.URL, error) {
 }
 
 // fetch makes one GET at the host of an account, and returns the answer of
-// status 200. who names the host in each message.
+// status 200. who names the host in each message. It states each status but 200:
+// the caller states that one when this request decides the call.
 func (r *reader) fetch(ctx context.Context, u *url.URL, who, accept string) (*http.Response, error) {
-	w := r.hostWaits.of(u.Host, r.clock())
+	w := r.hostWaits.of(u.Host)
 	if err := r.refusal(ctx, w, who); err != nil {
 		return nil, err
 	}
@@ -231,12 +268,14 @@ func (r *reader) fetch(ctx context.Context, u *url.URL, who, accept string) (*ht
 		}
 		return nil, service.Errorf(service.Unavailable, "%s did not answer", who)
 	}
+	if resp.StatusCode == http.StatusOK {
+		return resp, nil
+	}
 	stateStatus(ctx, resp.StatusCode)
 	err = r.asked(ctx, w, who, resp)
 	switch {
 	case err != nil:
-	case resp.StatusCode == http.StatusOK:
-		return resp, nil
+		r.hostWaits.keep(u.Host, w, r.clock())
 	case resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound:
 		err = service.Errorf(service.NotFound, "%s refused the account with status %d", who, resp.StatusCode)
 	default:
@@ -248,7 +287,7 @@ func (r *reader) fetch(ctx context.Context, u *url.URL, who, accept string) (*ht
 }
 
 // documentAt returns the DID document of an account, from the directory or
-// from the host of a did:web.
+// from the host of a did:web. It states the status 200 only with an error.
 func (r *reader) documentAt(ctx context.Context, did string) ([]byte, error) {
 	name, web := strings.CutPrefix(did, "did:web:")
 	if !web {
@@ -269,10 +308,12 @@ func (r *reader) documentAt(ctx context.Context, did string) ([]byte, error) {
 	defer resp.Body.Close()
 	doc, err := io.ReadAll(io.LimitReader(resp.Body, maxDocument+1))
 	if err != nil {
+		stateStatus(ctx, resp.StatusCode)
 		stateErrorType(ctx, errUpstream)
 		return nil, service.Errorf(service.Unavailable, "%s did not answer in full", who)
 	}
 	if len(doc) > maxDocument {
+		stateStatus(ctx, resp.StatusCode)
 		return nil, service.Errorf(service.Internal, "the answer of %s is above 64 KiB", who)
 	}
 	return doc, nil
@@ -285,6 +326,16 @@ type followRepo struct {
 	commit  []byte
 	nodes   map[link][]byte
 	follows map[link]string
+	// kept is about the bytes that the call keeps.
+	kept int
+}
+
+// keep counts n bytes that the call keeps.
+func (p *followRepo) keep(n int) error {
+	if p.kept += n; p.kept > maxKept {
+		return errSize
+	}
+	return nil
 }
 
 var (
@@ -363,20 +414,13 @@ func readRepo(in io.Reader) (*followRepo, error) {
 	if err := part(b, &buf, n); err != nil {
 		return nil, err
 	}
-	head, _ := decodeCBOR(buf.Bytes())
-	m, _ := head.(map[string]any)
-	roots, _ := m["roots"].([]any)
-	if v, _ := m["version"].(uint64); v != 1 || len(roots) == 0 {
-		return nil, errForm
-	}
 	p := &followRepo{nodes: map[link][]byte{}, follows: map[link]string{}}
-	if p.root, _ = roots[0].(link); !strings.HasPrefix(string(p.root), cidHead) || len(p.root) != cidSize {
-		return nil, errForm
+	if p.root, err = rootOf(buf.Bytes()); err != nil {
+		return nil, err
 	}
 	// The first bytes of a node: a map of two members, the first one "e".
 	nodeHead := []byte{0xa2, 0x61, 'e'}
 	typ := append([]byte{0x60 | byte(len(followCollection))}, followCollection...)
-	kept := 0
 	for {
 		n, err := size(b, maxBlock+cidSize)
 		if errors.Is(err, io.EOF) {
@@ -387,11 +431,11 @@ func readRepo(in io.Reader) (*followRepo, error) {
 		if err := part(b, &buf, n); err != nil {
 			return nil, err
 		}
-		if !bytes.HasPrefix(buf.Bytes(), []byte(cidHead)) || n < cidSize {
+		if !bytes.HasPrefix(buf.Bytes(), []byte(cidHead)) || n < cidSize || n > maxUsed+cidSize {
 			continue
 		}
-		cid, data := link(buf.Bytes()[:cidSize]), buf.Bytes()[cidSize:]
-		isCommit, isNode := cid == p.root, bytes.HasPrefix(data, nodeHead)
+		cid, data := buf.Bytes()[:cidSize], buf.Bytes()[cidSize:]
+		isCommit, isNode := string(cid) == string(p.root), bytes.HasPrefix(data, nodeHead)
 		if !isCommit && !isNode && !bytes.Contains(data, typ) {
 			continue
 		}
@@ -400,29 +444,62 @@ func readRepo(in io.Reader) (*followRepo, error) {
 		}
 		switch {
 		case isCommit:
+			if err := p.keep(len(data)); err != nil {
+				return nil, err
+			}
 			p.commit = bytes.Clone(data)
 		case isNode:
-			if kept += len(data) + cidSize; kept > maxKept {
-				return nil, errSize
+			if err := p.keep(len(data) + blockCost); err != nil {
+				return nil, err
 			}
-			p.nodes[cid] = bytes.Clone(data)
+			p.nodes[link(cid)] = bytes.Clone(data)
 		default:
-			v, err := decodeCBOR(data)
-			rec, _ := v.(map[string]any)
-			// A post may hold the name of the collection in a member.
-			if t, _ := rec["$type"].(string); err != nil || t != followCollection {
+			did, ok := followOf(data)
+			if !ok {
 				continue
 			}
-			did, _ := rec["subject"].(string)
-			if !didRE.MatchString(did) {
-				did = ""
+			if err := p.keep(len(did) + blockCost); err != nil {
+				return nil, err
 			}
-			if kept += len(did) + cidSize; kept > maxKept {
-				return nil, errSize
-			}
-			p.follows[cid] = did
+			p.follows[link(cid)] = did
 		}
 	}
+}
+
+// rootOf gives the CID of the commit in the head of the file.
+func rootOf(head []byte) (link, error) {
+	m := [...]cborMember{{name: "roots"}, {name: "version"}}
+	if cborMembers(head, m[:]) != nil || m[0].value == nil || m[1].value == nil {
+		return "", errForm
+	}
+	major, n, list, err := cborStart(m[0].value)
+	if v, ok := cborNumber(m[1].value); !ok || v != 1 || err != nil || major != cborList || n == 0 {
+		return "", errForm
+	}
+	first, _, err := cborNext(list, 1)
+	root, ok := cborLink(first)
+	if err != nil || !ok {
+		return "", errForm
+	}
+	return link(root), nil
+}
+
+// followOf gives the account of a follow record, or "" for one of no valid
+// form. It reports false for another record: a post may hold the name of the
+// collection in a member.
+func followOf(data []byte) (string, bool) {
+	m := [...]cborMember{{name: "$type"}, {name: "subject"}}
+	if cborMembers(data, m[:]) != nil {
+		return "", false
+	}
+	if typ, ok := cborString(m[0].value, cborText); !ok || string(typ) != followCollection {
+		return "", false
+	}
+	did, ok := cborString(m[1].value, cborText)
+	if !ok || !didRE.Match(did) {
+		return "", true
+	}
+	return string(did), true
 }
 
 // name gives the CID in the form that atproto uses in a text.
@@ -430,132 +507,177 @@ func (l link) name() string {
 	return "b" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte(l)))
 }
 
-// treeEntry is one entry of a node as the repository has it.
-type treeEntry struct {
-	key    string
-	record link
-	after  link
+// maxTreeKey is the most bytes of a key of the tree. A collection has at most
+// 317 and a record key 512.
+const maxTreeKey = 1024
+
+// eachEntry reads a node. It calls first with the link of the node before the
+// first entry, and then entry with each entry: its whole key, its record and
+// the link of the node after it. A link of no node is nil. The bytes are valid
+// in the call alone.
+func eachEntry(node []byte, first func(before []byte) error, entry func(key, record, after []byte) error) error {
+	m := [...]cborMember{{name: "e"}, {name: "l"}}
+	if cborMembers(node, m[:]) != nil {
+		return errForm
+	}
+	before, ok := linkOrNone(m[1].value)
+	major, n, rest, err := cborStart(m[0].value)
+	if !ok || err != nil || major != cborList {
+		return errForm
+	}
+	if err := first(before); err != nil {
+		return err
+	}
+	key := make([]byte, 0, maxTreeKey)
+	for range n {
+		var e []byte
+		if e, rest, err = cborNext(rest, 1); err != nil {
+			return errForm
+		}
+		m := [...]cborMember{{name: "p"}, {name: "k"}, {name: "v"}, {name: "t"}}
+		if cborMembers(e, m[:]) != nil {
+			return errForm
+		}
+		p, ok1 := cborNumber(m[0].value)
+		k, ok2 := cborString(m[1].value, cborBytes)
+		record, ok3 := cborLink(m[2].value)
+		after, ok4 := linkOrNone(m[3].value)
+		if !ok1 || !ok2 || !ok3 || !ok4 || p > uint64(len(key)) || int(p)+len(k) > maxTreeKey {
+			return errForm
+		}
+		key = append(key[:p], k...)
+		if err := entry(key, record, after); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// nodeOf reads a node: the link of the node before its first entry, or "", and
-// its entries with their whole keys.
-func nodeOf(data []byte) (before link, out []treeEntry, err error) {
-	v, err := decodeCBOR(data)
-	if err != nil {
-		return "", nil, errForm
+// linkOrNone gives the link of a member, or nil for null and for no member.
+func linkOrNone(value []byte) ([]byte, bool) {
+	if value == nil || string(value) == cborNull {
+		return nil, true
 	}
-	m, _ := v.(map[string]any)
-	entries, ok := m["e"].([]any)
-	if before, err = linkOrNone(m["l"]); err != nil || !ok {
-		return "", nil, errForm
-	}
-	last := ""
-	for _, e := range entries {
-		m, _ := e.(map[string]any)
-		p, ok1 := m["p"].(uint64)
-		k, ok2 := m["k"].([]byte)
-		rec, ok3 := m["v"].(link)
-		after, err := linkOrNone(m["t"])
-		if !ok1 || !ok2 || !ok3 || err != nil || p > uint64(len(last)) {
-			return "", nil, errForm
-		}
-		last = last[:p] + string(k)
-		// atproto bounds a collection and a key, so this bounds what the
-		// shared prefixes of a node can grow to.
-		if len(last) > 1024 {
-			return "", nil, errForm
-		}
-		out = append(out, treeEntry{last, rec, after})
-	}
-	return before, out, nil
+	return cborLink(value)
 }
 
-func linkOrNone(v any) (link, error) {
-	if v == nil {
-		return "", nil
-	}
-	if l, ok := v.(link); ok && len(l) == cidSize && strings.HasPrefix(string(l), cidHead) {
-		return l, nil
-	}
-	return "", errForm
+// below is a node below another one. Each key below it is above lo and below
+// hi, and an hi of "" is no bound.
+type below struct {
+	at     link
+	lo, hi string
 }
 
 // followNodes walks the tree from root and gives the line of each node that the
-// repository holds and that can hold a follow. whole says that each one must be there.
+// repository holds and that can hold a follow. whole says that each one must be
+// there, with each record.
 func (p *followRepo) followNodes(root link, whole bool) ([]json.RawMessage, error) {
 	var out []json.RawMessage
-	total := 0
 	seen := map[link]bool{}
-	// Each key below a node is above lo and below hi. An hi of "" is no bound.
-	var walk func(at link, lo, hi string, depth int) error
-	walk = func(at link, lo, hi string, depth int) error {
-		data, ok := p.nodes[at]
-		if !ok && !whole {
-			return nil
-		}
+	var walk func(n below, depth int) error
+	walk = func(n below, depth int) error {
 		// A tree holds no node twice.
-		if !ok || seen[at] || depth > maxTreeDepth {
+		if seen[n.at] || depth > maxTreeDepth {
 			return errForm
 		}
-		seen[at] = true
-		before, entries, err := nodeOf(data)
+		if err := p.keep(blockCost); err != nil {
+			return err
+		}
+		seen[n.at] = true
+		data, ok := p.nodes[n.at]
+		if !ok && whole {
+			return errForm
+		} else if !ok {
+			return nil
+		}
+		line, todo, err := p.followNode(n, data, whole)
 		if err != nil {
 			return err
 		}
-		n := followNode{Node: at.name(), Entries: []followEntry{}}
-		type below struct {
-			at     link
-			lo, hi string
-		}
-		var todo []below
-		child := func(at link, lo, hi string) {
-			if at != "" && lo < followEnd && (hi == "" || hi > followStart) {
-				n.Entries = append(n.Entries, followEntry{Node: at.name()})
-				todo = append(todo, below{at, lo, hi})
-			}
-		}
-		next := func(i int) string {
-			if i < len(entries) {
-				return entries[i].key
-			}
-			return hi
-		}
-		child(before, lo, next(0))
-		for i, e := range entries {
-			if e.key <= lo || hi != "" && e.key >= hi {
-				return errForm
-			}
-			lo = e.key
-			if key, ok := strings.CutPrefix(e.key, followStart); ok && keyOfRecord.MatchString(key) {
-				f := followEntry{Key: key}
-				if did, ok := p.follows[e.record]; ok {
-					f.DID = &did
-				} else if whole {
-					return errForm
-				}
-				n.Entries = append(n.Entries, f)
-			}
-			child(e.after, e.key, next(i+1))
-		}
-		line, err := json.Marshal(n)
-		if err != nil {
+		if err := p.keep(len(line)); err != nil {
 			return err
-		}
-		if total += len(line) + 1; len(line) > maxNodeLine || total > maxNodeLines {
-			return errSize
 		}
 		out = append(out, line)
 		for _, b := range todo {
-			if err := walk(b.at, b.lo, b.hi, depth+1); err != nil {
+			if err := walk(b, depth+1); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	if err := walk(root, "", "", 0); err != nil {
+	if err := walk(below{at: root}, 0); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// followNode gives the line of one node, and the nodes below it that can hold
+// a follow.
+func (p *followRepo) followNode(at below, data []byte, whole bool) (json.RawMessage, []below, error) {
+	n := followNode{Node: at.at.name(), Entries: []followEntry{}}
+	var todo []below
+	long := 0
+	add := func(e followEntry) error {
+		// The names of the members and a DID have fewer than 300 bytes.
+		if long += len(e.Key) + len(e.Record) + len(e.Node) + 300; long > maxNodeLine {
+			return errSize
+		}
+		n.Entries = append(n.Entries, e)
+		return nil
+	}
+	// open is the node after the last entry: its hi is the next key.
+	open := below{lo: at.lo}
+	last := []byte(at.lo)
+	end := func(hi string) error {
+		if open.at == "" || open.lo >= followEnd || hi != "" && hi <= followStart {
+			return nil
+		}
+		open.hi = hi
+		if err := p.keep(len(open.lo) + blockCost); err != nil {
+			return err
+		}
+		todo = append(todo, open)
+		return add(followEntry{Node: open.at.name()})
+	}
+	err := eachEntry(data, func(before []byte) error {
+		open.at = link(before)
+		return nil
+	}, func(key, record, after []byte) error {
+		if string(key) <= string(last) || at.hi != "" && string(key) >= at.hi {
+			return errForm
+		}
+		last = append(last[:0], key...)
+		if open.at != "" {
+			if err := end(string(key)); err != nil {
+				return err
+			}
+		}
+		if open = (below{at: link(after)}); open.at != "" {
+			open.lo = string(key)
+		}
+		name, ok := bytes.CutPrefix(key, []byte(followStart))
+		if !ok || !keyOfRecord.Match(name) {
+			return nil
+		}
+		e := followEntry{Key: string(name), Record: link(record).name()}
+		if did, ok := p.follows[link(record)]; ok {
+			e.DID = &did
+		} else if whole {
+			return errForm
+		}
+		return add(e)
+	})
+	if err == nil {
+		err = end(at.hi)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	line, err := json.Marshal(n)
+	if err != nil {
+		return nil, nil, err
+	}
+	return line, todo, nil
 }
 
 // answerFor gives the nodes and the end of the answer.
@@ -570,19 +692,18 @@ func (p *followRepo) answerFor(did string, whole bool) ([]json.RawMessage, follo
 		}
 		return nil, end, nil
 	}
-	v, err := decodeCBOR(p.commit)
-	m, _ := v.(map[string]any)
-	who, _ := m["did"].(string)
-	rev, _ := m["rev"].(string)
-	root, _ := m["data"].(link)
-	if err != nil || who != did || !keyForm.MatchString(rev) || len(root) != cidSize {
+	m := [...]cborMember{{name: "did"}, {name: "rev"}, {name: "data"}}
+	if cborMembers(p.commit, m[:]) != nil {
 		return nil, end, errForm
 	}
-	if _, ok := p.nodes[root]; !ok && whole {
+	who, ok1 := cborString(m[0].value, cborText)
+	rev, ok2 := cborString(m[1].value, cborText)
+	root, ok3 := cborLink(m[2].value)
+	if !ok1 || !ok2 || !ok3 || string(who) != did || !keyForm.Match(rev) {
 		return nil, end, errForm
 	}
-	nodes, err := p.followNodes(root, whole)
-	end.Rev, end.Root = rev, root.name()
+	nodes, err := p.followNodes(link(root), whole)
+	end.Rev, end.Root = string(rev), link(root).name()
 	return nodes, end, err
 }
 
@@ -595,6 +716,7 @@ func (r *reader) repoOf(ctx context.Context, in followRecordsInput) (*followRepo
 	}
 	u, err := serverOf(doc, in.DID)
 	if err != nil {
+		stateStatus(ctx, http.StatusOK)
 		return nil, err
 	}
 	u.Path = "/xrpc/com.atproto.sync.getRepo"
@@ -608,6 +730,7 @@ func (r *reader) repoOf(ctx context.Context, in followRecordsInput) (*followRepo
 		return nil, err
 	}
 	defer resp.Body.Close()
+	stateStatus(ctx, resp.StatusCode)
 	p, err := readRepo(&counted{resp.Body, maxRepo})
 	if err != nil {
 		return nil, repoError(ctx, err)

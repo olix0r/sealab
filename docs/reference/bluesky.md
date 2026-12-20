@@ -176,39 +176,47 @@ The service sends no line before it has read and checked the whole repository.
 
 | Line | Meaning |
 | --- | --- |
-| `{"node": CID, "entries": […]}` | One node that can hold a follow. An entry `{"key", "did"}` is a follow: its record key, and the account that it follows. An entry `{"node"}` is a node below. The entries have the order of the tree. |
+| `{"node": CID, "entries": […]}` | One node that can hold a follow. An entry `{"key", "record", "did"}` is a follow: its record key, the CID of the record, and the account that it follows. An entry `{"node"}` is a node below. The entries have the order of the tree. |
 | `{"end": {"commit", "rev", "root"}}` | The last line. `rev` is for the `since` of a later call, and `root` is the CID of the top node. An answer without this line is cut. |
 
 With no `since`, the answer holds each node that it names, and the `did` of each follow.
 With `since`, it lacks the nodes and the dids that are not new.
-A caller keeps the nodes and its list of follows by key, and does this with each answer:
+A caller keeps the nodes, the `did` of each `record` and the `commit`, and does this with each answer:
 
-1. When `end` has no `root`, the server has nothing after `since`, and the list stands.
-   When `end` has a `commit` and it is not the one that the caller has, the caller calls again with no `since`.
+1. When `end` has no `root`, the server sent nothing new.
+   The list of the caller then stands only when `end` has a `commit` and it is the one that the caller has.
+   Else the caller calls again with no `since`: a server that sends no byte at all gives an `end` with no `commit`.
 2. It adds the nodes to the ones that it keeps, and walks the tree from `root`.
    The follows that it reaches are the follows of now, and each other one is gone.
-3. It takes a `did` that the answer lacks from its list, by the key.
-4. When it has not kept a node or a `did` that it needs, it calls again with no `since`.
-5. It drops the nodes that the walk did not reach.
+3. It takes a `did` that the answer lacks from what it kept, by the `record`, and never by the key.
+   A key can get a record that another key had, and the server does not send that record again.
+4. When it has not kept a node or a `record` that it needs, it calls again with no `since`.
+5. It drops the nodes and the records that the walk did not reach.
 
 A `did` that has no valid form is the empty text.
 A server may ignore `since` and send more than what is new, and the steps hold for that too.
-A caller that has a list for long reads it again with no `since` from time to time: a server that went back to an older copy of a repository can have nothing after a `since` that is newer.
+A `record` with no `did` in the answer can also be one that the service cannot read as a follow record.
+The call with no `since` is then `internal`, and the caller has `Follows`.
 
 The service checks that each node and each follow record that it gives is the one that its CID names, and that the commit names the account.
 It does not check the signature of the commit, so it believes the server that the DID document names.
 
 A stranger writes the DID document, so the service does not connect to each address that one names.
-The address must be `https`, with a name that has a dot, no port other than 443 and no path.
+The address must be `https`, with a name that has a dot in it, no port other than 443 and no path.
 The service connects only to a public address: the check is on the address that the name resolves to, at each connection.
 A private, a loopback and a link-local address are not public, and neither is one that stands for an IPv4 address behind a gateway.
+An address of IPv6 is public only in `2000::/3`.
 It follows no redirect, uses no proxy, and checks the certificate of the server.
 The functions `hostOf` and `publicAddress` in `followrecords.go` hold these rules, and no flag changes them.
 
 The bounds are these:
 
-- A repository has at most 512 MiB, a block of it 4 MiB, and the blocks that the service keeps for a call 64 MiB.
-- A line has at most 2 MiB, and an answer 64 MiB.
+- A repository has at most 512 MiB, and a block of it 4 MiB.
+  A commit, a node or a follow record above 256 KiB counts as one that the server did not send.
+- A call keeps at most about 64 MiB at once, its answer included.
+  The service reads a block where it is and builds no value of it, because a value can take a hundred times its bytes.
+- A line has at most 2 MiB.
+- The service keeps the waits of at most 1024 servers.
 - A request to the server of an account ends after 5 minutes, and one to the host of a `did:web` for its document after 10 seconds.
 - At most 8 calls run at once, and 4 for one realm path.
   A call above a bound is `unavailable`, with a message that names the bound, and states `error.type` as `bound`.
@@ -220,7 +228,9 @@ The errors all come before the first line, and none holds text of a server:
 - `not_found`: the directory has no such account, the document names no server that the service may call, or the server of the account answers with status 400 or 404.
   It does so for an account that is gone, taken down or not active.
 - `unavailable`: another status than these and 200, a redirect, a host that does not answer in full in its time or has no public address, a wait that a host asked for, or a bound of calls at once.
-- `internal`: a document that is not one of the account, or a repository that is above a bound, is not in its form, or lacks a node or a record with no `since`.
+- `internal`: a document that is not one of the account, or a repository that is above a bound, is not in its form, or, with no `since`, lacks a node or a follow record.
+
+The fact `upstream.status_code` is the status of the request that decided the call: the one for the document when the call went no further.
 
 ## The endpoint `Changes`
 

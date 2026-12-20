@@ -234,11 +234,17 @@ func recordsOf(t *testing.T, w *httptest.ResponseRecorder) recordsAnswer {
 }
 
 // follows walks the tree as a caller does: nodes and dids are what it kept
-// from the answers before, and it adds those of a.
-func (a recordsAnswer) follows(t *testing.T, nodes map[string]followNode, old map[string]string) map[string]string {
+// from the answers before, by CID, and it adds those of a. It is not for an
+// answer whose rule is to call again.
+func (a recordsAnswer) follows(t *testing.T, nodes map[string]followNode, dids map[string]string) map[string]string {
 	t.Helper()
 	for k, n := range a.nodes {
 		nodes[k] = n
+		for _, e := range n.Entries {
+			if e.DID != nil {
+				dids[e.Record] = *e.DID
+			}
+		}
 	}
 	out := map[string]string{}
 	var walk func(string)
@@ -251,12 +257,10 @@ func (a recordsAnswer) follows(t *testing.T, nodes map[string]followNode, old ma
 			switch {
 			case e.Node != "":
 				walk(e.Node)
-			case e.DID != nil:
-				out[followStart+e.Key] = *e.DID
 			default:
-				did, ok := old[followStart+e.Key]
+				did, ok := dids[e.Record]
 				if !ok {
-					t.Fatalf("the caller lacks the account of %s", e.Key)
+					t.Fatalf("the caller lacks the record of %s", e.Key)
 				}
 				out[followStart+e.Key] = did
 			}
@@ -315,7 +319,7 @@ func TestFollowRecordsGivesEachFollowAndNoOtherRecord(t *testing.T) {
 		h, pds := recordsService(t, sendsFile(r.car(commit, nil)))
 		w := call(h, "FollowRecords", keyIn)
 		a := recordsOf(t, w)
-		if got := a.follows(t, map[string]followNode{}, nil); !same(got, onlyFollows(account(n))) {
+		if got := a.follows(t, map[string]followNode{}, map[string]string{}); !same(got, onlyFollows(account(n))) {
 			t.Errorf("%d follows: the answer gives %d", n, len(got))
 		}
 		if a.end != (followsEnd{commit.name(), revA, root.name()}) {
@@ -351,6 +355,7 @@ func TestFollowRecordsWithSinceGivesACallerTheFollowsOfNow(t *testing.T) {
 	for what, change := range map[string]func(map[string]string){
 		"one gone":                    func(k map[string]string) { delete(k, followKey(57)) },
 		"one new":                     func(k map[string]string) { k[followKey(500)] = someDID(500) },
+		"the record of another key":   func(k map[string]string) { k[followKey(3)] = someDID(7) },
 		"another account under a key": func(k map[string]string) { k[followKey(3)] = someDID(999) },
 		"many of both": func(k map[string]string) {
 			for i := range 30 {
@@ -377,11 +382,11 @@ func TestFollowRecordsWithSinceGivesACallerTheFollowsOfNow(t *testing.T) {
 			}
 			w.Write(r.car(first, nil))
 		})
-		nodes := map[string]followNode{}
+		nodes, dids := map[string]followNode{}, map[string]string{}
 		a := recordsOf(t, call(h, "FollowRecords", keyIn))
-		had := a.follows(t, nodes, nil)
+		a.follows(t, nodes, dids)
 		b := recordsOf(t, call(h, "FollowRecords", `{"did":"`+keyDID+`","since":"`+a.end.Rev+`"}`))
-		if got := b.follows(t, nodes, had); !same(got, onlyFollows(now)) {
+		if got := b.follows(t, nodes, dids); !same(got, onlyFollows(now)) {
 			t.Errorf("%s: the caller has %d follows, want %d", what, len(got), len(onlyFollows(now)))
 		}
 		if b.end.Rev != revB || len(pds.calls()) != 2 {
@@ -422,7 +427,7 @@ func TestFollowRecordsReadsADidWebAtItsHost(t *testing.T) {
 		w.Write(r.car(commit, nil))
 	})
 	a := recordsOf(t, call(h, "FollowRecords", `{"did":"`+webDID+`"}`))
-	if got := a.follows(t, map[string]followNode{}, nil); len(got) != 3 || len(pds.calls()) != 2 {
+	if got := a.follows(t, map[string]followNode{}, map[string]string{}); len(got) != 3 || len(pds.calls()) != 2 {
 		t.Errorf("%d follows after %d requests", len(got), len(pds.calls()))
 	}
 }
@@ -556,9 +561,10 @@ func TestFollowRecordsWaitsForOneServerAndNoOther(t *testing.T) {
 		t.Errorf("after the wait: %d %s", w.Code, w.Body)
 	}
 	var waits hostWaits
-	waits.of("a", now).extend(now, time.Minute)
-	waits.of("b", now)
-	if waits.of("c", now); len(waits.m) != 2 || waits.m["a"] == nil {
+	w := waits.of("a")
+	w.extend(now, time.Minute)
+	waits.keep("a", w, now)
+	if waits.of("a") != w || waits.of("b").left(now) != 0 || len(waits.m) != 1 {
 		t.Errorf("the waits are %v", waits.m)
 	}
 }
@@ -652,7 +658,7 @@ func TestARepositoryHasBounds(t *testing.T) {
 	rec := big.put(pairs{"$type", followCollection, "subject", someDID(1)})
 	first := followStart + strings.Repeat("a", 500)
 	entries := []any{pairs{"k", []byte(first + "000000"), "p", 0, "t", nil, "v", rec}}
-	for i := 1; i < 5000; i++ {
+	for i := 1; i < 4000; i++ {
 		entries = append(entries, pairs{"k", fmt.Appendf(nil, "%06d", i), "p", len(first), "t", nil, "v", rec})
 	}
 	top := big.put(pairs{"e", entries, "l", nil})
@@ -684,15 +690,34 @@ func TestFollowRecordsHasABoundOfCallsAtOnce(t *testing.T) {
 	}
 }
 
-func TestDecodeCBORRefusesWhatIsNotDAGCBOR(t *testing.T) {
+func TestWhatIsNotDAGCBORIsRefused(t *testing.T) {
 	for what, b := range map[string][]byte{
-		"nothing": {}, "two values": {1, 1}, "a cut text": {0x65, 'a'}, "a huge list": {0x9b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
-		"a huge map": {0xbb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, "no end": {0x9f, 0xff}, "a key twice": {0xa2, 0x61, 'a', 1, 0x61, 'a', 1},
-		"a key of no text": {0xa1, 1, 1}, "another tag": {0xc1, 0x41, 0}, "deep lists": bytes.Repeat([]byte{0x81}, 100), "bad text": {0x61, 0xff},
+		"nothing": {}, "a cut text": {0x65, 'a'}, "a cut length": {0x79, 1}, "a huge text": {0x7b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+		"a huge list": {0x9b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, "a huge map": {0xbb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
+		"no end": {0x9f, 0xff}, "a cut list": {0x82, 1}, "deep lists": append(bytes.Repeat([]byte{0x81}, 100), 1), "a float of 16 bits": {0xf9, 0, 0},
 	} {
-		if v, err := decodeCBOR(b); err == nil {
+		if v, _, err := cborNext(b, 0); err == nil {
 			t.Errorf("%s: %v", what, v)
 		}
+	}
+	for what, b := range map[string][]byte{
+		"no map": {1}, "two values": {0xa0, 1}, "a member twice": {0xa2, 0x61, 'a', 1, 0x61, 'a', 1}, "a key of no text": {0xa1, 1, 1}, "a cut map": {0xa2, 0x61, 'a', 1},
+	} {
+		if err := cborMembers(b, []cborMember{{name: "a"}}); err == nil {
+			t.Errorf("%s is a map", what)
+		}
+	}
+	good := enc(pairs{"a", "x", "b", []any{1, nil, pairs{"a", "y"}}, "c", cidOf(nil), "d", 300, "e", []byte("z")})
+	m := []cborMember{{name: "a"}, {name: "c"}, {name: "d"}, {name: "e"}, {name: "f"}}
+	if err := cborMembers(good, m); err != nil {
+		t.Fatal(err)
+	}
+	a, ok1 := cborString(m[0].value, cborText)
+	c, ok2 := cborLink(m[1].value)
+	d, ok3 := cborNumber(m[2].value)
+	e, ok4 := cborString(m[3].value, cborBytes)
+	if !ok1 || !ok2 || !ok3 || !ok4 || string(a) != "x" || link(c) != cidOf(nil) || d != 300 || string(e) != "z" || m[4].value != nil {
+		t.Errorf("the members are %v", m)
 	}
 }
 
