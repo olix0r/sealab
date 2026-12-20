@@ -37,7 +37,7 @@ func TestTheDescriptionsOfDelveNameItsEndpointsAndItsProtocols(t *testing.T) {
 		protocol, endpoints string
 	}{
 		{delveReader(t, "http://127.0.0.1:1"), DelveReadProtocol, "Thread Profile Follows Followers AuthorFeed Feed Posts Image Search Profiles"},
-		{delveAccount(nil), DelveAccountProtocol, "Account Notifications Feed Like Reply Post"},
+		{delveAccount(nil), DelveAccountProtocol, "Account Notifications WaitNotifications Feed Like Reply Post"},
 	} {
 		d := servicetest.Check(t, c.h, "bsky.test")
 		if d.Protocol != c.protocol || !host.ValidProtocol(d.Protocol) {
@@ -143,6 +143,9 @@ func TestTheNotificationsOfDelveGoThroughTheAccountsServer(t *testing.T) {
 	s := newTestSession(t, p, nil)
 	if w := call(delveAccount(s), "Notifications", `{"limit":5}`); w.Code != 200 || path != "/xrpc/town.delve.notification.listNotifications" || query != "limit=5" || proxy != "did:web:api.delve.town#bsky_appview" {
 		t.Errorf("%d %s, sent %s?%s with the proxy %q", w.Code, w.Body.String(), path, query, proxy)
+	}
+	if w := call(delveAccount(s), "WaitNotifications", `{"timeout_seconds":1}`); w.Code != 200 || path != "/xrpc/town.delve.notification.listNotifications" || query != "limit=50" || proxy != "did:web:api.delve.town#bsky_appview" {
+		t.Errorf("the wait: %d %s, sent %s?%s with the proxy %q", w.Code, w.Body.String(), path, query, proxy)
 	}
 	if w := call(inboxHandler(s), "Notifications", `{}`); w.Code != 200 || proxy != "" {
 		t.Errorf("Bluesky: %d, sent the proxy %q", w.Code, proxy)

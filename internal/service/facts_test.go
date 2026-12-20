@@ -159,6 +159,22 @@ func TestFactsOfIsNilOutsideACall(t *testing.T) {
 	}
 }
 
+func TestAddAllStatesTheFactsOfSharedWorkInEachCall(t *testing.T) {
+	work := WithFacts(context.Background())
+	FactsOf(work).Add("a", "1")
+	FactsOf(work).Add("b", "2")
+	for range 2 {
+		f := &Facts{}
+		f.Add("a", "0")
+		f.AddAll(FactsOf(work))
+		f.AddAll(nil)
+		if got := f.encode(); got != "a=0,b=2" {
+			t.Errorf("the facts are %q", got)
+		}
+	}
+	(*Facts)(nil).AddAll(FactsOf(work))
+}
+
 type factsOut struct {
 	Word string `json:"word"`
 }

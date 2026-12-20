@@ -225,7 +225,7 @@ Build the image as `docs/reference/install.md`, "Install", shows, and install an
 
 The mode `account` is the service `bsky.account`.
 It is the one place where the system writes in public under a person's account.
-It serves one account through one session, with the endpoints `Account`, `Notifications`, `Feed`, `Like`, `Reply`, `Post`, `Follow`, `Labeler` and `StarterPack`.
+It serves one account through one session, with the endpoints `Account`, `Notifications`, `WaitNotifications`, `Feed`, `Like`, `Reply`, `Post`, `Follow`, `Labeler` and `StarterPack`.
 The command is `sealab-svc-bsky --name SERVICE --socket PATH --mode account --account HANDLE --key FILE [--network bluesky|delve] [--pds URL] [--insecure-upstream URL] [--max-likes-per-hour N] [--max-replies-per-hour N] [--max-posts-per-hour N] [--max-follows-per-hour N] [--max-labeler-per-hour N] [--max-starter-pack-records-per-hour N]`.
 `--account` and `--key` are required.
 `--pds` is the account's server, an `https` origin without a path, and it defaults to `https://bsky.social`.
@@ -244,6 +244,7 @@ Its description states the protocol `sealab.olix0r.net/bluesky/account/v1`, the 
 | --- | --- | --- |
 | `Account` | none | `{}`; the answer is `{"did": …, "handle": …}` |
 | `Notifications` | `app.bsky.notification.listNotifications` | `limit`, from 1 to 100; `cursor` |
+| `WaitNotifications` | `app.bsky.notification.listNotifications`, for all callers at once | `timeout_seconds`, from 1 to 60; `cursor` |
 | `Feed` | `app.bsky.feed.getFeed` | `feed`; `limit`, from 1 to 100; `cursor` |
 
 `Notifications` and `Feed` each make one `GET` of `ORIGIN/xrpc/` and the query, and give the query's output, unchanged.
@@ -253,6 +254,27 @@ Each reads at most 1 MiB of an answer, as the mode `read` does.
 The errors of `Notifications` and `Feed` are those of `Thread`, `Profile`, `Follows`, `AuthorFeed`, `Feed` and `Posts` in the mode `read`, and one more: `unavailable` also covers a session that has no sign-in.
 `Account` gives `invalid_argument` for a body that is not the empty object, and `unavailable` when the session has no sign-in.
 A `limit` out of its range is `invalid_argument`, and the service makes no call.
+
+`WaitNotifications` is a call that waits (`docs/realm-contract.md`, "A call that waits").
+It answers `{"changed": …, "cursor": …}`, and no notification: a caller reads them with `Notifications`.
+`changed` is true as soon as the newest 50 notifications are others than at the `cursor` of the call, and false when the time passed or the service stops.
+Neither is an error, and the caller calls again with the cursor of the answer.
+A call with no `cursor` answers as soon as the service knows the list.
+To miss nothing, a caller calls first with no `cursor`, then reads `Notifications`, and then waits with the cursor that it got.
+
+- The cursor is a digest of the `uri`s of those notifications, in no order.
+  So the service keeps nothing for a caller, and a cursor serves across a restart of the service.
+  It is not a cursor of `Notifications`.
+- A notification that goes away changes the digest too, and a read mark does not.
+- While at least one call waits, the service asks the server every 5 seconds, once for all of them.
+  While none waits, it does not ask.
+  After a request that failed, the next one comes 30 seconds later.
+- A request that fails answers each call that waits with its error, one of those of `Notifications`.
+  A call whose time passes before the next request gets the same error, because the service cannot say that nothing changed.
+  The service forgets the error, and the list, once nobody waits.
+- At most 32 calls wait at once, and one more is `unavailable`.
+
+The type `watch` in `watch.go` does this.
 
 The service keeps its session in memory and writes no file.
 At its start it reads the key file once with the rules of the inference service's key file (see `docs/reference/inference.md`, "The inference service"), and it stops when the file cannot serve.
@@ -350,7 +372,7 @@ The errors:
 `send` in `session.go` tells the two causes apart: a request is sent when the session has a connection to the server, so that a refused connection is `unavailable` and a time-out after the connection is `unknown`.
 A call whose sign-in or refresh fails is `unavailable`, because the record was not sent.
 Only `Like`, `Reply`, `Post`, `Follow` and `StarterPack` give `unknown`.
-`Account`, `Notifications`, `Feed` and `Labeler` of this mode, the reads of `StarterPack`, and every endpoint of the mode `read`, keep `unavailable` for the same causes.
+`Account`, `Notifications`, `WaitNotifications`, `Feed` and `Labeler` of this mode, the reads of `StarterPack`, and every endpoint of the mode `read`, keep `unavailable` for the same causes.
 A caller that holds `unknown` or `unavailable` for a call with `key` sends the same call again with the same `key`. A call without `key` that gets `unavailable` made no record, and the caller may send it again.
 A call without `key` that gets `unknown` may have made a record, and the service cannot say.
 
@@ -498,7 +520,7 @@ For one that Bluesky hosts it is the account's own host, such as `https://NAME.h
 The account's DID document names that host, in the service `#atproto_pds`.
 `https://bsky.social` signs such an account in, but it passes no query of Delvetown on: it answers `Notifications` with status 501, which is `unavailable`.
 `Notifications` makes the query `town.delve.notification.listNotifications` at the account's server, with the header `atproto-proxy: did:web:api.delve.town#bsky_appview`, and that server asks Delvetown's AppView for the account.
-`Feed` makes its query in the same way.
+`WaitNotifications` and `Feed` make their queries in the same way.
 `Like`, `Reply`, `Post` and `Follow` carry no such header, because they write to the account's own repository.
 The service does not join Delvetown for an account: a person joins, with an invite, in Delvetown's app.
 
@@ -507,10 +529,12 @@ Delvetown's document `did:web:api.delve.town` has the service `#bsky_appview`.
 
 A host of Bluesky passes `town.delve.notification.listNotifications` on for a session of an app password.
 
-Two points are beliefs that nobody checked against a real server:
+Three points are beliefs that nobody checked against a real server:
 
 - A server that is not Delvetown's takes a record of `town.delve.feed.like` and of `town.delve.feed.post`, whose lexicons it may not know.
 - Delvetown's AppView answers a request that it refuses for its rate with 429, as Bluesky's does.
+- Each notification of Delvetown has a `uri` of its own, as those of Bluesky have.
+  The function `digestNotifications` in `watch.go` holds this belief.
 
 The units, as `sealab host unit` prints them:
 

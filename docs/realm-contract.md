@@ -1010,10 +1010,11 @@ A service may hold a call open until something changes or a time passes, and the
 - An answer that comes when the time passed is not an error. The client calls again.
 - The Linker holds nothing: each call that waits is one request and one answer.
 
-sealab has two such endpoints:
+These endpoints wait:
 
 - `sealab.task/Wait` takes a task and `timeout_seconds`, at most 60, and answers as `Show` does, without `args`, `env` and `workdir`: at once when the task has ended, and else when the time passes. A state of `starting` or `running` in the answer says that the time passed first.
 - The Runner's `Wait`, which the Linker alone calls, takes a cursor, which the client copies from the last answer, and answers with the events after it and the next cursor. A cursor is opaque to the client. The answer counts the events that the Runner dropped since the cursor, when its log was too short; a client that sees a number above zero reads the full state again.
+- `WaitNotifications` of the Bluesky service in the mode `account` takes a cursor and `timeout_seconds`, from 1 to 60, and answers whether the account's newest notifications changed (`docs/reference/bluesky.md`, "The mode account"). It carries no notification: the client then reads them.
 
 ## A stream
 

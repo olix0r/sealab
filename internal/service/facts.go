@@ -93,6 +93,17 @@ func (f *Facts) Add(key, value string) bool {
 	return true
 }
 
+// AddAll keeps each pair of other, as Add does. AddAll of a nil other keeps
+// nothing.
+func (f *Facts) AddAll(other *Facts) {
+	if other == nil {
+		return
+	}
+	for _, p := range other.pairs {
+		f.Add(p.Key, p.Value)
+	}
+}
+
 // encode returns the value of the trailer.
 func (f *Facts) encode() string {
 	parts := make([]string, len(f.pairs))
@@ -115,6 +126,12 @@ type factsKey struct{}
 
 func withFacts(ctx context.Context, f *Facts) context.Context {
 	return context.WithValue(ctx, factsKey{}, f)
+}
+
+// WithFacts returns ctx with an empty Facts of its own, for work that serves
+// more than one call. Each of those calls states its facts with AddAll.
+func WithFacts(ctx context.Context) context.Context {
+	return withFacts(ctx, &Facts{})
 }
 
 // FactsOf returns the Facts that Handler made for the call of ctx, and nil

@@ -34,8 +34,8 @@ type notificationsAnswer struct{ answer }
 
 func (notificationsAnswer) JSONSchema() *jsonschema.Schema { return outputSchema(notificationsQuery) }
 
-// readEndpoints returns the endpoints Account, Notifications and Feed, which read
-// through the session sess, for an account of the network n.
+// readEndpoints returns the endpoints Account, Notifications, WaitNotifications
+// and Feed, which read through the session sess, for an account of the network n.
 func readEndpoints(sess *Session, n Network) []service.Endpoint {
 	const failures = " Errors: invalid_argument for a body that does not fit the input, or a value out of its range; not_found when the server answers with status 400; unavailable when the session has no sign-in, because the key file cannot serve or the server refuses the sign-in, when the server answers with a status other than 200 and 400, or when it refuses the connection or does not answer within 30 seconds; internal when an answer of status 200 is above 1 MiB or is not one JSON object."
 	return []service.Endpoint{
@@ -75,6 +75,7 @@ func readEndpoints(sess *Session, n Network) []service.Endpoint {
 				return notificationsAnswer{a}, err
 			}),
 		},
+		waitEndpoint(sess, n),
 		{
 			Name:        "Feed",
 			Description: "Makes the query " + n.id(feedQuery) + " as the account, for one feed that a feed generator makes: its entries, one page at a time. A feed can make other entries for each account. The operator of the feed learns which account asks." + failures,
