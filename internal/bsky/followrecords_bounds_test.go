@@ -103,6 +103,7 @@ func TestTheBoundOfTheBlocksCountsWhatTheyCost(t *testing.T) {
 		"small leaves": func(i int) []byte {
 			return enc(pairs{"e", []any{pairs{"k", binary.BigEndian.AppendUint32(nil, uint32(i)), "p", 0, "t", nil, "v", cidOf(nil)}}, "l", nil})
 		},
+		"small blocks":  func(i int) []byte { return enc(pairs{"$type", blockCollection, "a", fmt.Sprint(i)}) },
 		"small follows": func(i int) []byte { return enc(pairs{"$type", followCollection, "a", fmt.Sprint(i)}) },
 	} {
 		var file bytes.Buffer
@@ -117,7 +118,7 @@ func TestTheBoundOfTheBlocksCountsWhatTheyCost(t *testing.T) {
 		var a, b runtime.MemStats
 		runtime.GC()
 		runtime.ReadMemStats(&a)
-		p, err := readRepo(bytes.NewReader(file.Bytes()), false)
+		p, err := readRepo(bytes.NewReader(file.Bytes()), true)
 		runtime.GC()
 		runtime.ReadMemStats(&b)
 		if got := int64(b.HeapAlloc) - int64(a.HeapAlloc); !errors.Is(err, errSize) || got > maxKept {
