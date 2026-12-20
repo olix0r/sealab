@@ -63,7 +63,7 @@ type timing struct {
 
 var defaultTiming = timing{alive: time.Minute, idle: 30 * time.Second, pong: 10 * time.Second}
 
-// streamBounds counts the calls of Changes, in all and for each realm path.
+// streamBounds counts the calls of one endpoint, in all and for each realm path.
 type streamBounds struct {
 	mu      sync.Mutex
 	calls   int
@@ -73,14 +73,14 @@ type streamBounds struct {
 // admit counts a call of the realm path realm, and returns the end of the
 // call. When the call would pass a bound, it counts nothing and returns nil
 // and the bound.
-func (b *streamBounds) admit(realm string) (func(), string) {
+func (b *streamBounds) admit(realm string, most, mostPerRealm int) (func(), string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	switch {
-	case b.calls >= maxStreams:
-		return nil, fmt.Sprintf("%d calls at once for this service", maxStreams)
-	case b.byRealm[realm] >= maxStreamsPerRealm:
-		return nil, fmt.Sprintf("%d calls at once for the caller's realm", maxStreamsPerRealm)
+	case b.calls >= most:
+		return nil, fmt.Sprintf("%d calls at once for this service", most)
+	case b.byRealm[realm] >= mostPerRealm:
+		return nil, fmt.Sprintf("%d calls at once for the caller's realm", mostPerRealm)
 	}
 	if b.byRealm == nil {
 		b.byRealm = map[string]int{}
@@ -219,7 +219,7 @@ func (r *reader) changes(w http.ResponseWriter, req *http.Request) {
 		service.WriteError(w, err)
 		return
 	}
-	release, bound := r.streams.admit(scope.String())
+	release, bound := r.streams.admit(scope.String(), maxStreams, maxStreamsPerRealm)
 	if release == nil {
 		stateErrorType(ctx, errBound)
 		service.WriteError(w, service.Errorf(service.Unavailable, "the service has reached its bound of %s", bound))

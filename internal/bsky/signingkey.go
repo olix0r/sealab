@@ -68,47 +68,56 @@ func newDirectoryClient(timeout time.Duration) *http.Client {
 	}
 }
 
-// signingKey makes one GET of the DID document of an account, and returns the
-// key in it. It keeps none: a key that the account changed or took back must
-// not count for a caller. No error holds text of the directory.
+// signingKey returns the key in the DID document of an account. It keeps none:
+// a key that the account changed or took back must not count for a caller.
 func (r *reader) signingKey(ctx context.Context, did string) (string, error) {
+	doc, err := r.document(ctx, did)
+	if err != nil {
+		return "", err
+	}
+	return signingKeyOf(doc, did)
+}
+
+// document makes one GET of the DID document of an account of the form did:plc
+// at the directory. No error holds text of the directory.
+func (r *reader) document(ctx context.Context, did string) ([]byte, error) {
 	const who = "the directory of accounts"
 	u := *r.directoryOrigin
 	u.Path = "/" + did
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return "", service.Errorf(service.Internal, "the request is not valid")
+		return nil, service.Errorf(service.Internal, "the request is not valid")
 	}
 	req.Header.Set("Accept", "application/did+ld+json,application/json")
 	if err := r.refusal(ctx, &r.directoryWait, who); err != nil {
-		return "", err
+		return nil, err
 	}
 	resp, err := r.directory.Do(req)
 	if err != nil {
 		stateErrorType(ctx, errUpstream)
-		return "", service.Errorf(service.Unavailable, "%s did not answer", who)
+		return nil, service.Errorf(service.Unavailable, "%s did not answer", who)
 	}
 	defer resp.Body.Close()
 	stateStatus(ctx, resp.StatusCode)
 	if err := r.asked(ctx, &r.directoryWait, who, resp); err != nil {
-		return "", err
+		return nil, err
 	}
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
-		return "", service.Errorf(service.NotFound, "%s has no such account", who)
+		return nil, service.Errorf(service.NotFound, "%s has no such account", who)
 	case resp.StatusCode != http.StatusOK:
 		stateErrorType(ctx, errUpstream)
-		return "", service.Errorf(service.Unavailable, "%s answered with the status %d", who, resp.StatusCode)
+		return nil, service.Errorf(service.Unavailable, "%s answered with the status %d", who, resp.StatusCode)
 	}
 	doc, err := io.ReadAll(io.LimitReader(resp.Body, maxDocument+1))
 	if err != nil {
 		stateErrorType(ctx, errUpstream)
-		return "", service.Errorf(service.Unavailable, "%s did not answer in full", who)
+		return nil, service.Errorf(service.Unavailable, "%s did not answer in full", who)
 	}
 	if len(doc) > maxDocument {
-		return "", service.Errorf(service.Internal, "the answer of %s is above 64 KiB", who)
+		return nil, service.Errorf(service.Internal, "the answer of %s is above 64 KiB", who)
 	}
-	return signingKeyOf(doc, did)
+	return doc, nil
 }
 
 // signingKeyOf returns the key that signs for the account did, from its DID

@@ -4,7 +4,7 @@ The Bluesky service is a service of the host that serves Bluesky in one of two m
 It serves Delvetown in the same two modes: see "The network Delvetown".
 Everything else in this text is about Bluesky, the default of `--network`.
 The program is `sealab-svc-bsky`, the entry point of the image `localhost/sealab-svc-bsky:dev`.
-The mode `read` reads public data from one AppView, the image of a post from one image host, the changes of profiles from Jetstream, and the signing key of an account from the directory of accounts, with no account.
+The mode `read` reads public data from one AppView, the image of a post from one image host, the changes of profiles from Jetstream, the signing key of an account from the directory of accounts, and the follow records of an account from its own server, with no account.
 The mode `account` reads the notifications of one account and a feed as that account, makes likes, replies, posts and follows for it, and sets the policies of its labeler record, through one session, and holds that account's app password, which a caller never sees.
 `--mode` takes `read` or `account`; any other value is an error that names the two.
 
@@ -13,7 +13,7 @@ A call of either mode states at most two facts in the trailer `Sealab-Facts`, fo
 A call states it when the server answers the request that decides the call.
 A sign-in that succeeds states no status, so the first call of `Account` states no fact.
 `error.type` names the cause of an `unavailable`, or of an `unknown` of `Like`, `Reply`, `Post` or `Follow`, and it has one of three words.
-`bound` means that the bound of an act in an hour refuses the call, or that the bound of calls of `Changes` at once does.
+`bound` means that the bound of an act in an hour refuses the call, or that the bound of calls of `Changes` or of `FollowRecords` at once does.
 `sign-in` means that the session has no sign-in: the key file cannot serve, the server refuses the sign-in or answers it without a member, or the session waits after a sign-in that failed.
 `upstream` means that the server does not answer, or answers with a status that the call cannot use, or that the service waits because Bluesky asked it to.
 A call that the service refuses before it makes a request, for an input that does not fit, states no fact.
@@ -21,7 +21,7 @@ No fact holds a password, a token, a did, a handle, a uri or a text, and none na
 
 ## The mode read
 
-The mode read reads public data of Bluesky from one AppView, the image of a post from one image host, the changes of profiles from Jetstream, and the signing key of an account from the directory of accounts, with no account.
+The mode read reads public data of Bluesky from one AppView, the image of a post from one image host, the changes of profiles from Jetstream, the signing key of an account from the directory of accounts, and the follow records of an account from its own server, with no account.
 It holds no secret and no state.
 The command is `sealab-svc-bsky --name SERVICE --socket PATH --mode read [--network bluesky|delve] [--insecure-upstream URL] [--insecure-image-upstream URL] [--insecure-stream-upstream URL] [--insecure-directory-upstream URL]`.
 `--mode` is a flag and not a first word, because the unit's flags come first in its command.
@@ -42,8 +42,9 @@ Its description states the protocol `sealab.olix0r.net/bluesky/read/v1`, the con
 `Thread`, `Profile`, `Follows`, `AuthorFeed`, `Feed`, `Posts`, `Search` and `Profiles` each make one `GET` of `ORIGIN/xrpc/QUERY` at the AppView, one query of the lexicon that atproto's lexicons define.
 The body's members are the query's parameters, and the answer is the query's output, with the same members and values: the service removes the white space between tokens.
 `Image` makes one `GET` at the image host, and `SigningKey` one at the directory of accounts.
+`FollowRecords` makes one for the DID document and one at the account's own server ("The endpoint `FollowRecords`").
 The service uses no proxy from the environment and follows no redirect, and a call to the AppView or to the image host ends after 30 seconds, and one to the directory after 10.
-The service bounds no rate of its own, and it bounds the calls at once of `Changes` only (below).
+The service bounds no rate of its own, and it bounds the calls at once of `Changes` and of `FollowRecords` only (below).
 The service puts no bound of its own on the calls of the other endpoints at once.
 The Linker bounds the open calls of one task's socket to 256, for all its services together (`realm-contract.md`, "The socket"), and the wait that Bluesky asks for (below) stops each call while it lasts.
 A program that reads the feeds of many accounts sets its own pace.
@@ -105,6 +106,7 @@ A `Retry-After` of 0 seconds, or a date that has passed, is no wait: the call is
 An answer that asks for a wait that ends earlier than the one that runs does not shorten it.
 The log has one line when a wait begins, with its length in `seconds`, and none for a refusal.
 The image host and the directory of accounts each have a wait of their own, with the same rule: the wait of one server holds no call to another.
+Each server of an account has a wait of its own too, by its host.
 `Changes` makes no call to the AppView and keeps no wait.
 The service keeps the wait in memory, and a restart ends it.
 
@@ -151,6 +153,74 @@ The errors are these, and none holds text of the directory:
 
 That the directory answers a `GET` of `/DID` with a document of this form is a belief that nobody checked against the service's own call to the real directory.
 The function `signingKeyOf` in `signingkey.go` holds it.
+
+## The endpoint `FollowRecords`
+
+`FollowRecords` gives the follow records of one account from the server that holds its repository, and no other record of it.
+A caller that keeps the answers gets only what is new at each later call, so it can follow a group of accounts with one call for each.
+`Follows` gives the same accounts with their profiles, in pages of 100, from the AppView.
+
+The body is `{"did": DID, "since": REV}`, and `since` may be absent.
+`did` has the form that `Image` takes, and `since` is the `rev` of an earlier answer.
+Each call makes one `GET` of the DID document, at the directory of accounts for a `did:plc` and at `https://HOST/.well-known/did.json` for a `did:web`.
+It then makes one `GET` of `com.atproto.sync.getRepo` at the server that the document names in the entry `#atproto_pds`, with `did` and `since`.
+The service reads the file of the repository as it comes, keeps the nodes of its tree and its follow records, and drops each other record.
+
+A repository is a tree.
+Its records are the leaves, in the order of their keys, and each node has its CID as its name.
+A node never changes: a change of a record makes new nodes from the leaf to the root.
+With `since`, the server sends the new nodes and the new records alone.
+
+The answer is `application/x-ndjson`, and each line is one JSON object.
+The service sends no line before it has read and checked the whole repository.
+
+| Line | Meaning |
+| --- | --- |
+| `{"node": CID, "entries": […]}` | One node that can hold a follow. An entry `{"key", "did"}` is a follow: its record key, and the account that it follows. An entry `{"node"}` is a node below. The entries have the order of the tree. |
+| `{"end": {"commit", "rev", "root"}}` | The last line. `rev` is for the `since` of a later call, and `root` is the CID of the top node. An answer without this line is cut. |
+
+With no `since`, the answer holds each node that it names, and the `did` of each follow.
+With `since`, it lacks the nodes and the dids that are not new.
+A caller keeps the nodes and its list of follows by key, and does this with each answer:
+
+1. When `end` has no `root`, the server has nothing after `since`, and the list stands.
+   When `end` has a `commit` and it is not the one that the caller has, the caller calls again with no `since`.
+2. It adds the nodes to the ones that it keeps, and walks the tree from `root`.
+   The follows that it reaches are the follows of now, and each other one is gone.
+3. It takes a `did` that the answer lacks from its list, by the key.
+4. When it has not kept a node or a `did` that it needs, it calls again with no `since`.
+5. It drops the nodes that the walk did not reach.
+
+A `did` that has no valid form is the empty text.
+A server may ignore `since` and send more than what is new, and the steps hold for that too.
+A caller that has a list for long reads it again with no `since` from time to time: a server that went back to an older copy of a repository can have nothing after a `since` that is newer.
+
+The service checks that each node and each follow record that it gives is the one that its CID names, and that the commit names the account.
+It does not check the signature of the commit, so it believes the server that the DID document names.
+
+A stranger writes the DID document, so the service does not connect to each address that one names.
+The address must be `https`, with a name that has a dot, no port other than 443 and no path.
+The service connects only to a public address: the check is on the address that the name resolves to, at each connection.
+A private, a loopback and a link-local address are not public, and neither is one that stands for an IPv4 address behind a gateway.
+It follows no redirect, uses no proxy, and checks the certificate of the server.
+The functions `hostOf` and `publicAddress` in `followrecords.go` hold these rules, and no flag changes them.
+
+The bounds are these:
+
+- A repository has at most 512 MiB, a block of it 4 MiB, and the blocks that the service keeps for a call 64 MiB.
+- A line has at most 2 MiB, and an answer 64 MiB.
+- A request to the server of an account ends after 5 minutes, and one to the host of a `did:web` for its document after 10 seconds.
+- At most 8 calls run at once, and 4 for one realm path.
+  A call above a bound is `unavailable`, with a message that names the bound, and states `error.type` as `bound`.
+
+The errors all come before the first line, and none holds text of a server:
+
+- `invalid_argument`: the body does not fit the input, or `did` or `since` has another form.
+  The service makes no call.
+- `not_found`: the directory has no such account, the document names no server that the service may call, or the server of the account answers with status 400 or 404.
+  It does so for an account that is gone, taken down or not active.
+- `unavailable`: another status than these and 200, a redirect, a host that does not answer in full in its time or has no public address, a wait that a host asked for, or a bound of calls at once.
+- `internal`: a document that is not one of the account, or a repository that is above a bound, is not in its form, or lacks a node or a record with no `since`.
 
 ## The endpoint `Changes`
 
@@ -504,13 +574,13 @@ The type `Network` in `network.go` holds what differs.
 | Default AppView | `https://public.api.bsky.app` | `https://api.delve.town` |
 | Default image host | `https://cdn.bsky.app` | `https://api.delve.town` |
 | Rendition of `Image` | `feed_thumbnail` | `feed_fullsize` |
-| `Changes`, `SigningKey`, `Follow`, `Labeler`, `StarterPack` | yes | no |
+| `Changes`, `SigningKey`, `FollowRecords`, `Follow`, `Labeler`, `StarterPack` | yes | no |
 
 `Like`, `Reply` and `Posts` refuse a post of the other network as `invalid_argument`, and the service sends nothing.
 `Thread` checks no form of its `uri`, and `Feed` none of its `feed`: each sends a uri of the other network to the AppView, whose status 400 is `not_found`.
 On Delvetown's image host `feed_fullsize` is the smaller rendition: its longer side has 1000 pixels, and `feed_thumbnail` has 2000.
 As JPEG, many of its `feed_thumbnail` images are above the bound of an answer.
-The service has no `Changes`, no `SigningKey`, no `Follow`, no `Labeler` and no `StarterPack` for Delvetown, and it refuses `--insecure-stream-upstream`, `--insecure-directory-upstream`, `--max-follows-per-hour`, `--max-labeler-per-hour` and `--max-starter-pack-records-per-hour` with `--network delve`.
+The service has no `Changes`, no `SigningKey`, no `FollowRecords`, no `Follow`, no `Labeler` and no `StarterPack` for Delvetown, and it refuses `--insecure-stream-upstream`, `--insecure-directory-upstream`, `--max-follows-per-hour`, `--max-labeler-per-hour` and `--max-starter-pack-records-per-hour` with `--network delve`.
 
 An account of Delvetown may be on Delvetown's own server or on another, such as Bluesky's.
 `--pds` names that server, and the service sends the account's app password there.

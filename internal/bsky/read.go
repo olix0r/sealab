@@ -57,7 +57,7 @@ const (
 )
 
 // ReadProtocol is what the read service speaks: the endpoints Thread, Profile,
-// Follows, Followers, AuthorFeed, Posts, Image, Search, Profiles, Changes and SigningKey, with the bodies, answers and
+// Follows, Followers, AuthorFeed, Posts, Image, Search, Profiles, Changes, SigningKey and FollowRecords, with the bodies, answers and
 // errors that their descriptions state.
 const ReadProtocol = "sealab.olix0r.net/bluesky/read/v1"
 
@@ -84,6 +84,9 @@ type Config struct {
 	Log *slog.Logger
 	// Clock gives the time of a wait. Nil means time.Now; a test moves it.
 	Clock func() time.Time
+	// hosts makes the requests to the servers of accounts, and a test sets it.
+	// Nil means the client that connects to public addresses alone.
+	hosts *http.Client
 	// timing holds the periods of a stream, and a test shortens them. The
 	// zero value gives defaultTiming.
 	timing timing
@@ -271,6 +274,11 @@ type reader struct {
 	// appWait, imageWait and directoryWait are the waits that the network asks
 	// for, one for each server that the service calls with GET.
 	appWait, imageWait, directoryWait wait
+	// hosts makes the requests to the servers of accounts, and hostWaits are
+	// their waits. repos counts the calls of FollowRecords.
+	hosts     *http.Client
+	hostWaits hostWaits
+	repos     streamBounds
 }
 
 // New returns the read service.
@@ -284,8 +292,12 @@ func New(c Config) service.Service {
 	if c.Clock == nil {
 		c.Clock = time.Now
 	}
+	if c.hosts == nil {
+		c.hosts = newHostClient()
+	}
 	c.Network = c.Network.orBluesky()
 	r := &reader{
+		hosts:           c.hosts,
 		net:             c.Network,
 		log:             c.Log,
 		clock:           c.Clock,
@@ -310,7 +322,7 @@ func New(c Config) service.Service {
 	imageFailures := " Errors: invalid_argument for a body that does not fit the input, or a did or a cid that does not have its form, and the service makes no call; not_found when the image host answers with status 404; unavailable for another status than 200 and 404, or while the service waits because " + c.Network.name + " asked it to, by the same rule as for the AppView and with a wait of its own for the image host, or when the image host refuses the connection or does not answer within 30 seconds, or when its body cannot be read in full; internal when an answer of status 200 has a Content-Type that is not an image type, or when the answer of this endpoint is above 1 MiB."
 	bounds := "The service bounds no rate of its own: the endpoints are"
 	if c.Network.full {
-		bounds = "Changes is one connection to Jetstream. SigningKey is one call to the directory of accounts. The service bounds no rate of its own, and it bounds the calls at once of Changes only: the other endpoints are"
+		bounds = "Changes is one connection to Jetstream. SigningKey is one call to the directory of accounts. FollowRecords is one call for the DID document of an account and one to the account's own server. The service bounds no rate of its own, and it bounds the calls at once of Changes and of FollowRecords only: the other endpoints are"
 	}
 	svc := service.Service{
 		Name:        c.Name,
@@ -468,7 +480,7 @@ func New(c Config) service.Service {
 			Name:        "Changes",
 			Description: changesDescription,
 			Call:        service.Stream(http.HandlerFunc(r.changes)),
-		}, r.signingKeyEndpoint())
+		}, r.signingKeyEndpoint(), r.followRecordsEndpoint())
 	}
 	return svc
 }
