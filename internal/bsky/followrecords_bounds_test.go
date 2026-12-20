@@ -3,11 +3,13 @@ package bsky
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -243,4 +245,67 @@ func TestANodeThatIsNotThereIsNamedOnce(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Most nodes of a repository are leaves that hold posts alone. An account with
+// many posts must not reach the bound of a call for them.
+func TestALeafWithNoFollowIsNotKept(t *testing.T) {
+	keys := account(30)
+	for i := range 3000 {
+		keys[fmt.Sprintf("app.bsky.feed.post/3m%011d", i)] = "a post"
+		keys[fmt.Sprintf("app.bsky.graph.verification/3m%011d", i)] = "a post"
+	}
+	var r testRepo
+	commit, _ := r.commit(keyDID, revA, keys)
+	file := r.car(commit, nil)
+	p, err := readRepo(bytes.NewReader(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := 0
+	for _, b := range r.blocks {
+		if bytes.HasPrefix(b, []byte{0xa2, 0x61, 'e'}) {
+			all++
+		}
+	}
+	if len(p.nodes) > all/2 {
+		t.Errorf("%d nodes of %d stay", len(p.nodes), all)
+	}
+}
+
+// A leaf beside the follows is in the part of the tree that can hold one, so
+// the answer names it, in each order of the blocks and for each size of it.
+func TestTheLeavesBesideTheFollowsStay(t *testing.T) {
+	for follows := range 8 {
+		for posts := range 40 {
+			keys := map[string]string{}
+			for i := range follows {
+				keys[followKey(i)] = someDID(i)
+			}
+			for i := range posts {
+				keys[fmt.Sprintf("app.bsky.feed.post/3m%011d", i)] = "a post"
+				keys[fmt.Sprintf("app.bsky.graph.verification/3m%011d", i)] = "a post"
+			}
+			var r testRepo
+			commit, _ := r.commit(keyDID, revA, keys)
+			for range 2 {
+				p, err := readRepo(bytes.NewReader(r.car(commit, nil)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				lines, _, err := p.answerFor(keyDID, true)
+				if got := strings.Count(string(bytes.Join(toBytes(lines), nil)), `"key"`); err != nil || got != follows {
+					t.Fatalf("%d follows and %d posts: %d follows, %v", follows, posts, got, err)
+				}
+				slices.Reverse(r.order)
+			}
+		}
+	}
+}
+
+func toBytes(lines []json.RawMessage) (out [][]byte) {
+	for _, l := range lines {
+		out = append(out, l)
+	}
+	return out
 }

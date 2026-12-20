@@ -214,6 +214,7 @@ The bounds are these:
 - A repository has at most 512 MiB, and a block of it 4 MiB.
   A commit, a node or a follow record above 256 KiB counts as one that the server did not send.
 - A call keeps at most about 64 MiB at once, its answer included.
+  It drops the nodes that hold records of other collections alone and have no node below them, which are most of a repository.
   The service reads a block where it is and builds no value of it, because a value can take a hundred times its bytes.
 - A line has at most 2 MiB.
 - The service keeps the waits of at most 1024 servers.

@@ -326,8 +326,78 @@ type followRepo struct {
 	commit  []byte
 	nodes   map[link][]byte
 	follows map[link]string
+	// beside are the leaves next to the follows among the ones so far: the one
+	// before them and the one after them.
+	beside [2]leaf
 	// kept is about the bytes that the call keeps.
 	kept int
+}
+
+// leaf is a node with no node below it and with no follow. key is the one of
+// its keys that is nearest to the follows, and cid is "" for no leaf.
+type leaf struct {
+	cid link
+	key string
+}
+
+var errNoLeaf = errors.New("no leaf without a follow")
+
+// leafOf gives the leaf of a node, and its side: 0 when its keys are before
+// the follows, and 1 when they are after them. It reports false for a node
+// that is no such leaf, or is not in its form.
+func leafOf(node []byte) (l leaf, side int, ok bool) {
+	var first, last []byte
+	err := eachEntry(node, func(before []byte) error {
+		if before != nil {
+			return errNoLeaf
+		}
+		return nil
+	}, func(key, _, after []byte) error {
+		if after != nil {
+			return errNoLeaf
+		}
+		if first == nil {
+			first = bytes.Clone(key)
+		}
+		last = append(last[:0], key...)
+		return nil
+	})
+	switch {
+	case err != nil || first == nil:
+		return l, 0, false
+	case string(last) < followStart:
+		return leaf{key: string(last)}, 0, true
+	case string(first) >= followEnd:
+		return leaf{key: string(first)}, 1, true
+	}
+	return l, 0, false
+}
+
+// keepNode keeps a node that can matter for the answer. A leaf with no follow
+// matters only when it is next to the follows: a node above it then says that
+// what is below can hold one. The other leaves are most of a repository.
+func (p *followRepo) keepNode(cid link, data []byte) error {
+	if p.nodes[cid] != nil {
+		return nil
+	}
+	size := len(data) + blockCost
+	if l, side, ok := leafOf(data); ok {
+		was := p.beside[side]
+		if was.cid != "" && (side == 0 && l.key < was.key || side == 1 && l.key > was.key) {
+			return nil
+		}
+		if was.cid != "" {
+			p.kept -= len(p.nodes[was.cid]) + blockCost
+			delete(p.nodes, was.cid)
+		}
+		l.cid = cid
+		p.beside[side] = l
+	}
+	if err := p.keep(size); err != nil {
+		return err
+	}
+	p.nodes[cid] = bytes.Clone(data)
+	return nil
 }
 
 // keep counts n bytes that the call keeps.
@@ -449,10 +519,9 @@ func readRepo(in io.Reader) (*followRepo, error) {
 			}
 			p.commit = bytes.Clone(data)
 		case isNode:
-			if err := p.keep(len(data) + blockCost); err != nil {
+			if err := p.keepNode(link(cid), data); err != nil {
 				return nil, err
 			}
-			p.nodes[link(cid)] = bytes.Clone(data)
 		default:
 			did, ok := followOf(data)
 			if !ok {
