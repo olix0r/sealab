@@ -17,7 +17,7 @@ import (
 func daemonVerbs() []*verb {
 	return []*verb{
 		{command{noun: "daemon", verb: "new",
-			flags: map[string]kind{"env": multiFlag, "workdir": valueFlag, "cron": valueFlag},
+			flags: map[string]kind{"env": multiFlag, "workdir": valueFlag, "cron": valueFlag, "serve": multiFlag},
 			hints: map[string]string{"image": "IMAGE is an argument", "args": "the task's own arguments go after --", "arg": "the task's own arguments go after --", "label": "a daemon's name is the argument NAME"},
 		}, daemonNewHelp, daemonNew},
 		{command{noun: "daemon", verb: "list"}, daemonListHelp, daemonList},
@@ -38,6 +38,7 @@ type daemonOut struct {
 	Args         []string          `json:"args"`
 	Env          map[string]string `json:"env"`
 	Workdir      string            `json:"workdir"`
+	Serve        []string          `json:"serve"`
 	Cron         string            `json:"cron"`
 	State        string            `json:"state"`
 	NextAt       time.Time         `json:"next_at"`
@@ -177,6 +178,8 @@ func daemonNew(c *client, a *args) error {
 		return usagef("%q comes after IMAGE; the task's own arguments go after --", a.pos[2])
 	case a.realm == "":
 		return usagef("\"sealab daemon new\" needs --realm: a daemon is in a realm")
+	case len(a.multi["serve"]) > 0 && a.vals["cron"] != "":
+		return usagef("\"sealab daemon new\" takes --serve or --cron, not both: a daemon with a schedule answers nearly never")
 	}
 	env, err := envs(a.multi["env"])
 	if err != nil {
@@ -189,8 +192,9 @@ func daemonNew(c *client, a *args) error {
 		Args    []string          `json:"args,omitempty"`
 		Env     map[string]string `json:"env,omitempty"`
 		Workdir string            `json:"workdir,omitempty"`
+		Serve   []string          `json:"serve,omitempty"`
 		Cron    string            `json:"cron,omitempty"`
-	}{a.pos[0], a.realm, a.pos[1], a.rest, env, a.vals["workdir"], a.vals["cron"]}
+	}{a.pos[0], a.realm, a.pos[1], a.rest, env, a.vals["workdir"], a.multi["serve"], a.vals["cron"]}
 	var out daemonOut
 	answer, err := c.call(taskService, "NewDaemon", in, &out)
 	if err != nil {
@@ -258,6 +262,9 @@ func printDaemon(w io.Writer, d *daemonOut) error {
 	}
 	for _, k := range slices.Sorted(maps.Keys(d.Env)) {
 		fmt.Fprintf(&b, "env     %s=%s\n", k, envValue(d.Env[k]))
+	}
+	if len(d.Serve) > 0 {
+		fmt.Fprintf(&b, "serve   %s\n", strings.Join(d.Serve, ", "))
 	}
 	if d.Cron != "" {
 		fmt.Fprintf(&b, "cron    %s  (UTC)\n", d.Cron)

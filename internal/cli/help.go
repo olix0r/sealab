@@ -315,6 +315,8 @@ or a reboot, the daemon starts one task at once only when it missed a time.
 
 Examples:
   sealab daemon new live --realm team base -- python3 -m app.live
+  sealab daemon new inbox --realm team --serve inbox --serve admin base -- \
+    python3 -m app.inbox
   sealab daemon new refresh --realm team --cron '0 3 1 * *' base -- \
     python3 -m app.refresh
   sealab daemon new live --realm team --env LEVEL=info base -- sh -c 'serve'
@@ -325,6 +327,12 @@ Usage:
 Options:
   -r, --realm NAME  the realm of the daemon; required
   --cron EXPR       start a task at each minute that EXPR matches, in UTC
+  --serve NAME      serve NAME, a name of the realm that it may lend below; may
+                    be given more than once; not with --cron. Each task binds
+                    /run/sealab/serve/NAME.sock, with mode 0666. A NAME is a
+                    service name that does not start with sealab; the realm's
+                    maker did not bind it, and no other daemon of the realm
+                    serves it.
   --env KEY=VALUE   an environment variable of each task of the daemon; not for
                     a secret
   --workdir PATH    the directory where each task starts, in place of its

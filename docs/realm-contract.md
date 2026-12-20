@@ -48,6 +48,15 @@ The format of a body, the format of an answer and a service's errors are that se
   A task that its caller starts with `serve` also has the directory `serve` of its parent's realm directory, read-write, at `/run/sealab/serve`.
   The parent is the last id of the caller's scope, so a call at the root scope cannot ask for `serve`.
   The directory `serve` must be a directory, and no link, in the parent's realm directory and in the task's own, which holds the mount point; the Runner refuses a start otherwise.
+- A daemon that serves names has the directory `serve` in its own directory, with mode 0777, so that a task of any user binds there.
+  The Linker makes it at `NewDaemon` and at each restore of the daemon, and it goes with the daemon.
+  The Linker makes `serve`, with mode 0755, in the directory of each task that the daemon starts, as the mount point, before it asks the Runner for the task, and it asks with `serve`.
+  So the task has the directory of its daemon at `/run/sealab/serve`, and no other task has it.
+  The task binds `/run/sealab/serve/NAME.sock`, with mode 0666, for each name that its daemon serves.
+- The Linker removes everything inside the directory `serve` of a daemon before each start of the daemon's task, after each end of it, and at a restore when no task of the daemon runs, so that nothing stays from one run to the next.
+  A task that outlives a restart of the Linker keeps its socket, and its end empties the directory.
+  A restore that cannot make or empty the directory does not stop the Linker: the next start of the daemon's task tries again, and when it cannot empty the directory, the start fails as any failed start of a daemon does, and the daemon tries again after its wait.
+  A daemon that serves no name has no such directory, and its tasks start with no `serve`.
 - A task's container mounts no directory of the Linker's sockets or of a service's sockets, other than its own directory and, with `serve`, the directory `serve` of its parent's realm directory: not the parent of the directories, not another directory of a realm or a task, and not a service's socket directory.
   A read-only mount does not stop a connection, so every socket that a task can see is authority that it holds.
 - A task's container has a read-only root file system. The task can write below `/tmp`, `/var/tmp` and `/dev/shm`, each a tmpfs, in each volume of its realm that is not read-only ("A realm's volumes"), and, when it started with `serve`, in `/run/sealab/serve`.
@@ -185,6 +194,8 @@ A service name of the host is looked up at each call, so a service name whose se
 
 A realm holds two other kinds of service name, which its maker did not bind: an inward name, and a name that one of its daemons serves.
 A realm's record holds an inward name as `REALM/NAME`: a realm directly below it, by its name, and a name that a daemon of that realm serves.
+It also holds an inward name with the empty target: a served name that nothing serves now ("A daemon").
+A restore refuses a target that is neither empty nor of the form `REALM/NAME`, with a realm name and a service name, and holds the realm.
 A daemon's record holds the names that it serves, and each belongs to the realm that the daemon is in.
 A maker lends such a name to a realm below with `bind`, as it lends any name that it holds.
 A name of either kind leads to no service of the host.
@@ -350,6 +361,7 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
 - A `Bind` never replaces an inward name or a name that a daemon of the realm serves, with `exact` or without.
   A name on its left that is one of them gets `already_exists`, and nothing changes.
 - A `Bind` with `exact` drops an inward name only when no daemon of the realm below serves its target now and no realm directly below holds the name.
+  An inward name with the empty target is dropped only when no daemon of the realm serves the name and no realm directly below holds it.
   Otherwise the inward name stays, so an `exact` that changes only a limit keeps each inward name that a realm below holds.
 - A call that changes a limit sets it on the realm's slice, through the Runner's `Limit`, before the Linker writes the record. The Linker then checks the change again, from the record as it is then.
   When the Runner refuses, when the second check refuses or finds other limits, or when the record cannot be written, the Linker sets the limits of the record on the slice again, and answers the Runner's error, the refusal, `unavailable` when the second check finds other limits, or `internal`.
@@ -567,6 +579,8 @@ A daemon starts a task, and when that task has ended, it starts the next.
 It is in a realm that the caller made, and it holds what that realm holds, by the same names: the realm's services, volumes, images, environment, working directory and limits.
 It has no names and no limits of its own.
 A daemon is no service: a realm cannot call it.
+A daemon that serves names, a server, gives its realm those names, and each task of it binds a socket for each ("The socket").
+Such a name is a service name of the realm, which a call reaches by the socket of the daemon's task, and the daemon is still no service.
 
 - A daemon has an id, a name ("A daemon's name"), an image word of its realm, and the arguments, the environment and the working directory of its tasks.
   `NewDaemon` takes them, and no call changes them: a daemon with another command is removed and made again.
@@ -602,7 +616,18 @@ A daemon is no service: a realm cannot call it.
   A start that began before the record lands first, and the stop ends its task.
   `StartDaemon` ends the stop and starts a task with no wait.
   A stop of a daemon that is stopped, and a start of a daemon that is not, change nothing and are no error.
+- A daemon serves the names of the member `serve` of `NewDaemon`.
+  Each is a service name that does not start with `sealab` in any case.
+  `serve` with `cron` is refused with `invalid_argument`, as is a name twice in `serve`, a name that is no service name, and a name that starts with `sealab`.
+  A name that the maker bound in the daemon's realm, an inward name of the realm that leads to a realm below, and a name that another daemon of the realm serves are refused with `already_exists`.
+  The names that the maker bound, the inward names and the served names count together toward the 67 names of a realm ("A realm's services").
+  An inward name with the empty target and the served name of the same spelling are one name, and count once.
+  The daemon's record holds the names, `ShowDaemon` and `ListDaemons` give them in `serve`, and the realm holds them from the end of `NewDaemon`.
+- A restore counts the names of every daemon record of a realm, also those of a daemon that is held, so a daemon that is held keeps its names in its realm.
 - `RemoveDaemon` stops the daemon's task and removes the daemon with its ended tasks and what they printed, as `sealab.realm/Remove` removes a realm.
+  For each name that the daemon served and that a realm directly below its realm holds, the Linker writes the empty target for the name into the realm's record before it removes the daemon's record.
+  The name stays, and a call of it answers `unavailable` until a daemon serves it again.
+  Any other name that the daemon served goes with it.
   A removal of the realm removes the daemons in it and in the realms below it.
 - A realm holds at most 64 ended tasks of each daemon, apart from every other daemon and from the tasks that ran directly in the realm.
   A daemon counts toward the cap on live realms and tasks.

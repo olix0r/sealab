@@ -3,8 +3,11 @@ package linker
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -77,6 +80,9 @@ type daemonRun struct {
 	nextAt time.Time
 	// now says that the next start comes with no wait.
 	now bool
+	// dirty says that a task of the daemon ended since the loop emptied the
+	// directory serve. Only a daemon that serves names has it set.
+	dirty bool
 	// retry says that the last start of a daemon with a schedule failed: its
 	// time is not served, and the next start comes at nextAt.
 	retry bool
@@ -140,6 +146,7 @@ func (l *Linker) noteRunEndLocked(d, c *child, end *runner.Task, at time.Time, r
 		state, exit = end.State, end.ExitCode
 	}
 	d.rec.LastState, d.rec.LastExit, d.rec.LastEndedAt = state, exit, at
+	d.run.dirty = len(d.rec.Serve) > 0
 	if !restoring && d.run.sched == nil {
 		d.run.ended(at.Sub(c.rec.StartedAt), at)
 	}
@@ -191,6 +198,13 @@ func (l *Linker) superviseDaemon(d *child) {
 			case daemonStart:
 				l.startDaemonTask(d)
 				continue
+			case daemonEmpty:
+				// The loop is the only one that starts a task, so no task
+				// of the daemon binds in the directory meanwhile.
+				if err := emptyServeDir(d.dir); err != nil {
+					l.log.Warn("the Linker could not empty the directory serve of a daemon after the end of its task; the next start tries again", slog.String("realm", d.id), slog.String("name", d.part), slog.Any("error", err))
+				}
+				continue
 			case daemonStop:
 				_, err := l.stopDaemonTasks(l.cascadeCtx, d, func(*child) service.RealmPath { return service.RootPath() }, "stopped with daemon "+d.part)
 				if err == nil {
@@ -224,6 +238,9 @@ const (
 	daemonWait daemonAct = iota
 	// daemonStart starts a task now.
 	daemonStart
+	// daemonEmpty empties the directory serve of the daemon, whose last task
+	// ended.
+	daemonEmpty
 	// daemonStop stops the tasks that run below a stopped daemon.
 	daemonStop
 	// daemonEnd ends the loop.
@@ -238,6 +255,10 @@ func (l *Linker) daemonStep(d *child, first bool) (daemonAct, time.Time) {
 		return daemonEnd, time.Time{}
 	}
 	live := l.liveTasksLocked(d)
+	if d.run.dirty && len(live) == 0 {
+		d.run.dirty = false
+		return daemonEmpty, time.Time{}
+	}
 	if d.rec.Stopped {
 		// A task that runs below a stopped daemon, as after a crash between
 		// the record of the stop and the stop of the task, ends here. A task
@@ -298,7 +319,18 @@ func (l *Linker) startDaemonTask(d *child) {
 	ctx := context.WithValue(context.WithValue(l.cascadeCtx, traceKey{}, next), traceByKey{}, service.TraceByLinker)
 	ctx, cancel := context.WithTimeout(ctx, l.callTimeout)
 	defer cancel()
-	_, err := l.runIn(ctx, d, in, l.runner.Start)
+	begin := l.runner.Start
+	var err error
+	if len(d.rec.Serve) > 0 {
+		// A task of the last run may have left files, and no task is live.
+		if err = makeServeDir(d.dir); err == nil {
+			err = emptyServeDir(d.dir)
+		}
+		begin = l.startServing
+	}
+	if err == nil {
+		_, err = l.runIn(ctx, d, in, begin)
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed || d.closing {
@@ -363,6 +395,16 @@ func (l *Linker) restoreDaemon(r record, parent *child, again bool) (*child, str
 		return nil, "it cannot be restored", nil
 	}
 	err = c.reopen(nil, nil, l.log)
+	if err == nil && len(r.Serve) > 0 {
+		// A task that outlived the Linker still listens in the directory,
+		// so a restore does not empty it: the loop does, once the restore
+		// has found that no task of the daemon runs. A directory that
+		// cannot be made fails only the start of a task.
+		if merr := makeServeDir(c.dir); merr != nil {
+			l.log.Warn("the Linker could not make the directory serve of a daemon at a restore; the next start tries again", slog.String("realm", r.ID), slog.String("name", c.part), slog.Any("error", merr))
+		}
+		run.dirty = true
+	}
 	if err == nil {
 		l.realms[r.ID] = c
 	}
@@ -381,6 +423,7 @@ type daemonNewInput struct {
 	Args    []string          `json:"args,omitempty" jsonschema:"What the image runs: the command and its arguments, as for Spawn and Run. When absent, the image's own command runs."`
 	Env     map[string]string `json:"env,omitempty" jsonschema:"Environment variables of each task of the daemon, by name, as for Spawn and Run."`
 	Workdir string            `json:"workdir,omitempty" jsonschema:"The working directory in which each task of the daemon starts, in place of its realm's, as for Spawn and Run."`
+	Serve   []string          `json:"serve,omitempty" jsonschema:"The service names that the daemon serves. Each is a service name, as a realm's names are, and does not start with sealab in any case. A name appears once, and is not one that the maker bound in the daemon's realm, an inward name of the realm that leads to a realm below, or a name that another daemon of the realm serves. Each name becomes a name of the realm that the daemon is in, which the realm may lend to the realms below it. Each task of the daemon binds a unix socket at /run/sealab/serve/NAME.sock for each name, with mode 0666, and the system calls that socket. serve and cron together are refused. Absent: the daemon serves no name."`
 	Cron    string            `json:"cron,omitempty" jsonschema:"A schedule in UTC, as cron has it: five fields separated by spaces, minute (0 to 59), hour (0 to 23), day of the month (1 to 31), month (1 to 12) and day of the week (0 to 6, 0 is Sunday), such as 0 3 1 * * for 03:00 UTC on the first of each month. A field is a number, *, a list with commas, a range with -, or a step with / after * or a range. There are no names, no @ forms and no sixth field. When both day fields do not begin with *, a time matches when either day field matches. With cron, the daemon starts no task at once, and starts one at each time that the expression matches. Absent: the daemon starts a task at once, and each time that its task has ended."`
 }
 
@@ -409,6 +452,7 @@ type daemonOutput struct {
 	Env          map[string]string `json:"env,omitempty" jsonschema:"The env that the daemon gave, without the realm's. Absent when it gave none."`
 	Workdir      string            `json:"workdir,omitempty" jsonschema:"The workdir that the daemon gave, and not the realm's. Absent when it gave none."`
 	State        string            `json:"state" jsonschema:"running: a task of the daemon is starting or running, or its stop has not landed. waiting: the next task starts at next_at. stopped: daemon stop is in force, and no task starts until daemon start. A task may still run until its stop lands: see task."`
+	Serve        []string          `json:"serve,omitempty" jsonschema:"The service names that the daemon serves, as NewDaemon took them. Absent for a daemon that serves none."`
 	Cron         string            `json:"cron,omitempty" jsonschema:"The daemon's schedule in UTC, as NewDaemon took it. Absent for a daemon with none."`
 	NextAt       time.Time         `json:"next_at,omitzero" jsonschema:"When the next task starts, as RFC 3339 text. Present while the daemon waits, and absent when its schedule has no next time. With cron, it is the next time that the expression matches, or the present time when a time was missed."`
 	Task         string            `json:"task,omitempty" jsonschema:"The id of the task that is starting or runs, or whose stop has not landed, also while the state is stopped. Absent when no task of the daemon is live."`
@@ -492,6 +536,9 @@ func (l *Linker) newDaemon(ctx context.Context, caller *child, callerRealm *Real
 	if err := checkWorkdir(in.Workdir); err != nil {
 		return daemonOutput{}, err
 	}
+	if err := checkServe(in.Serve, in.Cron); err != nil {
+		return daemonOutput{}, err
+	}
 	var sched *cron.Schedule
 	if in.Cron != "" {
 		var err error
@@ -517,17 +564,25 @@ func (l *Linker) newDaemon(ctx context.Context, caller *child, callerRealm *Real
 	}
 	run := newDaemonRun()
 	run.sched = sched
-	rec := record{ID: id, Parent: x.name(), Name: in.Name, Word: in.Image, Image: full, Args: in.Args, Env: in.Env, Workdir: in.Workdir, IsDaemon: true, Cron: in.Cron}
+	rec := record{ID: id, Parent: x.name(), Name: in.Name, Word: in.Image, Image: full, Args: in.Args, Env: in.Env, Workdir: in.Workdir, IsDaemon: true, Cron: in.Cron, Serve: slices.Clone(in.Serve)}
 	if in.Cron != "" {
 		rec.Cron, rec.CronSince = sched.String(), l.clock.Now()
 	}
 	c := &child{id: id, path: path, dir: filepath.Join(l.dir, id), parent: x, rec: rec, part: in.Name, held: x.held, served: make(chan struct{}), run: run}
 	if _, err := l.launch(ctx, c, nil, func(ctx context.Context) error {
+		if len(in.Serve) > 0 {
+			if err := makeServeDir(c.dir); err != nil {
+				return err
+			}
+		}
 		return l.runner.Make(ctx, x.realmPath(), runner.MakeInput{ID: id, Label: &in.Name})
 	}); err != nil {
 		return daemonOutput{}, err
 	}
 	l.log.Info("daemon made", slog.String("realm", id), slog.String("name", in.Name), slog.String("parent", x.name()), slog.String("image", full))
+	l.mu.Lock()
+	l.refreshHeldLocked(x)
+	l.mu.Unlock()
 	l.superviseDaemon(c)
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -554,7 +609,7 @@ func imageOf(x *child, word string) (string, error) {
 // daemonOut is the answer about the daemon d for caller. The caller holds
 // l.mu.
 func (l *Linker) daemonOut(caller, d *child) daemonOutput {
-	out := daemonOutput{ID: d.id, Name: d.part, Cron: d.rec.Cron, Word: d.rec.Word, Args: d.rec.Args, Env: d.rec.Env, Workdir: d.rec.Workdir,
+	out := daemonOutput{ID: d.id, Name: d.part, Cron: d.rec.Cron, Word: d.rec.Word, Args: d.rec.Args, Env: d.rec.Env, Workdir: d.rec.Workdir, Serve: d.rec.Serve,
 		Starts: d.rec.Starts, LastState: d.rec.LastState, LastExitCode: d.rec.LastExit, LastEndedAt: d.rec.LastEndedAt}
 	// The image is the one that a start takes now, as startDaemonTask does.
 	out.Image = d.held.load().images[d.rec.Word]
@@ -738,14 +793,163 @@ func (l *Linker) removeDaemon(ctx context.Context, caller *child, in daemonInput
 	if err != nil {
 		return daemonRemoveOutput{}, err
 	}
-	job, err := l.beginClose(d, "removed by "+caller.name(), nil, true)
+	job, err := l.beginCloseWith(d, "removed by "+caller.name(), nil, true, nil, func() error { return l.keepServedLocked(d) })
 	if err != nil {
 		return daemonRemoveOutput{}, err
 	}
 	if job == nil {
 		return daemonRemoveOutput{}, noDaemon(in.Daemon)
 	}
+	l.mu.Lock()
+	l.refreshHeldLocked(d.parent)
+	l.mu.Unlock()
 	out := daemonRemoveOutput{TasksStopped: job.stopped, TasksRemoved: job.removed}
 	out.Done = l.removeNow(ctx, job, scopeOf(caller, d)) == nil
 	return out, nil
+}
+
+// checkServe refuses the names that a daemon serves when they or cron break a
+// rule that reads nothing of the realm: serve with cron, a name twice, a name
+// that is no service name, and a name that starts with sealab in any case.
+// beginStart makes the checks that read the realm.
+func checkServe(serve []string, cron string) error {
+	if len(serve) > 0 && cron != "" {
+		return service.Errorf(service.InvalidArgument, "serve and cron together are refused: a daemon with a schedule answers nearly never")
+	}
+	seen := map[string]bool{}
+	for _, name := range serve {
+		switch {
+		case !validService(name):
+			return service.Errorf(service.InvalidArgument, "serve gives %.256q, which is not a service name: one or more parts joined by dots, each a letter and then letters, digits and underscores", name)
+		case reservedName(name):
+			return service.Errorf(service.InvalidArgument, "serve gives %s, which starts with sealab: a daemon does not serve such a name", name)
+		case seen[name]:
+			return service.Errorf(service.InvalidArgument, "serve gives %s twice", name)
+		}
+		seen[name] = true
+	}
+	return nil
+}
+
+// checkServeLocked refuses the names that the new daemon c serves when its
+// realm holds one already: a name that the maker bound, an inward name that
+// leads to a realm below, and a name that another daemon of the realm serves.
+// An inward name with the empty target is a name that nothing serves, and the
+// daemon may serve it. The three kinds of names count together toward the bound.
+// The caller holds l.mu.
+func (l *Linker) checkServeLocked(c *child) error {
+	if len(c.rec.Serve) == 0 {
+		return nil
+	}
+	x := c.parent
+	served := l.servedIn(x)
+	for _, name := range c.rec.Serve {
+		_, bound := x.rec.Services[name]
+		if target, own := x.rec.Own[name]; bound || own && target != "" || slices.Contains(served, name) {
+			return service.Errorf(service.AlreadyExists, "the realm holds the name %s", name)
+		}
+	}
+	return x.rec.Services.checkCount(ownedCount(x.rec.Own, append(slices.Clone(served), c.rec.Serve...)))
+}
+
+// keepServedLocked writes, for each name that the daemon d serves and that a
+// realm directly below its realm holds, the empty target in the inward names
+// of the realm: the name stays when d goes, as a name that nothing serves. It
+// writes the realm's record before the caller removes the record of d. A name
+// that no realm below holds goes with d, and so does an empty target that an
+// earlier removal kept. It runs under the lock of beginCloseWith, so that a
+// Bind of a realm below cannot add the name between the keep and the close.
+// The caller holds l.mu.
+func (l *Linker) keepServedLocked(d *child) error {
+	x := d.parent
+	if len(d.rec.Serve) == 0 {
+		return nil
+	}
+	own := maps.Clone(x.rec.Own)
+	for _, name := range d.rec.Serve {
+		held := l.heldBelow(x, name)
+		if target, ok := own[name]; !ok && held {
+			if own == nil {
+				own = map[string]string{}
+			}
+			own[name] = ""
+		} else if ok && target == "" && !held {
+			delete(own, name)
+		}
+	}
+	if maps.Equal(own, x.rec.Own) {
+		return nil
+	}
+	rec := x.rec
+	rec.Own = own
+	if err := l.writeRecord(rec); err != nil {
+		l.log.Error("the names of a daemon cannot be kept in its realm", slog.String("realm", x.id), slog.Any("error", err))
+		return errNotRecorded
+	}
+	x.rec.Own = own
+	return nil
+}
+
+// refreshHeldLocked sets the held set of the realm x from its record and the
+// names that its daemons serve now, so that a name that a daemon began to serve
+// or stopped to serve changes what each task of the realm holds. The caller
+// holds l.mu.
+func (l *Linker) refreshHeldLocked(x *child) {
+	h := x.held.load()
+	bound, err := realmHeldNames(x.id, x.rec, l.servedIn(x), heldOf(x.parent))
+	if err != nil {
+		l.log.Error("the names of a realm cannot be resolved after a change of its daemons", slog.String("realm", x.id), slog.Any("error", err))
+		return
+	}
+	x.held.store(bound, h.images, h.volumes...)
+}
+
+// makeServeDir makes the directory serve in the daemon's directory dir, or
+// sets its mode when it is there.
+func makeServeDir(dir string) error {
+	p := filepath.Join(dir, serveName)
+	if err := os.Mkdir(p, serveDirMode); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	if info, err := os.Lstat(p); err != nil {
+		return err
+	} else if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", p)
+	}
+	return os.Chmod(p, serveDirMode)
+}
+
+// emptyServeDir removes everything inside the directory serve of the daemon's
+// directory dir. A task made the content: a link in it is removed, not followed.
+func emptyServeDir(dir string) error {
+	p := filepath.Join(dir, serveName)
+	if info, err := os.Lstat(p); err != nil {
+		return err
+	} else if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", p)
+	}
+	entries, err := os.ReadDir(p)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, e := range entries {
+		errs = append(errs, os.RemoveAll(filepath.Join(p, e.Name())))
+	}
+	return errors.Join(errs...)
+}
+
+// startServing is the Runner's Start for a task of a daemon that serves names:
+// it makes the mount point in the task's own directory, which launch made, and
+// asks for the mount of the daemon's serve directory.
+func (l *Linker) startServing(ctx context.Context, scope service.RealmPath, in runner.StartInput) error {
+	mount := filepath.Join(l.dir, in.ID, serveName)
+	if err := os.Mkdir(mount, serveMountMode); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	if err := os.Chmod(mount, serveMountMode); err != nil {
+		return err
+	}
+	in.Serve = true
+	return l.runner.Start(ctx, scope, in)
 }

@@ -208,6 +208,7 @@ bin/sealab daemon stop live --realm team
 bin/sealab daemon start live --realm team
 bin/sealab daemon remove live --realm team
 bin/sealab daemon new refresh --realm team --cron '0 3 1 * *' base -- python3 -m app.refresh
+bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- python3 -m app.inbox
 ```
 
 - A daemon is in a realm, which is always named, and holds what that realm holds: its names, volumes, images, environment, working directory and limits.
@@ -247,6 +248,17 @@ bin/sealab daemon new refresh --realm team --cron '0 3 1 * *' base -- python3 -m
   After a restart of the Linker or a reboot, a daemon that is not stopped and missed a time starts one task at once, and one that missed none waits for its next time.
   A daemon with `--cron` does not start a task at once after a reboot, as a daemon without it does.
   A daemon that is stopped misses no time: `daemon start` ends the stop, and times that passed during the stop give no start.
+- `--serve NAME` makes the daemon a server, and may be given more than once.
+  Each `NAME` becomes a name of the daemon's realm, which the realm can lend to the realms below it.
+  Each task of the daemon binds a unix socket at `/run/sealab/serve/NAME.sock`, with mode 0666, for each name.
+  A `NAME` is a service name that does not start with `sealab`, and appears once.
+  `daemon new` refuses, with `already_exists`, a name that the maker of the realm bound, an inward name of the realm that leads to a realm below, and a name that another daemon of the realm serves.
+  `--serve` with `--cron` is refused, by the command line and by the Linker.
+  The names count toward the 67 names of the realm, with the names that its maker bound.
+  The Linker makes the directory of the sockets, and empties it before each start of the daemon's task and after each end, and at a restore when no task of the daemon runs: a task that outlives a restart of sealab keeps its socket, and a start fails when the Linker cannot empty the directory, and the daemon tries again after its wait.
+  `daemon show` gives the names in `serve`.
+  `daemon remove` keeps a name that a realm directly below the daemon's realm holds, as a name that nothing serves, and a call of it answers `unavailable`; any other name goes with the daemon.
+  A `daemon new` of the same name then serves it again.
 - The state of a daemon is `running`, `waiting` with the time of its next start, or `stopped`.
   A daemon with `--cron` gives its expression in `cron` of the JSON, and `daemon show`, `daemon list` and `sealab top` show it; `next_at` is its next matching time.
   `daemon show` and `daemon list` give beside it the number of starts and how the last run ended.
@@ -281,7 +293,8 @@ bin/sealab daemon new refresh --realm team --cron '0 3 1 * *' base -- python3 -m
   No other service of this repository reads the shape of a path: the others write it in a log line, and the label service tests only for the root.
 
 A daemon is no service.
-A service is an API that a realm can call, by a name that it holds, and a daemon is a task that the Linker starts again: no realm calls it, and it needs no name.
+A service is an API that a realm can call, by a name that it holds, and a daemon is a task that the Linker starts again: no realm calls the daemon itself.
+A daemon with `--serve` gives its realm names, and a call of such a name reaches the socket of the daemon's task.
 
 A daemon does not cover a program that hangs: a task that runs and does nothing is a running task, and the daemon starts nothing while it runs.
 It sends no message to a person when its tasks fail.

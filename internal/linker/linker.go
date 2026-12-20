@@ -464,6 +464,17 @@ type child struct {
 	// run is a daemon's own state, which the Linker does not record. It is nil
 	// for a realm and a task.
 	run *daemonRun
+	// heldServe are the names that the daemons of a realm serve and that a
+	// restore held with their records: no child stands for such a daemon, and
+	// the realm keeps its names. It is nil for anything but a realm, and
+	// guarded by Linker.mu.
+	heldServe []string
+	// heldHolds are the names that the realms directly below a realm hold and
+	// that a restore held with their records: no child stands for such a
+	// realm, and a daemon of the realm that serves one of the names keeps it
+	// when the daemon goes. It is nil for anything but a realm, and guarded by
+	// Linker.mu.
+	heldHolds []string
 
 	stopOnce  sync.Once
 	closeOnce sync.Once

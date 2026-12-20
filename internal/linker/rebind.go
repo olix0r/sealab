@@ -252,7 +252,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 			rec.CPUMax = in.CPUMax
 		}
 	}
-	err := rec.Services.checkCount(len(rec.Own) + len(served))
+	err := rec.Services.checkCount(ownedCount(rec.Own, served))
 	if err == nil {
 		err = checkEnv(rec.Env)
 	}
@@ -358,10 +358,11 @@ func subsetOf[M ~map[string]string](a, b M) bool {
 	return true
 }
 
-// servedIn returns the names that the daemons of the realm x serve, sorted.
-// The caller holds l.mu.
+// servedIn returns the names that the daemons of the realm x serve, sorted:
+// those of each daemon that is in l.realms or starting, and those of each
+// daemon that a restore held. The caller holds l.mu.
 func (l *Linker) servedIn(x *child) []string {
-	var daemons []record
+	daemons := []record{{IsDaemon: true, Serve: x.heldServe}}
 	for _, d := range l.allLocked() {
 		if d.isDaemon() && d.parent == x && !d.closing {
 			daemons = append(daemons, d.rec)
@@ -370,19 +371,34 @@ func (l *Linker) servedIn(x *child) []string {
 	return serveNames(daemons)
 }
 
+// heldBelow reports whether a realm directly below x holds the name of x,
+// whether the realm is served or a restore held it. The caller holds l.mu.
+func (l *Linker) heldBelow(x *child, name string) bool {
+	if slices.Contains(x.heldHolds, name) {
+		return true
+	}
+	for _, d := range l.allLocked() {
+		if d.isRealm() && d.parent == x && !d.closing && slices.Contains(slices.Collect(maps.Values(d.rec.Services)), name) {
+			return true
+		}
+	}
+	return false
+}
+
 // keptOwn returns the inward names of x that an exact Bind keeps: a name whose
-// target a daemon of the realm below serves now, and a name that a realm
-// directly below x holds. The caller holds l.mu.
+// target a daemon of the realm below serves now, a name with the empty target
+// that a daemon of x serves, and a name that a realm directly below x holds.
+// The caller holds l.mu.
 func (l *Linker) keptOwn(x *child) map[string]string {
 	var kept map[string]string
 	for name, target := range x.rec.Own {
-		part, served, _ := strings.Cut(target, "/")
-		keep := false
+		parts, _ := splitTarget(target)
+		keep := l.heldBelow(x, name)
+		if target == "" {
+			keep = keep || slices.Contains(l.servedIn(x), name)
+		}
 		for _, d := range l.allLocked() {
-			if !d.isRealm() || d.parent != x || d.closing {
-				continue
-			}
-			keep = keep || d.part == part && slices.Contains(l.servedIn(d), served) || slices.Contains(slices.Collect(maps.Values(d.rec.Services)), name)
+			keep = keep || target != "" && d.isRealm() && d.parent == x && !d.closing && d.part == parts[0] && slices.Contains(l.servedIn(d), parts[1])
 		}
 		if keep {
 			if kept == nil {

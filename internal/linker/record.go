@@ -467,6 +467,7 @@ func (l *Linker) restore() error {
 	}
 	decided := map[string]bool{}
 	held := false
+	var heldRealms []record
 	var (
 		below func(id string) []string
 		end   func(r record, reason string)
@@ -510,6 +511,9 @@ func (l *Linker) restore() error {
 		var walk func(id string)
 		walk = func(id string) {
 			decided[id] = true
+			if k := recs[id]; k.IsRealm && !k.Closing {
+				heldRealms = append(heldRealms, k)
+			}
 			os.RemoveAll(filepath.Join(l.dir, id))
 			for _, k := range children[id] {
 				if !decided[k.ID] {
@@ -631,6 +635,22 @@ func (l *Linker) restore() error {
 		}
 		hold(r, reason)
 	}
+	// A daemon that is held keeps its names in its realm: no child stands
+	// for it, and servedIn reads the names from here.
+	l.mu.Lock()
+	for _, r := range recs {
+		if p := l.realms[r.Parent]; r.IsDaemon && !r.Closing && l.realms[r.ID] == nil && p.isRealm() {
+			p.heldServe = append(p.heldServe, r.Serve...)
+		}
+	}
+	// A realm that is held holds its names still, as a daemon that is held
+	// serves its names.
+	for _, r := range heldRealms {
+		if p := l.realms[r.Parent]; p.isRealm() && l.realms[r.ID] == nil {
+			p.heldHolds = append(p.heldHolds, slices.Collect(maps.Values(r.Services))...)
+		}
+	}
+	l.mu.Unlock()
 	// A task that ended while no Linker ran ends here, and no end trimmed
 	// its realm. A Linker that starts with a lower bound of ended tasks than
 	// the last one drops the oldest of the host at once.

@@ -208,14 +208,22 @@ func serveNames(records []record) []string {
 // Every held set of a realm is built here, so that no change of the realm
 // loses an inward or a served name.
 func realmHeldNames(id string, rec record, served []string, source *held) (map[string]string, error) {
-	if err := rec.Services.checkCount(len(rec.Own) + len(served)); err != nil {
+	if err := rec.Services.checkCount(ownedCount(rec.Own, served)); err != nil {
 		return nil, err
 	}
 	bound, err := resolveIn(source, rec.Services)
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range append(slices.Collect(maps.Keys(rec.Own)), served...) {
+	for name, target := range rec.Own {
+		if _, ok := splitTarget(target); !ok {
+			return nil, fmt.Errorf("the realm holds the inward name %q with the target %q, which is neither empty nor REALM/NAME", name, target)
+		}
+		if target != "" && slices.Contains(served, name) {
+			return nil, fmt.Errorf("the realm holds the name %s twice", name)
+		}
+	}
+	for _, name := range slices.Compact(slices.Sorted(slices.Values(append(slices.Collect(maps.Keys(rec.Own)), served...)))) {
 		if !validService(name) || reservedName(name) {
 			return nil, fmt.Errorf("the realm holds %q as an inward or a served name, which is not a service name for a realm to own", name)
 		}
@@ -228,6 +236,32 @@ func realmHeldNames(id string, rec record, served []string, source *held) (map[s
 		return nil, err
 	}
 	return bound, nil
+}
+
+// ownedCount returns the number of names that a realm holds apart from the
+// names that its maker bound: its inward names and the names that its daemons
+// serve. An inward name with the empty target and the served name that it
+// stands for are one name.
+func ownedCount(own map[string]string, served []string) int {
+	n := len(own)
+	for _, name := range served {
+		if _, ok := own[name]; !ok {
+			n++
+		}
+	}
+	return n
+}
+
+// splitTarget returns the realm and the name of the target of an inward name:
+// REALM/NAME, with a realm name and a service name. The empty target says
+// that no daemon serves the name now, and has no parts; it is a form of its
+// own, so ok is true for it.
+func splitTarget(target string) (parts [2]string, ok bool) {
+	if target == "" {
+		return parts, true
+	}
+	realm, name, found := strings.Cut(target, "/")
+	return [2]string{realm, name}, found && validNamePart(realm) && validService(name)
 }
 
 // resolveIn returns, for each name of b, the name of the host's table that it

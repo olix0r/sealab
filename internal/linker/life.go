@@ -146,6 +146,9 @@ func (l *Linker) beginStart(c *child) error {
 	if err := l.uniqueLocked(c); err != nil {
 		return err
 	}
+	if err := l.checkServeLocked(c); err != nil {
+		return err
+	}
 	if l.handleOfLocked(c.id) {
 		// freeID drew it free; a name or a label that came after took
 		// it.
@@ -722,6 +725,14 @@ func (l *Linker) beginClose(c *child, reason string, ended *runner.Task, mustRec
 // report of its end, or the Linker's own answer about a task that the
 // Runner lost. With nil, c ran when it was removed, and the span says so.
 func (l *Linker) beginCloseAs(c *child, reason string, ended *runner.Task, mustRecord bool, end *runner.Task) (*closeJob, error) {
+	return l.beginCloseWith(c, reason, ended, mustRecord, end, nil)
+}
+
+// beginCloseWith is beginCloseAs with a step that runs under l.mu, after the
+// check that c is not closing and before anything of c's close is recorded or
+// set. An error of the step is the error of beginCloseWith, and c is not
+// closing then. The step is nil for none.
+func (l *Linker) beginCloseWith(c *child, reason string, ended *runner.Task, mustRecord bool, end *runner.Task, step func() error) (*closeJob, error) {
 	l.mu.Lock()
 	if c.closing {
 		// Whoever set closing closes c and everything below it. close
@@ -729,6 +740,12 @@ func (l *Linker) beginCloseAs(c *child, reason string, ended *runner.Task, mustR
 		l.mu.Unlock()
 		c.close()
 		return nil, nil
+	}
+	if step != nil {
+		if err := step(); err != nil {
+			l.mu.Unlock()
+			return nil, err
+		}
 	}
 	// The record comes before any act, and under the lock: endTask writes
 	// c's record under the same lock, and outside it could put back a
@@ -999,6 +1016,13 @@ func (c *child) realmPath() service.RealmPath {
 const (
 	realmDirMode = 0o711
 	socketMode   = 0o666
+	// serveName is the directory of a daemon that serves names, in the daemon's
+	// directory. The mode of a daemon's serve lets its task, which runs as
+	// another user, bind there; the mode of the mount point in the task's own
+	// directory is that of any directory of the Linker's below the realms.
+	serveName      = "serve"
+	serveDirMode   = 0o777
+	serveMountMode = 0o755
 )
 
 // open makes the realm directory and its socket, and serves h on it. The

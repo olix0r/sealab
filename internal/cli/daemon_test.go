@@ -97,6 +97,27 @@ func TestADaemonWithCronWaitsAndShowsItsExpression(t *testing.T) {
 	}
 }
 
+func TestADaemonThatServesShowsItsNames(t *testing.T) {
+	h := newTestHost(t)
+	h.must(t, "realm", "new", "team", "--image", "runs=localhost/runs:dev")
+	out := h.must(t, "daemon", "new", "inbox", "--realm", "team", "--serve", "inbox", "--serve", "admin", "runs", "--", "python3", "-m", "app.inbox")
+	wantLines(t, "daemon new --serve", out, `serve   inbox, admin`)
+	out = h.must(t, "daemon", "show", "inbox", "--realm", "team")
+	wantLines(t, "daemon show", out, `serve   inbox, admin`)
+	out = h.must(t, "daemon", "show", "inbox", "--realm", "team", "--json")
+	if !strings.Contains(out, `"serve":["inbox","admin"]`) {
+		t.Errorf("daemon show --json:\n%s", out)
+	}
+	out = h.must(t, "realm", "show", "team")
+	wantLines(t, "realm show", out, `inbox +.*`, `admin +.*`)
+	code, _, errb := h.sealab("daemon", "new", "both", "--realm", "team", "--serve", "x", "--cron", "0 3 * * *", "runs")
+	if code != 2 || !strings.Contains(errb, `takes --serve or --cron, not both`) {
+		t.Errorf("daemon new with --serve and --cron: exit %d, %q", code, errb)
+	}
+	out = h.must(t, "daemon", "new", "plain", "--realm", "team", "runs")
+	wantAbsent(t, "daemon new without --serve", out, "serve")
+}
+
 func TestADaemonVerbNeedsItsNameItsImageAndItsRealm(t *testing.T) {
 	h := newTestHost(t)
 	h.must(t, "realm", "new", "team", "--image", "runs=localhost/runs:dev")
