@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -48,6 +49,33 @@ func ServeUnix(ctx context.Context, path string, srv *http.Server) error {
 // Stopping of each request, and then waits for the calls in progress for at
 // most shutdownGrace. It sets srv.BaseContext.
 func ServeUnixWith(ctx context.Context, path string, srv *http.Server, wrap func(net.Listener) net.Listener) error {
+	return serveUnix(ctx, path, 0o600, srv, wrap)
+}
+
+// ServeDir is the directory in a task where a server binds one socket
+// NAME.sock for each name that it serves.
+const ServeDir = "/run/sealab/serve"
+
+// ServeNamed serves srv on the socket NAME.sock in ServeDir, as ServeUnixWith
+// serves a path, with the same stop and the same Stopping, and with mode 0666:
+// host.DialBelow, which dials the socket of a task that it does not trust,
+// takes only a socket of that mode. name must be a service name. A program that
+// serves several names calls ServeNamed once for each, with one http.Server
+// each.
+func ServeNamed(ctx context.Context, name string, srv *http.Server) error {
+	return serveNamed(ctx, ServeDir, name, srv)
+}
+
+// serveNamed is ServeNamed in the directory dir.
+func serveNamed(ctx context.Context, dir, name string, srv *http.Server) error {
+	if !ValidServiceName(name) {
+		return fmt.Errorf("%q is not a service name", name)
+	}
+	return serveUnix(ctx, filepath.Join(dir, name+".sock"), 0o666, srv, nil)
+}
+
+// serveUnix is ServeUnixWith with the mode of the socket as a parameter.
+func serveUnix(ctx context.Context, path string, mode os.FileMode, srv *http.Server, wrap func(net.Listener) net.Listener) error {
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode().Type() != os.ModeSocket {
 			return fmt.Errorf("%s exists and is not a socket", path)
@@ -62,7 +90,7 @@ func ServeUnixWith(ctx context.Context, path string, srv *http.Server, wrap func
 	if err != nil {
 		return err
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
+	if err := os.Chmod(path, mode); err != nil {
 		ln.Close()
 		return err
 	}

@@ -308,3 +308,105 @@ func TestStoppingIsNilOutsideAServer(t *testing.T) {
 		t.Error("Stopping of a context of no server is not nil")
 	}
 }
+
+func serveNamedDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+func getVia(t *testing.T, sock string) string {
+	t.Helper()
+	c := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+	}}}
+	var err error
+	for range 100 {
+		var resp *http.Response
+		if resp, err = c.Get("http://x/"); err == nil {
+			defer resp.Body.Close()
+			b, _ := io.ReadAll(resp.Body)
+			return string(b)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal(err)
+	return ""
+}
+
+func TestServeNamedServesTwoNamesAtOnceWithMode0666(t *testing.T) {
+	dir := serveNamedDir(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 2)
+	for _, name := range []string{"one", "two.x"} {
+		srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, name) })}
+		go func() { done <- serveNamed(ctx, dir, name, srv) }()
+	}
+	for _, name := range []string{"one", "two.x"} {
+		sock := filepath.Join(dir, name+".sock")
+		if got := getVia(t, sock); got != name {
+			t.Errorf("%s says %q", name, got)
+		}
+		info, err := os.Stat(sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o666 {
+			t.Errorf("%s has mode %o, want 666", name, info.Mode().Perm())
+		}
+	}
+	cancel()
+	for range 2 {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("serveNamed: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("serveNamed did not return after cancel")
+		}
+	}
+}
+
+func TestServeNamedRefusesABadName(t *testing.T) {
+	dir := serveNamedDir(t)
+	for _, name := range []string{"", "../x", "a/b", "a..b", ".a", "1a", "a b"} {
+		if err := serveNamed(context.Background(), dir, name, &http.Server{}); err == nil {
+			t.Errorf("name %q was served", name)
+		}
+	}
+	if err := ServeNamed(context.Background(), "../x", &http.Server{}); err == nil {
+		t.Error("ServeNamed took a bad name")
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("a bad name left %d entries", len(entries))
+	}
+}
+
+func TestServeNamedKeepsTheStoppingOfServeUnix(t *testing.T) {
+	dir := serveNamedDir(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	stopping := make(chan (<-chan struct{}), 1)
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stopping <- Stopping(r.Context())
+		io.WriteString(w, "ok")
+	})}
+	done := make(chan error, 1)
+	go func() { done <- serveNamed(ctx, dir, "a", srv) }()
+	getVia(t, filepath.Join(dir, "a.sock"))
+	ch := <-stopping
+	if ch == nil {
+		t.Fatal("Stopping is nil")
+	}
+	cancel()
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stopping did not close")
+	}
+	<-done
+}
