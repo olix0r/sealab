@@ -158,7 +158,7 @@ The realm's record holds it, so a task that starts after a restore of the realm,
 `GET /` does not give it, as it gives none of the environment: a task that gives no `--workdir` starts in it.
 
 A path is absolute and clean, of at most 1024 bytes, and not below `/tmp`, `/var/tmp`, `/run` or `/dev`. It need not be in a volume.
-Below those four, nothing is there at a task's start: each is a tmpfs of the task's own, or the realm directory at `/run/sealab`.
+Below those four, a task's start finds only what the Runner puts there: a tmpfs of the task's own, the realm directory at `/run/sealab`, and, for a task that starts with `serve`, the directory `serve` of its parent's realm directory at `/run/sealab/serve`, which can hold the sockets of other tasks.
 `runner.ValidWorkdir` holds the rule: the Linker checks it at `New`, `Bind`, `Run` and `Spawn`, and the Runner at each start, as each checks the name of a volume with `runner.ValidNamePart`.
 
 A working directory that does not exist, podman treats in two ways:

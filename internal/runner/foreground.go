@@ -55,6 +55,10 @@ func (r *Runner) startForeground(w http.ResponseWriter, req *http.Request) {
 		service.WriteError(w, service.Errorf(service.InvalidArgument, "the body must be one JSON object, the input of Start: %v", err))
 		return
 	}
+	if in.Serve {
+		service.WriteError(w, service.Errorf(service.InvalidArgument, "StartForeground takes no serve: a task with a serve directory is a daemon's"))
+		return
+	}
 	// Index 0 is the task's input, 1 its output, 2 its log. The unit's end
 	// of each pipe is closed after start, because systemd keeps a copy of
 	// its own, as Systemd.Start says.

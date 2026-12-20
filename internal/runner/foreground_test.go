@@ -526,3 +526,26 @@ func TestStartForegroundEndsWhenTheTaskEndsWhileTheBodyIsOpen(t *testing.T) {
 		t.Fatal("the handler returned and the input pipe stays open")
 	}
 }
+
+// A task of StartForeground has no serve directory: the call refuses serve.
+// The call comes from a parent with a serve directory, and the task has one,
+// so that only startForeground refuses it.
+func TestStartForegroundRefusesServe(t *testing.T) {
+	r, m, sock := foregroundRunner(t)
+	if err := os.Mkdir(filepath.Join(r.Realms, "p"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"p", "a"} {
+		if err := os.Mkdir(filepath.Join(r.Realms, id, "serve"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resp := servicetest.Post(t, sock, "/p", startForegroundPath, strings.NewReader(`{"id":"a","image":"localhost/client:dev","serve":true}`))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status %d, want %d", resp.StatusCode, http.StatusBadRequest)
+	}
+	if len(m.started) != 0 {
+		t.Errorf("a unit started: %v", m.started)
+	}
+}

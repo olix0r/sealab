@@ -43,12 +43,15 @@ The format of a body, the format of an answer and a service's errors are that se
 ## The socket
 
 - Each task that runs has one unix socket, and no other task can see it. A realm has no socket, because no process is in it; a task that ended has none either.
-- Each realm and each task has its own directory on the host. A task's directory holds its socket and nothing else. A realm's directory is empty, and reserves its id.
+- Each realm and each task has its own directory on the host. A task's directory holds its socket and, when it is there, the directory `serve`, and nothing else. A realm's directory holds at most the directory `serve`, and reserves its id.
 - A task's container mounts its directory, read-only, at `/run/sealab`. The socket is then at `/run/sealab/sealab.sock`.
-- A task's container mounts no directory of the Linker's sockets or of a service's sockets, other than its own directory: not the parent of the directories, not another directory of a realm or a task, and not a service's socket directory.
+  A task that its caller starts with `serve` also has the directory `serve` of its parent's realm directory, read-write, at `/run/sealab/serve`.
+  The parent is the last id of the caller's scope, so a call at the root scope cannot ask for `serve`.
+  The directory `serve` must be a directory, and no link, in the parent's realm directory and in the task's own, which holds the mount point; the Runner refuses a start otherwise.
+- A task's container mounts no directory of the Linker's sockets or of a service's sockets, other than its own directory and, with `serve`, the directory `serve` of its parent's realm directory: not the parent of the directories, not another directory of a realm or a task, and not a service's socket directory.
   A read-only mount does not stop a connection, so every socket that a task can see is authority that it holds.
-- A task's container has a read-only root file system. The task can write below `/tmp`, `/var/tmp` and `/dev/shm`, each a tmpfs, and in each volume of its realm that is not read-only ("A realm's volumes").
-  `/run` and `/dev` are tmpfs that belong to the container's root: a task whose image runs as root writes there too, and a task of another user does not. `/run/sealab` is read-only for both.
+- A task's container has a read-only root file system. The task can write below `/tmp`, `/var/tmp` and `/dev/shm`, each a tmpfs, in each volume of its realm that is not read-only ("A realm's volumes"), and, when it started with `serve`, in `/run/sealab/serve`.
+  `/run` and `/dev` are tmpfs that belong to the container's root: a task whose image runs as root writes there too, and a task of another user does not. `/run/sealab` is read-only for both, but for `/run/sealab/serve` of a task that started with `serve`.
   A path that the task's image declares a volume of is the image's directory there, read-only: the image gives a task no volume.
   Every byte in a tmpfs counts against a memory limit, and every task has one above it: the limit of each realm above it ("A realm's limits").
 - A volume can hold a socket that a task put there. Every realm that has the volume reaches that socket, so two realms that share a volume can pass each other what they hold.

@@ -33,6 +33,8 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/sys/unix"
+
 	"sealab/internal/service"
 )
 
@@ -94,6 +96,9 @@ const (
 
 	// realmMount is where a task sees its realm directory.
 	realmMount = "/run/sealab"
+	// serveMount is where a task with serve sees the serve directory of its
+	// parent's realm directory.
+	serveMount = realmMount + "/serve"
 
 	// stopGrace is the time that a task has to end after SIGTERM, before
 	// podman kills it. A plain command such as "sleep" never ends on
@@ -357,6 +362,7 @@ type StartInput struct {
 	CPUMax       uint64            `json:"cpu_max,omitempty" jsonschema:"A bound on CPU for this task, in thousandths of one core: 1000 is one core. The task's container gets podman's --cpus with this bound, so that a program in the task reads it in its own cpu.max. The least value is 10, a hundredth of one core. When absent, the task's container gets no such argument."`
 	Workdir      string            `json:"workdir,omitempty" jsonschema:"The working directory in which the task starts: an absolute, clean path of at most 1024 bytes, not below /tmp, /var/tmp, /run or /dev. One in a volume of the task must be a directory there, or Start answers invalid_argument and starts nothing; one on the image's root that is missing fails the task at its start. When absent, the task starts in its image's own."`
 	Volumes      []Volume          `json:"volumes,omitempty" jsonschema:"The volumes of the task, each at its path: one that the host offers, by a name that Volumes gives, a volume that a realm on the task's path owns, by the realm's id and the volume's name. With a part, the task has that directory of the volume alone. When a volume is not on the host now, Start answers unavailable, and podman makes no empty one. When absent, the task has no volume."`
+	Serve        bool              `json:"serve,omitempty" jsonschema:"When true, the task has the directory serve of its parent's realm directory at /run/sealab/serve, read-write, so that it can bind a unix socket there that its parent's realm can reach. The parent is the last id of the caller's scope, so a call at the root scope with serve answers invalid_argument. The directory serve must exist, and be no link, in the realm directory of the parent and in the task's own, which is the mount point; if either is not a directory, Start answers invalid_argument and starts nothing. StartForeground refuses serve. When absent or false, the task has no such mount."`
 }
 
 // MakeInput is the body of Make. It has the members of a realm and no other:
@@ -486,7 +492,7 @@ func (r *Runner) Services() []service.Service {
 			Endpoints: []service.Endpoint{
 				{
 					Name:        "Start",
-					Description: fmt.Sprintf("Starts a task directly below the caller and returns its id. The task sees its realm directory at /run/sealab, read-only, and each volume of volumes at its path, and no other host path. Its root file system is read-only: it can write only below /tmp, /var/tmp and /dev/shm, each a tmpfs whose bytes count against memory_max, and, when its image runs as root, in /run and /dev. It holds no capability and gains none. The task is starting from the moment that the call accepts it; the call returns then, and does not wait for the container to run or to end. sealab's rules: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d. Errors: invalid_argument for an id, an image, a variable name, a label or a limit that is not allowed, for a processes_max below %[2]d, for a task deeper than %[1]d levels, and when the realm directory of the id does not exist or is not a directory; invalid_argument for a volume that is not at /vol/NAME or whose source is not one, and for a part that is no path of the form or no directory in its volume, and for more than %[3]d volumes with a part; unavailable when a volume of volumes is not on the host; internal when podman's volumes cannot be listed; not_found when the caller is not live: its own task is not starting or running, or a task above it is not, or it is a realm with no task that is being removed, and also while a Stop or a Remove of it or of a realm above it is in progress; already_exists when a task or a realm with the id exists anywhere on the host, also a task that has ended and that no one has removed, and when the output of an earlier task with the id is not yet removed. A part that is no directory of its volume when the start opens it fails the task at its start with status 3 and one line in its log that names /vol/NAME.", MaxDepth, MinProcesses, MaxParts),
+					Description: fmt.Sprintf("Starts a task directly below the caller and returns its id. The task sees its realm directory at /run/sealab, read-only, and with serve, the directory serve of its parent's realm directory at /run/sealab/serve, read-write, and each volume of volumes at its path, and no other host path. Its root file system is read-only: it can write only below /tmp, /var/tmp and /dev/shm, each a tmpfs whose bytes count against memory_max, with serve below /run/sealab/serve, and, when its image runs as root, in /run and /dev. It holds no capability and gains none. The task is starting from the moment that the call accepts it; the call returns then, and does not wait for the container to run or to end. sealab's rules: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d. Errors: invalid_argument for an id, an image, a variable name, a label or a limit that is not allowed, for a processes_max below %[2]d, for a task deeper than %[1]d levels, when the realm directory of the id does not exist or is not a directory, and for serve at the root scope or when the directory serve of the parent's realm directory or of the id's is no directory or a link; invalid_argument for a volume that is not at /vol/NAME or whose source is not one, and for a part that is no path of the form or no directory in its volume, and for more than %[3]d volumes with a part; unavailable when a volume of volumes is not on the host; internal when podman's volumes cannot be listed; not_found when the caller is not live: its own task is not starting or running, or a task above it is not, or it is a realm with no task that is being removed, and also while a Stop or a Remove of it or of a realm above it is in progress; already_exists when a task or a realm with the id exists anywhere on the host, also a task that has ended and that no one has removed, and when the output of an earlier task with the id is not yet removed. A part that is no directory of its volume when the start opens it fails the task at its start with status 3 and one line in its log that names /vol/NAME.", MaxDepth, MinProcesses, MaxParts),
 					Examples: []service.Example{{
 						Input:  `{"id":"p07dq4ze","image":"localhost/client:dev","args":["sh","-c","sleep 300"],"env":{"MODE":"demo"},"label":"sleep-c"}`,
 						Output: `{"id":"p07dq4ze"}`,
@@ -498,7 +504,7 @@ func (r *Runner) Services() []service.Service {
 				},
 				{
 					Name:        "StartForeground",
-					Description: fmt.Sprintf("Starts a task as Start does, and answers with frames of the task's standard output and standard error as the task writes them, while the body gives the task's standard input. Its body and its answer overlap, and the Linker alone calls it. The body is one JSON object on its first line, the input of Start, up to the first newline or the end of the body: {\"id\":\"p07dq4ze\",\"image\":\"localhost/client:dev\",\"args\":[\"tar\",\"c\",\"/vol/src\"]}. Each byte of the body after that line is sent to the task's standard input, with no bound, and the end of the body is the end of the input. A body that breaks cuts the answer. The task is the same as one that Start starts, with the same checks, and differs in its three standard streams, which are pipes. The answer is not JSON: on success it has status 200 and Content-Type application/octet-stream, no Content-Length, and it begins at once, before the task prints. Its body is frames. A frame is one byte for the kind, four bytes for the length of the payload with the high byte first, and the payload, at most 1048576 bytes. The kinds are 0, alive, with no payload; 1, output, the bytes that the task wrote to standard output; and 2, log, the bytes that the task wrote to standard error. The bytes of each kind are in the order that the task wrote them, and all frames have one order. The Runner writes an alive frame when it wrote no frame for one minute. The answer ends in order when the task has ended and every byte that it wrote is sent, with an empty output frame and an empty log frame, and no status: the caller reads the task's state with Get. The Runner keeps the output as for Start, so Get and List show output_kept and output_dropped for it. The log also goes to the journal, as for Start: the Runner writes each part to the task's logger before it sends the part's frame. A caller that goes away ends the answer and closes the pipes, so the task's next write fails; the Runner stops the task when the answer ends before the task does, unless the Runner is closing or the task closed its standard output and its standard error. The answer is cut, with no last chunk, when the Runner stops or restarts, when it cannot send a byte, and when the body breaks. Errors, each a JSON object with a code and a message, and only before the answer begins: the errors of Start, and invalid_argument when the first line is not that object. Start's limits apply: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d.", MaxDepth, MinProcesses),
+					Description: fmt.Sprintf("Starts a task as Start does, and answers with frames of the task's standard output and standard error as the task writes them, while the body gives the task's standard input. Its body and its answer overlap, and the Linker alone calls it. The body is one JSON object on its first line, the input of Start, up to the first newline or the end of the body: {\"id\":\"p07dq4ze\",\"image\":\"localhost/client:dev\",\"args\":[\"tar\",\"c\",\"/vol/src\"]}. Each byte of the body after that line is sent to the task's standard input, with no bound, and the end of the body is the end of the input. A body that breaks cuts the answer. The task is the same as one that Start starts, with the same checks, and differs in its three standard streams, which are pipes. The answer is not JSON: on success it has status 200 and Content-Type application/octet-stream, no Content-Length, and it begins at once, before the task prints. Its body is frames. A frame is one byte for the kind, four bytes for the length of the payload with the high byte first, and the payload, at most 1048576 bytes. The kinds are 0, alive, with no payload; 1, output, the bytes that the task wrote to standard output; and 2, log, the bytes that the task wrote to standard error. The bytes of each kind are in the order that the task wrote them, and all frames have one order. The Runner writes an alive frame when it wrote no frame for one minute. The answer ends in order when the task has ended and every byte that it wrote is sent, with an empty output frame and an empty log frame, and no status: the caller reads the task's state with Get. The Runner keeps the output as for Start, so Get and List show output_kept and output_dropped for it. The log also goes to the journal, as for Start: the Runner writes each part to the task's logger before it sends the part's frame. A caller that goes away ends the answer and closes the pipes, so the task's next write fails; the Runner stops the task when the answer ends before the task does, unless the Runner is closing or the task closed its standard output and its standard error. The answer is cut, with no last chunk, when the Runner stops or restarts, when it cannot send a byte, and when the body breaks. Errors, each a JSON object with a code and a message, and only before the answer begins: the errors of Start, and invalid_argument when the first line is not that object or when it has serve. Start's limits apply: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d.", MaxDepth, MinProcesses),
 					Call:        service.Duplex(http.HandlerFunc(r.startForeground)),
 				},
 				{
@@ -1065,7 +1071,11 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 	if scope.IsRoot() {
 		in.MemoryMax = MemoryLimit(in.MemoryMax)
 	}
-	argv, err := r.podmanArgs(in)
+	parent := scope.Last()
+	if in.Serve && parent == "" {
+		return startOutput{}, nil, nil, service.Errorf(service.InvalidArgument, "serve needs a parent realm, and the caller is the root")
+	}
+	argv, err := r.podmanArgs(in, parent)
 	if err != nil {
 		return startOutput{}, nil, nil, err
 	}
@@ -1092,6 +1102,13 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 	// give the task another host path.
 	if info, err := os.Lstat(r.realmDir(in.ID)); err != nil || !info.IsDir() {
 		return startOutput{}, nil, nil, service.Errorf(service.InvalidArgument, "the realm directory of %s does not exist or is not a directory", in.ID)
+	}
+	if in.Serve {
+		for _, id := range []string{parent, in.ID} {
+			if err := r.checkServeDir(id); err != nil {
+				return startOutput{}, nil, nil, err
+			}
+		}
 	}
 	// No unit has the id. The task's unit appends to its new file.
 	o := r.outputs()
@@ -1669,7 +1686,8 @@ func ValidRealms(dir string) bool {
 	return filepath.IsAbs(dir) && filepath.Clean(dir) == dir && !strings.ContainsAny(dir, ":,")
 }
 
-// podmanArgs builds the argument list for one task.
+// podmanArgs builds the argument list for one task. The parent is the id of
+// the realm above it, which serve needs.
 //
 // Each value from the caller sits inside one argument of the form
 // --option=value, or after "--". podman can then read no value as an option of
@@ -1678,7 +1696,7 @@ func ValidRealms(dir string) bool {
 // is the Runner's own path, which the command sealab runner checks with
 // ValidRealms, and an id, which checkStart has checked: neither has a colon or
 // a comma.
-func (r *Runner) podmanArgs(in StartInput) ([]string, error) {
+func (r *Runner) podmanArgs(in StartInput, parent string) ([]string, error) {
 	invalid := func(format string, args ...any) ([]string, error) {
 		return nil, service.Errorf(service.InvalidArgument, format, args...)
 	}
@@ -1761,8 +1779,33 @@ func (r *Runner) podmanArgs(in StartInput) ([]string, error) {
 		argv = append(argv, fmt.Sprintf("--cpus=%d", in.CPUMax/1000)+decimalFraction(in.CPUMax%1000))
 	}
 	argv = append(argv, "--volume="+r.realmDir(in.ID)+":"+realmMount+":ro")
+	if in.Serve {
+		argv = append(argv, "--volume="+filepath.Join(r.realmDir(parent), serveDir)+":"+serveMount+":rw")
+	}
 	argv = append(argv, "--", in.Image)
 	return append(argv, in.Args...), nil
+}
+
+// serveDir is the name of the directory that a daemon's task binds sockets in,
+// inside a realm directory.
+const serveDir = "serve"
+
+// checkServeDir answers invalid_argument unless serve is a directory, and no
+// link, in the realm directory of id. It opens each step with O_NOFOLLOW, so
+// that a link in place of the realm directory or of serve leads nowhere.
+func (r *Runner) checkServeDir(id string) error {
+	refuse := service.Errorf(service.InvalidArgument, "the directory %s of the realm directory of %s does not exist or is not a directory", serveDir, id)
+	realm, err := unix.Open(r.realmDir(id), unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return refuse
+	}
+	defer unix.Close(realm)
+	serve, err := unix.Openat(realm, serveDir, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return refuse
+	}
+	unix.Close(serve)
+	return nil
 }
 
 // decimalFraction writes thousandths as the fraction of a decimal with no
