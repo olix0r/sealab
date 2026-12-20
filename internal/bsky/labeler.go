@@ -124,7 +124,7 @@ func (a *actor) labeler(ctx context.Context, in labelerInput) (out createdAnswer
 	if err != nil {
 		return out, err
 	}
-	old, cid, err := a.currentLabeler(ctx, did)
+	old, cid, err := a.currentRecord(ctx, did, labelerCollection, labelerKey)
 	if err != nil {
 		return out, err
 	}
@@ -157,13 +157,13 @@ func (a *actor) labeler(ctx context.Context, in labelerInput) (out createdAnswer
 	return createdOf(ctx, status, ans)
 }
 
-// currentLabeler reads the record of the labeler. It returns the members of
-// the record and its cid, or nil members when the server says that the record
-// does not exist. Belief: the server answers a missing record with status 400
+// currentRecord reads one record of the account's repository. It returns the
+// members of the record and its cid, or nil members when the server says that
+// the record does not exist. Belief: the server answers a missing record with status 400
 // and the member error equal to RecordNotFound. Nobody checked this against a
 // real server.
-func (a *actor) currentLabeler(ctx context.Context, did string) (map[string]json.RawMessage, string, error) {
-	q := url.Values{"repo": {did}, "collection": {labelerCollection}, "rkey": {labelerKey}}
+func (a *actor) currentRecord(ctx context.Context, did, collection, key string) (map[string]json.RawMessage, string, error) {
+	q := url.Values{"repo": {did}, "collection": {collection}, "rkey": {key}}
 	status, ans, err := a.c.Session.Call(ctx, http.MethodGet, "com.atproto.repo.getRecord", q, nil)
 	if err != nil {
 		return nil, "", err

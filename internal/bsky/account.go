@@ -7,8 +7,8 @@ import (
 )
 
 // AccountProtocol is what the account service speaks: the endpoints Account,
-// Notifications, Feed, Like, Reply, Post, Follow and Labeler, with the bodies, answers and errors that
-// their descriptions state.
+// Notifications, Feed, Like, Reply, Post, Follow, Labeler and StarterPack, with
+// the bodies, answers and errors that their descriptions state.
 const AccountProtocol = "sealab.olix0r.net/bluesky/account/v1"
 
 // AccountConfig is the configuration of an account service.
@@ -18,10 +18,11 @@ type AccountConfig struct {
 	// Network is the network of the account. The zero value is Bluesky.
 	Network Network
 	// Session is the account's session. Account, Notifications and Feed answer
-	// unavailable when it is nil, and Like, Reply, Post, Follow and Labeler need it.
+	// unavailable when it is nil, and Like, Reply, Post, Follow, Labeler
+	// and StarterPack need it.
 	Session *Session
-	// Log receives one line for each call of Like, Reply, Post, Follow or Labeler that reaches an
-	// endpoint.
+	// Log receives one line for each call of Like, Reply, Post, Follow, Labeler or
+	// StarterPack that reaches an endpoint.
 	Log *slog.Logger
 	// MaxLikesPerHour and MaxRepliesPerHour bound the calls of Like and of
 	// Reply in an hour. A bound of 0 refuses each call.
@@ -36,6 +37,10 @@ type AccountConfig struct {
 	// MaxLabelerPerHour bounds the calls of Labeler in an hour, as the other
 	// bounds do.
 	MaxLabelerPerHour int
+	// MaxPackRecordsPerHour bounds the records that StarterPack writes in an
+	// hour, and not its calls: one call can write hundreds. So the zero value
+	// makes a service that keeps no starter pack.
+	MaxPackRecordsPerHour int
 }
 
 // NewAccount returns the account service.
@@ -49,7 +54,7 @@ func newAccount(c AccountConfig) (service.Service, *actor) {
 	a := &actor{c: c}
 	labeler := ""
 	if c.Network.full {
-		labeler = " Follow follows an account, with a key as the others take it. Labeler sets the policies of the labeler record of the account and keeps the record's other members."
+		labeler = " Follow follows an account, with a key as the others take it. Labeler sets the policies of the labeler record of the account and keeps the record's other members. StarterPack makes a starter pack of the account hold the name, the description and the members that the caller gives."
 	}
 	return service.Service{
 		Name:        c.Name,

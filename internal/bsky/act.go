@@ -129,10 +129,15 @@ type actor struct {
 	posts    []time.Time
 	follows  []time.Time
 	labelers []time.Time
+	packs    []time.Time // one time for each record
+
+	// packMu makes one call of StarterPack at a time: two calls that both read
+	// a pack before either writes would both write the same member.
+	packMu sync.Mutex
 }
 
-// endpoints returns the endpoints Like, Reply, Post and, for Bluesky, Follow
-// and Labeler.
+// endpoints returns the endpoints Like, Reply, Post and, for Bluesky, Follow,
+// Labeler and StarterPack.
 func (a *actor) endpoints() []service.Endpoint {
 	const failures = " Errors: invalid_argument for a body that does not fit the input, for a value of the form above that it does not have, or when the server refuses the record with status 400; unavailable when the service's bound in an hour is reached, when the session has no sign-in, because the key file cannot serve or the server refuses the sign-in, when the server answers with a status other than 200 and 400, or when it refuses the connection or does not answer within 30 seconds; internal when an answer of status 200 is above 1 MiB, is not one JSON object, or has no uri or no cid."
 	const actFailures = " Errors: invalid_argument for a body that does not fit the input, for a value of the form above that it does not have, or when the server refuses the record with status 400 and the key names no record; already_exists when the key names another record; unavailable when the service's bound in an hour is reached, when the session has no sign-in, because the key file cannot serve or the server refuses the sign-in, or when the server refuses the connection, and nothing was sent; and, with key, when the read of the record of the key gets no answer or a status other than 200 and 400, and the caller may then send the same key again; unknown when the record may exist: the server does not answer within 30 seconds or not in full, or answers with a status other than 200 and 400, and the caller then sends the same key again; internal when an answer of status 200 is above 1 MiB, is not one JSON object, or has no uri or no cid, or when the answer of the read of the key has no uri, no cid or no value."
@@ -165,6 +170,10 @@ func (a *actor) endpoints() []service.Endpoint {
 			Name:        "Labeler",
 			Description: "Sets the policies of the labeler in the record app.bsky.labeler.service with the key self, in the account's repository. The body holds policies, with labelValues and labelValueDefinitions. Each label value must match ^[a-z]([a-z-]{0,62}[a-z])?$ and appear once; each definition has an identifier that is one of labelValues and appears once, a severity (inform, alert or none), blurs (content, media or none), defaultSetting (ignore, warn or hide), adultOnly, and at least one locale with a lang that is not empty, a name of at most 64 bytes and a description of at most 10000 bytes. The service reads the current record, keeps each member other than policies as it is, and writes the record with the new policies and the cid of the old record as swapRecord; when the record does not exist, it writes a new one with createdAt." + answer + " The service refuses the call when it has made the bound of labeler writes in the last hour, and it counts each call that may send a record, whatever its end." + failures,
 			Call:        service.Typed(a.labeler),
+		}, service.Endpoint{
+			Name:        "StarterPack",
+			Description: "Makes one starter pack of the account hold what the body says: its name, its description and all its members. The pack has the records " + packCollection + " and " + packListCollection + ", both with the key of the body, and one record " + packItemCollection + " for each member. The key is 13 characters of base32 in lower case, the name has from 1 to 50 characters and at most 64 bytes, the description has at most 300, and members has from 1 to 500 DIDs, none twice, each did:plc: and 24 characters of base32 in lower case, or did:web:HOST. The service reads what the account's repository holds and writes the difference alone: it makes the pack when the key names none, and it takes out each member that is not in the body. It keeps the other members of the two records, such as the feeds. So a second call with the same body writes nothing, and after any failure the caller sends the same call again. With dry, the service writes nothing. The answer holds the uri of the pack, whether it existed, and the DIDs that the call added and removed, or with dry would add and remove. The service refuses the call when the records that it must write would pass its bound of starter pack records in the last hour, which is 0 unless the operator sets it, and with the bound 0 it refuses each call. Errors: invalid_argument for a body that does not fit the input, or when the server refuses the records with status 400; already_exists, with nothing written, when the key names a list that is not the list of a starter pack, or a starter pack of another list; unavailable when the bound is reached, when the session has no sign-in, when the server refuses the connection, or when a read gets no answer or a status other than 200 and 400; unknown when some of the records may exist; internal when the answer of a read is not in its form.",
+			Call:        service.Typed(a.starterPack),
 		})
 	}
 	return out
@@ -329,6 +338,11 @@ func checkText(s string) error {
 // from the check to the count, so that two calls cannot both pass the last
 // place.
 func (a *actor) admit(ctx context.Context, times *[]time.Time, bound int, one, many string) error {
+	return a.admitN(ctx, times, bound, 1, one, many)
+}
+
+// admitN counts count acts against a bound, or refuses them all.
+func (a *actor) admitN(ctx context.Context, times *[]time.Time, bound, count int, one, many string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()
@@ -339,7 +353,7 @@ func (a *actor) admit(ctx context.Context, times *[]time.Time, bound int, one, m
 		}
 	}
 	*times = kept
-	if len(kept) >= bound {
+	if len(kept)+count > bound {
 		n := fmt.Sprintf("%d %s", bound, many)
 		if bound == 1 {
 			n = "1 " + one
@@ -347,7 +361,9 @@ func (a *actor) admit(ctx context.Context, times *[]time.Time, bound int, one, m
 		stateErrorType(ctx, errBound)
 		return service.Errorf(service.Unavailable, "the service's bound of %s in an hour is reached", n)
 	}
-	*times = append(*times, now)
+	for range count {
+		*times = append(*times, now)
+	}
 	return nil
 }
 

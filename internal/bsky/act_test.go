@@ -69,7 +69,7 @@ func TestTheActsAreEndpointsOfTheAccountService(t *testing.T) {
 	for _, e := range d.Endpoints {
 		names = append(names, e.Name)
 	}
-	if strings.Join(names, " ") != "Account Notifications Feed Like Reply Post Follow Labeler" {
+	if strings.Join(names, " ") != "Account Notifications Feed Like Reply Post Follow Labeler StarterPack" {
 		t.Errorf("the endpoints are %v", names)
 	}
 	if n := len(p.requests()); n != 0 {
