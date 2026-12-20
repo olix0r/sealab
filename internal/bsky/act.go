@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -61,8 +62,10 @@ type replyInput struct {
 }
 
 type postInput struct {
-	Text string  `json:"text" jsonschema:"The text of the post: valid UTF-8 without U+FFFD, from 1 to 3000 bytes."`
-	Key  *string `json:"key,omitempty" jsonschema:"The record key, 13 characters of base32 in lower case. The caller picks it and sends the same key on each try of one act: when the record of the key exists and is the same act, the call succeeds with that record. Absent: the server picks the key, and a second call makes a second record."`
+	Text  string   `json:"text" jsonschema:"The text of the post: valid UTF-8 without U+FFFD, from 1 to 3000 bytes."`
+	Links []string `json:"links,omitempty" jsonschema:"The parts of the text that are links. Each is an https URL in printable ASCII, with a host and no user name, that stands in the text exactly once, and no two overlap. Bluesky only."`
+	Pack  *string  `json:"pack,omitempty" jsonschema:"The key of a starter pack of the account, which the post shows as a card. Bluesky only."`
+	Key   *string  `json:"key,omitempty" jsonschema:"The record key, 13 characters of base32 in lower case. The caller picks it and sends the same key on each try of one act: when the record of the key exists and is the same act, the call succeeds with that record. Absent: the server picks the key, and a second call makes a second record."`
 }
 
 type followInput struct {
@@ -76,7 +79,7 @@ type createdAnswer struct {
 }
 
 // The records that the service writes. They have fixed fields, so that no
-// member of a call reaches the request except uri, cid and text.
+// member of a call reaches the request except uri, cid, text and links.
 type refRecord struct {
 	URI string `json:"uri"`
 	CID string `json:"cid"`
@@ -101,9 +104,11 @@ type replyRecord struct {
 }
 
 type threadRecord struct {
-	Type      string `json:"$type"`
-	Text      string `json:"text"`
-	CreatedAt string `json:"createdAt"`
+	Type      string     `json:"$type"`
+	Text      string     `json:"text"`
+	Facets    []facet    `json:"facets,omitempty"`
+	Embed     *packEmbed `json:"embed,omitempty"`
+	CreatedAt string     `json:"createdAt"`
 }
 
 type followRecord struct {
@@ -141,7 +146,7 @@ type actor struct {
 func (a *actor) endpoints() []service.Endpoint {
 	const failures = " Errors: invalid_argument for a body that does not fit the input, for a value of the form above that it does not have, or when the server refuses the record with status 400; unavailable when the service's bound in an hour is reached, when the session has no sign-in, because the key file cannot serve or the server refuses the sign-in, when the server answers with a status other than 200 and 400, or when it refuses the connection or does not answer within 30 seconds; internal when an answer of status 200 is above 1 MiB, is not one JSON object, or has no uri or no cid."
 	const actFailures = " Errors: invalid_argument for a body that does not fit the input, for a value of the form above that it does not have, or when the server refuses the record with status 400 and the key names no record; already_exists when the key names another record; unavailable when the service's bound in an hour is reached, when the session has no sign-in, because the key file cannot serve or the server refuses the sign-in, or when the server refuses the connection, and nothing was sent; and, with key, when the read of the record of the key gets no answer or a status other than 200 and 400, and the caller may then send the same key again; unknown when the record may exist: the server does not answer within 30 seconds or not in full, or answers with a status other than 200 and 400, and the caller then sends the same key again; internal when an answer of status 200 is above 1 MiB, is not one JSON object, or has no uri or no cid, or when the answer of the read of the key has no uri, no cid or no value."
-	const key = " With the member key, the service sends the key as the rkey of the record. When the server refuses the record with status 400, the service reads the record of the key: when it is the same act (for Like the same uri and cid, for Reply the same text, root and parent, for Post the same text and no reply, for Follow the same account), the call succeeds with the uri and the cid of that record, and createdAt is not compared."
+	const key = " With the member key, the service sends the key as the rkey of the record. When the server refuses the record with status 400, the service reads the record of the key: when it is the same act (for Like the same uri and cid, for Reply the same text, root and parent, for Post the same text, links and pack and no reply, for Follow the same account), the call succeeds with the uri and the cid of that record, and createdAt is not compared."
 	const answer = " The answer holds the uri and the cid of the new record, and nothing else of the server's answer."
 	like, post := a.c.Network.id("feed.like"), a.c.Network.id("feed.post")
 	out := []service.Endpoint{
@@ -157,7 +162,7 @@ func (a *actor) endpoints() []service.Endpoint {
 		},
 		{
 			Name:        "Post",
-			Description: "Writes one post that answers no other, with the record " + post + ", which holds the text, and no reply, facet, embed, label or language. The text must be valid UTF-8 without U+FFFD, from 1 to 3000 bytes." + key + answer + " The service refuses the call when it has made the bound of posts in the last hour, which is 0 unless the operator sets it, and it counts each call that may send a record, whatever its end." + actFailures,
+			Description: "Writes one post that answers no other, with the record " + post + ", which holds the text, a facet for each link of the member links, a card of the starter pack of the member pack, and no reply, label or language. The text must be valid UTF-8 without U+FFFD, from 1 to 3000 bytes. The service finds each link in the text and computes its offsets. With pack, it first reads the pack: not_found when the account has none with that key, and the error of the read when the read fails, which is never unknown, because no post was sent." + key + answer + " The service refuses the call when it has made the bound of posts in the last hour, which is 0 unless the operator sets it, and it counts each call that may send a record, whatever its end." + actFailures,
 			Call:        service.Typed(a.post),
 		},
 	}
@@ -245,6 +250,16 @@ func (a *actor) post(ctx context.Context, in postInput) (out createdAnswer, err 
 	if err := checkText(in.Text); err != nil {
 		return out, err
 	}
+	if (len(in.Links) > 0 || in.Pack != nil) && !a.c.Network.full {
+		return out, service.Errorf(service.InvalidArgument, "the service knows no links and no pack of %s", a.c.Network.name)
+	}
+	facets, err := linkFacets(in.Text, in.Links)
+	if err != nil {
+		return out, err
+	}
+	if in.Pack != nil && !keyForm.MatchString(*in.Pack) {
+		return out, service.Errorf(service.InvalidArgument, "pack is %q, and it must be 13 characters of base32 in lower case", *in.Pack)
+	}
 	key, err := checkKey(in.Key)
 	if err != nil {
 		return out, err
@@ -252,15 +267,19 @@ func (a *actor) post(ctx context.Context, in postInput) (out createdAnswer, err 
 	if err := a.admit(ctx, &a.posts, a.c.MaxPostsPerHour, "post", "posts"); err != nil {
 		return out, err
 	}
+	embed, err := a.packEmbed(ctx, in.Pack)
+	if err != nil {
+		return out, err
+	}
 	collection := a.c.Network.id("feed.post")
 	out, found, err = a.create(ctx, collection, key, func(now string) any {
-		return threadRecord{Type: collection, Text: in.Text, CreatedAt: now}
+		return threadRecord{Type: collection, Text: in.Text, Facets: facets, Embed: embed, CreatedAt: now}
 	}, func(raw []byte) bool {
 		var r struct {
-			Text  string          `json:"text"`
+			threadRecord
 			Reply json.RawMessage `json:"reply"`
 		}
-		return json.Unmarshal(raw, &r) == nil && r.Text == in.Text && r.Reply == nil
+		return json.Unmarshal(raw, &r) == nil && r.Text == in.Text && r.Reply == nil && slices.EqualFunc(r.Facets, facets, facet.equal) && r.Embed.same(embed)
 	})
 	return out, err
 }

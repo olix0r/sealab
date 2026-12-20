@@ -281,7 +281,7 @@ Two points are beliefs that nobody checked against a real server:
 | --- | --- | --- |
 | `Like` | `uri`, `cid`; `key` (optional) | `app.bsky.feed.like` with `subject` (`uri`, `cid`) and `createdAt` |
 | `Reply` | `root` and `parent`, each with `uri` and `cid`; `text`; `key` (optional) | `app.bsky.feed.post` with `text`, `reply` (`root` and `parent`) and `createdAt`; no facet, embed, label or language |
-| `Post` | `text`; `key` (optional) | `app.bsky.feed.post` with `text` and `createdAt`; no reply, facet, embed, label or language |
+| `Post` | `text`; `links`, `pack` and `key` (optional) | `app.bsky.feed.post` with `text` and `createdAt`, `facets` for `links` and `embed` for `pack`; no reply, label or language |
 | `Follow` | `did`; `key` (optional) | `app.bsky.graph.follow` with `subject` (the `did`) and `createdAt` |
 
 The service builds each record from Go structs with fixed fields.
@@ -296,13 +296,29 @@ A `text` is valid UTF-8 without U+FFFD, from 1 to 3,000 bytes.
 The service counts no graphemes.
 Anything else is `invalid_argument` with a message that names the member, and the service sends nothing.
 
+`links` of `Post` is a list of the parts of `text` that are links.
+Each is an `https` URL in printable ASCII, with a host and no user name, and it stands in `text` exactly once.
+No two overlap.
+The service finds each one and writes its facet `app.bsky.richtext.facet#link`, with the offsets in bytes of UTF-8, so the caller counts nothing.
+The URL of a facet is always the text that it marks, so a reader sees where a link goes.
+A URL in `text` that `links` does not name is plain text.
+
+`pack` of `Post` is the key of a starter pack of the account, as `StarterPack` takes it.
+The post then has the embed `app.bsky.embed.record` with the `uri` and the `cid` of the pack, which the app shows as a card.
+After the bound, and before `createRecord`, the service reads the pack with `getRecord` for its `cid`.
+When the account has no such pack, the call is `not_found`, and when the read fails, the call has the error of the read, which is `unavailable` when the server does not answer.
+No post was sent in either case, the error is never `unknown`, and the call counts.
+The read comes first on each try, so a try with the same `key` finds its post only while the pack exists.
+
+A service for Delvetown refuses `links` and `pack` with `invalid_argument`.
+
 The answer of status 200 is `{"uri": …, "cid": …}` of the new record, and nothing else of the server's answer.
 
 A caller that sends a call again after a lost answer may make two records.
 The member `key` makes a retry safe.
 The caller picks a key of the form `tid`, which is 13 characters of base32 in lower case (`tidForm` in `act.go`, the form of the key of a post in `postForm`), stores it, and sends the same key on each try of one act.
 With `key`, the `createRecord` carries `rkey` equal to the key.
-Without `key`, the server picks the key, and the service never reads a record.
+Without `key`, the server picks the key, and the service never reads the record of the act.
 A `key` that does not match the form, also an empty one, is `invalid_argument`, and the service sends nothing and counts nothing.
 
 When a call with `key` gets status 400 from `createRecord`, the service sends one `GET` of `ORIGIN/xrpc/com.atproto.repo.getRecord` with `repo` (the `did` of the session), the act's collection and `rkey` equal to the key.
@@ -310,7 +326,7 @@ The service compares the record with the act, and it does not compare `createdAt
 
 - For `Like`, the same act is the same `subject.uri` and `subject.cid`.
 - For `Reply`, the same act is the same `text`, `reply.root` and `reply.parent`.
-- For `Post`, the same act is the same `text` and no `reply`.
+- For `Post`, the same act is the same `text`, the same links, the same pack and no `reply`. The `cid` of the pack does not count, because it changes with the pack.
 - For `Follow`, the same act is the same `subject`.
 - When the record exists and is the same act, the call succeeds with the `uri` and the `cid` of that record, and the line `act` has `existing=true`.
   A record that the server made before it lost its answer is the case of this rule, and a second call makes no second record.
@@ -324,6 +340,7 @@ The fact `upstream.status_code` of such a call is 400, the status of `createReco
 The errors:
 
 - `invalid_argument` for a body or a value that does not fit, and when the server answers with status 400 and the key, if any, names no record, with the `error` and the `message` of the server quoted;
+- `not_found` when the `pack` of a `Post` names no starter pack of the account;
 - `already_exists` when the `key` names another record;
 - `unavailable` when nothing was sent: the bound of the act is reached, the session has no sign-in, or the server refuses the connection; and when the read of the key by `getRecord` gets no answer or another status than 200 and 400;
 - `unknown` when the record may exist: the server does not answer within 30 seconds after the connection is made, or does not answer in full, or answers with another status than 200 and 400;
