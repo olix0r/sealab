@@ -144,7 +144,8 @@ func (m *Realm) describeAll(ctx, logCtx context.Context, fetches *sync.WaitGroup
 	targets := make([]string, len(names))
 	for i, name := range names {
 		target, held := m.target(name)
-		if !held {
+		// A name that leads to a token has no service of the host to ask.
+		if !held || isToken(target) {
 			continue
 		}
 		targets[i] = target
@@ -180,8 +181,10 @@ func (m *Realm) target(name string) (string, bool) {
 }
 
 // protocols returns the protocol of the entry of GET / of each name, in
-// order, or "" for an entry with none. It holds one of the realm's places, as
-// GET / does.
+// order, or "" for an entry with none. A name that is empty, as the name that
+// leads to no service of the host is in Show, and a name that leads to a token
+// are not asked for and have none. It holds one of the realm's places, as GET /
+// does.
 func (m *Realm) protocols(parent context.Context, names []string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(parent, m.describeTimeout)
 	defer cancel()
@@ -191,12 +194,20 @@ func (m *Realm) protocols(parent context.Context, names []string) ([]string, err
 	}
 	defer m.free(&fetches)
 	out := make([]string, len(names))
-	for i, d := range m.describeAll(ctx, parent, &fetches, names) {
+	var asked []string
+	var at []int
+	for i, name := range names {
+		if target, held := m.target(name); name != "" && !(held && isToken(target)) {
+			asked = append(asked, name)
+			at = append(at, i)
+		}
+	}
+	for j, d := range m.describeAll(ctx, parent, &fetches, asked) {
 		var e struct {
 			Protocol string `json:"protocol"`
 		}
 		json.Unmarshal(d.entry, &e)
-		out[i] = e.Protocol
+		out[at[j]] = e.Protocol
 	}
 	return out, nil
 }

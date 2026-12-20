@@ -163,6 +163,8 @@ Each service name on the left is bound to the service name of the source on the 
 A realm holds at most 67 service names: the 64 services that a listing of the host's directory reads and the system's three.
 A `bind` that gives more service names than the bound is refused with `invalid_argument` before the checks below.
 A `Bind` without `exact` counts the service names that the realm holds with the new ones after the checks below.
+The names that the maker bound, the realm's inward names and the names that its daemons serve count together toward the bound, at a `Bind` and at a restore.
+A realm whose record holds more is held.
 
 The Linker checks the service names in this order, and the first check that fails gives the answer:
 
@@ -181,12 +183,21 @@ An earlier Linker holds a realm that binds a name of the system's that it does n
 For a realm whose source is the root, the restore does not check the service names on the right: the root holds what the host's directory holds at each call, so a service name whose service is gone restores, and answers `unavailable` until a program serves again under that service name (`docs/reference/services.md`, "What the Linker finds").
 A service name of the host is looked up at each call, so a service name whose service the operator stops or removes answers `unavailable`, and reaches the service again when a program serves again under the same service name.
 
+A realm holds two other kinds of service name, which its maker did not bind: an inward name, and a name that one of its daemons serves.
+A realm's record holds an inward name as `REALM/NAME`: a realm directly below it, by its name, and a name that a daemon of that realm serves.
+A daemon's record holds the names that it serves, and each belongs to the realm that the daemon is in.
+A maker lends such a name to a realm below with `bind`, as it lends any name that it holds.
+A name of either kind leads to no service of the host.
+A call of it answers `unavailable`, with no connection made.
+In `Show` it has no `to` and no `protocol`, and `GET /` lists it with no description.
+No answer, description, span or log line names what it leads to.
+
 No realm reaches a service of the Runner: no realm holds one, so no maker can bind one, and the check of rule 3 refuses each on the left.
 
 The answers of `New`, `List`, `Show` and `Bind` of `sealab.realm` give the services that a realm holds in the member `services`, sorted by service name.
 `List` gives it for each realm of its member `realms`.
 Each entry has the member `name`, the service name that the realm uses.
-In an answer about a realm that the caller made, it has the member `to`, the caller's service name that `name` leads to.
+In an answer about a realm that the caller made, it has the member `to`, the caller's service name that `name` leads to, when `name` leads to a service of the host.
 In each answer but `List`, it has the member `protocol` when the service states one that the Linker can read now.
 
 ## A realm's images
@@ -336,6 +347,10 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   The record of a realm below holds the service names, the words of images and the volume names of its source, and is not written.
   A realm below that New is making follows as a realm that has entered does.
   A New whose realm above changed after New read it, and before the new realm began, is refused with `unavailable`, and makes nothing.
+- A `Bind` never replaces an inward name or a name that a daemon of the realm serves, with `exact` or without.
+  A name on its left that is one of them gets `already_exists`, and nothing changes.
+- A `Bind` with `exact` drops an inward name only when no daemon of the realm below serves its target now and no realm directly below holds the name.
+  Otherwise the inward name stays, so an `exact` that changes only a limit keeps each inward name that a realm below holds.
 - A call that changes a limit sets it on the realm's slice, through the Runner's `Limit`, before the Linker writes the record. The Linker then checks the change again, from the record as it is then.
   When the Runner refuses, when the second check refuses or finds other limits, or when the record cannot be written, the Linker sets the limits of the record on the slice again, and answers the Runner's error, the refusal, `unavailable` when the second check finds other limits, or `internal`.
   When it cannot set them again, the slice holds the new limits and the record the old ones, and the log says so.

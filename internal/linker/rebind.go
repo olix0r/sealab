@@ -77,7 +77,7 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 		in.MemoryMax == 0 && in.ProcessesMax == 0 && in.CPUMax == 0 && !in.Exact {
 		return realmOutput{}, service.Errorf(service.InvalidArgument, "bind gives no name, image, volume, variable, working directory or limit, and no exact")
 	}
-	if err := in.Bind.checkCount(); err != nil {
+	if err := in.Bind.checkCount(0); err != nil {
 		return realmOutput{}, err
 	}
 	x, err := l.realmNamed(caller, in.Realm)
@@ -179,7 +179,7 @@ func (l *Linker) commitBind(x *child, ch change) error {
 	}
 	// Readers of the record's other fields hold no lock: change only the
 	// fields that a Bind changes.
-	x.rec.Services, x.rec.Images, x.rec.Volumes, x.rec.Env, x.rec.Workdir = ch.rec.Services, ch.rec.Images, ch.rec.Volumes, ch.rec.Env, ch.rec.Workdir
+	x.rec.Services, x.rec.Own, x.rec.Images, x.rec.Volumes, x.rec.Env, x.rec.Workdir = ch.rec.Services, ch.rec.Own, ch.rec.Images, ch.rec.Volumes, ch.rec.Env, ch.rec.Workdir
 	x.rec.MemoryMax, x.rec.ProcessesMax, x.rec.CPUMax = ch.rec.MemoryMax, ch.rec.ProcessesMax, ch.rec.CPUMax
 	for c, h := range ch.held {
 		c.held.p.Store(h)
@@ -192,8 +192,17 @@ func (l *Linker) commitBind(x *child, ch change) error {
 // a refusal. The checks are those of newRealm, on the record that results.
 func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, error) {
 	rec := x.rec
+	served := l.servedIn(x)
+	// A name of the realm that its maker did not bind is not the maker's to
+	// bind, with exact or without.
+	for name := range in.Bind {
+		if _, own := x.rec.Own[name]; own || slices.Contains(served, name) {
+			return change{}, service.Errorf(service.AlreadyExists, "the realm holds the name %s, which is not a name that its maker binds", name)
+		}
+	}
 	switch {
 	case in.Exact:
+		rec.Own = l.keptOwn(x)
 		rec.Services, rec.Images, rec.Volumes, rec.Env, rec.Workdir = maps.Clone(in.Bind), maps.Clone(in.Images), vols, maps.Clone(in.Env), in.Workdir
 		rec.MemoryMax, rec.ProcessesMax, rec.CPUMax = in.MemoryMax, in.ProcessesMax, in.CPUMax
 		if rec.Services == nil {
@@ -243,7 +252,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 			rec.CPUMax = in.CPUMax
 		}
 	}
-	err := rec.Services.checkCount()
+	err := rec.Services.checkCount(len(rec.Own) + len(served))
 	if err == nil {
 		err = checkEnv(rec.Env)
 	}
@@ -289,10 +298,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	if x.parent != nil {
 		owned, sourceID = x.parent.rec.Owned, x.parent.id
 	}
-	bound, err := resolveIn(source, rec.Services)
-	if err == nil {
-		err = checkSystemNames(x.id, bound)
-	}
+	bound, err := realmHeldNames(x.id, rec, served, source)
 	if err != nil {
 		return change{}, service.Errorf(service.Internal, "a name of the realm cannot be resolved")
 	}
@@ -336,7 +342,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 // words of images alone: it holds each name and each word of old, with the same
 // source, and the rest is the same. The volumes compare in any order.
 func addsOnly(old, next record) bool {
-	return subsetOf(old.Services, next.Services) && subsetOf(old.Images, next.Images) &&
+	return subsetOf(old.Services, next.Services) && subsetOf(old.Own, next.Own) && subsetOf(old.Images, next.Images) &&
 		len(old.Volumes) == len(next.Volumes) && !slices.ContainsFunc(old.Volumes, func(v volume) bool { return !slices.Contains(next.Volumes, v) }) &&
 		maps.Equal(old.Env, next.Env) && old.Workdir == next.Workdir &&
 		old.MemoryMax == next.MemoryMax && old.ProcessesMax == next.ProcessesMax && old.CPUMax == next.CPUMax
@@ -350,6 +356,42 @@ func subsetOf[M ~map[string]string](a, b M) bool {
 		}
 	}
 	return true
+}
+
+// servedIn returns the names that the daemons of the realm x serve, sorted.
+// The caller holds l.mu.
+func (l *Linker) servedIn(x *child) []string {
+	var daemons []record
+	for _, d := range l.allLocked() {
+		if d.isDaemon() && d.parent == x && !d.closing {
+			daemons = append(daemons, d.rec)
+		}
+	}
+	return serveNames(daemons)
+}
+
+// keptOwn returns the inward names of x that an exact Bind keeps: a name whose
+// target a daemon of the realm below serves now, and a name that a realm
+// directly below x holds. The caller holds l.mu.
+func (l *Linker) keptOwn(x *child) map[string]string {
+	var kept map[string]string
+	for name, target := range x.rec.Own {
+		part, served, _ := strings.Cut(target, "/")
+		keep := false
+		for _, d := range l.allLocked() {
+			if !d.isRealm() || d.parent != x || d.closing {
+				continue
+			}
+			keep = keep || d.part == part && slices.Contains(l.servedIn(d), served) || slices.Contains(slices.Collect(maps.Values(d.rec.Services)), name)
+		}
+		if keep {
+			if kept == nil {
+				kept = map[string]string{}
+			}
+			kept[name] = target
+		}
+	}
+	return kept
 }
 
 // taskBelow returns a task that runs or starts in the realm x or a realm below
@@ -408,10 +450,7 @@ func (l *Linker) followBelow(x, b *child, ch *change) error {
 		if !ok {
 			continue
 		}
-		bound, err := resolveIn(source, d.rec.Services)
-		if err == nil {
-			err = checkSystemNames(d.id, bound)
-		}
+		bound, err := realmHeldNames(d.id, d.rec, l.servedIn(d), source)
 		var volumes []runner.Volume
 		if err == nil {
 			volumes, err = resolveVolumesIn(source, d.parent.id, d.parent.rec.Owned, d.rec.Volumes)

@@ -75,7 +75,7 @@ func checkRealmRef(ref string) error {
 type nameEntry struct {
 	Name     string `json:"name" jsonschema:"A name that the realm holds, which a task in it calls by that name."`
 	Protocol string `json:"protocol,omitempty" jsonschema:"The protocol of the service that the name leads to, as GET / gives it: what the service states in its description, read now, such as anthropic.com/messages/v1. Absent when its description states none, or cannot be read now."`
-	To       string `json:"to,omitempty" jsonschema:"The caller's own name that this name leads to. Absent in an answer about the caller's realm."`
+	To       string `json:"to,omitempty" jsonschema:"The caller's own name that this name leads to. Absent in an answer about the caller's realm, and for a name that leads to no service of the host."`
 }
 
 // selfInfo says where the caller is: the member realm of GET /, and the head
@@ -149,7 +149,7 @@ type bindInput struct {
 	MemoryMax    uint64            `json:"memory_max,omitempty" jsonschema:"The memory limit to set, in the form of New. When absent or 0, the realm's own stays."`
 	ProcessesMax uint64            `json:"processes_max,omitempty" jsonschema:"The limit on processes and threads to set, in the form of New. When absent or 0, the realm's own stays."`
 	CPUMax       uint64            `json:"cpu_max,omitempty" jsonschema:"The bound on CPU to set, in the form of New. When absent or 0, the realm's own stays."`
-	Exact        bool              `json:"exact,omitempty" jsonschema:"When true, the realm becomes what New would make with the same members, with the defaults of New: what the call does not name goes, and a limit that it does not name is the default of New. The realm's id, name, place, owned volumes, realms below and task records stay. When absent or false, each member sets what it names, and nothing is taken away."`
+	Exact        bool              `json:"exact,omitempty" jsonschema:"When true, the realm becomes what New would make with the same members, with the defaults of New: what the call does not name goes, but for an inward name whose target a daemon of the realm below serves or that a realm directly below holds, and a limit that it does not name is the default of New. The realm's id, name, place, owned volumes, realms below and task records stay. When absent or false, each member sets what it names, and nothing is taken away."`
 }
 
 type realmOutput struct {
@@ -175,7 +175,7 @@ type realmOutput struct {
 type realmEntry struct {
 	ID           string      `json:"id" jsonschema:"The realm's id."`
 	Name         string      `json:"name,omitempty" jsonschema:"The realm's name, as the caller writes it."`
-	Services     []nameEntry `json:"services" jsonschema:"Each service that the realm holds, with the caller's name that it leads to, sorted by name. No protocol: Show gives it."`
+	Services     []nameEntry `json:"services" jsonschema:"Each service that the realm holds, with the caller's name that it leads to when it leads to a service of the host, sorted by name. No protocol: Show gives it."`
 	TasksRunning int         `json:"tasks_running" jsonschema:"The number of its tasks that are starting or running, with the tasks that they ran."`
 	TasksEnded   int         `json:"tasks_ended" jsonschema:"The number of its tasks that ended and that it still holds, with the tasks that they ran."`
 	MemoryBytes  *uint64     `json:"memory_bytes,omitempty" jsonschema:"The resident memory of the processes of the realm now, in bytes: their own pages and the pages of files that they map, without the cache of files. A memory limit counts more: that cache, the files in /tmp and the kernel's own memory. The kernel counts it for the realm with every task and realm below it, together. A call gets it only with usage. Absent when the host gives none, with no error."`
@@ -316,7 +316,7 @@ func (l *Linker) realmService(self *child, realm *Realm) service.Service {
 			},
 			{
 				Name:        "Bind",
-				Description: "Changes a realm that the caller made, and answers as Show does. Once the change is recorded, the call answers with no error, and a protocol or a task that cannot be read then is not in the answer. Bind takes the members of New that say what a realm holds and how its tasks run: bind, images, volumes, env, workdir and the three limits, each in the form of New. Without exact, each member sets what it names: a name, an image word, a volume (by its NAME) and a variable (by its key) are bound to what the call gives, whether the realm held it or not, and a working directory or a limit that the call gives replaces the old one. A call without exact takes nothing away, and a limit cannot be cleared. With exact, the realm becomes what New would make with the same members, with the defaults of New, and what the call does not name goes. Its id, name, place, owned volumes, realms below and task records stay. A call that only adds names and images that the realm does not hold is taken at any time. A task that runs in the realm reaches a new name at its next call, and so does each task that such a task ran. A Bind that adds an image word gives it to each task of the realm. After Bind, the realm may hold at most 16 image words. Any other change is taken only when no task in the realm or in a realm below it runs or starts, and every task that starts after it holds the new realm. A realm below follows: each of its names, images and volumes is resolved again through the realm above. A realm below that is being made follows too. A change that leaves a realm below with a name, an image or a volume that leads nowhere is refused, and nothing changes. A call that changes nothing is no error. Errors: invalid_argument if a member is malformed, if the call gives no member and no exact, if the merged result breaks a limit of New, if the call gives a memory_max above 1 PiB or a cpu_max above 1000000, when a task runs in the realm or below it and the call is no addition of names and images, and when a realm below would lose what it holds; already_exists when the call gives a volume under a name that the realm owns; not_found when the caller made no realm of that name or id, when bind binds a name that the source does not hold, when an image has a source word that the realm above does not hold, and when a volume has a source that the realm above does not hold or own; unavailable when the call changes a limit while another Bind of the realm sets its limits, or when a limit of the realm changed while the call's limits were set, and nothing changed; internal when the change cannot be recorded, and nothing changed.",
+				Description: "Changes a realm that the caller made, and answers as Show does. Once the change is recorded, the call answers with no error, and a protocol or a task that cannot be read then is not in the answer. Bind takes the members of New that say what a realm holds and how its tasks run: bind, images, volumes, env, workdir and the three limits, each in the form of New. Without exact, each member sets what it names: a name, an image word, a volume (by its NAME) and a variable (by its key) are bound to what the call gives, whether the realm held it or not, and a working directory or a limit that the call gives replaces the old one. A call without exact takes nothing away, and a limit cannot be cleared. With exact, the realm becomes what New would make with the same members, with the defaults of New, and what the call does not name goes, but for an inward name whose target a daemon of the realm below serves or that a realm directly below holds. Its id, name, place, owned volumes, realms below and task records stay. A call that only adds names and images that the realm does not hold is taken at any time. A task that runs in the realm reaches a new name at its next call, and so does each task that such a task ran. A Bind that adds an image word gives it to each task of the realm. After Bind, the realm may hold at most 16 image words. Any other change is taken only when no task in the realm or in a realm below it runs or starts, and every task that starts after it holds the new realm. A realm below follows: each of its names, images and volumes is resolved again through the realm above. A realm below that is being made follows too. A change that leaves a realm below with a name, an image or a volume that leads nowhere is refused, and nothing changes. A call that changes nothing is no error. Errors: invalid_argument if a member is malformed, if the call gives no member and no exact, if the merged result breaks a limit of New, if the call gives a memory_max above 1 PiB or a cpu_max above 1000000, when a task runs in the realm or below it and the call is no addition of names and images, and when a realm below would lose what it holds; already_exists when the call gives a volume under a name that the realm owns, or binds a name that the realm holds as an inward name or as a name that one of its daemons serves; not_found when the caller made no realm of that name or id, when bind binds a name that the source does not hold, when an image has a source word that the realm above does not hold, and when a volume has a source that the realm above does not hold or own; unavailable when the call changes a limit while another Bind of the realm sets its limits, or when a limit of the realm changed while the call's limits were set, and nothing changed; internal when the change cannot be recorded, and nothing changed.",
 				Examples: []service.Example{{
 					Input:  `{"realm":"daftpunk","bind":{"search":"team.search"}}`,
 					Output: `{"id":"h2n6c4vr","name":"daftpunk","services":[{"name":"anthropic","protocol":"anthropic.com/messages/v1","to":"team.anthropic"},{"name":"search","to":"team.search"}],"memory_max":2147483648,"processes_max":512,"images":[{"image":"client","source":"localhost/client:dev"},{"image":"tools","source":"localhost/tools:dev"}]}`,
@@ -633,7 +633,7 @@ func (l *Linker) newRealm(ctx context.Context, caller *child, callerRealm *Realm
 	// holds comes next, and its one answer does not depend on the names on
 	// the left. check reads the names alone, so no answer tells a realm of a
 	// name above it.
-	if err := binds.checkCount(); err != nil {
+	if err := binds.checkCount(0); err != nil {
 		return realmOutput{}, err
 	}
 	if err := checkEnv(in.Env); err != nil {
@@ -684,18 +684,15 @@ func (l *Linker) newRealm(ctx context.Context, caller *child, callerRealm *Realm
 		return realmOutput{}, err
 	}
 	src := heldOf(parent)
-	bound, err := resolve(parent, binds)
-	if err != nil {
-		// The source holds each name on the right, so this does not
-		// happen; a realm that it reached would hold nothing that it names.
-		return realmOutput{}, service.Errorf(service.Internal, "a name of the new realm cannot be resolved")
-	}
 	id := l.freeID()
 	path, err := parent.realmPath().Child(id)
 	if err != nil {
 		return realmOutput{}, err
 	}
-	if err := checkSystemNames(id, bound); err != nil {
+	bound, err := realmHeldNames(id, record{Services: binds}, nil, src)
+	if err != nil {
+		// The source holds each name on the right, so a failed resolve does
+		// not happen; a realm that it reached would hold nothing that it names.
 		return realmOutput{}, err
 	}
 	volumes, err := l.resolveVolumes(parent, vols)
@@ -853,13 +850,20 @@ func (l *Linker) describeRealm(ctx context.Context, caller *child, callerRealm *
 // leadsTo returns the names of the realm x, sorted, and for each the name that
 // it leads to among the names of the base b: through each realm above x up to
 // b. A task whose base is b holds b's names, so it reads its own names and
-// none above. The caller holds l.mu.
+// none above. A name that leads to no service of the host, as an inward name
+// and a served name do, leads to the empty name. The caller holds l.mu.
 func leadsTo(x, b *child) (names, tos []string) {
-	names = x.rec.Services.names()
+	names = slices.Clone(x.held.load().names)
 	for _, name := range names {
-		to := x.rec.Services[name]
-		for p := x.parent; p != b && p.isRealm(); p = p.parent {
-			to = p.rec.Services[to]
+		to, ok := x.rec.Services[name]
+		for p := x.parent; ok && p != b && p.isRealm(); p = p.parent {
+			to, ok = p.rec.Services[to]
+		}
+		if ok && b != nil && isToken(b.held.load().bound[to]) {
+			ok = false
+		}
+		if !ok {
+			to = ""
 		}
 		tos = append(tos, to)
 	}

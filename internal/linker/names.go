@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
 
@@ -39,14 +40,17 @@ var errNamesForm = errors.New("bind is a list of names or an object of names")
 // Without the bound, a maker could bind any number of new names to one name
 // of its own, in a body of 1 MiB, and every answer that lists them would grow
 // with them. A Bind counts the names that the realm holds with the new ones.
+// The names that the maker bound, the inward names and the names that the
+// realm's daemons serve count together.
 const maxNames = host.MaxEntries + 3
 
-// checkCount refuses more than maxNames names. It reads the number of names
-// alone, so its answer says nothing of what the maker holds, and it runs
-// before any check that reads each name.
-func (b boundNames) checkCount() error {
-	if len(b) > maxNames {
-		return service.Errorf(service.InvalidArgument, "bind gives %d names, and a realm holds at most %d", len(b), maxNames)
+// checkCount refuses more than maxNames names, b and others together: others
+// is the number of the realm's inward names and served names. It reads the
+// number of names alone, so its answer says nothing of what the maker holds,
+// and it runs before any check that reads each name.
+func (b boundNames) checkCount(others int) error {
+	if n := len(b) + others; n > maxNames {
+		return service.Errorf(service.InvalidArgument, "bind gives %d names, and a realm holds at most %d", n, maxNames)
 	}
 	return nil
 }
@@ -133,7 +137,7 @@ func (b boundNames) spawns() bool {
 // names, or a name of the system's that this Linker does not give, does not
 // restore.
 func (b boundNames) check() error {
-	if err := b.checkCount(); err != nil {
+	if err := b.checkCount(0); err != nil {
 		return err
 	}
 	for _, name := range b.names() {
@@ -174,19 +178,65 @@ func (b boundNames) checkVolumeService() error {
 	return nil
 }
 
-// resolve returns, for each name of b, the name of the host's table that it
-// reaches through source. For a realm whose source is the root, the source's
-// name is the host's own. For any other source, it is a name of the source,
-// which reaches what that name reaches: so a name is resolved once, when its
-// realm is made, a Bind sets it, or a start of the Linker restores it, and a call costs one lookup. A Bind
-// resolves again each realm below. Each source
-// name must be a name that the source holds.
-func resolve(source *child, b boundNames) (map[string]string, error) {
-	return resolveIn(heldOf(source), b)
+// token is what a held name leads to when the realm id holds the name as an
+// inward name or as a name that its daemons serve. It is the Linker's own
+// word and no name of the host: no table has it, and it never leaves the
+// Linker. A call of a name that leads to one answers unavailable.
+func token(id, name string) string { return "@" + id + ":" + name }
+
+// isToken reports whether target is a token.
+func isToken(target string) bool { return strings.HasPrefix(target, "@") }
+
+// serveNames returns the names that the daemons among the records serve,
+// sorted. A daemon that is being removed serves none.
+func serveNames(records []record) []string {
+	var out []string
+	for _, r := range records {
+		if r.IsDaemon && !r.Closing {
+			out = append(out, r.Serve...)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
-// resolveIn is resolve against one version of the source's held set, nil for
-// the root.
+// realmHeldNames returns the names that the realm id holds, each with what it
+// reaches: the names that its maker bound, resolved through source, which is
+// nil when the source is the root; and a token for each inward name of rec and
+// each name in served, which is what the realm's daemons serve. A realm below
+// that its maker lends such a name holds the same token, through source.
+// Every held set of a realm is built here, so that no change of the realm
+// loses an inward or a served name.
+func realmHeldNames(id string, rec record, served []string, source *held) (map[string]string, error) {
+	if err := rec.Services.checkCount(len(rec.Own) + len(served)); err != nil {
+		return nil, err
+	}
+	bound, err := resolveIn(source, rec.Services)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range append(slices.Collect(maps.Keys(rec.Own)), served...) {
+		if !validService(name) || reservedName(name) {
+			return nil, fmt.Errorf("the realm holds %q as an inward or a served name, which is not a service name for a realm to own", name)
+		}
+		if _, twice := bound[name]; twice {
+			return nil, fmt.Errorf("the realm holds the name %s twice", name)
+		}
+		bound[name] = token(id, name)
+	}
+	if err := checkSystemNames(id, bound); err != nil {
+		return nil, err
+	}
+	return bound, nil
+}
+
+// resolveIn returns, for each name of b, the name of the host's table that it
+// reaches through source, which is the source's held set, nil for the root.
+// For a realm whose source is the root, the source's name is the host's own.
+// For any other source, it is what that name reaches in the source: so a name
+// is resolved once, when its realm is made, a Bind sets it, or a start of the
+// Linker restores it, and a call costs one lookup. A Bind resolves again each
+// realm below. Each source name must be a name that the source holds.
 func resolveIn(source *held, b boundNames) (map[string]string, error) {
 	out := make(map[string]string, len(b))
 	var bound map[string]string

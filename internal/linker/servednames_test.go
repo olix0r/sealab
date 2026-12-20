@@ -1,0 +1,278 @@
+package linker
+
+import (
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"sealab/internal/host"
+)
+
+// Nothing in this change makes a served name or an inward name: each test
+// writes the record that holds one.
+
+// putRecord sets the members of the record of id while no Linker runs.
+func putRecord(t *testing.T, l *Linker, id string, set map[string]any) {
+	t.Helper()
+	rec := readRecordMap(t, l, id)
+	for k, v := range set {
+		rec[k] = v
+	}
+	writeRecordMap(t, l, id, rec)
+}
+
+// serveFixture has the realm a, the realm a/b below it, and a daemon srv in b.
+type serveFixture struct {
+	fr           *fakeRunner
+	l            *Linker
+	dir          string
+	log          *lockedBuffer
+	a, b, daemon string
+	telemetry    chan sent
+}
+
+func newServeFixture(t *testing.T) *serveFixture {
+	t.Helper()
+	f := &serveFixture{fr: newFakeRunner(), log: &lockedBuffer{}, telemetry: make(chan sent, 64)}
+	l, dir := newTestLinker(t, f.fr, f.config)
+	f.l, f.dir = l, dir
+	root := rootCaller(l)
+	f.a = newNamed(t, root, `{"name":"a","bind":["`+serviceA+`","test.B"]}`)
+	f.b = newNamed(t, root, `{"name":"a/b"}`)
+	f.daemon = callOK(t, root, taskSvc+"/NewDaemon", `{"name":"srv","realm":"a/b","image":"img","args":["run"]}`)["id"].(string)
+	return f
+}
+
+func (f *serveFixture) config(c *Config) {
+	logTo(f.log)(c)
+	c.Services = namesTable()
+	c.Services.(*fakeHost).put(host.TelemetryName, telemetryStandIn(f.telemetry, http.StatusOK))
+}
+
+// restart stops the Linker, applies set to the records, and starts a Linker
+// on them.
+func (f *serveFixture) restart(t *testing.T, set map[string]map[string]any) {
+	t.Helper()
+	if err := f.l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for id, m := range set {
+		putRecord(t, f.l, id, m)
+	}
+	f.l = relink(t, f.fr, f.l, f.config)
+}
+
+// leaks fails the test when text holds a token of the Linker's own.
+func leaks(t *testing.T, what, text string) {
+	t.Helper()
+	if strings.Contains(text, "@") {
+		t.Errorf("%s holds a token: %s", what, text)
+	}
+}
+
+// A realm below that holds a name that a daemon of the realm above serves
+// restores, and a call of the name answers unavailable.
+func TestARealmHoldsANameThatADaemonOfTheRealmAboveServes(t *testing.T) {
+	f := newServeFixture(t)
+	// The daemon srv is in a/b, so the name is a/b's own, and a/b is the
+	// realm above a realm c.
+	root := rootCaller(f.l)
+	c := newNamed(t, root, `{"name":"a/b/c"}`)
+	f.restart(t, map[string]map[string]any{
+		f.daemon: {"serve": []string{"inbox"}},
+		c:        {"services": map[string]string{"inbox": "inbox"}},
+	})
+	root = rootCaller(f.l)
+	if got := showOf(t, root, "a/b/c"); len(got["services"].([]any)) != 1 {
+		t.Fatalf("Show of a/b/c gives %v, want the name inbox", got)
+	}
+	id := spawnIn(t, root, `{"realm":"a/b/c","image":"img"}`)
+	task := socketCaller(socketOf(f.dir, id))
+	for _, path := range []string{"/inbox/Call", "/inbox"} {
+		method := "POST"
+		if path == "/inbox" {
+			method = "GET"
+		}
+		a := mustCall(t, task, method, path, `{}`)
+		wantCodeOf(t, a, http.StatusServiceUnavailable, "unavailable")
+		leaks(t, "the answer of "+path, string(a.body))
+	}
+	leaks(t, "the log", f.log.String())
+	// No span of the call: the Linker names no service of the host in it.
+	deadline := time.After(300 * time.Millisecond)
+	for done := false; !done; {
+		select {
+		case s := <-f.telemetry:
+			for _, sp := range s.spans {
+				leaks(t, "a span", fmt.Sprint(sp))
+				if strings.HasPrefix(fmt.Sprint(sp["name"]), "inbox") {
+					t.Errorf("the call of inbox made the span %v", sp)
+				}
+			}
+		case <-deadline:
+			done = true
+		}
+	}
+}
+
+// A realm's inward name restores when the realm below serves its target.
+func TestARealmRestoresWithAnInwardName(t *testing.T) {
+	f := newServeFixture(t)
+	f.restart(t, map[string]map[string]any{
+		f.daemon: {"serve": []string{"inbox"}},
+		f.a:      {"own": map[string]string{"bot": "b/inbox"}},
+	})
+	root := rootCaller(f.l)
+	got := showOf(t, root, "a")
+	if names := nameList(got); !slices.Contains(names, "bot") {
+		t.Fatalf("Show of a gives the names %v, want bot among them", names)
+	}
+	id := spawnIn(t, root, `{"realm":"a","image":"img"}`)
+	a := mustCall(t, socketCaller(socketOf(f.dir, id)), "POST", "/bot/Call", `{}`)
+	wantCodeOf(t, a, http.StatusServiceUnavailable, "unavailable")
+	leaks(t, "the answer", string(a.body))
+}
+
+// nameList returns the names of the services of a Show.
+func nameList(show map[string]any) []string {
+	var out []string
+	for _, s := range show["services"].([]any) {
+		out = append(out, s.(map[string]any)["name"].(string))
+	}
+	return out
+}
+
+// An exact Bind that changes a limit keeps an inward name that a realm below
+// holds and one that a daemon below serves, and drops one that nothing
+// serves and no realm below holds.
+func TestAnExactBindKeepsAnInwardNameThatSomethingServesOrHolds(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	cRealm := newNamed(t, root, `{"name":"a/c"}`)
+	f.restart(t, map[string]map[string]any{
+		f.daemon: {"serve": []string{"inbox"}, "stopped": true},
+		f.a: {"own": map[string]string{
+			"served": "b/inbox",
+			"held":   "b/gone",
+			"nobody": "b/other",
+		}},
+		cRealm: {"services": map[string]string{"held": "held"}},
+	})
+	root = rootCaller(f.l)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","exact":true,"cpu_max":1000,"images":{"img":"localhost/img"},"bind":["`+serviceA+`"]}`)
+	got := nameList(showOf(t, root, "a"))
+	for name, want := range map[string]bool{"served": true, "held": true, "nobody": false} {
+		if slices.Contains(got, name) != want {
+			t.Errorf("after the exact Bind a holds %v: %s kept is %v, want %v", got, name, !want, want)
+		}
+	}
+	if own, _ := readRecordMap(t, f.l, f.a)["own"].(map[string]any); len(own) != 2 {
+		t.Errorf("the record of a holds the inward names %v, want two", own)
+	}
+}
+
+// A Bind of a maker never replaces an inward name or a served name.
+func TestABindDoesNotReplaceAnInwardOrAServedName(t *testing.T) {
+	f := newServeFixture(t)
+	f.restart(t, map[string]map[string]any{
+		f.daemon: {"serve": []string{"inbox"}},
+		f.a:      {"own": map[string]string{"bot": "b/inbox"}},
+	})
+	root := rootCaller(f.l)
+	// inbox is a served name of a/b.
+	for _, c := range []struct{ realm, name string }{{"a", "bot"}, {"a/b", "inbox"}} {
+		for _, exact := range []string{"false", "true"} {
+			body := `{"realm":"` + c.realm + `","exact":` + exact + `,"bind":{"` + c.name + `":"test.B"}}`
+			wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", body), http.StatusConflict, "already_exists")
+		}
+	}
+	if own, _ := readRecordMap(t, f.l, f.a)["own"].(map[string]any); own["bot"] != "b/inbox" {
+		t.Errorf("the record of a holds %v", own)
+	}
+}
+
+// The names that the maker bound, the inward names and the served names count
+// together toward the bound, at a Bind and at a restore.
+func TestThreeKindsOfNamesCountTogether(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	// 40 names of the maker, 20 inward, and the rest served.
+	bound := map[string]string{}
+	own := map[string]string{}
+	var serve []string
+	for i := 0; i < 40; i++ {
+		bound[fmt.Sprintf("m%d", i)] = "test.B"
+	}
+	for i := 0; i < 20; i++ {
+		own[fmt.Sprintf("o%d", i)] = fmt.Sprintf("b/o%d", i)
+	}
+	for i := 0; i < maxNames-60; i++ {
+		serve = append(serve, fmt.Sprintf("s%d", i))
+	}
+	// a/b serves names, and a holds those of its own daemon: put the daemon
+	// in a for the served names.
+	d := callOK(t, root, taskSvc+"/NewDaemon", `{"name":"srv2","realm":"a","image":"img","args":["run"]}`)["id"].(string)
+	f.restart(t, map[string]map[string]any{
+		f.a: {"services": bound, "own": own},
+		d:   {"serve": serve},
+	})
+	root = rootCaller(f.l)
+	if got := nameList(showOf(t, root, "a")); len(got) != maxNames {
+		t.Fatalf("a holds %d names, want %d", len(got), maxNames)
+	}
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"one.more":"test.B"}}`), http.StatusBadRequest, "invalid_argument")
+	// A record with one name more than the bound is held.
+	f.restart(t, map[string]map[string]any{d: {"serve": append(serve, "extra")}})
+	if a := mustCall(t, rootCaller(f.l), "POST", realmSvc+"/Show", `{"realm":"a"}`); a.status != http.StatusNotFound {
+		t.Errorf("Show of the realm with %d names answers %d %s, want not_found", maxNames+1, a.status, a.body)
+	}
+}
+
+// Show and GET / list an inward name and a served name with no destination, no
+// protocol and no description, and none gives the token of the Linker.
+func TestShowAndGETListAnInwardAndAServedNameWithNoToken(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	cRealm := newNamed(t, root, `{"name":"a/b/c"}`)
+	f.restart(t, map[string]map[string]any{
+		f.daemon: {"serve": []string{"inbox"}},
+		f.b:      {"own": map[string]string{"bot": "srv/x"}},
+		cRealm:   {"services": map[string]string{"inbox": "inbox", "bot": "bot"}},
+	})
+	root = rootCaller(f.l)
+	for _, ref := range []string{"a/b", "a/b/c"} {
+		got := showOf(t, root, ref)
+		names := nameList(got)
+		for _, want := range []string{"inbox", "bot"} {
+			if !slices.Contains(names, want) {
+				t.Errorf("Show of %s gives the names %v, want %s", ref, names, want)
+			}
+		}
+		for _, s := range got["services"].([]any) {
+			e := s.(map[string]any)
+			if e["to"] != nil || e["protocol"] != nil {
+				t.Errorf("Show of %s gives %v, want no to and no protocol", ref, e)
+			}
+		}
+		raw := mustCall(t, root, "POST", realmSvc+"/Show", `{"realm":"`+ref+`"}`)
+		leaks(t, "Show of "+ref, string(raw.body))
+	}
+	// The realm lists its names to its own task.
+	id := spawnIn(t, root, `{"realm":"a/b/c","image":"img"}`)
+	task := socketCaller(socketOf(f.dir, id))
+	own := mustCall(t, task, "POST", realmSvc+"/Show", `{}`)
+	leaks(t, "Show of the caller's realm", string(own.body))
+	// Show asks for no description of a name that leads to no service.
+	if lines := logLines(t, f.log, "no description"); len(lines) != 0 {
+		t.Errorf("Show logged %v", lines)
+	}
+	index := mustCall(t, task, "GET", "/", "")
+	leaks(t, "GET /", string(index.body))
+	if !strings.Contains(string(index.body), `"service":"inbox"`) {
+		t.Errorf("GET / does not list inbox: %s", index.body)
+	}
+	leaks(t, "the log", f.log.String())
+}

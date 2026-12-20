@@ -122,7 +122,7 @@ func newRealmHeld(name string, path sealabservice.RealmPath, t table, held *held
 		return nil, fmt.Errorf("realm %s: a realm that holds every name has no list", name)
 	}
 	for named, target := range h.bound {
-		if !validService(named) || !validService(target) {
+		if !validService(named) || !isToken(target) && !validService(target) {
 			return nil, fmt.Errorf("realm %s: %q to %q does not bind a service name to a service name", name, named, target)
 		}
 	}
@@ -419,7 +419,9 @@ func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path, service, end
 		writeError(w, http.StatusNotFound, "not_found", "not found")
 	default:
 		h, target, held := m.reach(service)
-		if held {
+		// A token is no name of the host: it never reaches the line of the
+		// call, the span, or the answer.
+		if held && !isToken(target) {
 			*reached = target
 		}
 		switch {

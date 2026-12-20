@@ -71,6 +71,16 @@ type record struct {
 	//
 	// A task has none: it holds the names of what it runs in.
 	Services boundNames `json:"services"`
+	// Own are a realm's inward names: each a name of the realm, bound to
+	// REALM/NAME, the name of a realm directly below it, by that realm's
+	// name, and a name that a daemon of that realm serves. The realm holds
+	// the name apart from Services, so a Bind of its maker never replaces it.
+	// A record of an earlier Linker has none.
+	Own map[string]string `json:"own,omitempty"`
+	// Serve are the names that a daemon serves, each a name of the realm that
+	// the daemon is in. The realm holds them apart from Services. A record of
+	// an earlier Linker has none.
+	Serve []string `json:"serve,omitempty"`
 	// Volumes are a realm's volumes, as its maker gave them at New and at
 	// each Bind. A
 	// restore resolves each source again, as for Services, and checks each
@@ -574,7 +584,7 @@ func (l *Linker) restore() error {
 		)
 		switch {
 		case !listed && r.IsRealm:
-			c, reason, err = l.restoreRealm(r, it.parent, true)
+			c, reason, err = l.restoreRealm(r, serveNames(children[r.ID]), it.parent, true)
 		case !listed && r.IsDaemon:
 			c, reason, err = l.restoreDaemon(r, it.parent, true)
 		case !listed:
@@ -582,7 +592,7 @@ func (l *Linker) restore() error {
 		case (r.IsRealm || r.IsDaemon) != (run.State == runner.StateOpen):
 			reason = reasonDiffer
 		case r.IsRealm:
-			c, reason, err = l.restoreRealm(r, it.parent, false)
+			c, reason, err = l.restoreRealm(r, serveNames(children[r.ID]), it.parent, false)
 		case r.IsDaemon:
 			c, reason, err = l.restoreDaemon(r, it.parent, false)
 		default:
@@ -692,10 +702,12 @@ func (l *Linker) afterRestore(id string) {
 // nil and the reason that the realm is not restored, or an error of I/O, which
 // fails the start.
 //
+// served are the names that the daemons of the realm serve, from their records.
+//
 // With again, the Runner does not list the realm, as after a reboot of the
 // host, and restoreRealm makes it again in the Runner, after the checks of its
 // names and before it serves it: see makeAgain.
-func (l *Linker) restoreRealm(r record, parent *child, again bool) (*child, string, error) {
+func (l *Linker) restoreRealm(r record, served []string, parent *child, again bool) (*child, string, error) {
 	if parent != nil && !parent.isRealm() {
 		l.log.Error("a realm cannot be restored", slog.String("realm", r.ID), slog.String("error", "it is below a task, and a realm is below a realm or the root"))
 		return nil, "it is below a task", nil
@@ -716,16 +728,13 @@ func (l *Linker) restoreRealm(r record, parent *child, again bool) (*child, stri
 	var volumes []runner.Volume
 	var images map[string]string
 	if err == nil {
-		bound, err = resolve(parent, r.Services)
+		bound, err = realmHeldNames(r.ID, r, served, heldOf(parent))
 	}
 	if err == nil {
 		volumes, err = l.resolveVolumes(parent, r.Volumes)
 	}
 	if err == nil {
 		images, err = resolveImages(parent, r.Images)
-	}
-	if err == nil {
-		err = checkSystemNames(r.ID, bound)
 	}
 	if err != nil {
 		l.log.Error("a realm cannot be restored", slog.String("realm", r.ID), slog.Any("error", err))
