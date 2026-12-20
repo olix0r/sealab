@@ -28,6 +28,11 @@ const (
 	followCollection = "app.bsky.graph.follow"
 	followStart      = followCollection + "/"
 	followEnd        = followCollection + "0"
+	// blockCollection is the collection that FollowRecords gives too when the
+	// caller asks for blocks.
+	blockCollection = "app.bsky.graph.block"
+	blockStart      = blockCollection + "/"
+	blockEnd        = blockCollection + "0"
 
 	// maxRepo is the most bytes of a repository, and maxBlock of one block.
 	maxRepo  = 512 << 20
@@ -71,15 +76,16 @@ const cidSize = len(cidHead) + sha256.Size
 // keyOfRecord is the form of a record key in atproto's specification.
 var keyOfRecord = regexp.MustCompile(`^[A-Za-z0-9._:~-]{1,512}$`)
 
-const followRecordsDescription = "Gives the follow records of one account from the server that holds its repository, and no other record. It makes one GET of the DID document, at the directory of accounts for did:plc or at the host of a did:web, and one GET of com.atproto.sync.getRepo at the server that the document names. With since, the rev of an earlier answer, the server sends only what is new after it, which is small." +
-	" The records of a repository are the leaves of a tree, and a node of it never changes: a change makes new nodes from the leaf to the root, with new names. The answer is the part of the tree that can hold follows, as a stream of JSON objects, one to a line, with the content type application/x-ndjson. A line with the member node is one node: node is its CID, and entries is what it holds, in order. An entry with key is one follow: key is its record key, record is the CID of the record, and did is the account that it follows. An entry with node is a node below. The last line has the member end: commit, the CID of the commit, rev, for a later since, and root, the CID of the top node. An answer with no such line is cut." +
+const followRecordsDescription = "Gives the follow records of one account from the server that holds its repository, and with blocks its block records, and no other record. It makes one GET of the DID document, at the directory of accounts for did:plc or at the host of a did:web, and one GET of com.atproto.sync.getRepo at the server that the document names. With since, the rev of an earlier answer, the server sends only what is new after it, which is small." +
+	" The records of a repository are the leaves of a tree, and a node of it never changes: a change makes new nodes from the leaf to the root, with new names. The answer is the part of the tree that can hold follows, as a stream of JSON objects, one to a line, with the content type application/x-ndjson. A line with the member node is one node: node is its CID, and entries is what it holds, in order. An entry with key is one follow: key is its record key, record is the CID of the record, and did is the account that it follows. With blocks true in the body, the answer also gives each block of the account, as an entry with block true, and the nodes that can hold one. An entry with node is a node below. The last line has the member end: commit, the CID of the commit, rev, for a later since, and root, the CID of the top node. An answer with no such line is cut." +
 	" With no since the answer holds each node and each did. With since, a node or a did that it lacks is one that the caller may have: the caller keeps the nodes and the did of each record, walks from root, and takes a did that the answer lacks by the record, and never by the key. A follow that the walk does not reach is gone. When the caller has not kept such a node or record, it calls again with no since. An end with no root says that the server sent nothing new. The list of the caller then stands only when commit is there and is the one that the caller has, and else it calls again with no since. A did of no valid form is empty." +
 	" The service checks that each node and record is the one that its CID names. It does not check the signature of the commit, so it believes the server that the DID document names. It connects only to a host with a name, at port 443 with TLS, and only at a public address, and it follows no redirect. At most 8 calls run at once, and 4 for one realm path." +
 	" Errors: invalid_argument for a body that does not fit the input; not_found when the directory or the host has no such document, when the document names no server that the service may call, or when the server answers with status 400 or 404, as it does for an account that is gone or not active; unavailable for another status than 200, a redirect included, when a host does not answer in full within 5 minutes or has no public address, when a bound is reached, or while the service waits after a 429, or a 503 with Retry-After: it then makes no call to that host until the time has passed; internal when the repository is above 512 MiB, makes a line above 2 MiB, needs more than 64 MiB of memory, is not in its form, or with no since lacks a node or a follow record. All errors come before the first line."
 
 type followRecordsInput struct {
-	DID   string `json:"did"`
-	Since string `json:"since"`
+	DID    string `json:"did"`
+	Since  string `json:"since"`
+	Blocks bool   `json:"blocks"`
 }
 
 // followEntry is one entry of a node: a follow, or a node below. DID is nil
@@ -91,6 +97,7 @@ type followEntry struct {
 	Record string  `json:"record,omitempty"`
 	DID    *string `json:"did,omitempty"`
 	Node   string  `json:"node,omitempty"`
+	Block  bool    `json:"block,omitempty"`
 }
 
 type followNode struct {
@@ -327,6 +334,10 @@ type followRepo struct {
 	commit  []byte
 	nodes   map[link][]byte
 	follows map[link]string
+	// blocks says that the caller asks for blocks too, and blocked holds the
+	// account of each block record, by CID.
+	blocks  bool
+	blocked map[link]string
 	// bare are the hashes of the leaves that hold no follow, which are most
 	// nodes of a repository. The answer needs no more of such a node.
 	bare map[[sha256.Size]byte]struct{}
@@ -349,15 +360,28 @@ const bareNode = "\xa2\x61e\x80\x61l" + cborNull
 // errNotBare ends the read of a node that is no bare leaf.
 var errNotBare = errors.New("the node is no bare leaf")
 
-// isBare reports whether a node has no node below it and no key of a follow.
-func isBare(node []byte) bool {
+// wantsKey reports whether a key is one of a record that the answer gives.
+func (p *followRepo) wantsKey(key []byte) bool {
+	return bytes.HasPrefix(key, []byte(followStart)) || p.blocks && bytes.HasPrefix(key, []byte(blockStart))
+}
+
+// wantsRange reports whether the keys above lo and below hi can hold a record
+// that the answer gives. An hi of "" is no bound.
+func (p *followRepo) wantsRange(lo, hi string) bool {
+	in := func(start, end string) bool { return lo < end && (hi == "" || hi > start) }
+	return in(followStart, followEnd) || p.blocks && in(blockStart, blockEnd)
+}
+
+// isBare reports whether a node has no node below it and no key of a record
+// that the answer gives.
+func (p *followRepo) isBare(node []byte) bool {
 	return eachEntry(node, func(before []byte) error {
 		if before != nil {
 			return errNotBare
 		}
 		return nil
 	}, func(key, _, after []byte) error {
-		if after != nil || bytes.HasPrefix(key, []byte(followStart)) {
+		if after != nil || p.wantsKey(key) {
 			return errNotBare
 		}
 		return nil
@@ -366,7 +390,7 @@ func isBare(node []byte) bool {
 
 // keepNode keeps a node, or its hash alone when it is a bare leaf.
 func (p *followRepo) keepNode(cid link, data []byte) error {
-	if isBare(data) {
+	if p.isBare(data) {
 		p.bare[[sha256.Size]byte([]byte(cid[len(cidHead):]))] = struct{}{}
 		return p.keep(bareCost)
 	}
@@ -437,7 +461,7 @@ func part(b *bufio.Reader, buf *bytes.Buffer, n int) error {
 // readRepo reads the file of a repository (CAR, version 1) and keeps the
 // blocks that FollowRecords needs. The other blocks, such as posts, pass
 // through one buffer and stay nowhere.
-func readRepo(in io.Reader) (*followRepo, error) {
+func readRepo(in io.Reader, blocks bool) (*followRepo, error) {
 	b := bufio.NewReaderSize(in, 64<<10)
 	n, err := size(b, maxRepoHead)
 	if errors.Is(err, io.EOF) {
@@ -450,13 +474,14 @@ func readRepo(in io.Reader) (*followRepo, error) {
 	if err := part(b, &buf, n); err != nil {
 		return nil, err
 	}
-	p := &followRepo{nodes: map[link][]byte{}, follows: map[link]string{}, bare: map[[sha256.Size]byte]struct{}{}}
+	p := &followRepo{nodes: map[link][]byte{}, follows: map[link]string{}, blocks: blocks, blocked: map[link]string{}, bare: map[[sha256.Size]byte]struct{}{}}
 	if p.root, err = rootOf(buf.Bytes()); err != nil {
 		return nil, err
 	}
 	// The first bytes of a node: a map of two members, the first one "e".
 	nodeHead := []byte{0xa2, 0x61, 'e'}
 	typ := append([]byte{0x60 | byte(len(followCollection))}, followCollection...)
+	blockTyp := append([]byte{0x60 | byte(len(blockCollection))}, blockCollection...)
 	for {
 		n, err := size(b, maxBlock+cidSize)
 		if errors.Is(err, io.EOF) {
@@ -472,7 +497,7 @@ func readRepo(in io.Reader) (*followRepo, error) {
 		}
 		cid, data := buf.Bytes()[:cidSize], buf.Bytes()[cidSize:]
 		isCommit, isNode := string(cid) == string(p.root), bytes.HasPrefix(data, nodeHead)
-		if !isCommit && !isNode && !bytes.Contains(data, typ) {
+		if !isCommit && !isNode && !bytes.Contains(data, typ) && !(blocks && bytes.Contains(data, blockTyp)) {
 			continue
 		}
 		if sum := sha256.Sum256(data); string(sum[:]) != string(cid[len(cidHead):]) {
@@ -489,14 +514,18 @@ func readRepo(in io.Reader) (*followRepo, error) {
 				return nil, err
 			}
 		default:
-			did, ok := followOf(data)
-			if !ok {
+			did, kind, ok := recordOf(data)
+			if !ok || kind == blockCollection && !blocks {
 				continue
 			}
 			if err := p.keep(len(did) + blockCost); err != nil {
 				return nil, err
 			}
-			p.follows[link(cid)] = did
+			if kind == blockCollection {
+				p.blocked[link(cid)] = did
+			} else {
+				p.follows[link(cid)] = did
+			}
 		}
 	}
 }
@@ -519,22 +548,23 @@ func rootOf(head []byte) (link, error) {
 	return link(root), nil
 }
 
-// followOf gives the account of a follow record, or "" for one of no valid
-// form. It reports false for another record: a post may hold the name of the
-// collection in a member.
-func followOf(data []byte) (string, bool) {
+// recordOf gives the account of a follow record or of a block record, and its
+// collection. The account is "" when it has no valid form. It reports false for
+// another record: a post may hold the name of the collection in a member.
+func recordOf(data []byte) (did, collection string, ok bool) {
 	m := [...]cborMember{{name: "$type"}, {name: "subject"}}
 	if cborMembers(data, m[:]) != nil {
-		return "", false
+		return "", "", false
 	}
-	if typ, ok := cborString(m[0].value, cborText); !ok || string(typ) != followCollection {
-		return "", false
+	typ, ok := cborString(m[0].value, cborText)
+	if collection = string(typ); !ok || collection != followCollection && collection != blockCollection {
+		return "", "", false
 	}
-	did, ok := cborString(m[1].value, cborText)
-	if !ok || !didRE.Match(did) {
-		return "", true
+	subject, ok := cborString(m[1].value, cborText)
+	if !ok || !didRE.Match(subject) {
+		return "", collection, true
 	}
-	return string(did), true
+	return string(subject), collection, true
 }
 
 // name gives the CID in the form that atproto uses in a text.
@@ -667,7 +697,7 @@ func (p *followRepo) followNode(at below, data []byte, whole bool) (json.RawMess
 	open := below{lo: at.lo}
 	last := []byte(at.lo)
 	end := func(hi string) error {
-		if open.at == "" || open.lo >= followEnd || hi != "" && hi <= followStart {
+		if open.at == "" || !p.wantsRange(open.lo, hi) {
 			return nil
 		}
 		open.hi = hi
@@ -693,12 +723,17 @@ func (p *followRepo) followNode(at below, data []byte, whole bool) (json.RawMess
 		if open = (below{at: link(after)}); open.at != "" {
 			open.lo = string(key)
 		}
+		records, block := p.follows, false
 		name, ok := bytes.CutPrefix(key, []byte(followStart))
+		if !ok && p.blocks {
+			name, ok = bytes.CutPrefix(key, []byte(blockStart))
+			records, block = p.blocked, true
+		}
 		if !ok || !keyOfRecord.Match(name) {
 			return nil
 		}
-		e := followEntry{Key: string(name), Record: link(record).name()}
-		if did, ok := p.follows[link(record)]; ok {
+		e := followEntry{Key: string(name), Record: link(record).name(), Block: block}
+		if did, ok := records[link(record)]; ok {
 			e.DID = &did
 		} else if whole {
 			return errForm
@@ -769,7 +804,7 @@ func (r *reader) repoOf(ctx context.Context, in followRecordsInput) (*followRepo
 	}
 	defer resp.Body.Close()
 	stateStatus(ctx, resp.StatusCode)
-	p, err := readRepo(&counted{resp.Body, maxRepo})
+	p, err := readRepo(&counted{resp.Body, maxRepo}, in.Blocks)
 	if err != nil {
 		return nil, repoError(ctx, err)
 	}

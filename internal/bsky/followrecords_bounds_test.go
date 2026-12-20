@@ -56,7 +56,7 @@ func TestABlockOfManySmallValuesCostsNoMoreThanItsBytes(t *testing.T) {
 		commit, _ := r.commit(keyDID, revA, account(1))
 		file := r.car(commit, nil)
 		got := allocated(func() {
-			if p, err := readRepo(bytes.NewReader(file)); err == nil {
+			if p, err := readRepo(bytes.NewReader(file), false); err == nil {
 				for _, b := range p.nodes {
 					eachEntry(b, func([]byte) error { return nil }, func(_, _, _ []byte) error { return nil })
 				}
@@ -84,7 +84,7 @@ func TestANodeOfLongKeysCostsNoMoreThanItsBound(t *testing.T) {
 		top := r.raw(append(head, 0x61, 'l', 0xf6))
 		file := r.car(r.put(pairs{"did", keyDID, "rev", revA, "data", top}), nil)
 		got := allocated(func() {
-			if p, err := readRepo(bytes.NewReader(file)); err == nil {
+			if p, err := readRepo(bytes.NewReader(file), false); err == nil {
 				p.answerFor(keyDID, false)
 			}
 		})
@@ -117,7 +117,7 @@ func TestTheBoundOfTheBlocksCountsWhatTheyCost(t *testing.T) {
 		var a, b runtime.MemStats
 		runtime.GC()
 		runtime.ReadMemStats(&a)
-		p, err := readRepo(bytes.NewReader(file.Bytes()))
+		p, err := readRepo(bytes.NewReader(file.Bytes()), false)
 		runtime.GC()
 		runtime.ReadMemStats(&b)
 		if got := int64(b.HeapAlloc) - int64(a.HeapAlloc); !errors.Is(err, errSize) || got > maxKept {
@@ -128,7 +128,7 @@ func TestTheBoundOfTheBlocksCountsWhatTheyCost(t *testing.T) {
 	}
 	var r testRepo
 	commit := r.put(pairs{"did", keyDID, "x", make([]byte, 3<<20)})
-	if p, err := readRepo(bytes.NewReader(r.car(commit, nil))); err == nil && len(p.commit) > 1<<20 {
+	if p, err := readRepo(bytes.NewReader(r.car(commit, nil)), false); err == nil && len(p.commit) > 1<<20 {
 		t.Errorf("a commit of %d bytes is kept", len(p.commit))
 	}
 }
@@ -165,7 +165,7 @@ func TestARecordThatIsNoFollowHasNoAccount(t *testing.T) {
 		var r testRepo
 		c := r.raw(rec)
 		top := r.put(pairs{"e", []any{pairs{"k", []byte(followKey(1)), "p", 0, "t", nil, "v", c}}, "l", nil})
-		p, err := readRepo(bytes.NewReader(r.car(r.put(pairs{"did", keyDID, "rev", revA, "data", top}), nil)))
+		p, err := readRepo(bytes.NewReader(r.car(r.put(pairs{"did", keyDID, "rev", revA, "data", top}), nil)), false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -229,7 +229,7 @@ func TestANodeThatIsNotThereIsNamedOnce(t *testing.T) {
 	gone := cidOf([]byte("gone"))
 	rec := r.put(pairs{"$type", followCollection, "subject", someDID(1)})
 	top := r.put(pairs{"e", []any{pairs{"k", []byte(followKey(1)), "p", 0, "t", gone, "v", rec}}, "l", gone})
-	p, err := readRepo(bytes.NewReader(r.car(r.put(pairs{"did", keyDID, "rev", revA, "data", top}), nil)))
+	p, err := readRepo(bytes.NewReader(r.car(r.put(pairs{"did", keyDID, "rev", revA, "data", top}), nil)), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +240,7 @@ func TestANodeThatIsNotThereIsNamedOnce(t *testing.T) {
 		var r testRepo
 		top := r.put(pairs{"e", []any{pairs{"k", []byte(followKey(1)), "p", 0, "t", nil, "v", bad}}, "l", nil})
 		for _, data := range []link{top, bad} {
-			p, err := readRepo(bytes.NewReader(r.car(r.put(pairs{"did", keyDID, "rev", revA, "data", data}), nil)))
+			p, err := readRepo(bytes.NewReader(r.car(r.put(pairs{"did", keyDID, "rev", revA, "data", data}), nil)), false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -262,7 +262,7 @@ func TestALeafWithNoFollowIsNotKept(t *testing.T) {
 	var r testRepo
 	commit, _ := r.commit(keyDID, revA, keys)
 	file := r.car(commit, nil)
-	p, err := readRepo(bytes.NewReader(file))
+	p, err := readRepo(bytes.NewReader(file), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,8 +281,9 @@ func TestALeafWithNoFollowIsNotKept(t *testing.T) {
 // the blocks, with and without since, and with leaves that are in no tree.
 func TestADroppedLeafChangesNoAnswer(t *testing.T) {
 	rnd := rand.New(rand.NewPCG(1, 2))
-	collections := []string{"app.bsky.feed.post/", "app.bsky.graph.block/", "app.bsky.graph.follow./", followStart, followStart, "app.bsky.graph.follow0/", "app.bsky.graph.verification/"}
-	for n := range 600 {
+	collections := []string{"app.bsky.feed.post/", "app.bsky.graph.block/", "app.bsky.graph.block/", "app.bsky.graph.blocl/", "app.bsky.graph.follow./", followStart, followStart, "app.bsky.graph.follow0/", "app.bsky.graph.verification/"}
+	for n := range 1200 {
+		blocks := n%4 >= 2
 		keys := map[string]string{}
 		for range rnd.IntN(40) {
 			c := collections[rnd.IntN(len(collections))]
@@ -307,11 +308,11 @@ func TestADroppedLeafChangesNoAnswer(t *testing.T) {
 			}
 		}
 		rnd.Shuffle(len(r.order), func(i, j int) { r.order[i], r.order[j] = r.order[j], r.order[i] })
-		p, err := readRepo(bytes.NewReader(r.car(commit, nil)))
+		p, err := readRepo(bytes.NewReader(r.car(commit, nil)), blocks)
 		if err != nil {
 			t.Fatal(err)
 		}
-		all := &followRepo{root: p.root, commit: p.commit, follows: p.follows, nodes: map[link][]byte{}}
+		all := &followRepo{root: p.root, commit: p.commit, follows: p.follows, blocks: blocks, blocked: p.blocked, nodes: map[link][]byte{}}
 		for _, c := range r.order {
 			if bytes.HasPrefix(r.blocks[c], []byte{0xa2, 0x61, 'e'}) {
 				all.nodes[c] = r.blocks[c]
@@ -322,5 +323,43 @@ func TestADroppedLeafChangesNoAnswer(t *testing.T) {
 		if err1 != nil || err2 != nil || end != wantEnd || !slices.EqualFunc(got, want, func(a, b json.RawMessage) bool { return string(a) == string(b) }) {
 			t.Fatalf("case %d: %v %v\ngot  %s\nwant %s", n, err1, err2, got, want)
 		}
+	}
+}
+
+// A caller that does not ask for blocks gets the answer that it got before
+// there were any. One that asks gets each block, and only of a block record.
+func TestBlocksComeWhenTheCallerAsks(t *testing.T) {
+	keys := account(3)
+	keys[blockStart+"3m00000000001"] = someDID(7)
+	keys[blockStart+"3m00000000002"] = "no account"
+	var r testRepo
+	commit, _ := r.commit(keyDID, revA, keys)
+	h, _ := recordsService(t, sendsFile(r.car(commit, nil)))
+	plain := call(h, "FollowRecords", keyIn).Body.String()
+	if strings.Contains(plain, "block") || strings.Count(plain, `"key"`) != 3 {
+		t.Errorf("with no blocks: %s", plain)
+	}
+	both := call(h, "FollowRecords", `{"did":"`+keyDID+`","blocks":true}`).Body.String()
+	for _, want := range []string{`{"key":"3m00000000001","record":"`, `","did":"` + someDID(7) + `","block":true}`, `{"key":"3m00000000002","record":"`, `","did":"","block":true}`} {
+		if !strings.Contains(both, want) {
+			t.Errorf("with blocks, the answer lacks %s: %s", want, both)
+		}
+	}
+	if strings.Count(both, `"key"`) != 3+2+40 {
+		t.Errorf("with blocks: %d keys", strings.Count(both, `"key"`))
+	}
+	// A follow record under the key of a block is no block.
+	var odd testRepo
+	rec := odd.put(pairs{"$type", followCollection, "subject", someDID(1)})
+	top := odd.put(pairs{"e", []any{pairs{"k", []byte(blockStart + "3k00000000001"), "p", 0, "t", nil, "v", rec}}, "l", nil})
+	p, err := readRepo(bytes.NewReader(odd.car(odd.put(pairs{"did", keyDID, "rev", revA, "data", top}), nil)), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines, _, err := p.answerFor(keyDID, false); err != nil || strings.Contains(string(lines[0]), `"did"`) {
+		t.Errorf("a follow record under a block key: %s %v", lines, err)
+	}
+	if _, _, err := p.answerFor(keyDID, true); !errors.Is(err, errForm) {
+		t.Errorf("with no since: %v", err)
 	}
 }

@@ -159,8 +159,10 @@ The function `signingKeyOf` in `signingkey.go` holds it.
 `FollowRecords` gives the follow records of one account from the server that holds its repository, and no other record of it.
 A caller that keeps the answers gets only what is new at each later call, so it can follow a group of accounts with one call for each.
 `Follows` gives the same accounts with their profiles, in pages of 100, from the AppView.
+`Follows` leaves out a follow when one of the two accounts blocks the other, and the record of it stays: a caller that wants the same leaves it out, with the blocks of both.
 
-The body is `{"did": DID, "since": REV}`, and `since` may be absent.
+The body is `{"did": DID, "since": REV, "blocks": BOOL}`, and `since` and `blocks` may be absent.
+With `blocks` true, the answer also gives the block records of the account, in the same way as its follows.
 `did` has the form that `Image` takes, and `since` is the `rev` of an earlier answer.
 Each call makes one `GET` of the DID document, at the directory of accounts for a `did:plc` and at `https://HOST/.well-known/did.json` for a `did:web`.
 It then makes one `GET` of `com.atproto.sync.getRepo` at the server that the document names in the entry `#atproto_pds`, with `did` and `since`.
@@ -176,12 +178,14 @@ The service sends no line before it has read and checked the whole repository.
 
 | Line | Meaning |
 | --- | --- |
-| `{"node": CID, "entries": […]}` | One node that can hold a follow. An entry `{"key", "record", "did"}` is a follow: its record key, the CID of the record, and the account that it follows. An entry `{"node"}` is a node below. The entries have the order of the tree. |
+| `{"node": CID, "entries": […]}` | One node that can hold a follow, or with `blocks` a block. An entry `{"key", "record", "did"}` is a follow: its record key, the CID of the record, and the account that it follows. An entry `{"key", "record", "did", "block": true}` is a block, and `did` is the account that it blocks. An entry `{"node"}` is a node below. The entries have the order of the tree. |
 | `{"end": {"commit", "rev", "root"}}` | The last line. `rev` is for the `since` of a later call, and `root` is the CID of the top node. An answer without this line is cut. |
 
 With no `since`, the answer holds each node that it names, and the `did` of each follow.
 With `since`, it lacks the nodes and the dids that are not new.
-A caller keeps the nodes, the `did` of each `record` and the `commit`, and does this with each answer:
+A caller keeps the nodes, the `did` of each `record` and the `commit`, and does this with each answer.
+The nodes of an answer with `blocks` are not the ones of an answer without it, so a caller asks the same way each time, or else calls again with no `since`.
+The steps:
 
 1. When `end` has no `root`, the server sent nothing new.
    The list of the caller then stands only when `end` has a `commit` and it is the one that the caller has.

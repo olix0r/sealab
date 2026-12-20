@@ -133,8 +133,8 @@ func (r *testRepo) tree(keys []string, recs map[string]link, fan int) link {
 }
 
 // commit puts a whole repository of an account and returns its commit and the
-// top of its tree. keys maps each key to the account that it follows, or, for
-// a key of another collection, to a text.
+// top of its tree. keys maps each key to the account that it follows or
+// blocks, or, for a key of another collection, to a text.
 func (r *testRepo) commit(did, rev string, keys map[string]string) (commit, root link) {
 	recs, names := map[string]link{}, []string{}
 	for k := range keys {
@@ -144,6 +144,8 @@ func (r *testRepo) commit(did, rev string, keys map[string]string) (commit, root
 	for _, k := range names {
 		if strings.HasPrefix(k, followStart) {
 			recs[k] = r.put(pairs{"$type", followCollection, "subject", keys[k], "createdAt", "2026-01-01T00:00:00Z"})
+		} else if strings.HasPrefix(k, blockStart) {
+			recs[k] = r.put(pairs{"$type", blockCollection, "subject", keys[k], "createdAt", "2026-01-01T00:00:00Z"})
 		} else {
 			recs[k] = r.put(pairs{"$type", "app.bsky.feed.post", "text", keys[k] + " of " + k})
 		}
@@ -650,7 +652,7 @@ func TestARepositoryHasBounds(t *testing.T) {
 	for i := 0; len(r.order) < maxKept/60_000+3; i++ {
 		r.put(pairs{"e", []byte(strings.Repeat("x", 60_000) + fmt.Sprint(i)), "l", nil})
 	}
-	if _, err := readRepo(bytes.NewReader(r.car(commit, nil))); !errors.Is(err, errSize) {
+	if _, err := readRepo(bytes.NewReader(r.car(commit, nil)), false); !errors.Is(err, errSize) {
 		t.Errorf("the blocks that the service holds: %v", err)
 	}
 	// A shared prefix makes a line much longer than its node.
@@ -662,7 +664,7 @@ func TestARepositoryHasBounds(t *testing.T) {
 		entries = append(entries, pairs{"k", fmt.Appendf(nil, "%06d", i), "p", len(first), "t", nil, "v", rec})
 	}
 	top := big.put(pairs{"e", entries, "l", nil})
-	p, err := readRepo(bytes.NewReader(big.car(big.put(pairs{"did", keyDID, "rev", revA, "data", top}), nil)))
+	p, err := readRepo(bytes.NewReader(big.car(big.put(pairs{"did", keyDID, "rev", revA, "data", top}), nil)), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -726,9 +728,11 @@ func FuzzReadRepo(f *testing.F) {
 	commit, _ := r.commit(keyDID, revA, account(5))
 	f.Add(r.car(commit, nil))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		if p, err := readRepo(bytes.NewReader(b)); err == nil {
-			p.answerFor(keyDID, true)
-			p.answerFor(keyDID, false)
+		for _, blocks := range []bool{false, true} {
+			if p, err := readRepo(bytes.NewReader(b), blocks); err == nil {
+				p.answerFor(keyDID, true)
+				p.answerFor(keyDID, false)
+			}
 		}
 	})
 }
