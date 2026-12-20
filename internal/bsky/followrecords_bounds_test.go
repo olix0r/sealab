@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"net/netip"
 	"runtime"
@@ -98,7 +99,10 @@ func TestTheBoundOfTheBlocksCountsWhatTheyCost(t *testing.T) {
 		t.Skip("it makes a file of many blocks")
 	}
 	for what, block := range map[string]func(i int) []byte{
-		"small nodes":   func(i int) []byte { return binary.BigEndian.AppendUint32([]byte{0xa2, 0x61, 'e'}, uint32(i)) },
+		"small nodes": func(i int) []byte { return binary.BigEndian.AppendUint32([]byte{0xa2, 0x61, 'e'}, uint32(i)) },
+		"small leaves": func(i int) []byte {
+			return enc(pairs{"e", []any{pairs{"k", binary.BigEndian.AppendUint32(nil, uint32(i)), "p", 0, "t", nil, "v", cidOf(nil)}}, "l", nil})
+		},
 		"small follows": func(i int) []byte { return enc(pairs{"$type", followCollection, "a", fmt.Sprint(i)}) },
 	} {
 		var file bytes.Buffer
@@ -273,39 +277,50 @@ func TestALeafWithNoFollowIsNotKept(t *testing.T) {
 	}
 }
 
-// A leaf beside the follows is in the part of the tree that can hold one, so
-// the answer names it, in each order of the blocks and for each size of it.
-func TestTheLeavesBesideTheFollowsStay(t *testing.T) {
-	for follows := range 8 {
-		for posts := range 40 {
-			keys := map[string]string{}
-			for i := range follows {
-				keys[followKey(i)] = someDID(i)
+// The answer is the one of a service that keeps each node, for each order of
+// the blocks, with and without since, and with leaves that are in no tree.
+func TestADroppedLeafChangesNoAnswer(t *testing.T) {
+	rnd := rand.New(rand.NewPCG(1, 2))
+	collections := []string{"app.bsky.feed.post/", "app.bsky.graph.block/", "app.bsky.graph.follow./", followStart, followStart, "app.bsky.graph.follow0/", "app.bsky.graph.verification/"}
+	for n := range 600 {
+		keys := map[string]string{}
+		for range rnd.IntN(40) {
+			c := collections[rnd.IntN(len(collections))]
+			keys[fmt.Sprintf("%s3k%011d", c, rnd.IntN(50))] = someDID(rnd.IntN(50))
+		}
+		var r testRepo
+		commit, _ := r.commit(keyDID, revA, keys)
+		if n%2 == 1 {
+			old := map[link]bool{}
+			for c := range r.blocks {
+				old[c] = true
 			}
-			for i := range posts {
-				keys[fmt.Sprintf("app.bsky.feed.post/3m%011d", i)] = "a post"
-				keys[fmt.Sprintf("app.bsky.graph.verification/3m%011d", i)] = "a post"
+			for range 3 {
+				keys[fmt.Sprintf("%s3k%011d", collections[rnd.IntN(len(collections))], rnd.IntN(50))] = someDID(rnd.IntN(50))
 			}
-			var r testRepo
-			commit, _ := r.commit(keyDID, revA, keys)
-			for range 2 {
-				p, err := readRepo(bytes.NewReader(r.car(commit, nil)))
-				if err != nil {
-					t.Fatal(err)
-				}
-				lines, _, err := p.answerFor(keyDID, true)
-				if got := strings.Count(string(bytes.Join(toBytes(lines), nil)), `"key"`); err != nil || got != follows {
-					t.Fatalf("%d follows and %d posts: %d follows, %v", follows, posts, got, err)
-				}
-				slices.Reverse(r.order)
+			commit, _ = r.commit(keyDID, revB, keys)
+			r.order = slices.DeleteFunc(r.order, func(c link) bool { return old[c] })
+		}
+		for _, k := range []string{"app.bsky.graph.block/zzz", "app.bsky.graph.follow./zzz", "app.bsky.graph.follow0/", "app.bsky.graph.follow1/a"} {
+			if rnd.IntN(2) == 0 {
+				r.put(pairs{"e", []any{pairs{"k", []byte(k), "p", 0, "t", nil, "v", commit}}, "l", nil})
 			}
 		}
+		rnd.Shuffle(len(r.order), func(i, j int) { r.order[i], r.order[j] = r.order[j], r.order[i] })
+		p, err := readRepo(bytes.NewReader(r.car(commit, nil)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		all := &followRepo{root: p.root, commit: p.commit, follows: p.follows, nodes: map[link][]byte{}}
+		for _, c := range r.order {
+			if bytes.HasPrefix(r.blocks[c], []byte{0xa2, 0x61, 'e'}) {
+				all.nodes[c] = r.blocks[c]
+			}
+		}
+		got, end, err1 := p.answerFor(keyDID, n%2 == 0)
+		want, wantEnd, err2 := all.answerFor(keyDID, n%2 == 0)
+		if err1 != nil || err2 != nil || end != wantEnd || !slices.EqualFunc(got, want, func(a, b json.RawMessage) bool { return string(a) == string(b) }) {
+			t.Fatalf("case %d: %v %v\ngot  %s\nwant %s", n, err1, err2, got, want)
+		}
 	}
-}
-
-func toBytes(lines []json.RawMessage) (out [][]byte) {
-	for _, l := range lines {
-		out = append(out, l)
-	}
-	return out
 }
