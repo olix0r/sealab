@@ -64,25 +64,58 @@ func wantDropped(t *testing.T, log *syncBuffer, want int) {
 	}
 }
 
-// The root is the operator, and a call of a service of the host from the
-// host's socket makes no span: a view that the operator runs does not fill
-// the store with its own reads. A Run or a Spawn from the root makes one:
-// the task that it starts has that span above its own.
-func TestACallOfAHostsServiceFromTheRootMakesNoSpan(t *testing.T) {
+// A call of a service of the host from the host's socket makes a span in the
+// path of the root, with the attributes of the span of a realm's call. A Run
+// or a Spawn from the root makes one too.
+func TestACallOfAHostsServiceFromTheRootMakesASpan(t *testing.T) {
 	got := make(chan sent, 16)
 	l, _ := newTestLinker(t, newFakeRunner(), func(c *Config) {
 		c.Services.(*fakeHost).put(host.TelemetryName, telemetryStandIn(got, http.StatusOK))
 	})
-	for range 3 {
-		if w := do(l.Root(), "POST", "/"+serviceA+"/Echo", `{}`); w.Code != http.StatusOK {
-			t.Fatalf("the call answers %d", w.Code)
+	if w := do(l.Root(), "POST", "/"+serviceA+"/Echo", `{}`); w.Code != http.StatusOK {
+		t.Fatalf("the call answers %d", w.Code)
+	}
+	s := next(t, got)
+	if s.path != "/" || s.speaker != "system" || !slices.Equal(s.names(), []string{serviceA + "/Echo"}) {
+		t.Fatalf("the call gives the spans %v of %q for the speaker %q, want the one of Echo, of / for system", s.names(), s.path, s.speaker)
+	}
+	sp := s.spans[0]
+	for key, want := range map[string]string{"sealab.service": serviceA, "sealab.host_service": serviceA, "sealab.endpoint": "Echo"} {
+		if got := attrValue(sp, key)["stringValue"]; got != want {
+			t.Errorf("%s is %v, want %s", key, got, want)
 		}
+	}
+	if got := attrValue(sp, "http.response.status_code")["intValue"]; got != "200" {
+		t.Errorf("the status is %v, want 200", got)
 	}
 	none(t, got)
 	startTask(t, rootCaller(l), `["`+serviceA+`"]`)
 	if s := next(t, got); s.path != "/" || !slices.Equal(s.names(), []string{TaskService + "/Spawn"}) {
 		t.Fatalf("the start of a task from the root gives the spans %v of %q, want the one of Spawn, of /", s.names(), s.path)
 	}
+}
+
+// A call of the read service from the host's socket makes no span: `sealab
+// top` polls it there, and its reads would fill the store that it reads. The
+// Linker's own endpoints, which top polls too, make none.
+func TestACallOfTheReaderOrOfTheLinkerFromTheRootMakesNoSpan(t *testing.T) {
+	got := make(chan sent, 16)
+	l, _ := newTestLinker(t, newFakeRunner(), func(c *Config) {
+		h := c.Services.(*fakeHost)
+		h.put(host.TelemetryName, telemetryStandIn(got, http.StatusOK))
+		h.put(host.TelemetryReadName, answering(host.TelemetryReadName))
+	})
+	for _, c := range []struct{ method, path string }{
+		{"POST", "/" + host.TelemetryReadName + "/Usage"},
+		{"POST", "/" + host.TelemetryReadName + "/Follow"},
+		{"POST", "/" + RealmService + "/List"},
+		{"POST", "/" + TaskService + "/List"},
+		{"POST", "/" + VolumeService + "/List"},
+		{"GET", "/"},
+	} {
+		do(l.Root(), c.method, c.path, `{}`)
+	}
+	none(t, got)
 }
 
 // A panic of an export does not end the Linker. A relay that fails after

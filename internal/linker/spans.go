@@ -218,16 +218,18 @@ func newSpanSender(h HostServices, log *slog.Logger) *spanSender {
 // wanted reports whether a span of a call to target, at endpoint, is sent.
 // root says that the caller is the root: the host's socket. server says that
 // the call goes to a server, which has no target: the span is sent, and it
-// names no service of the host.
+// names no service of the host. The root holds no served name, so server is
+// false for it.
 //
 // Run and Spawn make a span, from every caller: they start a task, and the
 // task has that span above its own. A call of an endpoint of a host's
-// service makes a span when a realm or a task calls. From the root it makes
-// none: the root is the operator and no task, and a view that the operator
-// runs polls the read service, so its reads would fill the store that it
-// reads. A read of the system's own services makes none, for the same
-// reason. A call of the telemetry service makes none: each export would
-// make a span, and that span an export.
+// service makes a span, from the root too. A call of the read service from
+// the root makes none: a view that the operator runs polls it, so its reads
+// would fill the store that it reads. The target decides, and no name that
+// the caller used. A realm's call of the read service makes a span. A call
+// of the system's own services makes none, as these are what a view polls
+// too. A call of the telemetry service makes none: each export would make a
+// span, and that span an export.
 func (s *spanSender) wanted(root bool, target string, server bool, endpoint string) bool {
 	switch {
 	case s == nil, target == "" && !server, endpoint == "", target == host.TelemetryName:
@@ -236,7 +238,7 @@ func (s *spanSender) wanted(root bool, target string, server bool, endpoint stri
 		if endpoint != "Run" && endpoint != "Spawn" {
 			return false
 		}
-	case systemName(target), root:
+	case systemName(target), root && target == host.TelemetryReadName:
 		return false
 	}
 	// With no telemetry service on the host, no span is made at all.

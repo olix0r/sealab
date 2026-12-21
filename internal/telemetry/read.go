@@ -115,7 +115,7 @@ func (s *Service) ReadServices() []service.Service {
 					"A trace that a client or a maker chose is a claim, and can be the trace of another path. " +
 					"The word says nothing of the parent. A call that brings a traceparent chooses its parent, also in the trace of its own task, where it keeps the word of that task. " +
 					"So tasks that share a trace, such as a task and the tasks that it started, can each put a span with linker below a span of another path in that trace. A span does not say whether its call brought a traceparent, so a reader cannot tell a parent that the caller chose from one that the Linker states. " +
-					"At the root of the host, a span with the speaker system is the Linker's span of a Run or a Spawn from the host's socket, or the word of a caller of that socket. " +
+					"At the root of the host, a span with the speaker system is the Linker's span of a call from the host's socket, or the word of a caller of that socket. " +
 					"A trace of which the caller can read no span gives an empty list, as a trace that the service does not know does. " +
 					"The spans come in the order of their starts, at most 1000 in one answer; an answer with more to give has a cursor. " +
 					"The trace of a task is the trace of the call that started it, or the trace that the task's environment names in TRACEPARENT: Show of the task gives its id. A call of the task that brings no trace context of its own is in that trace. " +

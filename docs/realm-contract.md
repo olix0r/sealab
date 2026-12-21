@@ -892,9 +892,9 @@ When it forwards:
 - When the host has the service `sealab.telemetry`, it sends that service a span of the call after the call ends, in the caller's path: the service and the endpoint, the status, the bytes each way, the times, and the ids of the trace.
   The span holds each fact that the service states in its trailer `Sealab-Facts`, under the fact's own key.
   When the list breaks a rule, the Linker drops it whole and the span has `sealab.facts_dropped`.
-  It sends them for a call of an endpoint of a service of the host, other than `sealab.telemetry`, from a task.
+  It sends them for a call of an endpoint of a service of the host, other than `sealab.telemetry`, from a task or from the host's socket.
   It sends them for `sealab.task/Run` and `sealab.task/Spawn` from every caller, the host's socket included.
-  A call from the host's socket to a service of the host has no span.
+  A call from the host's socket to `sealab.telemetry.read` has no span: `sealab top` polls it there.
   A realm needs no name for this, and a reader of the telemetry service that can read the caller's path reads them.
   The caller chooses the trace, the parent and the endpoint that such a span states.
   The call does not wait for the telemetry service, and a span that the service does not take is dropped (`docs/reference/telemetry.md`, "The Linker's spans").

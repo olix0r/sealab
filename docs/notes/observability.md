@@ -527,8 +527,8 @@ Each step is of use alone, and each later step stands on the ones before.
 - **Which calls make a span.**
   On one host, the Linker wrote about 2,500 lines of a call in an hour, and 1,800 of them were reads of `sealab.realm/List`.
   A span for each is a row for each, and an export of telemetry is itself a call.
-  So a call of the system's other endpoints and of `sealab.telemetry` makes none, and a call of a host's service from the root makes none (`docs/reference/telemetry.md`, "The Linker's spans").
-  A view in a realm still adds a span at each poll of `Usage`: a service that says in its answer that its call makes no span would end that, and would let the root's calls have spans again.
+  So a call of the system's other endpoints and of `sealab.telemetry` makes none, and a call of `sealab.telemetry.read` from the root makes none (`docs/reference/telemetry.md`, "The Linker's spans").
+  A view in a realm still adds a span at each poll of `Usage`: a service that says in its answer that its call makes no span would end that, and would let the root's calls of the read service have spans.
 - **What a removal of a realm states of a task that ended just before.**
   The span says `removed` for each task that the Linker had not seen end.
   A question to the Runner for each such task, at the removal, would state the true end, and costs a call for each task.

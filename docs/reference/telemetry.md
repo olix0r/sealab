@@ -178,7 +178,9 @@ A realm needs no name for this: each call of a task passes the Linker.
 
 - `sealab.task/Run` and `sealab.task/Spawn` make a span, from every caller: the task that they start has that span above its own.
   A call of an endpoint of a service of the host, or of a server, makes a span when a realm or a task makes the call.
-  From the host's socket it makes none: the root is the operator and no task, and `sealab top` polls the read service there, so its reads would fill the store that it reads.
+  From the host's socket it makes a span too, in the path `/`.
+  A call of `sealab.telemetry.read` from the host's socket makes none, and the service that the name leads to decides, not the name that the caller used: `sealab top` polls the read service there, so its reads would fill the store that it reads.
+  A call of the Linker's own endpoints from the host's socket makes none either, as `sealab top` polls `sealab.realm` and `sealab.task` there too: only `Run` and `Spawn` make a span.
   Every other call of the system's own services makes none, so a view that polls `List` adds nothing, and a call of `sealab.telemetry` makes none, so an export makes no span of itself.
   A call of the read service from a realm makes a span in that realm's path, as a call of any service of the host does.
 - The span has the ids of the Linker's line of the call: `traceId` and `spanId` are `trace_id` and `span_id`, and `parentSpanId` is `parent_span_id`.
