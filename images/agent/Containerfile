@@ -58,9 +58,9 @@ FROM ${SEALAB} AS sealab
 FROM ${DEBIAN} AS claude-release
 # Claude Code, the native build, from the release bucket. The sums are those
 # of the release's manifest.json. The harness is the tree /out/usr/local/bin.
-ARG CLAUDE_VERSION=2.1.330
-ARG CLAUDE_SHA256_AMD64=f390eaa0814e6a1bff74cbb47acb74cb9c89d30ced809fe0af5af00c7bfe8ebb
-ARG CLAUDE_SHA256_ARM64=6016f90cac783e367fb1aa97c768a2efb94a0128a5b46b70fb3d8fcbbd9dd444
+ARG CLAUDE_VERSION=2.1.354
+ARG CLAUDE_SHA256_AMD64=90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5
+ARG CLAUDE_SHA256_ARM64=55193c39ec51dd1c4629b69717761f1ce4ff2fa1f119f8d9d99e5a23c27546ef
 ARG TARGETARCH
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
@@ -112,9 +112,9 @@ FROM ${DEBIAN} AS agy-release
 # The Antigravity CLI agy, from the release bucket. The archive holds one file,
 # antigravity, which is agy. The sums are sha512. The harness is the tree
 # /out/usr/local/bin.
-ARG AGY_VERSION=1.5.32-6473668667244544
-ARG AGY_SHA512_AMD64=f6ad9a71eaedf44327e9923336b5997566d2c42a960871b7dc900b38fd6a8087b37f5d2a69d155ef885292c76de655cd70d0c4c29c9e0f5592bb7f6895125545
-ARG AGY_SHA512_ARM64=b70c88fcc428517080a2b3978b517a85bcbded6ce90d72feb7b377ee3561536fcb58a18e4a250cc853ca2ee06a338a592541c940ae51c905bf6beec41232ee16
+ARG AGY_VERSION=1.6.1-5833254750781440
+ARG AGY_SHA512_AMD64=30b9f46b8d3574f6b264ea4599d98ef026e32b46e0bcb1605221d8e2796968adf7ab5e5fafefde73719bca5fc3cc481fdc2716061d0463c76961533e3ebcf2c0
+ARG AGY_SHA512_ARM64=285b61051acd1d6ff45caf837e7ec8c967fd19ebaae3f9f497f1e1518d90c7eed0cff59a5d210d59f52488655868e405f4fef4cd3d9c9908cd7288edf75cd474
 ARG TARGETARCH
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \

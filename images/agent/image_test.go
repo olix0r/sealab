@@ -119,14 +119,14 @@ func TestTheImagePinsTheReleaseOfAgyAndGivesCodexNoSum(t *testing.T) {
 	}
 	text := string(data)
 	for _, want := range []string{
-		"ARG AGY_VERSION=1.5.32-6473668667244544",
+		"ARG AGY_VERSION=1.6.1-5833254750781440",
 		"https://storage.googleapis.com/antigravity-public/antigravity-cli/$AGY_VERSION/$platform/$archive",
 		"linux-x64",
 		"cli_linux_x64.tar.gz",
 		"linux-arm",
 		"cli_linux_arm64.tar.gz",
-		"ARG AGY_SHA512_AMD64=f6ad9a71eaedf44327e9923336b5997566d2c42a960871b7dc900b38fd6a8087b37f5d2a69d155ef885292c76de655cd70d0c4c29c9e0f5592bb7f6895125545",
-		"ARG AGY_SHA512_ARM64=b70c88fcc428517080a2b3978b517a85bcbded6ce90d72feb7b377ee3561536fcb58a18e4a250cc853ca2ee06a338a592541c940ae51c905bf6beec41232ee16",
+		"ARG AGY_SHA512_AMD64=30b9f46b8d3574f6b264ea4599d98ef026e32b46e0bcb1605221d8e2796968adf7ab5e5fafefde73719bca5fc3cc481fdc2716061d0463c76961533e3ebcf2c0",
+		"ARG AGY_SHA512_ARM64=285b61051acd1d6ff45caf837e7ec8c967fd19ebaae3f9f497f1e1518d90c7eed0cff59a5d210d59f52488655868e405f4fef4cd3d9c9908cd7288edf75cd474",
 		"sha512sum -c -",
 		"/usr/local/bin/agy",
 		"ARG CODEX_SHA256_AMD64\n",
