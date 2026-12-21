@@ -17,7 +17,7 @@ import (
 func daemonVerbs() []*verb {
 	return []*verb{
 		{command{noun: "daemon", verb: "new",
-			flags: map[string]kind{"network": valueFlag, "env": multiFlag, "workdir": valueFlag, "cron": valueFlag, "serve": multiFlag},
+			flags: map[string]kind{"network": valueFlag, "device": multiFlag, "env": multiFlag, "workdir": valueFlag, "cron": valueFlag, "serve": multiFlag},
 			hints: map[string]string{"image": "IMAGE is an argument", "args": "the task's own arguments go after --", "arg": "the task's own arguments go after --", "label": "a daemon's name is the argument NAME"},
 		}, daemonNewHelp, daemonNew},
 		{command{noun: "daemon", verb: "list"}, daemonListHelp, daemonList},
@@ -36,6 +36,7 @@ type daemonOut struct {
 	Image        string            `json:"image"`
 	Word         string            `json:"word"`
 	Network      string            `json:"network"`
+	Devices      []string          `json:"devices"`
 	Args         []string          `json:"args"`
 	Env          map[string]string `json:"env"`
 	Workdir      string            `json:"workdir"`
@@ -76,7 +77,7 @@ func (d *daemonOut) last() string {
 // row is the daemon as a row of a tree of tasks: the cells of a task's row
 // with the state of the daemon, and the exit status of its last run.
 func (d *daemonOut) row() taskOut {
-	t := taskOut{ID: d.ID, Label: d.Name, Realm: d.Realm, Image: d.Image, Word: d.Word, Network: d.Network, State: d.State, ExitCode: d.LastExitCode, isDaemon: true}
+	t := taskOut{ID: d.ID, Label: d.Name, Realm: d.Realm, Image: d.Image, Word: d.Word, Network: d.Network, Devices: d.Devices, State: d.State, ExitCode: d.LastExitCode, isDaemon: true}
 	t.note = fmt.Sprintf("%s, %s", plural(d.Starts, "start"), d.stateCell())
 	if d.Cron != "" {
 		t.note += ", cron " + d.Cron
@@ -192,11 +193,12 @@ func daemonNew(c *client, a *args) error {
 		Image   string            `json:"image"`
 		Args    []string          `json:"args,omitempty"`
 		Network string            `json:"network,omitempty"`
+		Devices []string          `json:"devices,omitempty"`
 		Env     map[string]string `json:"env,omitempty"`
 		Workdir string            `json:"workdir,omitempty"`
 		Serve   []string          `json:"serve,omitempty"`
 		Cron    string            `json:"cron,omitempty"`
-	}{a.pos[0], a.realm, a.pos[1], a.rest, a.vals["network"], env, a.vals["workdir"], a.multi["serve"], a.vals["cron"]}
+	}{a.pos[0], a.realm, a.pos[1], a.rest, a.vals["network"], a.multi["device"], env, a.vals["workdir"], a.multi["serve"], a.vals["cron"]}
 	var out daemonOut
 	answer, err := c.call(taskService, "NewDaemon", in, &out)
 	if err != nil {
@@ -232,9 +234,9 @@ func daemonList(c *client, a *args) error {
 			if word == "" {
 				word = d.Image
 			}
-			rows = append(rows, []string{d.Name, d.ID, dash(d.Realm), word, dash(d.Network), d.stateCell(), strconv.Itoa(d.Starts), d.last(), dash(d.Cron), dash(strings.Join(d.Serve, ", "))})
+			rows = append(rows, []string{d.Name, d.ID, dash(d.Realm), word, dash(d.Network), dash(strings.Join(d.Devices, ", ")), d.stateCell(), strconv.Itoa(d.Starts), d.last(), dash(d.Cron), dash(strings.Join(d.Serve, ", "))})
 		}
-		return table(w, []string{"DAEMON", "ID", "REALM", "IMAGE", "NETWORK", "STATE", "STARTS", "LAST", "CRON", "SERVE"}, rows)
+		return table(w, []string{"DAEMON", "ID", "REALM", "IMAGE", "NETWORK", "DEVICES", "STATE", "STARTS", "LAST", "CRON", "SERVE"}, rows)
 	})
 }
 
@@ -253,6 +255,9 @@ func printDaemon(w io.Writer, d *daemonOut) error {
 	fmt.Fprintf(&b, "image   %s\n", image)
 	if d.Network != "" {
 		fmt.Fprintf(&b, "network %s\n", d.Network)
+	}
+	if len(d.Devices) > 0 {
+		fmt.Fprintf(&b, "devices %s\n", strings.Join(d.Devices, ", "))
 	}
 	if len(d.Args) > 0 {
 		line, cut := commandLine(d.Args)

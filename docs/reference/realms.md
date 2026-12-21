@@ -1,8 +1,8 @@
 # Realms
 
 A realm is a closed set of resources for work.
-It combines services, images, networks, volumes and limits.
-A maker lends services, images, networks and volumes by name, and a realm below gets only what the realm above holds, or, for a volume, owns.
+It combines services, images, networks, devices, volumes and limits.
+A maker lends services, images, networks, devices and volumes by name, and a realm below gets only what the realm above holds, or, for a volume, owns.
 A limit is shared: it binds all the tasks of a realm and all the realms below it together.
 `docs/realm-contract.md`, the opening and "Lending by name", give the rules.
 
@@ -127,6 +127,7 @@ For a realm directly below the host, the source is one of these:
   It takes options after a colon, joined by commas: `--map-guest-addr,none`, `--no-map-gw`, `-4` and `-T,PORT`.
   `--map-guest-addr,none` closes the address 169.254.1.2 of the host.
   `-T,PORT` lets the task reach that one port of the host's loopback, as `pasta:-T,22` does for port 22.
+  Give no port at which the proxy of a task listens (`docs/reference/agents.md`, "The proxy"): `pasta` and the proxy would both take that port in the task's container.
 - The name of a podman network of the host, which the operator makes with `podman network create`.
   Every task on it reaches every other, whichever realms they are in.
   A task reaches nothing outside a network that podman made with `--internal`.
@@ -142,6 +143,28 @@ The start of a task with a network waits until the host has a default route, and
 
 `sealab realm show` prints the realm's networks in a table with the columns `NETWORK` and `SOURCE`, and its table of tasks then has the column `NETWORK`.
 `task show`, `daemon show` and `daemon list` print the word of a task's network, and `sealab top` marks what has a network with `⇄`.
+
+## A realm's devices
+
+A realm has devices by words, as it has networks, and a task of it has a device only when its start gives the word.
+A maker gives them with `--device WORD[=SOURCE]`, at `realm new` and at `realm bind`, in the member `devices`:
+
+```
+bin/sealab realm new dev --image base=localhost/sealab-base:dev --device gpu=nvidia.com/gpu=0
+bin/sealab task run --realm dev --device gpu base -- ls /dev
+```
+
+For a realm directly below the host, the source is a CDI name, `VENDOR/CLASS=NAME`, which needs a CDI specification of the device on the host (`nvidia-ctk cdi generate`).
+A path such as `/dev/sda` gets `invalid_argument`.
+A realm below another takes a word of the realm above, and `--device WORD` is short for `--device WORD=WORD`.
+A task takes more than one device with one `--device` for each.
+
+The root of a task with a device is not read-only, because a start with a device fails on a read-only root.
+What the task writes there is on the host's disk, no limit of the realm counts it, and it goes with the container.
+No limit bounds the memory of a GPU: two tasks on one GPU can take it all from each other.
+`docs/realm-contract.md`, "A realm's devices", gives the rules.
+
+`realm show`, `task show`, `daemon show` and `daemon list` print the devices as they print the networks, under `DEVICES` for a task, and `sealab top` marks what has a device with `▣`.
 
 ## A realm's environment
 
@@ -228,9 +251,9 @@ bin/sealab realm bind work-a --exact --bind sealab.task --image base=localhost/s
 Each option sets what it names, and the rest stays.
 `--exact` makes the realm what `realm new` with the same options makes, with its defaults, and what the options do not name goes.
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.
-A call that only adds service names, images and networks that the realm does not hold is taken at any time, and a call that changes nothing is no error.
+A call that only adds service names, images, networks and devices that the realm does not hold is taken at any time, and a call that changes nothing is no error.
 Any other call is refused with `invalid_argument` while a task runs or starts in the realm or in a realm below it, and while a daemon there is not stopped, and the message names one such task or the daemon (see `docs/reference/tasks.md`, "A daemon").
-A realm below follows: the Linker resolves its service names, images, networks and volumes again through the realm above, and refuses a change that leaves one with a service name, an image, a network or a volume that leads nowhere.
+A realm below follows: the Linker resolves its service names, images, networks, devices and volumes again through the realm above, and refuses a change that leaves one with a service name, an image, a network, a device or a volume that leads nowhere.
 The message names that realm.
 A call that changes a limit sets it on the realm's slice before it writes the record.
 If either fails, the Linker sets the old limits back on the slice, and nothing changes; if that fails too, the slice keeps the new limits, and the log says so.

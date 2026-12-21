@@ -132,7 +132,7 @@ func TestABindAddsANetworkAtAnyTimeAndChangesNoneWhileATaskRuns(t *testing.T) {
 	} {
 		a := mustCall(t, root, "POST", realmSvc+"/Bind", body)
 		wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
-		if !strings.Contains(messageOf(a), "only a change that adds names, images or networks is taken while a task runs") {
+		if !strings.Contains(messageOf(a), "only a change that adds names, images, networks or devices is taken while a task runs") {
 			t.Errorf("the refusal of %s is %q", body, messageOf(a))
 		}
 	}
@@ -304,14 +304,49 @@ func TestARecordFromBeforeTheNetworksRestoresUnchanged(t *testing.T) {
 	}
 }
 
+// A record of a daemon from before the networks and the devices restores as it
+// was too. The daemon is stopped: a start would count itself in the record.
+func TestADaemonRecordFromBeforeTheNetworksRestoresUnchanged(t *testing.T) {
+	d := newDaemonTest(t)
+	id := d.make("live", `,"env":{"K":"v"},"workdir":"/work"`)
+	d.starts(1)
+	d.call("StopDaemon", "live")
+	d.settle("live")
+	before := d.show("live")
+	if err := d.l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rec := readRecordMap(t, d.l, id)
+	old := fmt.Sprintf(`{"id":"%s","parent":"%s","name":"live","image":"localhost/img","services":null,"word":"img","args":["run"],"env":{"K":"v"},"workdir":"/work","daemon":true,"stopped":true,"starts":1,"last_state":"stopped","last_ended_at":"%s"}`,
+		id, rec["parent"], rec["last_ended_at"])
+	if err := os.WriteFile(recordFile(d.l, id), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.restart()
+	d.settle("live")
+	if after := d.show("live"); !jsonEqual(before, after) {
+		t.Errorf("the restore changed the answer:\n%v\n%v", before, after)
+	}
+	if got, err := os.ReadFile(recordFile(d.l, id)); err != nil || string(got) != old {
+		t.Errorf("the record is\n%s\nwant\n%s\n%v", got, old, err)
+	}
+	d.call("StartDaemon", "live")
+	d.starts(2)
+	if s := d.fr.started()[1]; s.Network != "" || s.Devices != nil {
+		t.Errorf("the start has the network %q and the devices %q, want none", s.Network, s.Devices)
+	}
+}
+
 // The descriptions say how many networks a realm holds, that a word is no wall
-// inside the realm, and that the traffic does not pass the socket.
+// inside the realm, that the traffic does not pass the socket, and that a
+// Bind can overtake a start.
 func TestTheDescriptionsSayWhatANetworkIs(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	for _, c := range []struct{ service, want string }{
 		{RealmService, fmt.Sprintf("At most %d networks.", maxNetworks)},
 		{RealmService, "Its traffic does not pass through the realm's socket, and no call or log of the system shows it."},
 		{TaskService, "The word states what the task is for, and is no wall inside the realm: another task of the realm may give it."},
+		{TaskService, "unavailable when the realm is being removed, when a Bind changes a network or a device of the call before the task starts,"},
 	} {
 		if a := mustCall(t, rootCaller(l), "GET", "/"+c.service, ""); !strings.Contains(string(a.body), c.want) {
 			t.Errorf("the description of %s does not say %q", c.service, c.want)

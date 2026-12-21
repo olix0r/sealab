@@ -3,17 +3,18 @@
 **Status:** this contract holds for the code on `main`, and an epoch that changes the one changes the other. Each document of `docs/epochs` holds the decisions of its epoch, in "Decisions".
 
 A realm is a closed set of resources for work.
-It combines five things:
+It combines six things:
 
 | A realm has | A task gets | A realm below gets |
 |---|---|---|
 | **Services** | each one, by its service name, through the task's socket | those that its maker lends |
 | **Images** | the one that its start chooses | those that its maker lends |
 | **Networks** | none, or the one that its start names | those that its maker lends |
+| **Devices** | none, or those that its start names | those that its maker lends |
 | **Volumes** | each one, at `/vol/NAME` | those that its maker lends, whole or one directory, read-write or read-only |
 | **Limits** on memory, processes and CPU | a share, with everything else in the realm | a share, and a lower limit if its maker sets one |
 
-Services, images, networks and volumes are *lent by name*.
+Services, images, networks, devices and volumes are *lent by name*.
 A maker lends only what the realm above has, and chooses the name that the new realm uses.
 At the top, the host lends.
 
@@ -61,9 +62,9 @@ The format of a body, the format of an answer and a service's errors are that se
   A daemon that serves no name has no such directory, and its tasks start with no `serve`.
 - A task's container mounts no directory of the Linker's sockets or of a service's sockets, other than its own directory and, with `serve`, the directory `serve` of its parent's realm directory: not the parent of the directories, not another directory of a realm or a task, and not a service's socket directory.
   A read-only mount does not stop a connection, so every socket that a task can see is authority that it holds.
-- A task's container has a read-only root file system. The task can write below `/tmp`, `/var/tmp` and `/dev/shm`, each a tmpfs, in each volume of its realm that is not read-only ("A realm's volumes"), and, when it started with `serve`, in `/run/sealab/serve`.
+- A task's container has a read-only root file system, unless the task has a device ("A realm's devices"). The task can write below `/tmp`, `/var/tmp` and `/dev/shm`, each a tmpfs, in each volume of its realm that is not read-only ("A realm's volumes"), and, when it started with `serve`, in `/run/sealab/serve`.
   `/run` and `/dev` are tmpfs that belong to the container's root: a task whose image runs as root writes there too, and a task of another user does not. `/run/sealab` is read-only for both, but for `/run/sealab/serve` of a task that started with `serve`.
-  A path that the task's image declares a volume of is the image's directory there, read-only: the image gives a task no volume.
+  A path that the task's image declares a volume of is the image's directory there, as the rest of the root is: the image gives a task no volume.
   Every byte in a tmpfs counts against a memory limit, and every task has one above it: the limit of each realm above it ("A realm's limits").
 - A volume can hold a socket that a task put there. Every realm that has the volume reaches that socket, so two realms that share a volume can pass each other what they hold.
 - A task's container holds no capability and gains none, also through a setuid file. A task whose user is root keeps only what the owner of a file may do.
@@ -139,21 +140,21 @@ The format of a body, the format of an answer and a service's errors are that se
 
 ## Lending by name
 
-A realm holds services, images, networks and volumes.
-A maker lends them by a call of `sealab.realm/New` or `sealab.realm/Bind`, which binds them in the members `bind`, `images`, `networks` and `volumes`.
+A realm holds services, images, networks, devices and volumes.
+A maker lends them by a call of `sealab.realm/New` or `sealab.realm/Bind`, which binds them in the members `bind`, `images`, `networks`, `devices` and `volumes`.
 
 - The source of a realm is the realm that it is directly below: the host for a realm that the host makes, the realm that the caller is in for a realm that a task makes, and the realm `PARENT` for a realm `PARENT/NAME`.
 - A maker lends only what its source holds, or, for a volume, owns.
   What the source lacks gets `not_found`.
-  The two exceptions are of a realm directly below the root: the source of an image is a full image name, the source of a network is one of the host's, and the Linker looks up neither ("A realm's images", "A realm's networks").
+  The three exceptions are of a realm directly below the root: the source of an image is a full image name, the source of a network or a device is one of the host's, and the Linker looks up none of them ("A realm's images", "A realm's networks", "A realm's devices").
 - A `Bind` adds what it names, and binds what the realm holds under that name already to the new source.
   Without `exact`, it takes nothing away. With `exact`, the realm holds what the call names alone ("A change of a realm").
 - A realm below follows a change of its source, and gains nothing that a `Bind` adds above: its own maker lends ("A change of a realm").
 - A `Bind` that names no realm is the one bind that a realm's own task makes: it gives the caller's own realm an inward name for a name that a daemon of a realm directly below serves ("A change of a realm").
   The host makes it for the root.
-- The realm's record holds each service name, image, network and volume as its maker gave it, and a restart of the Linker restores the realm from there.
-  For a realm whose source is a realm, a restore resolves each service name, image, network and volume again against what the source restored, and a realm for which one fails is held.
-  For a realm whose source is the root, a restore does not ask the host whether it holds a service, an image, a network or a volume ("A realm's services", "A realm's images", "A realm's networks", "A realm's volumes").
+- The realm's record holds each service name, image, network, device and volume as its maker gave it, and a restart of the Linker restores the realm from there.
+  For a realm whose source is a realm, a restore resolves each service name, image, network, device and volume again against what the source restored, and a realm for which one fails is held.
+  For a realm whose source is the root, a restore does not ask the host whether it holds a service, an image, a network, a device or a volume ("A realm's services", "A realm's images", "A realm's networks", "A realm's devices", "A realm's volumes").
 - A realm whose record names a task as its parent is held: no realm is below a task.
   A realm or a task whose record and the Runner differ on its parent, at a restore or at a later check of the Runner's list, is held.
 - A realm or a task that is held is served no more; the Linker stops no task of it and removes nothing of it in the Runner, its directory and its socket go, its record stays, and it logs `held` with the reason.
@@ -298,6 +299,7 @@ A word has the form of an image's word, and the rules on a missing word, on the 
 - `Run`, `Spawn` and `NewDaemon` take one word as the member `network`.
   A word that the realm lacks gets `not_found`, and the message lists the realm's networks.
   A task whose start gives no word has no network, whatever its realm holds.
+  A `Run` or a `Spawn` gets `unavailable`, and starts no task, when a `Bind` changes a network or a device of the call before the task starts.
 - The start of a task with a network waits until the host has a default route, IPv4 or IPv6, because podman makes the network from the host's routes of that moment.
   The task is `starting` until then, and fails when systemd's limit on the time of a start passes first.
 - The word states what a task is for, and is no wall inside the realm.
@@ -317,6 +319,30 @@ A word has the form of an image's word, and the rules on a missing word, on the 
   `Show`, `List` and `Wait` of `sealab.task`, and `ShowDaemon` and `ListDaemons`, give the word in `network`, absent for none.
 - The realm's record holds each network as its maker gave it, in the member `networks`.
   A record of an earlier Linker has no networks, and it restores with none.
+
+## A realm's devices
+
+A maker lends a realm's devices in the member `devices` of `sealab.realm/New` and of `sealab.realm/Bind`, an object from each word to its source.
+The rules of a word, of a missing word, of a realm below and of the bound of 16 are those of "A realm's networks".
+
+- A realm directly below the root takes the CDI name of a device of the host as its source: `VENDOR/CLASS=NAME`, such as `nvidia.com/gpu=0`.
+  Another source gets `invalid_argument`, and so does a path such as `/dev/sda`.
+  The Runner checks the source again at each start.
+  The Linker does not ask whether the host has the device. If its CDI specification is missing when podman starts the task, the task fails.
+- `Run`, `Spawn` and `NewDaemon` take a list of words as the member `devices`.
+  A word given twice gets `invalid_argument`. Two words that lead to one device give it once.
+  A task whose start gives no word has no device, whatever its realm holds.
+- As for a network, the word is no wall inside the realm: a task that holds `sealab.task` can run any image that its realm holds with any device that its realm holds.
+- The root of a task with a device is not read-only, because the start hooks of a device write into it and a start fails on a read-only root.
+  Such a task writes in what each task writes in, and also wherever its user may on its root: a user's own home, and the whole root when the user is root.
+  The root is on the host's disk. No limit of the realm counts what the task writes there, and it goes with the container.
+  `/tmp`, `/var/tmp`, `/run` and `/dev/shm` are a tmpfs each, as for any task, and the task holds no capability and gains none.
+- No limit bounds the memory of a device or its time, and sealab offers none: two tasks on one GPU, of one realm or of two, can take it all from each other.
+- sealab clears nothing of a device between two tasks.
+- `Show` and `List` of `sealab.realm` and `GET /` give a realm's devices in the member `devices`, sorted by word, each with `device`, the word, and `source`, the CDI name.
+  `Show`, `List` and `Wait` of `sealab.task`, and `ShowDaemon` and `ListDaemons`, give the words in `devices`, absent for none.
+- The realm's record holds each device as its maker gave it, in the member `devices`.
+  A record of an earlier Linker has no devices, and it restores with none.
 
 ## A realm's volumes
 
@@ -413,18 +439,18 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
 ## A change of a realm
 
 `sealab.realm/Bind` changes a realm in place.
-It takes the members of `New` that say what a realm holds and how its tasks run: `bind`, `images`, `networks`, `volumes`, `env`, `workdir`, `memory_max`, `processes_max` and `cpu_max`, and the member `exact`.
+It takes the members of `New` that say what a realm holds and how its tasks run: `bind`, `images`, `networks`, `devices`, `volumes`, `env`, `workdir`, `memory_max`, `processes_max` and `cpu_max`, and the member `exact`.
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.
 
-- A call whose result differs from the realm only in added service names and added words of images and networks is taken at any time, and reaches a running task as before.
+- A call whose result differs from the realm only in added service names and added words of images, networks and devices is taken at any time, and reaches a running task as before.
   A call that changes nothing is no error.
 - Any other call is refused with `invalid_argument` when a task runs or starts in the realm or in a realm below it, and when a daemon there is not stopped.
   A task runs when it has not ended, or when it has ended in the Linker and the Runner's stop has not landed. A task starts while its `Run` or `Spawn` is in flight.
   The message names one such task by its id, by its label when it has one, and its realm as the caller writes it, or the daemon that is not stopped by its name. Nothing changes.
   A daemon that is stopped does not hold the call, and a call that is taken reaches the next task of a daemon that starts after it.
-- A realm below follows. The Linker resolves the service names, the images, the networks and the volumes of the realm, and then of each realm below it, parents first, against the set of its source after the change.
-  A realm below that would hold a service name, an image, a network or a volume that leads nowhere, or more parts than a realm holds, refuses the call with `invalid_argument`. The message names the realm below, as the caller writes it, and the reason. Nothing changes.
-  The record of a realm below holds the service names, the words of images and networks and the volume names of its source, and is not written.
+- A realm below follows. The Linker resolves the service names, the images, the networks, the devices and the volumes of the realm, and then of each realm below it, parents first, against the set of its source after the change.
+  A realm below that would hold a service name, an image, a network, a device or a volume that leads nowhere, or more parts than a realm holds, refuses the call with `invalid_argument`. The message names the realm below, as the caller writes it, and the reason. Nothing changes.
+  The record of a realm below holds the service names, the words of images, networks and devices and the volume names of its source, and is not written.
   A realm below that New is making follows as a realm that has entered does.
   A New whose realm above changed after New read it, and before the new realm began, is refused with `unavailable`, and makes nothing.
 - A `Bind` with no `realm` acts on the caller's own realm, or on the host on the root, and takes only `bind` and `exact`.
@@ -507,7 +533,8 @@ A service of the host is trusted not to name itself where that matters, as "What
 
 ## A task
 
-A task is a program in a container with a read-only root and `/tmp` to write in, and with no network but the one that its start names ("A realm's networks").
+A task is a program in a container with a read-only root and `/tmp` to write in, and with no network and no device but those that its start names ("A realm's networks", "A realm's devices").
+The root of a task with a device is not read-only.
 It runs in a realm and holds the realm's services, under the same service names. A task cannot narrow or rename them: a task that must hold less runs in a realm that holds less.
 Each task has a scope of its own on the Runner's tree, directly below the realm or the task that it runs under. The task's socket is the socket of that scope.
 
@@ -672,13 +699,13 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 A daemon is a standing order to run a task.
 A task ends once and nothing starts it again.
 A daemon starts a task, and when that task has ended, it starts the next.
-It is in a realm that the caller made, and it holds what that realm holds, by the same names: the realm's services, volumes, images, networks, environment, working directory and limits.
+It is in a realm that the caller made, and it holds what that realm holds, by the same names: the realm's services, volumes, images, networks, devices, environment, working directory and limits.
 It has no names and no limits of its own.
 A daemon is no service: a realm cannot call it.
 A daemon that serves names, a server, gives its realm those names, and each task of it binds a socket for each ("The socket").
 Such a name is a service name of the realm, which a call reaches by the socket of the daemon's task, and the daemon is still no service.
 
-- A daemon has an id, a name ("A daemon's name"), an image word of its realm, a network word or none, and the arguments, the environment and the working directory of its tasks.
+- A daemon has an id, a name ("A daemon's name"), an image word of its realm, a network word or none, the words of its devices, and the arguments, the environment and the working directory of its tasks.
   `NewDaemon` takes them, and no call changes them: a daemon with another command is removed and made again.
   The environment and the working directory of the daemon replace those of the realm, as those of `Spawn` do.
 - The daemon is the parent of its tasks.
@@ -749,7 +776,7 @@ Such a name is a service name of the realm, which a call reaches by the socket o
 ## A reboot
 
 - A realm's record is on the disk, and it is what is true.
-  After a reboot of the host, each realm whose record restores comes back with its id, its name, its services, its limits, its images, its networks, its volumes, the volumes that it owns, its environment and its working directory.
+  After a reboot of the host, each realm whose record restores comes back with its id, its name, its services, its limits, its images, its networks, its devices, its volumes, the volumes that it owns, its environment and its working directory.
   No task of it runs: each task comes back ended, as the last item says.
   A loss of power soon after the write of a record that did not sync can bring back the record before it, and the realm is then as that record says (`docs/reference/tasks.md`, "A reboot").
 - A realm ends by `sealab.realm/Remove`, or with the realm above it.
@@ -788,7 +815,7 @@ Such a name is a service name of the realm, which a call reaches by the socket o
   A realm that holds `sealab.task` lets its tasks run tasks and see them.
 - Every endpoint of `sealab.task` needs the caller to hold `sealab.task`, and every endpoint of `sealab.realm` needs the caller to hold `sealab.realm`. A call of a service that the caller does not hold answers `not_found`, as for any service name that the caller does not hold.
 - A task asks about itself in `GET /`, whatever it holds: the member `realm` of the answer gives the name of the realm that it is in, from the host down, its own id, the limits that bind it and the names of the volumes that its realm owns.
-  Show with no realm gives a task its realm name, task id, effective limits, service names, volumes, the names of the volumes that its realm owns, images and networks.
+  Show with no realm gives a task its realm name, task id, effective limits, service names, volumes, the names of the volumes that its realm owns, images, networks and devices.
 - The host holds the three services.
   A realm holds `sealab.volume` only with `sealab.realm`: rule 3 of "A realm's services" refuses it alone at `New` and at `Bind`, and a call of it from a task of a realm that lacks it answers `not_found`, as for any service name that the caller does not hold.
 - `sealab.volume/New` makes a volume under the volume name, and answers as `Show` does.
@@ -860,6 +887,7 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
   An entry with an `error` has no protocol.
 - `images`: the realm's images, sorted by word, each with `image`, the realm's word, and `source`, the full name that it leads to; absent when it has none, and on the host's socket ("A realm's images").
 - `networks`: the realm's networks, sorted by word, each with `network`, the realm's word, and `source`, the host's source that it leads to; absent when it has none, and on the host's socket ("A realm's networks").
+- `devices`: the realm's devices, sorted by word, each with `device`, the realm's word, and `source`, the CDI name that it leads to; absent when it has none, and on the host's socket ("A realm's devices").
 - `volumes`: the realm's volumes, sorted by name, each with `name`, `path` (`/vol/NAME`), `mode` (`rw` or `ro`); absent when it has none. On the host's socket, each `source` that the host offers ("A realm's volumes").
 
 `GET /<service>` of a service name that the realm holds gets the same entry that `GET /` gives that service name, from the same check.

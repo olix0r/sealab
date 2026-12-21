@@ -64,15 +64,15 @@ func guide(rexHere bool) string {
 	if rexHere {
 		more = "`sealab skill TOPIC`, where TOPIC is task, realm, agent, team or view."
 	}
-	return fmt.Sprintf(`# How an agent works in a sealab realm
+	return fmt.Sprintf(`# Work in a sealab realm
 
-When `+"`%[1]s`"+` exists, commands without `+"`--realm`"+` act in your realm by default.
-A task has no network unless it names one, and its root is read-only.
+When `+"`%[1]s`"+` exists, commands without `+"`--realm`"+` act in your realm.
+A task has no network unless it names one, and its root is read-only unless it names a device.
 A task writes in /tmp, /var/tmp, /dev/shm, its realm's writable volumes, and, for a server, /run/sealab/serve.
-/tmp, /var/tmp and /dev/shm are memory: each byte counts against your realm's memory limit.
+/tmp, /var/tmp and /dev/shm are memory: each byte counts against your realm's limit.
 No person reads your questions: decide, act, and end with your answer.
 
-Run `+"`sealab realm show`"+` first: it names your realm, limits, volumes, images, networks, and each service that it holds, with its protocol when available.
+Run `+"`sealab realm show`"+` first: it names your realm, limits, volumes, images, networks, devices, and each service that it holds, with its protocol when available.
 `+"`sealab service list`"+` gives each service's endpoints.
 A protocol is for discovery: it grants nothing.
 This table needs services that your realm may not hold: `+"`sealab.task`"+` for tasks, `+"`sealab.realm`"+` for realms, `+"`sealab.volume`"+` for volumes.
@@ -112,10 +112,10 @@ func guideTopic(name string) (string, bool) {
 		return fmt.Sprintf(`# Tasks
 
 `+"`pwd`"+` gives your working directory.
-An error with the code unavailable can pass: the same call can succeed later.
+An error with the code unavailable can pass: call again.
 Find IMAGE with `+"`sealab realm show [REALM]`"+`, using the realm of the run. After --, a command image takes the command.
 With no arguments, IMAGE uses its default command, if any.
-`+"`--network WORD`"+` gives a task one network of its realm.
+`+"`--network WORD`"+` gives a task one network of its realm, and each `+"`--device WORD`"+` a device.
 A task's --workdir wins; else it starts in its realm's working directory, else the image's.
 A task you run without --realm holds your names and ends with you.
 A task you run with --realm belongs to that realm, and with --detach it can continue after you end.
@@ -159,14 +159,14 @@ With `+"`sealab.realm`"+`, a task adds the last kind with `+"`sealab realm bind 
 `+"`sealab volume new SOURCE`"+` makes one, which no task of the realm mounts; `+"`--volume SOURCE:NAME`"+` lends it to a realm below, whose tasks have it at `+"`/vol/NAME`"+`.
 `+"`--volume SOURCE/PATH:NAME`"+` lends the directory `+"`PATH`"+` alone; it must exist; a task of a realm that holds the volume makes it. A task with a link on the path does not start. At most %[2]d parts.
 In `+"`sealab volume list`"+`, `+"`-`"+` under `+"`OWNER`"+` is your own realm.
-`+"`--image WORD=SOURCE`"+` and `+"`--network WORD=SOURCE`"+` give a realm below a word of its parent's images or networks.
+`+"`--image WORD=SOURCE`"+`, `+"`--network WORD=SOURCE`"+` and `+"`--device WORD=SOURCE`"+` give a realm below a word of its parent's.
 
 - Run in it: `+"`sealab task run --realm helper base -- sh -c 'pwd'`"+`
 - Remove it, with its tasks: `+"`sealab realm remove helper`"+`
 
 For a nested realm, use the volume's name in its parent.
 On the host, `+"`sealab volume list`"+` gives the volume sources for a top-level realm.
-`+"`sealab realm bind REALM`"+` adds service names, image words and network words at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `+"`--exact`"+` replaces; without REALM, on the host too: `+"`--bind SERVICE=REALM/SERVED`"+`, which adds, or `+"`--exact`"+`.
+`+"`sealab realm bind REALM`"+` adds service names and words at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `+"`--exact`"+` replaces; without REALM, on the host too: `+"`--bind SERVICE=REALM/SERVED`"+`, which adds, or `+"`--exact`"+`.
 Keep no secret in --env: the record holds it.
 A task's --env and --workdir win; a realm below gets neither.
 The working directory is an absolute path, not below /tmp, /var/tmp, /run or /dev. `+"`sealab task run`"+` refuses one in a volume unless it exists there.

@@ -1,6 +1,6 @@
 // Package linker serves realms and their tasks. A realm holds a set of names,
-// each bound to a service; a `Bind` adds names, images and networks at any
-// time, and makes any other change only while no task runs or starts in the
+// each bound to a service; a `Bind` adds names, images, networks and devices at
+// any time, and makes any other change only while no task runs or starts in the
 // realm or below it; a task holds its realm's names,
 // and the Linker forwards a request only to a service that one of them
 // reaches. The Linker answers the system's services: sealab.realm,

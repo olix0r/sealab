@@ -24,6 +24,7 @@ type rootAnswer struct {
 	Volumes  []volumeEntry                `json:"volumes"`
 	Images   []imageEntry                 `json:"images"`
 	Networks []networkEntry               `json:"networks"`
+	Devices  []deviceEntry                `json:"devices"`
 }
 
 func readRoot(t *testing.T, a answer) rootAnswer {
@@ -40,6 +41,7 @@ func readRoot(t *testing.T, a answer) rootAnswer {
 	delete(members, "volumes")
 	delete(members, "images")
 	delete(members, "networks")
+	delete(members, "devices")
 	if got := slices.Sorted(maps.Keys(members)); !slices.Equal(got, []string{"about", "services"}) && !slices.Equal(got, []string{"about", "realm", "services"}) {
 		t.Fatalf("GET / has the members %v", got)
 	}

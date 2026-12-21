@@ -44,7 +44,7 @@ func TestADaemonShowsItsNetwork(t *testing.T) {
 	h.must(t, "realm", "new", "team", "--image", "runs=localhost/runs:dev", "--network", "inet=pasta")
 	wantLines(t, "daemon new", h.must(t, "daemon", "new", "live", "--realm", "team", "--network", "inet", "runs"), `network +inet`)
 	h.must(t, "daemon", "new", "calm", "--realm", "team", "runs")
-	wantLines(t, "daemon list", h.must(t, "daemon", "list"), `DAEMON +ID +REALM +IMAGE +NETWORK +STATE +STARTS +LAST +CRON +SERVE`,
+	wantLines(t, "daemon list", h.must(t, "daemon", "list"), `DAEMON +ID +REALM +IMAGE +NETWORK +DEVICES +STATE +STARTS +LAST +CRON +SERVE`,
 		`calm +[a-z0-9]{8} +team +runs +- .*`, `live +[a-z0-9]{8} +team +runs +inet .*`)
 	if out := h.must(t, "daemon", "show", "calm", "--realm", "team"); strings.Contains(out, "network") {
 		t.Errorf("daemon show of a daemon with no network prints\n%s", out)
@@ -71,6 +71,10 @@ func TestAMalformedNetworkIsAWrongUse(t *testing.T) {
 	}
 }
 
+// unbroken is s with one space for each run of spaces and line ends, so that a
+// test holds the words of a help and not where its lines break.
+func unbroken(s string) string { return strings.Join(strings.Fields(s), " ") }
+
 // The helps and the guide say how a realm holds a network, how a task takes
 // one, and what a task without one has.
 func TestTheHelpsAndTheGuideSayWhatANetworkIs(t *testing.T) {
@@ -82,23 +86,23 @@ func TestTheHelpsAndTheGuideSayWhatANetworkIs(t *testing.T) {
 		{"realm new", realmNewHelp, "--network WORD[=SOURCE]"},
 		{"realm new", realmNewHelp, "Two realms on one podman network reach each other"},
 		{"realm new", realmNewHelp, "sealab realm new team --network inet=pasta:--map-guest-addr,none"},
-		{"realm show", realmShowHelp, "images, networks, volumes and environment"},
-		{"realm show", realmShowHelp, "images, its networks, its volumes"},
+		{"realm show", realmShowHelp, "images, networks, "},
+		{"realm show", realmShowHelp, "images, its networks, "},
 		{"realm bind", realmBindHelp, "--network WORD[=SOURCE]"},
-		{"realm bind", realmBindHelp, "A change that adds names, images and networks is taken at any time."},
+		{"realm bind", realmBindHelp, "A change that adds names, images, networks"},
 		{"task run", taskRunHelp, "no network unless --network names one"},
 		{"task run", taskRunHelp, "  --network WORD "},
-		{"task show", taskShowHelp, "realm, image, network, state"},
+		{"task show", taskShowHelp, "realm, image, network, "},
 		{"daemon new", daemonNewHelp, "  --network WORD "},
 		{"daemon list", daemonListHelp, "NETWORK is the\nword of its tasks' network"},
 		{"top", topViewHelp, "⇄"},
 		{"the guide", core, "A task has no network unless it names one"},
-		{"the guide", core, "volumes, images, networks, and each service"},
-		{"the task topic", task, "`--network WORD` gives a task one network of its realm."},
-		{"the realm topic", realm, "`--image WORD=SOURCE` and `--network WORD=SOURCE` give a realm below a word of its parent's images or networks."},
+		{"the guide", core, "volumes, images, networks, "},
+		{"the task topic", task, "`--network WORD` gives a task one network of its realm"},
+		{"the realm topic", realm, "`--network WORD=SOURCE`"},
 		{"the skill", skillText, "a container with no network by default"},
 	} {
-		if !strings.Contains(c.text, c.want) {
+		if !strings.Contains(unbroken(c.text), unbroken(c.want)) {
 			t.Errorf("%s does not say %q", c.name, c.want)
 		}
 	}

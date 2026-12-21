@@ -143,7 +143,7 @@ func TestTheGuideSaysWhatTheLinesOfASuccessLeaveOut(t *testing.T) {
 func TestTheGuideSaysWhatTheErrorsLeaveOut(t *testing.T) {
 	guide := wholeGuide()
 	for _, s := range []string{
-		"An error with the code unavailable can pass: the same call can succeed later.",
+		"An error with the code unavailable can pass: call again.",
 		"An interrupt ends `sealab task wait` and `sealab task output --follow`, and not the task; it ends `sealab task run` without `--detach`, and its task.",
 		"Call `sealab.realm`, `sealab.task` and `sealab.volume` without `--realm`, as in `sealab service call sealab.task/List realm=helper`.",
 	} {
@@ -364,10 +364,10 @@ func TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers(t *testing.T) {
 		"| make a realm below with your `src` volume | `sealab realm new helper --bind sealab.task --volume src:src --workdir /vol/src --image base` |",
 		"| make a volume to lend below | `sealab volume new data` |",
 		"| call an endpoint with an input schema | `sealab service describe SERVICE`, then `sealab service describe SERVICE/ENDPOINT`, then `sealab service call SERVICE/ENDPOINT KEY=VALUE` |",
-		"A task has no network unless it names one, and its root is read-only.",
-		"When `/run/sealab/sealab.sock` exists, commands without `--realm` act in your realm by default.",
+		"A task has no network unless it names one, and its root is read-only unless it names a device.",
+		"When `/run/sealab/sealab.sock` exists, commands without `--realm` act in your realm.",
 		"A task writes in /tmp, /var/tmp, /dev/shm, its realm's writable volumes, and, for a server, /run/sealab/serve.",
-		"/tmp, /var/tmp and /dev/shm are memory: each byte counts against your realm's memory limit.",
+		"/tmp, /var/tmp and /dev/shm are memory: each byte counts against your realm's limit.",
 		"No person reads your questions: decide, act, and end with your answer.",
 		"with its protocol when available.",
 		"`sealab service list` gives each service's endpoints.",
@@ -1231,7 +1231,7 @@ func TestTheRealmTopicSaysWhereAServiceNameComesFromAndWhenItChanges(t *testing.
 		"With `sealab.realm`, a task adds the last kind with `sealab realm bind --bind SERVICE=REALM/SERVED`.",
 		"`sealab.task`, `sealab.realm`, `sealab.volume`, `sealab.telemetry` and `sealab.telemetry.read` bind only under their own names, `sealab.volume` only with `sealab.realm`, and no other name that starts with `sealab` binds.",
 		"`sealab realm show` prints `-` for no protocol and `does not answer` for a failed description; `realm show REALM` prints `-` for a server that has not answered.",
-		"`sealab realm bind REALM` adds service names, image words and network words at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `--exact` replaces; without REALM, on the host too: `--bind SERVICE=REALM/SERVED`, which adds, or `--exact`.",
+		"`sealab realm bind REALM` adds service names and words at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `--exact` replaces; without REALM, on the host too: `--bind SERVICE=REALM/SERVED`, which adds, or `--exact`.",
 	} {
 		if !strings.Contains(realm, s) {
 			t.Errorf("the realm topic does not say %q", s)

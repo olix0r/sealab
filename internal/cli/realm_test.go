@@ -158,6 +158,22 @@ func TestRealmVerbsPrintTheAnswerWithJSON(t *testing.T) {
 	}
 }
 
+// --realm keeps some realms of the answer and each member of those that it
+// keeps, the networks and the devices included.
+func TestRealmListOfARealmKeepsEachMemberOfItsEntry(t *testing.T) {
+	h := newTestHost(t)
+	h.must(t, "realm", "new", "team", "--bind", "sealab.task", "--network", "inet=pasta", "--device", "gpu=nvidia.com/gpu=0")
+	whole := h.must(t, "realm", "list", "--json")
+	for _, want := range []string{`"networks":[{"network":"inet","source":"pasta"}]`, `"devices":[{"device":"gpu","source":"nvidia.com/gpu=0"}]`} {
+		if !strings.Contains(whole, want) {
+			t.Errorf("realm list --json lacks %s:\n%s", want, whole)
+		}
+	}
+	if out := h.must(t, "realm", "list", "--json", "--realm", "team"); out != whole {
+		t.Errorf("realm list --json --realm team prints\n%swant\n%s", out, whole)
+	}
+}
+
 func TestRealmVerbsInsideARealm(t *testing.T) {
 	h := newTestHost(t)
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
@@ -313,7 +329,7 @@ var realmRefusals = []refusal{
 		"  sealab realm new [options] NAME\n"},
 	{[]string{"realm", "new", "x", "--name", "y"}, `invalid_argument: "--name" is not a flag of "sealab realm new"; the name is the argument NAME`,
 		"  sealab realm new [options] NAME\n"},
-	{[]string{"realm", "bind", "daftpunk"}, `invalid_argument: "sealab realm bind" needs at least one option: --bind, --image, --network, --volume, --env, --workdir, --memory, --processes, --cpus or --exact`,
+	{[]string{"realm", "bind", "daftpunk"}, `invalid_argument: "sealab realm bind" needs at least one option: --bind, --image, --network, --device, --volume, --env, --workdir, --memory, --processes, --cpus or --exact`,
 		"  sealab realm bind [options] [NAME]\n"},
 	{[]string{"realm", "show", "a", "--realm", "b"}, `invalid_argument: NAME is "a" and --realm is "b"; name one realm`,
 		"  sealab realm show [options] [NAME]\n"},

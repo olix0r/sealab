@@ -3,7 +3,8 @@
 call(NAME, ENDPOINT, BODY) makes one call and gives the decoded answer.
 stream(NAME, ENDPOINT, BODY) makes one call whose answer is NDJSON and gives
 each line as a decoded object, as it comes.
-names() gives what GET / gives: about, realm, services, images, networks and volumes.
+names() gives what GET / gives: about, realm, services, images, networks, devices
+and volumes.
 span(NAME) is a span of the task's trace, sent at its end.
 s.set(KEY, VALUE) states a fact of the span s as an attribute.
 serve(NAME, DESCRIPTION, ENDPOINTS) serves the name NAME, as a daemon of

@@ -47,7 +47,7 @@ The third line is the line that made the realm, with `bind` and `--exact` in pla
    The command line refuses a limit of 0. In the service, a limit of 0 keeps the realm's own limit, and with `exact` it clears it: a realm directly below the root then gets the default of 2 GiB and 512 processes.
 3. **A realm below follows.** It holds a name through the realm above, so after the change it reaches what the name leads to now. The record of a realm holds the source's name already, and a restart of the Linker resolves it again, so no other rule would survive a restart.
 4. **A change that leaves a realm below with a name that leads nowhere is refused,** and nothing changes. The answer names the realm below and the name. So what goes is taken from the realms below first. `sealab volume remove` has this rule today.
-5. **When a change is taken.** A change that only adds names, images and networks is taken at any time, as today, and a running task that inherits gets the names.
+5. **When a change is taken.** A change that only adds names, images, networks and devices is taken at any time, as today, and a running task that inherits gets the names.
    Every other change is taken only when no task runs in the realm or in a realm below it. With a task running it is refused, and the answer names the task.
 6. **A limit is changed on the realm's slice.** systemd changes a property of a slice that exists. The Runner sets a slice's limits at the making, and again at a change with no task running.
 7. **Who can change a realm** is who can bind to it today: the realm above it, and the host for a realm below the root. A source is looked up in the realm directly above, as today.

@@ -26,16 +26,16 @@ an empty NAME. A narrow terminal drops ID first, and NAME stays.
 It reads the host and changes nothing.
 The mark in the corner blinks while a task runs, and plays for a busy Linker.
 The colors are those of the terminal's theme; NO_COLOR turns them off.
-STATE is short: run, stop, exit, fail, lost, or the first 4 letters of
-another state. For a daemon that waits it is the time to its next start, as
-45s, 12m, 3h or 13d, in the color of a failure after a run that failed, and
-never when it has no next time. A daemon's state has a mark after it: ↻ for a
-daemon and ◷ for a daemon with a schedule, as run ↻ or 12d ◷. The mark ⇄ after
-it is that of a task or a daemon with a network, and of a realm that holds one.
-A daemon whose
-task runs has one line, with the use of that task, and the tasks that the task
-ran stand below it. The key i gives the state of a daemon in words, the names
-that it serves, and the network of a line.
+STATE is short: run, stop, exit, fail, lost, or the first 4 letters of another
+state. For a daemon that waits it is the time to its next start, as 45s, 12m,
+3h or 13d, in the color of a failure after a run that failed, and never when
+it has no next time. A daemon's state has a mark after it: ↻ for a daemon and
+◷ for a daemon with a schedule, as run ↻ or 12d ◷. The mark ⇄ after it is that
+of a task or a daemon with a network, and of a realm that holds one, and the
+mark ▣ is the same for a device. A daemon whose task runs has one line, with
+the use of that task, and the tasks that the task ran stand below it. The key
+i gives the state of a daemon in words, the names that it serves, and the
+network and the devices of a line.
 MODEL names the model of a line's calls, or counts the models when there
 are more than one.
 TOTAL, under the head, sums every line, hidden ones too, and stays in sight.

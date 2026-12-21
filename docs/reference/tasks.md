@@ -4,8 +4,9 @@
 
 A realm has a name, which its maker gives, and which is how a person acts on it.
 A name is unique among the realms directly below one realm, or directly below the host, and a realm below another is a path: `daftpunk/helper`.
-A realm holds names, images, networks, volumes, an environment, a working directory and limits, and has no process of its own.
-A task is a program that runs in a realm, in a container with a read-only root, no network unless its start names one of the realm's (see `docs/reference/realms.md`, "A realm's networks"), and `/tmp` and the realm's volumes to write in, and it holds the realm's names under the same names.
+A realm holds names, images, networks, devices, volumes, an environment, a working directory and limits, and has no process of its own.
+A task is a program that runs in a realm, in a container with a read-only root, no network unless its start names one of the realm's (see `docs/reference/realms.md`, "A realm's networks"), no device unless its start names it, and `/tmp` and the realm's volumes to write in, and it holds the realm's names under the same names.
+The root of a task with a device is not read-only (see `docs/reference/realms.md`, "A realm's devices").
 
 ```
 bin/sealab realm new team-work --bind anthropic=main.anthropic --bind sealab.task --memory 4G \
@@ -211,8 +212,8 @@ bin/sealab daemon new refresh --realm team --cron '0 3 1 * *' base -- python3 -m
 bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- python3 -m app.inbox
 ```
 
-- A daemon is in a realm, which is always named, and holds what that realm holds: its names, volumes, images, networks, environment, working directory and limits.
-  `--network WORD` of `daemon new` gives each task of the daemon that network.
+- A daemon is in a realm, which is always named, and holds what that realm holds: its names, volumes, images, networks, devices, environment, working directory and limits.
+  `--network WORD` of `daemon new` gives each task of the daemon that network, and each `--device WORD` a device.
   It has no names and no limits of its own.
   `--env` and `--workdir` of `daemon new` are those of `task run`, and they win over the realm's.
   A name is unique among the daemons of one realm, and has the form of a realm's name.
@@ -279,7 +280,7 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
 - `realm show`, the tree of `task list` and `sealab top` show each daemon as a row with its state, and its tasks under it; in `top` a daemon whose task runs has one row, with the use of that task, and the tasks that the task ran under it.
   A daemon always has its row: `realm show` omits only the ended tasks, and `top` hides only the ended tasks.
   In `top`, a daemon that waits after a run that failed has the color of a failure.
-  In `top`, a mark of one cell stands after the state of a daemon: `↻` for a daemon, and `◷` for a daemon with a schedule; after it, `⇄` says that the daemon's tasks have a network.
+  In `top`, a mark of one cell stands after the state of a daemon: `↻` for a daemon, and `◷` for a daemon with a schedule; after it, `⇄` says that the daemon's tasks have a network, and `▣` that they have a device.
   The filter finds a daemon by the word `daemon`, and a daemon whose task runs also by the id of that task.
   In `top`, the cell of the state of a daemon is `run` while its task runs, and the line holds the use of that task; it is `stop` while it is stopped, the time to its next start while it waits (`45s`, `12m`, `3h`, `13d`), and `never` when it has no next time.
   The time is red after a run that failed.

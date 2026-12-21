@@ -56,7 +56,7 @@ This repo is Jujutsu (`jj`), colocated with git. Work with `jj`, not `git`.
 
 - `README.md` says what sealab is and where each subject is documented, and `docs/reference/building.md` gives the layout and the build and test commands. `docs/epochs/` holds one document for each epoch; do not change a section named "Decisions" without Ver.
 - The rules under "Source control (jj)" apply on the host, where this repository is a jj repository.
-- An agent that works in a realm is in a task, with a read-only root, and with no network unless its start names one. `sealab realm show` says what it can do.
+- An agent that works in a realm is in a task, with a read-only root, and with no network and no device unless its start names them. `sealab realm show` says what it can do.
   A task cannot fetch a Go module from the network.
   A realm with the volume `gomod` holds the modules that the operator filled, and `go get MODULE@VERSION` adds one of them (`docs/reference/agents.md`, "Go modules for a realm").
   For a module or a version that the volume lacks, say which one you need, and stop.

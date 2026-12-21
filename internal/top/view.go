@@ -750,8 +750,8 @@ func (v *view) fact() (string, bool) {
 const (
 	maxTreeName = 48
 	maxModel    = 24
-	// maxTreeState holds a daemon's state and its marks, as "never ◷⇄" and "100d ↻".
-	maxTreeState = 8
+	// maxTreeState holds a daemon's state and its marks, as "never ◷⇄▣" and "100d ↻".
+	maxTreeState = 9
 	maxTitle     = 32
 )
 

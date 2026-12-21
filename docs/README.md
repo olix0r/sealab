@@ -7,7 +7,7 @@
 | The command line: the verbs, a first session, what a command prints | [reference/command-line.md](reference/command-line.md) |
 | The layout of this repository, the build and the tests | [reference/building.md](reference/building.md) |
 | Install on a host, stop and uninstall | [reference/install.md](reference/install.md) |
-| Realms: their names, images, networks, environment, changes and limits | [reference/realms.md](reference/realms.md) |
+| Realms: their names, images, networks, devices, environment, changes and limits | [reference/realms.md](reference/realms.md) |
 | Volumes | [reference/volumes.md](reference/volumes.md) |
 | Tasks: how they run, how they end, daemons, and a reboot | [reference/tasks.md](reference/tasks.md) |
 | The services of the host, and how to add one | [reference/services.md](reference/services.md) |

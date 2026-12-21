@@ -116,7 +116,7 @@ type line struct {
 	// that failed.
 	failed bool
 	// stateText is the text of the cell of the state of a task or a daemon:
-	// at most 6 cells, after which stands the mark. It is empty
+	// at most 6 cells, after which stand the marks. It is empty
 	// for a line of another kind.
 	stateText string
 	// opens is the line of the task that the keys of a daemon's line open,
@@ -125,8 +125,9 @@ type line struct {
 	// task is the id of the running task of a daemon's line, whose use the
 	// line shows, or empty: the task has no line of its own.
 	task string
-	// mark is what stands after the state: the cell of a daemon's line, and the
-	// cell of a line that has a network. It is empty for any other line.
+	// mark is what stands after the state: the cell of a daemon's line, the
+	// cell of a line that has a network, and the cell of one that has a device.
+	// It is empty for any other line.
 	mark string
 	// detail is the line that the key i shows for the line, in words.
 	detail string
@@ -152,16 +153,17 @@ type node struct {
 	path  string
 	below []*node
 	tasks []*leaf
-	// networks are the words of the networks that a realm holds.
-	networks []string
-	sums     sums
-	use      use
+	// networks and devices are the words of what a realm holds.
+	networks, devices []string
+	sums              sums
+	use               use
 }
 
 // leaf is a task of the tree. Its sums and its use are its own, without the
 // tasks below it.
 type leaf struct {
 	id, label, state, path, trace, network string
+	devices                                []string
 	daemon, failed                         bool
 	of                                     daemon
 	sums                                   sums
@@ -231,6 +233,9 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 		for _, w := range realmOf[name].Networks {
 			n.networks = append(n.networks, w.Network)
 		}
+		for _, w := range realmOf[name].Devices {
+			n.devices = append(n.devices, w.Device)
+		}
 		n.use = useOf(realmOf[name].MemoryBytes, realmOf[name].CPUUsec, cpu, idOf[name])
 		above.below = append(above.below, n)
 		byName[name] = n
@@ -260,7 +265,7 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 		if l, ok := leafOf[t.ID]; ok {
 			return l
 		}
-		l := &leaf{id: t.ID, label: t.Label, state: t.State, network: t.Network, trace: strings.ToLower(t.TraceID), daemon: t.daemon, failed: t.failed, of: t.of}
+		l := &leaf{id: t.ID, label: t.Label, state: t.State, network: t.Network, devices: t.Devices, trace: strings.ToLower(t.TraceID), daemon: t.daemon, failed: t.failed, of: t.of}
 		l.use = useOf(t.MemoryBytes, t.CPUUsec, cpu, t.ID)
 		leafOf[t.ID] = l
 		placing[t.ID] = true
@@ -355,7 +360,7 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 		})
 		for _, l := range tasks {
 			if l.daemon {
-				d := line{kind: daemonLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: l.of.cell(s.at), detail: l.of.detail(s.at) + networkText(l.network), mark: markOf(l.of) + networkMark(l.network), failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)}
+				d := line{kind: daemonLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: l.of.cell(s.at), detail: l.of.detail(s.at) + usesText(l), mark: markOf(l.of) + usesMark(l.network != "", len(l.devices) > 0), failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)}
 				below := l.below
 				if run := liveTask(l); merge && run != nil {
 					// The running task shares the daemon's line: its use
@@ -379,19 +384,14 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 				walkTasks(below, depth+1)
 				continue
 			}
-			out = append(out, line{kind: taskLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: stateCell(l.state), detail: l.state + networkText(l.network), mark: networkMark(l.network), path: l.path, trace: l.trace, key: "task " + l.id, sums: l.sums, use: useLeaf(l)})
+			out = append(out, line{kind: taskLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: stateCell(l.state), detail: l.state + usesText(l), mark: usesMark(l.network != "", len(l.devices) > 0), path: l.path, trace: l.trace, key: "task " + l.id, sums: l.sums, use: useLeaf(l)})
 			walkTasks(l.below, depth+1)
 		}
 	}
 	var walk func(n *node, depth int)
 	walk = func(n *node, depth int) {
 		for _, b := range n.below {
-			held := strings.Join(b.networks, ", ")
-			r := line{kind: realmLine, depth: depth, name: b.name, id: b.id, mark: networkMark(held), path: b.path, key: b.key, sums: b.sums, use: b.use}
-			if held != "" {
-				r.detail = "networks " + held
-			}
-			out = append(out, r)
+			out = append(out, line{kind: realmLine, depth: depth, name: b.name, id: b.id, mark: usesMark(len(b.networks) > 0, len(b.devices) > 0), detail: heldText(b), path: b.path, key: b.key, sums: b.sums, use: b.use})
 			walk(b, depth+1)
 		}
 		walkTasks(n.tasks, depth)
@@ -453,20 +453,43 @@ func markOf(d daemon) string {
 	return "↻"
 }
 
-// networkMark is the mark of a line with the network word, of one cell, and
-// networkText is its part of the line's detail. Both are empty for no network.
-func networkMark(word string) string {
-	if word == "" {
-		return ""
+// usesMark is the marks of a line with a network or with a device, each of one
+// cell.
+func usesMark(network, device bool) string {
+	mark := ""
+	if network {
+		mark = "⇄"
 	}
-	return "⇄"
+	if device {
+		mark += "▣"
+	}
+	return mark
 }
 
-func networkText(word string) string {
-	if word == "" {
-		return ""
+// usesText is the part of the detail of a task or a daemon that names its
+// network and its devices.
+func usesText(l *leaf) string {
+	text := ""
+	if l.network != "" {
+		text = ", network " + l.network
 	}
-	return ", network " + word
+	if len(l.devices) > 0 {
+		text += ", devices " + strings.Join(l.devices, ", ")
+	}
+	return text
+}
+
+// heldText is the detail of a realm: the words of its networks and its devices,
+// and empty for a realm with neither.
+func heldText(n *node) string {
+	var parts []string
+	if len(n.networks) > 0 {
+		parts = append(parts, "networks "+strings.Join(n.networks, ", "))
+	}
+	if len(n.devices) > 0 {
+		parts = append(parts, "devices "+strings.Join(n.devices, ", "))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // liveTask returns the task of the daemon d that the daemon names as live, or

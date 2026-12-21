@@ -31,7 +31,7 @@ func taskVerbs() []*verb {
 	waitHint := "\"sealab task run\" waits for its task, and --detach starts the task and returns"
 	return []*verb{
 		{command{noun: "task", verb: "run",
-			flags: map[string]kind{"detach": boolFlag, "label": valueFlag, "network": valueFlag, "env": multiFlag, "workdir": valueFlag},
+			flags: map[string]kind{"detach": boolFlag, "label": valueFlag, "network": valueFlag, "device": multiFlag, "env": multiFlag, "workdir": valueFlag},
 			hints: map[string]string{
 				"image": "IMAGE is an argument", "args": argsHint, "arg": argsHint,
 				"services": bindHint, "service": bindHint, "bind": bindHint,
@@ -59,6 +59,7 @@ type taskOut struct {
 	Image         string    `json:"image"`
 	Word          string    `json:"word"`
 	Network       string    `json:"network"`
+	Devices       []string  `json:"devices"`
 	State         string    `json:"state"`
 	ExitCode      *int      `json:"exit_code"`
 	Reason        string    `json:"reason"`
@@ -320,9 +321,10 @@ func taskRun(c *client, a *args) error {
 		Image   string            `json:"image"`
 		Args    []string          `json:"args,omitempty"`
 		Network string            `json:"network,omitempty"`
+		Devices []string          `json:"devices,omitempty"`
 		Env     map[string]string `json:"env,omitempty"`
 		Workdir string            `json:"workdir,omitempty"`
-	}{a.realm, a.vals["label"], image, a.rest, a.vals["network"], env, a.vals["workdir"]}
+	}{a.realm, a.vals["label"], image, a.rest, a.vals["network"], a.multi["device"], env, a.vals["workdir"]}
 	if !detach {
 		return c.run(in)
 	}
@@ -1122,6 +1124,9 @@ func taskShow(c *client, a *args) error {
 		fmt.Fprintf(&b, "image   %s\n", t.imageCell())
 		if t.Network != "" {
 			fmt.Fprintf(&b, "network %s\n", t.Network)
+		}
+		if len(t.Devices) > 0 {
+			fmt.Fprintf(&b, "devices %s\n", strings.Join(t.Devices, ", "))
 		}
 		if len(t.Args) > 0 {
 			line, cut := commandLine(t.Args)

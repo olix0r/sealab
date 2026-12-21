@@ -119,6 +119,8 @@ type realm struct {
 	Name string `json:"name"`
 	// Networks are the networks that the realm holds.
 	Networks []holdNetwork `json:"networks"`
+	// Devices are the devices that the realm holds.
+	Devices []holdDevice `json:"devices"`
 	// MemoryBytes and CPUUsec are the realm's own figures, counted for it
 	// with every task and realm below it; they are nil when the list gives
 	// none.
@@ -132,13 +134,14 @@ type task struct {
 	Realm string `json:"realm"`
 	// Below is the id of the task that ran this one with no realm named,
 	// or empty: the path of this task is then below that task's path.
-	Below       string  `json:"below"`
-	TraceID     string  `json:"trace_id"`
-	Label       string  `json:"label"`
-	State       string  `json:"state"`
-	Network     string  `json:"network"`
-	MemoryBytes *uint64 `json:"memory_bytes"`
-	CPUUsec     *uint64 `json:"cpu_usec"`
+	Below       string   `json:"below"`
+	TraceID     string   `json:"trace_id"`
+	Label       string   `json:"label"`
+	State       string   `json:"state"`
+	Network     string   `json:"network"`
+	Devices     []string `json:"devices"`
+	MemoryBytes *uint64  `json:"memory_bytes"`
+	CPUUsec     *uint64  `json:"cpu_usec"`
 	// StartedAt is when the system accepted the task. A daemon's task that
 	// started last is the one that its line opens when no task is live.
 	StartedAt time.Time `json:"started_at"`
@@ -152,12 +155,13 @@ type task struct {
 
 // daemon is a daemon of the Linker's list.
 type daemon struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Realm     string `json:"realm"`
-	Network   string `json:"network"`
-	State     string `json:"state"`
-	LastState string `json:"last_state"`
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Realm     string   `json:"realm"`
+	Network   string   `json:"network"`
+	Devices   []string `json:"devices"`
+	State     string   `json:"state"`
+	LastState string   `json:"last_state"`
 	// NextAt is when the next task starts, and zero unless the daemon waits.
 	NextAt time.Time `json:"next_at"`
 	// Cron is the daemon's schedule in UTC, or empty.
@@ -215,7 +219,7 @@ func (c *client) lists(ctx context.Context, at time.Time) (*snapshot, error) {
 	}
 	s.realms, s.tasks = realms.Realms, tasks.Tasks
 	for _, d := range tasks.Daemons {
-		s.tasks = append(s.tasks, task{ID: d.ID, Realm: d.Realm, Label: d.Name, State: d.State, Network: d.Network, daemon: true, of: d,
+		s.tasks = append(s.tasks, task{ID: d.ID, Realm: d.Realm, Label: d.Name, State: d.State, Network: d.Network, Devices: d.Devices, daemon: true, of: d,
 			failed: d.State == "waiting" && d.LastState == "failed"})
 	}
 	var listing struct {

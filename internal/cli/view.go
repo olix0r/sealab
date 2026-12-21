@@ -78,19 +78,19 @@ const viewRealmHelp = `Watch one realm, or the host, in a terminal.
 
 The command fills the terminal with the realm's name, id, the realms below it,
 limits, memory and processor time, what the realm holds (its services, volumes,
-images, variables by name alone, and daemons, one folded line for each
-section), and then one line for each trace at or below its path, the newest
-last: the time, the realm and the label of the first task of the trace, its
-duration, and +N for the other spans. Right on a line shows the tasks of the
+images, networks, devices, variables by name alone, and daemons, one folded line
+for each section), and then one line for each trace at or below its path, the
+newest last: the time, the realm and the label of the first task of the trace,
+its duration, and +N for the other spans. Right on a line shows the tasks of the
 trace, and Left folds it. n and N select the next and the previous sibling. Tab
 moves the selection between what the realm holds and the traces; there Right or
 Enter unfolds a section, Left folds it, and Enter on a service opens the view of
-that service. Enter on a task opens its view, o its
-trace; Alt opens to the right, Ctrl in a tab. REALM is a name or an id, as
-"sealab realm show" takes it. With no REALM, on the host's socket, it shows the
-host: its memory and processor time, and the traces of the path "/". At a task's
-socket it needs REALM. A view of a removed realm keeps what it shows, and says
-so. The end, --open, --near and --json are those of "sealab view task".
+that service. Enter on a task opens its view, o its trace; Alt opens to the
+right, Ctrl in a tab. REALM is a name or an id, as "sealab realm show" takes it.
+With no REALM, on the host's socket, it shows the host: its memory and processor
+time, and the traces of the path "/". At a task's socket it needs REALM. A view
+of a removed realm keeps what it shows, and says so. The end, --open, --near and
+--json are those of "sealab view task".
 
 Examples:
   sealab view realm team
