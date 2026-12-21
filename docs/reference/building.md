@@ -102,6 +102,10 @@ A failure names its seed, cuts the sequence down to the steps that it needs, and
 `SEALAB_TREE_SEED=N` runs the one seed N and logs its sequence, and `SEALAB_TREE_NOSHRINK=1` prints the failure with no cut-down.
 Give the long run a timeout of its own, because `go test` stops a test binary after 10 minutes: for example `SEALAB_TREE_SEQUENCES=20000 go test -timeout 60m -run TestTheLinkerAgreesWithTheModelOfTheTree -count=1 ./internal/linker/`.
 
+The property test of names, `TestTheLinkerAgreesWithTheModelOfNames` in `internal/linker`, draws sequences of 10 to 40 operations on realms, binds, daemons that serve and restarts, and compares the Linker with the model of `propnames_model_test.go` after each operation.
+`go test` runs 50 cases, and `SEALAB_PROP_CASES` sets the number for a long run.
+A failure prints its seed and the operations that ran, and `SEALAB_PROP_SEED=N` runs the one case of the seed N.
+
 The tests of the module `sealab` for Python, in `images/base`, need `python3` and skip without it.
 
 The tests of `gomod` run `gomod/fill.sh` against Go's module proxy and Go's checksum database, and skip where the proxy does not answer, as in a task.
