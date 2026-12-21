@@ -103,6 +103,13 @@ type record struct {
 	// image fails is held, as for Volumes. A record of an earlier Linker
 	// has none.
 	Images map[string]string `json:"images,omitempty"`
+	// Networks are a realm's networks, as Images: a source of the host for a
+	// realm below the root, a word of the realm above for any other. A record
+	// of an earlier Linker has none.
+	Networks map[string]string `json:"networks,omitempty"`
+	// Network is the word of the realm's networks that a task's caller or a
+	// daemon's maker gave, and empty for none.
+	Network string `json:"network,omitempty"`
 	// Word is the word that a task's caller gave; a record of an earlier
 	// Linker can hold none. Image is the full name that it led to.
 	Word string `json:"word,omitempty"`
@@ -760,7 +767,7 @@ func (l *Linker) restoreRoot() error {
 		return nil
 	}
 	l.rootRec = r
-	l.root.held.store(bound, nil)
+	l.root.held.store(bound, heldWords{})
 	return nil
 }
 
@@ -799,7 +806,7 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 	}
 	var bound map[string]string
 	var volumes []runner.Volume
-	var images map[string]string
+	var w heldWords
 	if err == nil {
 		bound, err = realmHeldNames(r.ID, r, served, heldOf(parent))
 	}
@@ -807,7 +814,7 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 		volumes, err = l.resolveVolumes(parent, r.Volumes)
 	}
 	if err == nil {
-		images, err = resolveImages(parent, r.Images)
+		w, err = resolveWords(parent, r)
 	}
 	if err != nil {
 		l.log.Error("a realm cannot be restored", slog.String("realm", r.ID), slog.Any("error", err))
@@ -822,7 +829,7 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 			l.log.Warn("the Runner did not make a realm again; it is restored with its record, and a Run in it makes it again", slog.String("realm", r.ID), slog.Any("error", err))
 		}
 	}
-	c := &child{id: r.ID, path: path, dir: filepath.Join(l.dir, r.ID), parent: parent, rec: r, held: newHeldSet(bound, images, volumes...), served: make(chan struct{})}
+	c := &child{id: r.ID, path: path, dir: filepath.Join(l.dir, r.ID), parent: parent, rec: r, held: newHeldSet(bound, w, volumes...), served: make(chan struct{})}
 	// The check of the parent, the directory and the entry in l.realms are
 	// one step under l.mu. No call acts while the restore runs, but an end
 	// or a removal of the parent that the Linker makes itself walks

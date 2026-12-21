@@ -1,7 +1,7 @@
 # The git service
 
 The git service is a service of the host that is bound to one remote, such as `git.sealab` for sealab's own repository.
-A task has no network and no key, so a realm reaches the remote through the service, under the name `git`.
+A task has no key, and no network by default, so a realm reaches the remote through the service, under the name `git`.
 The program is `sealab-svc-git`, the entry point of the image `localhost/sealab-svc-git:dev`.
 It keeps a bare copy of the remote in its directory on the disk, and runs real git for each call.
 Its description states the protocol `sealab.olix0r.net/git/v1`, the constant `gitservice.Protocol` in `internal/gitservice`, and it has three endpoints:

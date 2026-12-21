@@ -36,9 +36,9 @@ func TestDaemonVerbsOnTheHost(t *testing.T) {
 	wantLines(t, "daemon show", out, `task    [a-z0-9]{8}`, `starts  1`)
 	task := regexp.MustCompile(`task    ([a-z0-9]{8})`).FindStringSubmatch(out)[1]
 	out = h.must(t, "daemon", "list")
-	wantLines(t, "daemon list", out, `DAEMON +ID +REALM +IMAGE +STATE +STARTS +LAST +CRON +SERVE`, `live +`+id+` +team +runs +running +1 +- +- +-`)
+	wantLines(t, "daemon list", out, `DAEMON +ID +REALM +IMAGE +NETWORK +STATE +STARTS +LAST +CRON +SERVE`, `live +`+id+` +team +runs +- +running +1 +- +- +-`)
 	out = h.must(t, "daemon", "list", "--realm", "team")
-	wantLines(t, "daemon list --realm", out, `live +`+id+` +team +runs +running +1 +- +- +-`)
+	wantLines(t, "daemon list --realm", out, `live +`+id+` +team +runs +- +running +1 +- +- +-`)
 
 	// A task of the daemon is a task: show names the daemon.
 	out = h.must(t, "task", "show", task)
@@ -69,7 +69,7 @@ func TestDaemonVerbsOnTheHost(t *testing.T) {
 	if out = h.must(t, "daemon", "remove", "live", "--realm", "team"); out != "daemon live removed\n" {
 		t.Fatalf("daemon remove printed %q", out)
 	}
-	if out = h.must(t, "daemon", "list"); out != "DAEMON  ID  REALM  IMAGE  STATE  STARTS  LAST  CRON  SERVE\n" {
+	if out = h.must(t, "daemon", "list"); out != "DAEMON  ID  REALM  IMAGE  NETWORK  STATE  STARTS  LAST  CRON  SERVE\n" {
 		t.Fatalf("daemon list after the removal:\n%s", out)
 	}
 	if out = h.must(t, "task", "list"); strings.Contains(out, task) {
@@ -86,7 +86,7 @@ func TestADaemonWithCronWaitsAndShowsItsExpression(t *testing.T) {
 	out = h.must(t, "daemon", "show", "refresh", "--realm", "team")
 	wantLines(t, "daemon show", out, `cron    0 3 1 \* \*  \(UTC\)`, `state   waiting until [0-9T:Z-]+`, `starts  0`)
 	out = h.must(t, "daemon", "list")
-	wantLines(t, "daemon list", out, `DAEMON +ID +REALM +IMAGE +STATE +STARTS +LAST +CRON +SERVE`, `refresh +[a-z0-9]{8} +team +runs +waiting until [0-9T:Z-]+ +0 +- +0 3 1 \* \* +-`)
+	wantLines(t, "daemon list", out, `DAEMON +ID +REALM +IMAGE +NETWORK +STATE +STARTS +LAST +CRON +SERVE`, `refresh +[a-z0-9]{8} +team +runs +- +waiting until [0-9T:Z-]+ +0 +- +0 3 1 \* \* +-`)
 	out = h.must(t, "daemon", "list", "--json")
 	if !strings.Contains(out, `"cron":"0 3 1 * *"`) || !strings.Contains(out, `"next_at":"`) {
 		t.Fatalf("daemon list --json:\n%s", out)

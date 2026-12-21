@@ -1115,7 +1115,7 @@ func TestSpawnRefusesMountsAndEveryMemberThatItDoesNotTake(t *testing.T) {
 	newNamed(t, root, `{"name":"a"}`)
 	for _, member := range []string{
 		`"mounts":[{"source":"/","target":"/host","read_only":false}]`,
-		`"network":"host"`,
+		`"networks":{"x":"host"}`,
 		`"services":["` + serviceA + `"]`,
 		`"memory_max":1073741824`,
 		`"keep":true`,

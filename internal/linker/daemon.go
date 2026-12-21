@@ -314,7 +314,7 @@ func (l *Linker) startDaemonTask(d *child) {
 		l.mu.Unlock()
 		return
 	}
-	in := runInput{Image: d.rec.Word, Args: d.rec.Args, Env: maps.Clone(d.rec.Env), Workdir: d.rec.Workdir}
+	in := runInput{Image: d.rec.Word, Network: d.rec.Network, Args: d.rec.Args, Env: maps.Clone(d.rec.Env), Workdir: d.rec.Workdir}
 	l.mu.Unlock()
 	// Each start is a trace of its own, which the Linker chose.
 	next, _ := service.NextHop(nil)
@@ -426,6 +426,7 @@ type daemonNewInput struct {
 	Name    string            `json:"name" jsonschema:"The daemon's name: one part, a lower-case letter, then lower-case letters, digits or -, at most 63 bytes. A name is unique among the daemons of one realm."`
 	Realm   string            `json:"realm" jsonschema:"The realm that the daemon is in, a realm that the caller made: its name as the caller writes it, such as daftpunk, or its id. The daemon holds what the realm holds, and the realm is always named."`
 	Image   string            `json:"image" jsonschema:"The image that each task of the daemon runs: a word of the realm's images, as Show of sealab.realm lists them, such as claude."`
+	Network string            `json:"network,omitempty" jsonschema:"The network of each task of the daemon: a word of the realm's networks, as for Spawn and Run. When absent, the tasks have no network."`
 	Args    []string          `json:"args,omitempty" jsonschema:"What the image runs: the command and its arguments, as for Spawn and Run. When absent, the image's own command runs."`
 	Env     map[string]string `json:"env,omitempty" jsonschema:"Environment variables of each task of the daemon, by name, as for Spawn and Run."`
 	Workdir string            `json:"workdir,omitempty" jsonschema:"The working directory in which each task of the daemon starts, in place of its realm's, as for Spawn and Run."`
@@ -454,6 +455,7 @@ type daemonOutput struct {
 	Realm        string            `json:"realm,omitempty" jsonschema:"The name of the realm that the daemon is in, when the caller made that realm."`
 	Image        string            `json:"image" jsonschema:"The full name of the image that the next task of the daemon runs: the one that the realm's word leads to now. Empty when the realm holds no such word."`
 	Word         string            `json:"word" jsonschema:"The word of the realm's images that the daemon was made with."`
+	Network      string            `json:"network,omitempty" jsonschema:"The word of the realm's networks that the daemon was made with. Absent when it gave none."`
 	Args         []string          `json:"args,omitempty" jsonschema:"What each task runs. Absent when the daemon gave none."`
 	Env          map[string]string `json:"env,omitempty" jsonschema:"The env that the daemon gave, without the realm's. Absent when it gave none."`
 	Workdir      string            `json:"workdir,omitempty" jsonschema:"The workdir that the daemon gave, and not the realm's. Absent when it gave none."`
@@ -563,6 +565,11 @@ func (l *Linker) newDaemon(ctx context.Context, caller *child, callerRealm *Real
 	if err != nil {
 		return daemonOutput{}, err
 	}
+	if in.Network != "" {
+		if _, err := networkKind.lead(x.held.load().networks, in.Network); err != nil {
+			return daemonOutput{}, err
+		}
+	}
 	id := l.freeID()
 	path, err := x.realmPath().Child(id)
 	if err != nil {
@@ -570,7 +577,7 @@ func (l *Linker) newDaemon(ctx context.Context, caller *child, callerRealm *Real
 	}
 	run := newDaemonRun()
 	run.sched = sched
-	rec := record{ID: id, Parent: x.name(), Name: in.Name, Word: in.Image, Image: full, Args: in.Args, Env: in.Env, Workdir: in.Workdir, IsDaemon: true, Cron: in.Cron, Serve: slices.Clone(in.Serve)}
+	rec := record{ID: id, Parent: x.name(), Name: in.Name, Word: in.Image, Image: full, Network: in.Network, Args: in.Args, Env: in.Env, Workdir: in.Workdir, IsDaemon: true, Cron: in.Cron, Serve: slices.Clone(in.Serve)}
 	if in.Cron != "" {
 		rec.Cron, rec.CronSince = sched.String(), l.clock.Now()
 	}
@@ -617,7 +624,7 @@ func imageOf(x *child, word string) (string, error) {
 // daemonOut is the answer about the daemon d for caller. The caller holds
 // l.mu.
 func (l *Linker) daemonOut(caller, d *child) daemonOutput {
-	out := daemonOutput{ID: d.id, Name: d.part, Cron: d.rec.Cron, Word: d.rec.Word, Args: d.rec.Args, Env: d.rec.Env, Workdir: d.rec.Workdir, Serve: d.rec.Serve,
+	out := daemonOutput{ID: d.id, Name: d.part, Cron: d.rec.Cron, Word: d.rec.Word, Network: d.rec.Network, Args: d.rec.Args, Env: d.rec.Env, Workdir: d.rec.Workdir, Serve: d.rec.Serve,
 		Starts: d.rec.Starts, LastState: d.rec.LastState, LastExitCode: d.rec.LastExit, LastEndedAt: d.rec.LastEndedAt}
 	// The image is the one that a start takes now, as startDaemonTask does.
 	out.Image = d.held.load().images[d.rec.Word]
@@ -921,7 +928,7 @@ func (l *Linker) refreshHeldLocked(x *child) {
 		l.log.Error("the names of a realm cannot be resolved after a change of its daemons", slog.String("realm", x.id), slog.Any("error", err))
 		return
 	}
-	x.held.store(bound, h.images, h.volumes...)
+	x.held.store(bound, h.heldWords, h.volumes...)
 }
 
 // makeServeDir makes the directory serve in the daemon's directory dir, or

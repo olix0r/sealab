@@ -280,7 +280,7 @@ func Unit(u UnitSpec) (string, error) {
 		line("# the unit no route out until its next start. The wait has no bound of its")
 		line("# own: systemd's limit on the time of a start ends it, and Restart=always")
 		line("# starts the unit again.")
-		line("ExecStartPre=/bin/sh -c 'until ip -4 route show default | grep -q . || ip -6 route show default | grep -q .; do sleep 1; done'")
+		line("ExecStartPre=/bin/sh -c '%s'", runner.RouteWait)
 	}
 	line("# A restart after every end that a stop of systemd's did not make, with a")
 	line("# delay that grows from 1 second to 60 seconds over 5 restarts.")

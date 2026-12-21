@@ -75,7 +75,7 @@ esac
 # harness, so nothing removes that home: it goes with the task's container.
 # With a nonempty CODEX_HOME, the program makes the caller's directory and
 # omits --ephemeral.
-prompt='You work in a task, a container with no network, of a sealab realm. Before you do anything else, run `sealab skill`, and follow the guide that it prints: it says how to work here. No person reads your questions: decide, act, and end with your answer.'
+prompt='You work in a task, a container with no network by default, of a sealab realm. Before you do anything else, run `sealab skill`, and follow the guide that it prints: it says how to work here. No person reads your questions: decide, act, and end with your answer.'
 set -- \
 	--skip-git-repo-check \
 	--ignore-user-config \

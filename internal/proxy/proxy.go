@@ -166,8 +166,8 @@ var Kinds = []Kind{{
 }, {
 	// No package of the repository holds the service of this protocol on this
 	// base, so the entry holds the strings. The client speaks to no unix
-	// socket, so the address is a port of the loopback: a task has no network
-	// and its loopback is its own.
+	// socket, so the address is a port of the loopback, which is the
+	// task's own.
 	Name:           "openai",
 	Protocol:       "openai.com/responses/v1",
 	DefaultService: "openai",
@@ -917,8 +917,8 @@ func Run(ctx context.Context, c Config) (int, error) {
 
 // OTLPAddress is the address of OTLP over HTTP that the proxy serves in a
 // realm that holds a telemetry service. It is the default address of an
-// exporter of OTLP over HTTP, so a program needs no variable for it. A task
-// has no network, and its loopback is its own.
+// exporter of OTLP over HTTP, so a program needs no variable for it. The
+// loopback of a task is its own.
 const OTLPAddress = "127.0.0.1:4318"
 
 // telemetryService returns the realm's name of the telemetry service, which

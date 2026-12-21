@@ -29,7 +29,9 @@ The transcript holds the banner, the prompt, each command with its output, the f
 
 A parent's value of `ANTHROPIC_BASE_URL` for a task takes the place of the image's, and the proxy does not look at it.
 The harness then calls the parent's address.
-A task has no network, so that address answers nothing, and the inference service puts its own credential in the place of any other, so no credential of the task reaches the provider.
+In a task with no network, that address answers nothing.
+In a task with a network, a call to that address goes past the realm's service, with the credential that the task's environment holds.
+The inference service puts its own credential in the place of any other, so no credential of the task reaches the provider through it.
 
 A command runs in the base image, with what follows `--` of `task run` as the command, always:
 
@@ -234,8 +236,9 @@ The last stage of the file is the image again, so a build with no `--target` mak
 The sha256 of the Codex package is a build argument with no default.
 The release of `agy` is 1.6.1, by the sha512 of each archive in the Containerfile.
 The same image serves the renewal of the login of `agy` (see `docs/reference/inference.md`, "The Antigravity service").
-The image holds no certificate authority, because a task has no network and the base installs no bundle.
+The image holds no certificate authority, because a task has no network by default and the base installs no bundle.
 A container that speaks to a server by TLS itself, as the login does, mounts the host's bundle read-only.
+A task with a network gets no such mount, so a program of it that checks a certificate needs a bundle in a volume, or an image that holds one.
 
 `TestTheLauncherRunsTheProxyWithTheKindOfTheHarness`, `TestTheLauncherRefusesAHarnessThatItDoesNotKnow` and `TestTheLauncherTakesExactlyTwoArguments` run `sealab-agent` with a stand-in `sealab-proxy`.
 `TestTheTagsStandOnTheImageAndChangeTheEntryPointAlone`, `TestEachHarnessIsInAStageAndALayerOfItsOwn`, `TestTheImagePinsTheReleaseOfAgyAndGivesCodexNoSum` and `TestTheImageSetsTheHarnessesByNameAndValue` read the Containerfile.
@@ -264,7 +267,7 @@ It starts `claude -p` in the background, with standard input from `/dev/null`, s
   One JSON event for each step: `--output-format stream-json --verbose`.
   No transcript on the disk: `--no-session-persistence`, unless `CLAUDE_CONFIG_DIR` is set and not empty (see below).
 - One addition to the system prompt, `--append-system-prompt`, of at most 50 words.
-  It says that the agent is in a sealab realm with no network, that `sealab skill` prints the guide to work there, and that no person reads its questions.
+  It says that the agent is in a sealab realm, in a container with no network by default, that `sealab skill` prints the guide to work there, and that no person reads its questions.
   It names no other command: the guide holds each other fact, from the binary that runs (see "The guide and the skill").
 - The task last, after `--`.
 
@@ -356,7 +359,7 @@ It replaces itself with `codex exec`, with standard input from `/dev/null`, the 
 - The settings, each as `-c KEY=VALUE` with the value in TOML.
   Four turn off every request but the model call: `check_for_update_on_startup=false`, `analytics.enabled=false`, `features.plugins=false` and `web_search="disabled"`.
   One takes out the block that Codex adds to the developer message when its own sandbox is off, which says that the network is on: `include_permissions_instructions=false`.
-  The prompt says that the task has no network.
+  The prompt says that the container has no network by default.
   In a run with the real Codex CLI and a stand-in for the realm, the developer message held no such block with this setting.
   Five give the provider: `model_provider="sealab"`, and below `model_providers.sealab` the keys `name="sealab"`, `base_url="http://127.0.0.1:11811/v1"`, `wire_api="responses"` and `env_key="SEALAB_KEY"`.
   The address is that of the kind `openai` (see "The proxy").
@@ -579,7 +582,7 @@ What an earlier task wrote in that config is gone.
 
 ## Go modules for a realm
 
-A task has no network, so `go` in a task reads a module from a file.
+A task has no network by default, so `go` in a task reads a module from a file.
 The image for the work holds the modules of sealab's `go.mod`, and a build of the image is the one way to change them.
 A volume of modules is the other source: a volume that is laid out as a Go module proxy, which the operator fills on the host and a realm holds read-only.
 A new module then needs a fill, and no build of an image.
@@ -696,7 +699,7 @@ The address of `antigravity` is a fixed port of the loopback for the same reason
 The service of the protocol `thinkingmachines.dev/tinker/v1` is `sealab-svc-tinker` (see `docs/reference/inference.md`, "The Tinker service").
 The entry of the kind `tinker` takes its endpoints from the provider of that service, and its address is a fixed port of the loopback, because the SDK takes one base address.
 The kind `tinker` is no harness: `sealab-agent` has no harness for it, and a program runs under the proxy with `sealab-proxy --require tinker -- COMMAND`.
-A task has no network and its loopback is its own, so no other task reaches the port.
+The loopback of a task is its own, so no other task reaches the port.
 Any user of the task can connect to it, as any can call the realm socket.
 A kind whose client sends no warm-up has none.
 

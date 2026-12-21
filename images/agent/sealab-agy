@@ -49,7 +49,7 @@ case "${AGY_CLI_MODEL_API_MAX_RETRIES-0}" in
 	exit 2
 	;;
 esac
-prompt='You work in a task, a container with no network, of a sealab realm. Before you do anything else, run `sealab skill`, and follow the guide that it prints: it says how to work here. No person reads your questions: decide, act, and end with your answer.'
+prompt='You work in a task, a container with no network by default, of a sealab realm. Before you do anything else, run `sealab skill`, and follow the guide that it prints: it says how to work here. No person reads your questions: decide, act, and end with your answer.'
 owned=
 if [ -n "${AGY_HOME-}" ]; then
 	home=$AGY_HOME

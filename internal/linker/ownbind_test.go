@@ -110,6 +110,7 @@ func TestAnOwnBindTakesOnlyBind(t *testing.T) {
 	task := f.inA(t)
 	for _, c := range []struct{ member, body string }{
 		{"images", `"images":{"x":"img"}`},
+		{"networks", `"networks":{"x":"pasta"}`},
 		{"volumes", `"volumes":["team.src:src"]`},
 		{"env", `"env":{"A":"1"}`},
 		{"workdir", `"workdir":"/vol/src"`},

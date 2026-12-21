@@ -1,6 +1,7 @@
 // Package linker serves realms and their tasks. A realm holds a set of names,
-// each bound to a service; a `Bind` adds names at any time, and changes or
-// removes names only while no task runs or starts in the realm or below it; a task holds its realm's names,
+// each bound to a service; a `Bind` adds names, images and networks at any
+// time, and makes any other change only while no task runs or starts in the
+// realm or below it; a task holds its realm's names,
 // and the Linker forwards a request only to a service that one of them
 // reaches. The Linker answers the system's services: sealab.realm,
 // sealab.task and sealab.volume, each to the realm that holds it.
@@ -115,7 +116,7 @@ func NewRealm(name string, path sealabservice.RealmPath, table Services, holds [
 // name that t has at each request, under its own name, and bound must be
 // empty.
 func newRealm(name string, path sealabservice.RealmPath, t table, bound map[string]string, all bool, log *slog.Logger) (*Realm, error) {
-	return newRealmHeld(name, path, t, newHeldSet(bound, nil), all, log)
+	return newRealmHeld(name, path, t, newHeldSet(bound, heldWords{}), all, log)
 }
 
 // newRealmHeld is newRealm with the names of held, which the realm shares
@@ -155,9 +156,9 @@ type held struct {
 	// by path. A realm's volumes are no names: they are apart, and a
 	// volume and a name may be spelled alike.
 	volumes []runner.Volume
-	// images maps each word of the realm's images to the full name that
-	// it leads to. Like volumes, images are no names.
-	images map[string]string
+	// heldWords are what the realm holds by words. Like volumes, they are no
+	// names.
+	heldWords
 }
 
 // heldOf returns the current version of the held set of c, or nil for the root.
@@ -168,22 +169,23 @@ func heldOf(c *child) *held {
 	return c.held.load()
 }
 
-func newHeldSet(bound, images map[string]string, volumes ...runner.Volume) *heldSet {
+func newHeldSet(bound map[string]string, w heldWords, volumes ...runner.Volume) *heldSet {
 	h := &heldSet{}
-	h.store(bound, images, volumes...)
+	h.store(bound, w, volumes...)
 	return h
 }
 
 func (h *heldSet) load() *held { return h.p.Load() }
 
-// store replaces the names with bound and the images with images, which it
-// copies, and the volumes with volumes.
-func (h *heldSet) store(bound, images map[string]string, volumes ...runner.Volume) {
+// store replaces the names with bound, which it copies, and what the realm
+// holds by words with w, which no one changes after, and the volumes with
+// volumes.
+func (h *heldSet) store(bound map[string]string, w heldWords, volumes ...runner.Volume) {
 	bound = maps.Clone(bound)
 	if bound == nil {
 		bound = map[string]string{}
 	}
-	h.p.Store(&held{bound: bound, names: slices.Sorted(maps.Keys(bound)), volumes: volumes, images: maps.Clone(images)})
+	h.p.Store(&held{bound: bound, names: slices.Sorted(maps.Keys(bound)), volumes: volumes, heldWords: w})
 }
 
 // has reports whether the set holds name.
@@ -192,20 +194,16 @@ func (h *heldSet) has(name string) bool {
 	return ok
 }
 
-// holds returns the names that the realm holds now, sorted, and its images,
-// both from one version of its held set. Only a realm that holds every name of
-// its table can fail to list them. The host's realm has no images.
-func (m *Realm) holds() (names []string, images []imageEntry, err error) {
-	var h *held
-	if m.held != nil {
-		h = m.held.load()
-		images = shownImages(h)
-	}
+// holds returns the names that the realm holds now, sorted, and the version of
+// its held set that they are from. Only a realm that holds every name of its
+// table can fail to list them. The host's realm holds nothing by a word.
+func (m *Realm) holds() (names []string, h *held, err error) {
+	h = m.held.load()
 	if m.all {
 		names, err = m.t.names()
-		return names, images, err
+		return names, h, err
 	}
-	return h.names, images, nil
+	return h.names, h, nil
 }
 
 // reach reports whether the realm holds name, and returns what the name

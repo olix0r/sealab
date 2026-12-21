@@ -7,10 +7,10 @@
 
 # sealab
 
-**S**ystemd **E**nvironments for **A**gents: a lab for running agents on one Linux host, each with the services, images, volumes and limits that you choose, and no others.
+**S**ystemd **E**nvironments for **A**gents: a lab for running agents on one Linux host, each with the services, images, networks, volumes and limits that you choose, and no others.
 
 An environment is called a *realm*.
-A program that runs in one is a *task*, in a container with no network.
+A program that runs in one is a *task*, in a container with no network, or with one that you gave the realm.
 A task reaches the services of its realm through one unix socket, and sealab puts no credential in the container.
 
 ```console
@@ -39,7 +39,7 @@ The service `anthropic` runs on the host and holds the API key, so the agent nev
 ## Realms inside realms
 
 An agent whose realm holds the services `sealab.realm` and `sealab.task` can make realms of its own, and run tasks in them.
-It can lend only what it has: a realm below holds the same services, images and volumes, or fewer.
+It can lend only what it has: a realm below holds the same services, images, networks and volumes, or fewer.
 Limits are shared: the limit of a realm binds everything in it and below it together.
 
 So an agent can give a helper a read-only view of its files, half of its memory and no model, and needs nobody's permission to do it.

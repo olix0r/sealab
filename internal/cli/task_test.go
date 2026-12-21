@@ -319,16 +319,19 @@ func TestTaskRunRefusals(t *testing.T) {
 	}
 }
 
-// A task's start can express no network, no mount and no capability: the
-// command line has no flag for one, and the body of Spawn has no member for
-// one.
-func TestTaskRunCanExpressNoNetworkMountOrCapability(t *testing.T) {
+// A task's start can express no mount and no capability, and no network but a
+// word of its realm: the command line has no flag for one, and the body of Spawn
+// has no member for one.
+func TestTaskRunCanExpressNoMountOrCapabilityAndNoNetworkOfTheHost(t *testing.T) {
 	h := newTaskHost(t)
-	for _, flag := range []string{"--network", "--net=host", "--volume=/:/host", "-v", "--mount", "--cap-add=ALL", "--privileged", "--device", "--user=0"} {
+	for _, flag := range []string{"--net=host", "--volume=/:/host", "-v", "--mount", "--cap-add=ALL", "--privileged", "--device", "--user=0"} {
 		code, _, errb := h.sealab("task", "run", "--detach", "--realm", "daftpunk", flag, "runs")
 		if code != 2 || !strings.Contains(errb, "is not a flag of") {
 			t.Errorf("%s: exit %d, %q", flag, code, errb)
 		}
+	}
+	if code, _, errb := h.sealab("task", "run", "--detach", "--realm", "daftpunk", "--network=host", "runs"); code != 1 || !strings.Contains(errb, "holds no network host") {
+		t.Errorf("--network=host: exit %d, %q", code, errb)
 	}
 	// What follows -- is the program's own, and reaches the task as its
 	// arguments, never as an option of its container.

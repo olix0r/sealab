@@ -16,7 +16,7 @@ import (
 )
 
 // The system prompt of sealab-claude, which sealab-agy repeats word for word.
-const systemPrompt = "You work in a task, a container with no network, of a sealab realm. " +
+const systemPrompt = "You work in a task, a container with no network by default, of a sealab realm. " +
 	"Before you do anything else, run `sealab skill`, and follow the guide that it prints: it says how to work here. " +
 	"No person reads your questions: decide, act, and end with your answer."
 

@@ -1,8 +1,8 @@
 # Realms
 
 A realm is a closed set of resources for work.
-It combines services, images, volumes and limits.
-A maker lends services, images and volumes by name, and a realm below gets only what the realm above holds, or, for a volume, owns.
+It combines services, images, networks, volumes and limits.
+A maker lends services, images, networks and volumes by name, and a realm below gets only what the realm above holds, or, for a volume, owns.
 A limit is shared: it binds all the tasks of a realm and all the realms below it together.
 `docs/realm-contract.md`, the opening and "Lending by name", give the rules.
 
@@ -109,6 +109,40 @@ Both commands print the full name alone when the task's record has no `word`.
 The JSON of each command gives the full name in `image` and includes `word` when the task's record holds one.
 The realm's record holds each image as its maker gave it, and a restart and a reboot resolve the sources again (see `docs/reference/tasks.md`, "A reboot").
 
+## A realm's networks
+
+A realm has networks by words, as it has images, and a task of it has no network unless its start gives a word.
+A maker gives them with `--network WORD[=SOURCE]`, at `realm new` and at `realm bind`, in the member `networks`:
+
+```
+bin/sealab realm new dev --image base=localhost/sealab-base:dev \
+    --network inet=pasta:--map-guest-addr,none
+bin/sealab task run --realm dev --network inet base -- python3 -c 'import socket; print(socket.gethostbyname("example.com"))'
+```
+
+`--network WORD` is short for `--network WORD=WORD`, which serves a realm below another: its source is a word of the realm above.
+For a realm directly below the host, the source is one of these:
+
+- `pasta` gives each task a network of its own.
+  It takes options after a colon, joined by commas: `--map-guest-addr,none`, `--no-map-gw`, `-4` and `-T,PORT`.
+  `--map-guest-addr,none` closes the address 169.254.1.2 of the host.
+  `-T,PORT` lets the task reach that one port of the host's loopback, as `pasta:-T,22` does for port 22.
+- The name of a podman network of the host, which the operator makes with `podman network create`.
+  Every task on it reaches every other, whichever realms they are in.
+  A task reaches nothing outside a network that podman made with `--internal`.
+
+Any other source gets `invalid_argument`, such as `host`, `none` or `container:NAME`.
+
+No source is a wall against the host, and none gives the internet alone: a task on `pasta` reaches such addresses of the host as that of a VPN interface.
+The traffic does not pass through the Linker, which keeps no log of it.
+A realm that holds a network and `sealab.task` can run any image that it holds on that network: the word says what a task is for, and stops no task of the realm.
+`docs/realm-contract.md`, "A realm's networks", gives the rules and what a task reaches.
+
+The start of a task with a network waits until the host has a default route, and the task is `starting` until then.
+
+`sealab realm show` prints the realm's networks in a table with the columns `NETWORK` and `SOURCE`, and its table of tasks then has the column `NETWORK`.
+`task show`, `daemon show` and `daemon list` print the word of a task's network, and `sealab top` marks what has a network with `⇄`.
+
 ## A realm's environment
 
 A realm has an environment: variables that each task of the realm has.
@@ -194,9 +228,9 @@ bin/sealab realm bind work-a --exact --bind sealab.task --image base=localhost/s
 Each option sets what it names, and the rest stays.
 `--exact` makes the realm what `realm new` with the same options makes, with its defaults, and what the options do not name goes.
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.
-A call that only adds service names and images that the realm does not hold is taken at any time, and a call that changes nothing is no error.
+A call that only adds service names, images and networks that the realm does not hold is taken at any time, and a call that changes nothing is no error.
 Any other call is refused with `invalid_argument` while a task runs or starts in the realm or in a realm below it, and while a daemon there is not stopped, and the message names one such task or the daemon (see `docs/reference/tasks.md`, "A daemon").
-A realm below follows: the Linker resolves its service names, images and volumes again through the realm above, and refuses a change that leaves one with a service name, an image or a volume that leads nowhere.
+A realm below follows: the Linker resolves its service names, images, networks and volumes again through the realm above, and refuses a change that leaves one with a service name, an image, a network or a volume that leads nowhere.
 The message names that realm.
 A call that changes a limit sets it on the realm's slice before it writes the record.
 If either fails, the Linker sets the old limits back on the slice, and nothing changes; if that fails too, the slice keeps the new limits, and the log says so.

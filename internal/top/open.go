@@ -106,7 +106,7 @@ func (v *view) fail(text string) {
 }
 
 // info says in the line of status what the row of the selected line shows in
-// short: the detail of a daemon, and the state of a task.
+// short: the detail of a daemon, the state of a task, and the network of each.
 func (v *view) info() {
 	l, ok := v.selectedLine()
 	switch {

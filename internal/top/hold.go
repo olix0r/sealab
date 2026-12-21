@@ -19,11 +19,12 @@ const (
 	holdServices  = "services"
 	holdVolumes   = "volumes"
 	holdImages    = "images"
+	holdNetworks  = "networks"
 	holdVariables = "variables"
 	holdDaemons   = "daemons"
 )
 
-// holdService, holdVolume, holdImage and holdDaemon are the members of a
+// holdService, holdVolume, holdImage, holdNetwork and holdDaemon are the members of a
 // realm that Show of sealab.realm gives, as the view reads them.
 type holdService struct {
 	Name     string `json:"name"`
@@ -42,6 +43,11 @@ type holdVolume struct {
 type holdImage struct {
 	Image  string `json:"image"`
 	Source string `json:"source"`
+}
+
+type holdNetwork struct {
+	Network string `json:"network"`
+	Source  string `json:"source"`
 }
 
 type holdDaemon struct {
@@ -107,7 +113,7 @@ func (s holdSection) line(i int) string {
 // holds returns the sections of what Show gave. A variable has its name and
 // no value: a value can be a token, and the view never keeps it.
 func (r *realmShow) holds() []holdSection {
-	var services, volumes, images, variables, daemons []holdRow
+	var services, volumes, images, networks, variables, daemons []holdRow
 	for _, s := range r.Services {
 		services = append(services, holdRow{s.Name, dashes(s.Name, s.Protocol, cmp.Or(s.Source, s.To)), s.Name})
 	}
@@ -116,6 +122,9 @@ func (r *realmShow) holds() []holdSection {
 	}
 	for _, i := range r.Images {
 		images = append(images, holdRow{i.Image, dashes(i.Image, i.Source), ""})
+	}
+	for _, n := range r.Networks {
+		networks = append(networks, holdRow{n.Network, dashes(n.Network, n.Source), ""})
 	}
 	for _, name := range slices.Sorted(maps.Keys(r.Env)) {
 		variables = append(variables, holdRow{name, []string{name}, ""})
@@ -127,6 +136,7 @@ func (r *realmShow) holds() []holdSection {
 		newHoldSection(holdServices, services),
 		newHoldSection(holdVolumes, volumes),
 		newHoldSection(holdImages, images),
+		newHoldSection(holdNetworks, networks),
 		newHoldSection(holdVariables, variables),
 		newHoldSection(holdDaemons, daemons),
 	}

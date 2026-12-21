@@ -465,7 +465,7 @@ chmod 700 "$T"
 
 printf "${cBOLD}sealab: closed sets of capabilities for work to happen in${cOFF}\n"
 note "A realm is a closed set of names: it reaches exactly what its maker bound into it, and nothing else."
-note "A task is a program that runs in a realm, in a container with no network. The operator, a person or an agent, decides what each realm holds."
+note "A task is a program that runs in a realm, in a container with no network by default. The operator, a person or an agent, decides what each realm holds."
 note "The demo starts from a host that runs the Linker and the Runner, and nothing of the demo. It works in one realm, $R, and one command removes it at the end."
 if [ "$WAY" = standin ]; then
   note "The program behind each service of the host is the inference service, sealab-svc-anthropic. It calls a stand-in for the provider, demo/provider, on this host: no real key and no real model take part."

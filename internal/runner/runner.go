@@ -1,6 +1,5 @@
 // Package runner starts, stops, removes and enumerates tasks. A task is one
-// container with no network, started as a transient systemd user unit that
-// wraps "podman run". systemd holds the state of each task's unit; the output
+// container, started as a transient systemd user unit that wraps "podman run". systemd holds the state of each task's unit; the output
 // directory holds what each task printed and the mark of each stop; the event
 // log decides the end of each task once (events.endLocked).
 //
@@ -347,9 +346,8 @@ type Task struct {
 	CPUUsec       *uint64 `json:"cpu_usec,omitempty" jsonschema:"The processor time that the task's unit has used since it started, in microseconds, as the kernel counts it for the unit's cgroup: the task alone, without the tasks below it. For a realm with no task, the realm with every task and realm below it, together, counted from the time the realm was made. Present while the task is running and for a realm with no task, when systemd gives it; absent otherwise, with no error."`
 }
 
-// StartInput is the body of Start. It has no member for a network, for a
-// path to mount or for the parent: a task has no network, the Runner derives
-// the mount of the realm directory from the id, Volumes names each volume by
+// StartInput is the body of Start. It has no member for a
+// path to mount or for the parent: the Runner derives the mount of the realm directory from the id, Volumes names each volume by
 // its source, and the scope of the call is the parent.
 type StartInput struct {
 	ID           string            `json:"id" jsonschema:"The id of the new task and of its realm: 1 to 32 lower-case letters and digits, unique on the host at any depth. The directory with this id in the realms directory must exist; the task sees it at /run/sealab."`
@@ -362,6 +360,7 @@ type StartInput struct {
 	CPUMax       uint64            `json:"cpu_max,omitempty" jsonschema:"A bound on CPU for this task, in thousandths of one core: 1000 is one core. The task's container gets podman's --cpus with this bound, so that a program in the task reads it in its own cpu.max. The least value is 10, a hundredth of one core. When absent, the task's container gets no such argument."`
 	Workdir      string            `json:"workdir,omitempty" jsonschema:"The working directory in which the task starts: an absolute, clean path of at most 1024 bytes, not below /tmp, /var/tmp, /run or /dev. One in a volume of the task must be a directory there, or Start answers invalid_argument and starts nothing; one on the image's root that is missing fails the task at its start. When absent, the task starts in its image's own."`
 	Volumes      []Volume          `json:"volumes,omitempty" jsonschema:"The volumes of the task, each at its path: one that the host offers, by a name that Volumes gives, a volume that a realm on the task's path owns, by the realm's id and the volume's name. With a part, the task has that directory of the volume alone. When a volume is not on the host now, Start answers unavailable, and podman makes no empty one. When absent, the task has no volume."`
+	Network      string            `json:"network,omitempty" jsonschema:"The network of the task: pasta, alone or with options after a colon, or the name of a podman network of the host. The options of pasta are --map-guest-addr,none, --no-map-gw, -4 and -T,PORT, joined by commas, and no other. The traffic does not pass through the caller. The task is starting until the host has a default route. When absent, the task has no network."`
 	Serve        bool              `json:"serve,omitempty" jsonschema:"When true, the task has the directory serve of its parent's realm directory at /run/sealab/serve, read-write, so that it can bind a unix socket there that its parent's realm can reach. The parent is the last id of the caller's scope, so a call at the root scope with serve answers invalid_argument. The directory serve must exist, and be no link, in the realm directory of the parent and in the task's own, which is the mount point; if either is not a directory, Start answers invalid_argument and starts nothing. StartForeground refuses serve. When absent or false, the task has no such mount."`
 }
 
@@ -421,7 +420,7 @@ func (r *Runner) Services() []service.Service {
 	return []service.Service{
 		{
 			Name:        ReadService,
-			Description: "Reads tasks, waits for them to change, and returns what they printed. A task is one container with no network, in a realm of its own. Tasks form a tree: a task that starts another is its parent. A call sees the tasks in its scope: the caller's own task and every task below it, at any depth. A task outside the scope is not found, exactly as a task that does not exist. A task stays after it ends, with its state and what it printed, until someone removes it.",
+			Description: "Reads tasks, waits for them to change, and returns what they printed. A task is one container, in a realm of its own, with no network unless its start gives one. Tasks form a tree: a task that starts another is its parent. A call sees the tasks in its scope: the caller's own task and every task below it, at any depth. A task outside the scope is not found, exactly as a task that does not exist. A task stays after it ends, with its state and what it printed, until someone removes it.",
 			Endpoints: []service.Endpoint{
 				{
 					Name:        "List",
@@ -488,11 +487,11 @@ func (r *Runner) Services() []service.Service {
 		},
 		{
 			Name:        WriteService,
-			Description: "Starts, stops and removes tasks, makes realms with no task, and makes and removes the volumes that the host offers, in the root's scope, and the volumes that a realm owns, in the realm's scope. A task is one container with no network, made from an image that the host already holds, in a realm of its own. A call acts on its scope: the caller's own task and every task below it. Start places the new task directly below the caller, Make places a realm with no task there, Limit sets the limits of a realm with no task that exists, Stop ends a task and every task below it and leaves them readable, and Remove clears a task that has ended, or a realm with no task, with everything below it. A limit on a realm binds every task below it.",
+			Description: "Starts, stops and removes tasks, makes realms with no task, and makes and removes the volumes that the host offers, in the root's scope, and the volumes that a realm owns, in the realm's scope. A task is one container, made from an image that the host already holds, in a realm of its own, with no network unless its start gives one. A call acts on its scope: the caller's own task and every task below it. Start places the new task directly below the caller, Make places a realm with no task there, Limit sets the limits of a realm with no task that exists, Stop ends a task and every task below it and leaves them readable, and Remove clears a task that has ended, or a realm with no task, with everything below it. A limit on a realm binds every task below it.",
 			Endpoints: []service.Endpoint{
 				{
 					Name:        "Start",
-					Description: fmt.Sprintf("Starts a task directly below the caller and returns its id. The task sees its realm directory at /run/sealab, read-only, and with serve, the directory serve of its parent's realm directory at /run/sealab/serve, read-write, and each volume of volumes at its path, and no other host path. Its root file system is read-only: it can write only below /tmp, /var/tmp and /dev/shm, each a tmpfs whose bytes count against memory_max, with serve below /run/sealab/serve, and, when its image runs as root, in /run and /dev. It holds no capability and gains none. The task is starting from the moment that the call accepts it; the call returns then, and does not wait for the container to run or to end. sealab's rules: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d. Errors: invalid_argument for an id, an image, a variable name, a label or a limit that is not allowed, for a processes_max below %[2]d, for a task deeper than %[1]d levels, when the realm directory of the id does not exist or is not a directory, and for serve at the root scope or when the directory serve of the parent's realm directory or of the id's is no directory or a link; invalid_argument for a volume that is not at /vol/NAME or whose source is not one, and for a part that is no path of the form or no directory in its volume, and for more than %[3]d volumes with a part; unavailable when a volume of volumes is not on the host; internal when podman's volumes cannot be listed; not_found when the caller is not live: its own task is not starting or running, or a task above it is not, or it is a realm with no task that is being removed, and also while a Stop or a Remove of it or of a realm above it is in progress; already_exists when a task or a realm with the id exists anywhere on the host, also a task that has ended and that no one has removed, and when the output of an earlier task with the id is not yet removed. A part that is no directory of its volume when the start opens it fails the task at its start with status 3 and one line in its log that names /vol/NAME.", MaxDepth, MinProcesses, MaxParts),
+					Description: fmt.Sprintf("Starts a task directly below the caller and returns its id. The task sees its realm directory at /run/sealab, read-only, and with serve, the directory serve of its parent's realm directory at /run/sealab/serve, read-write, and each volume of volumes at its path, and no other host path. Its root file system is read-only: it can write only below /tmp, /var/tmp and /dev/shm, each a tmpfs whose bytes count against memory_max, with serve below /run/sealab/serve, and, when its image runs as root, in /run and /dev. It holds no capability and gains none. The task is starting from the moment that the call accepts it; the call returns then, and does not wait for the container to run or to end. A task with a network is starting until the host has a default route, and it fails when none comes in the time that the host gives a start. sealab's rules: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d. Errors: invalid_argument for an id, an image, a network, a variable name, a label or a limit that is not allowed, for a processes_max below %[2]d, for a task deeper than %[1]d levels, when the realm directory of the id does not exist or is not a directory, and for serve at the root scope or when the directory serve of the parent's realm directory or of the id's is no directory or a link; invalid_argument for a volume that is not at /vol/NAME or whose source is not one, and for a part that is no path of the form or no directory in its volume, and for more than %[3]d volumes with a part; unavailable when a volume of volumes is not on the host; internal when podman's volumes cannot be listed; not_found when the caller is not live: its own task is not starting or running, or a task above it is not, or it is a realm with no task that is being removed, and also while a Stop or a Remove of it or of a realm above it is in progress; already_exists when a task or a realm with the id exists anywhere on the host, also a task that has ended and that no one has removed, and when the output of an earlier task with the id is not yet removed. A part that is no directory of its volume when the start opens it fails the task at its start with status 3 and one line in its log that names /vol/NAME.", MaxDepth, MinProcesses, MaxParts),
 					Examples: []service.Example{{
 						Input:  `{"id":"p07dq4ze","image":"localhost/client:dev","args":["sh","-c","sleep 300"],"env":{"MODE":"demo"},"label":"sleep-c"}`,
 						Output: `{"id":"p07dq4ze"}`,
@@ -1092,6 +1091,9 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 		// argv is podman's path, "run" and the arguments of the run.
 		argv = slices.Concat([]string{r.Podman, "unshare", "/bin/sh", "-c", partsScript, "sh", r.Podman, strconv.Itoa(len(parts) / 2)}, parts, argv[2:])
 	}
+	if in.Network != "" {
+		argv = waitForRoute(argv)
+	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -1679,6 +1681,50 @@ func ValidImage(name string) bool {
 	return m != nil && (m[1] == "localhost" || strings.Contains(m[1], "."))
 }
 
+var pastaRE = regexp.MustCompile(`^pasta(?::` + pastaOption + `(?:,` + pastaOption + `)*)?$`)
+
+// pastaOption is an option of pasta that a source may give, as podman takes it:
+// with its value after a comma.
+const pastaOption = `(?:--map-guest-addr,none|--no-map-gw|-4|-T,` + portForm + `)`
+
+// portForm is a port, 1 to 65535, with no zero before it.
+const portForm = `(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])`
+
+var networkRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+
+// networkModes are the words that podman's --network reads as a mode and not
+// as the name of a network. podman makes a network named pod all the same.
+var networkModes = []string{"bridge", "container", "default", "host", "none", "ns", "pasta", "pod", "private", "slirp4netns"}
+
+// ValidNetwork reports whether source is a network that a task may have: pasta
+// with options of a closed list, or the name of a podman network.
+//
+// The source reaches podman's command line. An option of pasta can write a
+// file of the host, open a port of the container on the host, or give the
+// container every port of the host's loopback, so a new option needs a reason
+// of its own. The name of a network has no colon, so it carries no option of
+// podman's, and no mode that joins the network of the host or of another
+// container.
+func ValidNetwork(source string) bool {
+	return pastaRE.MatchString(source) || networkRE.MatchString(source) && !slices.Contains(networkModes, source)
+}
+
+// RouteWait is a command of a shell that ends when the host has a default
+// route, IPv4 or IPv6. podman makes the network of a container at its start,
+// from the host's routes of that moment: at a boot, a start before the host has
+// a default route gives the container no route out until its next start.
+const RouteWait = "until ip -4 route show default | grep -q . || ip -6 route show default | grep -q .; do sleep 1; done"
+
+// waitForRoute returns the command that runs argv after RouteWait. The wait has
+// no bound of its own: systemd's limit on the time of a start ends it, and the
+// task has then failed.
+func waitForRoute(argv []string) []string {
+	return append([]string{"/bin/sh", "-c", RouteWait + `; exec "$@"`, "sh"}, argv...)
+}
+
+// NetworkRule says what ValidNetwork takes, for a refusal.
+const NetworkRule = "pasta, alone or with a colon and options among --map-guest-addr,none, --no-map-gw, -4 and -T,PORT, joined by commas, or the name of a podman network"
+
 // ValidRealms reports whether dir can be the realms directory: an absolute,
 // clean path with no colon and no comma, which would change the meaning of a
 // podman --volume argument.
@@ -1688,6 +1734,9 @@ func ValidRealms(dir string) bool {
 
 // podmanArgs builds the argument list for one task. The parent is the id of
 // the realm above it, which serve needs.
+//
+// A task with no network has --network=none. Network adds no mount and takes
+// away no other argument.
 //
 // Each value from the caller sits inside one argument of the form
 // --option=value, or after "--". podman can then read no value as an option of
@@ -1702,6 +1751,13 @@ func (r *Runner) podmanArgs(in StartInput, parent string) ([]string, error) {
 	}
 	if !ValidImage(in.Image) {
 		return invalid("%q is not an image name: use the full name of an image in local storage, host[:port]/path[:tag][@sha256:digest], such as localhost/client:dev", in.Image)
+	}
+	network := "none"
+	if in.Network != "" {
+		if !ValidNetwork(in.Network) {
+			return invalid("%q is no network of a task: %s", in.Network, NetworkRule)
+		}
+		network = in.Network
 	}
 	argv := []string{
 		r.Podman, "run", "--rm",
@@ -1722,9 +1778,8 @@ func (r *Runner) podmanArgs(in StartInput, parent string) ([]string, error) {
 		// refuses a second realm of an id, so this never replaces the
 		// container of a live unit.
 		"--replace",
-		"--network=none",
-		// The host has a network and a task has none. Without this, podman
-		// on the host would fetch an image that a client names.
+		"--network=" + network,
+		// Without this, podman on the host, which has a network, would fetch an image that a client names.
 		"--pull=never",
 		// The container's processes write straight to the unit's standard
 		// output, a task file, and standard error, the pipe of the task's

@@ -59,7 +59,7 @@ dir=$(mktemp -d) || exit 1
 mkfifo "$dir/events" || exit 1
 claude -p \
 	--model "${ANTHROPIC_MODEL:-claude-sonnet-5-6}" \
-	--append-system-prompt 'You work in a task, a container with no network, of a sealab realm. Before you do anything else, run `sealab skill`, and follow the guide that it prints: it says how to work here. No person reads your questions: decide, act, and end with your answer.' \
+	--append-system-prompt 'You work in a task, a container with no network by default, of a sealab realm. Before you do anything else, run `sealab skill`, and follow the guide that it prints: it says how to work here. No person reads your questions: decide, act, and end with your answer.' \
 	--dangerously-skip-permissions \
 	--disallowedTools AskUserQuestion,ScheduleWakeup,WebFetch,WebSearch \
 	--strict-mcp-config \

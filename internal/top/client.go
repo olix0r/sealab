@@ -117,6 +117,8 @@ func (c *client) call(ctx context.Context, method, path string, body, out any) e
 type realm struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// Networks are the networks that the realm holds.
+	Networks []holdNetwork `json:"networks"`
 	// MemoryBytes and CPUUsec are the realm's own figures, counted for it
 	// with every task and realm below it; they are nil when the list gives
 	// none.
@@ -134,6 +136,7 @@ type task struct {
 	TraceID     string  `json:"trace_id"`
 	Label       string  `json:"label"`
 	State       string  `json:"state"`
+	Network     string  `json:"network"`
 	MemoryBytes *uint64 `json:"memory_bytes"`
 	CPUUsec     *uint64 `json:"cpu_usec"`
 	// StartedAt is when the system accepted the task. A daemon's task that
@@ -152,6 +155,7 @@ type daemon struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Realm     string `json:"realm"`
+	Network   string `json:"network"`
 	State     string `json:"state"`
 	LastState string `json:"last_state"`
 	// NextAt is when the next task starts, and zero unless the daemon waits.
@@ -211,7 +215,7 @@ func (c *client) lists(ctx context.Context, at time.Time) (*snapshot, error) {
 	}
 	s.realms, s.tasks = realms.Realms, tasks.Tasks
 	for _, d := range tasks.Daemons {
-		s.tasks = append(s.tasks, task{ID: d.ID, Realm: d.Realm, Label: d.Name, State: d.State, daemon: true, of: d,
+		s.tasks = append(s.tasks, task{ID: d.ID, Realm: d.Realm, Label: d.Name, State: d.State, Network: d.Network, daemon: true, of: d,
 			failed: d.State == "waiting" && d.LastState == "failed"})
 	}
 	var listing struct {

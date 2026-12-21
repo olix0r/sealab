@@ -45,6 +45,7 @@ type rootInfo struct {
 	Services []*description `json:"services"`
 	Volumes  []volumeOut    `json:"volumes"`
 	Images   []imageOut     `json:"images"`
+	Networks []networkOut   `json:"networks"`
 
 	raw []byte
 }

@@ -142,7 +142,7 @@ func TestDaemonListShowsTheServedNames(t *testing.T) {
 	h.must(t, "daemon", "new", "inbox", "--realm", "team", "--serve", "inbox", "--serve", "admin", "runs")
 	h.must(t, "daemon", "new", "plain", "--realm", "team", "runs")
 	out := h.must(t, "daemon", "list")
-	wantLines(t, "daemon list", out, `DAEMON +ID +REALM +IMAGE +STATE +STARTS +LAST +CRON +SERVE`,
+	wantLines(t, "daemon list", out, `DAEMON +ID +REALM +IMAGE +NETWORK +STATE +STARTS +LAST +CRON +SERVE`,
 		`inbox +[a-z0-9]{8} +team +runs +.* +inbox, admin`, `plain +[a-z0-9]{8} +team +runs +.* +-`)
 	out = h.must(t, "daemon", "list", "--json")
 	if !strings.Contains(out, `"serve":["inbox","admin"]`) {

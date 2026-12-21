@@ -23,6 +23,7 @@ type rootAnswer struct {
 	Services []map[string]json.RawMessage `json:"services"`
 	Volumes  []volumeEntry                `json:"volumes"`
 	Images   []imageEntry                 `json:"images"`
+	Networks []networkEntry               `json:"networks"`
 }
 
 func readRoot(t *testing.T, a answer) rootAnswer {
@@ -35,9 +36,10 @@ func readRoot(t *testing.T, a answer) rootAnswer {
 		t.Fatalf("GET / answered %s: %v", a.body, err)
 	}
 	// A task's socket also says where the task is; the host's says nothing.
-	// Either has volumes and images when there are any.
+	// Either has volumes, images and networks when there are any.
 	delete(members, "volumes")
 	delete(members, "images")
+	delete(members, "networks")
 	if got := slices.Sorted(maps.Keys(members)); !slices.Equal(got, []string{"about", "services"}) && !slices.Equal(got, []string{"about", "realm", "services"}) {
 		t.Fatalf("GET / has the members %v", got)
 	}

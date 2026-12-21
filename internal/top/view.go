@@ -750,7 +750,7 @@ func (v *view) fact() (string, bool) {
 const (
 	maxTreeName = 48
 	maxModel    = 24
-	// maxTreeState holds a daemon's state and its mark, as "never ◷" and "100d ↻".
+	// maxTreeState holds a daemon's state and its marks, as "never ◷⇄" and "100d ↻".
 	maxTreeState = 8
 	maxTitle     = 32
 )
@@ -934,8 +934,8 @@ func dash(s string) string {
 	return s
 }
 
-// stateOf is the text of the cell of the state of l: a daemon's mark after
-// its state, so that the words of the states line up in the column.
+// stateOf is the text of the cell of the state of l: the mark after the
+// state, so that the words of the states line up in the column.
 func stateOf(l line) string {
 	s := dash(cmp.Or(l.stateText, l.state))
 	if l.mark != "" {

@@ -18,7 +18,7 @@ type change struct {
 	rec record
 	// held is the new held set of the realm and of each realm below it.
 	held map[*child]*held
-	// adds says that the change only adds names and images that the realm
+	// adds says that the change only adds names, images and networks that the realm
 	// does not hold. Any other change waits for the tasks: see taskBelow.
 	adds bool
 	// same says that the change is no change: the call adds nothing that
@@ -79,9 +79,9 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 		}
 		return l.showOwn(ctx, caller, callerRealm, true)
 	}
-	if len(in.Bind) == 0 && len(in.Images) == 0 && len(in.Volumes) == 0 && len(in.Env) == 0 && in.Workdir == "" &&
+	if len(in.Bind) == 0 && len(in.Images) == 0 && len(in.Networks) == 0 && len(in.Volumes) == 0 && len(in.Env) == 0 && in.Workdir == "" &&
 		in.MemoryMax == 0 && in.ProcessesMax == 0 && in.CPUMax == 0 && !in.Exact {
-		return realmOutput{}, service.Errorf(service.InvalidArgument, "bind gives no name, image, volume, variable, working directory or limit, and no exact")
+		return realmOutput{}, service.Errorf(service.InvalidArgument, "bind gives no name, image, network, volume, variable, working directory or limit, and no exact")
 	}
 	if err := in.Bind.checkCount(0); err != nil {
 		return realmOutput{}, err
@@ -185,7 +185,7 @@ func (l *Linker) bindOwn(caller *child, in bindInput) error {
 		name string
 		set  bool
 	}{
-		{"images", len(in.Images) > 0}, {"volumes", len(in.Volumes) > 0}, {"env", len(in.Env) > 0},
+		{"images", len(in.Images) > 0}, {"networks", len(in.Networks) > 0}, {"volumes", len(in.Volumes) > 0}, {"env", len(in.Env) > 0},
 		{"workdir", in.Workdir != ""}, {"memory_max", in.MemoryMax > 0}, {"processes_max", in.ProcessesMax > 0},
 		{"cpu_max", in.CPUMax > 0},
 	} {
@@ -264,7 +264,7 @@ func (l *Linker) bindOwn(caller *child, in bindInput) error {
 		maps.DeleteFunc(l.hidden, func(name string, _ bool) bool { _, ok := own[name]; return !ok })
 	}
 	h := set.load()
-	set.store(bound, h.images, h.volumes...)
+	set.store(bound, h.heldWords, h.volumes...)
 	l.log.Info("names bound", slog.String("realm", id), slog.String("name", part), slog.Any("names", in.Bind.logValue()), slog.Bool("exact", in.Exact))
 	return nil
 }
@@ -340,7 +340,7 @@ func (l *Linker) commitBind(x *child, ch change) error {
 	}
 	// Readers of the record's other fields hold no lock: change only the
 	// fields that a Bind changes.
-	x.rec.Services, x.rec.Own, x.rec.Images, x.rec.Volumes, x.rec.Env, x.rec.Workdir = ch.rec.Services, ch.rec.Own, ch.rec.Images, ch.rec.Volumes, ch.rec.Env, ch.rec.Workdir
+	x.rec.Services, x.rec.Own, x.rec.Images, x.rec.Networks, x.rec.Volumes, x.rec.Env, x.rec.Workdir = ch.rec.Services, ch.rec.Own, ch.rec.Images, ch.rec.Networks, ch.rec.Volumes, ch.rec.Env, ch.rec.Workdir
 	x.rec.MemoryMax, x.rec.ProcessesMax, x.rec.CPUMax = ch.rec.MemoryMax, ch.rec.ProcessesMax, ch.rec.CPUMax
 	for c, h := range ch.held {
 		c.held.p.Store(h)
@@ -366,7 +366,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	switch {
 	case in.Exact:
 		rec.Own = l.keptOwn(x)
-		rec.Services, rec.Images, rec.Volumes, rec.Env, rec.Workdir = maps.Clone(in.Bind), maps.Clone(in.Images), vols, maps.Clone(in.Env), in.Workdir
+		rec.Services, rec.Images, rec.Networks, rec.Volumes, rec.Env, rec.Workdir = maps.Clone(in.Bind), maps.Clone(in.Images), maps.Clone(in.Networks), vols, maps.Clone(in.Env), in.Workdir
 		rec.MemoryMax, rec.ProcessesMax, rec.CPUMax = in.MemoryMax, in.ProcessesMax, in.CPUMax
 		if rec.Services == nil {
 			rec.Services = boundNames{}
@@ -384,11 +384,8 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 			rec.Services = boundNames{}
 		}
 		maps.Copy(rec.Services, in.Bind)
-		rec.Images = maps.Clone(x.rec.Images)
-		if rec.Images == nil {
-			rec.Images = map[string]string{}
-		}
-		maps.Copy(rec.Images, in.Images)
+		rec.Images = merged(x.rec.Images, in.Images)
+		rec.Networks = merged(x.rec.Networks, in.Networks)
 		rec.Volumes = slices.Clone(x.rec.Volumes)
 		for _, v := range vols {
 			if i := slices.IndexFunc(rec.Volumes, func(o volume) bool { return o.Name == v.Name }); i >= 0 {
@@ -469,11 +466,11 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	if err != nil {
 		return change{}, err
 	}
-	images, err := resolveImagesIn(source, rec.Images)
+	w, err := resolveWordsIn(source, rec)
 	if err != nil {
 		return change{}, err
 	}
-	ch := change{rec: rec, held: map[*child]*held{x: newHeldSet(bound, images, volumes...).load()}, added: boundNames{}}
+	ch := change{rec: rec, held: map[*child]*held{x: newHeldSet(bound, w, volumes...).load()}, added: boundNames{}}
 	for name, to := range rec.Services {
 		if _, ok := x.rec.Services[name]; !ok {
 			ch.added[name] = to
@@ -482,18 +479,18 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	ch.limits = rec.MemoryMax != x.rec.MemoryMax || rec.ProcessesMax != x.rec.ProcessesMax || rec.CPUMax != x.rec.CPUMax
 	ch.adds = addsOnly(x.rec, rec)
 	if ch.adds {
-		ch.same = len(rec.Services) == len(x.rec.Services) && len(rec.Images) == len(x.rec.Images)
+		ch.same = len(rec.Services) == len(x.rec.Services) && len(rec.Images) == len(x.rec.Images) && len(rec.Networks) == len(x.rec.Networks)
 		return ch, nil
 	}
 	if d := l.daemonBelow(x); d != nil {
-		return change{}, service.Errorf(service.InvalidArgument, "the daemon %s runs in the realm %s: only a change that adds names or images is taken while a daemon is not stopped; stop it with daemon stop", d.part, d.inRealm().nameFrom(b))
+		return change{}, service.Errorf(service.InvalidArgument, "the daemon %s runs in the realm %s: only a change that adds names, images or networks is taken while a daemon is not stopped; stop it with daemon stop", d.part, d.inRealm().nameFrom(b))
 	}
 	if d := l.taskBelow(x); d != nil {
 		var label string
 		if d.label != "" {
 			label = " (label " + d.label + ")"
 		}
-		return change{}, service.Errorf(service.InvalidArgument, "the task %s%s runs in the realm %s: only a change that adds names or images is taken while a task runs", d.id, label, d.inRealm().nameFrom(b))
+		return change{}, service.Errorf(service.InvalidArgument, "the task %s%s runs in the realm %s: only a change that adds names, images or networks is taken while a task runs", d.id, label, d.inRealm().nameFrom(b))
 	}
 	if err := l.followBelow(x, b, &ch); err != nil {
 		return change{}, err
@@ -501,11 +498,19 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	return ch, nil
 }
 
+// merged returns a new map of old with each entry of in.
+func merged(old, in map[string]string) map[string]string {
+	out := make(map[string]string, len(old)+len(in))
+	maps.Copy(out, old)
+	maps.Copy(out, in)
+	return out
+}
+
 // addsOnly reports whether next differs from old in added names and added
-// words of images alone: it holds each name and each word of old, with the same
+// words of images and networks alone: it holds each name and each word of old, with the same
 // source, and the rest is the same. The volumes compare in any order.
 func addsOnly(old, next record) bool {
-	return subsetOf(old.Services, next.Services) && subsetOf(old.Own, next.Own) && subsetOf(old.Images, next.Images) &&
+	return subsetOf(old.Services, next.Services) && subsetOf(old.Own, next.Own) && subsetOf(old.Images, next.Images) && subsetOf(old.Networks, next.Networks) &&
 		len(old.Volumes) == len(next.Volumes) && !slices.ContainsFunc(old.Volumes, func(v volume) bool { return !slices.Contains(next.Volumes, v) }) &&
 		maps.Equal(old.Env, next.Env) && old.Workdir == next.Workdir &&
 		old.MemoryMax == next.MemoryMax && old.ProcessesMax == next.ProcessesMax && old.CPUMax == next.CPUMax
@@ -628,7 +633,7 @@ func (l *Linker) daemonBelow(x *child) *child {
 // held set that the change gives its realm above, and adds the new held sets
 // to ch. It stores none. A realm that is being made is in l.launching, not in
 // l.realms, and follows as a realm that has entered does. A realm below that
-// would hold a name, an image or a volume that leads nowhere refuses the
+// would hold a name, an image, a network or a volume that leads nowhere refuses the
 // change. The caller holds l.mu.
 func (l *Linker) followBelow(x, b *child, ch *change) error {
 	var below []*child
@@ -653,9 +658,9 @@ func (l *Linker) followBelow(x, b *child, ch *change) error {
 		if err == nil {
 			volumes, err = resolveVolumesIn(source, d.parent.id, d.parent.rec.Owned, d.rec.Volumes)
 		}
-		var images map[string]string
+		var w heldWords
 		if err == nil {
-			images, err = resolveImagesIn(source, d.rec.Images)
+			w, err = resolveWordsIn(source, d.rec)
 		}
 		if err != nil {
 			var e *service.Error
@@ -665,7 +670,7 @@ func (l *Linker) followBelow(x, b *child, ch *change) error {
 			}
 			return service.Errorf(service.InvalidArgument, "the realm %s below would lose what it holds through the realm above: %s", d.nameFrom(b), text)
 		}
-		ch.held[d] = newHeldSet(bound, images, volumes...).load()
+		ch.held[d] = newHeldSet(bound, w, volumes...).load()
 	}
 	return nil
 }

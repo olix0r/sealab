@@ -471,9 +471,11 @@ A pane too narrow for every column drops ID first, and NAME stays.
 `/` filters the tree by a part of an id, a name, a label or a state, or by the word `daemon`; a daemon whose task runs is found also by the id of that task.
 The state is at most 8 cells: `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), red after a run that failed, or `never` with no next time; a daemon whose task runs shows `run`.
 A daemon's state has a mark after it, `↻` for a daemon and `◷` for a daemon with a schedule, as `run ↻` and `12d ◷`, so that every name keeps its place and the words of the states line up.
+The mark `⇄` stands after the state, and after a daemon's own mark, on the line of a task or a daemon with a network and of a realm that holds one, as `run ⇄` and `run ↻⇄`.
 A daemon whose task runs has one line: the line shows the processor, the time, the memory, the calls, the tokens and the model of that task, and the tasks that the task ran stand below it, one step in.
 The task of that line has no line of its own, and a fold of the line counts the calls of the task and of the tasks below it.
 `i` says in the line of status the state of the selected line in full, and for a daemon the time of the next start, the schedule, the last state and exit status, and the id of its running task.
+It also names the network of a task or a daemon, and the networks of a realm.
 MODEL names the model of a line's calls, as the service of the call names it, or counts the models when there are more than one.
 A realm's line shows the realm as a whole: the figures of its slice include every task and realm below it.
 A line of a task sums the memory, the processor and the time of the task with those of the tasks below it, and shows the task's own calls, tokens and models.
@@ -603,7 +605,7 @@ A `Follow` that ends starts again after a wait of 1 to 30 seconds, as those of t
 
 `sealab view task TASK` fills the terminal with a view of one task, until `q`, Ctrl-C, SIGINT, SIGTERM or SIGHUP, and ends with the status 0.
 TASK is an id or a label, with `--realm` as the verbs of `task` take it, and a task that does not exist is refused before the screen starts, as `sealab task show` refuses it.
-The upper part is the task's id, label, realm, image, state with its exit status or reason, time, memory and processor time, as `Show` of `sealab.task` gives them.
+The upper part is the task's id, label, realm, image, network when it has one, state with its exit status or reason, time, memory and processor time, as `Show` of `sealab.task` gives them.
 The lower part is the tree of the task's spans, drawn as "The view of a trace" draws a trace, from the path of the task's line in `sealab top`.
 The span of the task's own life shows on no line, because the upper part says what it says: its children stand at the left edge.
 Each line starts with the time of its start, `15:04:05`, in local time, and has no bar.
@@ -674,13 +676,13 @@ A double click on the tree selects its line when that line is not the selected o
 REALM is a name or an id, as `sealab realm show` takes it, and a realm that does not exist is refused before the screen starts.
 The upper part is the realm's name, id, limits, memory and processor time, as `Show` of `sealab.realm` with `usage` gives them.
 After the id, the line `below` names each realm below it, by its name within the realm, such as `review, work`; a realm with none has no such line.
-Below those lines, the part `holds` shows what `Show` of `sealab.realm` gives of the realm, in five sections: `services`, `volumes`, `images`, `variables` and `daemons`.
+Below those lines, the part `holds` shows what `Show` of `sealab.realm` gives of the realm, in six sections: `services`, `volumes`, `images`, `networks`, `variables` and `daemons`.
 Each section is one line when the view opens: its word, its count and the first names that fit, such as `services 16  anthropic, bsky.read, git, …`; the names end with `…` when more follow.
 Tab moves the selection between this part and the traces, and the line of status shows the keys of the part that has it: `←→ Fold` and `⏎ Open`.
 Up and Down select a line of the part.
 Right and Enter on the line of a section show one line for each member and fold the section that was open, so one section is open at a time; Left folds the open section.
 An open section takes at most half of the pane's rows with its own line, and scrolls within them.
-A service's line has its name, protocol and source, or the name that it leads to; a volume's has its name, path, mode and source; an image's its word and source; a daemon's its name, state, schedule and the names that it serves; a variable's its name alone, as its value can be a token.
+A service's line has its name, protocol and source, or the name that it leads to; a volume's has its name, path, mode and source; an image's and a network's its word and source; a daemon's its name, state, schedule and the names that it serves; a variable's its name alone, as its value can be a token.
 Enter on the line of a service opens the view of that service ("The view of a service").
 A small pane, below 24 rows, shows none of this part.
 The host has no such part: it has no `Show`.

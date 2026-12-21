@@ -13,7 +13,7 @@ import (
 )
 
 // holdRealm is the answer of Show for a realm that holds six services, a
-// volume, two images, two variables and a daemon.
+// volume, two images, a network, two variables and a daemon.
 func holdRealm(id string) (int, string) {
 	return 200, `{"id":"` + id + `","name":"team",
 	"services":[
@@ -25,6 +25,7 @@ func holdRealm(id string) (int, string) {
 	 {"name":"foxtrot","protocol":"p/v1","source":"host"}],
 	"volumes":[{"name":"data","path":"/vol/data","mode":"rw","source":"data0"}],
 	"images":[{"image":"base","source":"docker.io/library/ubuntu:24.04"},{"image":"claude","source":"ghcr.io/x/claude"}],
+	"networks":[{"network":"inet","source":"pasta"}],
 	"env":{"TOKEN":"s3cret-value","HOME_DIR":"/home/x"},
 	"daemons":[{"name":"web","state":"running","cron":"*/5 * * * *","serve":["web.api","web.ui"]}]}`
 }
@@ -86,6 +87,7 @@ func TestTheUpperPartOfARealmFoldsEachSectionToOneLine(t *testing.T) {
 	wait(t, sim, "services  6  alpha.read, bravo, charlie, delta, echo, foxtrot")
 	wait(t, sim, "volumes   1  data")
 	wait(t, sim, "images    2  base, claude")
+	wait(t, sim, "networks  1  inet")
 	wait(t, sim, "variables 2  HOME_DIR, TOKEN")
 	wait(t, sim, "daemons   1  web")
 	// Folded, no section shows a member's line or a variable's value.
@@ -114,8 +116,9 @@ func TestAnOpenSectionHasALineForEachMember(t *testing.T) {
 		{"services", 0, []string{"alpha.read  p/v1  host", "bravo       p/v1  team/bravo", "charlie     -     host"}},
 		{"volumes", 1, []string{"data  /vol/data  rw  data0"}},
 		{"images", 2, []string{"base    docker.io/library/ubuntu:24.04", "claude  ghcr.io/x/claude"}},
-		{"variables", 3, []string{"HOME_DIR", "TOKEN"}},
-		{"daemons", 4, []string{"web  running  */5 * * * *  web.api, web.ui"}},
+		{"networks", 3, []string{"inet  pasta"}},
+		{"variables", 4, []string{"HOME_DIR", "TOKEN"}},
+		{"daemons", 5, []string{"web  running  */5 * * * *  web.api, web.ui"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			sim := holdScreen(t, holdRealm, 100, 30)

@@ -1203,7 +1203,7 @@ func kindOf(c *child) string {
 // reach.
 func (l *Linker) realmOf(self *child, name string, path service.RealmPath, held *heldSet) (*Realm, error) {
 	if held == nil {
-		held = newHeldSet(nil, nil)
+		held = newHeldSet(nil, heldWords{})
 	}
 	if err := checkSystemNames(name, held.load().bound); err != nil {
 		return nil, err

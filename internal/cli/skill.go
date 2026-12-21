@@ -67,12 +67,12 @@ func guide(rexHere bool) string {
 	return fmt.Sprintf(`# How an agent works in a sealab realm
 
 When `+"`%[1]s`"+` exists, commands without `+"`--realm`"+` act in your realm by default.
-A task has no network, and its root is read-only.
+A task has no network unless it names one, and its root is read-only.
 A task writes in /tmp, /var/tmp, /dev/shm, its realm's writable volumes, and, for a server, /run/sealab/serve.
 /tmp, /var/tmp and /dev/shm are memory: each byte counts against your realm's memory limit.
 No person reads your questions: decide, act, and end with your answer.
 
-Run `+"`sealab realm show`"+` first: it names your realm, limits, volumes, images, and each service that your realm holds, with its protocol when available.
+Run `+"`sealab realm show`"+` first: it names your realm, limits, volumes, images, networks, and each service that it holds, with its protocol when available.
 `+"`sealab service list`"+` gives each service's endpoints.
 A protocol is for discovery: it grants nothing.
 This table needs services that your realm may not hold: `+"`sealab.task`"+` for tasks, `+"`sealab.realm`"+` for realms, `+"`sealab.volume`"+` for volumes.
@@ -80,8 +80,8 @@ This table needs services that your realm may not hold: `+"`sealab.task`"+` for 
 | To | Run |
 |---|---|
 | run a command | `+"`sealab task run base -- sh -c 'CMD'`"+` |
-| start a Claude Code agent | `+"`sealab task run --detach --label helper claude -- 'the task of the agent'`"+` |
-| start a Codex agent | `+"`sealab task run --detach --label helper codex -- 'the task of the agent'`"+` |
+| start a Claude Code agent | `+"`sealab task run --detach --label helper claude -- 'its task'`"+` |
+| start a Codex agent | `+"`sealab task run --detach --label helper codex -- 'its task'`"+` |
 | read the result alone | `+"`sealab task output helper 2>/dev/null`"+` |
 | stop | `+"`sealab task stop helper`"+` |
 | make a realm below with your `+"`src`"+` volume | `+"`sealab realm new helper --bind sealab.task --volume src:src --workdir /vol/src --image base`"+` |
@@ -114,7 +114,8 @@ func guideTopic(name string) (string, bool) {
 `+"`pwd`"+` gives your working directory.
 An error with the code unavailable can pass: the same call can succeed later.
 Find IMAGE with `+"`sealab realm show [REALM]`"+`, using the realm of the run. After --, a command image takes the command.
-When you give IMAGE no arguments, it uses its default command, if it has one.
+With no arguments, IMAGE uses its default command, if any.
+`+"`--network WORD`"+` gives a task one network of its realm.
 A task's --workdir wins; else it starts in its realm's working directory, else the image's.
 A task you run without --realm holds your names and ends with you.
 A task you run with --realm belongs to that realm, and with --detach it can continue after you end.
@@ -139,10 +140,10 @@ The host holds 512 in all, and the one that ended first goes when one more ends.
 A task's standard error is its log, and its standard output is its result, and the final message of a harness is on its standard output.
 A task that was asked for a result prints it on its standard output.
 
-`+"`sealab task run`"+` sends your standard input to the task, gives its output and log as the command's own, and keeps its output as for any task.
+`+"`sealab task run`"+` sends your standard input to the task, gives its output and log as the command's own, and keeps its output.
 `+"`sealab task run --detach`"+` gives the task no input, prints its id, and returns.
 
-The Runner keeps the first %[1]d bytes of a task's standard output, when its unit sets no other limit, and `+"`sealab task output`"+` exits 1 if the result was cut.
+The Runner keeps the first %[1]d bytes of a task's standard output unless its unit sets another limit, and `+"`sealab task output`"+` exits 1 if the result was cut.
 The log goes to the host's journal: `+"`sealab task output`"+` gives its last lines within that bound, and a blank line and a \r at a line's end do not come back.
 `, runner.DefaultOutputLimit), true
 	case "realm":
@@ -151,21 +152,21 @@ The log goes to the host's journal: `+"`sealab task output`"+` gives its last li
 In a task, the limits that `+"`sealab realm show`"+` prints are the least of your realm's and of each realm above.
 `+"`sealab realm show`"+` prints `+"`-`"+` for no protocol and `+"`does not answer`"+` for a failed description; `+"`realm show REALM`"+` prints `+"`-`"+` for a server that has not answered.
 A realm name is unique among the realms directly below the same parent.
-Each part is 1 to 63 bytes and starts with a lower-case ASCII letter, followed by lower-case ASCII letters, digits or hyphens.
+Each part is 1 to 63 lower-case ASCII letters, digits or hyphens, and starts with a letter.
 A realm holds service names that its maker bound, that its daemons serve, and that a task bound inward from a realm directly below.
 With `+"`sealab.realm`"+`, a task adds the last kind with `+"`sealab realm bind --bind SERVICE=REALM/SERVED`"+`.
 `+"`sealab.task`"+`, `+"`sealab.realm`"+`, `+"`sealab.volume`"+`, `+"`sealab.telemetry`"+` and `+"`sealab.telemetry.read`"+` bind only under their own names, `+"`sealab.volume`"+` only with `+"`sealab.realm`"+`, and no other name that starts with `+"`sealab`"+` binds.
 `+"`sealab volume new SOURCE`"+` makes one, which no task of the realm mounts; `+"`--volume SOURCE:NAME`"+` lends it to a realm below, whose tasks have it at `+"`/vol/NAME`"+`.
 `+"`--volume SOURCE/PATH:NAME`"+` lends the directory `+"`PATH`"+` alone; it must exist; a task of a realm that holds the volume makes it. A task with a link on the path does not start. At most %[2]d parts.
 In `+"`sealab volume list`"+`, `+"`-`"+` under `+"`OWNER`"+` is your own realm.
-`+"`--image WORD=SOURCE`"+` gives a realm below a word of its parent's images.
+`+"`--image WORD=SOURCE`"+` and `+"`--network WORD=SOURCE`"+` give a realm below a word of its parent's images or networks.
 
 - Run in it: `+"`sealab task run --realm helper base -- sh -c 'pwd'`"+`
 - Remove it, with its tasks: `+"`sealab realm remove helper`"+`
 
 For a nested realm, use the volume's name in its parent.
 On the host, `+"`sealab volume list`"+` gives the volume sources for a top-level realm.
-`+"`sealab realm bind REALM`"+` adds service names and image words at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `+"`--exact`"+` replaces; without REALM, on the host too: `+"`--bind SERVICE=REALM/SERVED`"+`, which adds, or `+"`--exact`"+`.
+`+"`sealab realm bind REALM`"+` adds service names, image words and network words at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `+"`--exact`"+` replaces; without REALM, on the host too: `+"`--bind SERVICE=REALM/SERVED`"+`, which adds, or `+"`--exact`"+`.
 Keep no secret in --env: the record holds it.
 A task's --env and --workdir win; a realm below gets neither.
 The working directory is an absolute path, not below /tmp, /var/tmp, /run or /dev. `+"`sealab task run`"+` refuses one in a volume unless it exists there.
@@ -283,7 +284,7 @@ The agent image that sealab builds starts Claude Code without the tools AskUserQ
 // that wrote it.
 const skillText = `---
 name: sealab
-description: How to work in a sealab realm, a container with no network - learn what the realm holds, run commands and agents as tasks, make realms below it, and reach git. Use it whenever you work in a sealab realm or run a sealab command.
+description: How to work in a sealab realm, a container with no network by default - learn what the realm holds, run commands and agents as tasks, make realms below it, and reach git. Use it whenever you work in a sealab realm or run a sealab command.
 ---
 <!-- Written by "sealab skill setup". Remove it with "sealab skill remove". -->
 

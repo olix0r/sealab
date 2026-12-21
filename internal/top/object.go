@@ -95,6 +95,7 @@ type taskShow struct {
 	Realm       string    `json:"realm"`
 	Image       string    `json:"image"`
 	Word        string    `json:"word"`
+	Network     string    `json:"network"`
 	State       string    `json:"state"`
 	ExitCode    *int      `json:"exit_code"`
 	Reason      string    `json:"reason"`
@@ -151,6 +152,9 @@ func (t *taskShow) head(id string) *headText {
 		image = t.Word + "=" + t.Image
 	}
 	h.row("image", image)
+	if t.Network != "" {
+		h.row("network", t.Network)
+	}
 	state := dash(t.State)
 	short := state
 	if t.ended() {
@@ -194,6 +198,7 @@ type realmShow struct {
 	Services []holdService              `json:"services"`
 	Volumes  []holdVolume               `json:"volumes"`
 	Images   []holdImage                `json:"images"`
+	Networks []holdNetwork              `json:"networks"`
 	Env      map[string]json.RawMessage `json:"env"`
 	Daemons  []holdDaemon               `json:"daemons"`
 }

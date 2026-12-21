@@ -631,8 +631,8 @@ func TestTheHelpLeavesTheRulesOfTheSystemToTheGuide(t *testing.T) {
 	}
 	for _, rule := range []string{
 		"A realm name is unique among the realms directly below the same parent.",
-		"Each part is 1 to 63 bytes and starts with a lower-case ASCII letter, followed by lower-case ASCII letters, digits or hyphens.",
-		"When you give IMAGE no arguments, it uses its default command, if it has one.",
+		"Each part is 1 to 63 lower-case ASCII letters, digits or hyphens, and starts with a letter.",
+		"With no arguments, IMAGE uses its default command, if any.",
 	} {
 		if !strings.Contains(wholeGuide(), rule) {
 			t.Errorf("the guide lacks %q", rule)

@@ -25,7 +25,7 @@ func realmVerbs() []*verb {
 		"processes_max": "the flag is --processes",
 	}
 	// New and Bind take the same members.
-	memberFlags := map[string]kind{"bind": multiFlag, "image": multiFlag, "volume": multiFlag, "env": multiFlag, "workdir": valueFlag, "memory": valueFlag, "processes": valueFlag, "cpus": valueFlag}
+	memberFlags := map[string]kind{"bind": multiFlag, "image": multiFlag, "network": multiFlag, "volume": multiFlag, "env": multiFlag, "workdir": valueFlag, "memory": valueFlag, "processes": valueFlag, "cpus": valueFlag}
 	bindFlags := maps.Clone(memberFlags)
 	bindFlags["exact"] = boolFlag
 	newHints := map[string]string{"name": nameHint, "label": nameHint, "services": bindHint, "service": bindHint, "binds": bindHint}
@@ -55,6 +55,7 @@ type realmOut struct {
 	Tasks        []taskOut         `json:"tasks,omitempty"`
 	Realms       []realmEntry      `json:"realms,omitempty"`
 	Images       []imageOut        `json:"images,omitempty"`
+	Networks     []networkOut      `json:"networks,omitempty"`
 	Volumes      []volumeOut       `json:"volumes,omitempty"`
 	Owned        []string          `json:"owned,omitempty"`
 	Env          map[string]string `json:"env,omitempty"`
@@ -68,6 +69,13 @@ type realmOut struct {
 type imageOut struct {
 	Image  string `json:"image"`
 	Source string `json:"source"`
+}
+
+// networkOut is a network of a realm: its word, and the host's source that the
+// word leads to.
+type networkOut struct {
+	Network string `json:"network"`
+	Source  string `json:"source"`
 }
 
 // volumeOut is a volume of a realm, or on the host a source that it offers.
@@ -128,8 +136,9 @@ func binds(values []string) (map[string]string, error) {
 	return out, nil
 }
 
-// images reads the values of --image: WORD=SOURCE, or WORD for WORD=WORD.
-func images(values []string) (map[string]string, error) {
+// words reads the values of --image or --network, which flag names:
+// WORD=SOURCE, or WORD for WORD=WORD.
+func words(flag string, values []string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, v := range values {
 		word, source, ok := strings.Cut(v, "=")
@@ -137,10 +146,10 @@ func images(values []string) (map[string]string, error) {
 			source = word
 		}
 		if word == "" || source == "" {
-			return nil, usagef("--image %q is not WORD or WORD=SOURCE", v)
+			return nil, usagef("--%s %q is not WORD or WORD=SOURCE", flag, v)
 		}
 		if _, dup := out[word]; dup {
-			return nil, usagef("--image gives the word %s twice", word)
+			return nil, usagef("--%s gives the word %s twice", flag, word)
 		}
 		out[word] = source
 	}
@@ -243,6 +252,7 @@ func realmNew(c *client, a *args) error {
 type members struct {
 	Bind         map[string]string `json:"bind,omitempty"`
 	Images       map[string]string `json:"images,omitempty"`
+	Networks     map[string]string `json:"networks,omitempty"`
 	Volumes      []string          `json:"volumes,omitempty"`
 	Env          map[string]string `json:"env,omitempty"`
 	Workdir      string            `json:"workdir,omitempty"`
@@ -253,7 +263,7 @@ type members struct {
 
 // empty reports whether no flag gave a member.
 func (m members) empty() bool {
-	return len(m.Bind) == 0 && len(m.Images) == 0 && len(m.Volumes) == 0 && len(m.Env) == 0 && m.Workdir == "" &&
+	return len(m.Bind) == 0 && len(m.Images) == 0 && len(m.Networks) == 0 && len(m.Volumes) == 0 && len(m.Env) == 0 && m.Workdir == "" &&
 		m.MemoryMax == 0 && m.ProcessesMax == 0 && m.CPUMax == 0
 }
 
@@ -264,7 +274,10 @@ func parseMembers(a *args) (members, error) {
 	if m.Bind, err = binds(a.multi["bind"]); err != nil {
 		return m, err
 	}
-	if m.Images, err = images(a.multi["image"]); err != nil {
+	if m.Images, err = words("image", a.multi["image"]); err != nil {
+		return m, err
+	}
+	if m.Networks, err = words("network", a.multi["network"]); err != nil {
 		return m, err
 	}
 	if m.Env, err = envs(a.multi["env"]); err != nil {
@@ -356,7 +369,7 @@ func sortedKeys(m map[string]string) []string {
 }
 
 // printRealm prints a realm: its name, its limits, each name that it holds,
-// its images and, for a realm that Show gave, its tasks. own says that it is the realm
+// its images, its networks and, for a realm that Show gave, its tasks. own says that it is the realm
 // that the caller is in. down marks the names whose service does not answer.
 func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error {
 	var b strings.Builder
@@ -428,6 +441,14 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error 
 		b.WriteString("\n")
 		table(&b, []string{"IMAGE", "SOURCE"}, rows)
 	}
+	if len(r.Networks) > 0 {
+		var rows [][]string
+		for _, n := range r.Networks {
+			rows = append(rows, []string{n.Network, n.Source})
+		}
+		b.WriteString("\n")
+		table(&b, []string{"NETWORK", "SOURCE"}, rows)
+	}
 	if len(r.Volumes) > 0 {
 		header := []string{"VOLUME", "PATH", "MODE"}
 		if !own {
@@ -473,6 +494,7 @@ func envValue(v string) string {
 // a row for each daemon before the tasks that it started. A task that ended
 // has a row only when a task below it has not: a realm holds each ended task
 // until it is removed, and printRealm counts them. A daemon always has a row.
+// The table has the column NETWORK for a realm that holds a network.
 func printRealmTasks(w io.Writer, r *realmOut) error {
 	var b strings.Builder
 	if len(r.Realms) > 0 {
@@ -498,9 +520,17 @@ func printRealmTasks(w io.Writer, r *realmOut) error {
 			d = depth[t.Below] + 1
 		}
 		depth[t.ID] = d
-		rows = append(rows, []string{strings.Repeat("  ", d) + t.ID, dash(t.Label), t.imageWord(), t.State, t.status()})
+		row := []string{strings.Repeat("  ", d) + t.ID, dash(t.Label), t.imageWord(), t.State, t.status()}
+		if len(r.Networks) > 0 {
+			row = slices.Insert(row, 3, dash(t.Network))
+		}
+		rows = append(rows, row)
 	}
-	table(&b, []string{"TASK", "LABEL", "IMAGE", "STATE", "STATUS"}, rows)
+	header := []string{"TASK", "LABEL", "IMAGE", "STATE", "STATUS"}
+	if len(r.Networks) > 0 {
+		header = slices.Insert(header, 3, "NETWORK")
+	}
+	table(&b, header, rows)
 	_, err := io.WriteString(w, b.String())
 	return err
 }
@@ -613,7 +643,7 @@ func (c *client) showOwn() error {
 	if r.Realm == nil {
 		return usagef("on the host, \"sealab realm show\" needs NAME")
 	}
-	out := realmOut{Name: r.Realm.Name, Task: r.Realm.Task, MemoryMax: r.Realm.MemoryMax, ProcessesMax: r.Realm.ProcessesMax, CPUMax: r.Realm.CPUMax, Services: []nameOut{}, Images: r.Images, Volumes: r.Volumes, Owned: r.Realm.Owned}
+	out := realmOut{Name: r.Realm.Name, Task: r.Realm.Task, MemoryMax: r.Realm.MemoryMax, ProcessesMax: r.Realm.ProcessesMax, CPUMax: r.Realm.CPUMax, Services: []nameOut{}, Images: r.Images, Networks: r.Networks, Volumes: r.Volumes, Owned: r.Realm.Owned}
 	down := map[string]bool{}
 	for _, s := range r.Services {
 		out.Services = append(out.Services, nameOut{Name: s.Service, Protocol: s.Protocol, Server: s.Server})
@@ -637,7 +667,7 @@ func realmBind(c *client, a *args) error {
 		return err
 	}
 	if m.empty() && !a.bools["exact"] {
-		return usagef("\"sealab realm bind\" needs at least one option: --bind, --image, --volume, --env, --workdir, --memory, --processes, --cpus or --exact")
+		return usagef("\"sealab realm bind\" needs at least one option: --bind, --image, --network, --volume, --env, --workdir, --memory, --processes, --cpus or --exact")
 	}
 	in := struct {
 		Realm string `json:"realm,omitempty"`

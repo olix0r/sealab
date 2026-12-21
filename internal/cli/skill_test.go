@@ -357,14 +357,14 @@ func TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers(t *testing.T) {
 	_, core, _ := run("skill")
 	for _, s := range []string{
 		"| run a command | `sealab task run base -- sh -c 'CMD'` |",
-		"| start a Claude Code agent | `sealab task run --detach --label helper claude -- 'the task of the agent'` |",
-		"| start a Codex agent | `sealab task run --detach --label helper codex -- 'the task of the agent'` |",
+		"| start a Claude Code agent | `sealab task run --detach --label helper claude -- 'its task'` |",
+		"| start a Codex agent | `sealab task run --detach --label helper codex -- 'its task'` |",
 		"| read the result alone | `sealab task output helper 2>/dev/null` |",
 		"| stop | `sealab task stop helper` |",
 		"| make a realm below with your `src` volume | `sealab realm new helper --bind sealab.task --volume src:src --workdir /vol/src --image base` |",
 		"| make a volume to lend below | `sealab volume new data` |",
 		"| call an endpoint with an input schema | `sealab service describe SERVICE`, then `sealab service describe SERVICE/ENDPOINT`, then `sealab service call SERVICE/ENDPOINT KEY=VALUE` |",
-		"A task has no network, and its root is read-only.",
+		"A task has no network unless it names one, and its root is read-only.",
 		"When `/run/sealab/sealab.sock` exists, commands without `--realm` act in your realm by default.",
 		"A task writes in /tmp, /var/tmp, /dev/shm, its realm's writable volumes, and, for a server, /run/sealab/serve.",
 		"/tmp, /var/tmp and /dev/shm are memory: each byte counts against your realm's memory limit.",
@@ -501,7 +501,7 @@ func TestTheGuideSaysWhichImageRunsACommandAndWhichAnAgent(t *testing.T) {
 		"A Claude Code agent starts in the image claude, a Codex agent in codex, and an agy agent in agy, in these examples: after --, its one argument is its task.",
 		"A realm that wants every harness under one word uses the image agent: `sealab task run agent -- agy 'TASK'`.",
 		"sealab task run base -- sh -c 'CMD'",
-		"sealab task run --detach --label helper claude -- 'the task of the agent'",
+		"sealab task run --detach --label helper claude -- 'its task'",
 		"When a task runs longer than your tool call may, add `--detach`",
 	} {
 		if !strings.Contains(guide, s) {
@@ -580,7 +580,7 @@ func TestTheGuideSaysWhatACodexTaskPrints(t *testing.T) {
 		"On success, Codex writes its final message to standard output and its transcript to standard error.",
 		"`sealab task output helper 2>/dev/null` discards the transcript, and shows the final message only as far as the Runner keeps it.",
 		"- Read its result alone, which is its standard output: `sealab task output helper 2>/dev/null`",
-		"The Runner keeps the first 1048576 bytes of a task's standard output, when its unit sets no other limit, and `sealab task output` exits 1 if the result was cut.",
+		"The Runner keeps the first 1048576 bytes of a task's standard output unless its unit sets another limit, and `sealab task output` exits 1 if the result was cut.",
 		"The log goes to the host's journal: `sealab task output` gives its last lines within that bound, and a blank line and a \\r at a line's end do not come back.",
 	} {
 		if !strings.Contains(guide, s) {
@@ -983,7 +983,7 @@ func TestRemoveStopsAtAFileThatSetupDidNotWriteInTheCodexHome(t *testing.T) {
 func TestTheTaskTopicSaysWhatTaskRunDoesWithInputOutputAndLogAndWhatDetachChanges(t *testing.T) {
 	_, text, _ := run("skill", "task")
 	for _, want := range []string{
-		"`sealab task run` sends your standard input to the task, gives its output and log as the command's own, and keeps its output as for any task.",
+		"`sealab task run` sends your standard input to the task, gives its output and log as the command's own, and keeps its output.",
 		"`sealab task run --detach` gives the task no input, prints its id, and returns.",
 		"`sealab task run` and `sealab task wait` exit with the task's status",
 		"A task you run with --realm belongs to that realm, and with --detach it can continue after you end.",
@@ -1231,7 +1231,7 @@ func TestTheRealmTopicSaysWhereAServiceNameComesFromAndWhenItChanges(t *testing.
 		"With `sealab.realm`, a task adds the last kind with `sealab realm bind --bind SERVICE=REALM/SERVED`.",
 		"`sealab.task`, `sealab.realm`, `sealab.volume`, `sealab.telemetry` and `sealab.telemetry.read` bind only under their own names, `sealab.volume` only with `sealab.realm`, and no other name that starts with `sealab` binds.",
 		"`sealab realm show` prints `-` for no protocol and `does not answer` for a failed description; `realm show REALM` prints `-` for a server that has not answered.",
-		"`sealab realm bind REALM` adds service names and image words at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `--exact` replaces; without REALM, on the host too: `--bind SERVICE=REALM/SERVED`, which adds, or `--exact`.",
+		"`sealab realm bind REALM` adds service names, image words and network words at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `--exact` replaces; without REALM, on the host too: `--bind SERVICE=REALM/SERVED`, which adds, or `--exact`.",
 	} {
 		if !strings.Contains(realm, s) {
 			t.Errorf("the realm topic does not say %q", s)

@@ -155,8 +155,8 @@ func TestTheClaudeProgramRefusesARetryCountThatIsNoWholeNumber(t *testing.T) {
 }
 
 // The system prompt holds only what an agent must know before it can read
-// anything: that it is in a task, a container with no network, of a sealab
-// realm, that "sealab skill" prints the guide to work there, and that no
+// anything: that it is in a task, a container with no network by default, of a
+// sealab realm, that "sealab skill" prints the guide to work there, and that no
 // person reads its questions. Each other fact is in the guide. The prompt
 // names no repository and no tool of one. TestTheProgramStartsTheHarness...
 // holds systemPrompt to the argument that the program passes.
@@ -164,7 +164,7 @@ func TestThePromptIsShortAndNamesTheGuide(t *testing.T) {
 	for _, s := range []string{
 		"in a task",
 		"sealab realm",
-		"no network",
+		"no network by default",
 		"`sealab skill`",
 		"No person reads your questions",
 	} {

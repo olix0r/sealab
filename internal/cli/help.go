@@ -49,7 +49,7 @@ func optionRow(option, text string) string {
 // topHelp is the help of sealab itself: each verb of each noun with its line.
 func topHelp() string {
 	var b strings.Builder
-	b.WriteString("sealab runs tasks in realms: a realm reaches only what was bound into it,\nand a task runs in a container with no network.\n\n")
+	b.WriteString("sealab runs tasks in realms: a realm reaches only what was bound into it,\nand a task runs in a container with no network by default.\n\n")
 	b.WriteString("Usage:\n  sealab NOUN VERB [options] [ARGUMENT]...\n  sealab help [NOUN [VERB]]\n\nCommands:\n")
 	for _, n := range nounOrder {
 		for _, v := range nouns[n] {
@@ -82,11 +82,13 @@ the caller made. Inside a realm, the new realm belongs to the caller's realm,
 REALM, under the name REALM/NAME. The SOURCE of an image for a top-level realm
 is a full name, such as localhost/sealab-claude:dev. For a realm below another,
 it is a word of its parent's images. A task of the realm runs only the realm's
-images, each by its word.
+images, each by its word. No network is a wall against the host, and its traffic
+does not pass through sealab. Two realms on one podman network reach each other.
 
 Examples:
   sealab realm new team --bind anthropic=team.anthropic
   sealab realm new team --image claude=localhost/sealab-claude:dev
+  sealab realm new team --network inet=pasta:--map-guest-addr,none
   sealab realm new team/helper --bind anthropic --memory 512M
 
 Usage:
@@ -101,6 +103,15 @@ Options:
   --image WORD[=SOURCE]             each task of the realm runs SOURCE by the
                                     word WORD; --image WORD is short for --image
                                     WORD=WORD
+  --network WORD[=SOURCE]           a task of the realm has the network SOURCE
+                                    when its start gives the word WORD;
+                                    --network WORD is short for --network
+                                    WORD=WORD. For a top-level realm, SOURCE is
+                                    pasta, or pasta:OPTION,OPTION of
+                                    --map-guest-addr,none, --no-map-gw, -4 and
+                                    -T,PORT, or the name of a podman network of
+                                    the host; for a realm below another, a word
+                                    of its parent's networks
   --volume SOURCE[/PATH]:NAME[:ro]  each task of the realm has the volume SOURCE
                                     at /vol/NAME, read-only with :ro; with
                                     /PATH, the directory PATH of the volume
@@ -154,19 +165,19 @@ The guide to work in a realm: sealab skill
 The command prints each name that the realm holds, its protocol, and where it
 leads among the caller's own names. It prints the realm's limits, the memory and
 processor time of the realm with every task and realm below it, the volumes that
-it owns, its working directory, images, volumes and environment, and the realms
-below it that the caller made, with their names and counts of tasks. It counts
-the realm's own tasks, and lists each daemon of the realm and the tasks that
-have not ended: "sealab task list" and --json give the ended tasks too. A name
-that leads to no service of the host has the protocol that its server states.
-Its SOURCE is "daemon NAME" for a served name, REALM/NAME for an inward name of
-the realm or of the root, and "nothing serves it now" for a name of the realm
-that no live daemon of the realm serves; an inward name gives its target whether
-or not a daemon serves it now.
+it owns, its working directory, images, networks, volumes and environment, and
+the realms below it that the caller made, with their names and counts of tasks.
+It counts the realm's own tasks, and lists each daemon of the realm and the
+tasks that have not ended: "sealab task list" and --json give the ended tasks
+too. A name that leads to no service of the host has the protocol that its
+server states. Its SOURCE is "daemon NAME" for a served name, REALM/NAME for an
+inward name of the realm or of the root, and "nothing serves it now" for a name
+of the realm that no live daemon of the realm serves; an inward name gives its
+target in any case.
 
 Inside a realm, with neither NAME nor --realm: the caller's realm, with its
 name, the caller's task, its limits, its services with their protocols, its
-images, its volumes, and the volumes that it owns.
+images, its networks, its volumes, and the volumes that it owns.
 
 Examples:
   sealab realm show team
@@ -192,10 +203,10 @@ rest stays, and nothing is taken away. With --exact, the realm becomes what
 "sealab realm new" makes with the same options, and the rest goes. The id, the
 volumes that the realm owns, the realms below it and its tasks stay.
 
-A change that adds names and images is taken at any time. Any other change is
-refused while a task runs in the realm or below it, or while a daemon in the
-realm or below it is not stopped, or when it leaves a realm below with a name
-that leads nowhere. Give each SOURCE as for "sealab realm new".
+A change that adds names, images and networks is taken at any time. Any other
+change is refused while a task runs in the realm or below it, or while a daemon
+in the realm or below it is not stopped, or when it leaves a realm below with a
+name that leads nowhere. Give each SOURCE as for "sealab realm new".
 With no NAME and no --realm, the command changes the realm that the task is in,
 or on the host the root, and takes only --bind and --exact. It adds a name, with
 SOURCE REALM/NAME2: a name that a daemon of REALM, directly below, serves. With
@@ -224,6 +235,8 @@ Options:
   --image WORD[=SOURCE]             each task of the realm runs SOURCE by the
                                     word WORD; --image WORD is short for
                                     --image WORD=WORD
+  --network WORD[=SOURCE]           a task of the realm can take the network
+                                    SOURCE by the word WORD, as for realm new
   --volume SOURCE[/PATH]:NAME[:ro]  each task of the realm has the volume SOURCE
                                     at /vol/NAME, as for realm new
   --env KEY=VALUE                   an environment variable of each task of the
@@ -271,8 +284,9 @@ The guide to work in a realm: sealab skill
 	taskRunHelp = `Start a task in a realm.
 
 The task runs IMAGE, a word of the target realm's images, in a container with
-no network and a read-only root. "sealab realm show NAME" lists them for --realm
-NAME, and "sealab realm show" lists those of the caller's realm. Without
+no network unless --network names one, and a read-only root.
+"sealab realm show NAME" lists the images and the networks for --realm NAME, and
+"sealab realm show" lists those of the caller's realm. Without
 --detach, the task ends with the command: standard input goes to the task, its
 output and log come to standard output and standard error as the task writes
 them, and the command exits with the task's status. When the task did not exit
@@ -296,6 +310,8 @@ Options:
                     command and has no input
   -l, --label NAME  a handle for the task; it stays taken until the task is
                     removed
+  --network WORD    the network of the task, a word of its realm's networks; the
+                    task waits until the host has a default route
   --env KEY=VALUE   an environment variable of the task; not for a secret
   --workdir PATH    the directory where the task starts, in place of its realm's
   --json            with --detach, print {"id":"..."}; not without it
@@ -346,6 +362,7 @@ Options:
                     A NAME is a service name that does not start with sealab;
                     the realm's maker did not bind it, and no other daemon of
                     the realm serves it.
+  --network WORD    the network of each task, a word of the realm's networks
   --env KEY=VALUE   an environment variable of each task of the daemon; not for
                     a secret
   --workdir PATH    the directory where each task starts, in place of its
@@ -359,10 +376,10 @@ The guide to work in a realm: sealab skill
 	daemonListHelp = `List daemons.
 
 The command lists the daemons that the caller reads, with the state of each:
-running, waiting until the time of its next start, or stopped. STARTS is the
-number of its starts, LAST is how its last run ended, CRON is its schedule
-in UTC, or "-" for a daemon with none, and SERVE is the names that it serves,
-or "-". "sealab task list"
+running, waiting until the time of its next start, or stopped. NETWORK is the
+word of its tasks' network, or "-" for none. STARTS is the number of its starts,
+LAST is how its last run ended, CRON is its schedule in UTC, or "-" for a daemon
+with none, and SERVE is the names that it serves, or "-". "sealab task list"
 and "sealab realm show" show each daemon with its tasks.
 
 Examples:
@@ -500,8 +517,8 @@ The guide to work in a realm: sealab skill
 
 	taskShowHelp = `Show one task.
 
-The command prints the task's realm, image, state, reason for ending, and byte
-counts for standard output. It prints the image as
+The command prints the task's realm, image, network, state, reason for ending,
+and byte counts for standard output. It prints the image as
 WORD=FULL NAME when the record holds a word and as the full name alone
 otherwise. For a running task it prints the line usage: the memory that the
 task uses now and the processor time that it has used, when the host gives

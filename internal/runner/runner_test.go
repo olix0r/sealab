@@ -840,7 +840,7 @@ func TestAMalformedBodySaysWhichMemberIsWrong(t *testing.T) {
 		`{"image":"localhost/i"}`: `missing member "id"`,
 		`{"id":"a","image":"localhost/i","Image":"j"}`:         `unknown member "Image"`,
 		`{"id":"a","image":"localhost/i","args":"sh"}`:         `at args: want array, got string`,
-		`{"id":"a","image":"localhost/i","network":"x"}`:       `unknown member "network"`,
+		`{"id":"a","image":"localhost/i","networks":["x"]}`:    `unknown member "networks"`,
 		`{"id":"a","image":"localhost/i","mounts":[]}`:         `unknown member "mounts"`,
 		`{"id":"a","image":"localhost/i","args":null}`:         `at args: want array, got null`,
 		`{"id":"a","image":"localhost/i","label":null}`:        `at label: want string, got null`,

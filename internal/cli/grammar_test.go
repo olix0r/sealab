@@ -151,7 +151,7 @@ func TestAMisuseNamesItsHelp(t *testing.T) {
 		args        []string
 		line, usage string
 	}{
-		{[]string{"realm", "bind"}, `invalid_argument: "sealab realm bind" needs at least one option: --bind, --image, --volume, --env, --workdir, --memory, --processes, --cpus or --exact`, "  sealab realm bind [options] [NAME]\n"},
+		{[]string{"realm", "bind"}, `invalid_argument: "sealab realm bind" needs at least one option: --bind, --image, --network, --volume, --env, --workdir, --memory, --processes, --cpus or --exact`, "  sealab realm bind [options] [NAME]\n"},
 		{[]string{"realm", "new"}, `invalid_argument: "sealab realm new" needs NAME`, "  sealab realm new [options] NAME\n"},
 		{[]string{"realm", "new", "a", "b"}, `invalid_argument: "sealab realm new" takes one NAME, and "b" is a second`, "  sealab realm new [options] NAME\n"},
 		{[]string{"realm", "new", "a", "--processes", "x"}, `invalid_argument: --processes "x" is not a whole number above 0`, "  sealab realm new [options] NAME\n"},
