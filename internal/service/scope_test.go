@@ -96,8 +96,34 @@ func TestContainsComparesPartByPart(t *testing.T) {
 	}
 }
 
+// A path from another begins below the lowest realm that holds both, wherever
+// in the tree that realm is, and compares whole ids.
+func TestAPathFromAnotherNamesNothingAboveTheRealmThatHoldsBoth(t *testing.T) {
+	for _, c := range []struct{ caller, from, want string }{
+		{"/a/t", "/a", "/t"},
+		{"/a/b/c/t", "/a/b", "/c/t"},
+		{"/a/t", "/a/b/c", "/t"},
+		{"/a/d/t", "/a/b", "/d/t"},
+		{"/a/x/y/t", "/a/b/c/d", "/x/y/t"},
+		{"/a/b/t", "/c", "/a/b/t"},
+		{"/ab/t", "/a", "/ab/t"},
+		{"/a/b/t", "/c/b", "/a/b/t"},
+		{"/a/b", "/a/b", "/"},
+		{"/a", "/a/b", "/"},
+		{"/a/b", "/", "/a/b"},
+		{"/", "/a", "/"},
+	} {
+		if got := mustPath(t, c.caller).From(mustPath(t, c.from)).String(); got != c.want {
+			t.Errorf("%s from %s is %s, want %s", c.caller, c.from, got, c.want)
+		}
+	}
+}
+
 func TestTheZeroRealmPathIsNoPath(t *testing.T) {
 	var zero RealmPath
+	if !zero.From(RootPath()).IsZero() || !RootPath().From(zero).IsZero() {
+		t.Fatal("a path from the zero path, or the zero path from another, is a path")
+	}
 	if zero.IsRoot() || zero == RootPath() || zero.String() != "" {
 		t.Fatalf("the zero path reads as %q, root %v", zero.String(), zero.IsRoot())
 	}

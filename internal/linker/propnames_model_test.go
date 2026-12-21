@@ -18,8 +18,10 @@ var nmHost = []string{serviceA, "test.B", RealmService}
 
 type nmDaemon struct {
 	name, id string
-	serve    []string
-	stopped  bool
+	// realm is the path of the daemon's realm.
+	realm   string
+	serve   []string
+	stopped bool
 	// starting says that the Runner is making the daemon: the realm refuses
 	// a second holder of its names, and holds none of them yet.
 	starting bool
@@ -186,6 +188,17 @@ func (m *nm) resolve(r *nmRealm, name string) nmEnd {
 		return nmServer(r.servedBy(name, false), name)
 	}
 	return nmEnd{class: "none"}
+}
+
+// callerPath is the path that a server in the realm at daemon receives for the
+// task of r: the ids of the realms on the path of r that neither hold the
+// daemon nor are its own realm, from the top one down, and the id of the task.
+func (m *nm) callerPath(r *nmRealm, daemon string) string {
+	out := "/" + r.task
+	for ; r != nil && !strings.HasPrefix(daemon+"/", r.path+"/"); r = m.up(r) {
+		out = "/" + r.id + out
+	}
+	return out
 }
 
 func nmServer(d *nmDaemon, name string) nmEnd {

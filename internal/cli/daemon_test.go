@@ -97,6 +97,15 @@ func TestADaemonWithCronWaitsAndShowsItsExpression(t *testing.T) {
 	}
 }
 
+// The help of daemon new says which path a server receives.
+func TestTheHelpOfDaemonNewSaysWhichCallerAServerReceives(t *testing.T) {
+	_, out, _ := run("daemon", "new", "--help")
+	help := strings.Join(strings.Fields(out), " ")
+	if want := "carries in Sealab-Realm the path of its caller, by ids, from the lowest realm that holds the caller and the daemon."; !strings.Contains(help, want) {
+		t.Errorf("the help does not say %q", want)
+	}
+}
+
 func TestADaemonThatServesShowsItsNames(t *testing.T) {
 	h := newTestHost(t)
 	h.must(t, "realm", "new", "team", "--image", "runs=localhost/runs:dev")

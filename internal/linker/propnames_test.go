@@ -23,7 +23,8 @@ import (
 // StartDaemon, RemoveDaemon, and a restart of the Linker. After each operation
 // the Linker must agree with the model of propnames_model_test.go on the code
 // of the answer, on what each realm holds, on its record, and on where a call
-// of each name goes; after a restart, on each held set, and no realm is held.
+// of each name goes and which caller its server receives; after a restart, on
+// each held set, and no realm is held.
 // A failure prints the seed and the operations that ran. SEALAB_PROP_CASES
 // gives the number of cases, 50 by default, and SEALAB_PROP_SEED runs the one
 // case of that seed.
@@ -483,7 +484,7 @@ func (d *nmDriver) makeDaemon(op *nmOp, r *nmRealm) (want, got string) {
 	want = m.planDaemon(r, op.name, op.serve)
 	var dm *nmDaemon
 	if want == "ok" {
-		dm = &nmDaemon{name: op.name, serve: slices.Clone(op.serve), starting: true}
+		dm = &nmDaemon{name: op.name, realm: r.path, serve: slices.Clone(op.serve), starting: true}
 		r.daemons = append(r.daemons, dm)
 		if op.fail {
 			want = "invalid_argument"
@@ -625,7 +626,7 @@ func (d *nmDriver) settle() {
 			if len(dm.serve) > 0 && dm.bound == nil {
 				dm.bound = map[string]bool{}
 				for _, n := range dm.serve {
-					d.f.bind(d.t, dm.id, n, answersOK)
+					d.f.bind(d.t, dm.id, n, saysCaller)
 					dm.bound[n] = true
 				}
 			}
@@ -720,8 +721,14 @@ func anySlice(s []string) []any {
 	return out
 }
 
+// saysCaller answers each call with the realm path that the server received.
+var saysCaller = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	fmt.Fprint(w, strings.Join(r.Header.Values(service.ScopeHeader), " and "))
+})
+
 // checkCalls calls each name that the model says a realm holds, and that a
-// host does not serve, from a task of the realm.
+// host does not serve, from a task of the realm. A server receives the path of
+// that task as the model says it.
 func (d *nmDriver) checkCalls() {
 	d.t.Helper()
 	for _, path := range d.paths() {
@@ -745,6 +752,12 @@ func (d *nmDriver) checkCalls() {
 			a := mustCall(d.t, c, "POST", "/"+name+"/Call", `{}`)
 			if a.status != want {
 				d.failf("a call of %s from a task of %s answers %d %s, the model says %s (%d)", name, path, a.status, a.body, end.class, want)
+			}
+			if want != http.StatusOK {
+				continue
+			}
+			if from := d.m.callerPath(r, end.daemon.realm); string(a.body) != from {
+				d.failf("the server of %s in %s receives the caller %s for a task of %s, the model says %s", name, end.daemon.realm, a.body, path, from)
 			}
 		}
 	}

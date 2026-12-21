@@ -1252,7 +1252,7 @@ func TestTheTeamTopicSaysHowToServeANameAndToBindItInward(t *testing.T) {
 		"`/run/sealab/serve/SERVED.sock`",
 		"`sealab realm bind --bind SERVICE=REALM/SERVED`",
 		"`--bind`",
-		"`Sealab-Realm: /`",
+		"`Sealab-Realm` is the caller's path from the lowest shared realm.",
 		"`service call --realm` refuses SERVED, and so does `service describe --realm` in a task: run them in a task of REALM.",
 		"SERVED takes at most 256 open calls, and 32 from each calling realm.",
 	} {
@@ -1260,7 +1260,7 @@ func TestTheTeamTopicSaysHowToServeANameAndToBindItInward(t *testing.T) {
 			t.Errorf("the team topic does not say %q", s)
 		}
 	}
-	for _, s := range []string{"`service describe --realm` and `service call --realm` refuse SERVED", "daemon new NAME", "--serve NAME", "/NAME.sock", "NAME2", "--bind NAME="} {
+	for _, s := range []string{"`service describe --realm` and `service call --realm` refuse SERVED", "daemon new NAME", "--serve NAME", "`Sealab-Realm: /`", "/NAME.sock", "NAME2", "--bind NAME="} {
 		if strings.Contains(team, s) {
 			t.Errorf("the team topic names a daemon, a served name or a service by NAME: %q", s)
 		}

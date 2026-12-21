@@ -425,8 +425,9 @@ What the Linker itself writes names no id above the caller's realm, and no servi
 - The answers of `sealab.realm` and `sealab.task`, and the Linker's own errors.
 - The Linker's log. Its line "call" has `host_service`, and no realm can read the log.
 
-From the Linker, a server learns of a caller only the served name in the path, the realm path `/` in `Sealab-Realm`, and in `traceparent` the trace of the call, which is the same for every call of one task that brings no `traceparent`.
-A server that must tell its callers apart by realm serves one name for each, and the realm that wires them lends each name to one realm.
+From the Linker, a server learns of a caller only the served name in the path, the caller's path in `Sealab-Realm`, and in `traceparent` the trace of the call, which is the same for every call of one task that brings no `traceparent`.
+So a call into a served name, and a read of its description, disclose to the server the id of each realm, daemon and task on the caller's path below the lowest realm that holds both the caller and the daemon ("A call into a served name").
+They disclose no name of a realm, and nothing of that lowest realm or of a realm above it.
 
 Everything else of a service passes through the Linker unchanged: the prose and the schemas of its description, the end-to-end headers of its answers, and the bodies of its answers and of its errors.
 A service of the host that names itself there tells the task that name, and the Linker cannot stop it.
@@ -847,7 +848,7 @@ A call acts on a scope: the caller's own scope ("A task") and every realm below 
   The scope of a call of `sealab.volume` is the realm that the task is in, or with `realm`, a realm that the caller made: `New`, `Show` and `Remove` act on the volumes that that realm owns, and `List` also gives the volumes of each realm below it that the caller made. The Linker reads, stops and removes a task in the Runner in a part of that scope that holds the task: the caller's own path for a task below the caller, and else the path of the top realm below the caller's realm that holds the task.
 - The description of a service says what a scope means for that service's objects.
 
-On the hop from the Linker to a service, the Linker states the scope in one header, `Sealab-Realm`, whose value is the realm path of the caller:
+On the hop from the Linker to a service, the Linker states the scope in one header, `Sealab-Realm`, whose value is the realm path of the caller, or for a server a part of it ("A call into a served name"):
 
 ```
 POST /team.anthropic/Messages HTTP/1.1
@@ -919,7 +920,7 @@ When it forwards:
   A `CONNECT` with a path, an extended `CONNECT`, and a target that is not a path get a reset of the stream.
   None of them reaches a service.
   On HTTP/1.1, a head above 64 KiB gets Go's 431, and a malformed request gets Go's 400, each in `text/plain`.
-- It removes every `Sealab-Realm` header of the client's request and sets exactly one, to the realm path of the caller.
+- It removes every `Sealab-Realm` header of the client's request and sets exactly one, to the realm path of the caller, or for a server to the part that "A call into a served name" gives.
 - It removes every `traceparent` header of the client's request and sets exactly one, a trace context in the form of W3C Trace Context, version `00`.
   Its trace id is the client's, when the client sent exactly one valid `traceparent` of that version.
   Else it is the trace id of the caller's task, and the call is below the span of the task's life.
@@ -999,7 +1000,12 @@ An inward name never leads to another inward name.
 It then connects to the socket `NAME.sock` in the daemon's directory `serve`, and the Linker opens each part of the path without following a link, and checks that the file is a socket of mode 0666 exactly.
 No daemon, a daemon that is stopped, no file, a file that is not a socket of mode 0666, a link and a failed connect each give `unavailable` at once.
 
-The call carries the served name in its path in place of the name that the realm holds, and `Sealab-Realm: /`.
+The call carries the served name in its path in place of the name that the realm holds.
+Its `Sealab-Realm` is the caller's path from the lowest realm that holds both the caller and the daemon: the ids below that realm, down to the calling task.
+The value depends on where the two are, and not on the realms through which the name came, inward or down.
+For a daemon in a realm directly below the root and a caller below another such realm, it is the whole path, as a service of the host receives it.
+A task in the daemon's own realm and a task in a realm above it each start at the first id below that realm: `/TASK` for a task of the realm, `/DAEMON/TASK` for a task of a daemon, and `/TASK/TASK2` for a task that a task ran; the path does not say which of the two realms the task is in.
+The value `/` is that lowest realm itself, and no task: today it is the host, which reads a description.
 The Linker reads no `Sealab-Facts` from the answer of a server, and trusts no `protocol` of its description.
 The span of the call has no `sealab.host_service`.
 Nothing that the Linker holds in place of the name reaches the server or the caller.

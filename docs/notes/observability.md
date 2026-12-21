@@ -77,7 +77,7 @@ Every signal names its subject with the same attributes, so that a reader joins 
 
 | Attribute | Value |
 |---|---|
-| `sealab.path` | The path of ids of the subject: each realm from the top, and last the task, when the subject is one or runs in one. It is what `Sealab-Realm` states of a caller (`internal/linker/linker_test.go`, `TestEachTaskStatesItsPathAndARestartRebuildsIt`). |
+| `sealab.path` | The path of ids of the subject: each realm from the top, and last the task, when the subject is one or runs in one. It is what `Sealab-Realm` states of a caller to a service of the host (`internal/linker/linker_test.go`, `TestEachTaskStatesItsPathAndARestartRebuildsIt`). |
 | `sealab.name`, `sealab.endpoint` | For a call: the name that the caller's realm holds, and the endpoint. |
 | The trace id and the span id | W3C trace context, carried in the header `traceparent`. |
 

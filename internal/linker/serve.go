@@ -85,6 +85,9 @@ type serverCall struct {
 	caller string
 	key    serveKey
 	daemon string
+	// realm is the path of the daemon's realm, from which the server learns
+	// the path of its caller.
+	realm sealabservice.RealmPath
 }
 
 // serverCall resolves token now, by names alone, and returns the handler of
@@ -126,7 +129,7 @@ func (l *Linker) serverCall(token string, from *child) http.Handler {
 	if daemon == nil {
 		return nil
 	}
-	return &serverCall{l: l, token: token, caller: caller, key: serveKey{x.id, name}, daemon: daemon.id}
+	return &serverCall{l: l, token: token, caller: caller, key: serveKey{x.id, name}, daemon: daemon.id, realm: x.path}
 }
 
 // servedToken returns the token of the server that the name of the realm leads
@@ -190,12 +193,15 @@ func (s *serverCall) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	// The server learns the served name and the root as the caller, and
-	// nothing else of the caller or the Linker.
+	// The server learns the served name and the path of the caller from the
+	// lowest realm that holds both, and nothing else of the caller or the
+	// Linker. The header holds the whole path, which the Linker set: a path that
+	// does not parse goes out as none, which a server refuses, and not as the root.
+	from, _ := sealabservice.ParseRealmPath(r.Header.Get(sealabservice.ScopeHeader))
 	r = r.Clone(r.Context())
 	r.URL.Path = "/" + s.key.name + strings.TrimPrefix(r.URL.Path, "/"+s.token)
 	r.URL.RawPath = ""
-	r.Header.Set(sealabservice.ScopeHeader, sealabservice.RootPath().String())
+	r.Header.Set(sealabservice.ScopeHeader, from.From(s.realm).String())
 	UpstreamDial(func(ctx context.Context) (net.Conn, error) {
 		return host.DialBelow(ctx, s.l.dir, s.daemon, serveName, s.key.name+".sock")
 	}).ServeHTTP(w, r)

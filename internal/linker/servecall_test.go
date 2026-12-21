@@ -116,8 +116,7 @@ func (f *serveFixture) wired(t *testing.T) (inA, inB, inC string) {
 
 // A call from a task of the realm that serves, from a realm below that is
 // lent the name and by an inward name reaches the server with the served name
-// in the path and the root as the caller. No token reaches the server or the
-// caller.
+// in the path. No token reaches the server or the caller.
 func TestACallReachesTheServerWithTheServedName(t *testing.T) {
 	f := newServeFixture(t)
 	inA, inB, inC := f.wired(t)
@@ -134,12 +133,71 @@ func TestACallReachesTheServerWithTheServedName(t *testing.T) {
 		t.Fatalf("the server got %d calls, want 3", len(got))
 	}
 	for _, c := range got {
-		if c.path != "/inbox/Call" || c.scope != "/" {
-			t.Errorf("the server got the path %q and the realm %q, want /inbox/Call and /", c.path, c.scope)
+		if c.path != "/inbox/Call" {
+			t.Errorf("the server got the path %q, want /inbox/Call", c.path)
 		}
 		leaks(t, "the call at the server", fmt.Sprint(c.path, c.header))
 	}
 	leaks(t, "the log", f.log.String())
+}
+
+// A server receives the path of its caller from the lowest realm that holds
+// both the caller and the daemon: a realm, and never the daemon, for a task of
+// the daemon itself. A task that a task ran has the id of that task before its
+// own. A server in a/b receives no id of a or of b. What a client puts in the
+// header, or names in Connection, changes nothing.
+func TestAServerReceivesTheCallersPathFromTheRealmThatHoldsBoth(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	c := newNamed(t, root, `{"name":"a/b/c"}`)
+	d := newNamed(t, root, `{"name":"a/d"}`)
+	f.restart(t, map[string]map[string]any{
+		f.daemon: {"serve": []string{"inbox"}},
+		f.a:      {"services": map[string]string{TaskService: TaskService}, "own": map[string]string{"bot": "b/inbox"}},
+		f.b:      {"services": map[string]string{TaskService: TaskService}},
+		c:        {"services": map[string]string{"inbox": "inbox"}},
+		d:        {"services": map[string]string{"post": "bot"}},
+	})
+	root = rootCaller(f.l)
+	f.bind(t, f.daemon, "inbox", saysCaller)
+	in := func(realm string) string { return spawnIn(t, root, `{"realm":"`+realm+`","image":"img"}`) }
+	inA, inB, inC, inD := in("a"), in("a/b"), in("a/b/c"), in("a/d")
+	under := func(task string) string { return spawnIn(t, socketCaller(socketOf(f.dir, task)), `{"image":"img"}`) }
+	ofA, ofB := under(inA), under(inB)
+	own := f.l.servingTask(token(f.b, "inbox"))
+	if own == "" {
+		t.Fatal("the daemon has no task")
+	}
+	for _, x := range []struct{ what, task, name, want string }{
+		{"the daemon's realm", inB, "inbox", "/" + inB},
+		{"a realm below the daemon's", inC, "inbox", "/" + c + "/" + inC},
+		{"the realm above the daemon's", inA, "bot", "/" + inA},
+		{"a realm beside the daemon's", inD, "post", "/" + d + "/" + inD},
+		{"the daemon itself", own, "inbox", "/" + f.daemon + "/" + own},
+		{"a task of the daemon's realm", ofB, "inbox", "/" + inB + "/" + ofB},
+		{"a task of the realm above the daemon's", ofA, "bot", "/" + inA + "/" + ofA},
+	} {
+		for _, forged := range []http.Header{
+			{},
+			{"Sealab-Realm": {"/"}},
+			{"sealab-realm": {"/x", "/"}, "Connection": {"Sealab-Realm"}},
+		} {
+			req, err := http.NewRequest("POST", "http://sealab/"+x.name+"/Call", strings.NewReader(`{}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header = forged
+			resp, err := unixClient(socketOf(f.dir, x.task)).Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if string(got) != x.want {
+				t.Errorf("a call from a task of %s with the headers %v reaches the server as %s, want %s", x.what, forged, got, x.want)
+			}
+		}
+	}
 }
 
 // Each case answers unavailable at once, and the server is not reached when
@@ -353,6 +411,10 @@ const describes = `{"service":"inbox","protocol":"x.example/inbox/v1","descripti
 func TestGETRootDescribesAServerAsAClaim(t *testing.T) {
 	f := newServeFixture(t)
 	_, inB, inC := f.wired(t)
+	c, err := f.l.realmNamed(nil, "a/b/c")
+	if err != nil {
+		t.Fatal(err)
+	}
 	s := f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, describes)
 	}))
@@ -375,13 +437,19 @@ func TestGETRootDescribesAServerAsAClaim(t *testing.T) {
 			t.Errorf("GET / gives the entry %v", entry)
 		}
 	}
+	// The server learns the path of the task that reads its description, as at
+	// a call.
+	readers := map[string]bool{"/" + inB: false, "/" + c.id + "/" + inC: false}
 	for _, c := range s.calls() {
-		if c.method != "GET" || c.path != "/inbox" || c.scope != "/" {
+		if _, ok := readers[c.scope]; !ok || c.method != "GET" || c.path != "/inbox" {
 			t.Errorf("the server was asked %s %s as %s", c.method, c.path, c.scope)
 		}
+		readers[c.scope] = true
 	}
-	if len(s.calls()) == 0 {
-		t.Error("the server was not asked")
+	for path, asked := range readers {
+		if !asked {
+			t.Errorf("the server was not asked as %s", path)
+		}
 	}
 	// The description of a service of the host has no server member.
 	a := mustCall(t, socketCaller(socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"a","image":"img"}`))), "GET", "/", "")
@@ -649,6 +717,11 @@ func TestTheHostReadsTheDescriptionOfAServedName(t *testing.T) {
 	}
 	for _, path := range []string{"/@nobody:inbox", "/@", "/@x", "/@a:b:c"} {
 		wantCodeOf(t, mustCall(t, root, "GET", path, ""), http.StatusNotFound, "not_found")
+	}
+	for _, c := range s.calls() {
+		if c.scope != "/" {
+			t.Errorf("a read of the host reaches the server as %s, want /", c.scope)
+		}
 	}
 	// A task reads no name by this path.
 	id := callOK(t, root, realmSvc+"/Show", `{"realm":"a/b"}`)["id"].(string)

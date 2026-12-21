@@ -147,6 +147,20 @@ func (p RealmPath) Contains(q RealmPath) bool {
 	return true
 }
 
+// From returns p as a realm at q may learn it: the ids of p below the lowest
+// realm that holds both, or "/" when p is that realm. The path names nothing
+// of that realm or above it. It is the zero path when p or q is.
+func (p RealmPath) From(q RealmPath) RealmPath {
+	if p.IsZero() || q.IsZero() {
+		return RealmPath{}
+	}
+	ids, other := p.Parts(), q.Parts()
+	for len(ids) > 0 && len(other) > 0 && ids[0] == other[0] {
+		ids, other = ids[1:], other[1:]
+	}
+	return RealmPath{"/" + strings.Join(ids, "/")}
+}
+
 type scopeKey struct{}
 
 // Scope returns the scope of the call that ctx belongs to: the realm path of

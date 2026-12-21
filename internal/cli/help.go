@@ -341,9 +341,11 @@ Options:
                     be given more than once; not with --cron. Each task binds
                     /run/sealab/serve/NAME.sock, with mode 0666, and answers
                     HTTP on it: GET /NAME gives its description, and each call
-                    carries Sealab-Realm: /. A NAME is a service name that does
-                    not start with sealab; the realm's maker did not bind it,
-                    and no other daemon of the realm serves it.
+                    carries in Sealab-Realm the path of its caller, by ids, from
+                    the lowest realm that holds the caller and the daemon.
+                    A NAME is a service name that does not start with sealab;
+                    the realm's maker did not bind it, and no other daemon of
+                    the realm serves it.
   --env KEY=VALUE   an environment variable of each task of the daemon; not for
                     a secret
   --workdir PATH    the directory where each task starts, in place of its

@@ -206,7 +206,7 @@ A daemon runs a task again when the last has ended. ` + "`sealab daemon new DAEM
 
 - A daemon with ` + "`--serve SERVED`" + ` is a server: its realm holds SERVED, which starts with no ` + "`sealab`" + `.
 - A task of a server calls ` + "`sealab.serve(SERVED, DESCRIPTION, {\"ENDPOINT\": sealab.Endpoint(fn, DESCRIPTION)})`" + ` in Python, which binds ` + "`/run/sealab/serve/SERVED.sock`" + `.
-- A call has ` + "`Sealab-Realm: /`" + `, which names no caller. SERVED takes at most 256 open calls, and 32 from each calling realm.
+- ` + "`Sealab-Realm`" + ` is the caller's path from the lowest shared realm. SERVED takes at most 256 open calls, and 32 from each calling realm.
 - With ` + "`sealab.realm`" + `, a task binds SERVED of a realm directly below: ` + "`sealab realm bind --bind SERVICE=REALM/SERVED`" + `. ` + "`--bind`" + ` in ` + "`realm new`" + ` and ` + "`realm bind`" + ` lends SERVED or SERVICE to a realm below.
 - ` + "`sealab realm show REALM`" + ` prints its protocol as it prints any other name's, and its source ` + "`daemon DAEMON`" + `; in a task, ` + "`sealab service list --realm REALM`" + ` prints ` + "`not read`" + ` in place of its protocol, with its source. ` + "`service call --realm`" + ` refuses SERVED, and so does ` + "`service describe --realm`" + ` in a task: run them in a task of REALM.
 
