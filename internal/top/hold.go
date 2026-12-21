@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
@@ -51,14 +52,56 @@ type holdDaemon struct {
 }
 
 // holdRow is a member of a section: its name, which the folded line lists,
-// and its line when the section is open. service is the name of a service
-// that Enter opens, or empty.
-type holdRow struct{ name, text, service string }
+// and the cells of its line when the section is open, the name first. service
+// is the name of a service that Enter opens, or empty.
+type holdRow struct {
+	name    string
+	cells   []string
+	service string
+}
 
-// holdSection is a section of what a realm holds.
+// holdSection is a section of what a realm holds. widths is the width of each
+// column of its members' cells, the widest cell of the column: the columns
+// stay put while the open section scrolls.
 type holdSection struct {
-	word string
-	rows []holdRow
+	word   string
+	rows   []holdRow
+	widths []int
+}
+
+// newHoldSection returns the section of the members rows. Each cell is
+// measured as the line shows it, after oneLine, so that a "?" in the place of
+// a character of no width keeps its column.
+func newHoldSection(word string, rows []holdRow) holdSection {
+	s := holdSection{word: word, rows: rows}
+	for _, r := range rows {
+		for i, c := range r.cells {
+			c = oneLine(c)
+			r.cells[i] = c
+			if i == len(s.widths) {
+				s.widths = append(s.widths, 0)
+			}
+			s.widths[i] = max(s.widths[i], uniseg.StringWidth(c))
+		}
+	}
+	return s
+}
+
+// line is the line of the member i, each cell but the last padded to its
+// column's width, with two spaces between columns.
+func (s holdSection) line(i int) string {
+	var b strings.Builder
+	cells := s.rows[i].cells
+	for j, c := range cells {
+		if j > 0 {
+			b.WriteString("  ")
+		}
+		b.WriteString(c)
+		if j < len(cells)-1 {
+			b.WriteString(strings.Repeat(" ", s.widths[j]-uniseg.StringWidth(c)))
+		}
+	}
+	return b.String()
 }
 
 // holds returns the sections of what Show gave. A variable has its name and
@@ -66,36 +109,42 @@ type holdSection struct {
 func (r *realmShow) holds() []holdSection {
 	var services, volumes, images, variables, daemons []holdRow
 	for _, s := range r.Services {
-		services = append(services, holdRow{s.Name, joinCells(s.Name, s.Protocol, cmp.Or(s.Source, s.To)), s.Name})
+		services = append(services, holdRow{s.Name, dashes(s.Name, s.Protocol, cmp.Or(s.Source, s.To)), s.Name})
 	}
 	for _, v := range r.Volumes {
-		volumes = append(volumes, holdRow{v.Name, joinCells(v.Name, v.Path, v.Mode, v.Source), ""})
+		volumes = append(volumes, holdRow{v.Name, dashes(v.Name, v.Path, v.Mode, v.Source), ""})
 	}
 	for _, i := range r.Images {
-		images = append(images, holdRow{i.Image, joinCells(i.Image, i.Source), ""})
+		images = append(images, holdRow{i.Image, dashes(i.Image, i.Source), ""})
 	}
 	for _, name := range slices.Sorted(maps.Keys(r.Env)) {
-		variables = append(variables, holdRow{name, name, ""})
+		variables = append(variables, holdRow{name, []string{name}, ""})
 	}
 	for _, d := range r.Daemons {
-		daemons = append(daemons, holdRow{d.Name, joinCells(d.Name, d.State, d.Cron, strings.Join(d.Serve, ", ")), ""})
+		daemons = append(daemons, holdRow{d.Name, dashes(d.Name, d.State, d.Cron, strings.Join(d.Serve, ", ")), ""})
 	}
-	return []holdSection{{holdServices, services}, {holdVolumes, volumes}, {holdImages, images}, {holdVariables, variables}, {holdDaemons, daemons}}
+	return []holdSection{
+		newHoldSection(holdServices, services),
+		newHoldSection(holdVolumes, volumes),
+		newHoldSection(holdImages, images),
+		newHoldSection(holdVariables, variables),
+		newHoldSection(holdDaemons, daemons),
+	}
 }
 
-// joinCells joins the cells of a line, each as dash writes it.
-func joinCells(cells ...string) string {
+// dashes returns the cells of a line, each as dash writes it.
+func dashes(cells ...string) []string {
 	for i, c := range cells {
 		cells[i] = dash(c)
 	}
-	return strings.Join(cells, "  ")
+	return cells
 }
 
-// foldedLine is the line of a folded section: its word, its count and the
-// first names that fit in width cells. The names end with "…" when more
-// follow.
-func foldedLine(word string, names []string, width int) string {
-	line := fmt.Sprintf("%s %d", word, len(names))
+// foldedLine is the line of a folded section: its head, which sectionHeads gives,
+// and the first names that fit in width cells. The names end with "…" when
+// more follow.
+func foldedLine(head string, names []string, width int) string {
+	line := head
 	if len(names) == 0 {
 		return line
 	}
@@ -123,6 +172,23 @@ func foldedLine(word string, names []string, width int) string {
 		line += "…"
 	}
 	return line
+}
+
+// sectionHeads returns the head of each section's line: its word, padded to
+// the widest word, and its count, aligned right to the widest count, so that
+// the counts and the names of every section start in one column.
+func sectionHeads(sections []holdSection) []string {
+	words, counts := 0, 0
+	for _, s := range sections {
+		words = max(words, uniseg.StringWidth(s.word))
+		counts = max(counts, len(strconv.Itoa(len(s.rows))))
+	}
+	heads := make([]string, len(sections))
+	for i, s := range sections {
+		pad := strings.Repeat(" ", words-uniseg.StringWidth(s.word))
+		heads[i] = fmt.Sprintf("%s%s %*d", s.word, pad, counts, len(s.rows))
+	}
+	return heads
 }
 
 // holdAt is a place of the list of a realm's members: a section and one of
@@ -199,20 +265,21 @@ func (h *holdView) height() int {
 func (h *holdView) fill() {
 	_, _, w, _ := h.table.GetInnerRect()
 	h.table.Clear()
+	heads := sectionHeads(h.sections)
 	for row, p := range h.places() {
 		s := h.sections[p.section]
 		text := ""
 		switch {
 		case p.member >= 0:
-			text = "  " + s.rows[p.member].text
+			text = "  " + s.line(p.member)
 		case p.section == h.open:
-			text = fmt.Sprintf("%s %d", s.word, len(s.rows))
+			text = heads[p.section]
 		default:
 			names := make([]string, len(s.rows))
 			for i, r := range s.rows {
 				names[i] = r.name
 			}
-			text = foldedLine(s.word, names, w)
+			text = foldedLine(heads[p.section], names, w)
 		}
 		h.table.SetCell(row, 0, tview.NewTableCell(cell(text, max(w, 1))))
 		if p == h.sel {
