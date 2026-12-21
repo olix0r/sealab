@@ -18,7 +18,7 @@ import (
 // The guide is what an agent reads to work in a realm, and "sealab skill"
 // prints it from the binary that runs. It has a core of at most 420 words, 40
 // lines and 2,400 bytes, which holds where the agent is, the first command, a
-// table of requests and four traps, and five topics: "sealab skill task", "sealab skill realm", "sealab skill agent", "sealab skill team" and "sealab skill view", each with a bound of words.
+// table of requests and two traps, and five topics: "sealab skill task", "sealab skill realm", "sealab skill agent", "sealab skill team" and "sealab skill view", each with a bound of words.
 // With Rex here, the core names the topic view, and keeps its bounds.
 // TestTheGuideKeepsItsSizes holds the sizes.
 // The help of a command says what that command does and describes its output,
@@ -68,12 +68,13 @@ func guide(rexHere bool) string {
 
 When `+"`%[1]s`"+` exists, commands without `+"`--realm`"+` act in your realm by default.
 A task has no network, and its root is read-only.
-A task writes in /tmp, /var/tmp, /dev/shm, and its realm's volumes that are not read-only.
-/tmp, /var/tmp and /dev/shm are memory: each byte there counts against your realm's memory limit.
-Standard output is a task's result, and standard error is its log.
+A task writes in /tmp, /var/tmp, /dev/shm, its realm's writable volumes, and, for a server, /run/sealab/serve.
+/tmp, /var/tmp and /dev/shm are memory: each byte counts against your realm's memory limit.
 No person reads your questions: decide, act, and end with your answer.
 
 Run `+"`sealab realm show`"+` first: it names your realm, limits, volumes, images, and each service that your realm holds, with its protocol when available.
+`+"`sealab service list`"+` gives each service's endpoints.
+A protocol is for discovery: it grants nothing.
 This table needs services that your realm may not hold: `+"`sealab.task`"+` for tasks, `+"`sealab.realm`"+` for realms, `+"`sealab.volume`"+` for volumes.
 
 | To | Run |
@@ -88,15 +89,16 @@ This table needs services that your realm may not hold: `+"`sealab.task`"+` for 
 | call an endpoint with an input schema | `+"`sealab service describe SERVICE`"+`, then `+"`sealab service describe SERVICE/ENDPOINT`"+`, then `+"`sealab service call SERVICE/ENDPOINT KEY=VALUE`"+` |
 | clone a git remote, in an image for the work | `+"`git clone %[2]s::NAME DIR`"+` |
 
-- `+"`sealab task run`"+` ends the task with your call. When a task runs longer than your tool call may, add `+"`--detach`"+`, then read its result with `+"`sealab task wait --output --for 5m helper`"+`. At `+"`deadline_exceeded`"+` the task runs on: wait again.
-- An agent's realm needs its harness's service: %[3]s for Claude Code, %[4]s for Codex, %[7]s for agy.
-- A realm keeps at most the last 64 ended tasks that ran directly in it.
-- By default the Runner keeps the first %[5]d bytes of a result, and `+"`sealab task output`"+` exits 1 if the result was cut.
+A whole body ('{...}', @FILE, -) replaces KEY=VALUE; an endpoint with no schemas takes only it.
+In Python: `+"`sealab.call(SERVICE, ENDPOINT, BODY)`"+`.
 
-Read more: %[6]s
+- `+"`sealab task run`"+` ends the task with your call. When a task runs longer than your tool call may, add `+"`--detach`"+`, then read its result with `+"`sealab task wait --output --for 5m helper`"+`. At `+"`deadline_exceeded`"+` the task runs on: wait again.
+- An agent's realm needs its harness's service: %[3]s for Claude Code, %[4]s for Codex, %[6]s for agy.
+
+Read more: %[5]s
 `+"`sealab --help`"+` lists each command, and "sealab NOUN VERB --help" gives the help of one.
 `, containerSocket, strings.TrimPrefix(gitservice.HelperName, "git-remote-"),
-		claude.DefaultService, codex.DefaultService, runner.DefaultOutputLimit, more, agy.DefaultService)
+		claude.DefaultService, codex.DefaultService, more, agy.DefaultService)
 }
 
 // guideTopic returns the topic of the guide that name names, and false for a
@@ -140,25 +142,22 @@ A task that was asked for a result prints it on its standard output.
 `+"`sealab task run`"+` sends your standard input to the task, gives its output and log as the command's own, and keeps its output as for any task.
 `+"`sealab task run --detach`"+` gives the task no input, prints its id, and returns.
 
-To start any task, your realm must hold sealab.task.
-The Runner keeps the first %[1]d bytes of a task's standard output, when its unit sets no other limit.
+The Runner keeps the first %[1]d bytes of a task's standard output, when its unit sets no other limit, and `+"`sealab task output`"+` exits 1 if the result was cut.
 The log goes to the host's journal: `+"`sealab task output`"+` gives its last lines within that bound, and a blank line and a \r at a line's end do not come back.
 `, runner.DefaultOutputLimit), true
 	case "realm":
 		return fmt.Sprintf(`# Realms below yours
 
 In a task, the limits that `+"`sealab realm show`"+` prints are the least of your realm's and of each realm above.
-An endpoint with no schemas takes its body whole, as '{...}', @FILE or -, and no KEY=VALUE pairs.
-A name that your realm lacks comes from the maker of your realm, with `+"`sealab realm bind`"+`.
-`+"`sealab realm show`"+` prints `+"`-`"+` for no protocol and `+"`does not answer`"+` for a failed description.
+`+"`sealab realm show`"+` prints `+"`-`"+` for no protocol and `+"`does not answer`"+` for a failed description; `+"`realm show REALM`"+` prints `+"`-`"+` for a server that has not answered.
 A realm name is unique among the realms directly below the same parent.
 Each part is 1 to 63 bytes and starts with a lower-case ASCII letter, followed by lower-case ASCII letters, digits or hyphens.
-A child realm takes service names only from its parent.
-sealab.task, sealab.realm and sealab.volume bind only under their own names: sealab.task lets tasks run and see the realm's tasks, sealab.realm lets them make realms below it, and sealab.volume, with sealab.realm, lets them make its volumes.
+A realm holds service names that its maker bound, that its daemons serve, and that a task bound inward from a realm directly below.
+With `+"`sealab.realm`"+`, a task adds the last kind with `+"`sealab realm bind --bind SERVICE=REALM/SERVED`"+`.
+`+"`sealab.task`"+`, `+"`sealab.realm`"+`, `+"`sealab.volume`"+`, `+"`sealab.telemetry`"+` and `+"`sealab.telemetry.read`"+` bind only under their own names, `+"`sealab.volume`"+` only with `+"`sealab.realm`"+`, and no other name that starts with `+"`sealab`"+` binds.
 `+"`sealab volume new SOURCE`"+` makes one, which no task of the realm mounts; `+"`--volume SOURCE:NAME`"+` lends it to a realm below, whose tasks have it at `+"`/vol/NAME`"+`.
-`+"`--volume SOURCE/PATH:NAME`"+` lends the directory `+"`PATH`"+` alone; it must exist; a task of a realm that holds the volume makes it. A realm lends a part whole or as `+"`SOURCE/PATH`"+`. A task with a link on the path does not start. At most %[2]d parts.
+`+"`--volume SOURCE/PATH:NAME`"+` lends the directory `+"`PATH`"+` alone; it must exist; a task of a realm that holds the volume makes it. A task with a link on the path does not start. At most %[2]d parts.
 In `+"`sealab volume list`"+`, `+"`-`"+` under `+"`OWNER`"+` is your own realm.
-Make `+"`helper`"+` as `+"`sealab skill`"+` shows.
 `+"`--image WORD=SOURCE`"+` gives a realm below a word of its parent's images.
 
 - Run in it: `+"`sealab task run --realm helper base -- sh -c 'pwd'`"+`
@@ -166,7 +165,7 @@ Make `+"`helper`"+` as `+"`sealab skill`"+` shows.
 
 For a nested realm, use the volume's name in its parent.
 On the host, `+"`sealab volume list`"+` gives the volume sources for a top-level realm.
-`+"`realm bind`"+` sets them while no task runs; `+"`--exact`"+` replaces.
+`+"`sealab realm bind REALM`"+` adds service names and image words at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `+"`--exact`"+` replaces; without REALM, it takes only `+"`--bind SERVICE=REALM/SERVED`"+`, and adds.
 Keep no secret in --env: the record holds it.
 A task's --env and --workdir win; a realm below gets neither.
 The working directory is an absolute path, not below /tmp, /var/tmp, /run or /dev. `+"`sealab task run`"+` refuses one in a volume unless it exists there.
@@ -176,8 +175,7 @@ Set `+"`--memory`"+`, `+"`--processes`"+` and `+"`--cpus`"+` so runaways leave r
 When not every stop has landed, `+"`sealab realm remove helper`"+` prints "realm helper removing": the removal goes on, and the names of the realm are free already.
 A realm that a task makes belongs to the realm REALM of the task, as REALM/NAME, and stays when the task ends.
 A task of a realm that holds sealab.realm acts on each realm its tasks made.
-Call `+"`sealab.realm`"+`, `+"`sealab.task`"+` and `+"`sealab.volume`"+` without `+"`--realm`"+` and use the input that the endpoint describes, as in `+"`sealab service call sealab.task/List realm=helper`"+`.
-In Python: `+"`import sealab; sealab.call(NAME, ENDPOINT, BODY)`"+`.
+Call `+"`sealab.realm`"+`, `+"`sealab.task`"+` and `+"`sealab.volume`"+` without `+"`--realm`"+`, as in `+"`sealab service call sealab.task/List realm=helper`"+`.
 
 A realm is at most %[1]d levels below the host.
 `, runner.MaxDepth-1, runner.MaxParts), true
@@ -189,9 +187,8 @@ Your realm holds sealab.realm, sealab.task and the service of each model that th
 A worker runs in a realm of its own below yours. That realm reaches the model's service and sealab.task, so the worker can run tasks of its own.
 It has your images under the same words. It has each of your volumes under the same name, and so at the same path.
 In ` + "`--volume SOURCE:NAME`" + `, SOURCE is the volume's name in your realm.
-A realm below gets none of your environment, so give your variables again with --env. Bound its processes with --processes, and its CPU with --cpus.
+A realm below gets none of your environment: give it --env. Bound it with --processes and --cpus.
 ` + "`--volume traces/work:traces`" + ` lends the directory work of your volume traces alone, for what the worker alone writes, and you make that directory first.
-` + "`--workdir`" + ` sets where the realm's tasks start, and that directory must exist.
 
 - Make the directory: ` + "`mkdir /vol/traces/work`" + `
 - Make the realm of a worker: ` + "`sealab realm new work --bind anthropic --bind sealab.task --volume src:src --volume traces/work:traces --image claude --image base --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --workdir /vol/src/DIR --processes 256`" + `
@@ -205,9 +202,15 @@ A Codex reviewer sets CODEX_MODEL, uses the image codex, and its realm binds ope
 - Make the realm of a reviewer: ` + "`sealab realm new review --bind anthropic --volume src:src --volume traces/review:traces --image claude --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env ANTHROPIC_MODEL=MODEL --workdir /vol/src/DIR --processes 256`" + `
 - Start the reviewer: ` + "`sealab task run --realm review --detach --label reviewer claude -- 'the task of the reviewer'`" + `
 
-A daemon runs a task again when the last has ended. ` + "`sealab daemon new NAME --realm REALM IMAGE -- ARG...`" + ` makes one, and ` + "`sealab daemon list`" + ` shows it. It cannot tell that a task hangs, and it tells no person when a task fails. A daemon without ` + "`--serve`" + ` is no API that a realm calls. A daemon with ` + "`--serve NAME`" + ` is a server: its task binds ` + "`/run/sealab/serve/NAME.sock`" + `, mode 0666, and answers HTTP. ` + "`GET /NAME`" + ` gives its description, and a call has ` + "`Sealab-Realm: /`" + `. ` + "`sealab realm show`" + ` prints its protocol as it prints any other name's, and its source ` + "`daemon NAME`" + `; in a task, ` + "`sealab service list --realm REALM`" + ` prints ` + "`not read`" + ` in place of its protocol, with its source. A task with ` + "`sealab.realm`" + ` can name in its own realm a name that a realm below serves: ` + "`sealab realm bind --bind NAME=REALM/NAME2`" + `.
+A daemon runs a task again when the last has ended. ` + "`sealab daemon new DAEMON --realm REALM IMAGE -- ARG...`" + ` makes one in a realm below yours.
 
-A label stays taken after its task ends, and ` + "`sealab task remove --realm work worker`" + ` frees it. A second worker in the same realm gets a label of its own.
+- A daemon with ` + "`--serve SERVED`" + ` is a server: its realm holds SERVED, which starts with no ` + "`sealab`" + `.
+- A task of a server calls ` + "`sealab.serve(SERVED, DESCRIPTION, {\"ENDPOINT\": sealab.Endpoint(fn, DESCRIPTION)})`" + ` in Python, which binds ` + "`/run/sealab/serve/SERVED.sock`" + `.
+- A call has ` + "`Sealab-Realm: /`" + `, which names no caller. SERVED takes at most 256 open calls, and 32 from each calling realm.
+- With ` + "`sealab.realm`" + `, a task binds SERVED of a realm directly below: ` + "`sealab realm bind --bind SERVICE=REALM/SERVED`" + `. ` + "`--bind`" + ` in ` + "`realm new`" + ` and ` + "`realm bind`" + ` lends SERVED or SERVICE to a realm below.
+- ` + "`sealab realm show REALM`" + ` prints its protocol as it prints any other name's, and its source ` + "`daemon DAEMON`" + `; in a task, ` + "`sealab service list --realm REALM`" + ` prints ` + "`not read`" + ` in place of its protocol, with its source. ` + "`service call --realm`" + ` refuses SERVED, and so does ` + "`service describe --realm`" + ` in a task: run them in a task of REALM.
+
+A label stays taken after its task ends, and ` + "`sealab task remove --realm work worker`" + ` frees it.
 
 A review begins with PASS or REPAIR. Review a repair again. The rule of the project sets how many rounds there are.
 
@@ -244,8 +247,6 @@ For a Claude Code agent, the realm must hold the name %[1]s with the protocol %[
 For a Codex agent, the realm must hold the name %[4]s with the protocol %[5]s, or another name with %[6]s set to it.
 For an agy agent, the realm must hold the name %[7]s with the protocol %[8]s, or another name with %[9]s set to it.
 
-- Start a Claude Code agent, and go on: `+"`sealab task run --detach --label helper claude -- 'the task of the agent'`"+`
-- Start a Codex agent, and go on: `+"`sealab task run --detach --label helper codex -- 'the task of the agent'`"+`
 - Start an agy agent, and go on: `+"`sealab task run --detach --label helper agy -- 'the task of the agent'`"+`
 
 Change the model and the effort of a Codex agent with --env: `+"`sealab task run --detach --env CODEX_MODEL=MODEL --env CODEX_REASONING_EFFORT=WORD codex -- 'the task of the agent'`"+`

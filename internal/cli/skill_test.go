@@ -46,7 +46,7 @@ func TestTheGuideNamesEachCommandThatAnAgentUses(t *testing.T) {
 		"`pwd`",
 		"`sealab service describe SERVICE`",
 		"starts in its realm's working directory",
-		"volumes that are not",
+		"writable volumes",
 		"/tmp, /var/tmp and /dev/shm are memory",
 		"sealab::NAME",
 		"AskUserQuestion",
@@ -71,15 +71,19 @@ func TestTheGuideNamesEachCommandThatAnAgentUses(t *testing.T) {
 
 // The guide names every place where a task writes: its tmpfs, the ones where
 // the Runner's TestARunHasAReadOnlyRootAWritableTmpAndNoCapabilities writes in
-// a container, and its realm's volumes that are not read-only.
+// a container, its realm's volumes that are not read-only, and the place where
+// a daemon's task binds the socket of a name that it serves.
 func TestTheGuideNamesWhereATaskWrites(t *testing.T) {
 	guide := wholeGuide()
-	m := regexp.MustCompile(`A task writes in ((?:/[a-z/]+, )+)and its realm's volumes that are not read-only`).FindStringSubmatch(guide)
+	m := regexp.MustCompile(`A task writes in ((?:/[a-z/]+, )+)its realm's writable volumes, and, for a server, (/[a-z/]+)\.`).FindStringSubmatch(guide)
 	if m == nil {
 		t.Fatalf("the guide does not say where a task writes:\n%s", guide)
 	}
 	if got, want := strings.Split(strings.TrimSuffix(m[1], ", "), ", "), []string{"/tmp", "/var/tmp", "/dev/shm"}; !slices.Equal(got, want) {
 		t.Errorf("the guide says that a task writes in %q, and it writes in %q", got, want)
+	}
+	if m[2] != "/run/sealab/serve" {
+		t.Errorf("the guide says that the task of a daemon that serves writes in %s", m[2])
 	}
 }
 
@@ -139,11 +143,9 @@ func TestTheGuideSaysWhatTheLinesOfASuccessLeaveOut(t *testing.T) {
 func TestTheGuideSaysWhatTheErrorsLeaveOut(t *testing.T) {
 	guide := wholeGuide()
 	for _, s := range []string{
-		"A name that your realm lacks comes from the maker of your realm, with `sealab realm bind`.",
 		"An error with the code unavailable can pass: the same call can succeed later.",
 		"An interrupt ends `sealab task wait` and `sealab task output --follow`, and not the task; it ends `sealab task run` without `--detach`, and its task.",
-		"An endpoint with no schemas takes its body whole, as '{...}', @FILE or -, and no KEY=VALUE pairs.",
-		"Call `sealab.realm`, `sealab.task` and `sealab.volume` without `--realm` and use the input that the endpoint describes, as in `sealab service call sealab.task/List realm=helper`.",
+		"Call `sealab.realm`, `sealab.task` and `sealab.volume` without `--realm`, as in `sealab service call sealab.task/List realm=helper`.",
 	} {
 		if !strings.Contains(guide, s+"\n") {
 			t.Errorf("the guide lacks the line %q", s)
@@ -349,7 +351,7 @@ func TestSkillRefusesWhatItCannotDo(t *testing.T) {
 }
 
 // The core keeps its way to the rest: a command for each of the requests, the
-// four traps and the pointer to each topic, and the help of skill names the
+// two traps and the pointer to each topic, and the help of skill names the
 // topics.
 func TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers(t *testing.T) {
 	_, core, _ := run("skill")
@@ -364,18 +366,19 @@ func TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers(t *testing.T) {
 		"| call an endpoint with an input schema | `sealab service describe SERVICE`, then `sealab service describe SERVICE/ENDPOINT`, then `sealab service call SERVICE/ENDPOINT KEY=VALUE` |",
 		"A task has no network, and its root is read-only.",
 		"When `/run/sealab/sealab.sock` exists, commands without `--realm` act in your realm by default.",
-		"A task writes in /tmp, /var/tmp, /dev/shm, and its realm's volumes that are not read-only.",
-		"/tmp, /var/tmp and /dev/shm are memory: each byte there counts against your realm's memory limit.",
+		"A task writes in /tmp, /var/tmp, /dev/shm, its realm's writable volumes, and, for a server, /run/sealab/serve.",
+		"/tmp, /var/tmp and /dev/shm are memory: each byte counts against your realm's memory limit.",
 		"No person reads your questions: decide, act, and end with your answer.",
 		"with its protocol when available.",
-		"Standard output is a task's result, and standard error is its log.",
+		"`sealab service list` gives each service's endpoints.",
+		"A protocol is for discovery: it grants nothing.",
+		"A whole body ('{...}', @FILE, -) replaces KEY=VALUE; an endpoint with no schemas takes only it.",
+		"In Python: `sealab.call(SERVICE, ENDPOINT, BODY)`.",
 		"`sealab --help` lists each command, and \"sealab NOUN VERB --help\" gives the help of one.",
 		"git clone sealab::NAME DIR",
 		"in an image for the work",
 		"\n- `sealab task run` ends the task with your call. When a task runs longer than your tool call may, add `--detach`, then read its result with `sealab task wait --output --for 5m helper`. At `deadline_exceeded` the task runs on: wait again.\n",
 		"An agent's realm needs its harness's service: anthropic for Claude Code, openai for Codex, antigravity for agy.",
-		"A realm keeps at most the last 64 ended tasks that ran directly in it.",
-		"By default the Runner keeps the first 1048576 bytes of a result, and `sealab task output` exits 1 if the result was cut.",
 		"Read more: `sealab skill task`, `sealab skill realm`, `sealab skill agent`, `sealab skill team`.",
 	} {
 		if !strings.Contains(core, s) {
@@ -411,7 +414,7 @@ func TestTheTopicsKeepTheirRulesOfOutputRetentionVolumesAndDirectories(t *testin
 		"On the host, `sealab volume list` gives the volume sources for a top-level realm.",
 		"The working directory is an absolute path, not below /tmp, /var/tmp, /run or /dev.",
 		"`--volume SOURCE:NAME` lends it to a realm below, whose tasks have it at `/vol/NAME`.",
-		"`--volume SOURCE/PATH:NAME` lends the directory `PATH` alone; it must exist; a task of a realm that holds the volume makes it. A realm lends a part whole or as `SOURCE/PATH`. A task with a link on the path does not start. At most " + strconv.Itoa(runner.MaxParts) + " parts.",
+		"`--volume SOURCE/PATH:NAME` lends the directory `PATH` alone; it must exist; a task of a realm that holds the volume makes it. A task with a link on the path does not start. At most " + strconv.Itoa(runner.MaxParts) + " parts.",
 	} {
 		if !strings.Contains(realm, s) {
 			t.Errorf("the realm topic does not say %q", s)
@@ -433,8 +436,7 @@ func TestSkillPrintsEachTopic(t *testing.T) {
 	}
 }
 
-// The core is short, each topic is short, and the core's number of ended tasks
-// is the realm's number that the task topic gives.
+// The core is short, and each topic is short.
 func TestTheGuideKeepsItsSizes(t *testing.T) {
 	_, core, _ := run("skill")
 	if n := len(strings.Fields(core)); n > 420 {
@@ -446,7 +448,6 @@ func TestTheGuideKeepsItsSizes(t *testing.T) {
 	if n := len(core); n > 2400 {
 		t.Errorf("the core has %d bytes, and 2400 is the most", n)
 	}
-	var task string
 	_, withRex, _ := runWithRex(t, "skill")
 	if n := len(strings.Fields(withRex)); n > 420 {
 		t.Errorf("the core with Rex has %d words, and 420 is the most", n)
@@ -475,14 +476,6 @@ func TestTheGuideKeepsItsSizes(t *testing.T) {
 		if n := len(strings.Fields(text)); n == 0 || n > most {
 			t.Errorf("the topic %s has %d words, and %d is the most", topic, n, most)
 		}
-		if topic == "task" {
-			task = text
-		}
-	}
-	ended := regexp.MustCompile(`last (\d+) ended tasks that ran directly in it`).FindStringSubmatch(core)
-	topic := regexp.MustCompile(`One realm holds (\d+) ended tasks that ran directly in it`).FindStringSubmatch(task)
-	if ended == nil || topic == nil || ended[1] != topic[1] {
-		t.Errorf("the core says %q of the ended tasks of a realm, and the task topic says %q", ended, topic)
 	}
 }
 
@@ -555,7 +548,7 @@ func TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm(t *testing.T) {
 			t.Errorf("the guide does not say %q", want)
 			continue
 		}
-		if first := strings.Index(guide, "agent starts in the image"); first < 0 || i < first || i > strings.Index(guide, "Start a Claude Code agent, and go on") {
+		if first := strings.Index(guide, "agent starts in the image"); first < 0 || i < first || i > strings.Index(guide, "Start an agy agent, and go on") {
 			t.Errorf("the sentence for %s is not where the guide first shows an agent", harness)
 		}
 	}
@@ -569,11 +562,8 @@ func TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm(t *testing.T) {
 func TestTheGuideGivesTheExampleOfAHelperForEachHarness(t *testing.T) {
 	guide := wholeGuide()
 	for _, s := range []string{
-		"Start a Claude Code agent, and go on: `sealab task run --detach --label helper claude -- 'the task of the agent'`",
-		"Start a Codex agent, and go on: `sealab task run --detach --label helper codex -- 'the task of the agent'`",
 		"Start an agy agent, and go on: `sealab task run --detach --label helper agy -- 'the task of the agent'`",
 		"Change the model and the effort of a Codex agent with --env: `sealab task run --detach --env CODEX_MODEL=MODEL --env CODEX_REASONING_EFFORT=WORD codex -- 'the task of the agent'`",
-		"To start any task, your realm must hold sealab.task.",
 	} {
 		if !strings.Contains(guide, s) {
 			t.Errorf("the guide does not say %q", s)
@@ -590,7 +580,7 @@ func TestTheGuideSaysWhatACodexTaskPrints(t *testing.T) {
 		"On success, Codex writes its final message to standard output and its transcript to standard error.",
 		"`sealab task output helper 2>/dev/null` discards the transcript, and shows the final message only as far as the Runner keeps it.",
 		"- Read its result alone, which is its standard output: `sealab task output helper 2>/dev/null`",
-		"The Runner keeps the first 1048576 bytes of a task's standard output, when its unit sets no other limit.",
+		"The Runner keeps the first 1048576 bytes of a task's standard output, when its unit sets no other limit, and `sealab task output` exits 1 if the result was cut.",
 		"The log goes to the host's journal: `sealab task output` gives its last lines within that bound, and a blank line and a \\r at a line's end do not come back.",
 	} {
 		if !strings.Contains(guide, s) {
@@ -1211,10 +1201,73 @@ func TestTheHelpOfSkillNamesTheViewTopic(t *testing.T) {
 // protocol by no word of the Linker's own.
 func TestTheGuideSaysHowACommandPrintsAServedName(t *testing.T) {
 	g := wholeGuide()
-	if !strings.Contains(g, "`sealab realm show` prints its protocol as it prints any other name's, and its source `daemon NAME`; in a task, `sealab service list --realm REALM` prints `not read` in place of its protocol, with its source.") {
+	if !strings.Contains(g, "`sealab realm show REALM` prints its protocol as it prints any other name's, and its source `daemon DAEMON`; in a task, `sealab service list --realm REALM` prints `not read` in place of its protocol, with its source.") {
 		t.Error("the guide does not say how the commands print a served name")
 	}
 	if strings.Contains(g, "claimed") {
 		t.Error("the guide marks a served name as claimed")
+	}
+}
+
+// Each sentence of the realm topic that the contract and the code make false
+// is gone, and the true one stands in its place.
+func TestTheRealmTopicSaysWhereAServiceNameComesFromAndWhenItChanges(t *testing.T) {
+	_, realm, _ := run("skill", "realm")
+	for _, s := range []string{
+		"A child realm takes service names only from its parent.",
+		"a server with no description prints",
+		"A name that your realm lacks comes from the maker of your realm, with `sealab realm bind`.",
+		"sealab.task, sealab.realm and sealab.volume bind only under their own names:",
+		"`realm bind` sets them while no task runs; `--exact` replaces.",
+		"In Python: `import sealab; sealab.call(NAME, ENDPOINT, BODY)`.",
+		"An endpoint with no schemas takes its body whole",
+	} {
+		if strings.Contains(realm, s) {
+			t.Errorf("the realm topic says %q", s)
+		}
+	}
+	for _, s := range []string{
+		"A realm holds service names that its maker bound, that its daemons serve, and that a task bound inward from a realm directly below.",
+		"With `sealab.realm`, a task adds the last kind with `sealab realm bind --bind SERVICE=REALM/SERVED`.",
+		"`sealab.task`, `sealab.realm`, `sealab.volume`, `sealab.telemetry` and `sealab.telemetry.read` bind only under their own names, `sealab.volume` only with `sealab.realm`, and no other name that starts with `sealab` binds.",
+		"`sealab realm show` prints `-` for no protocol and `does not answer` for a failed description; `realm show REALM` prints `-` for a server that has not answered.",
+		"`sealab realm bind REALM` adds service names and image words at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `--exact` replaces; without REALM, it takes only `--bind SERVICE=REALM/SERVED`, and adds.",
+	} {
+		if !strings.Contains(realm, s) {
+			t.Errorf("the realm topic does not say %q", s)
+		}
+	}
+}
+
+// A server's names have one placeholder each, in the team topic and in the
+// realm topic: DAEMON for a daemon, SERVED for the name that it serves, and
+// SERVICE for a name that a realm holds. The topic says how to serve a name,
+// how to bind it inward and how to lend it.
+func TestTheTeamTopicSaysHowToServeANameAndToBindItInward(t *testing.T) {
+	_, team, _ := run("skill", "team")
+	for _, s := range []string{
+		"`sealab daemon new DAEMON --realm REALM IMAGE -- ARG...`",
+		"`--serve SERVED`",
+		"`sealab.serve(SERVED, DESCRIPTION, {\"ENDPOINT\": sealab.Endpoint(fn, DESCRIPTION)})`",
+		"`/run/sealab/serve/SERVED.sock`",
+		"`sealab realm bind --bind SERVICE=REALM/SERVED`",
+		"`--bind`",
+		"`Sealab-Realm: /`",
+		"`service call --realm` refuses SERVED, and so does `service describe --realm` in a task: run them in a task of REALM.",
+		"SERVED takes at most 256 open calls, and 32 from each calling realm.",
+	} {
+		if !strings.Contains(team, s) {
+			t.Errorf("the team topic does not say %q", s)
+		}
+	}
+	for _, s := range []string{"`service describe --realm` and `service call --realm` refuse SERVED", "daemon new NAME", "--serve NAME", "/NAME.sock", "NAME2", "--bind NAME="} {
+		if strings.Contains(team, s) {
+			t.Errorf("the team topic names a daemon, a served name or a service by NAME: %q", s)
+		}
+	}
+	for _, s := range []string{"A daemon without `--serve` is no API", "It cannot tell that a task hangs"} {
+		if strings.Contains(team, s) {
+			t.Errorf("the team topic repeats the help of daemon new: %q", s)
+		}
 	}
 }
