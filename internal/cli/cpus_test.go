@@ -16,7 +16,7 @@ func TestCPUsMapsToCPUMaxAndPrintsAsCores(t *testing.T) {
 		shown string
 	}{{"4", 4000, "4"}, {"0.5", 500, "0.5"}, {"0.125", 125, "0.125"}, {"0.01", 10, "0.01"}, {"1.050", 1050, "1.05"}} {
 		name := "r" + string(rune('a'+i))
-		out := h.must(t, "realm", "new", name, "--cpus", c.value, "--image", "runs=localhost/runs:dev", "--json")
+		out := h.must(t, "realm", "new", name, "--cpus", c.value, "--image", "runs", "--json")
 		var got struct {
 			CPUMax uint64 `json:"cpu_max"`
 		}

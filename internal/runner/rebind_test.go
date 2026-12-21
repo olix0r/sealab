@@ -61,6 +61,7 @@ func newRebindHost(t *testing.T) *rebindHost {
 	// the Runner.
 	t.Cleanup(func() { l.Close() })
 	h.root = newClient(rootSocket)
+	h.root.call(t, "Bind of the root", "/sealab.realm/Bind", fmt.Sprintf(`{"images":{"base":%q}}`, baseImage), &struct{}{})
 	return h
 }
 
@@ -90,7 +91,7 @@ func quoted(argv []string) string {
 // the realm was made.
 func TestABindChangesTheCPUBoundThatATaskReads(t *testing.T) {
 	h := newRebindHost(t)
-	h.root.call(t, "New", "/sealab.realm/New", fmt.Sprintf(`{"name":"cpu","cpu_max":1000,"images":{"base":%q}}`, baseImage), &struct{}{})
+	h.root.call(t, "New", "/sealab.realm/New", `{"name":"cpu","cpu_max":1000,"images":{"base":"base"}}`, &struct{}{})
 	if got := strings.Fields(h.run(t, "before", "cpu", "cat", "/sys/fs/cgroup/cpu.max")); len(got) != 2 || got[0] != "100000" {
 		t.Fatalf("a task before the change reads the cpu.max %q, want 100000 of 100000", got)
 	}
@@ -103,7 +104,7 @@ func TestABindChangesTheCPUBoundThatATaskReads(t *testing.T) {
 // A file in a volume that a realm owns is there after a Bind with exact.
 func TestAFileInAnOwnedVolumeIsThereAfterABindWithExact(t *testing.T) {
 	h := newRebindHost(t)
-	images := fmt.Sprintf(`"images":{"base":%q}`, baseImage)
+	const images = `"images":{"base":"base"}`
 	h.root.call(t, "New of the owner", "/sealab.realm/New", `{"name":"own","bind":["sealab.realm","sealab.task","sealab.volume"],`+images+`,"env":{"A":"1"}}`, &struct{}{})
 	h.root.call(t, "New of the volume", "/sealab.volume/New", `{"realm":"own","name":"data"}`, &struct{}{})
 	h.root.call(t, "New of the realm below", "/sealab.realm/New", `{"name":"own/low","volumes":["data:data"],"images":{"base":"base"}}`, &struct{}{})
@@ -118,7 +119,7 @@ func TestAFileInAnOwnedVolumeIsThereAfterABindWithExact(t *testing.T) {
 // the name again.
 func TestARealmBelowReachesTheNewSourceOfANameAfterABindAgain(t *testing.T) {
 	h := newRebindHost(t)
-	h.root.call(t, "New of the realm above", "/sealab.realm/New", fmt.Sprintf(`{"name":"up","bind":{"via":%q},"images":{"base":%q}}`, heldService, baseImage), &struct{}{})
+	h.root.call(t, "New of the realm above", "/sealab.realm/New", fmt.Sprintf(`{"name":"up","bind":{"via":%q},"images":{"base":"base"}}`, heldService), &struct{}{})
 	h.root.call(t, "New of the realm below", "/sealab.realm/New", `{"name":"up/down","bind":{"n":"via"},"images":{"base":"base"}}`, &struct{}{})
 	call := []string{"curl", "-sS", "--unix-socket", "/run/sealab/sealab.sock", "-d", "{}", "http://sealab/n/Call"}
 	if got := h.run(t, "before", "up/down", call...); !strings.Contains(got, h.held.token) {

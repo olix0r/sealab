@@ -78,7 +78,7 @@ bin/sealab host unit git.sealab --image localhost/sealab-svc-git:dev \
 systemctl --user daemon-reload
 systemctl --user start sealab-svc-git.sealab.service
 bin/sealab realm new top --bind git=git.sealab --volume main.src:src --workdir /vol/src \
-    --image work=localhost/sealab-work:dev
+    --image work
 ```
 
 - `--host-network` gives the service the host's network, so that `localhost` in the remote's URL is the host.

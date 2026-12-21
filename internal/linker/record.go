@@ -84,7 +84,7 @@ type record struct {
 	// name, and a name that a daemon of that realm serves. The realm holds
 	// the name apart from Services, so a Bind of its maker never replaces it.
 	// A record of an earlier Linker has none. The record of the root holds
-	// these names and its ID alone.
+	// these names, its Images, Networks and Devices, and its ID alone.
 	Own map[string]string `json:"own,omitempty"`
 	// Serve are the names that a daemon serves, each a name of the realm that
 	// the daemon is in. The realm holds them apart from Services. A record of
@@ -97,15 +97,16 @@ type record struct {
 	// realm is held.
 	Volumes []volume `json:"volumes,omitempty"`
 	// Images are a realm's images, each word with the source that its
-	// maker gave at New and at each Bind: a full name for a realm below
-	// the root, a word of the realm above for any other. A restore
-	// resolves each again through the realm above, and a realm whose
-	// image fails is held, as for Volumes. A record of an earlier Linker
-	// has none.
+	// maker gave at New and at each Bind: a full name for the root, a word
+	// of the root after rootToken for a realm directly below it, and a word of
+	// the realm above for any other. A realm directly below the root whose
+	// record is from before the root held words has a full name: see
+	// wordKind.resolve. A restore resolves each again through the realm above,
+	// and a realm whose image fails is held, as for Volumes. A record of an
+	// earlier Linker can have none.
 	Images map[string]string `json:"images,omitempty"`
-	// Networks are a realm's networks, as Images: a source of the host for a
-	// realm below the root, a word of the realm above for any other. A record
-	// of an earlier Linker has none.
+	// Networks are a realm's networks, as Images, with a network of the host
+	// in place of a full name. A record of an earlier Linker has none.
 	Networks map[string]string `json:"networks,omitempty"`
 	// Network is the word of the realm's networks that a task's caller or a
 	// daemon's maker gave, and empty for none.
@@ -477,7 +478,8 @@ func (l *Linker) restore() error {
 		return err
 	}
 	// Before any task is served: a realm that holds a name of the root finds it
-	// bound, and not a name that the host lacks.
+	// bound, and not a name that the host lacks. A realm directly below the root
+	// resolves its words through the root's.
 	if err := l.restoreRoot(); err != nil {
 		return err
 	}
@@ -741,10 +743,11 @@ func (l *Linker) restore() error {
 	return nil
 }
 
-// restoreRoot gives the root the inward names of its record, or none when it has
-// no record. A record that does not parse, or whose names fail the checks of a
-// realm's inward names, is held: the root binds no name, the record stays, and
-// the operator decides. An error of I/O fails the start.
+// restoreRoot gives the root the inward names and the words of its record, or
+// none when it has no record. A record that does not parse, or whose names or
+// words fail the checks of a Bind, is held: the root binds no name and holds no
+// word, the record stays, and the operator decides. An error of I/O fails the
+// start.
 func (l *Linker) restoreRoot() error {
 	data, err := os.ReadFile(l.recordPath(rootRecordID))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -766,13 +769,17 @@ func (l *Linker) restoreRoot() error {
 	if err == nil {
 		bound, err = realmHeldNames(RootRealm, record{Own: r.Own}, nil, nil)
 	}
+	w := heldWords{r.Images, r.Networks, r.Devices}
+	if err == nil {
+		err = w.checkOffer()
+	}
 	if err != nil {
-		l.log.Error("held: the record of the root does not restore, so the root binds no name; the record stays", slog.Any("error", err))
+		l.log.Error("held: the record of the root does not restore, so the root binds no name and holds no word; the record stays", slog.Any("error", err))
 		l.rootHeld = true
 		return nil
 	}
 	l.rootRec = r
-	l.root.held.store(bound, heldWords{})
+	l.root.held.store(bound, w)
 	return nil
 }
 
@@ -819,7 +826,7 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 		volumes, err = l.resolveVolumes(parent, r.Volumes)
 	}
 	if err == nil {
-		w, err = resolveWords(parent, r)
+		w, err = resolveWords(l.wordSource(parent), parent == nil, r)
 	}
 	if err != nil {
 		l.log.Error("a realm cannot be restored", slog.String("realm", r.ID), slog.Any("error", err))

@@ -725,6 +725,19 @@ func testTable() *fakeHost {
 	return hostOf(map[string]http.Handler{serviceA: answering(serviceA)})
 }
 
+// rootRecord is the record of the root of newLinkerAt: the root holds the
+// words that the realms of newNamed, newImgs and newI take.
+const rootRecord = `{"id":"root-realm","services":null,"images":{"i":"localhost/i","img":"localhost/img","img2":"localhost/img2"}}`
+
+// writeRootRecord writes the record of the root in the state directory, which
+// it makes when it is absent.
+func writeRootRecord(state, record string) error {
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(state, rootRecordID+".json"), []byte(record), 0o600)
+}
+
 func newTestLinker(t *testing.T, fr *fakeRunner, mod func(*Config)) (*Linker, string) {
 	t.Helper()
 	dir := shortDir(t)
@@ -735,10 +748,16 @@ func newTestLinker(t *testing.T, fr *fakeRunner, mod func(*Config)) (*Linker, st
 	return l, dir
 }
 
-// newLinkerAt makes a Linker on the given realm and state directories. Close
+// newLinkerAt makes a Linker on the given realm and state directories. In a
+// state directory with no record, the root holds the words of rootRecord. Close
 // runs at the end of the test.
 func newLinkerAt(t *testing.T, fr *fakeRunner, dir, state string, mod func(*Config)) (*Linker, error) {
 	t.Helper()
+	if es, _ := os.ReadDir(state); len(es) == 0 {
+		if err := writeRootRecord(state, rootRecord); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cfg := Config{
 		Services: testTable(),
 		Read:     outputStandIn(),
@@ -900,31 +919,26 @@ func newBelow(t *testing.T, c caller, body string) string {
 var belowName = regexp.MustCompile(`"name":"[^"]*/`)
 
 // newWords makes a realm that the host makes, with New, and returns its id. A
-// body with no images gets one image for each word, which leads to
-// localhost/WORD. A realm with a "/" in its name is below another, and takes
-// the words of its parent.
+// body with no images gets each word from the realm above, or from the root:
+// see rootRecord.
 func newWords(t *testing.T, c caller, body string, words ...string) string {
 	t.Helper()
-	return makeRealm(t, c, body, belowName.MatchString(body), words)
+	return makeRealm(t, c, body, words)
 }
 
 // newWordsBelow is newWords for a realm that a task makes: it is below the
 // task's realm, and takes the words of that realm.
 func newWordsBelow(t *testing.T, c caller, body string, words ...string) string {
 	t.Helper()
-	return makeRealm(t, c, body, true, words)
+	return makeRealm(t, c, body, words)
 }
 
-func makeRealm(t *testing.T, c caller, body string, below bool, words []string) string {
+func makeRealm(t *testing.T, c caller, body string, words []string) string {
 	t.Helper()
 	if !strings.Contains(body, `"images"`) {
 		var images []string
 		for _, w := range words {
-			source := "localhost/" + w
-			if below {
-				source = w
-			}
-			images = append(images, `"`+w+`":"`+source+`"`)
+			images = append(images, `"`+w+`":"`+w+`"`)
 		}
 		body = strings.TrimSuffix(body, "}") + `,"images":{` + strings.Join(images, ",") + `}}`
 	}
@@ -1002,6 +1016,7 @@ func wantIdentical(t *testing.T, a, b answer) {
 	}
 }
 
+// entries returns the names of the files of dir, without the record of the root.
 func entries(t *testing.T, dir string) []string {
 	t.Helper()
 	es, err := os.ReadDir(dir)
@@ -1010,7 +1025,9 @@ func entries(t *testing.T, dir string) []string {
 	}
 	var names []string
 	for _, e := range es {
-		names = append(names, e.Name())
+		if e.Name() != rootRecordID+".json" {
+			names = append(names, e.Name())
+		}
 	}
 	return names
 }
@@ -1644,7 +1661,7 @@ func TestConcurrentSpawnsAndRemovals(t *testing.T) {
 		wg.Go(func() {
 			root := rootCaller(l)
 			name := fmt.Sprintf("c%d", i)
-			if a, _ := root("POST", realmSvc+"/New", `{"name":"`+name+`","bind":["`+serviceA+`"],"images":{"img":"localhost/img"}}`); a.status != http.StatusOK {
+			if a, _ := root("POST", realmSvc+"/New", `{"name":"`+name+`","bind":["`+serviceA+`"],"images":{"img":"img"}}`); a.status != http.StatusOK {
 				errs <- fmt.Errorf("New: %d %s", a.status, a.body)
 				return
 			}
@@ -1752,6 +1769,9 @@ func TestNewRefusesABadConfiguration(t *testing.T) {
 	cfg := good()
 	cfg.RealmDir = fits
 	cfg.noWatch = true
+	if err := writeRootRecord(cfg.StateDir, rootRecord); err != nil {
+		t.Fatal(err)
+	}
 	l, err := New(cfg)
 	if err != nil {
 		t.Fatalf("New refused a realm directory of %d bytes: %v", len(fits), err)

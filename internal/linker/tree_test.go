@@ -82,23 +82,6 @@ type pop struct {
 	Exact   bool
 }
 
-// imagesAt gives the sources of the images as the call writes them: a realm
-// directly below the host takes full names, and a realm below another takes
-// words.
-func (o pop) imagesAt(top bool) map[string]string {
-	if len(o.Images) == 0 {
-		return nil
-	}
-	out := map[string]string{}
-	for w, s := range o.Images {
-		if top {
-			s = "localhost/" + s
-		}
-		out[w] = s
-	}
-	return out
-}
-
 func (o pop) GoString() string {
 	s := "{Kind: " + pkindNames[o.Kind]
 	v := reflect.ValueOf(o)

@@ -31,7 +31,8 @@ func TestATaskTakesDevicesOfItsRealmByTheirWords(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","networks":{"inet":"pasta"},"devices":{"gpu":"`+gpu+`","other":"nvidia.com/gpu=1","same":"`+gpu+`"}}`)
+	giveRoot(t, root, `"networks":{"inet":"pasta"},"devices":{"gpu":"`+gpu+`","other":"nvidia.com/gpu=1","same":"`+gpu+`"}`)
+	newNamed(t, root, `{"name":"top","networks":{"inet":"inet"},"devices":{"gpu":"gpu","other":"other","same":"same"}}`)
 	wantVolumes(t, "the devices", showDevices(t, root, "top"), []deviceEntry{{"gpu", gpu}, {"other", "nvidia.com/gpu=1"}, {"same", gpu}})
 	with := spawnIn(t, root, `{"realm":"top","image":"img","network":"inet","devices":["other","gpu","same"]}`)
 	without := spawnIn(t, root, `{"realm":"top","image":"img"}`)
@@ -53,7 +54,8 @@ func TestATaskIsRefusedADeviceThatItsRealmDoesNotHold(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","devices":{"gpu":"`+gpu+`"}}`)
+	giveRoot(t, root, `"devices":{"gpu":"`+gpu+`"}`)
+	newNamed(t, root, `{"name":"top","devices":{"gpu":"gpu"}}`)
 	for _, c := range []struct {
 		devices string
 		status  int
@@ -79,7 +81,8 @@ func TestARealmBelowHoldsADeviceOnlyWhenItIsLent(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"devices":{"gpu":"`+gpu+`"}}`)
+	giveRoot(t, root, `"devices":{"gpu":"`+gpu+`"}`)
+	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"devices":{"gpu":"gpu"}}`)
 	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"img"}`)))
 	newBelow(t, inside, `{"name":"bare"}`)
 	newBelow(t, inside, `{"name":"lent","devices":{"out":"gpu"}}`)
@@ -94,8 +97,8 @@ func TestARealmBelowHoldsADeviceOnlyWhenItIsLent(t *testing.T) {
 	wantMessage(t, a, "the source holds no device npu")
 }
 
-// The host's source passes the Runner's rule at New and at Bind, and the
-// refusal gives the rule. A path of the host is no source. A realm holds a
+// The host's source passes the Runner's rule at a Bind of the root, and the
+// refusal gives the rule. A path of the host is no source. The root holds a
 // bounded number.
 func TestTheHostRefusesADeviceThatIsNoSource(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
@@ -104,11 +107,12 @@ func TestTheHostRefusesADeviceThatIsNoSource(t *testing.T) {
 	for i := range maxDevices {
 		parts = append(parts, fmt.Sprintf(`"n%c":"%s"`, 'a'+i, gpu))
 	}
-	newNamed(t, root, `{"name":"top","devices":{`+strings.Join(parts, ",")+`}}`)
-	for _, devices := range []string{`{"na":"/dev/sda"}`, `{"na":""}`, `{"Bad":"` + gpu + `"}`, `{"more":"` + gpu + `"}`} {
-		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"top","devices":`+devices+`}`), http.StatusBadRequest, service.InvalidArgument)
+	giveRoot(t, root, `"devices":{`+strings.Join(parts, ",")+`}`)
+	wantMessage(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"devices":{"more":"`+gpu+`"}}`), fmt.Sprintf("the root has at most %d devices", maxDevices))
+	for _, devices := range []string{`{"na":"/dev/sda"}`, `{"na":""}`} {
+		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"devices":`+devices+`}`), http.StatusBadRequest, service.InvalidArgument)
 	}
-	wantMessage(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"a","devices":{"x":"/dev/sda"}}`), `"/dev/sda" is not a device of the host: `+runner.DeviceRule)
+	wantMessage(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"devices":{"na":"/dev/sda"}}`), `"/dev/sda" is not a device of the host: `+runner.DeviceRule)
 }
 
 // A Bind adds a device while a task runs, and the task can give the word at
@@ -120,24 +124,25 @@ func TestABindAddsADeviceAtAnyTimeAndChangesNoneWhileATaskRuns(t *testing.T) {
 	root := rootCaller(l)
 	newNamed(t, root, `{"name":"top","bind":`+spawning+`}`)
 	task := spawnIn(t, root, `{"realm":"top","image":"img"}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","devices":{"gpu":"`+gpu+`"}}`)
+	giveRoot(t, root, `"devices":{"gpu":"`+gpu+`","gpu2":"nvidia.com/gpu=1"}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","devices":{"gpu":"gpu"}}`)
 	spawnIn(t, socketCaller(socketOf(dir, task)), `{"image":"img","devices":["gpu"]}`)
 	if got := fr.started()[1].Devices; !slices.Equal(got, []string{gpu}) {
 		t.Fatalf("the Runner started the devices %q, want %q", got, gpu)
 	}
 	for _, body := range []string{
-		`{"realm":"top","devices":{"gpu":"nvidia.com/gpu=1"}}`,
-		`{"realm":"top","exact":true,"bind":` + spawning + `,"images":{"img":"localhost/img"}}`,
+		`{"realm":"top","devices":{"gpu":"gpu2"}}`,
+		`{"realm":"top","exact":true,"bind":` + spawning + `,"images":{"img":"img"}}`,
 	} {
 		a := mustCall(t, root, "POST", realmSvc+"/Bind", body)
 		wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
-		if !strings.Contains(messageOf(a), "only a change that adds names, images, networks or devices is taken while a task runs") {
+		if !strings.Contains(messageOf(a), "only a change that adds names, images, networks or devices, or that leads a word to the same source, is taken while a task runs") {
 			t.Errorf("the refusal of %s is %q", body, messageOf(a))
 		}
 	}
 	wantVolumes(t, "the devices", showDevices(t, root, "top"), []deviceEntry{{"gpu", gpu}})
 	callOK(t, root, taskSvc+"/Stop", `{"task":"`+task+`"}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","devices":{"gpu":"nvidia.com/gpu=1"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","devices":{"gpu":"gpu2"}}`)
 	wantVolumes(t, "the devices after the task", showDevices(t, root, "top"), []deviceEntry{{"gpu", "nvidia.com/gpu=1"}})
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","exact":true}`)
 	if got := showDevices(t, root, "top"); got != nil {
@@ -162,7 +167,8 @@ func TestATaskDoesNotStartWithADeviceThatABindTookAway(t *testing.T) {
 		}
 	})
 	root := rootCaller(l)
-	id := newNamed(t, root, `{"name":"top","devices":{"gpu":"`+gpu+`"}}`)
+	giveRoot(t, root, `"devices":{"gpu":"`+gpu+`"}`)
+	id := newNamed(t, root, `{"name":"top","devices":{"gpu":"gpu"}}`)
 	top = childOf(l, id)
 	a := mustCall(t, root, "POST", taskSvc+"/Spawn", `{"realm":"top","image":"img","devices":["gpu"]}`)
 	wantCodeOf(t, a, http.StatusServiceUnavailable, service.Unavailable)
@@ -177,14 +183,16 @@ func TestATaskDoesNotStartWithADeviceThatABindTookAway(t *testing.T) {
 func TestARealmBelowFollowsTheDevicesOfTheRealmAbove(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"a","devices":{"gpu":"`+gpu+`"}}`)
+	giveRoot(t, root, `"devices":{"gpu":"`+gpu+`"}`)
+	newNamed(t, root, `{"name":"a","devices":{"gpu":"gpu"}}`)
 	newNamed(t, root, `{"name":"a/b","devices":{"out":"gpu"}}`)
-	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","exact":true,"images":{"img":"localhost/img"}}`)
+	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","exact":true,"images":{"img":"img"}}`)
 	wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
 	if m := messageOf(a); !strings.Contains(m, "a/b") || !strings.Contains(m, "the source holds no device gpu") {
 		t.Errorf("the refusal is %q", m)
 	}
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","devices":{"gpu":"nvidia.com/gpu=1"}}`)
+	giveRoot(t, root, `"devices":{"gpu2":"nvidia.com/gpu=1"}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","devices":{"gpu":"gpu2"}}`)
 	wantVolumes(t, "the devices below", showDevices(t, root, "a/b"), []deviceEntry{{"out", "nvidia.com/gpu=1"}})
 }
 
@@ -192,7 +200,8 @@ func TestARealmBelowFollowsTheDevicesOfTheRealmAbove(t *testing.T) {
 // change of the names that a realm serves keeps them.
 func TestTheRootShowAndListGiveTheDevices(t *testing.T) {
 	d := newDaemonTest(t)
-	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","bind":`+spawning+`,"devices":{"gpu":"`+gpu+`"}}`)
+	giveRoot(t, d.root, `"devices":{"gpu":"`+gpu+`"}`)
+	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","bind":`+spawning+`,"devices":{"gpu":"gpu"}}`)
 	d.make("inbox", `,"serve":["inbox"]`)
 	want := []deviceEntry{{"gpu", gpu}}
 	inside := socketCaller(socketOf(d.dir, spawnIn(t, d.root, `{"realm":"a","image":"img"}`)))
@@ -213,7 +222,8 @@ func TestTheRootShowAndListGiveTheDevices(t *testing.T) {
 // restart of the Linker, and a word that the realm lacks makes no daemon.
 func TestEachTaskOfADaemonHasItsDevice(t *testing.T) {
 	d := newDaemonTest(t)
-	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","devices":{"gpu":"`+gpu+`"}}`)
+	giveRoot(t, d.root, `"devices":{"gpu":"`+gpu+`"}`)
+	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","devices":{"gpu":"gpu"}}`)
 	a := mustCall(t, d.root, "POST", taskSvc+"/NewDaemon", `{"name":"live","realm":"a","image":"img","devices":["lan"]}`)
 	wantCodeOf(t, a, http.StatusNotFound, service.NotFound)
 	wantMessage(t, a, "the realm holds no device lan; its devices: gpu")
@@ -247,9 +257,10 @@ func TestARealmKeepsItsDevicesAcrossARestartAndABadOneIsHeld(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","devices":{"gpu":"`+gpu+`"}}`)
+	giveRoot(t, root, `"devices":{"gpu":"`+gpu+`"}`)
+	newNamed(t, root, `{"name":"top","devices":{"gpu":"gpu"}}`)
 	newNamed(t, root, `{"name":"top/low","devices":{"out":"gpu"}}`)
-	bad := newNamed(t, root, `{"name":"bad","devices":{"gpu":"`+gpu+`"}}`)
+	bad := newNamed(t, root, `{"name":"bad","devices":{"gpu":"gpu"}}`)
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}

@@ -4,10 +4,12 @@ An agent runs in a realm as a task of a tag of the agent image, here `localhost/
 
 ```
 bin/sealab realm new agents --bind anthropic=main.anthropic --bind sealab.task \
-    --image claude=localhost/sealab-claude:dev --image base=localhost/sealab-base:dev
+    --image claude --image base
 bin/sealab task run --realm agents claude -- \
   'List what this realm holds, and say what you found.'
 ```
+
+The root holds the words `claude` and `base` (see `docs/reference/install.md`, "The words of the images").
 
 For Claude Code, standard output holds the final message, which comes from the result event of the harness, and nothing else on success.
 Standard error, the task's log, holds one line for each step, and its last line is the start of the final message.
@@ -72,7 +74,7 @@ The image of an agent that works on sealab is `images/agent` built with `--build
 A try on a host, with a realm that holds `anthropic`:
 
 ```
-bin/sealab realm new try --bind anthropic=main.anthropic --image claude=localhost/sealab-claude:dev
+bin/sealab realm new try --bind anthropic=main.anthropic --image claude
 bin/sealab task run --realm try claude -- 'List what this realm holds.'
 ```
 
@@ -460,7 +462,7 @@ The second runs the program without the proxy, with Codex's address on the host'
 With a realm that holds the name `openai`, bound to `SOURCE`, a service of the host of the protocol `openai.com/responses/v1`, the proxy stands in front:
 
 ```
-bin/sealab realm new try-codex --bind openai=SOURCE --image codex=localhost/sealab-codex:dev
+bin/sealab realm new try-codex --bind openai=SOURCE --image codex
 bin/sealab task run --realm try-codex codex -- 'Say hello.'
 ```
 
@@ -548,7 +550,7 @@ With a clone of sealab in the directory `sealab` of the volume `main.src`:
 
 ```
 bin/sealab realm new dev --volume main.src:src --workdir /vol/src/sealab --memory 4G \
-    --image work=localhost/sealab-work:dev
+    --image work
 bin/sealab task run --realm dev work -- \
   sh -c 'go build ./... && go vet ./... && go test ./...'
 ```
@@ -606,7 +608,7 @@ The operator makes the volume once, and copies the proxy into it after each fill
 
 ```
 bin/sealab volume new main.gomod
-bin/sealab realm new gomod-fill --image base=localhost/sealab-base:dev --volume main.gomod:gomod
+bin/sealab realm new gomod-fill --image base --volume main.gomod:gomod
 tar -C DIR/proxy -c . | \
     bin/sealab task run --realm gomod-fill base -- tar -x -C /vol/gomod
 ```
@@ -615,7 +617,7 @@ A realm that builds holds the volume read-only, and four variables of its enviro
 
 ```
 bin/sealab realm new dev --volume main.src:src --volume main.gomod:gomod:ro \
-    --workdir /vol/src/sealab --memory 4G --image work=localhost/sealab-work:dev \
+    --workdir /vol/src/sealab --memory 4G --image work \
     --env GOPROXY=file:///vol/gomod --env GOSUMDB=sum.golang.org \
     --env GOMODCACHE=/tmp/gomod --env GOPATH=/tmp/go
 ```
@@ -766,7 +768,7 @@ No test is the first process of a container in a realm, so no test checks the re
 A person checks it by hand, with the image of this build, in the realm `try` of "The images", which holds `anthropic`:
 
 ```
-bin/sealab realm bind try --image base=localhost/sealab-base:dev
+bin/sealab realm bind try --image base
 bin/sealab task run --detach --realm try --label stop base -- sleep 600
 bin/sealab task run --realm try base -- sh -c '(sleep 1 &); sleep 3; cat /proc/[0-9]*/stat | grep -c ") Z "'
 bin/sealab task run --detach --realm try --label deaf base -- sh -c 'trap "" TERM; while :; do sleep 1; done'

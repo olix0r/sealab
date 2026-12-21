@@ -18,11 +18,13 @@ type change struct {
 	rec record
 	// held is the new held set of the realm and of each realm below it.
 	held map[*child]*held
-	// adds says that the change only adds names, images, networks and devices that the realm
-	// does not hold. Any other change waits for the tasks: see taskBelow.
+	// adds says that the change only adds names, images, networks and devices
+	// that the realm does not hold, or leads a word that it holds to the same
+	// source of the host by another way. Any other change waits for the tasks:
+	// see hindered.
 	adds bool
-	// same says that the change is no change: the call adds nothing that
-	// the realm does not hold.
+	// same says that the change is no change: the call leaves the record as
+	// it is.
 	same bool
 	// added holds the names that the change adds, for the log.
 	added boundNames
@@ -173,7 +175,9 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 // bindOwn gives the caller's own realm, or the root for the host, the inward
 // names of in.Bind: each NAME=REALM/NAME2, where REALM is a realm directly below
 // and a daemon of it serves NAME2 now. With exact, the inward names that the
-// call does not give go; see planOwn. It takes no other member. The check of
+// call does not give go; see planOwn. For the root it takes images, networks and
+// devices too, each word with a source of the host: see planRoot. It takes no
+// other member. The check of
 // each source and the write of the record happen under one lock, so a removal of
 // the realm below or of its daemon comes before the check or after the write.
 func (l *Linker) bindOwn(caller *child, in bindInput) error {
@@ -181,20 +185,25 @@ func (l *Linker) bindOwn(caller *child, in bindInput) error {
 	if !ok {
 		return service.Errorf(service.NotFound, "the caller holds no %s, and has no realm to bind", RealmService)
 	}
+	takes, gives := "bind and exact", "name"
+	words := len(in.Images) + len(in.Networks) + len(in.Devices)
+	if x == nil {
+		takes, gives = "bind, images, networks, devices and exact on the host", "name, image, network or device"
+	}
 	for _, m := range []struct {
 		name string
 		set  bool
 	}{
-		{"images", len(in.Images) > 0}, {"networks", len(in.Networks) > 0}, {"devices", len(in.Devices) > 0}, {"volumes", len(in.Volumes) > 0}, {"env", len(in.Env) > 0},
+		{"images", x != nil && len(in.Images) > 0}, {"networks", x != nil && len(in.Networks) > 0}, {"devices", x != nil && len(in.Devices) > 0}, {"volumes", len(in.Volumes) > 0}, {"env", len(in.Env) > 0},
 		{"workdir", in.Workdir != ""}, {"memory_max", in.MemoryMax > 0}, {"processes_max", in.ProcessesMax > 0},
 		{"cpu_max", in.CPUMax > 0},
 	} {
 		if m.set {
-			return service.Errorf(service.InvalidArgument, "a Bind with no realm takes only bind and exact, and the call gives %s", m.name)
+			return service.Errorf(service.InvalidArgument, "a Bind with no realm takes only %s, and the call gives %s", takes, m.name)
 		}
 	}
-	if len(in.Bind) == 0 && !in.Exact {
-		return service.Errorf(service.InvalidArgument, "bind gives no name")
+	if len(in.Bind) == 0 && words == 0 && !in.Exact {
+		return service.Errorf(service.InvalidArgument, "bind gives no %s", gives)
 	}
 	if err := in.Bind.checkCount(0); err != nil {
 		return err
@@ -241,12 +250,23 @@ func (l *Linker) bindOwn(caller *child, in bindInput) error {
 	if err != nil {
 		return err
 	}
-	if maps.Equal(own, rec.Own) {
+	old := rec
+	rec.Own = own
+	// below holds the new held set of each realm that a change of the root's
+	// words reaches.
+	var below map[*child]*held
+	if x == nil {
+		if below, err = l.planRoot(&rec, in); err != nil {
+			return err
+		}
+	}
+	if maps.Equal(own, old.Own) && equalWords(old, rec) {
 		return nil
 	}
-	rec.Own = own
-	if err := rec.Services.checkCount(ownedCount(own, others)); err != nil {
-		return err
+	if !maps.Equal(own, old.Own) {
+		if err := rec.Services.checkCount(ownedCount(own, others)); err != nil {
+			return err
+		}
 	}
 	bound, err := realmHeldNames(id, rec, served, source)
 	if err != nil {
@@ -257,15 +277,21 @@ func (l *Linker) bindOwn(caller *child, in bindInput) error {
 		return errNotRecorded
 	}
 	part := ""
+	h := set.load()
+	w := h.heldWords
 	if x != nil {
 		x.rec.Own, part = own, x.part
 	} else {
-		l.rootRec.Own = own
+		l.rootRec, w = rec, heldWords{rec.Images, rec.Networks, rec.Devices}
 		maps.DeleteFunc(l.hidden, func(name string, _ bool) bool { _, ok := own[name]; return !ok })
 	}
-	h := set.load()
-	set.store(bound, h.heldWords, h.volumes...)
-	l.log.Info("names bound", slog.String("realm", id), slog.String("name", part), slog.Any("names", in.Bind.logValue()), slog.Bool("exact", in.Exact))
+	set.store(bound, w, h.volumes...)
+	for c, h := range below {
+		c.held.p.Store(h)
+	}
+	if !maps.Equal(own, old.Own) {
+		l.log.Info("names bound", slog.String("realm", id), slog.String("name", part), slog.Any("names", in.Bind.logValue()), slog.Bool("exact", in.Exact))
+	}
 	return nil
 }
 
@@ -325,6 +351,73 @@ func (l *Linker) planOwn(x *child, rec record, in bindInput, others []string) (m
 	return own, nil
 }
 
+// planRoot sets in rec, a copy of the record of the root, the words that the Bind
+// in of the root gives, and returns the new held set of each realm below, or
+// the refusal. A change of a word, or its removal, waits for the daemons and the
+// tasks of each realm that holds what the word leads to through it, and a word
+// that a realm below holds does not go. The caller holds l.mu.
+func (l *Linker) planRoot(rec *record, in bindInput) (map[*child]*held, error) {
+	old := l.root.held.load().heldWords
+	next := heldWords{in.Images, in.Networks, in.Devices}
+	if !in.Exact {
+		next = heldWords{merged(old.images, in.Images), merged(old.networks, in.Networks), merged(old.devices, in.Devices)}
+	}
+	if err := next.checkOffer(); err != nil {
+		return nil, err
+	}
+	rec.Images, rec.Networks, rec.Devices = next.images, next.networks, next.devices
+	if next.extends(old) {
+		return nil, nil
+	}
+	// The root is the nil child.
+	sets := map[*child]*held{nil: {heldWords: next}}
+	for _, d := range l.realmsBelow(nil) {
+		source, ok := sets[d.parent]
+		if !ok {
+			continue
+		}
+		w, err := resolveWords(source, d.parent == nil, d.rec)
+		if err != nil {
+			return nil, wouldLose(d, nil, err)
+		}
+		h := *d.held.load()
+		h.heldWords = w
+		sets[d] = &h
+	}
+	delete(sets, nil)
+	if err := l.hindered(nil, nil, func(r *child) bool { return holdsChanged(r, old, next) }, "only a change that adds a word, or that changes one that the realm does not hold,"); err != nil {
+		return nil, err
+	}
+	return sets, nil
+}
+
+// holdsChanged reports whether the realm r holds something through a word of the
+// root that leads elsewhere, or nowhere, in next. It reads the records from r up
+// and not the new held sets, because a realm that is being removed has none, and
+// its tasks may still run.
+func holdsChanged(r *child, old, next heldWords) bool {
+	through := func(old, next map[string]string, of func(record) map[string]string) bool {
+		for _, from := range of(r.rec) {
+			for p := r.parent; p != nil; p = p.parent {
+				from = of(p.rec)[from]
+			}
+			if word, ok := strings.CutPrefix(from, rootToken); ok && old[word] != next[word] {
+				return true
+			}
+		}
+		return false
+	}
+	return through(old.images, next.images, func(r record) map[string]string { return r.Images }) ||
+		through(old.networks, next.networks, func(r record) map[string]string { return r.Networks }) ||
+		through(old.devices, next.devices, func(r record) map[string]string { return r.Devices })
+}
+
+// equalWords reports whether two records hold the same words with the same
+// sources.
+func equalWords(a, b record) bool {
+	return maps.Equal(a.Images, b.Images) && maps.Equal(a.Networks, b.Networks) && maps.Equal(a.Devices, b.Devices)
+}
+
 // commitBind writes the record of x and puts the change in place. The caller
 // holds l.mu. The record comes before the held sets, under the lock, so that a
 // restart after the answer restores them, and so that a removal, which writes
@@ -366,7 +459,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	switch {
 	case in.Exact:
 		rec.Own = l.keptOwn(x)
-		rec.Services, rec.Images, rec.Networks, rec.Devices, rec.Volumes, rec.Env, rec.Workdir = maps.Clone(in.Bind), maps.Clone(in.Images), maps.Clone(in.Networks), maps.Clone(in.Devices), vols, maps.Clone(in.Env), in.Workdir
+		rec.Services, rec.Volumes, rec.Env, rec.Workdir = maps.Clone(in.Bind), vols, maps.Clone(in.Env), in.Workdir
 		rec.MemoryMax, rec.ProcessesMax, rec.CPUMax = in.MemoryMax, in.ProcessesMax, in.CPUMax
 		if rec.Services == nil {
 			rec.Services = boundNames{}
@@ -384,9 +477,6 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 			rec.Services = boundNames{}
 		}
 		maps.Copy(rec.Services, in.Bind)
-		rec.Images = merged(x.rec.Images, in.Images)
-		rec.Networks = merged(x.rec.Networks, in.Networks)
-		rec.Devices = merged(x.rec.Devices, in.Devices)
 		rec.Volumes = slices.Clone(x.rec.Volumes)
 		for _, v := range vols {
 			if i := slices.IndexFunc(rec.Volumes, func(o volume) bool { return o.Name == v.Name }); i >= 0 {
@@ -467,7 +557,17 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	if err != nil {
 		return change{}, err
 	}
-	w, err := resolveWordsIn(source, rec)
+	above, words := l.wordSource(x.parent), heldWords{in.Images, in.Networks, in.Devices}
+	if x.parent == nil {
+		if words, err = above.lend(words); err != nil {
+			return change{}, err
+		}
+	}
+	if !in.Exact {
+		words = heldWords{merged(x.rec.Images, words.images), merged(x.rec.Networks, words.networks), merged(x.rec.Devices, words.devices)}
+	}
+	rec.Images, rec.Networks, rec.Devices = words.images, words.networks, words.devices
+	w, err := resolveWords(above, x.parent == nil, rec)
 	if err != nil {
 		return change{}, err
 	}
@@ -478,20 +578,15 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 		}
 	}
 	ch.limits = rec.MemoryMax != x.rec.MemoryMax || rec.ProcessesMax != x.rec.ProcessesMax || rec.CPUMax != x.rec.CPUMax
-	ch.adds = addsOnly(x.rec, rec)
+	// Each word of a realm below is a word of x, so words of x that keep their
+	// sources change no realm below.
+	ch.adds = addsOnly(x.rec, rec) && w.extends(x.held.load().heldWords)
 	if ch.adds {
-		ch.same = len(rec.Services) == len(x.rec.Services) && len(rec.Images) == len(x.rec.Images) && len(rec.Networks) == len(x.rec.Networks) && len(rec.Devices) == len(x.rec.Devices)
+		ch.same = len(rec.Services) == len(x.rec.Services) && equalWords(rec, x.rec)
 		return ch, nil
 	}
-	if d := l.daemonBelow(x); d != nil {
-		return change{}, service.Errorf(service.InvalidArgument, "the daemon %s runs in the realm %s: only a change that adds names, images, networks or devices is taken while a daemon is not stopped; stop it with daemon stop", d.part, d.inRealm().nameFrom(b))
-	}
-	if d := l.taskBelow(x); d != nil {
-		var label string
-		if d.label != "" {
-			label = " (label " + d.label + ")"
-		}
-		return change{}, service.Errorf(service.InvalidArgument, "the task %s%s runs in the realm %s: only a change that adds names, images, networks or devices is taken while a task runs", d.id, label, d.inRealm().nameFrom(b))
+	if err := l.hindered(x, b, func(*child) bool { return true }, "only a change that adds names, images, networks or devices, or that leads a word to the same source,"); err != nil {
+		return change{}, err
 	}
 	if err := l.followBelow(x, b, &ch); err != nil {
 		return change{}, err
@@ -507,12 +602,12 @@ func merged(old, in map[string]string) map[string]string {
 	return out
 }
 
-// addsOnly reports whether next differs from old in added names and added
-// words of images, networks and devices alone: it holds each name and each word
-// of old, with the same source, and the rest is the same. The volumes compare
-// in any order.
+// addsOnly reports whether next differs from old in added names and in words of
+// images, networks and devices alone: it holds each name of old, with the same
+// source, and the rest is the same. The words compare by the source of the host
+// that each leads to: see heldWords.extends. The volumes compare in any order.
 func addsOnly(old, next record) bool {
-	return subsetOf(old.Services, next.Services) && subsetOf(old.Own, next.Own) && subsetOf(old.Images, next.Images) && subsetOf(old.Networks, next.Networks) && subsetOf(old.Devices, next.Devices) &&
+	return subsetOf(old.Services, next.Services) && subsetOf(old.Own, next.Own) &&
 		len(old.Volumes) == len(next.Volumes) && !slices.ContainsFunc(old.Volumes, func(v volume) bool { return !slices.Contains(next.Volumes, v) }) &&
 		maps.Equal(old.Env, next.Env) && old.Workdir == next.Workdir &&
 		old.MemoryMax == next.MemoryMax && old.ProcessesMax == next.ProcessesMax && old.CPUMax == next.CPUMax
@@ -599,11 +694,24 @@ func (l *Linker) keptOwn(x *child) map[string]string {
 	return kept
 }
 
-// taskBelow returns a task that runs or starts in the realm x or a realm below
-// it, or nil: the first of liveTasksLocked. The caller holds l.mu.
-func (l *Linker) taskBelow(x *child) *child {
-	if tasks := l.liveTasksLocked(x); len(tasks) > 0 {
-		return tasks[0]
+// hindered returns the refusal of a change of the realm x, or of the root for a
+// nil x, while a daemon that is not stopped, or a task that runs or starts, is in
+// a realm at or below x that in takes, or nil. The refusal names one of them: the
+// daemon with the least id, or the first of liveTasksLocked. b is the base of the
+// caller, and taken says which change does not wait. The caller holds l.mu.
+func (l *Linker) hindered(x, b *child, in func(realm *child) bool, taken string) error {
+	if d := l.daemonBelow(x, in); d != nil {
+		return service.Errorf(service.InvalidArgument, "the daemon %s runs in the realm %s: %s is taken while a daemon is not stopped; stop it with daemon stop", d.part, d.inRealm().nameFrom(b), taken)
+	}
+	for _, d := range l.liveTasksLocked(x) {
+		if !in(d.inRealm()) {
+			continue
+		}
+		var label string
+		if d.label != "" {
+			label = " (label " + d.label + ")"
+		}
+		return service.Errorf(service.InvalidArgument, "the task %s%s runs in the realm %s: %s is taken while a task runs", d.id, label, d.inRealm().nameFrom(b), taken)
 	}
 	return nil
 }
@@ -619,12 +727,13 @@ func (l *Linker) daemonIn(x *child) *child {
 	return nil
 }
 
-// daemonBelow returns a daemon in the realm x or in a realm below it that is
-// not stopped, the one with the least id, or nil. The caller holds l.mu.
-func (l *Linker) daemonBelow(x *child) *child {
+// daemonBelow returns a daemon in the realm x, or in a realm below it, that is
+// not stopped and whose realm in takes, the one with the least id, or nil. The
+// caller holds l.mu.
+func (l *Linker) daemonBelow(x *child, in func(realm *child) bool) *child {
 	var found *child
 	for _, d := range l.allLocked() {
-		if d.isDaemon() && !d.closing && !d.rec.Stopped && x.path.Contains(d.path) && (found == nil || d.id < found.id) {
+		if d.isDaemon() && !d.closing && !d.rec.Stopped && x.realmPath().Contains(d.path) && in(d.parent) && (found == nil || d.id < found.id) {
 			found = d
 		}
 	}
@@ -638,19 +747,7 @@ func (l *Linker) daemonBelow(x *child) *child {
 // would hold a name, an image, a network, a device or a volume that leads
 // nowhere refuses the change. The caller holds l.mu.
 func (l *Linker) followBelow(x, b *child, ch *change) error {
-	var below []*child
-	for _, d := range l.allLocked() {
-		if d.isRealm() && d != x && !d.closing && x.path.Contains(d.path) {
-			below = append(below, d)
-		}
-	}
-	slices.SortFunc(below, func(a, b *child) int {
-		if da, db := a.path.Depth(), b.path.Depth(); da != db {
-			return da - db
-		}
-		return strings.Compare(a.id, b.id)
-	})
-	for _, d := range below {
+	for _, d := range l.realmsBelow(x) {
 		source, ok := ch.held[d.parent]
 		if !ok {
 			continue
@@ -662,17 +759,41 @@ func (l *Linker) followBelow(x, b *child, ch *change) error {
 		}
 		var w heldWords
 		if err == nil {
-			w, err = resolveWordsIn(source, d.rec)
+			w, err = resolveWords(source, false, d.rec)
 		}
 		if err != nil {
-			var e *service.Error
-			text := err.Error()
-			if errors.As(err, &e) {
-				text = e.Message
-			}
-			return service.Errorf(service.InvalidArgument, "the realm %s below would lose what it holds through the realm above: %s", d.nameFrom(b), text)
+			return wouldLose(d, b, err)
 		}
 		ch.held[d] = newHeldSet(bound, w, volumes...).load()
 	}
 	return nil
+}
+
+// realmsBelow returns each realm below x, or below the root for a nil x, that is
+// not being removed, parents first. The caller holds l.mu.
+func (l *Linker) realmsBelow(x *child) []*child {
+	var below []*child
+	for _, d := range l.allLocked() {
+		if d.isRealm() && d != x && !d.closing && x.realmPath().Contains(d.path) {
+			below = append(below, d)
+		}
+	}
+	slices.SortFunc(below, func(a, b *child) int {
+		if da, db := a.path.Depth(), b.path.Depth(); da != db {
+			return da - db
+		}
+		return strings.Compare(a.id, b.id)
+	})
+	return below
+}
+
+// wouldLose returns the refusal of a change that leaves the realm d with
+// something that leads nowhere, for the reason err. b is the base of the caller.
+func wouldLose(d, b *child, err error) error {
+	var e *service.Error
+	text := err.Error()
+	if errors.As(err, &e) {
+		text = e.Message
+	}
+	return service.Errorf(service.InvalidArgument, "the realm %s below would lose what it holds through the realm above: %s", d.nameFrom(b), text)
 }

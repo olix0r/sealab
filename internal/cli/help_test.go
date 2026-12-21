@@ -367,7 +367,8 @@ func TestRealmHelpSaysWhatShowWithoutNamePrints(t *testing.T) {
 	}
 	h := newTestHost(t)
 	h.runner.volumes = []string{"team.src"}
-	h.must(t, "realm", "new", "dev", "--volume", "team.src:src", "--workdir", "/vol/src", "--env", "K=V", "--bind", "sealab.task", "--image", "claude=localhost/sealab-claude:dev", "--image", "runs=localhost/runs:dev")
+	h.must(t, "realm", "bind", "--image", "claude=localhost/sealab-claude:dev")
+	h.must(t, "realm", "new", "dev", "--volume", "team.src:src", "--workdir", "/vol/src", "--env", "K=V", "--bind", "sealab.task", "--image", "claude", "--image", "runs")
 	h.must(t, "volume", "new", "notes", "--realm", "dev")
 	code, show, errb := h.in(h.task(t, "dev"), "realm", "show")
 	if code != 0 {

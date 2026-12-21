@@ -7,7 +7,7 @@ import "testing"
 // unless the task gives its own with --workdir.
 func TestARealmsWorkingDirectoryIsGivenWithWorkdirAndShown(t *testing.T) {
 	h := newTestHost(t)
-	out := h.must(t, "realm", "new", "dev", "--workdir", "/vol/src/ws", "--image", "runs=localhost/runs:dev")
+	out := h.must(t, "realm", "new", "dev", "--workdir", "/vol/src/ws", "--image", "runs")
 	wantLines(t, "realm new", out, `^workdir +/vol/src/ws$`)
 	started := func() string {
 		h.runner.mu.Lock()

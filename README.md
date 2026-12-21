@@ -14,7 +14,7 @@ A program that runs in one is a *task*, in a container with no network, or with 
 A task reaches the services of its realm through one unix socket, and sealab puts no credential in the container.
 
 ```console
-$ sealab realm new reef --bind anthropic --image claude=localhost/sealab-claude:dev --memory 2G --cpus 2
+$ sealab realm new reef --bind anthropic --image claude --memory 2G --cpus 2
 realm   reef
 id      rn2ceetx
 limits  memory 2G, processes 512, cpus 2
@@ -35,6 +35,7 @@ realm reef removed
 
 The agent talks to its model, and to nothing else.
 The service `anthropic` runs on the host and holds the API key, so the agent never sees it.
+The operator gave the host's root realm the word `claude` for the image, and `reef` takes it by that word.
 
 ## Realms inside realms
 
@@ -99,7 +100,8 @@ cp units/sealab-runner.container units/sealab-linker.container ~/.config/contain
 systemctl --user daemon-reload
 systemctl --user start sealab-runner sealab-linker
 
-bin/sealab realm new first --image base=localhost/sealab-base:dev
+bin/sealab realm bind --image base=localhost/sealab-base:dev
+bin/sealab realm new first --image base
 bin/sealab task run --realm first base -- echo hello
 bin/sealab realm remove first
 ```

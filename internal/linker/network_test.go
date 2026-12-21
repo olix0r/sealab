@@ -29,7 +29,8 @@ func TestATaskTakesANetworkOfItsRealmByItsWord(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","networks":{"inet":"`+inet+`","db":"backend"}}`)
+	giveRoot(t, root, `"networks":{"inet":"`+inet+`","db":"backend"}`)
+	newNamed(t, root, `{"name":"top","networks":{"inet":"inet","db":"db"}}`)
 	wantVolumes(t, "the networks", showNetworks(t, root, "top"), []networkEntry{{"db", "backend"}, {"inet", inet}})
 	with := spawnIn(t, root, `{"realm":"top","image":"img","network":"inet"}`)
 	without := spawnIn(t, root, `{"realm":"top","image":"img"}`)
@@ -49,7 +50,8 @@ func TestATaskIsRefusedANetworkThatItsRealmDoesNotHold(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","networks":{"inet":"`+inet+`","db":"backend"}}`)
+	giveRoot(t, root, `"networks":{"inet":"`+inet+`","db":"backend"}`)
+	newNamed(t, root, `{"name":"top","networks":{"inet":"inet","db":"db"}}`)
 	newNamed(t, root, `{"name":"bare"}`)
 	a := mustCall(t, root, "POST", taskSvc+"/Spawn", `{"realm":"top","image":"img","network":"lan"}`)
 	wantCodeOf(t, a, http.StatusNotFound, service.NotFound)
@@ -71,7 +73,8 @@ func TestARealmBelowHoldsANetworkOnlyWhenItIsLent(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"networks":{"inet":"`+inet+`"}}`)
+	giveRoot(t, root, `"networks":{"inet":"`+inet+`"}`)
+	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"networks":{"inet":"inet"}}`)
 	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"img"}`)))
 	newBelow(t, inside, `{"name":"bare"}`)
 	newBelow(t, inside, `{"name":"lent","networks":{"out":"inet"}}`)
@@ -86,17 +89,15 @@ func TestARealmBelowHoldsANetworkOnlyWhenItIsLent(t *testing.T) {
 	wantMessage(t, a, "the source holds no network backend")
 }
 
-// The host's source passes the Runner's rule at New and at Bind, and the
+// The host's source passes the Runner's rule at a Bind of the root, and the
 // refusal gives the rule.
 func TestTheHostRefusesANetworkThatIsNoSourceOrNoWord(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top"}`)
 	for _, networks := range []string{`{"x":"host"}`, `{"x":"container:abc"}`, `{"x":"pasta:--pcap,/tmp/x"}`, `{"x":""}`, `{"Bad":"pasta"}`} {
-		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"a","networks":`+networks+`}`), http.StatusBadRequest, service.InvalidArgument)
-		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"top","networks":`+networks+`}`), http.StatusBadRequest, service.InvalidArgument)
+		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"networks":`+networks+`}`), http.StatusBadRequest, service.InvalidArgument)
 	}
-	wantMessage(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"a","networks":{"x":"host"}}`), `"host" is not a network of the host: `+runner.NetworkRule)
+	wantMessage(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"networks":{"x":"host"}}`), `"host" is not a network of the host: `+runner.NetworkRule)
 }
 
 func TestARealmHoldsAtMostSomeNetworks(t *testing.T) {
@@ -104,10 +105,11 @@ func TestARealmHoldsAtMostSomeNetworks(t *testing.T) {
 	root := rootCaller(l)
 	var parts []string
 	for i := range maxNetworks {
-		parts = append(parts, fmt.Sprintf(`"n%c":"pasta"`, 'a'+i))
+		parts = append(parts, fmt.Sprintf(`"n%c":"more"`, 'a'+i))
 	}
+	giveRoot(t, root, `"networks":{"more":"pasta"}`)
 	newNamed(t, root, `{"name":"top","networks":{`+strings.Join(parts, ",")+`}}`)
-	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"top","networks":{"more":"pasta"}}`)
+	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"top","networks":{"more":"more"}}`)
 	wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
 	wantMessage(t, a, fmt.Sprintf("a realm has at most %d networks", maxNetworks))
 }
@@ -121,24 +123,25 @@ func TestABindAddsANetworkAtAnyTimeAndChangesNoneWhileATaskRuns(t *testing.T) {
 	root := rootCaller(l)
 	newNamed(t, root, `{"name":"top","bind":`+spawning+`}`)
 	task := spawnIn(t, root, `{"realm":"top","image":"img"}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","networks":{"inet":"`+inet+`"}}`)
+	giveRoot(t, root, `"networks":{"inet":"`+inet+`","inet2":"pasta"}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","networks":{"inet":"inet"}}`)
 	spawnIn(t, socketCaller(socketOf(dir, task)), `{"image":"img","network":"inet"}`)
 	if got := fr.started()[1].Network; got != inet {
 		t.Fatalf("the Runner started the network %q, want %q", got, inet)
 	}
 	for _, body := range []string{
-		`{"realm":"top","networks":{"inet":"pasta"}}`,
-		`{"realm":"top","exact":true,"bind":` + spawning + `,"images":{"img":"localhost/img"}}`,
+		`{"realm":"top","networks":{"inet":"inet2"}}`,
+		`{"realm":"top","exact":true,"bind":` + spawning + `,"images":{"img":"img"}}`,
 	} {
 		a := mustCall(t, root, "POST", realmSvc+"/Bind", body)
 		wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
-		if !strings.Contains(messageOf(a), "only a change that adds names, images, networks or devices is taken while a task runs") {
+		if !strings.Contains(messageOf(a), "only a change that adds names, images, networks or devices, or that leads a word to the same source, is taken while a task runs") {
 			t.Errorf("the refusal of %s is %q", body, messageOf(a))
 		}
 	}
 	wantVolumes(t, "the networks", showNetworks(t, root, "top"), []networkEntry{{"inet", inet}})
 	callOK(t, root, taskSvc+"/Stop", `{"task":"`+task+`"}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","networks":{"inet":"pasta"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","networks":{"inet":"inet2"}}`)
 	wantVolumes(t, "the networks after the task", showNetworks(t, root, "top"), []networkEntry{{"inet", "pasta"}})
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","exact":true}`)
 	if got := showNetworks(t, root, "top"); got != nil {
@@ -163,7 +166,8 @@ func TestATaskDoesNotStartOnANetworkThatABindTookAway(t *testing.T) {
 		}
 	})
 	root := rootCaller(l)
-	id := newNamed(t, root, `{"name":"top","networks":{"inet":"`+inet+`"}}`)
+	giveRoot(t, root, `"networks":{"inet":"`+inet+`"}`)
+	id := newNamed(t, root, `{"name":"top","networks":{"inet":"inet"}}`)
 	top = childOf(l, id)
 	a := mustCall(t, root, "POST", taskSvc+"/Spawn", `{"realm":"top","image":"img","network":"inet"}`)
 	wantCodeOf(t, a, http.StatusServiceUnavailable, service.Unavailable)
@@ -178,14 +182,16 @@ func TestATaskDoesNotStartOnANetworkThatABindTookAway(t *testing.T) {
 func TestARealmBelowFollowsTheNetworksOfTheRealmAbove(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"a","networks":{"inet":"`+inet+`"}}`)
+	giveRoot(t, root, `"networks":{"inet":"`+inet+`"}`)
+	newNamed(t, root, `{"name":"a","networks":{"inet":"inet"}}`)
 	newNamed(t, root, `{"name":"a/b","networks":{"out":"inet"}}`)
-	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","exact":true,"images":{"img":"localhost/img"}}`)
+	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","exact":true,"images":{"img":"img"}}`)
 	wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
 	if m := messageOf(a); !strings.Contains(m, "a/b") || !strings.Contains(m, "the source holds no network inet") {
 		t.Errorf("the refusal is %q", m)
 	}
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","networks":{"inet":"pasta"}}`)
+	giveRoot(t, root, `"networks":{"inet2":"pasta"}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","networks":{"inet":"inet2"}}`)
 	wantVolumes(t, "the networks below", showNetworks(t, root, "a/b"), []networkEntry{{"out", "pasta"}})
 }
 
@@ -193,7 +199,8 @@ func TestARealmBelowFollowsTheNetworksOfTheRealmAbove(t *testing.T) {
 // change of the names that a realm serves keeps them.
 func TestTheRootShowAndListGiveTheNetworks(t *testing.T) {
 	d := newDaemonTest(t)
-	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","bind":`+spawning+`,"networks":{"inet":"`+inet+`"}}`)
+	giveRoot(t, d.root, `"networks":{"inet":"`+inet+`"}`)
+	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","bind":`+spawning+`,"networks":{"inet":"inet"}}`)
 	d.make("inbox", `,"serve":["inbox"]`)
 	want := []networkEntry{{"inet", inet}}
 	inside := socketCaller(socketOf(d.dir, spawnIn(t, d.root, `{"realm":"a","image":"img"}`)))
@@ -214,7 +221,8 @@ func TestTheRootShowAndListGiveTheNetworks(t *testing.T) {
 // restart of the Linker, and a word that the realm lacks makes no daemon.
 func TestEachTaskOfADaemonHasItsNetwork(t *testing.T) {
 	d := newDaemonTest(t)
-	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","networks":{"inet":"`+inet+`"}}`)
+	giveRoot(t, d.root, `"networks":{"inet":"`+inet+`"}`)
+	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","networks":{"inet":"inet"}}`)
 	a := mustCall(t, d.root, "POST", taskSvc+"/NewDaemon", `{"name":"live","realm":"a","image":"img","network":"lan"}`)
 	wantCodeOf(t, a, http.StatusNotFound, service.NotFound)
 	wantMessage(t, a, "the realm holds no network lan; its networks: inet")
@@ -248,9 +256,10 @@ func TestARealmKeepsItsNetworksAcrossARestartAndABadOneIsHeld(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","networks":{"inet":"`+inet+`"}}`)
+	giveRoot(t, root, `"networks":{"inet":"`+inet+`"}`)
+	newNamed(t, root, `{"name":"top","networks":{"inet":"inet"}}`)
 	newNamed(t, root, `{"name":"top/low","networks":{"out":"inet"}}`)
-	bad := newNamed(t, root, `{"name":"bad","networks":{"inet":"`+inet+`"}}`)
+	bad := newNamed(t, root, `{"name":"bad","networks":{"inet":"inet"}}`)
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}

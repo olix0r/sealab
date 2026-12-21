@@ -17,7 +17,7 @@ A maker lends volumes in one form, `--volume SOURCE:NAME[:ro]`, at `realm new`, 
 
 ```
 bin/sealab realm new dev --bind anthropic=main.anthropic --bind sealab.realm \
-    --image base=localhost/sealab-base:dev \
+    --image base \
     --volume main.src:src \
     --volume main.gocache:gocache:ro
 ```

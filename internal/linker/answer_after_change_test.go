@@ -50,7 +50,7 @@ func TestANewThatMakesTheRealmAnswersWhenNoProtocolCanBeRead(t *testing.T) {
 		l.root.describing <- struct{}{}
 	}
 	root := rootCaller(l)
-	a := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"a","bind":["`+serviceA+`"],"images":{"img":"localhost/img"}}`)
+	a := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"a","bind":["`+serviceA+`"],"images":{"img":"img"}}`)
 	if a.status != http.StatusOK {
 		t.Fatalf("New answered %d %s", a.status, a.body)
 	}

@@ -25,7 +25,7 @@ func (h *testHost) eventually(t *testing.T, line string, args ...string) string 
 
 func TestDaemonVerbsOnTheHost(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "team", "--image", "runs=localhost/runs:dev")
+	h.must(t, "realm", "new", "team", "--image", "runs")
 
 	out := h.must(t, "daemon", "new", "live", "--realm", "team", "--env", "K=v", "--workdir", "/tmp", "runs", "--", "sh", "-c", "serve it")
 	wantLines(t, "daemon new", out, `daemon  live`, `id      [a-z0-9]{8}`, `realm   team`, `image   runs=localhost/runs:dev`,
@@ -79,7 +79,7 @@ func TestDaemonVerbsOnTheHost(t *testing.T) {
 
 func TestADaemonWithCronWaitsAndShowsItsExpression(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "team", "--image", "runs=localhost/runs:dev")
+	h.must(t, "realm", "new", "team", "--image", "runs")
 	expr := "0 3 1 * *"
 	out := h.must(t, "daemon", "new", "refresh", "--realm", "team", "--cron", expr, "runs", "--", "python3", "-m", "app.refresh")
 	wantLines(t, "daemon new --cron", out, `cron    0 3 1 \* \*  \(UTC\)`, `state   waiting until [0-9T:Z-]+`, `starts  0`)
@@ -108,7 +108,7 @@ func TestTheHelpOfDaemonNewSaysWhichCallerAServerReceives(t *testing.T) {
 
 func TestADaemonThatServesShowsItsNames(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "team", "--image", "runs=localhost/runs:dev")
+	h.must(t, "realm", "new", "team", "--image", "runs")
 	out := h.must(t, "daemon", "new", "inbox", "--realm", "team", "--serve", "inbox", "--serve", "admin", "runs", "--", "python3", "-m", "app.inbox")
 	wantLines(t, "daemon new --serve", out, `serve   inbox, admin`)
 	out = h.must(t, "daemon", "show", "inbox", "--realm", "team")
@@ -129,7 +129,7 @@ func TestADaemonThatServesShowsItsNames(t *testing.T) {
 
 func TestADaemonVerbNeedsItsNameItsImageAndItsRealm(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "team", "--image", "runs=localhost/runs:dev")
+	h.must(t, "realm", "new", "team", "--image", "runs")
 	for _, c := range []struct {
 		args []string
 		line string

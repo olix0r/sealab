@@ -19,7 +19,7 @@ import (
 func servedHost(t *testing.T) (h *testHost, kid string) {
 	t.Helper()
 	h = newTestHost(t)
-	h.must(t, "realm", "new", "team", "--image", "runs=localhost/runs:dev")
+	h.must(t, "realm", "new", "team", "--image", "runs")
 	out := h.must(t, "daemon", "new", "inbox", "--realm", "team", "--serve", "inbox", "runs", "--", "python3", "-m", "app.inbox")
 	id := regexp.MustCompile(`id      ([a-z0-9]{8})`).FindStringSubmatch(out)[1]
 	h.eventually(t, `state   running`, "daemon", "show", "inbox", "--realm", "team")
@@ -138,7 +138,7 @@ func TestTheHostReadsAServedNameOfARealmAndRefusesItsCall(t *testing.T) {
 // A daemon's list and its JSON show what it serves.
 func TestDaemonListShowsTheServedNames(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "team", "--image", "runs=localhost/runs:dev")
+	h.must(t, "realm", "new", "team", "--image", "runs")
 	h.must(t, "daemon", "new", "inbox", "--realm", "team", "--serve", "inbox", "--serve", "admin", "runs")
 	h.must(t, "daemon", "new", "plain", "--realm", "team", "runs")
 	out := h.must(t, "daemon", "list")
@@ -156,7 +156,7 @@ func TestDaemonListShowsTheServedNames(t *testing.T) {
 func TestServiceCallRefusesANameThatBecameServedBetweenTheReads(t *testing.T) {
 	h := newTestHost(t)
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
-	h.must(t, "realm", "new", "team", "--bind", "anthropic=team.anthropic", "--image", "runs=localhost/runs:dev")
+	h.must(t, "realm", "new", "team", "--bind", "anthropic=team.anthropic", "--image", "runs")
 	shows := 0
 	proxy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/Show") {

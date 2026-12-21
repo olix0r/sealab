@@ -119,15 +119,14 @@ var (
 		{`{"test.A":"x"}`, map[string]string{serviceA: "x"}},
 		{`{"sealab.realm":"sealab.realm","sealab.task":"sealab.task","x":"test.A"}`, map[string]string{RealmService: RealmService, TaskService: TaskService, "x": serviceA}},
 	}
-	// imageSets holds the pairs of a word and the word that it leads to. Below
-	// the host, the source is the word; at the host, it is localhost/ and the
-	// word. The last set gives a full name in any realm.
-	imageSets = [][][2]string{
+	// imageSets holds the images of New and Bind: each word with the word of
+	// the realm above, or of the root. The last set gives a full name.
+	imageSets = []map[string]string{
 		nil,
-		{{"img", "img"}},
-		{{"img", "tool"}},
-		{{"img", "img"}, {"tool", "tool"}},
-		{{"img", "localhost/img"}},
+		{"img": "img"},
+		{"img": "tool"},
+		{"img": "img", "tool": "tool"},
+		{"img": "localhost/img"},
 	}
 	// volumeSets holds the volume lists of New, by SOURCE:NAME. A realm below
 	// the host takes the names of the volumes of its source, and the host
@@ -144,24 +143,6 @@ func volumesOf(set int, below bool) []string {
 		return volumeSets[set].below
 	}
 	return volumeSets[set].host
-}
-
-func imagesOf(set int, below bool) map[string]string {
-	if set == 0 {
-		return nil
-	}
-	out := map[string]string{}
-	for _, p := range imageSets[set] {
-		switch {
-		case strings.Contains(p[1], "/"):
-			out[p[0]] = p[1]
-		case below:
-			out[p[0]] = p[1]
-		default:
-			out[p[0]] = "localhost/" + p[1]
-		}
-	}
-	return out
 }
 
 // sut is the Linker with its fake Runner and its two directories.
@@ -195,6 +176,10 @@ func newSut() (*sut, error) {
 	fr.volumes = []string{"v0", "v1"}
 	s := &sut{fr: fr, dir: dir, base: base, state: filepath.Join(base, "state"),
 		handle: map[string]string{}, id: map[string]string{}, callers: map[string]caller{}}
+	if err := writeRootRecord(s.state, jsonOf(map[string]any{"id": rootRecordID, "images": modelRoot})); err != nil {
+		s.close()
+		return nil, err
+	}
 	if s.l, err = New(s.config()); err != nil {
 		s.close()
 		return nil, err
@@ -567,7 +552,7 @@ func (d *driver) build(c *mTask, o op) request {
 			name = parent + "/" + name
 			below = true
 		}
-		images := imagesOf(o.image, below)
+		images := imageSets[o.image]
 		volumes := volumesOf(o.volume, below)
 		r, code := d.m.newRealm(c, name, bindings[o.bind].to, images, volumes)
 		rq.path, rq.code = realmSvc+"/New", code
@@ -582,12 +567,7 @@ func (d *driver) build(c *mTask, o op) request {
 		}
 	case opBind:
 		ref, text := d.realmRef(c, o.realm, o.realmID)
-		// The target decides where the images come from, not the way that the
-		// call spells it.
-		if r := d.realmAt(o.realm); r != nil && r.up != nil {
-			below = true
-		}
-		images := imagesOf(o.image, below)
+		images := imageSets[o.image]
 		r, code := d.m.bind(c, ref, bindings[o.bind].to, images)
 		rq.path, rq.code = realmSvc+"/Bind", code
 		rq.body = bodyOf("realm", quote(text), "bind", bindings[o.bind].json, "images", mapOrNone(images))
@@ -1999,12 +1979,12 @@ func TestTheSignatureNamesTheCheckAndBothOutcomes(t *testing.T) {
 func TestTheModelRefusesAnImageWhoseKeyIsNoWord(t *testing.T) {
 	for _, key := range []string{"Bad", "a/b", "", "1a"} {
 		m := newModel()
-		images := map[string]string{key: "localhost/img"}
+		images := map[string]string{key: "img"}
 		if _, code := m.newRealm(nil, "a", nil, images, nil); code != codeInvalid {
 			t.Errorf("New with the image key %q gives %q, want %s", key, code, codeInvalid)
 		}
 		m = newModel()
-		a, _ := m.newRealm(nil, "a", nil, map[string]string{"img": "localhost/img"}, nil)
+		a, _ := m.newRealm(nil, "a", nil, map[string]string{"img": "img"}, nil)
 		if _, code := m.bind(nil, realmRef{text: "a"}, nil, images); code != codeInvalid {
 			t.Errorf("Bind with the image key %q gives %q, want %s", key, code, codeInvalid)
 		}
@@ -2250,17 +2230,18 @@ func TestTheCutDownReachesAShorterCandidateOfALongSequence(t *testing.T) {
 	}
 }
 
-// The model and the Linker give one code to each source of an image, at the
-// host and below a realm, in New and in Bind. An empty code is a success.
+// The model and the Linker give one code to each source of an image, in a Bind
+// of the root and in New and Bind of a realm at two depths. An empty code is a
+// success.
 func TestTheModelRefusesASourceOfAnImageAsTheLinkerDoes(t *testing.T) {
 	digest := "@sha256:" + strings.Repeat("a1", 32)
-	sources := []struct{ source, host, below string }{
+	sources := []struct{ source, root, below string }{
 		{"localhost/img", "", codeInvalid},
 		{"localhost:5000/team/img:dev", "", codeInvalid},
 		{"registry.example.com/a_b/c__d/e--f:T.1" + digest, "", codeInvalid},
 		{"repo/img", codeInvalid, codeInvalid},
 		{"img", codeInvalid, ""},
-		{"tool", codeInvalid, codeNotFound},
+		{"none", codeInvalid, codeNotFound},
 		{"localhost", codeInvalid, codeNotFound},
 		{"Bad", codeInvalid, codeInvalid},
 		{"1a", codeInvalid, codeInvalid},
@@ -2291,9 +2272,9 @@ func TestTheModelRefusesASourceOfAnImageAsTheLinkerDoes(t *testing.T) {
 	}
 	defer s.close()
 	m := newModel("v0", "v1")
-	const parent = `{"img":"localhost/img"}`
+	const parent = `{"img":"img"}`
 	for _, name := range []string{"h", "p"} {
-		if _, code := m.newRealm(nil, name, nil, map[string]string{"img": "localhost/img"}, nil); code != "" {
+		if _, code := m.newRealm(nil, name, nil, map[string]string{"img": "img"}, nil); code != "" {
 			t.Fatalf("the model refuses the realm %s: %s", name, code)
 		}
 		if a, err := s.call(nil, realmSvc+"/New", bodyOf("name", quote(name), "images", parent)); err != nil || a.status != http.StatusOK {
@@ -2309,12 +2290,19 @@ func TestTheModelRefusesASourceOfAnImageAsTheLinkerDoes(t *testing.T) {
 			where, path, body, want string
 			model                   func() string
 		}{
-			{"New at the host", realmSvc + "/New", bodyOf("name", quote(fmt.Sprintf("n%d", i)), "images", jsonMap(map[string]string{word: c.source})), c.host,
+			{"Bind of the root", realmSvc + "/Bind", bodyOf("images", jsonMap(map[string]string{word: c.source})), c.root,
+				func() string {
+					if !isFullName(c.source) {
+						return codeInvalid
+					}
+					return ""
+				}},
+			{"New below the root", realmSvc + "/New", bodyOf("name", quote(fmt.Sprintf("n%d", i)), "images", jsonMap(map[string]string{word: c.source})), c.below,
 				func() string {
 					_, code := m.newRealm(nil, fmt.Sprintf("n%d", i), nil, map[string]string{word: c.source}, nil)
 					return code
 				}},
-			{"Bind at the host", realmSvc + "/Bind", bodyOf("realm", quote("h"), "images", jsonMap(map[string]string{word: c.source})), c.host,
+			{"Bind below the root", realmSvc + "/Bind", bodyOf("realm", quote("h"), "images", jsonMap(map[string]string{word: c.source})), c.below,
 				func() string {
 					_, code := m.bind(nil, realmRef{text: "h"}, nil, map[string]string{word: c.source})
 					return code

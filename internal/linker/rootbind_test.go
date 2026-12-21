@@ -46,6 +46,10 @@ func (f *rootFixture) taskIn(t *testing.T, realm string) caller {
 	return socketCaller(socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"`+realm+`","image":"img"}`)))
 }
 
+// rootImages is the member images of a Bind of the root that keeps the word
+// that the realms of a rootFixture hold.
+const rootImages = `"images":{"img":"localhost/img"}`
+
 // rootOwn returns the names that the record of the root holds.
 func rootOwn(t *testing.T, l *Linker) map[string]any {
 	t.Helper()
@@ -179,7 +183,7 @@ func TestAServiceOfTheHostMovesIntoARealmAndBack(t *testing.T) {
 	// Back, in either order: the service first, then the removal of the name.
 	f.host().put("test.B", answering("test.B"))
 	want("/inbox/Call")
-	callOK(t, root, realmSvc+"/Bind", `{"exact":true}`)
+	callOK(t, root, realmSvc+"/Bind", `{"exact":true,`+rootImages+`}`)
 	want("/test.B/Call")
 }
 
@@ -250,7 +254,7 @@ func TestTheRootsBindingHoldsAgainstALaterServiceOfTheHost(t *testing.T) {
 		t.Errorf("the log has the line %d times, want 1", n)
 	}
 	// With the binding gone and made again, a service that appears is news.
-	callOK(t, root, realmSvc+"/Bind", `{"exact":true}`)
+	callOK(t, root, realmSvc+"/Bind", `{"exact":true,`+rootImages+`}`)
 	f.without("bot")
 	callOK(t, root, realmSvc+"/Bind", `{"bind":{"bot":"svc/inbox"}}`)
 	f.host().put("bot", answering("bot"))
@@ -269,7 +273,7 @@ func TestAnExactRootBindTakesNamesAway(t *testing.T) {
 	callOK(t, root, realmSvc+"/Bind", `{"bind":{"one":"svc/inbox","two":"svc/other"}}`)
 	newNamed(t, root, `{"name":"x","bind":["one","two"]}`)
 	callOK(t, root, taskSvc+"/RemoveDaemon", `{"daemon":"srv","realm":"svc"}`)
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"two":"svc/other"},"exact":true}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"two":"svc/other"},"exact":true,`+rootImages+`}`)
 	if own := rootOwn(t, f.l); len(own) != 1 || own["two"] != "svc/other" {
 		t.Errorf("the record of the root holds %v", own)
 	}
@@ -281,7 +285,7 @@ func TestAnExactRootBindTakesNamesAway(t *testing.T) {
 	// A new target needs a server, as a new name does.
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"bind":{"two":"svc/inbox"},"exact":true}`), http.StatusNotFound, "not_found")
 	callOK(t, root, taskSvc+"/NewDaemon", `{"name":"again","realm":"svc","image":"img","args":["run"],"serve":["inbox"]}`)
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"two":"svc/inbox"},"exact":true}`)
+	callOK(t, root, realmSvc+"/Bind", `{"bind":{"two":"svc/inbox"},"exact":true,`+rootImages+`}`)
 	f.restart(t, nil)
 	if own := rootOwn(t, f.l); len(own) != 1 || own["two"] != "svc/inbox" {
 		t.Errorf("after a restart the record of the root holds %v", own)
@@ -471,8 +475,9 @@ func TestANameOfTheRootIsUnavailableBeforeTheRestoreIsWhole(t *testing.T) {
 	}
 }
 
-// A record of the root that does not read binds no name, and stays as it is: a
-// Bind of the root does not write over it. Every realm restores.
+// A record of the root that does not read binds no name and holds no word, and
+// stays as it is: a Bind of the root does not write over it. A realm that takes
+// no word of the root restores, and one that takes a word is held.
 func TestARecordOfTheRootThatDoesNotReadIsHeld(t *testing.T) {
 	for name, data := range map[string]string{
 		"no JSON":    `{`,
@@ -483,6 +488,7 @@ func TestARecordOfTheRootThatDoesNotReadIsHeld(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newRootFixture(t)
+			callOK(t, rootCaller(f.l), realmSvc+"/New", `{"name":"bare"}`)
 			path := recordFile(f.l, "root-realm")
 			if err := f.l.Close(); err != nil {
 				t.Fatal(err)
@@ -492,7 +498,8 @@ func TestARecordOfTheRootThatDoesNotReadIsHeld(t *testing.T) {
 			}
 			f.l = relink(t, f.fr, f.l, f.config)
 			root := rootCaller(f.l)
-			showOf(t, root, "svc")
+			showOf(t, root, "bare")
+			wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Show", `{"realm":"svc"}`), http.StatusNotFound, "not_found")
 			wantCodeOf(t, mustCall(t, root, "POST", "/bot/Call", `{}`), http.StatusNotFound, "not_found")
 			wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"bind":{"new":"svc/inbox"}}`), http.StatusInternalServerError, "internal")
 			if got, err := os.ReadFile(path); err != nil || string(got) != data {

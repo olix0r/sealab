@@ -407,7 +407,7 @@ func TestAnExactBindDropsAnEmptyTargetOnlyWhenNothingServesOrHoldsIt(t *testing.
 		c:        {"services": map[string]string{"e2": "e2"}},
 	})
 	root = rootCaller(f.l)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","exact":true,"cpu_max":1000,"images":{"img":"localhost/img"},"bind":["`+serviceA+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","exact":true,"cpu_max":1000,"images":{"img":"img"},"bind":["`+serviceA+`"]}`)
 	got := nameList(showOf(t, root, "a"))
 	for name, want := range map[string]bool{"e1": true, "e2": true, "e3": false} {
 		if slices.Contains(got, name) != want {

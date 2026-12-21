@@ -391,6 +391,11 @@ command -v "$S" >/dev/null 2>&1 || [ -x "$S" ] || { echo "demo.sh cannot find '$
 for img in "$BASE" "$AGENT" "$PIMAGE"; do
   podman image exists "$img" || { echo "demo.sh: the image $img is missing. docs/reference/install.md, \"Install\", builds it." >&2; exit 2; }
 done
+# The realm of the demo takes the words base and claude of the root.
+for word in "base=$BASE" "claude=$AGENT"; do
+  "$S" realm show --json 2>/dev/null | jq -e --arg w "$word" 'any(.images[]?; "\(.image)=\(.source)" == $w)' >/dev/null ||
+    { echo "demo.sh: the root does not hold the image $word. Give it with: sealab realm bind --image $word" >&2; exit 2; }
+done
 [ "${XDG_RUNTIME_DIR:-$RT}" = "$RT" ] || { echo "demo.sh needs XDG_RUNTIME_DIR to be $RT, where the installed units keep their sockets." >&2; exit 2; }
 case $SECRETS in
   /*[!$SAFE]*|[!/]*) echo "HOME must be an absolute path of letters, digits and . _ / @ + -: a unit names the secrets below it." >&2; exit 2 ;;
@@ -603,8 +608,8 @@ pause
 head_ "3. A realm named $R, which holds anthropic."
 note "The operator makes the realm $R. It holds one name, anthropic, which leads to the host's $SVC_team. It has no process: nothing runs in it until a task runs."
 note "Its limits bind all of its tasks together: 512 MiB of memory, and 256 processes and threads."
-cmd "sealab realm new $R --bind anthropic=$SVC_team --memory 512M --processes 256 --image base=$BASE --image claude=$AGENT"
-sl new3 15 realm new "$R" --bind "anthropic=$SVC_team" --memory 512M --processes 256 --image "base=$BASE" --image "claude=$AGENT"
+cmd "sealab realm new $R --bind anthropic=$SVC_team --memory 512M --processes 256 --image base --image claude"
+sl new3 15 realm new "$R" --bind "anthropic=$SVC_team" --memory 512M --processes 256 --image base --image claude
 [ "$(status_of new3)" = 0 ] && MADE_REALM=yes
 shows new3
 [ "$MADE_REALM" = yes ] || halt 2 "sealab realm new $R failed"

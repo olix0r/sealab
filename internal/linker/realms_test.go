@@ -50,7 +50,7 @@ func TestNewMakesARealmWithNoTaskAndNoSocket(t *testing.T) {
 		"id": id, "parent": RootRealm, "name": "team-work", "no_run": true,
 		"services":   map[string]any{"anthropic": serviceA, TaskService: TaskService},
 		"memory_max": float64(268435456), "processes_max": float64(128),
-		"images": map[string]any{"img": "localhost/img"},
+		"images": map[string]any{"img": "@root:img"},
 	}
 	if !reflect.DeepEqual(rec, wantRec) {
 		t.Fatalf("the record is %s, want %v", data, wantRec)
@@ -402,6 +402,7 @@ func TestEveryExampleOfTheSystemsServicesIsACallThatWorks(t *testing.T) {
 		sent[endpoint]++
 	}
 	realm, task := RealmService, TaskService
+	giveRoot(t, root, `"images":{"client":"localhost/client:dev","tools":"localhost/tools:dev"}`)
 	send(root, realm+"/New", 0)
 	send(root, realm+"/New", 1)
 	send(root, realm+"/List", 0)

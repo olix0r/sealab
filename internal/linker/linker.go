@@ -311,9 +311,10 @@ type Linker struct {
 	state string
 	log   *slog.Logger
 	root  *Realm
-	// rootRec is the record of the root, which holds its inward names in Own
-	// and nothing else. It is guarded by mu. The names are in root.held too,
-	// each with its token, where a call reads them with no lock.
+	// rootRec is the record of the root, which holds its inward names in Own,
+	// its words in Images, Networks and Devices, and nothing else. It is
+	// guarded by mu. All are in root.held too, each name with its token, where a
+	// call reads them with no lock.
 	rootRec record
 	// rootHeld says that the record of the root did not restore: it stays, and
 	// no Bind writes over it. restoreRoot alone sets it.
@@ -1194,7 +1195,7 @@ func kindOf(c *child) string {
 // realmOf makes the Realm that serves the socket of c, at path, whose names are
 // held. self is nil for the root, the host's socket, which holds every name of
 // the host's table under its own name. held is nil for it too, and realmOf makes
-// the set, which restoreRoot and bindOwn fill with the names that the root binds.
+// the set, which restoreRoot and bindOwn fill with what the root holds.
 //
 // A Realm below the root reaches no name of the system's other than
 // RealmService, TaskService, VolumeService, host.TelemetryName and

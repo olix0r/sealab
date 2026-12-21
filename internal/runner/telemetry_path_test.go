@@ -176,7 +176,7 @@ func TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker(t *testing.T) {
 	body, err := json.Marshal(map[string]any{
 		"name":   "path",
 		"bind":   []string{inference, intake},
-		"images": map[string]string{"claude": image},
+		"images": map[string]string{"claude": "claude"},
 		"env":    env,
 	})
 	if err != nil {
@@ -185,6 +185,7 @@ func TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker(t *testing.T) {
 	var made struct {
 		ID string `json:"id"`
 	}
+	root.call(t, "Bind of the root", "/sealab.realm/Bind", fmt.Sprintf(`{"images":{"claude":%q}}`, image), &struct{}{})
 	root.call(t, "New of the realm", "/sealab.realm/New", string(body), &made)
 	var task struct {
 		ID string `json:"id"`

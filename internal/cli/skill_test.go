@@ -103,7 +103,7 @@ func TestTheGuideGivesTheBoundsOnEndedTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "dev", "--image", "runs=localhost/runs:dev")
+	h.must(t, "realm", "new", "dev", "--image", "runs")
 	var ids []string
 	for range perRealm + 1 {
 		id := h.task(t, "dev")
@@ -186,7 +186,8 @@ func TestTheGuideSaysWhatRealmShowPrintsInATask(t *testing.T) {
 	}
 	h := newTestHost(t)
 	h.runner.volumes = []string{"team.src"}
-	h.must(t, "realm", "new", "dev", "--volume", "team.src:src", "--workdir", "/vol/src", "--bind", "sealab.task", "--image", "claude=localhost/sealab-claude:dev", "--image", "runs=localhost/runs:dev")
+	h.must(t, "realm", "bind", "--image", "claude=localhost/sealab-claude:dev")
+	h.must(t, "realm", "new", "dev", "--volume", "team.src:src", "--workdir", "/vol/src", "--bind", "sealab.task", "--image", "claude", "--image", "runs")
 	code, show, errb := h.in(h.task(t, "dev"), "realm", "show")
 	if code != 0 {
 		t.Fatalf("realm show in a task: exit %d, %s", code, errb)
@@ -218,7 +219,8 @@ func TestTheRealmThatTheGuideMakesRunsTheImageThatTheGuideGives(t *testing.T) {
 	h := newTestHost(t)
 	h.runner.volumes = []string{"team.src"}
 	h.runner.plan["localhost/base:dev"] = memPlan{exit: exitCode(0)}
-	h.must(t, "realm", "new", "dev", "--volume", "team.src:src", "--workdir", "/vol/src", "--bind", "sealab.task", "--bind", "sealab.realm", "--image", "base=localhost/base:dev", "--image", "runs=localhost/runs:dev")
+	h.must(t, "realm", "bind", "--image", "base=localhost/base:dev")
+	h.must(t, "realm", "new", "dev", "--volume", "team.src:src", "--workdir", "/vol/src", "--bind", "sealab.task", "--bind", "sealab.realm", "--image", "base", "--image", "runs")
 	maker := h.task(t, "dev")
 	for _, line := range []string{newCmd[1], runCmd[1]} {
 		code, out, errb := h.in(maker, shellWords(t, strings.TrimPrefix(line, "sealab "))...)
@@ -1034,9 +1036,10 @@ func TestTheRealmsThatTheTeamTopicMakesHoldWhatTheTopicGives(t *testing.T) {
 	h := newTestHost(t)
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
 	h.runner.volumes = []string{"team.src", "team.traces"}
+	h.must(t, "realm", "bind", "--image", "claude=localhost/claude:dev", "--image", "base=localhost/base:dev")
 	h.must(t, "realm", "new", "dev", "--bind", "anthropic=team.anthropic", "--bind", "sealab.task", "--bind", "sealab.realm",
 		"--volume", "team.src:src", "--volume", "team.traces:traces", "--workdir", "/vol/src",
-		"--image", "claude=localhost/claude:dev", "--image", "base=localhost/base:dev", "--image", "runs=localhost/runs:dev")
+		"--image", "claude", "--image", "base", "--image", "runs")
 	maker := h.task(t, "dev")
 	for _, name := range []string{"work", "review"} {
 		m := regexp.MustCompile("`(sealab realm new " + name + " [^`]*)`").FindStringSubmatch(team)
@@ -1092,7 +1095,7 @@ func TestTheTeamTopicSaysWhenALabelIsFree(t *testing.T) {
 		t.Errorf("the team topic does not say that a label stays taken and that task remove frees it:\n%s", team)
 	}
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "work", "--image", "runs=localhost/runs:dev")
+	h.must(t, "realm", "new", "work", "--image", "runs")
 	start := []string{"task", "run", "--detach", "--realm", "work", "--label", "worker", "runs"}
 	h.must(t, start...)
 	h.must(t, "task", "stop", "--realm", "work", "worker")
@@ -1231,7 +1234,7 @@ func TestTheRealmTopicSaysWhereAServiceNameComesFromAndWhenItChanges(t *testing.
 		"With `sealab.realm`, a task adds the last kind with `sealab realm bind --bind SERVICE=REALM/SERVED`.",
 		"`sealab.task`, `sealab.realm`, `sealab.volume`, `sealab.telemetry` and `sealab.telemetry.read` bind only under their own names, `sealab.volume` only with `sealab.realm`, and no other name that starts with `sealab` binds.",
 		"`sealab realm show` prints `-` for no protocol and `does not answer` for a failed description; `realm show REALM` prints `-` for a server that has not answered.",
-		"`sealab realm bind REALM` adds service names and words at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `--exact` replaces; without REALM, on the host too: `--bind SERVICE=REALM/SERVED`, which adds, or `--exact`.",
+		"`sealab realm bind REALM` adds service names and words, or keeps a word's source, at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `--exact` replaces; without REALM, on the host too: `--bind SERVICE=REALM/SERVED`, which adds, or `--exact`.",
 	} {
 		if !strings.Contains(realm, s) {
 			t.Errorf("the realm topic does not say %q", s)

@@ -12,7 +12,7 @@ import (
 // own --env.
 func TestARealmsEnvironmentIsGivenWithEnvAndShown(t *testing.T) {
 	h := newTestHost(t)
-	out := h.must(t, "realm", "new", "dev", "--env", "GOCACHE=/vol/gocache", "--env", "MODE=a=b", "--env", "EMPTY=", "--env", "ODD=\x1b[2J", "--image", "runs=localhost/runs:dev")
+	out := h.must(t, "realm", "new", "dev", "--env", "GOCACHE=/vol/gocache", "--env", "MODE=a=b", "--env", "EMPTY=", "--env", "ODD=\x1b[2J", "--image", "runs")
 	wantLines(t, "realm new", out, `VARIABLE +VALUE`, `EMPTY +''`, `GOCACHE +/vol/gocache`, `MODE +a=b`, `ODD +"\\x1b\[2J"`)
 	id := h.task(t, "dev", "--env", "MODE=task")
 	h.runner.mu.Lock()

@@ -25,8 +25,8 @@
 # interrupt.
 #
 # It needs jq, git, the images localhost/sealab-base:dev and
-# localhost/sealab-work:dev, and the bare repository
-# ~/.local/state/sealab/repo/sealab.git.
+# localhost/sealab-work:dev, which the root holds under the words base and work,
+# and the bare repository ~/.local/state/sealab/repo/sealab.git.
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
@@ -113,6 +113,10 @@ cleanup() {
 # The preflight changes nothing.
 for tool in jq git podman systemctl; do command -v "$tool" >/dev/null || halt "it needs $tool"; done
 for image in "$WORK" "$BASE"; do podman image exists "$image" || halt "it needs the image $image"; done
+for word in "base=$BASE" "work=$WORK"; do
+  sealab realm show --json 2>/dev/null | jq -e --arg w "$word" 'any(.images[]?; "\(.image)=\(.source)" == $w)' >/dev/null ||
+    halt "the root does not hold the image $word: give it with sealab realm bind --image $word"
+done
 [ -d "$BARE" ] || halt "it needs the bare repository $BARE"
 N=$(sealab realm list --json | jq '.realms | length') || halt "sealab realm list failed: is sealab installed and running?"
 [ "$N" = 0 ] || halt "$N realms exist, and the simulated reboot would stop their tasks: remove them first"
@@ -160,7 +164,7 @@ x "sealab volume new ecto.memory" || halt "sealab volume new ecto.memory failed"
 x "sealab realm new ecto --bind sealab.realm --bind sealab.task \\
     --volume ecto.src:src --volume ecto.gocache:gocache --volume ecto.memory:memory \\
     --env GOCACHE=/vol/gocache --memory 6G --processes 600 \\
-    --image base=$BASE --image work=$WORK" || halt "sealab realm new ecto failed"
+    --image base --image work" || halt "sealab realm new ecto failed"
 ID=$(sealab realm show ecto --json | jq -r .id)
 is_id "$ID" || halt "realm show gave the id '$ID'"
 eq "realm show gives the volumes apart from the names, each by its name" \

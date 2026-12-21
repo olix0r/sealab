@@ -42,7 +42,7 @@ type pvolSpec struct{ source, name, mode string }
 // prec is the record of a realm: what its maker gave.
 type prec struct {
 	services map[string]string // each name with the name of its source that it leads to
-	images   map[string]string // each word with its source: a full name at the host, a word below
+	images   map[string]string // each word with the word of the realm above, or of the root
 	volumes  []pvolSpec
 	env      map[string]string
 	workdir  string
@@ -176,21 +176,19 @@ func resolveHeld(p *prealm, ph *pheld, rec prec) (pheld, string) {
 		}
 		out.volumes[v.name] = got
 	}
+	above := modelRoot
+	if p != nil {
+		above = ph.images
+	}
 	for w, from := range rec.images {
-		switch {
-		case !isWord(w):
+		if !isWord(w) || !isWord(from) {
 			return pheld{}, codeInvalid
-		case p == nil && !isFullName(from), p != nil && !isWord(from):
-			return pheld{}, codeInvalid
-		case p == nil:
-			out.images[w] = from
-		default:
-			full, ok := ph.images[from]
-			if !ok {
-				return pheld{}, codeNotFound
-			}
-			out.images[w] = full
 		}
+		full, ok := above[from]
+		if !ok {
+			return pheld{}, codeNotFound
+		}
+		out.images[w] = full
 	}
 	return out, ""
 }
@@ -323,7 +321,7 @@ type pargs struct {
 }
 
 func (o pop) args(top bool) pargs {
-	return pargs{bind: o.Bind, images: o.imagesAt(top), env: o.Env, volumes: o.Volumes, workdir: o.Workdir, mem: o.Mem, procs: o.Procs, cpu: o.CPU, exact: o.Exact}
+	return pargs{bind: o.Bind, images: o.Images, env: o.Env, volumes: o.Volumes, workdir: o.Workdir, mem: o.Mem, procs: o.Procs, cpu: o.CPU, exact: o.Exact}
 }
 
 // sourceHolds reports whether the realm p, or the host for nil, holds the name.
@@ -498,10 +496,12 @@ func (m *pmodel) bind(key string, a pargs) (*prealm, string) {
 		}
 		ph = &h
 	}
-	if _, c := resolveHeld(p, ph, rec); c != "" {
+	next, c := resolveHeld(p, ph, rec)
+	if c != "" {
 		return nil, c
 	}
-	if !addsOnlyM(old, rec) {
+	was, _ := m.heldOf(x)
+	if !addsOnlyM(old, rec) || !subMap(was.images, next.images) {
 		set := m.subtree(x)
 		for _, d := range set {
 			for _, dm := range d.daemons {
@@ -540,18 +540,20 @@ func mergeMaps(a, b map[string]string) map[string]string {
 	return out
 }
 
-// addsOnlyM reports whether next differs from old only by names and words that
-// old lacks.
-func addsOnlyM(old, next prec) bool {
-	sub := func(a, b map[string]string) bool {
-		for k, v := range a {
-			if w, ok := b[k]; !ok || w != v {
-				return false
-			}
+// subMap reports whether b holds each entry of a.
+func subMap(a, b map[string]string) bool {
+	for k, v := range a {
+		if w, ok := b[k]; !ok || w != v {
+			return false
 		}
-		return true
 	}
-	return sub(old.services, next.services) && sub(old.images, next.images) &&
+	return true
+}
+
+// addsOnlyM reports whether next differs from old only by names that old lacks
+// and by its images, which the caller compares by what they lead to.
+func addsOnlyM(old, next prec) bool {
+	return subMap(old.services, next.services) &&
 		len(old.volumes) == len(next.volumes) && !slices.ContainsFunc(old.volumes, func(v pvolSpec) bool { return !slices.Contains(next.volumes, v) }) &&
 		maps.Equal(old.env, next.env) && old.workdir == next.workdir &&
 		old.mem == next.mem && old.procs == next.procs && old.cpu == next.cpu

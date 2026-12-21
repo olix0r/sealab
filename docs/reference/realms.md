@@ -13,7 +13,7 @@ The maker binds each service name of the new realm to a service name that the ma
 
 ```
 bin/sealab realm new daftpunk --bind anthropic=main.anthropic --bind sealab.task \
-    --image base=localhost/sealab-base:dev
+    --image base
 bin/sealab realm bind daftpunk --bind search=team.search
 bin/sealab realm show daftpunk
 ```
@@ -24,8 +24,9 @@ bin/sealab realm show daftpunk
 `realm bind` sets service names in a realm that the caller made: it binds a service name that the realm holds to the new source, and adds a service name that it does not hold.
 A task that runs in a realm reaches a new service at its next call.
 `realm bind` with no realm named acts on the caller's own realm, and takes only `--bind NAME=REALM/NAME2` and `--exact`: it adds `NAME` for a name `NAME2` that a daemon of the realm `REALM` directly below serves (see `docs/realm-contract.md`, "A change of a realm").
-On the host it acts on the root (see `docs/reference/services.md`, "A name that the root binds").
+On the host it acts on the root (see `docs/reference/services.md`, "A name that the root binds"), and takes `--image`, `--network` and `--device` too (see "The words of the root").
 With `--exact` and no realm named, each name that such a command bound and that this one does not give goes; in a realm, the command is refused when a realm below holds such a name.
+On the host, each word of the root that the command does not give goes too.
 Without `--exact`, nothing takes a service name away (see "A change of a realm").
 `realm show` gives each service name, its protocol or `-` when it states none, and the maker's own service name that it leads to, as `SOURCE`, and marks a service name whose service does not answer.
 For a name that leads to no service of the host, `SOURCE` says `daemon NAME`, `REALM/NAME` or `nothing serves it now`, and the protocol is the one that the server states.
@@ -63,6 +64,41 @@ What a service name of the host leads to is decided at each call: a server when 
 The realm's record holds each service name with the maker's service name on the right, and a restart of the Linker restores it from there.
 The Linker's line "call" keeps the name that the task asked for in `service`, and adds `host_service`, the service of the host that served it, or the name that the root binds and that the call reached.
 
+## The words of the root
+
+The root holds words that lead to images, networks and devices of the host, and a realm directly below the root takes them, as a realm further down takes the words of the realm above it.
+The operator gives them on the host, with `realm bind` and no realm named:
+
+```
+bin/sealab realm bind --image base=localhost/sealab-base:dev --network inet=pasta:--map-guest-addr,none \
+    --device gpu=nvidia.com/gpu=0
+bin/sealab realm show
+```
+
+`docs/reference/install.md`, "The words of the images", gives the root the images that it builds, and the examples of each document take those words.
+`realm show` with no realm named prints the root on the host: each word with its source, each service name, and the volumes that the host offers.
+A name that the root binds has the source `REALM/NAME`, and a name of the host itself has `-`.
+
+- The sources are those of "A realm's images", "A realm's networks" and "A realm's devices".
+- The root holds at most 16 words of each kind.
+- A realm directly below the root takes no source of the host: `realm new team --image work=localhost/sealab-work:dev` is refused, and the message gives the command that the operator runs first.
+- A word is added at any time.
+- A word gets a new source with the same command, and each realm that holds the word has the new source.
+  The command is refused while a task runs, or a daemon is not stopped, in a realm at any depth that holds what the word leads to through it, and the message names one.
+- `--exact` with no realm named acts on all that the root holds: each name and each word that the command does not give goes.
+  So `realm bind --exact --bind NAME=REALM/NAME2` also takes every word.
+  The command is refused, and nothing changes, when a realm holds a word that it does not give.
+
+A realm from before the root held words keeps its sources of the host, and works as before.
+To move it to the words of the root, give the root the words, and then give the realm each word:
+
+```
+bin/sealab realm bind team --image base=base
+```
+
+When the word leads to the same source as before, the command changes nothing for a task, and it is taken while tasks and daemons run.
+A Linker from before the root held words holds each realm that takes a word of the root, with its record.
+
 ## A realm's images
 
 An image is no service, and a word and a service name may be spelled alike.
@@ -71,8 +107,8 @@ A maker gives them with `--image WORD[=SOURCE]`, at `realm new` and at `realm bi
 ```
 bin/sealab realm new dev \
     --bind anthropic=main.anthropic --bind sealab.task --bind sealab.realm \
-    --image claude=localhost/sealab-claude:dev
-bin/sealab realm bind dev --image base=localhost/sealab-base:dev
+    --image claude
+bin/sealab realm bind dev --image base
 ```
 
 `--image WORD` is short for `--image WORD=WORD`.
@@ -85,12 +121,12 @@ A realm has at most 16 images.
 
 `SOURCE` is one of two:
 
-- A full name, for a realm directly below the root, such as `localhost/sealab-claude:dev`.
-  The Linker checks the form of the name at `New` and `Bind`.
+- A full name, for the root, such as `localhost/sealab-claude:dev` (see "The words of the root").
+  The Linker checks the form of the name at the `Bind`.
   A full name has the form `host[:port]/path[:tag][@sha256:DIGEST]`, where the host is `localhost` or holds a dot, so `alpine:latest` gets `invalid_argument`.
   The host pulls no image at a start: the operator loads or pulls each image first, as with `podman pull`.
   If the image is missing when podman starts the task, the task fails and `Wait` reports its status.
-- A word held by its immediate parent, for a realm below another, whether the host or a task makes it.
+- A word held by its immediate parent, for a realm, whether the host or a task makes it. The immediate parent of a realm directly below the root is the root.
   A task of `dev` makes `realm new build --image agent=claude`, and from the host it is `realm new dev/build --image agent=claude`.
   A full name there is refused with `invalid_argument`, and a word that the parent lacks with `not_found`.
 
@@ -99,7 +135,7 @@ A task already running in the realm can use a new word on its next Run or Spawn.
 The caller still chooses the image on every Run and Spawn.
 Without `--exact`, it takes no image away.
 `realm bind` needs at least one option (see "A change of a realm").
-The same word from the same source changes nothing, and a source that differs as a string is another source, even if it is the full name that `show` prints.
+The same word from the same source changes nothing, and a word that leads to the same full name by another source is taken while tasks run.
 A source of the wrong form returns `invalid_argument`, and a word missing from the immediate parent returns `not_found`.
 
 `sealab realm show` prints the realm's images in a table of their own, with the columns `IMAGE` and `SOURCE`, also inside a realm, where `SOURCE` is the full name that the word leads to.
@@ -115,13 +151,13 @@ A realm has networks by words, as it has images, and a task of it has no network
 A maker gives them with `--network WORD[=SOURCE]`, at `realm new` and at `realm bind`, in the member `networks`:
 
 ```
-bin/sealab realm new dev --image base=localhost/sealab-base:dev \
-    --network inet=pasta:--map-guest-addr,none
+bin/sealab realm bind --network inet=pasta:--map-guest-addr,none
+bin/sealab realm new dev --image base --network inet
 bin/sealab task run --realm dev --network inet base -- python3 -c 'import socket; print(socket.gethostbyname("example.com"))'
 ```
 
-`--network WORD` is short for `--network WORD=WORD`, which serves a realm below another: its source is a word of the realm above.
-For a realm directly below the host, the source is one of these:
+`--network WORD` is short for `--network WORD=WORD`: the source is a word of the realm above, or of the root.
+For the root, the source is one of these:
 
 - `pasta` gives each task a network of its own.
   It takes options after a colon, joined by commas: `--map-guest-addr,none`, `--no-map-gw`, `-4` and `-T,PORT`.
@@ -150,13 +186,14 @@ A realm has devices by words, as it has networks, and a task of it has a device 
 A maker gives them with `--device WORD[=SOURCE]`, at `realm new` and at `realm bind`, in the member `devices`:
 
 ```
-bin/sealab realm new dev --image base=localhost/sealab-base:dev --device gpu=nvidia.com/gpu=0
+bin/sealab realm bind --device gpu=nvidia.com/gpu=0
+bin/sealab realm new dev --image base --device gpu
 bin/sealab task run --realm dev --device gpu base -- ls /dev
 ```
 
-For a realm directly below the host, the source is a CDI name, `VENDOR/CLASS=NAME`, which needs a CDI specification of the device on the host (`nvidia-ctk cdi generate`).
+For the root, the source is a CDI name, `VENDOR/CLASS=NAME`, which needs a CDI specification of the device on the host (`nvidia-ctk cdi generate`).
 A path such as `/dev/sda` gets `invalid_argument`.
-A realm below another takes a word of the realm above, and `--device WORD` is short for `--device WORD=WORD`.
+A realm takes a word of the realm above, or of the root, and `--device WORD` is short for `--device WORD=WORD`.
 A task takes more than one device with one `--device` for each.
 
 The root of a task with a device is not read-only, because a start with a device fails on a read-only root.
@@ -173,7 +210,7 @@ A maker gives them at `realm new`, with `--env KEY=VALUE` as often as needed, wh
 
 ```
 bin/sealab realm new dev --volume main.gocache:gocache --env GOCACHE=/vol/gocache \
-    --image work=localhost/sealab-work:dev
+    --image work
 ```
 
 A key has the rule of a task's `--env`: letters, digits and `_`, and no digit first.
@@ -208,7 +245,7 @@ A maker gives it at `realm new`, with `--workdir PATH`, which calls `sealab.real
 
 ```
 bin/sealab realm new dev --volume main.src:src --workdir /vol/src/ws \
-    --image base=localhost/sealab-base:dev
+    --image base
 ```
 
 A task of the realm starts in it when it gives no `--workdir`, also a task that a task of the realm runs without `--realm`.
@@ -245,13 +282,14 @@ A working directory is no wall: a task can change to any directory that it can r
 
 ```
 bin/sealab realm bind work-a --cpus 12
-bin/sealab realm bind work-a --exact --bind sealab.task --image base=localhost/sealab-base:dev --cpus 12
+bin/sealab realm bind work-a --exact --bind sealab.task --image base --cpus 12
 ```
 
 Each option sets what it names, and the rest stays.
 `--exact` makes the realm what `realm new` with the same options makes, with its defaults, and what the options do not name goes.
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.
 A call that only adds service names, images, networks and devices that the realm does not hold is taken at any time, and a call that changes nothing is no error.
+So is a call that gives a word another source that leads to the same image, network or device of the host.
 Any other call is refused with `invalid_argument` while a task runs or starts in the realm or in a realm below it, and while a daemon there is not stopped, and the message names one such task or the daemon (see `docs/reference/tasks.md`, "A daemon").
 A realm below follows: the Linker resolves its service names, images, networks, devices and volumes again through the realm above, and refuses a change that leaves one with a service name, an image, a network, a device or a volume that leads nowhere.
 The message names that realm.

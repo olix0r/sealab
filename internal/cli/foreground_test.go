@@ -26,8 +26,9 @@ func runHost(t *testing.T) *testHost {
 	h.runner.plan["localhost/silent:dev"] = memPlan{err: "boom\n", exit: exitCode(3)}
 	h.runner.plan["localhost/late:dev"] = memPlan{out: "partial\n", err: "oops\n", exit: exitCode(3)}
 	h.runner.plan["localhost/loud:dev"] = memPlan{err: strings.Repeat("é", 3000), exit: exitCode(2)}
-	h.must(t, "realm", "new", "daftpunk", "--bind", "sealab.task", "--image", "data=localhost/data:dev",
-		"--image", "silent=localhost/silent:dev", "--image", "late=localhost/late:dev", "--image", "loud=localhost/loud:dev")
+	h.must(t, "realm", "bind", "--image", "data=localhost/data:dev", "--image", "silent=localhost/silent:dev", "--image", "late=localhost/late:dev", "--image", "loud=localhost/loud:dev")
+	h.must(t, "realm", "new", "daftpunk", "--bind", "sealab.task", "--image", "data",
+		"--image", "silent", "--image", "late", "--image", "loud")
 	return h
 }
 
@@ -76,7 +77,8 @@ func TestTaskRunOfATaskThatFailsAfterOutputGivesEachItsStream(t *testing.T) {
 func TestTaskRunGivesTheLogOfATaskThatExitedOnStandardError(t *testing.T) {
 	h := runHost(t)
 	h.runner.plan["localhost/chatty:dev"] = memPlan{out: "result\n", err: "note\n", exit: exitCode(0)}
-	h.must(t, "realm", "new", "other", "--bind", "sealab.task", "--image", "chatty=localhost/chatty:dev")
+	h.must(t, "realm", "bind", "--image", "chatty=localhost/chatty:dev")
+	h.must(t, "realm", "new", "other", "--bind", "sealab.task", "--image", "chatty")
 	code, out, errb := h.sealab("task", "run", "--realm", "other", "chatty")
 	if code != 0 || out != "result\n" || errb != "note\n" {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errb)
@@ -88,7 +90,8 @@ func TestTaskRunGivesTheLogOfATaskThatExitedOnStandardError(t *testing.T) {
 func TestTaskRunSendsStandardInputToTheTask(t *testing.T) {
 	h := runHost(t)
 	h.runner.plan["localhost/echo:dev"] = memPlan{echo: true, exit: exitCode(0)}
-	h.must(t, "realm", "new", "echoes", "--bind", "sealab.task", "--image", "echo=localhost/echo:dev")
+	h.must(t, "realm", "bind", "--image", "echo=localhost/echo:dev")
+	h.must(t, "realm", "new", "echoes", "--bind", "sealab.task", "--image", "echo")
 	var out, errb syncBuffer
 	code := Run([]string{"task", "run", "--realm", "echoes", "echo"}, strings.NewReader("from stdin\n"), &out, &errb, at(h.root))
 	if code != 0 || out.String() != "from stdin\n" || errb.String() != "" {

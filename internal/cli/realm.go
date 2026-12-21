@@ -65,8 +65,8 @@ type realmOut struct {
 	CPUUsec      *uint64           `json:"cpu_usec,omitempty"`
 }
 
-// imageOut is an image of a realm: its word, and the full name that the word
-// leads to.
+// imageOut is an image of a realm or of the root: its word, and the full name
+// that the word leads to.
 type imageOut struct {
 	Image  string `json:"image"`
 	Source string `json:"source"`
@@ -380,13 +380,19 @@ func sortedKeys(m map[string]string) []string {
 }
 
 // printRealm prints a realm: its name, its limits, each name that it holds,
-// its images, its networks, its devices and, for a realm that Show gave, its tasks. own says that it is the realm
-// that the caller is in. down marks the names whose service does not answer.
+// its images, its networks, its devices and, for a realm that Show gave, its
+// tasks. own says that it is the realm that the caller is in: for the host, which
+// has no task, that is the root, which has no limits. down marks the names whose
+// service does not answer.
 func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error {
 	var b strings.Builder
-	if own {
+	root := own && r.Task == ""
+	switch {
+	case root:
+		b.WriteString("realm   the root\n")
+	case own:
 		fmt.Fprintf(&b, "realm   %s\n", dash(r.Name))
-	} else {
+	default:
 		fmt.Fprintf(&b, "realm   %s\n", r.Name)
 	}
 	if r.ID != "" {
@@ -405,7 +411,9 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error 
 	if r.CPUMax > 0 {
 		cores = cpus(r.CPUMax)
 	}
-	fmt.Fprintf(&b, "limits  memory %s, processes %s, cpus %s\n", memory, processes, cores)
+	if !root {
+		fmt.Fprintf(&b, "limits  memory %s, processes %s, cpus %s\n", memory, processes, cores)
+	}
 	if line := usageLine(r.MemoryBytes, r.CPUUsec); line != "" {
 		fmt.Fprintf(&b, "usage   %s\n", line)
 	}
@@ -426,8 +434,8 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error 
 	}
 	b.WriteString("\n")
 	header := []string{"SERVICE", "PROTOCOL"}
-	// The host has no task. It reads here what the root binds.
-	sourced := !own || r.Task == ""
+	// The host reads here what the root binds.
+	sourced := !own || root
 	if sourced {
 		header = append(header, "SOURCE")
 	}
@@ -470,13 +478,18 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error 
 	}
 	if len(r.Volumes) > 0 {
 		header := []string{"VOLUME", "PATH", "MODE"}
-		if !own {
+		if root {
+			header = []string{"VOLUME"}
+		} else if !own {
 			header = append(header, "SOURCE")
 		}
 		var rows [][]string
 		for _, v := range r.Volumes {
 			row := []string{v.Name, v.Path, v.Mode}
-			if !own {
+			if root {
+				// The host offers the source, and no task has it at a path.
+				row = []string{v.Source}
+			} else if !own {
 				row = append(row, v.Source)
 			}
 			rows = append(rows, row)
@@ -663,20 +676,29 @@ func realmShow(c *client, a *args) error {
 // showOwn shows the realm that the caller is in, from GET /, which needs
 // neither of the system's services. With --json it prints the object of
 // sealab.realm/Show with no realm, and the command adds `server`, true, to the
-// entry of each name that a task serves; Show does not give it.
+// entry of each name that a task serves; Show does not give it. On the host it
+// shows the root, as Show gives it: GET / does not say what a name of the root
+// leads to.
 func (c *client) showOwn() error {
 	r, err := c.here()
 	if err != nil {
 		return err
 	}
-	if r.Realm == nil {
-		return usagef("on the host, \"sealab realm show\" needs NAME")
-	}
-	out := realmOut{Name: r.Realm.Name, Task: r.Realm.Task, MemoryMax: r.Realm.MemoryMax, ProcessesMax: r.Realm.ProcessesMax, CPUMax: r.Realm.CPUMax, Services: []nameOut{}, Images: r.Images, Networks: r.Networks, Devices: r.Devices, Volumes: r.Volumes, Owned: r.Realm.Owned}
 	down := map[string]bool{}
 	for _, s := range r.Services {
-		out.Services = append(out.Services, nameOut{Name: s.Service, Protocol: s.Protocol, Server: s.Server})
 		down[s.Service] = s.Error != nil
+	}
+	if r.Realm == nil {
+		var out realmOut
+		answer, err := c.call(realmService, "Show", struct{}{}, &out)
+		if err != nil {
+			return err
+		}
+		return c.print(answer, func(w io.Writer) error { return printRealm(w, &out, true, down) })
+	}
+	out := realmOut{Name: r.Realm.Name, Task: r.Realm.Task, MemoryMax: r.Realm.MemoryMax, ProcessesMax: r.Realm.ProcessesMax, CPUMax: r.Realm.CPUMax, Services: []nameOut{}, Images: r.Images, Networks: r.Networks, Devices: r.Devices, Volumes: r.Volumes, Owned: r.Realm.Owned}
+	for _, s := range r.Services {
+		out.Services = append(out.Services, nameOut{Name: s.Service, Protocol: s.Protocol, Server: s.Server})
 	}
 	if c.json {
 		b, _ := json.Marshal(out)

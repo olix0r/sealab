@@ -156,26 +156,27 @@ Each part is 1 to 63 lower-case ASCII letters, digits or hyphens, and starts wit
 A realm holds service names that its maker bound, that its daemons serve, and that a task bound inward from a realm directly below.
 With `+"`sealab.realm`"+`, a task adds the last kind with `+"`sealab realm bind --bind SERVICE=REALM/SERVED`"+`.
 `+"`sealab.task`"+`, `+"`sealab.realm`"+`, `+"`sealab.volume`"+`, `+"`sealab.telemetry`"+` and `+"`sealab.telemetry.read`"+` bind only under their own names, `+"`sealab.volume`"+` only with `+"`sealab.realm`"+`, and no other name that starts with `+"`sealab`"+` binds.
-`+"`sealab volume new SOURCE`"+` makes one, which no task of the realm mounts; `+"`--volume SOURCE:NAME`"+` lends it to a realm below, whose tasks have it at `+"`/vol/NAME`"+`.
+`+"`sealab volume new SOURCE`"+` makes one, which no task mounts; `+"`--volume SOURCE:NAME`"+` lends it to a realm below, whose tasks have it at `+"`/vol/NAME`"+`.
 `+"`--volume SOURCE/PATH:NAME`"+` lends the directory `+"`PATH`"+` alone; it must exist; a task of a realm that holds the volume makes it. A task with a link on the path does not start. At most %[2]d parts.
-In `+"`sealab volume list`"+`, `+"`-`"+` under `+"`OWNER`"+` is your own realm.
+In `+"`sealab volume list`"+`, `+"`-`"+` under `+"`OWNER`"+` is your realm.
 `+"`--image WORD=SOURCE`"+`, `+"`--network WORD=SOURCE`"+` and `+"`--device WORD=SOURCE`"+` give a realm below a word of its parent's.
+A top-level realm takes the root's: on the host, `+"`sealab realm bind --image WORD=FULL_NAME`"+` gives one.
 
 - Run in it: `+"`sealab task run --realm helper base -- sh -c 'pwd'`"+`
 - Remove it, with its tasks: `+"`sealab realm remove helper`"+`
 
 For a nested realm, use the volume's name in its parent.
 On the host, `+"`sealab volume list`"+` gives a top-level realm's sources; `+"`volume new --dir DIR`"+` offers DIR.
-`+"`sealab realm bind REALM`"+` adds service names and words at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `+"`--exact`"+` replaces; without REALM, on the host too: `+"`--bind SERVICE=REALM/SERVED`"+`, which adds, or `+"`--exact`"+`.
+`+"`sealab realm bind REALM`"+` adds service names and words, or keeps a word's source, at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `+"`--exact`"+` replaces; without REALM, on the host too: `+"`--bind SERVICE=REALM/SERVED`"+`, which adds, or `+"`--exact`"+`.
 Keep no secret in --env: the record holds it.
 A task's --env and --workdir win; a realm below gets neither.
 The working directory is an absolute path, not below /tmp, /var/tmp, /run or /dev. `+"`sealab task run`"+` refuses one in a volume unless it exists there.
-A top-level realm defaults to 2G memory, 512 processes; a nested realm has no limit unless its maker sets one, and counts against each above.
-Set `+"`--memory`"+`, `+"`--processes`"+` and `+"`--cpus`"+` so runaways leave room above.
+A top-level realm defaults to 2G memory, 512 processes; a nested one has none unless given, and counts against each above.
+Set `+"`--memory`"+`, `+"`--processes`"+` and `+"`--cpus`"+`.
 
 When not every stop has landed, `+"`sealab realm remove helper`"+` prints "realm helper removing": the removal goes on, and the names of the realm are free already.
 A realm that a task makes belongs to the realm REALM of the task, as REALM/NAME, and stays when the task ends.
-A task of a realm that holds sealab.realm acts on each realm its tasks made.
+With sealab.realm, other tasks of REALM act on it too.
 Call `+"`sealab.realm`"+`, `+"`sealab.task`"+` and `+"`sealab.volume`"+` without `+"`--realm`"+`, as in `+"`sealab service call sealab.task/List realm=helper`"+`.
 
 A realm is at most %[1]d levels below the host.

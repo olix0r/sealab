@@ -386,7 +386,7 @@ func (d *nmDriver) run(op *nmOp) {
 	case "new":
 		code, commit := m.planNew(op.realm, op.bind)
 		want = code
-		body := jsonOf(map[string]any{"name": op.realm, "bind": op.bind, "images": map[string]string{"img": nmImageSource(op.realm)}})
+		body := jsonOf(map[string]any{"name": op.realm, "bind": op.bind, "images": map[string]string{"img": "img"}})
 		a := mustCall(d.t, root, "POST", realmSvc+"/New", body)
 		got = d.code(a)
 		if got == "ok" && want == "ok" {
@@ -408,7 +408,7 @@ func (d *nmDriver) run(op *nmOp) {
 		want = code
 		body := map[string]any{"realm": op.realm, "bind": op.bind, "exact": op.kind == "exact"}
 		if op.kind == "exact" {
-			body["images"] = map[string]string{"img": nmImageSource(op.realm)}
+			body["images"] = map[string]string{"img": "img"}
 		}
 		got = d.code(mustCall(d.t, root, "POST", realmSvc+"/Bind", jsonOf(body)))
 		if want == "ok" && got == "ok" {
@@ -441,14 +441,6 @@ func (d *nmDriver) run(op *nmOp) {
 	if want != got {
 		d.failf("%s: the answer is %s %s, the model says %s", op, got, d.last, want)
 	}
-}
-
-// nmImageSource is the source of the word img of a realm.
-func nmImageSource(path string) string {
-	if nmParent(path) == "" {
-		return "localhost/img"
-	}
-	return "img"
 }
 
 // taskOf returns a caller that is a task of r, which it starts when the realm

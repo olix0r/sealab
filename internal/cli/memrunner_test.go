@@ -701,6 +701,7 @@ type testHost struct {
 	handler http.Handler
 }
 
+// newTestHost starts a testHost, whose root holds the image runs.
 func newTestHost(t *testing.T) *testHost {
 	t.Helper()
 	// A short directory: a socket's path is at most 107 bytes.
@@ -734,6 +735,7 @@ func newTestHost(t *testing.T) *testHost {
 	h.handler = l.Root()
 	stop := serveFor(t, h.root, h.handler)
 	t.Cleanup(func() { stop(); l.Close() })
+	h.must(t, "realm", "bind", "--image", "runs=localhost/runs:dev")
 	return h
 }
 
@@ -792,10 +794,12 @@ func (h *testHost) task(t *testing.T, realm string, more ...string) string {
 	return strings.TrimSpace(h.must(t, append([]string{"task", "run", "--detach", "--realm", realm, "runs"}, more...)...))
 }
 
-// image gives the realm the image word, which leads to localhost/WORD:dev.
+// image gives the root the image word, which leads to localhost/WORD:dev, and
+// lends it to the realm.
 func (h *testHost) image(t *testing.T, realm, word string) {
 	t.Helper()
-	h.must(t, "realm", "bind", realm, "--image", word+"=localhost/"+word+":dev")
+	h.must(t, "realm", "bind", "--image", word+"=localhost/"+word+":dev")
+	h.must(t, "realm", "bind", realm, "--image", word)
 }
 
 // followCount is the number of followed calls of Output so far.

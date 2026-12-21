@@ -12,6 +12,7 @@ KEY_FILE=$HOME/.config/sealab/secrets/NAME/key sh demo/demo.sh
 ## What it needs
 
 - The installed Runner and Linker (see `docs/reference/install.md`, "Install"), and the images `localhost/sealab-svc-anthropic:dev`, `localhost/sealab-base:dev` and `localhost/sealab-claude:dev`.
+  The root holds the last two under the words `base` and `claude` (see `docs/reference/install.md`, "The words of the images"), and the demo refuses to start when it does not.
 - `jq`, `curl`, `podman`, `systemctl`, `journalctl`, `timeout` and `sha256sum`, and `go` to build the stand-in for the provider.
 - `HOME` must be a path of letters, digits and `. _ / @ + -`, because a unit names the secrets below it.
 - `XDG_RUNTIME_DIR` must be `/run/user/UID`, where the installed units keep their sockets, and the command `ip` must exist unless `STANDIN_ADDR` is set.
@@ -53,7 +54,7 @@ A call by hand, with `sealab service call` or `curl`, sends no header `anthropic
    Each service's directory holds its socket, and `sealab service list` shows both services with the protocol that each states.
    After `systemctl --user stop`, the listing shows `demo.main` as `unavailable`; after `start`, it is back, and the Linker did not restart.
 3. **A realm named `demo`, which holds `anthropic`.**
-   `sealab realm new demo --bind anthropic=demo.team --memory 512M --processes 256 --image base=localhost/sealab-base:dev --image claude=localhost/sealab-claude:dev`.
+   `sealab realm new demo --bind anthropic=demo.team --memory 512M --processes 256 --image base --image claude`.
    The realm is a slice, and the kernel holds its limits: `memory.max`, `memory.swap.max` 0 and `pids.max`.
 4. **Tasks: cheap, with a label, several at once.**
    Two tasks with labels run at once, each with a socket of its own, and the cgroup of each is inside the realm's slice.

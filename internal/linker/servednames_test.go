@@ -185,7 +185,7 @@ func TestAnExactBindKeepsAnInwardNameThatSomethingServesOrHolds(t *testing.T) {
 		cRealm: {"services": map[string]string{"held": "held"}},
 	})
 	root = rootCaller(f.l)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","exact":true,"cpu_max":1000,"images":{"img":"localhost/img"},"bind":["`+serviceA+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","exact":true,"cpu_max":1000,"images":{"img":"img"},"bind":["`+serviceA+`"]}`)
 	got := nameList(showOf(t, root, "a"))
 	for name, want := range map[string]bool{"served": true, "held": true, "nobody": false} {
 		if slices.Contains(got, name) != want {

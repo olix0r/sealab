@@ -16,7 +16,7 @@ It combines six things:
 
 Services, images, networks, devices and volumes are *lent by name*.
 A maker lends only what the realm above has, and chooses the name that the new realm uses.
-At the top, the host lends.
+At the top, the host lends: its services, its volumes, and the words of images, networks and devices that it gave the root.
 
 Limits are *shared*.
 A realm's limit binds all its tasks and all the realms below it together.
@@ -146,15 +146,16 @@ A maker lends them by a call of `sealab.realm/New` or `sealab.realm/Bind`, which
 - The source of a realm is the realm that it is directly below: the host for a realm that the host makes, the realm that the caller is in for a realm that a task makes, and the realm `PARENT` for a realm `PARENT/NAME`.
 - A maker lends only what its source holds, or, for a volume, owns.
   What the source lacks gets `not_found`.
-  The three exceptions are of a realm directly below the root: the source of an image is a full image name, the source of a network or a device is one of the host's, and the Linker looks up none of them ("A realm's images", "A realm's networks", "A realm's devices").
+- The root holds words of images, networks and devices as any realm does, and a realm directly below it takes them.
+  The host gives the root each word with a source of the host, by a `Bind` with no `realm` ("The words of the root").
 - A `Bind` adds what it names, and binds what the realm holds under that name already to the new source.
   Without `exact`, it takes nothing away. With `exact`, the realm holds what the call names alone ("A change of a realm").
 - A realm below follows a change of its source, and gains nothing that a `Bind` adds above: its own maker lends ("A change of a realm").
 - A `Bind` that names no realm is the one bind that a realm's own task makes: it gives the caller's own realm an inward name for a name that a daemon of a realm directly below serves ("A change of a realm").
-  The host makes it for the root.
+  The host makes it for the root, and gives the root its words with it.
 - The realm's record holds each service name, image, network, device and volume as its maker gave it, and a restart of the Linker restores the realm from there.
   For a realm whose source is a realm, a restore resolves each service name, image, network, device and volume again against what the source restored, and a realm for which one fails is held.
-  For a realm whose source is the root, a restore does not ask the host whether it holds a service, an image, a network, a device or a volume ("A realm's services", "A realm's images", "A realm's networks", "A realm's devices", "A realm's volumes").
+  For a realm whose source is the root, a restore resolves each word of an image, a network and a device against the words of the root, and does not ask the host whether it holds a service, an image, a network, a device or a volume ("A realm's services", "The words of the root", "A realm's volumes").
 - A realm whose record names a task as its parent is held: no realm is below a task.
   A realm or a task whose record and the Runner differ on its parent, at a restore or at a later check of the Runner's list, is held.
 - A realm or a task that is held is served no more; the Linker stops no task of it and removes nothing of it in the Runner, its directory and its socket go, its record stays, and it logs `held` with the reason.
@@ -225,9 +226,10 @@ A server that gives no description in time, or one that names another service, g
 No answer, description, span or log line holds the Linker's own form of the name, which holds a realm's id.
 
 The root holds inward names too, beside the services of the host's directory.
-Its record is the file `root-realm.json` in the Linker's state directory, and holds these names alone.
+Its record is the file `root-realm.json` in the Linker's state directory, and holds these names and the words of the root ("The words of the root").
 A start reads it before it serves a task, so a name of the root answers `unavailable`, and never `not_found`, until the restore reaches its server.
-A record of the root that does not parse, or that holds a name or a target that a restore refuses, or an empty target, is held: the root binds no name, the record stays, and a `Bind` of the root answers `internal`.
+A record of the root that does not parse, or that holds a name, a target, a word or a source that a restore refuses, or an empty target, is held: the root binds no name and holds no word, the record stays, and a `Bind` of the root answers `internal`.
+A realm that takes a word of the root is then held too, with its record.
 
 - The root lends such a name as it lends the name of a service of the host, and the record of the realm that takes it is the same.
 - The Linker decides at each call whether a service name of the host is one that the root binds.
@@ -247,6 +249,28 @@ Each entry has the member `name`, the service name that the realm uses.
 In an answer about a realm that the caller made, it has the member `to`, the caller's service name that `name` leads to, when `name` leads to a service of the host.
 In each answer but `List`, it has the member `protocol` when the service states one that the Linker can read now.
 
+## The words of the root
+
+The root holds words of images, networks and devices, each with a source of the host: the full name of an image, a network of the host or a CDI name.
+The host gives them in the members `images`, `networks` and `devices` of a `Bind` with no `realm`, and a realm directly below the root takes them by word, as any realm takes the words of the realm above.
+
+- The rules of a word and the bound of 16 words of a kind hold for the root.
+- `New` and `Bind` of a realm directly below the root refuse with `invalid_argument` a source that is no word, such as a full image name, and with `not_found` a word that the root does not hold.
+  The message gives the command that the operator runs on the host first.
+- A word of the root is added at any time.
+- A `Bind` that gives a word another source changes what each realm that holds the word has, at any depth, and each task that starts after it has the new source.
+  It is refused with `invalid_argument` when a task runs or starts, or a daemon is not stopped, in a realm that holds what the word leads to through this word.
+  The message names one such task or daemon and its realm. A task of another realm does not hinder the call.
+- With `exact`, each word of the root that the call does not give goes, of every kind, and so does each inward name that it does not give.
+  A call that would take a word that a realm holds is refused with `invalid_argument`, the message names the realm, and nothing changes.
+- A `Bind` of the root is taken whole or not at all.
+- A record of a realm directly below the root from before the root held words names the sources of the host itself.
+  It restores as it is, and a `Bind` that does not give such a word leaves its source.
+  `sealab realm bind REALM --image WORD=WORD2` moves the word to the word WORD2 of the root. When both lead to the same source, the call is taken while tasks run ("A change of a realm").
+- The realm's record holds a word of the root as `@root:WORD`, because the name of a podman network has the form of a word.
+- A task learns the source that its realm's word leads to, as `Show` and `GET /` give it, and not the word of the root.
+  The host reads the words of the root in `Show` with no `realm` and in `GET /`.
+
 ## A realm's images
 
 A maker lends a realm's images in the member `images` of `sealab.realm/New` and of `sealab.realm/Bind`, an object from each word to its source, and no service name decides whether a thing is an image.
@@ -255,15 +279,15 @@ A word and a service name may be spelled alike.
 - A word has the form of one segment of a realm's name ("A realm's name"): a lower-case letter, then lower-case letters, digits or `-`, at most 63 bytes.
   A word is therefore never a full image name, which holds `/`.
   A word that breaks the form gets `invalid_argument`.
-- A realm directly below the root takes a full image name as its source, in the form `host[:port]/path[:tag][@sha256:digest]`, whose host and path are lower-case, and whose host is `localhost` or has a dot; a source that is no full name gets `invalid_argument`.
-  The Linker checks the form of the full image name at `New` and `Bind`, and does not ask whether the host holds the image.
+- The root takes a full image name as its source, in the form `host[:port]/path[:tag][@sha256:digest]`, whose host and path are lower-case, and whose host is `localhost` or has a dot; a source that is no full name gets `invalid_argument` ("The words of the root").
+  The Linker checks the form of the full image name at the `Bind`, and does not ask whether the host holds the image.
   If the image is missing when podman starts the task, the task fails and `Wait` reports its status.
-- A realm below another takes a word held by its immediate parent, whether the host or a task makes it.
-  A full image name there gets `invalid_argument`, and the message says that a realm below takes an image by the word of the realm above.
-  A word that the parent does not hold gets `not_found`, with the message "the source holds no image SOURCE", where SOURCE is the word of the realm above.
+- A realm takes a word held by its immediate parent, whether the host or a task makes it. The immediate parent of a realm directly below the root is the root.
+  A full image name there gets `invalid_argument`, and below another realm the message says that a realm below takes an image by the word of the realm above.
+  A word that the parent does not hold gets `not_found`, with the message "the source holds no image SOURCE", where SOURCE is the word of the realm above, or for the root with the command that gives it.
 - A realm has at most 16 images, at `New` and over the merged set at a `Bind`.
   A call over the bound gets `invalid_argument`.
-- The same word from the same source changes nothing. A source that differs as a string is another source, even if it leads to the same full name.
+- The same word from the same source changes nothing. A word that leads through another source to the same full name is no change for a task ("A change of a realm").
   `Bind` gets `invalid_argument` if a member is malformed, if the call gives no member and no `exact`, or if the merged result exceeds the limits of `New`.
   A task already running in the realm can use a new word on its next Run or Spawn.
   The caller still chooses the image on every Run and Spawn.
@@ -281,8 +305,8 @@ A word and a service name may be spelled alike.
   A record from an earlier Linker can lack the word.
   `Show`, `List` and `Wait` include `word` when the task's record holds it and omit it otherwise.
 - `GET /` gives the realm's images in its member `images` ("Requests").
-  `sealab.realm/Show` of a realm that the caller made gives them in the same member, and `Show` with no realm gives a task its own realm's images.
-- The realm's record holds each image as its maker gave it, in the member `images`: a full name, or a word of the realm above.
+  `sealab.realm/Show` of a realm that the caller made gives them in the same member, and `Show` with no realm gives a task its own realm's images, and the host those of the root.
+- The realm's record holds each image as its maker gave it, in the member `images`: a word of the realm above, or of the root as `@root:WORD`.
   A record of an earlier Linker has no images, and it restores with none.
 
 ## A realm's networks
@@ -290,12 +314,12 @@ A word and a service name may be spelled alike.
 A maker lends a realm's networks in the member `networks` of `sealab.realm/New` and of `sealab.realm/Bind`, an object from each word to its source.
 A word has the form of an image's word, and the rules on a missing word, on the same word from another source and on the bound of 16 are those of "A realm's images".
 
-- A realm directly below the root takes a source of the host: `pasta`, `pasta:` with options joined by commas, or the name of a podman network of the host.
+- The root takes a source of the host: `pasta`, `pasta:` with options joined by commas, or the name of a podman network of the host.
   The options are `--map-guest-addr,none`, `--no-map-gw`, `-4` and `-T,PORT`, where PORT is a number.
   Another source gets `invalid_argument`: `host`, `container:`, `ns:`, `none`, `private`, `slirp4netns`, `bridge` and each other mode of podman, and any other option of pasta.
   The Runner checks the source again at each start.
   The Linker does not ask whether the host has the podman network. If it is missing when podman starts the task, the task fails.
-- A realm below another takes a word held by its immediate parent, and holds no network that its maker does not lend.
+- A realm takes a word held by its immediate parent, and holds no network that its maker does not lend.
 - `Run`, `Spawn` and `NewDaemon` take one word as the member `network`.
   A word that the realm lacks gets `not_found`, and the message lists the realm's networks.
   A task whose start gives no word has no network, whatever its realm holds.
@@ -325,7 +349,7 @@ A word has the form of an image's word, and the rules on a missing word, on the 
 A maker lends a realm's devices in the member `devices` of `sealab.realm/New` and of `sealab.realm/Bind`, an object from each word to its source.
 The rules of a word, of a missing word, of a realm below and of the bound of 16 are those of "A realm's networks".
 
-- A realm directly below the root takes the CDI name of a device of the host as its source: `VENDOR/CLASS=NAME`, such as `nvidia.com/gpu=0`.
+- The root takes the CDI name of a device of the host as its source: `VENDOR/CLASS=NAME`, such as `nvidia.com/gpu=0`.
   Another source gets `invalid_argument`, and so does a path such as `/dev/sda`.
   The Runner checks the source again at each start.
   The Linker does not ask whether the host has the device. If its CDI specification is missing when podman starts the task, the task fails.
@@ -456,6 +480,7 @@ It takes the members of `New` that say what a realm holds and how its tasks run:
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.
 
 - A call whose result differs from the realm only in added service names and added words of images, networks and devices is taken at any time, and reaches a running task as before.
+  So is a call that gives a word another source that leads to the same image, network or device of the host: it changes nothing for the realm, for a realm below it or for a task.
   A call that changes nothing is no error.
 - Any other call is refused with `invalid_argument` when a task runs or starts in the realm or in a realm below it, and when a daemon there is not stopped.
   A task runs when it has not ended, or when it has ended in the Linker and the Runner's stop has not landed. A task starts while its `Run` or `Spawn` is in flight.
@@ -466,7 +491,7 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   The record of a realm below holds the service names, the words of images, networks and devices and the volume names of its source, and is not written.
   A realm below that New is making follows as a realm that has entered does.
   A New whose realm above changed after New read it, and before the new realm began, is refused with `unavailable`, and makes nothing.
-- A `Bind` with no `realm` acts on the caller's own realm, or on the host on the root, and takes only `bind` and `exact`.
+- A `Bind` with no `realm` acts on the caller's own realm, or on the host on the root, and takes only `bind` and `exact`, and on the host `images`, `networks` and `devices` too ("The words of the root").
   A call from a task that does not hold `sealab.realm` answers `not_found`.
   A call that gives another member answers `invalid_argument`, and the message names the member.
 - Each name of such a `Bind` has the form `NAME=REALM/NAME2`.
@@ -480,6 +505,7 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   The names count toward the 67 of the realm, and a call that passes them answers `invalid_argument`.
   The root counts the services of the host's directory and the system's three with them, and a `Bind` of the root that cannot list the directory answers `unavailable`, and nothing changes.
 - With `exact`, such a `Bind` gives the realm the inward names of the call alone, and takes away no name of another kind.
+  On the host it gives the root the words of the call alone too, so a call that gives only `bind` and `exact` takes each word away, and is refused while a realm holds one.
   A name that the call gives as the realm holds it stays, whether or not a daemon serves its target now, and one that it gives with another target is bound to that target, which is checked as for a new name.
   An inward name with the empty target stays.
   In a realm, a call that would take away a name that a realm directly below holds answers `invalid_argument`, and nothing changes.
@@ -829,6 +855,7 @@ Such a name is a service name of the realm, which a call reaches by the socket o
 - Every endpoint of `sealab.task` needs the caller to hold `sealab.task`, and every endpoint of `sealab.realm` needs the caller to hold `sealab.realm`. A call of a service that the caller does not hold answers `not_found`, as for any service name that the caller does not hold.
 - A task asks about itself in `GET /`, whatever it holds: the member `realm` of the answer gives the name of the realm that it is in, from the host down, its own id, the limits that bind it and the names of the volumes that its realm owns.
   Show with no realm gives a task its realm name, task id, effective limits, service names, volumes, the names of the volumes that its realm owns, images, networks and devices.
+  On the host, Show with no realm gives the root: its service names, its words of images, networks and devices with their sources, and the volumes that the host offers. `sealab realm show` with no NAME prints it.
 - The host holds the three services.
   A realm holds `sealab.volume` only with `sealab.realm`: rule 3 of "A realm's services" refuses it alone at `New` and at `Bind`, and a call of it from a task of a realm that lacks it answers `not_found`, as for any service name that the caller does not hold.
 - `sealab.volume/New` makes a volume under the volume name, and answers as `Show` does.
@@ -900,9 +927,9 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
   One `sealab-proxy` may name all three.
   The commands of `sealab` call the system's services by their fixed service names.
   An entry with an `error` has no protocol.
-- `images`: the realm's images, sorted by word, each with `image`, the realm's word, and `source`, the full name that it leads to; absent when it has none, and on the host's socket ("A realm's images").
-- `networks`: the realm's networks, sorted by word, each with `network`, the realm's word, and `source`, the host's source that it leads to; absent when it has none, and on the host's socket ("A realm's networks").
-- `devices`: the realm's devices, sorted by word, each with `device`, the realm's word, and `source`, the CDI name that it leads to; absent when it has none, and on the host's socket ("A realm's devices").
+- `images`: the realm's images, sorted by word, each with `image`, the realm's word, and `source`, the full name that it leads to; absent when it has none. On the host's socket, the images of the root ("The words of the root").
+- `networks`: the realm's networks, sorted by word, each with `network`, the realm's word, and `source`, the host's source that it leads to; absent when it has none. On the host's socket, the networks of the root ("The words of the root").
+- `devices`: the realm's devices, sorted by word, each with `device`, the realm's word, and `source`, the CDI name that it leads to; absent when it has none. On the host's socket, the devices of the root ("The words of the root").
 - `volumes`: the realm's volumes, sorted by name, each with `name`, `path` (`/vol/NAME`), `mode` (`rw` or `ro`); absent when it has none. On the host's socket, each `source` that the host offers ("A realm's volumes").
 
 `GET /<service>` of a service name that the realm holds gets the same entry that `GET /` gives that service name, from the same check.

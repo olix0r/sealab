@@ -124,15 +124,16 @@ Between the two steps, a call of the name answers `unavailable`.
 To move it back, start the program again and take the name from the root.
 While the root binds a name, a service of the directory with that name is not reached, and the Linker logs once "a service of the host has a name that the root binds, and nothing reaches it while the root binds the name".
 
-`sealab realm bind --exact` with no realm named gives the root the names of its options alone, so to take one name away, give the others:
+`sealab realm bind --exact` with no realm named gives the root the names and the words of its options alone, so to take one name away, give the other names and each word of an image, a network and a device (see `docs/reference/realms.md`, "The words of the root"):
 
 ```
-bin/sealab service call sealab.realm/Show '{}'
-bin/sealab realm bind --exact --bind other.name=atrt/other
-bin/sealab realm bind --exact
+bin/sealab realm show
+bin/sealab realm bind --exact --bind other.name=atrt/other --image base=localhost/sealab-base:dev
+bin/sealab realm bind --exact --image base=localhost/sealab-base:dev
 ```
 
-The first command gives each name that the root binds, with its `source`, and the last takes all of them away.
+The first command gives each name and each word of the root, with its source, and the last takes all of the names away.
+Each command is refused when a realm holds a word that it does not give.
 
 ### The protocol
 

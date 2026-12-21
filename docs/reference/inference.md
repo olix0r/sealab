@@ -659,7 +659,8 @@ podman build -t localhost/sealab-tinker:dev -f images/tinker/Containerfile .
 A realm that holds the service `tinker` and the image runs a Python program in a task:
 
 ```
-sealab realm new R --bind tinker --image tinker=localhost/sealab-tinker:dev
+sealab realm bind --image tinker=localhost/sealab-tinker:dev
+sealab realm new R --bind tinker --image tinker
 sealab task run --realm R tinker -- python3 - < program.py
 ```
 

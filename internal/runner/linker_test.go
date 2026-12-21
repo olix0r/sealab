@@ -130,11 +130,12 @@ func TestATaskLivesOnceThroughTheLinkerOverTheRunner(t *testing.T) {
 	t.Cleanup(func() { l.Close() })
 	root := newClient(rootSocket)
 
-	// a. The host makes a realm and runs the task in it.
+	// a. The host gives the root the image, makes a realm and runs the task in it.
 	var made struct {
 		ID string `json:"id"`
 	}
-	root.call(t, "a. New of the realm", "/sealab.realm/New", fmt.Sprintf(`{"name":"once","bind":["sealab.realm","sealab.task",%q],"images":{"base":%q}}`, heldService, baseImage), &made)
+	root.call(t, "a. Bind of the root", "/sealab.realm/Bind", fmt.Sprintf(`{"images":{"base":%q}}`, baseImage), &struct{}{})
+	root.call(t, "a. New of the realm", "/sealab.realm/New", fmt.Sprintf(`{"name":"once","bind":["sealab.realm","sealab.task",%q],"images":{"base":"base"}}`, heldService), &made)
 	run, err := json.Marshal(map[string]any{
 		"realm": "once",
 		"image": "base",

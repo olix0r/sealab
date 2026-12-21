@@ -30,7 +30,8 @@ func newTaskHost(t *testing.T) *testHost {
 	h := newTestHost(t)
 	h.runner.plan["localhost/hello:dev"] = memPlan{out: "hello\n", exit: exitCode(0)}
 	h.runner.plan["localhost/fail:dev"] = memPlan{out: "two tests failed\n", exit: exitCode(3)}
-	h.must(t, "realm", "new", "daftpunk", "--bind", "sealab.task", "--image", "runs=localhost/runs:dev", "--image", "hello=localhost/hello:dev", "--image", "fail=localhost/fail:dev")
+	h.must(t, "realm", "bind", "--image", "hello=localhost/hello:dev", "--image", "fail=localhost/fail:dev")
+	h.must(t, "realm", "new", "daftpunk", "--bind", "sealab.task", "--image", "runs", "--image", "hello", "--image", "fail")
 	return h
 }
 
@@ -85,7 +86,8 @@ func TestTaskRunWaitsForTheEnd(t *testing.T) {
 // full name.
 func TestATaskRunByAWordShowsTheWordAndTheFullName(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "dev", "--image", "claude=localhost/sealab-claude:dev")
+	h.must(t, "realm", "bind", "--image", "claude=localhost/sealab-claude:dev")
+	h.must(t, "realm", "new", "dev", "--image", "claude")
 	byWord := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "dev", "claude"))
 	if got := h.runner.starts[0].Image; got != "localhost/sealab-claude:dev" {
 		t.Errorf("the Runner started %q", got)
@@ -102,7 +104,8 @@ func TestATaskRunByAWordShowsTheWordAndTheFullName(t *testing.T) {
 // A full name gets invalid_argument, and the message names the realm's images.
 func TestTaskRunRefusesAFullNameAndNamesTheImages(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "dev", "--image", "hello=localhost/hello:dev")
+	h.must(t, "realm", "bind", "--image", "hello=localhost/hello:dev")
+	h.must(t, "realm", "new", "dev", "--image", "hello")
 	code, out, errb := h.sealab("task", "run", "--detach", "--realm", "dev", "localhost/hello:dev")
 	want := `"localhost/hello:dev" is no word of the realm's images: a task runs an image by the realm's word; its images: hello`
 	if code != 1 || out != "" || !strings.Contains(errb, "invalid_argument:") || !strings.Contains(errb, want) {
@@ -633,7 +636,8 @@ func TestACutOfTheFollowOfStandardErrorSaysSoAndStandardOutputIsWhole(t *testing
 func TestTaskWaitGivesTheWordWithJSON(t *testing.T) {
 	h := newTestHost(t)
 	h.runner.plan["localhost/hello:dev"] = memPlan{out: "hello\n", exit: exitCode(0)}
-	h.must(t, "realm", "new", "dev", "--image", "hello=localhost/hello:dev")
+	h.must(t, "realm", "bind", "--image", "hello=localhost/hello:dev")
+	h.must(t, "realm", "new", "dev", "--image", "hello")
 	decode := func(what, out string) map[string]any {
 		t.Helper()
 		var m map[string]any
@@ -657,7 +661,8 @@ func TestTaskWaitGivesTheWordWithJSON(t *testing.T) {
 // word.
 func TestTaskListPrintsTheWordAndTaskShowTheWordWithTheFullName(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "dev", "--image", "hello=localhost/hello:dev")
+	h.must(t, "realm", "bind", "--image", "hello=localhost/hello:dev")
+	h.must(t, "realm", "new", "dev", "--image", "hello")
 	id := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "dev", "hello"))
 	list := h.must(t, "task", "list")
 	wantLines(t, "task list", list, id+` +- +dev +hello +running +- +[0-9hms.]+ +-`)
@@ -673,7 +678,7 @@ func TestTaskListPrintsTheWordAndTaskShowTheWordWithTheFullName(t *testing.T) {
 // A label that names a task of a realm below is refused with the realm.
 func TestTaskWaitOfALabelInARealmBelowNamesTheRealm(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "dev", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs=localhost/runs:dev")
+	h.must(t, "realm", "new", "dev", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs")
 	id := h.task(t, "dev")
 	if code, out, errb := h.in(id, "realm", "new", "below", "--bind", "sealab.task", "--image", "runs"); code != 0 {
 		t.Fatalf("realm new inside: exit %d, %q %q", code, out, errb)

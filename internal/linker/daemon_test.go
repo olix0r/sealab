@@ -1302,7 +1302,8 @@ func TestShowOfADaemonGivesTheImageThatAStartUsesNow(t *testing.T) {
 	id := d.starts(1)[0]
 	d.call("StopDaemon", "live")
 	d.end(id, runner.StateStopped, nil)
-	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","images":{"img":"localhost/other"}}`)
+	giveRoot(t, d.root, `"images":{"img3":"localhost/other"}`)
+	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","images":{"img":"img3"}}`)
 	if got := d.show("live")["image"]; got != "localhost/other" {
 		t.Fatalf("Show gives the image %v, want localhost/other", got)
 	}
@@ -1322,7 +1323,8 @@ func TestShowOfADaemonWhoseWordIsNotHeldGivesNoImageAndAStartFails(t *testing.T)
 	id := d.starts(1)[0]
 	d.call("StopDaemon", "live")
 	d.end(id, runner.StateStopped, nil)
-	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","exact":true,"images":{"other":"localhost/other"}}`)
+	giveRoot(t, d.root, `"images":{"other":"localhost/other"}`)
+	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","exact":true,"images":{"other":"other"}}`)
 	if got := d.show("live")["image"]; got != "" {
 		t.Fatalf("Show gives the image %v, want none", got)
 	}

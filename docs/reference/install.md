@@ -31,12 +31,14 @@ The directory `~/.config/containers/systemd` is Quadlet's directory for a user w
 This is the whole core, and it runs a task:
 
 ```
-bin/sealab realm new first --image base=localhost/sealab-base:dev
+bin/sealab realm bind --image base=localhost/sealab-base:dev
+bin/sealab realm new first --image base
 bin/sealab task run --realm first base -- echo hello
 bin/sealab realm remove first
 ```
 
-The directory of the host's services is empty, so the root holds `sealab.realm`, `sealab.task` and `sealab.volume` alone.
+The first command gives the root the word `base` for the image, and a realm takes an image by a word of the root (see `docs/reference/realms.md`, "The words of the root").
+The directory of the host's services is empty, so the root holds the services `sealab.realm`, `sealab.task` and `sealab.volume` alone.
 
 ### An agent with a model
 
@@ -57,7 +59,8 @@ bin/sealab host unit anthropic --image localhost/sealab-svc-anthropic:dev \
 systemctl --user daemon-reload
 systemctl --user start sealab-svc-anthropic.service
 
-bin/sealab realm new reef --bind anthropic --image claude=localhost/sealab-claude:dev
+bin/sealab realm bind --image claude=localhost/sealab-claude:dev
+bin/sealab realm new reef --bind anthropic --image claude
 bin/sealab task run --realm reef claude -- 'What can you reach from here?'
 ```
 
@@ -173,6 +176,24 @@ A host built an earlier image of Codex from a build file of its own, and the rea
 A host ran a Codex agent of that build as a task in a realm, through `sealab-proxy` and the OpenAI service with an account login, against the provider's account backend: three calls, each answered 200 (see `docs/reference/inference.md`, "An account login").
 
 Build each image again after the build that it stands on, and after each build of the base image, whose binary it holds.
+
+### The words of the images
+
+A realm takes an image by a word of the root.
+Give the root a word for each image that you built, once:
+
+```
+bin/sealab realm bind --image base=localhost/sealab-base:dev \
+  --image agent=localhost/sealab-agent:dev --image claude=localhost/sealab-claude:dev \
+  --image codex=localhost/sealab-codex:dev --image agy=localhost/sealab-agy:dev \
+  --image work=localhost/sealab-work:dev
+bin/sealab realm show
+```
+
+The second command prints the words of the root with their sources.
+The examples of the other documents take these words, as in `sealab realm new dev --image base`.
+The words stay after a restart and a reboot, and a build of an image under the same name needs no new command.
+`docs/reference/realms.md`, "The words of the root", says how a word gets a new source and how it goes.
 
 `localhost/sealab:dev` holds only the static binary `sealab`.
 `localhost/sealab-svc-anthropic:dev` holds only the static binary `sealab-svc-anthropic`.

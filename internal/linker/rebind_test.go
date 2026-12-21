@@ -116,7 +116,7 @@ func TestAChangeThatLeavesARealmBelowWithNothingToReachIsRefused(t *testing.T) {
 	newNamed(t, root, `{"name":"a","bind":{"n":"`+serviceA+`","m":"test.B"}}`)
 	newNamed(t, root, `{"name":"a/b","bind":["n"]}`)
 	before := showOf(t, root, "a")
-	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","exact":true,"bind":{"m":"test.B"},"images":{"img":"localhost/img"}}`)
+	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","exact":true,"bind":{"m":"test.B"},"images":{"img":"img"}}`)
 	wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
 	if !strings.Contains(messageOf(a), "a/b") {
 		t.Errorf("the refusal %q does not name the realm below", messageOf(a))
@@ -125,7 +125,7 @@ func TestAChangeThatLeavesARealmBelowWithNothingToReachIsRefused(t *testing.T) {
 		t.Fatalf("Show changed:\n%v\n%v", before, after)
 	}
 	// The realm above may drop a name that no realm below holds.
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","exact":true,"bind":{"n":"`+serviceA+`"},"images":{"img":"localhost/img"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","exact":true,"bind":{"n":"`+serviceA+`"},"images":{"img":"img"}}`)
 }
 
 // A limit that Bind changes is set on the realm's slice, and the next task
@@ -236,7 +236,7 @@ func TestABindThatChangesNothingIsNoError(t *testing.T) {
 	spawnIn(t, root, `{"realm":"dev","image":"img"}`)
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"dev"}`), http.StatusBadRequest, service.InvalidArgument)
 	before := showOf(t, root, "dev")
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"dev","bind":["`+serviceA+`"],"cpu_max":1000,"images":{"img":"localhost/img"}}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"dev","bind":["`+serviceA+`"],"cpu_max":1000,"images":{"img":"img"}}`)
 	if after := showOf(t, root, "dev"); !jsonEqual(before, after) {
 		t.Fatalf("Show changed:\n%v\n%v", before, after)
 	}
@@ -321,10 +321,11 @@ func TestAChangeThatLeavesARealmBelowWithAnImageThatLeadsNowhereIsRefused(t *tes
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"a","images":{"img":"localhost/img","other":"localhost/other"}}`)
+	giveRoot(t, root, `"images":{"other":"localhost/other"}`)
+	newNamed(t, root, `{"name":"a","images":{"img":"img","other":"other"}}`)
 	newNamed(t, root, `{"name":"a/b","images":{"o":"other"}}`)
 	before := showOf(t, root, "a")
-	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","exact":true,"images":{"img":"localhost/img"}}`)
+	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","exact":true,"images":{"img":"img"}}`)
 	wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
 	if !strings.Contains(messageOf(a), "a/b") {
 		t.Errorf("the refusal %q does not name the realm below", messageOf(a))
@@ -404,7 +405,7 @@ func TestAChangeIsRefusedWhileATaskStartsAndWhileAStopIsPending(t *testing.T) {
 	waitFor(t, func() bool {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		return l.taskBelow(l.realms[id].parent) == nil
+		return len(l.liveTasksLocked(l.realms[id].parent)) == 0
 	})
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","cpu_max":2500}`)
 }

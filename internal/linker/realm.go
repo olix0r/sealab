@@ -1,7 +1,9 @@
 // Package linker serves realms and their tasks. A realm holds a set of names,
 // each bound to a service; a `Bind` adds names, images, networks and devices at
-// any time, and makes any other change only while no task runs or starts in the
-// realm or below it; a task holds its realm's names,
+// any time, and leads a word to the same source by another way at any time. It
+// makes any other change only while no task runs or starts in the realm or below
+// it. The root holds the words of images, networks and devices of the host that
+// a realm directly below it takes. A task holds its realm's names,
 // and the Linker forwards a request only to a service that one of them
 // reaches. The Linker answers the system's services: sealab.realm,
 // sealab.task and sealab.volume, each to the realm that holds it.
@@ -196,7 +198,7 @@ func (h *heldSet) has(name string) bool {
 
 // holds returns the names that the realm holds now, sorted, and the version of
 // its held set that they are from. Only a realm that holds every name of its
-// table can fail to list them. The host's realm holds nothing by a word.
+// table can fail to list them.
 func (m *Realm) holds() (names []string, h *held, err error) {
 	h = m.held.load()
 	if m.all {

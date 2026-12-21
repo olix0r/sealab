@@ -9,8 +9,9 @@ A task is a program that runs in a realm, in a container with a read-only root, 
 The root of a task with a device is not read-only (see `docs/reference/realms.md`, "A realm's devices").
 
 ```
+bin/sealab realm bind --image podman=quay.io/podman/stable:latest
 bin/sealab realm new team-work --bind anthropic=main.anthropic --bind sealab.task --memory 4G \
-    --image claude=localhost/sealab-claude:dev --image podman=quay.io/podman/stable:latest
+    --image claude --image podman
 bin/sealab task run --realm team-work claude -- 'the task'
 bin/sealab task run --detach --realm team-work --label probe podman -- \
   sh -c 'curl -s --unix-socket /run/sealab/sealab.sock http://sealab/'
@@ -19,6 +20,7 @@ bin/sealab realm remove team-work
 ```
 
 `bin/sealab` is the binary that `docs/reference/install.md`, "Install", builds, and `main.anthropic` is the inference service that `docs/reference/services.md`, "The host's services", adds.
+The first command gives the root the word `podman`, and "The words of the images" of `install.md` gives it `claude` and `base`.
 The examples of "A task's end" use the realm `daftpunk` of `docs/reference/realms.md`, "A realm's services".
 
 Every task runs in a realm that is named.
@@ -106,7 +108,7 @@ In text, `task show` prints `by itself` for `self`.
 It is decided once, and every later answer gives the same, until the Runner loses the task: then the task is `stopped`, for the reason `lost` (see "A reboot").
 
 ```
-bin/sealab realm bind daftpunk --image podman=quay.io/podman/stable:latest --image base=localhost/sealab-base:dev
+bin/sealab realm bind daftpunk --image podman --image base
 id=$(bin/sealab task run --detach --realm daftpunk podman -- sh -c 'echo out; exit 3')
 bin/sealab task wait --for 10m "$id"
 bin/sealab task output "$id"
@@ -339,9 +341,11 @@ A daemon persists with its realm, and a task does not.
   To retire a held realm, the operator stops the Linker, removes the record of the realm and of everything below it by the records, `ID.json` in the state directory, and starts the Linker.
   A start that then holds nothing removes in the Runner each realm that no record names, and the volumes that those realms own.
   A held realm whose slice is gone, as after a reboot, leaves each volume that it owns, `sealab-rvol-ID-NAME` with each `.` of NAME written as `-`, which the operator removes with `podman volume rm`.
-- **The record of the root,** `root-realm.json`, holds the names that the root binds (see `docs/reference/services.md`, "A name that the root binds").
-  One that does not parse or does not pass the checks is held: the root binds no name, a `realm bind` of the root answers `internal`, and every realm restores.
-  To retire it, the operator stops the Linker, removes the file, and starts the Linker.
+- **The record of the root,** `root-realm.json`, holds the names that the root binds (see `docs/reference/services.md`, "A name that the root binds") and its words of images, networks and devices (see `docs/reference/realms.md`, "The words of the root").
+  One that does not parse or does not pass the checks is held: the root binds no name and holds no word, and a `realm bind` of the root answers `internal`.
+  Each realm that takes a word of the root is held then, with what is below it, and every other realm restores.
+  To retire it, the operator stops the Linker, removes the file or writes it right, and starts the Linker.
+  A realm that takes a word restores only from a start at which the root holds the word.
 - **An error of I/O at a start,** as of a record that cannot be read or of a realm directory that cannot be made again, fails the start and removes nothing, and systemd starts the Linker again.
 - **A sync of the state directory that fails** after the write of a record fails no call: the Linker logs "a record is written and the state directory did not sync; a crash of the host can bring back the record before it", with the realm's id, and goes on, and the removal of a record logs "a realm record cannot be removed".
   When the host then loses power before a later sync of the directory, the next start can find the record before it, and acts as that record says: this is a known limit.
@@ -362,7 +366,7 @@ sh demo/ectoslavia.sh
 PAUSE=0 sh demo/ectoslavia.sh
 ```
 
-It needs `jq`, `git`, `podman`, `systemctl`, the images `localhost/sealab-base:dev` and `localhost/sealab-work:dev`, and a bare repository of sealab at `$XDG_STATE_HOME/sealab/repo/sealab.git`, or below `~/.local/state` when `XDG_STATE_HOME` is not set, which the operator makes, as with `git clone --bare CHECKOUT PATH`.
+It needs `jq`, `git`, `podman`, `systemctl`, the images `localhost/sealab-base:dev` and `localhost/sealab-work:dev`, which the root holds under the words `base` and `work`, and a bare repository of sealab at `$XDG_STATE_HOME/sealab/repo/sealab.git`, or below `~/.local/state` when `XDG_STATE_HOME` is not set, which the operator makes, as with `git clone --bare CHECKOUT PATH`.
 `SEALAB` names the `sealab` binary, as for `demo/demo.sh`.
 It leaves no realm, no `.volume` file and no volume, also after a failure or an interrupt, and it then starts the Runner and the Linker if it stopped them.
 

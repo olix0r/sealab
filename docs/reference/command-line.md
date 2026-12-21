@@ -21,7 +21,7 @@ With `--open`, `--json` prints `{"pane":"ID"}`; `sealab top --json` and `sealab 
 
 The host runs the Runner and the Linker, and serves one service of the host, `main.anthropic` (see `docs/reference/install.md`, "Install" and `docs/reference/services.md`, "A service of the host, from start to end").
 The ids differ each time.
-The images are those that `install.md` builds.
+The images are those that `install.md` builds, and the root holds their words (see `install.md`, "The words of the images").
 
 ```
 $ sealab service list
@@ -32,7 +32,7 @@ sealab.task     sealab.olix0r.net/task/v1    Run, Spawn, List, Show, Wait, Outpu
 sealab.volume   sealab.olix0r.net/volume/v1  New, List, Show, Remove
 
 $ sealab realm new daftpunk --bind anthropic=main.anthropic --bind sealab.task \
-    --image base=localhost/sealab-base:dev --image claude=localhost/sealab-claude:dev
+    --image base --image claude
 realm   daftpunk
 id      8azi3trx
 limits  memory 2G, processes 512, cpus -
@@ -69,6 +69,7 @@ realm daftpunk removed
 
 Here the agent ran a task of its own, `yvqc8zyk`, which the list shows below it; what an agent does, and what it prints, depends on its model.
 Inside a realm, the same commands act in the realm that the caller is in, with no `--realm`.
+On the host, `sealab realm show` with no NAME prints the root: its words of images, networks and devices with their sources, its names, and the volumes that the host offers.
 There, `sealab realm show` gives the realm's name, the task's own id, the limits that bind it, its images, its networks, its devices, its volumes, the volumes that it owns, and each name that the realm holds, with its protocol, or `-` when it states none, or `does not answer` when its service does not.
 A task starts in its own `--workdir`, when it has one.
 Without one, a task starts in its realm's working directory, when the realm's maker gave it one with `sealab realm new NAME --workdir PATH` (see `docs/reference/realms.md`, "A realm's working directory"), and otherwise in the image's own.

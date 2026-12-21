@@ -214,29 +214,30 @@ func (m *model) sourceHolds(src *mRealm, name string) bool {
 	return ok
 }
 
+// modelRoot holds the words of the root, each with its full name.
+var modelRoot = map[string]string{"img": "localhost/img", "tool": "localhost/tool"}
+
 // checkImages gives the full name of each word of in below the realm src, or
-// the code of the first source that fails. A realm directly below the host
-// takes full names, and a realm below another takes words of its source. The
-// word of each image has the form of a word, and each source has the form of
-// its realm: a full name at the host, a word below. A source of the wrong form
-// is invalid before any source is looked up.
+// below the root for nil, or the code of the first source that fails. The word
+// of each image and its source have the form of a word. A source of the wrong
+// form is invalid before any source is looked up.
 func checkImages(src *mRealm, in map[string]string) (map[string]string, string) {
 	out := map[string]string{}
 	for _, w := range slices.Sorted(mapsKeys(in)) {
-		s := in[w]
-		if !isWord(w) || src == nil && !isFullName(s) || src != nil && !isWord(s) {
+		if !isWord(w) || !isWord(in[w]) {
 			return nil, codeInvalid
 		}
-		out[w] = s
 	}
+	above := modelRoot
 	if src != nil {
-		for _, w := range slices.Sorted(mapsKeys(in)) {
-			f, ok := src.images[in[w]]
-			if !ok {
-				return nil, codeNotFound
-			}
-			out[w] = f
+		above = src.images
+	}
+	for w, s := range in {
+		f, ok := above[s]
+		if !ok {
+			return nil, codeNotFound
 		}
+		out[w] = f
 	}
 	return out, ""
 }
@@ -345,8 +346,8 @@ func (m *model) bind(c *mTask, ref realmRef, bind, images map[string]string) (*m
 	if code != "" {
 		return nil, code
 	}
-	// A name or a word bound to another source is a change: it waits for
-	// every task of the realm and of each realm below it, and each realm
+	// A name bound to another name, or a word that leads to another full
+	// name, is a change: it waits for every task of the realm and of each realm below it, and each realm
 	// below must still resolve. A call that only adds is taken at any time.
 	changes := false
 	for l, s := range bind {
@@ -355,7 +356,7 @@ func (m *model) bind(c *mTask, ref realmRef, bind, images map[string]string) (*m
 		}
 	}
 	for w, s := range images {
-		if g, ok := r.given[w]; ok && g != s {
+		if g, ok := r.given[w]; ok && g != s && r.images[w] != full[w] {
 			changes = true
 		}
 	}
@@ -799,7 +800,7 @@ func (m *model) showSelf(c *mTask) (rview, string) {
 // root is GET /.
 func (m *model) root(c *mTask) rootview {
 	if c == nil {
-		v := rootview{Services: slices.Sorted(slices.Values(rootHolds))}
+		v := rootview{Services: slices.Sorted(slices.Values(rootHolds)), Images: sortedPairs(modelRoot)}
 		for _, s := range m.volumes {
 			v.Volumes = append(v.Volumes, "source "+s)
 		}

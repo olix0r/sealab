@@ -10,11 +10,12 @@ import (
 )
 
 // wordKind is a kind of thing that a realm holds by a word: a map from each
-// word to its source. The source of a realm directly below the root is the
-// host's, and any other is a word of the realm above.
+// word to its source. The source of the root is the host's, and any other is a
+// word of the realm above. A realm directly below the root can hold a source of
+// the host too, in a record from before the root held words: see resolve.
 type wordKind struct {
 	// a, one and many name the kind in a refusal, as "an image", "image"
-	// and "images".
+	// and "images". one is the flag of "sealab realm bind" too.
 	a, one, many string
 	// max bounds the words of a realm.
 	max int
@@ -37,50 +38,150 @@ var (
 // it leads to. They are no names.
 type heldWords struct{ images, networks, devices map[string]string }
 
-// resolveWords checks the words of the record r of a realm below source, each
-// with the source that its maker gave, and returns each with the source of the
-// host that it leads to. A realm below another gives a word of the realm above,
-// so it learns of no source that the realm above does not hold. The Linker
-// checks the form of the host's source and does not ask whether the host has
-// it: if it is missing when podman starts a task, the task fails and Wait
-// reports its status.
-func resolveWords(source *child, r record) (heldWords, error) {
-	return resolveWordsIn(heldOf(source), r)
+// wordSource returns the held set from which a realm directly below c takes its
+// words: that of c, or that of the root for a nil c. A realm takes its names and
+// its volumes through heldOf, which gives none for the root.
+func (l *Linker) wordSource(c *child) *held {
+	if c == nil {
+		return l.root.held.load()
+	}
+	return c.held.load()
 }
 
-// resolveWordsIn is resolveWords against one version of the source's held set,
-// nil for the root.
-func resolveWordsIn(source *held, r record) (w heldWords, err error) {
-	var above heldWords
-	if source != nil {
-		above = source.heldWords
-	}
-	if w.images, err = imageKind.resolve(source == nil, above.images, r.Images); err == nil {
-		w.networks, err = networkKind.resolve(source == nil, above.networks, r.Networks)
+// extends reports whether w holds each word of old with the same source of the
+// host.
+func (w heldWords) extends(old heldWords) bool {
+	return subsetOf(old.images, w.images) && subsetOf(old.networks, w.networks) && subsetOf(old.devices, w.devices)
+}
+
+// checkOffer checks the words of the root, each with a source of the host. The
+// Linker checks the form of the source and does not ask whether the host has it:
+// if it is missing when podman starts a task, the task fails and Wait reports
+// its status.
+func (w heldWords) checkOffer() error {
+	err := imageKind.checkOffer(w.images)
+	if err == nil {
+		err = networkKind.checkOffer(w.networks)
 	}
 	if err == nil {
-		w.devices, err = deviceKind.resolve(source == nil, above.devices, r.Devices)
+		err = deviceKind.checkOffer(w.devices)
+	}
+	return err
+}
+
+func (k wordKind) checkOffer(in map[string]string) error {
+	if len(in) > k.max {
+		return service.Errorf(service.InvalidArgument, "the root has at most %d %s", k.max, k.many)
+	}
+	for word, from := range in {
+		if err := k.checkWord(word); err != nil {
+			return err
+		}
+		if err := k.checkSource(from); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (k wordKind) checkWord(word string) error {
+	if validNamePart(word) {
+		return nil
+	}
+	return service.Errorf(service.InvalidArgument, "%q is not the word of %s: a lower-case letter, then lower-case letters, digits or \"-\", at most %d bytes", word, k.a, maxNamePart)
+}
+
+// checkSource refuses a source that is none of the host's.
+func (k wordKind) checkSource(from string) error {
+	if k.valid(from) {
+		return nil
+	}
+	return service.Errorf(service.InvalidArgument, "%q is not %s", from, k.form)
+}
+
+// lend returns the words in, which New or Bind gives of a realm directly below
+// the root, as the record of the realm holds them. w are the words of the root.
+func (w heldWords) lend(in heldWords) (out heldWords, err error) {
+	if out.images, err = imageKind.lend(w.images, in.images); err == nil {
+		out.networks, err = networkKind.lend(w.networks, in.networks)
+	}
+	if err == nil {
+		out.devices, err = deviceKind.lend(w.devices, in.devices)
+	}
+	return out, err
+}
+
+// lend returns in with rootToken before each source, which is a word of root.
+//
+// Do not record the bare word: the name of a podman network has the form of a
+// word, and a record from before the root held words has such a name as the
+// source itself.
+func (k wordKind) lend(root, in map[string]string) (map[string]string, error) {
+	out := make(map[string]string, len(in))
+	for word, from := range in {
+		if err := k.checkWord(word); err != nil {
+			return nil, err
+		}
+		if _, ok := root[from]; ok {
+			out[word] = rootToken + from
+			continue
+		}
+		if validNamePart(from) {
+			return nil, service.Errorf(service.NotFound, "the root holds no %s %s: on the host, run `sealab realm bind --%s %s=SOURCE` first", k.one, from, k.one, from)
+		}
+		// The command must not change a word that the root holds.
+		give, source := word, "SOURCE"
+		if _, taken := root[word]; taken {
+			give = "WORD"
+		}
+		if k.valid(from) {
+			source = from
+		}
+		return nil, service.Errorf(service.InvalidArgument, "%.256q is not a word of the root, and a realm directly below the root takes %s by such a word: on the host, run `sealab realm bind --%s %s=%s` first, and then give the source %s", from, k.a, k.one, give, source, give)
+	}
+	return out, nil
+}
+
+// resolveWords checks the words of the record r of a realm, and returns each
+// with the source of the host that it leads to. source is one version of the
+// held set of the realm above, or of the root, and root says that it is the
+// root's. A realm below another gives a word of the realm above, so it learns of
+// no source that the realm above does not hold.
+func resolveWords(source *held, root bool, r record) (w heldWords, err error) {
+	if w.images, err = imageKind.resolve(root, source.images, r.Images); err == nil {
+		w.networks, err = networkKind.resolve(root, source.networks, r.Networks)
+	}
+	if err == nil {
+		w.devices, err = deviceKind.resolve(root, source.devices, r.Devices)
 	}
 	return w, err
 }
 
-// resolve returns each word of in with the source of the host that it leads to:
-// its own source for a realm directly below the root, and else what the word of
-// above that it gives leads to.
+// resolve returns each word of in with the source of the host that the word of
+// above that it gives leads to. With root, above are the words of the root: a
+// source with rootToken is one of them, and any other is a source of the host,
+// from a record from before the root held words. Such a source leads to itself.
 func (k wordKind) resolve(root bool, above, in map[string]string) (map[string]string, error) {
 	if len(in) > k.max {
 		return nil, service.Errorf(service.InvalidArgument, "a realm has at most %d %s", k.max, k.many)
 	}
 	out := make(map[string]string, len(in))
 	for word, from := range in {
-		if !validNamePart(word) {
-			return nil, service.Errorf(service.InvalidArgument, "%q is not the word of %s: a lower-case letter, then lower-case letters, digits or \"-\", at most %d bytes", word, k.a, maxNamePart)
+		if err := k.checkWord(word); err != nil {
+			return nil, err
+		}
+		if root {
+			lent, ok := strings.CutPrefix(from, rootToken)
+			if !ok {
+				if err := k.checkSource(from); err != nil {
+					return nil, err
+				}
+				out[word] = from
+				continue
+			}
+			from = lent
 		}
 		switch {
-		case root && !k.valid(from):
-			return nil, service.Errorf(service.InvalidArgument, "%q is not %s", from, k.form)
-		case root:
-			out[word] = from
 		case !validNamePart(from):
 			return nil, service.Errorf(service.InvalidArgument, "%q is not a word of the realm above: a realm below takes %s by the word of the realm above", from, k.a)
 		default:

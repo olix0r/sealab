@@ -11,8 +11,10 @@ import (
 // daemon show name them, and none of them for a task with none.
 func TestARealmATaskAndADaemonShowTheirDevices(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "team", "--image", "runs=localhost/runs:dev", "--bind", "sealab.realm", "--device", "gpu=nvidia.com/gpu=0")
-	h.must(t, "realm", "bind", "team", "--device", "two=nvidia.com/gpu=1")
+	h.must(t, "realm", "bind", "--device", "gpu=nvidia.com/gpu=0")
+	h.must(t, "realm", "new", "team", "--image", "runs", "--bind", "sealab.realm", "--device", "gpu")
+	h.must(t, "realm", "bind", "--device", "two=nvidia.com/gpu=1")
+	h.must(t, "realm", "bind", "team", "--device", "two")
 	plain := h.task(t, "team")
 	id := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "team", "--device", "two", "--device", "gpu", "runs"))
 	if got, want := h.runner.starts[1].Devices, []string{"nvidia.com/gpu=1", "nvidia.com/gpu=0"}; h.runner.starts[0].Devices != nil || !slices.Equal(got, want) {
@@ -44,11 +46,13 @@ func TestTheHelpsAndTheGuideSayWhatADeviceIs(t *testing.T) {
 	_, realm, _ := run("skill", "realm")
 	for _, c := range []struct{ name, text, want string }{
 		{"realm new", realmNewHelp, "--device WORD[=SOURCE]"},
-		{"realm new", realmNewHelp, "sealab realm new team --device gpu=nvidia.com/gpu=0"},
+		{"realm new", realmNewHelp, "sealab realm new team --network inet --device gpu"},
 		{"realm new", realmNewHelp, "No limit bounds the memory of a device."},
 		{"realm show", realmShowHelp, "images, networks, devices, volumes and environment"},
 		{"realm show", realmShowHelp, "images, its networks, its devices, its volumes"},
 		{"realm bind", realmBindHelp, "--device WORD[=SOURCE]"},
+		{"realm bind", realmBindHelp, "sealab realm bind --device gpu=nvidia.com/gpu=0"},
+		{"realm bind", realmBindHelp, "For the root, SOURCE is a CDI name, VENDOR/CLASS=NAME, and no path"},
 		{"realm bind", realmBindHelp, "A change that adds names, images, networks and devices is taken at any time."},
 		{"task run", taskRunHelp, "  --device WORD "},
 		{"task run", taskRunHelp, "a read-only root unless --device names a device"},

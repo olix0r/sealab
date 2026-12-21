@@ -37,7 +37,8 @@ func TestARealmRunsTheImageOfItsWord(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","images":{"claude":"`+claude+`","base":"localhost/base"}}`)
+	giveRoot(t, root, `"images":{"claude":"`+claude+`","base":"localhost/base"}`)
+	newNamed(t, root, `{"name":"top","images":{"claude":"claude","base":"base"}}`)
 	wantVolumes(t, "the images", showImages(t, root, "top"), []imageEntry{{"base", "localhost/base"}, {"claude", claude}})
 	id := spawnIn(t, root, `{"realm":"top","image":"claude"}`)
 	if got := fr.started()[0].Image; got != claude {
@@ -55,7 +56,8 @@ func TestARealmBelowTakesAnImageByTheWordAbove(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"claude":"`+claude+`"}}`)
+	giveRoot(t, root, `"images":{"claude":"`+claude+`"}`)
+	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"claude":"claude"}}`)
 	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"claude"}`)))
 	newBelow(t, inside, `{"name":"low","images":{"agent":"claude"}}`)
 	spawnIn(t, root, `{"realm":"top/low","image":"agent"}`)
@@ -68,17 +70,18 @@ func TestARealmBelowTakesAnImageByTheWordAbove(t *testing.T) {
 	wantMessage(t, a, "the source holds no image gemini")
 }
 
-// On the host, a source is a full name and a word is a label.
+// A Bind of the root takes a full name as a source, and a word has the form of a
+// label.
 func TestTheHostRefusesAnImageThatIsNoFullNameOrNoWord(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
 	for _, body := range []string{
-		`{"name":"a","images":{"x":"ubuntu:24.04"}}`,
-		`{"name":"a","images":{"x":"x"}}`,
-		`{"name":"a","images":{"Bad":"localhost/x"}}`,
-		`{"name":"a","images":{"a/b":"localhost/x"}}`,
+		`{"images":{"x":"ubuntu:24.04"}}`,
+		`{"images":{"x":"x"}}`,
+		`{"images":{"Bad":"localhost/x"}}`,
+		`{"images":{"a/b":"localhost/x"}}`,
 	} {
-		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", body), http.StatusBadRequest, service.InvalidArgument)
+		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", body), http.StatusBadRequest, service.InvalidArgument)
 	}
 }
 
@@ -90,14 +93,14 @@ func TestARealmHoldsAtMostSomeImages(t *testing.T) {
 	images := func(from, to int) string {
 		var parts []string
 		for i := from; i < to; i++ {
-			parts = append(parts, fmt.Sprintf(`"i%c":"localhost/x"`, 'a'+i))
+			parts = append(parts, fmt.Sprintf(`"i%c":"img"`, 'a'+i))
 		}
 		return `{` + strings.Join(parts, ",") + `}`
 	}
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"big","images":`+images(0, maxImages+1)+`}`), http.StatusBadRequest, service.InvalidArgument)
 	newNamed(t, root, `{"name":"top","images":`+images(0, maxImages-1)+`}`)
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","images":`+images(maxImages-1, maxImages)+`}`)
-	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"top","images":{"more":"localhost/x"}}`)
+	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"top","images":{"more":"img"}}`)
 	wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
 	wantMessage(t, a, fmt.Sprintf("a realm has at most %d images", maxImages))
 }
@@ -112,13 +115,15 @@ func TestABindAddsAnImage(t *testing.T) {
 	task := spawnIn(t, root, `{"realm":"top","image":"img"}`)
 	inside := socketCaller(socketOf(dir, task))
 	wantCodeOf(t, mustCall(t, inside, "POST", taskSvc+"/Spawn", `{"image":"claude"}`), http.StatusNotFound, service.NotFound)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","images":{"claude":"`+claude+`"}}`)
+	giveRoot(t, root, `"images":{"claude":"`+claude+`"}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","images":{"claude":"claude"}}`)
 	spawnIn(t, inside, `{"image":"claude"}`)
 	if got := fr.started()[1].Image; got != claude {
 		t.Fatalf("the Runner started %q, want %q", got, claude)
 	}
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"top","images":{"claude":"localhost/other"}}`), http.StatusBadRequest, service.InvalidArgument)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","images":{"claude":"`+claude+`"}}`)
+	giveRoot(t, root, `"images":{"claude2":"localhost/other"}`)
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"top","images":{"claude":"claude2"}}`), http.StatusBadRequest, service.InvalidArgument)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","images":{"claude":"claude"}}`)
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"top"}`), http.StatusBadRequest, service.InvalidArgument)
 }
 
@@ -126,7 +131,8 @@ func TestABindAddsAnImage(t *testing.T) {
 func TestAWordAndANameMayBeSpelledAlike(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","bind":{"anthropic":"`+serviceA+`"},"images":{"anthropic":"localhost/x"}}`)
+	giveRoot(t, root, `"images":{"anthropic":"localhost/x"}`)
+	newNamed(t, root, `{"name":"top","bind":{"anthropic":"`+serviceA+`"},"images":{"anthropic":"anthropic"}}`)
 	if got := showImages(t, root, "top"); len(got) != 1 {
 		t.Fatalf("images %v", got)
 	}
@@ -137,7 +143,8 @@ func TestASpawnOfAMissingWordNamesTheImages(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","images":{"b":"localhost/b","a":"localhost/a"}}`)
+	giveRoot(t, root, `"images":{"b":"localhost/b","a":"localhost/a"}`)
+	newNamed(t, root, `{"name":"top","images":{"b":"b","a":"a"}}`)
 	callOK(t, root, realmSvc+"/New", `{"name":"bare"}`)
 	a := mustCall(t, root, "POST", taskSvc+"/Spawn", `{"realm":"top","image":"c"}`)
 	wantCodeOf(t, a, http.StatusNotFound, service.NotFound)
@@ -159,7 +166,8 @@ func TestASpawnOfAFullNameIsRefusedAndNamesTheImages(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"a":"localhost/a","b":"localhost/b"}}`)
+	giveRoot(t, root, `"images":{"a":"localhost/a","b":"localhost/b"}`)
+	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"a":"a","b":"b"}}`)
 	callOK(t, root, realmSvc+"/New", `{"name":"bare"}`)
 	refuse := func(c caller, body, list string) {
 		t.Helper()
@@ -187,7 +195,7 @@ func TestASpawnOfALongNameIsRefusedWithTheWholeList(t *testing.T) {
 	images := map[string]string{}
 	for i := range words {
 		words[i] = fmt.Sprintf("w%02d", i) + strings.Repeat("x", maxNamePart-3)
-		images[words[i]] = "localhost/" + words[i]
+		images[words[i]] = "img"
 	}
 	body, _ := json.Marshal(map[string]any{"name": "top", "images": images})
 	newNamed(t, root, string(body))
@@ -216,11 +224,13 @@ func TestARealmKeepsItsImagesAcrossARestart(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"claude":"`+claude+`"}}`)
+	giveRoot(t, root, `"images":{"claude":"`+claude+`"}`)
+	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"claude":"claude"}}`)
 	task := spawnIn(t, root, `{"realm":"top","image":"claude"}`)
 	inside := socketCaller(socketOf(dir, task))
 	newBelow(t, inside, `{"name":"low","images":{"agent":"claude"}}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","images":{"base":"localhost/base"}}`)
+	giveRoot(t, root, `"images":{"base":"localhost/base"}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","images":{"base":"base"}}`)
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +252,8 @@ func TestARecordWhoseImageFailsIsHeld(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	dev := newNamed(t, root, `{"name":"dev","images":{"claude":"`+claude+`"}}`)
+	giveRoot(t, root, `"images":{"claude":"`+claude+`"}`)
+	dev := newNamed(t, root, `{"name":"dev","images":{"claude":"claude"}}`)
 	task := spawnIn(t, root, `{"realm":"dev","image":"claude"}`)
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
@@ -257,11 +268,13 @@ func TestARecordWhoseImageFailsIsHeld(t *testing.T) {
 	wantKept(t, fr, l2, dev, task)
 }
 
-// GET / of a task and Show without realm give the realm's images.
+// GET / and Show without realm give the images of the caller's realm: those of
+// the root on the host.
 func TestTheRootAndShowGiveTheImages(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"claude":"`+claude+`"}}`)
+	giveRoot(t, root, `"images":{"claude":"`+claude+`"}`)
+	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"claude":"claude"}}`)
 	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"claude"}`)))
 	want := []imageEntry{{"claude", claude}}
 	wantVolumes(t, "GET / of the task", readRoot(t, mustCall(t, inside, "GET", "/", "")).Images, want)
@@ -269,9 +282,8 @@ func TestTheRootAndShowGiveTheImages(t *testing.T) {
 	raw, _ := json.Marshal(callOK(t, inside, realmSvc+"/Show", `{}`))
 	json.Unmarshal(raw, &shown)
 	wantVolumes(t, "Show of the task's realm", shown.Images, want)
-	if got := readRoot(t, mustCall(t, root, "GET", "/", "")).Images; got != nil {
-		t.Fatalf("GET / of the host gives the images %v", got)
-	}
+	wantVolumes(t, "GET / of the host", readRoot(t, mustCall(t, root, "GET", "/", "")).Images,
+		[]imageEntry{{"claude", claude}, {"i", "localhost/i"}, {"img", "localhost/img"}, {"img2", "localhost/img2"}})
 }
 
 // A word of the realm below leads, through its parent's word, to the parent's
@@ -280,7 +292,8 @@ func TestTheRootAndShowGiveTheImages(t *testing.T) {
 func TestABindOfARealmBelowTakesTheParentsWord(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"a":"`+claude+`","b":"`+claude+`"}}`)
+	giveRoot(t, root, `"images":{"a":"`+claude+`","b":"`+claude+`"}`)
+	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"a":"a","b":"b"}}`)
 	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"a"}`)))
 	newBelow(t, inside, `{"name":"low","images":{"x":"a"}}`)
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"top/low","images":{"x":"b","y":"b"}}`)
@@ -292,7 +305,8 @@ func TestABindOfARealmBelowTakesTheParentsWord(t *testing.T) {
 func TestABindWithAnImageThatFailsAddsNoName(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"a":"`+claude+`"}}`)
+	giveRoot(t, root, `"images":{"a":"`+claude+`"}`)
+	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"a":"a"}}`)
 	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"a"}`)))
 	callOK(t, inside, realmSvc+"/New", `{"name":"low"}`)
 	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"top/low","bind":["`+RealmService+`"],"images":{"x":"missing"}}`)
@@ -330,7 +344,7 @@ func TestABindOfImagesWhileATaskReadsTheRoot(t *testing.T) {
 	}
 	// The realm holds img already.
 	for i := 0; i < maxImages-1; i++ {
-		callOK(t, root, realmSvc+"/Bind", fmt.Sprintf(`{"realm":"top","images":{"w%c":"localhost/x"}}`, 'a'+i))
+		callOK(t, root, realmSvc+"/Bind", fmt.Sprintf(`{"realm":"top","images":{"w%c":"img"}}`, 'a'+i))
 	}
 	close(stop)
 	readers.Wait()
@@ -466,7 +480,8 @@ func TestAMixedBindShowsAWaitingReaderOneSet(t *testing.T) {
 	// Each reader has read the held set before it asks for the description.
 	<-entered
 	<-entered
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","bind":{"second":"`+serviceA+`"},"images":{"a":"localhost/x"}}`)
+	giveRoot(t, root, `"images":{"a":"localhost/x"}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","bind":{"second":"`+serviceA+`"},"images":{"a":"a"}}`)
 	close(release)
 	readers.Wait()
 
@@ -493,7 +508,8 @@ func TestASpawnFromATaskReadsTheImagesOfTheTargetRealm(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"a":"localhost/one","b":"localhost/two","c":"localhost/three"}}`)
+	giveRoot(t, root, `"images":{"a":"localhost/one","b":"localhost/two","c":"localhost/three"}`)
+	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"a":"a","b":"b","c":"c"}}`)
 	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"a"}`)))
 	newBelow(t, inside, `{"name":"sub","images":{"a":"b"}}`)
 	spawnIn(t, inside, `{"image":"a"}`)
@@ -514,7 +530,8 @@ func TestASpawnFromATaskReadsTheImagesOfTheTargetRealm(t *testing.T) {
 func TestWaitGivesTheWordOfATask(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
-	newNamed(t, root, `{"name":"top","images":{"claude":"`+claude+`"}}`)
+	giveRoot(t, root, `"images":{"claude":"`+claude+`"}`)
+	newNamed(t, root, `{"name":"top","images":{"claude":"claude"}}`)
 	byWord := spawnIn(t, root, `{"realm":"top","image":"claude"}`)
 	got := callOK(t, root, taskSvc+"/Wait", `{"realm":"top","task":"`+byWord+`"}`)
 	if got["word"] != "claude" || got["image"] != claude {

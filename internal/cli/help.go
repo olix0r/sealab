@@ -79,18 +79,17 @@ start its first task. The command prints the realm that it made.
 
 NAME is a name of the caller's choice, or PARENT/NAME for a realm below one that
 the caller made. Inside a realm, the new realm belongs to the caller's realm,
-REALM, under the name REALM/NAME. The SOURCE of an image for a top-level realm
-is a full name, such as localhost/sealab-claude:dev. For a realm below another,
-it is a word of its parent's images. A task of the realm runs only the realm's
-images, each by its word. No network is a wall against the host, and its traffic
-does not pass through sealab. Two realms on one podman network reach each other.
-No limit bounds the memory of a device.
+REALM, under the name REALM/NAME. The SOURCE of an image, a network or a device
+is a word of the realm above. For a top-level realm it is a word of the root,
+which "sealab realm bind" with no NAME gives on the host. A task of the realm
+runs only the realm's images, each by its word. No network is a wall against the
+host, and its traffic does not pass through sealab. Two realms on one podman
+network reach each other. No limit bounds the memory of a device.
 
 Examples:
   sealab realm new team --bind anthropic=team.anthropic
-  sealab realm new team --image claude=localhost/sealab-claude:dev
-  sealab realm new team --network inet=pasta:--map-guest-addr,none
-  sealab realm new team --device gpu=nvidia.com/gpu=0
+  sealab realm new team --image claude --image tools=base
+  sealab realm new team --network inet --device gpu
   sealab realm new team/helper --bind anthropic --memory 512M
 
 Usage:
@@ -108,19 +107,11 @@ Options:
   --network WORD[=SOURCE]           a task of the realm has the network SOURCE
                                     when its start gives the word WORD;
                                     --network WORD is short for --network
-                                    WORD=WORD. For a top-level realm, SOURCE is
-                                    pasta, or pasta:OPTION,OPTION of
-                                    --map-guest-addr,none, --no-map-gw, -4 and
-                                    -T,PORT, or the name of a podman network of
-                                    the host; for a realm below another, a word
-                                    of its parent's networks
+                                    WORD=WORD
   --device WORD[=SOURCE]            a task of the realm has the device SOURCE
                                     when its start gives the word WORD;
                                     --device WORD is short for --device
-                                    WORD=WORD. For a top-level realm, SOURCE is
-                                    a CDI name, VENDOR/CLASS=NAME, and no path;
-                                    for a realm below another, a word of its
-                                    parent's devices
+                                    WORD=WORD
   --volume SOURCE[/PATH]:NAME[:ro]  each task of the realm has the volume SOURCE
                                     at /vol/NAME, read-only with :ro; with
                                     /PATH, the directory PATH of the volume
@@ -172,21 +163,19 @@ The guide to work in a realm: sealab skill
 	realmShowHelp = `Show one realm.
 
 The command prints each name that the realm holds, its protocol, and where it
-leads among the caller's own names. It prints the realm's limits, the memory and
-processor time of the realm with every task and realm below it, the volumes that
-it owns, its working directory, images, networks, devices, volumes and
-environment, and the realms below it that the caller made, with their names and
-counts of tasks. It counts the realm's own tasks, and lists each daemon of the
-realm and the tasks that have not ended: "sealab task list" and --json give the
-ended tasks too. A name that leads to no service of the host has the protocol
-that its server states. Its SOURCE is "daemon NAME" for a served name,
-REALM/NAME for an inward name of the realm or of the root, and "nothing serves
-it now" for a name of the realm that no live daemon of the realm serves; an
-inward name gives its target in any case.
+leads among the caller's own names. It prints the realm's limits, memory and
+processor time, the volumes that it owns, its working directory, images,
+networks, devices, volumes and environment, and the realms below it. It counts
+the realm's own tasks, and lists each daemon and the tasks that have not ended.
+For a name that leads to no service of the host, SOURCE is "daemon NAME" for a
+served name, REALM/NAME for an inward name of the realm or of the root, and
+"nothing serves it now" for a name that no live daemon of the realm serves.
 
 Inside a realm, with neither NAME nor --realm: the caller's realm, with its
 name, the caller's task, its limits, its services with their protocols, its
 images, its networks, its devices, its volumes, and the volumes that it owns.
+On the host: the root, with its words and their sources, its names and the
+volumes that the host offers. A name of the host itself has the SOURCE "-".
 
 Examples:
   sealab realm show team
@@ -206,28 +195,29 @@ The guide to work in a realm: sealab skill
 
 	realmBindHelp = `Change a realm in place.
 
-The realm is one that "sealab realm list" lists. The command prints the realm.
-It takes the options of "sealab realm new", and each sets what it names: the
-rest stays, and nothing is taken away. With --exact, the realm becomes what
-"sealab realm new" makes with the same options, and the rest goes. The id, the
-volumes that the realm owns, the realms below it and its tasks stay.
+The realm is one that "sealab realm list" lists. Each option sets what it names,
+as for "sealab realm new", and the rest stays. With --exact, the realm becomes
+what "sealab realm new" makes, and the rest goes. A change that adds names,
+images, networks and devices is taken at any time. So is one that leads a word
+to the same thing of the host. Any other is refused while a task runs, or a
+daemon is not stopped, in the realm or below it, or when a realm below loses
+what it holds. With no NAME, the command adds a name to the task's realm, or to
+the root on the host: SOURCE is REALM/NAME2, which a daemon of REALM serves.
 
-A change that adds names, images, networks and devices is taken at any time. Any
-other change is refused while a task runs in the realm or below it, or while a
-daemon in the realm or below it is not stopped, or when it leaves a realm below
-with a name that leads nowhere. Give each SOURCE as for "sealab realm new".
-With no NAME and no --realm, the command changes the realm that the task is in,
-or on the host the root, and takes only --bind and --exact. It adds a name, with
-SOURCE REALM/NAME2: a name that a daemon of REALM, directly below, serves. With
---exact, the names that the command bound so before and does not give go.
+On the host, it also gives the root words, each with a SOURCE of the host. A
+change of a word waits for the tasks that hold it. With --exact, each name and
+word of the root that the command does not give goes, of every kind. So --exact
+with only --bind takes each word too, and is refused while a realm holds one.
 
 Examples:
   sealab realm bind team --cpus 12
   sealab realm bind team --bind search=team.search
-  sealab realm bind team --image base=localhost/sealab-base:dev
+  sealab realm bind team --image base
   sealab realm bind team --exact --bind git=git.sealab --cpus 12
   sealab realm bind --bind bot=bot/inbox
-  sealab realm bind --exact --bind bot=bot/inbox
+  sealab realm bind --image base=localhost/sealab-base:dev
+  sealab realm bind --network inet=pasta:--map-guest-addr,none
+  sealab realm bind --device gpu=nvidia.com/gpu=0
 
 Usage:
   sealab realm bind [options] [NAME]
@@ -243,11 +233,19 @@ Options:
                                     --bind NAME is short for --bind NAME=NAME
   --image WORD[=SOURCE]             each task of the realm runs SOURCE by the
                                     word WORD; --image WORD is short for
-                                    --image WORD=WORD
+                                    --image WORD=WORD. For the root, SOURCE is
+                                    the full name of an image
   --network WORD[=SOURCE]           a task of the realm can take the network
-                                    SOURCE by the word WORD, as for realm new
+                                    SOURCE by the word WORD, as for realm new.
+                                    For the root, SOURCE is pasta, or
+                                    pasta:OPTION,OPTION of
+                                    --map-guest-addr,none, --no-map-gw, -4 and
+                                    -T,PORT, or the name of a podman network of
+                                    the host
   --device WORD[=SOURCE]            a task of the realm can take the device
-                                    SOURCE by the word WORD, as for realm new
+                                    SOURCE by the word WORD, as for realm new.
+                                    For the root, SOURCE is a CDI name,
+                                    VENDOR/CLASS=NAME, and no path
   --volume SOURCE[/PATH]:NAME[:ro]  each task of the realm has the volume SOURCE
                                     at /vol/NAME, as for realm new
   --env KEY=VALUE                   an environment variable of each task of the

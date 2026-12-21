@@ -63,7 +63,8 @@ func makerActsOnABareRealm(t *testing.T, h *testHost, who string, sealab func(..
 func TestTheHostActsOnTheTasksOfARealmThatHoldsNoName(t *testing.T) {
 	h := newTestHost(t)
 	h.runner.plan["localhost/refused:dev"] = memPlan{out: "refused\n", exit: exitCode(1)}
-	h.must(t, "realm", "new", "proj", "--bind", "sealab.task", "--image", "runs=localhost/runs:dev", "--image", "refused=localhost/refused:dev")
+	h.must(t, "realm", "bind", "--image", "refused=localhost/refused:dev")
+	h.must(t, "realm", "new", "proj", "--bind", "sealab.task", "--image", "runs", "--image", "refused")
 	makerActsOnABareRealm(t, h, "the host", h.sealab, "proj")
 }
 
@@ -71,7 +72,8 @@ func TestTheHostActsOnTheTasksOfARealmThatHoldsNoName(t *testing.T) {
 func TestATaskActsOnTheTasksOfARealmThatItMadeThatHoldsNoName(t *testing.T) {
 	h := newTestHost(t)
 	h.runner.plan["localhost/refused:dev"] = memPlan{out: "refused\n", exit: exitCode(1)}
-	h.must(t, "realm", "new", "outer", "--bind", "sealab.task", "--bind", "sealab.realm", "--image", "runs=localhost/runs:dev", "--image", "refused=localhost/refused:dev")
+	h.must(t, "realm", "bind", "--image", "refused=localhost/refused:dev")
+	h.must(t, "realm", "new", "outer", "--bind", "sealab.task", "--bind", "sealab.realm", "--image", "runs", "--image", "refused")
 	maker := h.task(t, "outer")
 	inside := func(args ...string) (int, string, string) { return h.in(maker, args...) }
 	if code, _, errb := inside("realm", "new", "proj", "--bind", "sealab.task", "--image", "runs", "--image", "refused"); code != 0 {

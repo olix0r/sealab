@@ -11,8 +11,10 @@ const inet = "pasta:--map-guest-addr,none,-T,22"
 // the realm, and a task that gives the word has the host's network.
 func TestARealmAndATaskShowTheirNetwork(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "team", "--image", "runs=localhost/runs:dev", "--bind", "sealab.task", "--bind", "sealab.realm", "--network", "inet="+inet)
-	h.must(t, "realm", "bind", "team", "--network", "db=backend")
+	h.must(t, "realm", "bind", "--network", "inet="+inet)
+	h.must(t, "realm", "new", "team", "--image", "runs", "--bind", "sealab.task", "--bind", "sealab.realm", "--network", "inet")
+	h.must(t, "realm", "bind", "--network", "db=backend")
+	h.must(t, "realm", "bind", "team", "--network", "db")
 	plain := h.task(t, "team")
 	id := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "team", "--network", "inet", "runs"))
 	if s := h.runner.starts; s[0].Network != "" || s[1].Network != inet {
@@ -31,7 +33,7 @@ func TestARealmAndATaskShowTheirNetwork(t *testing.T) {
 	h.must(t, "realm", "new", "team/low", "--network", "inet")
 	out := h.must(t, "realm", "show", "team/low")
 	wantLines(t, "realm show below", out, `inet +`+inet)
-	h.must(t, "realm", "new", "bare", "--image", "runs=localhost/runs:dev")
+	h.must(t, "realm", "new", "bare", "--image", "runs")
 	h.task(t, "bare")
 	if out := h.must(t, "realm", "show", "bare"); strings.Contains(out, "NETWORK") {
 		t.Errorf("realm show of a realm with no network prints\n%s", out)
@@ -41,7 +43,8 @@ func TestARealmAndATaskShowTheirNetwork(t *testing.T) {
 // daemon list and daemon show name the network of each daemon.
 func TestADaemonShowsItsNetwork(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "team", "--image", "runs=localhost/runs:dev", "--network", "inet=pasta")
+	h.must(t, "realm", "bind", "--network", "inet=pasta")
+	h.must(t, "realm", "new", "team", "--image", "runs", "--network", "inet")
 	wantLines(t, "daemon new", h.must(t, "daemon", "new", "live", "--realm", "team", "--network", "inet", "runs"), `network +inet`)
 	h.must(t, "daemon", "new", "calm", "--realm", "team", "runs")
 	wantLines(t, "daemon list", h.must(t, "daemon", "list"), `DAEMON +ID +REALM +IMAGE +NETWORK +DEVICES +STATE +STARTS +LAST +CRON +SERVE`,
@@ -55,11 +58,12 @@ func TestADaemonShowsItsNetwork(t *testing.T) {
 // network.
 func TestAMalformedNetworkIsAWrongUse(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "new", "team", "--image", "runs=localhost/runs:dev", "--network", "a=pasta", "--network", "b=pasta")
+	h.must(t, "realm", "bind", "--network", "a=pasta", "--network", "b=pasta")
+	h.must(t, "realm", "new", "team", "--image", "runs", "--network", "a", "--network", "b")
 	for _, args := range [][]string{
 		{"realm", "new", "x", "--network", "=pasta"},
 		{"realm", "bind", "team", "--network", "c="},
-		{"realm", "new", "x", "--network", "a=pasta", "--network", "a=pasta"},
+		{"realm", "new", "x", "--network", "a=inet", "--network", "a=inet"},
 		{"task", "run", "--detach", "--realm", "team", "--network", "a", "--network", "b", "runs"},
 	} {
 		if code, _, errb := h.sealab(args...); code != 2 || !strings.Contains(errb, "--network") {
@@ -85,10 +89,12 @@ func TestTheHelpsAndTheGuideSayWhatANetworkIs(t *testing.T) {
 		{"the top help", topHelp(), "a task runs in a container with no network by default"},
 		{"realm new", realmNewHelp, "--network WORD[=SOURCE]"},
 		{"realm new", realmNewHelp, "Two realms on one podman network reach each other"},
-		{"realm new", realmNewHelp, "sealab realm new team --network inet=pasta:--map-guest-addr,none"},
+		{"realm new", realmNewHelp, "sealab realm new team --network inet --device gpu"},
 		{"realm show", realmShowHelp, "images, networks, "},
 		{"realm show", realmShowHelp, "images, its networks, "},
 		{"realm bind", realmBindHelp, "--network WORD[=SOURCE]"},
+		{"realm bind", realmBindHelp, "sealab realm bind --network inet=pasta:--map-guest-addr,none"},
+		{"realm bind", realmBindHelp, "For the root, SOURCE is pasta, or pasta:OPTION,OPTION"},
 		{"realm bind", realmBindHelp, "A change that adds names, images, networks"},
 		{"task run", taskRunHelp, "no network unless --network names one"},
 		{"task run", taskRunHelp, "  --network WORD "},
