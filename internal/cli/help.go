@@ -206,9 +206,10 @@ the root on the host: SOURCE is REALM/NAME2, which a daemon of REALM serves. In
 a task it takes only --bind and --exact, and --exact takes only such names away.
 
 On the host, it also gives the root words, each with a SOURCE of the host. A
-change of a word waits for the tasks that hold it. With --exact, each name and
-word of the root that the command does not give goes, of every kind. So --exact
-with only --bind takes each word too, and is refused while a realm holds one.
+change of a word is refused while a task runs, or a daemon is not stopped, in a
+realm that holds it. With --exact, each name and word of the root that the
+command does not give goes, of every kind. So --exact with only --bind takes
+each word too, and is refused while a realm holds one.
 
 Examples:
   sealab realm bind team --cpus 12

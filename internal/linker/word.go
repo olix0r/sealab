@@ -130,13 +130,16 @@ func (k wordKind) lend(root, in map[string]string) (map[string]string, error) {
 		if validNamePart(from) {
 			code = service.NotFound
 		}
+		// "pasta" has the form of a word, and no other source that has it is
+		// known to be one: a network of podman reads as a word that is missing.
+		pasta := from == "pasta" && k.valid(from) && word != from
 		// No command is needed first when a word leads to the source already.
 		for _, held := range slices.Sorted(maps.Keys(root)) {
 			if root[held] == from {
 				return nil, service.Errorf(code, "%.256q is not a word of the root, and a realm directly below the root takes %s by such a word: the root holds it under the word %s, so give the source %s", from, k.a, held, held)
 			}
 		}
-		if code == service.NotFound {
+		if code == service.NotFound && !pasta {
 			return nil, service.Errorf(code, "the root holds no %s %s: on the host, run `sealab realm bind --%s %s=SOURCE` first", k.one, from, k.one, from)
 		}
 		// The command must not change a word that the root holds.

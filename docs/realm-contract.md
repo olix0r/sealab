@@ -415,7 +415,7 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
   A volume goes with its owner, and a restart and a reboot keep it.
 - A removal of a realm leaves each volume that the realm holds: the operator's, and each that the realm got from above.
 - A `Spawn` in a realm whose volume the host no longer has answers `unavailable`, with a message that names its path, and starts no task.
-  So does a `Spawn` in a realm whose volume is of a directory of the host that is gone, or that has a link on its path. The message names `/vol/NAME`, and not the directory.
+  So does a `Spawn` in a realm whose volume is of a directory of the host that is gone, that has a link on its path, or that the user of the Runner does not reach. The message names `/vol/NAME`, and not the directory.
   The check and the mount are two steps: when the directory goes between them, the task fails at its start, and podman's error in the task's log names the directory. When a link replaces an element of its path between them, podman follows the link for a volume that the task has whole.
 - A `Spawn` in a realm whose part of a volume is missing, names a file, or has a link on its path answers `invalid_argument`, with a message that names the path `/vol/NAME`, and starts no task. Nothing makes the directory of a part, and `New` does not look into the volume.
 - A link in the path of a part names nothing. A part that stops being a directory of its volume between that check and the mount fails the task at its start with status 3 and one line in its log that names `/vol/NAME`, and no container is made.
