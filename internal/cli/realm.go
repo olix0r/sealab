@@ -619,7 +619,7 @@ func (c *client) showOwn() error {
 
 func realmBind(c *client, a *args) error {
 	cmd := c.cmd
-	name, err := realmArg(cmd, a, true)
+	name, err := realmArg(cmd, a, false)
 	if err != nil {
 		return err
 	}
@@ -631,13 +631,16 @@ func realmBind(c *client, a *args) error {
 		return usagef("\"sealab realm bind\" needs at least one option: --bind, --image, --volume, --env, --workdir, --memory, --processes, --cpus or --exact")
 	}
 	in := struct {
-		Realm string `json:"realm"`
+		Realm string `json:"realm,omitempty"`
 		members
 		Exact bool `json:"exact,omitempty"`
 	}{name, m, a.bools["exact"]}
 	var out realmOut
 	answer, err := c.call(realmService, "Bind", in, &out)
 	switch {
+	case isCode(err, "not_found") && name == "":
+		// The caller's own realm: the message says which part was not found.
+		return err
 	case isCode(err, "not_found"):
 		var shown realmOut
 		if _, serr := c.call(realmService, "Show", map[string]string{"realm": name}, &shown); isCode(serr, "not_found") {

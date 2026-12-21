@@ -73,6 +73,12 @@ func (l *Linker) setLimitsBack(ctx context.Context, x *child) {
 // limit of the realm back from the first unlock to the end of the work: the
 // slice then keeps the limits of the Bind whose record wins.
 func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in bindInput) (realmOutput, error) {
+	if in.Realm == "" {
+		if err := l.bindOwn(caller, in); err != nil {
+			return realmOutput{}, err
+		}
+		return l.showRealm(ctx, caller, callerRealm, "", false)
+	}
 	if len(in.Bind) == 0 && len(in.Images) == 0 && len(in.Volumes) == 0 && len(in.Env) == 0 && in.Workdir == "" &&
 		in.MemoryMax == 0 && in.ProcessesMax == 0 && in.CPUMax == 0 && !in.Exact {
 		return realmOutput{}, service.Errorf(service.InvalidArgument, "bind gives no name, image, volume, variable, working directory or limit, and no exact")
@@ -162,6 +168,100 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 		l.log.Info("names bound", slog.String("realm", x.id), slog.String("name", x.part), slog.Any("names", ch.added.logValue()))
 	}
 	return l.describeMade(ctx, caller, callerRealm, x)
+}
+
+// bindOwn gives the caller's own realm the inward names of in.Bind: each
+// NAME=REALM/NAME2, where REALM is a realm directly below and a daemon of it
+// serves NAME2 now. It takes no other member. The check of each source and the
+// write of the record happen under one lock, so a removal of the realm below
+// or of its daemon comes before the check or after the write.
+func (l *Linker) bindOwn(caller *child, in bindInput) error {
+	if caller == nil {
+		return service.Errorf(service.InvalidArgument, "the realm is required on the host: the host has no realm of its own")
+	}
+	x, ok := base(caller)
+	if !ok {
+		return service.Errorf(service.NotFound, "the caller holds no %s, and has no realm to bind", RealmService)
+	}
+	for _, m := range []struct {
+		name string
+		set  bool
+	}{
+		{"images", len(in.Images) > 0}, {"volumes", len(in.Volumes) > 0}, {"env", len(in.Env) > 0},
+		{"workdir", in.Workdir != ""}, {"memory_max", in.MemoryMax > 0}, {"processes_max", in.ProcessesMax > 0},
+		{"cpu_max", in.CPUMax > 0}, {"exact", in.Exact},
+	} {
+		if m.set {
+			return service.Errorf(service.InvalidArgument, "a Bind with no realm takes only bind, and the call gives %s", m.name)
+		}
+	}
+	if len(in.Bind) == 0 {
+		return service.Errorf(service.InvalidArgument, "bind gives no name")
+	}
+	if err := in.Bind.checkCount(0); err != nil {
+		return err
+	}
+	targets := make(map[string][2]string, len(in.Bind))
+	for name, to := range in.Bind {
+		parts, ok := splitTarget(to)
+		if !ok || to == "" {
+			return service.Errorf(service.InvalidArgument, "bind gives %s=%s, and a Bind with no realm takes NAME=REALM/NAME2", name, to)
+		}
+		if !validService(name) || reservedName(name) {
+			return service.Errorf(service.InvalidArgument, "bind gives %q, which is not a service name for a realm to own", name)
+		}
+		targets[name] = parts
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if x.closing {
+		return errClosed
+	}
+	served := l.servedIn(x)
+	own := maps.Clone(x.rec.Own)
+	if own == nil {
+		own = map[string]string{}
+	}
+	for _, name := range in.Bind.names() {
+		_, bound := x.rec.Services[name]
+		if _, inward := own[name]; bound || inward || slices.Contains(served, name) {
+			return service.Errorf(service.AlreadyExists, "the realm holds the name %s", name)
+		}
+	}
+	for _, name := range in.Bind.names() {
+		parts := targets[name]
+		var below *child
+		for _, d := range l.allLocked() {
+			if d.isRealm() && d.parent == x && !d.closing && d.part == parts[0] {
+				below = d
+			}
+		}
+		switch {
+		case below == nil:
+			return service.Errorf(service.NotFound, "the realm has no realm %s below it", parts[0])
+		case !slices.Contains(l.servedIn(below), parts[1]):
+			return service.Errorf(service.NotFound, "the realm %s holds no served name %s: only a name that a daemon of the realm serves is a source", parts[0], parts[1])
+		}
+		own[name] = in.Bind[name]
+	}
+	rec := x.rec
+	rec.Own = own
+	if err := rec.Services.checkCount(ownedCount(own, served)); err != nil {
+		return err
+	}
+	bound, err := realmHeldNames(x.id, rec, served, heldOf(x.parent))
+	if err != nil {
+		return service.Errorf(service.Internal, "a name of the realm cannot be resolved")
+	}
+	if err := l.writeRecord(rec); err != nil {
+		l.log.Error("a Bind cannot be recorded", slog.String("realm", x.id), slog.Any("error", err))
+		return errNotRecorded
+	}
+	x.rec.Own = own
+	h := x.held.load()
+	x.held.store(bound, h.images, h.volumes...)
+	l.log.Info("names bound", slog.String("realm", x.id), slog.String("name", x.part), slog.Any("names", in.Bind.logValue()))
+	return nil
 }
 
 // commitBind writes the record of x and puts the change in place. The caller

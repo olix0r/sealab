@@ -1,0 +1,240 @@
+package linker
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+)
+
+// ownFixture has the realm a, which holds sealab.realm, the realm a/b below it,
+// and a daemon in a/b that serves inbox and other.
+type ownFixture struct {
+	*serveFixture
+	daemon2 string
+}
+
+func newOwnFixture(t *testing.T) *ownFixture {
+	t.Helper()
+	f := &ownFixture{serveFixture: newServeFixture(t)}
+	root := rootCaller(f.l)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":["sealab.realm"]}`)
+	f.daemon2 = callOK(t, root, taskSvc+"/NewDaemon", `{"name":"srv2","realm":"a/b","image":"img","args":["run"],"serve":["inbox","other"]}`)["id"].(string)
+	return f
+}
+
+// inA returns a caller that is a task of the realm a.
+func (f *ownFixture) inA(t *testing.T) caller {
+	t.Helper()
+	return socketCaller(socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"a","image":"img"}`)))
+}
+
+func bindOwn(t *testing.T, c caller, body string) answer {
+	t.Helper()
+	return mustCall(t, c, "POST", realmSvc+"/Bind", body)
+}
+
+func ownOf(t *testing.T, f *ownFixture) map[string]any {
+	t.Helper()
+	own, _ := readRecordMap(t, f.l, f.a)["own"].(map[string]any)
+	return own
+}
+
+// A task of a realm that holds sealab.realm gives its own realm a name for a
+// name that a daemon of a realm below serves, and calls it.
+func TestATaskBindsAServedNameOfARealmBelowAndCallsIt(t *testing.T) {
+	f := newOwnFixture(t)
+	task := f.inA(t)
+	s := f.bind(t, f.daemon2, "inbox", answersOK)
+	a := bindOwn(t, task, `{"bind":{"bot":"b/inbox"}}`)
+	if a.status != http.StatusOK {
+		t.Fatalf("Bind answers %d %s", a.status, a.body)
+	}
+	if !strings.Contains(string(a.body), `"bot"`) {
+		t.Errorf("the answer does not hold bot: %s", a.body)
+	}
+	if got := ownOf(t, f); got["bot"] != "b/inbox" || len(got) != 1 {
+		t.Errorf("the record of a holds %v, want bot=b/inbox", got)
+	}
+	// Another task of a, started before and after, sees the name at once.
+	other := f.inA(t)
+	for _, c := range []caller{task, other} {
+		if g := mustCall(t, c, "GET", "/", ""); !strings.Contains(string(g.body), `"bot"`) {
+			t.Errorf("GET / does not hold bot: %s", g.body)
+		}
+		if r := mustCall(t, c, "POST", "/bot/Call", `{}`); r.status != http.StatusOK {
+			t.Errorf("a call of bot answers %d %s", r.status, r.body)
+		}
+	}
+	posts := 0
+	for _, c := range s.calls() {
+		if c.path == "/inbox/Call" {
+			posts++
+		}
+	}
+	if posts != 2 {
+		t.Errorf("the server got %d calls of /inbox/Call, want 2", posts)
+	}
+	// A realm below does not hold it, and a Bind of the same name again is refused.
+	if got := nameList(showOf(t, rootCaller(f.l), "a/b")); strings.Contains(strings.Join(got, " "), "bot") {
+		t.Errorf("the realm below holds %v", got)
+	}
+}
+
+// A task that holds no sealab.realm is refused, and so is the host, which has
+// no realm of its own.
+func TestABindWithNoRealmNeedsARealmThatTheCallerHolds(t *testing.T) {
+	f := newOwnFixture(t)
+	root := rootCaller(f.l)
+	a := bindOwn(t, root, `{"bind":{"bot":"b/inbox"}}`)
+	wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
+	if m := messageOf(a); !strings.Contains(m, "realm is required") {
+		t.Errorf("the message is %q, want it to say that the realm is required", m)
+	}
+	below := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a/b","image":"img"}`)))
+	wantCodeOf(t, bindOwn(t, below, `{"bind":{"bot":"b/inbox"}}`), http.StatusNotFound, "not_found")
+	// A realm whose own task holds no sealab.realm.
+	newNamed(t, root, `{"name":"a/plain"}`)
+	plain := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a/plain","image":"img"}`)))
+	wantCodeOf(t, bindOwn(t, plain, `{"bind":{"bot":"b/inbox"}}`), http.StatusNotFound, "not_found")
+	if got := ownOf(t, f); len(got) != 0 {
+		t.Errorf("the record of a holds %v", got)
+	}
+}
+
+// Each member but bind, and exact, is refused, and the message names it.
+func TestAnOwnBindTakesOnlyBind(t *testing.T) {
+	f := newOwnFixture(t)
+	task := f.inA(t)
+	for _, c := range []struct{ member, body string }{
+		{"images", `"images":{"x":"img"}`},
+		{"volumes", `"volumes":["team.src:src"]`},
+		{"env", `"env":{"A":"1"}`},
+		{"workdir", `"workdir":"/vol/src"`},
+		{"memory_max", `"memory_max":1073741824`},
+		{"processes_max", `"processes_max":100`},
+		{"cpu_max", `"cpu_max":2000`},
+		{"exact", `"exact":true`},
+	} {
+		a := bindOwn(t, task, `{"bind":{"bot":"b/inbox"},`+c.body+`}`)
+		wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
+		if m := messageOf(a); !strings.Contains(m, c.member) {
+			t.Errorf("the message for %s is %q", c.member, m)
+		}
+	}
+	wantCodeOf(t, bindOwn(t, task, `{}`), http.StatusBadRequest, "invalid_argument")
+	if got := ownOf(t, f); len(got) != 0 {
+		t.Errorf("the record of a holds %v", got)
+	}
+}
+
+// Each source that is no served name of a realm directly below is refused, and
+// the message says why. A name that the realm below holds from above, or holds
+// inward, is no source.
+func TestAnOwnBindRefusesASourceThatNoDaemonBelowServes(t *testing.T) {
+	f := newOwnFixture(t)
+	root := rootCaller(f.l)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b","bind":{"above":"test.B"}}`)
+	newNamed(t, root, `{"name":"a/b/c"}`)
+	d := callOK(t, root, taskSvc+"/NewDaemon", `{"name":"deep","realm":"a/b/c","image":"img","args":["run"],"serve":["deep"]}`)["id"].(string)
+	f.restart(t, map[string]map[string]any{f.b: {"own": map[string]string{"in2": "c/deep"}}, d: {}})
+	task := f.inA(t)
+	for _, c := range []struct{ name, source, want string }{
+		{"no realm", "none/inbox", "no realm none below"},
+		{"no name", "b/missing", "holds no served name missing"},
+		{"held from above", "b/above", "holds no served name above"},
+		{"held inward", "b/in2", "holds no served name in2"},
+		{"served below b", "b/deep", "holds no served name deep"},
+	} {
+		a := bindOwn(t, task, `{"bind":{"bot":"`+c.source+`"}}`)
+		wantCodeOf(t, a, http.StatusNotFound, "not_found")
+		if m := messageOf(a); !strings.Contains(m, c.want) {
+			t.Errorf("%s: the message is %q, want %q", c.name, m, c.want)
+		}
+	}
+	for _, source := range []string{"inbox", "b/", "/inbox", "b/c/deep", "b/Bad name"} {
+		wantCodeOf(t, bindOwn(t, task, `{"bind":{"bot":"`+source+`"}}`), http.StatusBadRequest, "invalid_argument")
+	}
+	wantCodeOf(t, bindOwn(t, task, `{"bind":{"sealab.x":"b/inbox"}}`), http.StatusBadRequest, "invalid_argument")
+	if got := ownOf(t, f); len(got) != 0 {
+		t.Errorf("the record of a holds %v", got)
+	}
+}
+
+// A name that the realm holds in any kind is refused, and a call that holds
+// one such name among others changes nothing.
+func TestAnOwnBindOnlyAdds(t *testing.T) {
+	f := newOwnFixture(t)
+	root := rootCaller(f.l)
+	callOK(t, root, taskSvc+"/NewDaemon", `{"name":"srva","realm":"a","image":"img","args":["run"],"serve":["served"]}`)
+	f.restart(t, map[string]map[string]any{f.a: {"own": map[string]string{"inward": "b/other", "kept": ""}}})
+	task := f.inA(t)
+	for _, name := range []string{serviceA, "test.B", "served", "inward", "kept"} {
+		a := bindOwn(t, task, `{"bind":{"fresh":"b/inbox","`+name+`":"b/inbox"}}`)
+		wantCodeOf(t, a, http.StatusConflict, "already_exists")
+	}
+	if got := ownOf(t, f); len(got) != 2 {
+		t.Errorf("the record of a holds %v, want its two names", got)
+	}
+}
+
+// The inward names count toward the 67 with the names that the maker bound.
+func TestAnOwnBindCountsTowardTheBound(t *testing.T) {
+	f := newOwnFixture(t)
+	root := rootCaller(f.l)
+	// a holds serviceA, test.B and sealab.realm: leave room for one more.
+	bind := map[string]string{}
+	for i := 0; i < maxNames-4; i++ {
+		bind["m"+strings.Repeat("x", 1)+string(rune('a'+i/26))+string(rune('a'+i%26))] = "test.B"
+	}
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":`+jsonOf(bind)+`}`)
+	task := f.inA(t)
+	if a := bindOwn(t, task, `{"bind":{"one":"b/inbox"}}`); a.status != http.StatusOK {
+		t.Fatalf("the Bind that makes %d names answers %d %s", maxNames, a.status, a.body)
+	}
+	wantCodeOf(t, bindOwn(t, task, `{"bind":{"two":"b/other"}}`), http.StatusBadRequest, "invalid_argument")
+	if got := len(nameList(showOf(t, root, "a"))); got != maxNames {
+		t.Errorf("a holds %d names, want %d", got, maxNames)
+	}
+}
+
+// A removal of the realm below, or of its daemon, leaves the name, which answers
+// unavailable. A realm below and a daemon made again serve it again, and a
+// restore keeps it.
+func TestAnInwardNameSurvivesTheRemovalOfWhatItLeadsTo(t *testing.T) {
+	f := newOwnFixture(t)
+	root := rootCaller(f.l)
+	wantOK := func(t *testing.T, task string, want int) {
+		t.Helper()
+		a := mustCall(t, socketCaller(socketOf(f.dir, task)), "POST", "/bot/Call", `{}`)
+		if a.status != want {
+			t.Fatalf("a call of bot answers %d %s, want %d", a.status, a.body, want)
+		}
+	}
+	f.bind(t, f.daemon2, "inbox", answersOK)
+	if a := bindOwn(t, f.inA(t), `{"bind":{"bot":"b/inbox"}}`); a.status != http.StatusOK {
+		t.Fatalf("Bind answers %d %s", a.status, a.body)
+	}
+	callOK(t, root, taskSvc+"/RemoveDaemon", `{"daemon":"srv2","realm":"a/b"}`)
+	inA := spawnIn(t, root, `{"realm":"a","image":"img"}`)
+	wantOK(t, inA, http.StatusServiceUnavailable)
+	again := callOK(t, root, taskSvc+"/NewDaemon", `{"name":"again","realm":"a/b","image":"img","args":["run"],"serve":["inbox"]}`)["id"].(string)
+	f.bind(t, again, "inbox", answersOK)
+	wantOK(t, inA, http.StatusOK)
+	// The realm below goes, with its daemon.
+	callOK(t, root, realmSvc+"/Remove", `{"realm":"a/b"}`)
+	wantOK(t, inA, http.StatusServiceUnavailable)
+	if got := ownOf(t, f); got["bot"] != "b/inbox" {
+		t.Fatalf("the record of a holds %v after the removal", got)
+	}
+	// A restore keeps the name, and a realm below made again with a daemon
+	// that serves inbox serves it again with no new Bind.
+	f.restart(t, nil)
+	root = rootCaller(f.l)
+	inA = spawnIn(t, root, `{"realm":"a","image":"img"}`)
+	wantOK(t, inA, http.StatusServiceUnavailable)
+	newNamed(t, root, `{"name":"a/b"}`)
+	d := callOK(t, root, taskSvc+"/NewDaemon", `{"name":"srv3","realm":"a/b","image":"img","args":["run"],"serve":["inbox"]}`)["id"].(string)
+	f.seenCalls = len(f.fr.callLog())
+	f.bind(t, d, "inbox", answersOK)
+	wantOK(t, inA, http.StatusOK)
+}

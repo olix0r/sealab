@@ -77,7 +77,7 @@ Every other realm and task gets `not_found`, the same answer as for one that doe
   When not every stop has landed, it prints `realm NAME removing`: the removal goes on, and the names are free already.
 - **The services that a realm lacks.** Inside a realm, every verb of `task` needs `sealab.task`, every verb of `volume` needs `sealab.volume`, and `realm new`, `list`, `show NAME`, `bind` and `remove` need `sealab.realm`.
   When a command needs a system service that the caller's own realm lacks, the CLI reports the missing service.
-  A task binds no name into its own realm.
+  A task that holds `sealab.realm` binds into its own realm only an inward name, with `realm bind` and no realm named (see `docs/realm-contract.md`, "A change of a realm").
 - **A restart.** A restart of the Linker restores each realm and task from its record.
 - **A reboot.** A realm comes back after a reboot of the host, and no task does: see "A reboot".
 - **The Runner's view.** A realm is a slice with no unit, whose description marks it as a realm with no task; a task is a unit in a slice of its own.

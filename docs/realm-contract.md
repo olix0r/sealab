@@ -147,6 +147,7 @@ A maker lends them by a call of `sealab.realm/New` or `sealab.realm/Bind`, which
 - A `Bind` adds what it names, and binds what the realm holds under that name already to the new source.
   Without `exact`, it takes nothing away. With `exact`, the realm holds what the call names alone ("A change of a realm").
 - A realm below follows a change of its source, and gains nothing that a `Bind` adds above: its own maker lends ("A change of a realm").
+- A `Bind` that names no realm is the one bind that a realm's own task makes: it gives the caller's own realm an inward name for a name that a daemon of a realm directly below serves ("A change of a realm").
 - The realm's record holds each service name, image and volume as its maker gave it, and a restart of the Linker restores the realm from there.
   For a realm whose source is a realm, a restore resolves each service name, image and volume again against what the source restored, and a realm for which one fails is held.
   For a realm whose source is the root, a restore does not ask the host whether it holds a service, an image or a volume ("A realm's services", "A realm's images", "A realm's volumes").
@@ -361,6 +362,22 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   The record of a realm below holds the service names, the words of images and the volume names of its source, and is not written.
   A realm below that New is making follows as a realm that has entered does.
   A New whose realm above changed after New read it, and before the new realm began, is refused with `unavailable`, and makes nothing.
+- A `Bind` with no `realm` acts on the caller's own realm, and takes only `bind`.
+  On the host, which has no realm of its own, it answers `invalid_argument`, and the message says that the realm is required there.
+  A call from a task that does not hold `sealab.realm` answers `not_found`.
+  A call that gives another member, or `exact`, answers `invalid_argument`, and the message names the member.
+- Each name of such a `Bind` has the form `NAME=REALM/NAME2`.
+  `REALM` is the name of a realm directly below the caller's realm, and `NAME2` is a name that a daemon of that realm serves now, by the daemon's record.
+  A name that the realm below holds from above, or holds inward, is no source: an inward name never leads to another inward name.
+  A realm below that is not there, or that serves no `NAME2`, answers `not_found`, and the message says which.
+  A source that is not of the form `REALM/NAME2`, or a `NAME` that is no service name for a realm to own, answers `invalid_argument`.
+- Such a `Bind` only adds.
+  A `NAME` that the realm holds in any kind answers `already_exists`: a name that its maker bound, a name that its daemon serves, an inward name, and a kept name.
+  The names count toward the 67 of the realm, and a call that passes them answers `invalid_argument`.
+- Such a `Bind` checks each source and writes `own` of the realm's record under one lock, as a maker's `Bind` writes its record, so a removal of the realm below or of its daemon comes wholly before or wholly after it.
+  Each task of the realm holds the name at once, and a realm below holds it only when its maker lends it.
+  The name stays when the realm below or its daemon is removed, and answers `unavailable` until a daemon of a realm of that name serves `NAME2` again.
+  A restore keeps it.
 - A `Bind` never replaces an inward name or a name that a daemon of the realm serves, with `exact` or without.
   A name on its left that is one of them gets `already_exists`, and nothing changes.
 - A `Bind` with `exact` drops an inward name only when no daemon of the realm below serves its target now and no realm directly below holds the name.
@@ -409,9 +426,10 @@ A service of the host is trusted not to name itself where that matters, as "What
 - A realm that a task makes belongs to the realm that the task is in, and not to the task. A task in `outer` that makes `nest` makes `outer/nest`: it is directly below `outer`, its source is `outer`, and it stays when the task ends. It goes when it is removed, or when `outer` is removed.
 - A realm below another has the makers of the realm above it: the maker of `outer` acts on `outer/nest`, and so does every caller that acts on `outer`.
 - Inside a realm, every task of that realm that holds `sealab.realm` is a maker of each realm below that realm, whichever task made it. To such a task, the realms that it made are the realms below the realm that it is in, named from that realm down: `nest`, `nest/deeper`. The host names the same realms from the root: `outer/nest`.
+- Through `sealab.realm`, a task changes its own realm in one way: a `Bind` with no `realm` adds an inward name for a name that a daemon of a realm below serves ("A change of a realm"). Through `sealab.realm`, it changes nothing else of its realm.
 - A task that does not hold `sealab.realm` makes, sees and changes no realm, also through `sealab.task`. A `Bind` of `sealab.realm` into its realm gives it the realms below its realm at its next call.
 - A task of `outer` reaches no service that `outer` does not hold, acts on no realm beside `outer`, and learns no id above `outer`.
-  It acts on `outer` itself only through `sealab.volume`, on the volumes that `outer` owns. What an answer names below `outer` it names from `outer` down, and each `to` is a service name that `outer` holds.
+  It acts on `outer` itself only through `sealab.volume`, on the volumes that `outer` owns, and through `sealab.realm/Bind` with no `realm`, which adds an inward name ("A change of a realm"). What an answer names below `outer` it names from `outer` down, and each `to` is a service name that `outer` holds.
 - No realm is below a task.
 - The rule on depth reads the realm that a task is in: a realm that a task makes is one level below that realm, however deep the task is below it.
 
@@ -806,7 +824,9 @@ A call acts on a scope: the caller's own scope ("A task") and every realm below 
 - An answer names a realm by its id, or by the name that the caller gave it, and never by its path or by the name of a systemd unit. An answer shows the parent of a realm only when the parent is in the scope. A task thus learns no id above its own realm.
   It learns the name of each realm above its own, from the host down, in `GET /`, so that the task can know where it is.
 - A counter or a cursor in an answer says nothing about a realm outside the scope.
-- For a task, the scope of a call of `sealab.realm` and `sealab.task` is its own scope and every realm below it, and the realms below the realm that it is in, when it holds `sealab.realm` ("A realm's maker"). The scope of a call of `sealab.volume` is the realm that the task is in, or with `realm`, a realm that the caller made: `New`, `Show` and `Remove` act on the volumes that that realm owns, and `List` also gives the volumes of each realm below it that the caller made. The Linker reads, stops and removes a task in the Runner in a part of that scope that holds the task: the caller's own path for a task below the caller, and else the path of the top realm below the caller's realm that holds the task.
+- For a task, the scope of a call of `sealab.realm` and `sealab.task` is its own scope and every realm below it, and the realms below the realm that it is in, when it holds `sealab.realm` ("A realm's maker").
+  Such a task's `sealab.realm/Bind` with no `realm` acts on the realm that it is in too, and only adds an inward name ("A change of a realm").
+  The scope of a call of `sealab.volume` is the realm that the task is in, or with `realm`, a realm that the caller made: `New`, `Show` and `Remove` act on the volumes that that realm owns, and `List` also gives the volumes of each realm below it that the caller made. The Linker reads, stops and removes a task in the Runner in a part of that scope that holds the task: the caller's own path for a task below the caller, and else the path of the top realm below the caller's realm that holds the task.
 - The description of a service says what a scope means for that service's objects.
 
 On the hop from the Linker to a service, the Linker states the scope in one header, `Sealab-Realm`, whose value is the realm path of the caller:

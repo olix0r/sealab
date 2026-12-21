@@ -23,6 +23,7 @@ bin/sealab realm show daftpunk
 `--bind NAME=SOURCE` binds the realm's service name `NAME` to the maker's service name `SOURCE`, and `--bind NAME` binds `NAME` under itself.
 `realm bind` sets service names in a realm that the caller made: it binds a service name that the realm holds to the new source, and adds a service name that it does not hold.
 A task that runs in a realm reaches a new service at its next call.
+`realm bind` with no realm named acts on the caller's own realm, and takes only `--bind NAME=REALM/NAME2`: it adds `NAME` for a name `NAME2` that a daemon of the realm `REALM` directly below serves (see `docs/realm-contract.md`, "A change of a realm").
 Without `--exact`, nothing takes a service name away (see "A change of a realm").
 `realm show` gives each service name, its protocol or `-` when it states none, and the maker's own service name that it leads to, as `SOURCE`, and marks a service name whose service does not answer.
 `docs/realm-contract.md`, "A realm's services", gives the whole rule.
