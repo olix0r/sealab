@@ -8,6 +8,7 @@ span(NAME) is a span of the task's trace, sent at its end.
 s.set(KEY, VALUE) states a fact of the span s as an attribute.
 serve(NAME, DESCRIPTION, ENDPOINTS) serves the name NAME, as a daemon of
 `--serve NAME` does, with an Endpoint(FN, DESCRIPTION) for each endpoint.
+caller() is the realm path of the caller, in a function that serve calls.
 An error is a sealab.Error with code, message and status.
 The module imports the standard library alone.
 """
@@ -57,6 +58,9 @@ _TRACEPARENT = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})")
 # The span that encloses the running code, or None. A context
 # variable, and no global: each thread and each task of asyncio has its own.
 _current = contextvars.ContextVar("sealab_span", default=None)
+
+# The realm path of the caller of the call that serve answers, or None.
+_caller = contextvars.ContextVar("sealab_caller", default=None)
 
 # The codes of docs/realm-contract.md, "Errors", with their statuses. A client
 # reads any other code as internal.
@@ -587,6 +591,16 @@ class Endpoint:
         return d
 
 
+def caller():
+    """Give the realm path of the caller, in a function that serve calls.
+
+    It is a str, such as "/k3v9x2ma/p07dq4ze": the ids from below the lowest
+    realm that holds both the caller and this daemon, down to the caller's
+    task. It is None outside a call, and in a thread that the function starts.
+    """
+    return _caller.get()
+
+
 def serve(name, description, endpoints, *, directory="/run/sealab/serve", protocol=None):
     """Serve the name NAME until the process ends, and give nothing.
 
@@ -716,6 +730,7 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
         def _call(self, endpoint, ep, body):
             s = span(endpoint)
             s._remote = _parse_trace(self.headers.get("traceparent", ""))
+            _caller.set(self.headers["Sealab-Realm"])
             try:
                 with s:
                     out = ep.fn(body)

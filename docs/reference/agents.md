@@ -195,6 +195,8 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
   A connection that waits 30 seconds for a read is closed, so a sender that stalls holds a thread for no longer.
   The socket listens with a backlog of 256, the most open calls that the Linker allows into one name.
   A call runs in a `span` named for the endpoint, a child of the trace context in the header `traceparent` of the call, else of `TRACEPARENT`.
+- `sealab.caller()` in the function gives the realm path of the caller as a string, the value of `Sealab-Realm` ("A call into a served name" in the contract).
+  It gives `None` outside a call and in a thread that the function starts.
 - The module refuses with `invalid_argument` a request with no header `Sealab-Realm`, with more than one, or with a value that is no realm path, as "What a service does" in the contract asks.
 
 ## The agent image

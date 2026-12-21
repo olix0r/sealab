@@ -60,6 +60,13 @@ def odd(body):
 def unknown(body):
     raise sealab.Error("unknown", "it may have happened")
 
+def who(body):
+    in_thread = []
+    t = threading.Thread(target=lambda: in_thread.append(sealab.caller()))
+    t.start()
+    t.join()
+    return {"caller": sealab.caller(), "thread": in_thread[0]}
+
 def nodict(body):
     return [1]
 
@@ -85,6 +92,7 @@ sealab.serve(os.environ.get("NAME", "graph"), "Answers questions about the follo
     "Odd": sealab.Endpoint(odd, "Raises an odd code."),
     "Unknown": sealab.Endpoint(unknown, "Raises unknown."),
     "NoDict": sealab.Endpoint(nodict, "Gives a list."),
+    "Who": sealab.Endpoint(who, "Says the caller."),
     "Block": sealab.Endpoint(block, "Waits."),
     "Release": sealab.Endpoint(release, "Releases."),
 }, directory=os.environ["SERVE_DIR"], %s)
@@ -227,7 +235,7 @@ func TestServeDescribesTheName(t *testing.T) {
 		t.Errorf("description %v", got)
 	}
 	eps := got["endpoints"].([]any)
-	if len(eps) != 10 {
+	if len(eps) != 11 {
 		t.Fatalf("%d endpoints: %v", len(eps), eps)
 	}
 	byName := map[string]map[string]any{}
@@ -414,6 +422,25 @@ func TestServeChecksTheRealmHeader(t *testing.T) {
 				t.Errorf("%s %s %s: %s", c.name, r[0], r[1], body)
 			}
 		}
+	}
+}
+
+// A function learns the realm path of its call from sealab.caller, also when
+// the calls share a connection. A thread that the function starts, and a
+// program outside a call, has no caller.
+func TestAFunctionLearnsTheCallersPath(t *testing.T) {
+	s := serve(t, ``)
+	for _, path := range []string{"/ab1/zz", "/", "/cd2"} {
+		status, _, body := s.do(t, "POST", "/graph/Who", `{}`, "Sealab-Realm", path)
+		if status != 200 {
+			t.Fatalf("status %d: %s", status, body)
+		}
+		if got := decode(t, body); got["caller"] != path || got["thread"] != nil {
+			t.Errorf("a call of %s gives %s", path, body)
+		}
+	}
+	if got := run(t, nil, "/none.sock", `import json, sealab; print(json.dumps({"caller": sealab.caller()}))`); got["caller"] != nil {
+		t.Errorf("outside a call, the caller is %v", got["caller"])
 	}
 }
 
