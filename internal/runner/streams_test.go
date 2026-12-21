@@ -70,7 +70,10 @@ func TestATaskResultIsItsStandardOutputAndItsLogItsStandardError(t *testing.T) {
 		return code, stdout.String(), stderr.String()
 	}
 
-	if code, out, errs := sealab("realm", "new", "streams", "--image", "base="+baseImage); code != 0 {
+	if code, out, errs := sealab("realm", "bind", "--image", "base="+baseImage); code != 0 {
+		t.Fatalf("realm bind: %d %s %s", code, out, errs)
+	}
+	if code, out, errs := sealab("realm", "new", "streams", "--image", "base"); code != 0 {
 		t.Fatalf("realm new: %d %s %s", code, out, errs)
 	}
 
