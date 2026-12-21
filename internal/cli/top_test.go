@@ -328,9 +328,12 @@ func TestTopInATaskShowsTheTaskItself(t *testing.T) {
 		}
 	}
 	waitScreen(t, sim, "TOTAL", "3")
+	// The screen can be whole before the call of Follow arrives.
 	got := ""
-	for _, a := range asked() {
-		got += a + "\n"
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if got = strings.Join(asked(), "\n"); strings.Contains(got, "/Follow") || time.Now().After(end) {
+			break
+		}
 	}
 	if strings.Count(got, "/Follow") != 1 || !strings.Contains(got, `/Follow {"path":"/","signals":["traces"],"last":1}`) || !strings.Contains(got, `/Usage {}`) {
 		t.Errorf("the read service had the calls:\n%s", got)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -122,7 +123,9 @@ func serveFor(t *testing.T, path string, h http.Handler) func() {
 	stop := func() { once.Do(func() { cancel(); <-done }) }
 	t.Cleanup(stop)
 	for i := 0; i < 200; i++ {
-		if _, err := os.Stat(path); err == nil {
+		// The file is there before the socket listens, so its presence is not enough.
+		if c, err := net.Dial("unix", path); err == nil {
+			c.Close()
 			return stop
 		}
 		time.Sleep(5 * time.Millisecond)
