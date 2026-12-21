@@ -33,9 +33,9 @@ func partsSocket(t *testing.T, parts [][]readapi.Span) (string, func() int) {
 	calls := 0
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"about":"x","services":[{"service":"main.read","protocol":"` + readapi.Protocol + `"}]}`))
+		w.Write([]byte(`{"about":"x","services":[{"service":"a.server","protocol":"` + readapi.Protocol + `","server":true},{"service":"sealab.telemetry.read","protocol":"` + readapi.Protocol + `"}]}`))
 	})
-	mux.HandleFunc("/main.read/Trace", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/sealab.telemetry.read/Trace", func(w http.ResponseWriter, r *http.Request) {
 		var in readapi.TraceInput
 		json.NewDecoder(r.Body).Decode(&in)
 		mu.Lock()
@@ -62,7 +62,7 @@ func partsSocket(t *testing.T, parts [][]readapi.Span) (string, func() int) {
 // --open runs rex with the trace and the span, and prints the id of the pane.
 func TestViewSpanOpenOpensAPaneAndPrintsItsId(t *testing.T) {
 	withProgram(t)
-	socket, _ := traceSocket(t, "main.read", someSpan())
+	socket, _ := traceSocket(t, "sealab.telemetry.read", someSpan())
 	s := rextest.New(t, "")
 	code, out, errb := inRex(socket, s, "view", "span", "--open", "right", strings.ToUpper(testTrace), strings.ToUpper(testSpan))
 	if code != 0 || out != "block:00000000-0000-0000-0000-000000000001\n" || errb != "" {
@@ -111,8 +111,8 @@ func TestViewSpanReadsEachPartUpToTheBound(t *testing.T) {
 func TestViewSpanOfNoSpanOrNoReadServiceOpensNothing(t *testing.T) {
 	withProgram(t)
 	s := rextest.New(t, "")
-	empty, _ := traceSocket(t, "main.read", nil)
-	otherSpan, _ := traceSocket(t, "main.read", []readapi.Span{{Speaker: "task", Path: "/", SpanID: "1111111111111111", Name: "s"}})
+	empty, _ := traceSocket(t, "sealab.telemetry.read", nil)
+	otherSpan, _ := traceSocket(t, "sealab.telemetry.read", []readapi.Span{{Speaker: "task", Path: "/", SpanID: "1111111111111111", Name: "s"}})
 	none, _ := traceSocket(t, "", nil)
 	for _, c := range []struct {
 		socket, code string
@@ -135,7 +135,7 @@ func TestViewSpanOfNoSpanOrNoReadServiceOpensNothing(t *testing.T) {
 // Anything but TRACE and SPAN of the forms of "view trace" is a misuse, and
 // nothing reaches the socket or rex.
 func TestViewSpanMisuse(t *testing.T) {
-	socket, asked := traceSocket(t, "main.read", someSpan())
+	socket, asked := traceSocket(t, "sealab.telemetry.read", someSpan())
 	s := rextest.New(t, "")
 	for _, c := range []struct{ args, want string }{
 		{"view span", `needs TRACE and SPAN`},

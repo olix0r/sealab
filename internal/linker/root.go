@@ -417,12 +417,9 @@ type (
 // A service may state its protocol, and the entry carries it. The check takes
 // the protocol of any service when it is a reference by host.ValidProtocol,
 // and refuses a description whose protocol is not one. It holds no service to
-// a value: the names of a realm reach the services of the host and the
-// system's, and servers. The protocol of a service of the host is the
-// operator's word or the system's, and no check holds that. A server is a task and not a service of the host: with
-// server set, the entry carries no protocol, whatever the description says,
-// and it says "server": true, which marks the description as the claim of a
-// task.
+// a value: a protocol says what a service speaks, so that a client can find
+// it, and grants no right to call. The protocol of a server is the claim of
+// a task, and the entry says "server": true to mark the description so.
 //
 // The entry sits in the realm's answer beside the entries of other services,
 // so a service must not be able to speak for another or for the Linker. The
@@ -455,7 +452,7 @@ func checkDescription(own, as string, body []byte, server bool) (json.RawMessage
 		return nil, errors.New("it names another service")
 	}
 	protocol := ""
-	if d.Protocol != nil && !server {
+	if d.Protocol != nil {
 		if json.Unmarshal(d.Protocol, &protocol) != nil || !host.ValidProtocol(protocol) {
 			return nil, errors.New("its protocol is not a protocol: an owner, a name and a version, such as anthropic.com/messages/v1")
 		}

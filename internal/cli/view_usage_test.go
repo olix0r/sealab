@@ -30,7 +30,7 @@ func newUsageStub(t *testing.T) *usageStub {
 	h := &usageStub{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"about":"x","services":[{"service":"sealab.task","protocol":"sealab.olix0r.net/task/v1"},{"service":"sealab.realm","protocol":"sealab.olix0r.net/realm/v1"},{"service":"main.read","protocol":"` + readapi.Protocol + `"}]}`))
+		w.Write([]byte(`{"about":"x","services":[{"service":"a.server","protocol":"` + readapi.Protocol + `","server":true},{"service":"sealab.task","protocol":"sealab.olix0r.net/task/v1"},{"service":"sealab.realm","protocol":"sealab.olix0r.net/realm/v1"},{"service":"sealab.telemetry.read","protocol":"` + readapi.Protocol + `"}]}`))
 	})
 	mux.HandleFunc("/sealab.realm/List", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"realms":[{"id":"r","name":"team"}]}`))
@@ -58,7 +58,7 @@ func newUsageStub(t *testing.T) *usageStub {
 		}
 		w.Write([]byte(`{"id":"w1","realm":"team","label":"worker","state":"exited"}`))
 	})
-	mux.HandleFunc("/main.read/Usage", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/sealab.telemetry.read/Usage", func(w http.ResponseWriter, r *http.Request) {
 		var in readapi.UsageInput
 		json.NewDecoder(r.Body).Decode(&in)
 		h.mu.Lock()

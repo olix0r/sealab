@@ -345,12 +345,11 @@ func TestTheSpanOfACallIntoAServerHoldsNoFactsAndNoHostService(t *testing.T) {
 	}
 }
 
-// describes is a description that a server gives, with a protocol that the
-// Linker does not take.
+// describes is a description that a server gives, with a protocol.
 const describes = `{"service":"inbox","protocol":"x.example/inbox/v1","description":"A server.","endpoints":[{"name":"Call","description":"Calls."}]}`
 
 // GET / gives a served name with the description of the server, marked as the
-// claim of a task, with no protocol. The server is asked with the served name.
+// claim of a task, with the protocol that it states. The server is asked with the served name.
 func TestGETRootDescribesAServerAsAClaim(t *testing.T) {
 	f := newServeFixture(t)
 	_, inB, inC := f.wired(t)
@@ -372,7 +371,7 @@ func TestGETRootDescribesAServerAsAClaim(t *testing.T) {
 				entry = e
 			}
 		}
-		if entry == nil || entry["server"] != true || entry["protocol"] != nil || entry["description"] != "A server." {
+		if entry == nil || entry["server"] != true || entry["protocol"] != "x.example/inbox/v1" || entry["description"] != "A server." {
 			t.Errorf("GET / gives the entry %v", entry)
 		}
 	}
@@ -388,6 +387,37 @@ func TestGETRootDescribesAServerAsAClaim(t *testing.T) {
 	a := mustCall(t, socketCaller(socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"a","image":"img"}`))), "GET", "/", "")
 	if strings.Contains(string(a.body), `"server"`) && strings.Contains(string(a.body), serviceA+`","server"`) {
 		t.Errorf("a service of the host is marked as a server: %s", a.body)
+	}
+}
+
+// GET /NAME gives the entry of a served name with its protocol and
+// "server": true. A server whose protocol is no reference gives an entry with
+// an error.
+func TestGETNameOfAServerGivesItsProtocolAndRefusesABadOne(t *testing.T) {
+	f := newServeFixture(t)
+	_, inB, _ := f.wired(t)
+	var bad atomic.Bool
+	f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if bad.Load() {
+			io.WriteString(w, strings.Replace(describes, `x.example/inbox/v1`, `not a protocol`, 1))
+			return
+		}
+		io.WriteString(w, describes)
+	}))
+	c := socketCaller(socketOf(f.dir, inB))
+	a := mustCall(t, c, "GET", "/inbox", "")
+	var entry map[string]any
+	if err := json.Unmarshal(a.body, &entry); err != nil {
+		t.Fatal(err)
+	}
+	if entry["server"] != true || entry["protocol"] != "x.example/inbox/v1" || entry["error"] != nil {
+		t.Errorf("GET /inbox gives %s", a.body)
+	}
+	bad.Store(true)
+	a = mustCall(t, c, "GET", "/inbox", "")
+	wantCodeOf(t, a, http.StatusServiceUnavailable, "unavailable")
+	if !strings.Contains(string(a.body), "protocol") {
+		t.Errorf("GET /inbox gives %s, want an error about the protocol", a.body)
 	}
 }
 

@@ -659,7 +659,9 @@ A kind whose client sends no warm-up has none.
    The Linker answers `GET /` after at most its bound even when a service of the realm does not describe itself, and the proxy waits for that answer.
    A stop that arrives while it reads, or after the read and before the start, ends the proxy at once, with 128 and the signal's number, and the command does not start.
 2. It chooses the realm's name of each kind: the value of the variable `SEALAB_PROXY_KIND_SERVICE`, with the kind's name in capitals, such as `SEALAB_PROXY_ANTHROPIC_SERVICE`, or the default name when the variable is not set or is empty.
-   The name must have the kind's protocol, which the service states in its own description (see `docs/reference/realms.md`, "A realm's services").
+   The proxy finds each kind by its name, and a protocol grants it nothing.
+   The check that the name has the kind's protocol only catches a name that is bound to a service of another API.
+   The protocol is what the service states in its own description (see `docs/reference/realms.md`, "A realm's services").
    - The name is there with the protocol: the proxy serves the kind's address.
    - The variable is set, and the name is absent or has another protocol or none: the proxy ends with status 1 before the command starts, with one line that says what the maker of the realm must run.
      For an absent name, the line gives `sealab realm bind REALM --bind NAME=SOURCE`.
@@ -753,8 +755,8 @@ For a 404, the harness may still name the model in its own text: Claude Code 2.1
 The proxy's line is then what tells a person the truth.
 
 The proxy also serves OTLP over HTTP, beside the kinds and not as one of them.
-In a realm that holds a service of the protocol `opentelemetry.io/otlp/v1` that answers, it serves `127.0.0.1:4318`, the constant `OTLPAddress`, before it starts the command.
-A POST of `/v1/traces`, `/v1/metrics` or `/v1/logs` becomes a POST of `/NAME/Traces`, `/NAME/Metrics` or `/NAME/Logs` on the realm socket, where `NAME` is the first by name of those services (see `docs/reference/telemetry.md`, "The telemetry service").
+In a realm that holds the service `sealab.telemetry`, when that service answers and states the protocol `opentelemetry.io/otlp/v1`, it serves `127.0.0.1:4318`, the constant `OTLPAddress`, before it starts the command.
+A POST of `/v1/traces`, `/v1/metrics` or `/v1/logs` becomes a POST of `/NAME/Traces`, `/NAME/Metrics` or `/NAME/Logs` on the realm socket, where `NAME` is `sealab.telemetry`, and no other service with that protocol takes its place (see `docs/reference/telemetry.md`, "The telemetry service").
 The answer passes as it is.
 Every other request gets 404 from the proxy, and does not reach the realm.
 No variable names the service, and `--require` does not know it: no command needs telemetry to start.

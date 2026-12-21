@@ -113,13 +113,14 @@ A service may state its protocol in its own description, in the member `protocol
 `sealab-svc-tinker` states `thinkingmachines.dev/tinker/v1`, the constant `tinker.Protocol` in `internal/inference/tinker`.
 `sealab-svc-llama` states `anthropic.com/messages/v1`, the protocol of the Anthropic service, because it passes the same call.
 The operator runs the program, so its word is the operator's.
+A protocol says what a service speaks, so that a client can find it, and grants no right to call.
 The Linker passes it into the entry of `GET /` and into the answer of `sealab.realm/Show`, and `sealab service list` and `sealab realm show` show it in the column `PROTOCOL`.
 The Linker passes on the protocol of any service when it is a reference, and refuses a description whose protocol is not one.
 It holds no service to a value.
 The system's three services state `sealab.olix0r.net/realm/v1`, `sealab.olix0r.net/task/v1` and `sealab.olix0r.net/volume/v1`, the constants `RealmProtocol`, `TaskProtocol` and `VolumeProtocol` in `internal/linker`.
 Their names stay fixed.
-A task serves a description for a served name, and the Linker takes no protocol from it: the entry of `GET /` has no `protocol` and has `"server": true` (`docs/realm-contract.md`, "A realm's services").
-No other name that a realm holds reaches a program in a realm, so no program in a realm can claim a protocol.
+A task serves a description for a served name, and its protocol is the claim of a task: the entry of `GET /` has the `protocol` that the description states, when it is a reference, and has `"server": true` (`docs/realm-contract.md`, "A realm's services").
+No other name that a realm holds reaches a program in a realm, so a server is the only program in a realm that can claim a protocol.
 An entry whose description cannot be read has no protocol.
 Nothing checks that the program speaks the protocol that it states.
 

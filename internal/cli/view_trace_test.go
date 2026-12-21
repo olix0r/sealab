@@ -32,7 +32,7 @@ func traceSocket(t *testing.T, read string, spans []readapi.Span) (string, func(
 	var asked []string
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		services := `{"service":"sealab.task","protocol":"sealab.olix0r.net/task/v1"},{"service":"a.other","protocol":"` + readapi.Protocol + `","error":{"code":"unavailable","message":"down"}}`
+		services := `{"service":"sealab.task","protocol":"sealab.olix0r.net/task/v1"},{"service":"a.other","protocol":"` + readapi.Protocol + `","error":{"code":"unavailable","message":"down"}}` + `,{"service":"a.server","protocol":"` + readapi.Protocol + `","server":true}`
 		if read != "" {
 			services += `,{"service":"` + read + `","protocol":"` + readapi.Protocol + `"}`
 		}
@@ -74,7 +74,7 @@ func openedTrace(socket, split string, command ...string) []string {
 // prints the id of the pane.
 func TestViewTraceOpenOpensAPaneAndPrintsItsId(t *testing.T) {
 	withProgram(t)
-	socket, _ := traceSocket(t, "main.read", someSpan())
+	socket, _ := traceSocket(t, "sealab.telemetry.read", someSpan())
 	s := rextest.New(t, "")
 	code, out, errb := inRex(socket, s, "view", "trace", "--open", "right", strings.ToUpper(testTrace))
 	if code != 0 || out != "block:00000000-0000-0000-0000-000000000001\n" || errb != "" {
@@ -96,7 +96,7 @@ func TestViewTraceOpenOpensAPaneAndPrintsItsId(t *testing.T) {
 func TestViewTraceOfNoSpanOrNoReadServiceOpensNothing(t *testing.T) {
 	withProgram(t)
 	s := rextest.New(t, "")
-	empty, _ := traceSocket(t, "main.read", nil)
+	empty, _ := traceSocket(t, "sealab.telemetry.read", nil)
 	none, _ := traceSocket(t, "", nil)
 	for _, c := range []struct {
 		socket, code string
@@ -120,7 +120,7 @@ func TestViewTraceOfNoSpanOrNoReadServiceOpensNothing(t *testing.T) {
 // TRACE is 32 hexadecimal digits, not all zeros; SPAN is 16; any other text
 // is a misuse, and nothing reaches the socket or rex.
 func TestViewTraceMisuse(t *testing.T) {
-	socket, asked := traceSocket(t, "main.read", someSpan())
+	socket, asked := traceSocket(t, "sealab.telemetry.read", someSpan())
 	s := rextest.New(t, "")
 	for _, c := range []struct{ args, want string }{
 		{"view trace", `needs TRACE`},
@@ -156,7 +156,7 @@ func TestViewTraceWithNoTerminalFails(t *testing.T) {
 
 // The view shows the trace that TRACE names, and q ends it with 0.
 func TestViewTraceShowsTheTraceAndQEndsIt(t *testing.T) {
-	socket, asked := traceSocket(t, "main.read", someSpan())
+	socket, asked := traceSocket(t, "sealab.telemetry.read", someSpan())
 	sim := tcell.NewSimulationScreen("")
 	if err := sim.Init(); err != nil {
 		t.Fatal(err)

@@ -92,7 +92,7 @@ func TestTheTimeIsWrittenAsHoursMinutesSeconds(t *testing.T) {
 
 // Usage answers many rows in parts, and the tree holds all of them.
 func TestTheTreeHoldsEachPartOfUsage(t *testing.T) {
-	h := &host{read: "main.read", realms: twoRealms, tasks: fourTasks, parts: map[string]readapi.UsageOutput{
+	h := &host{read: "sealab.telemetry.read", realms: twoRealms, tasks: fourTasks, parts: map[string]readapi.UsageOutput{
 		"":    {Rows: []readapi.UsageRow{row("/rrrr0001/tttt0001", "big", 1, 1, 1, 1, 1, "2026-12-14T12:00:00Z")}, More: "one"},
 		"one": {Rows: []readapi.UsageRow{row("/rrrr0001/tttt0001", "small", 2, 2, 2, 2, 2, "2026-12-14T12:00:00Z")}, More: "two"},
 		"two": {Rows: []readapi.UsageRow{row("/rrrr0001/tttt0002", "big", 4, 4, 4, 4, 4, "2026-12-14T12:00:00Z")}},
@@ -108,9 +108,9 @@ func TestTheViewReadsABoundedCountOfParts(t *testing.T) {
 	maxParts = 3
 	t.Cleanup(func() { maxParts = old })
 	one := readapi.UsageOutput{Rows: []readapi.UsageRow{row("/rrrr0001/tttt0001", "big", 1, 1, 1, 1, 1, "2026-12-14T12:00:00Z")}, More: "again"}
-	h := &host{read: "main.read", realms: twoRealms, tasks: fourTasks, parts: map[string]readapi.UsageOutput{"": one, "again": one}}
+	h := &host{read: "sealab.telemetry.read", realms: twoRealms, tasks: fourTasks, parts: map[string]readapi.UsageOutput{"": one, "again": one}}
 	sim, _ := screen(t, serveHost(t, h))
-	wait(t, sim, "no usage: /main.read/Usage has more than 3 parts")
+	wait(t, sim, "no usage: /sealab.telemetry.read/Usage has more than 3 parts")
 	wait(t, sim, "tttt0001   lead", "run", "16.0 MiB", "-", "-", "-")
 	h.mu.Lock()
 	asked := len(h.asked)

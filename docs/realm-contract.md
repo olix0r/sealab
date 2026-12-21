@@ -208,7 +208,7 @@ When the caller's base holds the name from above, the entry has no `source` and 
 An entry of `realms`, in `List` and in `Show`, has no `source`.
 `Show` does not fetch the description of such a name, so a caller of the host reads no `protocol` and no error for it.
 `GET /` lists it with the description that the server gives, and the entry has `"server": true`, which says that the description is a claim of a task.
-The entry has no `protocol`: the Linker takes none from a server.
+The entry has the `protocol` that the description states, when it is a reference, as for any service, and it is the claim of a task.
 A server that gives no description in time, or one that names another service, gets an entry with an error, as any service does.
 No answer, description, span or log line holds the Linker's own form of the name, which holds a realm's id.
 
@@ -776,15 +776,17 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
   The rest of the description passes as the service wrote it ("What a realm can learn about names").
   A service therefore cannot put another service's service name, or content of its own choosing, at the top of a realm's answer.
   When the Linker cannot get a description, or the description fails this check, the entry has the `service` member and an `error` in the shape that "Errors" gives.
-  An entry also has the member `protocol` when the description of a service of the host or of the system's states one: a reference of an owner, a name and a version, such as `anthropic.com/messages/v1` for Anthropic's Messages API.
+  An entry also has the member `protocol` when the description of a service states one: a reference of an owner, a name and a version, such as `anthropic.com/messages/v1` for Anthropic's Messages API.
   A reference is at most 128 bytes: a lower-case domain with a dot, then one or more segments that each start with a lower-case letter, then `/vN`, as in `^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(/[a-z][a-z0-9-]*)+/v[0-9]+$`.
   A description of more than 256 KiB, and one that the Linker does not read within 5 seconds, gives an entry with an `error`.
-  The Linker passes on the protocol of a service of the host or of the system's when it is a reference, and refuses a description whose protocol is not one: it holds no service to a value.
-  A realm below the root reaches the services of the host, the system's three, and servers, and the Linker takes no protocol from a server, so each protocol is the operator's word or the system's.
+  The Linker passes on the protocol of a service when it is a reference, and refuses a description whose protocol is not one: it holds no service to a value.
+  A protocol says what a service speaks, so that a client can find it.
+  The protocol of a service of the host is the operator's word or the system's, and the protocol of a server is the claim of a task.
+  The right to call a name comes from a name that the realm holds (a maker's binding, a name that a daemon of the realm serves, or a task's inward name), and no protocol grants it.
   The entry of a name that leads to a server has the member `server`, `true`: its description is a claim of a task ("A realm's services").
   This holds by what a service name can reach, and no check holds it.
   The system's services state `sealab.olix0r.net/realm/v1` (`sealab.realm`), `sealab.olix0r.net/task/v1` (`sealab.task`) and `sealab.olix0r.net/volume/v1` (`sealab.volume`), and their service names stay fixed (see "A realm's services", rule 3).
-  A client may check the protocol of a service: `sealab-proxy` takes the service name of a realm's service for a kind of provider, and then checks its protocol.
+  `sealab-proxy` finds the service of each kind of provider by its service name, and then checks that the service speaks the kind's protocol: the check only catches a name that is bound to a service of another API, and grants nothing.
   Each kind has its own default service name: `anthropic` for the kind `anthropic`, `openai` for the kind `openai`, and `antigravity` for the kind `antigravity`.
   One `sealab-proxy` may name all three.
   The commands of `sealab` call the system's services by their fixed service names.
@@ -988,7 +990,7 @@ It then connects to the socket `NAME.sock` in the daemon's directory `serve`, an
 No daemon, a daemon that is stopped, no file, a file that is not a socket of mode 0666, a link and a failed connect each give `unavailable` at once.
 
 The call carries the served name in its path in place of the name that the realm holds, and `Sealab-Realm: /`.
-The Linker reads no `Sealab-Facts` from the answer of a server, and takes no `protocol` from its description.
+The Linker reads no `Sealab-Facts` from the answer of a server, and trusts no `protocol` of its description.
 The span of the call has no `sealab.host_service`.
 Nothing that the Linker holds in place of the name reaches the server or the caller.
 

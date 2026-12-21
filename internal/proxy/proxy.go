@@ -34,6 +34,7 @@ import (
 	"syscall"
 	"time"
 
+	"sealab/internal/host"
 	"sealab/internal/inference/anthropic"
 	"sealab/internal/inference/antigravity"
 	"sealab/internal/inference/tinker"
@@ -68,7 +69,9 @@ type Kind struct {
 	// Name is the name of the kind, which also makes the variable that
 	// names the realm's service: see ServiceVar.
 	Name string
-	// Protocol is the protocol that the realm's name must have.
+	// Protocol is the protocol that the realm's name must have. The proxy
+	// finds the kind by its name, and the protocol only catches a name that
+	// is bound to a service of another API: it grants nothing.
 	Protocol string
 	// DefaultService is the realm's name when the variable is not set.
 	DefaultService string
@@ -918,19 +921,20 @@ func Run(ctx context.Context, c Config) (int, error) {
 // has no network, and its loopback is its own.
 const OTLPAddress = "127.0.0.1:4318"
 
-// telemetryService returns the realm's name of a telemetry service: the
-// first by name of the services that state otlp.Protocol and answer.
-// The proxy serves OTLP beside the kinds and not as one of them: it has three
-// paths and no provider, no program requires it, and no variable names its
-// service.
+// telemetryService returns the realm's name of the telemetry service, which
+// is host.TelemetryName when the realm holds it, it answers and it states
+// otlp.Protocol. The proxy finds the service by that name of the system's: a
+// protocol that another service states grants nothing, so a server of the
+// realm cannot pose as the intake. The proxy serves OTLP beside the kinds and
+// not as one of them: it has three paths and no provider, no program requires
+// it, and no variable names its service.
 func telemetryService(h realmHolds) (string, bool) {
-	name, found := "", false
 	for _, e := range h.Entries {
-		if e.Protocol == otlp.Protocol && e.Error == nil && (!found || e.Service < name) {
-			name, found = e.Service, true
+		if e.Service == host.TelemetryName && e.Protocol == otlp.Protocol && e.Error == nil {
+			return e.Service, true
 		}
 	}
-	return name, found
+	return "", false
 }
 
 // otlpHandler serves the address of OTLP over HTTP for the realm's name of a

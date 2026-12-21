@@ -16,7 +16,7 @@ import (
 
 // deepHost is a host with a task three realms deep.
 func deepHost() *host {
-	return &host{read: "main.read", feed: make(chan string, 16),
+	return &host{read: "sealab.telemetry.read", feed: make(chan string, 16),
 		realms: `{"realms":[{"id":"xey9glpj","name":"a"},{"id":"4mtiqn31","name":"a/b"},{"id":"8q7syk2d","name":"a/b/c"}]}`,
 		tasks:  `{"tasks":[{"id":"t5n1b8wq","realm":"a/b/c","label":"deep","state":"running","memory_bytes":6500000,"cpu_usec":1000000}]}`,
 		usage: readapi.UsageOutput{Rows: []readapi.UsageRow{
@@ -109,7 +109,7 @@ func busyHostOf(n int) *host {
 		tasks = append(tasks, `{"id":"`+id+`","realm":"team","state":"running"}`)
 		rows = append(rows, row("/rrrr0001/"+id, "big", 1, 1, 1, 1, 1, "2026-12-14T12:00:00Z"))
 	}
-	return &host{read: "main.read", feed: make(chan string, 16),
+	return &host{read: "sealab.telemetry.read", feed: make(chan string, 16),
 		realms: `{"realms":[{"id":"rrrr0001","name":"team"}]}`,
 		tasks:  `{"tasks":[` + strings.Join(tasks, ",") + `]}`,
 		usage:  readapi.UsageOutput{Rows: rows}}

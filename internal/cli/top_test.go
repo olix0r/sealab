@@ -297,8 +297,8 @@ func (h *testHost) serveRead(t *testing.T, name string) func() []string {
 // The view starts one Follow, of "/" with last 1, for its mark.
 func TestTopInATaskShowsTheTaskItself(t *testing.T) {
 	h := newTaskHost(t)
-	asked := h.serveRead(t, "telemetry_read")
-	h.must(t, "realm", "bind", "daftpunk", "--bind", "sealab.realm", "--bind", "telemetry_read")
+	asked := h.serveRead(t, "sealab.telemetry.read")
+	h.must(t, "realm", "bind", "daftpunk", "--bind", "sealab.realm", "--bind", "sealab.telemetry.read")
 	id := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "daftpunk", "runs"))
 	h.must(t, "realm", "new", "inner", "--realm", "daftpunk")
 	sim := tcell.NewSimulationScreen("")

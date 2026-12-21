@@ -13,6 +13,7 @@ import (
 
 	"github.com/rivo/tview"
 
+	system "sealab/internal/host"
 	"sealab/internal/rex"
 	"sealab/internal/telemetry/readapi"
 )
@@ -104,7 +105,7 @@ func newRowReader(ctx context.Context, socket, id string) (*rowReader, *snapshot
 		return nil, nil, failed(err)
 	}
 	if snap.reader == "" {
-		return nil, nil, &Error{"unavailable", "no service of the protocol " + readapi.Protocol + " answers at the socket"}
+		return nil, nil, &Error{"unavailable", "no service " + system.TelemetryReadName + " of the protocol " + readapi.Protocol + " answers at the socket"}
 	}
 	tv.reader = snap.reader
 	return &rowReader{traceView: tv, followed: map[string]bool{}}, snap, nil

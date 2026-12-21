@@ -57,7 +57,7 @@ func newRowsHost(t *testing.T) *rowsHost {
 	reply := func(w http.ResponseWriter, v any) { json.NewEncoder(w).Encode(v) }
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"about":"x","services":[{"service":"sealab.task","protocol":"sealab.olix0r.net/task/v1"},{"service":"sealab.realm","protocol":"sealab.olix0r.net/realm/v1"},{"service":"main.read","protocol":"` + readapi.Protocol + `"}]}`))
+		w.Write([]byte(`{"about":"x","services":[{"service":"a.server","protocol":"` + readapi.Protocol + `","server":true},{"service":"sealab.task","protocol":"sealab.olix0r.net/task/v1"},{"service":"sealab.realm","protocol":"sealab.olix0r.net/realm/v1"},{"service":"sealab.telemetry.read","protocol":"` + readapi.Protocol + `"}]}`))
 	})
 	mux.HandleFunc("/sealab.realm/List", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"realms":[{"id":"r","name":"team"}]}`))
@@ -71,7 +71,7 @@ func newRowsHost(t *testing.T) *rowsHost {
 	mux.HandleFunc("/sealab.task/Show", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"id":"w1","realm":"team","label":"worker","state":"exited","trace_id":"` + jsonTraceA + `"}`))
 	})
-	mux.HandleFunc("/main.read/Trace", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/sealab.telemetry.read/Trace", func(w http.ResponseWriter, r *http.Request) {
 		var in readapi.TraceInput
 		json.NewDecoder(r.Body).Decode(&in)
 		h.mu.Lock()
@@ -84,7 +84,7 @@ func newRowsHost(t *testing.T) *rowsHost {
 		}
 		reply(w, readapi.TraceOutput{Spans: spans[in.TraceID]})
 	})
-	mux.HandleFunc("/main.read/Follow", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/sealab.telemetry.read/Follow", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Path string
 			Once bool
@@ -230,7 +230,7 @@ func errorLine(out string) string {
 func TestViewJSONRefusesAsTheSameCommandWithOpenDoes(t *testing.T) {
 	withProgram(t)
 	s := rextest.New(t, "")
-	empty, _ := traceSocket(t, "main.read", nil)
+	empty, _ := traceSocket(t, "sealab.telemetry.read", nil)
 	none, _ := traceSocket(t, "", nil)
 	for _, c := range []struct{ socket, code string }{{empty, "not_found"}, {none, "unavailable"}} {
 		for _, view := range [][]string{{"view", "trace", testTrace}, {"view", "span", testTrace, testSpan}} {
@@ -242,7 +242,7 @@ func TestViewJSONRefusesAsTheSameCommandWithOpenDoes(t *testing.T) {
 		}
 	}
 	// A span that the trace lacks.
-	socket, _ := traceSocket(t, "main.read", someSpan())
+	socket, _ := traceSocket(t, "sealab.telemetry.read", someSpan())
 	code, out, errb := inRex(socket, s, "view", "trace", "--json", "--span", "1111111111111111", testTrace)
 	if code != 1 || errb != "" || !strings.HasPrefix(errorLine(out), "sealab: not_found: ") || strings.Contains(out, "spans") {
 		t.Errorf("a span that the trace lacks: exit %d, stdout %q, stderr %q", code, out, errb)

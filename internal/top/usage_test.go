@@ -119,7 +119,7 @@ func (s *store) answer(in readapi.UsageInput) readapi.UsageOutput {
 // usageHost serves the store on a host with the read service and two
 // realms with tasks.
 func usageHost(st *store) *host {
-	return &host{read: "main.read", realms: twoRealms, tasks: fourTasks, usageBy: st.answer}
+	return &host{read: "sealab.telemetry.read", realms: twoRealms, tasks: fourTasks, usageBy: st.answer}
 }
 
 var usageNoon = time.Date(2026, 12, 15, 14, 7, 30, 0, time.UTC)
@@ -502,7 +502,7 @@ func TestAFailedReadKeepsThePictureAndHeals(t *testing.T) {
 	h.mu.Lock()
 	h.usageError = "the store\x1b[2J cannot be read"
 	h.mu.Unlock()
-	wait(t, sim, "read failed: /main.read/Usage answers 503 unavailable: the store?[2J cannot be read")
+	wait(t, sim, "read failed: /sealab.telemetry.read/Usage answers 503 unavailable: the store?[2J cannot be read")
 	wait(t, sim, "claude-opus-5-5", "2", "2200")
 	h.mu.Lock()
 	h.usageError = ""

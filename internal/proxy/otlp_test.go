@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"sealab/internal/host"
 	"sealab/internal/service"
 	"sealab/internal/service/servicetest"
 	"sealab/internal/telemetry/otlp"
@@ -44,7 +45,7 @@ func holdsTelemetry(names ...string) *realm {
 // type as the client sent them. Every other request gets 404 from the proxy,
 // and does not reach the realm.
 func TestRunServesOTLPForARealmThatHoldsATelemetryService(t *testing.T) {
-	rl := holdsTelemetry("spans")
+	rl := holdsTelemetry(host.TelemetryName)
 	r := newRun(t, servicetest.Listen(t, rl), holdScript)
 	r.c.otlpAddress = freeAddress(t)
 	post := func(path, body string) int {
@@ -70,7 +71,7 @@ func TestRunServesOTLPForARealmThatHoldsATelemetryService(t *testing.T) {
 				t.Errorf("POST %s: the status is %d, want 200", path, got)
 			}
 		}
-		for _, path := range []string{"/v1/profiles", "/", "/spans/Traces", "/v1/traces/"} {
+		for _, path := range []string{"/v1/profiles", "/", "/sealab.telemetry/Traces", "/v1/traces/"} {
 			if got := post(path, `{}`); got != http.StatusNotFound {
 				t.Errorf("POST %s: the status is %d, want 404", path, got)
 			}
@@ -92,7 +93,7 @@ func TestRunServesOTLPForARealmThatHoldsATelemetryService(t *testing.T) {
 		t.Errorf("stderr %q, want nothing", r.errput())
 	}
 	reqs := rl.seen()
-	want := []string{"/spans/Traces", "/spans/Metrics", "/spans/Logs"}
+	want := []string{"/sealab.telemetry/Traces", "/sealab.telemetry/Metrics", "/sealab.telemetry/Logs"}
 	if len(reqs) != len(want) {
 		t.Fatalf("the realm saw %d calls, want %d: %+v", len(reqs), len(want), reqs)
 	}
@@ -133,11 +134,12 @@ func TestARealmWithNoTelemetryServiceHasNoAddressOfOTLP(t *testing.T) {
 	}
 }
 
-// Of two telemetry services, the proxy calls the first by name. A telemetry
-// service that is down is no service to call.
-func TestTheProxyCallsTheFirstTelemetryServiceByName(t *testing.T) {
-	rl := holdsTelemetry("zeta", "alpha", "aaa.down")
-	rl.down = map[string]string{"aaa.down": "it does not answer"}
+// The proxy calls the intake by its name, sealab.telemetry. A server of the
+// realm that states the protocol of the telemetry service, under a name that
+// sorts first, is no intake: the protocol grants no trust.
+func TestTheProxyCallsTheTelemetryServiceByItsName(t *testing.T) {
+	rl := holdsTelemetry("a", host.TelemetryName)
+	rl.servers = map[string]bool{"a": true}
 	r := newRun(t, servicetest.Listen(t, rl), holdScript)
 	r.c.otlpAddress = freeAddress(t)
 	status, err := r.during(t, func() {
@@ -151,8 +153,26 @@ func TestTheProxyCallsTheFirstTelemetryServiceByName(t *testing.T) {
 	if err != nil || status != 3 {
 		t.Fatalf("status %d, %v", status, err)
 	}
-	if reqs := rl.seen(); len(reqs) != 1 || reqs[0].uri != "/alpha/Logs" {
-		t.Fatalf("the realm saw %+v, want one call of /alpha/Logs", reqs)
+	if reqs := rl.seen(); len(reqs) != 1 || reqs[0].uri != "/sealab.telemetry/Logs" {
+		t.Fatalf("the realm saw %+v, want one call of /sealab.telemetry/Logs", reqs)
+	}
+}
+
+// A realm that holds no service by the name sealab.telemetry gets no address
+// of OTLP, whatever protocol its other services state.
+func TestTheProxyServesNoOTLPWithoutTheTelemetryName(t *testing.T) {
+	rl := holdsTelemetry("a")
+	rl.servers = map[string]bool{"a": true}
+	r := newRun(t, servicetest.Listen(t, rl), holdScript)
+	r.c.otlpAddress = freeAddress(t)
+	status, err := r.during(t, func() {
+		if resp, err := http.Post("http://"+r.c.otlpAddress+"/v1/logs", "application/json", strings.NewReader(`{}`)); err == nil {
+			resp.Body.Close()
+			t.Error("the proxy serves OTLP")
+		}
+	})
+	if err != nil || status != 3 || len(rl.seen()) != 0 {
+		t.Fatalf("status %d, %v, saw %+v", status, err, rl.seen())
 	}
 }
 
@@ -164,7 +184,7 @@ func TestAnAddressOfOTLPThatIsHeldCostsTheCommandNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	rl := holdsTelemetry("spans")
+	rl := holdsTelemetry(host.TelemetryName)
 	r := newRun(t, servicetest.Listen(t, rl), holdScript)
 	r.c.otlpAddress = ln.Addr().String()
 	status, err := r.during(t, func() {})

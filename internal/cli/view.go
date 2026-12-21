@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"sealab/internal/host"
 	"sealab/internal/rex"
 	"sealab/internal/telemetry/readapi"
 	"sealab/internal/top"
@@ -598,23 +599,20 @@ func viewTrace(c *client, a *args) error {
 	return showView(c, v, p)
 }
 
-// readerOf returns the read service at the socket, the one whose name sorts
-// first among those that answer.
+// readerOf returns the read service at the socket: the system's name
+// host.TelemetryReadName, when the service answers and states the protocol.
+// No other name leads to it, as a server can state the protocol too.
 func readerOf(c *client) (string, error) {
 	root, err := c.here()
 	if err != nil {
 		return "", err
 	}
-	reader := ""
 	for _, s := range root.Services {
-		if s.Protocol == readapi.Protocol && s.Error == nil && (reader == "" || s.Service < reader) {
-			reader = s.Service
+		if s.Service == host.TelemetryReadName && s.Protocol == readapi.Protocol && s.Error == nil {
+			return s.Service, nil
 		}
 	}
-	if reader == "" {
-		return "", failf("unavailable", "no service of the protocol %s answers at the socket", readapi.Protocol)
-	}
-	return reader, nil
+	return "", failf("unavailable", "no service %s of the protocol %s answers at the socket", host.TelemetryReadName, readapi.Protocol)
 }
 
 // maxTraceParts is the most parts of Trace that viewSpan reads.

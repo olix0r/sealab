@@ -46,6 +46,8 @@ type realm struct {
 	// does not name has none, unless it is one of the system's two, which
 	// have their own.
 	protocols map[string]string
+	// servers marks the services whose entry in GET / has "server": true.
+	servers map[string]bool
 	// down gives a service an error entry in GET /, with this message and
 	// no protocol, as the Linker lists a service that does not answer.
 	down   map[string]string
@@ -85,6 +87,9 @@ func (rl *realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if p := map[string]string{linker.RealmService: linker.RealmProtocol, linker.TaskService: linker.TaskProtocol}[s]; p != "" {
 					e["protocol"] = p
 				}
+			}
+			if rl.servers[s] {
+				e["server"] = true
 			}
 			entries = append(entries, e)
 		}

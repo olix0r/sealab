@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	system "sealab/internal/host"
 	"sealab/internal/rex"
 	"sealab/internal/telemetry/readapi"
 )
@@ -304,7 +305,7 @@ func ReadUsage(ctx context.Context, socket string, v rex.View) (*UsageOut, error
 		return nil, failed(err)
 	}
 	if snap.reader == "" {
-		return nil, &Error{"unavailable", "no service of the protocol " + readapi.Protocol + " answers at the socket"}
+		return nil, &Error{"unavailable", "no service " + system.TelemetryReadName + " of the protocol " + readapi.Protocol + " answers at the socket"}
 	}
 	target, terr := snap.usageTargetOf(v)
 	if terr != nil {

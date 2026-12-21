@@ -227,7 +227,7 @@ func TestTheAnswerToAKeyTakesTheLineAndGoesAtTheNextKeyOrClick(t *testing.T) {
 // What an error and a filter bring has no escape character, no newline and
 // no tag of tview on the line.
 func TestTheLineHoldsNoControlCharacterOfAnError(t *testing.T) {
-	h := &host{read: "main.read", realms: twoRealms, tasks: fourTasks, usageError: "the store\x1b[2J\n[red]cannot[:::https://x[]"}
+	h := &host{read: "sealab.telemetry.read", realms: twoRealms, tasks: fourTasks, usageError: "the store\x1b[2J\n[red]cannot[:::https://x[]"}
 	sim, _ := topScreen(t, serveHost(t, h), 140)
-	wantTaken(t, sim, "read failed: no usage: /main.read/Usage answers 503 unavailable: the store?[2J?[red]cannot[:::https://x[]")
+	wantTaken(t, sim, "read failed: no usage: /sealab.telemetry.read/Usage answers 503 unavailable: the store?[2J?[red]cannot[:::https://x[]")
 }

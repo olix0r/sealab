@@ -5,7 +5,7 @@
 //
 // It reads the Linker's socket: the lists of the realms and of the tasks,
 // and Usage and Follow of the telemetry service's read service, which it
-// finds by its protocol. It changes nothing, and keeps nothing between two
+// finds by its name, `sealab.telemetry.read`. It changes nothing, and keeps nothing between two
 // runs.
 package top
 
@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	system "sealab/internal/host"
 	"sealab/internal/telemetry/readapi"
 )
 
@@ -226,10 +227,11 @@ func (c *client) lists(ctx context.Context, at time.Time) (*snapshot, error) {
 	if listing.Realm != nil {
 		s.self = listing.Realm.Task
 	}
-	// The first by name of the services that state the protocol and answer,
-	// as the proxy chooses the service that takes the exports.
+	// The read service is the one by the system's name, if it answers and
+	// states the protocol. No other name leads to it: a server can state
+	// the protocol too, and the protocol grants nothing.
 	for _, svc := range listing.Services {
-		if svc.Protocol == readapi.Protocol && len(svc.Error) == 0 && (s.reader == "" || svc.Service < s.reader) {
+		if svc.Service == system.TelemetryReadName && svc.Protocol == readapi.Protocol && len(svc.Error) == 0 {
 			s.reader = svc.Service
 		}
 	}
@@ -244,7 +246,7 @@ func (c *client) read(ctx context.Context, at time.Time) (*snapshot, error) {
 		return nil, err
 	}
 	if s.reader == "" {
-		s.noUsage = "no usage: no service of the protocol " + readapi.Protocol + " answers at " + c.socket
+		s.noUsage = "no usage: no service " + system.TelemetryReadName + " of the protocol " + readapi.Protocol + " answers at " + c.socket
 		return s, nil
 	}
 	rows, _, err := c.usage(ctx, s.reader, readapi.UsageInput{})

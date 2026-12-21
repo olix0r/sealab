@@ -3,7 +3,7 @@
 The telemetry service is a service of the host that takes the Linker's span of each call and the telemetry of a realm's tasks, and answers a reader from what it took.
 One process hosts two services, each with its own name and its own socket: the intake, which takes, and the read service, which answers.
 The intake has the name `sealab.telemetry`, which is the system's: the Linker finds it by that name, and sends its spans to that name alone.
-The read service has the name `sealab.telemetry.read`, which is the system's too: the Linker sends it nothing, and a view finds it by its protocol.
+The read service has the name `sealab.telemetry.read`, which is the system's too: the Linker sends it nothing, and a view finds it by that name, and checks its protocol after the name.
 No other service of the host has a name that starts with `sealab`.
 A realm's maker binds each name apart, so a realm that sends does not read unless it also holds the read service's name.
 `docs/notes/observability.md` gives the design that it is a part of.
@@ -527,7 +527,7 @@ The line of a task counts its own calls alone, so a folded one counts the calls,
 A line that the filter finds shows, also below a fold, and with no filter the folds are as they were.
 Esc clears the filter, and folds nothing.
 It reads the host and changes nothing.
-With two read services, the view reads the one whose name sorts first among those that answer.
+It reads the service `sealab.telemetry.read`, and no other service of its protocol.
 Enter, `o` and a double click on the line of a task, of a realm and of `TOTAL` open the view of that line: the view of a task, the view of a realm, and the view of the host.
 A modifier on the key or on the double click chooses the place of the pane (see "The view of a task").
 `t` on the line of a task opens the trace of the task, whole, by the `trace_id` that the lists give, and on the line of a daemon the trace of the task that Enter opens there.

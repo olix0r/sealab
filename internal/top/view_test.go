@@ -42,7 +42,7 @@ func itoa(n int64) string {
 }
 
 func teamHost() *host {
-	return &host{read: "main.read", realms: meteredRealms, tasks: fourTasks, feed: make(chan string, 16), usage: readapi.UsageOutput{Rows: []readapi.UsageRow{
+	return &host{read: "sealab.telemetry.read", realms: meteredRealms, tasks: fourTasks, feed: make(chan string, 16), usage: readapi.UsageOutput{Rows: []readapi.UsageRow{
 		row("/rrrr0001/tttt0001", "big", 5, 10, 244, 81587, 1219, "2026-12-14T11:58:30Z"),
 	}}}
 }
@@ -104,10 +104,10 @@ func TestWithNoReadServiceTheTreeStaysAndTheStatusSaysWhy(t *testing.T) {
 // A Usage that fails leaves the tree, and the status says the error without
 // its control characters.
 func TestAUsageThatFailsIsSaidAndTheTreeStays(t *testing.T) {
-	h := &host{read: "main.read", realms: twoRealms, tasks: fourTasks, usageError: "the store\x1b[2J cannot\x07 be read"}
+	h := &host{read: "sealab.telemetry.read", realms: twoRealms, tasks: fourTasks, usageError: "the store\x1b[2J cannot\x07 be read"}
 	sim, _ := screen(t, serveHost(t, h))
 	wait(t, sim, "tttt0001   lead", "run")
-	wait(t, sim, "no usage: /main.read/Usage answers 503 unavailable: the store?[2J cannot? be read")
+	wait(t, sim, "no usage: /sealab.telemetry.read/Usage answers 503 unavailable: the store?[2J cannot? be read")
 }
 
 // A socket that stops answering keeps the last tree, and the status says
