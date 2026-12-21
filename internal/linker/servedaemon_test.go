@@ -116,7 +116,7 @@ func TestADaemonThatServesHasTheDirectoryAndItsTaskTheMount(t *testing.T) {
 	waitFor(t, func() bool {
 		f.fr.mu.Lock()
 		defer f.fr.mu.Unlock()
-		return mount != nil || mountErr != nil
+		return (mount != nil || mountErr != nil) && len(f.fr.starts) == 2
 	})
 	f.fr.mu.Lock()
 	defer f.fr.mu.Unlock()
