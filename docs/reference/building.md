@@ -106,6 +106,12 @@ The property test of names, `TestTheLinkerAgreesWithTheModelOfNames` in `interna
 `go test` runs 50 cases, and `SEALAB_PROP_CASES` sets the number for a long run.
 A failure prints its seed and the operations that ran, and `SEALAB_PROP_SEED=N` runs the one case of the seed N.
 
+The property test of the open calls into servers, `TestTheCountOfOpenCallsIntoServersAgreesWithTheModel` in `internal/linker`, draws a sequence of calls, cancels, releases, daemon stops and realm removals from a seed.
+It compares the Linker's count of open calls for each served name and each counted realm with a model after each step, and with zero at the end.
+`go test` runs 50 cases.
+`SEALAB_PROP_CASES` sets the number of cases, and `SEALAB_PROP_FROM` sets the first seed (1 by default).
+A failure names its seed and the operations up to the failing step, and `SEALAB_PROP_SEED=N` runs the one seed N.
+
 The tests of the module `sealab` for Python, in `images/base`, need `python3` and skip without it.
 
 The tests of `gomod` run `gomod/fill.sh` against Go's module proxy and Go's checksum database, and skip where the proxy does not answer, as in a task.
