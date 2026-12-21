@@ -158,15 +158,15 @@ it owns, its working directory, images, volumes and environment, and the realms
 below it that the caller made, with their names and counts of tasks. It counts
 the realm's own tasks, and lists each daemon of the realm and the tasks that
 have not ended: "sealab task list" and --json give the ended tasks too. A name
-that leads to no service of the host has no protocol. Its SOURCE is "daemon
-NAME" for a served name, REALM/NAME for an inward name, and "nothing serves it
-now" for a name of the realm that no live daemon of the realm serves; an inward
-name gives its target whether or not a daemon serves it now.
+that leads to no service of the host has the protocol that its server states.
+Its SOURCE is "daemon NAME" for a served name, REALM/NAME for an inward name,
+and "nothing serves it now" for a name of the realm that no live daemon of the
+realm serves; an inward name gives its target whether or not a daemon serves it
+now.
 
 Inside a realm, with neither NAME nor --realm: the caller's realm, with its
 name, the caller's task, its limits, its services with their protocols, its
-images, its volumes, and the volumes that it owns. A name that a server serves
-has "claimed" in place of a protocol: a task gives its description.
+images, its volumes, and the volumes that it owns.
 
 Examples:
   sealab realm show team
@@ -626,11 +626,11 @@ The guide to work in a realm: sealab skill
 
 	serviceListHelp = `List the services that a realm holds.
 
-Each service has its protocol and its endpoints. A name that a server serves
-has "claimed" in place of a protocol: a task gives its description. On the
-host, --realm NAME selects a realm that "sealab realm list" lists; the host
-reads no name of a realm that a server serves, and such a name has "not read"
-in place of a protocol, with its source.
+Each service has its protocol and its endpoints. On the host, --realm NAME
+selects a realm that "sealab realm list" lists, and the host reads the
+description of a name of that realm that a server serves. In a task, --realm
+shows such a name of a realm below as "not read" in place of a protocol, with
+its source.
 
 Examples:
   sealab service list
@@ -658,9 +658,8 @@ schema as indented JSON. A member entry gives the name, the type, "required"
 when the schema requires it, and the first sentence of the description when
 present. An endpoint without schemas shows a command that sends a file. With
 --json, the command prints the description whole. On the host, --realm NAME
-selects a realm that "sealab realm list" lists, and refuses a name that a
-server serves: describe it in a task of the realm. A description that a task
-gives has the line "claimed by a task".
+selects a realm that "sealab realm list" lists. In a task, --realm refuses a
+name that a server serves: describe it in a task of the realm.
 
 Examples:
   sealab service describe anthropic

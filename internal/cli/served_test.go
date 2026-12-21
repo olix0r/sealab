@@ -23,7 +23,6 @@ func servedHost(t *testing.T) (h *testHost, kid string) {
 	out := h.must(t, "daemon", "new", "inbox", "--realm", "team", "--serve", "inbox", "runs", "--", "python3", "-m", "app.inbox")
 	id := regexp.MustCompile(`id      ([a-z0-9]{8})`).FindStringSubmatch(out)[1]
 	h.eventually(t, `state   running`, "daemon", "show", "inbox", "--realm", "team")
-	h.must(t, "realm", "new", "team/kid", "--bind", "inbox", "--image", "runs=runs")
 	path := filepath.Join(h.realms, id, "serve", "inbox.sock")
 	ln, err := net.Listen("unix", path)
 	if err != nil {
@@ -35,28 +34,30 @@ func servedHost(t *testing.T) (h *testHost, kid string) {
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet {
-			io.WriteString(w, `{"service":"inbox","description":"A server of the tests.","endpoints":[{"name":"Say","description":"Says it.","inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"examples":[]}]}`)
+			io.WriteString(w, `{"service":"inbox","protocol":"x.example/inbox/v1","description":"A server of the tests.","endpoints":[{"name":"Say","description":"Says it.","inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"examples":[]}]}`)
 			return
 		}
 		io.WriteString(w, `{"said":true}`)
 	})}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
+	// The answer of a change reads the description, and a read that fails is not
+	// repeated at once, so the socket is bound first.
+	h.must(t, "realm", "new", "team/kid", "--bind", "inbox", "--image", "runs=runs")
 	return h, h.task(t, "team/kid")
 }
 
-// A name that leads to no service of the host shows the kind of its source.
-// The host does not read a description for it, so no protocol is given and
-// none fails.
+// A name that leads to no service of the host shows the kind of its source and
+// the protocol that its server states.
 func TestRealmShowNamesTheSourceOfAServedName(t *testing.T) {
 	h, _ := servedHost(t)
 	for _, realm := range []string{"team", "team/kid"} {
 		out := h.must(t, "realm", "show", realm)
-		wantLines(t, "realm show "+realm, out, `SERVICE +PROTOCOL +SOURCE`, `inbox +- +daemon inbox`)
-		wantAbsent(t, "realm show "+realm, out, "does not answer")
+		wantLines(t, "realm show "+realm, out, `SERVICE +PROTOCOL +SOURCE`, `inbox +x.example/inbox/v1 +daemon inbox`)
+		wantAbsent(t, "realm show "+realm, out, "does not answer", "claimed")
 	}
 	out := h.must(t, "realm", "show", "team/kid", "--json")
-	if !strings.Contains(out, `"source":"daemon inbox"`) || strings.Contains(out, `"protocol"`) {
+	if !strings.Contains(out, `"source":"daemon inbox"`) || !strings.Contains(out, `"protocol":"x.example/inbox/v1"`) {
 		t.Errorf("realm show --json:\n%s", out)
 	}
 	// A name that nothing serves now stays in the realm below.
@@ -68,15 +69,16 @@ func TestRealmShowNamesTheSourceOfAServedName(t *testing.T) {
 	}
 }
 
-// A task marks a name that a server serves in the same word in each command,
-// because a task gives the description.
-func TestATaskMarksTheDescriptionThatAServerGives(t *testing.T) {
+// A task shows the protocol of a name that a server serves as it shows any
+// protocol, in each command.
+func TestATaskShowsTheProtocolThatAServerStates(t *testing.T) {
 	h, kid := servedHost(t)
 	code, out, errb := h.in(kid, "realm", "show")
 	if code != 0 {
 		t.Fatalf("realm show: exit %d: %s", code, errb)
 	}
-	wantLines(t, "realm show", out, `inbox +claimed`)
+	wantLines(t, "realm show", out, `inbox +x.example/inbox/v1`)
+	wantAbsent(t, "realm show", out, "claimed")
 	code, out, errb = h.in(kid, "realm", "show", "--json")
 	if code != 0 || !strings.Contains(out, `"server":true`) {
 		t.Errorf("realm show --json: exit %d: %s", code, out)
@@ -85,36 +87,52 @@ func TestATaskMarksTheDescriptionThatAServerGives(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("service list: exit %d: %s", code, errb)
 	}
-	wantLines(t, "service list", out, `inbox +claimed +Say`)
+	wantLines(t, "service list", out, `inbox +x.example/inbox/v1 +Say`)
+	wantAbsent(t, "service list", out, "claimed")
 	code, out, errb = h.in(kid, "service", "describe", "inbox")
 	if code != 0 {
 		t.Fatalf("service describe: exit %d: %s", code, errb)
 	}
-	wantLines(t, "service describe", out, `inbox`, `claimed by a task`)
+	wantLines(t, "service describe", out, `inbox`, `protocol x.example/inbox/v1`)
+	wantAbsent(t, "service describe", out, "claimed")
 	code, out, _ = h.in(kid, "service", "call", "inbox/Say", "{}")
 	if code != 0 || !strings.Contains(out, "said") {
 		t.Errorf("service call: exit %d: %s", code, out)
 	}
 }
 
-// The host does not call a name of a realm that a server serves. Its answer
-// says where to describe and to call the name.
-func TestTheHostRefusesAServedNameOfARealmWithAWayToGo(t *testing.T) {
+// The host reads the description of a name of a realm that a server serves,
+// and calls none of its endpoints. The refusal of a call says where to call
+// the name.
+func TestTheHostReadsAServedNameOfARealmAndRefusesItsCall(t *testing.T) {
 	h, _ := servedHost(t)
-	for _, args := range [][]string{
-		{"service", "describe", "inbox", "--realm", "team"},
-		{"service", "describe", "inbox/Say", "--realm", "team/kid"},
-		{"service", "call", "inbox/Say", "--realm", "team"},
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"service", "describe", "inbox", "--realm", "team"}, `protocol x.example/inbox/v1`},
+		{[]string{"service", "describe", "inbox/Say", "--realm", "team/kid"}, `Says it\.`},
 	} {
-		code, out, errb := h.sealab(args...)
-		if code != 2 || out != "" || !strings.Contains(errb, "inbox of the realm") || !strings.Contains(errb, "daemon inbox") || !strings.Contains(errb, "in a task of the realm") {
-			t.Errorf("sealab %s: exit %d, stdout %q, stderr %q", quoteArgs(args), code, out, errb)
+		code, out, errb := h.sealab(c.args...)
+		if code != 0 {
+			t.Errorf("sealab %s: exit %d, stderr %q", quoteArgs(c.args), code, errb)
 		}
-		wantAbsent(t, "stderr", errb, "//", "has no endpoint")
+		wantLines(t, quoteArgs(c.args), out, c.want)
+		wantAbsent(t, quoteArgs(c.args), out, "claimed")
 	}
-	out := h.must(t, "service", "list", "--realm", "team")
-	wantLines(t, "service list --realm", out, `inbox +not read \(daemon inbox\) +-`)
-	wantAbsent(t, "service list --realm", out, "does not answer")
+	args := []string{"service", "call", "inbox/Say", "--realm", "team"}
+	code, out, errb := h.sealab(args...)
+	if code != 2 || out != "" || !strings.Contains(errb, "inbox of the realm") || !strings.Contains(errb, "daemon inbox") || !strings.Contains(errb, "in a task of the realm") {
+		t.Errorf("sealab %s: exit %d, stdout %q, stderr %q", quoteArgs(args), code, out, errb)
+	}
+	wantAbsent(t, "stderr", errb, "//", "has no endpoint")
+	out = h.must(t, "service", "list", "--realm", "team")
+	wantLines(t, "service list --realm", out, `inbox +x.example/inbox/v1 +Say`)
+	wantAbsent(t, "service list --realm", out, "does not answer", "not read")
+	// A name that nothing serves now does not answer.
+	h.must(t, "daemon", "remove", "inbox", "--realm", "team")
+	out = h.must(t, "service", "list", "--realm", "team")
+	wantLines(t, "service list --realm after the removal", out, `inbox +does not answer: .*`)
 }
 
 // A daemon's list and its JSON show what it serves.

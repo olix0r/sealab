@@ -314,7 +314,7 @@ When `sealab service call` checks `KEY=VALUE` pairs, it names an unknown member,
 It refuses a body or an answer above 16 MiB.
 With `--json`, `list`, `describe` and `call` print the socket's answer as it came, for `jq`.
 On the host, `--realm NAME` answers for a realm that the caller made: `service list --realm` lists the realm's names, `describe --realm` shows what a name leads to, and `call --realm` finds what the name leads to in that realm at the moment of the call, and calls that as the caller.
-A name that a daemon serves or that is inward leads to no service of the host: `describe --realm` and `call --realm` refuse it, and say to run the command in a task of the realm.
+A name that a daemon serves or that is inward leads to no service of the host: `list --realm` and `describe --realm` read its description from the server, and `call --realm` refuses it, and says to run the command in a task of the realm.
 A call with `--realm` of `sealab.realm`, `sealab.task` or `sealab.volume` is refused: each answers about its caller.
 Call `sealab.realm`, `sealab.task` and `sealab.volume` without `--realm` and give the input that the endpoint describes, with the member `realm` where it has one.
 

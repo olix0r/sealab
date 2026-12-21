@@ -69,7 +69,7 @@ realm daftpunk removed
 
 Here the agent ran a task of its own, `yvqc8zyk`, which the list shows below it; what an agent does, and what it prints, depends on its model.
 Inside a realm, the same commands act in the realm that the caller is in, with no `--realm`.
-There, `sealab realm show` gives the realm's name, the task's own id, the limits that bind it, its images, its volumes, the volumes that it owns, and each name that the realm holds, with its protocol, or `-` when it states none, or `does not answer` when its service does not, or `claimed` when a task gives its description (a name that a daemon serves).
+There, `sealab realm show` gives the realm's name, the task's own id, the limits that bind it, its images, its volumes, the volumes that it owns, and each name that the realm holds, with its protocol, or `-` when it states none, or `does not answer` when its service does not.
 A task starts in its own `--workdir`, when it has one.
 Without one, a task starts in its realm's working directory, when the realm's maker gave it one with `sealab realm new NAME --workdir PATH` (see `docs/reference/realms.md`, "A realm's working directory"), and otherwise in the image's own.
 `sealab skill` prints the core of the guide to work in a realm, for an agent, `sealab skill task`, `sealab skill realm`, `sealab skill agent`, `sealab skill team` and `sealab skill view` print its topics, and `sealab skill setup` writes the skill that points to it (see `docs/reference/agents.md`, "The guide and the skill").
@@ -95,9 +95,11 @@ No guide text repeats ten words of a help.
   `task list` reads the last line of the log of each row, for at most 64 rows, the rows that run first, and writes on standard error how many rows it left without a line and how many reads failed.
   `task list --follow` with `--json` is a misuse.
   `task list` and `realm show` draw each daemon as a row before its tasks, and `daemon list` gives the daemons alone, with the names that each serves in the column `SERVE`.
-  On the host, `realm show NAME` gives a name that leads to no service of the host a `SOURCE` of `daemon NAME`, `REALM/NAME` or `nothing serves it now`, and no protocol.
-  `claimed` stands in `PROTOCOL` of `realm show` and `service list`, and in the line `claimed by a task` of `service describe`, for a name whose description a task gives.
-  On the host, `service describe --realm` and `service call --realm` refuse such a name, and say to run the command in a task of the realm; `service list --realm` shows it as `not read` with its source.
+  On the host, `realm show NAME` gives a name that leads to no service of the host a `SOURCE` of `daemon NAME`, `REALM/NAME` or `nothing serves it now`, and the protocol that its server states, as for any name.
+  `PROTOCOL` of `realm show` and `service list`, and the line `protocol PROTOCOL` of `service describe`, give the protocol that a description states for a name that a server serves, as for any other name.
+  On the host, `service list --realm` and `service describe --realm` read the description of such a name.
+  `service call --realm` refuses it, and says to run the command in a task of the realm.
+  In a task, `service list --realm` shows such a name of a realm below as `not read` with its source, and `service describe --realm` refuses it.
 - In text mode, the CLI writes `sealab: CODE: MESSAGE` to standard error.
   In text mode, a misuse (status 2) prints the error line, an empty line, `Usage:`, and the usage from the command's help.
   A misuse of `sealab skill` prints only the error line.

@@ -74,7 +74,7 @@ func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	entries := make([]json.RawMessage, len(names))
-	for i, d := range m.describeAll(ctx, r.Context(), &fetches, names) {
+	for i, d := range m.describeAll(ctx, r.Context(), &fetches, names, nil) {
 		entries[i] = d.entry
 	}
 	var buf bytes.Buffer
@@ -113,7 +113,10 @@ func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request) {
 // the realm asked for and the protocol that it states. A description that cannot
 // be read, or that fails the check, answers unavailable with the reason that
 // the entry of GET / gives. It holds one of the realm's places, as GET / does.
-func (m *Realm) serveDescription(w http.ResponseWriter, r *http.Request, name string) {
+//
+// For the host's read, token is the server's token and name is the name that
+// the realm holds; the answer holds name, and never the token.
+func (m *Realm) serveDescription(w http.ResponseWriter, r *http.Request, name, token string) {
 	ctx, cancel := context.WithTimeout(r.Context(), m.describeTimeout)
 	defer cancel()
 	var fetches sync.WaitGroup
@@ -122,7 +125,7 @@ func (m *Realm) serveDescription(w http.ResponseWriter, r *http.Request, name st
 		return
 	}
 	defer m.free(&fetches)
-	d := m.describeAll(ctx, r.Context(), &fetches, []string{name})[0]
+	d := m.describeAll(ctx, r.Context(), &fetches, []string{token}, []string{name})[0]
 	if d.failure != "" {
 		writeError(w, http.StatusServiceUnavailable, service.Unavailable, d.failure)
 		return
@@ -134,12 +137,14 @@ func (m *Realm) serveDescription(w http.ResponseWriter, r *http.Request, name st
 // describeAll returns the entry of each name, in order. It fetches the
 // description of each service that the names reach once, however many names
 // reach it, from fetches that run at once, each counted in fetches; each name
-// then gets an entry of its own from that one description. An entry whose
+// then gets an entry of its own from that one description. shown, when it is
+// not nil, gives for each name the name that its entry and its messages
+// state, in place of a token. An entry whose
 // fetch does not end before ctx ends is an error entry.
 //
 // Do not fetch once for each name: a realm may hold many names of one
 // service, and each fetch is a connection to that service.
-func (m *Realm) describeAll(ctx, logCtx context.Context, fetches *sync.WaitGroup, names []string) []described {
+func (m *Realm) describeAll(ctx, logCtx context.Context, fetches *sync.WaitGroup, names, shown []string) []described {
 	byTarget := map[string]*fetch{}
 	targets := make([]string, len(names))
 	for i, name := range names {
@@ -159,6 +164,9 @@ func (m *Realm) describeAll(ctx, logCtx context.Context, fetches *sync.WaitGroup
 	}
 	out := make([]described, len(names))
 	for i, name := range names {
+		if shown != nil {
+			name = shown[i]
+		}
 		f := byTarget[targets[i]]
 		if f == nil {
 			out[i] = described{m.unavailable(logCtx, name, gone, false), gone}
@@ -170,9 +178,10 @@ func (m *Realm) describeAll(ctx, logCtx context.Context, fetches *sync.WaitGroup
 }
 
 // target returns the name of the table that the held name reaches, and false
-// when the realm does not hold name.
+// when the realm does not hold name. A token is its own target: only the
+// Linker asks for one, for a description that it reads for the host.
 func (m *Realm) target(name string) (string, bool) {
-	if m.all {
+	if m.all || isToken(name) {
 		return name, true
 	}
 	target, held := m.held.load().bound[name]
@@ -180,11 +189,16 @@ func (m *Realm) target(name string) (string, bool) {
 }
 
 // protocols returns the protocol of the entry of GET / of each name, in
-// order, or "" for an entry with none. A name that is empty, as the name that
-// leads to no service of the host is in Show, and a name that leads to a token
-// are not asked for and have none. It holds one of the realm's places, as GET /
-// does.
-func (m *Realm) protocols(parent context.Context, names []string) ([]string, error) {
+// order, or "" for an entry with none. A name that is empty is not asked for
+// and has none. A name is a name that the realm holds, or the token of a
+// server. shown, when it is not nil, gives for each name the name that its
+// messages state, as describeAll does. It holds one of the realm's places, as
+// GET / does.
+//
+// A name that leads to a server keeps its protocol while the daemon's live
+// task is the same task; see keptOf. A name with no protocol held has none in the
+// answer, and the answer waits for no fetch that another answer began.
+func (m *Realm) protocols(parent context.Context, names, shown []string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(parent, m.describeTimeout)
 	defer cancel()
 	var fetches sync.WaitGroup
@@ -193,22 +207,104 @@ func (m *Realm) protocols(parent context.Context, names []string) ([]string, err
 	}
 	defer m.free(&fetches)
 	out := make([]string, len(names))
-	var asked []string
+	var asked, askedShown []string
 	var at []int
+	// begun holds the fetches that this answer began, by token.
+	begun := map[string]*kept{}
 	for i, name := range names {
-		if target, held := m.target(name); name != "" && !(held && isToken(target)) {
-			asked = append(asked, name)
-			at = append(at, i)
+		if name == "" {
+			continue
 		}
+		show := name
+		if shown != nil {
+			show = shown[i]
+		}
+		if target, ok := m.target(name); ok && isToken(target) {
+			protocol, fetch, e := m.keptOf(target)
+			if e != nil {
+				begun[target] = e
+			}
+			if !fetch && begun[target] == nil {
+				out[i] = protocol
+				continue
+			}
+		}
+		asked, askedShown, at = append(asked, name), append(askedShown, show), append(at, i)
 	}
-	for j, d := range m.describeAll(ctx, parent, &fetches, asked) {
+	for j, d := range m.describeAll(ctx, parent, &fetches, asked, askedShown) {
 		var e struct {
 			Protocol string `json:"protocol"`
 		}
 		json.Unmarshal(d.entry, &e)
 		out[at[j]] = e.Protocol
+		if target, _ := m.target(asked[j]); begun[target] != nil {
+			m.keep(target, begun[target], e.Protocol, d.failure != "")
+		}
 	}
 	return out, nil
+}
+
+// kept is what a realm keeps of the description of one server: for the task
+// that the daemon had, the protocol that its description gave, or the time of a
+// fetch that failed, or that a fetch is under way.
+type kept struct {
+	task     string
+	protocol string
+	have     bool
+	failedAt time.Time
+	fetching bool
+}
+
+// retryDescription is the least time between two fetches of a description
+// that failed, for one server.
+const retryDescription = 30 * time.Second
+
+// keptOf answers for the token of a server what protocols says of it. It
+// returns the protocol that the realm keeps, with fetch false, when the daemon's
+// live task is the task of that protocol. It returns fetch false and no
+// protocol when a fetch is under way, or when a fetch of the task failed less
+// than retryDescription ago. Otherwise it records a fetch under way and
+// returns it as e, for keep, and fetch true.
+//
+// Do not fetch on each Show: a server that is starting or hangs holds each
+// Show of its realm for describeTimeout.
+func (m *Realm) keptOf(token string) (protocol string, fetch bool, e *kept) {
+	task := ""
+	if t, ok := m.t.(*realmTable); ok {
+		task = t.l.servingTask(token)
+	}
+	m.keptMu.Lock()
+	defer m.keptMu.Unlock()
+	if m.kept == nil {
+		m.kept = map[string]*kept{}
+	}
+	if k := m.kept[token]; k != nil && k.task == task {
+		switch {
+		case k.have:
+			return k.protocol, false, nil
+		case k.fetching, m.clock.Now().Sub(k.failedAt) < retryDescription:
+			return "", false, nil
+		}
+	}
+	e = &kept{task: task, fetching: true}
+	m.kept[token] = e
+	return "", true, e
+}
+
+// keep records the end of the fetch e of token, unless a later fetch took its
+// place.
+func (m *Realm) keep(token string, e *kept, protocol string, failed bool) {
+	m.keptMu.Lock()
+	defer m.keptMu.Unlock()
+	if m.kept[token] != e {
+		return
+	}
+	e.fetching = false
+	if failed {
+		e.failedAt = m.clock.Now()
+		return
+	}
+	e.protocol, e.have = protocol, true
 }
 
 // place takes one of the realm's maxDescribing places for an answer that
@@ -262,12 +358,16 @@ func (m *Realm) await(ctx, logCtx context.Context, name, target string, f *fetch
 		return described{m.unavailable(logCtx, name, f.got.failure, server), f.got.failure}
 	}
 	// A server names its served name, which is not the token that the
-	// realm holds.
-	own := target
+	// realm holds. A token that the Linker asked for is never the name of
+	// the entry.
+	own, as := target, name
 	if server {
 		own = f.got.served
 	}
-	entry, err := checkDescription(own, name, f.got.body, server)
+	if isToken(name) {
+		as = own
+	}
+	entry, err := checkDescription(own, as, f.got.body, server)
 	if err != nil {
 		message := "the service's description does not follow the contract: " + err.Error()
 		return described{m.unavailable(logCtx, name, message, server), message}
@@ -301,7 +401,13 @@ type fetched struct {
 // by the service's own name. The caller checks the body for each name that
 // reaches target, with checkDescription.
 func (m *Realm) fetchDescription(ctx context.Context, target string) (f fetched) {
-	h := m.t.lookup(target)
+	var h http.Handler
+	if t, ok := m.t.(*realmTable); ok && isToken(target) {
+		// The Linker asks for a token, whichever table this is.
+		h = t.server(target)
+	} else {
+		h = m.t.lookup(target)
+	}
 	if h == nil {
 		if isToken(target) {
 			return fetched{failure: goneServer}
@@ -364,12 +470,16 @@ const gone = "the host has no service of this name now"
 func (m *Realm) unavailable(ctx context.Context, name, message string, server bool) json.RawMessage {
 	// A server is a task, and its failure to describe is no fault of the
 	// host's.
-	level := slog.LevelWarn
+	level, logged := slog.LevelWarn, name
 	if server {
 		level = slog.LevelDebug
 	}
+	if isToken(name) {
+		// The log holds no token.
+		logged = ""
+	}
 	m.log.LogAttrs(ctx, level, "no description",
-		slog.String("realm", m.name), slog.String("service", name), slog.String("reason", message))
+		slog.String("realm", m.name), slog.String("service", logged), slog.String("reason", message))
 	entry, _ := json.Marshal(struct {
 		Service string        `json:"service"`
 		Error   service.Error `json:"error"`
@@ -418,8 +528,9 @@ type (
 // the protocol of any service when it is a reference by host.ValidProtocol,
 // and refuses a description whose protocol is not one. It holds no service to
 // a value: a protocol says what a service speaks, so that a client can find
-// it, and grants no right to call. The protocol of a server is the claim of
-// a task, and the entry says "server": true to mark the description so.
+// it, and grants no right to call. The protocol of a server is what its
+// task states, and the entry says "server": true to mark that a task serves
+// the name.
 //
 // The entry sits in the realm's answer beside the entries of other services,
 // so a service must not be able to speak for another or for the Linker. The

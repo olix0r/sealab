@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -75,6 +76,11 @@ type Realm struct {
 	// describing holds one token for each answer to GET / that the realm
 	// builds; see serveRoot.
 	describing chan struct{}
+	// clock times the retry of a failed description that protocols keeps.
+	clock clock
+	// served is what protocols keeps of each server's description, by token.
+	keptMu sync.Mutex
+	kept   map[string]*kept
 	// spans takes the Linker's span of a call. It is nil for a realm that
 	// is no realm of a Linker.
 	spans *spanSender
@@ -129,7 +135,7 @@ func newRealmHeld(name string, path sealabservice.RealmPath, t table, held *held
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Realm{name: name, path: path, t: t, all: all, held: held, log: log, describeTimeout: describeTimeout, describing: make(chan struct{}, maxDescribing)}, nil
+	return &Realm{name: name, path: path, t: t, all: all, held: held, log: log, describeTimeout: describeTimeout, describing: make(chan struct{}, maxDescribing), clock: systemClock{}}, nil
 }
 
 // heldSet is the names, volumes and images of one realm. Bind replaces the
@@ -300,7 +306,7 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// effort.
 		if path := m.path.String(); m.spans.wanted(path == "/", target, server, endpoint) {
 			// The error is not kept: it can quote the service's words. A
-			// server's trailer is the claim of a task and is not read.
+			// server's trailer is what a task states and is not read.
 			var facts []sealabservice.Fact
 			var err error
 			if !server {
@@ -423,6 +429,21 @@ func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path, service, end
 		writeError(w, http.StatusBadRequest, "invalid_argument", "the method is not GET or POST")
 	case r.Method == http.MethodGet && path == "/":
 		m.serveRoot(w, r)
+	case m.all && r.Method == http.MethodGet && strings.HasPrefix(path, "/@"):
+		// The host reads the description of a served name, and calls no
+		// endpoint of it.
+		t, _ := m.t.(*realmTable)
+		token, ok := "", false
+		_, name, _ := strings.Cut(path, ":")
+		if t != nil {
+			token, ok = t.servedToken(strings.TrimPrefix(path, "/@"))
+		}
+		if !ok {
+			writeError(w, http.StatusNotFound, "not_found", "not found")
+			return
+		}
+		*server = true
+		m.serveDescription(w, r, name, token)
 	case !wellFormed:
 		writeError(w, http.StatusNotFound, "not_found", "not found")
 	default:
@@ -448,7 +469,7 @@ func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path, service, end
 		case r.Method == http.MethodGet && endpoint == "":
 			// The description passes the check of GET /, so the two
 			// answers agree.
-			m.serveDescription(w, r, service)
+			m.serveDescription(w, r, service, service)
 		default:
 			h.ServeHTTP(w, m.stated(r, service, target, trace))
 		}

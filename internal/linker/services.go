@@ -3,6 +3,7 @@ package linker
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -798,7 +799,7 @@ func checkDaemonDepth(depth int, spawns bool, daemon string) error {
 func (l *Linker) describeRealm(ctx context.Context, caller *child, callerRealm *Realm, x *child) (realmOutput, error) {
 	l.mu.Lock()
 	b, _ := base(caller)
-	names, tos, sources := l.leadsTo(x, b)
+	names, tos, sources, servers := l.leadsTo(x, b)
 	var tasks []*child
 	for _, d := range l.realms {
 		if d.isTask() && d.inRealm() == x {
@@ -817,7 +818,12 @@ func (l *Linker) describeRealm(ctx context.Context, caller *child, callerRealm *
 	for i, name := range names {
 		out.Services[i] = nameEntry{Name: name, To: tos[i], Source: sources[i]}
 	}
-	protocols, err := callerRealm.protocols(ctx, tos)
+	// A name that leads to a server is asked by its token, which stays here.
+	asked := make([]string, len(tos))
+	for i := range tos {
+		asked[i] = cmp.Or(tos[i], servers[i])
+	}
+	protocols, err := callerRealm.protocols(ctx, asked, names)
 	if err != nil {
 		return out, err
 	}
@@ -853,9 +859,13 @@ func (l *Linker) describeRealm(ctx context.Context, caller *child, callerRealm *
 // b. A task whose base is b holds b's names, so it reads its own names and
 // none above. A name that leads to no service of the host, as an inward name
 // and a served name do, leads to the empty name, and its source says where it
-// leads instead. A name that the base holds from above has neither a name nor
-// a source: nothing above the base is named. The caller holds l.mu.
-func (l *Linker) leadsTo(x, b *child) (names, tos, sources []string) {
+// leads instead, and servers[i] holds the token of the server that it leads to:
+// the realm that holds the name for its daemon, or the inward name, and the
+// name that this realm holds. A name that the base holds from above has neither
+// a name nor a source: nothing above the base is named. Its servers[i] is the
+// token that the base's name leads to, so that the caller reads the protocol of
+// its server; no answer holds the token. The caller holds l.mu.
+func (l *Linker) leadsTo(x, b *child) (names, tos, sources, servers []string) {
 	names = slices.Clone(x.held.load().names)
 	for _, name := range names {
 		at, held := x, name
@@ -864,7 +874,7 @@ func (l *Linker) leadsTo(x, b *child) (names, tos, sources []string) {
 			at, held = at.parent, to
 			to, ok = at.rec.Services[held]
 		}
-		source := ""
+		source, server := "", ""
 		if ok && b != nil && isToken(b.held.load().bound[to]) {
 			at, held, ok = b, to, false
 			// The base holds the name from above, so the entry names nothing
@@ -872,14 +882,16 @@ func (l *Linker) leadsTo(x, b *child) (names, tos, sources []string) {
 			if _, lent := b.rec.Services[held]; !lent {
 				source = l.sourceOf(at, held)
 			}
-			to = ""
+			to, server = "", b.held.load().bound[to]
 		} else if !ok {
 			to, source = "", l.sourceOf(at, held)
+			server = "@" + at.id + ":" + held
 		}
 		tos = append(tos, to)
 		sources = append(sources, source)
+		servers = append(servers, server)
 	}
-	return names, tos, sources
+	return names, tos, sources, servers
 }
 
 // sourceOf says where the name of the realm c leads when it leads to no
@@ -937,7 +949,7 @@ func (l *Linker) realmEntriesLocked(caller, top *child) []realmEntry {
 		return strings.Compare(x.nameFrom(b)+"\x00"+x.id, y.nameFrom(b)+"\x00"+y.id)
 	})
 	for _, d := range mine {
-		names, tos, _ := l.leadsTo(d, b)
+		names, tos, _, _ := l.leadsTo(d, b)
 		e := realmEntry{ID: d.id, Name: d.nameFrom(b), Services: make([]nameEntry, len(names))}
 		for i := range names {
 			e.Services[i] = nameEntry{Name: names[i], To: tos[i]}
@@ -998,7 +1010,7 @@ func (l *Linker) showOwn(ctx context.Context, caller *child, callerRealm *Realm,
 	if err != nil {
 		return realmOutput{}, service.Errorf(service.Unavailable, "%s", err.Error())
 	}
-	protocols, err := callerRealm.protocols(ctx, names)
+	protocols, err := callerRealm.protocols(ctx, names, nil)
 	switch {
 	case err != nil && made:
 		l.log.Warn("the answer of a change lacks the protocols, which could not be read", slog.Any("error", err))

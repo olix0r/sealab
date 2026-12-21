@@ -17,8 +17,8 @@ type description struct {
 	// Protocol is the protocol that a service states in its description,
 	// which the Linker passes into a listing.
 	Protocol string `json:"protocol"`
-	// Server says that a task gives the description, as the entry of a name
-	// that a server serves does.
+	// Server says that a task serves the name, as the entry of a name that a
+	// server serves does.
 	Server      bool        `json:"server"`
 	Description string      `json:"description"`
 	Endpoints   []*endpoint `json:"endpoints"`
@@ -32,6 +32,11 @@ type description struct {
 	// no service of the host. Source is empty for such a name that the
 	// caller's base holds from above.
 	notRead bool `json:"-"`
+
+	// served says that the host read the description from the server that
+	// the name leads to, and the name leads to no service of the host. Source
+	// then says where it leads.
+	served bool `json:"-"`
 
 	raw json.RawMessage
 }

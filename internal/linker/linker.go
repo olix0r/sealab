@@ -769,7 +769,14 @@ type realmTable struct {
 	from *child
 	// root is true for the root's own table. The root holds names of the
 	// host, and a token is never its source: lookup resolves none there.
+	// The Linker reads the description of a server for the host by server.
 	root bool
+}
+
+// server returns the handler of a call into the server that token leads to,
+// from the realm of the table, or nil.
+func (t *realmTable) server(token string) http.Handler {
+	return t.l.serverCall(token, t.from)
 }
 
 func (t *realmTable) names() ([]string, error) {
@@ -796,7 +803,7 @@ func (t *realmTable) lookup(name string) http.Handler {
 		if t.root {
 			return nil
 		}
-		return t.l.serverCall(name, t.from)
+		return t.server(name)
 	case systemName(name), name == VolumeService:
 		return t.own
 	case !host.ValidName(name):
@@ -1167,6 +1174,7 @@ func (l *Linker) realmOf(self *child, name string, path service.RealmPath, held 
 			realm.traceBy = by
 		}
 	}
+	realm.clock = l.clock
 	if l.describeTimeout != 0 {
 		realm.describeTimeout = l.describeTimeout
 	}

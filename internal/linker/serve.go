@@ -128,6 +128,30 @@ func (l *Linker) serverCall(token string, from *child) http.Handler {
 	return &serverCall{l: l, token: token, caller: caller, key: serveKey{x.id, name}, daemon: daemon.id}
 }
 
+// servedToken returns the token of the server that the name of the realm leads
+// to, for ref of the form REALM:NAME, where REALM is a realm's id and NAME a
+// name that the realm holds. It reports false when the realm does not hold the
+// name, or the name leads to a service of the host.
+func (t *realmTable) servedToken(ref string) (string, bool) {
+	id, name, ok := strings.Cut(ref, ":")
+	if !ok || !validService(name) {
+		return "", false
+	}
+	l := t.l
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	x := l.realms[id]
+	if x == nil || !x.isRealm() || x.closing {
+		return "", false
+	}
+	names, _, _, servers := l.leadsTo(x, nil)
+	i := slices.Index(names, name)
+	if i < 0 || servers[i] == "" {
+		return "", false
+	}
+	return servers[i], true
+}
+
 // servingLocked returns the live daemon of the realm x that serves name, the
 // one of least id when two do, or nil. The caller holds l.mu.
 func (l *Linker) servingLocked(x *child, name string) *child {
@@ -174,4 +198,24 @@ func (s *serverCall) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	UpstreamDial(func(ctx context.Context) (net.Conn, error) {
 		return host.DialBelow(ctx, s.l.dir, s.daemon, serveName, s.key.name+".sock")
 	}).ServeHTTP(w, r)
+}
+
+// servingTask returns the id of the live task of the daemon that serves the
+// token's name now, or "" when no daemon serves it or the daemon has no live
+// task.
+func (l *Linker) servingTask(token string) string {
+	call, ok := l.serverCall(token, nil).(*serverCall)
+	if !ok {
+		return ""
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	d := l.realms[call.daemon]
+	if d == nil {
+		return ""
+	}
+	if live := l.liveTasksLocked(d); len(live) > 0 {
+		return live[0].id
+	}
+	return ""
 }

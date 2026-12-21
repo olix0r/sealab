@@ -83,8 +83,8 @@ type nameOut struct {
 	Protocol string `json:"protocol,omitempty"`
 	To       string `json:"to,omitempty"`
 	Source   string `json:"source,omitempty"`
-	// Server marks a name whose description a task gives, as GET / gives it.
-	// Show does not give it.
+	// Server marks a name that a task serves, as GET / does. Show does not
+	// give it.
 	Server bool `json:"server,omitempty"`
 }
 
@@ -408,11 +408,8 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error 
 	var rows [][]string
 	for _, n := range r.Services {
 		protocol := dash(n.Protocol)
-		switch {
-		case down[n.Name]:
+		if down[n.Name] {
 			protocol = "does not answer"
-		case n.Server:
-			protocol = claimed
 		}
 		row := []string{n.Name, protocol}
 		if !own {
@@ -605,7 +602,7 @@ func realmShow(c *client, a *args) error {
 // showOwn shows the realm that the caller is in, from GET /, which needs
 // neither of the system's services. With --json it prints the object of
 // sealab.realm/Show with no realm, and the command adds `server`, true, to the
-// entry of each name whose description a task gives; Show does not give it.
+// entry of each name that a task serves; Show does not give it.
 func (c *client) showOwn() error {
 	r, err := c.here()
 	if err != nil {

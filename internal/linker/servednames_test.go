@@ -2,6 +2,7 @@ package linker
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -50,7 +51,8 @@ func newServeFixture(t *testing.T) *serveFixture {
 }
 
 func (f *serveFixture) config(c *Config) {
-	logTo(f.log)(c)
+	// Debug, so that a line that a server's failure writes at Debug is seen.
+	c.Log = slog.New(slog.NewJSONHandler(f.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	c.Services = namesTable()
 	c.Services.(*fakeHost).put(host.TelemetryName, telemetryStandIn(f.telemetry, http.StatusOK))
 }
@@ -252,8 +254,9 @@ func TestThreeKindsOfNamesCountTogether(t *testing.T) {
 	}
 }
 
-// Show and GET / list an inward name and a served name with no destination, no
-// protocol and no description, and none gives the token of the Linker.
+// Show and GET / list an inward name and a served name with no destination,
+// and no protocol where no server answers, and none gives the token of the
+// Linker.
 func TestShowAndGETListAnInwardAndAServedNameWithNoToken(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
@@ -286,9 +289,11 @@ func TestShowAndGETListAnInwardAndAServedNameWithNoToken(t *testing.T) {
 	task := socketCaller(socketOf(f.dir, id))
 	own := mustCall(t, task, "POST", realmSvc+"/Show", `{}`)
 	leaks(t, "Show of the caller's realm", string(own.body))
-	// Show asks for no description of a name that leads to no service.
-	if lines := logLines(t, f.log, "no description"); len(lines) != 0 {
-		t.Errorf("Show logged %v", lines)
+	// A task that does not answer is no fault of the host's.
+	for _, line := range logLines(t, f.log, "no description") {
+		if line["level"] != "DEBUG" {
+			t.Errorf("Show logged %v", line)
+		}
 	}
 	index := mustCall(t, task, "GET", "/", "")
 	leaks(t, "GET /", string(index.body))

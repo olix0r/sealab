@@ -201,14 +201,21 @@ A daemon's record holds the names that it serves, and each belongs to the realm 
 A maker lends such a name to a realm below with `bind`, as it lends any name that it holds.
 A name of either kind leads to no service of the host.
 It leads to a server: the socket that a task of a daemon binds ("What the Linker does", "A call into a served name").
-In `Show` of a realm that the caller made, it has no `to` and no `protocol`, and it has the member `source`, which says what the name is: `daemon NAME` for a name that the daemon NAME of the realm serves, `REALM/NAME` for an inward name, and `nothing serves it now` for a name of the realm that no live daemon of the realm serves.
+In `Show` of a realm that the caller made, it has no `to`, and it has the member `source`, which says what the name is: `daemon NAME` for a name that the daemon NAME of the realm serves, `REALM/NAME` for an inward name, and `nothing serves it now` for a name of the realm that no live daemon of the realm serves.
 An inward name gives its target whether or not a daemon serves it now.
 A realm below that holds the name from above has the source of the realm that serves or takes it, and no `to`.
 When the caller's base holds the name from above, the entry has no `source` and no `to`, and nothing above the base is named.
 An entry of `realms`, in `List` and in `Show`, has no `source`.
-`Show` does not fetch the description of such a name, so a caller of the host reads no `protocol` and no error for it.
-`GET /` lists it with the description that the server gives, and the entry has `"server": true`, which says that the description is a claim of a task.
-The entry has the `protocol` that the description states, when it is a reference, as for any service, and it is the claim of a task.
+`Show` reads the description of such a name from its server, as `GET /` does, and gives the `protocol` that the description states, when it is a reference.
+A server that does not answer, or whose description fails the check, gives no `protocol`.
+`Show` keeps the description of a server while the daemon's live task is the same task, and reads it again when the task changes.
+After a read that failed, `Show` reads again at most once each 30 seconds.
+While `Show` holds no description of a server, it answers at once with no `protocol` for that name when a read of it is under way, and it starts no second read.
+The first `Show` of a server waits for its read, for at most the time that `GET /` waits.
+`GET /` lists it with the description that the server gives, and the entry has `"server": true`, which says that a task serves the name.
+A server's description, its protocol included, is what its task states, as a host service's description is what its operator states.
+Neither grants anything: the right to call a name comes from the name that the realm holds.
+The entry has the `protocol` that the description states, when it is a reference, as for any service.
 A server that gives no description in time, or one that names another service, gets an entry with an error, as any service does.
 No answer, description, span or log line holds the Linker's own form of the name, which holds a realm's id.
 
@@ -781,9 +788,9 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
   A description of more than 256 KiB, and one that the Linker does not read within 5 seconds, gives an entry with an `error`.
   The Linker passes on the protocol of a service when it is a reference, and refuses a description whose protocol is not one: it holds no service to a value.
   A protocol says what a service speaks, so that a client can find it.
-  The protocol of a service of the host is the operator's word or the system's, and the protocol of a server is the claim of a task.
+  The protocol of a service of the host is the operator's word or the system's, and the protocol of a server is the word of its task.
   The right to call a name comes from a name that the realm holds (a maker's binding, a name that a daemon of the realm serves, or a task's inward name), and no protocol grants it.
-  The entry of a name that leads to a server has the member `server`, `true`: its description is a claim of a task ("A realm's services").
+  The entry of a name that leads to a server has the member `server`, `true`: a task serves the name ("A realm's services").
   This holds by what a service name can reach, and no check holds it.
   The system's services state `sealab.olix0r.net/realm/v1` (`sealab.realm`), `sealab.olix0r.net/task/v1` (`sealab.task`) and `sealab.olix0r.net/volume/v1` (`sealab.volume`), and their service names stay fixed (see "A realm's services", rule 3).
   `sealab-proxy` finds the service of each kind of provider by its service name, and then checks that the service speaks the kind's protocol: the check only catches a name that is bound to a service of another API, and grants nothing.
@@ -795,6 +802,9 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
 - `volumes`: the realm's volumes, sorted by name, each with `name`, `path` (`/vol/NAME`), `mode` (`rw` or `ro`); absent when it has none. On the host's socket, each `source` that the host offers ("A realm's volumes").
 
 `GET /<service>` of a service name that the realm holds gets the same entry that `GET /` gives that service name, from the same check.
+On the host's socket alone, `GET /@REALM:NAME` gives the entry of a name that the realm with the id REALM holds, when the name leads to a server ("A realm's services").
+The entry is the one that `GET /` gives the name in that realm, and its fetch counts under the bounds of "A call into a served name", as a call of the host.
+Any other request with such a path gets `not_found`, so the host calls no endpoint of a served name.
 When the description cannot be read or fails the check, it gets `unavailable` with the reason that the entry of `GET /` gives.
 One realm builds at most 4 answers that read descriptions at once, and `GET /<service>` is one of them.
   A fifth that finds no place within 5 seconds gets `unavailable`.
@@ -998,7 +1008,7 @@ The Linker counts the open calls into one served name, from before the connect u
 The calling realm is the realm directly below the realm that holds the name, on the caller's path, and the holder itself for a task of the holder.
 So two tasks of one realm share its 32, and all the realms below one realm that holds the name share that realm's 32.
 A call above either bound gets `unavailable` and makes no connect.
-A fetch of a description for `GET /` and `GET /<service>` counts under the same bounds.
+A fetch of a description for `GET /`, `GET /<service>`, `GET /@REALM:NAME` and `sealab.realm/Show` counts under the same bounds; the host's socket counts as one calling realm, and so does each realm above the realm that holds the name.
 A call into a server has no timeout but the stillness.
 
 ## What a service does

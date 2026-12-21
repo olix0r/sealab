@@ -32,7 +32,9 @@ func splitTarget(arg string) (service, endpoint string, hasEndpoint bool, err er
 // heldBy returns the descriptions of the names that a realm holds: of the
 // caller's own realm, or with realm of a realm that the caller made, each
 // under the realm's own name. A realm's name leads to a name of the caller's,
-// whose description the caller reads.
+// whose description the caller reads. On the host, a name that a server serves
+// has the description that the server gives. A task reads none for such a name,
+// and nor does the host for a name that its base holds from above.
 func (c *client) heldBy(realm string) ([]*description, error) {
 	if realm == "" {
 		r, err := c.here()
@@ -45,16 +47,24 @@ func (c *client) heldBy(realm string) ([]*description, error) {
 	if _, err := c.call(realmService, "Show", map[string]string{"realm": realm}, &shown); err != nil {
 		return nil, err
 	}
+	r, err := c.here()
+	if err != nil {
+		return nil, err
+	}
 	out := []*description{}
 	for _, n := range shown.Services {
+		path := n.To
 		if n.To == "" {
-			// A name that leads to no service of the host has no description
-			// that the host can read. Its source is empty for a name that
-			// the caller's base holds from above.
-			out = append(out, &description{Service: n.Name, Source: n.Source, notRead: true})
-			continue
+			// A name that leads to no service of the host has a server. Its
+			// source is empty for a name that the caller's base holds from
+			// above, which nothing names.
+			if n.Source == "" || r.Realm != nil {
+				out = append(out, &description{Service: n.Name, Source: n.Source, notRead: true})
+				continue
+			}
+			path = "@" + shown.ID + ":" + n.Name
 		}
-		d, err := c.describe(n.To)
+		d, err := c.describe(path)
 		if err != nil {
 			e := &apiError{Code: "unavailable", Message: err.Error()}
 			if ae, ok := err.(*apiError); ok {
@@ -62,7 +72,7 @@ func (c *client) heldBy(realm string) ([]*description, error) {
 			}
 			d = &description{Error: e}
 		}
-		d.Service = n.Name
+		d.Service, d.Source, d.served = n.Name, n.Source, n.To == ""
 		out = append(out, d)
 	}
 	return out, nil
@@ -116,9 +126,6 @@ func serviceList(c *client, a *args) error {
 		case s.Error != nil:
 			rows = append(rows, []string{s.Service, "does not answer: " + oneLine(s.Error.Message), "-"})
 			continue
-		case s.Server:
-			rows = append(rows, []string{s.Service, claimed, dash(strings.Join(endpointNames(s), ", "))})
-			continue
 		}
 		rows = append(rows, []string{s.Service, dash(s.Protocol), dash(strings.Join(endpointNames(s), ", "))})
 	}
@@ -154,11 +161,7 @@ func (c *client) serviceOf(svc, realm string) (*description, error) {
 		for _, d := range held {
 			if d.Service == svc {
 				if d.notRead {
-					why := ""
-					if d.Source != "" {
-						why = " (" + d.Source + ")"
-					}
-					return nil, usagef("%s of the realm %s leads to no service of the host%s, and a call with --realm reaches only a name that leads to a service of the host: run the command in a task of the realm", svc, realm, why)
+					return nil, leadsToNoService(svc, realm, d.Source)
 				}
 				if d.Error != nil {
 					return nil, failf(d.Error.Code, "%s of the realm %s does not answer: %s", svc, realm, d.Error.Message)
@@ -183,6 +186,16 @@ func (c *client) serviceOf(svc, realm string) (*description, error) {
 		}
 	}
 	return d, err
+}
+
+// leadsToNoService is the refusal of a call with --realm of a name that leads
+// to no service of the host, which source says where it leads instead.
+func leadsToNoService(svc, realm, source string) error {
+	why := ""
+	if source != "" {
+		why = " (" + source + ")"
+	}
+	return usagef("%s of the realm %s leads to no service of the host%s, and a call with --realm reaches only a name that leads to a service of the host: run the command in a task of the realm", svc, realm, why)
 }
 
 func orNothing(names []string) string {
@@ -287,6 +300,9 @@ func serviceCall(c *client, a *args) error {
 	d, err := c.serviceOf(svc, a.realm)
 	if err != nil {
 		return err
+	}
+	if d.served {
+		return leadsToNoService(svc, a.realm, d.Source)
 	}
 	ep, err := d.find(svc, name, a.realm)
 	if err != nil {

@@ -470,7 +470,7 @@ func TestTheGuideKeepsItsSizes(t *testing.T) {
 			most = 462
 		}
 		if topic == "team" {
-			most = 510
+			most = 540
 		}
 		if n := len(strings.Fields(text)); n == 0 || n > most {
 			t.Errorf("the topic %s has %d words, and %d is the most", topic, n, most)
@@ -1204,5 +1204,17 @@ func TestTheHelpOfSkillNamesTheViewTopic(t *testing.T) {
 	}
 	if code, _, errb := run("skill", "nothing"); code != 2 || !strings.Contains(errb, "task, realm, agent, team, view,") {
 		t.Errorf("skill nothing: exit %d, stderr %q", code, errb)
+	}
+}
+
+// The guide says what the commands print for a served name, and calls its
+// protocol by no word of the Linker's own.
+func TestTheGuideSaysHowACommandPrintsAServedName(t *testing.T) {
+	g := wholeGuide()
+	if !strings.Contains(g, "`sealab realm show` prints its protocol as it prints any other name's, and its source `daemon NAME`; in a task, `sealab service list --realm REALM` prints `not read` in place of its protocol, with its source.") {
+		t.Error("the guide does not say how the commands print a served name")
+	}
+	if strings.Contains(g, "claimed") {
+		t.Error("the guide marks a served name as claimed")
 	}
 }

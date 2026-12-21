@@ -461,7 +461,7 @@ func TestAMissingDescriptionOfAServedNameIsLoggedAtDebug(t *testing.T) {
 	_, inB, _ := f.wired(t)
 	mustCall(t, socketCaller(socketOf(f.dir, inB)), "GET", "/", "")
 	for _, line := range logLines(t, f.log, "no description") {
-		if line["service"] == "inbox" {
+		if line["level"] != "DEBUG" {
 			t.Errorf("the log holds %v for a served name", line)
 		}
 	}
@@ -598,5 +598,136 @@ func TestCallerThatIsBeingRemovedSharesTheBoundOfCalls(t *testing.T) {
 		t.Errorf("a task of a/b/c/x opened a call into inbox above the 32 of a/b/c while a/b/c/x was being removed")
 	} else if refused.status != http.StatusServiceUnavailable {
 		t.Errorf("the call from a/b/c/x answered %d %s", refused.status, refused.body)
+	}
+}
+
+// Show gives the protocol that a server states for a served name, an inward
+// name and a name lent from above, as GET / gives it.
+func TestShowGivesTheProtocolOfAServedName(t *testing.T) {
+	f := newServeFixture(t)
+	f.wired(t)
+	f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, describes)
+	}))
+	root := rootCaller(f.l)
+	for _, c := range []struct{ realm, name string }{{"a/b", "inbox"}, {"a/b/c", "inbox"}, {"a", "bot"}} {
+		e := nameEntryOf(t, showOf(t, root, c.realm), c.name)
+		if e["protocol"] != "x.example/inbox/v1" || e["to"] != nil {
+			t.Errorf("Show of %s gives %v for %s, want the protocol of the server and no to", c.realm, e, c.name)
+		}
+	}
+	a := mustCall(t, root, "POST", realmSvc+"/Show", `{"realm":"a/b/c"}`)
+	leaks(t, "Show of a/b/c", string(a.body))
+}
+
+// The host reads the description of a served name, an inward name and a name
+// lent from above by GET /@REALM:NAME, with the entry that GET / gives it. It
+// calls no endpoint that way.
+func TestTheHostReadsTheDescriptionOfAServedName(t *testing.T) {
+	f := newServeFixture(t)
+	_, inB, _ := f.wired(t)
+	s := f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, describes)
+	}))
+	root := rootCaller(f.l)
+	for _, c := range []struct{ realm, name string }{{"a/b", "inbox"}, {"a/b/c", "inbox"}, {"a", "bot"}} {
+		id := callOK(t, root, realmSvc+"/Show", `{"realm":"`+c.realm+`"}`)["id"].(string)
+		a := mustCall(t, root, "GET", "/@"+id+":"+c.name, "")
+		var entry map[string]any
+		if err := json.Unmarshal(a.body, &entry); err != nil || a.status != http.StatusOK {
+			t.Fatalf("GET of %s of %s answers %d %s", c.name, c.realm, a.status, a.body)
+		}
+		if entry["server"] != true || entry["protocol"] != "x.example/inbox/v1" || entry["service"] != c.name {
+			t.Errorf("GET of %s of %s gives %s", c.name, c.realm, a.body)
+		}
+		leaks(t, "the description of "+c.name, string(a.body))
+		before := len(s.calls())
+		wantCodeOf(t, mustCall(t, root, "POST", "/@"+id+":"+c.name+"/Call", `{}`), http.StatusNotFound, "not_found")
+		if len(s.calls()) != before {
+			t.Errorf("a call of an endpoint of %s of %s reached the server", c.name, c.realm)
+		}
+	}
+	for _, path := range []string{"/@nobody:inbox", "/@", "/@x", "/@a:b:c"} {
+		wantCodeOf(t, mustCall(t, root, "GET", path, ""), http.StatusNotFound, "not_found")
+	}
+	// A task reads no name by this path.
+	id := callOK(t, root, realmSvc+"/Show", `{"realm":"a/b"}`)["id"].(string)
+	wantCodeOf(t, mustCall(t, socketCaller(socketOf(f.dir, inB)), "GET", "/@"+id+":inbox", ""), http.StatusNotFound, "not_found")
+}
+
+// A read of the host counts under the bounds of calls into a served name, as
+// any GET does: the host is one caller.
+func TestAReadOfTheHostCountsUnderTheBounds(t *testing.T) {
+	f := newServeFixture(t)
+	f.wired(t)
+	s := f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, describes)
+	}))
+	root := rootCaller(f.l)
+	id := callOK(t, root, realmSvc+"/Show", `{"realm":"a/b"}`)["id"].(string)
+	var releases []func()
+	for range maxServeCallsFrom {
+		release, ok := f.l.takeServeCall(serveKey{id, "inbox"}, "")
+		if !ok {
+			t.Fatal("a call of the host is refused below the bound")
+		}
+		releases = append(releases, release)
+	}
+	accepts := s.accepts.Load()
+	wantCodeOf(t, mustCall(t, root, "GET", "/@"+id+":inbox", ""), http.StatusServiceUnavailable, "unavailable")
+	if s.accepts.Load() != accepts {
+		t.Error("a read above the bound dialed")
+	}
+	releases[0]()
+	if a := mustCall(t, root, "GET", "/@"+id+":inbox", ""); a.status != http.StatusOK {
+		t.Errorf("a read after an end answers %d %s", a.status, a.body)
+	}
+}
+
+// A server that is live and has bound no socket gives the host an answer with
+// the name that the realm holds, and with no token, in the answer and in the
+// log.
+func TestAReadOfTheHostNamesNoTokenWhenNoSocketIsBound(t *testing.T) {
+	f := newServeFixture(t)
+	f.wired(t)
+	f.daemonLive(t, f.daemon)
+	root := rootCaller(f.l)
+	for _, c := range []struct{ realm, name string }{{"a/b", "inbox"}, {"a", "bot"}} {
+		id := callOK(t, root, realmSvc+"/Show", `{"realm":"`+c.realm+`"}`)["id"].(string)
+		a := mustCall(t, root, "GET", "/@"+id+":"+c.name, "")
+		wantCodeOf(t, a, http.StatusServiceUnavailable, "unavailable")
+		if want := "the program that serves " + c.name + " does not answer"; !strings.Contains(string(a.body), want) {
+			t.Errorf("GET of %s of %s gives %s, want %q", c.name, c.realm, a.body, want)
+		}
+		leaks(t, "the answer for "+c.name, string(a.body))
+	}
+	leaks(t, "the log", f.log.String())
+}
+
+// A task that holds sealab.realm reads the protocol of a served name in its
+// own realm and in a realm below, and no token reaches it.
+func TestAShowOfATaskGivesTheProtocolOfAServedName(t *testing.T) {
+	f := newServeFixture(t)
+	f.wired(t)
+	f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, describes)
+	}))
+	root := rootCaller(f.l)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":["`+RealmService+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b","bind":["`+RealmService+`"]}`)
+	inA := spawnIn(t, root, `{"realm":"a","image":"img"}`)
+	inB := spawnIn(t, root, `{"realm":"a/b","image":"img"}`)
+	for _, c := range []struct{ task, show, name string }{{inA, `{}`, "bot"}, {inA, `{"realm":"b"}`, "inbox"}, {inB, `{}`, "inbox"}, {inB, `{"realm":"c"}`, "inbox"}} {
+		a := mustCall(t, socketCaller(socketOf(f.dir, c.task)), "POST", realmSvc+"/Show", c.show)
+		if a.status != http.StatusOK {
+			t.Fatalf("Show %s answers %d %s", c.show, a.status, a.body)
+		}
+		var out map[string]any
+		json.Unmarshal(a.body, &out)
+		e := nameEntryOf(t, out, c.name)
+		if e["protocol"] != "x.example/inbox/v1" {
+			t.Errorf("a task's Show %s gives %v for %s, want the protocol of the server", c.show, e, c.name)
+		}
+		leaks(t, "Show "+c.show, string(a.body))
 	}
 }
