@@ -180,7 +180,12 @@ type snapshot struct {
 	// self is the id of the caller's task at a task's socket, or empty on
 	// the host.
 	self string
+	// services are the names that the socket lists, with their protocols.
+	services []listedService
 }
+
+// listedService is a name of the listing that GET / gives.
+type listedService struct{ name, protocol string }
 
 // maxParts is the most parts of one answer of Usage that the view reads.
 var maxParts = 1000
@@ -231,6 +236,7 @@ func (c *client) lists(ctx context.Context, at time.Time) (*snapshot, error) {
 	// states the protocol. No other name leads to it: a server can state
 	// the protocol too, and the protocol grants nothing.
 	for _, svc := range listing.Services {
+		s.services = append(s.services, listedService{svc.Service, svc.Protocol})
 		if svc.Service == system.TelemetryReadName && svc.Protocol == readapi.Protocol && len(svc.Error) == 0 {
 			s.reader = svc.Service
 		}

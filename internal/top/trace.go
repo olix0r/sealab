@@ -104,6 +104,9 @@ type traceView struct {
 	times []string
 	// rs is the state of a view of a realm.
 	rs *realmState
+	// holdKeys, when it is not nil, are the keys of the bar while the part
+	// that shows what a realm holds has the focus.
+	holdKeys []barKey
 	// realmFact is what a view of a realm says at the right of the line of
 	// status when nothing lasts.
 	realmFact func() (cut, count string)
@@ -693,7 +696,11 @@ func (tv *traceView) barOf(l tline, w int, t0, t1 time.Time) string {
 // that takes the line. The title holds the id of the trace.
 func (tv *traceView) fillStatus() {
 	fact, warn := tv.fact()
-	tv.status.set(spansKeys(tv.kind, tv.leave != nil), fact, takesOf(tv.note, cmp.Or(tv.err, tv.listErr, tv.showErr)))
+	keys := tv.holdKeys
+	if keys == nil {
+		keys = spansKeys(tv.kind, tv.leave != nil)
+	}
+	tv.status.set(keys, fact, takesOf(tv.note, cmp.Or(tv.err, tv.listErr, tv.showErr)))
 	tv.status.warn = warn
 	tv.status.failed = tv.noteFailed && tv.note != ""
 }

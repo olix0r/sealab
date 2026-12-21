@@ -1,0 +1,379 @@
+package top
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gdamore/tcell/v2"
+
+	"sealab/internal/rex"
+	"sealab/internal/rex/rextest"
+	"sealab/internal/telemetry/readapi"
+)
+
+// clockSec is the time of a call that starts ms after noon, as a line of the
+// view of a service shows it.
+func clockSec(ms int) string {
+	at := noon.Add(time.Duration(ms) * time.Millisecond).Local()
+	if at.Format("01-02") != time.Now().Format("01-02") {
+		return at.Format("01-02 15:04:05")
+	}
+	return at.Format("15:04:05")
+}
+
+func strAttr2(key, value string) string {
+	return `{"key":"` + key + `","value":{"stringValue":"` + value + `"}}`
+}
+
+func intAttr(key string, value int) string {
+	return fmt.Sprintf(`{"key":%q,"value":{"intValue":"%d"}}`, key, value)
+}
+
+// hostCall adds the attribute sealab.host_service to a span of a call.
+func hostCall(span, host string) string {
+	return strings.Replace(span, `"attributes":[`, `"attributes":[`+strAttr2("sealab.host_service", host)+",", 1)
+}
+
+// callSpan is the Linker's span of a call into service, which starts ms after
+// noon and lasts dur milliseconds.
+func callSpan(trace, id, service, endpoint string, status, up, down, ms, dur int) string {
+	start := noon.Add(time.Duration(ms) * time.Millisecond).UnixNano()
+	end := start + int64(dur)*int64(time.Millisecond)
+	return fmt.Sprintf(`{"traceId":%q,"spanId":%q,"name":"%s/%s","startTimeUnixNano":"%d","endTimeUnixNano":"%d","attributes":[%s]}`,
+		trace, id, service, endpoint, start, end, strings.Join([]string{
+			strAttr2("sealab.service", service), strAttr2("sealab.endpoint", endpoint),
+			intAttr("http.response.status_code", status), intAttr("sealab.bytes_up", up), intAttr("sealab.bytes_down", down)}, ","))
+}
+
+// speakerLine is an export of the Linker's: the speaker of its resource is
+// system.
+func speakerLine(speaker, path string, spans ...string) string {
+	return `{"export":{"resourceSpans":[{"resource":{"attributes":[` + strAttr2("sealab.speaker", speaker) + `]},"scopeSpans":[{"scope":{},"spans":[` + strings.Join(spans, ",") + `]}]}]},"path":"` + path + `","signal":"traces","at":"2026-12-14T12:00:00Z","cursor":"c"}`
+}
+
+const (
+	callRealmPath = "/rrrr0001"
+	callerTwoPath = "/rrrr0001/tttt0002"
+)
+
+// serviceRealm is the answer of Show for the realm team: a name that leads to
+// a service of the host, and a name that the daemon web serves.
+func serviceRealm(id string) (int, string) {
+	return 200, `{"id":"` + id + `","name":"team","services":[
+	 {"name":"bsky.read","protocol":"bsky/v1","to":"bsky.read"},
+	 {"name":"notes","source":"daemon web"},
+	 {"name":"other","protocol":"o/v1","to":"other"}]}`
+}
+
+// serviceHost is a host whose realm team holds the names of serviceRealm, with
+// three calls into bsky.read and one into other, and a span of a task that
+// says it is a call.
+func serviceHost() *host {
+	h := teamHost()
+	h.realmShow = serviceRealm
+	h.tasks = strings.Replace(fourTasks, "]}", `],"daemons":[{"id":"dddd0001","name":"web","realm":"team","state":"running","serve":["notes"],"task":"tttt0009"}]}`, 1)
+	h.describe = map[string]string{"bsky.read": `{"service":"bsky.read","endpoints":[{"name":"Profile"},{"name":"Feed"}]}`}
+	h.byPath = map[string][]string{callRealmPath: {
+		speakerLine("system", leadPath,
+			callSpan(traceA, sid(1), "bsky.read", "Profile", 200, 512, 2048, 0, 300),
+			callSpan(traceB, sid(2), "other", "Skipped", 200, 1, 1, 30000, 10),
+			callSpan(traceB, sid(3), "bsky.read", "Feed", 500, 10, 20, 60000, 1500)),
+		speakerLine("task", leadPath, callSpan(traceB, sid(4), "bsky.read", "Secret", 200, 1, 1, 70000, 10)),
+		speakerLine("system", callerTwoPath, callSpan(traceC, sid(5), "bsky.read", "Profile", 404, 0, 0, 120000, 5)),
+	}}
+	return h
+}
+
+func serviceScreen(t *testing.T, h *host, v rex.View, opts ...Option) tcell.SimulationScreen {
+	t.Helper()
+	sim, _ := sizedView(t, serveHost(t, h), v, 140, 30, opts...)
+	return sim
+}
+
+var teamService = rex.View{Kind: rex.Service, ID: "bsky.read", Realm: "rrrr0001"}
+
+// The upper part has the name, the protocol, the source and the endpoints of
+// the description. The lower part has a line for each call into the name from
+// the realm and below, the oldest first: the time, the caller by its label and
+// else its id, the endpoint, the status, the duration and the bytes each way.
+// A call of another name, and a span of a task, are none of them.
+func TestTheViewOfAServiceShowsItsFactsAndItsCalls(t *testing.T) {
+	h := serviceHost()
+	sim := serviceScreen(t, h, teamService)
+	wait(t, sim, "service   bsky.read")
+	wait(t, sim, "protocol  bsky/v1")
+	wait(t, sim, "realm     team")
+	wait(t, sim, "source    bsky.read")
+	wait(t, sim, "endpoints Profile, Feed")
+	wait(t, sim, clockSec(0), "lead", "Profile", "200", "0.3s", "512 B", "2.0 KiB")
+	wait(t, sim, clockSec(60000), "lead", "Feed", "500", "1.5s", "10 B", "20 B")
+	wait(t, sim, clockSec(120000), "tttt0002", "Profile", "404", "5ms", "0 B", "0 B")
+	if a, b, c := rowOf(t, sim, clockSec(0)), rowOf(t, sim, clockSec(60000)), rowOf(t, sim, clockSec(120000)); !(a < b && b < c) {
+		t.Errorf("the calls are on rows %d, %d and %d: the newest is not last", a, b, c)
+	}
+	screenLacks(t, sim, "Skipped")
+	screenLacks(t, sim, "Secret")
+	wait(t, sim, "3 calls")
+	if got := h.follows(); len(got) != 1 || got[0] != "/rrrr0001 traces" {
+		t.Errorf("Follow was called for %q", got)
+	}
+	if got := h.lasts(); !reflect.DeepEqual(got, []int{maxExports}) {
+		t.Errorf("Follow asked for last %v, want [%d]", got, maxExports)
+	}
+}
+
+// The view holds the newest 200 calls and follows: a call that comes joins at
+// the bottom, with the selection.
+func TestTheViewOfAServiceHoldsTheNewest200AndFollows(t *testing.T) {
+	h := serviceHost()
+	var spans []string
+	for i := range 250 {
+		spans = append(spans, callSpan(traceA, sid(i+1), "bsky.read", fmt.Sprintf("E%03d", i), 200, 1, 1, i*1000, 1))
+	}
+	h.byPath[callRealmPath] = []string{speakerLine("system", leadPath, spans...)}
+	sim := serviceScreen(t, h, teamService)
+	wait(t, sim, "newest 200 of 250 calls")
+	selected(t, sim, "E249")
+	h.feed <- speakerLine("system", leadPath, callSpan(traceA, sid(251), "bsky.read", "E250", 200, 1, 1, 250000, 1))
+	wait(t, sim, "newest 200 of 251 calls")
+	selected(t, sim, "E250")
+	key(sim, tcell.KeyUp, 0)
+	selected(t, sim, "E249")
+	h.feed <- speakerLine("system", leadPath, callSpan(traceA, sid(252), "bsky.read", "E251", 200, 1, 1, 251000, 1))
+	wait(t, sim, "E251")
+	selected(t, sim, "E249")
+}
+
+// Enter opens the trace at the call's span, o the task that called, and d,
+// for a name that a daemon serves, the running task of the daemon.
+func TestEnterOAndDOpenTheTraceTheCallerAndTheDaemon(t *testing.T) {
+	h := serviceHost()
+	s := rextest.New(t, "")
+	socket := serveHost(t, h)
+	sim, _ := sizedView(t, socket, teamService, 140, 30, WithRex(stubRex(t, s, socket)))
+	wait(t, sim, "tttt0002", "Profile", "404")
+	selected(t, sim, "tttt0002")
+	key(sim, tcell.KeyEnter, 0)
+	waitFor(t, "the first call", func() bool { return len(s.Calls()) == 1 })
+	rune_(sim, 'o')
+	waitFor(t, "the second call", func() bool { return len(s.Calls()) == 2 })
+	key(sim, tcell.KeyUp, 0)
+	selected(t, sim, "1.5s")
+	rune_(sim, 'o')
+	waitFor(t, "the third call", func() bool { return len(s.Calls()) == 3 })
+	want := [][]string{
+		openView(socket, "below", ownBlock, rex.View{Kind: rex.Trace, ID: traceC, Span: sid(5)}),
+		open(socket, "below", pane(1), "tttt0002"),
+		open(socket, "below", pane(2), "tttt0001"),
+	}
+	if got := s.Calls(); !reflect.DeepEqual(got, want) {
+		t.Errorf("rex got\n%q\nwant\n%q", got, want)
+	}
+	// This name leads to a service of the host: no daemon serves it.
+	rune_(sim, 'd')
+	wait(t, sim, "no daemon of this realm serves bsky.read")
+	if n := len(s.Calls()); n != 3 {
+		t.Errorf("d opened a view: %d calls of rex", n)
+	}
+}
+
+// A name that a daemon serves has the daemon as its source, no endpoints, and
+// d opens the daemon's running task; a daemon with no task opens none.
+func TestDOpensTheRunningTaskOfTheDaemonThatServesTheName(t *testing.T) {
+	h := serviceHost()
+	s := rextest.New(t, "")
+	socket := serveHost(t, h)
+	notes := rex.View{Kind: rex.Service, ID: "notes", Realm: "rrrr0001"}
+	sim, _ := sizedView(t, socket, notes, 140, 30, WithRex(stubRex(t, s, socket)))
+	wait(t, sim, "protocol  -")
+	wait(t, sim, "source    daemon web")
+	wait(t, sim, "endpoints -")
+	rune_(sim, 'd')
+	waitFor(t, "the call", func() bool { return len(s.Calls()) == 1 })
+	if got, want := s.Calls()[0], open(socket, "below", ownBlock, "tttt0009"); !reflect.DeepEqual(got, want) {
+		t.Errorf("rex got\n%q\nwant\n%q", got, want)
+	}
+	h.mu.Lock()
+	h.tasks = strings.Replace(h.tasks, `,"task":"tttt0009"`, "", 1)
+	h.mu.Unlock()
+	wait(t, sim, "source    daemon web")
+	waitFor(t, "the lists without the task", func() bool {
+		rune_(sim, 'd')
+		return strings.Contains(strings.Join(text(sim), "\n"), "the daemon web has no running task")
+	})
+}
+
+// A call from a path that the lists do not hold has no task to open.
+func TestOOnACallOfAnUnknownTaskOpensNothing(t *testing.T) {
+	h := serviceHost()
+	h.byPath[callRealmPath] = []string{speakerLine("system", "/rrrr0001/zzzz0001", callSpan(traceA, sid(1), "bsky.read", "Profile", 200, 1, 1, 0, 1))}
+	s := rextest.New(t, "")
+	socket := serveHost(t, h)
+	sim, _ := sizedView(t, socket, teamService, 140, 30, WithRex(stubRex(t, s, socket)))
+	wait(t, sim, "zzzz0001", "Profile")
+	rune_(sim, 'o')
+	wait(t, sim, "the lists do not hold the task of this call: o opens no view")
+	if n := len(s.Calls()); n != 0 {
+		t.Errorf("o opened a view: %d calls of rex", n)
+	}
+}
+
+// Enter on a service line of the view of a realm opens the view of that
+// service, in a pane of Rex or in place of the realm; Esc comes back.
+func TestEnterOnAServiceOfARealmOpensTheViewOfTheService(t *testing.T) {
+	h := serviceHost()
+	s := rextest.New(t, "")
+	socket := serveHost(t, h)
+	sim, _ := sizedView(t, socket, rex.View{Kind: rex.Realm, ID: "rrrr0001"}, 140, 30, WithRex(stubRex(t, s, socket)))
+	wait(t, sim, "services 3  bsky.read, notes, other")
+	key(sim, tcell.KeyTab, 0)
+	key(sim, tcell.KeyEnter, 0)
+	wait(t, sim, "  bsky.read  bsky/v1  bsky.read")
+	key(sim, tcell.KeyDown, 0)
+	key(sim, tcell.KeyDown, 0)
+	key(sim, tcell.KeyEnter, 0)
+	waitFor(t, "the call", func() bool { return len(s.Calls()) == 1 })
+	if got, want := s.Calls()[0], openView(socket, "below", ownBlock, rex.View{Kind: rex.Service, ID: "notes", Realm: "rrrr0001"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("rex got\n%q\nwant\n%q", got, want)
+	}
+
+	// With no Rex the view takes the screen, and Esc gives the realm back.
+	sim, _ = sizedView(t, socket, rex.View{Kind: rex.Realm, ID: "rrrr0001"}, 140, 30)
+	wait(t, sim, "services 3")
+	key(sim, tcell.KeyTab, 0)
+	key(sim, tcell.KeyEnter, 0)
+	key(sim, tcell.KeyDown, 0)
+	key(sim, tcell.KeyEnter, 0)
+	wait(t, sim, "service   bsky.read")
+	wait(t, sim, "tttt0002", "Profile", "404")
+	wantBar(t, sim, 140, "q Quit  Esc Back  ⏎ Open  o Task  d Daemon", "3 calls")
+	key(sim, tcell.KeyEscape, 0)
+	wait(t, sim, "services 3")
+}
+
+// With no realm, the view of a service of the host is the view at the path
+// "/": the calls from every realm.
+func TestTheViewOfAServiceOfTheHostReadsThePathSlash(t *testing.T) {
+	h := serviceHost()
+	h.describe = map[string]string{h.read: `{"service":"` + h.read + `","endpoints":[{"name":"Trace"},{"name":"Follow"}]}`}
+	h.byPath = map[string][]string{"/": {
+		speakerLine("system", leadPath, hostCall(callSpan(traceA, sid(1), "claude", "Trace", 200, 10, 20, 0, 40), h.read)),
+		speakerLine("system", "/rrrr0001/rrrr0002/tttt0003", hostCall(callSpan(traceB, sid(2), h.read, "Follow", 200, 10, 20, 60000, 40), h.read)),
+		speakerLine("system", leadPath, callSpan(traceC, sid(3), h.read, "Served", 200, 1, 1, 90000, 1)),
+	}}
+	s := rextest.New(t, "")
+	socket := serveHost(t, h)
+	sim, _ := sizedView(t, socket, rex.View{Kind: rex.Service, ID: h.read}, 140, 30, WithRex(stubRex(t, s, socket)))
+	wait(t, sim, "service   "+h.read)
+	wait(t, sim, "protocol  "+readapi.Protocol)
+	wait(t, sim, "endpoints Trace, Follow")
+	screenLacks(t, sim, "source")
+	wait(t, sim, clockSec(0), "lead", "Trace", "200")
+	wait(t, sim, clockSec(60000), "worker", "Follow", "200")
+	// A server's span has no sealab.host_service.
+	screenLacks(t, sim, "Served")
+	if got := h.follows(); len(got) != 1 || got[0] != "/ traces" {
+		t.Errorf("Follow was called for %q", got)
+	}
+	rune_(sim, 'd')
+	wait(t, sim, "d opens the daemon of a name that a realm holds")
+	rune_(sim, 'o')
+	waitFor(t, "the call", func() bool { return len(s.Calls()) == 1 })
+	if got, want := s.Calls()[0], open(socket, "below", ownBlock, "tttt0003"); !reflect.DeepEqual(got, want) {
+		t.Errorf("rex got\n%q\nwant\n%q", got, want)
+	}
+}
+
+// ReadService gives the rows of the first picture: the newest calls into the
+// name, the oldest first, with the count of the older ones that it leaves out.
+func TestReadServiceGivesTheCallsAsRows(t *testing.T) {
+	h := serviceHost()
+	socket := serveHost(t, h)
+	rows, err := ReadService(context.Background(), socket, teamService, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, down := int64(512), int64(2048)
+	zero := int64(0)
+	want := &ServiceRows{Service: "bsky.read", Calls: []CallRow{
+		{Start: "2026-12-14T12:00:00Z", Caller: "lead", Task: "tttt0001", Endpoint: "Profile", Status: 200, DurationNS: 300e6, BytesUp: &up, BytesDown: &down, TraceID: traceA, SpanID: sid(1)},
+		{Start: "2026-12-14T12:01:00Z", Caller: "lead", Task: "tttt0001", Endpoint: "Feed", Status: 500, DurationNS: 1500e6, BytesUp: ptr(10), BytesDown: ptr(20), TraceID: traceB, SpanID: sid(3)},
+		{Start: "2026-12-14T12:02:00Z", Caller: "tttt0002", Task: "tttt0002", Endpoint: "Profile", Status: 404, DurationNS: 5e6, BytesUp: &zero, BytesDown: &zero, TraceID: traceC, SpanID: sid(5)},
+	}}
+	if !reflect.DeepEqual(rows, want) {
+		got, _ := json.Marshal(rows)
+		w, _ := json.Marshal(want)
+		t.Errorf("rows\n%s\nwant\n%s", got, w)
+	}
+	rows, err = ReadService(context.Background(), socket, teamService, 2)
+	if err != nil || len(rows.Calls) != 2 || rows.Omitted != 1 || rows.Calls[0].Endpoint != "Feed" {
+		t.Errorf("with last 2: %+v, %v", rows, err)
+	}
+	if got := h.lasts(); got[0] != maxExports {
+		t.Errorf("Follow asked for last %v", got)
+	}
+	if _, err := ReadService(context.Background(), socket, rex.View{Kind: rex.Service, ID: "nothere", Realm: "rrrr0001"}, 0); err == nil || !strings.HasPrefix(err.Error(), "not_found: ") {
+		t.Errorf("a name that the realm lacks: %v", err)
+	}
+}
+
+func ptr(n int64) *int64 { return &n }
+
+// An inward name REALM/NAME2 is served by a daemon of the realm REALM below:
+// d opens that daemon's running task, and so does Ctrl-D, in a new tab.
+func TestDOnAnInwardNameOpensTheDaemonOfTheRealmBelow(t *testing.T) {
+	h := serviceHost()
+	h.realmShow = func(id string) (int, string) {
+		return 200, `{"id":"` + id + `","name":"team","services":[{"name":"deep","source":"below/api"}]}`
+	}
+	h.tasks = strings.Replace(fourTasks, "]}", `],"daemons":[
+	 {"id":"dddd0002","name":"api","realm":"team/below","state":"running","serve":["api"],"task":"tttt0008"},
+	 {"id":"dddd0003","name":"api","realm":"team","state":"running","serve":["api"],"task":"tttt0007"}]}`, 1)
+	s := rextest.New(t, "")
+	socket := serveHost(t, h)
+	deep := rex.View{Kind: rex.Service, ID: "deep", Realm: "rrrr0001"}
+	sim, _ := sizedView(t, socket, deep, 140, 30, WithRex(stubRex(t, s, socket)))
+	wait(t, sim, "source    below/api")
+	rune_(sim, 'd')
+	waitFor(t, "the call", func() bool { return len(s.Calls()) == 1 })
+	if got, want := s.Calls()[0], open(socket, "below", ownBlock, "tttt0008"); !reflect.DeepEqual(got, want) {
+		t.Errorf("rex got\n%q\nwant\n%q", got, want)
+	}
+	key(sim, tcell.KeyCtrlD, 0)
+	waitFor(t, "the second call", func() bool { return len(s.Calls()) == 2 })
+	if got, want := s.Calls()[1], openWhere(socket, "tab", rex.View{Kind: rex.Task, ID: "tttt0008"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("rex got\n%q\nwant\n%q", got, want)
+	}
+}
+
+// A realm that holds a name from above has the source of the realm above that
+// serves it: d looks through the realms above for the daemon.
+func TestDOnANameHeldFromAboveOpensTheDaemonOfARealmAbove(t *testing.T) {
+	for _, c := range []struct{ name, source, daemons, task string }{
+		{"a daemon NAME", "daemon web", `{"id":"dddd0001","name":"web","realm":"team","state":"running","serve":["notes"],"task":"tttt0009"}`, "tttt0009"},
+		{"an inward name", "below/api", `{"id":"dddd0002","name":"api","realm":"team/below","state":"running","serve":["api"],"task":"tttt0008"}`, "tttt0008"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := serviceHost()
+			h.realmShow = func(id string) (int, string) {
+				return 200, `{"id":"` + id + `","name":"team/sub","services":[{"name":"notes","source":"` + c.source + `"}]}`
+			}
+			h.tasks = strings.Replace(fourTasks, "]}", `],"daemons":[`+c.daemons+`]}`, 1)
+			s := rextest.New(t, "")
+			socket := serveHost(t, h)
+			notes := rex.View{Kind: rex.Service, ID: "notes", Realm: "rrrr0002"}
+			sim, _ := sizedView(t, socket, notes, 140, 30, WithRex(stubRex(t, s, socket)))
+			wait(t, sim, "source    "+c.source)
+			rune_(sim, 'd')
+			waitFor(t, "the call", func() bool { return len(s.Calls()) == 1 })
+			if got, want := s.Calls()[0], open(socket, "below", ownBlock, c.task); !reflect.DeepEqual(got, want) {
+				t.Errorf("rex got\n%q\nwant\n%q", got, want)
+			}
+		})
+	}
+}

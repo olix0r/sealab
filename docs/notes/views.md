@@ -3,7 +3,7 @@
 This note proposes the noun `view`: one command for each view of the telemetry, the realms and the tasks.
 A person, a program and a click in another view all open a view by the same command line.
 Inside Rex, a view opens another in a new pane.
-`sealab view task`, `sealab view realm`, `sealab view trace`, `sealab view span`, `sealab view output`, `--open`, `--near`, the tree of `sealab top`, the rows as JSON, and `sealab skill view` are built: `docs/reference/telemetry.md`, "The view of a host" and the six sections after it, says what they do.
+`sealab view task`, `sealab view realm`, `sealab view trace`, `sealab view span`, `sealab view output`, `sealab view service`, `--open`, `--near`, the tree of `sealab top`, the rows as JSON, and `sealab skill view` are built: `docs/reference/telemetry.md`, "The view of a host" and the six sections after it, says what they do.
 The rest is proposed.
 `top-view.md` says more of the tree of realms and tasks.
 
@@ -33,6 +33,7 @@ The rest is proposed.
 | `sealab view trace TRACE` | the spans of one trace, as a tree with their times ("The view of a trace") | the view of the span; `o` on a task: `view task` |
 | `sealab view span TRACE SPAN` | all that one span says ("The view of a span") | `o`: the trace at this span |
 | `sealab view output TASK` | what the task prints ("The view of an output") | nothing; `l`: its log |
+| `sealab view service NAME` | the facts of a name, and the calls into it ("The view of a service") | the trace at the call's span; `o`: the task that called; `d`: the daemon that serves the name |
 | `sealab view usage [REALM]` | the calls and the tokens, by model and by time ("The view of the usage") | nothing |
 
 `TASK` and `REALM` are an id or a name, as the other nouns take them, and `--realm` has its usual meaning.

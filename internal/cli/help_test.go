@@ -350,7 +350,7 @@ func TestEachCommandThatTheHelpShowsParses(t *testing.T) {
 // names no realm, and refuses the flag.
 func TestTheTopHelpNamesTheCommandsThatRefuseRealm(t *testing.T) {
 	top := topHelp()
-	if !regexp.MustCompile(`(?m)^  -r, --realm NAME +the verbs of realm, task, daemon, volume and\n +service, and view task, view realm, view output,\n +view usage and top accept it$`).MatchString(top) {
+	if !regexp.MustCompile(`(?m)^  -r, --realm NAME +the verbs of realm, task, daemon, volume and\n +service, and view task, view realm, view output,\n +view service, view usage and top accept it$`).MatchString(top) {
 		t.Errorf("the top help does not name the commands that take --realm:\n%s", top)
 	}
 	if code, _, errb := run("host", "unit", "x", "--image", "i", "--realm", "daftpunk"); code != 2 || !strings.Contains(errb, "--realm") {

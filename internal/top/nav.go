@@ -112,14 +112,14 @@ func (n *nav) key(ev *tcell.EventKey) *tcell.EventKey {
 }
 
 // letterOf returns the letter that a view takes the key for: the rune of a
-// key of runes, and o, t, p or u for the same letter with Ctrl, as tcell
-// gives it. The views that open another view match o, t, p and u by it, so
+// key of runes, and o, t, p, u or d for the same letter with Ctrl, as tcell
+// gives it. The views that open another view match o, t, p, u and d by it, so
 // that Ctrl opens as the letter does. It returns 0 for any other key.
 func letterOf(ev *tcell.EventKey) rune {
 	switch ev.Key() {
 	case tcell.KeyRune:
 		return ev.Rune()
-	case tcell.KeyCtrlO, tcell.KeyCtrlT, tcell.KeyCtrlP, tcell.KeyCtrlU:
+	case tcell.KeyCtrlO, tcell.KeyCtrlT, tcell.KeyCtrlP, tcell.KeyCtrlU, tcell.KeyCtrlD:
 		return rune(ev.Key()-tcell.KeyCtrlA) + 'a'
 	}
 	return 0
@@ -186,6 +186,8 @@ func (n *nav) build(target rex.View, leave func()) *frame {
 		return newOutputView(n.ctx, n.app, n.c, target.ID, leave).frame()
 	case rex.Usage, rex.UsageTask:
 		return newUsageView(n.ctx, n.app, n.c, target, leave).frame()
+	case rex.Service:
+		return newServiceView(n.ctx, n.app, n.c, n, target, leave).frame()
 	}
 	return newObjView(n.ctx, n.app, n.c, n, subjectOf(target), leave).frame()
 }

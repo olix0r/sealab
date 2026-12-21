@@ -1,0 +1,312 @@
+package top
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
+	"github.com/rivo/uniseg"
+)
+
+// The sections of what a realm holds, in the order of the view: the words
+// that name them in the line of a section.
+const (
+	holdServices  = "services"
+	holdVolumes   = "volumes"
+	holdImages    = "images"
+	holdVariables = "variables"
+	holdDaemons   = "daemons"
+)
+
+// holdService, holdVolume, holdImage and holdDaemon are the members of a
+// realm that Show of sealab.realm gives, as the view reads them.
+type holdService struct {
+	Name     string `json:"name"`
+	Protocol string `json:"protocol"`
+	To       string `json:"to"`
+	Source   string `json:"source"`
+}
+
+type holdVolume struct {
+	Name   string `json:"name"`
+	Path   string `json:"path"`
+	Mode   string `json:"mode"`
+	Source string `json:"source"`
+}
+
+type holdImage struct {
+	Image  string `json:"image"`
+	Source string `json:"source"`
+}
+
+type holdDaemon struct {
+	Name  string   `json:"name"`
+	State string   `json:"state"`
+	Cron  string   `json:"cron"`
+	Serve []string `json:"serve"`
+}
+
+// holdRow is a member of a section: its name, which the folded line lists,
+// and its line when the section is open. service is the name of a service
+// that Enter opens, or empty.
+type holdRow struct{ name, text, service string }
+
+// holdSection is a section of what a realm holds.
+type holdSection struct {
+	word string
+	rows []holdRow
+}
+
+// holds returns the sections of what Show gave. A variable has its name and
+// no value: a value can be a token, and the view never keeps it.
+func (r *realmShow) holds() []holdSection {
+	var services, volumes, images, variables, daemons []holdRow
+	for _, s := range r.Services {
+		services = append(services, holdRow{s.Name, joinCells(s.Name, s.Protocol, cmp.Or(s.Source, s.To)), s.Name})
+	}
+	for _, v := range r.Volumes {
+		volumes = append(volumes, holdRow{v.Name, joinCells(v.Name, v.Path, v.Mode, v.Source), ""})
+	}
+	for _, i := range r.Images {
+		images = append(images, holdRow{i.Image, joinCells(i.Image, i.Source), ""})
+	}
+	for _, name := range slices.Sorted(maps.Keys(r.Env)) {
+		variables = append(variables, holdRow{name, name, ""})
+	}
+	for _, d := range r.Daemons {
+		daemons = append(daemons, holdRow{d.Name, joinCells(d.Name, d.State, d.Cron, strings.Join(d.Serve, ", ")), ""})
+	}
+	return []holdSection{{holdServices, services}, {holdVolumes, volumes}, {holdImages, images}, {holdVariables, variables}, {holdDaemons, daemons}}
+}
+
+// joinCells joins the cells of a line, each as dash writes it.
+func joinCells(cells ...string) string {
+	for i, c := range cells {
+		cells[i] = dash(c)
+	}
+	return strings.Join(cells, "  ")
+}
+
+// foldedLine is the line of a folded section: its word, its count and the
+// first names that fit in width cells. The names end with "…" when more
+// follow.
+func foldedLine(word string, names []string, width int) string {
+	line := fmt.Sprintf("%s %d", word, len(names))
+	if len(names) == 0 {
+		return line
+	}
+	line += "  "
+	shown := 0
+	for i, n := range names {
+		next := line
+		if i > 0 {
+			next += ", "
+		}
+		next += n
+		room := next
+		if i < len(names)-1 {
+			room += ", …"
+		}
+		if uniseg.StringWidth(room) > width {
+			break
+		}
+		line, shown = next, i+1
+	}
+	if shown < len(names) {
+		if shown > 0 {
+			line += ", "
+		}
+		line += "…"
+	}
+	return line
+}
+
+// holdAt is a place of the list of a realm's members: a section and one of
+// its members, or the section's own line when member is -1.
+type holdAt struct{ section, member int }
+
+// holdView is the part of the upper part of a view of a realm that shows what
+// the realm holds: one line for each section, and the members of one open
+// section, at most half of the pane's rows with it, which scroll.
+type holdView struct {
+	table    *fitTable
+	sections []holdSection
+	// open is the open section, or -1. scroll is the first member that the
+	// open section shows, and rows the most lines that it takes with its own.
+	open, scroll, rows int
+	sel                holdAt
+	// service opens the view of a service of the realm.
+	service func(name string)
+}
+
+func newHoldView(service func(string)) *holdView {
+	h := &holdView{open: -1, service: service, rows: 1, sel: holdAt{0, -1}}
+	h.table = &fitTable{Table: tview.NewTable().SetSelectedStyle(selectedStyle).SetSelectable(false, false)}
+	h.table.SetBorder(true).SetTitle(strongTitle(" holds "))
+	h.table.fit = func(int) { h.fill() }
+	return h
+}
+
+// set takes the sections that Show gave, and keeps what the person opened
+// and selected as far as the sections still hold it.
+func (h *holdView) set(sections []holdSection) {
+	h.sections = sections
+	if h.open >= 0 && h.open < len(sections) {
+		h.scroll = min(h.scroll, max(len(sections[h.open].rows)-1, 0))
+	}
+	if h.sel.section >= len(sections) || h.sel.member >= len(h.sections[h.sel.section].rows) {
+		h.sel = holdAt{min(h.sel.section, max(len(sections)-1, 0)), -1}
+	}
+	h.fill()
+}
+
+// size takes the height of the screen: an open section takes at most half of
+// it, with its own line.
+func (h *holdView) size(height int) {
+	if rows := max(height/2, 2); rows != h.rows {
+		h.rows = rows
+		h.fill()
+	}
+}
+
+// places returns the places that the selection moves over, in order.
+func (h *holdView) places() []holdAt {
+	var out []holdAt
+	for i, s := range h.sections {
+		out = append(out, holdAt{i, -1})
+		if i == h.open {
+			for m := h.scroll; m < min(len(s.rows), h.scroll+h.rows-1); m++ {
+				out = append(out, holdAt{i, m})
+			}
+		}
+	}
+	return out
+}
+
+// height is the rows that the part takes, with its border.
+func (h *holdView) height() int {
+	if len(h.sections) == 0 {
+		return 0
+	}
+	return len(h.places()) + 2
+}
+
+// fill writes the lines of the table.
+func (h *holdView) fill() {
+	_, _, w, _ := h.table.GetInnerRect()
+	h.table.Clear()
+	for row, p := range h.places() {
+		s := h.sections[p.section]
+		text := ""
+		switch {
+		case p.member >= 0:
+			text = "  " + s.rows[p.member].text
+		case p.section == h.open:
+			text = fmt.Sprintf("%s %d", s.word, len(s.rows))
+		default:
+			names := make([]string, len(s.rows))
+			for i, r := range s.rows {
+				names[i] = r.name
+			}
+			text = foldedLine(s.word, names, w)
+		}
+		h.table.SetCell(row, 0, tview.NewTableCell(cell(text, max(w, 1))))
+		if p == h.sel {
+			h.table.Select(row, 0)
+		}
+	}
+}
+
+// focus says that the selection shows while the part has the focus.
+func (h *holdView) focus(has bool) {
+	h.table.SetSelectable(has, false)
+	h.fill()
+}
+
+// order returns each place that the selection can take, the members of the
+// open section included, whether or not they show.
+func (h *holdView) order() []holdAt {
+	var out []holdAt
+	for i, s := range h.sections {
+		out = append(out, holdAt{i, -1})
+		if i == h.open {
+			for m := range s.rows {
+				out = append(out, holdAt{i, m})
+			}
+		}
+	}
+	return out
+}
+
+// selectAt selects the place at index i of order, clamped, and scrolls the
+// open section to keep the selection in sight.
+func (h *holdView) selectAt(i int) {
+	order := h.order()
+	if len(order) == 0 {
+		return
+	}
+	h.sel = order[min(max(i, 0), len(order)-1)]
+	if window := h.rows - 1; h.sel.section == h.open && h.sel.member < 0 {
+		h.scroll = 0
+	} else if h.sel.section == h.open {
+		if h.sel.member < h.scroll {
+			h.scroll = h.sel.member
+		}
+		if h.sel.member >= h.scroll+window {
+			h.scroll = h.sel.member - window + 1
+		}
+	}
+	h.fill()
+}
+
+// unfold opens the section of the selection, and folds the one that was
+// open. A member has nothing to unfold.
+func (h *holdView) unfold() {
+	if h.sel.member < 0 && h.open != h.sel.section {
+		h.open, h.scroll = h.sel.section, 0
+		h.fill()
+	}
+}
+
+// fold folds the open section of the selection, and selects its line.
+func (h *holdView) fold() {
+	if h.sel.section == h.open {
+		h.open, h.scroll = -1, 0
+	}
+	h.sel.member = -1
+	h.fill()
+}
+
+// key acts on a key while the part has the focus, and says whether it took
+// the key.
+func (h *holdView) key(ev *tcell.EventKey) bool {
+	i := slices.Index(h.order(), h.sel)
+	switch ev.Key() {
+	case tcell.KeyDown:
+		h.selectAt(i + 1)
+	case tcell.KeyUp:
+		h.selectAt(i - 1)
+	case tcell.KeyHome:
+		h.selectAt(0)
+	case tcell.KeyEnd:
+		h.selectAt(len(h.order()) - 1)
+	case tcell.KeyRight:
+		h.unfold()
+	case tcell.KeyLeft:
+		h.fold()
+	case tcell.KeyEnter:
+		switch s := h.sections[h.sel.section]; {
+		case h.sel.member < 0:
+			h.unfold()
+		case s.rows[h.sel.member].service != "" && h.service != nil:
+			h.service(s.rows[h.sel.member].service)
+		}
+	default:
+		return false
+	}
+	return true
+}

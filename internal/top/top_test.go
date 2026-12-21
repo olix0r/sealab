@@ -75,6 +75,9 @@ type host struct {
 	// byPath holds the lines that a Follow of a path gives first, and then
 	// the call lives until the caller ends it.
 	byPath map[string][]string
+	// describe holds the description that GET gives for a service of the host,
+	// by the service's name.
+	describe map[string]string
 	// output, when set, answers Output of a task. It runs without mu.
 	output http.HandlerFunc
 }
@@ -101,6 +104,8 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			realm = `"realm":{"name":"team","task":"` + h.self + `"},`
 		}
 		io.WriteString(w, `{"about":"x",`+realm+`"services":[`+services+`]}`)
+	case r.Method == "GET" && h.describe[strings.TrimPrefix(r.URL.Path, "/")] != "":
+		io.WriteString(w, h.describe[strings.TrimPrefix(r.URL.Path, "/")])
 	case r.URL.Path == "/sealab.realm/List" && h.failList:
 		w.WriteHeader(http.StatusServiceUnavailable)
 		io.WriteString(w, `{"code":"unavailable","message":"the Runner does not answer"}`)

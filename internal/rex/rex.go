@@ -77,6 +77,9 @@ const (
 	// or empty for the host. UsageTask is the same for the task of its ID.
 	Usage     = "usage"
 	UsageTask = "usage task"
+	// Service is the view of a service: its ID is the name that a realm
+	// holds, and Realm is the id of that realm, or empty for the host's path.
+	Service = "service"
 	// Top is the view of "sealab top": its ID is the id of the realm that it
 	// starts at, or empty for the whole host.
 	Top = "top"
@@ -89,6 +92,9 @@ const (
 // the view of a span needs it.
 type View struct {
 	Kind, ID, Span string
+	// Realm is the id of the realm that holds the name of a view of a
+	// service, or empty for the host.
+	Realm string
 	// Window is the window of a view of the usage: 1h, 24h or all, or empty
 	// for the view's own.
 	Window string
@@ -138,6 +144,13 @@ func (v View) check() error {
 		return errors.New("the realm id is not 1 to 32 lower-case letters and digits")
 	}
 	switch v.Kind {
+	case Service:
+		if !service.ValidServiceName(v.ID) {
+			return errors.New("the service name is not one or more parts joined by dots")
+		}
+		if v.Realm != "" && !service.ValidID(v.Realm) {
+			return errors.New("the realm id is not 1 to 32 lower-case letters and digits")
+		}
 	case Usage, UsageTask:
 		if v.Kind == UsageTask && v.ID == "" || v.ID != "" && !service.ValidID(v.ID) {
 			return errors.New("the id of the realm or of the task is not 1 to 32 lower-case letters and digits")
@@ -202,6 +215,10 @@ func (v View) command() []string {
 		}
 	case Span:
 		return []string{"view", "span", v.ID, v.Span}
+	case Service:
+		if v.Realm != "" {
+			return []string{"view", Service, v.ID, "--realm", v.Realm}
+		}
 	}
 	return []string{"view", v.Kind, v.ID}
 }

@@ -346,3 +346,39 @@ func TestOpenGivesRexTheViewOfTheUsage(t *testing.T) {
 		t.Errorf("rex got %d calls for views that are none", got-n)
 	}
 }
+
+// A service opens as "view service NAME", with "--realm ID" for a realm and
+// none for the host's path. A name or a realm id of another form opens
+// nothing: the name reaches the program's arguments.
+func TestOpenGivesRexTheViewOfAService(t *testing.T) {
+	r, s := newRex(t, "")
+	head := []string{"split", "-s", block, "-b", block, "--split=right", "--focus=false", "--json", "--label"}
+	tail := []string{"--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "service"}
+	call := func(label string, args ...string) []string {
+		return append(append(append(append([]string{}, head...), label), tail...), args...)
+	}
+	for _, c := range []struct {
+		view View
+		want []string
+	}{
+		{View{Kind: Service, ID: "bsky.read"}, call("service bsky.read", "bsky.read")},
+		{View{Kind: Service, ID: "bsky.read", Realm: "k3v9x2ma"}, call("service bsky.read", "bsky.read", "--realm", "k3v9x2ma")},
+	} {
+		if _, err := r.Open(context.Background(), "right", "", c.view); err != nil {
+			t.Fatal(err)
+		}
+		calls := s.Calls()
+		if got := calls[len(calls)-1]; !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%+v: rex got\n%q\nwant\n%q", c.view, got, c.want)
+		}
+	}
+	n := len(s.Calls())
+	for _, v := range []View{{Kind: Service}, {Kind: Service, ID: "--x"}, {Kind: Service, ID: "a b"}, {Kind: Service, ID: "a", Realm: "a b"}} {
+		if _, err := r.Open(context.Background(), "right", "", v); err == nil {
+			t.Errorf("%+v opened a pane", v)
+		}
+	}
+	if got := len(s.Calls()); got != n {
+		t.Errorf("a refused view called rex")
+	}
+}

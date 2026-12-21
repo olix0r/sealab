@@ -14,6 +14,7 @@ import (
 
 	"sealab/internal/host"
 	"sealab/internal/rex"
+	"sealab/internal/service"
 	"sealab/internal/telemetry/readapi"
 	"sealab/internal/top"
 )
@@ -28,6 +29,7 @@ func viewVerbs() []*verb {
 		{command{noun: "view", verb: "trace", flags: map[string]kind{"open": valueFlag, "near": valueFlag, "last": valueFlag, "span": valueFlag}}, viewTraceHelp, viewTrace},
 		{command{noun: "view", verb: "span", flags: map[string]kind{"open": valueFlag, "near": valueFlag}}, viewSpanHelp, viewSpan},
 		{command{noun: "view", verb: "output", flags: map[string]kind{"open": valueFlag, "near": valueFlag}}, viewOutputHelp, viewOutput},
+		{command{noun: "view", verb: "service", flags: map[string]kind{"open": valueFlag, "near": valueFlag, "last": valueFlag}}, viewServiceHelp, viewService},
 		{command{noun: "view", verb: "usage", flags: map[string]kind{"open": valueFlag, "near": valueFlag, "task": valueFlag, "window": valueFlag}}, viewUsageHelp, viewUsage},
 	}
 }
@@ -75,11 +77,15 @@ Options:
 const viewRealmHelp = `Watch one realm, or the host, in a terminal.
 
 The command fills the terminal with the realm's name, id, the realms below it,
-limits, memory and processor time, and then one line for each trace at or below
-its path, the newest last: the time, the realm and the label of the first task
-of the trace, its duration, and +N for the other spans. Right on a line shows
-the tasks of the trace, and Left folds it. n and N select the next and the
-previous sibling. Enter on a task opens its view, o its
+limits, memory and processor time, what the realm holds (its services, volumes,
+images, variables by name alone, and daemons, one folded line for each
+section), and then one line for each trace at or below its path, the newest
+last: the time, the realm and the label of the first task of the trace, its
+duration, and +N for the other spans. Right on a line shows the tasks of the
+trace, and Left folds it. n and N select the next and the previous sibling. Tab
+moves the selection between what the realm holds and the traces; there Right or
+Enter unfolds a section, Left folds it, and Enter on a service opens the view of
+that service. Enter on a task opens its view, o its
 trace; Alt opens to the right, Ctrl in a tab. REALM is a name or an id, as
 "sealab realm show" takes it. With no REALM, on the host's socket, it shows the
 host: its memory and processor time, and the traces of the path "/". At a task's
@@ -107,6 +113,51 @@ Options:
                     the trace view says; with --open, print {"pane":"ID"}
   --last N          with --json, print the newest N rows and the rows above
                     them, and not the newest 200
+  -h, --help        print this help
+
+` + guideLine + "\n"
+
+const viewServiceHelp = `Watch the calls into one service, in a terminal.
+
+The command fills the terminal with the service's name, protocol and source,
+for a name that a daemon serves or that leads inward the daemon or the
+REALM/NAME behind it, and the endpoints of its description, and then one line
+for each call into the name from the realm's path and below, the newest last,
+at most 200: the time, the caller (the label of its task, else its id), the
+endpoint, the status, the duration and the bytes each way. Enter on a call
+opens its trace at the call's span, o the task that called, and d, on a name
+that a daemon serves, the daemon's running task; Alt opens to the right, Ctrl in
+a tab. NAME is a name that the realm holds. With --realm, it shows the calls
+of that realm and below; with no --realm, on the host's socket, it shows the
+calls into the host's service NAME from every realm, at the path "/". At a
+task's socket it needs --realm. The end, --open, --near, --last and the refusal
+of a realm or a name that does not exist are those of "sealab view realm".
+
+Examples:
+  sealab view service bsky.read
+  sealab view service --realm team --open below bsky.read
+  sealab view service --realm team --json bsky.read
+
+Usage:
+  sealab view service [options] NAME
+
+Options:
+  -r, --realm NAME  the realm that holds NAME, by name or id
+  --open WHERE      open the view in a new pane at the right of this pane
+                    (right), below it (below), or in a new tab (tab)
+  --near PANE       with --open right or below, split the pane PANE and not
+                    this one; PANE is an id as --open prints it, and a PANE
+                    that is gone fails with the code not_found
+  --json            print the calls, the newest 200 at most, as
+                    {"service":NAME,"calls":[...]}, with no terminal and no
+                    Rex; a call has "start", "caller", "duration_ns",
+                    "trace_id" and "span_id" and each of "task", "endpoint",
+                    "status", "bytes_up", "bytes_down" and "error" that its
+                    span states; "omitted" counts the older calls that --last
+                    leaves out; with --open, print {"pane":"ID"}; the texts
+                    are data of others
+  --last N          with --json, print the newest N calls, and not the newest
+                    200
   -h, --help        print this help
 
 ` + guideLine + "\n"
@@ -418,6 +469,8 @@ func printRows(c *client, socket string, v rex.View, last int) error {
 		out, err = top.ReadSpan(c.ctx, socket, v.ID, v.Span)
 	case rex.Usage, rex.UsageTask:
 		out, err = top.ReadUsage(c.ctx, socket, v)
+	case rex.Service:
+		out, err = top.ReadService(c.ctx, socket, v, last)
 	default:
 		out, err = top.ReadRows(c.ctx, socket, v, last)
 	}
@@ -542,6 +595,53 @@ func viewRealm(c *client, a *args) error {
 		return err
 	} else if !host {
 		return usagef("\"sealab view realm\" needs REALM at a task's socket")
+	}
+	return showView(c, v, p)
+}
+
+// viewService shows the view of a service, or with --open opens it in a pane
+// of Rex. With --realm it is the view of a name that the realm holds, and with
+// no --realm on the host's socket the view of a service of the host.
+func viewService(c *client, a *args) error {
+	if err := c.cmd.noRest(a); err != nil {
+		return err
+	}
+	switch {
+	case len(a.pos) == 0:
+		return usagef("\"sealab %s\" needs NAME", c.cmd.name())
+	case len(a.pos) > 1:
+		return usagef("\"sealab %s\" takes one NAME, and %q is a second", c.cmd.name(), a.pos[1])
+	case !service.ValidServiceName(a.pos[0]):
+		return usagef("NAME is a service name, one or more parts joined by dots, and %q is not", a.pos[0])
+	}
+	p, err := viewWhere(c, a, true)
+	if err != nil {
+		return err
+	}
+	v := rex.View{Kind: rex.Service, ID: a.pos[0]}
+	if a.realm == "" {
+		root, err := c.here()
+		switch {
+		case err != nil:
+			return err
+		case root.Realm != nil:
+			return usagef("\"sealab view service\" needs --realm at a task's socket")
+		case !slices.Contains(root.names(), v.ID):
+			return failf("not_found", "the host holds no service %s; it holds %s", v.ID, orNothing(root.names()))
+		}
+		return showView(c, v, p)
+	}
+	var r realmOut
+	if _, err := c.call(realmService, "Show", map[string]string{"realm": a.realm}, &r); err != nil {
+		return err
+	}
+	v.Realm = r.ID
+	var names []string
+	for _, n := range r.Services {
+		names = append(names, n.Name)
+	}
+	if !slices.Contains(names, v.ID) {
+		return failf("not_found", "the realm %s holds no name %s; it holds %s", a.realm, v.ID, orNothing(names))
 	}
 	return showView(c, v, p)
 }

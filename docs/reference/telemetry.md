@@ -497,7 +497,7 @@ The tree takes the whole screen above the line of status.
 The last line of each view is a bar of keys and one short fact.
 The keys stand at the left.
 Each key is reversed, and its word after it has the terminal's own colors.
-A key has one word, and one place, in each view that has it: `q Quit`, `←→ Fold`, `←→ Step`, `←→ Window`, `↑↓ Scroll`, `nN Sibling`, `⏎ Open`, `⏎ Span`, `⏎ Task`, `t Trace`, `o Task`, `p Output`, `u Usage`, `i Info`, `/ Filter`, `e Ended`.
+A key has one word, and one place, in each view that has it: `q Quit`, `←→ Fold`, `←→ Step`, `←→ Window`, `↑↓ Scroll`, `nN Sibling`, `⏎ Open`, `⏎ Span`, `⏎ Task`, `t Trace`, `o Task`, `p Output`, `d Daemon`, `u Usage`, `i Info`, `/ Filter`, `e Ended`.
 `l` alone changes: `l Log` in the view of an output and `l Output` in the log.
 `Esc` shows only when it does what no one can guess, and stands after `q Quit`: `Esc Back` in a view that another view opened, and `Esc Clear` in the tree while a filter holds.
 Two keys have a space of two cells between them.
@@ -652,7 +652,7 @@ With no modifier, the first pane opens below the pane of `sealab top`, and each 
 A second open of the same view with no modifier gives the focus to the pane that it has, and opens a new pane when that pane is gone.
 A modifier on the key or on the double click that opens a view chooses the place: Alt opens the view to the right of the pane of this process, and Ctrl opens it in a new tab.
 With both, Ctrl wins, and Shift and Meta change nothing.
-Ctrl with `o`, `t`, `p` or `u` opens what the letter opens, in a new tab, whether the terminal sends it as a key of its own or as the letter with Ctrl.
+Ctrl with `o`, `t`, `p`, `u` or `d` opens what the letter opens, in a new tab, whether the terminal sends it as a key of its own or as the letter with Ctrl.
 A modifier always opens a new pane, also when the view has one, and that pane is then the newest pane of the view.
 A pane that Alt opened is a pane of this run: the next view with no modifier opens below the newest of them.
 A pane in a tab is not: a tab is not in the list of panes to open below, so a view with no modifier never opens in a tab, where the person does not see it.
@@ -669,11 +669,21 @@ A double click on the tree selects its line when that line is not the selected o
 
 ## The view of a realm and of the host
 
-`sealab view realm [REALM]` has the form of `sealab view task`: the same keys, the same end, the same refusal before the screen starts, `--open WHERE`, `--near PANE` and `--json`.
+`sealab view realm [REALM]` has the form of `sealab view task`: the same keys in the traces, the same end, the same refusal before the screen starts, `--open WHERE`, `--near PANE` and `--json`.
 `--json` without `--open` prints the rows: one for each trace, the newest 200 at most (see "The rows as JSON").
 REALM is a name or an id, as `sealab realm show` takes it, and a realm that does not exist is refused before the screen starts.
 The upper part is the realm's name, id, limits, memory and processor time, as `Show` of `sealab.realm` with `usage` gives them.
 After the id, the line `below` names each realm below it, by its name within the realm, such as `review, work`; a realm with none has no such line.
+Below those lines, the part `holds` shows what `Show` of `sealab.realm` gives of the realm, in five sections: `services`, `volumes`, `images`, `variables` and `daemons`.
+Each section is one line when the view opens: its word, its count and the first names that fit, such as `services 16  anthropic, bsky.read, git, …`; the names end with `…` when more follow.
+Tab moves the selection between this part and the traces, and the line of status shows the keys of the part that has it: `←→ Fold` and `⏎ Open`.
+Up and Down select a line of the part.
+Right and Enter on the line of a section show one line for each member and fold the section that was open, so one section is open at a time; Left folds the open section.
+An open section takes at most half of the pane's rows with its own line, and scrolls within them.
+A service's line has its name, protocol and source, or the name that it leads to; a volume's has its name, path, mode and source; an image's its word and source; a daemon's its name, state, schedule and the names that it serves; a variable's its name alone, as its value can be a token.
+Enter on the line of a service opens the view of that service ("The view of a service").
+A small pane, below 24 rows, shows none of this part.
+The host has no such part: it has no `Show`.
 The lower part is one line for each trace at or below the realm's path, the newest at the bottom, which the view follows as the view of a task does.
 A line has the time of the start, `15:04`, the realm and the name, the duration, the mark of an error and `+N`; when one line is of another day than today, each line has the day too, `12-15 23:48`.
 The line of a trace is the span of its first task at or below the path, or its first span when it holds no task.
@@ -704,6 +714,41 @@ $ sealab view realm --open below
 ```
 
 The pane of Rex runs `PROGRAM view realm ID` with the label `realm ID`, or for the host `PROGRAM view realm` with the label `host`.
+ID is the realm's id and never its name.
+
+## The view of a service
+
+`sealab view service NAME [--realm REALM]` has the form of `sealab view realm`: the same end, the same refusal before the screen starts, `--open WHERE`, `--near PANE` and `--json`.
+NAME is a name that the realm holds, or a service of the host.
+REALM is a name or an id, as `sealab realm show` takes it.
+A realm that does not exist is refused as `sealab realm show` refuses it, and a name that the realm or the host does not hold fails with `not_found`.
+Enter on the line of a service in the upper part of the view of a realm opens the same view.
+With no `--realm`, on the host's socket, the view is the view at the path `/`: the calls into the host's service NAME from every realm, and from the host's socket once the Linker makes a span of those calls (see "The Linker's spans").
+At a task's socket it needs `--realm`, and without it is a misuse.
+The upper part has the name, the protocol, the realm and the source, and the endpoints of the description.
+The source of a name that a daemon serves is `daemon NAME`, and of an inward name `REALM/NAME2`; a name that leads to a service of the host has that service for its source.
+The host's service has no realm and no source.
+The endpoints are those that `GET /SERVICE` gives for the service of the host that the name leads to; a name that a daemon serves or that leads inward has none, and shows `-`.
+The lower part is one line for each call into the name from the path of the realm, or `/`, and below, the newest at the bottom, which the view follows as the view of a realm follows traces.
+A line has the time, `15:04:05` with the day when one line is of another day, the caller, the endpoint, the status, the duration, and the bytes up and down.
+The caller is the label of the task, and else its id; the host's socket is `host`.
+The calls are the spans of the speaker `system` whose attribute `sealab.service` is the name, or, at the path `/`, whose attribute `sealab.host_service` is the name, from one `Follow` of the path with `last` 1,000 and the exports that come after.
+The endpoint, the status and the bytes are the attributes `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up` and `sealab.bytes_down`; a span that lacks one shows `-`.
+The view holds the newest 200 calls, and says `newest 200 of N calls` in the line of status when there were more.
+A busy realm can push the calls of a quiet service out of the newest 1,000 exports, and the view then holds fewer calls than were made.
+The view reads the lists and `Show` of the realm each 2 seconds, and the description once.
+When `Show` answers `not_found`, the view keeps what it shows, says that the realm is removed, and reads no more.
+Enter on a call opens the trace at the call's span, and `o` the view of the task that called, when the lists hold it.
+`d` opens the view of the running task of the daemon that serves the name, which is the server's side of the call: for the source `daemon NAME`, the daemon NAME of the realm, or of the nearest realm above it that has one; for an inward name `REALM/NAME2`, the daemon that serves NAME2 in the realm REALM below the realm, or below the nearest realm above it that has a realm REALM.
+When no daemon serves the name, or its daemon has no running task, `d` says so in the line of status and opens nothing; at `/` there is no realm, and `d` opens nothing.
+The keys are `q Quit`, `Esc Back` in a view that another view opened, `⏎ Open`, `o Task` and `d Daemon`.
+
+```
+$ sealab view service --realm team bsky.read
+$ sealab view service sealab.telemetry.read
+```
+
+The pane of Rex runs `PROGRAM view service NAME --realm ID` with the label `service NAME`, or for the host `PROGRAM view service NAME`.
 ID is the realm's id and never its name.
 
 ## The view of a trace
@@ -1001,7 +1046,7 @@ A text that a sender wrote chooses no color: a tag or an escape sequence in a na
 
 ## The rows as JSON
 
-`sealab view trace --json TRACE`, `sealab view task --json TASK`, `sealab view realm --json [REALM]`, `sealab view span --json TRACE SPAN` and `sealab view usage --json [REALM]` print one JSON object and a newline, and end with 0.
+`sealab view trace --json TRACE`, `sealab view task --json TASK`, `sealab view realm --json [REALM]`, `sealab view service --json NAME`, `sealab view span --json TRACE SPAN` and `sealab view usage --json [REALM]` print one JSON object and a newline, and end with 0.
 They need no terminal and no Rex, start no screen, and read nothing after their first picture.
 With `--open`, `--json` prints `{"pane":"ID"}`.
 A refusal and the code of an error are those of the same command without `--json`; with `--json` they stand in the object that `--json` prints for an error.
@@ -1035,13 +1080,16 @@ A trace with no span of that id fails with `not_found`.
 An agent goes down a trace by the `span_id` of the row that it wants.
 
 `tool` and `command` come from the exports of the path of a task, by `Follow` with `once`, and only when a row is a span of a task that is no task's life: the first picture of a team calls no `Follow`.
-`Follow` is never called for the path of a realm or for `/`, but for the one call of `view realm` that finds the traces, which has `last` 1,000 and `once`, and for the one call of the mark of `sealab top` (see "The mark").
+`Follow` is never called for the path of a realm or for `/`, but for the one call of `view realm` that finds the traces, and the one call of `view service` that finds the calls, which each have `last` 1,000 and `once`, and for the one call of the mark of `sealab top` (see "The mark").
 
 `view span --json TRACE SPAN` prints `{"span":{...}}`: the members of a row but `depth`, `hidden`, `hidden_error`, `count`, `longest_ns` and `levels`, and `path`, `speaker`, `parent_span_id`, `kind`, `status`, `status_message`, `attributes`, `events` and `links`, each when the span has it.
 `attributes` is an object of keys and values, each a text.
 An event has `time`, `name` and `attributes`, and a link has `trace_id` and `span_id`.
 The bounds are those of the view of a span: at most 4 KiB of each text, ending with `…` when it is cut, and 64 items of each list; the object has `"cut":true` when a list had more.
 Before the store has an export of the span, and when it holds none any more, `attributes` holds the facts and `sealab.trace_by`, and the object has `"attributes_gone":true` when the store no longer holds the export of a task that ended.
+
+`view service --json` prints `{"service":NAME,"calls":[...]}`: the lines of the lower part, the newest last, and `omitted` for the older calls that `--last N` leaves out.
+A call has `start` in RFC 3339, `caller`, `duration_ns`, `trace_id` and `span_id`, and each of `task` (the id, when the lists hold the task), `endpoint`, `status` (a number), `bytes_up`, `bytes_down` and `error` that its span states.
 
 `view usage --json` prints `{"usage":{"path":...,"since":...,"until":...,"rows":[...],"bars":[...]}}`: the numbers of the screen, made by the same code.
 `path` is the path that was read, `since` and `until` are instants in RFC 3339, and `until` is the first instant after the newest bar; `since` is absent for `all`.

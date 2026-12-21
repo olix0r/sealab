@@ -24,6 +24,7 @@ var (
 	keyUsage   = barKey{"u", "Usage"}
 	keyWindow  = barKey{"←→", "Window"}
 	keySibling = barKey{"nN", "Sibling"}
+	keyDaemon  = barKey{"d", "Daemon"}
 )
 
 // keyGap is the space between two keys, and between the keys and the fact.
@@ -196,4 +197,15 @@ func outputKeys(back bool, other string) []barKey {
 // usageKeys are the keys of the view of the usage.
 func usageKeys(back bool) []barKey {
 	return keysOf([]barKey{keyQuit}, escKey(back), []barKey{keyWindow})
+}
+
+// holdKeys are the keys of the part of a view of a realm that shows what the
+// realm holds.
+func holdKeys(back bool) []barKey {
+	return keysOf([]barKey{keyQuit}, escKey(back), []barKey{keyFold, {"⏎", "Open"}})
+}
+
+// serviceKeys are the keys of the view of a service.
+func serviceKeys(back bool) []barKey {
+	return keysOf([]barKey{keyQuit}, escKey(back), []barKey{{"⏎", "Open"}, {"o", "Task"}, keyDaemon})
 }

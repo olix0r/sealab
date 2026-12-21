@@ -57,13 +57,13 @@ func newRowsHost(t *testing.T) *rowsHost {
 	reply := func(w http.ResponseWriter, v any) { json.NewEncoder(w).Encode(v) }
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"about":"x","services":[{"service":"a.server","protocol":"` + readapi.Protocol + `","server":true},{"service":"sealab.task","protocol":"sealab.olix0r.net/task/v1"},{"service":"sealab.realm","protocol":"sealab.olix0r.net/realm/v1"},{"service":"sealab.telemetry.read","protocol":"` + readapi.Protocol + `"}]}`))
+		w.Write([]byte(`{"about":"x","services":[{"service":"a.server","protocol":"` + readapi.Protocol + `","server":true},{"service":"sealab.task","protocol":"sealab.olix0r.net/task/v1"},{"service":"sealab.realm","protocol":"sealab.olix0r.net/realm/v1"},{"service":"sealab.telemetry.read","protocol":"` + readapi.Protocol + `"},{"service":"bsky.read","protocol":"bsky/v1"}]}`))
 	})
 	mux.HandleFunc("/sealab.realm/List", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"realms":[{"id":"r","name":"team"}]}`))
 	})
 	mux.HandleFunc("/sealab.realm/Show", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"id":"r","name":"team"}`))
+		w.Write([]byte(`{"id":"r","name":"team","services":[{"name":"bsky.read","protocol":"bsky/v1","to":"bsky.read"}]}`))
 	})
 	mux.HandleFunc("/sealab.task/List", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"tasks":[{"id":"w1","realm":"team","label":"worker","state":"exited","trace_id":"` + jsonTraceA + `"}]}`))
@@ -100,6 +100,9 @@ func newRowsHost(t *testing.T) *rowsHost {
 		for _, id := range []string{jsonTraceA, jsonTraceB, jsonTraceC} {
 			w.Write([]byte(`{"export":{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"` + id + `","spanId":"` + spanN(0, 2) + `"}]}]}]},"path":"` + in.Path + `","cursor":"c"}` + "\n"))
 		}
+		// The Linker's span of a call of the worker into bsky.read, in the
+		// trace A, which names no trace of its own.
+		w.Write([]byte(`{"export":{"resourceSpans":[{"resource":{"attributes":[{"key":"sealab.speaker","value":{"stringValue":"system"}}]},"scopeSpans":[{"spans":[{"traceId":"` + jsonTraceA + `","spanId":"` + spanN(0, 9) + `","name":"bsky.read/Profile","startTimeUnixNano":"1797249600000000000","endTimeUnixNano":"1797249600300000000","attributes":[{"key":"sealab.service","value":{"stringValue":"bsky.read"}},{"key":"sealab.host_service","value":{"stringValue":"bsky.read"}},{"key":"sealab.endpoint","value":{"stringValue":"Profile"}},{"key":"http.response.status_code","value":{"intValue":"200"}},{"key":"sealab.bytes_up","value":{"intValue":"512"}}]},{"traceId":"` + jsonTraceA + `","spanId":"` + spanN(0, 8) + `","name":"other/Feed","startTimeUnixNano":"1797249500000000000","endTimeUnixNano":"1797249500100000000","attributes":[{"key":"sealab.service","value":{"stringValue":"other"}},{"key":"sealab.host_service","value":{"stringValue":"bsky.read"}},{"key":"sealab.endpoint","value":{"stringValue":"Feed"}}]}]}]}]},"path":"/r/w1","cursor":"c"}` + "\n"))
 	})
 	h.socket = filepath.Join(t.TempDir(), "s.sock")
 	ln, err := net.Listen("unix", h.socket)

@@ -2,6 +2,7 @@ package top
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -51,6 +52,8 @@ type reading struct {
 	snap *snapshot
 	// err is why a read failed, and listErr why the lists failed.
 	err, listErr error
+	// holds is what the realm holds, when the read of Show gave it.
+	holds []holdSection
 	// gone says that the subject is removed, and done that the view reads
 	// it no more.
 	gone, done bool
@@ -186,6 +189,13 @@ type realmShow struct {
 	CPUMax       uint64  `json:"cpu_max"`
 	MemoryBytes  *uint64 `json:"memory_bytes"`
 	CPUUsec      *uint64 `json:"cpu_usec"`
+	// The members that the realm holds. Env keeps the names alone: the view
+	// shows no value.
+	Services []holdService              `json:"services"`
+	Volumes  []holdVolume               `json:"volumes"`
+	Images   []holdImage                `json:"images"`
+	Env      map[string]json.RawMessage `json:"env"`
+	Daemons  []holdDaemon               `json:"daemons"`
 }
 
 // realmSubject is a realm. It reads Show and the lists each time, as the
@@ -219,7 +229,7 @@ func (s *realmSubject) read(ctx context.Context, c *client) reading {
 		if r.snap != nil {
 			s.below = r.snap.below(rs.Name)
 		}
-		r.head = rs.head(s.below)
+		r.head, r.holds = rs.head(s.below), rs.holds()
 	}
 	return r
 }
@@ -319,7 +329,10 @@ type objView struct {
 	sub   subject
 	tv    *traceView
 	head  *tview.TextView
-	root  *tview.Flex
+	// hold shows what a realm holds, below head, and is nil for another
+	// subject.
+	hold *holdView
+	root *tview.Flex
 
 	// The fields below are read and written on the application's goroutine
 	// alone.
@@ -340,14 +353,20 @@ func newObjView(ctx context.Context, app *tview.Application, c *client, nav *nav
 	o := &objView{ctx: ctx, cancel: cancel, c: c, app: app, every: pollEvery, sub: sub, tv: tv, text: sub.first()}
 	o.head = tview.NewTextView().SetDynamicColors(false).SetRegions(false).SetWrap(false)
 	o.head.SetTitle(strongTitle(" " + sub.word() + " "))
-	o.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(o.head, 1, 0, false).AddItem(tv.tree, 0, 1, true).AddItem(tv.status, 1, 0, false)
+	o.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(o.head, 1, 0, false)
+	if r, ok := sub.(*realmSubject); ok {
+		o.hold = newHoldView(func(name string) { nav.open(rex.View{Kind: rex.Service, ID: name, Realm: r.id}, tv) })
+		o.hold.table.SetFocusFunc(func() { o.holdFocus(true) }).SetBlurFunc(func() { o.holdFocus(false) })
+		o.root.AddItem(o.hold.table, 0, 0, false)
+	}
+	o.root.AddItem(tv.tree, 0, 1, true).AddItem(tv.status, 1, 0, false)
 	o.layout(smallRows)
 	return o
 }
 
 // frame is the view as a view of the screen.
 func (o *objView) frame() *frame {
-	return &frame{root: o.root, focus: func() tview.Primitive { return o.tv.tree }, key: o.tv.key, hush: func() { o.tv.say("") }, layout: o.layout, start: o.start, stop: o.cancel}
+	return &frame{root: o.root, focus: func() tview.Primitive { return o.tv.tree }, key: o.key, hush: func() { o.tv.say("") }, layout: o.layout, start: o.start, stop: o.cancel}
 }
 
 // start starts the reads.
@@ -398,6 +417,9 @@ func (o *objView) update(r reading) {
 	}
 	if r.head != nil {
 		o.text = *r.head
+	}
+	if r.holds != nil && o.hold != nil {
+		o.hold.set(r.holds)
 	}
 	switch {
 	case r.snap != nil && o.tv.rs != nil:
@@ -455,6 +477,59 @@ func (o *objView) layout(height int) {
 		rows = strings.Count(o.head.GetText(false), "\n") + 2
 	}
 	o.root.ResizeItem(o.head, rows, 0)
+	if o.hold != nil {
+		o.hold.size(height)
+		rows := 0
+		if !o.small {
+			rows = o.hold.height()
+		}
+		o.root.ResizeItem(o.hold.table, rows, 0)
+	}
+}
+
+// key takes the keys of the part that has the focus, and passes the others
+// to the tree's keys. Tab moves the focus between the part that shows what a
+// realm holds and the tree, when the pane has room for both.
+func (o *objView) key(ev *tcell.EventKey) *tcell.EventKey {
+	if o.hold == nil {
+		return o.tv.key(ev)
+	}
+	if o.small {
+		// A table of no rows cannot keep the focus. layout runs inside the
+		// draw, which holds the application's lock, so the key moves it.
+		if o.app.GetFocus() == o.hold.table {
+			o.app.SetFocus(o.tv.tree)
+		}
+		return o.tv.key(ev)
+	}
+	inHold := o.app.GetFocus() == o.hold.table
+	switch {
+	case ev.Key() == tcell.KeyTab && inHold:
+		o.app.SetFocus(o.tv.tree)
+		return nil
+	case ev.Key() == tcell.KeyTab:
+		o.app.SetFocus(o.hold.table)
+		return nil
+	case inHold && o.hold.key(ev):
+		return nil
+	case inHold:
+		// The keys of the tree act on the tree's selection: no other key
+		// moves the lines of the part that has the focus.
+		o.tv.key(ev)
+		return nil
+	}
+	return o.tv.key(ev)
+}
+
+// holdFocus shows the selection of the part that shows what a realm holds
+// while it has the focus, and the keys that act there.
+func (o *objView) holdFocus(has bool) {
+	o.hold.focus(has)
+	o.tv.holdKeys = nil
+	if has {
+		o.tv.holdKeys = holdKeys(o.tv.leave != nil)
+	}
+	o.tv.fillStatus()
 }
 
 // RunView shows the view of v on screen until the user ends it, with q or
