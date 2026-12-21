@@ -194,7 +194,7 @@ func TestAStartOfAVolumeWhoseDirectoryIsGoneAnswersUnavailable(t *testing.T) {
 			f.links = map[string]bool{link: true}
 			w := call(t, h, startTask, c.body, nil)
 			wantCode(t, w, service.Unavailable)
-			if b := w.Body.String(); !strings.Contains(b, "the host's directory of the volume at /vol/k is not there, or has a link on its path") || strings.Contains(b, "/vol/models") || strings.Contains(b, "srv") || strings.Contains(b, "team") || strings.Contains(b, "sealab-vol") {
+			if b := w.Body.String(); !strings.Contains(b, "the host's directory of the volume at /vol/k is not there, has a link on its path, or is out of reach of the user of the Runner") || strings.Contains(b, "/vol/models") || strings.Contains(b, "srv") || strings.Contains(b, "team") || strings.Contains(b, "sealab-vol") {
 				t.Errorf("%s: the refusal %s does not name the task's path alone, with both causes", name, b)
 			}
 			if len(f.started) != 0 {
@@ -279,7 +279,10 @@ func TestAVolumeOfADirectoryHasItsFilesAndItsRemovalLeavesThem(t *testing.T) {
 	}
 	if exec.Command(e.podman, "image", "exists", nonRootImage).Run() == nil {
 		empty := offer("empty")
-		e.runForOutput(t, StartInput{Image: nonRootImage, Args: []string{"true"}, Volumes: []Volume{{Name: empty, Path: "/vol/k", Mode: "ro"}}})
+		ev, _ := e.runForOutput(t, StartInput{Image: nonRootImage, Args: []string{"true"}, Volumes: []Volume{{Name: empty, Path: "/vol/k", Mode: "ro"}}})
+		if ev.ExitCode == nil || *ev.ExitCode != 0 {
+			t.Fatalf("the task that mounts the empty directory ended %+v", ev)
+		}
 		if err := os.WriteFile(filepath.Join(dir, "empty/mine"), nil, 0o644); err != nil {
 			t.Fatalf("the first mount changed the owner of the directory: %v", err)
 		}

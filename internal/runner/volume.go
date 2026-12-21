@@ -351,10 +351,10 @@ func (r *Runner) makeScopeVolume(ctx context.Context, in makeVolumeInput) (struc
 	if _, ok := offered[in.Name]; ok {
 		return struct{}{}, service.Errorf(service.AlreadyExists, "the host offers a volume %s already", in.Name)
 	}
-	// podman gives a fresh volume to the user of the first task that mounts
-	// it, so the create takes no owner option.
 	name := r.names.offeredVolume(in.Name)
 	argv := []string{r.Podman, "volume", "create", "--label=" + VolumeLabel + "=" + in.Name}
+	// podman gives a fresh volume to the user of the first task that mounts
+	// it, so the create of one takes no owner option.
 	if in.Directory != nil {
 		if err := r.checkDirectory(ctx, *in.Directory); err != nil {
 			return struct{}{}, err
@@ -536,7 +536,7 @@ func (r *Runner) volumeArgs(ctx context.Context, scope service.RealmPath, vols [
 		}
 		for i, v := range vols {
 			if d := hostDirs[podmanNames[i]]; d.given && notDirectory(types, d.path) != "" {
-				return nil, nil, nil, service.Errorf(service.Unavailable, "the host's directory of the volume at %s is not there, or has a link on its path", v.Path)
+				return nil, nil, nil, service.Errorf(service.Unavailable, "the host's directory of the volume at %s is not there, has a link on its path, or is out of reach of the user of the Runner", v.Path)
 			}
 		}
 	}
