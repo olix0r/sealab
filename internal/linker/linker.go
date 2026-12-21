@@ -177,9 +177,9 @@ func noTask(ref string) error {
 // and at each call, and keeps no answer: a service that the operator starts,
 // stops or removes is seen at the next request.
 //
-// Only the listing of the host's socket, GET / and Names with no id, reads
-// Names. Every other request asks Lookup by name, so a listing that fails
-// fails nothing else.
+// Only the listing of the host's socket, GET / and Names with no id, and a
+// Bind of the root, which answers with that listing, read Names. Every other
+// request asks Lookup by name, so a listing that fails fails nothing else.
 //
 // The Linker serves a name of the host only when host.ValidName takes it,
 // whatever an implementation answers: no name that starts with "sealab" is
@@ -311,6 +311,16 @@ type Linker struct {
 	state string
 	log   *slog.Logger
 	root  *Realm
+	// rootRec is the record of the root, which holds its inward names in Own
+	// and nothing else. It is guarded by mu. The names are in root.held too,
+	// each with its token, where a call reads them with no lock.
+	rootRec record
+	// rootHeld says that the record of the root did not restore: it stays, and
+	// no Bind writes over it. restoreRoot alone sets it.
+	rootHeld bool
+	// hidden holds each name that the root binds and that noteHidden logged.
+	// It is guarded by mu.
+	hidden map[string]bool
 	// callTimeout bounds a read of the Runner and a start. stopTimeout
 	// bounds a stop and a removal.
 	callTimeout time.Duration
@@ -635,6 +645,8 @@ func New(cfg Config) (*Linker, error) {
 		launching: map[*child]bool{},
 		removing:  map[*child]bool{},
 		early:     map[string]earlyEnd{},
+		rootRec:   record{ID: rootRecordID},
+		hidden:    map[string]bool{},
 		watched:   make(chan struct{}),
 		restoring: true,
 
@@ -767,32 +779,80 @@ type realmTable struct {
 	// name; see serverCall. The bound walks its parent pointers, which stay
 	// when the realm leaves l.realms.
 	from *child
-	// root is true for the root's own table. The root holds names of the
-	// host, and a token is never its source: lookup resolves none there.
-	// The Linker reads the description of a server for the host by server.
-	root bool
 }
 
 // server returns the handler of a call into the server that token leads to,
 // from the realm of the table, or nil.
 func (t *realmTable) server(token string) http.Handler {
+	t.l.noteHidden(token)
 	return t.l.serverCall(token, t.from)
 }
 
+// leadsFromRoot returns what target, a target of a held name, leads to now: the
+// token of the root's inward name when target is a name of the host that the
+// root binds, and else target.
+//
+// Every realm asks at each call and at each listing. Do not resolve it into the
+// held set of a realm: a service of the host moves into a realm and back while
+// the realms that hold its name, and their tasks, stay as they are.
+func (l *Linker) leadsFromRoot(target string) string {
+	if to, ok := l.root.held.load().bound[target]; ok {
+		return to
+	}
+	return target
+}
+
+// noteHidden logs that the host has a service of a name that the root binds,
+// when token is the token of such a name. The root's binding holds, so nothing
+// reaches the service. It logs once for each binding.
+func (l *Linker) noteHidden(token string) {
+	name, ok := strings.CutPrefix(token, rootToken)
+	if !ok {
+		return
+	}
+	l.mu.Lock()
+	noted := l.hidden[name]
+	l.mu.Unlock()
+	if noted || l.host.Lookup(name) == nil {
+		return
+	}
+	l.mu.Lock()
+	to, bound := l.rootRec.Own[name]
+	noted = l.hidden[name]
+	if bound {
+		l.hidden[name] = true
+	}
+	l.mu.Unlock()
+	if bound && !noted {
+		l.log.Warn("a service of the host has a name that the root binds, and nothing reaches it while the root binds the name", slog.String("service", name), slog.String("source", to))
+	}
+}
+
 func (t *realmTable) names() ([]string, error) {
-	listed, err := t.l.host.Names()
+	names, err := t.l.hostNames()
+	if err != nil {
+		return nil, err
+	}
+	names = append(names, t.l.root.held.load().names...)
+	slices.Sort(names)
+	return slices.Compact(names), nil
+}
+
+// hostNames returns the names of the host's services now and the system's three
+// names. It adds no name that the root binds, and takes none out: a service of
+// the host can have such a name.
+func (l *Linker) hostNames() ([]string, error) {
+	listed, err := l.host.Names()
 	if err != nil {
 		return nil, fmt.Errorf("the host's services cannot be listed: %w", err)
 	}
-	names := make([]string, 0, len(listed)+2)
+	names := make([]string, 0, len(listed)+3)
 	for _, name := range listed {
 		if host.ValidName(name) {
 			names = append(names, name)
 		}
 	}
-	names = append(names, RealmService, TaskService, VolumeService)
-	slices.Sort(names)
-	return slices.Compact(names), nil
+	return append(names, RealmService, TaskService, VolumeService), nil
 }
 
 // lookup returns the handler of name, which is the name of a service of the host
@@ -800,9 +860,6 @@ func (t *realmTable) names() ([]string, error) {
 func (t *realmTable) lookup(name string) http.Handler {
 	switch {
 	case isToken(name):
-		if t.root {
-			return nil
-		}
 		return t.server(name)
 	case systemName(name), name == VolumeService:
 		return t.own
@@ -1136,7 +1193,8 @@ func kindOf(c *child) string {
 
 // realmOf makes the Realm that serves the socket of c, at path, whose names are
 // held. self is nil for the root, the host's socket, which holds every name of
-// the host's table under its own name, and held is then nil.
+// the host's table under its own name. held is nil for it too, and realmOf makes
+// the set, which restoreRoot and bindOwn fill with the names that the root binds.
 //
 // A Realm below the root reaches no name of the system's other than
 // RealmService, TaskService, VolumeService, host.TelemetryName and
@@ -1150,7 +1208,7 @@ func (l *Linker) realmOf(self *child, name string, path service.RealmPath, held 
 	if err := checkSystemNames(name, held.load().bound); err != nil {
 		return nil, err
 	}
-	t := &realmTable{l: l, root: self == nil}
+	t := &realmTable{l: l}
 	if self != nil {
 		if r := self.inRealm(); r != nil {
 			t.from = r

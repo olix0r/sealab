@@ -103,15 +103,19 @@ func (l *Linker) serverCall(token string, from *child) http.Handler {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	x := l.realms[id]
-	if x == nil || !x.isRealm() || x.closing {
-		return nil
+	// The root is no child: x is nil for it.
+	x, own := l.realms[id], l.rootRec.Own
+	if id != RootRealm {
+		if x == nil || !x.isRealm() || x.closing {
+			return nil
+		}
+		own = x.rec.Own
 	}
 	// The bound counts the realm directly below the holder on the caller's
 	// path, and the holder itself for a task of the holder: all the realms
 	// below one realm share one count.
 	caller := countedCaller(x, from)
-	if to, inward := x.rec.Own[name]; inward && to != "" {
+	if to, inward := own[name]; inward && to != "" {
 		part, served, _ := strings.Cut(to, "/")
 		if part == "" || served == "" {
 			return nil

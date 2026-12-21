@@ -186,8 +186,8 @@ A realm needs no name for this: each call of a task passes the Linker.
 - The span has the ids of the Linker's line of the call: `traceId` and `spanId` are `trace_id` and `span_id`, and `parentSpanId` is `parent_span_id`.
   A call that brings no trace context is in the trace of its task, below the span of the task's life, so the Linker states the trace of such a span (`docs/realm-contract.md`, "What the Linker does").
   A harness that sends no `traceparent` on its model calls has those spans beside its own steps in the trace, and not below them.
-  Its name is the host's service and the endpoint, such as `anthropic/Messages`; for a call into a server, it is the service name that the caller holds and the endpoint.
-  Its attributes are `sealab.service`, `sealab.host_service`, `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up`, `sealab.bytes_down` and `sealab.trace_by`; a span of a call into a server has no `sealab.host_service`.
+  Its name is the host's service and the endpoint, such as `anthropic/Messages`; for a call into a server, it is the service name that the caller holds and the endpoint, or the root's name and the endpoint when the root binds the name.
+  Its attributes are `sealab.service`, `sealab.host_service`, `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up`, `sealab.bytes_down` and `sealab.trace_by`; a span of a call into a server has no `sealab.host_service`, but for a name that the root binds, where it is the root's name.
   A span of a call into a server has no fact: the Linker does not read a server's trailer.
   It has each fact of the service's trailer `Sealab-Facts`, after those, under the fact's own key: a whole number as an integer, and any other value as a string.
   A list that breaks a rule is dropped whole, and the span has `sealab.facts_dropped`, true.
@@ -719,16 +719,16 @@ ID is the realm's id and never its name.
 ## The view of a service
 
 `sealab view service NAME [--realm REALM]` has the form of `sealab view realm`: the same end, the same refusal before the screen starts, `--open WHERE`, `--near PANE` and `--json`.
-NAME is a name that the realm holds, or a service of the host.
+NAME is a name that the realm holds, a service of the host, or a name that the root binds.
 REALM is a name or an id, as `sealab realm show` takes it.
 A realm that does not exist is refused as `sealab realm show` refuses it, and a name that the realm or the host does not hold fails with `not_found`.
 Enter on the line of a service in the upper part of the view of a realm opens the same view.
-With no `--realm`, on the host's socket, the view is the view at the path `/`: the calls into the host's service NAME from every realm, and from the host's socket once the Linker makes a span of those calls (see "The Linker's spans").
+With no `--realm`, on the host's socket, the view is the view at the path `/`: the calls into the host's service NAME, or into the name NAME that the root binds, from every realm, and from the host's socket once the Linker makes a span of those calls (see "The Linker's spans").
 At a task's socket it needs `--realm`, and without it is a misuse.
 The upper part has the name, the protocol, the realm and the source, and the endpoints of the description.
-The source of a name that a daemon serves is `daemon NAME`, and of an inward name `REALM/NAME2`; a name that leads to a service of the host has that service for its source.
-The host's service has no realm and no source.
-The endpoints are those that `GET /SERVICE` gives for the service of the host that the name leads to; a name that a daemon serves or that leads inward has none, and shows `-`.
+The source of a name that a daemon serves is `daemon NAME`, and of an inward name `REALM/NAME2`; a name that leads to a service of the host has that service for its source, and one that leads to a name that the root binds has the root's `REALM/NAME2`.
+At the path `/`, the view shows no realm and no source.
+The endpoints are those that `GET /SERVICE` gives for the name of the host that the name leads to; any other name that a daemon serves or that leads inward has none, and shows `-`.
 The lower part is one line for each call into the name from the path of the realm, or `/`, and below, the newest at the bottom, which the view follows as the view of a realm follows traces.
 A line has the time, `15:04:05` with the day when one line is of another day, the caller, the endpoint, the status, the duration, and the bytes up and down.
 The caller is the label of the task, and else its id; the host's socket is `host`.
@@ -739,7 +739,7 @@ A busy realm can push the calls of a quiet service out of the newest 1,000 expor
 The view reads the lists and `Show` of the realm each 2 seconds, and the description once.
 When `Show` answers `not_found`, the view keeps what it shows, says that the realm is removed, and reads no more.
 Enter on a call opens the trace at the call's span, and `o` the view of the task that called, when the lists hold it.
-`d` opens the view of the running task of the daemon that serves the name, which is the server's side of the call: for the source `daemon NAME`, the daemon NAME of the realm, or of the nearest realm above it that has one; for an inward name `REALM/NAME2`, the daemon that serves NAME2 in the realm REALM below the realm, or below the nearest realm above it that has a realm REALM.
+`d` opens the view of the running task of the daemon that serves the name, which is the server's side of the call: for the source `daemon NAME`, the daemon NAME of the realm, or of the nearest realm above it that has one; for an inward name `REALM/NAME2`, the daemon that serves NAME2 in the realm REALM below the realm, or below the nearest realm above it that has a realm REALM; for a name that the root binds, REALM is directly below the root.
 When no daemon serves the name, or its daemon has no running task, `d` says so in the line of status and opens nothing; at `/` there is no realm, and `d` opens nothing.
 The keys are `q Quit`, `Esc Back` in a view that another view opened, `⏎ Open`, `o Task` and `d Daemon`.
 

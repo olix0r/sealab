@@ -153,7 +153,7 @@ On one host, `tar x` of 200 MiB into a volume and `tar c` out give the same chec
 
 - systemd holds what runs, and podman holds what is stored. sealab ties the two: when a realm is removed, each volume whose label lies inside the realm's path is removed.
 - A volume with sealab's name label and no owner in its label is the root's.
-- podman's list is the record of the root's volumes. The root has no record of its own.
+- podman's list is the record of the root's volumes. The root's own record holds the names that it binds, and no volume.
 - A task gets the volumes that its realm holds when it starts. A volume that a realm owns reaches a task only in a realm that it is lent to.
 
 ## The service
@@ -179,7 +179,7 @@ Below the root, as built:
 - **A realm has one set of sources:** the volumes that it holds, each under the realm's name for it, and the volumes that it owns. `New` of a name that the realm holds gets `already_exists`, and so does `New` of a volume that exists, so a source in `realm new` means one volume.
 - **A volume's own name has the form of a service's name** at every level, so no volume of the root changed its name. A realm's name for a volume that it holds stays a part of a path.
 - **A realm owns at most 16 volumes,** as it holds at most 16, **and the realms of a host own at most 512 in all.** The second bound is a constant, because it follows from the Runner's read of podman's list and not from the host's size: the read takes at most 1 MiB, and a volume takes about 500 bytes of it on the host where it was measured.
-- **The record of a realm names each volume that it owns,** and podman holds the data. A restore reads the record and asks podman nothing. The root has no record, and podman's list is the record of its volumes.
+- **The record of a realm names each volume that it owns,** and podman holds the data. A restore reads the record and asks podman nothing. The root's record names no volume, and podman's list is the record of its volumes.
 - **A realm that holds `sealab.volume` holds `sealab.realm`:** without it the realm could lend nothing. So the rule on depth covers `sealab.volume` too.
 - **The record comes first at `New` and at `Remove`.** `New` writes the name, and then podman makes the volume. `Remove` writes the record without the name, and then podman removes the volume. A `New` that fails after its write, or a stop between the two acts, leaves a name in the record that podman lacks. A second `New` of the name makes the volume, and a `Remove` of the name clears it. A `Remove` that fails after its write leaves a volume in podman that no record names. The removal of the owner removes it.
 

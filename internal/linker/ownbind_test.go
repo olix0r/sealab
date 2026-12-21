@@ -83,15 +83,15 @@ func TestATaskBindsAServedNameOfARealmBelowAndCallsIt(t *testing.T) {
 	}
 }
 
-// A task that holds no sealab.realm is refused, and so is the host, which has
-// no realm of its own.
+// A task that holds no sealab.realm is refused. The host binds for the root,
+// which has no realm b directly below it.
 func TestABindWithNoRealmNeedsARealmThatTheCallerHolds(t *testing.T) {
 	f := newOwnFixture(t)
 	root := rootCaller(f.l)
 	a := bindOwn(t, root, `{"bind":{"bot":"b/inbox"}}`)
-	wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
-	if m := messageOf(a); !strings.Contains(m, "realm is required") {
-		t.Errorf("the message is %q, want it to say that the realm is required", m)
+	wantCodeOf(t, a, http.StatusNotFound, "not_found")
+	if m := messageOf(a); !strings.Contains(m, "the host has no realm b below it") {
+		t.Errorf("the message is %q, want it to say that the host has no realm b", m)
 	}
 	below := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a/b","image":"img"}`)))
 	wantCodeOf(t, bindOwn(t, below, `{"bind":{"bot":"b/inbox"}}`), http.StatusNotFound, "not_found")
@@ -104,7 +104,7 @@ func TestABindWithNoRealmNeedsARealmThatTheCallerHolds(t *testing.T) {
 	}
 }
 
-// Each member but bind, and exact, is refused, and the message names it.
+// Each member but bind and exact is refused, and the message names it.
 func TestAnOwnBindTakesOnlyBind(t *testing.T) {
 	f := newOwnFixture(t)
 	task := f.inA(t)
@@ -116,7 +116,6 @@ func TestAnOwnBindTakesOnlyBind(t *testing.T) {
 		{"memory_max", `"memory_max":1073741824`},
 		{"processes_max", `"processes_max":100`},
 		{"cpu_max", `"cpu_max":2000`},
-		{"exact", `"exact":true`},
 	} {
 		a := bindOwn(t, task, `{"bind":{"bot":"b/inbox"},`+c.body+`}`)
 		wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")

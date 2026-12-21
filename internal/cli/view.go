@@ -129,9 +129,10 @@ opens its trace at the call's span, o the task that called, and d, on a name
 that a daemon serves, the daemon's running task; Alt opens to the right, Ctrl in
 a tab. NAME is a name that the realm holds. With --realm, it shows the calls
 of that realm and below; with no --realm, on the host's socket, it shows the
-calls into the host's service NAME from every realm, at the path "/". At a
-task's socket it needs --realm. The end, --open, --near, --last and the refusal
-of a realm or a name that does not exist are those of "sealab view realm".
+calls into the host's service NAME, or into the name NAME that the root binds,
+from every realm, at the path "/". At a task's socket it needs --realm. The end,
+--open, --near, --last and the refusal of a realm or a name that does not exist
+are those of "sealab view realm".
 
 Examples:
   sealab view service bsky.read

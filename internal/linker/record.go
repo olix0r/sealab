@@ -30,6 +30,14 @@ const (
 	restoreRetry = time.Second
 
 	recordSuffix = ".json"
+	// rootRecordID is the ID of the root's record, and names its file. It has
+	// not the form of an id, so no realm has it, and an earlier Linker takes
+	// the file for no record and leaves it.
+	//
+	// Do not name it RootRealm: that has the form of an id, and each record
+	// directly below the root names it as its parent, so an earlier Linker
+	// would hold every realm with it.
+	rootRecordID = "root-realm"
 )
 
 // record is what the Linker keeps of one realm or one task in its state
@@ -75,7 +83,8 @@ type record struct {
 	// REALM/NAME, the name of a realm directly below it, by that realm's
 	// name, and a name that a daemon of that realm serves. The realm holds
 	// the name apart from Services, so a Bind of its maker never replaces it.
-	// A record of an earlier Linker has none.
+	// A record of an earlier Linker has none. The record of the root holds
+	// these names and its ID alone.
 	Own map[string]string `json:"own,omitempty"`
 	// Serve are the names that a daemon serves, each a name of the realm that
 	// the daemon is in. The realm holds them apart from Services. A record of
@@ -338,6 +347,10 @@ func (l *Linker) readRecords() (map[string]record, []string, error) {
 	var unreadable []string
 	for _, e := range entries {
 		name := e.Name()
+		if name == rootRecordID+recordSuffix {
+			// restoreRoot reads it.
+			continue
+		}
 		if strings.HasPrefix(name, ".") {
 			// The write did not reach its rename, so its New or Run never
 			// called the Runner.
@@ -449,6 +462,11 @@ func parseRecord(data []byte, id string) (record, error) {
 func (l *Linker) restore() error {
 	recs, unreadable, err := l.readRecords()
 	if err != nil {
+		return err
+	}
+	// Before any task is served: a realm that holds a name of the root finds it
+	// bound, and not a name that the host lacks.
+	if err := l.restoreRoot(); err != nil {
 		return err
 	}
 	var runs map[string]runner.Task
@@ -708,6 +726,41 @@ func (l *Linker) restore() error {
 		return nil
 	}
 	l.sweep(runs, known)
+	return nil
+}
+
+// restoreRoot gives the root the inward names of its record, or none when it has
+// no record. A record that does not parse, or whose names fail the checks of a
+// realm's inward names, is held: the root binds no name, the record stays, and
+// the operator decides. An error of I/O fails the start.
+func (l *Linker) restoreRoot() error {
+	data, err := os.ReadFile(l.recordPath(rootRecordID))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("the record of the root cannot be read, and every record stays: %w", err)
+	}
+	var r record
+	var bound map[string]string
+	if err = json.Unmarshal(data, &r); err == nil && r.ID != rootRecordID {
+		err = fmt.Errorf("the record names realm %q", r.ID)
+	}
+	for name, to := range r.Own {
+		// The empty target stands for a daemon of the realm, and the root has none.
+		if err == nil && to == "" {
+			err = fmt.Errorf("the root holds the name %q with no target", name)
+		}
+	}
+	if err == nil {
+		bound, err = realmHeldNames(RootRealm, record{Own: r.Own}, nil, nil)
+	}
+	if err != nil {
+		l.log.Error("held: the record of the root does not restore, so the root binds no name; the record stays", slog.Any("error", err))
+		l.rootHeld = true
+		return nil
+	}
+	l.rootRec = r
+	l.root.held.store(bound, nil)
 	return nil
 }
 

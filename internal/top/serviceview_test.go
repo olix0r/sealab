@@ -275,7 +275,8 @@ func TestTheViewOfAServiceOfTheHostReadsThePathSlash(t *testing.T) {
 	screenLacks(t, sim, "source")
 	wait(t, sim, clockSec(0), "lead", "Trace", "200")
 	wait(t, sim, clockSec(60000), "worker", "Follow", "200")
-	// A server's span has no sealab.host_service.
+	// A span of a call into a server has no sealab.host_service when the root
+	// does not bind the name.
 	screenLacks(t, sim, "Served")
 	if got := h.follows(); len(got) != 1 || got[0] != "/ traces" {
 		t.Errorf("Follow was called for %q", got)
@@ -347,6 +348,28 @@ func TestDOnAnInwardNameOpensTheDaemonOfTheRealmBelow(t *testing.T) {
 	key(sim, tcell.KeyCtrlD, 0)
 	waitFor(t, "the second call", func() bool { return len(s.Calls()) == 2 })
 	if got, want := s.Calls()[1], openWhere(socket, "tab", rex.View{Kind: rex.Task, ID: "tttt0008"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("rex got\n%q\nwant\n%q", got, want)
+	}
+}
+
+// A name that leads to a name of the host that the root binds inward has both:
+// its source is REALM/NAME2, with REALM a realm directly below the root.
+func TestDOnANameThatTheRootBindsOpensTheDaemonOfTheRealmBelowTheRoot(t *testing.T) {
+	h := serviceHost()
+	h.realmShow = func(id string) (int, string) {
+		return 200, `{"id":"` + id + `","name":"team","services":[{"name":"bsky.read","to":"bsky.read","source":"atrt/read"}]}`
+	}
+	h.tasks = strings.Replace(fourTasks, "]}", `],"daemons":[
+	 {"id":"dddd0002","name":"read","realm":"team/atrt","state":"running","serve":["read"],"task":"tttt0008"},
+	 {"id":"dddd0003","name":"read","realm":"atrt","state":"running","serve":["read"],"task":"tttt0007"}]}`, 1)
+	s := rextest.New(t, "")
+	socket := serveHost(t, h)
+	read := rex.View{Kind: rex.Service, ID: "bsky.read", Realm: "rrrr0001"}
+	sim, _ := sizedView(t, socket, read, 140, 30, WithRex(stubRex(t, s, socket)))
+	wait(t, sim, "source    atrt/read")
+	rune_(sim, 'd')
+	waitFor(t, "the call", func() bool { return len(s.Calls()) == 1 })
+	if got, want := s.Calls()[0], open(socket, "below", ownBlock, "tttt0007"); !reflect.DeepEqual(got, want) {
 		t.Errorf("rex got\n%q\nwant\n%q", got, want)
 	}
 }

@@ -185,8 +185,24 @@ func (b boundNames) checkVolumeService() error {
 // a server, or to nothing, which answers unavailable.
 func token(id, name string) string { return "@" + id + ":" + name }
 
+// rootToken is the start of the token of each name that the root binds inward.
+var rootToken = token(RootRealm, "")
+
 // isToken reports whether target is a token.
 func isToken(target string) bool { return strings.HasPrefix(target, "@") }
+
+// hostName returns the name of the host in target, a target of a held name: the
+// name of a service of the host, or the name that the root binds. It is empty
+// for the token of any other name.
+func hostName(target string) string {
+	if name, ok := strings.CutPrefix(target, rootToken); ok {
+		return name
+	}
+	if isToken(target) {
+		return ""
+	}
+	return target
+}
 
 // serveNames returns the names that the daemons among the records serve,
 // sorted. A daemon that is being removed serves none.
@@ -203,9 +219,10 @@ func serveNames(records []record) []string {
 
 // realmHeldNames returns the names that the realm id holds, each with what it
 // reaches: the names that its maker bound, resolved through source, which is
-// nil when the source is the root; and a token for each inward name of rec and
-// each name in served, which is what the realm's daemons serve. A realm below
-// that its maker lends such a name holds the same token, through source.
+// nil when the source is the root and for the root itself; and a token for each
+// inward name of rec and each name in served, which is what the realm's daemons
+// serve. A realm below that its maker lends such a name holds the same token,
+// through source.
 // Every held set of a realm is built here, so that no change of the realm
 // loses an inward or a served name.
 func realmHeldNames(id string, rec record, served []string, source *held) (map[string]string, error) {
@@ -267,7 +284,8 @@ func splitTarget(target string) (parts [2]string, ok bool) {
 
 // resolveIn returns, for each name of b, the name of the host's table that it
 // reaches through source, which is the source's held set, nil for the root.
-// For a realm whose source is the root, the source's name is the host's own.
+// For a realm whose source is the root, the source's name is the host's own,
+// and Linker.leadsFromRoot says at each call whether the root binds it.
 // For any other source, it is what that name reaches in the source: so a name
 // is resolved once, when its realm is made, a Bind sets it, or a start of the
 // Linker restores it, and a call costs one lookup. A Bind resolves again each

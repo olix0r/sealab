@@ -67,10 +67,15 @@ func (c *client) factsOf(ctx context.Context, snap *snapshot, realm, name string
 	}
 	f.daemonWhy = "no daemon of this realm serves " + name
 	// A daemon serves the name in the realm itself, or the name is an inward
-	// name REALM/NAME2 that a daemon of the realm REALM below serves.
+	// name REALM/NAME2 that a daemon of the realm REALM below serves. A name that
+	// leads to a name of the host has such a source when the root binds that
+	// name, and REALM is then directly below the root.
 	dealm, served := rs.Name, name
-	if i := strings.LastIndex(f.source, "/"); i > 0 && f.to == "" {
-		dealm, served = rs.Name+"/"+f.source[:i], f.source[i+1:]
+	if i := strings.LastIndex(f.source, "/"); i > 0 {
+		dealm, served = f.source[:i], f.source[i+1:]
+		if f.to == "" {
+			dealm = rs.Name + "/" + dealm
+		}
 	}
 	found := func(realm string, is func(daemon) bool) bool {
 		for _, t := range snap.tasks {

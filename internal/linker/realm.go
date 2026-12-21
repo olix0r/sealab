@@ -56,7 +56,8 @@ type Realm struct {
 	t table
 	// all says that the realm holds every name of t under its own name, as
 	// the host's socket does. Otherwise it holds the names of bound and no
-	// other, whether t has their services now or not.
+	// other, whether t has their services now or not. The names that the root
+	// binds inward are in held too: see Linker.leadsFromRoot.
 	all bool
 	// held is the names that the realm holds, each bound to the name of t
 	// that it reaches. A request cannot reach a handler for a name that is
@@ -210,15 +211,18 @@ func (m *Realm) holds() (names []string, images []imageEntry, err error) {
 // reach reports whether the realm holds name, and returns what the name
 // reaches now: the name of the table that it is bound to, that name's
 // handler. The handler is nil for a held name that no service serves now.
+//
+// A caller gives name, so a token is refused here: it is the Linker's own word,
+// and the root would hold it as it holds any name of its table.
 func (m *Realm) reach(name string) (h http.Handler, target string, held bool) {
-	target = name
-	if !m.all {
-		if target, held = m.held.load().bound[name]; !held {
-			return nil, "", false
-		}
+	if isToken(name) {
+		return nil, "", false
+	}
+	if target, held = m.target(name); !held {
+		return nil, "", false
 	}
 	h = m.t.lookup(target)
-	if h == nil && m.all {
+	if h == nil && m.all && !isToken(target) {
 		return nil, "", false
 	}
 	return h, target, true
@@ -254,14 +258,15 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.Body = up
 	}
 	finished := false
-	// target is the name of the host's service that the asked name reaches,
-	// and empty when the realm does not hold the name or no rule reads it.
+	// target is the name of the host that the asked name reaches: of a
+	// service of the host, or one that the root binds. It is empty for any
+	// other server, and when the realm does not hold the name or no rule reads it.
 	// serve sets it before it calls the service: a relay that aborts does
 	// not return, and the line and the span of a call that was cut name the
 	// service too.
 	target := ""
 	// server says that the call goes to a server, which is a task and no
-	// service of the host: target stays empty, and the span has no facts.
+	// service of the host: the span has no facts.
 	server := false
 	// When a relay fails after the status is sent, Upstream aborts the
 	// handler with panic(http.ErrAbortHandler), and the line must still be
@@ -313,7 +318,7 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				facts, err = sealabservice.ReadFacts(rec.trailer)
 			}
 			m.spans.add(callSpan{
-				facts: facts, factsDropped: err != nil, server: server,
+				facts: facts, factsDropped: err != nil,
 				path: path, trace: trace.next, parent: trace.parent, traceBy: trace.by,
 				service: service, target: target, endpoint: endpoint,
 				status: rec.final(finished), aborted: !finished,
@@ -412,10 +417,10 @@ func (b *countedBody) count() int64 {
 }
 
 // serve answers one request by the rules of docs/realm-contract.md, "What the
-// Linker does", in their order, and sets reached to the name of the host's
-// service that the asked name reaches, when the last rules read one, and sets
-// server when the name reaches a server. It sets them before it answers, so that a caller whose service aborts the handler
-// still learns the name. Only GET / and the last rules read what the realm
+// Linker does", in their order. It sets reached to the name of the host that
+// the asked name reaches (see hostName), when the last rules read one, and sets
+// server when the name reaches a server. It sets them before it answers, so
+// that a caller whose service aborts the handler still learns the name. Only GET / and the last rules read what the realm
 // holds, so the answer of every other rule does not depend on which services
 // exist.
 func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path, service, endpoint string, wellFormed bool, trace callTrace, reached *string, server *bool) {
@@ -448,11 +453,8 @@ func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path, service, end
 		writeError(w, http.StatusNotFound, "not_found", "not found")
 	default:
 		h, target, held := m.reach(service)
-		// A token is no name of the host: it never reaches the line of the
-		// call, the span, or the answer.
-		if held && !isToken(target) {
-			*reached = target
-		}
+		// A token never reaches the line of the call, the span, or the answer.
+		*reached = hostName(target)
 		*server = held && isToken(target)
 		switch {
 		case !held:

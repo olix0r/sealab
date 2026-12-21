@@ -2,6 +2,7 @@ package linker
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -53,10 +54,9 @@ type callSpan struct {
 	// record names none. The span then has no such attribute.
 	traceBy string
 	// service is the name that the caller asked for, and target the name
-	// of the host's service that it reached. A call into a server has no
-	// target, and server says so.
+	// of the host that it reached, as hostName gives it. A call into a server
+	// has a target only when the root binds the name.
 	service, target, endpoint string
-	server                    bool
 	status                    int
 	aborted                   bool
 	began                     time.Time
@@ -217,9 +217,8 @@ func newSpanSender(h HostServices, log *slog.Logger) *spanSender {
 
 // wanted reports whether a span of a call to target, at endpoint, is sent.
 // root says that the caller is the root: the host's socket. server says that
-// the call goes to a server, which has no target: the span is sent, and it
-// names no service of the host. The root holds no served name, so server is
-// false for it.
+// the call goes to a server: the span is sent, though target is empty for a
+// name that the root does not bind.
 //
 // Run and Spawn make a span, from every caller: they start a task, and the
 // task has that span above its own. A call of an endpoint of a host's
@@ -448,7 +447,7 @@ func exportOf(spans []callSpan) map[string]any {
 			continue
 		}
 		attrs := []any{str("sealab.service", sp.service)}
-		if !sp.server {
+		if sp.target != "" {
 			attrs = append(attrs, str("sealab.host_service", sp.target))
 		}
 		attrs = append(attrs,
@@ -595,11 +594,6 @@ func lifeSpan(sp callSpan, str func(key, value string) map[string]any, num func(
 	return span
 }
 
-// name is the name of the span of a call: the service that it reached and the
-// endpoint, or for a call into a server the name that the caller asked for.
-func (sp callSpan) name() string {
-	if sp.server {
-		return sp.service + "/" + sp.endpoint
-	}
-	return sp.target + "/" + sp.endpoint
-}
+// name is the name of the span of a call: the name of the host that it reached,
+// or the name that the caller asked for when it reached none, and the endpoint.
+func (sp callSpan) name() string { return cmp.Or(sp.target, sp.service) + "/" + sp.endpoint }

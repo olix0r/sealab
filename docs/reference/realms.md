@@ -23,10 +23,13 @@ bin/sealab realm show daftpunk
 `--bind NAME=SOURCE` binds the realm's service name `NAME` to the maker's service name `SOURCE`, and `--bind NAME` binds `NAME` under itself.
 `realm bind` sets service names in a realm that the caller made: it binds a service name that the realm holds to the new source, and adds a service name that it does not hold.
 A task that runs in a realm reaches a new service at its next call.
-`realm bind` with no realm named acts on the caller's own realm, and takes only `--bind NAME=REALM/NAME2`: it adds `NAME` for a name `NAME2` that a daemon of the realm `REALM` directly below serves (see `docs/realm-contract.md`, "A change of a realm").
+`realm bind` with no realm named acts on the caller's own realm, and takes only `--bind NAME=REALM/NAME2` and `--exact`: it adds `NAME` for a name `NAME2` that a daemon of the realm `REALM` directly below serves (see `docs/realm-contract.md`, "A change of a realm").
+On the host it acts on the root (see `docs/reference/services.md`, "A name that the root binds").
+With `--exact` and no realm named, each name that such a command bound and that this one does not give goes; in a realm, the command is refused when a realm below holds such a name.
 Without `--exact`, nothing takes a service name away (see "A change of a realm").
 `realm show` gives each service name, its protocol or `-` when it states none, and the maker's own service name that it leads to, as `SOURCE`, and marks a service name whose service does not answer.
 For a name that leads to no service of the host, `SOURCE` says `daemon NAME`, `REALM/NAME` or `nothing serves it now`, and the protocol is the one that the server states.
+For a name that leads to a name that the root binds, `SOURCE` says that `REALM/NAME`.
 `docs/realm-contract.md`, "A realm's services", gives the whole rule.
 
 A task in `daftpunk` calls `/anthropic/Messages`, and the Linker passes the call on to `main.anthropic` as `/main.anthropic/Messages`, so the service sees its own name.
@@ -56,8 +59,9 @@ A maker learns the services of a realm that it made with `sealab realm show NAME
 Neither ever gives the name of a service of the host that the caller does not hold under that name.
 
 What a service name is bound to changes only at `realm bind`, which binds it to a new source while no task runs in the realm or in a realm below it (see "A change of a realm").
+What a service name of the host leads to is decided at each call: a server when the root binds the name, and else the service of the host's directory.
 The realm's record holds each service name with the maker's service name on the right, and a restart of the Linker restores it from there.
-The Linker's line "call" keeps the name that the task asked for in `service`, and adds `host_service`, the service of the host that served it.
+The Linker's line "call" keeps the name that the task asked for in `service`, and adds `host_service`, the service of the host that served it, or the name that the root binds and that the call reached.
 
 ## A realm's images
 

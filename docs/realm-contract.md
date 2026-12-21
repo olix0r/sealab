@@ -148,6 +148,7 @@ A maker lends them by a call of `sealab.realm/New` or `sealab.realm/Bind`, which
   Without `exact`, it takes nothing away. With `exact`, the realm holds what the call names alone ("A change of a realm").
 - A realm below follows a change of its source, and gains nothing that a `Bind` adds above: its own maker lends ("A change of a realm").
 - A `Bind` that names no realm is the one bind that a realm's own task makes: it gives the caller's own realm an inward name for a name that a daemon of a realm directly below serves ("A change of a realm").
+  The host makes it for the root.
 - The realm's record holds each service name, image and volume as its maker gave it, and a restart of the Linker restores the realm from there.
   For a realm whose source is a realm, a restore resolves each service name, image and volume again against what the source restored, and a realm for which one fails is held.
   For a realm whose source is the root, a restore does not ask the host whether it holds a service, an image or a volume ("A realm's services", "A realm's images", "A realm's volumes").
@@ -190,7 +191,7 @@ A service name of a realm below that is bound to a service name of the realm lea
 The realm's record holds each service name as the maker wrote it, with the source's service name on the right.
 A restore checks the bound and the rules 2, 3 and 4 again, and a realm whose service names fail them is held.
 An earlier Linker holds a realm that binds a name of the system's that it does not give, such as `sealab.telemetry.read`.
-For a realm whose source is the root, the restore does not check the service names on the right: the root holds what the host's directory holds at each call, so a service name whose service is gone restores, and answers `unavailable` until a program serves again under that service name (`docs/reference/services.md`, "What the Linker finds").
+For a realm whose source is the root, the restore does not check the service names on the right: the root holds what the host's directory holds and what the root binds at each call, so a service name whose service is gone restores, and answers `unavailable` until a program serves again under that service name (`docs/reference/services.md`, "What the Linker finds").
 A service name of the host is looked up at each call, so a service name whose service the operator stops or removes answers `unavailable`, and reaches the service again when a program serves again under the same service name.
 
 A realm holds two other kinds of service name, which its maker did not bind: an inward name, and a name that one of its daemons serves.
@@ -204,6 +205,7 @@ It leads to a server: the socket that a task of a daemon binds ("What the Linker
 In `Show` of a realm that the caller made, it has no `to`, and it has the member `source`, which says what the name is: `daemon NAME` for a name that the daemon NAME of the realm serves, `REALM/NAME` for an inward name, and `nothing serves it now` for a name of the realm that no live daemon of the realm serves.
 An inward name gives its target whether or not a daemon serves it now.
 A realm below that holds the name from above has the source of the realm that serves or takes it, and no `to`.
+In `Show` with no `realm`, only an inward name that leads to a realm below has a `source`.
 When the caller's base holds the name from above, the entry has no `source` and no `to`, and nothing above the base is named.
 An entry of `realms`, in `List` and in `Show`, has no `source`.
 `Show` reads the description of such a name from its server, as `GET /` does, and gives the `protocol` that the description states, when it is a reference.
@@ -218,6 +220,21 @@ Neither grants anything: the right to call a name comes from the name that the r
 The entry has the `protocol` that the description states, when it is a reference, as for any service.
 A server that gives no description in time, or one that names another service, gets an entry with an error, as any service does.
 No answer, description, span or log line holds the Linker's own form of the name, which holds a realm's id.
+
+The root holds inward names too, beside the services of the host's directory.
+Its record is the file `root-realm.json` in the Linker's state directory, and holds these names alone.
+A start reads it before it serves a task, so a name of the root answers `unavailable`, and never `not_found`, until the restore reaches its server.
+A record of the root that does not parse, or that holds a name or a target that a restore refuses, or an empty target, is held: the root binds no name, the record stays, and a `Bind` of the root answers `internal`.
+
+- The root lends such a name as it lends the name of a service of the host, and the record of the realm that takes it is the same.
+- The Linker decides at each call whether a service name of the host is one that the root binds.
+  So a service moves from the host's directory into a realm, and back, while each realm that holds its name keeps its record and its tasks.
+- A name that the root binds holds against a service of the host that appears later under that name.
+  Nothing reaches that service, and the Linker logs it once for each binding.
+- For the host, `Show` gives a realm's name that leads to such a name both `to`, the root's name, and `source`, the root's `REALM/NAME`.
+  For a task, the entry is that of a service of the host.
+- The host does not call a name that a realm directly below the root serves and that the root did not bind.
+  It reads its description alone, with `GET /@REALM:NAME` ("Requests").
 
 No realm reaches a service of the Runner: no realm holds one, so no maker can bind one, and the check of rule 3 refuses each on the left.
 
@@ -374,25 +391,31 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   The record of a realm below holds the service names, the words of images and the volume names of its source, and is not written.
   A realm below that New is making follows as a realm that has entered does.
   A New whose realm above changed after New read it, and before the new realm began, is refused with `unavailable`, and makes nothing.
-- A `Bind` with no `realm` acts on the caller's own realm, and takes only `bind`.
-  On the host, which has no realm of its own, it answers `invalid_argument`, and the message says that the realm is required there.
+- A `Bind` with no `realm` acts on the caller's own realm, or on the host on the root, and takes only `bind` and `exact`.
   A call from a task that does not hold `sealab.realm` answers `not_found`.
-  A call that gives another member, or `exact`, answers `invalid_argument`, and the message names the member.
+  A call that gives another member answers `invalid_argument`, and the message names the member.
 - Each name of such a `Bind` has the form `NAME=REALM/NAME2`.
   `REALM` is the name of a realm directly below the caller's realm, and `NAME2` is a name that a daemon of that realm serves now, by the daemon's record.
   A name that the realm below holds from above, or holds inward, is no source: an inward name never leads to another inward name.
   A realm below that is not there, or that serves no `NAME2`, answers `not_found`, and the message says which.
   A source that is not of the form `REALM/NAME2`, or a `NAME` that is no service name for a realm to own, answers `invalid_argument`.
-- Such a `Bind` only adds.
+- Such a `Bind` without `exact` only adds.
   A `NAME` that the realm holds in any kind answers `already_exists`: a name that its maker bound, a name that its daemon serves, an inward name, and a kept name.
+  For the root, a `NAME` that a service of the host's directory has, up or down, answers `already_exists` too.
   The names count toward the 67 of the realm, and a call that passes them answers `invalid_argument`.
+  The root counts the services of the host's directory and the system's three with them, and a `Bind` of the root that cannot list the directory answers `unavailable`, and nothing changes.
+- With `exact`, such a `Bind` gives the realm the inward names of the call alone, and takes away no name of another kind.
+  A name that the call gives as the realm holds it stays, whether or not a daemon serves its target now, and one that it gives with another target is bound to that target, which is checked as for a new name.
+  An inward name with the empty target stays.
+  In a realm, a call that would take away a name that a realm directly below holds answers `invalid_argument`, and nothing changes.
+  A name of the root goes also when a realm holds it: that realm keeps the name, which then leads to the service of the host of that name, or answers `unavailable` while the host has none.
 - Such a `Bind` checks each source and writes `own` of the realm's record under one lock, as a maker's `Bind` writes its record, so a removal of the realm below or of its daemon comes wholly before or wholly after it.
   Each task of the realm holds the name at once, and a realm below holds it only when its maker lends it.
   The name stays when the realm below or its daemon is removed, and answers `unavailable` until a daemon of a realm of that name serves `NAME2` again.
   A restore keeps it.
-- A `Bind` never replaces an inward name or a name that a daemon of the realm serves, with `exact` or without.
+- A `Bind` that names a realm never replaces an inward name or a name that a daemon of the realm serves, with `exact` or without.
   A name on its left that is one of them gets `already_exists`, and nothing changes.
-- A `Bind` with `exact` drops an inward name only when no daemon of the realm below serves its target now and no realm directly below holds the name.
+- A `Bind` that names a realm, with `exact`, drops an inward name only when no daemon of the realm below serves its target now and no realm directly below holds the name.
   An inward name with the empty target is dropped only when no daemon of the realm serves the name and no realm directly below holds it.
   Otherwise the inward name stays, so an `exact` that changes only a limit keeps each inward name that a realm below holds.
 - A call that changes a limit sets it on the realm's slice, through the Runner's `Limit`, before the Linker writes the record. The Linker then checks the change again, from the record as it is then.
@@ -401,7 +424,7 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   While one such call is at work, from the Runner's `Limit` to its answer, another call that changes a limit of the same realm answers `unavailable`, and nothing changes.
   A call that changes no limit is taken meanwhile.
 - A `Bind` is recorded before it answers. One that cannot be recorded answers `internal`, and nothing changes.
-  Once a `Bind` is recorded, it answers with no error, and a protocol or a task that cannot be read then is not in the answer.
+  Once a `Bind` is recorded, it answers with no error, and a protocol or a task that cannot be read then is not in the answer; for a `Bind` with no `realm`, neither are the names and the volumes that cannot be listed then.
 
 ## The caps
 
@@ -439,10 +462,10 @@ A service of the host is trusted not to name itself where that matters, as "What
 - A realm that a task makes belongs to the realm that the task is in, and not to the task. A task in `outer` that makes `nest` makes `outer/nest`: it is directly below `outer`, its source is `outer`, and it stays when the task ends. It goes when it is removed, or when `outer` is removed.
 - A realm below another has the makers of the realm above it: the maker of `outer` acts on `outer/nest`, and so does every caller that acts on `outer`.
 - Inside a realm, every task of that realm that holds `sealab.realm` is a maker of each realm below that realm, whichever task made it. To such a task, the realms that it made are the realms below the realm that it is in, named from that realm down: `nest`, `nest/deeper`. The host names the same realms from the root: `outer/nest`.
-- Through `sealab.realm`, a task changes its own realm in one way: a `Bind` with no `realm` adds an inward name for a name that a daemon of a realm below serves ("A change of a realm"). Through `sealab.realm`, it changes nothing else of its realm.
+- Through `sealab.realm`, a task changes its own realm in one way: a `Bind` with no `realm` adds an inward name for a name that a daemon of a realm below serves, or takes an inward name away ("A change of a realm"). Through `sealab.realm`, it changes nothing else of its realm.
 - A task that does not hold `sealab.realm` makes, sees and changes no realm, also through `sealab.task`. A `Bind` of `sealab.realm` into its realm gives it the realms below its realm at its next call.
 - A task of `outer` reaches no service that `outer` does not hold, acts on no realm beside `outer`, and learns no id above `outer`.
-  It acts on `outer` itself only through `sealab.volume`, on the volumes that `outer` owns, and through `sealab.realm/Bind` with no `realm`, which adds an inward name ("A change of a realm"). What an answer names below `outer` it names from `outer` down, and each `to` is a service name that `outer` holds.
+  It acts on `outer` itself only through `sealab.volume`, on the volumes that `outer` owns, and through `sealab.realm/Bind` with no `realm`, which adds and takes away inward names ("A change of a realm"). What an answer names below `outer` it names from `outer` down, and each `to` is a service name that `outer` holds.
 - No realm is below a task.
 - The rule on depth reads the realm that a task is in: a realm that a task makes is one level below that realm, however deep the task is below it.
 
@@ -805,7 +828,8 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
 `GET /<service>` of a service name that the realm holds gets the same entry that `GET /` gives that service name, from the same check.
 On the host's socket alone, `GET /@REALM:NAME` gives the entry of a name that the realm with the id REALM holds, when the name leads to a server ("A realm's services").
 The entry is the one that `GET /` gives the name in that realm, and its fetch counts under the bounds of "A call into a served name", as a call of the host.
-Any other request with such a path gets `not_found`, so the host calls no endpoint of a served name.
+Any other request with such a path gets `not_found`, so the host calls no endpoint that way.
+Of the names that a daemon serves, the host calls only those that the root binds.
 When the description cannot be read or fails the check, it gets `unavailable` with the reason that the entry of `GET /` gives.
 One realm builds at most 4 answers that read descriptions at once, and `GET /<service>` is one of them.
   A fifth that finds no place within 5 seconds gets `unavailable`.
@@ -844,7 +868,7 @@ A call acts on a scope: the caller's own scope ("A task") and every realm below 
   It learns the name of each realm above its own, from the host down, in `GET /`, so that the task can know where it is.
 - A counter or a cursor in an answer says nothing about a realm outside the scope.
 - For a task, the scope of a call of `sealab.realm` and `sealab.task` is its own scope and every realm below it, and the realms below the realm that it is in, when it holds `sealab.realm` ("A realm's maker").
-  Such a task's `sealab.realm/Bind` with no `realm` acts on the realm that it is in too, and only adds an inward name ("A change of a realm").
+  Such a task's `sealab.realm/Bind` with no `realm` acts on the realm that it is in too, and only adds and takes away inward names ("A change of a realm").
   The scope of a call of `sealab.volume` is the realm that the task is in, or with `realm`, a realm that the caller made: `New`, `Show` and `Remove` act on the volumes that that realm owns, and `List` also gives the volumes of each realm below it that the caller made. The Linker reads, stops and removes a task in the Runner in a part of that scope that holds the task: the caller's own path for a task below the caller, and else the path of the top realm below the caller's realm that holds the task.
 - The description of a service says what a scope means for that service's objects.
 
@@ -978,6 +1002,7 @@ When it forwards:
 It writes one log line for each request that reaches these rules: realm, service, endpoint and the final status.
 The service and the endpoint in that line are the service name and the endpoint name that the client asked for. They do not say that such a service exists.
 For a service name that the realm holds and that leads to a service of the host, the line also has `host_service`: the service name of the service of the host that the realm's service name reaches.
+For a service name that leads to a name that the root binds, `host_service` is that name of the root.
 Every line has `trace_id` and `span_id`, the trace of the call and the Linker's span of it.
 A line has `parent_span_id` when the call has a parent: the client's span, when the client sent a valid `traceparent`; else the span of the task's life, or, for a task whose record holds no such span, the span that its trace context names.
 A line of a trace that the Linker started has no `parent_span_id`.
@@ -997,6 +1022,7 @@ The Linker resolves the name at each call, by names alone, under its lock.
 For a served name of a realm, it takes the daemon of that realm whose record serves the name now, when the daemon is not stopped.
 For an inward name `REALM/NAME`, it takes the realm below by its name, and then that realm's daemon that serves `NAME`.
 An inward name never leads to another inward name.
+An inward name of the root is resolved the same way, for the host and for each realm that holds it.
 It then connects to the socket `NAME.sock` in the daemon's directory `serve`, and the Linker opens each part of the path without following a link, and checks that the file is a socket of mode 0666 exactly.
 No daemon, a daemon that is stopped, no file, a file that is not a socket of mode 0666, a link and a failed connect each give `unavailable` at once.
 
@@ -1005,13 +1031,14 @@ Its `Sealab-Realm` is the caller's path from the lowest realm that holds both th
 The value depends on where the two are, and not on the realms through which the name came, inward or down.
 For a daemon in a realm directly below the root and a caller below another such realm, it is the whole path, as a service of the host receives it.
 A task in the daemon's own realm and a task in a realm above it each start at the first id below that realm: `/TASK` for a task of the realm, `/DAEMON/TASK` for a task of a daemon, and `/TASK/TASK2` for a task that a task ran; the path does not say which of the two realms the task is in.
-The value `/` is that lowest realm itself, and no task: today it is the host, which reads a description.
+The value `/` is that lowest realm itself, and no task: today it is the host, which reads a description or calls a name that the root binds.
 The Linker reads no `Sealab-Facts` from the answer of a server, and trusts no `protocol` of its description.
-The span of the call has no `sealab.host_service`.
+The span of the call has no `sealab.host_service`, but for a name that the root binds, where it is the root's name.
 Nothing that the Linker holds in place of the name reaches the server or the caller.
 
 The Linker counts the open calls into one served name, from before the connect until the call ends: at most 256 in all, and at most 32 from each calling realm.
 The calling realm is the realm directly below the realm that holds the name, on the caller's path, and the holder itself for a task of the holder.
+For a name that the root binds, each realm directly below the root is one calling realm, and the host is one.
 So two tasks of one realm share its 32, and all the realms below one realm that holds the name share that realm's 32.
 A call above either bound gets `unavailable` and makes no connect.
 A fetch of a description for `GET /`, `GET /<service>`, `GET /@REALM:NAME` and `sealab.realm/Show` counts under the same bounds; the host's socket counts as one calling realm, and so does each realm above the realm that holds the name.

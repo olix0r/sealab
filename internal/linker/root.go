@@ -178,10 +178,16 @@ func (m *Realm) describeAll(ctx, logCtx context.Context, fetches *sync.WaitGroup
 // when the realm does not hold name. A token is its own target: only the
 // Linker asks for one, for a description that it reads for the host.
 func (m *Realm) target(name string) (string, bool) {
-	if m.all || isToken(name) {
+	if isToken(name) {
 		return name, true
 	}
-	target, held := m.held.load().bound[name]
+	target, held := name, m.all
+	if !m.all {
+		target, held = m.held.load().bound[name]
+	}
+	if t, ok := m.t.(*realmTable); ok && held {
+		target = t.l.leadsFromRoot(target)
+	}
 	return target, held
 }
 

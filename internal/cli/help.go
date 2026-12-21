@@ -159,10 +159,10 @@ below it that the caller made, with their names and counts of tasks. It counts
 the realm's own tasks, and lists each daemon of the realm and the tasks that
 have not ended: "sealab task list" and --json give the ended tasks too. A name
 that leads to no service of the host has the protocol that its server states.
-Its SOURCE is "daemon NAME" for a served name, REALM/NAME for an inward name,
-and "nothing serves it now" for a name of the realm that no live daemon of the
-realm serves; an inward name gives its target whether or not a daemon serves it
-now.
+Its SOURCE is "daemon NAME" for a served name, REALM/NAME for an inward name of
+the realm or of the root, and "nothing serves it now" for a name of the realm
+that no live daemon of the realm serves; an inward name gives its target whether
+or not a daemon serves it now.
 
 Inside a realm, with neither NAME nor --realm: the caller's realm, with its
 name, the caller's task, its limits, its services with their protocols, its
@@ -195,12 +195,11 @@ volumes that the realm owns, the realms below it and its tasks stay.
 A change that adds names and images is taken at any time. Any other change is
 refused while a task runs in the realm or below it, or while a daemon in the
 realm or below it is not stopped, or when it leaves a realm below with a name
-that leads nowhere. On the host, one of NAME and --realm is required.
-Give each SOURCE as for "sealab realm new".
-Inside a realm, with no NAME and no --realm, the command changes the realm
-that the task is in, and takes only --bind. It adds a name, with SOURCE
-REALM/NAME2: REALM a realm directly below, and NAME2 a name that a daemon
-of REALM serves. It replaces no name.
+that leads nowhere. Give each SOURCE as for "sealab realm new".
+With no NAME and no --realm, the command changes the realm that the task is in,
+or on the host the root, and takes only --bind and --exact. It adds a name, with
+SOURCE REALM/NAME2: a name that a daemon of REALM, directly below, serves. With
+--exact, the names that the command bound so before and does not give go.
 
 Examples:
   sealab realm bind team --cpus 12
@@ -208,6 +207,7 @@ Examples:
   sealab realm bind team --image base=localhost/sealab-base:dev
   sealab realm bind team --exact --bind git=git.sealab --cpus 12
   sealab realm bind --bind bot=bot/inbox
+  sealab realm bind --exact --bind bot=bot/inbox
 
 Usage:
   sealab realm bind [options] [NAME]

@@ -402,7 +402,9 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error 
 	}
 	b.WriteString("\n")
 	header := []string{"SERVICE", "PROTOCOL"}
-	if !own {
+	// The host has no task. It reads here what the root binds.
+	sourced := !own || r.Task == ""
+	if sourced {
 		header = append(header, "SOURCE")
 	}
 	var rows [][]string
@@ -412,7 +414,7 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error 
 			protocol = "does not answer"
 		}
 		row := []string{n.Name, protocol}
-		if !own {
+		if sourced {
 			row = append(row, dash(cmp.Or(n.Source, n.To)))
 		}
 		rows = append(rows, row)

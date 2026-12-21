@@ -89,19 +89,50 @@ It has no watch, no timer and no record of the directory, so what it finds is th
 - A listing reads at most 64 entries of the directory.
   Above that, `GET /` and `sealab.realm/Show` with no realm of the host's socket answer `unavailable`, with a message that names the directory and says to remove from it each entry that is not a service, and the Linker logs "the host's services cannot be listed" with the same reason.
   They do not give a part of the services: which entries a partial read gives depends on the file system, and a listing that lacks a service looks whole.
-  A call by name, `GET /<service>` and a `New` or a `Bind` that binds a name read no listing, and still reach their service.
+  A call by name, `GET /<service>` and a `New` or a `Bind` that binds a name into a realm read no listing, and still reach their service.
+  A `realm bind` of the root reads the listing, and answers `unavailable` too.
 
-The host's own socket holds every service of the directory, `sealab.realm`, `sealab.task` and `sealab.volume`.
+The host's own socket holds every service of the directory, `sealab.realm`, `sealab.task` and `sealab.volume`, and each name that the root binds (see "A name that the root binds").
 A realm below it holds the names that it reaches a service by: those that its maker bound into it, those that a daemon of the realm serves, and those that a task of the realm bound inward (see `docs/reference/realms.md`, "A realm's services").
 A service that starts is in the next listing of the host's socket, and no realm below it holds it.
 A service that stops keeps its directory: the host's socket lists it with an error, and a call answers `unavailable`.
 A realm whose name leads to it gets the same, and keeps the name: when the program serves again, the next call reaches it.
-When the directory goes, the host's socket no longer holds the name, and a `New` of the host's socket that binds it gets `not_found`.
+When the directory goes, the host's socket no longer holds the name, unless the root binds it, and a `New` of the host's socket that binds it gets `not_found`.
 A restart of the Linker restores a realm whose record names a service that the directory no longer has, with that name unavailable.
 
 The Linker gets the Runner's socket with the flag `--runner`.
 It calls `sealab.runner.Write` for its own work, and no realm reaches it: not the host's socket, not a realm below it, and no entry of the directory, whatever the directory holds.
 A record that names it, which no Linker writes, is held at a restore.
+
+### A name that the root binds
+
+A daemon in a realm directly below the root can serve a name of the host in place of a program in the directory:
+
+```
+bin/sealab realm bind --bind bsky.read=atrt/read
+bin/sealab service describe bsky.read
+bin/sealab realm new daftpunk --bind bsky.read
+```
+
+`atrt` is an example of a realm directly below the root, and `read` of a name that a daemon in it serves.
+The root lends `bsky.read` as it lends a service of the directory, and `service list`, `describe` and `call` on the host take it as any other name.
+The Linker keeps these names in `root-realm.json` in its state directory, and they stay after a restart.
+
+To move a service into a realm, stop its program, remove its directory, and bind its name at the root: while the directory holds the name, the bind is refused with `already_exists`.
+Each realm that holds the name reaches the server at its next call, with no change of the realm and no restart of its tasks.
+Between the two steps, a call of the name answers `unavailable`.
+To move it back, start the program again and take the name from the root.
+While the root binds a name, a service of the directory with that name is not reached, and the Linker logs once "a service of the host has a name that the root binds, and nothing reaches it while the root binds the name".
+
+`sealab realm bind --exact` with no realm named gives the root the names of its options alone, so to take one name away, give the others:
+
+```
+bin/sealab service call sealab.realm/Show '{}'
+bin/sealab realm bind --exact --bind other.name=atrt/other
+bin/sealab realm bind --exact
+```
+
+The first command gives each name that the root binds, with its `source`, and the last takes all of them away.
 
 ### The protocol
 
