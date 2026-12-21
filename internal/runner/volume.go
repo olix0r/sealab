@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -113,21 +114,40 @@ func ValidPart(s string) bool {
 }
 
 type volumesOutput struct {
-	Volumes []string `json:"volumes" jsonschema:"The name of each volume that the host offers, sorted: the value of the label sealab.volume of a volume of podman. A name that two volumes give is not here. It is empty when there are none."`
+	Volumes     []string          `json:"volumes" jsonschema:"The name of each volume that the host offers, sorted: the value of the label sealab.volume of a volume of podman. A name that two volumes give is not here. It is empty when there are none."`
+	Directories map[string]string `json:"directories,omitempty" jsonschema:"The directory of the host whose files each volume has, by the volume's name, for each volume of volumes that is made of one. Absent when none is."`
 }
 
-// podmanVolume is one volume of podman's list. Mountpoint is the host's
-// directory of its files.
+// podmanVolume is one volume of podman's list. Mountpoint is podman's
+// directory of its files, and Options are those of its create.
 type podmanVolume struct {
 	Name       string
 	Mountpoint string
 	Labels     map[string]string
+	Options    map[string]string
+}
+
+// filesDir is the host's directory of the files of a volume. given says that
+// the operator gave it, and that podman did not make it.
+type filesDir struct {
+	path  string
+	given bool
+}
+
+// files returns the directory of v's files. For a volume that is a bind of a
+// directory of the host, that is the directory: the Mountpoint is empty while
+// no container of podman has the volume.
+func (v podmanVolume) files() filesDir {
+	if dir := v.Options["device"]; v.Options["type"] == "none" && filepath.IsAbs(dir) && slices.Contains(strings.Split(v.Options["o"], ","), "bind") {
+		return filesDir{dir, true}
+	}
+	return filesDir{path: v.Mountpoint}
 }
 
 // volumes asks podman for its volumes. It returns each volume that
 // VolumeLabel marks by the name that the label gives, the path of the owner of
-// each volume that a realm owns by its name in podman, and the host's
-// directory of each by its name in podman. A volume that a realm owns has RealmLabel, whose value is a path p
+// each volume that a realm owns by its name in podman, and the
+// directory of the files of each by its name in podman. A volume that a realm owns has RealmLabel, whose value is a path p
 // below the root, and a name that starts with realmVolume(p.Last(), ""): no
 // other volume counts, so a volume of the operator's with the label is not
 // one that a realm owns. A name that two volumes give is neither's: the Runner cannot tell
@@ -141,7 +161,7 @@ type podmanVolume struct {
 // the host holds. podman takes two label filters in one ask as both, and
 // not as either. A volume that has both labels is in both answers, and
 // counts once.
-func (r *Runner) volumes(ctx context.Context) (offered, owned, dirs map[string]string, err error) {
+func (r *Runner) volumes(ctx context.Context) (offered, owned map[string]string, dirs map[string]filesDir, err error) {
 	var all []podmanVolume
 	seen := map[string]bool{}
 	for _, label := range []string{VolumeLabel, RealmLabel} {
@@ -161,10 +181,10 @@ func (r *Runner) volumes(ctx context.Context) (offered, owned, dirs map[string]s
 			}
 		}
 	}
-	offered, owned, dirs = map[string]string{}, map[string]string{}, map[string]string{}
+	offered, owned, dirs = map[string]string{}, map[string]string{}, map[string]filesDir{}
 	twice := map[string]bool{}
 	for _, v := range all {
-		dirs[v.Name] = v.Mountpoint
+		dirs[v.Name] = v.files()
 		if p, err := service.ParseRealmPath(v.Labels[RealmLabel]); err == nil && !p.IsRoot() {
 			if strings.HasPrefix(v.Name, r.names.realmVolume(p.Last(), "")) {
 				owned[v.Name] = p.String()
@@ -181,14 +201,26 @@ func (r *Runner) volumes(ctx context.Context) (offered, owned, dirs map[string]s
 }
 
 func (r *Runner) listVolumes(ctx context.Context, _ struct{}) (volumesOutput, error) {
-	offered, _, _, err := r.volumes(ctx)
+	offered, _, dirs, err := r.volumes(ctx)
 	if err != nil {
 		return volumesOutput{}, err
 	}
-	return volumesOutput{Volumes: slices.Sorted(maps.Keys(offered))}, nil
+	out := volumesOutput{Volumes: slices.Sorted(maps.Keys(offered)), Directories: map[string]string{}}
+	for name, podman := range offered {
+		if d := dirs[podman]; d.given {
+			out.Directories[name] = d.path
+		}
+	}
+	return out, nil
 }
 
-// volumeNameInput is the body of MakeVolume and RemoveVolume.
+// makeVolumeInput is the body of MakeVolume.
+type makeVolumeInput struct {
+	Name      string  `json:"name" jsonschema:"The name, as RemoveVolume takes it."`
+	Directory *string `json:"directory,omitempty" jsonschema:"In the root's scope alone, a directory of the host, whose files the volume has: an absolute path of at most 1024 bytes in its one spelling, of ASCII letters, digits, . _ - and /, and not / itself. It must be there, with no link on its path. When absent, podman makes a directory for the volume."`
+}
+
+// volumeNameInput is the body of RemoveVolume.
 type volumeNameInput struct {
 	Name string `json:"name" jsonschema:"In the root's scope, the name that the host offers the volume under: a service name, as the label sealab.volume holds it. In the scope of a realm, the name of a volume that the realm owns: a service name."`
 }
@@ -196,25 +228,120 @@ type volumeNameInput struct {
 // volumeScope reads the scope and the name of a call of MakeVolume or
 // RemoveVolume. The scope is the root, whose volumes the host offers, or a
 // realm, which owns its volumes.
-func volumeScope(ctx context.Context, in volumeNameInput) (service.RealmPath, error) {
+func volumeScope(ctx context.Context, name string) (service.RealmPath, error) {
 	scope, err := service.Scope(ctx)
 	if err != nil {
 		return scope, err
 	}
-	if !service.ValidServiceName(in.Name) {
-		return scope, service.Errorf(service.InvalidArgument, "%q is not a service name", in.Name)
+	if !service.ValidServiceName(name) {
+		return scope, service.Errorf(service.InvalidArgument, "%q is not a service name", name)
 	}
 	return scope, nil
 }
 
+// checkDirectory refuses a path that is no directory for a volume, and says
+// why. podman follows a link on the path at each mount, so one there would let
+// whoever can change it give a task any files of the host's user.
+func (r *Runner) checkDirectory(ctx context.Context, dir string) error {
+	refuse := func(format string, args ...any) error {
+		return service.Errorf(service.InvalidArgument, "%q is no directory for a volume: "+format, append([]any{dir}, args...)...)
+	}
+	rest, ok := strings.CutPrefix(dir, "/")
+	switch {
+	case !ok:
+		return refuse("it is not absolute")
+	case rest == "":
+		return refuse("it is the whole host")
+	case len(dir) > MaxWorkdir:
+		return refuse("it is longer than %d bytes", MaxWorkdir)
+	}
+	for e := range strings.SplitSeq(rest, "/") {
+		switch {
+		case e == "":
+			return refuse("it has a double or a trailing slash")
+		case e == "." || e == "..":
+			return refuse("it has the element %q", e)
+		case !ValidPart(e):
+			return refuse("the element %q has a character other than ASCII letters, digits, \".\", \"_\" and \"-\"", e)
+		}
+	}
+	types, err := r.typesOf(ctx, []string{dir})
+	if err != nil {
+		return service.Errorf(service.Internal, "podman did not answer whether %s is a directory", dir)
+	}
+	switch at := notDirectory(types, dir); {
+	case at == "":
+		return nil
+	case types[at] == "":
+		return refuse("%s is not there, or the user of the Runner does not reach it", at)
+	default:
+		return refuse("%s is a %s", at, types[at])
+	}
+}
+
+// typesOf asks podman, in its user namespace, for the type of / and of each
+// element of the absolute paths dirs, as stat gives it, with no link followed
+// at the end of a path. A path that is not there has none. / comes first, so
+// an empty answer is podman's, and an error.
+func (r *Runner) typesOf(ctx context.Context, dirs []string) (map[string]string, error) {
+	argv := []string{r.Podman, "unshare", "stat", "--format=%F %n", "--", "/"}
+	for _, dir := range dirs {
+		argv = append(argv, elements(dir)...)
+	}
+	unit := r.names.baseName() + "-directory-" + strings.ToLower(rand.Text()) + serviceSuffix
+	out, err := r.Manager.Ask(ctx, unit, argv)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, errors.New("podman gave no answer")
+	}
+	types := map[string]string{}
+	for line := range strings.Lines(string(out)) {
+		if kind, path, ok := strings.Cut(strings.TrimSuffix(line, "\n"), " /"); ok {
+			types["/"+path] = kind
+		}
+	}
+	return types, nil
+}
+
+// elements returns the path of each element of the absolute path dir, from
+// the root down to dir.
+func elements(dir string) []string {
+	var out []string
+	for i := 1; i < len(dir); i++ {
+		if dir[i] == '/' {
+			out = append(out, dir[:i])
+		}
+	}
+	return append(out, dir)
+}
+
+// notDirectory returns the first element of dir that is no directory by types,
+// an answer of typesOf, or "" when each is one.
+func notDirectory(types map[string]string, dir string) string {
+	for _, e := range elements(dir) {
+		if types[e] != "directory" {
+			return e
+		}
+	}
+	return ""
+}
+
 // makeScopeVolume makes a volume of the scope: one that the host offers in the
-// root's scope, one that the realm owns in a realm's.
-func (r *Runner) makeScopeVolume(ctx context.Context, in volumeNameInput) (struct{}, error) {
-	scope, err := volumeScope(ctx, in)
+// root's scope, one that the realm owns in a realm's. A directory of the host
+// passes in the root's scope alone. The Linker refuses it for a task too, and
+// this check does not rest on that one: a realm with a directory of its choice
+// reads and writes every file of the host's user.
+func (r *Runner) makeScopeVolume(ctx context.Context, in makeVolumeInput) (struct{}, error) {
+	scope, err := volumeScope(ctx, in.Name)
 	if err != nil {
 		return struct{}{}, err
 	}
 	if !scope.IsRoot() {
+		if in.Directory != nil {
+			return struct{}{}, service.Errorf(service.InvalidArgument, "only the host gives a volume a directory")
+		}
 		return struct{}{}, r.makeOwnedVolume(ctx, scope, in.Name)
 	}
 	offered, _, _, err := r.volumes(ctx)
@@ -227,7 +354,18 @@ func (r *Runner) makeScopeVolume(ctx context.Context, in volumeNameInput) (struc
 	// podman gives a fresh volume to the user of the first task that mounts
 	// it, so the create takes no owner option.
 	name := r.names.offeredVolume(in.Name)
-	argv := []string{r.Podman, "volume", "create", "--label=" + VolumeLabel + "=" + in.Name, name}
+	argv := []string{r.Podman, "volume", "create", "--label=" + VolumeLabel + "=" + in.Name}
+	if in.Directory != nil {
+		if err := r.checkDirectory(ctx, *in.Directory); err != nil {
+			return struct{}{}, err
+		}
+		// The files of a directory belong to whom the host says. Without
+		// --uid and --gid, podman gives an empty directory of the host to
+		// the user of the first task that mounts it, also read-only. With
+		// them it changes no owner, and not to root's either.
+		argv = append(argv, "--uid=0", "--gid=0", "--opt=type=none", "--opt=o=bind", "--opt=device="+*in.Directory)
+	}
+	argv = append(argv, name)
 	unit := r.names.baseName() + "-volume-" + strings.ToLower(rand.Text()) + serviceSuffix
 	if out, err := r.Manager.Ask(ctx, unit, argv); err != nil || string(out) != name+"\n" {
 		return struct{}{}, service.Errorf(service.Internal, "podman did not answer that it made the volume %s", name)
@@ -257,7 +395,7 @@ func (r *Runner) makeOwnedVolume(ctx context.Context, p service.RealmPath, name 
 // removeScopeVolume removes a volume of the scope, as makeScopeVolume names
 // it.
 func (r *Runner) removeScopeVolume(ctx context.Context, in volumeNameInput) (struct{}, error) {
-	scope, err := volumeScope(ctx, in)
+	scope, err := volumeScope(ctx, in.Name)
 	if err != nil {
 		return struct{}{}, err
 	}
@@ -351,7 +489,10 @@ func (r *Runner) removeVolume(ctx context.Context, name string) error {
 // the task would write into that. The check and the run are two steps, so a
 // volume that the operator removes between them is made empty all the same.
 // The message names the task's path for the volume, and not the host's name:
-// the task reads it.
+// the task reads it. So does a volume whose directory of the host is gone, or
+// has a link on its path: podman's own error at the mount would name the
+// directory, and podman would follow the link. One ask covers each such volume
+// of the task.
 func (r *Runner) volumeArgs(ctx context.Context, scope service.RealmPath, vols []Volume) (args, parts []string, dirs map[string]string, err error) {
 	if len(vols) == 0 {
 		return nil, nil, nil, nil
@@ -368,8 +509,9 @@ func (r *Runner) volumeArgs(ctx context.Context, scope service.RealmPath, vols [
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	dirs = map[string]string{}
-	for _, v := range vols {
+	podmanNames := make([]string, len(vols))
+	var gave []string
+	for i, v := range vols {
 		// podman's own rule on a volume's name leaves no colon and no
 		// comma, so the name cannot add an option to the mount.
 		name, ok := offered[v.Name]
@@ -382,12 +524,31 @@ func (r *Runner) volumeArgs(ctx context.Context, scope service.RealmPath, vols [
 		if !ok {
 			return nil, nil, nil, service.Errorf(service.Unavailable, "the host has no volume for %s", v.Path)
 		}
+		podmanNames[i] = name
+		if d := hostDirs[name]; d.given {
+			gave = append(gave, d.path)
+		}
+	}
+	if len(gave) > 0 {
+		types, err := r.typesOf(ctx, gave)
+		if err != nil {
+			return nil, nil, nil, service.Errorf(service.Internal, "podman did not answer whether the directories of the task's volumes are there")
+		}
+		for i, v := range vols {
+			if d := hostDirs[podmanNames[i]]; d.given && notDirectory(types, d.path) != "" {
+				return nil, nil, nil, service.Errorf(service.Unavailable, "the host's directory of the volume at %s is not there", v.Path)
+			}
+		}
+	}
+	dirs = map[string]string{}
+	for i, v := range vols {
+		name := podmanNames[i]
+		dir := hostDirs[name].path
 		if v.Part == "" {
 			args = append(args, "--volume="+name+":"+v.Path+":"+cmp.Or(v.Mode, "rw")+",nocopy")
-			dirs[v.Path] = hostDirs[name]
+			dirs[v.Path] = dir
 			continue
 		}
-		dir := hostDirs[name]
 		if !filepath.IsAbs(dir) {
 			return nil, nil, nil, service.Errorf(service.Internal, "podman did not say where the files of the volume at %s are", v.Path)
 		}

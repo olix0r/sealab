@@ -53,8 +53,11 @@ type fakeManager struct {
 	stopErr error
 	// dirs holds the host's paths that are directories. Ask answers
 	// podman unshare stat with a line for each of its paths that is in
-	// dirs, as stat prints the type of each file that it finds.
-	dirs map[string]bool
+	// dirs, as stat prints the type of each file that it finds. links holds
+	// the paths that are links, and a stat that asks for the path too gives
+	// it after the type.
+	dirs  map[string]bool
+	links map[string]bool
 	// answer, when set, answers every Ask in place of the rules above.
 	answer func(argv []string) ([]byte, error)
 	// loggers holds what StartLogger was given, by the logger's name, with a
@@ -84,7 +87,7 @@ func newFake() *fakeManager {
 	return &fakeManager{
 		units: map[string]Unit{}, slices: map[string]Slice{},
 		started: map[string]Command{}, sliceOf: map[string]string{},
-		volumes: map[string]bool{}, dirs: map[string]bool{}, loggers: map[string]loggerCall{}, stderrs: map[string]*os.File{},
+		volumes: map[string]bool{}, dirs: map[string]bool{}, links: map[string]bool{}, loggers: map[string]loggerCall{}, stderrs: map[string]*os.File{},
 	}
 }
 
@@ -165,8 +168,15 @@ func (f *fakeManager) Ask(_ context.Context, _ string, argv []string) ([]byte, e
 	if argv[1] == "unshare" {
 		var out strings.Builder
 		for _, p := range argv[slices.Index(argv, "--")+1:] {
-			if f.dirs[p] {
-				out.WriteString("directory\n")
+			path := ""
+			if slices.Contains(argv, "--format=%F %n") {
+				path = " " + p
+			}
+			switch {
+			case f.dirs[p]:
+				out.WriteString("directory" + path + "\n")
+			case f.links[p]:
+				out.WriteString("symbolic link" + path + "\n")
 			}
 		}
 		return []byte(out.String()), nil
