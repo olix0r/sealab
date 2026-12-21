@@ -126,8 +126,18 @@ func (k wordKind) lend(root, in map[string]string) (map[string]string, error) {
 			out[word] = rootToken + from
 			continue
 		}
+		code := service.InvalidArgument
 		if validNamePart(from) {
-			return nil, service.Errorf(service.NotFound, "the root holds no %s %s: on the host, run `sealab realm bind --%s %s=SOURCE` first", k.one, from, k.one, from)
+			code = service.NotFound
+		}
+		// No command is needed first when a word leads to the source already.
+		for _, held := range slices.Sorted(maps.Keys(root)) {
+			if root[held] == from {
+				return nil, service.Errorf(code, "%.256q is not a word of the root, and a realm directly below the root takes %s by such a word: the root holds it under the word %s, so give the source %s", from, k.a, held, held)
+			}
+		}
+		if code == service.NotFound {
+			return nil, service.Errorf(code, "the root holds no %s %s: on the host, run `sealab realm bind --%s %s=SOURCE` first", k.one, from, k.one, from)
 		}
 		// The command must not change a word that the root holds.
 		give, source := word, "SOURCE"
@@ -137,7 +147,7 @@ func (k wordKind) lend(root, in map[string]string) (map[string]string, error) {
 		if k.valid(from) {
 			source = from
 		}
-		return nil, service.Errorf(service.InvalidArgument, "%.256q is not a word of the root, and a realm directly below the root takes %s by such a word: on the host, run `sealab realm bind --%s %s=%s` first, and then give the source %s", from, k.a, k.one, give, source, give)
+		return nil, service.Errorf(code, "%.256q is not a word of the root, and a realm directly below the root takes %s by such a word: on the host, run `sealab realm bind --%s %s=%s` first, and then give the source %s", from, k.a, k.one, give, source, give)
 	}
 	return out, nil
 }

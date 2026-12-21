@@ -143,6 +143,7 @@ func TestTheHelpsAndTheGuideSayWhatTheRootHolds(t *testing.T) {
 		{"realm bind", realmBindHelp, "So is one that leads a word to the same thing of the host."},
 		{"realm bind", realmBindHelp, "sealab realm bind --image base=localhost/sealab-base:dev"},
 		{"realm bind", realmBindHelp, "For the root, SOURCE is the full name of an image"},
+		{"realm bind", realmBindHelp, "In a task it takes only --bind and --exact, and --exact takes only such names away."},
 		{"realm bind", realmBindHelp, "So --exact with only --bind takes each word too, and is refused while a realm holds one."},
 		{"realm show", realmShowHelp, "On the host: the root, with its words and their sources, its names and the volumes that the host offers."},
 		{"the realm topic", realm, "A top-level realm takes the root's: on the host, `sealab realm bind --image WORD=FULL_NAME` gives one."},

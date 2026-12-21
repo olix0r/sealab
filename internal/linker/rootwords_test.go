@@ -123,6 +123,38 @@ func TestARealmBelowTheRootIsRefusedASourceOfTheHost(t *testing.T) {
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Show", `{"realm":"x"}`), http.StatusNotFound, service.NotFound)
 }
 
+// The refusal of a source of the host names the word of the root that leads to it
+// already, whatever word the realm gives, and no command. For a source that no
+// word leads to, under a word that the root holds with another source, the
+// command does not change that word.
+func TestTheRefusalOfASourceReadsTheWordsOfTheRoot(t *testing.T) {
+	l, _ := newBareLinker(t, newFakeRunner(), nil)
+	root := rootCaller(l)
+	giveRoot(t, root, rootWords)
+	giveRoot(t, root, `"networks":{"plain":"pasta"}`)
+	callOK(t, root, realmSvc+"/New", `{"name":"top"}`)
+	for _, c := range []struct {
+		members, want string
+		status        int
+	}{
+		{`"images":{"img":"localhost/img"}`, `"localhost/img" is not a word of the root, and a realm directly below the root takes an image by such a word: the root holds it under the word img, so give the source img`, http.StatusBadRequest},
+		{`"images":{"other":"localhost/img"}`, "the root holds it under the word img, so give the source img", http.StatusBadRequest},
+		{`"networks":{"inet":"` + inet + `"}`, "the root holds it under the word inet, so give the source inet", http.StatusBadRequest},
+		{`"networks":{"inet":"pasta"}`, "the root holds it under the word plain, so give the source plain", http.StatusNotFound},
+		{`"devices":{"gpu":"` + gpu + `"}`, "the root holds it under the word gpu, so give the source gpu", http.StatusBadRequest},
+		{`"images":{"img":"localhost/new"}`, "on the host, run `sealab realm bind --image WORD=localhost/new` first, and then give the source WORD", http.StatusBadRequest},
+	} {
+		for _, a := range []answer{
+			mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x",`+c.members+`}`),
+			mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"top",`+c.members+`}`),
+		} {
+			if m := messageOf(a); a.status != c.status || !strings.HasSuffix(m, c.want) {
+				t.Errorf("%s: answer %d %q, want %d and %q", c.members, a.status, m, c.status, c.want)
+			}
+		}
+	}
+}
+
 // A Bind of the root checks each source as a source of the host, and takes the
 // whole call or nothing of it, the names with the words.
 func TestABindOfTheRootIsTakenWholeOrNotAtAll(t *testing.T) {
@@ -473,8 +505,8 @@ func TestADaemonTakesTheNewSourceOfAWordOfTheRoot(t *testing.T) {
 	}
 }
 
-// The descriptions of New and Bind say what the host gives the root, and what a
-// realm directly below the root takes.
+// The descriptions of New, Show and Bind say what the host gives the root, what
+// it reads of it, and what a realm directly below the root takes.
 func TestTheRealmServiceDescribesTheWordsOfTheRoot(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	var d struct {
@@ -500,6 +532,7 @@ func TestTheRealmServiceDescribesTheWordsOfTheRoot(t *testing.T) {
 		"New images":    "the root, which holds the words that a Bind with no realm gives it",
 		"New networks":  "A source is a word held by the immediate parent, as for images.",
 		"New devices":   "A source is a word held by the immediate parent, as for images.",
+		"Show":          "On the host without realm, it shows the root: its images, its networks and its devices with their sources, its services, and the volumes that the host offers.",
 		"Bind realm":    "on the host images, networks and devices too",
 		"Bind images":   "the images of the root, each with its full name",
 		"Bind networks": "the name of a podman network of the host",

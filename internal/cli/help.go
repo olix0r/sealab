@@ -202,7 +202,8 @@ images, networks and devices is taken at any time. So is one that leads a word
 to the same thing of the host. Any other is refused while a task runs, or a
 daemon is not stopped, in the realm or below it, or when a realm below loses
 what it holds. With no NAME, the command adds a name to the task's realm, or to
-the root on the host: SOURCE is REALM/NAME2, which a daemon of REALM serves.
+the root on the host: SOURCE is REALM/NAME2, which a daemon of REALM serves. In
+a task it takes only --bind and --exact, and --exact takes only such names away.
 
 On the host, it also gives the root words, each with a SOURCE of the host. A
 change of a word waits for the tasks that hold it. With --exact, each name and

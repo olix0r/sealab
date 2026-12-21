@@ -256,7 +256,7 @@ The host gives them in the members `images`, `networks` and `devices` of a `Bind
 
 - The rules of a word and the bound of 16 words of a kind hold for the root.
 - `New` and `Bind` of a realm directly below the root refuse with `invalid_argument` a source that is no word, such as a full image name, and with `not_found` a word that the root does not hold.
-  The message gives the command that the operator runs on the host first.
+  The message gives the command that the operator runs on the host first, or the word of the root that leads to the source already.
 - A word of the root is added at any time.
 - A `Bind` that gives a word another source changes what each realm that holds the word has, at any depth, and each task that starts after it has the new source.
   It is refused with `invalid_argument` when a task runs or starts, or a daemon is not stopped, in a realm that holds what the word leads to through this word.

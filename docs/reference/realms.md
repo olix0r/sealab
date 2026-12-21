@@ -81,7 +81,7 @@ A name that the root binds has the source `REALM/NAME`, and a name of the host i
 
 - The sources are those of "A realm's images", "A realm's networks" and "A realm's devices".
 - The root holds at most 16 words of each kind.
-- A realm directly below the root takes no source of the host: `realm new team --image work=localhost/sealab-work:dev` is refused, and the message gives the command that the operator runs first.
+- A realm directly below the root takes no source of the host: `realm new team --image work=localhost/sealab-work:dev` is refused, and the message gives the command that the operator runs first, or the word of the root that leads to the source already.
 - A word is added at any time.
 - A word gets a new source with the same command, and each realm that holds the word has the new source.
   The command is refused while a task runs, or a daemon is not stopped, in a realm at any depth that holds what the word leads to through it, and the message names one.

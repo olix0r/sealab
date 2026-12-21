@@ -178,11 +178,10 @@ func (l *Linker) liveCountLocked() int {
 }
 
 // liveTasksLocked returns each task at or below top, a realm, a daemon or nil
-// for the root, that
-// the Runner may hold as running: one that is starting, one that has not
-// ended, one whose stop has not landed, and one whose removal has not landed.
-// The tasks nearest to top come first, and then those with the least id. The
-// caller holds l.mu.
+// for the root, that the Runner may hold as running: one that is starting, one
+// that has not ended, one whose stop has not landed, and one whose removal has
+// not landed. The tasks nearest to top come first, and then those with the least
+// id. The caller holds l.mu.
 func (l *Linker) liveTasksLocked(top *child) []*child {
 	set := map[*child]bool{}
 	for _, c := range l.realms {
