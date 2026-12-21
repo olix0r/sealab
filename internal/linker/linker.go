@@ -762,10 +762,11 @@ func reservedName(name string) bool { return strings.HasPrefix(strings.ToLower(n
 type realmTable struct {
 	l   *Linker
 	own http.Handler
-	// caller is the id of the realm that the calls through the table are
-	// from, or "" for the root and a task below the root. It counts a
-	// call into a served name; see serverCall.
-	caller string
+	// from is the realm that the calls through the table are from, or nil for
+	// the root and a task below the root. It counts a call into a served
+	// name; see serverCall. The bound walks its parent pointers, which stay
+	// when the realm leaves l.realms.
+	from *child
 	// root is true for the root's own table. The root holds names of the
 	// host, and a token is never its source: lookup resolves none there.
 	root bool
@@ -795,7 +796,7 @@ func (t *realmTable) lookup(name string) http.Handler {
 		if t.root {
 			return nil
 		}
-		return t.l.serverCall(name, t.caller)
+		return t.l.serverCall(name, t.from)
 	case systemName(name), name == VolumeService:
 		return t.own
 	case !host.ValidName(name):
@@ -1086,6 +1087,12 @@ func (l *Linker) hold(c *child, run runner.Task) {
 	if l.realms[c.id] == c {
 		delete(l.realms, c.id)
 	}
+	if c.isDaemon() && c.parent.isRealm() && len(rec.Serve) > 0 {
+		// A daemon that is held keeps its names in its realm, as after a
+		// restore.
+		c.parent.heldServe = append(c.parent.heldServe, rec.Serve...)
+		l.refreshHeldLocked(c.parent)
+	}
 	// A child below c whose own New or Run has not returned finds c closing
 	// when it lands, and removes itself.
 	var tops []*child
@@ -1139,7 +1146,7 @@ func (l *Linker) realmOf(self *child, name string, path service.RealmPath, held 
 	t := &realmTable{l: l, root: self == nil}
 	if self != nil {
 		if r := self.inRealm(); r != nil {
-			t.caller = r.id
+			t.from = r
 		}
 	}
 	realm, err := newRealmHeld(name, path, t, held, self == nil, l.log)

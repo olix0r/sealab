@@ -77,7 +77,7 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 		if err := l.bindOwn(caller, in); err != nil {
 			return realmOutput{}, err
 		}
-		return l.showRealm(ctx, caller, callerRealm, "", false)
+		return l.showOwn(ctx, caller, callerRealm, true)
 	}
 	if len(in.Bind) == 0 && len(in.Images) == 0 && len(in.Volumes) == 0 && len(in.Env) == 0 && in.Workdir == "" &&
 		in.MemoryMax == 0 && in.ProcessesMax == 0 && in.CPUMax == 0 && !in.Exact {
@@ -217,14 +217,16 @@ func (l *Linker) bindOwn(caller *child, in bindInput) error {
 	if x.closing {
 		return errClosed
 	}
-	served := l.servedIn(x)
+	// The refusals and the count read the daemons that are starting too; the
+	// held set reads only those that serve.
+	served, starting := l.servedIn(x), l.servedWith(x, true)
 	own := maps.Clone(x.rec.Own)
 	if own == nil {
 		own = map[string]string{}
 	}
 	for _, name := range in.Bind.names() {
 		_, bound := x.rec.Services[name]
-		if _, inward := own[name]; bound || inward || slices.Contains(served, name) {
+		if _, inward := own[name]; bound || inward || slices.Contains(starting, name) {
 			return service.Errorf(service.AlreadyExists, "the realm holds the name %s", name)
 		}
 	}
@@ -246,7 +248,7 @@ func (l *Linker) bindOwn(caller *child, in bindInput) error {
 	}
 	rec := x.rec
 	rec.Own = own
-	if err := rec.Services.checkCount(ownedCount(own, served)); err != nil {
+	if err := rec.Services.checkCount(ownedCount(own, starting)); err != nil {
 		return err
 	}
 	bound, err := realmHeldNames(x.id, rec, served, heldOf(x.parent))
@@ -292,11 +294,13 @@ func (l *Linker) commitBind(x *child, ch change) error {
 // a refusal. The checks are those of newRealm, on the record that results.
 func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, error) {
 	rec := x.rec
-	served := l.servedIn(x)
+	// The refusals and the count read the daemons that are starting too; the
+	// held set reads only those that serve.
+	served, starting := l.servedIn(x), l.servedWith(x, true)
 	// A name of the realm that its maker did not bind is not the maker's to
 	// bind, with exact or without.
 	for name := range in.Bind {
-		if _, own := x.rec.Own[name]; own || slices.Contains(served, name) {
+		if _, own := x.rec.Own[name]; own || slices.Contains(starting, name) {
 			return change{}, service.Errorf(service.AlreadyExists, "the realm holds the name %s, which is not a name that its maker binds", name)
 		}
 	}
@@ -352,7 +356,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 			rec.CPUMax = in.CPUMax
 		}
 	}
-	err := rec.Services.checkCount(ownedCount(rec.Own, served))
+	err := rec.Services.checkCount(ownedCount(rec.Own, starting))
 	if err == nil {
 		err = checkEnv(rec.Env)
 	}
@@ -459,13 +463,31 @@ func subsetOf[M ~map[string]string](a, b M) bool {
 }
 
 // servedIn returns the names that the daemons of the realm x serve, sorted:
-// those of each daemon that is in l.realms or starting, and those of each
-// daemon that a restore held. The caller holds l.mu.
+// those of each daemon that is in l.realms, and those of each daemon that a
+// restore held. A daemon that is starting serves nothing yet: a start that
+// fails must leave no name in a held set, so each held set reads this. The
+// caller holds l.mu.
 func (l *Linker) servedIn(x *child) []string {
+	return l.servedWith(x, false)
+}
+
+// servedWith is servedIn, and with starting it counts each daemon of x that is
+// starting too. A refusal, a count, and the choice of a name to keep read that:
+// a Bind must not give a second holder a name that a daemon in its start
+// serves, and an exact Bind must not drop a name that the start gives back. The
+// caller holds l.mu.
+func (l *Linker) servedWith(x *child, starting bool) []string {
 	daemons := []record{{IsDaemon: true, Serve: x.heldServe}}
-	for _, d := range l.allLocked() {
+	for _, d := range l.realms {
 		if d.isDaemon() && d.parent == x && !d.closing {
 			daemons = append(daemons, d.rec)
+		}
+	}
+	if starting {
+		for d := range l.launching {
+			if d.isDaemon() && d.parent == x && !d.closing {
+				daemons = append(daemons, d.rec)
+			}
 		}
 	}
 	return serveNames(daemons)
@@ -486,8 +508,9 @@ func (l *Linker) heldBelow(x *child, name string) bool {
 }
 
 // keptOwn returns the inward names of x that an exact Bind keeps: a name whose
-// target a daemon of the realm below serves now, a name with the empty target
-// that a daemon of x serves, and a name that a realm directly below x holds.
+// target a daemon of the realm below serves or is starting to serve, a name
+// with the empty target that a daemon of x serves or is starting to serve, and
+// a name that a realm directly below x holds.
 // The caller holds l.mu.
 func (l *Linker) keptOwn(x *child) map[string]string {
 	var kept map[string]string
@@ -495,10 +518,10 @@ func (l *Linker) keptOwn(x *child) map[string]string {
 		parts, _ := splitTarget(target)
 		keep := l.heldBelow(x, name)
 		if target == "" {
-			keep = keep || slices.Contains(l.servedIn(x), name)
+			keep = keep || slices.Contains(l.servedWith(x, true), name)
 		}
 		for _, d := range l.allLocked() {
-			keep = keep || target != "" && d.isRealm() && d.parent == x && !d.closing && d.part == parts[0] && slices.Contains(l.servedIn(d), parts[1])
+			keep = keep || target != "" && d.isRealm() && d.parent == x && !d.closing && d.part == parts[0] && slices.Contains(l.servedWith(d, true), parts[1])
 		}
 		if keep {
 			if kept == nil {

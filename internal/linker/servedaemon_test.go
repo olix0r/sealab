@@ -1,17 +1,23 @@
 package linker
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"sealab/internal/runner"
+	"sealab/internal/service"
 )
 
 // serveBody is the body of NewDaemon for a daemon in the realm a that serves
@@ -499,4 +505,244 @@ func TestRemoveDaemonKeepsANameThatAHeldRealmBelowHolds(t *testing.T) {
 	if v, ok := own["inbox"]; !ok || v != "" {
 		t.Errorf("the record of a holds the inward names %v, want inbox with the empty target", own)
 	}
+}
+
+// A realm below that binds a name while a serving daemon is in the Runner's
+// Make binds a name that nothing serves, when the Make fails. The realm holds no
+// name of a daemon that is starting.
+func TestServingDaemonThatFailsToStartLeavesNoNameInItsRealm(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	entered, release := make(chan struct{}), make(chan struct{})
+	f.fr.mu.Lock()
+	f.fr.onMake = func(in runner.MakeInput) {
+		if in.Label != nil && *in.Label == "ghost" {
+			close(entered)
+			<-release
+		}
+	}
+	f.fr.mu.Unlock()
+	made := make(chan answer, 1)
+	go func() { made <- mustCall(t, root, "POST", taskSvc+"/NewDaemon", serveBody("ghost", "foo")) }()
+	<-entered
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":{"zz":"test.B"}}`)
+	f.fr.mu.Lock()
+	f.fr.makeErr = service.Errorf(service.InvalidArgument, "the fake refuses")
+	f.fr.mu.Unlock()
+	close(release)
+	wantCodeOf(t, <-made, http.StatusBadRequest, "invalid_argument")
+	f.fr.mu.Lock()
+	f.fr.makeErr = nil
+	f.fr.mu.Unlock()
+	if a := mustCall(t, root, "POST", realmSvc+"/New", `{"name":"a/sub","bind":["foo"]}`); a.status == http.StatusOK {
+		f.restores(t, "a/sub", "New of a/sub with foo answered 200 after the daemon that serves foo failed to be made")
+	}
+}
+
+// A New below a realm that binds a name of a daemon that RemoveDaemon closes
+// makes a realm that a restart holds. The held set of the realm changes in the
+// step that closes the daemon.
+func TestNewBelowARealmDuringRemoveDaemonBindsNoNameThatGoes(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	d := callOK(t, root, taskSvc+"/NewDaemon", serveBody("srv2", "foo"))["id"].(string)
+	hs := f.restartHooked(t, nil, nil)
+	root = rootCaller(f.l)
+	var made answer
+	hs.at("daemon removed", d, func() {
+		made = mustCall(t, root, "POST", realmSvc+"/New", `{"name":"a/sub","bind":["foo"]}`)
+	})
+	callOK(t, root, taskSvc+"/RemoveDaemon", `{"daemon":"srv2","realm":"a"}`)
+	if made.status == 0 {
+		t.Fatal("the hook did not run")
+	}
+	if made.status == http.StatusOK {
+		f.restores(t, "a/sub", "New of a/sub with foo answered 200 during RemoveDaemon of the daemon that served foo, and no realm below held it before")
+	}
+}
+
+// A daemon that reconcile holds keeps the names that it serves in its realm: a
+// Bind of one of them in the realm is refused, or the realm restores.
+func TestReconcileThatHoldsAServingDaemonKeepsItsNames(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	d := callOK(t, root, taskSvc+"/NewDaemon", serveBody("srv2", "foo"))["id"].(string)
+	f.fr.set(d, runAnswer{run: runner.Task{ID: d, Parent: "zzzzzzzz", State: runner.StateOpen}})
+	if err := f.l.reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if ds := callOK(t, root, taskSvc+"/ListDaemons", `{"realm":"a"}`)["daemons"].([]any); len(ds) != 1 {
+		t.Fatalf("after the reconcile the daemons are %v, want only srv in a/b", ds)
+	}
+	if a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"foo":"test.B"}}`); a.status == http.StatusOK {
+		f.restores(t, "a", "Bind of foo in a answered 200 after reconcile held the daemon that serves foo")
+	}
+}
+
+// A serving daemon that reconcile retires keeps, as RemoveDaemon does, the name
+// that a realm below holds, and the realm below restores.
+func TestReconcileThatRetiresAServingDaemonKeepsANameThatARealmBelowHolds(t *testing.T) {
+	f := newServeFixture(t)
+	_, d, _ := serveBelow(t, f)
+	f.fr.set(d, runAnswer{run: runner.Task{ID: d, Parent: f.a, State: runner.StateRunning}})
+	if err := f.l.reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		f.l.mu.Lock()
+		defer f.l.mu.Unlock()
+		return f.l.realms[d] == nil
+	})
+	f.restores(t, "a/c", "reconcile retired the daemon that serves inbox, which a/c holds")
+}
+
+// A RemoveDaemon that cannot write the intent of the daemon answers internal
+// and changes nothing, the record of the realm too.
+func TestRemoveDaemonThatFailsChangesNoRecordOfTheRealm(t *testing.T) {
+	f := newServeFixture(t)
+	_, d, _ := serveBelow(t, f)
+	var on atomic.Bool
+	f.restartHooked(t, nil, func(c *Config) {
+		c.storeFault = func(op, id string) error {
+			if on.Load() && op == "write" && id == d {
+				return errors.New("no space left on device")
+			}
+			return nil
+		}
+	})
+	root := rootCaller(f.l)
+	before := readRecordMap(t, f.l, f.a)["own"]
+	on.Store(true)
+	wantCodeOf(t, mustCall(t, root, "POST", taskSvc+"/RemoveDaemon", `{"daemon":"srv2","realm":"a"}`), http.StatusInternalServerError, "internal")
+	if after := readRecordMap(t, f.l, f.a)["own"]; !reflect.DeepEqual(before, after) {
+		t.Errorf("RemoveDaemon answered internal, and the inward names in the record of a went from %v to %v", before, after)
+	}
+}
+
+// The directory serve is emptied after a task of the daemon ends, a Remove of
+// the task takes the end, and a StopDaemon comes before the removal lands.
+func TestServeDirectoryIsEmptiedAfterAnEndThatARemoveTakes(t *testing.T) {
+	dt := newDaemonTest(t)
+	id := dt.make("srv", `,"serve":["inbox"]`)
+	ids := dt.starts(1)
+	dir := filepath.Join(dt.dir, id, "serve")
+	if err := os.WriteFile(filepath.Join(dir, "inbox.sock"), nil, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	endRun(dt.fr, ids[0], runner.StateExited, nil)
+	inStop, goOn := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	dt.fr.mu.Lock()
+	dt.fr.beforeStop = func(sid string) {
+		if sid == ids[0] {
+			once.Do(func() { close(inStop); <-goOn })
+		}
+	}
+	dt.fr.mu.Unlock()
+	removed := make(chan answer, 1)
+	go func() { removed <- mustCall(t, dt.root, "POST", taskSvc+"/Remove", `{"task":"`+ids[0]+`"}`) }()
+	<-inStop
+	dt.call("StopDaemon", "srv")
+	close(goOn)
+	if a := <-removed; a.status != http.StatusOK {
+		t.Fatalf("Remove answers %d %s", a.status, a.body)
+	}
+	dt.settle("srv")
+	if got := entriesOf(t, dir); len(got) != 0 {
+		t.Errorf("after the end of the task and its removal the directory serve holds %v; the daemon is %v", got, dt.show("srv")["state"])
+	}
+}
+
+// A start that fails with an error after which the task may have run counts as
+// a run that failed, and the directory serve is emptied after it.
+func TestServeDirectoryIsEmptiedAfterAStartThatMayHaveStarted(t *testing.T) {
+	dt := newDaemonTest(t)
+	var once sync.Once
+	dt.fr.mu.Lock()
+	dt.fr.onStart = func(in runner.StartInput) error {
+		var err error
+		once.Do(func() {
+			dirs, _ := filepath.Glob(filepath.Join(dt.dir, "*", "serve"))
+			for _, d := range dirs {
+				if info, e := os.Lstat(d); e == nil && info.Mode().Perm() == 0o777 {
+					os.WriteFile(filepath.Join(d, "inbox.sock"), nil, 0o666)
+				}
+			}
+			err = service.Errorf(service.Unavailable, "the Runner did not answer in time")
+		})
+		return err
+	}
+	dt.fr.mu.Unlock()
+	id := dt.make("srv", `,"serve":["inbox"]`)
+	dt.clk.waitWaits(t, 1)
+	if got := dt.show("srv"); got["last_state"] != runner.StateFailed {
+		t.Fatalf("the daemon is %v, want the start failed", got)
+	}
+	if got := entriesOf(t, filepath.Join(dt.dir, id, "serve")); len(got) != 0 {
+		t.Errorf("after the start that failed the directory serve holds %v while the daemon waits", got)
+	}
+}
+
+// A directory of mode 0000 that a task leaves in serve stops neither the next
+// start of the daemon nor the removal of its directory.
+func TestDirectoryOfModeZeroInServeWedgesNoDaemon(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes what a plain user cannot")
+	}
+	dt := newDaemonTest(t)
+	id := dt.make("srv", `,"serve":["inbox"]`)
+	ids := dt.starts(1)
+	locked := filepath.Join(dt.dir, id, "serve", "locked")
+	if err := os.Mkdir(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(locked, "f"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o700) })
+	dt.end(ids[0], runner.StateExited, nil)
+	dt.clk.waitWaits(t, 1)
+	dt.clk.advance(time.Second)
+	waitFor(t, func() bool { return len(dt.fr.started()) == 2 })
+	dt.call("RemoveDaemon", "srv")
+	if _, err := os.Lstat(filepath.Join(dt.dir, id)); err == nil {
+		t.Errorf("after RemoveDaemon the directory of the daemon is still there")
+	}
+}
+
+// holdMake blocks the Runner's Make of the daemon with the label until the
+// function that it returns runs, and returns the channel that closes when the
+// Make is in.
+func (f *serveFixture) holdMake(label string) (entered <-chan struct{}, release func()) {
+	in, out := make(chan struct{}), make(chan struct{})
+	f.fr.mu.Lock()
+	f.fr.onMake = func(m runner.MakeInput) {
+		if m.Label != nil && *m.Label == label {
+			close(in)
+			<-out
+		}
+	}
+	f.fr.mu.Unlock()
+	return in, func() { close(out) }
+}
+
+// A Bind of a name that a daemon in its start serves is refused, as when the
+// daemon serves it. The realm holds the name once, and a restart restores it.
+func TestBindOfANameThatADaemonInItsStartServesIsRefused(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	entered, release := f.holdMake("ghost")
+	made := make(chan answer, 1)
+	go func() { made <- mustCall(t, root, "POST", taskSvc+"/NewDaemon", serveBody("ghost", "foo")) }()
+	<-entered
+	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"foo":"test.B"}}`)
+	release()
+	if got := <-made; got.status != http.StatusOK {
+		t.Fatalf("NewDaemon answers %d %s", got.status, got.body)
+	}
+	wantCodeOf(t, a, http.StatusConflict, "already_exists")
+	f.restores(t, "a", "after Bind of foo, which a daemon in its start serves")
 }

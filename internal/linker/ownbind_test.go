@@ -1,9 +1,12 @@
 package linker
 
 import (
+	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // ownFixture has the realm a, which holds sealab.realm, the realm a/b below it,
@@ -237,4 +240,57 @@ func TestAnInwardNameSurvivesTheRemovalOfWhatItLeadsTo(t *testing.T) {
 	f.seenCalls = len(f.fr.callLog())
 	f.bind(t, d, "inbox", answersOK)
 	wantOK(t, inA, http.StatusOK)
+}
+
+// A Bind with no realm that is recorded answers with no error, also when no
+// place for descriptions is free: the answer lacks the protocols.
+func TestInwardBindThatIsRecordedAnswersWithNoError(t *testing.T) {
+	f := newOwnFixture(t)
+	release := make(chan struct{})
+	entered := make(chan struct{}, 2*maxDescribing)
+	f.l.host.(*fakeHost).put("test.B", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			entered <- struct{}{}
+			<-release
+		}
+		io.WriteString(w, `{}`)
+	}))
+	// No start of a daemon's task makes a Realm after this: each runs.
+	f.daemonLive(t, f.daemon)
+	f.daemonLive(t, f.daemon2)
+	f.l.describeTimeout = 100 * time.Millisecond
+	task := f.inA(t)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer close(release)
+	for range maxDescribing {
+		wg.Go(func() { task("GET", "/test.B", "") })
+	}
+	for range maxDescribing {
+		<-entered
+	}
+	a := bindOwn(t, task, `{"bind":{"bot":"b/inbox"}}`)
+	if got := ownOf(t, f); got["bot"] == "b/inbox" && a.status != http.StatusOK {
+		t.Fatalf("the record of a holds bot=b/inbox, and Bind answered %d %s", a.status, a.body)
+	}
+}
+
+// An inward Bind of a name that a daemon in its start serves is refused, as when
+// the daemon serves it. The realm holds the name once, and a restart restores
+// it.
+func TestInwardBindOfANameThatADaemonInItsStartServesIsRefused(t *testing.T) {
+	f := newOwnFixture(t)
+	root := rootCaller(f.l)
+	task := f.inA(t)
+	entered, release := f.holdMake("ghost")
+	made := make(chan answer, 1)
+	go func() { made <- mustCall(t, root, "POST", taskSvc+"/NewDaemon", serveBody("ghost", "bot")) }()
+	<-entered
+	a := bindOwn(t, task, `{"bind":{"bot":"b/inbox"}}`)
+	release()
+	if got := <-made; got.status != http.StatusOK {
+		t.Fatalf("NewDaemon answers %d %s", got.status, got.body)
+	}
+	wantCodeOf(t, a, http.StatusConflict, "already_exists")
+	f.restores(t, "a", "after an inward Bind of bot, which a daemon in its start serves")
 }

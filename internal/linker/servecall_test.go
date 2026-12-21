@@ -542,3 +542,61 @@ func TestTheRealmsBelowOneRealmShareItsThirtyTwoCalls(t *testing.T) {
 	close(release)
 	wg.Wait()
 }
+
+// The tasks of a/b/c/y hold the 32 calls into inbox that the realms below a/b/c
+// share. A task of a/b/c/x, which is being removed, opens no 33rd.
+func TestCallerThatIsBeingRemovedSharesTheBoundOfCalls(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	c := newNamed(t, root, `{"name":"a/b/c"}`)
+	hs := f.restartHooked(t, map[string]map[string]any{
+		f.daemon: {"serve": []string{"inbox"}},
+		c:        {"services": map[string]string{"inbox": "inbox"}},
+	}, nil)
+	root = rootCaller(f.l)
+	x := newNamed(t, root, `{"name":"a/b/c/x","bind":["inbox"]}`)
+	newNamed(t, root, `{"name":"a/b/c/y","bind":["inbox"]}`)
+	release := make(chan struct{})
+	arrived := make(chan struct{}, 2*maxServeCallsFrom)
+	f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			arrived <- struct{}{}
+			<-release
+		}
+		io.WriteString(w, `{}`)
+	}))
+	inY := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a/b/c/y","image":"img"}`)))
+	inX := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a/b/c/x","image":"img"}`)))
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer close(release)
+	for range maxServeCallsFrom {
+		wg.Go(func() { inY("POST", "/inbox/Call", `{}`) })
+	}
+	for range maxServeCallsFrom {
+		<-arrived
+	}
+	wantCodeOf(t, mustCall(t, inY, "POST", "/inbox/Call", `{}`), http.StatusServiceUnavailable, "unavailable")
+	wantCodeOf(t, mustCall(t, inX, "POST", "/inbox/Call", `{}`), http.StatusServiceUnavailable, "unavailable")
+	var admitted bool
+	var refused answer
+	hs.at("realm removed", x, func() {
+		got := make(chan answer, 1)
+		wg.Go(func() {
+			a, _ := inX("POST", "/inbox/Call", `{}`)
+			got <- a
+		})
+		select {
+		case <-arrived:
+			admitted = true
+		case refused = <-got:
+		case <-time.After(10 * time.Second):
+		}
+	})
+	callOK(t, root, realmSvc+"/Remove", `{"realm":"a/b/c/x"}`)
+	if admitted {
+		t.Errorf("a task of a/b/c/x opened a call into inbox above the 32 of a/b/c while a/b/c/x was being removed")
+	} else if refused.status != http.StatusServiceUnavailable {
+		t.Errorf("the call from a/b/c/x answered %d %s", refused.status, refused.body)
+	}
+}

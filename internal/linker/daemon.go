@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"sealab/internal/cron"
 	"sealab/internal/runner"
 	"sealab/internal/service"
@@ -349,6 +351,10 @@ func (l *Linker) startDaemonTask(d *child) {
 	l.log.Warn("a daemon did not start its task; the Linker tries again after a wait", slog.String("realm", d.id), slog.String("name", d.part), slog.Any("error", err))
 	now := l.clock.Now()
 	d.rec.LastState, d.rec.LastExit, d.rec.LastEndedAt = runner.StateFailed, nil, now
+	if mayHaveStarted(err) {
+		// The task may have run and left files in serve.
+		d.run.dirty = len(d.rec.Serve) > 0
+	}
 	d.run.ended(0, now)
 	if d.run.sched != nil {
 		d.run.retry = true
@@ -795,18 +801,12 @@ func (l *Linker) removeDaemon(ctx context.Context, caller *child, in daemonInput
 	if err != nil {
 		return daemonRemoveOutput{}, err
 	}
-	serves := len(d.rec.Serve) > 0
-	job, err := l.beginCloseWith(d, "removed by "+caller.name(), nil, true, nil, func() error { return l.keepServedLocked(d) })
+	job, err := l.beginCloseWith(d, "removed by "+caller.name(), nil, true, nil, func() (func(), error) { return l.keepServedLocked(d) })
 	if err != nil {
 		return daemonRemoveOutput{}, err
 	}
 	if job == nil {
 		return daemonRemoveOutput{}, noDaemon(in.Daemon)
-	}
-	if serves {
-		l.mu.Lock()
-		l.refreshHeldLocked(d.parent)
-		l.mu.Unlock()
 	}
 	out := daemonRemoveOutput{TasksStopped: job.stopped, TasksRemoved: job.removed}
 	out.Done = l.removeNow(ctx, job, scopeOf(caller, d)) == nil
@@ -855,7 +855,7 @@ func (l *Linker) checkServeLocked(c *child) error {
 		return nil
 	}
 	x := c.parent
-	served := l.servedIn(x)
+	served := l.servedWith(x, true)
 	for _, name := range c.rec.Serve {
 		_, bound := x.rec.Services[name]
 		if target, own := x.rec.Own[name]; bound || own && target != "" || slices.Contains(served, name) {
@@ -872,11 +872,12 @@ func (l *Linker) checkServeLocked(c *child) error {
 // that no realm below holds goes with d, and so does an empty target that an
 // earlier removal kept. It runs under the lock of beginCloseWith, so that a
 // Bind of a realm below cannot add the name between the keep and the close.
-// The caller holds l.mu.
-func (l *Linker) keepServedLocked(d *child) error {
+// It returns the function that puts the realm's old record back, for a close
+// that fails after the keep, or nil. The caller holds l.mu.
+func (l *Linker) keepServedLocked(d *child) (func(), error) {
 	x := d.parent
 	if len(d.rec.Serve) == 0 {
-		return nil
+		return nil, nil
 	}
 	own := maps.Clone(x.rec.Own)
 	for _, name := range d.rec.Serve {
@@ -891,16 +892,22 @@ func (l *Linker) keepServedLocked(d *child) error {
 		}
 	}
 	if maps.Equal(own, x.rec.Own) {
-		return nil
+		return nil, nil
 	}
+	old := x.rec.Own
 	rec := x.rec
 	rec.Own = own
 	if err := l.writeRecord(rec); err != nil {
 		l.log.Error("the names of a daemon cannot be kept in its realm", slog.String("realm", x.id), slog.Any("error", err))
-		return errNotRecorded
+		return nil, errNotRecorded
 	}
 	x.rec.Own = own
-	return nil
+	return func() {
+		x.rec.Own = old
+		if err := l.writeRecord(x.rec); err != nil {
+			l.log.Error("the names of a realm cannot be put back after a removal that failed", slog.String("realm", x.id), slog.Any("error", err))
+		}
+	}, nil
 }
 
 // refreshHeldLocked sets the held set of the realm x from its record and the
@@ -933,7 +940,9 @@ func makeServeDir(dir string) error {
 }
 
 // emptyServeDir removes everything inside the directory serve of the daemon's
-// directory dir. A task made the content: a link in it is removed, not followed.
+// directory dir. A task made the content: a link in it is removed, not followed,
+// and a directory of a mode that bars the Linker is made readable first, with a
+// chmod of the opened directory, so that no link leads the chmod elsewhere.
 func emptyServeDir(dir string) error {
 	p := filepath.Join(dir, serveName)
 	if info, err := os.Lstat(p); err != nil {
@@ -941,15 +950,67 @@ func emptyServeDir(dir string) error {
 	} else if !info.IsDir() {
 		return fmt.Errorf("%s is not a directory", p)
 	}
-	entries, err := os.ReadDir(p)
+	fd, err := unix.Open(p, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return &os.PathError{Op: "open", Path: p, Err: err}
+	}
+	return emptyAt(fd, p)
+}
+
+// emptyAt removes the entries of the directory that fd opens, and closes fd.
+func emptyAt(fd int, path string) error {
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	entries, err := f.ReadDir(-1)
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, e := range entries {
-		errs = append(errs, os.RemoveAll(filepath.Join(p, e.Name())))
+		var st unix.Stat_t
+		if err := unix.Fstatat(fd, e.Name(), &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			errs = append(errs, &os.PathError{Op: "stat", Path: filepath.Join(path, e.Name()), Err: err})
+			continue
+		}
+		if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+			if err := unix.Unlinkat(fd, e.Name(), 0); err != nil && err != unix.ENOENT {
+				errs = append(errs, &os.PathError{Op: "remove", Path: filepath.Join(path, e.Name()), Err: err})
+			}
+			continue
+		}
+		sub, err := openDirAt(fd, e.Name())
+		if err != nil {
+			errs = append(errs, &os.PathError{Op: "open", Path: filepath.Join(path, e.Name()), Err: err})
+			continue
+		}
+		if err := emptyAt(sub, filepath.Join(path, e.Name())); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if err := unix.Unlinkat(fd, e.Name(), unix.AT_REMOVEDIR); err != nil && err != unix.ENOENT {
+			errs = append(errs, &os.PathError{Op: "remove", Path: filepath.Join(path, e.Name()), Err: err})
+		}
 	}
 	return errors.Join(errs...)
+}
+
+// openDirAt opens the directory name of the directory parent for reading, after
+// it adds u+rwx to the mode of the directory. It follows no link: the open of
+// the directory with O_PATH refuses one, and the chmod is of the opened
+// directory, through its descriptor.
+func openDirAt(parent int, name string) (int, error) {
+	pfd, err := unix.Openat(parent, name, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(pfd, &st); err == nil && st.Mode&0o700 != 0o700 {
+		// An O_PATH descriptor takes no fchmod: the chmod goes through its
+		// entry in /proc, which is the opened directory and not a path.
+		unix.Chmod(fmt.Sprintf("/proc/self/fd/%d", pfd), st.Mode&0o7777|0o700)
+	}
+	unix.Close(pfd)
+	return unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 }
 
 // startServing is the Runner's Start for a task of a daemon that serves names:

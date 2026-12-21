@@ -986,12 +986,24 @@ func (l *Linker) showRealm(ctx context.Context, caller *child, callerRealm *Real
 		}
 		return out, nil
 	}
+	return l.showOwn(ctx, caller, callerRealm, false)
+}
+
+// showOwn answers Show of caller's own realm. With made, the answer is of a
+// change that is in place, and one that cannot read the protocols leaves them
+// out, as describeMade does: the caller must not take the change for one that
+// failed.
+func (l *Linker) showOwn(ctx context.Context, caller *child, callerRealm *Realm, made bool) (realmOutput, error) {
 	names, images, err := callerRealm.holds()
 	if err != nil {
 		return realmOutput{}, service.Errorf(service.Unavailable, "%s", err.Error())
 	}
 	protocols, err := callerRealm.protocols(ctx, names)
-	if err != nil {
+	switch {
+	case err != nil && made:
+		l.log.Warn("the answer of a change lacks the protocols, which could not be read", slog.Any("error", err))
+		protocols = make([]string, len(names))
+	case err != nil:
 		return realmOutput{}, err
 	}
 	out := realmOutput{Services: make([]nameEntry, len(names))}

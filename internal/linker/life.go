@@ -731,8 +731,14 @@ func (l *Linker) beginCloseAs(c *child, reason string, ended *runner.Task, mustR
 // beginCloseWith is beginCloseAs with a step that runs under l.mu, after the
 // check that c is not closing and before anything of c's close is recorded or
 // set. An error of the step is the error of beginCloseWith, and c is not
-// closing then. The step is nil for none.
-func (l *Linker) beginCloseWith(c *child, reason string, ended *runner.Task, mustRecord bool, end *runner.Task, step func() error) (*closeJob, error) {
+// closing then. The step returns the function that undoes it, which runs when
+// the write of c's intent fails, or nil. The step is nil for none.
+//
+// A daemon that serves names keeps them in its realm in the same step, whether
+// or not mustRecord: a name that a realm below holds stays as a name that
+// nothing serves. The held set of its realm is refreshed under the same lock,
+// so that no Bind of a realm below sees the name after the daemon is closing.
+func (l *Linker) beginCloseWith(c *child, reason string, ended *runner.Task, mustRecord bool, end *runner.Task, step func() (func(), error)) (*closeJob, error) {
 	l.mu.Lock()
 	if c.closing {
 		// Whoever set closing closes c and everything below it. close
@@ -741,8 +747,20 @@ func (l *Linker) beginCloseWith(c *child, reason string, ended *runner.Task, mus
 		c.close()
 		return nil, nil
 	}
+	if step == nil && c.isDaemon() && len(c.rec.Serve) > 0 && !mustRecord && l.realms[c.parent.id] == c.parent && !c.parent.closing {
+		step = func() (func(), error) {
+			undo, err := l.keepServedLocked(c)
+			if err != nil {
+				// The removal goes on: the name is only not kept.
+				return nil, nil
+			}
+			return undo, nil
+		}
+	}
+	var undo func()
 	if step != nil {
-		if err := step(); err != nil {
+		var err error
+		if undo, err = step(); err != nil {
 			l.mu.Unlock()
 			return nil, err
 		}
@@ -753,6 +771,9 @@ func (l *Linker) beginCloseWith(c *child, reason string, ended *runner.Task, mus
 	if intent := c.rec; mustRecord {
 		intent.Closing = true
 		if err := l.writeRecord(intent); err != nil {
+			if undo != nil {
+				undo()
+			}
 			l.mu.Unlock()
 			l.log.Error("the intent to close cannot be written; the removal is refused", slog.String("realm", c.id), slog.Any("error", err))
 			return nil, errNotRecorded
@@ -778,6 +799,11 @@ func (l *Linker) beginCloseWith(c *child, reason string, ended *runner.Task, mus
 		d.closing = true
 		if l.realms[d.id] == d {
 			delete(l.realms, d.id)
+		}
+		if p := d.parent; d.isTask() && p.isDaemon() && !p.closing && len(p.rec.Serve) > 0 {
+			// The task may have left files in serve.
+			p.run.dirty = true
+			l.kickLocked(p)
 		}
 		if d.isTask() && (!d.ended || d.stopPending) {
 			l.removing[d] = true
@@ -815,6 +841,9 @@ func (l *Linker) beginCloseWith(c *child, reason string, ended *runner.Task, mus
 		job.below = append(job.below, d.id)
 	}
 	l.closing += job.counted
+	if c.isDaemon() && len(c.rec.Serve) > 0 {
+		l.refreshHeldLocked(c.parent)
+	}
 	l.mu.Unlock()
 
 	l.spans.addLives(lives)
@@ -1130,6 +1159,11 @@ func (c *child) stopServing() {
 func (c *child) close() error {
 	c.closeOnce.Do(func() {
 		c.stopServing()
+		if c.rec.IsDaemon && len(c.rec.Serve) > 0 {
+			// A directory of a mode that bars the Linker would fail the
+			// removal below.
+			emptyServeDir(c.dir)
+		}
 		c.closeErr = os.RemoveAll(c.dir)
 	})
 	return c.closeErr

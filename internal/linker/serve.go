@@ -92,7 +92,7 @@ type serverCall struct {
 // that serves the name is absent, or the target of an inward name is empty.
 // An inward name leads to a name that a daemon serves, and never to another
 // inward name.
-func (l *Linker) serverCall(token, caller string) http.Handler {
+func (l *Linker) serverCall(token string, from *child) http.Handler {
 	id, name, ok := strings.Cut(strings.TrimPrefix(token, "@"), ":")
 	if !ok {
 		return nil
@@ -106,7 +106,7 @@ func (l *Linker) serverCall(token, caller string) http.Handler {
 	// The bound counts the realm directly below the holder on the caller's
 	// path, and the holder itself for a task of the holder: all the realms
 	// below one realm share one count.
-	caller = l.countedCallerLocked(x, caller)
+	caller := countedCaller(x, from)
 	if to, inward := x.rec.Own[name]; inward && to != "" {
 		part, served, _ := strings.Cut(to, "/")
 		if part == "" || served == "" {
@@ -141,19 +141,21 @@ func (l *Linker) servingLocked(x *child, name string) *child {
 }
 
 // countedCallerLocked returns the id that the bound of calls counts for a call
-// from the realm caller into a name that the realm holder holds: the id of the
-// realm directly below holder on the path of the caller, or holder's own id
-// for a task of holder. A caller that is not below holder counts as itself.
-func (l *Linker) countedCallerLocked(holder *child, caller string) string {
-	for c := l.realms[caller]; c != nil && c != holder; c = c.parent {
+// from the realm from into a name that the realm holder holds: the id of the
+// realm directly below holder on the path of from, or holder's own id for a
+// task of holder. A caller that is not below holder counts as itself. It walks
+// the parent pointers of from, so that a realm that left l.realms counts as
+// before.
+func countedCaller(holder, from *child) string {
+	if from == nil {
+		return ""
+	}
+	for c := from; c != nil && c != holder; c = c.parent {
 		if c.parent == holder {
 			return c.id
 		}
 	}
-	if caller == holder.id {
-		return holder.id
-	}
-	return caller
+	return from.id
 }
 
 func (s *serverCall) ServeHTTP(w http.ResponseWriter, r *http.Request) {
