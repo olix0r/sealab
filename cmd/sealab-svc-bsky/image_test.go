@@ -11,10 +11,10 @@ import (
 // builds and the unit of each service of the host runs (see package host).
 const image = "localhost/sealab-svc-bsky:dev"
 
-// TestTheImageHoldsTheOneBinary reads the image's configuration. It skips
+// TestTheImageHoldsTheBinaryAndTheCertificates reads the image's configuration. It skips
 // when podman or the image is missing, as the tests of package runner do for
 // theirs: docs/reference/install.md, "Install", builds the image.
-func TestTheImageHoldsTheOneBinary(t *testing.T) {
+func TestTheImageHoldsTheBinaryAndTheCertificates(t *testing.T) {
 	podman, err := exec.LookPath("podman")
 	if err != nil {
 		t.Skip("podman is missing")
@@ -44,7 +44,7 @@ func TestTheImageHoldsTheOneBinary(t *testing.T) {
 	if c.Config.User != "" {
 		t.Errorf("the user is %q; the service must run as the host user, which owns the directory of its socket", c.Config.User)
 	}
-	if len(c.RootFS.Layers) != 1 {
-		t.Errorf("the image has %d layers, want the one of the binary on scratch", len(c.RootFS.Layers))
+	if len(c.RootFS.Layers) != 2 {
+		t.Errorf("the image has %d layers, want two on scratch: the certificate authorities and the binary", len(c.RootFS.Layers))
 	}
 }

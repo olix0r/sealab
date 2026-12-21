@@ -15,15 +15,21 @@ import (
 	"time"
 
 	"sealab/internal/bsky"
+	"sealab/internal/service"
 	"sealab/internal/service/servicetest"
 )
 
 func TestTheServiceNeedsItsFlags(t *testing.T) {
+	if _, err := os.Stat(service.ServeDir); err == nil {
+		t.Skip("this is a task that serves a name, so the program would serve without --socket")
+	}
 	for args, want := range map[*[]string]string{
 		&[]string{"--mode", "read", "--socket", "/s"}:                                                                                                                                            "--name",
-		&[]string{"--name", "bsky.read", "--mode", "read"}:                                                                                                                                       "--socket",
+		&[]string{"--name", "bsky.read", "--mode", "read"}:                                                                                                                                       "without --socket",
 		&[]string{"--name", "bsky.read", "--socket", "/s"}:                                                                                                                                       "--mode",
-		&[]string{"--name", "bsky.read", "--socket", "s", "--mode", "read"}:                                                                                                                      "absolute --socket",
+		&[]string{"--name", "bsky.read", "--socket", "s", "--mode", "read"}:                                                                                                                      "--socket needs an absolute path",
+		&[]string{"--name", "bsky.read", "--socket", "", "--mode", "read"}:                                                                                                                       "--socket needs an absolute path",
+		&[]string{"--name", "../x", "--mode", "read"}:                                                                                                                                            "not a service name",
 		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "post"}:                                                                                                                     "read and account",
 		&[]string{"--name", "bsky.inbox", "--socket", "/s", "--mode", "inbox", "--account", "bot.example", "--key", "/k"}:                                                                        "read and account",
 		&[]string{"--name", "bsky.act", "--socket", "/s", "--mode", "act", "--account", "bot.example", "--key", "/k"}:                                                                            "read and account",

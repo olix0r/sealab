@@ -89,6 +89,7 @@ podman build -t localhost/sealab-svc-jev:dev -f images/svc-jev/Containerfile bin
 podman build -t localhost/sealab-svc-tinker:dev -f images/svc-tinker/Containerfile bin
 podman build -t localhost/sealab-svc-llama:dev -f images/svc-llama/Containerfile bin
 podman build -t localhost/sealab-svc-git:dev -f images/svc-git/Containerfile bin
+cp /etc/ssl/certs/ca-certificates.crt bin/
 podman build -t localhost/sealab-svc-bsky:dev -f images/svc-bsky/Containerfile bin
 ```
 
@@ -187,7 +188,8 @@ The first stage is about 7 GB, and the image is about 1 GB.
 The build compiles CUDA for one GPU architecture, `CUDA_ARCH`, which is 86 by default: for another GPU, give `--build-arg CUDA_ARCH=NUMBER`.
 A later build that changes only the binary takes seconds.
 `localhost/sealab-svc-git:dev` holds the static binary `sealab-svc-git` on Debian 13 slim, with git and the client of SSH, which the build fetches from Debian.
-`localhost/sealab-svc-bsky:dev` holds only the static binary `sealab-svc-bsky`.
+`localhost/sealab-svc-bsky:dev` holds the static binary `sealab-svc-bsky` and the certificate authorities of the host that built it, for a daemon of a realm; the unit of a service of the host mounts the host's own over them.
+On a host whose bundle of certificate authorities is at another path, copy that file to `bin/ca-certificates.crt`.
 `localhost/sealab-svc-label:dev` holds only the static binary `sealab-svc-label`.
 The Runner's and the Linker's units use paths under `$XDG_RUNTIME_DIR/sealab` that are the same inside the container and on the host.
 

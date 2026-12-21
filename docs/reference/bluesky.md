@@ -1,6 +1,8 @@
 # The Bluesky service
 
-The Bluesky service is a service of the host that serves Bluesky in one of two modes.
+The Bluesky service serves Bluesky in one of two modes, as a service of the host or as a daemon of a realm that serves a name.
+With `--socket`, it serves on that path, as a service of the host does.
+Without it, it serves on `/run/sealab/serve/SERVICE.sock`, as a task of a daemon with `--serve SERVICE` does.
 It serves Delvetown in the same two modes: see "The network Delvetown".
 Everything else in this text is about Bluesky, the default of `--network`.
 The program is `sealab-svc-bsky`, the entry point of the image `localhost/sealab-svc-bsky:dev`.
@@ -23,7 +25,7 @@ No fact holds a password, a token, a did, a handle, a uri or a text, and none na
 
 The mode read reads public data of Bluesky from one AppView, the image of a post from one image host, the changes of profiles from Jetstream, the signing key of an account from the directory of accounts, and the follow records of an account from its own server, with no account.
 It holds no secret and no state.
-The command is `sealab-svc-bsky --name SERVICE --socket PATH --mode read [--network bluesky|delve] [--insecure-upstream URL] [--insecure-image-upstream URL] [--insecure-stream-upstream URL] [--insecure-directory-upstream URL]`.
+The command is `sealab-svc-bsky --name SERVICE [--socket PATH] --mode read [--network bluesky|delve] [--insecure-upstream URL] [--insecure-image-upstream URL] [--insecure-stream-upstream URL] [--insecure-directory-upstream URL]`.
 `--mode` is a flag and not a first word, because the unit's flags come first in its command.
 `--insecure-upstream` is the AppView's origin, a scheme (`http` or `https`) and a host without a path, and it defaults to `https://public.api.bsky.app`.
 With another origin, the service logs a warning that names the origin at its start.
@@ -307,12 +309,21 @@ bin/sealab host unit bsky.read --image localhost/sealab-svc-bsky:dev --network -
 
 Build the image as `docs/reference/install.md`, "Install", shows, and install and start the unit as `docs/reference/services.md`, "A service of the host, from start to end", shows.
 
+As a daemon of a realm that holds the image as `svc` and a network as `inet`:
+
+```
+sealab daemon new bsky --realm REALM --serve bsky.read --network inet svc -- --name bsky.read --mode read
+```
+
+A task has a network only when its start names one, so the daemon gives `--network`.
+The program uses the certificate authorities of its image, which are those of the host that built it.
+
 ## The mode account
 
 The mode `account` is the service `bsky.account`.
 It is the one place where the system writes in public under a person's account.
 It serves one account through one session, with the endpoints `Account`, `Notifications`, `WaitNotifications`, `Feed`, `Like`, `Reply`, `Post`, `Follow`, `Unfollow`, `Labeler` and `StarterPack`.
-The command is `sealab-svc-bsky --name SERVICE --socket PATH --mode account --account HANDLE --key FILE [--network bluesky|delve] [--pds URL] [--insecure-upstream URL] [--max-likes-per-hour N] [--max-replies-per-hour N] [--max-posts-per-hour N] [--max-follows-per-hour N] [--max-unfollows-per-hour N] [--max-labeler-per-hour N] [--max-starter-pack-records-per-hour N]`.
+The command is `sealab-svc-bsky --name SERVICE [--socket PATH] --mode account --account HANDLE --key FILE [--network bluesky|delve] [--pds URL] [--insecure-upstream URL] [--max-likes-per-hour N] [--max-replies-per-hour N] [--max-posts-per-hour N] [--max-follows-per-hour N] [--max-unfollows-per-hour N] [--max-labeler-per-hour N] [--max-starter-pack-records-per-hour N]`.
 `--account` and `--key` are required.
 `--pds` is the account's server, an `https` origin without a path, and it defaults to `https://bsky.social`.
 With `--network delve` it has no default, and the service does not start without it.
@@ -472,7 +483,7 @@ Otherwise the call counts, under one mutex, and then goes on.
 So each call that may send a `createRecord` or a `putRecord` counts, whatever its end: a call that the server refuses counts, a call whose sign-in fails counts, and the one retry after an expired token is one count.
 A restart sets the counts to zero.
 
-Each call that reaches `Like`, `Reply`, `Post`, `Follow`, `Unfollow`, `Labeler` or `StarterPack` writes one line `act` to the log with `realm` (the caller's realm), `trace_id` and `parent_span_id` (from the `traceparent` that the Linker sets, and absent when the call has no valid one), `act` (`like`, `reply`, `post`, `follow`, `unfollow`, `labeler` or `starter-pack`), `on` (the `uri` of the liked post or of the `parent` of a reply, or the `did` of a follow or an unfollow, when it passed the check), and `record` (the new `uri`) or `error` (the code).
+Each call that reaches `Like`, `Reply`, `Post`, `Follow`, `Unfollow`, `Labeler` or `StarterPack` writes one line `act` to the log with `realm` (the value of `Sealab-Realm`), `trace_id` and `parent_span_id` (from the `traceparent` that the Linker sets, and absent when the call has no valid one), `act` (`like`, `reply`, `post`, `follow`, `unfollow`, `labeler` or `starter-pack`), `on` (the `uri` of the liked post or of the `parent` of a reply, or the `did` of a follow or an unfollow, when it passed the check), and `record` (the new `uri`) or `error` (the code).
 A call of `Like`, `Reply`, `Post` or `Follow` that succeeds with a record that the key named has `existing=true`.
 A call of `Post` has no `on`.
 A call of `Unfollow` that succeeds has no `record`, and it has `removed`, the count of the records that it deleted.

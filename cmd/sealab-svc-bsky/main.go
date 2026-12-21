@@ -1,4 +1,4 @@
-// Command sealab-svc-bsky runs the Bluesky service, as a service of the host:
+// Command sealab-svc-bsky runs the Bluesky service, as a service of the host or as a task of a daemon:
 // it serves one service name on one unix socket, in one mode, for one network. docs/reference/bluesky.md, "The
 // Bluesky service", says what the modes read and account do.
 package main
@@ -57,8 +57,8 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
-	svc := fs.String("name", "", "the name of this service of the host, such as bsky.read")
-	socket := fs.String("socket", "", "the unix socket to serve, in a directory that no task mounts")
+	svc := fs.String("name", "", "the service name that it serves, such as bsky.read")
+	socket := fs.String("socket", "", "the unix socket to serve as a service of the host, in a directory that no task mounts; without it, the program serves as a task of a daemon that serves the name, on "+service.ServeDir+"/SERVICE.sock")
 	mode := fs.String("mode", "", "what the service does: read or account")
 	network := fs.String("network", "bluesky", "the network that the service serves: bluesky or delve")
 	upstream := fs.String("insecure-upstream", "", "the origin that the service calls, a scheme (http or https) and a host without a path; for read the default is the network's public AppView, and for account it is --pds; another origin than the mode's default is for a stand-in")
@@ -78,13 +78,13 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fs.SetOutput(stdout)
-			fmt.Fprintf(stdout, "usage: %s --name SERVICE --socket PATH --mode read [--network bluesky|delve] [--insecure-upstream URL] [--insecure-image-upstream URL] [--insecure-stream-upstream URL] [--insecure-directory-upstream URL]\n       %s --name SERVICE --socket PATH --mode account --account HANDLE --key FILE [--network bluesky|delve] [--pds URL] [--insecure-upstream URL] [--max-likes-per-hour N] [--max-replies-per-hour N] [--max-posts-per-hour N] [--max-follows-per-hour N] [--max-unfollows-per-hour N] [--max-labeler-per-hour N] [--max-starter-pack-records-per-hour N]\n\nOptions:\n", name, name)
+			fmt.Fprintf(stdout, "usage: %s --name SERVICE [--socket PATH] --mode read [--network bluesky|delve] [--insecure-upstream URL] [--insecure-image-upstream URL] [--insecure-stream-upstream URL] [--insecure-directory-upstream URL]\n       %s --name SERVICE [--socket PATH] --mode account --account HANDLE --key FILE [--network bluesky|delve] [--pds URL] [--insecure-upstream URL] [--max-likes-per-hour N] [--max-replies-per-hour N] [--max-posts-per-hour N] [--max-follows-per-hour N] [--max-unfollows-per-hour N] [--max-labeler-per-hour N] [--max-starter-pack-records-per-hour N]\n\nOptions:\n", name, name)
 			fs.PrintDefaults()
 		}
 		return err
 	}
-	if *svc == "" || *socket == "" || *mode == "" || fs.NArg() != 0 {
-		return errors.New("it needs --name, --socket and --mode, and no argument")
+	if *svc == "" || *mode == "" || fs.NArg() != 0 {
+		return errors.New("it needs --name and --mode, and no argument")
 	}
 	if *mode != "read" && *mode != "account" {
 		return fmt.Errorf("--mode is %q, and the modes are read and account", *mode)
@@ -93,15 +93,24 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if !ok {
 		return fmt.Errorf("--network is %q, and the networks are bluesky and delve", *network)
 	}
-	if !filepath.IsAbs(*socket) {
-		return errors.New("it needs an absolute --socket")
-	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 	var svcDef service.Service
 	var defaultOrigin, defaultImageOrigin string
 	var origin, imageOrigin, streamOrigin, directoryOrigin *url.URL
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	// An empty --socket is a fault of a unit, and not a daemon's task.
+	if set["socket"] && !filepath.IsAbs(*socket) {
+		return errors.New("--socket needs an absolute path")
+	}
+	if !set["socket"] {
+		if !service.ValidServiceName(*svc) {
+			return fmt.Errorf("--name is %q, which is not a service name", *svc)
+		}
+		if _, err := os.Stat(service.ServeDir); err != nil {
+			return fmt.Errorf("without --socket it serves as a task of a daemon that serves a name: %w", err)
+		}
+	}
 	for _, f := range []string{"insecure-image-upstream", "insecure-stream-upstream", "insecure-directory-upstream"} {
 		if *mode != "read" && set[f] {
 			return fmt.Errorf("--%s is for the mode read, and the mode %s takes none", f, *mode)
@@ -180,6 +189,9 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 	}
 	log.Info("the Bluesky service serves", attrs...)
+	if !set["socket"] {
+		return service.ServeNamed(ctx, *svc, srv)
+	}
 	return service.ServeUnix(ctx, *socket, srv)
 }
 
