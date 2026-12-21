@@ -109,7 +109,7 @@ The script's last screen says what the demo does not prove.
 The file must have mode 0600 or 0400, in a directory of mode 0700 or 0500, and `NAME` must be the name of a service and not `demo.main` or `demo.team`.
 Both services then name that secret and call the provider, with no stand-in, and the demo makes no secret.
 `KEY_KIND` is the setting `--kind` of `sealab-svc-anthropic`, the program of each service: `auto`, the default, reads the kind from the prefix `sk-ant-api` or `sk-ant-oat`; `key` is an API key; `token` is a token of `claude setup-token`.
-Each agent has the default model of Claude Code in the agent image, `claude-sonnet-5-5`.
+Each agent has the default model of Claude Code in the agent image, `claude-sonnet-5-6`.
 The checks that read the stand-in's record print `skip`, and act 6 tries `https://api.anthropic.com/` from inside a container, with no check that the host itself reaches that address.
 A check that depends on what the model does says `[depends on the model]`: a real model can fail it.
 The script never prints a key, never copies a key file, and puts no key into an argument or a variable: to search for a key, it gives the key file to `grep -F -f` and prints a count.

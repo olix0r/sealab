@@ -71,8 +71,8 @@ func TestTheProgramStartsTheHarnessWithTheFlagsOfAHeadlessRun(t *testing.T) {
 		env   []string
 		model string
 	}{
-		{"default model", nil, "claude-sonnet-5-5"},
-		{"empty model", []string{"ANTHROPIC_MODEL="}, "claude-sonnet-5-5"},
+		{"default model", nil, "claude-sonnet-5-6"},
+		{"empty model", []string{"ANTHROPIC_MODEL="}, "claude-sonnet-5-6"},
 		{"model of the environment", []string{"ANTHROPIC_MODEL=m-1"}, "m-1"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -206,7 +206,7 @@ func TestAConfigDirectoryOfTheCallerKeepsTheSessionAndStaysEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := strings.Split(strings.TrimSuffix(readFile(t, rec, "args"), "\n"), "\n")
-	if want := claudeWithoutFlag(claudeWantArgs("claude-sonnet-5-5", "task"), "--no-session-persistence"); !slices.Equal(args, want) {
+	if want := claudeWithoutFlag(claudeWantArgs("claude-sonnet-5-6", "task"), "--no-session-persistence"); !slices.Equal(args, want) {
 		t.Errorf("arguments:\n%q\nwant\n%q", args, want)
 	}
 	if !slices.Contains(strings.Split(readFile(t, rec, "env"), "\n"), "CLAUDE_CONFIG_DIR="+dir) {
@@ -251,7 +251,7 @@ func TestAnEmptyConfigDirectoryChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := strings.Split(strings.TrimSuffix(readFile(t, rec, "args"), "\n"), "\n")
-	if want := claudeWantArgs("claude-sonnet-5-5", "task"); !slices.Equal(args, want) {
+	if want := claudeWantArgs("claude-sonnet-5-6", "task"); !slices.Equal(args, want) {
 		t.Errorf("arguments:\n%q\nwant\n%q", args, want)
 	}
 }
@@ -322,7 +322,7 @@ func TestAConfigDirectoryThatTakesNoEntryStartsTheHarness(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := strings.Split(strings.TrimSuffix(readFile(t, rec, "args"), "\n"), "\n")
-	if want := claudeWithoutFlag(claudeWantArgs("claude-sonnet-5-5", "task"), "--no-session-persistence"); !slices.Equal(args, want) {
+	if want := claudeWithoutFlag(claudeWantArgs("claude-sonnet-5-6", "task"), "--no-session-persistence"); !slices.Equal(args, want) {
 		t.Errorf("arguments:\n%q\nwant\n%q", args, want)
 	}
 }

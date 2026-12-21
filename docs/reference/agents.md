@@ -254,7 +254,7 @@ So the program stays the proxy's child.
 It makes a directory with `mktemp -d` and a FIFO in it with `mkfifo`, and exits with status 1 if either fails.
 It starts `claude -p` in the background, with standard input from `/dev/null`, standard output to the FIFO, the system prompt below, and these flags:
 
-- The model: `--model`, the value of `ANTHROPIC_MODEL`, or `claude-sonnet-5-5` when that is not set or is empty.
+- The model: `--model`, the value of `ANTHROPIC_MODEL`, or `claude-sonnet-5-6` when that is not set or is empty.
 - The permissions off, with `--dangerously-skip-permissions`, because the bound is the realm.
   The harness refuses this flag as root, and the image's user is not root.
 - No question to a person and no web: `--disallowedTools AskUserQuestion,ScheduleWakeup,WebFetch,WebSearch`.

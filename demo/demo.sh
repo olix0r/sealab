@@ -81,7 +81,7 @@ PONG='demo: say pong'
 # A body in the provider's format, for a call by hand that the Linker answers
 # by itself: a name that the realm does not hold, or a service that is down.
 # Such a call never reaches the provider.
-BODY='{"model":"claude-sonnet-5-5","max_tokens":64,"messages":[{"role":"user","content":"demo: say pong"}]}'
+BODY='{"model":"claude-sonnet-5-6","max_tokens":64,"messages":[{"role":"user","content":"demo: say pong"}]}'
 # The agent's task in act 8. The stand-in's script demo/provider/agent.json
 # plays it; a real model reads the same words.
 TASK_AGENT='Your tools are the commands of sealab: `sealab realm show` shows your realm and what it holds, and `sealab --help` lists the rest.
