@@ -256,7 +256,7 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   `--serve` with `--cron` is refused, by the command line and by the Linker.
   The names count toward the 67 names of the realm, with the names that its maker bound.
   The Linker makes the directory of the sockets, and empties it before each start of the daemon's task and after each end, and at a restore when no task of the daemon runs: a task that outlives a restart of sealab keeps its socket, and a start fails when the Linker cannot empty the directory, and the daemon tries again after its wait.
-  `daemon show` gives the names in `serve`.
+  `daemon show` gives the names in `serve`, `daemon list` gives them in the column `SERVE`, and `sealab top` gives them in the key `i`.
   `daemon remove` keeps a name that a realm directly below the daemon's realm holds, as a name that nothing serves, and a call of it answers `unavailable`; any other name goes with the daemon.
   A `daemon new` of the same name then serves it again.
 - The state of a daemon is `running`, `waiting` with the time of its next start, or `stopped`.

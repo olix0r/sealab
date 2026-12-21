@@ -60,9 +60,16 @@ func firstSentence(s string) string {
 // renderService prints a service: its name, its protocol, what it does, and
 // an index of its endpoints, each with the first sentence of its description.
 // The last line names the command that describes one endpoint.
+// claimed marks a name whose description a task gives, in each command that
+// shows one.
+const claimed = "claimed"
+
 func renderService(w io.Writer, d *description, realm string, width int) error {
 	var b strings.Builder
 	b.WriteString(d.Service + "\n")
+	if d.Server {
+		b.WriteString(claimed + " by a task\n")
+	}
 	if d.Protocol != "" {
 		b.WriteString("protocol " + d.Protocol + "\n")
 	}

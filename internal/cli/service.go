@@ -47,6 +47,12 @@ func (c *client) heldBy(realm string) ([]*description, error) {
 	}
 	out := []*description{}
 	for _, n := range shown.Services {
+		if n.To == "" {
+			// A name that leads to no service of the host has no description
+			// that the host can read.
+			out = append(out, &description{Service: n.Name, Source: n.Source})
+			continue
+		}
 		d, err := c.describe(n.To)
 		if err != nil {
 			e := &apiError{Code: "unavailable", Message: err.Error()}
@@ -98,18 +104,29 @@ func serviceList(c *client, a *args) error {
 	var b strings.Builder
 	var rows [][]string
 	for _, s := range held {
-		if s.Error != nil {
+		switch {
+		case s.Source != "":
+			rows = append(rows, []string{s.Service, "not read (" + s.Source + ")", "-"})
+			continue
+		case s.Error != nil:
 			rows = append(rows, []string{s.Service, "does not answer: " + oneLine(s.Error.Message), "-"})
 			continue
+		case s.Server:
+			rows = append(rows, []string{s.Service, claimed, dash(strings.Join(endpointNames(s), ", "))})
+			continue
 		}
-		var eps []string
-		for _, ep := range s.Endpoints {
-			eps = append(eps, ep.Name)
-		}
-		rows = append(rows, []string{s.Service, dash(s.Protocol), dash(strings.Join(eps, ", "))})
+		rows = append(rows, []string{s.Service, dash(s.Protocol), dash(strings.Join(endpointNames(s), ", "))})
 	}
 	table(&b, []string{"SERVICE", "PROTOCOL", "ENDPOINTS"}, rows)
 	return c.write(printRaw(c.stdout, []byte(b.String())))
+}
+
+func endpointNames(d *description) []string {
+	var names []string
+	for _, ep := range d.Endpoints {
+		names = append(names, ep.Name)
+	}
+	return names
 }
 
 func realmFlag(realm string) string {
@@ -131,6 +148,9 @@ func (c *client) serviceOf(svc, realm string) (*description, error) {
 		var names []string
 		for _, d := range held {
 			if d.Service == svc {
+				if d.Source != "" {
+					return nil, usagef("%s of the realm %s leads to no service of the host (%s), and a call with --realm reaches only a name that leads to a service of the host: run the command in a task of the realm", svc, realm, d.Source)
+				}
 				if d.Error != nil {
 					return nil, failf(d.Error.Code, "%s of the realm %s does not answer: %s", svc, realm, d.Error.Message)
 				}
@@ -275,6 +295,9 @@ func serviceCall(c *client, a *args) error {
 			if n.Name == svc {
 				target = n.To
 			}
+		}
+		if target == "" {
+			return usagef("%s of the realm %s leads to no service of the host: a call with --realm reaches only a name that leads to a service of the host; call %s in a task of the realm", svc, a.realm, svc)
 		}
 	}
 	sock, err := c.socket()

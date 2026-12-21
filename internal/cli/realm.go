@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -81,6 +82,10 @@ type nameOut struct {
 	Name     string `json:"name"`
 	Protocol string `json:"protocol,omitempty"`
 	To       string `json:"to,omitempty"`
+	Source   string `json:"source,omitempty"`
+	// Server marks a name whose description a task gives, as GET / gives it.
+	// Show does not give it.
+	Server bool `json:"server,omitempty"`
 }
 
 // realmArg returns the realm that a verb of realm acts on: its argument NAME,
@@ -403,12 +408,15 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error 
 	var rows [][]string
 	for _, n := range r.Services {
 		protocol := dash(n.Protocol)
-		if down[n.Name] {
+		switch {
+		case down[n.Name]:
 			protocol = "does not answer"
+		case n.Server:
+			protocol = claimed
 		}
 		row := []string{n.Name, protocol}
 		if !own {
-			row = append(row, dash(n.To))
+			row = append(row, dash(cmp.Or(n.Source, n.To)))
 		}
 		rows = append(rows, row)
 	}
@@ -580,7 +588,8 @@ func realmShow(c *client, a *args) error {
 	down := map[string]bool{}
 	if r, err := c.here(); err == nil {
 		for _, n := range out.Services {
-			if e := r.entry(n.To); e == nil || e.Error != nil {
+			// A name that leads to no service of the host was not tried.
+			if e := r.entry(n.To); n.To != "" && (e == nil || e.Error != nil) {
 				down[n.Name] = true
 			}
 		}
@@ -607,7 +616,7 @@ func (c *client) showOwn() error {
 	out := realmOut{Name: r.Realm.Name, Task: r.Realm.Task, MemoryMax: r.Realm.MemoryMax, ProcessesMax: r.Realm.ProcessesMax, CPUMax: r.Realm.CPUMax, Services: []nameOut{}, Images: r.Images, Volumes: r.Volumes, Owned: r.Realm.Owned}
 	down := map[string]bool{}
 	for _, s := range r.Services {
-		out.Services = append(out.Services, nameOut{Name: s.Service, Protocol: s.Protocol})
+		out.Services = append(out.Services, nameOut{Name: s.Service, Protocol: s.Protocol, Server: s.Server})
 		down[s.Service] = s.Error != nil
 	}
 	if c.json {

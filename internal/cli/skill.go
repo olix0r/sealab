@@ -205,7 +205,7 @@ A Codex reviewer sets CODEX_MODEL, uses the image codex, and its realm binds ope
 - Make the realm of a reviewer: ` + "`sealab realm new review --bind anthropic --volume src:src --volume traces/review:traces --image claude --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env ANTHROPIC_MODEL=MODEL --workdir /vol/src/DIR --processes 256`" + `
 - Start the reviewer: ` + "`sealab task run --realm review --detach --label reviewer claude -- 'the task of the reviewer'`" + `
 
-A daemon runs a task again when the last has ended. ` + "`sealab daemon new NAME --realm REALM IMAGE -- ARG...`" + ` makes one, and ` + "`sealab daemon list`" + ` shows it. It is no API that a realm calls. It cannot tell that a task hangs, and it tells no person when a task fails.
+A daemon runs a task again when the last has ended. ` + "`sealab daemon new NAME --realm REALM IMAGE -- ARG...`" + ` makes one, and ` + "`sealab daemon list`" + ` shows it. It cannot tell that a task hangs, and it tells no person when a task fails. A daemon without ` + "`--serve`" + ` is no API that a realm calls. A daemon with ` + "`--serve NAME`" + ` is a server: its task binds ` + "`/run/sealab/serve/NAME.sock`" + `, mode 0666, and answers HTTP. ` + "`GET /NAME`" + ` gives its description, and a call has ` + "`Sealab-Realm: /`" + `. Commands mark the name ` + "`claimed`" + `. A task with ` + "`sealab.realm`" + ` can name in its own realm a name that a realm below serves: ` + "`sealab realm bind --bind NAME=REALM/NAME2`" + `.
 
 A label stays taken after its task ends, and ` + "`sealab task remove --realm work worker`" + ` frees it. A second worker in the same realm gets a label of its own.
 

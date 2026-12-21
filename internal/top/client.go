@@ -157,6 +157,8 @@ type daemon struct {
 	NextAt time.Time `json:"next_at"`
 	// Cron is the daemon's schedule in UTC, or empty.
 	Cron string `json:"cron"`
+	// Serve are the names that the daemon serves.
+	Serve []string `json:"serve"`
 	// Task is the id of the task that is live, or empty.
 	Task string `json:"task"`
 	// LastExitCode is the exit status of the last run, or nil.
@@ -408,6 +410,9 @@ func (d daemon) detail(at time.Time) string {
 	}
 	if d.Cron != "" {
 		parts = append(parts, "cron "+d.Cron)
+	}
+	if len(d.Serve) > 0 {
+		parts = append(parts, "serve "+strings.Join(d.Serve, ", "))
 	}
 	if d.LastState != "" {
 		last := "last " + d.LastState

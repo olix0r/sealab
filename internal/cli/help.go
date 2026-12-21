@@ -157,11 +157,16 @@ processor time of the realm with every task and realm below it, the volumes that
 it owns, its working directory, images, volumes and environment, and the realms
 below it that the caller made, with their names and counts of tasks. It counts
 the realm's own tasks, and lists each daemon of the realm and the tasks that
-have not ended: "sealab task list" and --json give the ended tasks too.
+have not ended: "sealab task list" and --json give the ended tasks too. A name
+that leads to no service of the host has no protocol. Its SOURCE is "daemon
+NAME" for a served name, REALM/NAME for an inward name, and "nothing serves it
+now" for a name of the realm that no live daemon of the realm serves; an inward
+name gives its target whether or not a daemon serves it now.
 
 Inside a realm, with neither NAME nor --realm: the caller's realm, with its
 name, the caller's task, its limits, its services with their protocols, its
-images, its volumes, and the volumes that it owns.
+images, its volumes, and the volumes that it owns. A name that a server serves
+has "claimed" in place of a protocol: a task gives its description.
 
 Examples:
   sealab realm show team
@@ -190,14 +195,19 @@ volumes that the realm owns, the realms below it and its tasks stay.
 A change that adds names and images is taken at any time. Any other change is
 refused while a task runs in the realm or below it, or while a daemon in the
 realm or below it is not stopped, or when it leaves a realm below with a name
-that leads nowhere. One of NAME and --realm is required.
+that leads nowhere. On the host, one of NAME and --realm is required.
 Give each SOURCE as for "sealab realm new".
+Inside a realm, with no NAME and no --realm, the command changes the realm
+that the task is in, and takes only --bind. It adds a name, with SOURCE
+REALM/NAME2: REALM a realm directly below, and NAME2 a name that a daemon
+of REALM serves. It replaces no name.
 
 Examples:
   sealab realm bind team --cpus 12
   sealab realm bind team --bind search=team.search
   sealab realm bind team --image base=localhost/sealab-base:dev
   sealab realm bind team --exact --bind git=git.sealab --cpus 12
+  sealab realm bind --bind bot=bot/inbox
 
 Usage:
   sealab realm bind [options] [NAME]
@@ -329,10 +339,11 @@ Options:
   --cron EXPR       start a task at each minute that EXPR matches, in UTC
   --serve NAME      serve NAME, a name of the realm that it may lend below; may
                     be given more than once; not with --cron. Each task binds
-                    /run/sealab/serve/NAME.sock, with mode 0666. A NAME is a
-                    service name that does not start with sealab; the realm's
-                    maker did not bind it, and no other daemon of the realm
-                    serves it.
+                    /run/sealab/serve/NAME.sock, with mode 0666, and answers
+                    HTTP on it: GET /NAME gives its description, and each call
+                    carries Sealab-Realm: /. A NAME is a service name that does
+                    not start with sealab; the realm's maker did not bind it,
+                    and no other daemon of the realm serves it.
   --env KEY=VALUE   an environment variable of each task of the daemon; not for
                     a secret
   --workdir PATH    the directory where each task starts, in place of its
@@ -347,8 +358,9 @@ The guide to work in a realm: sealab skill
 
 The command lists the daemons that the caller reads, with the state of each:
 running, waiting until the time of its next start, or stopped. STARTS is the
-number of its starts, LAST is how its last run ended, and CRON is its schedule
-in UTC, or "-" for a daemon with none. "sealab task list"
+number of its starts, LAST is how its last run ended, CRON is its schedule
+in UTC, or "-" for a daemon with none, and SERVE is the names that it serves,
+or "-". "sealab task list"
 and "sealab realm show" show each daemon with its tasks.
 
 Examples:
@@ -614,8 +626,11 @@ The guide to work in a realm: sealab skill
 
 	serviceListHelp = `List the services that a realm holds.
 
-Each service has its protocol and its endpoints. On the host, --realm NAME
-selects a realm that "sealab realm list" lists.
+Each service has its protocol and its endpoints. A name that a server serves
+has "claimed" in place of a protocol: a task gives its description. On the
+host, --realm NAME selects a realm that "sealab realm list" lists; the host
+reads no name of a realm that a server serves, and such a name has "not read"
+in place of a protocol, with its source.
 
 Examples:
   sealab service list
@@ -643,7 +658,9 @@ schema as indented JSON. A member entry gives the name, the type, "required"
 when the schema requires it, and the first sentence of the description when
 present. An endpoint without schemas shows a command that sends a file. With
 --json, the command prints the description whole. On the host, --realm NAME
-selects a realm that "sealab realm list" lists.
+selects a realm that "sealab realm list" lists, and refuses a name that a
+server serves: describe it in a task of the realm. A description that a task
+gives has the line "claimed by a task".
 
 Examples:
   sealab service describe anthropic
@@ -666,8 +683,9 @@ The guide to work in a realm: sealab skill
 Give the body as KEY=VALUE pairs, or whole as '{...}', @FILE or -. On the host,
 --realm NAME calls in a realm that "sealab realm list" lists: the command finds
 what the name leads to in that realm at the moment of the call, and calls that
-as the caller. Call "sealab.realm", "sealab.task" and "sealab.volume" without
---realm.
+as the caller. It refuses a name of the realm that leads to no service of the
+host: call it in a task of the realm. Call "sealab.realm", "sealab.task" and
+"sealab.volume" without --realm.
 
 Examples:
   sealab service call sealab.task/List realm=helper

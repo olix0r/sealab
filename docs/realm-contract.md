@@ -160,7 +160,7 @@ A maker lends them by a call of `sealab.realm/New` or `sealab.realm/Bind`, which
 
 ## A realm's services
 
-A realm reaches a service only through a service name that its maker bound into it.
+A realm reaches a service only through a name that it holds, which its maker bound, a daemon of the realm serves, or a task of the realm bound inward.
 The member `bind` of `sealab.realm/New` and of `sealab.realm/Bind` gives the service names:
 
 - An object from the service name that the realm uses to a service name of its source, such as `{"anthropic":"team.anthropic"}`.
@@ -201,11 +201,16 @@ A daemon's record holds the names that it serves, and each belongs to the realm 
 A maker lends such a name to a realm below with `bind`, as it lends any name that it holds.
 A name of either kind leads to no service of the host.
 It leads to a server: the socket that a task of a daemon binds ("What the Linker does", "A call into a served name").
-In `Show` it has no `to` and no `protocol`.
+In `Show` of a realm that the caller made, it has no `to` and no `protocol`, and it has the member `source`, which says what the name is: `daemon NAME` for a name that the daemon NAME of the realm serves, `REALM/NAME` for an inward name, and `nothing serves it now` for a name of the realm that no live daemon of the realm serves.
+An inward name gives its target whether or not a daemon serves it now.
+A realm below that holds the name from above has the source of the realm that serves or takes it, and no `to`.
+When the caller's base holds the name from above, the entry has no `source` and no `to`, and nothing above the base is named.
+An entry of `realms`, in `List` and in `Show`, has no `source`.
+`Show` does not fetch the description of such a name, so a caller of the host reads no `protocol` and no error for it.
 `GET /` lists it with the description that the server gives, and the entry has `"server": true`, which says that the description is a claim of a task.
 The entry has no `protocol`: the Linker takes none from a server.
 A server that gives no description in time, or one that names another service, gets an entry with an error, as any service does.
-No answer, description, span or log line names what it leads to.
+No answer, description, span or log line holds the Linker's own form of the name, which holds a realm's id.
 
 No realm reaches a service of the Runner: no realm holds one, so no maker can bind one, and the check of rule 3 refuses each on the left.
 

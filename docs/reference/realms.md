@@ -8,7 +8,7 @@ A limit is shared: it binds all the tasks of a realm and all the realms below it
 
 ## A realm's services
 
-A realm reaches a service only through a service name that its maker bound into it.
+A realm reaches a service only through a name that it holds, which its maker bound, a daemon of the realm serves, or a task of the realm bound inward.
 The maker binds each service name of the new realm to a service name that the maker holds:
 
 ```
@@ -26,6 +26,7 @@ A task that runs in a realm reaches a new service at its next call.
 `realm bind` with no realm named acts on the caller's own realm, and takes only `--bind NAME=REALM/NAME2`: it adds `NAME` for a name `NAME2` that a daemon of the realm `REALM` directly below serves (see `docs/realm-contract.md`, "A change of a realm").
 Without `--exact`, nothing takes a service name away (see "A change of a realm").
 `realm show` gives each service name, its protocol or `-` when it states none, and the maker's own service name that it leads to, as `SOURCE`, and marks a service name whose service does not answer.
+For a name that leads to no service of the host, `SOURCE` says `daemon NAME`, `REALM/NAME` or `nothing serves it now`, and no protocol is read.
 `docs/realm-contract.md`, "A realm's services", gives the whole rule.
 
 A task in `daftpunk` calls `/anthropic/Messages`, and the Linker passes the call on to `main.anthropic` as `/main.anthropic/Messages`, so the service sees its own name.

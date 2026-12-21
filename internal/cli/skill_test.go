@@ -469,6 +469,9 @@ func TestTheGuideKeepsItsSizes(t *testing.T) {
 		if topic == "agent" {
 			most = 462
 		}
+		if topic == "team" {
+			most = 510
+		}
 		if n := len(strings.Fields(text)); n == 0 || n > most {
 			t.Errorf("the topic %s has %d words, and %d is the most", topic, n, most)
 		}

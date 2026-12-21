@@ -16,10 +16,17 @@ type description struct {
 	Service string `json:"service"`
 	// Protocol is the protocol that a service states in its description,
 	// which the Linker passes into a listing.
-	Protocol    string      `json:"protocol"`
+	Protocol string `json:"protocol"`
+	// Server says that a task gives the description, as the entry of a name
+	// that a server serves does.
+	Server      bool        `json:"server"`
 	Description string      `json:"description"`
 	Endpoints   []*endpoint `json:"endpoints"`
 	Error       *apiError   `json:"error"`
+
+	// Source is where a name that leads to no service of the host leads, as
+	// Show gives it, for a description that heldBy cannot read.
+	Source string `json:"-"`
 
 	raw json.RawMessage
 }
@@ -42,8 +49,9 @@ func (d *description) MarshalJSON() ([]byte, error) {
 	if d.Error != nil || len(d.raw) == 0 {
 		return json.Marshal(struct {
 			Service string    `json:"service"`
+			Source  string    `json:"source,omitempty"`
 			Error   *apiError `json:"error,omitempty"`
-		}{d.Service, d.Error})
+		}{d.Service, d.Source, d.Error})
 	}
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(d.raw, &m); err != nil {

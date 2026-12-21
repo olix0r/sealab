@@ -121,16 +121,23 @@ func (l *Linker) serverCall(token, caller string) http.Handler {
 		}
 		x, name = all[below], served
 	}
+	daemon := l.servingLocked(x, name)
+	if daemon == nil {
+		return nil
+	}
+	return &serverCall{l: l, token: token, caller: caller, key: serveKey{x.id, name}, daemon: daemon.id}
+}
+
+// servingLocked returns the live daemon of the realm x that serves name, the
+// one of least id when two do, or nil. The caller holds l.mu.
+func (l *Linker) servingLocked(x *child, name string) *child {
 	var daemon *child
 	for _, d := range l.allLocked() {
 		if d.isDaemon() && d.parent == x && !d.closing && !d.rec.Stopped && slices.Contains(d.rec.Serve, name) && (daemon == nil || d.id < daemon.id) {
 			daemon = d
 		}
 	}
-	if daemon == nil {
-		return nil
-	}
-	return &serverCall{l: l, token: token, caller: caller, key: serveKey{x.id, name}, daemon: daemon.id}
+	return daemon
 }
 
 // countedCallerLocked returns the id that the bound of calls counts for a call

@@ -230,9 +230,9 @@ func daemonList(c *client, a *args) error {
 			if word == "" {
 				word = d.Image
 			}
-			rows = append(rows, []string{d.Name, d.ID, dash(d.Realm), word, d.stateCell(), strconv.Itoa(d.Starts), d.last(), dash(d.Cron)})
+			rows = append(rows, []string{d.Name, d.ID, dash(d.Realm), word, d.stateCell(), strconv.Itoa(d.Starts), d.last(), dash(d.Cron), dash(strings.Join(d.Serve, ", "))})
 		}
-		return table(w, []string{"DAEMON", "ID", "REALM", "IMAGE", "STATE", "STARTS", "LAST", "CRON"}, rows)
+		return table(w, []string{"DAEMON", "ID", "REALM", "IMAGE", "STATE", "STARTS", "LAST", "CRON", "SERVE"}, rows)
 	})
 }
 

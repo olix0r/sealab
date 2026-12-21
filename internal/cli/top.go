@@ -32,7 +32,8 @@ another state. For a daemon that waits it is the time to its next start, as
 never when it has no next time. A daemon's state has a mark after it: ↻ for a
 daemon and ◷ for a daemon with a schedule, as run ↻ or 12d ◷. A daemon whose
 task runs has one line, with the use of that task, and the tasks that the task
-ran stand below it. The key i gives the state of a daemon in words.
+ran stand below it. The key i gives the state of a daemon in words, and the
+names that it serves.
 MODEL names the model of a line's calls, or counts the models when there
 are more than one.
 TOTAL, under the head, sums every line, hidden ones too, and stays in sight.

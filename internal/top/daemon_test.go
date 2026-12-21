@@ -281,6 +281,7 @@ func TestTheDetailTextOfADaemon(t *testing.T) {
 		{daemon{State: "stopped"}, "stopped"},
 		{daemon{State: "running", Cron: "0 3 1 * *"}, "running, cron 0 3 1 * *"},
 		{daemon{State: "waiting"}, "waiting, no next start"},
+		{daemon{State: "running", Serve: []string{"inbox", "admin"}}, "running, serve inbox, admin"},
 	} {
 		if got := c.d.detail(at); got != c.want {
 			t.Errorf("%+v: the detail is %q, want %q", c.d, got, c.want)

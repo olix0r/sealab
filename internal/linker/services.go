@@ -76,6 +76,7 @@ type nameEntry struct {
 	Name     string `json:"name" jsonschema:"A name that the realm holds, which a task in it calls by that name."`
 	Protocol string `json:"protocol,omitempty" jsonschema:"The protocol of the service that the name leads to, as GET / gives it: what the service states in its description, read now, such as anthropic.com/messages/v1. Absent when its description states none, when it cannot be read now, and for a name that leads to a server."`
 	To       string `json:"to,omitempty" jsonschema:"The caller's own name that this name leads to. Absent in an answer about the caller's realm, and for a name that leads to no service of the host."`
+	Source   string `json:"source,omitempty" jsonschema:"For a name that leads to no service of the host: where it leads, as \"daemon NAME\" for a name that the daemon NAME serves, REALM/NAME for an inward name, and \"nothing serves it now\" for a name of the realm that no live daemon of the realm serves; an inward name gives its target whether or not a daemon serves it now. Absent for a name that leads to a service of the host, for a name that the caller's base holds from above, in an answer about the caller's realm, and in each entry of realms, as List and Show give them."`
 }
 
 // selfInfo says where the caller is: the member realm of GET /, and the head
@@ -797,7 +798,7 @@ func checkDaemonDepth(depth int, spawns bool, daemon string) error {
 func (l *Linker) describeRealm(ctx context.Context, caller *child, callerRealm *Realm, x *child) (realmOutput, error) {
 	l.mu.Lock()
 	b, _ := base(caller)
-	names, tos := leadsTo(x, b)
+	names, tos, sources := l.leadsTo(x, b)
 	var tasks []*child
 	for _, d := range l.realms {
 		if d.isTask() && d.inRealm() == x {
@@ -814,7 +815,7 @@ func (l *Linker) describeRealm(ctx context.Context, caller *child, callerRealm *
 	l.mu.Unlock()
 	out.Services = make([]nameEntry, len(names))
 	for i, name := range names {
-		out.Services[i] = nameEntry{Name: name, To: tos[i]}
+		out.Services[i] = nameEntry{Name: name, To: tos[i], Source: sources[i]}
 	}
 	protocols, err := callerRealm.protocols(ctx, tos)
 	if err != nil {
@@ -851,23 +852,47 @@ func (l *Linker) describeRealm(ctx context.Context, caller *child, callerRealm *
 // it leads to among the names of the base b: through each realm above x up to
 // b. A task whose base is b holds b's names, so it reads its own names and
 // none above. A name that leads to no service of the host, as an inward name
-// and a served name do, leads to the empty name. The caller holds l.mu.
-func leadsTo(x, b *child) (names, tos []string) {
+// and a served name do, leads to the empty name, and its source says where it
+// leads instead. A name that the base holds from above has neither a name nor
+// a source: nothing above the base is named. The caller holds l.mu.
+func (l *Linker) leadsTo(x, b *child) (names, tos, sources []string) {
 	names = slices.Clone(x.held.load().names)
 	for _, name := range names {
-		to, ok := x.rec.Services[name]
-		for p := x.parent; ok && p != b && p.isRealm(); p = p.parent {
-			to, ok = p.rec.Services[to]
+		at, held := x, name
+		to, ok := at.rec.Services[held]
+		for ok && at.parent != b && at.parent.isRealm() {
+			at, held = at.parent, to
+			to, ok = at.rec.Services[held]
 		}
+		source := ""
 		if ok && b != nil && isToken(b.held.load().bound[to]) {
-			ok = false
-		}
-		if !ok {
+			at, held, ok = b, to, false
+			// The base holds the name from above, so the entry names nothing
+			// above the base: it has no to and no source.
+			if _, lent := b.rec.Services[held]; !lent {
+				source = l.sourceOf(at, held)
+			}
 			to = ""
+		} else if !ok {
+			to, source = "", l.sourceOf(at, held)
 		}
 		tos = append(tos, to)
+		sources = append(sources, source)
 	}
-	return names, tos
+	return names, tos, sources
+}
+
+// sourceOf says where the name of the realm c leads when it leads to no
+// service of the host: the target of an inward name, the daemon of c that
+// serves it, or that nothing serves it. The caller holds l.mu.
+func (l *Linker) sourceOf(c *child, name string) string {
+	if to := c.rec.Own[name]; to != "" {
+		return to
+	}
+	if d := l.servingLocked(c, name); d != nil {
+		return "daemon " + d.part
+	}
+	return "nothing serves it now"
 }
 
 // listRealms answers List of RealmService for caller. With usage, each realm
@@ -912,7 +937,7 @@ func (l *Linker) realmEntriesLocked(caller, top *child) []realmEntry {
 		return strings.Compare(x.nameFrom(b)+"\x00"+x.id, y.nameFrom(b)+"\x00"+y.id)
 	})
 	for _, d := range mine {
-		names, tos := leadsTo(d, b)
+		names, tos, _ := l.leadsTo(d, b)
 		e := realmEntry{ID: d.id, Name: d.nameFrom(b), Services: make([]nameEntry, len(names))}
 		for i := range names {
 			e.Services[i] = nameEntry{Name: names[i], To: tos[i]}
