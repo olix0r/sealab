@@ -45,7 +45,7 @@ Where this file gives a name, a path or a number, this file holds.
    - reaches the model's service and can run tasks of its own, and reaches nothing else of yours;
    - has your images `claude`, `work` and `base`, each under the same word;
    - has your volume `src`, at the path where you have it, and the variable `GOCACHE` with the value that you have, which you give again as the guide says of each variable: the Go cache is a directory of `src`;
-   - has your volume `gomod`, read-only, by `--volume gomod:gomod:ro`, and the variables `GOPROXY`, `GOSUMDB`, `GOMODCACHE` and `GOPATH` with the values that you have, each given again: `go` reads its modules from that volume. `sealab realm show` gives the values. When your realm has no volume `gomod`, leave these out;
+   - has your volume `gomod`, read-only, by `--volume gomod:gomod:ro`, and the variables `GOFLAGS`, `GOPROXY`, `GOSUMDB`, `GOMODCACHE` and `GOPATH` with the values that you have, each given again: `go` reads its modules from that volume. Read the values in your own environment, as `sealab realm show` does not give those of your own realm. When your realm has no volume `gomod`, leave these out;
    - has one directory of your volume `trace`, and no other part of it: make the directory `/vol/trace/work`, and give the realm `--volume trace/work:trace`;
    - has the variable `CLAUDE_CONFIG_DIR=/vol/trace`, so that its agent keeps the record of its session there, which is your `/vol/trace/work`, for the operator;
    - starts its tasks in `/vol/src/ws/NAME`, by the realm's `--workdir`; that directory is a jj workspace of the repository that stands on BASE, which `jj workspace add --revision BASE /vol/src/ws/NAME` makes, run in the repository;
