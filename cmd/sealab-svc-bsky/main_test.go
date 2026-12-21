@@ -34,6 +34,8 @@ func TestTheServiceNeedsItsFlags(t *testing.T) {
 		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--max-replies-per-hour", "-1"}:                                    "--max-replies-per-hour",
 		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--max-posts-per-hour", "-1"}:                                      "--max-posts-per-hour",
 		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--max-follows-per-hour", "-1"}:                                    "--max-follows-per-hour",
+		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--max-unfollows-per-hour", "-1"}:                                  "--max-unfollows-per-hour",
+		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--max-unfollows-per-hour", "5"}:                                                                                    "--max-unfollows-per-hour",
 		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--max-labeler-per-hour", "-1"}:                                    "--max-labeler-per-hour",
 		&[]string{"--name", "bsky.account", "--socket", "/s", "--mode", "account", "--account", "bot.example", "--key", "/k", "--max-starter-pack-records-per-hour", "-1"}:                       "--max-starter-pack-records-per-hour",
 		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "--max-labeler-per-hour", "5"}:                                                                                      "--max-labeler-per-hour",
@@ -60,7 +62,6 @@ func TestTheServiceNeedsItsFlags(t *testing.T) {
 		&[]string{"--name", "delve.read", "--socket", "/s", "--mode", "read", "--network", "delve", "--insecure-stream-upstream", "ws://h"}:                                                      "--insecure-stream-upstream",
 		&[]string{"--name", "delve.account", "--socket", "/s", "--mode", "account", "--network", "delve", "--account", "bot.example", "--key", "/k", "--max-labeler-per-hour", "1"}:              "--max-labeler-per-hour",
 		&[]string{"--name", "delve.account", "--socket", "/s", "--mode", "account", "--network", "delve", "--account", "bot.example", "--key", "/k", "--max-starter-pack-records-per-hour", "1"}: "--max-starter-pack-records-per-hour",
-		&[]string{"--name", "delve.account", "--socket", "/s", "--mode", "account", "--network", "delve", "--account", "bot.example", "--key", "/k", "--max-follows-per-hour", "1"}:              "--max-follows-per-hour",
 		&[]string{"--name", "delve.account", "--socket", "/s", "--mode", "account", "--network", "delve", "--account", "bot.example", "--key", "/k"}:                                             "needs --pds",
 		&[]string{"--name", "bsky.read", "--socket", "/s", "--mode", "read", "extra"}:                                                                                                            "no argument",
 	} {
@@ -166,14 +167,15 @@ func TestTheServiceStartsInEachModeAndWarnsOfAnotherOrigin(t *testing.T) {
 		warn bool
 		want string
 	}{
-		{"account default", account, false, "origin=https://bsky.social account=bot.example max_likes_per_hour=20 max_replies_per_hour=20 max_posts_per_hour=0 max_follows_per_hour=0 max_labeler_per_hour=4 max_starter_pack_records_per_hour=0"},
+		{"account default", account, false, "origin=https://bsky.social account=bot.example max_likes_per_hour=20 max_replies_per_hour=20 max_posts_per_hour=0 max_follows_per_hour=0 max_unfollows_per_hour=0 max_labeler_per_hour=4 max_starter_pack_records_per_hour=0"},
 		{"account pds in capitals", append(append([]string{}, account...), "--pds", "HTTPS://bsky.social"), false, "origin=https://bsky.social"},
-		{"account bounds", append(append([]string{}, account...), "--max-likes-per-hour", "0", "--max-replies-per-hour", "3", "--max-posts-per-hour", "2", "--max-labeler-per-hour", "0", "--max-starter-pack-records-per-hour", "9"), false, "max_likes_per_hour=0 max_replies_per_hour=3 max_posts_per_hour=2 max_follows_per_hour=0 max_labeler_per_hour=0 max_starter_pack_records_per_hour=9"},
+		{"account bounds", append(append([]string{}, account...), "--max-likes-per-hour", "0", "--max-replies-per-hour", "3", "--max-posts-per-hour", "2", "--max-labeler-per-hour", "0", "--max-starter-pack-records-per-hour", "9"), false, "max_likes_per_hour=0 max_replies_per_hour=3 max_posts_per_hour=2 max_follows_per_hour=0 max_unfollows_per_hour=0 max_labeler_per_hour=0 max_starter_pack_records_per_hour=9"},
 		{"account upstream", append(append([]string{}, account...), "--insecure-upstream", "http://127.0.0.1:1"), true, "origin=http://127.0.0.1:1"},
 		{"read default", read, false, "origin=https://public.api.bsky.app image_origin=https://cdn.bsky.app stream_origin=wss://jetstream.us-east.bsky.network directory_origin=https://plc.directory\n"},
 		{"read delve", append(append([]string{}, read...), "--network", "delve"), false, "network=delve origin=https://api.delve.town image_origin=https://api.delve.town\n"},
 		{"read delve upstream", append(append([]string{}, read...), "--network", "delve", "--insecure-upstream", "https://public.api.bsky.app"), true, "network=delve origin=https://public.api.bsky.app"},
-		{"account delve, Bluesky's server", append(append([]string{}, account...), "--network", "delve", "--pds", "https://bsky.social"), false, "network=delve origin=https://bsky.social account=bot.example max_likes_per_hour=20 max_replies_per_hour=20 max_posts_per_hour=0\n"},
+		{"account delve, Bluesky's server", append(append([]string{}, account...), "--network", "delve", "--pds", "https://bsky.social"), false, "network=delve origin=https://bsky.social account=bot.example max_likes_per_hour=20 max_replies_per_hour=20 max_posts_per_hour=0 max_follows_per_hour=0 max_unfollows_per_hour=0\n"},
+		{"account delve, follow bounds", append(append([]string{}, account...), "--network", "delve", "--pds", "https://pds.delve.town", "--max-follows-per-hour", "2", "--max-unfollows-per-hour", "3"), false, "max_posts_per_hour=0 max_follows_per_hour=2 max_unfollows_per_hour=3\n"},
 		{"account delve, its own server", append(append([]string{}, account...), "--network", "delve", "--pds", "https://pds.delve.town"), false, "network=delve origin=https://pds.delve.town"},
 		{"read stream upstream", append(append([]string{}, read...), "--insecure-stream-upstream", "ws://127.0.0.1:1"), true, "stream_origin=ws://127.0.0.1:1"},
 		{"read directory upstream", append(append([]string{}, read...), "--insecure-directory-upstream", "http://127.0.0.1:1"), true, "directory_origin=http://127.0.0.1:1"},

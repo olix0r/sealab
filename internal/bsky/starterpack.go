@@ -36,10 +36,11 @@ const (
 // maxWrites is the most writes that the server takes in one applyWrites.
 const maxWrites = 200
 
-// maxItemPages bounds the read of the account's list items, so that a server
-// that always gives a cursor cannot hold a call. The server gives a cursor with
+// maxItemPages bounds the read of the account's records of one collection, so
+// that a server that always gives a cursor cannot hold a call. The server gives a cursor with
 // each page that holds a record, so the last page is an empty one. The read
-// holds the items of every list of the account, and not of the pack alone.
+// of the list items holds those of every list of the account, and not of the
+// pack alone.
 const maxItemPages = 500
 
 type packInput struct {
@@ -135,7 +136,7 @@ func (a *actor) starterPack(ctx context.Context, in packInput) (out packAnswer, 
 	}
 	for len(writes) > 0 {
 		n := min(len(writes), maxWrites)
-		if err := a.applyWrites(ctx, did, writes[:n]); err != nil {
+		if err := a.applyWrites(ctx, did, writes[:n], "made"); err != nil {
 			return out, err
 		}
 		writes = writes[n:]
@@ -199,7 +200,8 @@ func (a *actor) planPack(ctx context.Context, did string, in packInput) ([]packW
 		want[m] = true
 	}
 	held, gone := map[string]bool{}, map[string]bool{}
-	err := a.eachItem(ctx, did, func(key string, item packItem) {
+	err := eachRecord(ctx, a, did, packItemCollection, func(uri string, item packItem) {
+		key := uri[strings.LastIndexByte(uri, '/')+1:]
 		if item.List != list {
 			return
 		}
@@ -230,12 +232,11 @@ func (a *actor) planPack(ctx context.Context, did string, in packInput) ([]packW
 	return writes, out, nil
 }
 
-// eachItem calls f for each list item of the account's repository. The server
-// has no query for the items of one list that reads the repository itself, and
-// the AppView can be behind it, so a plan from the AppView could write a
-// member twice.
-func (a *actor) eachItem(ctx context.Context, did string, f func(key string, item packItem)) error {
-	q := url.Values{"repo": {did}, "collection": {packItemCollection}, "limit": {"100"}}
+// eachRecord calls f for each record of a collection of the account's
+// repository. The AppView can be behind the repository, so a plan from the
+// AppView could write a record twice or miss one.
+func eachRecord[V any](ctx context.Context, a *actor, did, collection string, f func(uri string, value V)) error {
+	q := url.Values{"repo": {did}, "collection": {collection}, "limit": {"100"}}
 	for range maxItemPages {
 		status, ans, err := a.c.Session.Call(ctx, http.MethodGet, "com.atproto.repo.listRecords", q, nil)
 		if err != nil {
@@ -243,31 +244,32 @@ func (a *actor) eachItem(ctx context.Context, did string, f func(key string, ite
 		}
 		if status != http.StatusOK {
 			stateErrorType(ctx, errUpstream)
-			return service.Errorf(service.Unavailable, "the server answered the read of the list items with the status %d", status)
+			return service.Errorf(service.Unavailable, "the server answered the read of %s with the status %d", collection, status)
 		}
 		var page struct {
 			Cursor  string
 			Records []struct {
 				URI   string
-				Value packItem
+				Value V
 			}
 		}
 		if len(ans) > maxAnswer || json.Unmarshal(ans, &page) != nil {
 			return service.Errorf(service.Internal, "the server's list of records is above 1 MiB or not in its form")
 		}
 		for _, r := range page.Records {
-			f(r.URI[strings.LastIndexByte(r.URI, '/')+1:], r.Value)
+			f(r.URI, r.Value)
 		}
 		if page.Cursor == "" || len(page.Records) == 0 {
 			return nil
 		}
 		q.Set("cursor", page.Cursor)
 	}
-	return service.Errorf(service.Internal, "the account's list items have more than %d pages", maxItemPages)
+	return service.Errorf(service.Internal, "the account's records of %s have more than %d pages", collection, maxItemPages)
 }
 
 // applyWrites sends one batch, which the server makes whole or not at all.
-func (a *actor) applyWrites(ctx context.Context, did string, writes []packWrite) error {
+// The caller names the effect that is not known after a failure: "made" or "deleted".
+func (a *actor) applyWrites(ctx context.Context, did string, writes []packWrite, effect string) error {
 	body, err := json.Marshal(struct {
 		Repo   string      `json:"repo"`
 		Writes []packWrite `json:"writes"`
@@ -279,14 +281,14 @@ func (a *actor) applyWrites(ctx context.Context, did string, writes []packWrite)
 	var sent sentError
 	switch {
 	case errors.As(err, &sent):
-		return service.Errorf(service.Unknown, "%s, and the server may have made the records", sent.cause.Message)
+		return service.Errorf(service.Unknown, "%s, and the server may have %s the records", sent.cause.Message, effect)
 	case err != nil:
 		return err
 	case status == http.StatusBadRequest:
 		return service.Errorf(service.InvalidArgument, "the server refused the records with status 400%s", quoteError(ans))
 	case status != http.StatusOK:
 		stateErrorType(ctx, errUpstream)
-		return service.Errorf(service.Unknown, "the server answered with the status %d, and it may have made the records", status)
+		return service.Errorf(service.Unknown, "the server answered with the status %d, and it may have %s the records", status, effect)
 	}
 	return nil
 }

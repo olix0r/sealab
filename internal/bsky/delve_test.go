@@ -28,7 +28,7 @@ func delveReader(t *testing.T, origin string) http.Handler {
 }
 
 func delveAccount(s *Session) http.Handler {
-	return service.Handler(NewAccount(AccountConfig{Name: "bsky.test", Network: Delve, Session: s, MaxLikesPerHour: 20, MaxRepliesPerHour: 20}))
+	return service.Handler(NewAccount(AccountConfig{Name: "bsky.test", Network: Delve, Session: s, MaxLikesPerHour: 20, MaxRepliesPerHour: 20, MaxFollowsPerHour: 20, MaxUnfollowsPerHour: 20}))
 }
 
 func TestTheDescriptionsOfDelveNameItsEndpointsAndItsProtocols(t *testing.T) {
@@ -37,7 +37,7 @@ func TestTheDescriptionsOfDelveNameItsEndpointsAndItsProtocols(t *testing.T) {
 		protocol, endpoints string
 	}{
 		{delveReader(t, "http://127.0.0.1:1"), DelveReadProtocol, "Thread Profile Follows Followers AuthorFeed Feed Posts Image Search Profiles"},
-		{delveAccount(nil), DelveAccountProtocol, "Account Notifications WaitNotifications Feed Like Reply Post"},
+		{delveAccount(nil), DelveAccountProtocol, "Account Notifications WaitNotifications Feed Like Reply Post Follow Unfollow"},
 	} {
 		d := servicetest.Check(t, c.h, "bsky.test")
 		if d.Protocol != c.protocol || !host.ValidProtocol(d.Protocol) {
@@ -186,6 +186,7 @@ func TestTheActsOfDelveWriteItsRecords(t *testing.T) {
 	for _, c := range []struct{ endpoint, body, collection string }{
 		{"Like", `{"uri":"` + townPostA + `","cid":"bafyA1","key":"3kabcdefghijz"}`, "town.delve.feed.like"},
 		{"Reply", `{"root":{"uri":"` + townPostA + `","cid":"bafyA1"},"parent":{"uri":"` + townPostB + `","cid":"bafyB2"},"text":"hi","key":"3kabcdefghijy"}`, "town.delve.feed.post"},
+		{"Follow", `{"did":"did:plc:abcdefghijklmnopqrstuvwx","key":"3kabcdefghijx"}`, "town.delve.graph.follow"},
 	} {
 		w := call(h, c.endpoint, c.body)
 		var sent struct {

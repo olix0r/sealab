@@ -21,7 +21,8 @@ type Network struct {
 	readProtocol, accountProtocol string
 	// origin and imageOrigin are the defaults of the mode read.
 	origin, imageOrigin string
-	// full is true for a network that has the endpoints Changes and Labeler.
+	// full is true for a network that has the endpoints Changes, Labeler and
+	// StarterPack.
 	full bool
 }
 
@@ -84,7 +85,8 @@ func NetworkOf(name string) (Network, bool) {
 // image host.
 func (n Network) Origins() (appView, image string) { return n.origin, n.imageOrigin }
 
-// Full reports whether the network has the endpoints Changes and Labeler.
+// Full reports whether the network has the endpoints Changes, Labeler and
+// StarterPack.
 func (n Network) Full() bool { return n.full }
 
 // id returns the name of a collection or a query of the network, such as

@@ -5,14 +5,14 @@ It serves Delvetown in the same two modes: see "The network Delvetown".
 Everything else in this text is about Bluesky, the default of `--network`.
 The program is `sealab-svc-bsky`, the entry point of the image `localhost/sealab-svc-bsky:dev`.
 The mode `read` reads public data from one AppView, the image of a post from one image host, the changes of profiles from Jetstream, the signing key of an account from the directory of accounts, and the follow records of an account from its own server, with no account.
-The mode `account` reads the notifications of one account and a feed as that account, makes likes, replies, posts and follows for it, and sets the policies of its labeler record, through one session, and holds that account's app password, which a caller never sees.
+The mode `account` reads the notifications of one account and a feed as that account, makes likes, replies, posts and follows for it, takes follows back, and sets the policies of its labeler record, through one session, and holds that account's app password, which a caller never sees.
 `--mode` takes `read` or `account`; any other value is an error that names the two.
 
 A call of either mode states at most two facts in the trailer `Sealab-Facts`, for the Linker to put on its span of the call.
 `upstream.status_code` is the status that the server gave.
 A call states it when the server answers the request that decides the call.
 A sign-in that succeeds states no status, so the first call of `Account` states no fact.
-`error.type` names the cause of an `unavailable`, or of an `unknown` of `Like`, `Reply`, `Post` or `Follow`, and it has one of three words.
+`error.type` names the cause of an `unavailable`, or of an `unknown` of `Like`, `Reply`, `Post`, `Follow` or `Unfollow`, and it has one of three words.
 `bound` means that the bound of an act in an hour refuses the call, or that the bound of calls of `Changes` or of `FollowRecords` at once does.
 `sign-in` means that the session has no sign-in: the key file cannot serve, the server refuses the sign-in or answers it without a member, or the session waits after a sign-in that failed.
 `upstream` means that the server does not answer, or answers with a status that the call cannot use, or that the service waits because Bluesky asked it to.
@@ -36,7 +36,7 @@ With another directory origin, the service logs a warning that names the `direct
 Whoever answers at that origin names the key of each account, so another origin is for a stand-in.
 The start line also names the `image_origin`, the `stream_origin` and the `directory_origin`.
 The mode `account` refuses `--insecure-image-upstream`, `--insecure-stream-upstream` and `--insecure-directory-upstream`.
-The mode `read` refuses `--account`, `--key`, `--pds`, `--max-likes-per-hour`, `--max-replies-per-hour`, `--max-posts-per-hour`, `--max-follows-per-hour`, `--max-labeler-per-hour` and `--max-starter-pack-records-per-hour`, with an error that names the flag.
+The mode `read` refuses `--account`, `--key`, `--pds`, `--max-likes-per-hour`, `--max-replies-per-hour`, `--max-posts-per-hour`, `--max-follows-per-hour`, `--max-unfollows-per-hour`, `--max-labeler-per-hour` and `--max-starter-pack-records-per-hour`, with an error that names the flag.
 Its description states the protocol `sealab.olix0r.net/bluesky/read/v1`, the constant `bsky.ReadProtocol` in `internal/bsky`.
 
 `Thread`, `Profile`, `Follows`, `AuthorFeed`, `Feed`, `Posts`, `Search` and `Profiles` each make one `GET` of `ORIGIN/xrpc/QUERY` at the AppView, one query of the lexicon that atproto's lexicons define.
@@ -311,8 +311,8 @@ Build the image as `docs/reference/install.md`, "Install", shows, and install an
 
 The mode `account` is the service `bsky.account`.
 It is the one place where the system writes in public under a person's account.
-It serves one account through one session, with the endpoints `Account`, `Notifications`, `WaitNotifications`, `Feed`, `Like`, `Reply`, `Post`, `Follow`, `Labeler` and `StarterPack`.
-The command is `sealab-svc-bsky --name SERVICE --socket PATH --mode account --account HANDLE --key FILE [--network bluesky|delve] [--pds URL] [--insecure-upstream URL] [--max-likes-per-hour N] [--max-replies-per-hour N] [--max-posts-per-hour N] [--max-follows-per-hour N] [--max-labeler-per-hour N] [--max-starter-pack-records-per-hour N]`.
+It serves one account through one session, with the endpoints `Account`, `Notifications`, `WaitNotifications`, `Feed`, `Like`, `Reply`, `Post`, `Follow`, `Unfollow`, `Labeler` and `StarterPack`.
+The command is `sealab-svc-bsky --name SERVICE --socket PATH --mode account --account HANDLE --key FILE [--network bluesky|delve] [--pds URL] [--insecure-upstream URL] [--max-likes-per-hour N] [--max-replies-per-hour N] [--max-posts-per-hour N] [--max-follows-per-hour N] [--max-unfollows-per-hour N] [--max-labeler-per-hour N] [--max-starter-pack-records-per-hour N]`.
 `--account` and `--key` are required.
 `--pds` is the account's server, an `https` origin without a path, and it defaults to `https://bsky.social`.
 With `--network delve` it has no default, and the service does not start without it.
@@ -321,7 +321,8 @@ With another origin, the service logs a warning that names the origin at its sta
 It takes `http` or `https`, and the sign-in sends the app password to it.
 `--max-likes-per-hour` and `--max-replies-per-hour` default to 20, and `--max-labeler-per-hour` defaults to 4.
 `--max-posts-per-hour` defaults to 0, so a service starts no thread unless its operator says so.
-`--max-follows-per-hour` and `--max-starter-pack-records-per-hour` default to 0 as well, and only the network `bluesky` takes them.
+`--max-follows-per-hour`, `--max-unfollows-per-hour` and `--max-starter-pack-records-per-hour` default to 0 as well.
+Both networks take the first two, and only the network `bluesky` takes `--max-starter-pack-records-per-hour`.
 A bound is 0 or more, and a bound of 0 refuses each call of its act.
 The start line names the account and the bounds.
 Its description states the protocol `sealab.olix0r.net/bluesky/account/v1`, the constant `bsky.AccountProtocol` in `internal/bsky`.
@@ -457,12 +458,12 @@ The errors:
 `unknown` is Connect's code for an error whose effect is not known (`docs/realm-contract.md`, "Errors"), and its HTTP status is 500.
 `send` in `session.go` tells the two causes apart: a request is sent when the session has a connection to the server, so that a refused connection is `unavailable` and a time-out after the connection is `unknown`.
 A call whose sign-in or refresh fails is `unavailable`, because the record was not sent.
-Only `Like`, `Reply`, `Post`, `Follow` and `StarterPack` give `unknown`.
+Only `Like`, `Reply`, `Post`, `Follow`, `Unfollow` and `StarterPack` give `unknown`.
 `Account`, `Notifications`, `WaitNotifications`, `Feed` and `Labeler` of this mode, the reads of `StarterPack`, and every endpoint of the mode `read`, keep `unavailable` for the same causes.
 A caller that holds `unknown` or `unavailable` for a call with `key` sends the same call again with the same `key`. A call without `key` that gets `unavailable` made no record, and the caller may send it again.
 A call without `key` that gets `unknown` may have made a record, and the service cannot say.
 
-Each act has its own bound: `--max-likes-per-hour` for `Like`, `--max-replies-per-hour` for `Reply`, `--max-posts-per-hour` for `Post`, `--max-follows-per-hour` for `Follow` and `--max-labeler-per-hour` for `Labeler`.
+Each act has its own bound: `--max-likes-per-hour` for `Like`, `--max-replies-per-hour` for `Reply`, `--max-posts-per-hour` for `Post`, `--max-follows-per-hour` for `Follow`, `--max-unfollows-per-hour` for `Unfollow` and `--max-labeler-per-hour` for `Labeler`.
 `StarterPack` counts the records that it writes, and it comes to the bound after the sign-in and the reads, as below. The rest of this part is about the other acts.
 The service keeps, in memory, the times of the calls that passed the bound in the last hour, and it drops a time when it is an hour old.
 A call comes to the bound after its input checks pass, and before the sign-in.
@@ -471,13 +472,14 @@ Otherwise the call counts, under one mutex, and then goes on.
 So each call that may send a `createRecord` or a `putRecord` counts, whatever its end: a call that the server refuses counts, a call whose sign-in fails counts, and the one retry after an expired token is one count.
 A restart sets the counts to zero.
 
-Each call that reaches `Like`, `Reply`, `Post`, `Follow`, `Labeler` or `StarterPack` writes one line `act` to the log with `realm` (the caller's realm), `trace_id` and `parent_span_id` (from the `traceparent` that the Linker sets, and absent when the call has no valid one), `act` (`like`, `reply`, `post`, `follow`, `labeler` or `starter-pack`), `on` (the `uri` of the liked post or of the `parent` of a reply, or the `did` of a follow, when it passed the check), and `record` (the new `uri`) or `error` (the code).
+Each call that reaches `Like`, `Reply`, `Post`, `Follow`, `Unfollow`, `Labeler` or `StarterPack` writes one line `act` to the log with `realm` (the caller's realm), `trace_id` and `parent_span_id` (from the `traceparent` that the Linker sets, and absent when the call has no valid one), `act` (`like`, `reply`, `post`, `follow`, `unfollow`, `labeler` or `starter-pack`), `on` (the `uri` of the liked post or of the `parent` of a reply, or the `did` of a follow or an unfollow, when it passed the check), and `record` (the new `uri`) or `error` (the code).
 A call of `Like`, `Reply`, `Post` or `Follow` that succeeds with a record that the key named has `existing=true`.
 A call of `Post` has no `on`.
+A call of `Unfollow` that succeeds has no `record`, and it has `removed`, the count of the records that it deleted.
 A call of `Labeler` has no `on`, and it has `values`, the count of `labelValues`.
 A call of `StarterPack` has no `on`, and it has `dry` and the counts `members`, `added` and `removed`.
 The line holds no text.
-A call whose body the service refuses before the body reaches `Like`, `Reply`, `Post`, `Follow`, `Labeler` or `StarterPack`, such as a body with an unknown member, writes no line.
+A call whose body the service refuses before the body reaches `Like`, `Reply`, `Post`, `Follow`, `Unfollow`, `Labeler` or `StarterPack`, such as a body with an unknown member, writes no line.
 No log line, error or answer holds the password or a token.
 
 Four points are beliefs that nobody checked against a real server:
@@ -558,6 +560,22 @@ With the bound 0, each call is `unavailable` and sends nothing, also a dry one.
 
 Two points come from the source of Bluesky's app and server, and nobody checked them against a real server with a pack of this service: the app shows and follows at most 500 members (`STARTER_PACK_MAX_SIZE`), and `applyWrites` takes at most 200 writes.
 
+`Unfollow` takes back each follow of one account.
+The body is `{"did": DID}`, with the form of the `did` of `Follow`, and the answer is `{"removed": [URI, …]}`.
+The service signs in, then reads every page of `com.atproto.repo.listRecords` for the collection of `Follow` in the account's own repository, 100 in a page.
+It deletes each record whose `subject` is the `did`, in batches of at most 200 to `com.atproto.repo.applyWrites`, and `removed` holds the `uri` of each record that it deleted.
+`Follow` can make two records for one account, so the call deletes all of them.
+When the account follows nobody by that `did`, `removed` is empty, and the call sends no delete and is no error.
+So the same call again changes nothing, and after any failure the caller sends the same call again.
+The bound `--max-unfollows-per-hour` counts each call that may delete a record, whatever its end, and a call that finds nothing counts too.
+With the bound 0, each call is `unavailable` and sends nothing.
+The errors:
+
+- `invalid_argument` for a body that does not fit, and when the server refuses a delete with status 400;
+- `unavailable` when the bound is reached, the session has no sign-in, the server refuses the connection, or a read gets no answer or another status than 200 (the status 400 of a read included);
+- `unknown` when a delete was sent and its answer did not come in full or has another status than 200 and 400, so that a record may be gone;
+- `internal` when the answer of a read is above 1 MiB or not in its form.
+
 The key file holds the app password, which the account's owner makes in the account's settings.
 The one unit has one key file.
 Place it with `sh demo/place-key.sh ~/.config/sealab/secrets/bsky.account/key`, which reads it from a terminal.
@@ -590,13 +608,14 @@ The type `Network` in `network.go` holds what differs.
 | Default AppView | `https://public.api.bsky.app` | `https://api.delve.town` |
 | Default image host | `https://cdn.bsky.app` | `https://api.delve.town` |
 | Rendition of `Image` | `feed_thumbnail` | `feed_fullsize` |
-| `Changes`, `SigningKey`, `FollowRecords`, `Follow`, `Labeler`, `StarterPack` | yes | no |
+| `Changes`, `SigningKey`, `FollowRecords`, `Labeler`, `StarterPack` | yes | no |
+| `Follow`, `Unfollow` | `app.bsky.graph.follow` | `town.delve.graph.follow` |
 
 `Like`, `Reply` and `Posts` refuse a post of the other network as `invalid_argument`, and the service sends nothing.
 `Thread` checks no form of its `uri`, and `Feed` none of its `feed`: each sends a uri of the other network to the AppView, whose status 400 is `not_found`.
 On Delvetown's image host `feed_fullsize` is the smaller rendition: its longer side has 1000 pixels, and `feed_thumbnail` has 2000.
 As JPEG, many of its `feed_thumbnail` images are above the bound of an answer.
-The service has no `Changes`, no `SigningKey`, no `FollowRecords`, no `Follow`, no `Labeler` and no `StarterPack` for Delvetown, and it refuses `--insecure-stream-upstream`, `--insecure-directory-upstream`, `--max-follows-per-hour`, `--max-labeler-per-hour` and `--max-starter-pack-records-per-hour` with `--network delve`.
+The service has no `Changes`, no `SigningKey`, no `FollowRecords`, no `Labeler` and no `StarterPack` for Delvetown, and it refuses `--insecure-stream-upstream`, `--insecure-directory-upstream`, `--max-labeler-per-hour` and `--max-starter-pack-records-per-hour` with `--network delve`.
 
 An account of Delvetown may be on Delvetown's own server or on another, such as Bluesky's.
 `--pds` names that server, and the service sends the account's app password there.
@@ -607,7 +626,7 @@ The account's DID document names that host, in the service `#atproto_pds`.
 `https://bsky.social` signs such an account in, but it passes no query of Delvetown on: it answers `Notifications` with status 501, which is `unavailable`.
 `Notifications` makes the query `town.delve.notification.listNotifications` at the account's server, with the header `atproto-proxy: did:web:api.delve.town#bsky_appview`, and that server asks Delvetown's AppView for the account.
 `WaitNotifications` and `Feed` make their queries in the same way.
-`Like`, `Reply`, `Post` and `Follow` carry no such header, because they write to the account's own repository.
+`Like`, `Reply`, `Post`, `Follow` and `Unfollow` carry no such header, because they write to the account's own repository.
 The service does not join Delvetown for an account: a person joins, with an invite, in Delvetown's app.
 
 On the real AppView, with no account, each query of the mode `read` answers, a post or an account that does not exist gives status 400, and an image gives `image/jpeg` for the rendition above.
