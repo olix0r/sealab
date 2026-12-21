@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -479,4 +480,51 @@ func TestRealmShowInATaskSaysTheVolumesOfARealmWithoutTheVolumeService(t *testin
 	h.must(t, "volume", "new", "notes", "--realm", "dev")
 	_, out, _ := h.in(h.task(t, "dev"), "realm", "show")
 	wantLines(t, "realm show in the task", out, `(?m)^owns    notes$`)
+}
+
+// realm show --json with no realm prints what Show with no realm gives,
+// with no empty id; it adds only server, to an entry that a task describes.
+func TestRealmShowJSONHoldsTheMembersOfShow(t *testing.T) {
+	h, _ := servedHost(t)
+	h.must(t, "realm", "bind", "team", "--bind", "sealab.realm")
+	h.must(t, "realm", "bind", "team/kid", "--bind", "sealab.realm")
+	kid := h.task(t, "team/kid")
+	code, own, errb := h.in(kid, "realm", "show", "--json")
+	if code != 0 {
+		t.Fatalf("realm show --json: exit %d: %s", code, errb)
+	}
+	code, shown, errb := h.in(kid, "service", "call", "sealab.realm/Show", "{}")
+	if code != 0 {
+		t.Fatalf("sealab.realm/Show: exit %d: %s", code, errb)
+	}
+	k1, k2 := keys(t, own), keys(t, shown)
+	if !slices.Equal(k1, k2) {
+		t.Errorf("members of realm show --json: %v\nmembers of Show with no realm: %v\n%s\n%s", k1, k2, own, shown)
+	}
+}
+
+// keys returns the members of a realm's object and of each of its services.
+func keys(t *testing.T, s string) []string {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(s), &m); err != nil {
+		t.Fatalf("%v: %s", err, s)
+	}
+	var out []string
+	for k, v := range m {
+		out = append(out, k)
+		if k == "services" {
+			for _, e := range v.([]any) {
+				for k := range e.(map[string]any) {
+					if k == "server" {
+						// The command adds server to each entry; Show does not give it.
+						continue
+					}
+					out = append(out, "services."+k)
+				}
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }

@@ -44,7 +44,7 @@ func realmVerbs() []*verb {
 
 // realmOut is an answer of New, Show and Bind.
 type realmOut struct {
-	ID           string            `json:"id"`
+	ID           string            `json:"id,omitempty"`
 	Name         string            `json:"name"`
 	Task         string            `json:"task"`
 	Services     []nameOut         `json:"services"`
@@ -604,7 +604,8 @@ func realmShow(c *client, a *args) error {
 
 // showOwn shows the realm that the caller is in, from GET /, which needs
 // neither of the system's services. With --json it prints the object of
-// sealab.realm/Show with no realm.
+// sealab.realm/Show with no realm, and the command adds `server`, true, to the
+// entry of each name whose description a task gives; Show does not give it.
 func (c *client) showOwn() error {
 	r, err := c.here()
 	if err != nil {
@@ -662,7 +663,7 @@ func realmBind(c *client, a *args) error {
 	case err != nil:
 		return err
 	}
-	return c.print(answer, func(w io.Writer) error { return printRealm(w, &out, false, nil) })
+	return c.print(answer, func(w io.Writer) error { return printRealm(w, &out, name == "", nil) })
 }
 
 func realmRemove(c *client, a *args) error {

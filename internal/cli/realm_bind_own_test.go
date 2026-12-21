@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -32,5 +33,23 @@ func TestRealmBindWithNoRealmBindsTheCallersOwnRealm(t *testing.T) {
 	code, _, errb = h.sealab("realm", "bind", "--bind", "bot=nest/inbox")
 	if code == 0 || !strings.Contains(errb, "invalid_argument") || !strings.Contains(errb, "realm is required") {
 		t.Errorf("realm bind with no realm on the host: exit %d, %q", code, errb)
+	}
+}
+
+// realm bind with no realm prints the caller's own realm as realm show
+// does: a task line, and no column SOURCE.
+func TestRealmBindWithNoRealmPrintsTheCallersOwnRealm(t *testing.T) {
+	h := newTestHost(t)
+	h.must(t, "realm", "new", "daftpunk", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs=localhost/runs:dev")
+	h.must(t, "realm", "new", "daftpunk/nest", "--image", "runs=runs")
+	h.must(t, "daemon", "new", "inbox", "--realm", "daftpunk/nest", "--serve", "inbox", "runs", "--", "serve")
+	id := h.task(t, "daftpunk")
+	code, out, errb := h.in(id, "realm", "bind", "--bind", "bot=nest/inbox")
+	if code != 0 {
+		t.Fatalf("realm bind: exit %d: %s", code, errb)
+	}
+	_, show, _ := h.in(id, "realm", "show")
+	if regexp.MustCompile(`SERVICE +PROTOCOL +SOURCE`).MatchString(out) || !strings.Contains(out, "task    "+id) {
+		t.Errorf("realm bind with no realm:\n%s\nrealm show with no realm:\n%s", out, show)
 	}
 }

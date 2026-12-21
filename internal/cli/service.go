@@ -49,8 +49,9 @@ func (c *client) heldBy(realm string) ([]*description, error) {
 	for _, n := range shown.Services {
 		if n.To == "" {
 			// A name that leads to no service of the host has no description
-			// that the host can read.
-			out = append(out, &description{Service: n.Name, Source: n.Source})
+			// that the host can read. Its source is empty for a name that
+			// the caller's base holds from above.
+			out = append(out, &description{Service: n.Name, Source: n.Source, notRead: true})
 			continue
 		}
 		d, err := c.describe(n.To)
@@ -105,8 +106,12 @@ func serviceList(c *client, a *args) error {
 	var rows [][]string
 	for _, s := range held {
 		switch {
-		case s.Source != "":
-			rows = append(rows, []string{s.Service, "not read (" + s.Source + ")", "-"})
+		case s.notRead:
+			text := "not read"
+			if s.Source != "" {
+				text += " (" + s.Source + ")"
+			}
+			rows = append(rows, []string{s.Service, text, "-"})
 			continue
 		case s.Error != nil:
 			rows = append(rows, []string{s.Service, "does not answer: " + oneLine(s.Error.Message), "-"})
@@ -148,8 +153,12 @@ func (c *client) serviceOf(svc, realm string) (*description, error) {
 		var names []string
 		for _, d := range held {
 			if d.Service == svc {
-				if d.Source != "" {
-					return nil, usagef("%s of the realm %s leads to no service of the host (%s), and a call with --realm reaches only a name that leads to a service of the host: run the command in a task of the realm", svc, realm, d.Source)
+				if d.notRead {
+					why := ""
+					if d.Source != "" {
+						why = " (" + d.Source + ")"
+					}
+					return nil, usagef("%s of the realm %s leads to no service of the host%s, and a call with --realm reaches only a name that leads to a service of the host: run the command in a task of the realm", svc, realm, why)
 				}
 				if d.Error != nil {
 					return nil, failf(d.Error.Code, "%s of the realm %s does not answer: %s", svc, realm, d.Error.Message)
@@ -287,14 +296,19 @@ func serviceCall(c *client, a *args) error {
 	// realm's name leads to.
 	target := svc
 	if a.realm != "" {
+		target = ""
 		var shown realmOut
 		if _, err := c.call(realmService, "Show", map[string]string{"realm": a.realm}, &shown); err != nil {
 			return err
 		}
+		held := false
 		for _, n := range shown.Services {
 			if n.Name == svc {
-				target = n.To
+				target, held = n.To, true
 			}
+		}
+		if !held {
+			return failf("not_found", "the realm %s holds no name %s now", a.realm, svc)
 		}
 		if target == "" {
 			return usagef("%s of the realm %s leads to no service of the host: a call with --realm reaches only a name that leads to a service of the host; call %s in a task of the realm", svc, a.realm, svc)

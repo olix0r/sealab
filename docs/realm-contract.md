@@ -647,7 +647,8 @@ Such a name is a service name of the realm, which a call reaches by the socket o
   A stop of a daemon that is stopped, and a start of a daemon that is not, change nothing and are no error.
 - A daemon serves the names of the member `serve` of `NewDaemon`.
   Each is a service name that does not start with `sealab` in any case.
-  `serve` with `cron` is refused with `invalid_argument`, as is a name twice in `serve`, a name that is no service name, and a name that starts with `sealab`.
+  `serve` with `cron` is refused with `invalid_argument`, as is a name twice in `serve`, a name that is no service name, a name of more than 84 bytes, and a name that starts with `sealab`.
+  84 is 107, the most bytes of a unix socket's path, less the 18 bytes of `/run/sealab/serve/` and the 5 of `.sock`.
   A name that the maker bound in the daemon's realm, an inward name of the realm that leads to a realm below, and a name that another daemon of the realm serves are refused with `already_exists`.
   The names that the maker bound, the inward names and the served names count together toward the 67 names of a realm ("A realm's services").
   An inward name with the empty target and the served name of the same spelling are one name, and count once.
@@ -778,7 +779,7 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
   An entry also has the member `protocol` when the description of a service of the host or of the system's states one: a reference of an owner, a name and a version, such as `anthropic.com/messages/v1` for Anthropic's Messages API.
   A reference is at most 128 bytes: a lower-case domain with a dot, then one or more segments that each start with a lower-case letter, then `/vN`, as in `^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(/[a-z][a-z0-9-]*)+/v[0-9]+$`.
   A description of more than 256 KiB, and one that the Linker does not read within 5 seconds, gives an entry with an `error`.
-  The Linker passes on the protocol of any service when it is a reference, and refuses a description whose protocol is not one: it holds no service to a value.
+  The Linker passes on the protocol of a service of the host or of the system's when it is a reference, and refuses a description whose protocol is not one: it holds no service to a value.
   A realm below the root reaches the services of the host, the system's three, and servers, and the Linker takes no protocol from a server, so each protocol is the operator's word or the system's.
   The entry of a name that leads to a server has the member `server`, `true`: its description is a claim of a task ("A realm's services").
   This holds by what a service name can reach, and no check holds it.

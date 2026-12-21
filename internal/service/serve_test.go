@@ -410,3 +410,19 @@ func TestServeNamedKeepsTheStoppingOfServeUnix(t *testing.T) {
 	}
 	<-done
 }
+
+// A task that serves a name sends no READY, though a maker's environment
+// holds NOTIFY_SOCKET: no task is a unit of type notify.
+func TestServeNamedSendsNoReady(t *testing.T) {
+	dir, err := os.MkdirTemp("", "cj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Setenv("NOTIFY_SOCKET", filepath.Join(dir, "absent.sock"))
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if err := serveNamed(ctx, dir, "inbox", &http.Server{Handler: http.NotFoundHandler()}); err != nil {
+		t.Errorf("serveNamed with NOTIFY_SOCKET set: %v", err)
+	}
+}

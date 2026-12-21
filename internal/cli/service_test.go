@@ -2,6 +2,10 @@ package cli
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -168,5 +172,81 @@ func TestNoSocketReachesTheRunner(t *testing.T) {
 	code, _, errb = h.in(id, "realm", "new", "x", "--bind", "w="+runner.ReadService)
 	if code != 1 || !strings.Contains(errb, "not_found") {
 		t.Errorf("realm new --bind from a task: exit %d, %q", code, errb)
+	}
+}
+
+// With --realm, a name that the caller's base holds from above, which has
+// no source and no to in Show, is not read: service list marks it, and
+// service describe and service call refuse it.
+func TestANameHeldFromAboveTheBaseIsNotRead(t *testing.T) {
+	h := newTestHost(t)
+	h.must(t, "realm", "new", "a", "--bind", "sealab.realm", "--image", "runs=localhost/runs:dev")
+	h.must(t, "daemon", "new", "srv", "--realm", "a", "--serve", "inbox", "runs")
+	h.eventually(t, `state   running`, "daemon", "show", "srv", "--realm", "a")
+	h.must(t, "realm", "new", "a/b", "--bind", "inbox", "--bind", "sealab.realm", "--image", "runs=runs")
+	b := h.task(t, "a/b")
+	if code, _, errb := h.in(b, "realm", "new", "c", "--bind", "inbox"); code != 0 {
+		t.Fatalf("realm new c: exit %d: %s", code, errb)
+	}
+	code, out, errb := h.in(b, "service", "list", "--realm", "c")
+	if code != 0 {
+		t.Fatalf("service list --realm c: exit %d: %s", code, errb)
+	}
+	if regexp.MustCompile(`(?m)^inbox +- +-$`).MatchString(out) {
+		t.Errorf("service list --realm c gives a name with no protocol and no endpoints:\n%s", out)
+	}
+	for _, args := range [][]string{
+		{"service", "describe", "inbox", "--realm", "c"},
+		{"service", "describe", "inbox/Say", "--realm", "c"},
+		{"service", "call", "inbox/Say", "{}", "--realm", "c"},
+	} {
+		code, out, errb := h.in(b, args...)
+		if code != 2 {
+			t.Errorf("sealab %s: exit %d, stdout %q, stderr %q; want the refusal of a name that leads to no service of the host", quoteArgs(args), code, out, errb)
+		}
+	}
+}
+
+// When the name goes from the realm between the two reads of Show,
+// service call --realm refuses it and calls no service of the host.
+func TestServiceCallRefusesANameGoneBetweenTheReads(t *testing.T) {
+	h := newTestHost(t)
+	h.serve(t, "foo", "x.example/foo/v1")
+	h.serve(t, "bar", "x.example/bar/v1")
+	h.must(t, "realm", "new", "team", "--bind", "foo=bar", "--image", "runs=localhost/runs:dev")
+	shows := 0
+	proxy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/Show") {
+			h.handler.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		h.handler.ServeHTTP(rec, r)
+		body := rec.Body.Bytes()
+		if shows++; shows == 2 {
+			// A Bind --exact took foo from the realm after the first read.
+			var m map[string]any
+			json.Unmarshal(body, &m)
+			m["services"] = []any{}
+			body, _ = json.Marshal(m)
+		}
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.Header().Del("Content-Length")
+		w.WriteHeader(rec.Code)
+		w.Write(body)
+	})
+	socket := filepath.Join(filepath.Dir(h.root), "proxy.sock")
+	serveFor(t, socket, proxy)
+	code, out, errb := sealabAt(socket, "service", "call", "foo/Ask", `{"text":"hi"}`, "--realm", "team")
+	if shows != 2 {
+		t.Fatalf("Show was read %d times", shows)
+	}
+	if code == 0 || strings.Contains(out, `"from":"foo"`) {
+		t.Errorf("exit %d, stdout %q, stderr %q: the call reached the host's foo", code, out, errb)
+	}
+	if !strings.Contains(errb, "not_found") || !strings.Contains(errb, "holds no name foo now") {
+		t.Errorf("stderr %q: want not_found, and that the realm holds no name foo now", errb)
 	}
 }

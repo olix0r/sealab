@@ -28,6 +28,11 @@ type description struct {
 	// Show gives it, for a description that heldBy cannot read.
 	Source string `json:"-"`
 
+	// notRead says that heldBy gave no description because the name leads to
+	// no service of the host. Source is empty for such a name that the
+	// caller's base holds from above.
+	notRead bool `json:"-"`
+
 	raw json.RawMessage
 }
 
