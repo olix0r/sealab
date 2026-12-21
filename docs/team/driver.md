@@ -63,7 +63,7 @@ Where this file gives a name, a path or a number, this file holds.
    If the task failed or the report names no commit, find out why from what the task printed, and start one more worker with what you learned, under a label of its own: `worker2`, then `worker3`.
    Give up after three workers.
 
-3. **A reviewer of another model reviews the worker's commit,** COMMIT.
+3. **A reviewer reviews the worker's commit,** COMMIT.
    The reviewer is a task of the image `claude`.
    Its one argument is its brief: the file `docs/team/reviewer.md`, whole, then the line `BASE: ` with the id of BASE, then the line `COMMIT: ` with the id of COMMIT, and then the change's text, whole.
    Its label is `reviewer`.
@@ -72,7 +72,7 @@ Where this file gives a name, a path or a number, this file holds.
    - it has the one image `claude`;
    - it has the variable `GOCACHE`, the volume `gomod` and the four variables of the modules as the worker has them, since it runs the tests;
    - it has the directory `/vol/trace/review` of your volume `trace`, which you make, by `--volume trace/review:trace`;
-   - it has the variables `ANTHROPIC_MODEL=claude-opus-5-5` and `CLAUDE_CONFIG_DIR=/vol/trace`;
+   - it has the variables `ANTHROPIC_MODEL=claude-opus-5-6` and `CLAUDE_CONFIG_DIR=/vol/trace`;
    - it starts its tasks in `/vol/src/ws/NAME-review`, a new jj workspace that stands on COMMIT: `jj workspace add --revision COMMIT /vol/src/ws/NAME-review`, run in the repository.
 
    A reviewer can take up to 40 minutes.

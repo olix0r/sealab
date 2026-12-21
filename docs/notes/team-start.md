@@ -75,7 +75,7 @@ A file in the agent's image, or a skill of one harness, would reach one harness 
 The topic holds what the driver's brief said and what is true of every project:
 
 - the worker runs in a realm of its own below the driver's, with the model's service, tasks of its own, the driver's images and volumes, and a bound on its processes;
-- the reviewer is of another model, and its realm reaches the model's service alone;
+- the reviewer has a context of its own, and its realm reaches the model's service alone;
 - a label names one task of a realm, also after its end, so a second worker has a label of its own;
 - a review begins with PASS or REPAIR, a repair is reviewed, and how many rounds there are is the project's rule;
 - `sealab task list --follow` shows the team, and a task's result is its report.

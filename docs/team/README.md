@@ -1,6 +1,6 @@
 # A team for one change
 
-A team makes one change to this repository in realms: a driver, a worker, and a reviewer of another model.
+A team makes one change to this repository in realms: a driver, a worker, and a reviewer.
 `sealab skill team` says how a driver makes a team of realms, for any project.
 The files here are this project's rules.
 
