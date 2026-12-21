@@ -74,7 +74,7 @@ func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	entries := make([]json.RawMessage, len(names))
-	for i, d := range m.describeAll(ctx, r.Context(), &fetches, names, nil) {
+	for i, d := range m.describeAll(ctx, r.Context(), &fetches, names, m.targets(names), nil) {
 		entries[i] = d.entry
 	}
 	var buf bytes.Buffer
@@ -125,7 +125,7 @@ func (m *Realm) serveDescription(w http.ResponseWriter, r *http.Request, name, t
 		return
 	}
 	defer m.free(&fetches)
-	d := m.describeAll(ctx, r.Context(), &fetches, []string{token}, []string{name})[0]
+	d := m.describeAll(ctx, r.Context(), &fetches, []string{token}, m.targets([]string{token}), []string{name})[0]
 	if d.failure != "" {
 		writeError(w, http.StatusServiceUnavailable, service.Unavailable, d.failure)
 		return
@@ -134,7 +134,10 @@ func (m *Realm) serveDescription(w http.ResponseWriter, r *http.Request, name, t
 	w.Write(append(d.entry, '\n'))
 }
 
-// describeAll returns the entry of each name, in order. It fetches the
+// describeAll returns the entry of each name, in order. targets gives the
+// target of each name, as target returns it, and "" for a name that the realm
+// does not hold. The caller reads each target once, so that what it records
+// for a target is what describeAll fetches. It fetches the
 // description of each service that the names reach once, however many names
 // reach it, from fetches that run at once, each counted in fetches; each name
 // then gets an entry of its own from that one description. shown, when it is
@@ -144,16 +147,10 @@ func (m *Realm) serveDescription(w http.ResponseWriter, r *http.Request, name, t
 //
 // Do not fetch once for each name: a realm may hold many names of one
 // service, and each fetch is a connection to that service.
-func (m *Realm) describeAll(ctx, logCtx context.Context, fetches *sync.WaitGroup, names, shown []string) []described {
+func (m *Realm) describeAll(ctx, logCtx context.Context, fetches *sync.WaitGroup, names, targets, shown []string) []described {
 	byTarget := map[string]*fetch{}
-	targets := make([]string, len(names))
-	for i, name := range names {
-		target, held := m.target(name)
-		if !held {
-			continue
-		}
-		targets[i] = target
-		if byTarget[target] == nil {
+	for _, target := range targets {
+		if target != "" && byTarget[target] == nil {
 			f := &fetch{done: make(chan struct{})}
 			byTarget[target] = f
 			fetches.Go(func() {
@@ -188,6 +185,16 @@ func (m *Realm) target(name string) (string, bool) {
 	return target, held
 }
 
+// targets returns target of each name, with "" for a name that the realm does
+// not hold.
+func (m *Realm) targets(names []string) []string {
+	out := make([]string, len(names))
+	for i, name := range names {
+		out[i], _ = m.target(name)
+	}
+	return out
+}
+
 // protocols returns the protocol of the entry of GET / of each name, in
 // order, or "" for an entry with none. A name that is empty is not asked for
 // and has none. A name is a name that the realm holds, or the token of a
@@ -207,7 +214,7 @@ func (m *Realm) protocols(parent context.Context, names, shown []string) ([]stri
 	}
 	defer m.free(&fetches)
 	out := make([]string, len(names))
-	var asked, askedShown []string
+	var asked, askedShown, targets []string
 	var at []int
 	// begun holds the fetches that this answer began, by token.
 	begun := map[string]*kept{}
@@ -219,7 +226,8 @@ func (m *Realm) protocols(parent context.Context, names, shown []string) ([]stri
 		if shown != nil {
 			show = shown[i]
 		}
-		if target, ok := m.target(name); ok && isToken(target) {
+		target, ok := m.target(name)
+		if ok && isToken(target) {
 			protocol, fetch, e := m.keptOf(target)
 			if e != nil {
 				begun[target] = e
@@ -229,16 +237,16 @@ func (m *Realm) protocols(parent context.Context, names, shown []string) ([]stri
 				continue
 			}
 		}
-		asked, askedShown, at = append(asked, name), append(askedShown, show), append(at, i)
+		asked, askedShown, targets, at = append(asked, name), append(askedShown, show), append(targets, target), append(at, i)
 	}
-	for j, d := range m.describeAll(ctx, parent, &fetches, asked, askedShown) {
+	for j, d := range m.describeAll(ctx, parent, &fetches, asked, targets, askedShown) {
 		var e struct {
 			Protocol string `json:"protocol"`
 		}
 		json.Unmarshal(d.entry, &e)
 		out[at[j]] = e.Protocol
-		if target, _ := m.target(asked[j]); begun[target] != nil {
-			m.keep(target, begun[target], e.Protocol, d.failure != "")
+		if begun[targets[j]] != nil {
+			m.keep(targets[j], begun[targets[j]], e.Protocol, d.failure != "")
 		}
 	}
 	return out, nil

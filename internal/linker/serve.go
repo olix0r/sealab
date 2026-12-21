@@ -1,6 +1,7 @@
 package linker
 
 import (
+	"cmp"
 	"context"
 	"net"
 	"net/http"
@@ -202,7 +203,11 @@ func (s *serverCall) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // servingTask returns the id of the live task of the daemon that serves the
 // token's name now, or "" when no daemon serves it or the daemon has no live
-// task.
+// task. Of the tasks that the daemon runs itself, and not of the tasks that
+// those tasks run, it is the task that the Linker accepted last, with the
+// greater id on a tie: while an old task stops and a new one starts, the answer
+// does not move back and forth, and each move would be one more fetch of the
+// description.
 func (l *Linker) servingTask(token string) string {
 	call, ok := l.serverCall(token, nil).(*serverCall)
 	if !ok {
@@ -214,8 +219,11 @@ func (l *Linker) servingTask(token string) string {
 	if d == nil {
 		return ""
 	}
-	if live := l.liveTasksLocked(d); len(live) > 0 {
-		return live[0].id
+	live := slices.DeleteFunc(l.liveTasksLocked(d), func(c *child) bool { return c.parent != d })
+	if len(live) > 0 {
+		return slices.MaxFunc(live, func(a, b *child) int {
+			return cmp.Or(a.rec.StartedAt.Compare(b.rec.StartedAt), strings.Compare(a.id, b.id))
+		}).id
 	}
 	return ""
 }
