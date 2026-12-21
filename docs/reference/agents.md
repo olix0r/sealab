@@ -114,7 +114,7 @@ It does not quote NAME or ENDPOINT, and `json.dumps` raises its own error for a 
 
 A call sends the trace context of the enclosing span as `traceparent`, and else the `TRACEPARENT` of the environment, which the module drops when it is no trace context of version 00 in lower case (see `docs/reference/realms.md`, "A realm's environment").
 `with sealab.span(NAME) as s:` is a span of the program's own work, as `docs/notes/spans-of-long-work.md`, "The recommendation", says a program that loops states one.
-- The outermost span is a child of the span of `TRACEPARENT`: it has that trace id, that span as its parent, and no link.
+- The outermost span is a child of the span of `TRACEPARENT`, but for the span of a call that `serve` answers ("Serving a name"): it has that trace id, that span as its parent, and no link.
   So a program's work is in its task's trace.
   With no valid `TRACEPARENT` the outermost span is the root of a trace of its own.
 - The module sends the export of a span with the span's own trace context as `traceparent`, so the telemetry service finds the span in its trace and moves none (`telemetry.md`, "The intake").
@@ -152,7 +152,50 @@ A call sends the trace context of the enclosing span as `traceparent`, and else 
   No error of the span's end reaches the caller, whatever the send meets: a span that cannot go is lost, a realm with no telemetry service gets no span, and the span's calls still share its trace.
 A task that runs for days keeps one trace for its life: its spans are in the trace of `TRACEPARENT`, below the span of the task.
 A daemon whose work comes in tasks, each with its own `TRACEPARENT`, has a trace for each task, and each task of a daemon starts a trace of its own.
-The module sends no span of its own for a call, and no span outside a `span`.
+The module sends no span of its own for a call, and no span outside a `span`, but for the span of each call that `serve` answers.
+
+### Serving a name
+
+`sealab.serve(NAME, DESCRIPTION, ENDPOINTS)` serves the name NAME as a daemon does that `sealab daemon new --serve NAME` makes (`docs/realm-contract.md`, "A daemon" and "A call into a served name").
+It blocks until the process ends, and returns nothing.
+
+```python
+import sealab
+
+def cluster(body):            # body: the JSON object of the call, as a dict
+    return {"cluster": "..."}  # a dict, answered as JSON with status 200
+
+sealab.serve("graph", "Answers questions about the follow graph.", {
+    "Cluster": sealab.Endpoint(cluster, "Gives the cluster of a DID."),
+})
+```
+
+- `sealab.Endpoint(fn, description, input_schema=None, output_schema=None, examples=None)` is one endpoint.
+  It has both schemas or neither, and `ValueError` refuses one schema alone.
+  `examples` is a list of objects with `input` and `output`, and is `[]` on an endpoint with schemas when it is not given.
+  `input_schema` is a `dict` with `"type": "object"`, `output_schema` is a `dict`, and an endpoint with no schemas has no examples: `ValueError` refuses each other case.
+- `serve` binds `directory/NAME.sock` with mode 0666.
+  `directory` is a keyword and is `/run/sealab/serve` by default.
+  The socket has its mode from its first sight at its name: the module binds under another name, sets the mode, listens, and renames.
+- `serve` raises `ValueError` before it binds for a name that is not a service name, a name of more than 84 bytes, a name that starts with `sealab` in any case, an endpoint name that is not one part, and a `protocol` that is not a reference ("Requests" in the contract).
+- `GET /NAME` answers the description: `service`, `description` and `endpoints`, each with `name`, `description`, and `inputSchema`, `outputSchema` and `examples` on an endpoint with schemas.
+  It has `protocol` only when `serve` has the keyword `protocol`.
+- `POST /NAME/ENDPOINT` calls the function with the body as a `dict`.
+  An empty body is `{}`.
+  The function gives a `dict`, which the module sends as JSON with status 200.
+- The module checks that the body is a JSON object of at most 1 MiB, and checks no schema.
+  A body that is no object, or is above 1 MiB, gets `invalid_argument`.
+- An endpoint that the service lacks and any other path get `not_found`.
+  A method other than `POST` on an endpoint, other than `GET` on the name, and `POST` on the name get `invalid_argument`.
+  This holds for any method, but only on the name and on an endpoint that the service has.
+- A function that raises `sealab.Error(code, message)` answers that code and message with the status of "Errors", except that `unknown` answers `internal`, because the contract gives `unknown` only to an endpoint that states it.
+  Any other exception, and an answer that is not a `dict`, gets `internal` with the message `the endpoint failed`.
+  The traceback goes to standard error, and not to the caller.
+- Each call runs in its own thread, so calls run at once.
+  A connection that waits 30 seconds for a read is closed, so a sender that stalls holds a thread for no longer.
+  The socket listens with a backlog of 256, the most open calls that the Linker allows into one name.
+  A call runs in a `span` named for the endpoint, a child of the trace context in the header `traceparent` of the call, else of `TRACEPARENT`.
+- The module refuses with `invalid_argument` a request with no header `Sealab-Realm`, with more than one, or with a value that is no realm path, as "What a service does" in the contract asks.
 
 ## The agent image
 

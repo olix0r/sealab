@@ -6,19 +6,24 @@ each line as a decoded object, as it comes.
 names() gives what GET / gives: about, realm, services, images and volumes.
 span(NAME) is a span of the task's trace, sent at its end.
 s.set(KEY, VALUE) states a fact of the span s as an attribute.
+serve(NAME, DESCRIPTION, ENDPOINTS) serves the name NAME, as a daemon of
+`--serve NAME` does, with an Endpoint(FN, DESCRIPTION) for each endpoint.
 An error is a sealab.Error with code, message and status.
 The module imports the standard library alone.
 """
 
 import contextvars
 import http.client
+import http.server
 import json
 import math
 import os
 import re
 import socket
+import socketserver
 import sys
 import time
+import traceback
 
 # The socket of a task, where the Runner puts it. internal/cli, socketPath,
 # takes it too, when SEALAB_SOCKET is empty and the file exists. The module
@@ -53,9 +58,16 @@ _TRACEPARENT = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})")
 # variable, and no global: each thread and each task of asyncio has its own.
 _current = contextvars.ContextVar("sealab_span", default=None)
 
-# The codes of docs/realm-contract.md, "Errors". A client reads any other as
-# internal.
-_CODES = ("invalid_argument", "not_found", "already_exists", "internal", "unavailable", "unknown")
+# The codes of docs/realm-contract.md, "Errors", with their statuses. A client
+# reads any other code as internal.
+_STATUS = {
+    "invalid_argument": 400,
+    "not_found": 404,
+    "already_exists": 409,
+    "internal": 500,
+    "unavailable": 503,
+    "unknown": 500,
+}
 
 
 class Error(Exception):
@@ -89,12 +101,17 @@ def _socket():
     return os.environ.get("SEALAB_SOCKET") or _TASK_SOCKET
 
 
-def _env_trace():
-    """The trace context of TRACEPARENT as (trace id, span id, flags), or None."""
-    m = _TRACEPARENT.fullmatch(os.environ.get("TRACEPARENT", ""))
+def _parse_trace(text):
+    """The trace context in text as (trace id, span id, flags), or None."""
+    m = _TRACEPARENT.fullmatch(text)
     if m is None or m.group(1) == "0" * 32 or m.group(2) == "0" * 16:
         return None
     return m.groups()
+
+
+def _env_trace():
+    """The trace context of TRACEPARENT as (trace id, span id, flags), or None."""
+    return _parse_trace(os.environ.get("TRACEPARENT", ""))
 
 
 def _open_span():
@@ -170,7 +187,7 @@ def _error(status, answer):
         and isinstance(shape.get("message"), str)
     ):
         code, message = shape["code"], shape["message"]
-        if code not in _CODES:
+        if code not in _STATUS:
             code, message = "internal", '%s (code %s)' % (message, json.dumps(code))
         return Error(code, message, status)
     return Error("internal", answer.decode("utf-8", errors="replace"), status)
@@ -290,6 +307,9 @@ class span:
             raise TypeError("the name of a span is a str, not %s" % type(name).__name__)
         self.name = _cut(name, _MAX_NAME)
         self.traceparent = None
+        # The trace context that the outermost span is a child of, in place of
+        # the environment's: serve sets it from the header of a call.
+        self._remote = None
         self._state = "new"
         self._attributes = {}
 
@@ -322,7 +342,7 @@ class span:
         outer = _open_span()
         self._outer = outer
         if outer is None:
-            env = _env_trace()
+            env = self._remote or _env_trace()
             if env is None:
                 self._trace, self._parent, self._flags = _new_id(16), None, "01"
             else:
@@ -492,3 +512,291 @@ def _export(span, traceparent):
     finally:
         sock.close()
 
+
+
+# A service name, as docs/realm-contract.md, "Names", has it, and the most
+# bytes of one that fits a socket: 107 less "/run/sealab/serve/" and ".sock".
+_SERVICE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*")
+_ENDPOINT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+_MAX_SERVE_NAME = 84
+# A realm path: "/", or one or more "/ID" with an id of 1 to 32 of [a-z0-9].
+_REALM_PATH = re.compile(r"/|(/[a-z0-9]{1,32})+")
+
+# A protocol, as "Requests" of the contract has it.
+_PROTOCOL = re.compile(
+    r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(/[a-z][a-z0-9-]*)+/v[0-9]+"
+)
+_MAX_PROTOCOL = 128
+
+# The most bytes of the body of a call, the bound of every service.
+_MAX_BODY = 1 << 20
+# After each error answer, which ends the connection and may leave the body
+# unread, serve waits this long for the client to close, and discards at most
+# this many bytes meanwhile.
+_DRAIN_TIME = 0.5
+_DRAIN_BYTES = 4 * _MAX_BODY
+# The time that a read of a connection may wait, so that a sender that stalls
+# holds a thread for no longer.
+_CONN_TIMEOUT = 30.0
+# The Linker opens a connection for each call, up to 256 open calls into one name.
+_BACKLOG = 256
+
+
+class Endpoint:
+    """An endpoint that serve offers: FN takes the body of a call as a dict and
+    gives a dict.
+
+    The schemas are JSON Schema objects, both or neither: the input schema
+    has "type": "object". EXAMPLES is a list of {"input": ..., "output": ...},
+    and is [] on an endpoint with schemas when not given. An endpoint with no
+    schemas has no examples. The Linker refuses a description that breaks
+    these rules. serve checks no body against a schema, but that it is an
+    object.
+    """
+
+    def __init__(self, fn, description, input_schema=None, output_schema=None, examples=None):
+        if not callable(fn):
+            raise TypeError("the function of an endpoint is callable")
+        if not isinstance(description, str):
+            raise TypeError("the description of an endpoint is a str")
+        if (input_schema is None) != (output_schema is None):
+            raise ValueError("an endpoint has both schemas or neither")
+        if input_schema is None:
+            if examples is not None:
+                raise ValueError("an endpoint with no schemas has no examples")
+        else:
+            if not isinstance(input_schema, dict) or input_schema.get("type") != "object":
+                raise ValueError('the input schema is a dict with "type": "object"')
+            if not isinstance(output_schema, dict):
+                raise ValueError("the output schema is a dict")
+            if examples is None:
+                examples = []
+        self.fn = fn
+        self.description = description
+        self.input_schema = input_schema
+        self.output_schema = output_schema
+        self.examples = examples
+
+    def _described(self, name):
+        d = {"name": name, "description": self.description}
+        if self.input_schema is not None:
+            d["inputSchema"] = self.input_schema
+            d["outputSchema"] = self.output_schema
+        if self.examples is not None:
+            d["examples"] = self.examples
+        return d
+
+
+def serve(name, description, endpoints, *, directory="/run/sealab/serve", protocol=None):
+    """Serve the name NAME until the process ends, and give nothing.
+
+    ENDPOINTS maps each endpoint name to an Endpoint. The socket is
+    DIRECTORY/NAME.sock with mode 0666, which the Linker needs for a name that
+    a daemon serves. Each call runs in its own thread, in a span named for the
+    endpoint, a child of the trace context of the header traceparent.
+
+    A function that raises Error answers that error, but the code unknown and
+    any code outside the table of "Errors" answer internal. Any other exception
+    answers internal with no detail, and its traceback goes to standard error.
+    A name that the contract refuses, a protocol that is no reference, and an
+    endpoint name that is no name raise ValueError before the socket is made.
+    """
+    if (
+        not isinstance(name, str)
+        or len(name.encode("utf-8")) > _MAX_SERVE_NAME
+        or _SERVICE_NAME.fullmatch(name) is None
+        or name.lower().startswith("sealab")
+    ):
+        raise ValueError("%r is not a name that a daemon serves" % (name,))
+    if protocol is not None and (
+        not isinstance(protocol, str) or len(protocol) > _MAX_PROTOCOL or _PROTOCOL.fullmatch(protocol) is None
+    ):
+        raise ValueError("%r is not a reference of a protocol" % (protocol,))
+    for key, ep in endpoints.items():
+        if not isinstance(key, str) or _ENDPOINT_NAME.fullmatch(key) is None:
+            raise ValueError("%r is not the name of an endpoint" % (key,))
+        if not isinstance(ep, Endpoint):
+            raise TypeError("the endpoint %s is not an Endpoint" % key)
+    described = {"service": name, "description": description}
+    if protocol is not None:
+        described["protocol"] = protocol
+    described["endpoints"] = [ep._described(key) for key, ep in endpoints.items()]
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        timeout = _CONN_TIMEOUT
+
+        def log_message(self, *args):
+            pass
+
+        def _realm_ok(self):
+            """Answer invalid_argument and give False unless the request has one realm path."""
+            values = self.headers.get_all("Sealab-Realm") or []
+            if len(values) == 1 and _REALM_PATH.fullmatch(values[0]) is not None:
+                return True
+            self._error("invalid_argument", "the request needs one header Sealab-Realm with a realm path")
+            return False
+
+        def do_GET(self):
+            if not self._realm_ok():
+                return
+            if self.path == "/" + name:
+                self._send(200, described)
+            elif self._endpoint() is not None:
+                self._error("invalid_argument", "this endpoint takes POST")
+            else:
+                self._error("not_found", "no such path")
+
+        def do_POST(self):
+            if not self._realm_ok():
+                return
+            ep = self._endpoint()
+            if ep is None:
+                if self.path == "/" + name:
+                    self._error("invalid_argument", "POST takes an endpoint")
+                else:
+                    self._error("not_found", "no such path")
+                return
+            try:
+                body = json.loads(self._body())
+            except Error as e:
+                self._error(e.code, e.message)
+                return
+            except ValueError:
+                body = None
+            if not isinstance(body, dict):
+                self._error("invalid_argument", "the body is not a JSON object")
+                return
+            self._call(self.path.rpartition("/")[2], ep, body)
+
+        def __getattr__(self, attr):
+            # Any other method.
+            if attr.startswith("do_"):
+                return self._other
+            raise AttributeError(attr)
+
+        def _other(self):
+            if not self._realm_ok():
+                return
+            if self.path == "/" + name or self._endpoint() is not None:
+                self._error("invalid_argument", "this path takes GET or POST")
+            else:
+                self._error("not_found", "no such path")
+
+        def _endpoint(self):
+            head, _, last = self.path.rpartition("/")
+            return endpoints.get(last) if head == "/" + name else None
+
+        def _body(self):
+            """The body of the request, at most _MAX_BODY bytes; empty is {}."""
+            if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
+                out = bytearray()
+                while True:
+                    try:
+                        size = int(self.rfile.readline(66).split(b";")[0], 16)
+                    except ValueError:
+                        raise Error("invalid_argument", "the body is not in chunks") from None
+                    if len(out) + size > _MAX_BODY:
+                        raise Error("invalid_argument", "the body is above 1 MiB")
+                    if size == 0:
+                        while self.rfile.readline(_MAX_BODY) not in (b"\r\n", b"\n", b""):
+                            pass
+                        break
+                    out += self.rfile.read(size)
+                    self.rfile.readline(3)
+                return bytes(out) or b"{}"
+            try:
+                size = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                raise Error("invalid_argument", "the length of the body is no number") from None
+            if size < 0 or size > _MAX_BODY:
+                raise Error("invalid_argument", "the body is above 1 MiB")
+            return self.rfile.read(size) or b"{}"
+
+        def _call(self, endpoint, ep, body):
+            s = span(endpoint)
+            s._remote = _parse_trace(self.headers.get("traceparent", ""))
+            try:
+                with s:
+                    out = ep.fn(body)
+                if not isinstance(out, dict):
+                    raise TypeError("the endpoint %s gave a %s, not a dict" % (endpoint, type(out).__name__))
+                answer = json.dumps(out).encode()
+            except Error as e:
+                self._error(e.code, e.message)
+                return
+            except Exception:
+                traceback.print_exc()
+                self._error("internal", "the endpoint failed")
+                return
+            self._write(200, answer)
+
+        def _error(self, code, message):
+            # No endpoint can state unknown, so serve gives it only as internal.
+            if code not in _STATUS or code == "unknown":
+                code = "internal"
+            # The body may be unread: the connection ends with the answer.
+            self.close_connection = True
+            self._send(_STATUS[code], {"code": code, "message": message})
+            self._await_close()
+
+        def _await_close(self):
+            """Shut the write side and wait for the client to close.
+
+            Closing with the body unread resets the connection, and the
+            reset can destroy the answer before the client reads it. The
+            wait reads and discards a bounded amount, for a bounded time.
+            """
+            try:
+                self.wfile.flush()
+                self.connection.shutdown(socket.SHUT_WR)
+                end = time.monotonic() + _DRAIN_TIME
+                left = _DRAIN_BYTES
+                while left > 0:
+                    wait = end - time.monotonic()
+                    if wait <= 0:
+                        break
+                    self.connection.settimeout(wait)
+                    data = self.connection.recv(65536)
+                    if not data:
+                        break
+                    left -= len(data)
+            except OSError:
+                pass
+
+        def _send(self, status, obj):
+            self._write(status, json.dumps(obj).encode())
+
+        def _write(self, status, data):
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            if self.close_connection:
+                self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(data)
+
+    final = os.path.join(directory, name + ".sock")
+    # The socket is bound under another name, set to 0666, and renamed to its
+    # own once it listens: a caller that dials the final name never meets a
+    # socket of another mode.
+    pending = os.path.join(directory, "." + name + ".t")
+    try:
+        os.unlink(pending)
+    except FileNotFoundError:
+        pass
+
+    class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+        daemon_threads = True
+        request_queue_size = _BACKLOG
+
+        def server_bind(self):
+            super().server_bind()
+            os.chmod(pending, 0o666)
+
+        def server_activate(self):
+            super().server_activate()
+            os.rename(pending, final)
+
+    with Server(pending, Handler) as server:
+        server.serve_forever()
