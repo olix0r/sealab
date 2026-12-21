@@ -112,6 +112,11 @@ It compares the Linker's count of open calls for each served name and each count
 `SEALAB_PROP_CASES` sets the number of cases, and `SEALAB_PROP_FROM` sets the first seed (1 by default).
 A failure names its seed and the operations up to the failing step, and `SEALAB_PROP_SEED=N` runs the one seed N.
 
+The property test of serve, `TestServeAndItsSocketsHoldAcrossTheLifeOfADaemon` in `internal/linker`, draws a sequence of daemon starts, stops, removals, task ends, restarts and calls to the names that daemons serve.
+It compares the Linker, its calls and the sockets in the directories of the daemons with a model after each step.
+`go test` runs 50 cases, and `SEALAB_PROP_CASES` sets the number of cases.
+A failure names its seed and the operations up to the failing step, and `SEALAB_PROP_SEED=N` runs the one seed N.
+
 The tests of the module `sealab` for Python, in `images/base`, need `python3` and skip without it.
 
 The tests of `gomod` run `gomod/fill.sh` against Go's module proxy and Go's checksum database, and skip where the proxy does not answer, as in a task.
