@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -46,6 +47,9 @@ type memRunner struct {
 	// realm owns, by the realm's path.
 	volumes []string
 	owned   map[string][]string
+	// directories is the directory of the host of each volume of volumes
+	// that is made of one, by its name.
+	directories map[string]string
 	// limit is the bound of each stream, as the Runner's limit is: standard
 	// output keeps its first bytes and counts the rest as dropped, and standard
 	// error keeps its last bytes. 0 is no bound.
@@ -85,16 +89,16 @@ type memCut struct {
 	then func()
 }
 
-func (m *memRunner) Volumes(context.Context) ([]string, error) {
+func (m *memRunner) Volumes(context.Context) ([]string, map[string]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return slices.Clone(m.volumes), nil
+	return slices.Clone(m.volumes), maps.Clone(m.directories), nil
 }
 
 // MakeVolume adds the name to the volumes of the scope, and answers
 // already_exists when it is there, as the Runner does. The root's volumes are
 // volumes, and those of a realm are owned, by the realm's path.
-func (m *memRunner) MakeVolume(_ context.Context, scope service.RealmPath, name string) error {
+func (m *memRunner) MakeVolume(_ context.Context, scope service.RealmPath, name string, directory *string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	list := m.volumes
@@ -105,6 +109,12 @@ func (m *memRunner) MakeVolume(_ context.Context, scope service.RealmPath, name 
 		return service.Errorf(service.AlreadyExists, "the scope offers a volume %s already", name)
 	}
 	list = append(list, name)
+	if directory != nil {
+		if m.directories == nil {
+			m.directories = map[string]string{}
+		}
+		m.directories[name] = *directory
+	}
 	if scope.IsRoot() {
 		m.volumes = list
 		return nil

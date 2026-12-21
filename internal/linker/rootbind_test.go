@@ -388,9 +388,9 @@ type unlistedVolumes struct {
 	off *atomic.Bool
 }
 
-func (r unlistedVolumes) Volumes(ctx context.Context) ([]string, error) {
+func (r unlistedVolumes) Volumes(ctx context.Context) ([]string, map[string]string, error) {
 	if r.off.Load() {
-		return nil, errors.New("no list of volumes")
+		return nil, nil, errors.New("no list of volumes")
 	}
 	return r.RunnerClient.Volumes(ctx)
 }

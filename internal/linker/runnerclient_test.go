@@ -130,17 +130,25 @@ func newRunnerStandIn(t *testing.T) *runnerStandIn {
 		}
 		return stopOut{true}, nil
 	}
+	type volumesOut struct {
+		Volumes     []string          `json:"volumes"`
+		Directories map[string]string `json:"directories"`
+	}
 	services := service.Handler(
 		service.Service{Name: runner.ReadService, Endpoints: []service.Endpoint{
 			{Name: "Wait", Call: service.Typed(wait)},
 			{Name: "List", Call: service.Typed(list)},
+			{Name: "Volumes", Call: service.Typed(func(context.Context, struct{}) (volumesOut, error) {
+				return volumesOut{[]string{"a", "b"}, map[string]string{"b": "/srv/b"}}, nil
+			})},
 		}},
 		service.Service{Name: runner.WriteService, Endpoints: []service.Endpoint{
 			{Name: "Start", Call: service.Typed(func(context.Context, runner.StartInput) (struct{}, error) { return start() })},
 			{Name: "Stop", Call: service.Typed(func(context.Context, id) (stopOut, error) { return stop() })},
 			{Name: "Remove", Call: service.Typed(func(context.Context, id) (struct{}, error) { return remove() })},
 			{Name: "MakeVolume", Call: service.Typed(func(context.Context, struct {
-				Name string `json:"name"`
+				Name      string  `json:"name"`
+				Directory *string `json:"directory,omitempty"`
 			}) (struct{}, error) {
 				return makeVolume()
 			})},
@@ -246,7 +254,7 @@ func TestRunnerClientMakeVolumeAndRemoveVolumeSendTheNameInTheScope(t *testing.T
 	c := NewRunnerClient(s.socket, nil)
 	realm := service.RootPath()
 	for _, scope := range []service.RealmPath{service.RootPath(), testScope} {
-		if err := c.MakeVolume(context.Background(), scope, "main.src"); err != nil {
+		if err := c.MakeVolume(context.Background(), scope, "main.src", nil); err != nil {
 			t.Fatal(err)
 		}
 		if err := c.RemoveVolume(context.Background(), scope, "main.src"); err != nil {
@@ -263,6 +271,25 @@ func TestRunnerClientMakeVolumeAndRemoveVolumeSendTheNameInTheScope(t *testing.T
 		if scopes := s.scopes[path]; len(scopes) != 2 || !reflect.DeepEqual(scopes[0], []string{"/"}) || !reflect.DeepEqual(scopes[1], []string{realm.String()}) {
 			t.Fatalf("%s scopes %q, want the root and %s", endpoint, scopes, realm)
 		}
+	}
+}
+
+// MakeVolume sends a directory as it got it, also an empty one, which the
+// Runner refuses, and Volumes gives the directories of the answer.
+func TestRunnerClientGivesAndTakesTheDirectoryOfAVolume(t *testing.T) {
+	s := newRunnerStandIn(t)
+	c := NewRunnerClient(s.socket, nil)
+	for _, dir := range []string{"/srv/b", ""} {
+		if err := c.MakeVolume(context.Background(), service.RootPath(), "b", &dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := s.received("/" + runner.WriteService + "/MakeVolume"); len(got) != 2 || string(got[0]) != `{"name":"b","directory":"/srv/b"}` || string(got[1]) != `{"name":"b","directory":""}` {
+		t.Fatalf("MakeVolume received %q", got)
+	}
+	names, dirs, err := c.Volumes(context.Background())
+	if err != nil || !reflect.DeepEqual(names, []string{"a", "b"}) || !reflect.DeepEqual(dirs, map[string]string{"b": "/srv/b"}) {
+		t.Fatalf("Volumes gives %q, %q, %v", names, dirs, err)
 	}
 }
 

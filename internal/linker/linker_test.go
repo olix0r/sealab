@@ -105,6 +105,9 @@ type fakeRunner struct {
 	volumes      []string
 	owned        map[string][]string
 	volumesAsked int
+	// directories is the directory of the host of each volume of volumes
+	// that is made of one, by its name.
+	directories map[string]string
 	// makeVolumeErr and removeVolumeErr, when set, are the answers of
 	// MakeVolume and RemoveVolume, and nothing changes.
 	makeVolumeErr   error
@@ -510,11 +513,11 @@ func (f *fakeRunner) List(_ context.Context, scope service.RealmPath, usage bool
 	return runs, nil
 }
 
-func (f *fakeRunner) Volumes(context.Context) ([]string, error) {
+func (f *fakeRunner) Volumes(context.Context) ([]string, map[string]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.volumesAsked++
-	return slices.Clone(f.volumes), nil
+	return slices.Clone(f.volumes), maps.Clone(f.directories), nil
 }
 
 // volumesLocked returns the volumes of the scope: the root's are volumes, and
@@ -540,10 +543,14 @@ func (f *fakeRunner) setVolumesLocked(scope service.RealmPath, list []string) {
 // MakeVolume adds the name to the volumes of the scope, and answers
 // already_exists when it is there, as the Runner does. It answers
 // makeVolumeErr, when that is set, and changes nothing.
-func (f *fakeRunner) MakeVolume(_ context.Context, scope service.RealmPath, name string) error {
+func (f *fakeRunner) MakeVolume(_ context.Context, scope service.RealmPath, name string, directory *string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, "MakeVolume "+scope.String()+" "+name)
+	call := "MakeVolume " + scope.String() + " " + name
+	if directory != nil {
+		call += " of " + *directory
+	}
+	f.calls = append(f.calls, call)
 	if f.makeVolumeErr != nil {
 		return f.makeVolumeErr
 	}
@@ -552,6 +559,12 @@ func (f *fakeRunner) MakeVolume(_ context.Context, scope service.RealmPath, name
 		return service.Errorf(service.AlreadyExists, "the scope offers a volume %s already", name)
 	}
 	f.setVolumesLocked(scope, append(list, name))
+	if directory != nil {
+		if f.directories == nil {
+			f.directories = map[string]string{}
+		}
+		f.directories[name] = *directory
+	}
 	return nil
 }
 

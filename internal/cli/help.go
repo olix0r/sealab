@@ -751,8 +751,13 @@ lends it to a realm that it makes, with "sealab realm new --volume SOURCE:NAME".
 This volume's name is the SOURCE. Each task of the realm that takes it has it at
 /vol/NAME. The first task that mounts a fresh volume owns its files.
 
+On the host without --realm, --dir makes the volume of a directory of the host:
+its files are those of DIR, and each belongs to whom the host says. DIR is an
+absolute path with no link on it, and it must be there.
+
 Examples:
   sealab volume new main.src
+  sealab volume new main.keys --dir /srv/keys
   sealab volume new notes --realm team
 
 Usage:
@@ -760,6 +765,7 @@ Usage:
 
 Options:
   -r, --realm NAME  make a volume of a realm that "sealab realm list" lists
+  --dir DIR         on the host, make the volume of the directory DIR
   --json            print the volume as JSON
   -h, --help        print this help
 
@@ -773,7 +779,8 @@ that hold the volume, or - when none does. The owner is a realm, named from the
 caller's realm down, or - for a volume of the caller's own realm and for a
 volume that the host offers. Without --realm, the command lists the volumes of
 the caller's realm and of each realm below it that the caller made. On the
-host, it lists the volumes that the host offers, and then those of every realm.
+host, it lists the volumes that the host offers, and then those of every realm,
+with the column DIRECTORY when a volume is made of a directory of the host.
 With --realm, it lists the volumes of that realm and of each realm below it.
 
 Examples:
@@ -797,7 +804,7 @@ The command prints the owner of the volume when it is a realm other than the
 caller's own, and each realm directly below the owner that holds the volume,
 with the realm's name for it, its mode, rw or ro, and the part that each holds,
 or -. Without --realm, the volume is one of the caller's realm, and on the host
-one that the host offers.
+one that the host offers, with the directory of the host that it is made of.
 
 Examples:
   sealab volume show main.src
@@ -819,7 +826,7 @@ The guide to work in a realm: sealab skill
 The command refuses while a realm directly below the owner holds the volume or
 a part of it: remove the realm first. It prints "volume NAME removed". Without
 --realm, the volume is one of the caller's realm, and on the host one that the
-host offers.
+host offers. The files of a volume made with --dir stay in their directory.
 
 Examples:
   sealab volume remove main.src

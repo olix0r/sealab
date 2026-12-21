@@ -83,8 +83,9 @@ No guide text repeats ten words of a help.
 ## What a command prints
 
 - In text mode, the list commands print tables with header rows, and `realm show`, `task show`, `daemon show` and `daemon new` print keys and values.
-  `volume show` and `volume new` print the line `volume NAME`, the line `owner NAME` when the volume has an owner other than the caller's realm, an empty line, and a table with the header `REALM NAME MODE PART`.
+  `volume show` and `volume new` print the line `volume NAME`, the line `owner NAME` when the volume has an owner other than the caller's realm, the line `directory DIR` when the volume is made of a directory of the host, an empty line, and a table with the header `REALM NAME MODE PART`.
   `volume list` prints a table with the header `VOLUME OWNER REALMS`, and `-` under `OWNER` for a volume that the caller's own realm owns and for a volume that the host offers.
+  The table has the column `DIRECTORY` too when a volume of the list is made of a directory of the host, with `-` for each other volume. Only the host reads a directory.
   `realm show NAME`, and `realm show` in a task, print the line `owns A, B` among their first lines when the realm owns volumes.
   `task stop`, `task remove`, `daemon stop`, `daemon start`, `daemon remove`, `realm remove` and `volume remove` each print one short status line.
   `skill remove` prints one status message for each path it handles successfully, with the path printed verbatim.

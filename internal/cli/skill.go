@@ -165,7 +165,7 @@ In `+"`sealab volume list`"+`, `+"`-`"+` under `+"`OWNER`"+` is your own realm.
 - Remove it, with its tasks: `+"`sealab realm remove helper`"+`
 
 For a nested realm, use the volume's name in its parent.
-On the host, `+"`sealab volume list`"+` gives the volume sources for a top-level realm.
+On the host, `+"`sealab volume list`"+` gives a top-level realm's sources; `+"`volume new --dir DIR`"+` offers DIR.
 `+"`sealab realm bind REALM`"+` adds service names and words at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `+"`--exact`"+` replaces; without REALM, on the host too: `+"`--bind SERVICE=REALM/SERVED`"+`, which adds, or `+"`--exact`"+`.
 Keep no secret in --env: the record holds it.
 A task's --env and --workdir win; a realm below gets neither.

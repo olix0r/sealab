@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 )
 
@@ -13,7 +14,7 @@ import (
 
 func volumeVerbs() []*verb {
 	return []*verb{
-		{command{noun: "volume", verb: "new"}, volumeNewHelp, volumeNew},
+		{command{noun: "volume", verb: "new", flags: map[string]kind{"dir": valueFlag}}, volumeNewHelp, volumeNew},
 		{command{noun: "volume", verb: "list"}, volumeListHelp, volumeList},
 		{command{noun: "volume", verb: "show"}, volumeShowHelp, volumeShow},
 		{command{noun: "volume", verb: "remove"}, volumeRemoveHelp, volumeRemove},
@@ -22,9 +23,10 @@ func volumeVerbs() []*verb {
 
 // heldVolume is a volume in an answer of sealab.volume.
 type heldVolume struct {
-	Name   string `json:"name"`
-	Owner  string `json:"owner"`
-	Realms []struct {
+	Name      string `json:"name"`
+	Owner     string `json:"owner"`
+	Directory string `json:"directory"`
+	Realms    []struct {
 		Realm string `json:"realm"`
 		Name  string `json:"name"`
 		Mode  string `json:"mode"`
@@ -44,11 +46,15 @@ func volumeName(c *client, a *args) (string, error) {
 }
 
 // volumeBody returns the body of a call about the volume name, with the member
-// realm when --realm gave one.
+// realm when --realm gave one, and directory when --dir did, also an empty one:
+// that is a mistake for the service to refuse, and no wish for a fresh volume.
 func volumeBody(a *args, name string) map[string]string {
 	body := map[string]string{"name": name}
 	if a.realm != "" {
 		body["realm"] = a.realm
+	}
+	if dir, ok := a.vals["dir"]; ok {
+		body["directory"] = dir
 	}
 	return body
 }
@@ -57,6 +63,9 @@ func printVolume(w io.Writer, v *heldVolume) error {
 	head := "volume " + v.Name + "\n"
 	if v.Owner != "" {
 		head += "owner " + v.Owner + "\n"
+	}
+	if v.Directory != "" {
+		head += "directory " + v.Directory + "\n"
 	}
 	if _, err := fmt.Fprintf(w, "%s\n", head); err != nil {
 		return err
@@ -105,15 +114,25 @@ func volumeList(c *client, a *args) error {
 		return err
 	}
 	return c.print(answer, func(w io.Writer) error {
+		head := []string{"VOLUME", "OWNER", "REALMS"}
+		// Only the host reads a directory, and only of some volumes.
+		dirs := slices.ContainsFunc(out.Volumes, func(v heldVolume) bool { return v.Directory != "" })
+		if dirs {
+			head = append(head, "DIRECTORY")
+		}
 		var rows [][]string
 		for _, v := range out.Volumes {
 			var realms []string
 			for _, r := range v.Realms {
 				realms = append(realms, r.Realm)
 			}
-			rows = append(rows, []string{v.Name, dash(v.Owner), dash(strings.Join(realms, ","))})
+			row := []string{v.Name, dash(v.Owner), dash(strings.Join(realms, ","))}
+			if dirs {
+				row = append(row, dash(v.Directory))
+			}
+			rows = append(rows, row)
 		}
-		return table(w, []string{"VOLUME", "OWNER", "REALMS"}, rows)
+		return table(w, head, rows)
 	})
 }
 

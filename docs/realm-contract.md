@@ -364,12 +364,22 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
   A source with nothing before its first `/` is no volume and gets `not_found`.
 - `NAME` has the form of one segment of a realm's name ("A realm's name"). No two volumes of a realm have one name. A realm has at most 16 volumes, and a call that gives more gets `invalid_argument` before any other check of its volumes.
   A `Bind` whose merged volumes exceed 16 gets `invalid_argument` after the checks of its sources. A call that breaks a rule gets `invalid_argument`.
-- A task's mount never fills a volume: a volume holds what tasks wrote in it, and nothing of a task's image.
+- A task's mount never fills a volume: a volume holds what tasks wrote in it, and for a volume of a directory of the host what the host has there, and nothing of a task's image.
 - `GET /` gives the realm's volumes in its member `volumes`, each with its name and its path; `sealab.realm/Show` of a realm that the caller made gives them in its member `volumes`, with the source of each as its maker gave it, with its path for a part; `Show` with no realm gives a task its own realm's volumes in the same member, as `GET /` does, with no source.
 - A record of a volume with no name does not restore: its realm is held ("A reboot").
 - `sealab.volume/New` makes a volume that the host offers, and `sealab.volume/Remove` removes one ("The system's services").
   A volume that a realm below the root holds, whole or a part of it, is not removed.
   The host's volume is a volume of podman with the label `sealab.volume`, whose value is the volume name.
+- The host makes a volume of a directory of its own with the member `directory` of `sealab.volume/New`. The files of the volume are those of the directory.
+  Such a volume is lent, whole or a part of it, as any volume that the host offers.
+  Only the host gives a directory: `New` with `directory` from a task at any depth, or with `realm`, gets `invalid_argument` and makes nothing. The Linker refuses it, and the Runner refuses it again in every scope but the root's.
+  `directory` is an absolute path of at most 1024 bytes and is not `/`. Each element is one or more ASCII letters, digits, `.`, `_` or `-`, and none is `.` or `..`, so the path has one spelling.
+  Each element of it is a directory that is there, and no link. A path that breaks a rule gets `invalid_argument`, with a message that says what is wrong with it.
+  The files belong to whom the host says: neither the making nor a mount changes an owner, and a task gets no more than its user may do.
+  A removal of the volume removes no file of the directory, and does not remove the directory.
+  The host's `List` and `Show` give the directory of such a volume. No answer, no error and no line that sealab writes in a task's log gives it to a task.
+  The kernel shows a task the host's path of each of its mounts, in `/proc/self/mountinfo`, and so the directory of such a volume, as it shows podman's directory of any other.
+  Two volumes may be of one directory, or of a directory and one below it. Nothing joins them: each has its own holders and its own modes, so a realm that holds one read-only sees what a realm that holds the other read-write writes, and a removal of one leaves the other.
 - A realm owns the volumes that its tasks make with `sealab.volume/New`, when it holds `sealab.volume`, and the volumes that its maker makes with `New` and `realm`, whether or not it holds `sealab.volume`: at most 16, and the realms of the host own at most 512 in all.
   The realm that the task is in, or the realm that `realm` names, owns the volume, and no task of that realm holds it.
   The realm lends it to a realm that it makes, as the `SOURCE` of a volume of `sealab.realm/New`: the realm below then has the volume at `/vol/NAME` as for any volume, with the mode that its maker gave.
@@ -380,6 +390,8 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
   A volume goes with its owner, and a restart and a reboot keep it.
 - A removal of a realm leaves each volume that the realm holds: the operator's, and each that the realm got from above.
 - A `Spawn` in a realm whose volume the host no longer has answers `unavailable`, with a message that names its path, and starts no task.
+  So does a `Spawn` in a realm whose volume is of a directory of the host that is gone, or that has a link on its path. The message names `/vol/NAME`, and not the directory.
+  The check and the mount are two steps: when the directory goes between them, the task fails at its start, and podman's error in the task's log names the directory. When a link replaces an element of its path between them, podman follows the link for a volume that the task has whole.
 - A `Spawn` in a realm whose part of a volume is missing, names a file, or has a link on its path answers `invalid_argument`, with a message that names the path `/vol/NAME`, and starts no task. Nothing makes the directory of a part, and `New` does not look into the volume.
 - A link in the path of a part names nothing. A part that stops being a directory of its volume between that check and the mount fails the task at its start with status 3 and one line in its log that names `/vol/NAME`, and no container is made.
 - podman does not know that a task uses the volume of a part. An operator who removes a volume with podman removes it under a running task.
@@ -822,9 +834,11 @@ Such a name is a service name of the realm, which a call reaches by the socket o
   With `realm`, a realm that the caller made owns it.
   Without `realm`, on the host the volume is one that the host offers, and from a task the realm that the task is in owns it.
   It refuses a volume name that is not a service name of at most 48 bytes that does not start with `sealab` in any case with `invalid_argument`, and a volume name that the host offers already, or that the realm holds or owns already, with `already_exists`.
+  On the host without `realm`, `directory` makes the volume of a directory of the host ("A realm's volumes").
   A realm that owns 16 volumes gets `invalid_argument`, and a host whose realms own 512 gets `unavailable`.
   The Linker writes the realm's record with the new name first, and then asks the Runner to make the volume. It takes no volume name out of a record: a volume name whose volume the Runner failed to make stays, and a second `New` makes the volume.
 - `sealab.volume/List` and `Show` give a volume by its name, its owner, and the realms directly below the owner that hold it, sorted by the realm's name, each with the realm's name for the volume and its mode, `rw` or `ro`.
+  On the host, a volume that is made of a directory of the host has its `directory` too.
   A realm below another realm is not among them.
   `Show` of a volume name that the host does not offer, or that the realm does not own, gets `not_found`.
   The member `realm` of `New`, `List`, `Show` and `Remove` names a realm that the caller made, and the call acts on the volumes that it owns.
@@ -832,7 +846,7 @@ Such a name is a service name of the realm, which a call reaches by the socket o
   `List` gives the volumes of that realm sorted by name, and then those of each realm below it in the caller's scope, sorted by the realm's name from the caller's realm and then by id.
   The host's `List` without `realm` gives the volumes that the host offers first, and then those of every realm. With `realm`, and from a task, it asks the host for no volume.
   Each entry has its `owner`, the owner's name from the caller's realm down, and none when the owner is the caller's realm or the host. A holder is named so too.
-- `sealab.volume/Remove` removes a volume.
+- `sealab.volume/Remove` removes a volume. It removes no file of a directory of the host that the volume is made of.
   It refuses with `invalid_argument` while a realm directly below the owner holds the volume, and the message names the realms.
   It gets `not_found` for a volume name that the host does not offer, or that the realm does not own, before it looks at the realms.
   For a volume that a realm owns, the Linker writes the record without the name first, in the step that checks the holders, and then the Runner removes the volume; a volume that it no longer holds counts as removed. A Runner that fails leaves the volume in podman with no name in the record, and the removal of the owner removes it.

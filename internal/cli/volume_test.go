@@ -169,3 +169,56 @@ func TestVolumeRefusalsNameTheRealmThatOwnsNothing(t *testing.T) {
 	code, out, errb := h.in(id, "volume", "show", "nosuch")
 	wantRefusal(t, "volume show in a task with no realm", code, out, errb, 1, "not_found: the realm owns no volume nosuch", "")
 }
+
+// volume new --dir gives the host's directory, as it was written, and volume
+// new and show print it. volume list has a column for it only when a volume of
+// the list has one. In a task, --dir is the Linker's refusal.
+func TestVolumeNewTakesADirectoryOfTheHost(t *testing.T) {
+	h := newTestHost(t)
+	h.must(t, "volume", "new", "team.src")
+	if out, want := h.must(t, "volume", "list"), "VOLUME    OWNER  REALMS\nteam.src  -      -\n"; out != want {
+		t.Errorf("volume list with no directory:\n%s\nwant:\n%s", out, want)
+	}
+	want := "volume team.keys\ndirectory /operator/keys\n\nREALM  NAME  MODE  PART\n"
+	if out := h.must(t, "volume", "new", "team.keys", "--dir", "/operator/keys"); out != want {
+		t.Errorf("volume new --dir:\n%s\nwant:\n%s", out, want)
+	}
+	if out := h.must(t, "volume", "show", "team.keys"); out != want {
+		t.Errorf("volume show:\n%s\nwant:\n%s", out, want)
+	}
+	if out, want := h.must(t, "volume", "list"), "VOLUME     OWNER  REALMS  DIRECTORY\nteam.keys  -      -       /operator/keys\nteam.src   -      -       -\n"; out != want {
+		t.Errorf("volume list:\n%s\nwant:\n%s", out, want)
+	}
+	// An empty --dir, as of a shell's variable that is not set, reaches the
+	// Runner, which refuses it, and makes no volume of podman's own.
+	h.must(t, "volume", "new", "team.unset", "--dir", "")
+	if dir, ok := h.runner.directories["team.unset"]; !ok || dir != "" {
+		t.Errorf("an empty --dir reached the Runner as %q, %v", dir, ok)
+	}
+	h.must(t, "realm", "new", "dev", "--bind", "sealab.realm", "--bind", "sealab.task", "--bind", "sealab.volume", "--volume", "team.keys:keys", "--image", "runs=localhost/runs:dev")
+	id := h.task(t, "dev")
+	code, out, errb := h.in(id, "volume", "new", "x", "--dir", "/operator/keys")
+	wantRefusal(t, "volume new --dir in a task", code, out, errb, 1, "invalid_argument: only the host gives a volume a directory, and only to a volume that it offers", "")
+	for _, args := range [][]string{{"volume", "list"}, {"realm", "show"}, {"service", "list", "--json"}} {
+		if _, out, errb := h.in(id, args...); strings.Contains(out+errb, "operator/") || strings.Contains(out, "DIRECTORY") {
+			t.Errorf("%v in a task: %s%s", args, out, errb)
+		}
+	}
+}
+
+// The help says what --dir makes, who gives it, and that a removal leaves the
+// directory's files.
+func TestTheVolumeHelpSaysWhatADirectoryIs(t *testing.T) {
+	for _, c := range []struct{ help, want string }{
+		{volumeNewHelp, "On the host without --realm, --dir makes the volume of a directory of the host: its files are those of DIR, and each belongs to whom the host says."},
+		{volumeNewHelp, "DIR is an absolute path with no link on it, and it must be there."},
+		{volumeNewHelp, "sealab volume new main.keys --dir /srv/keys"},
+		{volumeListHelp, "with the column DIRECTORY when a volume is made of a directory of the host."},
+		{volumeShowHelp, "with the directory of the host that it is made of."},
+		{volumeRemoveHelp, "The files of a volume made with --dir stay in their directory."},
+	} {
+		if !strings.Contains(strings.Join(strings.Fields(c.help), " "), c.want) {
+			t.Errorf("the help lacks %q:\n%s", c.want, c.help)
+		}
+	}
+}

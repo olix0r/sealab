@@ -353,9 +353,10 @@ func TestAVolumeListOverTheBoundIsRefusedFirst(t *testing.T) {
 const volumeSvc = "/" + VolumeService
 
 type volumeAnswer struct {
-	Name   string `json:"name"`
-	Owner  string `json:"owner"`
-	Realms []struct {
+	Name      string `json:"name"`
+	Owner     string `json:"owner"`
+	Directory string `json:"directory"`
+	Realms    []struct {
 		Realm string `json:"realm"`
 		Name  string `json:"name"`
 		Mode  string `json:"mode"`

@@ -340,7 +340,7 @@ func (r *Runner) makeScopeVolume(ctx context.Context, in makeVolumeInput) (struc
 	}
 	if !scope.IsRoot() {
 		if in.Directory != nil {
-			return struct{}{}, service.Errorf(service.InvalidArgument, "only the host gives a volume a directory")
+			return struct{}{}, service.Errorf(service.InvalidArgument, "only the host gives a volume a directory, and only to a volume that it offers")
 		}
 		return struct{}{}, r.makeOwnedVolume(ctx, scope, in.Name)
 	}

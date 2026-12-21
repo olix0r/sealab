@@ -60,12 +60,15 @@ type RunnerClient interface {
 	// for an empty cursor. The Runner holds the call for up to hold
 	// seconds while none is ready, so ctx alone bounds it.
 	Wait(ctx context.Context, scope service.RealmPath, cursor string, hold int) (runner.WaitOutput, error)
-	// Volumes returns the name of each volume that the host offers now.
-	Volumes(ctx context.Context) ([]string, error)
+	// Volumes returns the name of each volume that the host offers now, and
+	// by its name the directory of each that is made of one of the host's.
+	Volumes(ctx context.Context) ([]string, map[string]string, error)
 	// MakeVolume makes a volume under name in scope, and RemoveVolume
 	// removes it. In the root's scope the volume is one that the host
-	// offers, and in a realm's scope one that the realm owns.
-	MakeVolume(ctx context.Context, scope service.RealmPath, name string) error
+	// offers, and in a realm's scope one that the realm owns. directory,
+	// when it is not nil, is the directory of the host that the volume is
+	// made of, and the Runner takes it in the root's scope alone.
+	MakeVolume(ctx context.Context, scope service.RealmPath, name string, directory *string) error
 	RemoveVolume(ctx context.Context, scope service.RealmPath, name string) error
 }
 
@@ -178,20 +181,26 @@ func (c *runnerClient) Wait(ctx context.Context, scope service.RealmPath, cursor
 	return out, err
 }
 
-func (c *runnerClient) Volumes(ctx context.Context) ([]string, error) {
+func (c *runnerClient) Volumes(ctx context.Context) ([]string, map[string]string, error) {
 	var out struct {
-		Volumes []string `json:"volumes"`
+		Volumes     []string          `json:"volumes"`
+		Directories map[string]string `json:"directories"`
 	}
 	err := c.call(ctx, service.RootPath(), "/"+runner.ReadService+"/Volumes", struct{}{}, &out)
-	return out.Volumes, err
+	return out.Volumes, out.Directories, err
 }
 
-func (c *runnerClient) MakeVolume(ctx context.Context, scope service.RealmPath, name string) error {
-	return c.call(ctx, scope, "/"+runner.WriteService+"/MakeVolume", nameBody{name}, nil)
+func (c *runnerClient) MakeVolume(ctx context.Context, scope service.RealmPath, name string, directory *string) error {
+	return c.call(ctx, scope, "/"+runner.WriteService+"/MakeVolume", makeVolumeBody{name, directory}, nil)
 }
 
 func (c *runnerClient) RemoveVolume(ctx context.Context, scope service.RealmPath, name string) error {
 	return c.call(ctx, scope, "/"+runner.WriteService+"/RemoveVolume", nameBody{name}, nil)
+}
+
+type makeVolumeBody struct {
+	Name      string  `json:"name"`
+	Directory *string `json:"directory,omitempty"`
 }
 
 type nameBody struct {

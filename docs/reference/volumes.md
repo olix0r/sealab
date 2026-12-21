@@ -4,7 +4,7 @@ A volume is a directory on the host's disk that a realm has under a name, and th
 A volume is no service, and a volume name and a service name may be spelled alike.
 An act makes a volume, an act lends it, and an act ends it:
 
-- `sealab volume new NAME` makes it. With `--realm REALM`, the realm `REALM`, which the caller made, owns it (see "A volume that a realm owns"). Without `--realm`, on the host the host offers the volume, and in a realm the realm owns it.
+- `sealab volume new NAME` makes it. With `--realm REALM`, the realm `REALM`, which the caller made, owns it (see "A volume that a realm owns"). Without `--realm`, on the host the host offers the volume, and in a realm the realm owns it. On the host, `--dir DIR` makes it of the directory `DIR` of the host (see "A volume of a directory of the host").
 - `sealab realm new --volume SOURCE:NAME[:ro]` lends it to a realm.
 - A task of the realm reaches it at `/vol/NAME`. Data goes into a volume and out of it by a task whose input or output is the caller's stream: `sealab task run --realm dev base -- sh -c 'cat > /vol/src/data' < data` writes the caller's standard input in the volume, and `sealab task run --realm dev base -- cat /vol/src/data > data` writes the volume's file to the caller's standard output.
 - `sealab volume remove NAME` ends it, and so does the removal of its owner.
@@ -71,6 +71,55 @@ The name is a service name of at most 48 bytes that does not start with `sealab`
 A realm that holds a part of the volume holds the volume.
 It also removes a volume that an operator's unit or a person made: give the value of its label `sealab.volume`, such as `main.src`.
 `volume new` passes no owner to podman: podman gives a fresh volume to the user of the first task that mounts it, so that task owns the files.
+This does not hold for a volume of a directory of the host.
+
+## A volume of a directory of the host
+
+A service of the host reads its key, its state or its models from directories of the host.
+The operator offers such a directory as a volume, and a realm takes it as any volume that the host offers, whole or a part, read-write or read-only:
+
+```
+bin/sealab volume new main.keys --dir /srv/keys
+bin/sealab realm new signer --bind sealab.task --image base=localhost/sealab-base:dev --volume main.keys:keys:ro
+```
+
+`--dir` is the member `directory` of `sealab.volume/New`, and only the host gives it.
+A task gets `invalid_argument`, and so does a call with `--realm`: a task that chose a directory would read and write each file of the host's user.
+The Linker refuses the call, and the Runner refuses it again outside the root's scope.
+
+`DIR` is an absolute path of at most 1024 bytes in its one spelling, and is not `/`.
+Each element is one or more ASCII letters, digits, `.`, `_` or `-`, and none is `.` or `..`.
+Each element is a directory that is there, and no link: podman follows a link at each mount.
+The refusal says what is wrong with the path.
+
+The volume is a volume of podman with the label of any other that the host offers, made with `--opt=type=none --opt=o=bind --opt=device=DIR --uid=0 --gid=0`.
+Without `--uid=0` and `--gid=0`, podman gives an empty `DIR` to the user of the first task that mounts it, also read-only; with them it changes no owner.
+podman's own directory of the volume, its `Mountpoint`, is empty while no container has the volume, so the Runner takes `DIR` for a part and for a working directory, from the member `Options` of podman's list.
+
+`volume list` and `volume show` on the host print `DIR`.
+`volume remove` removes the volume, and neither `DIR` nor a file in it.
+
+The files belong to whom the host says, and a task gets no more than its user may do:
+
+- A task whose image runs as root is the host's user: it reads a key of mode 0600 that the host's user owns, and it writes there when the volume is read-write.
+- A task of another user is not the host's user. It does not read such a key, and it reads nothing of a directory of mode 0700: "Permission denied". Such a task needs an image that runs as root, or files whose mode or owner lets its user read them.
+
+Each task of a realm reads the realm's volumes, so give a secret to a realm that holds only the daemon that uses it.
+
+Before each start, the Runner asks podman once, in its user namespace, for the type of each element of the path of each such volume of the task.
+When a directory is gone, or a link is on its path, `Spawn` answers `unavailable`, names `/vol/NAME`, and starts no task.
+The check and the run are two steps, which is a known limit:
+
+- When `DIR` goes between them, the task fails at its start with status 126, and podman's error in its log names `DIR`.
+- When a link replaces an element of the path between them, podman follows it for a whole volume. A part is safe: the script of the start refuses it. So offer no directory that is below one that a task can write.
+
+No answer, no error and no log line of sealab gives `DIR` to a task.
+The kernel does: `/proc/self/mountinfo` in a task gives the host's path of each of its mounts, `DIR` among them, as it gives podman's directory of any other volume.
+
+Two volumes may be of one directory, or of a directory and one below it, and sealab does not refuse it.
+Each has its own holders and its own modes: `:ro` on one does not stop a write through the other, and the removal of one leaves the other.
+
+A volume of a unit whose options in podman are `type=none`, `o=bind` and `device=DIR` is such a volume too: the same check comes before each start.
 
 ## A part of a volume
 
@@ -202,11 +251,12 @@ Each volume has its owner, named from the caller's realm down: the caller's own 
 
 podman makes an empty volume, in silence, when a run names a volume that it does not hold.
 So the Runner asks podman for each volume of a task before the start, and a `Spawn` in a realm whose volume is gone answers `unavailable`, with a message that names the volume's path, `/vol/NAME`, and starts no task.
+"A volume of a directory of the host" says the same of a directory that is gone.
 The check and the run are two steps, and podman makes again, empty, a volume that the operator removes between them: this is a known limit.
 
 ## What a volume shares
 
-The files of a volume belong to sub-uids of the host user.
+The files of a volume that podman made belong to sub-uids of the host user, and those of a directory of the host to whom the host says.
 The operator reaches them by a task whose input or output is the caller's stream, as in the example of the first paragraphs, and a task reads and writes them as its own user.
 A task can leave in a volume anything that a file can be, a unix socket among them, and every realm that has the volume reaches it.
 So two realms that share a volume can pass each other what they hold: give one volume to two realms only when each may hold the names of the other.
