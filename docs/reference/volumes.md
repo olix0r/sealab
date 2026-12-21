@@ -114,7 +114,8 @@ The check and the run are two steps, which is a known limit:
 - When a link replaces an element of the path between them, podman follows it for a whole volume. A part is safe: the script of the start refuses it. So offer no directory that is below one that a task can write.
 
 No answer, no error and no log line of sealab gives `DIR` to a task.
-The kernel does: `/proc/self/mountinfo` in a task gives the host's path of each of its mounts, `DIR` among them, as it gives podman's directory of any other volume.
+The kernel can: `/proc/self/mountinfo` in a task gives the path of each of its mounts within the host's file system that holds it.
+For such a volume that is `DIR`, without the mount point of its file system when that is not `/`, as it is podman's directory for any other volume.
 
 Two volumes may be of one directory, or of a directory and one below it, and sealab does not refuse it.
 Each has its own holders and its own modes: `:ro` on one does not stop a write through the other, and the removal of one leaves the other.

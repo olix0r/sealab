@@ -364,7 +364,8 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
   A source with nothing before its first `/` is no volume and gets `not_found`.
 - `NAME` has the form of one segment of a realm's name ("A realm's name"). No two volumes of a realm have one name. A realm has at most 16 volumes, and a call that gives more gets `invalid_argument` before any other check of its volumes.
   A `Bind` whose merged volumes exceed 16 gets `invalid_argument` after the checks of its sources. A call that breaks a rule gets `invalid_argument`.
-- A task's mount never fills a volume: a volume holds what tasks wrote in it, and for a volume of a directory of the host what the host has there, and nothing of a task's image.
+- A task's mount never fills a volume: a volume holds what tasks wrote in it, and nothing of a task's image.
+  A volume of a directory of the host also holds what the host has there.
 - `GET /` gives the realm's volumes in its member `volumes`, each with its name and its path; `sealab.realm/Show` of a realm that the caller made gives them in its member `volumes`, with the source of each as its maker gave it, with its path for a part; `Show` with no realm gives a task its own realm's volumes in the same member, as `GET /` does, with no source.
 - A record of a volume with no name does not restore: its realm is held ("A reboot").
 - `sealab.volume/New` makes a volume that the host offers, and `sealab.volume/Remove` removes one ("The system's services").
@@ -378,7 +379,7 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
   The files belong to whom the host says: neither the making nor a mount changes an owner, and a task gets no more than its user may do.
   A removal of the volume removes no file of the directory, and does not remove the directory.
   The host's `List` and `Show` give the directory of such a volume. No answer, no error and no line that sealab writes in a task's log gives it to a task.
-  The kernel shows a task the host's path of each of its mounts, in `/proc/self/mountinfo`, and so the directory of such a volume, as it shows podman's directory of any other.
+  The kernel shows a task, in `/proc/self/mountinfo`, the path of each of its mounts within the host's file system that holds it, and so all or the last part of the directory of such a volume, as it shows podman's directory of any other.
   Two volumes may be of one directory, or of a directory and one below it. Nothing joins them: each has its own holders and its own modes, so a realm that holds one read-only sees what a realm that holds the other read-write writes, and a removal of one leaves the other.
 - A realm owns the volumes that its tasks make with `sealab.volume/New`, when it holds `sealab.volume`, and the volumes that its maker makes with `New` and `realm`, whether or not it holds `sealab.volume`: at most 16, and the realms of the host own at most 512 in all.
   The realm that the task is in, or the realm that `realm` names, owns the volume, and no task of that realm holds it.

@@ -536,7 +536,7 @@ func (r *Runner) volumeArgs(ctx context.Context, scope service.RealmPath, vols [
 		}
 		for i, v := range vols {
 			if d := hostDirs[podmanNames[i]]; d.given && notDirectory(types, d.path) != "" {
-				return nil, nil, nil, service.Errorf(service.Unavailable, "the host's directory of the volume at %s is not there", v.Path)
+				return nil, nil, nil, service.Errorf(service.Unavailable, "the host's directory of the volume at %s is not there, or has a link on its path", v.Path)
 			}
 		}
 	}

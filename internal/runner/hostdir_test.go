@@ -179,7 +179,7 @@ func TestAStartAsksOnceForTheDirectoriesOfItsVolumes(t *testing.T) {
 // A start whose volume lost its directory, or has a link on the path of it,
 // which podman would follow, answers unavailable and starts no task, also for
 // a part and for a working directory. The answer names the task's path of that
-// volume, and nothing of the host.
+// volume and both causes, and nothing of the host.
 func TestAStartOfAVolumeWhoseDirectoryIsGoneAnswersUnavailable(t *testing.T) {
 	models := `{"name":"team.models","path":"/vol/models"},`
 	for name, c := range map[string]struct{ body string }{
@@ -194,8 +194,8 @@ func TestAStartOfAVolumeWhoseDirectoryIsGoneAnswersUnavailable(t *testing.T) {
 			f.links = map[string]bool{link: true}
 			w := call(t, h, startTask, c.body, nil)
 			wantCode(t, w, service.Unavailable)
-			if b := w.Body.String(); !strings.Contains(b, "/vol/k ") || strings.Contains(b, "/vol/models") || strings.Contains(b, "srv") || strings.Contains(b, "team") || strings.Contains(b, "sealab-vol") {
-				t.Errorf("%s: the refusal %s does not name the task's path alone", name, b)
+			if b := w.Body.String(); !strings.Contains(b, "the host's directory of the volume at /vol/k is not there, or has a link on its path") || strings.Contains(b, "/vol/models") || strings.Contains(b, "srv") || strings.Contains(b, "team") || strings.Contains(b, "sealab-vol") {
+				t.Errorf("%s: the refusal %s does not name the task's path alone, with both causes", name, b)
 			}
 			if len(f.started) != 0 {
 				t.Errorf("%s: the Runner started %v", name, f.started)
