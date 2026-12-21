@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"sealab/internal/service"
 )
@@ -438,6 +440,39 @@ func TestANewFollowsAWordOfTheRootThatChanges(t *testing.T) {
 		t.Fatalf("the Bind answered %d %s", a.status, a.body)
 	}
 	wantSources(t, l, "b", "i=localhost/late")
+}
+
+// hookedClock runs hook at each Now.
+type hookedClock struct {
+	systemClock
+	hook func()
+}
+
+func (c *hookedClock) Now() time.Time {
+	c.hook()
+	return c.systemClock.Now()
+}
+
+// A start reads the source of its image, and a Bind of the root sees the start
+// only later. A change of the word between the two refuses the start, so no task
+// runs the source that the word had before the answer of the Bind.
+func TestAStartDoesNotRunTheOldSourceOfAWordThatChanged(t *testing.T) {
+	fr := newFakeRunner()
+	c := &hookedClock{hook: func() {}}
+	l, _ := newBareLinker(t, fr, func(cfg *Config) { cfg.clock = c })
+	root := rootCaller(l)
+	giveRoot(t, root, `"images":{"img":"localhost/img"}`)
+	callOK(t, root, realmSvc+"/New", `{"name":"a","images":{"i":"img"}}`)
+	var once sync.Once
+	var bind answer
+	c.hook = func() {
+		once.Do(func() { bind = mustCall(t, root, "POST", realmSvc+"/Bind", `{"images":{"img":"localhost/new"}}`) })
+	}
+	a := mustCall(t, root, "POST", taskSvc+"/Spawn", `{"realm":"a","image":"i"}`)
+	if bind.status != http.StatusOK {
+		t.Fatalf("the Bind answered %d %s, and the Spawn %d %s", bind.status, bind.body, a.status, a.body)
+	}
+	wantCodeOf(t, a, http.StatusServiceUnavailable, service.Unavailable)
 }
 
 // GET / of the host gives the root's words. A task learns nothing of the root:

@@ -413,7 +413,7 @@ func TestTheTopicsKeepTheirRulesOfOutputRetentionVolumesAndDirectories(t *testin
 	}
 	for _, s := range []string{
 		"For a nested realm, use the volume's name in its parent.",
-		"On the host, `sealab volume list` gives a top-level realm's sources; `volume new --dir DIR` offers DIR.",
+		"On the host, `sealab volume list` gives a top-level realm's sources.",
 		"The working directory is an absolute path, not below /tmp, /var/tmp, /run or /dev.",
 		"`--volume SOURCE:NAME` lends it to a realm below, whose tasks have it at `/vol/NAME`.",
 		"`--volume SOURCE/PATH:NAME` lends the directory `PATH` alone; it must exist; a task of a realm that holds the volume makes it. A task with a link on the path does not start. At most " + strconv.Itoa(runner.MaxParts) + " parts.",

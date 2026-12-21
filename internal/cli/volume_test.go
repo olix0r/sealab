@@ -195,7 +195,7 @@ func TestVolumeNewTakesADirectoryOfTheHost(t *testing.T) {
 	if dir, ok := h.runner.directories["team.unset"]; !ok || dir != "" {
 		t.Errorf("an empty --dir reached the Runner as %q, %v", dir, ok)
 	}
-	h.must(t, "realm", "new", "dev", "--bind", "sealab.realm", "--bind", "sealab.task", "--bind", "sealab.volume", "--volume", "team.keys:keys", "--image", "runs=localhost/runs:dev")
+	h.must(t, "realm", "new", "dev", "--bind", "sealab.realm", "--bind", "sealab.task", "--bind", "sealab.volume", "--volume", "team.keys:keys", "--image", "runs")
 	id := h.task(t, "dev")
 	code, out, errb := h.in(id, "volume", "new", "x", "--dir", "/operator/keys")
 	wantRefusal(t, "volume new --dir in a task", code, out, errb, 1, "invalid_argument: only the host gives a volume a directory, and only to a volume that it offers", "")

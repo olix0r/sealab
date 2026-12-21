@@ -166,7 +166,7 @@ A top-level realm takes the root's: on the host, `+"`sealab realm bind --image W
 - Remove it, with its tasks: `+"`sealab realm remove helper`"+`
 
 For a nested realm, use the volume's name in its parent.
-On the host, `+"`sealab volume list`"+` gives a top-level realm's sources; `+"`volume new --dir DIR`"+` offers DIR.
+On the host, `+"`sealab volume list`"+` gives a top-level realm's sources.
 `+"`sealab realm bind REALM`"+` adds service names and words, or keeps a word's source, at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `+"`--exact`"+` replaces; without REALM, on the host too: `+"`--bind SERVICE=REALM/SERVED`"+`, which adds, or `+"`--exact`"+`.
 Keep no secret in --env: the record holds it.
 A task's --env and --workdir win; a realm below gets neither.

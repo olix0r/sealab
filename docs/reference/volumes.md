@@ -80,7 +80,7 @@ The operator offers such a directory as a volume, and a realm takes it as any vo
 
 ```
 bin/sealab volume new main.keys --dir /srv/keys
-bin/sealab realm new signer --bind sealab.task --image base=localhost/sealab-base:dev --volume main.keys:keys:ro
+bin/sealab realm new signer --bind sealab.task --image base --volume main.keys:keys:ro
 ```
 
 `--dir` is the member `directory` of `sealab.volume/New`, and only the host gives it.

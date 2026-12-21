@@ -1256,9 +1256,10 @@ func (l *Linker) runIn(ctx context.Context, holder *child, in runInput, begin fu
 		// runs in, and derives its one mount, the realm directory, from
 		// the id.
 		held := c.held.load()
-		// From launch on, a Bind that takes the network or a device away is
-		// refused; one before it may have taken it since the check above.
-		if n, d, err := held.use(in.Network, in.Devices); err != nil || n != network || !slices.Equal(d, devices) {
+		// From launch on, a Bind that takes the image, the network or a device
+		// away, or leads one elsewhere, is refused; one before it may have done
+		// so since the check above.
+		if n, d, err := held.use(in.Network, in.Devices); err != nil || held.images[word] != full || n != network || !slices.Equal(d, devices) {
 			return service.Errorf(service.Unavailable, "the realm changed during the call: call again")
 		}
 		start := runner.StartInput{ID: id, Image: in.Image, Network: network, Devices: devices, Args: in.Args, Env: in.Env, Workdir: in.Workdir, Label: label, CPUMax: cpuMax, Volumes: held.volumes}
