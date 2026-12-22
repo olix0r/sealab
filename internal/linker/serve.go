@@ -94,8 +94,8 @@ type serverCall struct {
 // the call, or nil when nothing serves the name: the realm is gone, the name
 // is no served name and no inward name, the realm below or its live daemon
 // that serves the name is absent, or the target of an inward name is empty.
-// An inward name leads to a name that a daemon serves, and never to another
-// inward name.
+// An inward name leads to a name that the realm directly below serves or holds
+// inward, so the walk goes down one realm at each step, and ends.
 func (l *Linker) serverCall(token string, from *child) http.Handler {
 	id, name, ok := strings.Cut(strings.TrimPrefix(token, "@"), ":")
 	if !ok {
@@ -115,9 +115,9 @@ func (l *Linker) serverCall(token string, from *child) http.Handler {
 	// path, and the holder itself for a task of the holder: all the realms
 	// below one realm share one count.
 	caller := countedCaller(x, from)
-	if to, inward := own[name]; inward && to != "" {
-		part, served, _ := strings.Cut(to, "/")
-		if part == "" || served == "" {
+	for own[name] != "" {
+		part, next, _ := strings.Cut(own[name], "/")
+		if part == "" || next == "" {
 			return nil
 		}
 		all := l.allLocked()
@@ -127,7 +127,8 @@ func (l *Linker) serverCall(token string, from *child) http.Handler {
 		if below < 0 {
 			return nil
 		}
-		x, name = all[below], served
+		x, name = all[below], next
+		own = x.rec.Own
 	}
 	daemon := l.servingLocked(x, name)
 	if daemon == nil {
@@ -211,29 +212,29 @@ func (s *serverCall) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}).ServeHTTP(w, r)
 }
 
-// servingTask returns the id of the live task of the daemon that serves the
-// token's name now, or "" when no daemon serves it or the daemon has no live
+// servingTask returns the name that the token leads to at the end of its chain,
+// and the id of the live task of the daemon that serves it now, or "" when no daemon serves it or the daemon has no live
 // task. Of the tasks that the daemon runs itself, and not of the tasks that
 // those tasks run, it is the task that the Linker accepted last, with the
 // greater id on a tie: while an old task stops and a new one starts, the answer
 // does not move back and forth, and each move would be one more fetch of the
 // description.
-func (l *Linker) servingTask(token string) string {
+func (l *Linker) servingTask(token string) (task string, key serveKey) {
 	call, ok := l.serverCall(token, nil).(*serverCall)
 	if !ok {
-		return ""
+		return "", serveKey{}
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	d := l.realms[call.daemon]
 	if d == nil {
-		return ""
+		return "", call.key
 	}
 	live := slices.DeleteFunc(l.liveTasksLocked(d), func(c *child) bool { return c.parent != d })
 	if len(live) > 0 {
 		return slices.MaxFunc(live, func(a, b *child) int {
 			return cmp.Or(a.rec.StartedAt.Compare(b.rec.StartedAt), strings.Compare(a.id, b.id))
-		}).id
+		}).id, call.key
 	}
-	return ""
+	return "", call.key
 }

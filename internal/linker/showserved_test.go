@@ -207,7 +207,7 @@ func TestTheServingTaskIsTheNewestLiveTaskWhateverTheIds(t *testing.T) {
 			old.rec.StartedAt = time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
 			f.l.realms[id] = &child{id: id, path: old.path, parent: old.parent, held: old.held, rec: record{ID: id, StartedAt: old.rec.StartedAt.Add(time.Second)}}
 			f.l.mu.Unlock()
-			if got := f.l.servingTask(token); got != id {
+			if got, _ := f.l.servingTask(token); got != id {
 				t.Errorf("servingTask gives %q, want the newer task %q", got, id)
 			}
 		})
@@ -230,7 +230,7 @@ func TestTheServingTaskIsATaskOfTheDaemonAndNotOneBelowIt(t *testing.T) {
 	}
 	f.l.realms["helper01"] = &child{id: "helper01", path: below, parent: old, held: old.held, rec: record{ID: "helper01", StartedAt: old.rec.StartedAt.Add(time.Second)}}
 	f.l.mu.Unlock()
-	if got := f.l.servingTask(token); got != old.id {
+	if got, _ := f.l.servingTask(token); got != old.id {
 		t.Errorf("servingTask gives %q, want the daemon's task %q", got, old.id)
 	}
 }

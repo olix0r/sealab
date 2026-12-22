@@ -147,7 +147,7 @@ func (m *nm) kept(r *nmRealm) map[string]string {
 		} else {
 			realm, name2, _ := strings.Cut(target, "/")
 			for _, c := range m.below(r) {
-				keep = keep || nmPart(c.path) == realm && c.servedBy(name2, true) != nil
+				keep = keep || nmPart(c.path) == realm && (c.servedBy(name2, true) != nil || c.own[name2] != "")
 			}
 		}
 		if keep {
@@ -179,6 +179,9 @@ func (m *nm) resolve(r *nmRealm, name string) nmEnd {
 		realm, name2, _ := strings.Cut(target, "/")
 		for _, c := range m.below(r) {
 			if nmPart(c.path) == realm {
+				if c.own[name2] != "" {
+					return m.resolve(c, name2)
+				}
 				return nmServer(c.servedBy(name2, false), name2)
 			}
 		}
@@ -248,8 +251,13 @@ func (m *nm) planBind(r *nmRealm, bind map[string]string, exact bool) (string, f
 		return "not_found", nil
 	}
 	src := m.sources(nmParent(r.path))
-	for _, s := range bind {
-		if !slices.Contains(src, s) {
+	up := map[string]string{}
+	bind = maps.Clone(bind)
+	for name, s := range bind {
+		if strings.Contains(s, "/") {
+			up[name] = s
+			delete(bind, name)
+		} else if !slices.Contains(src, s) {
 			return "not_found", nil
 		}
 	}
@@ -263,6 +271,26 @@ func (m *nm) planBind(r *nmRealm, bind map[string]string, exact bool) (string, f
 		services, own = maps.Clone(bind), m.kept(r)
 	} else {
 		maps.Copy(services, bind)
+	}
+	own = maps.Clone(own)
+	if own == nil {
+		own = map[string]string{}
+	}
+	missing := false
+	for name, target := range up {
+		old := own[name]
+		if exact && old != "" {
+			delete(own, name)
+		}
+		_, inward := own[name]
+		if _, bound := services[name]; bound || inward || r.servedBy(name, true) != nil {
+			return "already_exists", nil
+		}
+		missing = missing || r.own[name] != target && !m.takes(r, target)
+		own[name] = target
+	}
+	if missing {
+		return "not_found", nil
 	}
 	if !nmSubset(r.services, services) || !nmSubset(r.own, own) {
 		if m.running(r) || m.hasTask(r) {
@@ -280,6 +308,18 @@ func (m *nm) planBind(r *nmRealm, bind map[string]string, exact bool) (string, f
 	return "ok", func() { r.services, r.own = services, own }
 }
 
+// takes reports whether target, REALM/NAME, is a name that a realm directly
+// below r serves or holds inward.
+func (m *nm) takes(r *nmRealm, target string) bool {
+	realm, name, _ := strings.Cut(target, "/")
+	for _, c := range m.below(r) {
+		if nmPart(c.path) == realm {
+			return c.servedBy(name, false) != nil || c.own[name] != ""
+		}
+	}
+	return false
+}
+
 // planOwn returns the code of an inward Bind NAME=TARGET of a task of r.
 func (m *nm) planOwn(r *nmRealm, name, target string) (string, func()) {
 	if _, ok := r.services[RealmService]; !ok {
@@ -291,14 +331,7 @@ func (m *nm) planOwn(r *nmRealm, name, target string) (string, func()) {
 	if _, inward := r.own[name]; inward || r.servedBy(name, true) != nil {
 		return "already_exists", nil
 	}
-	realm, name2, _ := strings.Cut(target, "/")
-	var below *nmRealm
-	for _, c := range m.below(r) {
-		if nmPart(c.path) == realm {
-			below = c
-		}
-	}
-	if below == nil || below.servedBy(name2, false) == nil {
+	if !m.takes(r, target) {
 		return "not_found", nil
 	}
 	return "ok", func() {

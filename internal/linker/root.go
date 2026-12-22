@@ -263,10 +263,12 @@ func (m *Realm) protocols(parent context.Context, names, shown []string) ([]stri
 }
 
 // kept is what a realm keeps of the description of one server: for the task
-// that the daemon had, the protocol that its description gave, or the time of a
+// that the daemon had and the name that it served, the protocol that its
+// description gave, or the time of a
 // fetch that failed, or that a fetch is under way.
 type kept struct {
 	task     string
+	key      serveKey
 	protocol string
 	have     bool
 	failedAt time.Time
@@ -279,7 +281,8 @@ const retryDescription = 30 * time.Second
 
 // keptOf answers for the token of a server what protocols says of it. It
 // returns the protocol that the realm keeps, with fetch false, when the daemon's
-// live task is the task of that protocol. It returns fetch false and no
+// live task is the task of that protocol and the token still leads to the same
+// name of it. It returns fetch false and no
 // protocol when a fetch is under way, or when a fetch of the task failed less
 // than retryDescription ago. Otherwise it records a fetch under way and
 // returns it as e, for keep, and fetch true.
@@ -287,16 +290,17 @@ const retryDescription = 30 * time.Second
 // Do not fetch on each Show: a server that is starting or hangs holds each
 // Show of its realm for describeTimeout.
 func (m *Realm) keptOf(token string) (protocol string, fetch bool, e *kept) {
-	task := ""
+	var task string
+	var key serveKey
 	if t, ok := m.t.(*realmTable); ok {
-		task = t.l.servingTask(token)
+		task, key = t.l.servingTask(token)
 	}
 	m.keptMu.Lock()
 	defer m.keptMu.Unlock()
 	if m.kept == nil {
 		m.kept = map[string]*kept{}
 	}
-	if k := m.kept[token]; k != nil && k.task == task {
+	if k := m.kept[token]; k != nil && k.task == task && k.key == key {
 		switch {
 		case k.have:
 			return k.protocol, false, nil
@@ -304,7 +308,7 @@ func (m *Realm) keptOf(token string) (protocol string, fetch bool, e *kept) {
 			return "", false, nil
 		}
 	}
-	e = &kept{task: task, fetching: true}
+	e = &kept{task: task, key: key, fetching: true}
 	m.kept[token] = e
 	return "", true, e
 }

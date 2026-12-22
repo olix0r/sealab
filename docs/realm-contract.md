@@ -151,7 +151,7 @@ A maker lends them by a call of `sealab.realm/New` or `sealab.realm/Bind`, which
 - A `Bind` adds what it names, and binds what the realm holds under that name already to the new source.
   Without `exact`, it takes nothing away. With `exact`, the realm holds what the call names alone ("A change of a realm").
 - A realm below follows a change of its source, and gains nothing that a `Bind` adds above: its own maker lends ("A change of a realm").
-- A `Bind` that names no realm is the one bind that a realm's own task makes: it gives the caller's own realm an inward name for a name that a daemon of a realm directly below serves ("A change of a realm").
+- A `Bind` that names no realm is the one bind that a realm's own task makes: it gives the caller's own realm an inward name for a name that a realm directly below serves or holds inward ("A change of a realm").
   The host makes it for the root, and gives the root its words with it.
 - The realm's record holds each service name, image, network, device and volume as its maker gave it, and a restart of the Linker restores the realm from there.
   For a realm whose source is a realm, a restore resolves each service name, image, network, device and volume again against what the source restored, and a realm for which one fails is held.
@@ -165,7 +165,7 @@ A maker lends them by a call of `sealab.realm/New` or `sealab.realm/Bind`, which
 
 ## A realm's services
 
-A realm reaches a service only through a name that it holds, which its maker bound, a daemon of the realm serves, or a task of the realm bound inward.
+A realm reaches a service only through a name that it holds, which its maker bound, a daemon of the realm serves, or its maker or a task of the realm bound inward.
 The member `bind` of `sealab.realm/New` and of `sealab.realm/Bind` gives the service names:
 
 - An object from the service name that the realm uses to a service name of its source, such as `{"anthropic":"team.anthropic"}`.
@@ -199,7 +199,7 @@ For a realm whose source is the root, the restore does not check the service nam
 A service name of the host is looked up at each call, so a service name whose service the operator stops or removes answers `unavailable`, and reaches the service again when a program serves again under the same service name.
 
 A realm holds two other kinds of service name, which its maker did not bind: an inward name, and a name that one of its daemons serves.
-A realm's record holds an inward name as `REALM/NAME`: a realm directly below it, by its name, and a name that a daemon of that realm serves.
+A realm's record holds an inward name as `REALM/NAME`: a realm directly below it, by its name, and a name that a daemon of that realm serves or an inward name of that realm.
 It also holds an inward name with the empty target: a served name that nothing serves now ("A daemon").
 A restore refuses a target that is neither empty nor of the form `REALM/NAME`, with a realm name and a service name, and holds the realm.
 A daemon's record holds the names that it serves, and each belongs to the realm that the daemon is in.
@@ -254,7 +254,7 @@ In each answer but `List`, it has the member `protocol` when the service states 
 The root holds words of images, networks and devices, each with a source of the host: the full name of an image, a network of the host or a CDI name.
 The host gives them in the members `images`, `networks` and `devices` of a `Bind` with no `realm`, and a realm directly below the root takes them by word, as any realm takes the words of the realm above.
 
-- The rules of a word and the bound of 16 words of a kind hold for the root.
+- The rules of a word and the bounds of 64 images, 16 networks and 16 devices hold for the root.
 - `New` and `Bind` of a realm directly below the root refuse with `invalid_argument` a source that is no word, such as a full image name, and with `not_found` a word that the root does not hold.
   The message gives the command that the operator runs on the host first, or the word of the root that leads to the source already.
 - A word of the root is added at any time.
@@ -285,7 +285,7 @@ A word and a service name may be spelled alike.
 - A realm takes a word held by its immediate parent, whether the host or a task makes it. The immediate parent of a realm directly below the root is the root.
   A full image name there gets `invalid_argument`, and below another realm the message says that a realm below takes an image by the word of the realm above.
   A word that the parent does not hold gets `not_found`, with the message "the source holds no image SOURCE", where SOURCE is the word of the realm above, or for the root with the command that gives it.
-- A realm has at most 16 images, at `New` and over the merged set at a `Bind`.
+- A realm has at most 64 images, at `New` and over the merged set at a `Bind`.
   A call over the bound gets `invalid_argument`.
 - The same word from the same source changes nothing. A word that leads through another source to the same full name is no change for a task ("A change of a realm").
   `Bind` gets `invalid_argument` if a member is malformed, if the call gives no member and no `exact`, or if the merged result exceeds the limits of `New`.
@@ -397,15 +397,16 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
   The host's volume is a volume of podman with the label `sealab.volume`, whose value is the volume name.
 - The host makes a volume of a directory of its own with the member `directory` of `sealab.volume/New`. The files of the volume are those of the directory.
   Such a volume is lent, whole or a part of it, as any volume that the host offers.
-  Only the host gives a directory: `New` with `directory` from a task at any depth, or with `realm`, gets `invalid_argument` and makes nothing. The Linker refuses it, and the Runner refuses it again in every scope but the root's.
+  With `realm`, that realm owns the volume, and lends it as any volume that it owns.
+  Only the host gives a directory: `New` with `directory` from a task at any depth gets `invalid_argument` and makes nothing. The Linker refuses it, and the Runner refuses it again in every scope but the root's.
   `directory` is an absolute path of at most 1024 bytes and is not `/`. Each element is one or more ASCII letters, digits, `.`, `_` or `-`, and none is `.` or `..`, so the path has one spelling.
   Each element of it is a directory that is there, and no link. A path that breaks a rule gets `invalid_argument`, with a message that says what is wrong with it.
   The files belong to whom the host says: neither the making nor a mount changes an owner, and a task gets no more than its user may do.
-  A removal of the volume removes no file of the directory, and does not remove the directory.
+  A removal of the volume, or of the realm that owns it, removes no file of the directory, and does not remove the directory.
   The host's `List` and `Show` give the directory of such a volume. No answer, no error and no line that sealab writes in a task's log gives it to a task.
   The kernel shows a task, in `/proc/self/mountinfo`, the path of each of its mounts within the host's file system that holds it, and so all or the last part of the directory of such a volume, as it shows podman's directory of any other.
   Two volumes may be of one directory, or of a directory and one below it. Nothing joins them: each has its own holders and its own modes, so a realm that holds one read-only sees what a realm that holds the other read-write writes, and a removal of one leaves the other.
-- A realm owns the volumes that its tasks make with `sealab.volume/New`, when it holds `sealab.volume`, and the volumes that its maker makes with `New` and `realm`, whether or not it holds `sealab.volume`: at most 16, and the realms of the host own at most 512 in all.
+- A realm owns the volumes that its tasks make with `sealab.volume/New`, when it holds `sealab.volume`, and the volumes that its maker makes with `New` and `realm`, whether or not it holds `sealab.volume`: at most 64, and the realms of the host own at most 512 in all.
   The realm that the task is in, or the realm that `realm` names, owns the volume, and no task of that realm holds it.
   The realm lends it to a realm that it makes, as the `SOURCE` of a volume of `sealab.realm/New`: the realm below then has the volume at `/vol/NAME` as for any volume, with the mode that its maker gave.
   A realm that holds a volume under a volume name does not own one of that volume name.
@@ -495,9 +496,10 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   A call from a task that does not hold `sealab.realm` answers `not_found`.
   A call that gives another member answers `invalid_argument`, and the message names the member.
 - Each name of such a `Bind` has the form `NAME=REALM/NAME2`.
-  `REALM` is the name of a realm directly below the caller's realm, and `NAME2` is a name that a daemon of that realm serves now, by the daemon's record.
-  A name that the realm below holds from above, or holds inward, is no source: an inward name never leads to another inward name.
-  A realm below that is not there, or that serves no `NAME2`, answers `not_found`, and the message says which.
+  `REALM` is the name of a realm directly below the caller's realm, and `NAME2` is a name that a daemon of that realm serves now, by the daemon's record, or an inward name of that realm that has a target.
+  So an inward name may lead to another one: a chain, which goes down one realm at each step and cannot make a circle.
+  A name that the realm below holds from above is no source.
+  A realm below that is not there, or that holds no such `NAME2`, answers `not_found`, and the message says which.
   A source that is not of the form `REALM/NAME2`, or a `NAME` that is no service name for a realm to own, answers `invalid_argument`.
 - Such a `Bind` without `exact` only adds.
   A `NAME` that the realm holds in any kind answers `already_exists`: a name that its maker bound, a name that its daemon serves, an inward name, and a kept name.
@@ -514,9 +516,14 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   Each task of the realm holds the name at once, and a realm below holds it only when its maker lends it.
   The name stays when the realm below or its daemon is removed, and answers `unavailable` until a daemon of a realm of that name serves `NAME2` again.
   A restore keeps it.
-- A `Bind` that names a realm never replaces an inward name or a name that a daemon of the realm serves, with `exact` or without.
-  A name on its left that is one of them gets `already_exists`, and nothing changes.
-- A `Bind` that names a realm, with `exact`, drops an inward name only when no daemon of the realm below serves its target now and no realm directly below holds the name.
+- A `Bind` that names a realm takes a name in the form `NAME=REALM/NAME2` too, with `REALM` a realm directly below the realm that it names.
+  It gives that realm the inward name that a task of the realm would give it with no `realm`, under the same checks, and in the same step as the rest of the call.
+  The realm needs no `sealab.realm` for it.
+  `New` takes no such name, because a new realm has no realm below it.
+- A `Bind` that names a realm never replaces a name that a daemon of the realm serves, with `exact` or without, and replaces an inward name only with `exact` and another `REALM/NAME2`.
+  Any other name on its left that is one of them gets `already_exists`, and nothing changes.
+  A call with `exact` may give an inward name as the realm holds it, whether or not its target is there now.
+- A `Bind` that names a realm, with `exact`, drops an inward name that it does not give only when the realm below neither serves its target now nor holds it inward, and no realm directly below holds the name.
   An inward name with the empty target is dropped only when no daemon of the realm serves the name and no realm directly below holds it.
   Otherwise the inward name stays, so an `exact` that changes only a limit keeps each inward name that a realm below holds.
 - A call that changes a limit sets it on the realm's slice, through the Runner's `Limit`, before the Linker writes the record. The Linker then checks the change again, from the record as it is then.
@@ -563,7 +570,7 @@ A service of the host is trusted not to name itself where that matters, as "What
 - A realm that a task makes belongs to the realm that the task is in, and not to the task. A task in `outer` that makes `nest` makes `outer/nest`: it is directly below `outer`, its source is `outer`, and it stays when the task ends. It goes when it is removed, or when `outer` is removed.
 - A realm below another has the makers of the realm above it: the maker of `outer` acts on `outer/nest`, and so does every caller that acts on `outer`.
 - Inside a realm, every task of that realm that holds `sealab.realm` is a maker of each realm below that realm, whichever task made it. To such a task, the realms that it made are the realms below the realm that it is in, named from that realm down: `nest`, `nest/deeper`. The host names the same realms from the root: `outer/nest`.
-- Through `sealab.realm`, a task changes its own realm in one way: a `Bind` with no `realm` adds an inward name for a name that a daemon of a realm below serves, or takes an inward name away ("A change of a realm"). Through `sealab.realm`, it changes nothing else of its realm.
+- Through `sealab.realm`, a task changes its own realm in one way: a `Bind` with no `realm` adds an inward name for a name that a realm below serves or holds inward, or takes an inward name away ("A change of a realm"). Through `sealab.realm`, it changes nothing else of its realm.
 - A task that does not hold `sealab.realm` makes, sees and changes no realm, also through `sealab.task`. A `Bind` of `sealab.realm` into its realm gives it the realms below its realm at its next call.
 - A task of `outer` reaches no service that `outer` does not hold, acts on no realm beside `outer`, and learns no id above `outer`.
   It acts on `outer` itself only through `sealab.volume`, on the volumes that `outer` owns, and through `sealab.realm/Bind` with no `realm`, which adds and takes away inward names ("A change of a realm"). What an answer names below `outer` it names from `outer` down, and each `to` is a service name that `outer` holds.
@@ -862,8 +869,8 @@ Such a name is a service name of the realm, which a call reaches by the socket o
   With `realm`, a realm that the caller made owns it.
   Without `realm`, on the host the volume is one that the host offers, and from a task the realm that the task is in owns it.
   It refuses a volume name that is not a service name of at most 48 bytes that does not start with `sealab` in any case with `invalid_argument`, and a volume name that the host offers already, or that the realm holds or owns already, with `already_exists`.
-  On the host without `realm`, `directory` makes the volume of a directory of the host ("A realm's volumes").
-  A realm that owns 16 volumes gets `invalid_argument`, and a host whose realms own 512 gets `unavailable`.
+  On the host, `directory` makes the volume of a directory of the host ("A realm's volumes").
+  A realm that owns 64 volumes gets `invalid_argument`, and a host whose realms own 512 gets `unavailable`.
   The Linker writes the realm's record with the new name first, and then asks the Runner to make the volume. It takes no volume name out of a record: a volume name whose volume the Runner failed to make stays, and a second `New` makes the volume.
 - `sealab.volume/List` and `Show` give a volume by its name, its owner, and the realms directly below the owner that hold it, sorted by the realm's name, each with the realm's name for the volume and its mode, `rw` or `ro`.
   On the host, a volume that is made of a directory of the host has its `directory` too.
@@ -872,7 +879,8 @@ Such a name is a service name of the realm, which a call reaches by the socket o
   The member `realm` of `New`, `List`, `Show` and `Remove` names a realm that the caller made, and the call acts on the volumes that it owns.
   Without it, a task acts on the volumes of its own realm, and the host on the volumes that it offers.
   `List` gives the volumes of that realm sorted by name, and then those of each realm below it in the caller's scope, sorted by the realm's name from the caller's realm and then by id.
-  The host's `List` without `realm` gives the volumes that the host offers first, and then those of every realm. With `realm`, and from a task, it asks the host for no volume.
+  The host's `List` without `realm` gives the volumes that the host offers first, and then those of every realm. With `realm`, and from a task, it gives no volume that the host offers.
+  While the Runner cannot list the volumes, the host's `List` and `Show` with `realm` answer without a `directory`, and without `realm` they answer `unavailable`.
   Each entry has its `owner`, the owner's name from the caller's realm down, and none when the owner is the caller's realm or the host. A holder is named so too.
 - `sealab.volume/Remove` removes a volume. It removes no file of a directory of the host that the volume is made of.
   It refuses with `invalid_argument` while a realm directly below the owner holds the volume, and the message names the realms.
@@ -918,7 +926,7 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
   The Linker passes on the protocol of a service when it is a reference, and refuses a description whose protocol is not one: it holds no service to a value.
   A protocol says what a service speaks, so that a client can find it.
   The protocol of a service of the host is the operator's word or the system's, and the protocol of a server is the word of its task.
-  The right to call a name comes from a name that the realm holds (a maker's binding, a name that a daemon of the realm serves, or a task's inward name), and no protocol grants it.
+  The right to call a name comes from a name that the realm holds (a maker's binding, a name that a daemon of the realm serves, or an inward name), and no protocol grants it.
   The entry of a name that leads to a server has the member `server`, `true`: a task serves the name ("A realm's services").
   This holds by what a service name can reach, and no check holds it.
   The system's services state `sealab.olix0r.net/realm/v1` (`sealab.realm`), `sealab.olix0r.net/task/v1` (`sealab.task`) and `sealab.olix0r.net/volume/v1` (`sealab.volume`), and their service names stay fixed (see "A realm's services", rule 3).
@@ -1128,7 +1136,9 @@ A served name and an inward name lead to a server, and rule 7 forwards a call of
 The Linker resolves the name at each call, by names alone, under its lock.
 For a served name of a realm, it takes the daemon of that realm whose record serves the name now, when the daemon is not stopped.
 For an inward name `REALM/NAME`, it takes the realm below by its name, and then that realm's daemon that serves `NAME`.
-An inward name never leads to another inward name.
+When `NAME` is an inward name of that realm, the Linker goes on from there in the same way, one realm down at each step, until a daemon serves the name.
+A step that finds no realm, no daemon and no inward name answers `unavailable`.
+Each step is taken at the call, so a change below is followed by the next call.
 An inward name of the root is resolved the same way, for the host and for each realm that holds it.
 It then connects to the socket `NAME.sock` in the daemon's directory `serve`, and the Linker opens each part of the path without following a link, and checks that the file is a socket of mode 0666 exactly.
 No daemon, a daemon that is stopped, no file, a file that is not a socket of mode 0666, a link and a failed connect each give `unavailable` at once.

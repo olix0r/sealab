@@ -742,6 +742,7 @@ The view reads the lists and `Show` of the realm each 2 seconds, and the descrip
 When `Show` answers `not_found`, the view keeps what it shows, says that the realm is removed, and reads no more.
 Enter on a call opens the trace at the call's span, and `o` the view of the task that called, when the lists hold it.
 `d` opens the view of the running task of the daemon that serves the name, which is the server's side of the call: for the source `daemon NAME`, the daemon NAME of the realm, or of the nearest realm above it that has one; for an inward name `REALM/NAME2`, the daemon that serves NAME2 in the realm REALM below the realm, or below the nearest realm above it that has a realm REALM; for a name that the root binds, REALM is directly below the root.
+When REALM holds NAME2 inward too, `d` goes on from there, one realm down at each step, to the daemon at the end.
 When no daemon serves the name, or its daemon has no running task, `d` says so in the line of status and opens nothing; at `/` there is no realm, and `d` opens nothing.
 The keys are `q Quit`, `Esc Back` in a view that another view opened, `⏎ Open`, `o Task` and `d Daemon`.
 

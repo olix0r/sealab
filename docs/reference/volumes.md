@@ -84,7 +84,14 @@ bin/sealab realm new signer --bind sealab.task --image base --volume main.keys:k
 ```
 
 `--dir` is the member `directory` of `sealab.volume/New`, and only the host gives it.
-A task gets `invalid_argument`, and so does a call with `--realm`: a task that chose a directory would read and write each file of the host's user.
+With `--realm REALM`, the realm `REALM` owns the volume, and lends it to a realm below as any volume that it owns:
+
+```
+bin/sealab volume new keys --realm svc/bsky --dir /srv/keys
+bin/sealab realm new svc/bsky/read --bind sealab.task --image base --volume keys:keys:ro
+```
+
+A task gets `invalid_argument`: a task that chose a directory would read and write each file of the host's user.
 The Linker refuses the call, and the Runner refuses it again outside the root's scope.
 
 `DIR` is an absolute path of at most 1024 bytes in its one spelling, and is not `/`.
@@ -92,12 +99,13 @@ Each element is one or more ASCII letters, digits, `.`, `_` or `-`, and none is 
 Each element is a directory that is there, and no link: podman follows a link at each mount.
 The refusal says what is wrong with the path.
 
-The volume is a volume of podman with the label of any other that the host offers, made with `--opt=type=none --opt=o=bind --opt=device=DIR --uid=0 --gid=0`.
+The volume is a volume of podman with the name and the label of any other that the host offers or that a realm owns, made with `--opt=type=none --opt=o=bind --opt=device=DIR --uid=0 --gid=0`.
 Without `--uid=0` and `--gid=0`, podman gives an empty `DIR` to the user of the first task that mounts it, also read-only; with them it changes no owner.
 podman's own directory of the volume, its `Mountpoint`, is empty while no container has the volume, so the Runner takes `DIR` for a part and for a working directory, from the member `Options` of podman's list.
 
 `volume list` and `volume show` on the host print `DIR`.
-`volume remove` removes the volume, and neither `DIR` nor a file in it.
+`volume remove` removes the volume, and neither `DIR` nor a file in it, and so does the removal of the realm that owns it.
+When the Runner refuses `DIR` for a realm, the record of the realm keeps the name with no volume: a second `volume new` with a right `DIR` makes it, and `volume remove` clears the name.
 
 The files belong to whom the host says, and a task gets no more than its user may do:
 
@@ -222,7 +230,7 @@ sealab volume remove main.src
 ```
 
 The name of a volume that a realm owns, the `NAME` of `sealab volume new NAME`, is a service name of at most 48 bytes that does not start with `sealab` in any case.
-A realm owns at most 16 volumes, and the realms of the host own at most 512 in all, a bound that follows from the Runner's read of podman's list and that no operator changes.
+A realm owns at most 64 volumes, and the realms of the host own at most 512 in all, a bound that follows from the Runner's read of podman's list and that no operator changes.
 A realm that holds a volume under a name cannot own one of that name.
 A volume goes with its owner: a removal of the realm removes the volumes that it owns, and a restart and a reboot keep them.
 Before the Runner removes a volume, it removes each stopped container of its own names, `sealab-task-ID`, that names the volume, such as the container of a task that failed: podman refuses to remove a volume that any container names.
@@ -245,7 +253,7 @@ It refuses with `invalid_argument` while a realm directly below the owner holds 
 `volume new`, `volume list`, `volume show` and `volume remove` act on the caller's realm, and on a realm below it with `--realm NAME`.
 `volume list` gives the volumes of the realm that it acts on, sorted by name, and then those of each realm below it that the caller made, sorted by the realm's name.
 On the host without `--realm`, it gives the volumes that the host offers first, and then those of every realm.
-With `--realm`, and in a task, it asks the Runner for no volume of the host.
+With `--realm`, and in a task, it gives no volume that the host offers.
 Each volume has its owner, named from the caller's realm down: the caller's own realm and the host own with no name.
 
 ## A volume that is gone

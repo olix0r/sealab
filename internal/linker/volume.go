@@ -12,16 +12,20 @@ import (
 	"sealab/internal/service"
 )
 
-// maxVolumes bounds the volumes of a realm, and so the mounts of a task. It
-// bounds the volumes that a realm owns too.
+// maxVolumes bounds the volumes that a realm holds, and so the mounts of a task.
 const maxVolumes = 16
+
+// maxOwnedIn bounds the volumes that one realm owns. No task mounts one for it:
+// each is a name in the realm's record.
+const maxOwnedIn = 64
 
 // maxOwnedVolumes bounds the volumes that realms own, on the whole host,
 // counted over the records of the live realms. The Runner asks podman for the
 // volumes that carry a label with one ask, and Ask reads at most 1 MiB of its
 // answer, so the bound is a fact of that read and not a cap of the operator:
 // the list of a host that holds this many, and the volumes that every
-// realm that the host's cap allows owns, stays below a third of a read.
+// realm that the host's cap allows owns, stays below a third of a read. A
+// directory of the host of the greatest length for each keeps it below the read.
 const maxOwnedVolumes = 512
 
 // volume is a volume of a realm as its maker gave it, SOURCE:NAME[:MODE].
@@ -192,6 +196,10 @@ func (l *Linker) offered(ctx context.Context) ([]volumeEntry, map[string]string,
 	return out, directories, nil
 }
 
+// ownedKey is the key of the volume name that the realm x owns in the
+// directories of offered. No name that the host offers holds a "/".
+func ownedKey(x *child, name string) string { return x.realmPath().String() + "/" + name }
+
 // volumesOf returns the volumes of c, as a task of c reads them, or, for
 // the host, each volume that the host offers.
 func (l *Linker) volumesOf(ctx context.Context, c *child) ([]volumeEntry, error) {
@@ -222,7 +230,7 @@ func shownVolumes(x *child, source bool) []volumeEntry {
 type volumeNewInput struct {
 	Name      string  `json:"name" jsonschema:"The name of the volume: a service name of at most 48 bytes that does not start with sealab in any case. With realm, or in a realm, the name of a volume that the realm owns. On the host without realm, the name that the host offers the volume under. A realm that the caller's realm makes takes the volume with this name as the source of one of its volumes."`
 	Realm     string  `json:"realm,omitempty" jsonschema:"A realm that the caller made: its name as the caller writes it, such as daftpunk, or its id. The volume is one that the realm owns. When absent, the caller's own realm, and on the host the host's own volumes."`
-	Directory *string `json:"directory,omitempty" jsonschema:"On the host without realm, a directory of the host whose files the volume has: an absolute path of at most 1024 bytes in its one spelling, of ASCII letters, digits, . _ - and /, and not / itself. It must be there, with no link on its path. Only the host gives one. When absent, the volume is new and empty."`
+	Directory *string `json:"directory,omitempty" jsonschema:"On the host, a directory of the host whose files the volume has: an absolute path of at most 1024 bytes in its one spelling, of ASCII letters, digits, . _ - and /, and not / itself. It must be there, with no link on its path. Only the host gives one. When absent, the volume is new and empty."`
 }
 
 // volumeListInput is the input of List.
@@ -260,11 +268,11 @@ func (l *Linker) volumeService(self *child) service.Service {
 	return service.Service{
 		Name:        VolumeService,
 		Protocol:    VolumeProtocol,
-		Description: "Makes, lists, shows and removes volumes. A volume is a store of files with a name, and it outlasts the tasks that use it. On the host, the volumes are the ones that the host offers, and with realm, the ones that a realm owns: a realm directly below the host takes a volume that the host offers, by its name, as the source of one of its volumes. In a realm, the volumes are the ones that the realm owns: a task of the realm makes one, and the realm owns it. The maker of a realm makes a volume that the realm owns too, with realm. No task of the realm has it. The realm lends it to a realm that it makes, as the source of one of that realm's volumes, and each task of that realm then has it at /vol/NAME. With SOURCE/PATH the realm lends the directory PATH of the volume alone. A volume goes with its owner, and a restart keeps it. The first task that mounts a fresh volume owns its files. The host can make a volume of a directory of its own: its files belong to whom the host says, and its removal leaves them. A realm holds this service only with sealab.realm.",
+		Description: "Makes, lists, shows and removes volumes. A volume is a store of files with a name, and it outlasts the tasks that use it. On the host, the volumes are the ones that the host offers, and with realm, the ones that a realm owns: a realm directly below the host takes a volume that the host offers, by its name, as the source of one of its volumes. In a realm, the volumes are the ones that the realm owns: a task of the realm makes one, and the realm owns it. The maker of a realm makes a volume that the realm owns too, with realm. No task of the realm has it. The realm lends it to a realm that it makes, as the source of one of that realm's volumes, and each task of that realm then has it at /vol/NAME. With SOURCE/PATH the realm lends the directory PATH of the volume alone. A volume goes with its owner, and a restart keeps it. The first task that mounts a fresh volume owns its files. The host can make a volume of a directory of its own, for itself or for a realm to own: its files belong to whom the host says, and its removal, or the removal of its owner, leaves them. A realm holds this service only with sealab.realm.",
 		Endpoints: []service.Endpoint{
 			{
 				Name:        "New",
-				Description: "Makes a volume under the name and answers as Show does. With realm, the scope is that realm, a realm that the caller made, and it owns the volume. Without it, the scope is the caller's own realm, and on the host the host itself. On the host without realm, the host offers it under the name, and with directory, the volume has the files of that directory of the host. Otherwise the realm owns it, at most 16 volumes, and the realms of the host own at most 512 in all. The record of the realm holds the name before the volume is made. A name that stays after an error is made by a second New and cleared by Remove. Errors: invalid_argument when the name is not a service name of at most 48 bytes that does not start with sealab in any case, when the realm owns 16 volumes, when a call from a task or with realm gives a directory, and when the directory is not there or is not of the form that the member gives; not_found when the caller made no realm of that name or id; already_exists when the host offers a volume of the name, and in a realm when it holds a volume under the name or owns one; unavailable when the host's volumes cannot be listed now, when the realms of the host own 512 volumes, and when sealab is restarting; not_found when the realm is being removed; internal when the volume cannot be recorded or made.",
+				Description: "Makes a volume under the name and answers as Show does. With realm, the scope is that realm, a realm that the caller made, and it owns the volume. Without it, the scope is the caller's own realm, and on the host the host itself. On the host with directory, the volume has the files of that directory of the host. On the host without realm, the host offers it under the name. Otherwise the realm owns it, at most 64 volumes, and the realms of the host own at most 512 in all. The record of the realm holds the name before the volume is made. A name that stays after an error is made by a second New and cleared by Remove. Errors: invalid_argument when the name is not a service name of at most 48 bytes that does not start with sealab in any case, when the realm owns 64 volumes, when a call from a task gives a directory, and when the directory is not there or is not of the form that the member gives; not_found when the caller made no realm of that name or id; already_exists when the host offers a volume of the name, and in a realm when it holds a volume under the name or owns one; unavailable when the host's volumes cannot be listed now, when the realms of the host own 512 volumes, and when sealab is restarting; not_found when the realm is being removed; internal when the volume cannot be recorded or made.",
 				Examples: []service.Example{{
 					Input:  `{"name":"main.src"}`,
 					Output: `{"name":"main.src","realms":[]}`,
@@ -281,7 +289,7 @@ func (l *Linker) volumeService(self *child) service.Service {
 			},
 			{
 				Name:        "List",
-				Description: "Lists the volumes of a scope, each with its owner and the realms directly below the owner that hold it. With realm, the scope is that realm, a realm that the caller made. Without it, the scope is the caller's own realm, and on the host the host itself. The list holds the volumes that the scope's realm owns, then those of each realm below it that the caller made, sorted by the realm's name from the caller's realm, each realm's volumes sorted by name. On the host without realm, the volumes that the host offers come first, each with the directory of the host that it is made of, if there is one, and then those of every realm. A holder is named from the caller's realm down. With realm, and in a realm, the call lists no volume of the host. Errors: not_found when the caller made no realm of that name or id; unavailable when the host's volumes cannot be listed now.",
+				Description: "Lists the volumes of a scope, each with its owner and the realms directly below the owner that hold it. With realm, the scope is that realm, a realm that the caller made. Without it, the scope is the caller's own realm, and on the host the host itself. The list holds the volumes that the scope's realm owns, then those of each realm below it that the caller made, sorted by the realm's name from the caller's realm, each realm's volumes sorted by name. On the host without realm, the volumes that the host offers come first, and then those of every realm. Only the host gets the directory that a volume is made of, if there is one, and with realm the answer lacks it while the directories cannot be read. A holder is named from the caller's realm down. With realm, and in a realm, the call lists no volume of the host. Errors: not_found when the caller made no realm of that name or id; unavailable when the host's volumes cannot be listed now.",
 				Examples: []service.Example{{
 					Input:  `{}`,
 					Output: `{"volumes":[{"name":"main.cache","realms":[]},{"name":"main.keys","directory":"/srv/keys","realms":[]},{"name":"main.src","realms":[{"realm":"dev","name":"src","mode":"rw"}]},{"name":"notes","owner":"dev","realms":[]}]}`,
@@ -295,7 +303,7 @@ func (l *Linker) volumeService(self *child) service.Service {
 			},
 			{
 				Name:        "Show",
-				Description: "Shows one volume of a scope: its owner, and each realm directly below the owner that holds it, sorted by the realm's name, with the realm's name for the volume, its mode, and the part that it holds, if it holds one. For a volume that the host offers, it gives the directory of the host that the volume is made of, if there is one. With realm, the scope is that realm, a realm that the caller made. Without it, the scope is the caller's own realm, and on the host the host itself. A holder is named from the caller's realm down. Errors: not_found when the caller made no realm of that name or id, when the host offers no volume of the name, and in a realm when the realm owns none; unavailable when the host's volumes cannot be listed now.",
+				Description: "Shows one volume of a scope: its owner, and each realm directly below the owner that holds it, sorted by the realm's name, with the realm's name for the volume, its mode, and the part that it holds, if it holds one. Only the host gets the directory that the volume is made of, if there is one, and with realm the answer lacks it while the directories cannot be read. With realm, the scope is that realm, a realm that the caller made. Without it, the scope is the caller's own realm, and on the host the host itself. A holder is named from the caller's realm down. Errors: not_found when the caller made no realm of that name or id, when the host offers no volume of the name, and in a realm when the realm owns none; unavailable when the host's volumes cannot be listed now.",
 				Examples: []service.Example{{
 					Input:  `{"name":"main.src"}`,
 					Output: `{"name":"main.src","realms":[{"realm":"dev","name":"src","mode":"rw"},{"realm":"review","name":"src","mode":"ro"}]}`,
@@ -407,11 +415,17 @@ func (l *Linker) listVolumes(ctx context.Context, caller *child, in volumeListIn
 	}
 	b, _ := base(caller)
 	out := volumeListOutput{Volumes: []volumeOutput{}}
-	if x == nil {
-		offered, directories, err := l.offered(ctx)
-		if err != nil {
+	// The host alone reads the directory of a volume. With realm, the records
+	// give the rest of the answer, so a Runner that is away takes only the
+	// directories from it.
+	var offered []volumeEntry
+	var directories map[string]string
+	if caller == nil {
+		if offered, directories, err = l.offered(ctx); err != nil && x == nil {
 			return volumeListOutput{}, err
 		}
+	}
+	if x == nil {
 		for _, e := range offered {
 			out.Volumes = append(out.Volumes, volumeOutput{Name: e.Source, Directory: directories[e.Source], Realms: l.holders(nil, b, e.Source)})
 		}
@@ -435,7 +449,7 @@ func (l *Linker) listVolumes(ctx context.Context, caller *child, in volumeListIn
 	}
 	for _, r := range realms {
 		for _, name := range r.rec.Owned {
-			out.Volumes = append(out.Volumes, volumeOutput{Name: name, Owner: r.nameFrom(b), Realms: l.holdersLocked(r, b, name)})
+			out.Volumes = append(out.Volumes, volumeOutput{Name: name, Owner: r.nameFrom(b), Directory: directories[ownedKey(r, name)], Realms: l.holdersLocked(r, b, name)})
 		}
 	}
 	return out, nil
@@ -448,7 +462,15 @@ func (l *Linker) showVolume(ctx context.Context, caller *child, in volumeNameInp
 	}
 	b, _ := base(caller)
 	if x != nil {
-		return l.showOwned(x, b, in.Realm, in.Name)
+		out, err := l.showOwned(x, b, in.Realm, in.Name)
+		if err != nil || caller != nil {
+			return out, err
+		}
+		// The host alone reads the directory of a volume. A Runner that is away
+		// takes only the directory from the answer: the record gives the rest.
+		_, directories, _ := l.offered(ctx)
+		out.Directory = directories[ownedKey(x, in.Name)]
+		return out, nil
 	}
 	offered, directories, err := l.offered(ctx)
 	if err != nil {
@@ -515,15 +537,15 @@ func (l *Linker) newVolume(ctx context.Context, caller *child, in volumeNewInput
 	}
 	// A caller that chose a directory in a realm would reach each file of the
 	// host's user. The Runner refuses it too, by the scope.
-	if in.Directory != nil && (caller != nil || in.Realm != "") {
-		return volumeOutput{}, service.Errorf(service.InvalidArgument, "only the host gives a volume a directory, and only to a volume that it offers")
+	if in.Directory != nil && caller != nil {
+		return volumeOutput{}, service.Errorf(service.InvalidArgument, "only the host gives a volume a directory")
 	}
 	x, err := l.volumeScope(caller, in.Realm)
 	if err != nil {
 		return volumeOutput{}, err
 	}
 	if x != nil {
-		return l.newOwned(ctx, caller, x, in.Realm, name)
+		return l.newOwned(ctx, caller, x, in.Realm, name, in.Directory)
 	}
 	cctx, cancel := context.WithTimeout(ctx, l.callTimeout)
 	defer cancel()
@@ -538,8 +560,9 @@ func (l *Linker) newVolume(ctx context.Context, caller *child, in volumeNewInput
 // or a stop between the write and the make, leaves a name that the Runner
 // lacks, which a second New makes and a Remove clears. A removal here could
 // cross a realm below that took the name as a source in the meantime.
-// realm is x as the request gave it.
-func (l *Linker) newOwned(ctx context.Context, caller, x *child, realm, name string) (volumeOutput, error) {
+// realm is x as the request gave it. directory, when it is not nil, is the
+// directory of the host that the host gives the volume.
+func (l *Linker) newOwned(ctx context.Context, caller, x *child, realm, name string, directory *string) (volumeOutput, error) {
 	l.mu.Lock()
 	switch {
 	case l.closed:
@@ -555,8 +578,8 @@ func (l *Linker) newOwned(ctx context.Context, caller, x *child, realm, name str
 	if !slices.Contains(x.rec.Owned, name) {
 		var err error
 		switch {
-		case len(x.rec.Owned) >= maxVolumes:
-			err = service.Errorf(service.InvalidArgument, "a realm owns at most %d volumes", maxVolumes)
+		case len(x.rec.Owned) >= maxOwnedIn:
+			err = service.Errorf(service.InvalidArgument, "a realm owns at most %d volumes", maxOwnedIn)
 		case l.ownedCountLocked() >= l.maxOwned:
 			err = service.Errorf(service.Unavailable, "the realms of the host own %d volumes, the most that they may", l.maxOwned)
 		default:
@@ -572,11 +595,15 @@ func (l *Linker) newOwned(ctx context.Context, caller, x *child, realm, name str
 	l.mu.Unlock()
 	cctx, cancel := context.WithTimeout(ctx, l.callTimeout)
 	defer cancel()
-	if err := l.runner.MakeVolume(cctx, x.realmPath(), name, nil); err != nil {
+	if err := l.runner.MakeVolume(cctx, x.realmPath(), name, directory); err != nil {
 		return volumeOutput{}, err
 	}
 	b, _ := base(caller)
-	return l.showOwned(x, b, realm, name)
+	out, err := l.showOwned(x, b, realm, name)
+	if err == nil && directory != nil {
+		out.Directory = *directory
+	}
+	return out, err
 }
 
 func (l *Linker) removeVolume(ctx context.Context, caller *child, in volumeNameInput) (struct{}, error) {

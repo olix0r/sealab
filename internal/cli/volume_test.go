@@ -198,10 +198,35 @@ func TestVolumeNewTakesADirectoryOfTheHost(t *testing.T) {
 	h.must(t, "realm", "new", "dev", "--bind", "sealab.realm", "--bind", "sealab.task", "--bind", "sealab.volume", "--volume", "team.keys:keys", "--image", "runs")
 	id := h.task(t, "dev")
 	code, out, errb := h.in(id, "volume", "new", "x", "--dir", "/operator/keys")
-	wantRefusal(t, "volume new --dir in a task", code, out, errb, 1, "invalid_argument: only the host gives a volume a directory, and only to a volume that it offers", "")
+	wantRefusal(t, "volume new --dir in a task", code, out, errb, 1, "invalid_argument: only the host gives a volume a directory", "")
 	for _, args := range [][]string{{"volume", "list"}, {"realm", "show"}, {"service", "list", "--json"}} {
 		if _, out, errb := h.in(id, args...); strings.Contains(out+errb, "operator/") || strings.Contains(out, "DIRECTORY") {
 			t.Errorf("%v in a task: %s%s", args, out, errb)
+		}
+	}
+}
+
+// volume new --realm --dir makes a volume of the host's directory that the realm
+// owns. The host reads the directory, and a task of the owner does not.
+func TestVolumeNewGivesARealmADirectoryOfTheHost(t *testing.T) {
+	h := newTestHost(t)
+	h.must(t, "realm", "new", "dev", "--bind", "sealab.realm", "--bind", "sealab.task", "--bind", "sealab.volume", "--image", "runs")
+	want := "volume keys\nowner dev\ndirectory /operator/keys\n\nREALM  NAME  MODE  PART\n"
+	if out := h.must(t, "volume", "new", "keys", "--realm", "dev", "--dir", "/operator/keys"); out != want {
+		t.Errorf("volume new --realm --dir:\n%s\nwant:\n%s", out, want)
+	}
+	if out := h.must(t, "volume", "show", "keys", "--realm", "dev"); out != want {
+		t.Errorf("volume show --realm:\n%s\nwant:\n%s", out, want)
+	}
+	if out, want := h.must(t, "volume", "list"), "VOLUME  OWNER  REALMS  DIRECTORY\nkeys    dev    -       /operator/keys\n"; out != want {
+		t.Errorf("volume list:\n%s\nwant:\n%s", out, want)
+	}
+	h.must(t, "realm", "new", "dev/low", "--volume", "keys:k:ro", "--image", "runs")
+	id := h.task(t, "dev")
+	for _, args := range [][]string{{"volume", "list"}, {"volume", "show", "keys"}, {"realm", "show"}, {"realm", "show", "low"}} {
+		code, out, errb := h.in(id, args...)
+		if code != 0 || strings.Contains(out+errb, "operator") || strings.Contains(out, "DIRECTORY") {
+			t.Errorf("%v in a task of the owner: %d %s%s", args, code, out, errb)
 		}
 	}
 }
@@ -210,7 +235,7 @@ func TestVolumeNewTakesADirectoryOfTheHost(t *testing.T) {
 // directory's files.
 func TestTheVolumeHelpSaysWhatADirectoryIs(t *testing.T) {
 	for _, c := range []struct{ help, want string }{
-		{volumeNewHelp, "On the host without --realm, --dir makes the volume of a directory of the host: its files are those of DIR, and each belongs to whom the host says."},
+		{volumeNewHelp, "On the host, --dir makes the volume of a directory of the host, with or without --realm: its files are those of DIR, and each belongs to whom the host says."},
 		{volumeNewHelp, "DIR is an absolute path with no link on it, and it must be there."},
 		{volumeNewHelp, "sealab volume new main.keys --dir /srv/keys"},
 		{volumeListHelp, "with the column DIRECTORY when a volume is made of a directory of the host."},

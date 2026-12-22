@@ -148,6 +148,7 @@ func newRunnerStandIn(t *testing.T) *runnerStandIn {
 			{Name: "Remove", Call: service.Typed(func(context.Context, id) (struct{}, error) { return remove() })},
 			{Name: "MakeVolume", Call: service.Typed(func(context.Context, struct {
 				Name      string  `json:"name"`
+				Realm     string  `json:"realm,omitempty"`
 				Directory *string `json:"directory,omitempty"`
 			}) (struct{}, error) {
 				return makeVolume()
@@ -286,6 +287,16 @@ func TestRunnerClientGivesAndTakesTheDirectoryOfAVolume(t *testing.T) {
 	}
 	if got := s.received("/" + runner.WriteService + "/MakeVolume"); len(got) != 2 || string(got[0]) != `{"name":"b","directory":"/srv/b"}` || string(got[1]) != `{"name":"b","directory":""}` {
 		t.Fatalf("MakeVolume received %q", got)
+	}
+	// For a volume that a realm owns, the scope stays the root's, and the body
+	// names the realm.
+	dir := "/srv/b"
+	if err := c.MakeVolume(context.Background(), testScope, "b", &dir); err != nil {
+		t.Fatal(err)
+	}
+	path := "/" + runner.WriteService + "/MakeVolume"
+	if got := s.received(path); string(got[2]) != `{"name":"b","realm":"`+testScope.String()+`","directory":"/srv/b"}` || !reflect.DeepEqual(s.scopes[path][2], []string{"/"}) {
+		t.Fatalf("MakeVolume received %q in the scopes %q", got, s.scopes[path])
 	}
 	names, dirs, err := c.Volumes(context.Background())
 	if err != nil || !reflect.DeepEqual(names, []string{"a", "b"}) || !reflect.DeepEqual(dirs, map[string]string{"b": "/srv/b"}) {

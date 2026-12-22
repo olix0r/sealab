@@ -202,8 +202,18 @@ func TestTheSpanOfACallIntoANameOfTheRootNamesItAsAServiceOfTheHost(t *testing.T
 	callOK(t, root, realmSvc+"/Remove", `{"realm":"svc"}`)
 	wantCodeOf(t, mustCall(t, task, "POST", "/mail/Gone", `{}`), http.StatusServiceUnavailable, "unavailable")
 	asked := map[string]string{"Host": "bot", "Task": "mail", "Gone": "mail"}
+	// The line of a call can come after its answer.
+	of := func() (out []map[string]any) {
+		for _, line := range logLines(t, f.log, "call") {
+			if _, ok := asked[line["endpoint"].(string)]; ok {
+				out = append(out, line)
+			}
+		}
+		return out
+	}
+	waitFor(t, func() bool { return len(of()) >= len(asked) })
 	lines := 0
-	for _, line := range logLines(t, f.log, "call") {
+	for _, line := range of() {
 		if name, ok := asked[line["endpoint"].(string)]; ok {
 			lines++
 			if line["service"] != name || line["host_service"] != "bot" {

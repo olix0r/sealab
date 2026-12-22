@@ -502,8 +502,8 @@ func TestATaskMakesAVolumeThatItsRealmOwns(t *testing.T) {
 
 // A realm that holds a volume under a name cannot own one of that name. A
 // name that the realm owns already goes to the Runner, which answers
-// already_exists. A realm owns at most 16 volumes.
-func TestANewOfAHeldNameAnOwnedNameAndTheSeventeenthVolume(t *testing.T) {
+// already_exists. A realm owns at most maxOwnedIn volumes.
+func TestANewOfAHeldNameAnOwnedNameAndAVolumeAboveTheBound(t *testing.T) {
 	fr := volumeRunner("team.src")
 	l, dir := newTestLinker(t, fr, nil)
 	dev, task := ownerRealm(t, l, dir, `["team.src:src"]`)
@@ -511,15 +511,15 @@ func TestANewOfAHeldNameAnOwnedNameAndTheSeventeenthVolume(t *testing.T) {
 	if got := fr.ownedIn("/" + dev); len(got) != 0 {
 		t.Fatalf("the Runner made %v", got)
 	}
-	for i := range maxVolumes {
+	for i := range maxOwnedIn {
 		volumeOf(t, task, "New", fmt.Sprintf(`{"name":"v%d"}`, i))
 	}
 	wantCodeOf(t, mustCall(t, task, "POST", volumeSvc+"/New", `{"name":"over"}`), 400, "invalid_argument")
 	wantCodeOf(t, mustCall(t, task, "POST", volumeSvc+"/New", `{"name":"v3"}`), 409, "already_exists")
-	if got := len(fr.ownedIn("/" + dev)); got != maxVolumes {
+	if got := len(fr.ownedIn("/" + dev)); got != maxOwnedIn {
 		t.Fatalf("the Runner holds %d volumes", got)
 	}
-	if rec := readRecordMap(t, l, dev); len(rec["owned"].([]any)) != maxVolumes {
+	if rec := readRecordMap(t, l, dev); len(rec["owned"].([]any)) != maxOwnedIn {
 		t.Fatalf("the record holds %v", rec["owned"])
 	}
 }
@@ -904,8 +904,8 @@ func volumesListed(t *testing.T, c caller, realm string) volumeRows {
 // List gives the volumes of its scope and of each realm below it in the
 // caller's reach, with the owner of each named from the caller's realm: first
 // the volumes of the scope's own realm, then each realm below, sorted by its
-// name. The host's volumes come first for the host, with no realm. With realm,
-// and in a task, the host's volumes are not asked for.
+// name. The host's volumes come first for the host, with no realm. The Runner is
+// asked for the directories of the host's calls alone, and not in a task.
 func TestListGivesTheVolumesOfTheScopeAndOfEachRealmBelowWithTheirOwners(t *testing.T) {
 	fr := volumeRunner("host.src")
 	l, dir := newTestLinker(t, fr, nil)
@@ -926,8 +926,8 @@ func TestListGivesTheVolumesOfTheScopeAndOfEachRealmBelowWithTheirOwners(t *test
 	wantVolumes(t, "List of the host with realm dev/sub", volumesListed(t, host, "dev/sub"), volumeRows{
 		{Name: "notes", Owner: "dev/sub", Realms: []string{"dev/sub/leaf"}},
 	})
-	if fr.volumesAsked != asked+1 {
-		t.Fatalf("the Runner was asked for the host's volumes %d times, want once, for the list of the host without realm", fr.volumesAsked-asked)
+	if fr.volumesAsked != asked+3 {
+		t.Fatalf("the Runner was asked for the host's volumes %d times, want once for each list of the host", fr.volumesAsked-asked)
 	}
 	wantVolumes(t, "List of a task of dev", volumesListed(t, dev, ""), volumeRows{
 		{Name: "src"},
@@ -940,7 +940,7 @@ func TestListGivesTheVolumesOfTheScopeAndOfEachRealmBelowWithTheirOwners(t *test
 	wantVolumes(t, "List of a task of sub", volumesListed(t, sub, ""), volumeRows{
 		{Name: "notes", Realms: []string{"leaf"}},
 	})
-	if fr.volumesAsked != asked+1 {
+	if fr.volumesAsked != asked+3 {
 		t.Fatalf("a list in a task asked the Runner for the host's volumes")
 	}
 	wantCodeOf(t, mustCall(t, sub, "POST", volumeSvc+"/List", `{"realm":"aa"}`), 404, "not_found")
@@ -1362,4 +1362,20 @@ func TestARunnerThatFailsAtRemoveLeavesTheVolumeWithNoName(t *testing.T) {
 	if got := volumeNames(listOf(t, task)); len(got) != 0 {
 		t.Fatalf("List gives %v", got)
 	}
+}
+
+// While the Runner cannot list the volumes, the host's List and Show with realm
+// answer from the records, with no directory.
+func TestTheHostReadsTheVolumesOfARealmWhileTheRunnerIsAway(t *testing.T) {
+	fr := volumeRunner()
+	l, dir := newTestLinker(t, fr, nil)
+	host, _, _, _ := tree(t, fr, l, dir)
+	fr.mu.Lock()
+	fr.volumesErr = service.Errorf(service.Unavailable, "away")
+	fr.mu.Unlock()
+	if got := volumesListed(t, host, "dev"); len(got) == 0 {
+		t.Error("List with realm gives no volume")
+	}
+	callOK(t, host, volumeSvc+"/Show", `{"realm":"dev","name":"src"}`)
+	wantCodeOf(t, mustCall(t, host, "POST", volumeSvc+"/List", `{}`), http.StatusServiceUnavailable, "unavailable")
 }

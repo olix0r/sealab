@@ -154,6 +154,35 @@ func (b boundNames) check() error {
 	return nil
 }
 
+// split returns the names of b that lead to a name of the realm above, and the
+// inward names, whose source holds a "/", as no service name does.
+func (b boundNames) split() (lent, inward boundNames) {
+	lent, inward = boundNames{}, boundNames{}
+	for name, to := range b {
+		if strings.Contains(to, "/") {
+			inward[name] = to
+		} else {
+			lent[name] = to
+		}
+	}
+	return lent, inward
+}
+
+// checkInward refuses a name of b that is not NAME=REALM/NAME2, with a NAME for
+// a realm to own. what says which Bind takes that form.
+func (b boundNames) checkInward(what string) error {
+	for _, name := range b.names() {
+		to := b[name]
+		if _, ok := splitTarget(to); !ok || to == "" {
+			return service.Errorf(service.InvalidArgument, "bind gives %s=%s, and %s takes NAME=REALM/NAME2", name, to, what)
+		}
+		if !validService(name) || reservedName(name) {
+			return service.Errorf(service.InvalidArgument, "bind gives %q, which is not a service name for a realm to own", name)
+		}
+	}
+	return nil
+}
+
 // bindsItself reports whether name is a name of the system's that a realm
 // binds, under its own name alone: a service of the Linker's own, or the
 // telemetry service or its read half, which a program of the host serves.

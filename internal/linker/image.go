@@ -6,7 +6,7 @@ import (
 )
 
 // maxImages bounds the images of a realm.
-const maxImages = 16
+const maxImages = 64
 
 // imageEntry is an image in GET / and in Show.
 type imageEntry struct {

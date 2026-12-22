@@ -93,7 +93,7 @@ func TestARealmHoldsAtMostSomeImages(t *testing.T) {
 	images := func(from, to int) string {
 		var parts []string
 		for i := from; i < to; i++ {
-			parts = append(parts, fmt.Sprintf(`"i%c":"img"`, 'a'+i))
+			parts = append(parts, fmt.Sprintf(`"i%d":"img"`, i))
 		}
 		return `{` + strings.Join(parts, ",") + `}`
 	}
@@ -185,33 +185,39 @@ func TestASpawnOfAFullNameIsRefusedAndNamesTheImages(t *testing.T) {
 }
 
 // A refusal of a long full name quotes a cut of the name, says so, and still
-// ends with the complete sorted list of a realm with the most images of the
-// longest words, below the cut of WriteError.
-func TestASpawnOfALongNameIsRefusedWithTheWholeList(t *testing.T) {
+// ends with the sorted list of the words, below the cut of WriteError: the
+// complete list of a realm with the most images of 20 bytes, and with words of
+// the longest form as many as fit and the count of the rest.
+func TestASpawnOfALongNameIsRefusedWithTheList(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	words := make([]string, maxImages)
-	images := map[string]string{}
-	for i := range words {
-		words[i] = fmt.Sprintf("w%02d", i) + strings.Repeat("x", maxNamePart-3)
-		images[words[i]] = "img"
-	}
-	body, _ := json.Marshal(map[string]any{"name": "top", "images": images})
-	newNamed(t, root, string(body))
-	list := strings.Join(words, ", ")
-	// Control characters are the widest once quoted.
-	for _, name := range []string{"localhost/" + strings.Repeat("a", 4000), strings.Repeat("\x00", 4000), strings.Repeat("é", 2000)} {
-		req, _ := json.Marshal(map[string]string{"realm": "top", "image": name})
-		a := mustCall(t, root, "POST", taskSvc+"/Spawn", string(req))
-		wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
-		var e service.Error
-		json.Unmarshal(a.body, &e)
-		if want := "; its images: " + list; !strings.HasSuffix(e.Message, want) {
-			t.Fatalf("the message ends %q, want the suffix %q", e.Message[max(0, len(e.Message)-80):], want)
+	for realm, size := range map[string]int{"top": 20, "wide": maxNamePart} {
+		words := make([]string, maxImages)
+		images := map[string]string{}
+		for i := range words {
+			words[i] = fmt.Sprintf("w%02d", i) + strings.Repeat("x", size-3)
+			images[words[i]] = "img"
 		}
-		if !strings.Contains(e.Message, "cut") {
-			t.Fatalf("the message does not say that the name was cut: %q", e.Message[:200])
+		body, _ := json.Marshal(map[string]any{"name": realm, "images": images})
+		newNamed(t, root, string(body))
+		list := strings.Join(words, ", ")
+		if size == maxNamePart {
+			list = strings.Join(words[:31], ", ") + " and 33 more"
+		}
+		// Control characters are the widest once quoted.
+		for _, name := range []string{"localhost/" + strings.Repeat("a", 4000), strings.Repeat("\x00", 4000), strings.Repeat("é", 2000)} {
+			req, _ := json.Marshal(map[string]string{"realm": realm, "image": name})
+			a := mustCall(t, root, "POST", taskSvc+"/Spawn", string(req))
+			wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
+			var e service.Error
+			json.Unmarshal(a.body, &e)
+			if want := "; its images: " + list; !strings.HasSuffix(e.Message, want) {
+				t.Fatalf("the message ends %q, want the suffix %q", e.Message[max(0, len(e.Message)-80):], want)
+			}
+			if !strings.Contains(e.Message, "cut") {
+				t.Fatalf("the message does not say that the name was cut: %q", e.Message[:200])
+			}
 		}
 	}
 	if got := fr.started(); len(got) != 0 {
@@ -344,7 +350,7 @@ func TestABindOfImagesWhileATaskReadsTheRoot(t *testing.T) {
 	}
 	// The realm holds img already.
 	for i := 0; i < maxImages-1; i++ {
-		callOK(t, root, realmSvc+"/Bind", fmt.Sprintf(`{"realm":"top","images":{"w%c":"img"}}`, 'a'+i))
+		callOK(t, root, realmSvc+"/Bind", fmt.Sprintf(`{"realm":"top","images":{"w%d":"img"}}`, i))
 	}
 	close(stop)
 	readers.Wait()

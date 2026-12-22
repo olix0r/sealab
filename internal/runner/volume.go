@@ -115,7 +115,7 @@ func ValidPart(s string) bool {
 
 type volumesOutput struct {
 	Volumes     []string          `json:"volumes" jsonschema:"The name of each volume that the host offers, sorted: the value of the label sealab.volume of a volume of podman. A name that two volumes give is not here. It is empty when there are none."`
-	Directories map[string]string `json:"directories,omitempty" jsonschema:"The directory of the host whose files each volume has, by the volume's name, for each volume of volumes that is made of one. Absent when none is."`
+	Directories map[string]string `json:"directories,omitempty" jsonschema:"The directory of the host whose files each volume has, by the volume's name, for each volume of volumes that is made of one, and for each volume of a realm that is, by the path of ids of the realm that owns it, a slash and the volume's name, as /ab12/main.keys. Absent when there is none."`
 }
 
 // podmanVolume is one volume of podman's list. Mountpoint is podman's
@@ -201,7 +201,7 @@ func (r *Runner) volumes(ctx context.Context) (offered, owned map[string]string,
 }
 
 func (r *Runner) listVolumes(ctx context.Context, _ struct{}) (volumesOutput, error) {
-	offered, _, dirs, err := r.volumes(ctx)
+	offered, owned, dirs, err := r.volumes(ctx)
 	if err != nil {
 		return volumesOutput{}, err
 	}
@@ -211,12 +211,20 @@ func (r *Runner) listVolumes(ctx context.Context, _ struct{}) (volumesOutput, er
 			out.Directories[name] = d.path
 		}
 	}
+	for podman, path := range owned {
+		if d := dirs[podman]; d.given {
+			// No name of a volume holds a -, and realmVolume writes each dot as one.
+			_, name, _ := strings.Cut(strings.TrimPrefix(podman, r.names.baseName()+"-rvol-"), "-")
+			out.Directories[path+"/"+strings.ReplaceAll(name, "-", ".")] = d.path
+		}
+	}
 	return out, nil
 }
 
 // makeVolumeInput is the body of MakeVolume.
 type makeVolumeInput struct {
 	Name      string  `json:"name" jsonschema:"The name, as RemoveVolume takes it."`
+	Realm     string  `json:"realm,omitempty" jsonschema:"In the root's scope alone, and with directory alone, the path of ids of the realm that owns the volume, such as /ab12/cd34. When absent, the scope says whose the volume is."`
 	Directory *string `json:"directory,omitempty" jsonschema:"In the root's scope alone, a directory of the host, whose files the volume has: an absolute path of at most 1024 bytes in its one spelling, of ASCII letters, digits, . _ - and /, and not / itself. It must be there, with no link on its path. When absent, podman makes a directory for the volume."`
 }
 
@@ -330,7 +338,8 @@ func notDirectory(types map[string]string, dir string) string {
 
 // makeScopeVolume makes a volume of the scope: one that the host offers in the
 // root's scope, one that the realm owns in a realm's. A directory of the host
-// passes in the root's scope alone. The Linker refuses it for a task too, and
+// passes in the root's scope alone, which names the realm of an owned volume
+// in Realm. The Linker refuses it for a task too, and
 // this check does not rest on that one: a realm with a directory of its choice
 // reads and writes every file of the host's user.
 func (r *Runner) makeScopeVolume(ctx context.Context, in makeVolumeInput) (struct{}, error) {
@@ -339,10 +348,17 @@ func (r *Runner) makeScopeVolume(ctx context.Context, in makeVolumeInput) (struc
 		return struct{}{}, err
 	}
 	if !scope.IsRoot() {
-		if in.Directory != nil {
-			return struct{}{}, service.Errorf(service.InvalidArgument, "only the host gives a volume a directory, and only to a volume that it offers")
+		if in.Directory != nil || in.Realm != "" {
+			return struct{}{}, service.Errorf(service.InvalidArgument, "only the host gives a volume a directory")
 		}
-		return struct{}{}, r.makeOwnedVolume(ctx, scope, in.Name)
+		return struct{}{}, r.makeOwnedVolume(ctx, scope, in.Name, nil)
+	}
+	if in.Realm != "" {
+		owner, err := service.ParseRealmPath(in.Realm)
+		if err != nil || owner.IsRoot() || in.Directory == nil {
+			return struct{}{}, service.Errorf(service.InvalidArgument, "%q is no path of a realm that owns a volume of a directory", in.Realm)
+		}
+		return struct{}{}, r.makeOwnedVolume(ctx, owner, in.Name, in.Directory)
 	}
 	offered, _, _, err := r.volumes(ctx)
 	if err != nil {
@@ -353,19 +369,11 @@ func (r *Runner) makeScopeVolume(ctx context.Context, in makeVolumeInput) (struc
 	}
 	name := r.names.offeredVolume(in.Name)
 	argv := []string{r.Podman, "volume", "create", "--label=" + VolumeLabel + "=" + in.Name}
-	// podman gives a fresh volume to the user of the first task that mounts
-	// it, so the create of one takes no owner option.
-	if in.Directory != nil {
-		if err := r.checkDirectory(ctx, *in.Directory); err != nil {
-			return struct{}{}, err
-		}
-		// The files of a directory belong to whom the host says. Without
-		// --uid and --gid, podman gives an empty directory of the host to
-		// the user of the first task that mounts it, also read-only. With
-		// them it changes no owner, and not to root's either.
-		argv = append(argv, "--uid=0", "--gid=0", "--opt=type=none", "--opt=o=bind", "--opt=device="+*in.Directory)
+	opts, err := r.directoryOptions(ctx, in.Directory)
+	if err != nil {
+		return struct{}{}, err
 	}
-	argv = append(argv, name)
+	argv = append(append(argv, opts...), name)
 	unit := r.names.baseName() + "-volume-" + strings.ToLower(rand.Text()) + serviceSuffix
 	if out, err := r.Manager.Ask(ctx, unit, argv); err != nil || string(out) != name+"\n" {
 		return struct{}{}, service.Errorf(service.Internal, "podman did not answer that it made the volume %s", name)
@@ -373,9 +381,28 @@ func (r *Runner) makeScopeVolume(ctx context.Context, in makeVolumeInput) (struc
 	return struct{}{}, nil
 }
 
-// makeOwnedVolume makes the volume name that the realm p owns. It labels the
-// volume with the realm's path alone, so that Volumes never offers it.
-func (r *Runner) makeOwnedVolume(ctx context.Context, p service.RealmPath, name string) error {
+// directoryOptions returns the options of podman volume create for a volume of
+// the directory dir of the host, once dir is one. It returns none for a nil
+// dir: podman gives a fresh volume to the user of the first task that mounts
+// it, so the create of one takes no owner option.
+func (r *Runner) directoryOptions(ctx context.Context, dir *string) ([]string, error) {
+	if dir == nil {
+		return nil, nil
+	}
+	if err := r.checkDirectory(ctx, *dir); err != nil {
+		return nil, err
+	}
+	// The files of a directory belong to whom the host says. Without
+	// --uid and --gid, podman gives an empty directory of the host to
+	// the user of the first task that mounts it, also read-only. With
+	// them it changes no owner, and not to root's either.
+	return []string{"--uid=0", "--gid=0", "--opt=type=none", "--opt=o=bind", "--opt=device=" + *dir}, nil
+}
+
+// makeOwnedVolume makes the volume name that the realm p owns, of the
+// directory dir of the host when dir is not nil. It labels the volume with the
+// realm's path alone, so that Volumes never offers it.
+func (r *Runner) makeOwnedVolume(ctx context.Context, p service.RealmPath, name string, dir *string) error {
 	_, owned, _, err := r.volumes(ctx)
 	if err != nil {
 		return err
@@ -384,7 +411,11 @@ func (r *Runner) makeOwnedVolume(ctx context.Context, p service.RealmPath, name 
 	if _, ok := owned[podman]; ok {
 		return service.Errorf(service.AlreadyExists, "the realm owns a volume %s already", name)
 	}
-	argv := []string{r.Podman, "volume", "create", "--label=" + RealmLabel + "=" + p.String(), podman}
+	opts, err := r.directoryOptions(ctx, dir)
+	if err != nil {
+		return err
+	}
+	argv := append(append([]string{r.Podman, "volume", "create", "--label=" + RealmLabel + "=" + p.String()}, opts...), podman)
 	unit := r.names.baseName() + "-volume-" + strings.ToLower(rand.Text()) + serviceSuffix
 	if out, err := r.Manager.Ask(ctx, unit, argv); err != nil || string(out) != podman+"\n" {
 		return service.Errorf(service.Internal, "podman did not answer that it made the volume %s", podman)

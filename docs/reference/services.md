@@ -93,7 +93,7 @@ It has no watch, no timer and no record of the directory, so what it finds is th
   A `realm bind` of the root reads the listing, and answers `unavailable` too.
 
 The host's own socket holds every service of the directory, `sealab.realm`, `sealab.task` and `sealab.volume`, and each name that the root binds (see "A name that the root binds").
-A realm below it holds the names that it reaches a service by: those that its maker bound into it, those that a daemon of the realm serves, and those that a task of the realm bound inward (see `docs/reference/realms.md`, "A realm's services").
+A realm below it holds the names that it reaches a service by: those that its maker bound into it, those that a daemon of the realm serves, and those that its maker or a task of the realm bound inward (see `docs/reference/realms.md`, "A realm's services").
 A service that starts is in the next listing of the host's socket, and no realm below it holds it.
 A service that stops keeps its directory: the host's socket lists it with an error, and a call answers `unavailable`.
 A realm whose name leads to it gets the same, and keeps the name: when the program serves again, the next call reaches it.

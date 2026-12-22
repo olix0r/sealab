@@ -132,8 +132,8 @@ func TestAnOwnBindTakesOnlyBind(t *testing.T) {
 }
 
 // Each source that is no served name of a realm directly below is refused, and
-// the message says why. A name that the realm below holds from above, or holds
-// inward, is no source.
+// the message says why. A name that the realm below holds from above is no
+// source, and one that it holds inward is.
 func TestAnOwnBindRefusesASourceThatNoDaemonBelowServes(t *testing.T) {
 	f := newOwnFixture(t)
 	root := rootCaller(f.l)
@@ -146,7 +146,6 @@ func TestAnOwnBindRefusesASourceThatNoDaemonBelowServes(t *testing.T) {
 		{"no realm", "none/inbox", "no realm none below"},
 		{"no name", "b/missing", "holds no served name missing"},
 		{"held from above", "b/above", "holds no served name above"},
-		{"held inward", "b/in2", "holds no served name in2"},
 		{"served below b", "b/deep", "holds no served name deep"},
 	} {
 		a := bindOwn(t, task, `{"bind":{"bot":"`+c.source+`"}}`)
@@ -155,12 +154,16 @@ func TestAnOwnBindRefusesASourceThatNoDaemonBelowServes(t *testing.T) {
 			t.Errorf("%s: the message is %q, want %q", c.name, m, c.want)
 		}
 	}
+	if a := bindOwn(t, task, `{"bind":{"up":"b/in2"}}`); a.status != http.StatusOK {
+		t.Errorf("a source that b holds inward answers %d %s", a.status, a.body)
+	}
+	callOK(t, rootCaller(f.l), realmSvc+"/Bind", `{"realm":"a/b","bind":{"in3":"c/deep"}}`)
 	for _, source := range []string{"inbox", "b/", "/inbox", "b/c/deep", "b/Bad name"} {
 		wantCodeOf(t, bindOwn(t, task, `{"bind":{"bot":"`+source+`"}}`), http.StatusBadRequest, "invalid_argument")
 	}
 	wantCodeOf(t, bindOwn(t, task, `{"bind":{"sealab.x":"b/inbox"}}`), http.StatusBadRequest, "invalid_argument")
-	if got := ownOf(t, f); len(got) != 0 {
-		t.Errorf("the record of a holds %v", got)
+	if got := ownOf(t, f); len(got) != 1 || got["up"] != "b/in2" {
+		t.Errorf("the record of a holds %v, want up alone", got)
 	}
 }
 

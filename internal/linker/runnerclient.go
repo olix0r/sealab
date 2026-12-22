@@ -61,13 +61,15 @@ type RunnerClient interface {
 	// seconds while none is ready, so ctx alone bounds it.
 	Wait(ctx context.Context, scope service.RealmPath, cursor string, hold int) (runner.WaitOutput, error)
 	// Volumes returns the name of each volume that the host offers now, and
-	// by its name the directory of each that is made of one of the host's.
+	// by its name the directory of each that is made of one of the host's. The
+	// key of one that a realm owns is the realm's path, "/" and the name.
 	Volumes(ctx context.Context) ([]string, map[string]string, error)
 	// MakeVolume makes a volume under name in scope, and RemoveVolume
 	// removes it. In the root's scope the volume is one that the host
 	// offers, and in a realm's scope one that the realm owns. directory,
 	// when it is not nil, is the directory of the host that the volume is
-	// made of, and the Runner takes it in the root's scope alone.
+	// made of. The Runner takes one in the root's scope alone, so the call
+	// for a realm goes out in that scope and names the realm.
 	MakeVolume(ctx context.Context, scope service.RealmPath, name string, directory *string) error
 	RemoveVolume(ctx context.Context, scope service.RealmPath, name string) error
 }
@@ -191,7 +193,12 @@ func (c *runnerClient) Volumes(ctx context.Context) ([]string, map[string]string
 }
 
 func (c *runnerClient) MakeVolume(ctx context.Context, scope service.RealmPath, name string, directory *string) error {
-	return c.call(ctx, scope, "/"+runner.WriteService+"/MakeVolume", makeVolumeBody{name, directory}, nil)
+	body := makeVolumeBody{Name: name, Directory: directory}
+	if directory != nil && !scope.IsRoot() {
+		// The Runner takes a directory in the root's scope alone.
+		body.Realm, scope = scope.String(), service.RootPath()
+	}
+	return c.call(ctx, scope, "/"+runner.WriteService+"/MakeVolume", body, nil)
 }
 
 func (c *runnerClient) RemoveVolume(ctx context.Context, scope service.RealmPath, name string) error {
@@ -200,6 +207,7 @@ func (c *runnerClient) RemoveVolume(ctx context.Context, scope service.RealmPath
 
 type makeVolumeBody struct {
 	Name      string  `json:"name"`
+	Realm     string  `json:"realm,omitempty"`
 	Directory *string `json:"directory,omitempty"`
 }
 

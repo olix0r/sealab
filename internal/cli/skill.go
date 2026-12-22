@@ -153,7 +153,7 @@ In a task, the limits that `+"`sealab realm show`"+` prints are the least of you
 `+"`sealab realm show`"+` prints `+"`-`"+` for no protocol and `+"`does not answer`"+` for a failed description; `+"`realm show REALM`"+` prints `+"`-`"+` for a server that has not answered.
 A realm name is unique among the realms directly below the same parent.
 Each part is 1 to 63 lower-case ASCII letters, digits or hyphens, and starts with a letter.
-A realm holds service names that its maker bound, that its daemons serve, and that a task bound inward from a realm directly below.
+A realm holds service names that its maker bound, that its daemons serve, and that were bound inward from a realm directly below.
 With `+"`sealab.realm`"+`, a task adds the last kind with `+"`sealab realm bind --bind SERVICE=REALM/SERVED`"+`.
 `+"`sealab.task`"+`, `+"`sealab.realm`"+`, `+"`sealab.volume`"+`, `+"`sealab.telemetry`"+` and `+"`sealab.telemetry.read`"+` bind only under their own names, `+"`sealab.volume`"+` only with `+"`sealab.realm`"+`, and no other name that starts with `+"`sealab`"+` binds.
 `+"`sealab volume new SOURCE`"+` makes one, which no task mounts; `+"`--volume SOURCE:NAME`"+` lends it to a realm below, whose tasks have it at `+"`/vol/NAME`"+`.

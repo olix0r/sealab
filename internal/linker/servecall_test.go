@@ -164,7 +164,7 @@ func TestAServerReceivesTheCallersPathFromTheRealmThatHoldsBoth(t *testing.T) {
 	inA, inB, inC, inD := in("a"), in("a/b"), in("a/b/c"), in("a/d")
 	under := func(task string) string { return spawnIn(t, socketCaller(socketOf(f.dir, task)), `{"image":"img"}`) }
 	ofA, ofB := under(inA), under(inB)
-	own := f.l.servingTask(token(f.b, "inbox"))
+	own, _ := f.l.servingTask(token(f.b, "inbox"))
 	if own == "" {
 		t.Fatal("the daemon has no task")
 	}
@@ -257,9 +257,9 @@ func TestACallOfAServerThatNothingServesAnswersUnavailable(t *testing.T) {
 	}
 }
 
-// An inward name leads to a name that a daemon below serves, and never to
-// another inward name.
-func TestAnInwardNameNeverLeadsToAnInwardName(t *testing.T) {
+// An inward name leads to an inward name of the realm directly below, and the
+// call goes on down to the daemon.
+func TestAnInwardNameLeadsOnThroughAnInwardNameBelow(t *testing.T) {
 	f := newServeFixture(t)
 	c := newNamed(t, rootCaller(f.l), `{"name":"a/b/c"}`)
 	d := callOK(t, rootCaller(f.l), taskSvc+"/NewDaemon", `{"name":"srv","realm":"a/b/c","image":"img","args":["run"]}`)["id"].(string)
@@ -271,13 +271,14 @@ func TestAnInwardNameNeverLeadsToAnInwardName(t *testing.T) {
 	})
 	s := f.bind(t, d, "inbox", answersOK)
 	inA := spawnIn(t, rootCaller(f.l), `{"realm":"a","image":"img"}`)
-	// a holds bot, which leads to the name again of a/b. The daemon of a/b
-	// does not serve again, and again is an inward name that leads on to a
-	// live server in a/b/c. The call does not follow it.
+	// a holds bot, which leads to the name again of a/b, and again leads on
+	// to a live server in a/b/c.
 	a := mustCall(t, socketCaller(socketOf(f.dir, inA)), "POST", "/bot/Call", `{}`)
-	wantCodeOf(t, a, http.StatusServiceUnavailable, "unavailable")
-	if len(s.calls()) != 0 {
-		t.Errorf("the server got %v", s.calls())
+	if a.status != http.StatusOK {
+		t.Errorf("the call answers %d %s", a.status, a.body)
+	}
+	if got := s.calls(); len(got) != 1 || got[0].path != "/inbox/Call" {
+		t.Errorf("the server got %v, want one call of /inbox/Call", got)
 	}
 }
 

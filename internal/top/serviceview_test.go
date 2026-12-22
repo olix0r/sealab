@@ -352,6 +352,35 @@ func TestDOnAnInwardNameOpensTheDaemonOfTheRealmBelow(t *testing.T) {
 	}
 }
 
+// An inward name may lead to an inward name of the realm below: d goes down, one
+// realm at each step, to the daemon that serves the last name.
+func TestDOnAChainOfInwardNamesOpensTheDaemonAtItsEnd(t *testing.T) {
+	h := serviceHost()
+	h.realms = `{"realms":[{"id":"rrrr0001","name":"team"},{"id":"rrrr0002","name":"svc"},{"id":"rrrr0003","name":"svc/bsky"},{"id":"rrrr0004","name":"svc/bsky/read"}]}`
+	h.realmShow = func(id string) (int, string) {
+		switch id {
+		case "svc":
+			return 200, `{"id":"rrrr0002","name":"svc","services":[{"name":"bsky.read","source":"bsky/read"}]}`
+		case "svc/bsky":
+			return 200, `{"id":"rrrr0003","name":"svc/bsky","services":[{"name":"read","source":"read/api"}]}`
+		}
+		return 200, `{"id":"` + id + `","name":"team","services":[{"name":"bsky.read","to":"bsky.read","source":"svc/bsky.read"}]}`
+	}
+	h.tasks = strings.Replace(fourTasks, "]}", `],"daemons":[
+	 {"id":"dddd0002","name":"api","realm":"svc/bsky/read","state":"running","serve":["api"],"task":"tttt0008"},
+	 {"id":"dddd0003","name":"api","realm":"svc/bsky","state":"running","serve":["api"],"task":"tttt0007"}]}`, 1)
+	s := rextest.New(t, "")
+	socket := serveHost(t, h)
+	read := rex.View{Kind: rex.Service, ID: "bsky.read", Realm: "rrrr0001"}
+	sim, _ := sizedView(t, socket, read, 140, 30, WithRex(stubRex(t, s, socket)))
+	wait(t, sim, "source    svc/bsky.read")
+	rune_(sim, 'd')
+	waitFor(t, "the call", func() bool { return len(s.Calls()) == 1 })
+	if got, want := s.Calls()[0], open(socket, "below", ownBlock, "tttt0008"); !reflect.DeepEqual(got, want) {
+		t.Errorf("rex got\n%q\nwant\n%q", got, want)
+	}
+}
+
 // A name that leads to a name of the host that the root binds inward has both:
 // its source is REALM/NAME2, with REALM a realm directly below the root.
 func TestDOnANameThatTheRootBindsOpensTheDaemonOfTheRealmBelowTheRoot(t *testing.T) {

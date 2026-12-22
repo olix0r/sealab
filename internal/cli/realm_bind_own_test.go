@@ -57,6 +57,17 @@ func TestRealmBindWithNoRealmPrintsTheCallersOwnRealm(t *testing.T) {
 	}
 }
 
+// The host brings a name up from two realms down: realm bind with a realm takes
+// REALM/NAME2, and the root then takes the name of the realm between.
+func TestRealmBindBringsANameUpThroughTheRealmBetween(t *testing.T) {
+	h, _ := servedHost(t)
+	h.must(t, "realm", "new", "svc", "--image", "runs", "--bind", "sealab.task")
+	h.must(t, "realm", "new", "svc/team", "--image", "runs", "--bind", "sealab.task")
+	h.must(t, "daemon", "new", "mail", "--realm", "svc/team", "--serve", "inbox", "runs")
+	wantLines(t, "realm bind svc", h.must(t, "realm", "bind", "svc", "--bind", "up=team/inbox"), `up +.* +team/inbox`)
+	wantLines(t, "realm bind of the root", h.must(t, "realm", "bind", "--bind", "top=svc/up"), `top +.* +svc/up`)
+}
+
 // On the host, realm bind with no realm binds a name for the root, and prints
 // its source. The commands of service take the name as any name of the host, and
 // with --realm the name of a realm that leads to it.

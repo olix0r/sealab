@@ -98,12 +98,16 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 	if err := checkWorkdir(in.Workdir); err != nil {
 		return realmOutput{}, err
 	}
-	for _, s := range in.Bind {
+	lent, inward := in.Bind.split()
+	for _, s := range lent {
 		if !l.holds(x.parent, s) {
 			return realmOutput{}, errNotHeld
 		}
 	}
-	if err := in.Bind.check(); err != nil {
+	if err := lent.check(); err != nil {
+		return realmOutput{}, err
+	}
+	if err := inward.checkInward("a name of a realm below"); err != nil {
 		return realmOutput{}, err
 	}
 	vols, err := parseVolumes(in.Volumes)
@@ -174,7 +178,7 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 
 // bindOwn gives the caller's own realm, or the root for the host, the inward
 // names of in.Bind: each NAME=REALM/NAME2, where REALM is a realm directly below
-// and a daemon of it serves NAME2 now. With exact, the inward names that the
+// that serves NAME2 now or holds it inward. With exact, the inward names that the
 // call does not give go; see planOwn. For the root it takes images, networks and
 // devices too, each word with a source of the host: see planRoot. It takes no
 // other member. The check of
@@ -208,13 +212,8 @@ func (l *Linker) bindOwn(caller *child, in bindInput) error {
 	if err := in.Bind.checkCount(0); err != nil {
 		return err
 	}
-	for name, to := range in.Bind {
-		if _, ok := splitTarget(to); !ok || to == "" {
-			return service.Errorf(service.InvalidArgument, "bind gives %s=%s, and a Bind with no realm takes NAME=REALM/NAME2", name, to)
-		}
-		if !validService(name) || reservedName(name) {
-			return service.Errorf(service.InvalidArgument, "bind gives %q, which is not a service name for a realm to own", name)
-		}
+	if err := in.Bind.checkInward("a Bind with no realm"); err != nil {
+		return err
 	}
 	// The root holds the names of the host too. The answer lists them, so a
 	// Bind that cannot list them is refused before it changes anything.
@@ -307,10 +306,6 @@ func (l *Linker) bindOwn(caller *child, in bindInput) error {
 // root goes all the same: the realm below holds a name of the host then, which
 // may have no service. The caller holds l.mu.
 func (l *Linker) planOwn(x *child, rec record, in bindInput, others []string) (map[string]string, error) {
-	who := "the realm"
-	if x == nil {
-		who = "the host"
-	}
 	own := map[string]string{}
 	for _, name := range boundNames(rec.Own).names() {
 		_, given := in.Bind[name]
@@ -321,17 +316,33 @@ func (l *Linker) planOwn(x *child, rec record, in bindInput, others []string) (m
 			return nil, service.Errorf(service.InvalidArgument, "a realm below holds the name %s, which would lead nowhere", name)
 		}
 	}
-	for _, name := range in.Bind.names() {
+	if err := l.addInward(x, own, rec, in.Bind, others); err != nil {
+		return nil, err
+	}
+	return own, nil
+}
+
+// addInward adds the inward names give to own, the inward names that the realm
+// x, or the root for a nil x, is to hold, or returns the refusal. rec holds the
+// names that the maker of x is to have bound, and the inward names of x before
+// the call: one of those that give repeats is not checked again. others is that
+// of planOwn. The caller holds l.mu.
+func (l *Linker) addInward(x *child, own map[string]string, rec record, give boundNames, others []string) error {
+	who := "the realm"
+	if x == nil {
+		who = "the host"
+	}
+	for _, name := range give.names() {
 		_, bound := rec.Services[name]
 		_, inward := own[name]
 		// A name of the root can be a name of the host too: see noteHidden.
 		_, had := rec.Own[name]
 		if bound || inward || !had && slices.Contains(others, name) {
-			return nil, service.Errorf(service.AlreadyExists, "%s holds the name %s", who, name)
+			return service.Errorf(service.AlreadyExists, "%s holds the name %s", who, name)
 		}
 	}
-	for _, name := range in.Bind.names() {
-		to := in.Bind[name]
+	for _, name := range give.names() {
+		to := give[name]
 		parts, _ := splitTarget(to)
 		var below *child
 		for _, d := range l.allLocked() {
@@ -342,13 +353,20 @@ func (l *Linker) planOwn(x *child, rec record, in bindInput, others []string) (m
 		switch {
 		case rec.Own[name] == to:
 		case below == nil:
-			return nil, service.Errorf(service.NotFound, "%s has no realm %s below it", who, parts[0])
-		case !slices.Contains(l.servedIn(below), parts[1]):
-			return nil, service.Errorf(service.NotFound, "the realm %s holds no served name %s: only a name that a daemon of the realm serves is a source", parts[0], parts[1])
+			return service.Errorf(service.NotFound, "%s has no realm %s below it", who, parts[0])
+		case !l.offers(below, parts[1], false):
+			return service.Errorf(service.NotFound, "the realm %s holds no served name %s: only a name that a daemon of the realm serves, or that the realm has from a realm below it, is a source", parts[0], parts[1])
 		}
 		own[name] = to
 	}
-	return own, nil
+	return nil
+}
+
+// offers reports whether the realm x serves name or holds it inward, so that
+// the realm above takes it. A name that nothing serves now is no source. With
+// starting, a daemon that is starting counts. The caller holds l.mu.
+func (l *Linker) offers(x *child, name string, starting bool) bool {
+	return x.rec.Own[name] != "" || slices.Contains(l.servedWith(x, starting), name)
 }
 
 // planRoot sets in rec, a copy of the record of the root, the words that the Bind
@@ -446,6 +464,8 @@ func (l *Linker) commitBind(x *child, ch change) error {
 // a refusal. The checks are those of newRealm, on the record that results.
 func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, error) {
 	rec := x.rec
+	var inward boundNames
+	in.Bind, inward = in.Bind.split()
 	// The refusals and the count read the daemons that are starting too; the
 	// held set reads only those that serve.
 	served, starting := l.servedIn(x), l.servedWith(x, true)
@@ -502,6 +522,21 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 		if in.CPUMax > 0 {
 			rec.CPUMax = in.CPUMax
 		}
+	}
+	if len(inward) > 0 {
+		own := map[string]string{}
+		for name, to := range rec.Own {
+			// An exact Bind gives the name anew. The empty target stands for a
+			// daemon of x, and stays.
+			if _, given := inward[name]; !given || !in.Exact || to == "" {
+				own[name] = to
+			}
+		}
+		with := record{Services: rec.Services, Own: x.rec.Own}
+		if err := l.addInward(x, own, with, inward, starting); err != nil {
+			return change{}, err
+		}
+		rec.Own = own
 	}
 	err := rec.Services.checkCount(ownedCount(rec.Own, starting))
 	if err == nil {
@@ -577,12 +612,17 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 			ch.added[name] = to
 		}
 	}
+	for name, to := range inward {
+		if x.rec.Own[name] != to {
+			ch.added[name] = to
+		}
+	}
 	ch.limits = rec.MemoryMax != x.rec.MemoryMax || rec.ProcessesMax != x.rec.ProcessesMax || rec.CPUMax != x.rec.CPUMax
 	// Each word of a realm below is a word of x, so words of x that keep their
 	// sources change no realm below.
 	ch.adds = addsOnly(x.rec, rec) && w.extends(x.held.load().heldWords)
 	if ch.adds {
-		ch.same = len(rec.Services) == len(x.rec.Services) && equalWords(rec, x.rec)
+		ch.same = len(rec.Services) == len(x.rec.Services) && len(rec.Own) == len(x.rec.Own) && equalWords(rec, x.rec)
 		return ch, nil
 	}
 	if err := l.hindered(x, b, func(*child) bool { return true }, "only a change that adds names, images, networks or devices, or that leads a word to the same source,"); err != nil {
@@ -669,7 +709,7 @@ func (l *Linker) heldBelow(x *child, name string) bool {
 }
 
 // keptOwn returns the inward names of x that an exact Bind keeps: a name whose
-// target a daemon of the realm below serves or is starting to serve, a name
+// target the realm below serves, is starting to serve or holds inward, a name
 // with the empty target that a daemon of x serves or is starting to serve, and
 // a name that a realm directly below x holds.
 // The caller holds l.mu.
@@ -682,7 +722,7 @@ func (l *Linker) keptOwn(x *child) map[string]string {
 			keep = keep || slices.Contains(l.servedWith(x, true), name)
 		}
 		for _, d := range l.allLocked() {
-			keep = keep || target != "" && d.isRealm() && d.parent == x && !d.closing && d.part == parts[0] && slices.Contains(l.servedWith(d, true), parts[1])
+			keep = keep || target != "" && d.isRealm() && d.parent == x && !d.closing && d.part == parts[0] && l.offers(d, parts[1], true)
 		}
 		if keep {
 			if kept == nil {

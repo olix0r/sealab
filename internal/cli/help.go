@@ -202,8 +202,9 @@ images, networks and devices is taken at any time. So is one that leads a word
 to the same thing of the host. Any other is refused while a task runs, or a
 daemon is not stopped, in the realm or below it, or when a realm below loses
 what it holds. With no NAME, the command adds a name to the task's realm, or to
-the root on the host: SOURCE is REALM/NAME2, which a daemon of REALM serves. In
-a task it takes only --bind and --exact, and --exact takes only such names away.
+the root on the host: SOURCE is REALM/NAME2, which a daemon of REALM serves or
+REALM took so. In a task it takes only --bind and --exact, and --exact takes
+only such names away. With NAME, REALM is directly below that realm.
 
 On the host, it also gives the root words, each with a SOURCE of the host. A
 change of a word is refused while a task runs, or a daemon is not stopped, in a
@@ -751,7 +752,8 @@ lends it to a realm that it makes, with "sealab realm new --volume SOURCE:NAME".
 This volume's name is the SOURCE. Each task of the realm that takes it has it at
 /vol/NAME. The first task that mounts a fresh volume owns its files.
 
-On the host without --realm, --dir makes the volume of a directory of the host:
+On the host, --dir makes the volume of a directory of the host, with or without
+--realm:
 its files are those of DIR, and each belongs to whom the host says. DIR is an
 absolute path with no link on it, and it must be there.
 

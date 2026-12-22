@@ -8,7 +8,7 @@ A limit is shared: it binds all the tasks of a realm and all the realms below it
 
 ## A realm's services
 
-A realm reaches a service only through a name that it holds, which its maker bound, a daemon of the realm serves, or a task of the realm bound inward.
+A realm reaches a service only through a name that it holds, which its maker bound, a daemon of the realm serves, or its maker or a task of the realm bound inward.
 The maker binds each service name of the new realm to a service name that the maker holds:
 
 ```
@@ -23,7 +23,17 @@ bin/sealab realm show daftpunk
 `--bind NAME=SOURCE` binds the realm's service name `NAME` to the maker's service name `SOURCE`, and `--bind NAME` binds `NAME` under itself.
 `realm bind` sets service names in a realm that the caller made: it binds a service name that the realm holds to the new source, and adds a service name that it does not hold.
 A task that runs in a realm reaches a new service at its next call.
-`realm bind` with no realm named acts on the caller's own realm, and takes only `--bind NAME=REALM/NAME2` and `--exact`: it adds `NAME` for a name `NAME2` that a daemon of the realm `REALM` directly below serves (see `docs/realm-contract.md`, "A change of a realm").
+`realm bind` with no realm named acts on the caller's own realm, and takes only `--bind NAME=REALM/NAME2` and `--exact`: it adds `NAME` for a name `NAME2` that a daemon of the realm `REALM` directly below serves, or that `REALM` holds inward itself (see `docs/realm-contract.md`, "A change of a realm").
+`realm bind OUTER --bind NAME=REALM/NAME2` gives the realm `OUTER` such a name from `OUTER/REALM`, with no task in `OUTER`.
+So a name comes up from any depth, one realm at each step, bound from the bottom up:
+
+```
+bin/sealab realm bind svc/bsky --bind read=read/api
+bin/sealab realm bind svc --bind bsky.read=bsky/read
+bin/sealab realm bind --bind bsky.read=svc/bsky.read
+```
+
+Here a daemon in `svc/bsky/read` serves `api`.
 On the host it acts on the root (see `docs/reference/services.md`, "A name that the root binds"), and takes `--image`, `--network` and `--device` too (see "The words of the root").
 With `--exact` and no realm named, each name that such a command bound and that this one does not give goes; in a realm, the command is refused when a realm below holds such a name.
 On the host, each word of the root that the command does not give goes too.
@@ -80,7 +90,7 @@ bin/sealab realm show
 A name that the root binds has the source `REALM/NAME`, and a name of the host itself has `-`.
 
 - The sources are those of "A realm's images", "A realm's networks" and "A realm's devices".
-- The root holds at most 16 words of each kind.
+- The root holds at most 64 words of images, and at most 16 of networks and 16 of devices.
 - A realm directly below the root takes no source of the host: `realm new team --image work=localhost/sealab-work:dev` is refused, and the message gives the command that the operator runs first, or the word of the root that leads to the source already.
 - A word is added at any time.
 - A word gets a new source with the same command, and each realm that holds the word has the new source.
@@ -117,7 +127,7 @@ A task of the realm runs the image by its word: `sealab task run --realm dev cla
 A realm with no images cannot start a new task.
 A task already running there can continue across a Linker restart.
 `WORD` has the form of one part of a realm's name, so a word holds no `/` and is never a full name.
-A realm has at most 16 images.
+A realm has at most 64 images.
 
 `SOURCE` is one of two:
 

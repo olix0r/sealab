@@ -113,7 +113,11 @@ func (m *memRunner) MakeVolume(_ context.Context, scope service.RealmPath, name 
 		if m.directories == nil {
 			m.directories = map[string]string{}
 		}
-		m.directories[name] = *directory
+		key := name
+		if !scope.IsRoot() {
+			key = scope.String() + "/" + name
+		}
+		m.directories[key] = *directory
 	}
 	if scope.IsRoot() {
 		m.volumes = list

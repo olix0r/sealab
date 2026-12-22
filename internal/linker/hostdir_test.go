@@ -32,27 +32,59 @@ func TestTheHostMakesAVolumeOfADirectoryAndReadsItBack(t *testing.T) {
 	}
 }
 
-// Only the host gives a directory. A task that holds sealab.volume and
-// sealab.realm, at any depth, for its own realm or for one that it made, and
-// the host for a realm, get invalid_argument, also with an empty directory,
-// and before the realm is looked for. No call of the Runner and no record
-// comes of it.
-func TestNewWithADirectoryIsRefusedToATaskAndForARealm(t *testing.T) {
+// The host gives a directory to a volume that a realm owns, at any depth. The
+// Runner gets it, the host alone reads it back, a task of the owner does not,
+// and the owner lends the volume as any other that it owns.
+func TestTheHostGivesADirectoryToAVolumeThatARealmOwns(t *testing.T) {
 	fr := volumeRunner()
 	l, dir := newTestLinker(t, fr, nil)
-	host, dev, _, sub := tree(t, fr, l, dir)
+	host, dev, _, _ := tree(t, fr, l, dir)
+	got := volumeOf(t, host, "New", `{"name":"team.keys","realm":"dev","directory":"/operator/keys"}`)
+	if got.Directory != "/operator/keys" || got.Owner != "dev" {
+		t.Errorf("New gave %+v", got)
+	}
+	call := "MakeVolume /" + realmIDOf(t, l, "dev") + " team.keys of /operator/keys"
+	if !slices.Contains(fr.callLog(), call) {
+		t.Errorf("the Runner was called %q, want %q", fr.callLog(), call)
+	}
+	if got := volumeOf(t, host, "Show", `{"name":"team.keys","realm":"dev"}`); got.Directory != "/operator/keys" {
+		t.Errorf("Show gave %+v", got)
+	}
+	for _, body := range []string{`{}`, `{"realm":"dev"}`} {
+		if a := mustCall(t, host, "POST", volumeSvc+"/List", body); !strings.Contains(string(a.body), `"directory":"/operator/keys"`) {
+			t.Errorf("List %s gave %s", body, a.body)
+		}
+	}
+	for _, c := range [][2]string{{"/Show", `{"name":"team.keys"}`}, {"/List", `{}`}} {
+		if a := mustCall(t, dev, "POST", volumeSvc+c[0], c[1]); a.status != 200 || strings.Contains(string(a.body), "operator/") {
+			t.Errorf("%s of a task answers %d %s", c[0], a.status, a.body)
+		}
+	}
+	newNamed(t, host, `{"name":"dev/low","volumes":["team.keys/a:k:ro"]}`)
+	if got := volumeOf(t, host, "Show", `{"name":"team.keys","realm":"dev"}`); len(got.Realms) != 1 || got.Realms[0].Part != "a" {
+		t.Errorf("Show gave %+v", got)
+	}
+}
+
+// Only the host gives a directory. A task that holds sealab.volume and
+// sealab.realm, at any depth, for its own realm or for one that it made, gets
+// invalid_argument, also with an empty directory, and before the realm is
+// looked for. No call of the Runner and no record comes of it.
+func TestNewWithADirectoryIsRefusedToATask(t *testing.T) {
+	fr := volumeRunner()
+	l, dir := newTestLinker(t, fr, nil)
+	_, dev, _, sub := tree(t, fr, l, dir)
 	owned := readRecordMap(t, l, realmIDOf(t, l, "dev"))["owned"]
 	before := len(fr.callLog())
 	for name, c := range map[string]struct {
 		from caller
 		body string
 	}{
-		"a task":                             {dev, `{"name":"keys","directory":"/srv/keys"}`},
-		"a task, for a realm below":          {dev, `{"name":"keys","realm":"sub","directory":"/srv/keys"}`},
-		"a task two levels down":             {sub, `{"name":"keys","directory":"/srv/keys"}`},
-		"a task, an empty directory":         {dev, `{"name":"keys","directory":""}`},
-		"the host, for a realm":              {host, `{"name":"keys","realm":"dev","directory":"/srv/keys"}`},
-		"the host, for a realm that is none": {host, `{"name":"keys","realm":"nothing","directory":"/srv/keys"}`},
+		"a task":                           {dev, `{"name":"keys","directory":"/srv/keys"}`},
+		"a task, for a realm below":        {dev, `{"name":"keys","realm":"sub","directory":"/srv/keys"}`},
+		"a task two levels down":           {sub, `{"name":"keys","directory":"/srv/keys"}`},
+		"a task, an empty directory":       {dev, `{"name":"keys","directory":""}`},
+		"a task, for a realm that is none": {dev, `{"name":"keys","realm":"nothing","directory":"/srv/keys"}`},
 	} {
 		a := mustCall(t, c.from, "POST", volumeSvc+"/New", c.body)
 		if a.status != 400 || !strings.Contains(string(a.body), service.InvalidArgument) || !strings.Contains(string(a.body), "only the host") {

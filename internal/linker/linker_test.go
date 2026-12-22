@@ -102,8 +102,10 @@ type fakeRunner struct {
 	changed  chan struct{}
 	// volumes is what Volumes answers. owned holds the volumes that each
 	// realm owns, by the realm's path.
-	volumes      []string
-	owned        map[string][]string
+	volumes []string
+	owned   map[string][]string
+	// volumesErr, when set, is the answer of Volumes.
+	volumesErr   error
 	volumesAsked int
 	// directories is the directory of the host of each volume of volumes
 	// that is made of one, by its name.
@@ -517,6 +519,9 @@ func (f *fakeRunner) Volumes(context.Context) ([]string, map[string]string, erro
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.volumesAsked++
+	if f.volumesErr != nil {
+		return nil, nil, f.volumesErr
+	}
 	return slices.Clone(f.volumes), maps.Clone(f.directories), nil
 }
 
@@ -538,6 +543,15 @@ func (f *fakeRunner) setVolumesLocked(scope service.RealmPath, list []string) {
 		f.owned = map[string][]string{}
 	}
 	f.owned[scope.String()] = list
+}
+
+// directoryKey is the key of the directory of a volume in the answer of the
+// Runner's Volumes: the name, below the realm's path for one that a realm owns.
+func directoryKey(scope service.RealmPath, name string) string {
+	if scope.IsRoot() {
+		return name
+	}
+	return scope.String() + "/" + name
 }
 
 // MakeVolume adds the name to the volumes of the scope, and answers
@@ -563,7 +577,7 @@ func (f *fakeRunner) MakeVolume(_ context.Context, scope service.RealmPath, name
 		if f.directories == nil {
 			f.directories = map[string]string{}
 		}
-		f.directories[name] = *directory
+		f.directories[directoryKey(scope, name)] = *directory
 	}
 	return nil
 }

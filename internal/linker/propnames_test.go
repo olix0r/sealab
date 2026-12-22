@@ -183,10 +183,10 @@ func (d *nmDriver) next() []*nmOp {
 		return []*nmOp{{kind: "remove", realm: d.realm()}}
 	case n < 27:
 		path := d.realm()
-		return []*nmOp{{kind: "bind", realm: path, bind: d.pairs(nmParent(path))}}
+		return []*nmOp{{kind: "bind", realm: path, bind: d.upward(path, d.pairs(nmParent(path)))}}
 	case n < 35:
 		path := d.realm()
-		bind := d.pairs(nmParent(path))
+		bind := d.upward(path, d.pairs(nmParent(path)))
 		if d.rng.IntN(3) == 0 {
 			bind = nil
 		}
@@ -233,10 +233,40 @@ func (d *nmDriver) next() []*nmOp {
 	}
 }
 
+// upward adds to bind, now and then, a name that a realm directly below the
+// realm at path holds, in the form that makes it an inward name of that realm.
+func (d *nmDriver) upward(path string, bind map[string]string) map[string]string {
+	r := d.m.realms[path]
+	if r == nil || d.rng.IntN(2) == 0 {
+		return bind
+	}
+	var held []string
+	for _, p := range d.paths() {
+		if nmParent(p) != path {
+			continue
+		}
+		c := d.m.realms[p]
+		for _, n := range c.held() {
+			if n != RealmService && (d.m.takes(r, nmPart(p)+"/"+n) || d.rng.IntN(8) == 0) {
+				held = append(held, nmPart(p)+"/"+n)
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(r.own)) {
+		// An exact Bind may give an inward name as the realm holds it.
+		if target := r.own[name]; target != "" && d.rng.IntN(3) == 0 {
+			bind[name] = target
+		}
+	}
+	if len(held) > 0 {
+		bind[d.pick(nmServeNames)] = d.pick(held)
+	}
+	return bind
+}
+
 // ownOp draws an inward Bind. Most are about a name of a realm below: one that
-// a daemon of the realm serves, which the realm takes, or one that it holds in
-// another way, which it does not: most of all an inward name of the realm
-// below, which is no source.
+// a daemon of the realm serves or that it holds inward, which the realm takes, or
+// one that it holds from above, which it does not.
 func (d *nmDriver) ownOp() *nmOp {
 	var valid, inward, chain []*nmOp
 	for _, p := range d.paths() {
@@ -308,7 +338,7 @@ func (d *nmDriver) scaffold() []*nmOp {
 		paths = append(paths, path)
 	}
 	// The realm in the middle takes a name of the realm below it, and the one
-	// above takes the name that the middle one took, which is no source.
+	// above takes the name that the middle one took: a chain.
 	if len(serves) > 0 && d.rng.IntN(3) > 0 {
 		ops = append(ops, &nmOp{kind: "own", realm: paths[1], name: "s3", target: nmPart(paths[2]) + "/" + serves[0]})
 		if d.rng.IntN(2) == 0 {

@@ -19,7 +19,9 @@ const listedDirs = `[
   {"Name": "sealab-vol-keys", "Driver": "local", "Mountpoint": "/host/volumes/sealab-vol-keys/_data", "Labels": {"sealab.volume": "team.keys"}, "Options": {"device": "/srv/keys", "o": "bind", "type": "none"}},
   {"Name": "sealab-vol-models", "Driver": "local", "Mountpoint": "/host/volumes/sealab-vol-models/_data", "Labels": {"sealab.volume": "team.models"}, "Options": {"device": "/srv/models", "o": "bind,uid=0,gid=0", "type": "none"}},
   {"Name": "sealab-vol-mem", "Driver": "local", "Mountpoint": "/host/volumes/sealab-vol-mem/_data", "Labels": {"sealab.volume": "team.mem"}, "Options": {"device": "tmpfs", "type": "tmpfs"}},
-  {"Name": "sealab-vol-src", "Driver": "local", "Mountpoint": "/host/volumes/sealab-vol-src/_data", "Labels": {"sealab.volume": "team.src"}}
+  {"Name": "sealab-vol-src", "Driver": "local", "Mountpoint": "/host/volumes/sealab-vol-src/_data", "Labels": {"sealab.volume": "team.src"}},
+  {"Name": "sealab-rvol-cd34-main-keys", "Driver": "local", "Mountpoint": "", "Labels": {"sealab.realm": "/ab12/cd34"}, "Options": {"device": "/srv/own", "o": "bind", "type": "none"}},
+  {"Name": "sealab-rvol-cd34-memory", "Driver": "local", "Mountpoint": "/host/volumes/x/_data", "Labels": {"sealab.realm": "/ab12/cd34"}}
 ]`
 
 const makeVolume, startTask = "/sealab.runner.Write/MakeVolume", "/sealab.runner.Write/Start"
@@ -52,6 +54,31 @@ func TestMakeVolumeOfADirectoryMakesAVolumeOfItsFiles(t *testing.T) {
 	}
 	if !reflect.DeepEqual(f.asks, want) {
 		t.Fatalf("the Runner asked\n %q\nwant %q", f.asks, want)
+	}
+}
+
+// In the root's scope, MakeVolume with a realm makes a volume of a directory
+// that the realm owns: it has the label of an owned volume alone, so that the
+// host does not offer it. In a realm's scope, a realm is refused, and so is one
+// that is no path of a realm or the root.
+func TestMakeVolumeOfADirectoryForARealmMakesAnOwnedVolume(t *testing.T) {
+	h, f, _ := newRunner(t)
+	f.dirs = map[string]bool{"/": true, "/srv": true}
+	call(t, h, makeVolume, `{"name":"team.keys","realm":"/ab12/cd34","directory":"/srv"}`, &struct{}{})
+	want := [][]string{{"/usr/bin/podman", "volume", "create", "--label=sealab.realm=/ab12/cd34", "--uid=0", "--gid=0", "--opt=type=none", "--opt=o=bind", "--opt=device=/srv", "sealab-rvol-cd34-team-keys"}}
+	if got := asksOf(f, "volume", "create"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the Runner asked\n %q\nwant %q", got, want)
+	}
+	f.asks = nil
+	wantCode(t, call(t, h, makeVolume, `{"name":"k","realm":"/ab12","directory":"/gone"}`, nil), service.InvalidArgument)
+	for _, realm := range []string{"/", "ab12", "/../x"} {
+		wantCode(t, call(t, h, makeVolume, `{"name":"k","realm":"`+realm+`","directory":"/srv"}`, nil), service.InvalidArgument)
+	}
+	for _, body := range []string{`{"name":"k","realm":"/ab12"}`, `{"name":"k","realm":"/ab12/cd34","directory":"/srv"}`} {
+		wantCode(t, callAs(t, h, "/ab12", makeVolume, body, nil), service.InvalidArgument)
+	}
+	if got := asksOf(f, "volume", "create"); got != nil {
+		t.Fatalf("the Runner asked %q", got)
 	}
 }
 
@@ -127,8 +154,9 @@ func TestMakeVolumeRefusesAPathThatIsNoDirectoryAndSaysWhy(t *testing.T) {
 	wantCode(t, call(t, h, makeVolume, `{"name":"team.keys","directory":"/srv"}`, nil), service.Internal)
 }
 
-// Volumes gives the directory of each volume that is made of one, and not
-// podman's own directory of any.
+// Volumes gives the directory of each volume that is made of one, one that a
+// realm owns included, and not podman's own directory of any. It lists no
+// volume that a realm owns.
 func TestVolumesGivesTheDirectoryOfAVolumeOfTheHosts(t *testing.T) {
 	h, f, _ := newRunner(t)
 	f.asked = listedDirs
@@ -140,7 +168,7 @@ func TestVolumesGivesTheDirectoryOfAVolumeOfTheHosts(t *testing.T) {
 	if want := []string{"team.keys", "team.mem", "team.models", "team.src"}; !slices.Equal(out.Volumes, want) {
 		t.Fatalf("Volumes gives %q, want %q", out.Volumes, want)
 	}
-	if want := map[string]string{"team.keys": "/srv/keys", "team.models": "/srv/models"}; !reflect.DeepEqual(out.Directories, want) {
+	if want := map[string]string{"team.keys": "/srv/keys", "team.models": "/srv/models", "/ab12/cd34/main.keys": "/srv/own"}; !reflect.DeepEqual(out.Directories, want) {
 		t.Fatalf("Volumes gives the directories %q, want %q", out.Directories, want)
 	}
 }
@@ -239,6 +267,46 @@ func TestAPartAndAWorkingDirectoryAreBelowTheDirectoryOfTheVolume(t *testing.T) 
 	wantCode(t, w, service.InvalidArgument)
 	if strings.Contains(w.Body.String(), "srv") || len(f3.started) != 0 {
 		t.Errorf("the answer is %s, and the Runner started %v", w.Body, f3.started)
+	}
+}
+
+// With real podman: a realm owns a volume of a directory of the host. A task of
+// the realm mounts it by its source, and the removal of the owner removes the
+// volume and leaves every file.
+func TestAnOwnedVolumeOfADirectoryLeavesItsFilesAtItsRemoval(t *testing.T) {
+	if !unshared(t) {
+		return
+	}
+	e := testPodman(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("kept\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	owner, id := e.newRun(t), e.newRun(t)
+	call(t, e.h, "/"+WriteService+"/Make", `{"id":"`+owner+`"}`, &struct{}{})
+	call(t, e.h, makeVolume, `{"name":"keys","realm":"/`+owner+`","directory":"`+dir+`"}`, &struct{}{})
+	remove := func(out any) {
+		callAs(t, e.h, "/"+owner, "/"+WriteService+"/RemoveVolume", `{"name":"keys"}`, out)
+	}
+	t.Cleanup(func() { remove(nil) })
+	cursor := e.cursor(t)
+	e.startIn(t, "/"+owner, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", "cat /vol/k/f; echo new > /vol/k/new"},
+		Volumes: []Volume{{Name: "keys", Realm: owner, Path: "/vol/k"}}})
+	ev, _ := e.waitEnd(t, cursor, id)
+	if out := string(e.outputOf(t, id)); ev.ExitCode == nil || *ev.ExitCode != 0 || out != "kept\n" {
+		t.Fatalf("the task ended %+v and read %q", ev, out)
+	}
+	e.stop(t, owner)
+	if exec.Command(e.podman, "volume", "exists", "sealab-rvol-"+owner+"-keys").Run() == nil {
+		t.Fatal("podman has the volume after the removal")
+	}
+	for f, want := range map[string]string{"f": "kept\n", "new": "new\n"} {
+		if b, err := os.ReadFile(filepath.Join(dir, f)); err != nil || string(b) != want {
+			t.Fatalf("after the removal %s holds %q, %v", f, b, err)
+		}
 	}
 }
 
