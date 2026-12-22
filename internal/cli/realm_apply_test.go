@@ -73,15 +73,15 @@ func applyHost(t *testing.T) (*testHost, string) {
 	t.Helper()
 	h := newTestHost(t)
 	t.Cleanup(h.serve(t, "team.posts", "example.org/posts/v1"))
-	h.runner.volumes = []string{"team.code"}
+	h.runner.volumes = []string{"team.code", "team.docs"}
 	h.must(t, "realm", "bind", "--network", "inet=pasta:--map-guest-addr,none", "--device", "gpu=nvidia.com/gpu=0")
 	h.must(t, "realm", "new", "blog", "--bind", "sealab.realm", "--bind", "sealab.task", "--bind", "sealab.volume", "--bind", "posts.read=team.posts",
-		"--image", "runs", "--network", "inet", "--device", "gpu", "--volume", "team.code:code")
+		"--image", "runs", "--network", "inet", "--device", "gpu", "--volume", "team.code:code", "--volume", "team.docs:docs:ro")
 	id := h.task(t, "blog")
 	for _, args := range [][]string{
 		{"volume", "new", "index"},
 		{"realm", "new", "search", "--bind", "posts.read", "--bind", "sealab.task", "--image", "runs", "--network", "inet", "--device", "gpu",
-			"--volume", "code:code:ro", "--volume", "code/sub:sub", "--volume", "index:index",
+			"--volume", "code:code:ro", "--volume", "code/sub:sub", "--volume", "docs:docs", "--volume", "index:index",
 			"--env", "DATA_DIR=/vol/index", "--env", "TOKEN=live-secret", "--workdir", "/vol/code",
 			"--memory", "256M", "--processes", "64", "--cpus", "1.5"},
 		{"daemon", "new", "server", "--realm", "search", "--serve", "find", "--env", "MODE=live-secret", "--workdir", "/tmp",
@@ -135,6 +135,7 @@ const printedInside = `{
       },
       "volumes": [
         "code:code:ro",
+        "docs:docs",
         "index:index",
         "code/sub:sub"
       ],
@@ -230,7 +231,7 @@ func TestApplyCheckWritesEachDifferenceOnALineInAFixedOrder(t *testing.T) {
       "bind": {"posts.read": "sealab.task", "extra": "posts.read"},
       "images": {"base": "base2", "more": "runs"},
       "devices": {"gpu": "gpu"},
-      "volumes": ["code:code", "code/sub:sub", "new:new:ro"],
+      "volumes": ["code:code", "code/sub:sub", "docs:docs", "new:new:ro"],
       "env": {"DATA_DIR": "text-secret", "ADDED": "text-secret"},
       "workdir": "/vol/other",
       "processes_max": 128,

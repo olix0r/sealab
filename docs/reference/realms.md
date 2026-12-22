@@ -358,7 +358,8 @@ A text is one JSON object:
   Its `bind` holds only names that its maker lends, in either form that `New` takes, and no path.
 
 A text says nothing of the realm itself, whose names, limits and own daemons belong to the text of the realm above.
-It says nothing of what is further below: a realm there has a text of its own, which a task of its parent reads.
+It says nothing of the volumes that a realm directly below owns, of its inward names, or of the realms below it.
+These are in the text of that realm, which a task of that realm prints.
 
 `sealab realm apply --print` writes the live inside as a text, sorted, so that two prints of one inside are the same bytes.
 It writes what the maker gave (see `docs/realm-contract.md`, "What the maker gave").
