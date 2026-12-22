@@ -266,7 +266,8 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// service too.
 	target := ""
 	// server says that the call goes to a server, which is a task and no
-	// service of the host: the span has no facts.
+	// service of the host. The span has its facts only with a target: the
+	// operator trusts the server whose name the root binds.
 	server := false
 	// When a relay fails after the status is sent, Upstream aborts the
 	// handler with panic(http.ErrAbortHandler), and the line must still be
@@ -310,11 +311,13 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// line: the line is the record of the call, and the span is best
 		// effort.
 		if path := m.path.String(); m.spans.wanted(path == "/", target, server, endpoint) {
-			// The error is not kept: it can quote the service's words. A
-			// server's trailer is what a task states and is not read.
+			// The error is not kept: it can quote the service's words. The
+			// trailer of a server with no name of the root is not read:
+			// whoever can make a daemon in a realm can serve one, and could
+			// state a count of tokens that no one spent.
 			var facts []sealabservice.Fact
 			var err error
-			if !server {
+			if !server || target != "" {
 				facts, err = sealabservice.ReadFacts(rec.trailer)
 			}
 			m.spans.add(callSpan{

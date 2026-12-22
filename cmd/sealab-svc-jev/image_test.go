@@ -44,7 +44,7 @@ func TestTheImageHoldsTheOneBinary(t *testing.T) {
 	if c.Config.User != "" {
 		t.Errorf("the user is %q; the instance must run as the host user, which owns the key file", c.Config.User)
 	}
-	if len(c.RootFS.Layers) != 1 {
-		t.Errorf("the image has %d layers, want the one of the binary on scratch", len(c.RootFS.Layers))
+	if len(c.RootFS.Layers) != 2 {
+		t.Errorf("the image has %d layers, want two on scratch: the certificate authorities and the binary", len(c.RootFS.Layers))
 	}
 }

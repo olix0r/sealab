@@ -86,13 +86,13 @@ CGO_ENABLED=0 go build -o bin/sealab-svc-tinker ./cmd/sealab-svc-tinker
 CGO_ENABLED=0 go build -o bin/sealab-svc-llama ./cmd/sealab-svc-llama
 CGO_ENABLED=0 go build -o bin/sealab-svc-git ./cmd/sealab-svc-git
 CGO_ENABLED=0 go build -o bin/sealab-svc-bsky ./cmd/sealab-svc-bsky
+cp /etc/ssl/certs/ca-certificates.crt bin/
 podman build -t localhost/sealab-svc-openai:dev -f images/svc-openai/Containerfile bin
 podman build -t localhost/sealab-svc-antigravity:dev -f images/svc-antigravity/Containerfile bin
 podman build -t localhost/sealab-svc-jev:dev -f images/svc-jev/Containerfile bin
 podman build -t localhost/sealab-svc-tinker:dev -f images/svc-tinker/Containerfile bin
 podman build -t localhost/sealab-svc-llama:dev -f images/svc-llama/Containerfile bin
 podman build -t localhost/sealab-svc-git:dev -f images/svc-git/Containerfile bin
-cp /etc/ssl/certs/ca-certificates.crt bin/
 podman build -t localhost/sealab-svc-bsky:dev -f images/svc-bsky/Containerfile bin
 ```
 
@@ -181,7 +181,7 @@ Build each image again after the build that it stands on, and after each build o
 `localhost/sealab-svc-anthropic:dev` holds only the static binary `sealab-svc-anthropic`.
 `localhost/sealab-svc-openai:dev` holds only the static binary `sealab-svc-openai`.
 `localhost/sealab-svc-antigravity:dev` holds only the static binary `sealab-svc-antigravity`.
-`localhost/sealab-svc-jev:dev` holds only the static binary `sealab-svc-jev`.
+`localhost/sealab-svc-jev:dev` holds the static binary `sealab-svc-jev` and the certificate authorities of the host that built it, as `localhost/sealab-svc-bsky:dev` does.
 `localhost/sealab-svc-tinker:dev` holds only the static binary `sealab-svc-tinker`.
 `localhost/sealab-svc-llama:dev` holds llama.cpp's server at `/opt/llama`, the CUDA run-time libraries that it loads, and the binary `sealab-svc-llama`.
 It holds no model.

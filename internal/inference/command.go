@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"os/signal"
 	"path/filepath"
 	"syscall"
@@ -59,8 +60,8 @@ func (c Command) serve(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet(c.Name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
-	svc := fs.String("name", "", "the name of this service of the host, such as "+c.Example)
-	socket := fs.String("socket", "", "the unix socket to serve, in a directory that no task mounts")
+	svc := fs.String("name", "", "the service name that it serves, such as "+c.Example)
+	socket := fs.String("socket", "", "the unix socket to serve as a service of the host, in a directory that no task mounts; without it, the program serves as a task of a daemon that serves the name, in "+service.ServeDir)
 	key := fs.String("key", "", c.KeyHelp)
 	insecureUpstream := fs.String("insecure-upstream", c.Origin, "INSECURE: send every call, with the credential of this service, to this origin instead of the provider's API, over plain http if the origin says so; the service logs a warning at its start")
 	maxCalls := fs.Int("max-calls", DefaultMaxCalls, "the most calls at once of this service; a call above it gets 429")
@@ -69,7 +70,7 @@ func (c Command) serve(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fs.SetOutput(stdout)
-			fmt.Fprintf(stdout, "usage: %s --name SERVICE --socket PATH --key FILE [OPTION]...\n\nOptions:\n", c.Name)
+			fmt.Fprintf(stdout, "usage: %s --name SERVICE [--socket PATH] --key FILE [OPTION]...\n\nOptions:\n", c.Name)
 			fs.PrintDefaults()
 		}
 		return err
@@ -78,11 +79,22 @@ func (c Command) serve(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if *svc == "" || *socket == "" || *key == "" || fs.NArg() != 0 {
-		return errors.New("it needs --name, --socket and --key, and no argument")
+	if *svc == "" || *key == "" || fs.NArg() != 0 {
+		return errors.New("it needs --name and --key, and no argument")
 	}
-	if !filepath.IsAbs(*socket) {
-		return errors.New("it needs an absolute --socket")
+	hasSocket := false
+	fs.Visit(func(f *flag.Flag) { hasSocket = hasSocket || f.Name == "socket" })
+	// An empty --socket is a fault of a unit, and not a daemon's task.
+	if hasSocket && !filepath.IsAbs(*socket) {
+		return errors.New("--socket needs an absolute path")
+	}
+	if !hasSocket {
+		if !service.ValidServiceName(*svc) {
+			return fmt.Errorf("--name is %q, which is not a service name", *svc)
+		}
+		if _, err := os.Stat(service.ServeDir); err != nil {
+			return fmt.Errorf("without --socket it serves as a task of a daemon that serves a name: %w", err)
+		}
 	}
 	if *maxCalls < 1 || *maxCallsPerRealm < 1 {
 		return errors.New("it needs --max-calls and --max-calls-per-realm of at least 1")
@@ -96,7 +108,8 @@ func (c Command) serve(args []string, stdout, stderr io.Writer) error {
 	return Serve(context.Background(), log, s, *svc, *socket, attrs...)
 }
 
-// Serve serves s on the unix socket at socket until ctx ends, SIGTERM or
+// Serve serves s on the unix socket at socket, or with an empty socket as the
+// server of the name svc in a daemon's task, until ctx ends, SIGTERM or
 // SIGINT, and returns nil after a stop. It logs the line that the service serves, with
 // the service name svc and attrs.
 func Serve(ctx context.Context, log *slog.Logger, s *Service, svc, socket string, attrs ...any) error {
@@ -110,5 +123,8 @@ func Serve(ctx context.Context, log *slog.Logger, s *Service, svc, socket string
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	log.Info("the inference service serves", append([]any{slog.String("service", svc)}, attrs...)...)
+	if socket == "" {
+		return service.ServeNamed(ctx, svc, srv)
+	}
 	return service.ServeUnix(ctx, socket, srv)
 }

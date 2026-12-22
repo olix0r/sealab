@@ -1,5 +1,5 @@
 // Command sealab-svc-antigravity runs the inference service for the
-// Antigravity CLI, agy, as a service of the host: it serves one service name on
+// Antigravity CLI, agy, as a service of the host or as a task of a daemon: it serves one service name on
 // one unix socket, and passes each call to Google's Cloud Code endpoint with the
 // access token of the login in one login file.
 // docs/reference/inference.md, "The Antigravity service", says what it does.

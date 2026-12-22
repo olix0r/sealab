@@ -1139,7 +1139,9 @@ The value depends on where the two are, and not on the realms through which the 
 For a daemon in a realm directly below the root and a caller below another such realm, it is the whole path, as a service of the host receives it.
 A task in the daemon's own realm and a task in a realm above it each start at the first id below that realm: `/TASK` for a task of the realm, `/DAEMON/TASK` for a task of a daemon, and `/TASK/TASK2` for a task that a task ran; the path does not say which of the two realms the task is in.
 The value `/` is that lowest realm itself, and no task: today it is the host, which reads a description or calls a name that the root binds.
-The Linker reads no `Sealab-Facts` from the answer of a server, and trusts no `protocol` of its description.
+The Linker reads the `Sealab-Facts` of a server's answer when the call goes through a name that the root binds, and else it reads none.
+The operator trusts a server by binding its name at the root, and with it whoever can make a daemon in the server's realm: such a caller can serve the name in its place.
+It trusts no `protocol` of a server's description.
 The span of the call has no `sealab.host_service`, but for a name that the root binds, where it is the root's name.
 Nothing that the Linker holds in place of the name reaches the server or the caller.
 

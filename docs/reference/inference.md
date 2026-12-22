@@ -5,10 +5,12 @@ This chapter describes the Anthropic service, `sealab-svc-anthropic`, whose call
 "The OpenAI service", "The Antigravity service", "The Jev service" and "The Tinker service" give where the others differ, and "The llama service" gives the service that holds no key.
 The program reaches the provider's API unless `--insecure-upstream` names another origin; the demo (`docs/reference/demo.md`) uses it for its stand-in for the provider.
 `--insecure-upstream` sends the credential of the service to the origin that it names, and the service logs a warning at its start.
-The command is `sealab-svc-anthropic --name SERVICE --socket PATH --key FILE [--kind auto|key|token] [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
+Without `--socket`, each service of this document that has a flag `--key` serves as a task of a daemon that serves the name (see "The Jev service", which gives the commands).
+The image of the Jev service alone holds the certificate authorities that such a task needs: with the image of another, no certificate of the provider verifies in a daemon, and each call gets 502.
+The command is `sealab-svc-anthropic --name SERVICE [--socket PATH] --key FILE [--kind auto|key|token] [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
 It is the entry point of the image `localhost/sealab-svc-anthropic:dev`, which holds that binary alone, and the binary `sealab` holds no inference service.
 In this document, "the provider" is the company whose API the service calls.
-Each inference service is a service of the host (see `docs/reference/services.md`, "The host's services"), such as `main.anthropic`, which states the protocol `anthropic.com/messages/v1` in its description and has one endpoint, `Messages`, in another format than sealab's own; a service has one endpoint or more.
+Each inference service is a service of the host, or the server of a name that the root binds (see `docs/reference/services.md`, "The host's services"), such as `main.anthropic`, which states the protocol `anthropic.com/messages/v1` in its description and has one endpoint, `Messages`, in another format than sealab's own; a service has one endpoint or more.
 Two inference services are two units, so two processes, with two names, two sockets and two secrets, so that realms can draw on two accounts, of one provider or of two.
 A maker binds one or the other into a realm, as it binds any service of the host, under a name of its choice that `docs/reference/realms.md`, "A realm's services" allows: a service name that does not start with `sealab`.
 The proxy, `sealab-proxy` (see `docs/reference/agents.md`, "The proxy"), calls the name `anthropic` for the kind `anthropic`, the name `openai` for the kind `openai`, the name `antigravity` for the kind `antigravity` and the name `tinker` for the kind `tinker`, unless `SEALAB_PROXY_ANTHROPIC_SERVICE`, `SEALAB_PROXY_OPENAI_SERVICE`, `SEALAB_PROXY_ANTIGRAVITY_SERVICE` or `SEALAB_PROXY_TINKER_SERVICE` names another, so a realm for an agent holds a service of its harness's provider under that name.
@@ -194,7 +196,7 @@ It limits no realm's use of the account: every realm that holds the service draw
 It is the mirror of `sealab-svc-anthropic`, and it shares the program of `internal/inference`: the relay, the bounds, the record and the key file work as this chapter says.
 Only the provider's part differs:
 
-- The command is `sealab-svc-openai --name SERVICE --socket PATH --key FILE [--kind auto|key|account] [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
+- The command is `sealab-svc-openai --name SERVICE [--socket PATH] --key FILE [--kind auto|key|account] [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
   In this service, "the key" and "the key file" are the credential and its file, of either kind.
 - The service states `openai.com/responses/v1`, and has one endpoint, `Responses`.
   Its body is the JSON body of a request of the Responses API, as the caller sent it.
@@ -382,7 +384,7 @@ With a stale login it ended at once with status 1, and its error held the servic
 Offline, `sealab-agy-login --renew` renewed a made-up login with `agy` 1.5.32 and a stand-in of Google's token address, and kept the old login when that address gave no answer.
 The facts of the two names, the session file and the header are those of `agy` 1.5.32 seen offline with a stand-in of Google.
 
-- The command is `sealab-svc-antigravity --name SERVICE --socket PATH --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
+- The command is `sealab-svc-antigravity --name SERVICE [--socket PATH] --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
   It has no `--kind`: the login is the one kind of credential, and the service holds no API key.
   `--key` names the login file that `agy` writes.
 - The service states `google.com/antigravity/v1`, and has five endpoints, each to its own path of the provider, `https://daily-cloudcode-pa.googleapis.com`, the one origin of the service:
@@ -529,7 +531,7 @@ A call with no question got 422 with the provider's body `{"detail":[...]}`, and
 Each answer had the header `X-Typesafe-Request-Id`.
 Nobody has seen a 429 or 529 of the provider, a header `Retry-After`, or the limits that the two headers `TypeSafe-Danger-Zone-Images` and `TypeSafe-Danger-Zone-Long-Context` change.
 
-- The command is `sealab-svc-jev --name SERVICE --socket PATH --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
+- The command is `sealab-svc-jev --name SERVICE [--socket PATH] --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
   It has no `--kind`: the key is the one kind of credential.
   The key file follows "The key file".
 - The service states `typesafe.ai/systemone/v1`, the constant `jev.Protocol` in `internal/inference/jev`, and has one endpoint, `SystemOne`, to `POST /v1/systemone` of `https://api.typesafe.ai`.
@@ -564,6 +566,21 @@ systemctl --user daemon-reload
 systemctl --user start sealab-svc-jev.service
 ```
 
+Or run it as a daemon in a realm of its own, where the operator offers the key's directory as a volume:
+
+```
+bin/sealab realm bind --image jev=localhost/sealab-svc-jev:dev --network inet=pasta:--map-guest-addr,none
+bin/sealab volume new jev.key --dir ~/.config/sealab/secrets/jev
+bin/sealab realm new jev --image svc=jev --network inet --volume jev.key:key:ro
+bin/sealab daemon new jev --realm jev --serve jev --network inet svc -- --name jev --key /vol/key/key
+bin/sealab realm bind --bind jev=jev/jev
+```
+
+Every task of that realm reads the key, so the realm holds this daemon alone.
+Where a unit serves `jev` already, stop it and remove its service directory before the last command (see `docs/reference/services.md`, "A name that the root binds").
+The program uses the certificate authorities of its image, which are those of the host that built it.
+The last command is what makes the Linker read the count of tokens (see `docs/reference/services.md`, "A name that the root binds").
+
 A maker binds `jev` into a realm as it binds any service of the host.
 The proxy has no kind for `jev`, so a task calls the endpoint through the Linker with a client of its own.
 
@@ -574,7 +591,7 @@ A task trains and samples with the SDK and holds neither the key of the provider
 It shares the program of `internal/inference`, and this section says only what differs.
 The tests run against a stand-in of the provider, built from the SDK `tinker` 0.43.0, which no task holds and no one ran against the service.
 
-- The command is `sealab-svc-tinker --name SERVICE --socket PATH --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
+- The command is `sealab-svc-tinker --name SERVICE [--socket PATH] --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
   It has no `--kind`: the key, which starts with `tml-`, is the one kind of credential.
   The key file follows "The key file".
 - The service states `thinkingmachines.dev/tinker/v1`, the constant `tinker.Protocol` in `internal/inference/tinker`.

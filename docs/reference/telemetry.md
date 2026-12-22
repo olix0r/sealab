@@ -188,7 +188,7 @@ A realm needs no name for this: each call of a task passes the Linker.
   A harness that sends no `traceparent` on its model calls has those spans beside its own steps in the trace, and not below them.
   Its name is the host's service and the endpoint, such as `anthropic/Messages`; for a call into a server, it is the service name that the caller holds and the endpoint, or the root's name and the endpoint when the root binds the name.
   Its attributes are `sealab.service`, `sealab.host_service`, `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up`, `sealab.bytes_down` and `sealab.trace_by`; a span of a call into a server has no `sealab.host_service`, but for a name that the root binds, where it is the root's name.
-  A span of a call into a server has no fact: the Linker does not read a server's trailer.
+  A span of a call into a server has no fact, but for a name that the root binds: the Linker does not read the trailer of any other server.
   It has each fact of the service's trailer `Sealab-Facts`, after those, under the fact's own key: a whole number as an integer, and any other value as a string.
   A list that breaks a rule is dropped whole, and the span has `sealab.facts_dropped`, true.
   `docs/notes/observability.md`, "What the Linker carries", gives the form.

@@ -117,6 +117,8 @@ bin/sealab realm new daftpunk --bind bsky.read
 `atrt` is an example of a realm directly below the root, and `read` of a name that a daemon in it serves.
 The root lends `bsky.read` as it lends a service of the directory, and `service list`, `describe` and `call` on the host take it as any other name.
 The Linker keeps these names in `root-realm.json` in its state directory, and they stay after a restart.
+To bind a name at the root is to trust its server as a service of the host: the Linker puts the facts that it states, such as a count of tokens, on the span of the call.
+Whoever can make a daemon in that realm can serve the name in its place, so give the realm no `sealab.task` that it does not need.
 
 To move a service into a realm, stop its program, remove its directory, and bind its name at the root: while the directory holds the name, the bind is refused with `already_exists`.
 Each realm that holds the name reaches the server at its next call, with no change of the realm and no restart of its tasks.

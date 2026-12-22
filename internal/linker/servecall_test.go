@@ -370,8 +370,9 @@ func TestTheCallsIntoOneServedNameAreBoundedAt256(t *testing.T) {
 	}
 }
 
-// The Linker reads no facts from a server, and the span of the call names no
-// service of the host and holds no token.
+// The Linker reads no facts from a server that the caller reaches through no
+// name of the root, and the span of the call names no service of the host and
+// holds no token.
 func TestTheSpanOfACallIntoAServerHoldsNoFactsAndNoHostService(t *testing.T) {
 	f := newServeFixture(t)
 	_, inB, _ := f.wired(t)

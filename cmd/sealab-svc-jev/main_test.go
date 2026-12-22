@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"sealab/internal/service"
 )
 
 func TestTheInstanceRefusesToStartWithAKeyFileThatOthersCanRead(t *testing.T) {
@@ -26,6 +28,29 @@ func TestTheInstanceRefusesToStartWithAKeyFileThatOthersCanRead(t *testing.T) {
 	code := run([]string{"--name", "main.jev", "--socket", sock, "--key", p}, io.Discard, &stderr)
 	if code != 1 || !strings.Contains(stderr.String(), "0644") || strings.Contains(stderr.String(), key) {
 		t.Fatalf("exit %d, stderr %q; want 1 and a message that names the mode and not the key", code, stderr.String())
+	}
+}
+
+// Without --socket the program serves as a task of a daemon that serves a name,
+// and an empty --socket is a fault of a unit.
+func TestTheInstanceNeedsASocketOrAServeDirectory(t *testing.T) {
+	if _, err := os.Stat(service.ServeDir); err == nil {
+		t.Skip("this is a task that serves a name, so the program would serve without --socket")
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--name", "jev", "--key", "/nokey"}, "without --socket"},
+		{[]string{"--name", "jev", "--key", "/nokey", "--socket", ""}, "--socket needs an absolute path"},
+		{[]string{"--name", "jev", "--key", "/nokey", "--socket", "a.sock"}, "--socket needs an absolute path"},
+		{[]string{"--name", "no name", "--key", "/nokey"}, "is not a service name"},
+		{[]string{"--name", "jev"}, "it needs --name and --key"},
+	} {
+		var stderr strings.Builder
+		if code := run(c.args, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), c.want) {
+			t.Errorf("%q: exit %d, stderr %q; want 1 and %q", c.args, code, stderr.String(), c.want)
+		}
 	}
 }
 
