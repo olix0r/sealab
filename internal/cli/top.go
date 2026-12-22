@@ -60,7 +60,7 @@ calls or tokens.
 
 Each line of a task, of a realm and / has a view with its spans: the line
 of a task has the view of "sealab view task TASK", a line of a realm the view
-of "sealab view realm REALM", and / the view of the host, "sealab view
+of "sealab view realm REALM", and / the view of the root, "sealab view
 realm" with no REALM. The line "removed", and each line that has no spans,
 has none. The view opens in a new pane of Rex and, with no Rex, in place of
 the tree, where Esc gives the tree back. Opening a line a second time with no

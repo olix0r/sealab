@@ -40,7 +40,7 @@ func TestOpenGivesRexItsArgumentsWhole(t *testing.T) {
 		{"tab", "", View{Kind: Task, ID: "tttt0001"}, []string{"run", "-s", block, "--focus=false", "--json", "--label", "task tttt0001", "--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "task", "tttt0001"}},
 		{"right", "", View{Kind: Realm, ID: "rrrr0001"}, []string{"split", "-s", block, "-b", block, "--split=right", "--focus=false", "--json", "--label", "realm rrrr0001", "--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "realm", "rrrr0001"}},
 		{"below", pane, View{Kind: Top}, []string{"split", "-s", pane, "-b", pane, "--split=below", "--focus=false", "--json", "--label", "top", "--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "top"}},
-		{"right", "", View{Kind: Host, ID: ""}, []string{"split", "-s", block, "-b", block, "--split=right", "--focus=false", "--json", "--label", "host", "--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "realm"}},
+		{"right", "", View{Kind: Host, ID: ""}, []string{"split", "-s", block, "-b", block, "--split=right", "--focus=false", "--json", "--label", "realm /", "--env", "SEALAB_SOCKET=/run/s.sock", "--", "/usr/bin/sealab", "view", "realm"}},
 	} {
 		pane, err := r.Open(context.Background(), c.where, c.near, c.view)
 		if err != nil || !strings.HasPrefix(pane, "block:") {

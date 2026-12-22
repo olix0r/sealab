@@ -522,7 +522,7 @@ A narrow pane drops whole keys from the right, and never a part of a key or of a
 The fact keeps its place, and is cut with `…` to half of the line.
 A text that a sender, a filter or an error brought passes the bounds below.
 The tree and each view have the terminal's own text color and palette (see "The colors of the views"), and the selected line is reversed.
-It shows no spans: the tree of spans of a line is in the view of that line (see "The view of a task" and "The view of a realm and of the host").
+It shows no spans: the tree of spans of a line is in the view of that line (see "The view of a task" and "The view of a realm and of the root").
 The tree leaves out the tasks that ended, except the selected one and each one with a task below it that has not ended.
 The calls of a realm and of `/` still hold the calls of the tasks that it leaves out.
 `e` shows them and hides them again, and `/` searches them too.
@@ -549,7 +549,7 @@ A line that the filter finds shows, also below a fold, and with no filter the fo
 Esc clears the filter, and folds nothing.
 It reads the host and changes nothing.
 It reads the service `sealab.telemetry.read`, and no other service of its protocol.
-Enter, `o` and a double click on the line of a task, of a realm and of `/` open the view of that line: the view of a task, the view of a realm, and the view of the host.
+Enter, `o` and a double click on the line of a task, of a realm and of `/` open the view of that line: the view of a task, the view of a realm, and for `/` the view of the root, which is a view of a realm too.
 A modifier on the key or on the double click chooses the place of the pane (see "The view of a task").
 `t` on the line of a task opens the trace of the task, whole, by the `trace_id` that the lists give, and on the line of a daemon the trace of the task that Enter opens there.
 On another line, on a line that has no spans, on a task with no `trace_id`, and on a daemon with no task in the list, `t` opens nothing, and the line of status says why.
@@ -686,7 +686,7 @@ A view that opens another view, as a view of a task opens a trace, does the same
 All views share this code: the rules of Rex above hold for each view that opens another.
 A double click on the tree selects its line when that line is not the selected one, and opens nothing.
 
-## The view of a realm and of the host
+## The view of a realm and of the root
 
 `sealab view realm [REALM]` has the form of `sealab view task`: the same keys in the traces, the same end, the same refusal before the screen starts, `--open WHERE`, `--near PANE` and `--json`.
 `--json` without `--open` prints the rows: one for each trace, the newest 200 at most (see "The rows as JSON").
@@ -702,7 +702,6 @@ An open section takes at most half of the pane's rows with its own line, and scr
 A service's line has its name, protocol and source, or the name that it leads to; a volume's has its name, path, mode and source; an image's, a network's and a device's its word and source; a daemon's its name, state, schedule and the names that it serves; a variable's its name alone, as its value can be a token.
 Enter on the line of a service opens the view of that service ("The view of a service").
 A small pane, below 24 rows, shows none of this part.
-The host has no such part: it has no `Show`.
 The lower part is one line for each trace at or below the realm's path, the newest at the bottom, which the view follows as the view of a task does.
 A line has the time of the start, `15:04`, the realm and the name, the duration, the mark of an error and `+N`; when one line is of another day than today, each line has the day too, `12-15 23:48`.
 The line of a trace is the span of its first task at or below the path, or its first span when it holds no task.
@@ -724,7 +723,10 @@ At most 8 reads of `Trace` run at once.
 A trace that the service no longer holds has no line.
 The view reads `Show` of the realm and the lists each 2 seconds, so a task that starts below the realm shows by its label.
 When `Show` answers `not_found`, the view keeps what it shows, says that the realm is removed, and reads `Show` and the lists no more.
-With no REALM, on the host's socket, the view is the view of the host: the traces at the path `/`, and an upper part with the word `host` and the memory and the processor time of `/`.
+With no REALM, on the host's socket, the view is the view of the root: its name is `/`, `below` names the realms directly below it, and the traces are those of the path `/`.
+The root has no id and no limits, and its memory and processor time are those of `/` in the lists.
+Its part `holds` has the sections `services`, `volumes`, `images`, `networks` and `devices`, as `Show` with no realm gives them: the root can hold no variable and no daemon.
+A volume there has its source alone.
 At a task's socket it needs REALM, and without it is a misuse.
 
 ```
@@ -732,7 +734,7 @@ $ sealab view realm team
 $ sealab view realm --open below
 ```
 
-The pane of Rex runs `PROGRAM view realm ID` with the label `realm ID`, or for the host `PROGRAM view realm` with the label `host`.
+The pane of Rex runs `PROGRAM view realm ID` with the label `realm ID`, or for the root `PROGRAM view realm` with the label `realm /`.
 ID is the realm's id and never its name.
 
 ## The view of a service

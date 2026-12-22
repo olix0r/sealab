@@ -338,3 +338,76 @@ func TestAShrinkingPaneTakesTheFocusFromTheSections(t *testing.T) {
 	key(sim, tcell.KeyTab, 0)
 	selected(t, sim, "services  6")
 }
+
+// rootShow is the answer of Show with no realm on the host: the root has no
+// id, no name, no limit, no variable and no daemon, and a volume of the host
+// has its source alone.
+func rootShow(id string) (int, string) {
+	if id != "" {
+		return holdRealm(id)
+	}
+	return 200, `{"services":[
+	 {"name":"alpha.read","protocol":"p/v1","source":"team/alpha.read"},
+	 {"name":"sealab.realm","protocol":"r/v1"}],
+	"volumes":[{"source":"main.gomod"}],
+	"images":[{"image":"base","source":"localhost/base:dev"}],
+	"networks":[{"network":"inet","source":"pasta"}],
+	"devices":[{"device":"gpu","source":"nvidia.com/gpu=0"}]}`
+}
+
+// The view of the root is the view of a realm: the path "/", the realms
+// directly below it, the memory of the host's realms, and what the root holds.
+func TestTheViewOfTheRootShowsWhatTheRootHolds(t *testing.T) {
+	h := teamHost()
+	h.realmShow = rootShow
+	sim := hostScreen(t, h, 100, 30)
+	wait(t, sim, "realm   /")
+	below := wait(t, sim, "below   ")
+	if !strings.Contains(below, "team") || strings.Contains(below, "team/") {
+		t.Errorf("the realms directly below the root: %q", below)
+	}
+	wait(t, sim, "usage   ")
+	wait(t, sim, "services 2  alpha.read, sealab.realm")
+	wait(t, sim, "volumes  1  main.gomod")
+	wait(t, sim, "images   1  base")
+	wait(t, sim, "networks 1  inet")
+	wait(t, sim, "devices  1  gpu")
+	// The root can hold no variable and no daemon.
+	for _, x := range []string{"variables", "daemons", "every realm and task", " host "} {
+		screenLacks(t, sim, x)
+	}
+	key(sim, tcell.KeyTab, 0)
+	key(sim, tcell.KeyRight, 0)
+	wait(t, sim, "  alpha.read    p/v1  team/alpha.read")
+	key(sim, tcell.KeyDown, 0)
+	key(sim, tcell.KeyDown, 0)
+	key(sim, tcell.KeyDown, 0)
+	key(sim, tcell.KeyRight, 0)
+	wait(t, sim, "  main.gomod")
+	screenLacks(t, sim, "main.gomod  -")
+}
+
+// Enter on a service of the root opens the view of the name at the root: the
+// command has no --realm.
+func TestEnterOnAServiceOfTheRootOpensItsView(t *testing.T) {
+	h := teamHost()
+	h.realmShow = rootShow
+	sim, s, socket := withRex(t, h, rex.View{Kind: rex.Host})
+	wait(t, sim, "services 2")
+	key(sim, tcell.KeyTab, 0)
+	key(sim, tcell.KeyRight, 0)
+	key(sim, tcell.KeyDown, 0)
+	key(sim, tcell.KeyEnter, 0)
+	callsAre(t, s, openView(socket, "below", ownBlock, rex.View{Kind: rex.Service, ID: "alpha.read"}))
+}
+
+// A Show that fails takes away neither the usage nor the traces, which come
+// from the lists, and the view says the failure.
+func TestTheViewOfTheRootKeepsItsUsageWhenShowFails(t *testing.T) {
+	h := teamHost()
+	h.realmShow = func(string) (int, string) { return 503, `{"code":"unavailable","message":"no names now"}` }
+	sim := hostScreen(t, h, 100, 30)
+	wait(t, sim, "realm   /")
+	wait(t, sim, "usage   ")
+	wait(t, sim, "failed  the last read failed", "no names now")
+}

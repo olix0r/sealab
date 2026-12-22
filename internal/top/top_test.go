@@ -121,9 +121,19 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		io.WriteString(w, h.realms)
-	case r.URL.Path == "/sealab.realm/Show" && h.realmShow != nil:
+	case r.URL.Path == "/sealab.realm/Show":
 		var in struct{ Realm string }
 		json.Unmarshal(body, &in)
+		if h.realmShow == nil {
+			// The root is always there, as at the Linker.
+			if in.Realm != "" {
+				w.WriteHeader(404)
+				io.WriteString(w, `{"code":"not_found","message":"no such realm"}`)
+				break
+			}
+			io.WriteString(w, `{"services":[]}`)
+			break
+		}
 		status, answer := h.realmShow(in.Realm)
 		w.WriteHeader(status)
 		io.WriteString(w, answer)

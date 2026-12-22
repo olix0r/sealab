@@ -59,7 +59,7 @@ type reading struct {
 	gone, done bool
 }
 
-// subject is what a view shows: a task, a realm or the host.
+// subject is what a view shows: a task, a realm or the root.
 type subject interface {
 	// word names the subject in the title and in the line of status.
 	word() string
@@ -83,7 +83,7 @@ func subjectOf(v rex.View) subject {
 	case rex.Realm:
 		return &realmSubject{id: v.ID}
 	case rex.Host:
-		return hostSubject{}
+		return rootSubject{}
 	}
 	return &taskSubject{id: v.ID}
 }
@@ -291,38 +291,59 @@ func (r *realmShow) head(below []string) *headText {
 	return h
 }
 
-// hostSubject is the host: every realm and task, the path "/".
-type hostSubject struct{}
+// rootSubject is the root on the host: the realm of the path "/", with every
+// realm and task below it. Show with no realm gives what it holds, and the
+// lists give its memory and processor time, which that Show does not.
+type rootSubject struct{}
 
-func (hostSubject) word() string { return rex.Host }
+func (rootSubject) word() string { return rex.Realm }
 
-func (hostSubject) first() headText {
-	return headText{rows: [][2]string{{"host", "every realm and task"}}, short: []string{"host"}}
+func (rootSubject) first() headText {
+	return headText{rows: [][2]string{{"realm", "/"}}, short: []string{"/"}}
 }
 
-func (hostSubject) read(ctx context.Context, c *client) reading {
+func (rootSubject) read(ctx context.Context, c *client) reading {
 	var r reading
-	r.snap, r.listErr = c.lists(ctx, time.Now())
-	if r.listErr == nil {
-		l, _ := hostSubject{}.line(r.snap)
-		h := &headText{short: []string{"host"}}
-		h.row("host", "every realm and task")
-		var mem, usec *uint64
-		if l.use.hasMem {
-			mem = &l.use.mem
-		}
-		if l.use.hasUsec {
-			usec = &l.use.usec
-		}
-		use, parts := usageText(mem, usec)
-		h.row("usage", use)
-		h.short = append(h.short, parts...)
-		r.head = h
+	var rs realmShow
+	r.err = c.call(ctx, "POST", "/sealab.realm/Show", map[string]any{}, &rs)
+	if r.err == nil {
+		r.holds = slices.DeleteFunc(rs.holds(), func(s holdSection) bool {
+			// The root can hold no variable and no daemon.
+			return s.word == holdVariables || s.word == holdDaemons
+		})
 	}
+	r.snap, r.listErr = c.lists(ctx, time.Now())
+	if r.listErr != nil {
+		return r
+	}
+	h := &headText{short: []string{"/"}}
+	h.row("realm", "/")
+	// The realms directly below: with every depth the line would be cut.
+	var below []string
+	for _, x := range r.snap.realms {
+		if !strings.Contains(x.Name, "/") {
+			below = append(below, x.Name)
+		}
+	}
+	if slices.Sort(below); len(below) > 0 {
+		h.row("below", strings.Join(below, ", "))
+	}
+	l, _ := rootSubject{}.line(r.snap)
+	var mem, usec *uint64
+	if l.use.hasMem {
+		mem = &l.use.mem
+	}
+	if l.use.hasUsec {
+		usec = &l.use.usec
+	}
+	use, parts := usageText(mem, usec)
+	h.row("usage", use)
+	h.short = append(h.short, parts...)
+	r.head = h
 	return r
 }
 
-func (hostSubject) line(snap *snapshot) (line, bool) {
+func (rootSubject) line(snap *snapshot) (line, bool) {
 	lines := snap.lines(nil)
 	return lines[len(lines)-1], true
 }
@@ -364,8 +385,13 @@ func newObjView(ctx context.Context, app *tview.Application, c *client, nav *nav
 	o.head = tview.NewTextView().SetDynamicColors(false).SetRegions(false).SetWrap(false)
 	o.head.SetTitle(strongTitle(" " + sub.word() + " "))
 	o.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(o.head, 1, 0, false)
-	if r, ok := sub.(*realmSubject); ok {
-		o.hold = newHoldView(func(name string) { nav.open(rex.View{Kind: rex.Service, ID: name, Realm: r.id}, tv) })
+	if sub.word() == rex.Realm {
+		// The view of a service of the root has no realm.
+		var id string
+		if r, ok := sub.(*realmSubject); ok {
+			id = r.id
+		}
+		o.hold = newHoldView(func(name string) { nav.open(rex.View{Kind: rex.Service, ID: name, Realm: id}, tv) })
 		o.hold.table.SetFocusFunc(func() { o.holdFocus(true) }).SetBlurFunc(func() { o.holdFocus(false) })
 		o.root.AddItem(o.hold.table, 0, 0, false)
 	}

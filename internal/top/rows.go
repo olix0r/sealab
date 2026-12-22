@@ -187,7 +187,7 @@ func realmRows(ctx context.Context, socket string, v rex.View, last int) (*Rows,
 		return nil, err
 	}
 	rd.last = last
-	var subj subject = hostSubject{}
+	var subj subject = rootSubject{}
 	if v.Kind == rex.Realm {
 		subj = &realmSubject{id: v.ID}
 	}

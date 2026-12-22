@@ -272,8 +272,8 @@ func TestViewRealmOpenOpensAPaneForTheIdAndTheHost(t *testing.T) {
 	want := [][]string{
 		openedView(h.root, "realm "+id, "view", "realm", id),
 		openedView(h.root, "realm "+id, "view", "realm", id),
-		openedView(h.root, "host", "view", "realm"),
-		openedView(h.root, "host", "view", "realm"),
+		openedView(h.root, "realm /", "view", "realm"),
+		openedView(h.root, "realm /", "view", "realm"),
 	}
 	if got := s.Calls(); !reflect.DeepEqual(got, want) {
 		t.Errorf("rex got\n%q\nwant\n%q", got, want)
@@ -406,7 +406,7 @@ func TestViewAndTopOpenNearAPane(t *testing.T) {
 	}{
 		{"task", h.root, []string{"view", "task", "--realm", "daftpunk", "lead"}, opened(h.root, "right", taskID)},
 		{"realm", h.root, []string{"view", "realm", "daftpunk"}, openedView(h.root, "realm "+realmID, "view", "realm", realmID)},
-		{"host", h.root, []string{"view", "realm"}, openedView(h.root, "host", "view", "realm")},
+		{"host", h.root, []string{"view", "realm"}, openedView(h.root, "realm /", "view", "realm")},
 		{"trace", traceSock, []string{"view", "trace", testTrace}, openedTrace(traceSock, "right", testTrace)},
 		{"top", h.root, []string{"top"}, openedView(h.root, "top", "top")},
 	} {

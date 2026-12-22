@@ -63,7 +63,7 @@ func Find(getenv func(string) (string, bool), program, socket string) (*Rex, err
 const (
 	Task  = "task"
 	Realm = "realm"
-	// Host is the view of the host: it has no ID.
+	// Host is the view of the root on the host, the realm "/": it has no ID.
 	Host = "host"
 	// Trace is the view of a trace: its ID is the trace's, and Span, when
 	// there is one, is the span that starts selected.
@@ -175,7 +175,7 @@ func (v View) check() error {
 func (v View) label() string {
 	switch v.Kind {
 	case Host:
-		return v.Kind
+		return Realm + " /"
 	case Top:
 		return strings.TrimSpace(v.Kind + " " + v.ID)
 	case Usage:

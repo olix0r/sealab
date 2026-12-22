@@ -124,6 +124,11 @@ func (r *realmShow) holds() []holdSection {
 		services = append(services, holdRow{s.Name, dashes(s.Name, s.Protocol, cmp.Or(s.Source, s.To)), s.Name})
 	}
 	for _, v := range r.Volumes {
+		if v.Name == "" {
+			// A volume that the host offers has its source alone.
+			volumes = append(volumes, holdRow{v.Source, dashes(v.Source), ""})
+			continue
+		}
 		volumes = append(volumes, holdRow{v.Name, dashes(v.Name, v.Path, v.Mode, v.Source), ""})
 	}
 	for _, i := range r.Images {
