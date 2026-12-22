@@ -324,7 +324,8 @@ func parentOf(name string) string {
 // whyNotFound says which part of a New or a Bind of the realm name was not
 // found: the realm above it, or a source that it does not hold. A realm
 // below another binds only what the realm above holds; any other binds what
-// the caller holds.
+// the caller holds. A source with a "/" is an inward name, which the realm
+// reads itself: err names its missing part.
 func (c *client) whyNotFound(err error, name string, bound map[string]string) error {
 	parent := parentOf(name)
 	var held []string
@@ -348,7 +349,7 @@ func (c *client) whyNotFound(err error, name string, bound map[string]string) er
 	}
 	var missing []string
 	for _, n := range sortedKeys(bound) {
-		if !slices.Contains(held, bound[n]) {
+		if !strings.Contains(bound[n], "/") && !slices.Contains(held, bound[n]) {
 			missing = append(missing, bound[n])
 		}
 	}

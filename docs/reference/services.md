@@ -106,7 +106,7 @@ A record that names it, which no Linker writes, is held at a restore.
 
 ### A name that the root binds
 
-A daemon in a realm directly below the root can serve a name of the host in place of a program in the directory:
+A daemon in a realm at any depth below the root can serve a name of the host in place of a program in the directory:
 
 ```
 bin/sealab realm bind --bind bsky.read=atrt/read
@@ -118,7 +118,7 @@ bin/sealab realm new daftpunk --bind bsky.read
 The root lends `bsky.read` as it lends a service of the directory, and `service list`, `describe` and `call` on the host take it as any other name.
 The Linker keeps these names in `root-realm.json` in its state directory, and they stay after a restart.
 To bind a name at the root is to trust its server as a service of the host: the Linker puts the facts that it states, such as a count of tokens, on the span of the call.
-Whoever can make a daemon in that realm can serve the name in its place, so give the realm no `sealab.task` that it does not need.
+Whoever can make a daemon in that realm can serve the name in its place, and a task in a realm above it on the path can make one when it holds `sealab.realm` and `sealab.task`, so give no realm of the path a `sealab.realm` or a `sealab.task` that it does not need.
 
 To move a service into a realm, stop its program, remove its directory, and bind its name at the root: while the directory holds the name, the bind is refused with `already_exists`.
 Each realm that holds the name reaches the server at its next call, with no change of the realm and no restart of its tasks.
