@@ -240,6 +240,7 @@ func newHoldView(service func(string)) *holdView {
 	h.table.SetBorder(true).SetTitle(strongTitle(" holds "))
 	h.table.fit = func(int) { h.fill() }
 	h.table.click = func(row int) { h.pick(row) }
+	h.table.step = h.step
 	// The second of two quick clicks on two lines selects its line and opens
 	// nothing.
 	h.table.double = func(row int) {
@@ -387,6 +388,12 @@ func (h *holdView) selectAt(i int) {
 	h.fill()
 }
 
+// step moves the selection by places of order: down when by is positive, and
+// up when it is negative.
+func (h *holdView) step(by int) {
+	h.selectAt(slices.Index(h.order(), h.sel) + by)
+}
+
 // unfold opens the section of the selection, and folds the one that was
 // open. A member has nothing to unfold.
 func (h *holdView) unfold() {
@@ -413,12 +420,11 @@ func (h *holdView) key(ev *tcell.EventKey) bool {
 		// takes its keys all the same, so the tree does not get them.
 		return ev.Key() != tcell.KeyRune && ev.Key() != tcell.KeyEscape && ev.Key() != tcell.KeyCtrlC
 	}
-	i := slices.Index(h.order(), h.sel)
 	switch ev.Key() {
 	case tcell.KeyDown:
-		h.selectAt(i + 1)
+		h.step(1)
 	case tcell.KeyUp:
-		h.selectAt(i - 1)
+		h.step(-1)
 	case tcell.KeyHome:
 		h.selectAt(0)
 	case tcell.KeyEnd:

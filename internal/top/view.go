@@ -977,6 +977,10 @@ type fitTable struct {
 	// table, whose selection a click below the last line moves. With it, a
 	// click and a double click outside the inner rectangle have the row -1.
 	click func(row int)
+	// step, when it is not nil, takes a step of the wheel in the place of
+	// wheel. The caller then owns the selection, and the lines follow it at
+	// each draw, also in a table with no focus.
+	step func(by int)
 	// mark is the mark in the corner of the box.
 	mark *logo
 	// fixed is the count of the first rows that do not scroll.
@@ -1027,12 +1031,17 @@ func (t *fitTable) rowAt(x, y int) int {
 	return row
 }
 
-// wheel moves the lines and the selection by one step, so the selection keeps
+// wheel takes a step of the wheel: step has it, when there is one. Else it
+// moves the lines and the selection by one step, so the selection keeps
 // its place on the screen, and goes on to the first and the last line when the
 // lines can move no more. The table alone would move the lines and leave the
 // selection: the next fill selects that line again, and the lines jump back
 // to it.
 func (t *fitTable) wheel(by int) {
+	if t.step != nil {
+		t.step(by)
+		return
+	}
 	off, offCol := t.GetOffset()
 	row, col := t.GetSelection()
 	if row < t.fixed && by > 0 {
@@ -1052,6 +1061,14 @@ func (t *fitTable) Draw(screen tcell.Screen) {
 	if _, _, w, _ := t.GetInnerRect(); t.fit != nil && w != t.width {
 		t.width = w
 		t.fit(w)
+	}
+	if _, _, _, h := t.GetInnerRect(); t.step != nil && h > 0 {
+		// The table follows its selection only while it is selectable. A table
+		// whose lines did not fill it, as before the first read, shows its
+		// last lines from then on. SetOffset ends that.
+		row, _ := t.GetSelection()
+		off, _ := t.GetOffset()
+		t.SetOffset(min(max(off, row-h+1), row), 0)
 	}
 	t.Table.Draw(screen)
 	if t.mark != nil {

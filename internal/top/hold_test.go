@@ -44,6 +44,14 @@ func holdScreen(t *testing.T, show func(string) (int, string), width, height int
 	return sim
 }
 
+// readOnce makes each view that the test starts read once: a later read fills
+// the lines again, and would hide what a key or the mouse left wrong.
+func readOnce(t *testing.T) {
+	old := pollEvery
+	pollEvery = 10 * waitMost
+	t.Cleanup(func() { pollEvery = old })
+}
+
 // isSelected says that the first cell of the first row that holds x is
 // reversed.
 func isSelected(sim tcell.SimulationScreen, x string) bool {
@@ -271,11 +279,7 @@ func TestCtrlCEndsTheViewFromWhatTheRealmHolds(t *testing.T) {
 // part the focus: the next key acts on that line. A click below the last line
 // selects nothing.
 func TestAClickSelectsALineOfWhatTheRealmHolds(t *testing.T) {
-	// A read fills the part again, and would put a selection that moved back
-	// in its place: the view reads once.
-	old := pollEvery
-	pollEvery = 10 * waitMost
-	t.Cleanup(func() { pollEvery = old })
+	readOnce(t)
 	for _, height := range []int{14, 30} {
 		t.Run(fmt.Sprintf("%d rows", height), func(t *testing.T) {
 			t.Parallel()
@@ -311,6 +315,7 @@ func TestAClickSelectsALineOfWhatTheRealmHolds(t *testing.T) {
 // A click on the border of the part selects nothing, also where the part has
 // more lines than its rows, and neither does a double click there.
 func TestAClickOnTheBorderOfWhatTheRealmHoldsSelectsNothing(t *testing.T) {
+	readOnce(t)
 	for _, c := range []struct {
 		height int
 		open   bool
@@ -393,6 +398,89 @@ func TestAPaneOfFewRowsScrollsTheSections(t *testing.T) {
 	presses(sim, tcell.KeyDown, 6)
 	wait(t, sim, "  foxtrot")
 	selected(t, sim, "foxtrot")
+}
+
+// A pane of few rows opens on the first lines, with the selected one.
+func TestAPaneOfFewRowsOpensWithItsSelectionInSight(t *testing.T) {
+	readOnce(t)
+	sim := holdScreen(t, holdRealm, 100, 8)
+	wait(t, sim, "networks  1")
+	selected(t, sim, "services  6")
+}
+
+// A step of the wheel selects the next line, as Down does, and a click or a
+// double click then acts on the line under the pointer.
+func TestAClickAfterTheWheelActsOnTheLineUnderThePointer(t *testing.T) {
+	readOnce(t)
+	for _, double := range []bool{false, true} {
+		t.Run(fmt.Sprintf("double %v", double), func(t *testing.T) {
+			t.Parallel()
+			sim := holdScreen(t, holdRealm, 100, 8)
+			y := rowOf(t, sim, "networks  1")
+			wheel(sim, tcell.WheelDown, y, 6)
+			selected(t, sim, "daemons   1")
+			wheel(sim, tcell.WheelUp, y, 1)
+			selected(t, sim, "variables 2")
+			if double {
+				doubleClickWith(t, sim, "devices   1", tcell.ModNone)
+				wait(t, sim, "  gpu  nvidia.com/gpu=0")
+			} else {
+				clickOn(t, sim, "devices   1")
+			}
+			selected(t, sim, "devices   1")
+		})
+	}
+}
+
+// While the traces have the focus, the wheel over what the realm holds keeps
+// the selection in sight, so that the press of a click or of a double click,
+// which gives the part the focus, moves no line.
+func TestAClickAfterTheWheelOverThePartWithNoFocusActsOnTheLineUnderThePointer(t *testing.T) {
+	readOnce(t)
+	show := func(id string) (int, string) {
+		status, body := manyServices(id)
+		return status, strings.TrimSuffix(body, "}") + `,"images":[{"image":"base","source":"host"}]}`
+	}
+	for _, double := range []bool{false, true} {
+		t.Run(fmt.Sprintf("double %v", double), func(t *testing.T) {
+			t.Parallel()
+			sim := holdScreen(t, show, 100, 24)
+			wait(t, sim, "services  40")
+			key(sim, tcell.KeyTab, 0)
+			key(sim, tcell.KeyRight, 0)
+			y := rowOf(t, sim, "  svc-00  p  host")
+			screenLacks(t, sim, "daemons    0")
+			key(sim, tcell.KeyTab, 0)
+			waitFor(t, "no selection in the part", func() bool { return !isSelected(sim, "services  40") })
+			// More steps than the part has lines.
+			wheel(sim, tcell.WheelDown, y, 60)
+			wait(t, sim, "daemons    0")
+			// The screen shows no selection to wait for.
+			time.Sleep(200 * time.Millisecond)
+			if double {
+				doubleClickWith(t, sim, "images     1", tcell.ModNone)
+				wait(t, sim, "  base  host")
+			} else {
+				clickOn(t, sim, "images     1")
+			}
+			selected(t, sim, "images     1")
+		})
+	}
+}
+
+// The traces of a small pane hide what the realm holds, and Esc gives it back
+// with its lines where they were.
+func TestTheLinesStayWhereTheyWereBehindTheTraces(t *testing.T) {
+	readOnce(t)
+	sim := holdScreen(t, holdRealm, 100, 8)
+	wait(t, sim, "networks  1")
+	presses(sim, tcell.KeyDown, 4)
+	selected(t, sim, "devices   1")
+	before := text(sim)
+	rune_(sim, 't')
+	waitFor(t, "the traces", func() bool { return strings.Contains(lastRow(sim), "Esc Back") })
+	key(sim, tcell.KeyEscape, 0)
+	waitFor(t, "the lines as they were", func() bool { return slices.Equal(text(sim), before) })
 }
 
 // A key before the first answer of Show finds no section to act on.

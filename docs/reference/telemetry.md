@@ -558,6 +558,7 @@ On another line, on a line that has no spans, on a task with no `trace_id`, and 
 In each of those views, `o` or `t` on a span opens the view of its trace (see "The view of a trace").
 Tab does nothing.
 In each list a step of the wheel moves the lines and the selection by one line, so the selection stays in sight and a read does not bring the list back to it.
+In the part `holds` of a view of a realm a step moves the selection by one line, as Up and Down do, and the lines move only to keep it in sight.
 In the text of a span the wheel scrolls the text.
 Each view asks the terminal for clicks, the wheel and drags, and never for the movements of the mouse.
 A terminal can send Escape as one byte, the screen's library waits 50 ms for what follows it, and a movement in that time takes the Escape with it.
@@ -706,7 +707,7 @@ An open section takes at most half of the pane's rows with its own line, and scr
 A service's line has its name, protocol and source, or the name that it leads to; a volume's has its name, path, mode and source; an image's, a network's and a device's its word and source; a daemon's its name, state, schedule and the names that it serves; a variable's its name alone, as its value can be a token.
 Enter on the line of a service opens the view of that service ("The view of a service"), and a modifier chooses the place of its pane, as in the tree of `sealab top`.
 A small pane, below 24 rows, opens on this part, with the selection in it: the part fills the pane between the line of the realm and the line of status.
-A pane with fewer rows than the sections scrolls them to the selection.
+A pane with fewer rows than the part has lines scrolls them to the selection, in a small pane and in a large one.
 The line of status there has the keys of the part, `t Traces` among them, and the count of the traces.
 `t` and Tab show the traces in the place of this part, and Esc and Tab give the part back as it was; the line of status of the traces says `Esc Back`.
 While the traces do not show, no key acts on a trace, and Esc leaves a view that another view opened and does nothing in one that nothing opened.

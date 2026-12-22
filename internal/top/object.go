@@ -526,7 +526,9 @@ func (o *objView) layout(height int) {
 		o.hold.size(height)
 		switch {
 		case !o.small:
-			o.root.ResizeItem(o.hold.table, o.hold.height(), 0)
+			// A part that is taller than the pane scrolls: the flex would draw
+			// its last lines below the screen.
+			o.root.ResizeItem(o.hold.table, min(o.hold.height(), height-rows-1), 0)
 			o.root.ResizeItem(o.tv.tree, 0, 1)
 		case o.traces:
 			o.root.ResizeItem(o.hold.table, 0, 0)
