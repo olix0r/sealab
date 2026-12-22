@@ -23,9 +23,9 @@ func netHost() *host {
 func TestTheTreeNamesTheNetworkOfALine(t *testing.T) {
 	sim, _ := topScreen(t, serveHost(t, netHost()), 140)
 	for name, want := range map[string][]string{
-		"tttt0001   on":  {"run", "-", "task", "inet"},
-		"tttt0002   off": {"run", "-", "task", "-"},
-		"dddd0001   bot": {"stop", "-", "daemon", "inet"},
+		"tttt0001   on":   {"run", "-", "inet"},
+		"tttt0002   off":  {"run", "-", "-"},
+		"dddd0001   &bot": {"stop", "-", "inet"},
 	} {
 		wantCells(t, sim, name, want...)
 	}
@@ -41,23 +41,23 @@ func TestALineThatRunsNoImageHasABlankNetworkAndImage(t *testing.T) {
 		}
 	}
 	sim, _ := topScreen(t, serveHost(t, netHost()), 140)
-	for _, name := range []string{"rrrr0001 team", "rrrr0002 calm", rootRow} {
+	for _, name := range []string{"rrrr0001 team/", "rrrr0002 calm/", rootRow} {
 		glyph := ""
 		if strings.Contains(name, "team") {
 			glyph = "⇄"
 		}
 		line := wait(t, sim, name)
 		_, rest, _ := strings.Cut(line, name)
-		if got := strings.Fields(rest); len(got) < 3 || got[0] != "-" || got[1] != "realm" || strings.Contains(rest, "inet") {
+		if got := strings.Fields(rest); len(got) < 2 || got[0] != "-" || strings.Contains(rest, "inet") {
 			t.Errorf("the line of %s is %q", name, line)
 		}
-		head := wait(t, sim, "IMAGE", "KIND", "NET")
+		head := wait(t, sim, "IMAGE", "NET")
 		under := func(from, to string) string {
 			cells := func(name string) int { return len([]rune(head[:strings.Index(head, name)])) }
 			return strings.TrimSpace(string([]rune(line)[cells(from):cells(to)]))
 		}
-		if image, kind := under("IMAGE", "KIND"), under("KIND", "NET"); image != "" || kind != "realm" {
-			t.Errorf("the line of %s has %q under IMAGE and %q under KIND", name, image, kind)
+		if image := under("IMAGE", "NET"); image != "" {
+			t.Errorf("the line of %s has %q under IMAGE", name, image)
 		}
 		if net := under("NET", "DEV"); !strings.HasPrefix(net, glyph) || strings.Contains(net, "⇄") != (glyph != "") {
 			t.Errorf("the line of %s has %q under NET, want %q", name, net, glyph)
@@ -66,7 +66,7 @@ func TestALineThatRunsNoImageHasABlankNetworkAndImage(t *testing.T) {
 }
 
 // wantCells waits until the line of name has the cells want right after its
-// name: the state, the image, the kind and the network.
+// name: the state, the image and the network.
 func wantCells(t *testing.T, sim tcell.SimulationScreen, name string, want ...string) {
 	t.Helper()
 	waitFor(t, name+" with the cells "+strings.Join(want, " "), func() bool {
@@ -85,16 +85,16 @@ func TestTheColumnOfTheNetworkIsBounded(t *testing.T) {
 	h := netHost()
 	h.tasks = `{"tasks":[{"id":"tttt0001","realm":"team","label":"on","state":"running","network":"abcdefghijklmnop"},{"id":"tttt0002","realm":"team","label":"off","state":"running"}]}`
 	sim, _ := topScreen(t, serveHost(t, h), 140)
-	wantCells(t, sim, "tttt0001   on", "run", "-", "task", "abcdefghijk…")
+	wantCells(t, sim, "tttt0001   on", "run", "-", "abcdefghijk…")
 }
 
 // The key i names the networks of a realm, and the network of a task and of a
 // daemon after its state.
 func TestTheDetailNamesTheNetwork(t *testing.T) {
 	for line, want := range map[string]string{
-		"rrrr0001 team":  "networks db, inet",
-		"tttt0001   on":  "running, network inet",
-		"dddd0001   bot": "stopped, network inet",
+		"rrrr0001 team":   "networks db, inet",
+		"tttt0001   on":   "running, network inet",
+		"dddd0001   &bot": "stopped, network inet",
 	} {
 		sim, _ := topScreen(t, serveHost(t, netHost()), 140)
 		wait(t, sim, line)

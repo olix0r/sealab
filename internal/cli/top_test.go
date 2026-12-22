@@ -12,7 +12,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -83,7 +82,7 @@ func TestTopTakesOneRealmAndHasAHelp(t *testing.T) {
 	if !strings.Contains(topViewHelp, "The colors are those of the terminal's theme; NO_COLOR turns them off.\n") {
 		t.Errorf("the help of top does not say where its colors come from:\n%s", topViewHelp)
 	}
-	for _, want := range []string{"KIND is realm, task, daemon, or cron", "run, stop, exit, fail, lost", "\n  i  "} {
+	for _, want := range []string{"run, stop, exit, fail, lost", "\n  i  "} {
 		if !strings.Contains(topViewHelp, want) {
 			t.Errorf("the help of top lacks %q:\n%s", want, topViewHelp)
 		}
@@ -320,17 +319,29 @@ func TestTopInATaskShowsTheTaskItself(t *testing.T) {
 	waitScreen(t, sim, id, "this task", "3")
 	waitScreen(t, sim, "inner")
 	for _, l := range screenLines(sim) {
-		// The lists do not say the network of this task, and the cell of NET
-		// says nothing of it: the processor follows the kind.
-		if _, rest, ok := strings.Cut(l, "this task"); ok && !regexp.MustCompile(`^\s+-\s+task\s{4,}`).MatchString(rest) {
-			t.Errorf("the line of this task is %q, want an empty NET", l)
+		// The lists do not say the image, the network and the devices of this
+		// task. One "-" is the state, and the next field is the processor or the
+		// "-" of a processor with no figure, further right than the cell of NET.
+		if _, rest, ok := strings.Cut(l, "this task"); ok {
+			head := ""
+			for _, h := range screenLines(sim) {
+				if strings.Contains(h, "STATE") && strings.Contains(h, "NET") {
+					head = h
+				}
+			}
+			at := len([]rune(l[:len(l)-len(rest)]))
+			from, to := len([]rune(head[:strings.Index(head, "IMAGE")])), len([]rune(head[:strings.Index(head, "CPU")]))
+			// CPU stands at the right of its cell, which is wider than the word.
+			if cells := []rune(l); from <= at || strings.TrimSpace(string(cells[from:to-2])) != "" {
+				t.Errorf("the line of this task is %q, want an empty IMAGE, NET and DEV", l)
+			}
 		}
 	}
 	for _, l := range screenLines(sim) {
 		left := strings.Split(l, "║")
 		if len(left) > 1 && strings.Contains(left[1], "inner") {
 			// The first field is the id of the realm.
-			if got := strings.TrimSuffix(strings.Join(strings.Fields(left[1])[1:], " "), " ⢸"); got != "inner - realm - - - - - - -" {
+			if got := strings.TrimSuffix(strings.Join(strings.Fields(left[1])[1:], " "), " ⢸"); got != "inner/ - - - - - - - -" {
 				t.Errorf("the line of a realm in a task is %q, want no figure", got)
 			}
 		}

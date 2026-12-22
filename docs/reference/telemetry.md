@@ -462,15 +462,15 @@ A read that fails at the store has one line, `usage`, `trace` or `follow`, with 
 ## The view of a host
 
 `sealab top` fills the terminal with a view of the socket, until `q` or Ctrl-C.
-The view is the tree of realms and tasks, with the id, the name, the state, the image, the kind, the network, the devices, the processor, the processor time, the memory, the model calls, the tokens and the model of each line, read each 2 seconds.
+The view is the tree of realms and tasks, with the id, the name, the state, the image, the network, the devices, the processor, the processor time, the memory, the model calls, the tokens and the model of each line, read each 2 seconds.
 ID is the first column, of 8 cells for the id that the Linker makes: the id of a line of a realm, of a task or of a daemon, and empty for `/` and `removed`.
 The column widens for a longer id, and shows it whole.
-NAME holds the indentation of the tree and the name alone: the name of a realm, the label of a task, the name of a daemon.
+NAME holds the indentation of the tree and the name alone: the name of a realm and `/`, the label of a task, or `&` and the name of a daemon.
 A task with no label has an empty NAME.
-A pane too narrow for every column drops DEV first, then KIND, NET, IMAGE, ID and MODEL, and NAME stays.
+A pane too narrow for every column drops DEV first, then NET, IMAGE, ID and MODEL, and NAME stays.
 `/` filters the tree by a part of an id, a name, a label or a state, or by the word `daemon`, or `cron` for one with a schedule; a daemon whose task runs is found also by the id of that task.
+A text with a mark finds a name as the tree writes it, as `svc/`, `&bot` or `jev&`.
 The state is at most 6 cells: `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), red after a run that failed, or `never` with no next time; a daemon whose task runs shows `run`.
-KIND is `realm`, `task`, `daemon`, or `cron` for a daemon with a schedule, and `-` for `removed` and, at a task's socket, for `/`.
 NET is the word of the network of a task or a daemon, as `inet`, in at most 12 cells, and `-` says that there is none.
 DEV has the words of the devices of a task or a daemon, as `gpu`, in the same way.
 IMAGE is the word of the image of a task or a daemon, as its realm calls it, such as `claude`, in at most 16 cells.
@@ -526,9 +526,10 @@ The calls of a realm and of `/` still hold the calls of the tasks that it leaves
 Left folds the line of a realm, and the line of a task that has lines below it, and Right unfolds it.
 On a folded line, and on one with nothing to fold, Left selects the line above it in the tree; Right on an unfolded line does nothing.
 `/`, `removed` and the task's own line at a task's socket do not fold.
-A realm that holds one line, of a daemon or of a task that has not ended, shares that line: the line of the realm has the state, the image, the kind, the network and the devices of the daemon or task.
+A realm that holds one line, of a daemon or of a task that has not ended, shares that line: the line of the realm has the state, the image, the network and the devices of the daemon or task.
 Its id, its numbers and its color are those of the realm.
-Its name is that of the realm, and also the label of the daemon or task when that is another, as `lab: lead`.
+Its name is `REALM#LABEL` with a task, as `lab#lead`, and `REALM&NAME` with a daemon, as `bot&simhorse`.
+It is `REALM#` or `REALM&` alone when the label or the name is empty or repeats that of the realm.
 On it, Enter, `o` and `u` open the view and the usage of the realm, `t` and `p` open the trace and the output of the task, and `i` says the state of the daemon or task.
 Right splits it into its two lines, and Left on the realm joins them again.
 The two lines also stand apart while the daemon or task is selected, while `e` shows the tasks that ended, and while a filter holds.

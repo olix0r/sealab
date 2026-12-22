@@ -18,9 +18,9 @@ func deviceHost() *host {
 // The key i names the devices after the network.
 func TestTheDetailNamesTheDevices(t *testing.T) {
 	for line, want := range map[string]string{
-		"rrrr0001 team":  "networks db, inet; devices gpu",
-		"tttt0002   off": "running, devices gpu, npu",
-		"dddd0001   bot": "stopped, network inet, devices gpu",
+		"rrrr0001 team":   "networks db, inet; devices gpu",
+		"tttt0002   off":  "running, devices gpu, npu",
+		"dddd0001   &bot": "stopped, network inet, devices gpu",
 	} {
 		sim, _ := topScreen(t, serveHost(t, deviceHost()), 140)
 		wait(t, sim, line)
@@ -51,10 +51,10 @@ func TestTheViewOfATaskNamesItsDevices(t *testing.T) {
 func TestTheTreeNamesTheDevicesOfALine(t *testing.T) {
 	sim, _ := topScreen(t, serveHost(t, deviceHost()), 160)
 	for name, want := range map[string][]string{
-		"tttt0001   on":  {"run", "-", "task", "inet", "-"},
-		"tttt0002   off": {"run", "-", "task", "-", "gpu,npu"},
-		"dddd0001   bot": {"stop", "-", "daemon", "inet", "gpu"},
-		"rrrr0001 team":  {"-", "realm", "⇄", "▣"},
+		"tttt0001   on":   {"run", "-", "inet", "-"},
+		"tttt0002   off":  {"run", "-", "-", "gpu,npu"},
+		"dddd0001   &bot": {"stop", "-", "inet", "gpu"},
+		"rrrr0001 team/":  {"-", "⇄", "▣"},
 	} {
 		wantCells(t, sim, name, want...)
 	}

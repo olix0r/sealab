@@ -70,7 +70,7 @@ func TestAtEightyColumnsATaskThreeRealmsDeepShowsItsSpans(t *testing.T) {
 // A narrow tree keeps its columns in the order of treeStays, each whole,
 // up to the first that does not fit.
 func TestANarrowTreeKeepsItsColumnsInOrder(t *testing.T) {
-	rows := [][]string{treeHead[:], {"t5n1b8wq", "deep", "running", "claude", "daemon", "inet", "gpu", "12%", "0:00:01", "6.2 MiB", "5", "82.8k", "244", "big"}}
+	rows := [][]string{treeHead[:], {"t5n1b8wq", "deep", "running", "claude", "inet", "gpu", "12%", "0:00:01", "6.2 MiB", "5", "82.8k", "244", "big"}}
 	// The widths of the columns, in the order that they stay.
 	least := 8 + 1 + 7 + 1 + 7
 	calls := least + 1 + 3 + 1 + 7 + 1 + 5
@@ -78,15 +78,13 @@ func TestANarrowTreeKeepsItsColumnsInOrder(t *testing.T) {
 	id := model + 1 + 8
 	image := id + 1 + 6
 	net := image + 1 + 4
-	kind := net + 1 + 6
-	dev := kind + 1 + 3
+	dev := net + 1 + 3
 	for _, c := range []struct {
 		width int
 		want  string
 	}{
-		{dev, "ID NAME STATE IMAGE KIND NET DEV CPU TIME MEM CALLS IN OUT MODEL"},
-		{dev - 1, "ID NAME STATE IMAGE KIND NET CPU TIME MEM CALLS IN OUT MODEL"},
-		{kind - 1, "ID NAME STATE IMAGE NET CPU TIME MEM CALLS IN OUT MODEL"},
+		{dev, "ID NAME STATE IMAGE NET DEV CPU TIME MEM CALLS IN OUT MODEL"},
+		{dev - 1, "ID NAME STATE IMAGE NET CPU TIME MEM CALLS IN OUT MODEL"},
 		{net - 1, "ID NAME STATE IMAGE CPU TIME MEM CALLS IN OUT MODEL"},
 		{image - 1, "ID NAME STATE CPU TIME MEM CALLS IN OUT MODEL"},
 		{id - 1, "NAME STATE CPU TIME MEM CALLS IN OUT MODEL"},

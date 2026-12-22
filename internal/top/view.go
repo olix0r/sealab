@@ -420,7 +420,7 @@ func (v *view) fillTree() {
 		if n := v.hiddenBy[l.key]; n > 0 {
 			more = " +" + strconv.Itoa(n)
 		}
-		cells := []string{id, cell(name, maxTreeName-len(more)) + more, cell(dash(cmp.Or(l.stateText, l.state)), maxTreeState), cell(l.imageOf(), maxImage), l.kindOf(), cell(l.networkOf(), maxNetwork), cell(l.devicesOf(), maxDevices), "-", "-", "-", "-", "-", "-", "-"}
+		cells := []string{id, cell(name, maxTreeName-len(more)) + more, cell(dash(cmp.Or(l.stateText, l.state)), maxTreeState), cell(l.imageOf(), maxImage), cell(l.networkOf(), maxNetwork), cell(l.devicesOf(), maxDevices), "-", "-", "-", "-", "-", "-", "-"}
 		if l.use.hasCPU {
 			cells[colCPU] = fmt.Sprintf("%.0f%%", l.use.cpu*100)
 		}
@@ -525,21 +525,31 @@ func lineAt(row, n int) int {
 	return row - 2
 }
 
-// filtered returns the lines whose id, name, label, state, kind word or running task holds text, with
-// the lines above each of them, and the lines of the removed paths and of
-// the total. An empty text keeps every line.
+// filtered returns the lines whose id, name, label, state, kind word or running
+// task holds text, with the lines above each of them, and the lines of the
+// removed paths and of the total. An empty text keeps every line. A text with a
+// mark is also looked for in the name as the tree writes it, and in the name
+// that a task or a daemon has when it shares the line of its realm: no line is
+// shared while a filter holds.
 func filtered(all []line, text string) []line {
 	if text == "" {
 		return all
 	}
 	text = strings.ToLower(text)
+	marked := strings.ContainsAny(text, "/#&")
 	keep := make([]bool, len(all))
 	var above []int
 	for i, l := range all {
 		for len(above) > 0 && all[above[len(above)-1]].depth >= l.depth {
 			above = above[:len(above)-1]
 		}
-		if l.kind == removedLine || l.kind == totalLine || l.kind == topLine || strings.Contains(strings.ToLower(l.id+" "+l.name+" "+l.label+" "+l.state+" "+l.kindWord()+" "+l.task), text) {
+		var realm *line
+		for _, a := range above {
+			if all[a].kind == realmLine {
+				realm = &all[a]
+			}
+		}
+		if l.kind == removedLine || l.kind == totalLine || l.kind == topLine || strings.Contains(strings.ToLower(l.id+" "+l.name+" "+l.label+" "+l.state+" "+l.kindWord()+" "+l.task), text) || marked && strings.Contains(strings.ToLower(l.markedNames(realm)), text) {
 			keep[i] = true
 			for _, a := range above {
 				keep[a] = true
@@ -556,6 +566,19 @@ func filtered(all []line, text string) []line {
 		}
 	}
 	return out
+}
+
+// markedNames is the name of the line as the tree writes it, and for a task or a
+// daemon in realm also the name of the line that the two can share.
+func (l line) markedNames(realm *line) string {
+	_, name := l.idName()
+	if realm != nil && (l.kind == taskLine || l.kind == daemonLine) {
+		shared := *realm
+		shared.one = &l
+		_, both := shared.idName()
+		name += " " + both
+	}
+	return name
 }
 
 // stateRole returns the role of the state of the line: the role of the state
@@ -635,7 +658,7 @@ func scopedTo(all []line, id string) ([]line, bool) {
 
 // joined returns the lines with one line for each realm that holds one line, of
 // a daemon or of a task that has not ended: the line of the realm, with the
-// state, the image, the kind, the network and the devices of the other. A realm
+// state, the image, the network and the devices of the other. A realm
 // in split keeps both, and so does one whose other line has the key selected: the view
 // never moves the selection to another line while the selected one can show.
 func joined(all []line, split map[string]bool, selected string) []line {
@@ -830,10 +853,10 @@ const (
 // treeHead names the tree's columns, and treeStays is the order in which
 // they stay on a narrow pane: the name, the state, the memory, the processor
 // and the time, then the calls, the tokens out and in, the model, the id, the
-// image, the network, the kind and the devices.
+// image, the network and the devices.
 var (
-	treeHead  = [14]string{"ID", "NAME", "STATE", "IMAGE", "KIND", "NET", "DEV", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL"}
-	treeStays = []int{colName, colState, colMem, colCPU, colTime, colCalls, colOut, colIn, colModel, colID, colImage, colNet, colKind, colDev}
+	treeHead  = [13]string{"ID", "NAME", "STATE", "IMAGE", "NET", "DEV", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL"}
+	treeStays = []int{colName, colState, colMem, colCPU, colTime, colCalls, colOut, colIn, colModel, colID, colImage, colNet, colDev}
 )
 
 // The columns of the tree, in the order that they show.
@@ -842,7 +865,6 @@ const (
 	colName
 	colState
 	colImage
-	colKind
 	colNet
 	colDev
 	colCPU
@@ -855,19 +877,30 @@ const (
 )
 
 // idName returns the id of the line for the column ID, and its name for the
-// column NAME: the name of a realm, the label of a task or of a daemon, which
-// is empty for a task with no label. A line with no id, as the line /, has none. The
-// line of a realm and its one daemon or task has the id of the realm and both
-// names, or one when they are the same.
+// column NAME. The name of a realm ends in "/", that of a daemon starts with "&",
+// and that of a task is its label, which can be empty. A realm that shares its
+// line has the name REALM#LABEL with a task and REALM&NAME with a daemon, and
+// only the mark after REALM when the other name is empty or repeats that of the
+// realm. A name and a label hold none of the three marks. A line with no id, as
+// the line /, has an empty one.
 func (l line) idName() (id, name string) {
 	if l.one != nil {
-		if _, one := l.one.idName(); one != "" && one != l.name {
-			return l.id, l.name + ": " + one
+		one, mark := l.one.label, "#"
+		if l.one.kind == daemonLine {
+			mark = "&"
 		}
+		if one == l.name[strings.LastIndex(l.name, "/")+1:] {
+			one = ""
+		}
+		return l.id, l.name + mark + one
 	}
 	switch l.kind {
-	case taskLine, daemonLine:
+	case taskLine:
 		return l.name, l.label
+	case daemonLine:
+		return l.name, "&" + l.label
+	case realmLine, topLine:
+		return l.id, l.name + "/"
 	}
 	return l.id, l.name
 }
@@ -1016,25 +1049,6 @@ func dash(s string) string {
 		return "-"
 	}
 	return s
-}
-
-// kindOf is the text of the column KIND: what the line is, and for a realm that
-// shares its line with its one daemon or task what that is. It is "-" for the
-// calls of what is removed, and for the sum at a task's socket.
-func (l line) kindOf() string {
-	switch {
-	case l.one != nil:
-		return l.one.kindOf()
-	case l.kind == daemonLine && l.cron:
-		return "cron"
-	case l.kind == daemonLine:
-		return "daemon"
-	case l.kind == taskLine:
-		return "task"
-	case l.kind == realmLine, l.kind == topLine, l.kind == totalLine && l.path != "":
-		return "realm"
-	}
-	return "-"
 }
 
 // networkOf is the text of the column NET: "-" for a task or a daemon with no

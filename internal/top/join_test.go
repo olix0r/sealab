@@ -37,7 +37,7 @@ func lineKeys(lines []line) string {
 }
 
 // A realm with one line below it, of a daemon or a task, is one line: the
-// realm's, with the state, the image, the kind and the network of the other.
+// realm's, with the state, the image and the network of the other.
 // Its numbers stay those of the realm. A realm with two tasks is as it was.
 func TestARealmWithOneTaskIsOneLine(t *testing.T) {
 	out := joined(joinLines(), nil, "")
@@ -45,20 +45,31 @@ func TestARealmWithOneTaskIsOneLine(t *testing.T) {
 		t.Fatalf("the lines are %s, want %s", got, want)
 	}
 	jev, lab := out[0], out[1]
-	if jev.stateText != "run" || jev.imageOf() != "jev" || jev.kindOf() != "daemon" || jev.networkOf() != "open" || jev.devicesOf() != "gpu" || jev.sums.calls != 9 {
-		t.Errorf("the line of jev has state %q, image %q, kind %q, network %q and %d calls", jev.stateText, jev.imageOf(), jev.kindOf(), jev.networkOf(), jev.sums.calls)
+	if jev.stateText != "run" || jev.imageOf() != "jev" || jev.networkOf() != "open" || jev.devicesOf() != "gpu" || jev.sums.calls != 9 {
+		t.Errorf("the line of jev has state %q, image %q, network %q and %d calls", jev.stateText, jev.imageOf(), jev.networkOf(), jev.sums.calls)
 	}
-	// The name of the daemon is that of the realm, and stands once.
-	if id, name := jev.idName(); id != "rrrr0001" || name != "jev" {
+	// The daemon has the name of its realm, which stands once.
+	if id, name := jev.idName(); id != "rrrr0001" || name != "jev&" {
 		t.Errorf("the line of jev is %q %q", id, name)
 	}
-	if _, name := lab.idName(); name != "lab: lead" {
+	if _, name := lab.idName(); name != "lab#lead" {
 		t.Errorf("the line of lab has the name %q, want both names", name)
 	}
-	for _, l := range []line{out[2], {kind: topLine}, {kind: totalLine, path: "/"}} {
-		if got := l.kindOf(); got != "realm" {
-			t.Errorf("the kind of %+v is %q", l, got)
+
+	if _, name := (line{kind: realmLine, name: "lab", one: &line{kind: taskLine, name: "tttt0002"}}).idName(); name != "lab#" {
+		t.Errorf("a realm whose task has no label has the name %q", name)
+	}
+	// The line of a realm has its whole name when the lists lack the realm above.
+	if _, name := (line{kind: realmLine, name: "x/jev", one: &line{kind: daemonLine, name: "dddd0001", label: "jev"}}).idName(); name != "x/jev&" {
+		t.Errorf("the line has the name %q, want the label once", name)
+	}
+	for _, l := range []line{out[2], {kind: topLine, name: "team"}} {
+		if _, name := l.idName(); name != "team/" {
+			t.Errorf("a realm that shares no line has the name %q", name)
 		}
+	}
+	if _, name := (line{kind: realmLine, name: "bot", one: &line{kind: daemonLine, label: "simhorse"}}).idName(); name != "bot&simhorse" {
+		t.Errorf("a realm with a daemon of another name has the name %q", name)
 	}
 	if got := out[2].one; got != nil {
 		t.Errorf("the realm with two tasks has the line %+v", got)
@@ -197,9 +208,9 @@ func TestTheKeysOfAJoinedLine(t *testing.T) {
 // splitSub splits the line of the realm team/sub and its one task, worker.
 func splitSub(t *testing.T, sim tcell.SimulationScreen) {
 	t.Helper()
-	wait(t, sim, "sub: worker", "run")
-	clickOn(t, sim, "sub: worker")
-	selected(t, sim, "sub: worker")
+	wait(t, sim, "sub#worker", "run")
+	clickOn(t, sim, "sub#worker")
+	selected(t, sim, "sub#worker")
 	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "tttt0003", " worker")
 }

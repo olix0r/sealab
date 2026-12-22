@@ -130,7 +130,7 @@ func (v *view) info() {
 }
 
 // kindWord is what the filter finds a daemon's line by: a daemon with a
-// schedule shows "cron" in the column KIND, and is a daemon too.
+// schedule is a daemon too.
 func (l line) kindWord() string {
 	switch {
 	case l.kind == daemonLine && l.cron:

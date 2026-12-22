@@ -211,8 +211,8 @@ func TestTopOpensATaskThroughRex(t *testing.T) {
 		}
 	}
 	// The realm and its one task are one line, which Right splits.
-	waitScreen(t, sim, ": lead")
-	click(": lead")
+	waitScreen(t, sim, "#lead")
+	click("#lead")
 	sim.InjectKey(tcell.KeyRight, 0, tcell.ModNone)
 	waitScreen(t, sim, id, "lead")
 	click(id)

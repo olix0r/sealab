@@ -18,11 +18,11 @@ func TestTheTreeShowsTheIdAndTheNameInTheirOwnColumns(t *testing.T) {
 	sim, _ := screen(t, serveHost(t, h))
 	wait(t, sim, "ID", "NAME", "STATE")
 	for _, c := range []struct{ re, what string }{
-		{`^\S*\s*rrrr0001 team\s`, "a realm"},
-		{`^\S*\s*rrrr0002   sub\s`, "a realm below a realm"},
+		{`^\S*\s*rrrr0001 team/\s`, "a realm"},
+		{`^\S*\s*rrrr0002   sub/\s`, "a realm below a realm"},
 		{`^\S*\s*tttt0001   lead\s+run`, "a task with a label"},
 		{`^\S*\s*tttt0002\s+run`, "a task with no label"},
-		{`^\S*\s*dddd0001   bot\s+stop\s+-\s+daemon`, "a daemon"},
+		{`^\S*\s*dddd0001   &bot\s+stop\s+-\s`, "a daemon"},
 		{`^\S*\s*/\s`, "/"},
 	} {
 		re := regexp.MustCompile(c.re)
@@ -57,6 +57,13 @@ func TestTheFilterFindsALineByItsIdItsNameOrItsLabel(t *testing.T) {
 		"lead":     "team tttt0001 /",
 		"daemon":   "idle dddd0002 team dddd0001 /",
 		"cron":     "idle dddd0002 /",
+		// A text with a mark finds the names as the tree writes them.
+		"idle/":     "idle /",
+		"&bot":      "team dddd0001 /",
+		"team&bot":  "team dddd0001 /",
+		"team#lead": "team tttt0001 /",
+		"idle#":     "idle tttt0002 /",
+		"idle":      "idle /",
 	} {
 		if got := names(filtered(s.lines(nil), text)); got != want {
 			t.Errorf("the filter %q keeps %q, want %q", text, got, want)

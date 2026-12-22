@@ -98,13 +98,13 @@ func TestTheKeysOfARunningDaemonOpenItsTask(t *testing.T) {
 	s := rextest.New(t, "")
 	socket := serveHost(t, h)
 	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
-	wantCells(t, sim, "dddd0001   bot", "run", "-", "daemon", "inet")
+	wantCells(t, sim, "dddd0001   &bot", "run", "-", "inet")
 	for _, l := range text(sim) {
 		if strings.Contains(l, "tttt0001") && !strings.Contains(l, "dddd0001") {
 			t.Fatalf("the task has a line of its own: %q", l)
 		}
 	}
-	clickOn(t, sim, "dddd0001   bot")
+	clickOn(t, sim, "dddd0001   &bot")
 	rune_(sim, 'i')
 	wait(t, sim, "running", "task tttt0001")
 	key(sim, tcell.KeyEnter, 0)

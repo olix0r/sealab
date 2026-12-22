@@ -161,7 +161,7 @@ func TestTheTreeColorsEachRole(t *testing.T) {
 	wantLook(t, sim, "tttt0003   done", "-", plain, dim, rev)
 	wantLook(t, sim, "tttt0001   lead", "big", magenta, 0, dim|rev)
 	wantLook(t, sim, "NAME", "NAME", plain, dim, rev)
-	wantLook(t, sim, "team  ", "team", blue, 0, dim|rev)
+	wantLook(t, sim, "team/  ", "team/", blue, 0, dim|rev)
 	wantLook(t, sim, rootRow, "/", plain, rev, dim)
 }
 

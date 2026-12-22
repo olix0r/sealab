@@ -53,10 +53,10 @@ func teamHost() *host {
 func TestTheScreenShowsTheTreeWithWhatEachLineUses(t *testing.T) {
 	h := teamHost()
 	sim, _ := screen(t, serveHost(t, h))
-	wait(t, sim, "NAME", "STATE", "IMAGE", "KIND", "NET", "DEV", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL")
+	wait(t, sim, "NAME", "STATE", "IMAGE", "NET", "DEV", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL")
 	wait(t, sim, "tttt0001   lead", "run", "0:00:01", "16.0 MiB", "5", "82.8k", "244", "big")
 	wait(t, sim, "team", "0:00:03", "25.0 MiB", "5")
-	wait(t, sim, "rrrr0002   sub: worker", "run", "task", "8.0 MiB")
+	wait(t, sim, "rrrr0002   sub#worker", "run", "8.0 MiB")
 	splitSub(t, sim)
 	wait(t, sim, "tttt0003     worker", "run", "8.0 MiB")
 	// The processor of the lead: the stand-in's count does not move, so its

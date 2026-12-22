@@ -35,14 +35,14 @@ func TestLeftFoldsTheLineOfARealmAndRightUnfoldsIt(t *testing.T) {
 	splitSub(t, sim)
 	// The second read of the lists gives the processor: the numbers stay
 	// the same from there.
-	team := wait(t, sim, "team ", "0%", "10 ")
-	clickOn(t, sim, "team ")
-	selected(t, sim, "team ")
+	team := wait(t, sim, "team/ ", "0%", "10 ")
+	clickOn(t, sim, "team/ ")
+	selected(t, sim, "team/ ")
 	key(sim, tcell.KeyLeft, 0)
 	waitFor(t, "the fold", func() bool { return !strings.Contains(strings.Join(text(sim), "\n"), "tttt0001") })
 	screenLacks(t, sim, "worker")
-	folded := wait(t, sim, "team +4")
-	if got, want := strings.Fields(strings.SplitN(folded, "team +4", 2)[1]), strings.Fields(strings.SplitN(team, "team", 2)[1]); strings.Join(got, " ") != strings.Join(want, " ") {
+	folded := wait(t, sim, "team/ +4")
+	if got, want := strings.Fields(strings.SplitN(folded, "team/ +4", 2)[1]), strings.Fields(strings.SplitN(team, "team/", 2)[1]); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("the numbers of the folded realm are %q, want %q", got, want)
 	}
 	// Right on a folded line unfolds it, and on an unfolded line it does nothing.
@@ -99,15 +99,15 @@ func TestLeftOnAFoldedLineOrALeafSelectsTheLineAbove(t *testing.T) {
 	key(sim, tcell.KeyLeft, 0)
 	selected(t, sim, "team")
 	key(sim, tcell.KeyLeft, 0)
-	wait(t, sim, "team +")
+	wait(t, sim, "team/ +")
 	key(sim, tcell.KeyLeft, 0)
-	selected(t, sim, "team +")
+	selected(t, sim, "team/ +")
 	// the line / does not fold, and has nothing above it in the tree.
 	clickOn(t, sim, rootRow)
 	key(sim, tcell.KeyLeft, 0)
 	key(sim, tcell.KeyRight, 0)
 	selected(t, sim, rootRow)
-	screenLacks(t, sim, "/ +")
+	screenLacks(t, sim, "  / +")
 }
 
 // A fold stays when tasks start and end below it, and when the lines move.

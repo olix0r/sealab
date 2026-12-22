@@ -29,12 +29,12 @@ func scopedScreen(t *testing.T, h *host, realm string, opts ...Option) tcell.Sim
 // the realm: no the line /, no other realm, and no line removed.
 func TestTopAtARealmHasItsLineInThePlaceOfTotal(t *testing.T) {
 	sim := scopedScreen(t, scopedHost(), "rrrr0001")
-	line := wait(t, sim, "team ", "10 ")
+	line := wait(t, sim, "team/ ", "10 ")
 	wait(t, sim, "tttt0001 lead")
 	wait(t, sim, "tttt0005   kid1")
 	wait(t, sim, "sub")
 	splitSub(t, sim)
-	if rows := text(sim); rowOf(t, sim, "team ") != rowOf(t, sim, "NAME")+1 {
+	if rows := text(sim); rowOf(t, sim, "team/ ") != rowOf(t, sim, "NAME")+1 {
 		t.Errorf("the line of the realm is not under the head:\n%s", strings.Join(rows, "\n"))
 	}
 	for _, gone := range []string{rootRow, "idle", "removed"} {
@@ -48,7 +48,7 @@ func TestTopAtARealmHasItsLineInThePlaceOfTotal(t *testing.T) {
 // A realm below another has its whole name on its line.
 func TestTopAtARealmBelowAnotherHasItsWholeName(t *testing.T) {
 	sim := scopedScreen(t, scopedHost(), "rrrr0002")
-	wait(t, sim, "team/sub ", "0:00:00", "8.0 MiB")
+	wait(t, sim, "team/sub/ ", "0:00:00", "8.0 MiB")
 	wait(t, sim, "tttt0003 worker")
 	screenLacks(t, sim, "tttt0001")
 }
@@ -61,8 +61,8 @@ func TestTheLineOfTheRealmDoesNotFoldAndOpensItsView(t *testing.T) {
 	socket := serveHost(t, h)
 	sim, _ := screen(t, socket, WithRealm("rrrr0001"), WithRex(stubRex(t, s, socket)))
 	wait(t, sim, "tttt0001 lead")
-	clickOn(t, sim, "team ")
-	selected(t, sim, "team ")
+	clickOn(t, sim, "team/ ")
+	selected(t, sim, "team/ ")
 	key(sim, tcell.KeyLeft, 0)
 	key(sim, tcell.KeyLeft, 0)
 	wait(t, sim, "tttt0001 lead")
@@ -83,7 +83,7 @@ func TestTopKeepsItsLastPictureWhenTheRealmIsRemoved(t *testing.T) {
 	h.mu.Unlock()
 	wantBar(t, sim, 140, topKeysText, "removed")
 	wait(t, sim, "tttt0001 lead")
-	wait(t, sim, "team ")
+	wait(t, sim, "team/ ")
 }
 
 // sealab top with no realm still has the line / and the line removed.
