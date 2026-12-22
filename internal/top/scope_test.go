@@ -33,7 +33,7 @@ func TestTopAtARealmHasItsLineInThePlaceOfTotal(t *testing.T) {
 	wait(t, sim, "tttt0001 lead")
 	wait(t, sim, "tttt0005   kid1")
 	wait(t, sim, "sub")
-	wait(t, sim, "tttt0003   worker")
+	splitSub(t, sim)
 	if rows := text(sim); rowOf(t, sim, "team ") != rowOf(t, sim, "NAME")+1 {
 		t.Errorf("the line of the realm is not under the head:\n%s", strings.Join(rows, "\n"))
 	}

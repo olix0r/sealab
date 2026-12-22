@@ -63,6 +63,7 @@ func TestTOnALineWithNoTraceSaysWhy(t *testing.T) {
 	s := rextest.New(t, "")
 	socket := serveHost(t, tracedHost())
 	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
+	splitSub(t, sim)
 	for _, c := range []struct{ line, why string }{
 		{"team", "this line is no task: t opens the trace of a task"},
 		{"tttt0003     worker", "the lists give no trace of this task"},

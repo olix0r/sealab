@@ -17,6 +17,7 @@ This note says what an operator sees and does, what the view reads, what it does
    The network is its word, and for a realm the words that it holds; the key `i` names the devices.
    A daemon whose task runs has one line: the line shows the processor, the time, the memory, the calls, the tokens and the model of that task, and the tasks that the task ran stand below it, one step in.
    The key `i` says in the line of status what the line shows in short: for a daemon the state in full, the time of the next start, the schedule, the last state and exit status, and the id of its running task.
+   A realm with one daemon or one running task is one line, which Right splits in two.
    A realm's line sums what is below it, and the first line under the head, `TOTAL`, sums the tree.
    A task's line counts its own calls, and a folded one counts those of the tasks in its fold too.
    With a REALM, `sealab top REALM` shows the line of that realm in the place of `TOTAL`, and what is below it.

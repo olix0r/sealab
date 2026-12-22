@@ -382,6 +382,7 @@ func TestPOpensTheOutputOfTheTask(t *testing.T) {
 		s := rextest.New(t, "")
 		socket := serveHost(t, tracedHost())
 		sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
+		splitSub(t, sim)
 		clickOn(t, sim, "team")
 		rune_(sim, 'p')
 		wait(t, sim, "this line is no task: p opens the output of a task")

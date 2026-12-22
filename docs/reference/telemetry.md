@@ -470,10 +470,10 @@ A task with no label has an empty NAME.
 A pane too narrow for every column drops KIND first, then NET, IMAGE, ID and MODEL, and NAME stays.
 `/` filters the tree by a part of an id, a name, a label or a state, or by the word `daemon`, or `cron` for one with a schedule; a daemon whose task runs is found also by the id of that task.
 The state is at most 6 cells: `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), red after a run that failed, or `never` with no next time; a daemon whose task runs shows `run`.
-KIND is `task`, `daemon`, or `cron` for a daemon with a schedule, and `-` for a realm.
+KIND is `task`, `daemon`, or `cron` for a daemon with a schedule, and `-` for a realm that does not share its line with a daemon or a task.
 NET is the word of the network of a task or a daemon, as `inet`, in at most 12 cells, and `-` says that there is none.
 IMAGE is the word of the image of a task or a daemon, as its realm calls it, such as `claude`, in at most 16 cells.
-Both are blank for a realm and for `TOTAL`, and on the line of the task that the view runs in, whose network and image the view does not know.
+Both are blank for such a realm and for `TOTAL`, and on the line of the task that the view runs in, whose network and image the view does not know.
 A daemon whose task runs has one line: the line shows the processor, the time, the memory, the calls, the tokens and the model of that task, and the tasks that the task ran stand below it, one step in.
 The task of that line has no line of its own, and a fold of the line counts the calls of the task and of the tasks below it.
 `i` says in the line of status the state of the selected line in full, and for a daemon the time of the next start, the schedule, the last state and exit status, and the id of its running task.
@@ -524,7 +524,15 @@ The calls of a realm and of `TOTAL` still hold the calls of the tasks that it le
 Left folds the line of a realm, and the line of a task that has lines below it, and Right unfolds it.
 On a folded line, and on one with nothing to fold, Left selects the line above it in the tree; Right on an unfolded line does nothing.
 `TOTAL`, `removed` and the task's own line at a task's socket do not fold.
-The tree opens unfolded, and a fold stays, by the key of its line, while the view runs: also when tasks start and end below it and when the lines move.
+A realm that holds one line, of a daemon or of a task that has not ended, shares that line: the line of the realm has the state, the image, the kind and the network of the daemon or task.
+Its id, its numbers and its color are those of the realm.
+Its name is that of the realm, and also the label of the daemon or task when that is another, as `lab: lead`.
+On it, Enter, `o` and `u` open the view and the usage of the realm, `t` and `p` open the trace and the output of the task, and `i` says the state of the daemon or task.
+Right splits it into its two lines, and Left on the realm joins them again.
+The two lines also stand apart while the daemon or task is selected, while `e` shows the tasks that ended, and while a filter holds.
+When the task ends while the line is selected, the selection goes to the line of the task, which stays until the selection moves.
+With a REALM, the line of that realm shares its line with none, and the realms below it do.
+No other line is folded when the tree opens, and a fold stays, by the key of its line, while the view runs: also when tasks start and end below it and when the lines move.
 When the selected line goes into a fold, the line of the fold is selected.
 A folded line has `+N` after its name, the count of the lines that its fold hides of those that would show, so no task that ended while those are hidden.
 The line of a realm sums what is below it already.

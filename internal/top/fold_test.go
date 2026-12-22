@@ -32,7 +32,7 @@ func TestLeftFoldsTheLineOfARealmAndRightUnfoldsIt(t *testing.T) {
 	sim, _ := screen(t, serveHost(t, foldHost()))
 	wait(t, sim, "tttt0001   lead")
 	wait(t, sim, "tttt0005     kid1")
-	wait(t, sim, "tttt0003     worker")
+	splitSub(t, sim)
 	// The second read of the lists gives the processor: the numbers stay
 	// the same from there.
 	team := wait(t, sim, "team ", "0%", "10 ")
@@ -134,7 +134,8 @@ func TestASelectionInsideAFoldMovesToTheFold(t *testing.T) {
 	v := newTestView(t)
 	snap := &snapshot{realms: []realm{{ID: "rrrr0001", Name: "team"}}, tasks: []task{
 		{ID: "tttt0001", Realm: "team", State: "running"},
-		{ID: "tttt0005", Realm: "team", Below: "tttt0001", State: "exited"}}}
+		{ID: "tttt0005", Realm: "team", Below: "tttt0001", State: "exited"},
+		{ID: "tttt0006", Realm: "team", State: "running"}}}
 	v.all = snap.lines(nil)
 	v.selected = "task tttt0005"
 	v.folded = map[string]bool{"task tttt0001": true}

@@ -121,6 +121,9 @@ type line struct {
 	// opens is the line of the task that the keys of a daemon's line open,
 	// or nil when the daemon has no task in the list.
 	opens *line
+	// one is the line of the one daemon or task of a realm, when the realm's
+	// line stands for both (see joined), and else nil.
+	one *line
 	// task is the id of the running task of a daemon's line, whose use the
 	// line shows, or empty: the task has no line of its own.
 	task string

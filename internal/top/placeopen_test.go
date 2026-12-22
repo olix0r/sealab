@@ -263,6 +263,7 @@ func TestAPaneOfAnAltOpenIsOfTheRunAndATabIsNot(t *testing.T) {
 	s := rextest.New(t, "")
 	socket := serveHost(t, teamHost())
 	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
+	splitSub(t, sim)
 	clickOn(t, sim, "tttt0001   lead")
 	sim.InjectKey(tcell.KeyRune, 'o', tcell.ModAlt)
 	callsAre(t, s, openWhere(socket, "right", rex.View{Kind: rex.Task, ID: "tttt0001"}))

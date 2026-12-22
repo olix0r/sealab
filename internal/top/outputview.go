@@ -519,8 +519,12 @@ func escapeLen(b []byte) int {
 }
 
 // outputOf returns the view of the output of a task's line, or why the line
-// opens none.
+// opens none. A realm's line that stands for its one task too has the output
+// of that task.
 func (l line) outputOf() (rex.View, string) {
+	if l.one != nil {
+		return l.one.target(line.outputOf)
+	}
 	if l.kind != taskLine {
 		return rex.View{}, "this line is no task: p opens the output of a task"
 	}

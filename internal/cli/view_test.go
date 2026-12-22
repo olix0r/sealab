@@ -202,13 +202,20 @@ func TestTopOpensATaskThroughRex(t *testing.T) {
 			return env(k)
 		})
 	}()
-	waitScreen(t, sim, id, "lead")
-	for y, l := range screenLines(sim) {
-		if strings.Contains(l, id) {
-			sim.InjectMouse(4, y, tcell.Button1, tcell.ModNone)
-			sim.InjectMouse(4, y, tcell.ButtonNone, tcell.ModNone)
+	click := func(text string) {
+		for y, l := range screenLines(sim) {
+			if strings.Contains(l, text) {
+				sim.InjectMouse(4, y, tcell.Button1, tcell.ModNone)
+				sim.InjectMouse(4, y, tcell.ButtonNone, tcell.ModNone)
+			}
 		}
 	}
+	// The realm and its one task are one line, which Right splits.
+	waitScreen(t, sim, ": lead")
+	click(": lead")
+	sim.InjectKey(tcell.KeyRight, 0, tcell.ModNone)
+	waitScreen(t, sim, id, "lead")
+	click(id)
 	sim.InjectKey(tcell.KeyRune, 'o', tcell.ModNone)
 	deadline := time.Now().Add(30 * time.Second)
 	for len(s.Calls()) == 0 && time.Now().Before(deadline) {

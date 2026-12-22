@@ -200,6 +200,7 @@ func TestTheAnswerToAKeyTakesTheLineAndGoesAtTheNextKeyOrClick(t *testing.T) {
 	h := teamHost()
 	sim, _ := topScreen(t, serveHost(t, h), 110)
 	wait(t, sim, topKeysText)
+	splitSub(t, sim)
 	clickOn(t, sim, "team")
 	rune_(sim, 't')
 	wantTaken(t, sim, why)

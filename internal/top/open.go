@@ -49,14 +49,7 @@ func (v *view) openSelected(of func(line) (rex.View, string)) {
 	if !ok {
 		return
 	}
-	if l.kind == daemonLine {
-		if l.opens == nil {
-			v.say("this daemon has no task to open")
-			return
-		}
-		l = *l.opens
-	}
-	target, why := of(l)
+	target, why := l.target(of)
 	if why != "" {
 		v.say(why)
 		return
@@ -64,10 +57,25 @@ func (v *view) openSelected(of func(line) (rex.View, string)) {
 	v.nav.open(target, v)
 }
 
+// target returns the view that of names for the line, or why there is none.
+// The line of a daemon stands for the task that it opens.
+func (l line) target(of func(line) (rex.View, string)) (rex.View, string) {
+	if l.kind == daemonLine {
+		if l.opens == nil {
+			return rex.View{}, "this daemon has no task to open"
+		}
+		l = *l.opens
+	}
+	return of(l)
+}
+
 // traceOf returns the view of the trace of a task's line, or why the line
-// opens none.
+// opens none. A realm's line that stands for its one task too has the trace of
+// that task.
 func (l line) traceOf() (rex.View, string) {
 	switch {
+	case l.one != nil:
+		return l.one.target(line.traceOf)
 	case l.kind != taskLine:
 		return rex.View{}, "this line is no task: t opens the trace of a task"
 	case l.path == "":

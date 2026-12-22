@@ -70,7 +70,9 @@ in a new tab.
 Keys:
   Up, Down, a click, the wheel
                        select a line
-  Left, Right          fold and unfold a realm or a task with lines below it
+  Left, Right          fold and unfold a realm or a task with lines below it;
+                       a realm with one daemon or task is one line, which
+                       Right splits and Left joins
   Enter, o, a double click
                        open the view of the selected line
   t                    open the trace of the selected task

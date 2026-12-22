@@ -154,7 +154,10 @@ type view struct {
 	// hiddenBy the count of lines that each fold hides, as the last fill of
 	// the tree left them. realmID, when it is not empty, is the realm that
 	// the tree starts at, and gone says that the lists no longer hold it.
-	folded   map[string]bool
+	folded map[string]bool
+	// split holds the keys of the realms that the person split from the line
+	// of their one daemon or task.
+	split    map[string]bool
 	hiddenBy map[string]int
 	realmID  string
 	gone     bool
@@ -180,7 +183,7 @@ type cpuRead struct {
 }
 
 func newView(ctx context.Context, c *client) *view {
-	v := &view{ctx: ctx, c: c, every: pollEvery, app: tview.NewApplication(), folded: map[string]bool{}}
+	v := &view{ctx: ctx, c: c, every: pollEvery, app: tview.NewApplication(), folded: map[string]bool{}, split: map[string]bool{}}
 	// A table is selectable only while it holds a line: tview's Table looks
 	// for a selectable row with no end when a key or a click moves the
 	// selection of a table whose rows are selectable and that has none but
@@ -362,6 +365,15 @@ func (v *view) fillTree() {
 			v.ended++
 		}
 	}
+	// When the task on the selected line of a realm ended, the selection goes to
+	// the task, which then stays as any selected task that ended.
+	if l, ok := v.selectedLine(); ok && l.one != nil {
+		for _, o := range v.all {
+			if o.key == l.one.key && o.ended() {
+				v.selected = o.key
+			}
+		}
+	}
 	switch {
 	case v.filterOn != "":
 		v.shown, v.hiddenBy = filtered(v.all, v.filterOn), nil
@@ -374,8 +386,18 @@ func (v *view) fillTree() {
 		if !v.endedShown {
 			base = withoutEnded(v.all, v.selected)
 		}
-		v.shown, v.hiddenBy = withoutFolded(base, v.folded)
 		v.hidden = len(v.all) - len(base)
+		if !v.endedShown {
+			base = joined(base, v.split, v.selected)
+			// A fold of a joined line would hide nothing now, and a line of it
+			// later with no word on the screen.
+			for _, l := range base {
+				if l.one != nil {
+					delete(v.folded, l.key)
+				}
+			}
+		}
+		v.shown, v.hiddenBy = withoutFolded(base, v.folded)
 	}
 	v.filling = true
 	defer func() { v.filling = false }()
@@ -540,6 +562,9 @@ func filtered(all []line, text string) []line {
 // of a task, and for a daemon that waits after a run that failed the role
 // failed.
 func (l line) stateRole() (role, bool) {
+	if l.one != nil {
+		return l.one.stateRole()
+	}
 	if l.kind == daemonLine && l.failed {
 		return roleFailed, true
 	}
@@ -606,6 +631,29 @@ func scopedTo(all []line, id string) ([]line, bool) {
 		return append(out, l), true
 	}
 	return nil, false
+}
+
+// joined returns the lines with one line for each realm that holds one line, of
+// a daemon or of a task that has not ended: the line of the realm, with the
+// state, the image, the kind and the network of the other. A realm in split
+// keeps both, and so does one whose other line has the key selected: the view
+// never moves the selection to another line while the selected one can show.
+func joined(all []line, split map[string]bool, selected string) []line {
+	var out []line
+	for i := 0; i < len(all); i++ {
+		l := all[i]
+		if l.kind == realmLine && !split[l.key] && i+1 < len(all) {
+			b := all[i+1]
+			alone := b.depth == l.depth+1 && (i+2 == len(all) || all[i+2].depth <= l.depth)
+			if alone && b.runs() && !b.ended() && b.key != selected {
+				l.one, l.state, l.stateText = &b, b.state, b.stateText
+				l.detail = cmp.Or(b.detail, l.detail)
+				i++
+			}
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 // foldAbove returns the key of the outermost folded line above the line with
@@ -689,6 +737,15 @@ func (v *view) fold() {
 		return
 	}
 	l := v.shown[i]
+	if v.split[l.key] && v.filterOn == "" && !v.endedShown {
+		delete(v.split, l.key)
+		v.fillTree()
+		v.fillStatus()
+		// A realm that holds more than one line now folds as any other.
+		if i = v.at(); v.shown[i].one != nil {
+			return
+		}
+	}
 	if l.foldable() && !v.folded[l.key] && v.filterOn == "" && i+1 < len(v.shown) && v.shown[i+1].depth > l.depth {
 		v.folded[l.key] = true
 		v.fillTree()
@@ -703,8 +760,16 @@ func (v *view) fold() {
 	}
 }
 
-// unfold unfolds the selected line when it is folded.
+// unfold unfolds the selected line when it is folded, and splits the line that
+// stands for a realm and its one daemon or task.
 func (v *view) unfold() {
+	if l, ok := v.selectedLine(); ok && l.one != nil {
+		v.split[l.key] = true
+		delete(v.folded, l.key)
+		v.fillTree()
+		v.fillStatus()
+		return
+	}
 	if i := v.at(); i >= 0 && v.folded[v.shown[i].key] {
 		delete(v.folded, v.shown[i].key)
 		v.fillTree()
@@ -788,8 +853,15 @@ const (
 
 // idName returns the id of the line for the column ID, and its name for the
 // column NAME: the name of a realm, the label of a task or of a daemon, which
-// is empty for a task with no label. A line with no id, as TOTAL, has none.
+// is empty for a task with no label. A line with no id, as TOTAL, has none. The
+// line of a realm and its one daemon or task has the id of the realm and both
+// names, or one when they are the same.
 func (l line) idName() (id, name string) {
+	if l.one != nil {
+		if _, one := l.one.idName(); one != "" && one != l.name {
+			return l.id, l.name + ": " + one
+		}
+	}
 	switch l.kind {
 	case taskLine, daemonLine:
 		return l.name, l.label
@@ -947,6 +1019,8 @@ func dash(s string) string {
 // line that stands for more than one thing, as a realm.
 func (l line) kindOf() string {
 	switch {
+	case l.one != nil:
+		return l.one.kindOf()
 	case l.kind == daemonLine && l.cron:
 		return "cron"
 	case l.kind == daemonLine:
@@ -961,6 +1035,9 @@ func (l line) kindOf() string {
 // network. It is empty for a line of a realm, whose networks the key i names,
 // and for the line of the task that the view runs in, which the lists lack.
 func (l line) networkOf() string {
+	if l.one != nil {
+		return l.one.networkOf()
+	}
 	if !l.runs() {
 		return ""
 	}
@@ -969,6 +1046,9 @@ func (l line) networkOf() string {
 
 // imageOf is the text of the column IMAGE, and empty where that of NET is.
 func (l line) imageOf() string {
+	if l.one != nil {
+		return l.one.imageOf()
+	}
 	if !l.runs() {
 		return ""
 	}

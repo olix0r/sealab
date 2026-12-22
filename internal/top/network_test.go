@@ -75,7 +75,7 @@ func wantCells(t *testing.T, sim tcell.SimulationScreen, name string, want ...st
 // A long word of a network does not push the other columns away.
 func TestTheColumnOfTheNetworkIsBounded(t *testing.T) {
 	h := netHost()
-	h.tasks = `{"tasks":[{"id":"tttt0001","realm":"team","label":"on","state":"running","network":"abcdefghijklmnop"}]}`
+	h.tasks = `{"tasks":[{"id":"tttt0001","realm":"team","label":"on","state":"running","network":"abcdefghijklmnop"},{"id":"tttt0002","realm":"team","label":"off","state":"running"}]}`
 	sim, _ := topScreen(t, serveHost(t, h), 140)
 	wantCells(t, sim, "tttt0001   on", "run", "-", "task", "abcdefghijk…")
 }
