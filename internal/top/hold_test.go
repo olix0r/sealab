@@ -2,6 +2,7 @@ package top
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 
 	"sealab/internal/rex"
+	"sealab/internal/telemetry/otlp"
 	"sealab/internal/telemetry/readapi"
 )
 
@@ -171,13 +173,49 @@ func TestInASmallPaneTShowsTheTracesAndEscGoesBack(t *testing.T) {
 func TestASmallPaneThatHidesTheTracesActsOnNone(t *testing.T) {
 	sim := teamTraceScreen(t, 100, 14)
 	wantBar(t, sim, 100, smallHolds, "1 trace")
-	for _, r := range "opnN" {
-		rune_(sim, r)
+	// o and p open a view, which Esc closes: the screen is read before any Esc,
+	// after a Down that shows that the pane took the key.
+	for _, c := range []struct {
+		r    rune
+		next string
+	}{{'o', "volumes   1"}, {'p', "images    2"}} {
+		rune_(sim, c.r)
+		key(sim, tcell.KeyDown, 0)
+		selected(t, sim, c.next)
+		wantBar(t, sim, 100, smallHolds, "1 trace")
 	}
-	key(sim, tcell.KeyEscape, 0)
-	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "volumes   1")
-	wantBar(t, sim, 100, smallHolds, "1 trace")
+
+	// n, N and Esc move or fold the selection of the tree: two traces, one of
+	// them unfolded, show each of the three.
+	traces, lines := jobs(1, false)
+	traces[traceID] = driverTrace()
+	h := realmHost(traces, append(lines, exportLine(dPath, otlpSpan(traceID, sid(2), otlp.TaskSpanName)))...)
+	h.realmShow = rootShow
+	sim = hostScreen(t, h, 140, 14)
+	wait(t, sim, "2 traces")
+	rune_(sim, 't')
+	wait(t, sim, "driver-earlyanswer", "+12")
+	clickOn(t, sim, "driver-earlyanswer")
+	selected(t, sim, "driver-earlyanswer")
+	key(sim, tcell.KeyRight, 0)
+	wait(t, sim, "  worker", "+4")
+	wait(t, sim, "  reviewer", "+4")
+	before := text(sim)
+	for _, c := range []struct {
+		name  string
+		press func()
+	}{
+		{"n", func() { rune_(sim, 'n') }},
+		{"N", func() { rune_(sim, 'N') }},
+		{"Esc", func() { key(sim, tcell.KeyEscape, 0) }},
+	} {
+		key(sim, tcell.KeyTab, 0)
+		waitFor(t, "no traces", func() bool { return !strings.Contains(strings.Join(text(sim), "\n"), "driver-earlyanswer") })
+		c.press()
+		rune_(sim, 't')
+		waitFor(t, "the traces as they were after "+c.name, func() bool { return reflect.DeepEqual(text(sim), before) })
+		selected(t, sim, "driver-earlyanswer")
+	}
 }
 
 // In a small pane of a view that another view opened, Esc in the traces gives
