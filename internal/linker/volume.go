@@ -45,6 +45,7 @@ type volumeEntry struct {
 	Path   string `json:"path,omitempty" jsonschema:"Where each task of the realm has the volume: /vol/NAME. Absent on the host."`
 	Mode   string `json:"mode,omitempty" jsonschema:"rw, or ro for read-only. Absent on the host."`
 	Source string `json:"source,omitempty" jsonschema:"The source of the volume as its maker gave it: the name of a volume of the realm's source, or a volume of the host, and SOURCE/PATH for the directory PATH of it alone. On the host, a source that the host offers. Absent in an answer about the caller's realm."`
+	Given  string `json:"given,omitempty" jsonschema:"What the maker of the realm gave for the volume, as SOURCE:NAME:MODE, with the mode that the maker gave and, for a part, SOURCE/PATH, in a form that New and Bind take again. Only an entry of an answer about a realm directly below the caller's realm has it, and no entry of realms."`
 }
 
 // splitSource cuts a source at its first "/" into the volume and the part,

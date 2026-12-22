@@ -89,8 +89,8 @@ func TestATaskHoldsEveryNameOfItsRealmUnderTheSameName(t *testing.T) {
 	// maker's own name that it leads to.
 	shown := callOK(t, root, realmSvc+"/Show", `{"realm":"team-work"}`)
 	wantNames := []any{
-		map[string]any{"name": "anthropic", "protocol": proto, "to": serviceA},
-		map[string]any{"name": TaskService, "protocol": TaskProtocol, "to": TaskService},
+		map[string]any{"name": "anthropic", "protocol": proto, "to": serviceA, "given": serviceA},
+		map[string]any{"name": TaskService, "protocol": TaskProtocol, "to": TaskService, "given": TaskService},
 	}
 	if !reflect.DeepEqual(shown["services"], wantNames) || shown["memory_max"] != float64(268435456) {
 		t.Fatalf("Show answered %v", shown)

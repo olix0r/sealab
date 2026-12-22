@@ -66,10 +66,10 @@ func TestTheRootHoldsWordsAndARealmBelowTakesThem(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newBareLinker(t, fr, nil)
 	given := giveRoot(t, rootCaller(l), rootWords)
-	if !jsonEqual(given["images"], []imageEntry{{"img", "localhost/img"}}) || !jsonEqual(given["networks"], []networkEntry{{"inet", inet}}) || !jsonEqual(given["devices"], []deviceEntry{{"gpu", gpu}}) {
+	if !jsonEqual(given["images"], []imageEntry{{"img", "localhost/img", ""}}) || !jsonEqual(given["networks"], []networkEntry{{"inet", inet, ""}}) || !jsonEqual(given["devices"], []deviceEntry{{"gpu", gpu, ""}}) {
 		t.Errorf("the answer of Bind is %v", given)
 	}
-	if out := callOK(t, rootCaller(l), realmSvc+"/New", `{"name":"top","images":{"i":"img"},"networks":{"n":"inet"}}`); !jsonEqual(out["images"], []imageEntry{{"i", "localhost/img"}}) {
+	if out := callOK(t, rootCaller(l), realmSvc+"/New", `{"name":"top","images":{"i":"img"},"networks":{"n":"inet"}}`); !jsonEqual(out["images"], []map[string]string{{"given": "img", "image": "i", "source": "localhost/img"}}) {
 		t.Errorf("the answer of New is %v", out)
 	}
 	callOK(t, rootCaller(l), realmSvc+"/Bind", `{"realm":"top","devices":{"d":"gpu"}}`)
@@ -287,7 +287,7 @@ func TestARealmMovesToAWordOfTheRootWhileItsTasksRun(t *testing.T) {
 	giveRoot(t, rootCaller(l), `"images":{"base":"localhost/new"},"networks":{"lan":"pasta"}`)
 	wantSources(t, l, "team", "base=localhost/new", "work=localhost/work:dev")
 	wantSources(t, l, "team/low", "b=localhost/new")
-	wantVolumes(t, "the networks of low", showNetworks(t, root, "team/low"), []networkEntry{{"db", "pasta"}})
+	wantVolumes(t, "the networks of low", showNetworks(t, root, "team/low"), []networkEntry{{"db", "pasta", ""}})
 	// With exact, a word that stays may move too, and one that goes waits.
 	spawnIn(t, root, `{"realm":"team","image":"base"}`)
 	giveRoot(t, rootCaller(l), `"images":{"work":"localhost/work:dev"},"networks":{"inet":"pasta"}`)
@@ -490,7 +490,7 @@ func TestATaskLearnsTheSourceOfAWordAndNothingOfTheRoot(t *testing.T) {
 		Images []imageEntry
 	}
 	json.Unmarshal(mustCall(t, rootCaller(l), "GET", "/", "").body, &about)
-	wantVolumes(t, "GET / of the host", about.Images, []imageEntry{{"secretword", "localhost/img"}, {"unlent", "localhost/unlent"}})
+	wantVolumes(t, "GET / of the host", about.Images, []imageEntry{{"secretword", "localhost/img", ""}, {"unlent", "localhost/unlent", ""}})
 	if want := "On the host's socket, the three hold the words of the root."; !strings.Contains(about.About, want) {
 		t.Errorf("about does not say %q", want)
 	}

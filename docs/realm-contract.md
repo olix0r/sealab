@@ -477,6 +477,28 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
 - The realm's record holds it, and after a restore a task that starts in the realm and gives no `workdir` starts in it.
 - It is no wall: a task can change to any directory that it can reach.
 
+## What the maker gave
+
+`Show` of a realm directly below the caller's realm gives, in the member `given` of each entry of `services`, `images`, `networks`, `devices` and `volumes`, what the maker of the realm gave for it, in a form that `New` and `Bind` take again.
+For the host, the caller's realm is the root.
+`New` and `Bind` of such a realm answer as `Show` does.
+
+- For a service name, an image, a network and a device, `given` is the maker's word for the source.
+  A realm's record holds a word of the root as `@root:WORD`, and its `given` is `WORD`.
+- For a volume, it is `SOURCE:NAME:MODE`, with the mode that the maker gave, and `SOURCE/PATH` for a part.
+  `mode` is the mode in effect, which is `ro` when the realm above holds the volume read-only.
+
+These have no `given`:
+
+- a served name and an inward name of the realm;
+- each entry of `Show` with no `realm`, so that no task learns a word above its realm;
+- an image, a network or a device whose record holds no word that `New` takes, as a record from before the root held words;
+- each entry of a realm more than one level below the caller's realm: what its maker gave can say what no other member of `Show` or `List` says to this caller, because two words of the realm between can lead to one source, and `mode` is the mode in effect.
+  A task of the realm between reads them in its own `Show`.
+
+`List` and `GET /` give no `given`.
+`given` grants nothing.
+
 ## A change of a realm
 
 `sealab.realm/Bind` changes a realm in place.

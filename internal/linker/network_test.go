@@ -31,7 +31,7 @@ func TestATaskTakesANetworkOfItsRealmByItsWord(t *testing.T) {
 	root := rootCaller(l)
 	giveRoot(t, root, `"networks":{"inet":"`+inet+`","db":"backend"}`)
 	newNamed(t, root, `{"name":"top","networks":{"inet":"inet","db":"db"}}`)
-	wantVolumes(t, "the networks", showNetworks(t, root, "top"), []networkEntry{{"db", "backend"}, {"inet", inet}})
+	wantVolumes(t, "the networks", showNetworks(t, root, "top"), []networkEntry{{"db", "backend", "db"}, {"inet", inet, "inet"}})
 	with := spawnIn(t, root, `{"realm":"top","image":"img","network":"inet"}`)
 	without := spawnIn(t, root, `{"realm":"top","image":"img"}`)
 	if got := fr.started(); got[0].Network != inet || got[1].Network != "" {
@@ -139,10 +139,10 @@ func TestABindAddsANetworkAtAnyTimeAndChangesNoneWhileATaskRuns(t *testing.T) {
 			t.Errorf("the refusal of %s is %q", body, messageOf(a))
 		}
 	}
-	wantVolumes(t, "the networks", showNetworks(t, root, "top"), []networkEntry{{"inet", inet}})
+	wantVolumes(t, "the networks", showNetworks(t, root, "top"), []networkEntry{{"inet", inet, "inet"}})
 	callOK(t, root, taskSvc+"/Stop", `{"task":"`+task+`"}`)
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","networks":{"inet":"inet2"}}`)
-	wantVolumes(t, "the networks after the task", showNetworks(t, root, "top"), []networkEntry{{"inet", "pasta"}})
+	wantVolumes(t, "the networks after the task", showNetworks(t, root, "top"), []networkEntry{{"inet", "pasta", "inet2"}})
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","exact":true}`)
 	if got := showNetworks(t, root, "top"); got != nil {
 		t.Errorf("an exact Bind that names no network leaves %v", got)
@@ -192,7 +192,7 @@ func TestARealmBelowFollowsTheNetworksOfTheRealmAbove(t *testing.T) {
 	}
 	giveRoot(t, root, `"networks":{"inet2":"pasta"}`)
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","networks":{"inet":"inet2"}}`)
-	wantVolumes(t, "the networks below", showNetworks(t, root, "a/b"), []networkEntry{{"out", "pasta"}})
+	wantVolumes(t, "the networks below", showNetworks(t, root, "a/b"), []networkEntry{{"out", "pasta", ""}})
 }
 
 // GET / of a task, Show without realm and List give the realm's networks. A
@@ -202,7 +202,7 @@ func TestTheRootShowAndListGiveTheNetworks(t *testing.T) {
 	giveRoot(t, d.root, `"networks":{"inet":"`+inet+`"}`)
 	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","bind":`+spawning+`,"networks":{"inet":"inet"}}`)
 	d.make("inbox", `,"serve":["inbox"]`)
-	want := []networkEntry{{"inet", inet}}
+	want := []networkEntry{{"inet", inet, ""}}
 	inside := socketCaller(socketOf(d.dir, spawnIn(t, d.root, `{"realm":"a","image":"img"}`)))
 	wantVolumes(t, "GET / of the task", readRoot(t, mustCall(t, inside, "GET", "/", "")).Networks, want)
 	var out struct {
@@ -271,8 +271,8 @@ func TestARealmKeepsItsNetworksAcrossARestartAndABadOneIsHeld(t *testing.T) {
 	}
 	l2 := relink(t, fr, l, nil)
 	root = rootCaller(l2)
-	wantVolumes(t, "the networks", showNetworks(t, root, "top"), []networkEntry{{"inet", inet}})
-	wantVolumes(t, "the networks below", showNetworks(t, root, "top/low"), []networkEntry{{"out", inet}})
+	wantVolumes(t, "the networks", showNetworks(t, root, "top"), []networkEntry{{"inet", inet, "inet"}})
+	wantVolumes(t, "the networks below", showNetworks(t, root, "top/low"), []networkEntry{{"out", inet, ""}})
 	wantKept(t, fr, l2, bad)
 }
 
@@ -303,6 +303,10 @@ func TestARecordFromBeforeTheNetworksRestoresUnchanged(t *testing.T) {
 	}
 	l2 := relink(t, fr, l, nil)
 	root = rootCaller(l2)
+	// The record holds a full name, which is no word that New takes.
+	for _, e := range before[0].(map[string]any)["images"].([]any) {
+		delete(e.(map[string]any), "given")
+	}
 	if after := []any{showOf(t, root, "top"), taskShown(t, root, "top", task)}; !jsonEqual(before, after) {
 		t.Errorf("the restore changed the answers:\n%v\n%v", before, after)
 	}

@@ -67,8 +67,8 @@ func TestEachTaskOfARealmHasEachVolumeAtVolName(t *testing.T) {
 		{Name: "src", Path: "/vol/src", Mode: "rw"},
 	})
 	wantVolumes(t, "Show of dev", showVolumes(t, root, "dev"), []volumeEntry{
-		{Name: "gocache", Path: "/vol/gocache", Mode: "ro", Source: "team.cache"},
-		{Name: "src", Path: "/vol/src", Mode: "rw", Source: "team.src"},
+		{Name: "gocache", Path: "/vol/gocache", Mode: "ro", Source: "team.cache", Given: "team.cache:gocache:ro"},
+		{Name: "src", Path: "/vol/src", Mode: "rw", Source: "team.src", Given: "team.src:src:rw"},
 	})
 	if rec := readRecordMap(t, l, dev); !reflect.DeepEqual(rec["volumes"], []any{
 		map[string]any{"source": "team.src", "name": "src", "mode": "rw"},
@@ -96,8 +96,8 @@ func TestARealmBelowGetsAVolumeByItsNameAbove(t *testing.T) {
 		{Name: "team.src", Path: "/vol/src", Mode: "ro"},
 	})
 	wantVolumes(t, "Show", showVolumes(t, task, "build"), []volumeEntry{
-		{Name: "cache", Path: "/vol/cache", Mode: "ro", Source: "gocache"},
-		{Name: "src", Path: "/vol/src", Mode: "ro", Source: "work"},
+		{Name: "cache", Path: "/vol/cache", Mode: "ro", Source: "gocache", Given: "gocache:cache:rw"},
+		{Name: "src", Path: "/vol/src", Mode: "ro", Source: "work", Given: "work:src:ro"},
 	})
 	for _, v := range []string{"nope:x", "/vol/work:x", "/work:x", "team.src:x"} {
 		wantCodeOf(t, mustCall(t, task, "POST", realmSvc+"/New", `{"name":"other","volumes":["`+v+`"]}`), http.StatusNotFound, service.NotFound)
@@ -124,7 +124,7 @@ func TestAVolumeIsCheckedAtNew(t *testing.T) {
 	}
 	newNamed(t, root, `{"name":"rw","volumes":["team.src:work:rw"]}`)
 	wantVolumes(t, "Show of a volume given :rw", showVolumes(t, root, "rw"), []volumeEntry{
-		{Name: "work", Path: "/vol/work", Mode: "rw", Source: "team.src"},
+		{Name: "work", Path: "/vol/work", Mode: "rw", Source: "team.src", Given: "team.src:work:rw"},
 	})
 	newNamed(t, root, `{"name":"long","volumes":["team.src:`+strings.Repeat("w", 63)+`"]}`)
 	for _, vs := range []string{`"team.gone:work"`, `"sealab.other:work"`, `"sealab.task:work"`} {
@@ -1071,8 +1071,8 @@ func TestAPartOfAVolumeReachesTheRunnerFromTheHostAHeldVolumeAndAnOwnedOne(t *te
 	newBelow(t, task, `{"name":"held","volumes":["whole/x.y:src","work:nest"]}`)
 	newBelow(t, task, `{"name":"owned","volumes":["notes/n:src"]}`)
 	wantVolumes(t, "Show of dev", showVolumes(t, root, "dev"), []volumeEntry{
-		{Name: "whole", Path: "/vol/whole", Mode: "rw", Source: "team.src"},
-		{Name: "work", Path: "/vol/work", Mode: "rw", Source: "team.src/ws/a"},
+		{Name: "whole", Path: "/vol/whole", Mode: "rw", Source: "team.src", Given: "team.src:whole:rw"},
+		{Name: "work", Path: "/vol/work", Mode: "rw", Source: "team.src/ws/a", Given: "team.src/ws/a:work:rw"},
 	})
 	wantVolumes(t, "the task's volumes of dev", fr.started()[0].Volumes, []runner.Volume{
 		{Name: "team.src", Path: "/vol/whole", Mode: "rw"},
@@ -1090,8 +1090,8 @@ func TestAPartOfAVolumeReachesTheRunnerFromTheHostAHeldVolumeAndAnOwnedOne(t *te
 		{Realm: dev, Name: "notes", Path: "/vol/src", Mode: "rw", Part: "n"},
 	})
 	wantVolumes(t, "Show of held", showVolumes(t, task, "held"), []volumeEntry{
-		{Name: "nest", Path: "/vol/nest", Mode: "rw", Source: "work"},
-		{Name: "src", Path: "/vol/src", Mode: "rw", Source: "whole/x.y"},
+		{Name: "nest", Path: "/vol/nest", Mode: "rw", Source: "work", Given: "work:nest:rw"},
+		{Name: "src", Path: "/vol/src", Mode: "rw", Source: "whole/x.y", Given: "whole/x.y:src:rw"},
 	})
 }
 
@@ -1120,7 +1120,7 @@ func TestAPartOfAPartIsComposedBelowThePartThatTheRealmHolds(t *testing.T) {
 		wantVolumes(t, "the volumes of "+c.realm, starts[len(starts)-1].Volumes, []runner.Volume{c.want})
 	}
 	wantVolumes(t, "Show of deeper", showVolumes(t, task, "deeper"), []volumeEntry{
-		{Name: "src", Path: "/vol/src", Mode: "rw", Source: "work/a"},
+		{Name: "src", Path: "/vol/src", Mode: "rw", Source: "work/a", Given: "work/a:src:rw"},
 	})
 	// A part of a part is still a path of the form of runner.ValidPart.
 	wantCodeOf(t, mustCall(t, task, "POST", realmSvc+"/New", `{"name":"bad","volumes":["work/a/..:src"]}`), http.StatusBadRequest, service.InvalidArgument)

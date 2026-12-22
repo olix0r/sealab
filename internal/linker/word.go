@@ -208,6 +208,19 @@ func (k wordKind) resolve(root bool, above, in map[string]string) (map[string]st
 	return out, nil
 }
 
+// givenWord returns the word that the maker of a realm gave, from the source
+// from that the record of the realm holds, or "" when from holds no such word.
+// root says that the realm is directly below the root: see resolve.
+func givenWord(root bool, from string) string {
+	if !root {
+		return from
+	}
+	if word, ok := strings.CutPrefix(from, rootToken); ok {
+		return word
+	}
+	return ""
+}
+
 // lead returns the source of the host that the word of a task or a daemon leads
 // to in held, the words of its realm, or the refusal, which lists them.
 func (k wordKind) lead(held map[string]string, word string) (string, error) {

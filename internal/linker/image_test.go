@@ -39,7 +39,7 @@ func TestARealmRunsTheImageOfItsWord(t *testing.T) {
 	root := rootCaller(l)
 	giveRoot(t, root, `"images":{"claude":"`+claude+`","base":"localhost/base"}`)
 	newNamed(t, root, `{"name":"top","images":{"claude":"claude","base":"base"}}`)
-	wantVolumes(t, "the images", showImages(t, root, "top"), []imageEntry{{"base", "localhost/base"}, {"claude", claude}})
+	wantVolumes(t, "the images", showImages(t, root, "top"), []imageEntry{{"base", "localhost/base", "base"}, {"claude", claude, "claude"}})
 	id := spawnIn(t, root, `{"realm":"top","image":"claude"}`)
 	if got := fr.started()[0].Image; got != claude {
 		t.Fatalf("the Runner started %q, want %q", got, claude)
@@ -242,8 +242,8 @@ func TestARealmKeepsItsImagesAcrossARestart(t *testing.T) {
 	}
 	l2 := relink(t, fr, l, nil)
 	root = rootCaller(l2)
-	wantVolumes(t, "the images", showImages(t, root, "top"), []imageEntry{{"base", "localhost/base"}, {"claude", claude}})
-	wantVolumes(t, "the images below", showImages(t, root, "top/low"), []imageEntry{{"agent", claude}})
+	wantVolumes(t, "the images", showImages(t, root, "top"), []imageEntry{{"base", "localhost/base", "base"}, {"claude", claude, "claude"}})
+	wantVolumes(t, "the images below", showImages(t, root, "top/low"), []imageEntry{{"agent", claude, ""}})
 	if shown := taskShown(t, root, "top", task); shown["word"] != "claude" || shown["image"] != claude {
 		t.Fatalf("Show of the task gives %v", shown)
 	}
@@ -282,14 +282,14 @@ func TestTheRootAndShowGiveTheImages(t *testing.T) {
 	giveRoot(t, root, `"images":{"claude":"`+claude+`"}`)
 	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"claude":"claude"}}`)
 	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"claude"}`)))
-	want := []imageEntry{{"claude", claude}}
+	want := []imageEntry{{"claude", claude, ""}}
 	wantVolumes(t, "GET / of the task", readRoot(t, mustCall(t, inside, "GET", "/", "")).Images, want)
 	var shown struct{ Images []imageEntry }
 	raw, _ := json.Marshal(callOK(t, inside, realmSvc+"/Show", `{}`))
 	json.Unmarshal(raw, &shown)
 	wantVolumes(t, "Show of the task's realm", shown.Images, want)
 	wantVolumes(t, "GET / of the host", readRoot(t, mustCall(t, root, "GET", "/", "")).Images,
-		[]imageEntry{{"claude", claude}, {"i", "localhost/i"}, {"img", "localhost/img"}, {"img2", "localhost/img2"}})
+		[]imageEntry{{"claude", claude, ""}, {"i", "localhost/i", ""}, {"img", "localhost/img", ""}, {"img2", "localhost/img2", ""}})
 }
 
 // A word of the realm below leads, through its parent's word, to the parent's
@@ -303,7 +303,7 @@ func TestABindOfARealmBelowTakesTheParentsWord(t *testing.T) {
 	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"a"}`)))
 	newBelow(t, inside, `{"name":"low","images":{"x":"a"}}`)
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"top/low","images":{"x":"b","y":"b"}}`)
-	want := []imageEntry{{"x", claude}, {"y", claude}}
+	want := []imageEntry{{"x", claude, ""}, {"y", claude, ""}}
 	wantVolumes(t, "images of top/low", showImages(t, root, "top/low"), want)
 }
 

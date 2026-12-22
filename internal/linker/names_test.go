@@ -334,7 +334,7 @@ func TestShowSaysWhatARealmHoldsAndWhereEachNameLeads(t *testing.T) {
 	}
 	// A realm that it made: also its own name that each leads to.
 	child := callOK(t, ca, realmSvc+"/Show", `{"realm":"b"}`)
-	want = []any{obj("name", "anthropic", "protocol", proto, "to", "anthropic.cheap")}
+	want = []any{obj("name", "anthropic", "protocol", proto, "to", "anthropic.cheap", "given", "anthropic.cheap")}
 	if !reflect.DeepEqual(names(child), want) {
 		t.Fatalf("A about b: %v, want %v", child, want)
 	}
@@ -345,7 +345,7 @@ func TestShowSaysWhatARealmHoldsAndWhereEachNameLeads(t *testing.T) {
 	}
 	// The host holds the host's names under their own.
 	if got, want := names(callOK(t, root, realmSvc+"/Show", `{"realm":"a"}`)), []any{
-		obj("name", "anthropic.cheap", "protocol", proto, "to", serviceA), obj("name", RealmService, "protocol", RealmProtocol, "to", RealmService), obj("name", TaskService, "protocol", TaskProtocol, "to", TaskService),
+		obj("name", "anthropic.cheap", "protocol", proto, "to", serviceA, "given", serviceA), obj("name", RealmService, "protocol", RealmProtocol, "to", RealmService, "given", RealmService), obj("name", TaskService, "protocol", TaskProtocol, "to", TaskService, "given", TaskService),
 	}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the host about a: %v, want %v", got, want)
 	}

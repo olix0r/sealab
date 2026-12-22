@@ -33,7 +33,7 @@ func TestATaskTakesDevicesOfItsRealmByTheirWords(t *testing.T) {
 	root := rootCaller(l)
 	giveRoot(t, root, `"networks":{"inet":"pasta"},"devices":{"gpu":"`+gpu+`","other":"nvidia.com/gpu=1","same":"`+gpu+`"}`)
 	newNamed(t, root, `{"name":"top","networks":{"inet":"inet"},"devices":{"gpu":"gpu","other":"other","same":"same"}}`)
-	wantVolumes(t, "the devices", showDevices(t, root, "top"), []deviceEntry{{"gpu", gpu}, {"other", "nvidia.com/gpu=1"}, {"same", gpu}})
+	wantVolumes(t, "the devices", showDevices(t, root, "top"), []deviceEntry{{"gpu", gpu, "gpu"}, {"other", "nvidia.com/gpu=1", "other"}, {"same", gpu, "same"}})
 	with := spawnIn(t, root, `{"realm":"top","image":"img","network":"inet","devices":["other","gpu","same"]}`)
 	without := spawnIn(t, root, `{"realm":"top","image":"img"}`)
 	got := fr.started()
@@ -140,10 +140,10 @@ func TestABindAddsADeviceAtAnyTimeAndChangesNoneWhileATaskRuns(t *testing.T) {
 			t.Errorf("the refusal of %s is %q", body, messageOf(a))
 		}
 	}
-	wantVolumes(t, "the devices", showDevices(t, root, "top"), []deviceEntry{{"gpu", gpu}})
+	wantVolumes(t, "the devices", showDevices(t, root, "top"), []deviceEntry{{"gpu", gpu, "gpu"}})
 	callOK(t, root, taskSvc+"/Stop", `{"task":"`+task+`"}`)
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","devices":{"gpu":"gpu2"}}`)
-	wantVolumes(t, "the devices after the task", showDevices(t, root, "top"), []deviceEntry{{"gpu", "nvidia.com/gpu=1"}})
+	wantVolumes(t, "the devices after the task", showDevices(t, root, "top"), []deviceEntry{{"gpu", "nvidia.com/gpu=1", "gpu2"}})
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","exact":true}`)
 	if got := showDevices(t, root, "top"); got != nil {
 		t.Errorf("an exact Bind that names no device leaves %v", got)
@@ -193,7 +193,7 @@ func TestARealmBelowFollowsTheDevicesOfTheRealmAbove(t *testing.T) {
 	}
 	giveRoot(t, root, `"devices":{"gpu2":"nvidia.com/gpu=1"}`)
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","devices":{"gpu":"gpu2"}}`)
-	wantVolumes(t, "the devices below", showDevices(t, root, "a/b"), []deviceEntry{{"out", "nvidia.com/gpu=1"}})
+	wantVolumes(t, "the devices below", showDevices(t, root, "a/b"), []deviceEntry{{"out", "nvidia.com/gpu=1", ""}})
 }
 
 // GET / of a task, Show without realm and List give the realm's devices. A
@@ -203,7 +203,7 @@ func TestTheRootShowAndListGiveTheDevices(t *testing.T) {
 	giveRoot(t, d.root, `"devices":{"gpu":"`+gpu+`"}`)
 	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","bind":`+spawning+`,"devices":{"gpu":"gpu"}}`)
 	d.make("inbox", `,"serve":["inbox"]`)
-	want := []deviceEntry{{"gpu", gpu}}
+	want := []deviceEntry{{"gpu", gpu, ""}}
 	inside := socketCaller(socketOf(d.dir, spawnIn(t, d.root, `{"realm":"a","image":"img"}`)))
 	wantVolumes(t, "GET / of the task", readRoot(t, mustCall(t, inside, "GET", "/", "")).Devices, want)
 	var out struct {
@@ -272,8 +272,8 @@ func TestARealmKeepsItsDevicesAcrossARestartAndABadOneIsHeld(t *testing.T) {
 	}
 	l2 := relink(t, fr, l, nil)
 	root = rootCaller(l2)
-	wantVolumes(t, "the devices", showDevices(t, root, "top"), []deviceEntry{{"gpu", gpu}})
-	wantVolumes(t, "the devices below", showDevices(t, root, "top/low"), []deviceEntry{{"out", gpu}})
+	wantVolumes(t, "the devices", showDevices(t, root, "top"), []deviceEntry{{"gpu", gpu, "gpu"}})
+	wantVolumes(t, "the devices below", showDevices(t, root, "top/low"), []deviceEntry{{"out", gpu, ""}})
 	wantKept(t, fr, l2, bad)
 }
 

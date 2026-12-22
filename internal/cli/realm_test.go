@@ -106,9 +106,9 @@ func TestARealmGivesItsImagesToTheTasksThatRunByTheirWords(t *testing.T) {
 	out = h.must(t, "realm", "show", "dev")
 	wantLines(t, "realm show", out, `IMAGE +SOURCE`, `base +localhost/sealab-base:dev`)
 	var shown struct {
-		Images []struct{ Image, Source string }
+		Images []struct{ Image, Source, Given string }
 	}
-	if err := json.Unmarshal([]byte(h.must(t, "realm", "show", "dev", "--json")), &shown); err != nil || len(shown.Images) != 2 || shown.Images[0].Image != "base" || shown.Images[1].Source != "localhost/sealab-claude:dev" {
+	if err := json.Unmarshal([]byte(h.must(t, "realm", "show", "dev", "--json")), &shown); err != nil || len(shown.Images) != 2 || shown.Images[0].Image != "base" || shown.Images[1].Source != "localhost/sealab-claude:dev" || shown.Images[1].Given != "claude" {
 		t.Errorf("realm show --json: %+v, %v", shown, err)
 	}
 	if out := h.must(t, "realm", "new", "bare"); strings.Contains(out, "IMAGE") {

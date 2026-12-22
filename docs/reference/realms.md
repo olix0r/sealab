@@ -72,6 +72,11 @@ A task learns its own services with `sealab realm show`, which reads `GET /` and
 A maker learns the services of a realm that it made with `sealab realm show NAME`.
 Neither ever gives the name of a service of the host that the caller does not hold under that name.
 
+`sealab realm show NAME --json` of a realm directly below your own gives, in the member `given` of each entry of `services`, `images`, `networks`, `devices` and `volumes`, what the maker of the realm gave for it, in a form that `New` and `Bind` take again.
+For a service name, an image, a network and a device, `given` is the maker's word for the source.
+For a volume, it is `SOURCE:NAME:MODE`, with the mode that the maker gave, and `SOURCE/PATH` for a part.
+A served name and an inward name of the realm have no `given`, and neither has an image, a network or a device whose record holds no word that `New` takes, a realm further below, or `realm show` with no NAME (see `docs/realm-contract.md`, "What the maker gave").
+
 What a service name is bound to changes only at `realm bind`, which binds it to a new source while no task runs in the realm or in a realm below it (see "A change of a realm").
 What a service name of the host leads to is decided at each call: a server when the root binds the name, and else the service of the host's directory.
 The realm's record holds each service name with the maker's service name on the right, and a restart of the Linker restores it from there.
