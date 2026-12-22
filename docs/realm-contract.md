@@ -209,7 +209,9 @@ A name of either kind leads to no service of the host.
 It leads to a server: the socket that a task of a daemon binds ("What the Linker does", "A call into a served name").
 In `Show` of a realm that the caller made, it has no `to`, and it has the member `source`, which says what the name is: `daemon NAME` for a name that the daemon NAME of the realm serves, `REALM/.../NAME` for an inward name, and `nothing serves it now` for a name of the realm that no live daemon of the realm serves.
 An inward name gives its target whether or not a daemon serves it now.
-A realm below that holds the name from above has the source of the realm that serves or takes it, and no `to`.
+A realm below that holds the name from above has no `to`, and its source is an absolute path, `/REALM/.../NAME`: the realms from the root down to the realm that serves or takes the name, and then the name that this realm serves or the target of its inward name.
+For a task, `/` is the task's own realm, so the path names nothing above it.
+A path with no leading `/` starts at the realm that `Show` describes.
 In `Show` with no `realm`, only an inward name that leads to a realm below has a `source`.
 When the caller's base holds the name from above, the entry has no `source` and no `to`, and nothing above the base is named.
 An entry of `realms`, in `List` and in `Show`, has no `source`.
@@ -237,7 +239,7 @@ A realm that takes a word of the root is then held too, with its record.
   So a service moves from the host's directory into a realm, and back, while each realm that holds its name keeps its record and its tasks.
 - A name that the root binds holds against a service of the host that appears later under that name.
   Nothing reaches that service, and the Linker logs it once for each binding.
-- For the host, `Show` gives a realm's name that leads to such a name both `to`, the root's name, and `source`, the root's `REALM/.../NAME`.
+- For the host, `Show` gives a realm's name that leads to such a name both `to`, the root's name, and `source`, the root's path as `/REALM/.../NAME`.
   For a task, the entry is that of a service of the host.
 - The host does not call a name that a realm directly below the root serves and that the root did not bind.
   It reads its description alone, with `GET /@REALM:NAME` ("Requests").

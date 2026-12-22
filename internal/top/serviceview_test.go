@@ -364,7 +364,7 @@ func TestDOnAChainOfInwardNamesOpensTheDaemonAtItsEnd(t *testing.T) {
 		case "svc/bsky":
 			return 200, `{"id":"rrrr0003","name":"svc/bsky","services":[{"name":"read","source":"read/api"}]}`
 		}
-		return 200, `{"id":"` + id + `","name":"team","services":[{"name":"bsky.read","to":"bsky.read","source":"svc/bsky.read"}]}`
+		return 200, `{"id":"` + id + `","name":"team","services":[{"name":"bsky.read","to":"bsky.read","source":"/svc/bsky.read"}]}`
 	}
 	h.tasks = strings.Replace(fourTasks, "]}", `],"daemons":[
 	 {"id":"dddd0002","name":"api","realm":"svc/bsky/read","state":"running","serve":["api"],"task":"tttt0008"},
@@ -373,7 +373,7 @@ func TestDOnAChainOfInwardNamesOpensTheDaemonAtItsEnd(t *testing.T) {
 	socket := serveHost(t, h)
 	read := rex.View{Kind: rex.Service, ID: "bsky.read", Realm: "rrrr0001"}
 	sim, _ := sizedView(t, socket, read, 140, 30, WithRex(stubRex(t, s, socket)))
-	wait(t, sim, "source    svc/bsky.read")
+	wait(t, sim, "source    /svc/bsky.read")
 	rune_(sim, 'd')
 	waitFor(t, "the call", func() bool { return len(s.Calls()) == 1 })
 	if got, want := s.Calls()[0], open(socket, "below", ownBlock, "tttt0008"); !reflect.DeepEqual(got, want) {
@@ -382,11 +382,11 @@ func TestDOnAChainOfInwardNamesOpensTheDaemonAtItsEnd(t *testing.T) {
 }
 
 // A name that leads to a name of the host that the root binds inward has both:
-// its source is REALM/NAME2, with REALM a realm directly below the root.
+// its source is /REALM/NAME2, a path from the root.
 func TestDOnANameThatTheRootBindsOpensTheDaemonOfTheRealmBelowTheRoot(t *testing.T) {
 	h := serviceHost()
 	h.realmShow = func(id string) (int, string) {
-		return 200, `{"id":"` + id + `","name":"team","services":[{"name":"bsky.read","to":"bsky.read","source":"atrt/read"}]}`
+		return 200, `{"id":"` + id + `","name":"team","services":[{"name":"bsky.read","to":"bsky.read","source":"/atrt/read"}]}`
 	}
 	h.tasks = strings.Replace(fourTasks, "]}", `],"daemons":[
 	 {"id":"dddd0002","name":"read","realm":"team/atrt","state":"running","serve":["read"],"task":"tttt0008"},
@@ -395,7 +395,7 @@ func TestDOnANameThatTheRootBindsOpensTheDaemonOfTheRealmBelowTheRoot(t *testing
 	socket := serveHost(t, h)
 	read := rex.View{Kind: rex.Service, ID: "bsky.read", Realm: "rrrr0001"}
 	sim, _ := sizedView(t, socket, read, 140, 30, WithRex(stubRex(t, s, socket)))
-	wait(t, sim, "source    atrt/read")
+	wait(t, sim, "source    /atrt/read")
 	rune_(sim, 'd')
 	waitFor(t, "the call", func() bool { return len(s.Calls()) == 1 })
 	if got, want := s.Calls()[0], open(socket, "below", ownBlock, "tttt0007"); !reflect.DeepEqual(got, want) {
@@ -403,12 +403,15 @@ func TestDOnANameThatTheRootBindsOpensTheDaemonOfTheRealmBelowTheRoot(t *testing
 	}
 }
 
-// A realm that holds a name from above has the source of the realm above that
-// serves it: d looks through the realms above for the daemon.
+// The source of a name that a realm holds from above is a path from the root: d
+// opens the daemon at its end, and not one of the same path below the realm.
 func TestDOnANameHeldFromAboveOpensTheDaemonOfARealmAbove(t *testing.T) {
 	for _, c := range []struct{ name, source, daemons, task string }{
-		{"a daemon NAME", "daemon web", `{"id":"dddd0001","name":"web","realm":"team","state":"running","serve":["notes"],"task":"tttt0009"}`, "tttt0009"},
-		{"an inward name", "below/api", `{"id":"dddd0002","name":"api","realm":"team/below","state":"running","serve":["api"],"task":"tttt0008"}`, "tttt0008"},
+		{"a name that the realm above serves", "/team/notes", `{"id":"dddd0001","name":"web","realm":"team","state":"running","serve":["notes"],"task":"tttt0009"}`, "tttt0009"},
+		{"an inward name of the realm above", "/team/below/api", `{"id":"dddd0003","name":"api","realm":"team/sub/below","state":"running","serve":["api"],"task":"tttt0007"},{"id":"dddd0002","name":"api","realm":"team/below","state":"running","serve":["api"],"task":"tttt0008"}`, "tttt0008"},
+		// At a task's socket the path starts at the task's own realm, whose
+		// daemons have no realm in the lists.
+		{"a name of the task's own realm", "/notes", `{"id":"dddd0001","name":"web","state":"running","serve":["notes"],"task":"tttt0009"}`, "tttt0009"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := serviceHost()

@@ -39,8 +39,11 @@ With `--exact` and no realm named, each name that such a command bound and that 
 On the host, each word of the root that the command does not give goes too.
 Without `--exact`, nothing takes a service name away (see "A change of a realm").
 `realm show` gives each service name, its protocol or `-` when it states none, and the maker's own service name that it leads to, as `SOURCE`, and marks a service name whose service does not answer.
-For a name that leads to no service of the host, `SOURCE` says `daemon NAME`, `REALM/.../NAME` or `nothing serves it now`, and the protocol is the one that the server states.
-For a name that leads to a name that the root binds, `SOURCE` says that `REALM/.../NAME`.
+For a name that leads to no service of the host, `SOURCE` says `daemon NAME`, a path or `nothing serves it now`, and the protocol is the one that the server states.
+A path with no leading `/`, as `REALM/.../NAME`, starts at the realm that the command shows: it is an inward name of that realm.
+A path with a leading `/`, as `/REALM/.../NAME`, starts at the root: a realm above holds the name and lends it down.
+In a task, such a path starts at the task's own realm.
+`--bind` takes no leading `/`: a realm takes a name only from a realm below it, or from the realm above that lends it.
 `docs/realm-contract.md`, "A realm's services", gives the whole rule.
 
 A task in `daftpunk` calls `/anthropic/Messages`, and the Linker passes the call on to `main.anthropic` as `/main.anthropic/Messages`, so the service sees its own name.

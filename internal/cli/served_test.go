@@ -48,16 +48,17 @@ func servedHost(t *testing.T) (h *testHost, kid string) {
 }
 
 // A name that leads to no service of the host shows the kind of its source and
-// the protocol that its server states.
+// the protocol that its server states. From a realm below, the source is a path
+// from the root.
 func TestRealmShowNamesTheSourceOfAServedName(t *testing.T) {
 	h, _ := servedHost(t)
-	for _, realm := range []string{"team", "team/kid"} {
+	for realm, source := range map[string]string{"team": "daemon inbox", "team/kid": "/team/inbox"} {
 		out := h.must(t, "realm", "show", realm)
-		wantLines(t, "realm show "+realm, out, `SERVICE +PROTOCOL +SOURCE`, `inbox +x.example/inbox/v1 +daemon inbox`)
+		wantLines(t, "realm show "+realm, out, `SERVICE +PROTOCOL +SOURCE`, `inbox +x.example/inbox/v1 +`+source)
 		wantAbsent(t, "realm show "+realm, out, "does not answer", "claimed")
 	}
 	out := h.must(t, "realm", "show", "team/kid", "--json")
-	if !strings.Contains(out, `"source":"daemon inbox"`) || !strings.Contains(out, `"protocol":"x.example/inbox/v1"`) {
+	if !strings.Contains(out, `"source":"/team/inbox"`) || !strings.Contains(out, `"protocol":"x.example/inbox/v1"`) {
 		t.Errorf("realm show --json:\n%s", out)
 	}
 	// A name that nothing serves now stays in the realm below.

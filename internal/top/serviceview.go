@@ -66,14 +66,15 @@ func (c *client) factsOf(ctx context.Context, snap *snapshot, realm, name string
 		}
 	}
 	f.daemonWhy = "no daemon of this realm serves " + name
-	// A daemon serves the name in the realm itself, or the name is an inward
-	// name REALM/NAME2 that the realm REALM below serves or holds inward. A name that
-	// leads to a name of the host has such a source when the root binds that
-	// name, and REALM is then directly below the root.
+	// A daemon serves the name in the realm itself, or the source is a path: from
+	// this realm, or with a leading "/" from the root, which at a task's socket
+	// is the task's realm, with the empty name.
 	dealm, served := rs.Name, name
-	if i := strings.LastIndex(f.source, "/"); i > 0 {
+	if i := strings.LastIndex(f.source, "/"); i >= 0 {
 		dealm, served = f.source[:i], f.source[i+1:]
-		if f.to == "" {
+		if strings.HasPrefix(f.source, "/") {
+			dealm = strings.TrimPrefix(dealm, "/")
+		} else {
 			dealm = rs.Name + "/" + dealm
 		}
 	}
@@ -93,50 +94,31 @@ func (c *client) factsOf(ctx context.Context, snap *snapshot, realm, name string
 	// serves looks for the daemon that serves the name in the realm. A realm
 	// that serves no such name may hold it inward, from a realm below it: Show
 	// of that realm says so, and each step goes one realm down.
-	serves := func(in, name string) bool {
+	serves := func(in, name string) {
 		for {
 			if found(in, func(d daemon) bool { return slices.Contains(d.Serve, name) }) {
-				return true
+				return
 			}
 			var below realmShow
 			if err := c.call(ctx, "POST", "/sealab.realm/Show", map[string]any{"realm": in}, &below); err != nil {
-				return false
+				return
 			}
 			i := slices.IndexFunc(below.Services, func(s holdService) bool { return s.Name == name })
 			if i < 0 || below.Services[i].To != "" {
-				return false
+				return
 			}
 			part, next, ok := strings.Cut(below.Services[i].Source, "/")
-			if !ok {
-				return false
+			if !ok || part == "" {
+				// A name from above is no step down.
+				return
 			}
-			in, name = in+"/"+part, next
+			in, name = strings.TrimPrefix(in+"/"+part, "/"), next
 		}
 	}
 	if dealm == rs.Name {
-		if found(dealm, func(d daemon) bool { return slices.Contains(d.Serve, served) }) {
-			return f, false, nil
-		}
-	} else if serves(dealm, served) {
-		return f, false, nil
-	}
-	// A realm that holds the name from above has the source of the realm above
-	// that serves or takes it: look through the realms above for its daemon.
-	for above := rs.Name; f.to == ""; {
-		i := strings.LastIndex(above, "/")
-		if i < 0 {
-			break
-		}
-		above = above[:i]
-		if daemonName, ok := strings.CutPrefix(f.source, "daemon "); ok {
-			if found(above, func(d daemon) bool { return d.Name == daemonName }) {
-				break
-			}
-		} else if j := strings.LastIndex(f.source, "/"); j > 0 {
-			if serves(above+"/"+f.source[:j], f.source[j+1:]) {
-				break
-			}
-		}
+		found(dealm, func(d daemon) bool { return slices.Contains(d.Serve, served) })
+	} else {
+		serves(dealm, served)
 	}
 	return f, false, nil
 }

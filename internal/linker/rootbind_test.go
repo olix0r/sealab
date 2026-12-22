@@ -148,7 +148,7 @@ func TestTheRootLendsANameThatItBound(t *testing.T) {
 			t.Errorf("a call of %s saw the path %s", c.realm, got)
 		}
 		e := nameEntryOf(t, showOf(t, root, c.realm), c.name)
-		if e["to"] != "bot" || e["source"] != "svc/inbox" || e["protocol"] != proto {
+		if e["to"] != "bot" || e["source"] != "/svc/inbox" || e["protocol"] != proto {
 			t.Errorf("Show of %s gives %v", c.realm, e)
 		}
 	}

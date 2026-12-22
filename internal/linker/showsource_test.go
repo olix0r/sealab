@@ -19,22 +19,29 @@ func nameEntryOf(t *testing.T, shown map[string]any, name string) map[string]any
 
 // Show names the source of a name that leads to no service of the host: the
 // daemon that serves it, the target of an inward name, or nothing for a name
-// that nothing serves now. It gives no protocol and no to for such a name.
+// that nothing serves now. A name that a realm above serves or takes inward has
+// an absolute path, from the root. It gives no protocol and no to for such a name.
 func TestShowGivesTheSourceOfAServedAnInwardAndAKeptName(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
 	newNamed(t, root, `{"name":"a/b/c"}`)
+	k := newNamed(t, root, `{"name":"a/k"}`)
+	m := newNamed(t, root, `{"name":"a/k/m"}`)
 	set := map[string]map[string]any{
 		f.daemon: {"serve": []string{"inbox"}},
 		f.a:      {"own": map[string]string{"bot": "b/inbox", "idle": ""}},
+		k:        {"services": map[string]string{"bot": "bot"}},
+		m:        {"services": map[string]string{"deep": "bot"}},
 		callOK(t, root, realmSvc+"/Show", `{"realm":"a/b/c"}`)["id"].(string): {"services": map[string]string{"inbox": "inbox"}},
 	}
 	f.restart(t, set)
 	root = rootCaller(f.l)
 	for _, c := range []struct{ realm, name, source string }{
 		{"a/b", "inbox", "daemon srv"},
-		{"a/b/c", "inbox", "daemon srv"},
+		{"a/b/c", "inbox", "/a/b/inbox"},
 		{"a", "bot", "b/inbox"},
+		{"a/k", "bot", "/a/b/inbox"},
+		{"a/k/m", "deep", "/a/b/inbox"},
 		{"a", "idle", "nothing serves it now"},
 	} {
 		e := nameEntryOf(t, showOf(t, root, c.realm), c.name)
@@ -69,5 +76,31 @@ func TestShowOfARealmBelowTheBaseNamesNothingAboveTheBase(t *testing.T) {
 	e := nameEntryOf(t, showOf(t, task, "d"), "inbox")
 	if e["source"] != nil || e["to"] != nil || e["protocol"] != nil {
 		t.Errorf("Show of d gives %v for inbox, want no to and no source", e)
+	}
+}
+
+// For a task, an absolute path starts at the task's own realm: it names no
+// realm above, and not the task's realm either.
+func TestAnAbsoluteSourceForATaskStartsAtItsRealm(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":["`+RealmService+`"]}`)
+	c := newNamed(t, root, `{"name":"a/b/c"}`)
+	k := newNamed(t, root, `{"name":"a/k"}`)
+	f.restart(t, map[string]map[string]any{
+		f.daemon: {"serve": []string{"inbox"}},
+		f.a:      {"own": map[string]string{"bot": "b/inbox"}},
+		c:        {"services": map[string]string{"inbox": "inbox"}},
+		k:        {"services": map[string]string{"bot": "bot"}},
+	})
+	task := socketCaller(socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"a","image":"img"}`)))
+	for _, c := range []struct{ realm, name, source string }{
+		{"b", "inbox", "daemon srv"},
+		{"b/c", "inbox", "/b/inbox"},
+		{"k", "bot", "/b/inbox"},
+	} {
+		if e := nameEntryOf(t, showOf(t, task, c.realm), c.name); e["source"] != c.source || e["to"] != nil {
+			t.Errorf("Show of %s gives %v for %s, want the source %q alone", c.realm, e, c.name, c.source)
+		}
 	}
 }

@@ -168,7 +168,8 @@ processor time, the volumes that it owns, its working directory, images,
 networks, devices, volumes and environment, and the realms below it. It counts
 the realm's own tasks, and lists each daemon and the tasks that have not ended.
 For a name that leads to no service of the host, SOURCE is "daemon NAME" for a
-served name, REALM/.../NAME for an inward name of the realm or of the root, and
+served name, REALM/.../NAME for an inward name, a path that starts at the realm,
+/REALM/.../NAME for a name from above, a path that starts at the root, and
 "nothing serves it now" for a name that no live daemon of the realm serves.
 
 Inside a realm, with neither NAME nor --realm: the caller's realm, with its

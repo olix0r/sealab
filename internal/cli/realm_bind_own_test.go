@@ -76,7 +76,7 @@ func TestRealmBindOnTheHostGivesTheRootAName(t *testing.T) {
 	wantLines(t, "realm bind on the host", h.must(t, "realm", "bind", "--bind", "bot=team/inbox"),
 		`SERVICE +PROTOCOL +SOURCE`, `bot +x.example/inbox/v1 +team/inbox`, `sealab.task +sealab.olix0r.net/task/v1 +-`)
 	h.must(t, "realm", "new", "x", "--bind", "mail=bot", "--image", "runs")
-	wantLines(t, "realm show", h.must(t, "realm", "show", "x"), `mail +x.example/inbox/v1 +team/inbox`)
+	wantLines(t, "realm show", h.must(t, "realm", "show", "x"), `mail +x.example/inbox/v1 +/team/inbox`)
 	for _, c := range []struct {
 		name  string
 		realm []string

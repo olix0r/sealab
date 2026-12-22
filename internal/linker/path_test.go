@@ -77,7 +77,7 @@ func TestACallGoesThroughAPathOfThreeRealms(t *testing.T) {
 	for realm, want := range map[string]map[string]string{
 		"":     {"m": rootPath},
 		"svc":  {"maker": "bsky/mods/inbox", "own": "bsky/mods/inbox"},
-		"team": {"m": rootPath},
+		"team": {"m": "/" + rootPath},
 	} {
 		got := f.sourcesOf(t, realm)
 		for name, source := range want {

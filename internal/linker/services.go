@@ -95,7 +95,7 @@ type nameEntry struct {
 	Name     string `json:"name" jsonschema:"A name that the realm holds, which a task in it calls by that name."`
 	Protocol string `json:"protocol,omitempty" jsonschema:"The protocol of the service that the name leads to, as GET / gives it: what the service states in its description, read now, such as anthropic.com/messages/v1. Absent when its description states none, when it cannot be read now, and for a name that leads to a server."`
 	To       string `json:"to,omitempty" jsonschema:"The caller's own name that this name leads to. Absent in an answer about the caller's realm, and for a name that leads to no service of the host, but for a name that leads to a name that the root binds."`
-	Source   string `json:"source,omitempty" jsonschema:"For a name that leads to no service of the host: where it leads, as \"daemon NAME\" for a name that the daemon NAME serves, REALM/.../NAME for an inward name, and \"nothing serves it now\" for a name of the realm that no live daemon of the realm serves; an inward name gives its target whether or not a daemon serves it now. For the host, a name that leads to a name that the root binds has to and that REALM/.../NAME. In an answer about the caller's realm, only an inward name has it. Absent for a name that leads to a service of the host, for a name that the caller's base holds from above, and in each entry of realms, as List and Show give them."`
+	Source   string `json:"source,omitempty" jsonschema:"For a name that leads to no service of the host: where it leads, as \"daemon NAME\" for a name that the daemon NAME of the realm serves, REALM/.../NAME for an inward name of the realm, a path that starts at the realm, /REALM/.../NAME for a name that a realm above serves or takes inward, a path that starts at the root, or for a task at the task's realm, and \"nothing serves it now\" for a name of the realm that no live daemon of the realm serves; an inward name gives its target whether or not a daemon serves it now. For the host, a name that leads to a name that the root binds has to and that path, as /REALM/.../NAME. In an answer about the caller's realm, only an inward name has it. Absent for a name that leads to a service of the host, for a name that the caller's base holds from above, and in each entry of realms, as List and Show give them."`
 }
 
 // selfInfo says where the caller is: the member realm of GET /, and the head
@@ -924,22 +924,46 @@ func (l *Linker) leadsTo(x, b *child) (names, tos, sources, servers []string) {
 			// The base holds the name from above, so the entry names nothing
 			// above the base: it has no to and no source.
 			if _, lent := b.rec.Services[held]; !lent {
-				source = l.sourceOf(at, held)
+				source = l.sourceIn(x, at, b, held)
 			}
 			to, server = "", b.held.load().bound[to]
 		} else if !ok {
-			to, source = "", l.sourceOf(at, held)
+			to, source = "", l.sourceIn(x, at, b, held)
 			server = token(at.id, held)
 		} else if b == nil {
 			// The root holds the name, so to is a name of the caller's, as for a
 			// service of the host, and the source says what the root binds it to.
-			source = l.rootRec.Own[to]
+			if own := l.rootRec.Own[to]; own != "" {
+				source = "/" + own
+			}
 		}
 		tos = append(tos, to)
 		sources = append(sources, source)
 		servers = append(servers, server)
 	}
 	return names, tos, sources, servers
+}
+
+// sourceIn is sourceOf for a name of the realm x that the realm at holds as
+// held: at is x, or a realm above it that lends the name down. A path that
+// starts at x has no leading "/". One that starts above x does not lead there
+// from x, so it is absolute: "/", the realms from the base b down to at, and
+// what at holds. The caller holds l.mu.
+func (l *Linker) sourceIn(x, at, b *child, held string) string {
+	if at == x {
+		return l.sourceOf(at, held)
+	}
+	end := at.rec.Own[held]
+	if end == "" {
+		if l.servingLocked(at, held) == nil {
+			return l.sourceOf(at, held)
+		}
+		end = held
+	}
+	if realm := at.nameFrom(b); realm != "" {
+		end = realm + "/" + end
+	}
+	return "/" + end
 }
 
 // sourceOf says where the name of the realm c leads when it leads to no
