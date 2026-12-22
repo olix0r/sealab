@@ -398,7 +398,7 @@ func (v *view) fillTree() {
 		if n := v.hiddenBy[l.key]; n > 0 {
 			more = " +" + strconv.Itoa(n)
 		}
-		cells := []string{id, cell(name, maxTreeName-len(more)) + more, cell(dash(cmp.Or(l.stateText, l.state)), maxTreeState), l.kindOf(), cell(l.networkOf(), maxNetwork), cell(l.imageOf(), maxImage), "-", "-", "-", "-", "-", "-", "-"}
+		cells := []string{id, cell(name, maxTreeName-len(more)) + more, cell(dash(cmp.Or(l.stateText, l.state)), maxTreeState), cell(l.imageOf(), maxImage), l.kindOf(), cell(l.networkOf(), maxNetwork), "-", "-", "-", "-", "-", "-", "-"}
 		if l.use.hasCPU {
 			cells[colCPU] = fmt.Sprintf("%.0f%%", l.use.cpu*100)
 		}
@@ -762,11 +762,11 @@ const (
 
 // treeHead names the tree's columns, and treeStays is the order in which
 // they stay on a narrow pane: the name, the state, the memory, the processor
-// and the time, then the kind, the network, the calls, the tokens out and in,
-// the image, the model, and the id.
+// and the time, then the calls, the tokens out and in, the model, the id, the
+// image, the network and the kind.
 var (
-	treeHead  = [13]string{"ID", "NAME", "STATE", "KIND", "NET", "IMAGE", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL"}
-	treeStays = []int{colName, colState, colMem, colCPU, colTime, colKind, colNet, colCalls, colOut, colIn, colImage, colModel, colID}
+	treeHead  = [13]string{"ID", "NAME", "STATE", "IMAGE", "KIND", "NET", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL"}
+	treeStays = []int{colName, colState, colMem, colCPU, colTime, colCalls, colOut, colIn, colModel, colID, colImage, colNet, colKind}
 )
 
 // The columns of the tree, in the order that they show.
@@ -774,9 +774,9 @@ const (
 	colID = iota
 	colName
 	colState
+	colImage
 	colKind
 	colNet
-	colImage
 	colCPU
 	colTime
 	colMem

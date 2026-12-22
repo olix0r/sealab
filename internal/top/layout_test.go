@@ -70,20 +70,29 @@ func TestAtEightyColumnsATaskThreeRealmsDeepShowsItsSpans(t *testing.T) {
 // A narrow tree keeps its columns in the order of treeStays, each whole,
 // up to the first that does not fit.
 func TestANarrowTreeKeepsItsColumnsInOrder(t *testing.T) {
-	rows := [][]string{treeHead[:], {"t5n1b8wq", "deep", "running", "daemon", "inet", "claude", "12%", "0:00:01", "6.2 MiB", "5", "82.8k", "244", "big"}}
+	rows := [][]string{treeHead[:], {"t5n1b8wq", "deep", "running", "claude", "daemon", "inet", "12%", "0:00:01", "6.2 MiB", "5", "82.8k", "244", "big"}}
+	// The widths of the columns, in the order that they stay.
+	least := 8 + 1 + 7 + 1 + 7
+	calls := least + 1 + 3 + 1 + 7 + 1 + 5
+	model := calls + 1 + 3 + 1 + 5 + 1 + 5
+	id := model + 1 + 8
+	image := id + 1 + 6
+	net := image + 1 + 4
+	kind := net + 1 + 6
 	for _, c := range []struct {
 		width int
 		want  string
 	}{
-		{97, "ID NAME STATE KIND NET IMAGE CPU TIME MEM CALLS IN OUT MODEL"},
-		{8 + 1 + 7 + 1 + 7 + 1 + 3 + 1 + 7 + 1 + 6 + 1 + 4 + 1 + 5 + 1 + 3 + 1 + 5 + 1 + 5 + 1 + 6 + 1 + 7, "NAME STATE KIND NET IMAGE CPU TIME MEM CALLS IN OUT MODEL"},
-		{8 + 1 + 7 + 1 + 7 + 1 + 3 + 1 + 7 + 1 + 6 + 1 + 4 + 1 + 5 + 1 + 3 + 1 + 5, "NAME STATE KIND NET CPU TIME MEM CALLS IN OUT"},
-		{8 + 1 + 7 + 1 + 7, "NAME STATE MEM"},
-		{8 + 1 + 7 + 1 + 7 + 1 + 3, "NAME STATE CPU MEM"},
-		{8 + 1 + 7 + 1 + 7 + 1 + 3 + 1 + 7, "NAME STATE CPU TIME MEM"},
-		{8 + 1 + 7 + 1 + 7 + 1 + 3 + 1 + 7 + 1 + 5, "NAME STATE CPU TIME MEM"},
-		{8 + 1 + 7 + 1 + 7 + 1 + 3 + 1 + 7 + 1 + 6, "NAME STATE KIND CPU TIME MEM"},
-		{8 + 1 + 7 + 1 + 7 + 1 + 3 + 1 + 7 + 1 + 6 + 1 + 4 + 1 + 5, "NAME STATE KIND NET CPU TIME MEM CALLS"},
+		{kind, "ID NAME STATE IMAGE KIND NET CPU TIME MEM CALLS IN OUT MODEL"},
+		{kind - 1, "ID NAME STATE IMAGE NET CPU TIME MEM CALLS IN OUT MODEL"},
+		{net - 1, "ID NAME STATE IMAGE CPU TIME MEM CALLS IN OUT MODEL"},
+		{image - 1, "ID NAME STATE CPU TIME MEM CALLS IN OUT MODEL"},
+		{id - 1, "NAME STATE CPU TIME MEM CALLS IN OUT MODEL"},
+		{model - 1, "NAME STATE CPU TIME MEM CALLS IN OUT"},
+		{calls, "NAME STATE CPU TIME MEM CALLS"},
+		{calls - 1, "NAME STATE CPU TIME MEM"},
+		{least + 1 + 3, "NAME STATE CPU MEM"},
+		{least, "NAME STATE MEM"},
 	} {
 		_, shown := fitColumns(rows, c.width)
 		var got []string

@@ -23,9 +23,9 @@ func netHost() *host {
 func TestTheTreeNamesTheNetworkOfALine(t *testing.T) {
 	sim, _ := topScreen(t, serveHost(t, netHost()), 140)
 	for name, want := range map[string][]string{
-		"tttt0001   on":  {"run", "task", "inet"},
-		"tttt0002   off": {"run", "task", "-"},
-		"dddd0001   bot": {"stop", "daemon", "inet"},
+		"tttt0001   on":  {"run", "-", "task", "inet"},
+		"tttt0002   off": {"run", "-", "task", "-"},
+		"dddd0001   bot": {"stop", "-", "daemon", "inet"},
 	} {
 		wantCells(t, sim, name, want...)
 	}
@@ -46,16 +46,19 @@ func TestALineThatRunsNoImageHasABlankNetworkAndImage(t *testing.T) {
 		if got := strings.Fields(rest); len(got) < 3 || got[0] != "-" || got[1] != "-" || strings.Contains(rest, "inet") {
 			t.Errorf("the line of %s is %q", name, line)
 		}
-		head := wait(t, sim, "KIND", "NET", "IMAGE")
-		at := strings.Index(head, "NET")
-		if cells := strings.TrimSpace(string([]rune(line)[at : strings.Index(head, "IMAGE")+len("IMAGE")])); cells != "" {
-			t.Errorf("the line of %s has %q under NET and IMAGE", name, cells)
+		head := wait(t, sim, "IMAGE", "KIND", "NET")
+		under := func(from, to string) string {
+			cells := func(name string) int { return len([]rune(head[:strings.Index(head, name)])) }
+			return strings.TrimSpace(string([]rune(line)[cells(from):cells(to)]))
+		}
+		if image, kind := under("IMAGE", "KIND"), under("KIND", "NET"); image != "" || kind != "-" {
+			t.Errorf("the line of %s has %q under IMAGE and %q under KIND", name, image, kind)
 		}
 	}
 }
 
 // wantCells waits until the line of name has the cells want right after its
-// name: the state, the kind and the network.
+// name: the state, the image, the kind and the network.
 func wantCells(t *testing.T, sim tcell.SimulationScreen, name string, want ...string) {
 	t.Helper()
 	waitFor(t, name+" with the cells "+strings.Join(want, " "), func() bool {
@@ -74,7 +77,7 @@ func TestTheColumnOfTheNetworkIsBounded(t *testing.T) {
 	h := netHost()
 	h.tasks = `{"tasks":[{"id":"tttt0001","realm":"team","label":"on","state":"running","network":"abcdefghijklmnop"}]}`
 	sim, _ := topScreen(t, serveHost(t, h), 140)
-	wantCells(t, sim, "tttt0001   on", "run", "task", "abcdefghijk…")
+	wantCells(t, sim, "tttt0001   on", "run", "-", "task", "abcdefghijk…")
 }
 
 // The key i names the networks of a realm, and the network of a task and of a

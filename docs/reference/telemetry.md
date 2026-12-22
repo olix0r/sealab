@@ -462,12 +462,12 @@ A read that fails at the store has one line, `usage`, `trace` or `follow`, with 
 ## The view of a host
 
 `sealab top` fills the terminal with a view of the socket, until `q` or Ctrl-C.
-The view is the tree of realms and tasks, with the id, the name, the state, the kind, the network, the image, the processor, the processor time, the memory, the model calls, the tokens and the model of each line, read each 2 seconds.
+The view is the tree of realms and tasks, with the id, the name, the state, the image, the kind, the network, the processor, the processor time, the memory, the model calls, the tokens and the model of each line, read each 2 seconds.
 ID is the first column, of 8 cells for the id that the Linker makes: the id of a line of a realm, of a task or of a daemon, and empty for `TOTAL` and `removed`.
 The column widens for a longer id, and shows it whole.
 NAME holds the indentation of the tree and the name alone: the name of a realm, the label of a task, the name of a daemon.
 A task with no label has an empty NAME.
-A pane too narrow for every column drops ID first, and NAME stays.
+A pane too narrow for every column drops KIND first, then NET, IMAGE, ID and MODEL, and NAME stays.
 `/` filters the tree by a part of an id, a name, a label or a state, or by the word `daemon`, or `cron` for one with a schedule; a daemon whose task runs is found also by the id of that task.
 The state is at most 6 cells: `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), red after a run that failed, or `never` with no next time; a daemon whose task runs shows `run`.
 KIND is `task`, `daemon`, or `cron` for a daemon with a schedule, and `-` for a realm.

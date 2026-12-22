@@ -17,12 +17,13 @@ import (
 const topViewHelp = `Watch realms, tasks and their telemetry in a terminal.
 
 The command fills the terminal with the tree of realms and tasks, with the
-id, name, state, kind, network, image, processor, processor time, memory,
+id, name, state, image, kind, network, processor, processor time, memory,
 model calls, tokens and model of each line.
 ID is the id of a realm, a task or a daemon, and is empty for TOTAL.
 NAME holds the indentation of the tree and the name alone: the name of a
 realm, the label of a task, the name of a daemon. A task with no label has
-an empty NAME. A narrow terminal drops ID first, and NAME stays.
+an empty NAME. A narrow terminal drops KIND first, then
+NET, IMAGE and ID, and NAME stays.
 It reads the host and changes nothing.
 The mark in the corner blinks while a task runs, and plays for a busy Linker.
 The colors are those of the terminal's theme; NO_COLOR turns them off.

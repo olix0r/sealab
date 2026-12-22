@@ -82,7 +82,7 @@ func TestADaemonLineSaysThatItIsADaemon(t *testing.T) {
 	h := colorHost()
 	h.tasks = `{"tasks":[],"daemons":[{"id":"dddd0001","name":"bot","realm":"team","state":"stopped"}]}`
 	sim, _ := topScreen(t, serveHost(t, h), 140)
-	wantCells(t, sim, "dddd0001   bot", "stop", "daemon", "-")
+	wantCells(t, sim, "dddd0001   bot", "stop", "-", "daemon", "-")
 	s := &snapshot{realms: []realm{{ID: "rrrr0001", Name: "team"}}, tasks: []task{
 		{ID: "dddd0001", Realm: "team", Label: "bot", State: "stopped", daemon: true},
 		{ID: "tttt0001", Realm: "team", Label: "lead", State: "running"},
@@ -225,8 +225,8 @@ func TestTheScreenShowsWhenADaemonStarts(t *testing.T) {
 	 {"id":"dddd0001","name":"bad","realm":"team","state":"waiting","next_at":"` + next + `","last_state":"failed","last_exit_code":3},
 	 {"id":"dddd0002","name":"calm","realm":"team","state":"waiting","next_at":"` + next + `","cron":"0 3 1 * *"}]}`
 	sim, _ := topScreen(t, serveHost(t, h), 140)
-	wantCells(t, sim, "dddd0001   bad", "59m", "daemon", "-")
-	wantCells(t, sim, "dddd0002   calm", "59m", "cron", "-")
+	wantCells(t, sim, "dddd0001   bad", "59m", "-", "daemon", "-")
+	wantCells(t, sim, "dddd0002   calm", "59m", "-", "cron", "-")
 	wantLook(t, sim, "dddd0001   bad", "59m", red, 0, dim|rev)
 	wantLook(t, sim, "dddd0002   calm", "59m", plain, 0, dim|rev)
 	for _, l := range text(sim) {
