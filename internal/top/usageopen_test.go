@@ -9,7 +9,7 @@ import (
 	"sealab/internal/rex/rextest"
 )
 
-// u opens the usage of a task, of a realm and of TOTAL in a new pane, with the
+// u opens the usage of a task, of a realm and of the line / in a new pane, with the
 // id of the task or of the realm in the arguments of rex, and none for the
 // host; each next pane opens below the newest one.
 func TestUOpensTheUsageOfATaskARealmAndTotal(t *testing.T) {
@@ -17,7 +17,7 @@ func TestUOpensTheUsageOfATaskARealmAndTotal(t *testing.T) {
 	socket := serveHost(t, teamHost())
 	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
 	wait(t, sim, "tttt0001   lead")
-	for i, line := range []string{"tttt0001   lead", "team", "TOTAL"} {
+	for i, line := range []string{"tttt0001   lead", "team", rootRow} {
 		clickOn(t, sim, line)
 		rune_(sim, 'u')
 		waitFor(t, "u on "+line, func() bool { return len(s.Calls()) == i+1 })
@@ -51,13 +51,13 @@ func TestUOnALineWithNoPathOpensNothing(t *testing.T) {
 	if n := len(s.Calls()); n != 0 {
 		t.Errorf("%d calls of rex: %q", n, s.Calls())
 	}
-	// At a task's socket TOTAL has no path, and the task's own line has one.
+	// At a task's socket the line / has no path, and the task's own line has one.
 	h := teamHost()
 	h.self = "ssss0001"
 	s = rextest.New(t, "")
 	socket = serveHost(t, h)
 	sim, _ = screen(t, socket, WithRex(stubRex(t, s, socket)))
-	clickOn(t, sim, "TOTAL")
+	clickOn(t, sim, rootRow)
 	rune_(sim, 'u')
 	wantTaken(t, sim, "this line has no path to count: "+noPathInTask)
 	clickOn(t, sim, "ssss0001")

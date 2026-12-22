@@ -58,7 +58,7 @@ func TestLeftFoldsTheLineOfARealmAndRightUnfoldsIt(t *testing.T) {
 
 // The line of a task counts its own calls alone, and a folded one counts the
 // calls, the tokens and the models of the tasks in its fold too, ended ones
-// too. It has its own again when it unfolds, and TOTAL does not change.
+// too. It has its own again when it unfolds, and the line / does not change.
 func TestAFoldedTaskCountsTheTasksInItsFold(t *testing.T) {
 	sim, _ := screen(t, serveHost(t, foldHost()))
 	own := wait(t, sim, "tttt0001   lead", "big")
@@ -67,7 +67,7 @@ func TestAFoldedTaskCountsTheTasksInItsFold(t *testing.T) {
 	}
 	// The second read of the lists gives the processor: the line stays the
 	// same from there.
-	total := wait(t, sim, "TOTAL", "0%", "10")
+	total := wait(t, sim, rootRow, "0%", "10")
 	clickOn(t, sim, "tttt0001   lead")
 	key(sim, tcell.KeyLeft, 0)
 	folded := wait(t, sim, "tttt0001   lead +1", "2 models")
@@ -75,8 +75,8 @@ func TestAFoldedTaskCountsTheTasksInItsFold(t *testing.T) {
 		t.Errorf("the folded line counts %q, want 10 calls, 9 tokens in and 24 out", folded)
 	}
 	screenLacks(t, sim, "kid1")
-	if got := wait(t, sim, "TOTAL"); got != total {
-		t.Errorf("TOTAL changed with the fold: %q, was %q", got, total)
+	if got := wait(t, sim, rootRow); got != total {
+		t.Errorf("the line / changed with the fold: %q, was %q", got, total)
 	}
 	key(sim, tcell.KeyRight, 0)
 	again := wait(t, sim, "tttt0001   lead", "big")
@@ -86,7 +86,7 @@ func TestAFoldedTaskCountsTheTasksInItsFold(t *testing.T) {
 }
 
 // On a folded line, and on one with nothing to fold, Left selects the line
-// above it in the tree. TOTAL and a line at the left edge have none.
+// above it in the tree. the line / and a line at the left edge have none.
 func TestLeftOnAFoldedLineOrALeafSelectsTheLineAbove(t *testing.T) {
 	sim, _ := screen(t, serveHost(t, foldHost()))
 	wait(t, sim, "tttt0005     kid1")
@@ -102,12 +102,12 @@ func TestLeftOnAFoldedLineOrALeafSelectsTheLineAbove(t *testing.T) {
 	wait(t, sim, "team +")
 	key(sim, tcell.KeyLeft, 0)
 	selected(t, sim, "team +")
-	// TOTAL does not fold, and has nothing above it in the tree.
-	clickOn(t, sim, "TOTAL")
+	// the line / does not fold, and has nothing above it in the tree.
+	clickOn(t, sim, rootRow)
 	key(sim, tcell.KeyLeft, 0)
 	key(sim, tcell.KeyRight, 0)
-	selected(t, sim, "TOTAL")
-	screenLacks(t, sim, "TOTAL +")
+	selected(t, sim, rootRow)
+	screenLacks(t, sim, "/ +")
 }
 
 // A fold stays when tasks start and end below it, and when the lines move.

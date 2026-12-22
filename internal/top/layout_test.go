@@ -70,7 +70,7 @@ func TestAtEightyColumnsATaskThreeRealmsDeepShowsItsSpans(t *testing.T) {
 // A narrow tree keeps its columns in the order of treeStays, each whole,
 // up to the first that does not fit.
 func TestANarrowTreeKeepsItsColumnsInOrder(t *testing.T) {
-	rows := [][]string{treeHead[:], {"t5n1b8wq", "deep", "running", "claude", "daemon", "inet", "12%", "0:00:01", "6.2 MiB", "5", "82.8k", "244", "big"}}
+	rows := [][]string{treeHead[:], {"t5n1b8wq", "deep", "running", "claude", "daemon", "inet", "gpu", "12%", "0:00:01", "6.2 MiB", "5", "82.8k", "244", "big"}}
 	// The widths of the columns, in the order that they stay.
 	least := 8 + 1 + 7 + 1 + 7
 	calls := least + 1 + 3 + 1 + 7 + 1 + 5
@@ -79,11 +79,13 @@ func TestANarrowTreeKeepsItsColumnsInOrder(t *testing.T) {
 	image := id + 1 + 6
 	net := image + 1 + 4
 	kind := net + 1 + 6
+	dev := kind + 1 + 3
 	for _, c := range []struct {
 		width int
 		want  string
 	}{
-		{kind, "ID NAME STATE IMAGE KIND NET CPU TIME MEM CALLS IN OUT MODEL"},
+		{dev, "ID NAME STATE IMAGE KIND NET DEV CPU TIME MEM CALLS IN OUT MODEL"},
+		{dev - 1, "ID NAME STATE IMAGE KIND NET CPU TIME MEM CALLS IN OUT MODEL"},
 		{kind - 1, "ID NAME STATE IMAGE NET CPU TIME MEM CALLS IN OUT MODEL"},
 		{net - 1, "ID NAME STATE IMAGE CPU TIME MEM CALLS IN OUT MODEL"},
 		{image - 1, "ID NAME STATE CPU TIME MEM CALLS IN OUT MODEL"},
@@ -126,15 +128,15 @@ func busyHostOf(n int) *host {
 		usage:  readapi.UsageOutput{Rows: rows}}
 }
 
-// TOTAL is on the row under the head while the tree scrolls: at the start,
+// the line / is on the row under the head while the tree scrolls: at the start,
 // on each line that Down reaches, and after End and PgDn.
 func TestTotalStaysUnderTheHeadWhenTheTreeScrolls(t *testing.T) {
 	sim := sized(t, serveHost(t, busyHost()), 80, 24)
 	stays := func(when string) {
 		t.Helper()
-		waitFor(t, "TOTAL under the head "+when, func() bool {
+		waitFor(t, "the line / under the head "+when, func() bool {
 			l := text(sim)[2]
-			return inOrder(l, []string{"TOTAL", "12"})
+			return inOrder(l, []string{rootRow, "12"})
 		})
 		if l := text(sim)[1]; !inOrder(l, []string{"NAME", "STATE"}) {
 			t.Errorf("the head is not on its row %s: %q", when, l)
@@ -157,28 +159,28 @@ func TestTotalStaysUnderTheHeadWhenTheTreeScrolls(t *testing.T) {
 	stays("after PgDn")
 }
 
-// Up from the first line selects TOTAL.
+// Up from the first line selects the line /.
 func TestUpFromTheFirstLineSelectsTotal(t *testing.T) {
 	h := teamHost()
 	sim, _ := screen(t, serveHost(t, h))
 	wait(t, sim, "idle")
 	key(sim, tcell.KeyUp, 0)
-	selected(t, sim, "TOTAL")
+	selected(t, sim, rootRow)
 }
 
-// A click on TOTAL, which sits in a fixed row, selects it.
+// A click on the line /, which sits in a fixed row, selects it.
 func TestAClickOnTotalSelectsIt(t *testing.T) {
 	h := teamHost()
 	sim, _ := screen(t, serveHost(t, h))
 	wait(t, sim, "idle")
-	y := rowOf(t, sim, "TOTAL")
+	y := rowOf(t, sim, rootRow)
 	sim.InjectMouse(4, y, tcell.Button1, tcell.ModNone)
 	sim.InjectMouse(4, y, tcell.ButtonNone, tcell.ModNone)
-	selected(t, sim, "TOTAL")
+	selected(t, sim, rootRow)
 }
 
 // A new line below the rows that the pane holds does not scroll the tree:
-// the selected realm stays under TOTAL and selected.
+// the selected realm stays under the line / and selected.
 func TestANewLineDoesNotScrollTheTree(t *testing.T) {
 	// Without A1, the bad draw lasts until the next poll: the long wait
 	// holds it on the screen while the test reads it.
@@ -189,19 +191,19 @@ func TestANewLineDoesNotScrollTheTree(t *testing.T) {
 	h := busyHostOf(6)
 	sim := sized(t, serveHost(t, h), 80, 24)
 	selected(t, sim, "team")
-	waitFor(t, "TOTAL with 6 tasks", func() bool { return inOrder(text(sim)[2], []string{"TOTAL", "6"}) })
+	waitFor(t, "the line / with 6 tasks", func() bool { return inOrder(text(sim)[2], []string{rootRow, "6"}) })
 	more := busyHostOf(7)
 	h.mu.Lock()
 	h.tasks, h.usage = more.tasks, more.usage
 	h.mu.Unlock()
-	waitFor(t, "TOTAL with 7 tasks", func() bool { return inOrder(text(sim)[2], []string{"TOTAL", "7"}) })
+	waitFor(t, "the line / with 7 tasks", func() bool { return inOrder(text(sim)[2], []string{rootRow, "7"}) })
 	if l := text(sim)[3]; !inOrder(l, []string{"team"}) {
-		t.Errorf("the row under TOTAL is not the realm: %q", l)
+		t.Errorf("the row under the line / is not the realm: %q", l)
 	}
 	selected(t, sim, "team")
 }
 
-// g and Home show the first line under TOTAL, and TOTAL is selected.
+// g and Home show the first line under the line /, and the line / is selected.
 func TestGAndHomeShowTheFirstLineUnderTotal(t *testing.T) {
 	for _, press := range []func(tcell.SimulationScreen){
 		func(sim tcell.SimulationScreen) { key(sim, tcell.KeyRune, 'g') },
@@ -214,7 +216,7 @@ func TestGAndHomeShowTheFirstLineUnderTotal(t *testing.T) {
 			selected(t, sim, fmt.Sprintf("tttt%04d", i))
 		}
 		press(sim)
-		selected(t, sim, "TOTAL")
-		waitFor(t, "team under TOTAL", func() bool { return inOrder(text(sim)[3], []string{"team"}) })
+		selected(t, sim, rootRow)
+		waitFor(t, "team under the line /", func() bool { return inOrder(text(sim)[3], []string{"team"}) })
 	}
 }

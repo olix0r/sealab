@@ -219,7 +219,7 @@ func TestTheLineRemovedHasNoStreamToOpen(t *testing.T) {
 	}
 }
 
-// Enter, o and a double click each open a task, a realm and TOTAL in a new
+// Enter, o and a double click each open a task, a realm and the line / in a new
 // pane, with the id of the task or of the realm in the arguments of rex, and
 // none for the host.
 func TestEnterOAndADoubleClickOpenATaskARealmAndTotal(t *testing.T) {
@@ -228,7 +228,7 @@ func TestEnterOAndADoubleClickOpenATaskARealmAndTotal(t *testing.T) {
 		socket := serveHost(t, teamHost())
 		sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
 		wait(t, sim, "tttt0001   lead")
-		for i, c := range []struct{ line string }{{"tttt0001   lead"}, {"team"}, {"TOTAL"}} {
+		for i, c := range []struct{ line string }{{"tttt0001   lead"}, {"team"}, {rootRow}} {
 			time.Sleep(600 * time.Millisecond)
 			clickOn(t, sim, c.line)
 			switch how {
@@ -270,7 +270,7 @@ func TestARealmNameReachesNoArgumentOfRex(t *testing.T) {
 }
 
 // At a task's socket the task's own line opens its view, and each line that
-// has no spans there, TOTAL too, opens nothing and says why.
+// has no spans there, the line / too, opens nothing and says why.
 func TestAtATasksSocketOnlyTheTasksOwnLineOpens(t *testing.T) {
 	h := teamHost()
 	h.self = "tttt0001"
@@ -278,7 +278,7 @@ func TestAtATasksSocketOnlyTheTasksOwnLineOpens(t *testing.T) {
 	socket := serveHost(t, h)
 	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
 	splitSub(t, sim)
-	clickOn(t, sim, "TOTAL")
+	clickOn(t, sim, rootRow)
 	rune_(sim, 'o')
 	wait(t, sim, "this line has no spans: the read service gives a task its own calls and spans alone")
 	clickOn(t, sim, "tttt0003     worker")

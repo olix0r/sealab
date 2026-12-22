@@ -98,7 +98,7 @@ func TestTheTreeHoldsEachPartOfUsage(t *testing.T) {
 		"two": {Rows: []readapi.UsageRow{row("/rrrr0001/tttt0002", "big", 4, 4, 4, 4, 4, "2026-12-14T12:00:00Z")}},
 	}}
 	sim, _ := screen(t, serveHost(t, h))
-	wait(t, sim, "TOTAL", "7", "21", "7")
+	wait(t, sim, rootRow, "7", "21", "7")
 }
 
 // The view reads at most maxParts parts of one answer of Usage, and then

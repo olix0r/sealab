@@ -24,9 +24,9 @@ func scopedScreen(t *testing.T, h *host, realm string, opts ...Option) tcell.Sim
 	return sim
 }
 
-// With a realm, the line of the realm stands in the place of TOTAL, first and
+// With a realm, the line of the realm stands in the place of the line /, first and
 // in sight, with the sums of what is below it, and below it is what is below
-// the realm: no TOTAL, no other realm, and no line removed.
+// the realm: no the line /, no other realm, and no line removed.
 func TestTopAtARealmHasItsLineInThePlaceOfTotal(t *testing.T) {
 	sim := scopedScreen(t, scopedHost(), "rrrr0001")
 	line := wait(t, sim, "team ", "10 ")
@@ -37,7 +37,7 @@ func TestTopAtARealmHasItsLineInThePlaceOfTotal(t *testing.T) {
 	if rows := text(sim); rowOf(t, sim, "team ") != rowOf(t, sim, "NAME")+1 {
 		t.Errorf("the line of the realm is not under the head:\n%s", strings.Join(rows, "\n"))
 	}
-	for _, gone := range []string{"TOTAL", "idle", "removed"} {
+	for _, gone := range []string{rootRow, "idle", "removed"} {
 		screenLacks(t, sim, gone)
 	}
 	if !strings.Contains(line, "2 models") {
@@ -86,15 +86,15 @@ func TestTopKeepsItsLastPictureWhenTheRealmIsRemoved(t *testing.T) {
 	wait(t, sim, "team ")
 }
 
-// sealab top with no realm still has TOTAL and the line removed.
+// sealab top with no realm still has the line / and the line removed.
 func TestTopWithNoRealmKeepsTotalAndRemoved(t *testing.T) {
 	sim, _ := screen(t, serveHost(t, scopedHost()))
-	wait(t, sim, "TOTAL")
+	wait(t, sim, rootRow)
 	wait(t, sim, "removed")
 }
 
 // The tree at 44 columns and 18 rows, at 30 columns, and at 5 rows keeps its
-// head, its first line and its status, with TOTAL or with the line of a realm.
+// head, its first line and its status, with the line / or with the line of a realm.
 func TestTheTreeInSmallPanes(t *testing.T) {
 	for _, size := range [][2]int{{44, 18}, {30, 30}, {140, 5}} {
 		for _, realm := range []string{"", "rrrr0001"} {
@@ -102,7 +102,11 @@ func TestTheTreeInSmallPanes(t *testing.T) {
 			wait(t, sim, "NAME")
 			wait(t, sim, "q Quit")
 			if realm == "" {
-				wait(t, sim, "TOTAL")
+				// The narrow panes have no column ID.
+				waitFor(t, "the line /", func() bool {
+					s := strings.Join(text(sim), "\n")
+					return strings.Contains(s, rootRow) || strings.Contains(s, "║/  ")
+				})
 			} else {
 				wait(t, sim, "team")
 			}

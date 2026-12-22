@@ -129,9 +129,11 @@ type line struct {
 	task string
 	// cron says that a daemon's line is of a daemon with a schedule.
 	cron bool
-	// network is the word of a task's or a daemon's network, and image the word
-	// of its image. Each is empty when the lists say none.
-	network, image string
+	// network is the word of a task's or a daemon's network, or heldNetwork for a
+	// realm that holds one. devices has the words of the devices in the same way,
+	// or heldDevice, and image the word of the image of a task or a daemon. Each is
+	// empty when the lists say none.
+	network, devices, image string
 	// detail is the line that the key i shows for the line, in words.
 	detail string
 	// path is the path of the line's spans, or empty when the
@@ -146,6 +148,13 @@ type line struct {
 	sums sums
 	use  use
 }
+
+// heldNetwork stands in the column NET for the networks that a realm holds, and
+// heldDevice in the column DEV for its devices.
+const (
+	heldNetwork = "⇄"
+	heldDevice  = "▣"
+)
 
 // node is a realm of the tree. Its sums count the calls below it, and its
 // use is the realm's own figures from the list.
@@ -363,7 +372,7 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 		})
 		for _, l := range tasks {
 			if l.daemon {
-				d := line{kind: daemonLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: l.of.cell(s.at), detail: l.of.detail(s.at) + usesText(l), cron: l.of.Cron != "", network: l.network, image: l.image, failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)}
+				d := line{kind: daemonLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: l.of.cell(s.at), detail: l.of.detail(s.at) + usesText(l), cron: l.of.Cron != "", network: l.network, devices: strings.Join(l.devices, ","), image: l.image, failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)}
 				below := l.below
 				if run := liveTask(l); merge && run != nil {
 					// The running task shares the daemon's line: its use
@@ -387,14 +396,21 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 				walkTasks(below, depth+1)
 				continue
 			}
-			out = append(out, line{kind: taskLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: stateCell(l.state), detail: l.state + usesText(l), network: l.network, image: l.image, path: l.path, trace: l.trace, key: "task " + l.id, sums: l.sums, use: useLeaf(l)})
+			out = append(out, line{kind: taskLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: stateCell(l.state), detail: l.state + usesText(l), network: l.network, devices: strings.Join(l.devices, ","), image: l.image, path: l.path, trace: l.trace, key: "task " + l.id, sums: l.sums, use: useLeaf(l)})
 			walkTasks(l.below, depth+1)
 		}
 	}
 	var walk func(n *node, depth int)
 	walk = func(n *node, depth int) {
 		for _, b := range n.below {
-			out = append(out, line{kind: realmLine, depth: depth, name: b.name, id: b.id, detail: heldText(b), path: b.path, key: b.key, sums: b.sums, use: b.use})
+			network, devices := "", ""
+			if len(b.networks) > 0 {
+				network = heldNetwork
+			}
+			if len(b.devices) > 0 {
+				devices = heldDevice
+			}
+			out = append(out, line{kind: realmLine, depth: depth, name: b.name, id: b.id, network: network, devices: devices, detail: heldText(b), path: b.path, key: b.key, sums: b.sums, use: b.use})
 			walk(b, depth+1)
 		}
 		walkTasks(n.tasks, depth)
@@ -439,7 +455,7 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 		out = append(out, line{kind: removedLine, name: "removed", key: "removed", sums: removed, counted: true, noPath: noPathKnown})
 		total.add(removed)
 	}
-	totalLine := line{kind: totalLine, name: "TOTAL", path: "/", key: "total", sums: total, use: totalUse, counted: true}
+	totalLine := line{kind: totalLine, name: "/", path: "/", key: "total", sums: total, use: totalUse, counted: true}
 	if s.self != "" {
 		// The task's "/" is the task's own line.
 		totalLine.path, totalLine.noPath = "", noPathInTask

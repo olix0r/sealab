@@ -8,7 +8,7 @@ import (
 
 // The tree has the id of a line in the column ID and the name alone in the
 // column NAME, after the indentation: the name of a realm, the label of a task,
-// the name of a daemon. A task with no label has an empty NAME. TOTAL has no id.
+// the name of a daemon. A task with no label has an empty NAME. the line / has no id.
 func TestTheTreeShowsTheIdAndTheNameInTheirOwnColumns(t *testing.T) {
 	h := teamHost()
 	h.tasks = `{"tasks":[
@@ -23,7 +23,7 @@ func TestTheTreeShowsTheIdAndTheNameInTheirOwnColumns(t *testing.T) {
 		{`^\S*\s*tttt0001   lead\s+run`, "a task with a label"},
 		{`^\S*\s*tttt0002\s+run`, "a task with no label"},
 		{`^\S*\s*dddd0001   bot\s+stop\s+-\s+daemon`, "a daemon"},
-		{`^\S*\s*TOTAL\s`, "TOTAL"},
+		{`^\S*\s*/\s`, "/"},
 	} {
 		re := regexp.MustCompile(c.re)
 		waitFor(t, c.what+" matches "+c.re, func() bool {
@@ -52,11 +52,11 @@ func TestTheFilterFindsALineByItsIdItsNameOrItsLabel(t *testing.T) {
 		{ID: "dddd0002", Realm: "idle", State: "waiting", daemon: true, of: daemon{Cron: "0 3 1 * *"}},
 	}}
 	for text, want := range map[string]string{
-		"rrrr0002": "idle TOTAL",
-		"tttt0001": "team tttt0001 TOTAL",
-		"lead":     "team tttt0001 TOTAL",
-		"daemon":   "idle dddd0002 team dddd0001 TOTAL",
-		"cron":     "idle dddd0002 TOTAL",
+		"rrrr0002": "idle /",
+		"tttt0001": "team tttt0001 /",
+		"lead":     "team tttt0001 /",
+		"daemon":   "idle dddd0002 team dddd0001 /",
+		"cron":     "idle dddd0002 /",
 	} {
 		if got := names(filtered(s.lines(nil), text)); got != want {
 			t.Errorf("the filter %q keeps %q, want %q", text, got, want)

@@ -140,13 +140,13 @@ func TestTheOutputColorsItsFacts(t *testing.T) {
 	wantLook(t, sim, "q Quit", "removed", yellow, 0, rev|dim)
 }
 
-// TOTAL in the tree is bold.
+// the line / in the tree is bold.
 func TestTotalInTheTreeIsBold(t *testing.T) {
 	sim, _ := topScreen(t, serveHost(t, colorHost()), 140)
 	wait(t, sim, "tttt0001   lead")
-	wantLook(t, sim, "TOTAL", "TOTAL", plain, bold, dim)
-	if s := strings.Join(text(sim), "\n"); !strings.Contains(s, "TOTAL") {
-		t.Fatal("no TOTAL")
+	wantLook(t, sim, rootRow, "/", plain, bold, dim)
+	if s := strings.Join(text(sim), "\n"); !strings.Contains(s, rootRow) {
+		t.Fatal("no the line /")
 	}
 }
 

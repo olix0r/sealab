@@ -45,3 +45,20 @@ func TestTheViewOfATaskNamesItsDevices(t *testing.T) {
 		}
 	}
 }
+
+// The column DEV names the devices of a task and of a daemon, and has a glyph
+// for a realm that holds one.
+func TestTheTreeNamesTheDevicesOfALine(t *testing.T) {
+	sim, _ := topScreen(t, serveHost(t, deviceHost()), 160)
+	for name, want := range map[string][]string{
+		"tttt0001   on":  {"run", "-", "task", "inet", "-"},
+		"tttt0002   off": {"run", "-", "task", "-", "gpu,npu"},
+		"dddd0001   bot": {"stop", "-", "daemon", "inet", "gpu"},
+		"rrrr0001 team":  {"-", "realm", "⇄", "▣"},
+	} {
+		wantCells(t, sim, name, want...)
+	}
+	if line := wait(t, sim, "rrrr0002 calm"); strings.ContainsAny(line, "⇄▣") {
+		t.Errorf("the realm that holds nothing is %q", line)
+	}
+}

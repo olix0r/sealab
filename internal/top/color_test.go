@@ -153,7 +153,7 @@ func TestTheTreeColorsEachRole(t *testing.T) {
 	wait(t, sim, "tttt0001   lead", "run")
 	rune_(sim, 'e')
 	wait(t, sim, "tttt0003   done", "exit")
-	clickOn(t, sim, "TOTAL")
+	clickOn(t, sim, rootRow)
 	wantLook(t, sim, "tttt0001   lead", "run", green, 0, dim|rev)
 	wantLook(t, sim, "tttt0002   broke", "fail", red, 0, dim|rev)
 	wantLook(t, sim, "tttt0002   broke", "tttt0002", red, 0, dim|rev)
@@ -162,7 +162,7 @@ func TestTheTreeColorsEachRole(t *testing.T) {
 	wantLook(t, sim, "tttt0001   lead", "big", magenta, 0, dim|rev)
 	wantLook(t, sim, "NAME", "NAME", plain, dim, rev)
 	wantLook(t, sim, "team  ", "team", blue, 0, dim|rev)
-	wantLook(t, sim, "TOTAL", "TOTAL", plain, rev, dim)
+	wantLook(t, sim, rootRow, "/", plain, rev, dim)
 }
 
 // The selected line is one style: no cell of it has a color, whatever its

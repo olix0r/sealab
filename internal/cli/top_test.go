@@ -83,7 +83,7 @@ func TestTopTakesOneRealmAndHasAHelp(t *testing.T) {
 	if !strings.Contains(topViewHelp, "The colors are those of the terminal's theme; NO_COLOR turns them off.\n") {
 		t.Errorf("the help of top does not say where its colors come from:\n%s", topViewHelp)
 	}
-	for _, want := range []string{"KIND is task, daemon, or cron", "run, stop, exit, fail, lost", "\n  i  "} {
+	for _, want := range []string{"KIND is realm, task, daemon, or cron", "run, stop, exit, fail, lost", "\n  i  "} {
 		if !strings.Contains(topViewHelp, want) {
 			t.Errorf("the help of top lacks %q:\n%s", want, topViewHelp)
 		}
@@ -296,7 +296,7 @@ func (h *testHost) serveRead(t *testing.T, name string) func() []string {
 }
 
 // At a task's socket, the view shows the realms and the tasks that the task
-// lists, with no calls, and the task itself on the first line under TOTAL, with the
+// lists, with no calls, and the task itself on the first line under the line /, with the
 // calls of its own path, "/": the read service gives a task that path alone.
 // The view starts one Follow, of "/" with last 1, for its mark.
 func TestTopInATaskShowsTheTaskItself(t *testing.T) {
@@ -330,12 +330,12 @@ func TestTopInATaskShowsTheTaskItself(t *testing.T) {
 		left := strings.Split(l, "║")
 		if len(left) > 1 && strings.Contains(left[1], "inner") {
 			// The first field is the id of the realm.
-			if got := strings.TrimSuffix(strings.Join(strings.Fields(left[1])[1:], " "), " ⢸"); got != "inner - - - - - - - - -" {
+			if got := strings.TrimSuffix(strings.Join(strings.Fields(left[1])[1:], " "), " ⢸"); got != "inner - realm - - - - - - -" {
 				t.Errorf("the line of a realm in a task is %q, want no figure", got)
 			}
 		}
 	}
-	waitScreen(t, sim, "TOTAL", "3")
+	waitScreen(t, sim, "  /  ", "3")
 	// The screen can be whole before the call of Follow arrives.
 	got := ""
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
@@ -428,7 +428,7 @@ func TestTopOfARealmOpensAPaneForItsId(t *testing.T) {
 	}
 }
 
-// sealab top REALM starts the tree at the realm: its line is there, TOTAL is
+// sealab top REALM starts the tree at the realm: its line is there, the line / is
 // not, and q ends the view.
 func TestTopOfARealmStartsAtTheRealmAndQEndsIt(t *testing.T) {
 	h := newTaskHost(t)
@@ -450,8 +450,8 @@ func TestTopOfARealmStartsAtTheRealmAndQEndsIt(t *testing.T) {
 		for _, c := range cells[y*w : (y+1)*w] {
 			line.WriteString(string(c.Runes))
 		}
-		if strings.Contains(line.String(), "TOTAL") {
-			t.Errorf("the tree has TOTAL: %q", line.String())
+		if strings.Contains(line.String(), "  /  ") {
+			t.Errorf("the tree has the line /: %q", line.String())
 		}
 	}
 	sim.InjectKey(tcell.KeyRune, 'q', tcell.ModNone)

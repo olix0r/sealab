@@ -45,7 +45,7 @@ type config struct {
 func WithRex(r *rex.Rex) Option { return func(c *config) { c.rex = r } }
 
 // WithRealm starts the tree at the realm with the id: its line stands in the
-// place of TOTAL, and below it is what is below the realm.
+// place of the line /, and below it is what is below the realm.
 func WithRealm(id string) Option { return func(c *config) { c.realm = id } }
 
 // Run shows the view of the socket on screen until the user ends it, with q
@@ -254,8 +254,8 @@ func (v *view) key(ev *tcell.EventKey) *tcell.EventKey {
 		v.fillTree()
 		v.fillStatus()
 	case ev.Key() == tcell.KeyHome || ev.Key() == tcell.KeyRune && ev.Rune() == 'g':
-		// The Table selects TOTAL and leaves the offset: show the first
-		// line under TOTAL.
+		// The Table selects the line / and leaves the offset: show the first
+		// line under the line /.
 		v.tree.ScrollToBeginning()
 		return ev
 	case ev.Key() == tcell.KeyEscape:
@@ -420,7 +420,7 @@ func (v *view) fillTree() {
 		if n := v.hiddenBy[l.key]; n > 0 {
 			more = " +" + strconv.Itoa(n)
 		}
-		cells := []string{id, cell(name, maxTreeName-len(more)) + more, cell(dash(cmp.Or(l.stateText, l.state)), maxTreeState), cell(l.imageOf(), maxImage), l.kindOf(), cell(l.networkOf(), maxNetwork), "-", "-", "-", "-", "-", "-", "-"}
+		cells := []string{id, cell(name, maxTreeName-len(more)) + more, cell(dash(cmp.Or(l.stateText, l.state)), maxTreeState), cell(l.imageOf(), maxImage), l.kindOf(), cell(l.networkOf(), maxNetwork), cell(l.devicesOf(), maxDevices), "-", "-", "-", "-", "-", "-", "-"}
 		if l.use.hasCPU {
 			cells[colCPU] = fmt.Sprintf("%.0f%%", l.use.cpu*100)
 		}
@@ -440,7 +440,7 @@ func (v *view) fillTree() {
 			at = i
 		}
 	}
-	// TOTAL is the last line, and its row is the one under the head.
+	// the line / is the last line, and its row is the one under the head.
 	rowLines := []line{{}}
 	if n := len(cellsOf); n > 0 {
 		rows = append(rows, cellsOf[n-1])
@@ -476,7 +476,7 @@ func (v *view) fillTree() {
 }
 
 // cellStyle returns the style of column j of the row of line l, or of the head
-// for head: the head is quiet, a realm is a place, TOTAL is strong, the state
+// for head: the head is quiet, a realm is a place, the line / is strong, the state
 // has the role of the state, a zero and the "-" of an empty cell are quiet,
 // and a model is a model. The id and the name of a task that failed have the
 // role failed, and those of a task that ended well are quiet. They take
@@ -502,7 +502,7 @@ func cellStyle(l line, head, stateShown bool, j int, text string) tcell.Style {
 	return textStyle
 }
 
-// The tree has its head in row 0 and its last line, TOTAL, in row 1: both
+// The tree has its head in row 0 and its last line, the line /, in row 1: both
 // are fixed rows. The other lines follow from row 2, in their order.
 
 // rowAt returns the row of line i of n lines.
@@ -605,14 +605,14 @@ func withoutEnded(all []line, selected string) []line {
 }
 
 // foldable says that a line can fold: the line of a realm, and the line of a
-// task but the task of a task's own socket. TOTAL and removed are neither.
+// task but the task of a task's own socket. the line / and removed are neither.
 func (l line) foldable() bool {
 	return l.kind == realmLine || (l.kind == taskLine || l.kind == daemonLine) && l.key != "self"
 }
 
 // scopedTo returns the lines of the tree that starts at the realm with the id:
 // the lines below the realm, at the left edge, and last the line of the realm,
-// which stands in the place of TOTAL. It says no when the lines hold no such
+// which stands in the place of the line /. It says no when the lines hold no such
 // realm.
 func scopedTo(all []line, id string) ([]line, bool) {
 	for i, l := range all {
@@ -635,8 +635,8 @@ func scopedTo(all []line, id string) ([]line, bool) {
 
 // joined returns the lines with one line for each realm that holds one line, of
 // a daemon or of a task that has not ended: the line of the realm, with the
-// state, the image, the kind and the network of the other. A realm in split
-// keeps both, and so does one whose other line has the key selected: the view
+// state, the image, the kind, the network and the devices of the other. A realm
+// in split keeps both, and so does one whose other line has the key selected: the view
 // never moves the selection to another line while the selected one can show.
 func joined(all []line, split map[string]bool, selected string) []line {
 	var out []line
@@ -818,9 +818,11 @@ const (
 	// maxTreeState holds the first letters of a state and the time to a
 	// daemon's next start, as "never" and "100d".
 	maxTreeState = 6
-	// maxNetwork is the most cells of the word of a line's network, and
+	// maxNetwork is the most cells of the word of a line's network, maxDevices
+	// of the words of its devices, and
 	// maxImage of the word of its image.
 	maxNetwork = 12
+	maxDevices = 12
 	maxImage   = 16
 	maxTitle   = 32
 )
@@ -828,10 +830,10 @@ const (
 // treeHead names the tree's columns, and treeStays is the order in which
 // they stay on a narrow pane: the name, the state, the memory, the processor
 // and the time, then the calls, the tokens out and in, the model, the id, the
-// image, the network and the kind.
+// image, the network, the kind and the devices.
 var (
-	treeHead  = [13]string{"ID", "NAME", "STATE", "IMAGE", "KIND", "NET", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL"}
-	treeStays = []int{colName, colState, colMem, colCPU, colTime, colCalls, colOut, colIn, colModel, colID, colImage, colNet, colKind}
+	treeHead  = [14]string{"ID", "NAME", "STATE", "IMAGE", "KIND", "NET", "DEV", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL"}
+	treeStays = []int{colName, colState, colMem, colCPU, colTime, colCalls, colOut, colIn, colModel, colID, colImage, colNet, colKind, colDev}
 )
 
 // The columns of the tree, in the order that they show.
@@ -842,6 +844,7 @@ const (
 	colImage
 	colKind
 	colNet
+	colDev
 	colCPU
 	colTime
 	colMem
@@ -853,7 +856,7 @@ const (
 
 // idName returns the id of the line for the column ID, and its name for the
 // column NAME: the name of a realm, the label of a task or of a daemon, which
-// is empty for a task with no label. A line with no id, as TOTAL, has none. The
+// is empty for a task with no label. A line with no id, as the line /, has none. The
 // line of a realm and its one daemon or task has the id of the realm and both
 // names, or one when they are the same.
 func (l line) idName() (id, name string) {
@@ -1015,8 +1018,9 @@ func dash(s string) string {
 	return s
 }
 
-// kindOf is the text of the column KIND: what runs on the line, and "-" for a
-// line that stands for more than one thing, as a realm.
+// kindOf is the text of the column KIND: what the line is, and for a realm that
+// shares its line with its one daemon or task what that is. It is "-" for the
+// calls of what is removed, and for the sum at a task's socket.
 func (l line) kindOf() string {
 	switch {
 	case l.one != nil:
@@ -1027,24 +1031,39 @@ func (l line) kindOf() string {
 		return "daemon"
 	case l.kind == taskLine:
 		return "task"
+	case l.kind == realmLine, l.kind == topLine, l.kind == totalLine && l.path != "":
+		return "realm"
 	}
 	return "-"
 }
 
 // networkOf is the text of the column NET: "-" for a task or a daemon with no
-// network. It is empty for a line of a realm, whose networks the key i names,
-// and for the line of the task that the view runs in, which the lists lack.
+// network. For a realm it is heldNetwork, or empty when the realm holds none:
+// the key i names them. It is empty for the line of the task that the view runs
+// in, which the lists lack.
 func (l line) networkOf() string {
-	if l.one != nil {
+	switch {
+	case l.one != nil:
 		return l.one.networkOf()
-	}
-	if !l.runs() {
-		return ""
+	case !l.runs():
+		return l.network
 	}
 	return dash(l.network)
 }
 
-// imageOf is the text of the column IMAGE, and empty where that of NET is.
+// devicesOf is the text of the column DEV, as networkOf is that of NET: the words
+// of the devices of a task or a daemon, and heldDevice for a realm that holds one.
+func (l line) devicesOf() string {
+	switch {
+	case l.one != nil:
+		return l.one.devicesOf()
+	case !l.runs():
+		return l.devices
+	}
+	return dash(l.devices)
+}
+
+// imageOf is the text of the column IMAGE, and empty for a line that runs none.
 func (l line) imageOf() string {
 	if l.one != nil {
 		return l.one.imageOf()

@@ -68,21 +68,21 @@ func TestTheWheelMovesTheSelectionWithTheLines(t *testing.T) {
 	selected(t, sim, "driver-earlyanswer")
 }
 
-// In the tree of the realms the wheel goes up to TOTAL and never to the head.
+// In the tree of the realms the wheel goes up to the line / and never to the head.
 func TestTheWheelMovesTheSelectionInTheTreeOfTheRealms(t *testing.T) {
 	sim, _ := screen(t, serveHost(t, teamHost()))
 	wait(t, sim, "tttt0001   lead")
 	clickOn(t, sim, "tttt0001   lead")
 	selected(t, sim, "tttt0001   lead")
 	wheel(sim, tcell.WheelUp, 4, 30)
-	selected(t, sim, "TOTAL")
+	selected(t, sim, rootRow)
 	wheel(sim, tcell.WheelDown, 4, 1)
 	selected(t, sim, "idle")
 	wheel(sim, tcell.WheelUp, 4, 1)
-	selected(t, sim, "TOTAL")
+	selected(t, sim, rootRow)
 }
 
-// With a fixed line selected, such as TOTAL, a step down selects the first
+// With a fixed line selected, such as the line /, a step down selects the first
 // line that shows below the fixed ones, and the lines stay where they are.
 func TestTheWheelFromAFixedLineKeepsTheLines(t *testing.T) {
 	sim := initialized(20, 12)

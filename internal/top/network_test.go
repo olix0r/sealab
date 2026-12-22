@@ -31,8 +31,9 @@ func TestTheTreeNamesTheNetworkOfALine(t *testing.T) {
 	}
 }
 
-// The cells of NET and IMAGE are blank for a line of a realm, with networks or
-// with none, for TOTAL, and for the task that the view runs in.
+// The cell of IMAGE is blank for a line of a realm, and that of NET too when the
+// realm holds no network: it has the glyph of a network when the realm holds
+// one. Both are blank for the line /, and for the task that the view runs in.
 func TestALineThatRunsNoImageHasABlankNetworkAndImage(t *testing.T) {
 	for _, l := range []line{{kind: realmLine}, {kind: topLine}, {kind: totalLine}, {kind: removedLine}, {kind: taskLine, key: "self"}} {
 		if net, image := l.networkOf(), l.imageOf(); net != "" || image != "" {
@@ -40,10 +41,14 @@ func TestALineThatRunsNoImageHasABlankNetworkAndImage(t *testing.T) {
 		}
 	}
 	sim, _ := topScreen(t, serveHost(t, netHost()), 140)
-	for _, name := range []string{"rrrr0001 team", "rrrr0002 calm", "TOTAL"} {
+	for _, name := range []string{"rrrr0001 team", "rrrr0002 calm", rootRow} {
+		glyph := ""
+		if strings.Contains(name, "team") {
+			glyph = "⇄"
+		}
 		line := wait(t, sim, name)
 		_, rest, _ := strings.Cut(line, name)
-		if got := strings.Fields(rest); len(got) < 3 || got[0] != "-" || got[1] != "-" || strings.Contains(rest, "inet") {
+		if got := strings.Fields(rest); len(got) < 3 || got[0] != "-" || got[1] != "realm" || strings.Contains(rest, "inet") {
 			t.Errorf("the line of %s is %q", name, line)
 		}
 		head := wait(t, sim, "IMAGE", "KIND", "NET")
@@ -51,8 +56,11 @@ func TestALineThatRunsNoImageHasABlankNetworkAndImage(t *testing.T) {
 			cells := func(name string) int { return len([]rune(head[:strings.Index(head, name)])) }
 			return strings.TrimSpace(string([]rune(line)[cells(from):cells(to)]))
 		}
-		if image, kind := under("IMAGE", "KIND"), under("KIND", "NET"); image != "" || kind != "-" {
+		if image, kind := under("IMAGE", "KIND"), under("KIND", "NET"); image != "" || kind != "realm" {
 			t.Errorf("the line of %s has %q under IMAGE and %q under KIND", name, image, kind)
+		}
+		if net := under("NET", "DEV"); !strings.HasPrefix(net, glyph) || strings.Contains(net, "⇄") != (glyph != "") {
+			t.Errorf("the line of %s has %q under NET, want %q", name, net, glyph)
 		}
 	}
 }

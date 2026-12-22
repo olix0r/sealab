@@ -462,18 +462,20 @@ A read that fails at the store has one line, `usage`, `trace` or `follow`, with 
 ## The view of a host
 
 `sealab top` fills the terminal with a view of the socket, until `q` or Ctrl-C.
-The view is the tree of realms and tasks, with the id, the name, the state, the image, the kind, the network, the processor, the processor time, the memory, the model calls, the tokens and the model of each line, read each 2 seconds.
-ID is the first column, of 8 cells for the id that the Linker makes: the id of a line of a realm, of a task or of a daemon, and empty for `TOTAL` and `removed`.
+The view is the tree of realms and tasks, with the id, the name, the state, the image, the kind, the network, the devices, the processor, the processor time, the memory, the model calls, the tokens and the model of each line, read each 2 seconds.
+ID is the first column, of 8 cells for the id that the Linker makes: the id of a line of a realm, of a task or of a daemon, and empty for `/` and `removed`.
 The column widens for a longer id, and shows it whole.
 NAME holds the indentation of the tree and the name alone: the name of a realm, the label of a task, the name of a daemon.
 A task with no label has an empty NAME.
-A pane too narrow for every column drops KIND first, then NET, IMAGE, ID and MODEL, and NAME stays.
+A pane too narrow for every column drops DEV first, then KIND, NET, IMAGE, ID and MODEL, and NAME stays.
 `/` filters the tree by a part of an id, a name, a label or a state, or by the word `daemon`, or `cron` for one with a schedule; a daemon whose task runs is found also by the id of that task.
 The state is at most 6 cells: `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), red after a run that failed, or `never` with no next time; a daemon whose task runs shows `run`.
-KIND is `task`, `daemon`, or `cron` for a daemon with a schedule, and `-` for a realm that does not share its line with a daemon or a task.
+KIND is `realm`, `task`, `daemon`, or `cron` for a daemon with a schedule, and `-` for `removed` and, at a task's socket, for `/`.
 NET is the word of the network of a task or a daemon, as `inet`, in at most 12 cells, and `-` says that there is none.
+DEV has the words of the devices of a task or a daemon, as `gpu`, in the same way.
 IMAGE is the word of the image of a task or a daemon, as its realm calls it, such as `claude`, in at most 16 cells.
-Both are blank for such a realm and for `TOTAL`, and on the line of the task that the view runs in, whose network and image the view does not know.
+On the line of a realm IMAGE is blank, NET is `⇄` when the realm holds a network, and DEV is `▣` when it holds a device; the key `i` names them.
+The three are blank for `/`, which is the root and sums the tree, and on the line of the task that the view runs in, whose network, devices and image the view does not know.
 A daemon whose task runs has one line: the line shows the processor, the time, the memory, the calls, the tokens and the model of that task, and the tasks that the task ran stand below it, one step in.
 The task of that line has no line of its own, and a fold of the line counts the calls of the task and of the tasks below it.
 `i` says in the line of status the state of the selected line in full, and for a daemon the time of the next start, the schedule, the last state and exit status, and the id of its running task.
@@ -489,7 +491,7 @@ The pane of Rex runs `PROGRAM top` and has the label `top`.
 `sealab top [REALM]` starts at one realm.
 REALM is a name or an id, as `sealab view realm` takes it, and `--realm NAME` has its usual meaning; two different realms are a misuse.
 A realm that does not exist is refused before the screen starts, and with `--open` too, as `sealab realm show` refuses it.
-The tree has the line of the realm in the place of `TOTAL`: first under the head, always in sight, with the sums of what is below it, with its whole name and with no fold.
+The tree has the line of the realm in the place of `/`: first under the head, always in sight, with the sums of what is below it, with its whole name and with no fold.
 Below it is what is below the realm, at the left edge, and no line `removed`.
 Enter, `o` and a double click on it open the view of that realm.
 When the realm is removed while the view runs, the tree keeps its last picture and the line of status says `removed`.
@@ -519,12 +521,12 @@ A text that a sender, a filter or an error brought passes the bounds below.
 The tree and each view have the terminal's own text color and palette (see "The colors of the views"), and the selected line is reversed.
 It shows no spans: the tree of spans of a line is in the view of that line (see "The view of a task" and "The view of a realm and of the host").
 The tree leaves out the tasks that ended, except the selected one and each one with a task below it that has not ended.
-The calls of a realm and of `TOTAL` still hold the calls of the tasks that it leaves out.
+The calls of a realm and of `/` still hold the calls of the tasks that it leaves out.
 `e` shows them and hides them again, and `/` searches them too.
 Left folds the line of a realm, and the line of a task that has lines below it, and Right unfolds it.
 On a folded line, and on one with nothing to fold, Left selects the line above it in the tree; Right on an unfolded line does nothing.
-`TOTAL`, `removed` and the task's own line at a task's socket do not fold.
-A realm that holds one line, of a daemon or of a task that has not ended, shares that line: the line of the realm has the state, the image, the kind and the network of the daemon or task.
+`/`, `removed` and the task's own line at a task's socket do not fold.
+A realm that holds one line, of a daemon or of a task that has not ended, shares that line: the line of the realm has the state, the image, the kind, the network and the devices of the daemon or task.
 Its id, its numbers and its color are those of the realm.
 Its name is that of the realm, and also the label of the daemon or task when that is another, as `lab: lead`.
 On it, Enter, `o` and `u` open the view and the usage of the realm, `t` and `p` open the trace and the output of the task, and `i` says the state of the daemon or task.
@@ -533,16 +535,17 @@ The two lines also stand apart while the daemon or task is selected, while `e` s
 When the task ends while the line is selected, the selection goes to the line of the task, which stays until the selection moves.
 With a REALM, the line of that realm shares its line with none, and the realms below it do.
 No other line is folded when the tree opens, and a fold stays, by the key of its line, while the view runs: also when tasks start and end below it and when the lines move.
+A fold goes when the realm comes to share its line with its one daemon or task.
 When the selected line goes into a fold, the line of the fold is selected.
 A folded line has `+N` after its name, the count of the lines that its fold hides of those that would show, so no task that ended while those are hidden.
 The line of a realm sums what is below it already.
 The line of a task counts its own calls alone, so a folded one counts the calls, the tokens and the models of the tasks in its fold too, and its own alone again when it unfolds.
-`TOTAL` does not change with a fold.
+`/` does not change with a fold.
 A line that the filter finds shows, also below a fold, and with no filter the folds are as they were.
 Esc clears the filter, and folds nothing.
 It reads the host and changes nothing.
 It reads the service `sealab.telemetry.read`, and no other service of its protocol.
-Enter, `o` and a double click on the line of a task, of a realm and of `TOTAL` open the view of that line: the view of a task, the view of a realm, and the view of the host.
+Enter, `o` and a double click on the line of a task, of a realm and of `/` open the view of that line: the view of a task, the view of a realm, and the view of the host.
 A modifier on the key or on the double click chooses the place of the pane (see "The view of a task").
 `t` on the line of a task opens the trace of the task, whole, by the `trace_id` that the lists give, and on the line of a daemon the trace of the task that Enter opens there.
 On another line, on a line that has no spans, on a task with no `trace_id`, and on a daemon with no task in the list, `t` opens nothing, and the line of status says why.
@@ -568,8 +571,8 @@ The tree starts one `Follow` for its mark (see "The mark"), and no other: a view
 The view of a realm or of the host starts one `Follow` of its path with `last` set to 1,000, so it reads the newest exports and not the oldest that the store keeps, and it gets from them the traces that it shows.
 A `Follow` of a view that ends starts again by itself after a wait of 1 to 30 seconds, from the cursor of its last line and with no `last`, and the line of status of the view says `Follow starts again`.
 On the host's socket each line has its calls and its view.
-At a task's socket, the read service gives the task its own path alone: the task's own line, the first line under `TOTAL`, has its calls and its view, and no other line has either.
-`TOTAL`, under the head, sums every line, the hidden ones too, and stays in sight when the tree scrolls.
+At a task's socket, the read service gives the task its own path alone: the task's own line, the first line under `/`, has its calls and its view, and no other line has either.
+`/`, under the head, sums every line, the hidden ones too, and stays in sight when the tree scrolls.
 A realm's line keeps the calls of what ran below it after its removal.
 With no read service, the tree has no calls, and a view has no spans.
 
@@ -656,7 +659,7 @@ The command that runs is `rex split -s $REX_BLOCK -b $REX_BLOCK --split=right --
 It is a list of arguments with no shell.
 ID is the task's id and never its label, SOCKET is the absolute path of the socket that this process reads, and PROGRAM is the absolute path of this program.
 
-In `sealab top`, Enter, `o` and a double click on the line of a task, of a realm and of `TOTAL` open the view of that line, and on the line of a daemon the view of one task of the daemon (see `docs/reference/tasks.md`, "A daemon").
+In `sealab top`, Enter, `o` and a double click on the line of a task, of a realm and of `/` open the view of that line, and on the line of a daemon the view of one task of the daemon (see `docs/reference/tasks.md`, "A daemon").
 On the line `removed`, and on each line that has no spans, they open nothing, and the line of status says that the line has no spans.
 At a task's socket the task's own line opens its view, and no other line does.
 In Rex the view opens in a new pane and the focus stays on the tree.
@@ -717,7 +720,7 @@ At most 8 reads of `Trace` run at once.
 A trace that the service no longer holds has no line.
 The view reads `Show` of the realm and the lists each 2 seconds, so a task that starts below the realm shows by its label.
 When `Show` answers `not_found`, the view keeps what it shows, says that the realm is removed, and reads `Show` and the lists no more.
-With no REALM, on the host's socket, the view is the view of the host: the traces at the path `/`, and an upper part with the word `host` and the memory and the processor time of `TOTAL`.
+With no REALM, on the host's socket, the view is the view of the host: the traces at the path `/`, and an upper part with the word `host` and the memory and the processor time of `/`.
 At a task's socket it needs REALM, and without it is a misuse.
 
 ```
@@ -983,9 +986,9 @@ At a task's socket it counts the task's own calls, which are all that the read s
 `--task TASK` counts a task and all below it, with `--realm` as the verbs of `task` take it; `--task` with REALM is a misuse.
 `--window 1h`, `24h` or `all` says where the view starts, and `24h` is the window when it is absent; any other value is a misuse.
 Left shows the shorter window and Right the longer one, in the order `1h`, `24h`, `all`; at the first and at the last they do nothing.
-In `sealab top`, `u` opens the view of the usage of the selected line, which is a realm, a task or `TOTAL`, and on the line of a daemon the usage of the task that Enter opens there, in a new pane of Rex, and with no Rex in place of the tree, where Esc gives the tree back.
+In `sealab top`, `u` opens the view of the usage of the selected line, which is a realm, a task or `/`, and on the line of a daemon the usage of the task that Enter opens there, in a new pane of Rex, and with no Rex in place of the tree, where Esc gives the tree back.
 On the line `removed`, on a line that has no path, and on a daemon with no task in the list, `u` opens nothing, and the line of status says why.
-At a task's socket the task's own line opens its usage, and `TOTAL` opens nothing.
+At a task's socket the task's own line opens its usage, and `/` opens nothing.
 The pane of Rex runs `PROGRAM view usage ID` for a realm, `PROGRAM view usage --task ID` for a task, and `PROGRAM view usage` for the host, with `--window WINDOW` before the id when the command had it.
 The id is the id and never a name or a label.
 The label is `usage ID`, or `usage host`.
@@ -1044,7 +1047,7 @@ Each color says one thing, and a thing that color shows has its word or its sign
 | cyan | a call of a tool or of a service |
 | blue | the name of a realm |
 | dim | what is there to look up: the times of the spans, the count `+N` of the hidden spans, the head of a table, what ended well, a zero and the `-` of an empty cell |
-| bold | the title of a view and `TOTAL` |
+| bold | the title of a view, the line `/` of the tree, and `TOTAL` of a view of usage |
 | reversed | a key in the line of status, and the selected line |
 
 When a thing fits two of these styles, the first of red, yellow, green, magenta, cyan, blue and dim wins.

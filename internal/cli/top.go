@@ -17,13 +17,13 @@ import (
 const topViewHelp = `Watch realms, tasks and their telemetry in a terminal.
 
 The command fills the terminal with the tree of realms and tasks, with the
-id, name, state, image, kind, network, processor, processor time, memory,
-model calls, tokens and model of each line.
-ID is the id of a realm, a task or a daemon, and is empty for TOTAL.
+id, name, state, image, kind, network, devices, processor, processor time,
+memory, model calls, tokens and model of each line.
+ID is the id of a realm, a task or a daemon, and is empty for /.
 NAME holds the indentation of the tree and the name alone: the name of a
 realm, the label of a task, the name of a daemon. A task with no label has
-an empty NAME. A narrow terminal drops KIND first, then
-NET, IMAGE and ID, and NAME stays.
+an empty NAME. A narrow terminal drops DEV first, then
+KIND, NET, IMAGE and ID, and NAME stays.
 It reads the host and changes nothing.
 The mark in the corner blinks while a task runs, and plays for a busy Linker.
 The colors are those of the terminal's theme; NO_COLOR turns them off.
@@ -31,24 +31,25 @@ STATE is short: run, stop, exit, fail, lost, or the first 4 letters of another
 state. For a daemon that waits it is the time to its next start, as 45s, 12m,
 3h or 13d, in the color of a failure after a run that failed, and never when
 it has no next time.
-KIND is task, daemon, or cron for a daemon with a schedule.
-NET is the word of the network of a task or a daemon, and IMAGE the word
-of its image in its realm. Both are blank for a realm.
+KIND is realm, task, daemon, or cron for a daemon with a schedule.
+NET is the word of the network of a task or a daemon, DEV the words of its
+devices, and IMAGE the word of its image in its realm. For a realm, NET is ⇄
+when it holds a network, DEV is ▣ when it holds a device, and IMAGE is blank.
 A daemon whose task runs has one line, with the use of that task, and the
 tasks that the task ran stand below it. The key i gives the state of a daemon
 in words, the names that it serves, and the networks and the devices of a line.
 MODEL names the model of a line's calls, or counts the models when there
 are more than one.
-TOTAL, under the head, sums every line, hidden ones too, and stays in sight.
+The line /, under the head, sums every line, hidden ones too, and stays in sight.
 A realm's line shows the realm as a whole: its memory, its processor and its
 processor time include every task and realm below it.
 A realm's line keeps the calls of what ran below it after its removal.
 In a task, it shows the realms and the tasks that the task can list, with no
-calls, and the task itself on the first line under TOTAL with its own calls:
+calls, and the task itself on the first line under / with its own calls:
 the read service gives a task its own path alone.
 
 With REALM, a name or an id as "sealab realm show" takes it, the tree starts
-at that realm: the line of the realm stands in the place of TOTAL, always in
+at that realm: the line of the realm stands in the place of /, always in
 sight, with the sums of what is below it, and below it is what is below the
 realm. The line "removed" is not there. A realm that does not exist is refused
 before the screen starts. When the realm is removed, the view keeps its last
@@ -58,9 +59,9 @@ Without --open, it needs a terminal on standard input and standard output, and
 with no terminal it fails. With no read service at the socket, the tree has no
 calls or tokens.
 
-Each line of a task, of a realm and TOTAL has a view with its spans: the line
+Each line of a task, of a realm and / has a view with its spans: the line
 of a task has the view of "sealab view task TASK", a line of a realm the view
-of "sealab view realm REALM", and TOTAL the view of the host, "sealab view
+of "sealab view realm REALM", and / the view of the host, "sealab view
 realm" with no REALM. The line "removed", and each line that has no spans,
 has none. The view opens in a new pane of Rex and, with no Rex, in place of
 the tree, where Esc gives the tree back. Opening a line a second time with no
@@ -77,7 +78,7 @@ Keys:
                        open the view of the selected line
   t                    open the trace of the selected task
   p                    open the output of the selected task
-  u                    open the usage of the selected realm, task or TOTAL
+  u                    open the usage of the selected realm, task or /
   i                    say the state of the selected line in the line of status
   /                    filter the tree by a part of an id, a name or a label, and a
                        daemon whose task runs by the id of that task

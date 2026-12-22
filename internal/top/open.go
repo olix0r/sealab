@@ -86,7 +86,7 @@ func (l line) traceOf() (rex.View, string) {
 	return rex.View{Kind: rex.Trace, ID: l.trace}, ""
 }
 
-// usageOf returns the usage view of a line of a realm, of a task or of TOTAL,
+// usageOf returns the usage view of a line of a realm, of a task or of the line /,
 // or why the line opens none. A line that has no path has no calls to count.
 func (l line) usageOf() (rex.View, string) {
 	switch {

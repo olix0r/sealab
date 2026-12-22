@@ -67,7 +67,7 @@ func TestTOnALineWithNoTraceSaysWhy(t *testing.T) {
 	for _, c := range []struct{ line, why string }{
 		{"team", "this line is no task: t opens the trace of a task"},
 		{"tttt0003     worker", "the lists give no trace of this task"},
-		{"TOTAL", "this line is no task"},
+		{rootRow, "this line is no task"},
 	} {
 		clickOn(t, sim, c.line)
 		rune_(sim, 't')

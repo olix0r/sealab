@@ -24,20 +24,20 @@ func names(lines []line) string {
 // not ended, and the selected line with the lines above it.
 func TestWithoutEndedKeepsTheShapeAndTheSelection(t *testing.T) {
 	realm := line{kind: realmLine, name: "team", key: "realm team"}
-	total := line{kind: totalLine, name: "TOTAL", key: "total"}
+	total := line{kind: totalLine, name: "/", key: "total"}
 	for _, c := range []struct {
 		what     string
 		selected string
 		lines    []line
 		want     string
 	}{
-		{"an ended task goes", "", []line{realm, tl(1, "a", "exited"), tl(1, "b", "running"), total}, "team b TOTAL"},
-		{"an ended task above a running one stays", "", []line{realm, tl(1, "a", "failed"), tl(2, "b", "running"), total}, "team a b TOTAL"},
-		{"a chain of ended tasks goes whole", "", []line{realm, tl(1, "a", "stopped"), tl(2, "b", "exited"), tl(3, "c", "failed"), total}, "team TOTAL"},
-		{"a running task deep in a chain keeps the chain", "", []line{realm, tl(1, "a", "stopped"), tl(2, "b", "exited"), tl(3, "c", "starting"), total}, "team a b c TOTAL"},
-		{"the selected ended task stays with the lines above it", "task c", []line{realm, tl(1, "a", "stopped"), tl(2, "b", "exited"), tl(3, "c", "failed"), tl(1, "d", "exited"), total}, "team a b c TOTAL"},
-		{"a realm with only ended tasks stays", "", []line{realm, tl(1, "a", "exited"), total}, "team TOTAL"},
-		{"a task with no state has not ended", "", []line{realm, tl(1, "a", ""), tl(1, "b", "starting"), tl(1, "c", "running"), total}, "team a b c TOTAL"},
+		{"an ended task goes", "", []line{realm, tl(1, "a", "exited"), tl(1, "b", "running"), total}, "team b /"},
+		{"an ended task above a running one stays", "", []line{realm, tl(1, "a", "failed"), tl(2, "b", "running"), total}, "team a b /"},
+		{"a chain of ended tasks goes whole", "", []line{realm, tl(1, "a", "stopped"), tl(2, "b", "exited"), tl(3, "c", "failed"), total}, "team /"},
+		{"a running task deep in a chain keeps the chain", "", []line{realm, tl(1, "a", "stopped"), tl(2, "b", "exited"), tl(3, "c", "starting"), total}, "team a b c /"},
+		{"the selected ended task stays with the lines above it", "task c", []line{realm, tl(1, "a", "stopped"), tl(2, "b", "exited"), tl(3, "c", "failed"), tl(1, "d", "exited"), total}, "team a b c /"},
+		{"a realm with only ended tasks stays", "", []line{realm, tl(1, "a", "exited"), total}, "team /"},
+		{"a task with no state has not ended", "", []line{realm, tl(1, "a", ""), tl(1, "b", "starting"), tl(1, "c", "running"), total}, "team a b c /"},
 	} {
 		if got := names(withoutEnded(c.lines, c.selected)); got != c.want {
 			t.Errorf("%s: the lines are %q, want %q", c.what, got, c.want)
@@ -69,7 +69,7 @@ func endedHost() *host {
 	return h
 }
 
-// The realm's line and TOTAL hold the calls of the tasks that are hidden.
+// The realm's line and the line / hold the calls of the tasks that are hidden.
 func TestTheSumsHoldTheHiddenTasks(t *testing.T) {
 	h := endedHost()
 	s := snap(t, h.realms, h.tasks, h.usage.Rows...)

@@ -27,7 +27,7 @@ The rest is proposed.
 
 | Command | What it draws | What a line opens |
 | --- | --- | --- |
-| `sealab top [REALM]` | the realms and the tasks, or REALM and what is below it, with what each uses | the view of the task, of the realm, or for `TOTAL` of the host; `t`: the trace of the task |
+| `sealab top [REALM]` | the realms and the tasks, or REALM and what is below it, with what each uses | the view of the task, of the realm, or for `/` of the host; `t`: the trace of the task |
 | `sealab view task TASK` | the state of one task, and its spans | the view of the span |
 | `sealab view realm [REALM]` | the state of a realm or of the host, and the tasks at or below it, by trace | the view of the task; `o`: the trace |
 | `sealab view trace TRACE` | the spans of one trace, as a tree with their times ("The view of a trace") | the view of the span; `o` on a task: `view task` |
@@ -212,7 +212,7 @@ A view loses one thing: the flat list of each span of the host, in the order in 
 ### `sealab top REALM` starts at one realm
 
 - **It draws the line of REALM and what is below it.** REALM is a name or an id, as in `sealab view realm`, and `--open` and `--near` act as without it.
-- **The line of REALM stands in the place of `TOTAL`,** stays in sight, and does not fold: it sums the same lines.
+- **The line of REALM stands in the place of `/`,** stays in sight, and does not fold: it sums the same lines.
 - **When the realm is removed,** the view keeps its last picture and says so.
 - **It is not `sealab view realm`.** `top` shows what runs there now and what it uses, and `view realm` shows the traces: what was done there, and when.
 

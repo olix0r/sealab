@@ -44,7 +44,7 @@ const (
 	// "-" of an empty cell. The name of a line, with its id and the lines of
 	// the tree, is one cell and has the role of its line.
 	roleQuiet
-	// roleStrong is the title of a view, TOTAL and the name of the thing that
+	// roleStrong is the title of a view, the line / and the name of the thing that
 	// the view shows.
 	roleStrong
 	// roleKey is a key in the line of status.

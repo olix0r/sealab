@@ -61,7 +61,7 @@ func wantTree(t *testing.T, got []line, want ...string) {
 // A task's line has its own calls. Memory, processor and
 // time are the realm's own, as the list gives them for its slice, and not a
 // sum of what is below; a realm for which the list gives none shows none.
-// TOTAL sums the lines at the top.
+// the line / sums the lines at the top.
 func TestTheTreeSumsEachRealmWithWhatIsBelowIt(t *testing.T) {
 	s := snap(t, meteredRealms, fourTasks,
 		row("/rrrr0001/rrrr0002/tttt0003", "big", 6, 12, 294, 98255, 1155, "2026-12-14T12:00:18Z"),
@@ -77,7 +77,7 @@ func TestTheTreeSumsEachRealmWithWhatIsBelowIt(t *testing.T) {
 		"..tttt0003 running /rrrr0001/rrrr0002/tttt0003 6 12 294 98255 1155 8388608",
 		".tttt0001 running /rrrr0001/tttt0001 6 11 250 81587 1219 16777216/0.25@1000000",
 		".tttt0002 exited /rrrr0001/tttt0002 5 10 430 76811 4964 -",
-		"TOTAL - / 17 33 974 256653 7338 26214400/0.50@3000000",
+		"/ - / 17 33 974 256653 7338 26214400/0.50@3000000",
 	)
 }
 
@@ -94,7 +94,7 @@ func TestTheCallsOfRemovedPathsAreOneLine(t *testing.T) {
 	if got := shortLine(lines[len(lines)-2]); got != "removed - - 4 4 4 4 4 -" {
 		t.Errorf("the line of the removed paths is %q", got)
 	}
-	if got := shortLine(lines[len(lines)-1]); got != "TOTAL - / 7 7 7 7 7 -" {
+	if got := shortLine(lines[len(lines)-1]); got != "/ - / 7 7 7 7 7 -" {
 		t.Errorf("the total is %q", got)
 	}
 	if got := shortLine(lines[2]); got != "team - /rrrr0001 3 3 3 3 3 -" {
@@ -119,7 +119,7 @@ func TestARemovedPathCountsForTheRealmAboveIt(t *testing.T) {
 		"..tttt0003 running /rrrr0001/rrrr0002/tttt0003 0 0 0 0 0 8388608",
 		".tttt0001 running /rrrr0001/tttt0001 0 0 0 0 0 16777216@1000000",
 		".tttt0002 exited /rrrr0001/tttt0002 0 0 0 0 0 -",
-		"TOTAL - / 3 3 3 3 3 -",
+		"/ - / 3 3 3 3 3 -",
 	)
 }
 
@@ -143,7 +143,7 @@ func TestATaskThatATaskStartedIsBelowIt(t *testing.T) {
 		".tttt0001 running /rrrr0001/tttt0001 1 1 1 1 1 -",
 		"..tttt0005 exited /rrrr0001/tttt0001/tttt0005 2 2 2 2 2 -",
 		"...tttt0006 running /rrrr0001/tttt0001/tttt0005/tttt0006 4 4 4 4 4 -",
-		"TOTAL - / 7 7 7 7 7 -",
+		"/ - / 7 7 7 7 7 -",
 	)
 }
 
@@ -191,7 +191,7 @@ func TestALineNamesTheModelsOfItsCalls(t *testing.T) {
 		"tttt0009": "/a/b/",
 		"team":     "6 models",
 		"removed":  "2 models",
-		"TOTAL":    "7 models",
+		"/":        "7 models",
 	} {
 		if got[name] != want {
 			t.Errorf("the models of %s are %q, want %q", name, got[name], want)
@@ -201,7 +201,7 @@ func TestALineNamesTheModelsOfItsCalls(t *testing.T) {
 
 // A task's line sums its own memory, processor and time with those of the
 // tasks below it; the realm's line does not sum them, and shows what the list
-// gives for the realm, or nothing. TOTAL sums the lines at the top.
+// gives for the realm, or nothing. the line / sums the lines at the top.
 func TestATasksLineSumsTheTasksBelowItAndARealmsDoesNot(t *testing.T) {
 	tasks := `{"tasks":[
 	 {"id":"tttt0001","realm":"team","label":"lead","state":"running","memory_bytes":100,"cpu_usec":10},
@@ -213,7 +213,7 @@ func TestATasksLineSumsTheTasksBelowItAndARealmsDoesNot(t *testing.T) {
 		".tttt0001 running /rrrr0001/tttt0001 0 0 0 0 0 120/0.75@15",
 		"..tttt0005 running /rrrr0001/tttt0001/tttt0005 0 0 0 0 0 20/0.25@5",
 		"tttt0007 running /tttt0007 0 0 0 0 0 1/1.00@2",
-		"TOTAL - / 0 0 0 0 0 1/1.00@2",
+		"/ - / 0 0 0 0 0 1/1.00@2",
 	)
 }
 
@@ -229,7 +229,7 @@ func TestARealmWithNoRealmAboveInTheListTakesNoUsage(t *testing.T) {
 		"lost/sub - - 0 0 0 0 0 -",
 		".tttt0009 running - 0 0 0 0 0 -",
 		"removed - - 3 3 3 3 3 -",
-		"TOTAL - / 3 3 3 3 3 -",
+		"/ - / 3 3 3 3 3 -",
 	)
 }
 
@@ -250,7 +250,7 @@ func TestTheTasksOfARealmAreInTheOrderOfTheirTokens(t *testing.T) {
 	for _, l := range s.lines(nil) {
 		order = append(order, l.name)
 	}
-	if got := strings.Join(order, " "); got != "team tttt0003 tttt0002 tttt0004 tttt0001 TOTAL" {
+	if got := strings.Join(order, " "); got != "team tttt0003 tttt0002 tttt0004 tttt0001 /" {
 		t.Errorf("the order is %s", got)
 	}
 }
@@ -284,7 +284,7 @@ func TestTheFilterKeepsTheLinesAboveAMatch(t *testing.T) {
 	for _, l := range filtered(s.lines(nil), "WORKER") {
 		names = append(names, l.name)
 	}
-	if got := strings.Join(names, " "); got != "team sub tttt0003 removed TOTAL" {
+	if got := strings.Join(names, " "); got != "team sub tttt0003 removed /" {
 		t.Errorf("the filter keeps %s", got)
 	}
 }

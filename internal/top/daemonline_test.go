@@ -41,7 +41,7 @@ func TestARunningDaemonIsOneLineWithTheUseOfItsTask(t *testing.T) {
 		got = append(got, strings.Repeat(" ", l.depth)+l.name)
 		byName[l.name] = l
 	}
-	if want := "team| dddd0001|  tttt0002|  tttt0003|TOTAL"; strings.Join(got, "|") != want {
+	if want := "team| dddd0001|  tttt0002|  tttt0003|/"; strings.Join(got, "|") != want {
 		t.Fatalf("the lines are %q, want %q", strings.Join(got, "|"), want)
 	}
 	d := byName["dddd0001"]
@@ -53,7 +53,7 @@ func TestARunningDaemonIsOneLineWithTheUseOfItsTask(t *testing.T) {
 	}
 }
 
-// The sums of a realm and of TOTAL count the task once, and the line of a
+// The sums of a realm and of the line / count the task once, and the line of a
 // folded daemon counts its task and the tasks below it.
 func TestTheSumsOfARunningDaemonCountTheTaskOnce(t *testing.T) {
 	lines := runningDaemon().treeLines(nil)
@@ -70,7 +70,7 @@ func TestTheSumsOfARunningDaemonCountTheTaskOnce(t *testing.T) {
 
 // The filter finds the line of a running daemon by the id of its task.
 func TestTheFilterFindsARunningDaemonByTheIDOfItsTask(t *testing.T) {
-	if got := names(filtered(runningDaemon().treeLines(nil), "tttt0001")); got != "team dddd0001 TOTAL" {
+	if got := names(filtered(runningDaemon().treeLines(nil), "tttt0001")); got != "team dddd0001 /" {
 		t.Errorf("the filter keeps %q", got)
 	}
 }
@@ -84,7 +84,7 @@ func TestAWaitingDaemonKeepsItsLine(t *testing.T) {
 	for _, l := range s.lines(nil) {
 		got = append(got, strings.Repeat(" ", l.depth)+l.name)
 	}
-	if want := "team| dddd0001|  tttt0001|TOTAL"; strings.Join(got, "|") != want {
+	if want := "team| dddd0001|  tttt0001|/"; strings.Join(got, "|") != want {
 		t.Errorf("the lines are %q, want %q", strings.Join(got, "|"), want)
 	}
 }

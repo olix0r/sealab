@@ -147,7 +147,7 @@ func TestAFollowThatEndsStartsAgainAndSaysNothing(t *testing.T) {
 	close(h.feed)
 	socket := serveHost(t, h)
 	sim, _ := screen(t, socket)
-	wait(t, sim, "TOTAL")
+	wait(t, sim, rootRow)
 	waitFor(t, "a second Follow", func() bool { return len(h.follows()) >= 3 })
 	for _, l := range text(sim) {
 		if strings.Contains(l, "Follow") || strings.Contains(l, "again") {
@@ -168,7 +168,7 @@ func TestWithNoReadServiceTheTreeStartsNoFollow(t *testing.T) {
 	h.read = ""
 	socket := serveHost(t, h)
 	sim, _ := screen(t, socket)
-	wait(t, sim, "TOTAL")
+	wait(t, sim, rootRow)
 	wait(t, sim, "no read service")
 	time.Sleep(100 * time.Millisecond)
 	if f := h.follows(); len(f) != 0 {
@@ -183,7 +183,7 @@ func TestACallOnTheFeedMakesTheMarkPlay(t *testing.T) {
 	h.feed = make(chan string, 4)
 	socket := serveHost(t, h)
 	sim, _ := screen(t, socket)
-	wait(t, sim, "TOTAL")
+	wait(t, sim, rootRow)
 	waitFor(t, "a Follow", func() bool { return len(h.follows()) > 0 })
 	pulse := func() bool {
 		for y := 1; y < 12; y++ {

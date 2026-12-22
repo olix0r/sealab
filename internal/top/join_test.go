@@ -9,18 +9,22 @@ import (
 	"sealab/internal/rex"
 )
 
+// rootRow finds the line of the root, "/", on the screen of the tree: its cell of
+// ID is empty, and the bar of the keys has "/" with one blank after it.
+const rootRow = "  /  "
+
 // joinLines has the realm jev with the one daemon jev, the realm lab with the
 // one task lead, and the realm team with two tasks.
 func joinLines() []line {
 	return []line{
 		{kind: realmLine, name: "jev", id: "rrrr0001", key: "realm jev", path: "/rrrr0001", sums: sums{calls: 9}},
-		{kind: daemonLine, depth: 1, name: "dddd0001", label: "jev", state: "running", stateText: "run", image: "jev", network: "open", detail: "running, task tttt0001", key: "daemon dddd0001", opens: &line{kind: taskLine, name: "tttt0001", path: "/rrrr0001/tttt0001"}, sums: sums{calls: 4}},
+		{kind: daemonLine, depth: 1, name: "dddd0001", label: "jev", state: "running", stateText: "run", image: "jev", network: "open", devices: "gpu", detail: "running, task tttt0001", key: "daemon dddd0001", opens: &line{kind: taskLine, name: "tttt0001", path: "/rrrr0001/tttt0001"}, sums: sums{calls: 4}},
 		{kind: realmLine, name: "lab", id: "rrrr0002", key: "realm lab", path: "/rrrr0002"},
 		{kind: taskLine, depth: 1, name: "tttt0002", label: "lead", state: "running", stateText: "run", image: "claude", key: "task tttt0002"},
 		{kind: realmLine, name: "team", id: "rrrr0003", key: "realm team", path: "/rrrr0003"},
 		{kind: taskLine, depth: 1, name: "tttt0003", label: "a", state: "running", key: "task tttt0003"},
 		{kind: taskLine, depth: 1, name: "tttt0004", label: "b", state: "running", key: "task tttt0004"},
-		{kind: totalLine, name: "TOTAL", key: "total"},
+		{kind: totalLine, name: "/", key: "total"},
 	}
 }
 
@@ -41,7 +45,7 @@ func TestARealmWithOneTaskIsOneLine(t *testing.T) {
 		t.Fatalf("the lines are %s, want %s", got, want)
 	}
 	jev, lab := out[0], out[1]
-	if jev.stateText != "run" || jev.imageOf() != "jev" || jev.kindOf() != "daemon" || jev.networkOf() != "open" || jev.sums.calls != 9 {
+	if jev.stateText != "run" || jev.imageOf() != "jev" || jev.kindOf() != "daemon" || jev.networkOf() != "open" || jev.devicesOf() != "gpu" || jev.sums.calls != 9 {
 		t.Errorf("the line of jev has state %q, image %q, kind %q, network %q and %d calls", jev.stateText, jev.imageOf(), jev.kindOf(), jev.networkOf(), jev.sums.calls)
 	}
 	// The name of the daemon is that of the realm, and stands once.
@@ -50,6 +54,11 @@ func TestARealmWithOneTaskIsOneLine(t *testing.T) {
 	}
 	if _, name := lab.idName(); name != "lab: lead" {
 		t.Errorf("the line of lab has the name %q, want both names", name)
+	}
+	for _, l := range []line{out[2], {kind: topLine}, {kind: totalLine, path: "/"}} {
+		if got := l.kindOf(); got != "realm" {
+			t.Errorf("the kind of %+v is %q", l, got)
+		}
 	}
 	if got := out[2].one; got != nil {
 		t.Errorf("the realm with two tasks has the line %+v", got)

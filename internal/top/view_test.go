@@ -53,7 +53,7 @@ func teamHost() *host {
 func TestTheScreenShowsTheTreeWithWhatEachLineUses(t *testing.T) {
 	h := teamHost()
 	sim, _ := screen(t, serveHost(t, h))
-	wait(t, sim, "NAME", "STATE", "IMAGE", "KIND", "NET", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL")
+	wait(t, sim, "NAME", "STATE", "IMAGE", "KIND", "NET", "DEV", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL")
 	wait(t, sim, "tttt0001   lead", "run", "0:00:01", "16.0 MiB", "5", "82.8k", "244", "big")
 	wait(t, sim, "team", "0:00:03", "25.0 MiB", "5")
 	wait(t, sim, "rrrr0002   sub: worker", "run", "task", "8.0 MiB")
@@ -134,7 +134,7 @@ func TestATerminalThatChangesSizeIsDrawnAgain(t *testing.T) {
 	sim.PostEvent(tcell.NewEventResize(70, 12))
 	waitFor(t, "the screen at 70 by 12", func() bool {
 		lines := text(sim)
-		return len(lines) == 12 && utf8.RuneCountInString(lines[0]) == 70 && inOrder(strings.Join(lines, "\n"), []string{"realms and tasks", "TOTAL", "idle"})
+		return len(lines) == 12 && utf8.RuneCountInString(lines[0]) == 70 && inOrder(strings.Join(lines, "\n"), []string{"realms and tasks", "║/  ", "idle"})
 	})
 }
 

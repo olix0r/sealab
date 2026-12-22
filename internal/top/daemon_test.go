@@ -30,7 +30,7 @@ func TestADaemonIsALineWithItsTasksUnderIt(t *testing.T) {
 		got = append(got, strings.Repeat(" ", l.depth)+l.name)
 		paths[l.name] = l.path
 	}
-	if want := "team| dddd0001|  tttt0001| tttt0002|TOTAL"; strings.Join(got, "|") != want {
+	if want := "team| dddd0001|  tttt0001| tttt0002|/"; strings.Join(got, "|") != want {
 		t.Fatalf("the lines are %q, want %q", strings.Join(got, "|"), want)
 	}
 	if paths["dddd0001"] != "/rrrr0001/dddd0001" || paths["tttt0001"] != "/rrrr0001/dddd0001/tttt0001" || paths["tttt0002"] != "/rrrr0001/tttt0002" {
@@ -42,7 +42,7 @@ func TestADaemonIsALineWithItsTasksUnderIt(t *testing.T) {
 // its state, and keeps the daemon's line above a task of it that runs.
 func TestAnEndedFilterNeverHidesADaemon(t *testing.T) {
 	realm := line{kind: realmLine, name: "team", key: "realm team"}
-	total := line{kind: totalLine, name: "TOTAL", key: "total"}
+	total := line{kind: totalLine, name: "/", key: "total"}
 	daemon := func(state string) line {
 		return line{kind: daemonLine, depth: 1, name: "live", state: state, key: "daemon live"}
 	}
@@ -51,7 +51,7 @@ func TestAnEndedFilterNeverHidesADaemon(t *testing.T) {
 			t.Errorf("a daemon in the state %q has ended", state)
 		}
 		lines := []line{realm, daemon(state), tl(2, "a", "exited"), total}
-		if got := names(withoutEnded(lines, "")); got != "team live TOTAL" {
+		if got := names(withoutEnded(lines, "")); got != "team live /" {
 			t.Errorf("a daemon that is %s: the lines are %q, want the daemon without its ended task", state, got)
 		}
 	}
@@ -87,7 +87,7 @@ func TestADaemonLineSaysThatItIsADaemon(t *testing.T) {
 		{ID: "dddd0001", Realm: "team", Label: "bot", State: "stopped", daemon: true},
 		{ID: "tttt0001", Realm: "team", Label: "lead", State: "running"},
 	}}
-	if got := names(filtered(s.lines(nil), "daemon")); got != "team dddd0001 TOTAL" {
+	if got := names(filtered(s.lines(nil), "daemon")); got != "team dddd0001 /" {
 		t.Errorf("the filter daemon keeps %q", got)
 	}
 }
