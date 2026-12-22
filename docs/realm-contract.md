@@ -151,7 +151,7 @@ A maker lends them by a call of `sealab.realm/New` or `sealab.realm/Bind`, which
 - A `Bind` adds what it names, and binds what the realm holds under that name already to the new source.
   Without `exact`, it takes nothing away. With `exact`, the realm holds what the call names alone ("A change of a realm").
 - A realm below follows a change of its source, and gains nothing that a `Bind` adds above: its own maker lends ("A change of a realm").
-- A `Bind` that names no realm is the one bind that a realm's own task makes: it gives the caller's own realm an inward name for a name that a realm directly below serves or holds inward ("A change of a realm").
+- A `Bind` that names no realm is the one bind that a realm's own task makes: it gives the caller's own realm an inward name for a name that a realm below serves or holds inward ("A change of a realm").
   The host makes it for the root, and gives the root its words with it.
 - The realm's record holds each service name, image, network, device and volume as its maker gave it, and a restart of the Linker restores the realm from there.
   For a realm whose source is a realm, a restore resolves each service name, image, network, device and volume again against what the source restored, and a realm for which one fails is held.
@@ -199,14 +199,15 @@ For a realm whose source is the root, the restore does not check the service nam
 A service name of the host is looked up at each call, so a service name whose service the operator stops or removes answers `unavailable`, and reaches the service again when a program serves again under the same service name.
 
 A realm holds two other kinds of service name, which its maker did not bind: an inward name, and a name that one of its daemons serves.
-A realm's record holds an inward name as `REALM/NAME`: a realm directly below it, by its name, and a name that a daemon of that realm serves or an inward name of that realm.
+A realm's record holds an inward name as a path, `REALM/.../NAME`: one or more names of realms, each directly below the one before and the first directly below the realm, and then a name that a daemon of the last realm serves or an inward name of that realm.
+A path has at most 15 realms, the most that can lie one below another.
 It also holds an inward name with the empty target: a served name that nothing serves now ("A daemon").
-A restore refuses a target that is neither empty nor of the form `REALM/NAME`, with a realm name and a service name, and holds the realm.
+A restore checks the form of a target alone: it refuses one that is neither empty nor of the form `REALM/.../NAME`, with one to 15 realm names and a service name, and holds the realm.
 A daemon's record holds the names that it serves, and each belongs to the realm that the daemon is in.
 A maker lends such a name to a realm below with `bind`, as it lends any name that it holds.
 A name of either kind leads to no service of the host.
 It leads to a server: the socket that a task of a daemon binds ("What the Linker does", "A call into a served name").
-In `Show` of a realm that the caller made, it has no `to`, and it has the member `source`, which says what the name is: `daemon NAME` for a name that the daemon NAME of the realm serves, `REALM/NAME` for an inward name, and `nothing serves it now` for a name of the realm that no live daemon of the realm serves.
+In `Show` of a realm that the caller made, it has no `to`, and it has the member `source`, which says what the name is: `daemon NAME` for a name that the daemon NAME of the realm serves, `REALM/.../NAME` for an inward name, and `nothing serves it now` for a name of the realm that no live daemon of the realm serves.
 An inward name gives its target whether or not a daemon serves it now.
 A realm below that holds the name from above has the source of the realm that serves or takes it, and no `to`.
 In `Show` with no `realm`, only an inward name that leads to a realm below has a `source`.
@@ -236,7 +237,7 @@ A realm that takes a word of the root is then held too, with its record.
   So a service moves from the host's directory into a realm, and back, while each realm that holds its name keeps its record and its tasks.
 - A name that the root binds holds against a service of the host that appears later under that name.
   Nothing reaches that service, and the Linker logs it once for each binding.
-- For the host, `Show` gives a realm's name that leads to such a name both `to`, the root's name, and `source`, the root's `REALM/NAME`.
+- For the host, `Show` gives a realm's name that leads to such a name both `to`, the root's name, and `source`, the root's `REALM/.../NAME`.
   For a task, the entry is that of a service of the host.
 - The host does not call a name that a realm directly below the root serves and that the root did not bind.
   It reads its description alone, with `GET /@REALM:NAME` ("Requests").
@@ -495,12 +496,14 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
 - A `Bind` with no `realm` acts on the caller's own realm, or on the host on the root, and takes only `bind` and `exact`, and on the host `images`, `networks` and `devices` too ("The words of the root").
   A call from a task that does not hold `sealab.realm` answers `not_found`.
   A call that gives another member answers `invalid_argument`, and the message names the member.
-- Each name of such a `Bind` has the form `NAME=REALM/NAME2`.
-  `REALM` is the name of a realm directly below the caller's realm, and `NAME2` is a name that a daemon of that realm serves now, by the daemon's record, or an inward name of that realm that has a target.
-  So an inward name may lead to another one: a chain, which goes down one realm at each step and cannot make a circle.
+- Each name of such a `Bind` has the form `NAME=REALM/.../NAME2`.
+  The first `REALM` is the name of a realm directly below the caller's realm, and each next one is the name of a realm directly below the one before.
+  The path has at most 15 realms, and it has no leading `/`, no `..` and no empty part.
+  `NAME2` is a name that a daemon of the last realm serves now, by the daemon's record, or an inward name of that realm that has a target.
+  So an inward name may lead to another one: a chain, which goes down at each step and cannot make a circle.
   A name that the realm below holds from above is no source.
-  A realm below that is not there, or that holds no such `NAME2`, answers `not_found`, and the message says which.
-  A source that is not of the form `REALM/NAME2`, or a `NAME` that is no service name for a realm to own, answers `invalid_argument`.
+  A realm of the path that is not there, or a last realm that holds no such `NAME2`, answers `not_found`, and the message says which.
+  A source that is not of the form `REALM/.../NAME2`, or a `NAME` that is no service name for a realm to own, answers `invalid_argument`.
 - Such a `Bind` without `exact` only adds.
   A `NAME` that the realm holds in any kind answers `already_exists`: a name that its maker bound, a name that its daemon serves, an inward name, and a kept name.
   For the root, a `NAME` that a service of the host's directory has, up or down, answers `already_exists` too.
@@ -514,16 +517,18 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   A name of the root goes also when a realm holds it: that realm keeps the name, which then leads to the service of the host of that name, or answers `unavailable` while the host has none.
 - Such a `Bind` checks each source and writes `own` of the realm's record under one lock, as a maker's `Bind` writes its record, so a removal of the realm below or of its daemon comes wholly before or wholly after it.
   Each task of the realm holds the name at once, and a realm below holds it only when its maker lends it.
-  The name stays when the realm below or its daemon is removed, and answers `unavailable` until a daemon of a realm of that name serves `NAME2` again.
+  The name stays when a realm of its path or the daemon is removed: the path holds by its names.
+  The name answers `unavailable` until realms of those names are there again and a daemon of the last one serves `NAME2`.
   A restore keeps it.
-- A `Bind` that names a realm takes a name in the form `NAME=REALM/NAME2` too, with `REALM` a realm directly below the realm that it names.
+- A `Bind` that names a realm takes a name in the form `NAME=REALM/.../NAME2` too, with the path read in the realm that it names.
   It gives that realm the inward name that a task of the realm would give it with no `realm`, under the same checks, and in the same step as the rest of the call.
   The realm needs no `sealab.realm` for it.
   `New` takes no such name, because a new realm has no realm below it.
-- A `Bind` that names a realm never replaces a name that a daemon of the realm serves, with `exact` or without, and replaces an inward name only with `exact` and another `REALM/NAME2`.
+  A maker lends a plain name alone: a source with a `/` is a path of the realm that takes the name, and never of the realm above.
+- A `Bind` that names a realm never replaces a name that a daemon of the realm serves, with `exact` or without, and replaces an inward name only with `exact` and another `REALM/.../NAME2`.
   Any other name on its left that is one of them gets `already_exists`, and nothing changes.
   A call with `exact` may give an inward name as the realm holds it, whether or not its target is there now.
-- A `Bind` that names a realm, with `exact`, drops an inward name that it does not give only when the realm below neither serves its target now nor holds it inward, and no realm directly below holds the name.
+- A `Bind` that names a realm, with `exact`, drops an inward name that it does not give only when its path leads to no name that its last realm serves now or holds inward, and no realm directly below holds the name.
   An inward name with the empty target is dropped only when no daemon of the realm serves the name and no realm directly below holds it.
   Otherwise the inward name stays, so an `exact` that changes only a limit keeps each inward name that a realm below holds.
 - A call that changes a limit sets it on the realm's slice, through the Runner's `Limit`, before the Linker writes the record. The Linker then checks the change again, from the record as it is then.
@@ -1135,8 +1140,8 @@ A path that a service would normalize, such as `/team.read/../team.write/Start`,
 A served name and an inward name lead to a server, and rule 7 forwards a call of either to a server and not to a service of the host.
 The Linker resolves the name at each call, by names alone, under its lock.
 For a served name of a realm, it takes the daemon of that realm whose record serves the name now, when the daemon is not stopped.
-For an inward name `REALM/NAME`, it takes the realm below by its name, and then that realm's daemon that serves `NAME`.
-When `NAME` is an inward name of that realm, the Linker goes on from there in the same way, one realm down at each step, until a daemon serves the name.
+For an inward name `REALM/.../NAME`, it takes each realm of the path by its name, one realm down at each step, and then the last realm's daemon that serves `NAME`.
+When `NAME` is an inward name of that realm, the Linker goes on from there in the same way, until a daemon serves the name.
 A step that finds no realm, no daemon and no inward name answers `unavailable`.
 Each step is taken at the call, so a change below is followed by the next call.
 An inward name of the root is resolved the same way, for the host and for each realm that holds it.

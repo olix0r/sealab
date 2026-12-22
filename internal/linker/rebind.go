@@ -177,8 +177,8 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 }
 
 // bindOwn gives the caller's own realm, or the root for the host, the inward
-// names of in.Bind: each NAME=REALM/NAME2, where REALM is a realm directly below
-// that serves NAME2 now or holds it inward. With exact, the inward names that the
+// names of in.Bind: each NAME=REALM/.../NAME2, a path of realms from it, the
+// last of which serves NAME2 now or holds it inward. With exact, the inward names that the
 // call does not give go; see planOwn. For the root it takes images, networks and
 // devices too, each word with a source of the host: see planRoot. It takes no
 // other member. The check of
@@ -299,8 +299,8 @@ func (l *Linker) bindOwn(caller *child, in bindInput) error {
 // others are the names that x holds and that its maker did not bind: what its
 // daemons serve or are starting to serve, or for the root the names of the host.
 //
-// With exact, a name that the call gives as x holds it stays, whether or not a
-// daemon serves its target now, and an inward name with the empty target stays:
+// With exact, a name that the call gives as x holds it stays, whether or not its
+// target is there now, and an inward name with the empty target stays:
 // it stands for a daemon of x, and no Bind gave it. A name that a realm
 // directly below holds does not go, as it would lead nowhere. A name of the
 // root goes all the same: the realm below holds a name of the host then, which

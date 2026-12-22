@@ -80,9 +80,9 @@ type record struct {
 	// A task has none: it holds the names of what it runs in.
 	Services boundNames `json:"services"`
 	// Own are a realm's inward names: each a name of the realm, bound to
-	// REALM/NAME, the name of a realm directly below it, by that realm's
-	// name, and a name that a daemon of that realm serves or an inward name of
-	// it. The realm holds the name apart from Services: a source of its maker
+	// REALM/.../NAME: the names of realms, each directly below the one before,
+	// and a name that a daemon of the last realm serves or an inward name of
+	// that realm. The realm holds the name apart from Services: a source of its maker
 	// from above never replaces it, and an exact Bind may give it another target.
 	// A record of an earlier Linker has none. The record of the root holds
 	// these names, its Images, Networks and Devices, and its ID alone.

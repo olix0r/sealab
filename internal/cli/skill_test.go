@@ -1230,11 +1230,11 @@ func TestTheRealmTopicSaysWhereAServiceNameComesFromAndWhenItChanges(t *testing.
 		}
 	}
 	for _, s := range []string{
-		"A realm holds service names that its maker bound, that its daemons serve, and that were bound inward from a realm directly below.",
-		"With `sealab.realm`, a task adds the last kind with `sealab realm bind --bind SERVICE=REALM/SERVED`.",
+		"A realm holds service names that its maker bound, that its daemons serve, and that were bound inward from below.",
+		"With `sealab.realm`, a task adds the last kind with `sealab realm bind --bind SERVICE=REALM/.../SERVED`, each REALM directly below the one before.",
 		"`sealab.task`, `sealab.realm`, `sealab.volume`, `sealab.telemetry` and `sealab.telemetry.read` bind only under their own names, `sealab.volume` only with `sealab.realm`, and no other name that starts with `sealab` binds.",
 		"`sealab realm show` prints `-` for no protocol and `does not answer` for a failed description; `realm show REALM` prints `-` for a server that has not answered.",
-		"`sealab realm bind REALM` adds service names and words, or keeps a word's source, at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `--exact` replaces; without REALM, on the host too: `--bind SERVICE=REALM/SERVED`, which adds, or `--exact`.",
+		"`sealab realm bind REALM` adds service names and words, or keeps a word's source, at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `--exact` replaces; without REALM, on the host too: `--bind SERVICE=REALM/.../SERVED`, which adds, or `--exact`.",
 	} {
 		if !strings.Contains(realm, s) {
 			t.Errorf("the realm topic does not say %q", s)
@@ -1253,7 +1253,7 @@ func TestTheTeamTopicSaysHowToServeANameAndToBindItInward(t *testing.T) {
 		"`--serve SERVED`",
 		"`sealab.serve(SERVED, DESCRIPTION, {\"ENDPOINT\": sealab.Endpoint(fn, DESCRIPTION)})`",
 		"`/run/sealab/serve/SERVED.sock`",
-		"`sealab realm bind --bind SERVICE=REALM/SERVED`",
+		"`sealab realm bind --bind SERVICE=REALM/.../SERVED`",
 		"`--bind`",
 		"`Sealab-Realm` is the caller's path from the lowest shared realm.",
 		"`service call --realm` refuses SERVED, and so does `service describe --realm` in a task: run them in a task of REALM.",

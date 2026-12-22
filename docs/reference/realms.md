@@ -23,24 +23,24 @@ bin/sealab realm show daftpunk
 `--bind NAME=SOURCE` binds the realm's service name `NAME` to the maker's service name `SOURCE`, and `--bind NAME` binds `NAME` under itself.
 `realm bind` sets service names in a realm that the caller made: it binds a service name that the realm holds to the new source, and adds a service name that it does not hold.
 A task that runs in a realm reaches a new service at its next call.
-`realm bind` with no realm named acts on the caller's own realm, and takes only `--bind NAME=REALM/NAME2` and `--exact`: it adds `NAME` for a name `NAME2` that a daemon of the realm `REALM` directly below serves, or that `REALM` holds inward itself (see `docs/realm-contract.md`, "A change of a realm").
-`realm bind OUTER --bind NAME=REALM/NAME2` gives the realm `OUTER` such a name from `OUTER/REALM`, with no task in `OUTER`.
-So a name comes up from any depth, one realm at each step, bound from the bottom up:
+`realm bind` with no realm named acts on the caller's own realm, and takes only `--bind NAME=REALM/.../NAME2` and `--exact`.
+`REALM/.../NAME2` is a path: one or more names of realms, each directly below the one before and the first directly below the caller's realm, and then a name that a daemon of the last realm serves, or that the last realm holds inward (see `docs/realm-contract.md`, "A change of a realm").
+`realm bind OUTER --bind NAME=REALM/.../NAME2` gives the realm `OUTER` such a name, with the path read in `OUTER`, and with no task in `OUTER`.
+So one command takes a name from any depth:
 
 ```
-bin/sealab realm bind svc/bsky --bind read=read/api
-bin/sealab realm bind svc --bind bsky.read=bsky/read
-bin/sealab realm bind --bind bsky.read=svc/bsky.read
+bin/sealab realm bind --bind bsky.read=svc/bsky/read/api
 ```
 
 Here a daemon in `svc/bsky/read` serves `api`.
+No realm between needs a bind, and `realm show` of such a realm does not give the name.
 On the host it acts on the root (see `docs/reference/services.md`, "A name that the root binds"), and takes `--image`, `--network` and `--device` too (see "The words of the root").
 With `--exact` and no realm named, each name that such a command bound and that this one does not give goes; in a realm, the command is refused when a realm below holds such a name.
 On the host, each word of the root that the command does not give goes too.
 Without `--exact`, nothing takes a service name away (see "A change of a realm").
 `realm show` gives each service name, its protocol or `-` when it states none, and the maker's own service name that it leads to, as `SOURCE`, and marks a service name whose service does not answer.
-For a name that leads to no service of the host, `SOURCE` says `daemon NAME`, `REALM/NAME` or `nothing serves it now`, and the protocol is the one that the server states.
-For a name that leads to a name that the root binds, `SOURCE` says that `REALM/NAME`.
+For a name that leads to no service of the host, `SOURCE` says `daemon NAME`, `REALM/.../NAME` or `nothing serves it now`, and the protocol is the one that the server states.
+For a name that leads to a name that the root binds, `SOURCE` says that `REALM/.../NAME`.
 `docs/realm-contract.md`, "A realm's services", gives the whole rule.
 
 A task in `daftpunk` calls `/anthropic/Messages`, and the Linker passes the call on to `main.anthropic` as `/main.anthropic/Messages`, so the service sees its own name.
@@ -87,7 +87,7 @@ bin/sealab realm show
 
 `docs/reference/install.md`, "The words of the images", gives the root the images that it builds, and the examples of each document take those words.
 `realm show` with no realm named prints the root on the host: each word with its source, each service name, and the volumes that the host offers.
-A name that the root binds has the source `REALM/NAME`, and a name of the host itself has `-`.
+A name that the root binds has the source `REALM/.../NAME`, and a name of the host itself has `-`.
 
 - The sources are those of "A realm's images", "A realm's networks" and "A realm's devices".
 - The root holds at most 64 words of images, and at most 16 of networks and 16 of devices.
@@ -96,7 +96,7 @@ A name that the root binds has the source `REALM/NAME`, and a name of the host i
 - A word gets a new source with the same command, and each realm that holds the word has the new source.
   The command is refused while a task runs, or a daemon is not stopped, in a realm at any depth that holds what the word leads to through it, and the message names one.
 - `--exact` with no realm named acts on all that the root holds: each name and each word that the command does not give goes.
-  So `realm bind --exact --bind NAME=REALM/NAME2` also takes every word.
+  So `realm bind --exact --bind NAME=REALM/.../NAME2` also takes every word.
   The command is refused, and nothing changes, when a realm holds a word that it does not give.
 
 A realm from before the root held words keeps its sources of the host, and works as before.
