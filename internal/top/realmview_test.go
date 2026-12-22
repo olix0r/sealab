@@ -384,6 +384,10 @@ func TestTheViewsOfATaskAndOfARealmInSmallPanes(t *testing.T) {
 		for _, v := range []rex.View{{Kind: rex.Task, ID: "tttt0001"}, {Kind: rex.Host}, {Kind: rex.Realm, ID: "rrrr0001"}} {
 			sim, _ := sizedView(t, serveHost(t, h), v, size[0], size[1])
 			wait(t, sim, "q Quit")
+			if v.Kind != rex.Task && size[1] < smallRows {
+				// What the realm holds shows first.
+				rune_(sim, 't')
+			}
 			wait(t, sim, map[string]string{rex.Task: "tool", rex.Host: "lead", rex.Realm: "lead"}[v.Kind])
 			for _, l := range text(sim) {
 				if w := len([]rune(l)); w > size[0] {

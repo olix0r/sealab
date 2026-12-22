@@ -11,7 +11,8 @@ import (
 // barKey is a key of the bar of keys and the word that says what it does.
 type barKey struct{ key, word string }
 
-// The keys of the views. One key has one word in each view that has it.
+// The keys of the views. One key has one word in each view that has it, but t
+// in a small pane of a realm, which shows the traces and not one of them.
 var (
 	keyQuit    = barKey{"q", "Quit"}
 	keyBack    = barKey{"Esc", "Back"}
@@ -20,6 +21,7 @@ var (
 	keyStep    = barKey{"←→", "Step"}
 	keyScroll  = barKey{"↑↓", "Scroll"}
 	keyTrace   = barKey{"t", "Trace"}
+	keyTraces  = barKey{"t", "Traces"}
 	keyOutput  = barKey{"p", "Output"}
 	keyUsage   = barKey{"u", "Usage"}
 	keyWindow  = barKey{"←→", "Window"}
@@ -200,9 +202,13 @@ func usageKeys(back bool) []barKey {
 }
 
 // holdKeys are the keys of the part of a view of a realm that shows what the
-// realm holds.
-func holdKeys(back bool) []barKey {
-	return keysOf([]barKey{keyQuit}, escKey(back), []barKey{keyFold, {"⏎", "Open"}})
+// realm holds. A small pane shows no trace beside it, so t shows them.
+func holdKeys(back, small bool) []barKey {
+	var traces []barKey
+	if small {
+		traces = []barKey{keyTraces}
+	}
+	return keysOf([]barKey{keyQuit}, escKey(back), traces, []barKey{keyFold, {"⏎", "Open"}})
 }
 
 // serviceKeys are the keys of the view of a service.

@@ -84,12 +84,13 @@ newest last: the time, the realm and the label of the first task of the trace,
 its duration, and +N for the other spans. Right on a line shows the tasks of the
 trace, and Left folds it. n and N select a sibling. Tab moves the selection
 between what the realm holds and the traces; there Right or Enter unfolds a
-section, Left folds it, and Enter on a service opens its view. Enter on a task
-opens its view, o its trace; Alt opens to the right, Ctrl in a tab. REALM is a
-name or an id, as "sealab realm show" takes it. With no REALM, on the host's
-socket, it shows the root, the realm "/". At a task's socket it needs REALM. A
-view of a removed realm keeps what it shows, and says so. The end, --open,
---near and --json are those of "sealab view task".
+section, Left folds it, and Enter on a service opens its view. A pane below 24
+rows shows what the realm holds; there t shows the traces, and Esc goes back.
+Enter on a task opens its view, o its trace; Alt opens to the right, Ctrl in a
+tab. REALM is a name or an id, as "sealab realm show" takes it. With no REALM,
+on the host's socket, it shows the root, the realm "/". At a task's socket it
+needs REALM. A view of a removed realm keeps what it shows, and says so. The
+end, --open, --near and --json are those of "sealab view task".
 
 Examples:
   sealab view realm team

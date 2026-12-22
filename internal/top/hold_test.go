@@ -11,6 +11,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 
 	"sealab/internal/rex"
+	"sealab/internal/telemetry/readapi"
 )
 
 // holdRealm is the answer of Show for a realm that holds six services, a
@@ -102,10 +103,156 @@ func TestTheUpperPartOfARealmFoldsEachSectionToOneLine(t *testing.T) {
 	wait(t, narrow, "services  6  alpha.read, bravo, …")
 }
 
-func TestASmallPaneShowsNoSections(t *testing.T) {
-	sim := holdScreen(t, holdRealm, 100, 20)
-	wait(t, sim, "team")
-	screenLacks(t, sim, "services  6")
+// smallHolds are the keys of a small pane that shows what the realm holds.
+const smallHolds = "q Quit  t Traces  ←→ Fold  ⏎ Open"
+
+// teamTraceScreen runs the view of a realm that holds what holdRealm says and
+// has one trace.
+func teamTraceScreen(t *testing.T, width, height int) tcell.SimulationScreen {
+	t.Helper()
+	h := tracesHost(map[string][]readapi.Span{traceA: agentTrace(leadPath, 0, 1, true)})
+	h.realmShow = holdRealm
+	h.tasks = strings.Replace(fourTasks, `"id":"tttt0001"`, `"id":"tttt0001","trace_id":"`+traceA+`"`, 1)
+	sim, _ := sizedView(t, serveHost(t, h), rex.View{Kind: rex.Realm, ID: "rrrr0001"}, width, height)
+	return sim
+}
+
+// A small pane opens on what the realm holds, with the selection there, and
+// says how many traces it does not show.
+func TestASmallPaneShowsWhatTheRealmHolds(t *testing.T) {
+	sim := teamTraceScreen(t, 100, 14)
+	wait(t, sim, "services  6  alpha.read")
+	wait(t, sim, "daemons   1  web")
+	selected(t, sim, "services  6")
+	wantBar(t, sim, 100, smallHolds, "1 trace")
+	screenLacks(t, sim, " spans ")
+	key(sim, tcell.KeyDown, 0)
+	selected(t, sim, "volumes   1")
+	key(sim, tcell.KeyRight, 0)
+	wait(t, sim, "  data  /vol/data  rw  data0")
+}
+
+// In a small pane t and Tab show the traces in the place of what the realm
+// holds, and Esc and Tab give that back as it was. In the traces t opens one.
+func TestInASmallPaneTShowsTheTracesAndEscGoesBack(t *testing.T) {
+	sim := teamTraceScreen(t, 100, 14)
+	wait(t, sim, "services  6")
+	key(sim, tcell.KeyDown, 0)
+	selected(t, sim, "volumes   1")
+	for _, c := range []struct {
+		name      string
+		out, back func()
+	}{
+		{"t and Esc", func() { rune_(sim, 't') }, func() { key(sim, tcell.KeyEscape, 0) }},
+		{"Tab and Tab", func() { key(sim, tcell.KeyTab, 0) }, func() { key(sim, tcell.KeyTab, 0) }},
+	} {
+		c.out()
+		wait(t, sim, " spans ")
+		wait(t, sim, "team lead")
+		wantBar(t, sim, 100, strings.Replace(realmKeysText, "q Quit  ", "q Quit  Esc Back  ", 1), "1 trace")
+		screenLacks(t, sim, "services  6")
+		c.back()
+		wait(t, sim, "services  6")
+		selected(t, sim, "volumes   1")
+		wantBar(t, sim, 100, smallHolds, "1 trace")
+	}
+	rune_(sim, 't')
+	wait(t, sim, "team lead")
+	rune_(sim, 't')
+	wait(t, sim, " trace "+traceA)
+	key(sim, tcell.KeyEscape, 0)
+	wait(t, sim, " spans ")
+	key(sim, tcell.KeyEscape, 0)
+	wait(t, sim, "services  6")
+}
+
+// The keys that act on a trace do nothing while a small pane hides the
+// traces, and Esc in a view that nothing opened does nothing.
+func TestASmallPaneThatHidesTheTracesActsOnNone(t *testing.T) {
+	sim := teamTraceScreen(t, 100, 14)
+	wantBar(t, sim, 100, smallHolds, "1 trace")
+	for _, r := range "opnN" {
+		rune_(sim, r)
+	}
+	key(sim, tcell.KeyEscape, 0)
+	key(sim, tcell.KeyDown, 0)
+	selected(t, sim, "volumes   1")
+	wantBar(t, sim, 100, smallHolds, "1 trace")
+}
+
+// In a small pane of a view that another view opened, Esc in the traces gives
+// back what the realm holds, and Esc there leaves the view.
+func TestEscInASmallPaneLeavesAnOpenedViewFromWhatTheRealmHolds(t *testing.T) {
+	h := teamHost()
+	h.realmShow = holdRealm
+	sim, _ := screen(t, serveHost(t, h))
+	clickOn(t, sim, "tttt0001   lead")
+	key(sim, tcell.KeyUp, 0)
+	key(sim, tcell.KeyEnter, 0)
+	wait(t, sim, "services  6")
+	sim.SetSize(140, 14)
+	sim.PostEvent(tcell.NewEventResize(140, 14))
+	opened := strings.Replace(smallHolds, "q Quit  ", "q Quit  Esc Back  ", 1)
+	waitFor(t, "the keys of the small pane", func() bool { return strings.HasPrefix(lastRow(sim), opened) })
+	rune_(sim, 't')
+	waitFor(t, "the keys of the traces", func() bool { return strings.Contains(lastRow(sim), "nN Sibling") })
+	key(sim, tcell.KeyEscape, 0)
+	waitFor(t, "what the realm holds again", func() bool { return strings.HasPrefix(lastRow(sim), opened) })
+	key(sim, tcell.KeyEscape, 0)
+	wait(t, sim, "realms and tasks")
+}
+
+// Ctrl-C ends a small pane that shows what the realm holds.
+func TestCtrlCEndsASmallPane(t *testing.T) {
+	h := teamHost()
+	h.realmShow = holdRealm
+	sim, done := sizedView(t, serveHost(t, h), rex.View{Kind: rex.Realm, ID: "rrrr0001"}, 100, 14)
+	wait(t, sim, "services  6")
+	key(sim, tcell.KeyCtrlC, 0)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(waitMost):
+		t.Error("Ctrl-C did not end the view")
+	}
+}
+
+// A pane with fewer rows than the sections scrolls them to the selection.
+func TestAPaneOfFewRowsScrollsTheSections(t *testing.T) {
+	sim := holdScreen(t, holdRealm, 100, 8)
+	wait(t, sim, "services  6")
+	screenLacks(t, sim, "daemons   1")
+	presses(sim, tcell.KeyDown, 6)
+	wait(t, sim, "daemons   1  web")
+	selected(t, sim, "daemons   1")
+	presses(sim, tcell.KeyUp, 6)
+	selected(t, sim, "services  6")
+	key(sim, tcell.KeyRight, 0)
+	presses(sim, tcell.KeyDown, 6)
+	wait(t, sim, "  foxtrot")
+	selected(t, sim, "foxtrot")
+}
+
+// A key before the first answer of Show finds no section to act on.
+func TestAKeyBeforeTheFirstSectionsDoesNothing(t *testing.T) {
+	h := newHoldView(func(string) { t.Error("a service opened") })
+	for _, k := range []tcell.Key{tcell.KeyEnter, tcell.KeyRight, tcell.KeyLeft, tcell.KeyDown, tcell.KeyUp, tcell.KeyHome, tcell.KeyEnd} {
+		// A key that the part does not take goes on to the keys of the tree.
+		if !h.key(tcell.NewEventKey(k, 0, 0)) {
+			t.Errorf("the part passed on the key %v", tcell.KeyNames[k])
+		}
+	}
+	for _, ev := range []*tcell.EventKey{tcell.NewEventKey(tcell.KeyRune, 'q', 0), tcell.NewEventKey(tcell.KeyEscape, 0, 0), tcell.NewEventKey(tcell.KeyCtrlC, 0, 0)} {
+		if h.key(ev) {
+			t.Errorf("the part took the key %v of the view", ev.Name())
+		}
+	}
+	h.set([]holdSection{newHoldSection(holdServices, []holdRow{{"a", []string{"a"}, "a"}})})
+	if len(h.places()) != 1 || h.sel != (holdAt{0, -1}) {
+		t.Errorf("the keys before the sections left the places %v and the selection %v", h.places(), h.sel)
+	}
 }
 
 // Right on a section shows a line for each member, with the columns of the
@@ -309,34 +456,40 @@ func TestTabMovesTheSelectionBetweenTheSectionsAndTheTraces(t *testing.T) {
 	waitFor(t, "the keys of the tree", func() bool { return strings.HasPrefix(lastRow(sim), realmKeysText) })
 }
 
-// A pane that shrinks below the rows for the sections while they hold the
-// focus gives the focus to the traces at the next key, and Tab then moves it
-// back when the pane grows.
-func TestAShrinkingPaneTakesTheFocusFromTheSections(t *testing.T) {
-	sim := holdScreen(t, holdRealm, 100, 30)
-	wait(t, sim, "services  6")
-	key(sim, tcell.KeyTab, 0)
-	selected(t, sim, "services  6")
-	sim.SetSize(100, 20)
-	sim.PostEvent(tcell.NewEventResize(100, 20))
-	// SetSize blanks the screen, so an absent line alone does not say that the
-	// small pane is drawn.
-	waitFor(t, "the small pane", func() bool {
-		lines := text(sim)
-		return strings.Contains(lines[len(lines)-1], "q Quit") && !strings.Contains(strings.Join(lines, "\n"), "services  6")
-	})
-	key(sim, tcell.KeyDown, 0)
-	// SetSize acts at once and the key waits its turn, and nothing on the
-	// screen says that the key was taken.
-	time.Sleep(100 * time.Millisecond)
-	sim.SetSize(100, 30)
-	sim.PostEvent(tcell.NewEventResize(100, 30))
-	wait(t, sim, "services  6")
-	if isSelected(sim, "services  6") {
-		t.Errorf("the sections kept the focus through the shrink")
+// A pane that shrinks shows what the realm holds, whichever part had the
+// focus, and one that grows again shows both parts.
+func TestAPaneThatShrinksShowsWhatTheRealmHolds(t *testing.T) {
+	for _, tab := range []bool{false, true} {
+		sim := teamTraceScreen(t, 100, 30)
+		wait(t, sim, "services  6")
+		wait(t, sim, "team lead")
+		if tab {
+			key(sim, tcell.KeyTab, 0)
+			selected(t, sim, "services  6")
+		}
+		resize := func(rows int) {
+			sim.SetSize(100, rows)
+			sim.PostEvent(tcell.NewEventResize(100, rows))
+		}
+		resize(14)
+		wantBar(t, sim, 100, smallHolds, "1 trace")
+		selected(t, sim, "services  6")
+		screenLacks(t, sim, " spans ")
+		resize(30)
+		wait(t, sim, "services  6")
+		wait(t, sim, "team lead")
+		// The focus is where it was: no key moved it.
+		if got := isSelected(sim, "services  6"); got != tab {
+			t.Errorf("after Tab %v, the sections of the grown pane have the selection: %v", tab, got)
+		}
+		resize(14)
+		wantBar(t, sim, 100, smallHolds, "1 trace")
+		rune_(sim, 't')
+		wait(t, sim, "team lead")
+		resize(30)
+		wait(t, sim, "services  6")
+		waitFor(t, "the keys of the traces with no Esc", func() bool { return strings.HasPrefix(lastRow(sim), realmKeysText) })
 	}
-	key(sim, tcell.KeyTab, 0)
-	selected(t, sim, "services  6")
 }
 
 // rootShow is the answer of Show with no realm on the host: the root has no

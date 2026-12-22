@@ -16,7 +16,8 @@ import (
 )
 
 // smallRows is the height of a screen below which the upper part of a view
-// is one line with no border, so that a small pane shows its spans.
+// is one line with no border, so that a small pane shows its spans, or in a
+// view of a realm what the realm holds.
 const smallRows = 24
 
 // headText is the upper part of a view: its lines, and the parts of the one
@@ -373,6 +374,9 @@ type objView struct {
 	// small says that the upper part is its one line, and sized that layout
 	// has set it.
 	small, sized bool
+	// traces says that a small pane shows the traces of a realm in the place
+	// of what the realm holds.
+	traces bool
 }
 
 // newObjView makes the view of sub, which reads c. It shows nothing until
@@ -392,7 +396,9 @@ func newObjView(ctx context.Context, app *tview.Application, c *client, nav *nav
 			id = r.id
 		}
 		o.hold = newHoldView(func(name string) { nav.open(rex.View{Kind: rex.Service, ID: name, Realm: id}, tv) })
-		o.hold.table.SetFocusFunc(func() { o.holdFocus(true) }).SetBlurFunc(func() { o.holdFocus(false) })
+		o.hold.table.SetFocusFunc(func() { o.showPart(o.inHold()) })
+		// The table calls this while HasFocus still says true.
+		o.hold.table.SetBlurFunc(func() { o.showPart(o.small && !o.traces) })
 		o.root.AddItem(o.hold.table, 0, 0, false)
 	}
 	o.root.AddItem(tv.tree, 0, 1, true).AddItem(tv.status, 1, 0, false)
@@ -504,9 +510,12 @@ func (o *objView) fillHead() {
 // its border, or in a screen below smallRows one line with no border.
 func (o *objView) layout(height int) {
 	if small := height < smallRows; small != o.small || !o.sized {
-		o.small, o.sized = small, true
+		o.small, o.sized, o.traces = small, true, false
 		o.head.SetBorder(!small)
 		o.fillHead()
+		if o.hold != nil {
+			o.showPart(o.inHold())
+		}
 	}
 	rows := 1
 	if !o.small {
@@ -515,57 +524,106 @@ func (o *objView) layout(height int) {
 	o.root.ResizeItem(o.head, rows, 0)
 	if o.hold != nil {
 		o.hold.size(height)
-		rows := 0
-		if !o.small {
-			rows = o.hold.height()
+		switch {
+		case !o.small:
+			o.root.ResizeItem(o.hold.table, o.hold.height(), 0)
+			o.root.ResizeItem(o.tv.tree, 0, 1)
+		case o.traces:
+			o.root.ResizeItem(o.hold.table, 0, 0)
+			o.root.ResizeItem(o.tv.tree, 0, 1)
+		default:
+			o.root.ResizeItem(o.hold.table, 0, 1)
+			o.root.ResizeItem(o.tv.tree, 0, 0)
 		}
-		o.root.ResizeItem(o.hold.table, rows, 0)
 	}
 }
 
-// key takes the keys of the part that has the focus, and passes the others
-// to the tree's keys. Tab moves the focus between the part that shows what a
-// realm holds and the tree, when the pane has room for both.
-func (o *objView) key(ev *tcell.EventKey) *tcell.EventKey {
-	if o.hold == nil {
-		return o.tv.key(ev)
-	}
+// inHold says that the keys act on the part that shows what the realm holds:
+// in a small pane the part that shows, and else the one that has the focus.
+// It asks the table and not the application, whose lock a draw holds.
+func (o *objView) inHold() bool {
 	if o.small {
-		// A table of no rows cannot keep the focus. layout runs inside the
-		// draw, which holds the application's lock, so the key moves it.
-		if o.app.GetFocus() == o.hold.table {
-			o.app.SetFocus(o.tv.tree)
-		}
-		return o.tv.key(ev)
+		return !o.traces
 	}
-	inHold := o.app.GetFocus() == o.hold.table
+	return o.hold.table.HasFocus()
+}
+
+// showPart shows the keys of the part that the keys act on, and with in, which
+// says that this is what the realm holds, the selection there.
+func (o *objView) showPart(in bool) {
+	o.hold.focus(in)
+	o.tv.holdKeys, o.tv.inner = nil, o.small && o.traces
+	if in {
+		o.tv.holdKeys = holdKeys(o.tv.leave != nil, o.small)
+	}
+	o.tv.fillStatus()
+}
+
+// key takes the keys of the part that they act on, and passes the others to
+// the tree's keys. Tab moves between the part that shows what a realm holds
+// and the tree. A small pane shows one of the two: smallKey has its keys.
+func (o *objView) key(ev *tcell.EventKey) *tcell.EventKey {
 	switch {
-	case ev.Key() == tcell.KeyTab && inHold:
+	case o.hold == nil:
+		return o.tv.key(ev)
+	case o.small:
+		return o.smallKey(ev)
+	case ev.Key() == tcell.KeyTab && o.inHold():
 		o.app.SetFocus(o.tv.tree)
 		return nil
 	case ev.Key() == tcell.KeyTab:
 		o.app.SetFocus(o.hold.table)
 		return nil
-	case inHold && o.hold.key(ev):
-		return nil
-	case inHold:
-		// The keys of the tree act on the tree's selection: no other key
-		// moves the lines of the part that has the focus.
-		o.tv.key(ev)
+	case o.inHold():
+		if !o.hold.key(ev) {
+			// The keys of the tree act on the tree's selection: no other key
+			// moves the lines of the part that has the focus.
+			o.tv.key(ev)
+		}
 		return nil
 	}
 	return o.tv.key(ev)
 }
 
-// holdFocus shows the selection of the part that shows what a realm holds
-// while it has the focus, and the keys that act there.
-func (o *objView) holdFocus(has bool) {
-	o.hold.focus(has)
-	o.tv.holdKeys = nil
-	if has {
-		o.tv.holdKeys = holdKeys(o.tv.leave != nil)
+// smallKey is key for a small pane. t and Tab show the traces in the place of
+// what the realm holds, and Esc and Tab give that back. A key that acts on a
+// trace does nothing while the traces do not show.
+func (o *objView) smallKey(ev *tcell.EventKey) *tcell.EventKey {
+	esc, tab := ev.Key() == tcell.KeyEscape, ev.Key() == tcell.KeyTab
+	switch {
+	case ev.Key() == tcell.KeyCtrlC:
+		// The application ends at a Ctrl-C that the view passes on.
+		return ev
+	case o.traces && (esc || tab):
+		o.traces = false
+	case !o.traces && (tab || letterOf(ev) == 't'):
+		o.traces = true
+	case o.traces:
+		// layout runs inside the draw, which holds the application's lock, so
+		// a key gives the focus to the part that shows.
+		o.focusPart()
+		return o.tv.key(ev)
+	default:
+		o.focusPart()
+		if !o.hold.key(ev) && (letterOf(ev) == 'q' || esc && o.tv.leave != nil) {
+			o.tv.key(ev)
+		}
+		return nil
 	}
-	o.tv.fillStatus()
+	o.focusPart()
+	o.showPart(o.inHold())
+	return nil
+}
+
+// focusPart gives the focus to the part that a small pane shows.
+func (o *objView) focusPart() {
+	var part tview.Primitive = o.tv.tree
+	if o.inHold() {
+		part = o.hold.table
+	}
+	if o.app.GetFocus() != part {
+		o.app.SetFocus(part)
+	}
 }
 
 // RunView shows the view of v on screen until the user ends it, with q or

@@ -107,6 +107,9 @@ type traceView struct {
 	// holdKeys, when it is not nil, are the keys of the bar while the part
 	// that shows what a realm holds has the focus.
 	holdKeys []barKey
+	// inner says that Esc gives back what the realm holds: a small pane shows
+	// the traces in its place.
+	inner bool
 	// realmFact is what a view of a realm says at the right of the line of
 	// status when nothing lasts.
 	realmFact func() (cut, count string)
@@ -698,7 +701,7 @@ func (tv *traceView) fillStatus() {
 	fact, warn := tv.fact()
 	keys := tv.holdKeys
 	if keys == nil {
-		keys = spansKeys(tv.kind, tv.leave != nil)
+		keys = spansKeys(tv.kind, tv.leave != nil || tv.inner)
 	}
 	tv.status.set(keys, fact, takesOf(tv.note, cmp.Or(tv.err, tv.listErr, tv.showErr)))
 	tv.status.warn = warn

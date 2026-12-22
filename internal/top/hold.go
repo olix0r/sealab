@@ -376,6 +376,11 @@ func (h *holdView) fold() {
 // key acts on a key while the part has the focus, and says whether it took
 // the key.
 func (h *holdView) key(ev *tcell.EventKey) bool {
+	if len(h.sections) == 0 {
+		// Show has not answered yet. The part has no line to act on, and it
+		// takes its keys all the same, so the tree does not get them.
+		return ev.Key() != tcell.KeyRune && ev.Key() != tcell.KeyEscape && ev.Key() != tcell.KeyCtrlC
+	}
 	i := slices.Index(h.order(), h.sel)
 	switch ev.Key() {
 	case tcell.KeyDown:

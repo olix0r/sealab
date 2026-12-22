@@ -507,8 +507,9 @@ The last line of each view is a bar of keys and one short fact.
 The keys stand at the left.
 Each key is reversed, and its word after it has the terminal's own colors.
 A key has one word, and one place, in each view that has it: `q Quit`, `←→ Fold`, `←→ Step`, `←→ Window`, `↑↓ Scroll`, `nN Sibling`, `⏎ Open`, `⏎ Span`, `⏎ Task`, `t Trace`, `o Task`, `p Output`, `d Daemon`, `u Usage`, `i Info`, `/ Filter`, `e Ended`.
-`l` alone changes: `l Log` in the view of an output and `l Output` in the log.
-`Esc` shows only when it does what no one can guess, and stands after `q Quit`: `Esc Back` in a view that another view opened, and `Esc Clear` in the tree while a filter holds.
+`l` changes: `l Log` in the view of an output and `l Output` in the log.
+`t` changes too: in a small pane of a view of a realm, `t Traces` shows the traces in the place of the part `holds`.
+`Esc` shows only when it does what no one can guess, and stands after `q Quit`: `Esc Back` in a view that another view opened and in the traces of a small pane of a realm, and `Esc Clear` in the tree while a filter holds.
 Two keys have a space of two cells between them.
 The fact stands at the right.
 It is the count of the view, such as `39 ended`, `12 spans`, `7 traces`, `2 of 3 siblings` (a span with no sibling has no count), or for an output the state of the task and the time that it ran, `exited 0  30m16s`.
@@ -701,13 +702,19 @@ Right and Enter on the line of a section show one line for each member and fold 
 An open section takes at most half of the pane's rows with its own line, and scrolls within them.
 A service's line has its name, protocol and source, or the name that it leads to; a volume's has its name, path, mode and source; an image's, a network's and a device's its word and source; a daemon's its name, state, schedule and the names that it serves; a variable's its name alone, as its value can be a token.
 Enter on the line of a service opens the view of that service ("The view of a service").
-A small pane, below 24 rows, shows none of this part.
+A small pane, below 24 rows, opens on this part, with the selection in it: the part fills the pane between the line of the realm and the line of status.
+A pane with fewer rows than the sections scrolls them to the selection.
+The line of status there has the keys of the part, `t Traces` among them, and the count of the traces.
+`t` and Tab show the traces in the place of this part, and Esc and Tab give the part back as it was; the line of status of the traces says `Esc Back`.
+While the traces do not show, no key acts on a trace, and Esc leaves a view that another view opened and does nothing in one that nothing opened.
+A pane that shrinks below 24 rows shows this part, and one that grows to 24 or more shows both parts.
+A key of this part does nothing before the first answer of `Show`.
 The lower part is one line for each trace at or below the realm's path, the newest at the bottom, which the view follows as the view of a task does.
 A line has the time of the start, `15:04`, the realm and the name, the duration, the mark of an error and `+N`; when one line is of another day than today, each line has the day too, `12-15 23:48`.
 The line of a trace is the span of its first task at or below the path, or its first span when it holds no task.
 `+N` counts every other span of the trace at or below the path, its tasks too, but not a call that started one task.
 Right on that line shows the first picture of the trace, as "The view of a trace" draws it when it opens: its tasks, and the spans that stand at no task.
-Left folds it to the one line again, and so does Esc.
+Left folds it to the one line again, and so does Esc, except in a small pane, where Esc gives back the part `holds`.
 A task is the end of this tree: Right on it does nothing, and its `+N` counts the spans that its own view shows.
 A view with one trace opens it.
 Enter and a double click on the line of a task open the view of the task, and `o` and `t` open the trace at the span of the line.
