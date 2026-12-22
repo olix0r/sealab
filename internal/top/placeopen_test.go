@@ -115,6 +115,19 @@ func realmViewSetup(t *testing.T) (tcell.SimulationScreen, *rextest.Stub, string
 	return sim, s, socket
 }
 
+// holdSetup is the view of a realm with its services open, so that a line is
+// one of them.
+func holdSetup(t *testing.T) (tcell.SimulationScreen, *rextest.Stub, string) {
+	h := teamHost()
+	h.realmShow = holdRealm
+	sim, s, socket := withRex(t, h, rex.View{Kind: rex.Realm, ID: "rrrr0001"})
+	wait(t, sim, "services  6")
+	key(sim, tcell.KeyTab, 0)
+	key(sim, tcell.KeyRight, 0)
+	wait(t, sim, "  alpha.read  p/v1")
+	return sim, s, socket
+}
+
 func spanViewSetup(t *testing.T) (tcell.SimulationScreen, *rextest.Stub, string) {
 	s := rextest.New(t, "")
 	socket := serveHost(t, traceHost(threeTools()))
@@ -188,7 +201,10 @@ func placeCases() []placeCase {
 	} {
 		cs = append(cs, placeCase{"realm view", c.how, "driver-earlyanswer", realmViewSetup, c.want})
 	}
+	service := rex.View{Kind: rex.Service, ID: "alpha.read", Realm: "rrrr0001"}
 	cs = append(cs,
+		placeCase{"holds of a realm", "Enter", "alpha.read", holdSetup, service},
+		placeCase{"holds of a realm", "double click", "alpha.read", holdSetup, service},
 		placeCase{"span view", "o", "", spanViewSetup, rex.View{Kind: rex.Trace, ID: traceID, Span: sid(13)}},
 		placeCase{"span view", "t", "", spanViewSetup, rex.View{Kind: rex.Trace, ID: traceID, Span: sid(13)}},
 	)

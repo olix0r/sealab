@@ -698,10 +698,13 @@ Below those lines, the part `holds` shows what `Show` of `sealab.realm` gives of
 Each section is one line when the view opens: its word, its count and the first names that fit, such as `services 16  anthropic, bsky.read, git, …`; the names end with `…` when more follow.
 Tab moves the selection between this part and the traces, and the line of status shows the keys of the part that has it: `←→ Fold` and `⏎ Open`.
 Up and Down select a line of the part.
+A click on a line of the part selects it and moves the selection to the part, and a click below the last line selects nothing.
+A double click on a line does what Enter does there.
+The second of two quick clicks on two lines selects its line and opens nothing.
 Right and Enter on the line of a section show one line for each member and fold the section that was open, so one section is open at a time; Left folds the open section.
 An open section takes at most half of the pane's rows with its own line, and scrolls within them.
 A service's line has its name, protocol and source, or the name that it leads to; a volume's has its name, path, mode and source; an image's, a network's and a device's its word and source; a daemon's its name, state, schedule and the names that it serves; a variable's its name alone, as its value can be a token.
-Enter on the line of a service opens the view of that service ("The view of a service").
+Enter on the line of a service opens the view of that service ("The view of a service"), and a modifier chooses the place of its pane, as in the tree of `sealab top`.
 A small pane, below 24 rows, opens on this part, with the selection in it: the part fills the pane between the line of the realm and the line of status.
 A pane with fewer rows than the sections scrolls them to the selection.
 The line of status there has the keys of the part, `t Traces` among them, and the count of the traces.

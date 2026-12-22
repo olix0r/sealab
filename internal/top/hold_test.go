@@ -240,20 +240,142 @@ func TestEscInASmallPaneLeavesAnOpenedViewFromWhatTheRealmHolds(t *testing.T) {
 	wait(t, sim, "realms and tasks")
 }
 
-// Ctrl-C ends a small pane that shows what the realm holds.
-func TestCtrlCEndsASmallPane(t *testing.T) {
-	h := teamHost()
-	h.realmShow = holdRealm
-	sim, done := sizedView(t, serveHost(t, h), rex.View{Kind: rex.Realm, ID: "rrrr0001"}, 100, 14)
-	wait(t, sim, "services  6")
-	key(sim, tcell.KeyCtrlC, 0)
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Error(err)
-		}
-	case <-time.After(waitMost):
-		t.Error("Ctrl-C did not end the view")
+// Ctrl-C ends a view while the selection is in what the realm holds: in a
+// small pane, and in a large one after Tab.
+func TestCtrlCEndsTheViewFromWhatTheRealmHolds(t *testing.T) {
+	for _, height := range []int{14, 30} {
+		t.Run(fmt.Sprintf("%d rows", height), func(t *testing.T) {
+			t.Parallel()
+			h := teamHost()
+			h.realmShow = holdRealm
+			sim, done := sizedView(t, serveHost(t, h), rex.View{Kind: rex.Realm, ID: "rrrr0001"}, 100, height)
+			wait(t, sim, "services  6")
+			if height >= smallRows {
+				key(sim, tcell.KeyTab, 0)
+			}
+			selected(t, sim, "services  6")
+			key(sim, tcell.KeyCtrlC, 0)
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Error(err)
+				}
+			case <-time.After(waitMost):
+				t.Error("Ctrl-C did not end the view")
+			}
+		})
+	}
+}
+
+// A click on a line of what the realm holds selects the line, and gives the
+// part the focus: the next key acts on that line. A click below the last line
+// selects nothing.
+func TestAClickSelectsALineOfWhatTheRealmHolds(t *testing.T) {
+	// A read fills the part again, and would put a selection that moved back
+	// in its place: the view reads once.
+	old := pollEvery
+	pollEvery = 10 * waitMost
+	t.Cleanup(func() { pollEvery = old })
+	for _, height := range []int{14, 30} {
+		t.Run(fmt.Sprintf("%d rows", height), func(t *testing.T) {
+			t.Parallel()
+			sim := holdScreen(t, holdRealm, 100, height)
+			wait(t, sim, "daemons   1")
+			clickOn(t, sim, "images    2")
+			selected(t, sim, "images    2")
+			waitFor(t, "the keys of the part", func() bool { return strings.Contains(lastRow(sim), "←→ Fold") })
+			key(sim, tcell.KeyRight, 0)
+			wait(t, sim, "  claude  ghcr.io/x/claude")
+			clickOn(t, sim, "  claude  ghcr")
+			selected(t, sim, "claude  ghcr")
+			// Down goes on from the member that the click selected.
+			key(sim, tcell.KeyDown, 0)
+			selected(t, sim, "networks  1")
+
+			// The line below the last one is the border of a large pane, and an
+			// empty line of a small one.
+			y := rowOf(t, sim, "daemons   1") + 1
+			// A click soon after another is a double click.
+			time.Sleep(600 * time.Millisecond)
+			sim.InjectMouse(4, y, tcell.Button1, tcell.ModNone)
+			sim.InjectMouse(4, y, tcell.ButtonNone, tcell.ModNone)
+			// The screen shows no change to wait for.
+			time.Sleep(200 * time.Millisecond)
+			if !isSelected(sim, "networks  1") {
+				t.Errorf("a click below the last line moved the selection:\n%s", strings.Join(text(sim), "\n"))
+			}
+		})
+	}
+}
+
+// A click on the border of the part selects nothing, also where the part has
+// more lines than its rows, and neither does a double click there.
+func TestAClickOnTheBorderOfWhatTheRealmHoldsSelectsNothing(t *testing.T) {
+	for _, c := range []struct {
+		height int
+		open   bool
+	}{{8, false}, {14, true}} {
+		t.Run(fmt.Sprintf("%d rows", c.height), func(t *testing.T) {
+			t.Parallel()
+			sim := holdScreen(t, holdRealm, 100, c.height)
+			// The part takes the focus at its first click, and draws its
+			// border for it.
+			clickOn(t, sim, "services  6")
+			wait(t, sim, "╔")
+			if c.open {
+				key(sim, tcell.KeyRight, 0)
+				wait(t, sim, "  alpha.read  p/v1")
+			}
+			selected(t, sim, "services  6")
+			screenLacks(t, sim, "devices   1")
+			before := text(sim)
+			// The line of status is below the bottom border.
+			bottom, side := c.height-2, rowOf(t, sim, "services  6")+1
+			for _, at := range []struct {
+				what   string
+				x, y   int
+				clicks int
+			}{
+				{"a click on the bottom border", 4, bottom, 1},
+				{"a double click on the bottom border", 4, bottom, 2},
+				{"a click on the side border", 0, side, 1},
+			} {
+				// A click soon after another is a double click.
+				time.Sleep(600 * time.Millisecond)
+				for range at.clicks {
+					sim.InjectMouse(at.x, at.y, tcell.Button1, tcell.ModNone)
+					sim.InjectMouse(at.x, at.y, tcell.ButtonNone, tcell.ModNone)
+				}
+				// The screen shows no change to wait for.
+				time.Sleep(200 * time.Millisecond)
+				if got := text(sim); !slices.Equal(got, before) || !isSelected(sim, "services  6") {
+					t.Fatalf("%s changed the part:\n%s", at.what, strings.Join(got, "\n"))
+				}
+			}
+		})
+	}
+}
+
+// A double click on a line of what the realm holds does what Enter does
+// there. The second of two quick clicks on two lines selects its line and
+// opens nothing.
+func TestADoubleClickOpensASectionOfWhatTheRealmHolds(t *testing.T) {
+	for _, height := range []int{14, 30} {
+		t.Run(fmt.Sprintf("%d rows", height), func(t *testing.T) {
+			t.Parallel()
+			sim := holdScreen(t, holdRealm, 100, height)
+			wait(t, sim, "daemons   1")
+			clickOn(t, sim, "volumes   1")
+			clickOn(t, sim, "images    2")
+			selected(t, sim, "images    2")
+			time.Sleep(200 * time.Millisecond)
+			screenLacks(t, sim, "ghcr.io/x/claude")
+			screenLacks(t, sim, "/vol/data")
+			// The next click is not the second of the two.
+			time.Sleep(600 * time.Millisecond)
+			doubleClickWith(t, sim, "images    2", tcell.ModNone)
+			wait(t, sim, "  claude  ghcr.io/x/claude")
+		})
 	}
 }
 

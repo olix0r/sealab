@@ -239,6 +239,14 @@ func newHoldView(service func(string)) *holdView {
 	h.table = &fitTable{Table: tview.NewTable().SetSelectedStyle(selectedStyle).SetSelectable(false, false)}
 	h.table.SetBorder(true).SetTitle(strongTitle(" holds "))
 	h.table.fit = func(int) { h.fill() }
+	h.table.click = func(row int) { h.pick(row) }
+	// The second of two quick clicks on two lines selects its line and opens
+	// nothing.
+	h.table.double = func(row int) {
+		if h.pick(row) {
+			h.enter()
+		}
+	}
 	return h
 }
 
@@ -310,6 +318,30 @@ func (h *holdView) fill() {
 		if p == h.sel {
 			h.table.Select(row, 0)
 		}
+	}
+}
+
+// pick selects the place on row of the table, when the row shows one. It says
+// whether that place was the selection already.
+func (h *holdView) pick(row int) (again bool) {
+	places := h.places()
+	if row < 0 || row >= len(places) {
+		return false
+	}
+	again = places[row] == h.sel
+	h.sel = places[row]
+	h.fill()
+	return again
+}
+
+// enter does what Enter does on the selection: it opens the section, or the
+// view of a service.
+func (h *holdView) enter() {
+	switch s := h.sections[h.sel.section]; {
+	case h.sel.member < 0:
+		h.unfold()
+	case s.rows[h.sel.member].service != "" && h.service != nil:
+		h.service(s.rows[h.sel.member].service)
 	}
 }
 
@@ -396,12 +428,7 @@ func (h *holdView) key(ev *tcell.EventKey) bool {
 	case tcell.KeyLeft:
 		h.fold()
 	case tcell.KeyEnter:
-		switch s := h.sections[h.sel.section]; {
-		case h.sel.member < 0:
-			h.unfold()
-		case s.rows[h.sel.member].service != "" && h.service != nil:
-			h.service(s.rows[h.sel.member].service)
-		}
+		h.enter()
 	default:
 		return false
 	}

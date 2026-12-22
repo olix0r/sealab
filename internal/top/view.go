@@ -973,6 +973,10 @@ type fitTable struct {
 	width int
 	// double acts on a double click on row.
 	double func(row int)
+	// click, when it is not nil, acts on a click on row in the place of the
+	// table, whose selection a click below the last line moves. With it, a
+	// click and a double click outside the inner rectangle have the row -1.
+	click func(row int)
 	// mark is the mark in the corner of the box.
 	mark *logo
 	// fixed is the count of the first rows that do not scroll.
@@ -992,8 +996,10 @@ func (t *fitTable) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, fun
 			}
 			return true, nil
 		} else if action == tview.MouseLeftDoubleClick && t.double != nil && t.InRect(x, y) {
-			row, _ := t.CellAt(x, y)
-			t.double(row)
+			t.double(t.rowAt(x, y))
+			return true, nil
+		} else if action == tview.MouseLeftClick && t.click != nil && t.InRect(x, y) {
+			t.click(t.rowAt(x, y))
 			return true, nil
 		} else if t.InRect(x, y) && action == tview.MouseScrollUp {
 			t.wheel(-1)
@@ -1009,6 +1015,16 @@ func (t *fitTable) MouseHandler() func(tview.MouseAction, *tcell.EventMouse, fun
 			setFocus(p)
 		})
 	}
+}
+
+// rowAt is the row that a click or a double click at x, y acts on.
+func (t *fitTable) rowAt(x, y int) int {
+	if t.click != nil && !t.InInnerRect(x, y) {
+		// CellAt gives the bottom border the row of a line that does not show.
+		return -1
+	}
+	row, _ := t.CellAt(x, y)
+	return row
 }
 
 // wheel moves the lines and the selection by one step, so the selection keeps

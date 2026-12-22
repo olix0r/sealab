@@ -566,6 +566,9 @@ func (o *objView) key(ev *tcell.EventKey) *tcell.EventKey {
 	switch {
 	case o.hold == nil:
 		return o.tv.key(ev)
+	case ev.Key() == tcell.KeyCtrlC:
+		// The application ends at a Ctrl-C that the view passes on.
+		return ev
 	case o.small:
 		return o.smallKey(ev)
 	case ev.Key() == tcell.KeyTab && o.inHold():
@@ -591,9 +594,6 @@ func (o *objView) key(ev *tcell.EventKey) *tcell.EventKey {
 func (o *objView) smallKey(ev *tcell.EventKey) *tcell.EventKey {
 	esc, tab := ev.Key() == tcell.KeyEscape, ev.Key() == tcell.KeyTab
 	switch {
-	case ev.Key() == tcell.KeyCtrlC:
-		// The application ends at a Ctrl-C that the view passes on.
-		return ev
 	case o.traces && (esc || tab):
 		o.traces = false
 	case !o.traces && (tab || letterOf(ev) == 't'):
