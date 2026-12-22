@@ -470,7 +470,7 @@ func TestTheGuideKeepsItsSizes(t *testing.T) {
 			most = 500
 		}
 		if topic == "realm" {
-			most = 515
+			most = 530
 		}
 		if topic == "agent" {
 			most = 462

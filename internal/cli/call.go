@@ -10,7 +10,8 @@ import (
 )
 
 // The system's services. The verbs of realm, task and volume are a plain
-// mapping of their endpoints: docs/realm-contract.md, "The system's services".
+// mapping of their endpoints, but for realm apply: docs/realm-contract.md, "The
+// system's services".
 const (
 	realmService  = "sealab.realm"
 	taskService   = "sealab.task"

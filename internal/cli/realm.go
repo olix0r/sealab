@@ -15,6 +15,7 @@ import (
 )
 
 // The verbs of realm call sealab.realm: New, List, Show, Bind and Remove.
+// apply reads only, with GET /, List and Show: see realm_apply.go.
 
 func realmVerbs() []*verb {
 	nameHint := "the name is the argument NAME"
@@ -39,6 +40,10 @@ func realmVerbs() []*verb {
 			hints: limitHints,
 		}, realmBindHelp, realmBind},
 		{command{noun: "realm", verb: "remove"}, realmRemoveHelp, realmRemove},
+		{command{noun: "realm", verb: "apply",
+			flags: map[string]kind{"print": boolFlag, "check": valueFlag},
+			hints: map[string]string{"realm": "apply acts on the realm of its task: sealab task run --realm NAME IMAGE -- sealab realm apply"},
+		}, realmApplyHelp, realmApply},
 	}
 }
 
@@ -70,6 +75,7 @@ type realmOut struct {
 type imageOut struct {
 	Image  string `json:"image"`
 	Source string `json:"source"`
+	Given  string `json:"given,omitempty"`
 }
 
 // networkOut is a network of a realm: its word, and the host's source that the
@@ -77,12 +83,14 @@ type imageOut struct {
 type networkOut struct {
 	Network string `json:"network"`
 	Source  string `json:"source"`
+	Given   string `json:"given,omitempty"`
 }
 
 // deviceOut is a device of a realm, as networkOut.
 type deviceOut struct {
 	Device string `json:"device"`
 	Source string `json:"source"`
+	Given  string `json:"given,omitempty"`
 }
 
 // volumeOut is a volume of a realm, or on the host a source that it offers.
@@ -91,6 +99,7 @@ type volumeOut struct {
 	Path   string `json:"path,omitempty"`
 	Mode   string `json:"mode,omitempty"`
 	Source string `json:"source,omitempty"`
+	Given  string `json:"given,omitempty"`
 }
 
 type nameOut struct {
@@ -98,6 +107,7 @@ type nameOut struct {
 	Protocol string `json:"protocol,omitempty"`
 	To       string `json:"to,omitempty"`
 	Source   string `json:"source,omitempty"`
+	Given    string `json:"given,omitempty"`
 	// Server marks a name that a task serves, as GET / does. Show does not
 	// give it.
 	Server bool `json:"server,omitempty"`
@@ -255,7 +265,7 @@ func realmNew(c *client, a *args) error {
 }
 
 // members are the members of New and of Bind that say what a realm holds and
-// how its tasks run, as the flags of both verbs give them.
+// how its tasks run, as the flags of both verbs and a realm's text give them.
 type members struct {
 	Bind         map[string]string `json:"bind,omitempty"`
 	Images       map[string]string `json:"images,omitempty"`

@@ -34,8 +34,8 @@ func init() {
 }
 
 // nounHelp is the help of a noun alone: its line, one line for each verb, the
-// common options, each only when every verb of the noun lists it, and a
-// pointer to the help of a verb.
+// common options that a verb of the noun lists, and a pointer to the help of a
+// verb. The text of an option names the verbs that do not take it.
 func nounHelp(noun string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n\nUsage:\n  sealab %s VERB [options] [ARGUMENT]...\n\nCommands:\n", nounLines[noun], noun)
@@ -44,7 +44,7 @@ func nounHelp(noun string) string {
 	}
 	b.WriteString("\nOptions:\n")
 	for _, o := range commonOptions {
-		if slices.IndexFunc(nouns[noun], func(v *verb) bool { return !slices.Contains(optionsOf(v.help), o.option) }) < 0 {
+		if slices.ContainsFunc(nouns[noun], func(v *verb) bool { return slices.Contains(optionsOf(v.help), o.option) }) {
 			b.WriteString(optionRow(o.option, o.text))
 		}
 	}
@@ -97,7 +97,7 @@ func verbNames(noun string) string {
 // nounOf names the noun that a word that is no noun belongs to, when the
 // word is a verb or a plural. A verb of no one noun has the empty name.
 var nounOf = map[string]string{
-	"new": "", "bind": "realm",
+	"new": "", "bind": "realm", "apply": "realm",
 	"list": "", "ls": "", "show": "", "remove": "",
 	"output": "task", "stop": "task", "ps": "task",
 	"describe": "service", "call": "service",

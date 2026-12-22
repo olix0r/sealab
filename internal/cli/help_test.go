@@ -30,6 +30,7 @@ func TestEachWayToAskForHelpPrintsItsText(t *testing.T) {
 		{[]string{"help", "realm", "show"}, realmShowHelp},
 		{[]string{"realm", "bind", "--help"}, realmBindHelp},
 		{[]string{"realm", "remove", "--help"}, realmRemoveHelp},
+		{[]string{"realm", "apply", "--help"}, realmApplyHelp},
 		{[]string{"task"}, nounHelp("task")},
 		{[]string{"task", "--help"}, nounHelp("task")},
 		{[]string{"task", "run", "--help"}, taskRunHelp},
@@ -106,16 +107,16 @@ func TestEachVerbHelpHasItsParts(t *testing.T) {
 }
 
 // Each verb's help gives, under Options, exactly the flags that the verb takes
-// and the flags that every command takes, except --realm for "host unit". Its
-// usage starts "sealab NOUN VERB" and shows no flag
-// that the verb lacks.
+// and the flags that every command takes, except --realm for "host unit" and
+// "realm apply". Its usage starts "sealab NOUN VERB" and shows no flag that the
+// verb lacks.
 func TestEachOptionsPartGivesExactlyTheFlagsOfItsVerb(t *testing.T) {
 	for noun, verbs := range nouns {
 		for _, v := range verbs {
 			name := noun + " " + v.verb
 			p := partsOf(t, name, v.help)
 			want := []string{"help", "json"}
-			if name != "host unit" {
+			if name != "host unit" && name != "realm apply" {
 				want = append(want, "realm")
 			}
 			for f := range v.flags {
@@ -350,7 +351,7 @@ func TestEachCommandThatTheHelpShowsParses(t *testing.T) {
 // names no realm, and refuses the flag.
 func TestTheTopHelpNamesTheCommandsThatRefuseRealm(t *testing.T) {
 	top := topHelp()
-	if !regexp.MustCompile(`(?m)^  -r, --realm NAME +the verbs of realm, task, daemon, volume and\n +service, and view task, view realm, view output,\n +view service, view usage and top accept it$`).MatchString(top) {
+	if !regexp.MustCompile(`(?m)^  -r, --realm NAME +the verbs of realm but apply, of task, daemon,\n +volume and service, and view task, view realm,\n +view output, view service, view usage and top\n +accept it$`).MatchString(top) {
 		t.Errorf("the top help does not name the commands that take --realm:\n%s", top)
 	}
 	if code, _, errb := run("host", "unit", "x", "--image", "i", "--realm", "daftpunk"); code != 2 || !strings.Contains(errb, "--realm") {
@@ -572,8 +573,9 @@ func TestTheSharedRowsAreWhole(t *testing.T) {
 	}
 }
 
-// A noun lists a shared option only when every verb of it lists the option.
-func TestTheNounHelpListsAnOptionOnlyWhenEachVerbGivesIt(t *testing.T) {
+// A noun lists a shared option when a verb of it lists the option, and else
+// not.
+func TestTheNounHelpListsAnOptionThatAVerbGives(t *testing.T) {
 	rows := func(options ...string) string {
 		s := "Line.\n\nOptions:\n"
 		for _, o := range options {
@@ -581,13 +583,13 @@ func TestTheNounHelpListsAnOptionOnlyWhenEachVerbGivesIt(t *testing.T) {
 		}
 		return s + "\nThe guide.\n"
 	}
-	nouns["probe"] = []*verb{{help: rows("-r, --realm NAME", "--json")}, {help: rows("--json")}}
+	nouns["probe"] = []*verb{{help: rows("--json")}, {help: rows("-r, --realm NAME", "--json")}}
 	nounLines["probe"] = "Probe."
 	defer delete(nouns, "probe")
 	defer delete(nounLines, "probe")
 	help := nounHelp("probe")
-	if strings.Contains(help, "--realm") || !strings.Contains(help, "\n  --json ") {
-		t.Errorf("the noun lists an option that one verb lacks, or lacks a common one:\n%s", help)
+	if !strings.Contains(help, "\n  -r, --realm NAME ") || strings.Contains(help, "-h, --help") {
+		t.Errorf("the noun lacks an option that a verb gives, or lists one that none gives:\n%s", help)
 	}
 }
 

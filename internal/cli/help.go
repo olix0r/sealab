@@ -37,7 +37,7 @@ func firstLine(help string) string {
 // each with its text. A line break in a text starts a line under its first.
 var commonOptions = []struct{ option, text string }{
 	{"--json", "print the result as JSON; each verb of realm, task,\ndaemon, volume, service and host takes it, each verb\nof view takes it with --open or alone, and top with\n--open; task output and calls to endpoints without\nschemas copy their streams unchanged"},
-	{"-r, --realm NAME", "the verbs of realm, task, daemon, volume and\nservice, and view task, view realm, view output,\nview service, view usage and top accept it"},
+	{"-r, --realm NAME", "the verbs of realm but apply, of task, daemon,\nvolume and service, and view task, view realm,\nview output, view service, view usage and top\naccept it"},
 	{"-h, --help", "print this help"},
 }
 
@@ -156,6 +156,38 @@ Options:
                     ID selects that realm alone
   --json            print the result as JSON
   -h, --help        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	realmApplyHelp = `Print a realm's inside as a text, or compare one.
+
+The inside is that of the realm of the task: the volumes that it owns, its
+inward names, and the realms directly below it with their daemons. --print
+writes it as one JSON text. What has no form that "sealab realm new" takes is
+left out and named on standard error, with exit status 1. A daemon that is
+stopped is written and named there too. A name of the realm that nothing serves
+now is left out and named there, and it gives no status 1.
+
+--check writes each difference of a text and the realm on a line: missing,
+differs or not stated. It names a variable and shows no value. It exits 0 with
+no difference, 3 with one, 2 for a misuse and 1 on an error. No form of the
+command changes anything. The root has no text.
+
+Examples:
+  sealab realm apply --print
+  sealab realm apply --check blog.json
+  sealab realm apply --check - --json
+
+Usage:
+  sealab realm apply (--print | --check FILE) [options]
+
+Options:
+  --print       write the inside of the realm as a text
+  --check FILE  compare the text of FILE, or of standard input for -, with
+                the realm
+  --json        with --check, print the differences as one object
+  -h, --help    print this help
 
 The guide to work in a realm: sealab skill
 `

@@ -34,7 +34,7 @@ var wordRefusals = []refusal{
 	{[]string{"task", "logs", "x"}, `invalid_argument: "sealab task logs" is no command; the verb is "output"`, "  sealab task VERB [options] [ARGUMENT]...\n"},
 	{[]string{"volume", "make", "x"}, `invalid_argument: "sealab volume make" is no command; the verb is "new"`, "  sealab volume VERB [options] [ARGUMENT]...\n"},
 	{[]string{"realm", "make", "x"}, `invalid_argument: "sealab realm make" is no command; the verb is "new"`, "  sealab realm VERB [options] [ARGUMENT]...\n"},
-	{[]string{"realm", "frob"}, `invalid_argument: realm has no verb "frob"; its verbs are new, list, show, bind, remove`, "  sealab realm VERB [options] [ARGUMENT]...\n"},
+	{[]string{"realm", "frob"}, `invalid_argument: realm has no verb "frob"; its verbs are new, list, show, bind, remove, apply`, "  sealab realm VERB [options] [ARGUMENT]...\n"},
 	{[]string{"task", "--realm", "x", "list"}, `invalid_argument: task needs a verb before its flags; its verbs are run, list, show, wait, output, stop, remove`, "  sealab task VERB [options] [ARGUMENT]...\n"},
 	{[]string{"help", "nosuch"}, `invalid_argument: there is no help for "nosuch"`, "  sealab NOUN VERB [options] [ARGUMENT]...\n  sealab help [NOUN [VERB]]\n"},
 }
@@ -65,11 +65,11 @@ func TestAMisuseWithJSONIsOneObjectOnStandardOutput(t *testing.T) {
 }
 
 // The parser of every verb takes --json and --realm, and none takes them twice as two
-// realms.
+// realms. "host unit" and "realm apply" take no --realm.
 func TestEveryVerbTakesJSONAndRealm(t *testing.T) {
 	for noun, verbs := range nouns {
 		for _, v := range verbs {
-			if noun == "host" && v.verb == "unit" {
+			if noun == "host" && v.verb == "unit" || noun == "realm" && v.verb == "apply" {
 				continue
 			}
 			for _, argv := range [][]string{{"--json", "--realm", "x", "--realm=x"}, {"--json", "-r", "x", "-r=x"}} {

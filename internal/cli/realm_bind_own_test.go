@@ -131,7 +131,7 @@ func TestRealmShowOnTheHostPrintsTheRoot(t *testing.T) {
 		`IMAGE +SOURCE`, `runs +localhost/runs:dev`, `NETWORK +SOURCE`, `inet +pasta`, `DEVICE +SOURCE`, `gpu +nvidia.com/gpu=0`, `VOLUME`, `team.src`)
 	wantAbsent(t, "realm show on the host", out, "limits", "PATH")
 	var shown realmOut
-	if err := json.Unmarshal([]byte(h.must(t, "realm", "show", "--json")), &shown); err != nil || len(shown.Images) != 1 || shown.Images[0] != (imageOut{"runs", "localhost/runs:dev"}) || len(shown.Volumes) != 1 || shown.Volumes[0].Source != "team.src" {
+	if err := json.Unmarshal([]byte(h.must(t, "realm", "show", "--json")), &shown); err != nil || len(shown.Images) != 1 || shown.Images[0] != (imageOut{Image: "runs", Source: "localhost/runs:dev"}) || len(shown.Volumes) != 1 || shown.Volumes[0].Source != "team.src" {
 		t.Errorf("realm show --json on the host gives %+v, %v", shown, err)
 	}
 }

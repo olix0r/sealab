@@ -28,6 +28,18 @@ func daemonVerbs() []*verb {
 	}
 }
 
+// daemonMembers are the members of NewDaemon that say what a daemon runs.
+type daemonMembers struct {
+	Image   string            `json:"image"`
+	Args    []string          `json:"args,omitempty"`
+	Network string            `json:"network,omitempty"`
+	Devices []string          `json:"devices,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	Workdir string            `json:"workdir,omitempty"`
+	Serve   []string          `json:"serve,omitempty"`
+	Cron    string            `json:"cron,omitempty"`
+}
+
 // daemonOut is a daemon as sealab.task answers it.
 type daemonOut struct {
 	ID           string            `json:"id"`
@@ -188,17 +200,10 @@ func daemonNew(c *client, a *args) error {
 		return err
 	}
 	in := struct {
-		Name    string            `json:"name"`
-		Realm   string            `json:"realm"`
-		Image   string            `json:"image"`
-		Args    []string          `json:"args,omitempty"`
-		Network string            `json:"network,omitempty"`
-		Devices []string          `json:"devices,omitempty"`
-		Env     map[string]string `json:"env,omitempty"`
-		Workdir string            `json:"workdir,omitempty"`
-		Serve   []string          `json:"serve,omitempty"`
-		Cron    string            `json:"cron,omitempty"`
-	}{a.pos[0], a.realm, a.pos[1], a.rest, a.vals["network"], a.multi["device"], env, a.vals["workdir"], a.multi["serve"], a.vals["cron"]}
+		Name  string `json:"name"`
+		Realm string `json:"realm"`
+		daemonMembers
+	}{a.pos[0], a.realm, daemonMembers{a.pos[1], a.rest, a.vals["network"], a.multi["device"], env, a.vals["workdir"], a.multi["serve"], a.vals["cron"]}}
 	var out daemonOut
 	answer, err := c.call(taskService, "NewDaemon", in, &out)
 	if err != nil {

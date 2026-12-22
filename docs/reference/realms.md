@@ -315,6 +315,94 @@ A call that changes a limit sets it on the realm's slice before it writes the re
 If either fails, the Linker sets the old limits back on the slice, and nothing changes; if that fails too, the slice keeps the new limits, and the log says so.
 `docs/realm-contract.md`, "A change of a realm", gives the whole rule.
 
+## A realm's inside as a text
+
+The inside of a realm is the volumes that it owns, its inward names, and the realms directly below it with their daemons.
+`sealab realm apply` writes that inside as one text, and compares a text with it.
+It changes nothing: it reads `GET /`, `sealab.realm/List` and `sealab.realm/Show`, so it needs a realm that holds `sealab.realm`.
+It acts on the realm of the task that runs it, and takes no `--realm`.
+The host has no text for its root, so the command there is a misuse.
+From above, run it in a task of the realm:
+
+```
+bin/sealab task run --realm blog base -- sealab realm apply --print > blog.json
+bin/sealab task run --realm blog base -- sealab realm apply --check - < blog.json
+```
+
+A text is one JSON object:
+
+```json
+{
+  "protocol": "sealab.olix0r.net/realm/v1",
+  "volumes": ["index"],
+  "bind": {"find": "search/find"},
+  "realms": {
+    "search": {
+      "bind": ["posts.read"],
+      "images": {"base": "base"},
+      "volumes": ["code:code:ro", "index:index"],
+      "env": {"DATA_DIR": "/vol/index"},
+      "workdir": "/vol/code",
+      "processes_max": 64,
+      "daemons": {"server": {"image": "base", "args": ["python3", "lookup.py"], "serve": ["find"]}}
+    }
+  }
+}
+```
+
+- `protocol` is the protocol of `sealab.realm`, and a text must have it.
+- `volumes` lists the names of the volumes that the realm owns.
+- `bind` maps each inward name of the realm to its path, `REALM/.../NAME`, with no leading `/`.
+- `realms` maps the name of each realm directly below to the members of `New` other than `name`, and to `daemons`.
+  `daemons` maps the name of each daemon to the members of `NewDaemon` other than `name` and `realm`.
+  Its `bind` holds only names that its maker lends, in either form that `New` takes, and no path.
+
+A text says nothing of the realm itself, whose names, limits and own daemons belong to the text of the realm above.
+It says nothing of what is further below: a realm there has a text of its own, which a task of its parent reads.
+
+`sealab realm apply --print` writes the live inside as a text, sorted, so that two prints of one inside are the same bytes.
+It writes what the maker gave (see `docs/realm-contract.md`, "What the maker gave").
+It writes the `bind` of a stated realm as a list of names, sorted, when each name is lent under itself, and as an object when any is not.
+It writes a mount of mode `rw` as `SOURCE:NAME`, and one of mode `ro` as `SOURCE:NAME:ro`.
+A name of the realm that nothing serves now is no part of the text (see `docs/realm-contract.md`, "A daemon").
+`--print` names it on standard error, and the exit status stays 0.
+An image, a network or a device for which `Show` gives no word, and a daemon with no word for its image, are left out and named on standard error, and the exit status is 1.
+A daemon that is stopped is in the text and is named on standard error.
+The text holds the value of each variable.
+
+`sealab realm apply --check FILE` compares the text of `FILE`, or of standard input for `-`, with the live inside, and writes each difference on one line:
+
+```
+volume cache: missing
+inward find: differs: text "search/nothing", realm "search/find"
+realm other: not stated
+env search DATA_DIR: differs
+processes_max search: differs: text 128, realm 64
+cron search/nightly: differs: text "0 5 * * *", realm "0 3 * * *"
+daemon search/tick: not stated
+```
+
+A line gives the kind, the place and the name, and then `missing` when only the text has it, `differs`, or `not stated` when only the realm has it.
+`-` stands for what one side does not say.
+A line about a variable names its key, and shows no value.
+The kinds `volume`, `inward`, `realm` and `daemon` are whole objects.
+The others are the members of a realm or of a daemon: `bind`, `image`, `network`, `device`, `mount` (a volume that a realm takes), `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max`, `args`, `devices`, `serve` and `cron`.
+A realm or a daemon that only one side has is one line.
+The lines come in a fixed order: the volumes, the inward names and the realms, and in a realm its members and then its daemons, each group by name.
+A mount with no mode is `rw`, a schedule is compared with one space between its fields, and the order of `devices` and of `serve` says nothing.
+A stopped daemon is no difference.
+A realm, a daemon, a volume and an inward name that the text does not state are differences.
+
+With `--json`, `--check` prints one object, `{"differences":[...]}`.
+Each entry has `kind` and `status`, and, where they apply, `name`, `realm`, `daemon`, `text` and `live`.
+
+The exit status of `--check` is 0 when the text and the realm agree, 3 when anything differs, 2 for a misuse of the command line, and 1 on an error.
+
+A wrong text is refused before the first call, with the place in the text.
+Such are an unknown member, a wrong type, a member given twice, an unknown `protocol`, a mount in the `volumes` at the top, a bare volume name in the `volumes` of a realm, a path in the `bind` of a stated realm, and a name in the `volumes` at the top that no volume can have.
+A text over 1 MiB is refused.
+The command reads JSON alone: it refuses a text whose first byte that is not white space is not `{`.
+
 ## Names, labels, limits and depth
 
 A realm's name is required: a part is a lower-case letter, then lower-case letters, digits or `-`, at most 63 bytes, and a realm below another is `PARENT/NAME`.
