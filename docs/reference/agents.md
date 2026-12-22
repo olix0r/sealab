@@ -638,7 +638,7 @@ The image's `GOFLAGS=-mod=readonly` stays: a build does not change `go.mod`, and
 A task of such a realm can do this with no network:
 
 - Run `go build ./...`, `go vet ./...` and `go test ./...` on sealab from the volume alone.
-  `go build ./...` and the tests need `google.golang.org/protobuf`, `go.opentelemetry.io/proto/otlp` and `github.com/mattn/go-sqlite3`, for `internal/telemetry` and `cmd/sealab-svc-telemetry`, and `github.com/decred/dcrd/dcrec/secp256k1/v4` and `github.com/coder/websocket`, for `internal/label` and `cmd/sealab-svc-label`, so a volume that a fill made before `go.mod` named them needs a fill with the new `go.mod`.
+  `go build ./...` and the tests need `google.golang.org/protobuf`, `go.opentelemetry.io/proto/otlp` and `github.com/mattn/go-sqlite3`, for `internal/telemetry` and `cmd/sealab-svc-telemetry`, and `github.com/decred/dcrd/dcrec/secp256k1/v4` and `github.com/coder/websocket`, for `internal/label`, `internal/bsky`, `cmd/sealab-svc-label` and `cmd/sealab-svc-bsky`, so a volume that a fill made before `go.mod` named them needs a fill with the new `go.mod`.
   The command `sealab` needs `github.com/rivo/tview` and `github.com/gdamore/tcell/v2` for its view, so the same holds for a volume that a fill made before `go.mod` named them: `go build ./...` there fails until the next fill.
 - Add a module that the volume holds with `go get MODULE@VERSION`, and then build with it.
   sealab's own `go-sqlite3`, which needs cgo, builds in such a task.

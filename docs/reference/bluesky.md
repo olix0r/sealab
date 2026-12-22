@@ -194,8 +194,9 @@ The errors are these, and none holds text of the token or of the directory:
 - `invalid_argument` with a message `NAME: TEXT`: the token fails a check, and `NAME` is its name from the table.
   An account that the directory does not find, or whose document has no key on one of the two curves, is `BadJwtSignature`.
   The program answers its own caller with 401 and `NAME`.
-- `invalid_argument` with a message that starts with no name of a check: the body does not fit the input, or `aud` or `lxm` has another form.
+- `invalid_argument` with a message that starts with no name of a check: the body is above 1 MiB or does not fit the input, or `aud` or `lxm` has another form.
   This is a fault of the program, and the service makes no call to the directory.
+  A stranger's long token can make the body too long, so the program bounds the length of a token before it calls.
 - `unavailable`: the directory gives a status other than 200 and 404, a redirect, or no answer in full within 10 seconds, or it asked for a wait, or 4 lookups are in progress.
   The token may be good, so the program answers that it cannot check it now.
 - `internal`: the directory answers 200 with more than 64 KiB, or with no document of the account.
