@@ -355,6 +355,12 @@ func TestRealmRefusals(t *testing.T) {
 	code, out, errb = h.sealab("realm", "new", "daftpunk/helper", "--bind", "a=team.one", "--bind", "b=team.two")
 	wantRefusal(t, "two sources that the realm above does not hold", code, out, errb, 1,
 		"not_found: daftpunk holds no name team.one; it holds anthropic", "")
+	code, out, errb = h.sealab("realm", "new", "other", "--bind", "a=svc/api")
+	wantRefusal(t, "a path, which New takes for a name of the host", code, out, errb, 1,
+		"not_found: the host holds no name svc/api to bind; the host holds sealab.realm, sealab.task, sealab.volume, team.anthropic", "")
+	code, out, errb = h.sealab("realm", "new", "daftpunk/helper", "--bind", "a=svc/api")
+	wantRefusal(t, "a path, which New takes for a name of the realm above", code, out, errb, 1,
+		"not_found: daftpunk holds no name svc/api; it holds anthropic", "")
 	code, out, errb = h.sealab("realm", "new", "nope/helper")
 	wantRefusal(t, "a realm below one that does not exist", code, out, errb, 1,
 		"not_found: realm nope not found", "")
