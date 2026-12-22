@@ -60,7 +60,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet(CommandName, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
-	name := fs.String("name", "", "the name of the service of the host that takes the exports; the Linker sends its spans to the name sealab.telemetry alone")
+	name := fs.String("name", "", "the name of the service of the host that takes the exports; the Linker sends its spans to the name sealab.telemetry.write alone")
 	socket := fs.String("socket", "", "the unix socket of that service, in a directory that no task mounts")
 	readName := fs.String("read-name", "", "the name of the service of the host that answers a reader, such as sealab.telemetry.read; without it, the program serves no reader")
 	readSocket := fs.String("read-socket", "", "the unix socket of the read service, in a directory of its own that no task mounts; without it, the socket is where the Linker finds the read name: in the directory of that name beside the directory of --socket, under the file name of --socket")

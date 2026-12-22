@@ -54,7 +54,7 @@ func (f *serveFixture) config(c *Config) {
 	// Debug, so that a line that a server's failure writes at Debug is seen.
 	c.Log = slog.New(slog.NewJSONHandler(f.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	c.Services = namesTable()
-	c.Services.(*fakeHost).put(host.TelemetryName, telemetryStandIn(f.telemetry, http.StatusOK))
+	c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(f.telemetry, http.StatusOK))
 }
 
 // restart stops the Linker, applies set to the records, and starts a Linker

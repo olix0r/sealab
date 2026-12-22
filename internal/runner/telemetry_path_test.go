@@ -80,7 +80,7 @@ func relay(t *testing.T, services, name, socket, upstream string) {
 
 // A session of Claude Code in a task sends its telemetry to the address of
 // OTLP that the proxy serves, through the realm's socket and the Linker, to
-// the telemetry service, which the realm binds as host.TelemetryName. The
+// the telemetry service, which the realm binds as host.TelemetryWriteName. The
 // service keeps each export with the task's path. The Linker sends its own
 // spans there too, and the facts of the inference service on them are what
 // Usage sums. The root reads the model calls of the task's path with Usage
@@ -99,7 +99,7 @@ func TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker(t *testing.T) {
 	}
 	const (
 		inference = "anthropic"
-		intake    = host.TelemetryName
+		intake    = host.TelemetryWriteName
 		reader    = "telemetry_read"
 	)
 	// The test host skips a test whose image is missing. Whoever set the

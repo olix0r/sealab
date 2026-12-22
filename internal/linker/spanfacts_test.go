@@ -22,7 +22,7 @@ func callWithFacts(t *testing.T, handler http.Handler, h2 bool) (*http.Response,
 	got := make(chan sent, 16)
 	socket := serveUnix(t, handler)
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		c.Services.(*fakeHost).put(host.TelemetryName, telemetryStandIn(got, http.StatusOK))
+		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
 		c.Services.(*fakeHost).put(serviceA, Upstream(socket))
 	})
 	id := startTask(t, rootCaller(l), `["`+serviceA+`"]`)

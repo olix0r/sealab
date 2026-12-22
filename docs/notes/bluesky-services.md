@@ -67,7 +67,7 @@ So every call that it ever makes is in one trace.
 One span for each mention, with `Like`, `Thread`, the model's call and `Reply` below it, needs the bot to start a span for each mention and to send its `traceparent` on those calls.
 `sealab.span` of the module `sealab` does both: the span is a child of the task's span, in the task's trace.
 `Notifications` stays outside: one call of it gives many mentions.
-The bot's realm holds `sealab.telemetry`, which takes the span of the mention itself.
+The bot's realm holds `sealab.telemetry.write`, which takes the span of the mention itself.
 The intake keeps it in the task's trace, as it is.
 This is the caller's work, and no service can do it.
 

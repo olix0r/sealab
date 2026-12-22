@@ -70,7 +70,7 @@ func wantDropped(t *testing.T, log *syncBuffer, want int) {
 func TestACallOfAHostsServiceFromTheRootMakesASpan(t *testing.T) {
 	got := make(chan sent, 16)
 	l, _ := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		c.Services.(*fakeHost).put(host.TelemetryName, telemetryStandIn(got, http.StatusOK))
+		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
 	})
 	if w := do(l.Root(), "POST", "/"+serviceA+"/Echo", `{}`); w.Code != http.StatusOK {
 		t.Fatalf("the call answers %d", w.Code)
@@ -102,7 +102,7 @@ func TestACallOfTheReaderOrOfTheLinkerFromTheRootMakesNoSpan(t *testing.T) {
 	got := make(chan sent, 16)
 	l, _ := newTestLinker(t, newFakeRunner(), func(c *Config) {
 		h := c.Services.(*fakeHost)
-		h.put(host.TelemetryName, telemetryStandIn(got, http.StatusOK))
+		h.put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
 		h.put(host.TelemetryReadName, answering(host.TelemetryReadName))
 	})
 	for _, c := range []struct{ method, path string }{
@@ -132,7 +132,7 @@ func TestAnExportThatPanicsDoesNotEndTheLinker(t *testing.T) {
 	taking := telemetryStandIn(got, http.StatusOK)
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
 		c.Log = slog.New(slog.NewJSONHandler(log, nil))
-		c.Services.(*fakeHost).put(host.TelemetryName, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.Services.(*fakeHost).put(host.TelemetryWriteName, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch exports.Add(1) {
 			case 1:
 				panic(http.ErrAbortHandler)
@@ -176,7 +176,7 @@ func TestTheSpansOfEachPathGoInAnExportOfTheirOwn(t *testing.T) {
 	entered, gate := make(chan struct{}, 16), make(chan struct{})
 	taking := telemetryStandIn(got, http.StatusOK)
 	table := testTable()
-	table.put(host.TelemetryName, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	table.put(host.TelemetryWriteName, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		entered <- struct{}{}
 		<-gate
 		taking.ServeHTTP(w, r)
@@ -215,7 +215,7 @@ func TestTheLineOfDroppedSpansComesOnceInItsTimeAndAtTheStop(t *testing.T) {
 	log := &syncBuffer{}
 	got := make(chan sent, 16)
 	table := testTable()
-	table.put(host.TelemetryName, telemetryStandIn(got, http.StatusServiceUnavailable))
+	table.put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusServiceUnavailable))
 	s := newSpanSender(table, slog.New(slog.NewJSONHandler(log, nil)))
 	for i := range 3 {
 		s.add(spanOf("/a", fmt.Sprint("Call", i)))
@@ -236,7 +236,7 @@ func TestTheSpansThatAStopLosesAreCounted(t *testing.T) {
 	log := &syncBuffer{}
 	entered := make(chan struct{}, 16)
 	table := testTable()
-	table.put(host.TelemetryName, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	table.put(host.TelemetryWriteName, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		entered <- struct{}{}
 		<-r.Context().Done()
 	}))
@@ -262,7 +262,7 @@ func TestRunMakesASpanInThePathOfItsCaller(t *testing.T) {
 	got := make(chan sent, 16)
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, func(c *Config) {
-		c.Services.(*fakeHost).put(host.TelemetryName, telemetryStandIn(got, http.StatusOK))
+		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
 	})
 	id := startTask(t, rootCaller(l), spawning)
 	next(t, got)
@@ -289,7 +289,7 @@ func TestTheSpanOfACallThatIsCutSaysSo(t *testing.T) {
 	log := &syncBuffer{}
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
 		c.Log = slog.New(slog.NewJSONHandler(log, nil))
-		c.Services.(*fakeHost).put(host.TelemetryName, telemetryStandIn(got, http.StatusOK))
+		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
 		c.Services.(*fakeHost).put("test.Cuts", Upstream(serveUnix(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			// The service promises a body that it does not send.
 			conn, buf, err := http.NewResponseController(w).Hijack()
@@ -331,7 +331,7 @@ func TestATelemetryDirectoryThatNoProgramServesHoldsNoCall(t *testing.T) {
 	spanReport = 0
 	t.Cleanup(func() { spanReport = old })
 	services := filepath.Join(shortDir(t), "s")
-	if err := os.MkdirAll(filepath.Join(services, host.TelemetryName), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(services, host.TelemetryWriteName), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	const name = "team.a"

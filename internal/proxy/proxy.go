@@ -922,7 +922,7 @@ func Run(ctx context.Context, c Config) (int, error) {
 const OTLPAddress = "127.0.0.1:4318"
 
 // telemetryService returns the realm's name of the telemetry service, which
-// is host.TelemetryName when the realm holds it, it answers and it states
+// is host.TelemetryWriteName when the realm holds it, it answers and it states
 // otlp.Protocol. The proxy finds the service by that name of the system's: a
 // protocol that another service states grants nothing, so a server of the
 // realm cannot pose as the intake. The proxy serves OTLP beside the kinds and
@@ -930,7 +930,7 @@ const OTLPAddress = "127.0.0.1:4318"
 // it, and no variable names its service.
 func telemetryService(h realmHolds) (string, bool) {
 	for _, e := range h.Entries {
-		if e.Service == host.TelemetryName && e.Protocol == otlp.Protocol && e.Error == nil {
+		if e.Service == host.TelemetryWriteName && e.Protocol == otlp.Protocol && e.Error == nil {
 			return e.Service, true
 		}
 	}

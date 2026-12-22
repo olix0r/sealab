@@ -180,7 +180,7 @@ func (t *taskLife) errorType() string {
 }
 
 // spanSender sends the Linker's spans, and the records of tasks' starts, to
-// the telemetry service of the host, host.TelemetryName, when the host has
+// the telemetry service of the host, host.TelemetryWriteName, when the host has
 // one. A record of a start is in the queue as a span is, and is dropped and
 // counted as one; the comments below say span for both.
 //
@@ -231,7 +231,7 @@ func newSpanSender(h HostServices, log *slog.Logger) *spanSender {
 // span, and that span an export.
 func (s *spanSender) wanted(root bool, target string, server bool, endpoint string) bool {
 	switch {
-	case s == nil, target == "" && !server, endpoint == "", target == host.TelemetryName:
+	case s == nil, target == "" && !server, endpoint == "", target == host.TelemetryWriteName:
 		return false
 	case target == TaskService:
 		if endpoint != "Run" && endpoint != "Spawn" {
@@ -241,14 +241,14 @@ func (s *spanSender) wanted(root bool, target string, server bool, endpoint stri
 		return false
 	}
 	// With no telemetry service on the host, no span is made at all.
-	return s.host.Lookup(host.TelemetryName) != nil
+	return s.host.Lookup(host.TelemetryWriteName) != nil
 }
 
 // addLives queues each span of a task's life, and each record of a task's
 // start, when the host has a telemetry service. A span with no trace is
 // none. It makes syscalls, so the caller holds no lock.
 func (s *spanSender) addLives(lives []callSpan) {
-	if s == nil || len(lives) == 0 || s.host.Lookup(host.TelemetryName) == nil {
+	if s == nil || len(lives) == 0 || s.host.Lookup(host.TelemetryWriteName) == nil {
 		return
 	}
 	for _, sp := range lives {
@@ -286,7 +286,7 @@ func (s *spanSender) report(last bool) {
 	}
 	s.dropped.Add(-n)
 	s.said = time.Now()
-	s.log.LogAttrs(context.Background(), slog.LevelWarn, "spans dropped", slog.Int64("count", n), slog.String("service", host.TelemetryName))
+	s.log.LogAttrs(context.Background(), slog.LevelWarn, "spans dropped", slog.Int64("count", n), slog.String("service", host.TelemetryWriteName))
 }
 
 func (s *spanSender) run() {
@@ -364,7 +364,7 @@ func (s *spanSender) run() {
 // send gives the endpoint of the telemetry service one export of one path,
 // and reports whether the service took it.
 func (s *spanSender) send(path, endpoint string, export map[string]any) (took bool) {
-	h := s.host.Lookup(host.TelemetryName)
+	h := s.host.Lookup(host.TelemetryWriteName)
 	if h == nil {
 		return false
 	}
@@ -382,7 +382,7 @@ func (s *spanSender) send(path, endpoint string, export map[string]any) (took bo
 		case <-ctx.Done():
 		}
 	}()
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://sealab/"+host.TelemetryName+"/"+endpoint, bytes.NewReader(body))
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://sealab/"+host.TelemetryWriteName+"/"+endpoint, bytes.NewReader(body))
 	if err != nil {
 		return false
 	}
@@ -404,7 +404,7 @@ func (s *spanSender) send(path, endpoint string, export map[string]any) (took bo
 		took = false
 		if p != http.ErrAbortHandler && time.Since(s.saidFault) >= spanReport {
 			s.saidFault = time.Now()
-			s.log.LogAttrs(context.Background(), slog.LevelError, "an export of spans panicked", slog.String("panic", fmt.Sprint(p)), slog.String("stack", string(debug.Stack())), slog.String("service", host.TelemetryName))
+			s.log.LogAttrs(context.Background(), slog.LevelError, "an export of spans panicked", slog.String("panic", fmt.Sprint(p)), slog.String("stack", string(debug.Stack())), slog.String("service", host.TelemetryWriteName))
 		}
 	}()
 	h.ServeHTTP(w, r)

@@ -80,7 +80,7 @@ func (g *traceRig) mod(c *Config) {
 	c.Log = slog.New(slog.NewJSONHandler(g.log, nil))
 	c.Services.(*fakeHost).put(seesService, seeing(g.seen, `{}`))
 	if g.got != nil {
-		c.Services.(*fakeHost).put(host.TelemetryName, telemetryStandInLogs(g.got, g.logs, http.StatusOK))
+		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandInLogs(g.got, g.logs, http.StatusOK))
 	}
 }
 

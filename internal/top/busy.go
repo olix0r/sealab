@@ -55,7 +55,7 @@ func callsIn(export json.RawMessage) []linkerCall {
 			for _, sp := range ss.Spans {
 				from, okFrom := nanos(sp["startTimeUnixNano"])
 				to, okTo := nanos(sp["endTimeUnixNano"])
-				if name, _ := sp["name"].(string); okFrom && okTo && to > from && name != otlp.TaskSpanName && !strings.HasPrefix(name, sealabhost.TelemetryName+"/") {
+				if name, _ := sp["name"].(string); okFrom && okTo && to > from && name != otlp.TaskSpanName && !strings.HasPrefix(name, sealabhost.TelemetryWriteName+"/") {
 					out = append(out, linkerCall{time.Unix(0, from), time.Unix(0, to)})
 				}
 			}

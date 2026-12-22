@@ -185,7 +185,7 @@ The Linker checks the service names in this order, and the first check that fail
 
 1. The source must hold each service name on the right. A service name that it does not hold gets `not_found`, the same answer as a service name that does not exist.
 2. Each name on the left is a service name.
-3. `sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry`, `sealab.telemetry.read` and `sealab.telemetry.facts` are bound only under their own service names, and no other service name that starts with `sealab`, in any case, is bound on either side. `sealab.volume` is bound only with `sealab.realm`: a set of service names that holds it and not the other is refused. A call that breaks this rule gets `invalid_argument`. The check reads the service names of the body alone, and for a `Bind` without `exact` the service names that the realm holds with them.
+3. `sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry.write`, `sealab.telemetry.read` and `sealab.telemetry.facts` are bound only under their own service names, and no other service name that starts with `sealab`, in any case, is bound on either side. `sealab.volume` is bound only with `sealab.realm`: a set of service names that holds it and not the other is refused. A call that breaks this rule gets `invalid_argument`. The check reads the service names of the body alone, and for a `Bind` without `exact` the service names that the realm holds with them.
 4. The rule on depth: see "The system's services".
 
 `sealab.realm/Bind` sets service names in a realm that the caller made, by the same checks, over the service names that the realm holds with the new ones, or, with `exact`, over the new ones alone.
@@ -1005,7 +1005,7 @@ Sealab-Realm: /k3v9x2ma/p07dq4ze
 
 The Linker knows the caller from the socket that the request arrived on.
 For a call to the Runner that the Linker makes for its own work, the value is `/`.
-On its own exports to `sealab.telemetry`, the value is the path that the export is about, and the header `Sealab-Speaker` says that the Linker states it.
+On its own exports to `sealab.telemetry.write`, the value is the path that the export is about, and the header `Sealab-Speaker` says that the Linker states it.
 
 A service reads the scope of a call in one place in its code, from the header `Sealab-Realm`.
 The header is how the scope reaches a service. A later epoch can bind a socket of the service to a scope instead, and no endpoint changes.
@@ -1026,7 +1026,7 @@ The Linker decides in this order, and the first rule that applies gives the answ
 7. Otherwise the Linker forwards the request to the service that the service name reaches.
 
 No realm holds a service of the Runner, the host's socket included: the Linker alone calls them, for its own work.
-No service of the host has a service name that starts with `sealab`, in any case, whatever the host's directory of services holds, but two: `sealab.telemetry`, the telemetry service, which a program of the host serves and which the Linker finds by that service name, and `sealab.telemetry.read`, its read half, to which the Linker sends nothing.
+No service of the host has a service name that starts with `sealab`, in any case, whatever the host's directory of services holds, but two: `sealab.telemetry.write`, the telemetry service, which a program of the host serves and which the Linker finds by that service name, and `sealab.telemetry.read`, its read half, to which the Linker sends nothing.
 
 Rules 1 to 4 do not depend on which services exist.
 The Linker decides rule 5 from the realm's own service names and does no other work, so a service that is not bound and a service that does not exist get the same status, the same headers of the Linker's, and the same body.
@@ -1047,10 +1047,10 @@ When it forwards:
 - It frames each hop anew. It removes the hop-by-hop headers, and every header that `Connection` names, in both directions, before it sets `Sealab-Realm` and `traceparent`. The Linker passes no trailer to either side, and it reads the trailer `Sealab-Facts` of the service's answer for its span: always for a service of the host, and for a server only as "A realm's services" says.
 - It removes every header `Sealab-Speaker` of the client's request, and sets none.
   The Linker alone states that header, on its own exports to the telemetry service.
-- When the host has the service `sealab.telemetry`, it sends that service a span of the call after the call ends, in the caller's path: the service and the endpoint, the status, the bytes each way, the times, and the ids of the trace.
+- When the host has the service `sealab.telemetry.write`, it sends that service a span of the call after the call ends, in the caller's path: the service and the endpoint, the status, the bytes each way, the times, and the ids of the trace.
   The span holds each fact that the Linker reads from the trailer `Sealab-Facts`, under the fact's own key.
   When the list breaks a rule, the Linker drops it whole and the span has `sealab.facts_dropped`.
-  It sends them for a call of an endpoint of a service of the host, other than `sealab.telemetry`, from a task or from the host's socket.
+  It sends them for a call of an endpoint of a service of the host, other than `sealab.telemetry.write`, from a task or from the host's socket.
   It sends them for `sealab.task/Run` and `sealab.task/Spawn` from every caller, the host's socket included.
   A call from the host's socket to `sealab.telemetry.read` has no span: `sealab top` polls it there.
   A realm needs no name for this, and a reader of the telemetry service that can read the caller's path reads them.

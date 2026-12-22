@@ -52,7 +52,7 @@ It needs a terminal on standard input and standard output: without one, it ends 
   The view makes a rate from two reads of `cpu_usec`, and shows none for a first read or a counter that went down.
 - **The model calls.** `Usage` of the read service gives the calls and the tokens by path, as the inference service counted them on the Linker's spans; a harness's own count is in no sum.
   The view reads at most 1000 parts of one answer; past that it shows no calls and says why.
-- **The busy Linker.** The tree starts one `Follow` of the signal `traces` with `last` 1, for its mark, and reads the times, the speaker and the name of each export, and counts no call to `sealab.telemetry`.
+- **The busy Linker.** The tree starts one `Follow` of the signal `traces` with `last` 1, for its mark, and reads the times, the speaker and the name of each export, and counts no call to `sealab.telemetry.write`.
   It starts again after a wait, as the next item says.
 - **The traces of a view.**
   The view of a realm or of the host has one `Follow` of its path, with `last` 1000 at its start, that names the traces to show.

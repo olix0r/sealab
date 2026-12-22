@@ -37,14 +37,14 @@ func TestTheSystemsNamesAreNoServiceOfTheHost(t *testing.T) {
 	// Two names of the system's are services of the host: the telemetry
 	// service and its read half, which a program outside the Linker serves.
 	// No name near them is one.
-	for _, n := range []string{TelemetryName, TelemetryReadName} {
+	for _, n := range []string{TelemetryWriteName, TelemetryReadName} {
 		if !ValidName(n) {
 			t.Errorf("%s is refused", n)
 		}
 	}
-	for _, n := range []string{"Sealab.telemetry", "sealab.Telemetry", "sealab.telemetry.Read", "sealab.telemetry.read.x", "sealab.telemetry.reads", "Sealab.telemetry.read", "sealab.telemetry_read", "sealab.telemetry.write", "sealab.telemetryx", "sealab.telemetr"} {
+	for _, n := range []string{"Sealab.telemetry", "sealab.Telemetry", "sealab.telemetry.Read", "sealab.telemetry.read.x", "sealab.telemetry.reads", "Sealab.telemetry.read", "sealab.telemetry_read", "sealab.telemetry", "sealab.telemetryx", "sealab.telemetr"} {
 		if ValidName(n) {
-			t.Errorf("%s, which is not %s or %s, is a name of a service of the host", n, TelemetryName, TelemetryReadName)
+			t.Errorf("%s, which is not %s or %s, is a name of a service of the host", n, TelemetryWriteName, TelemetryReadName)
 		}
 	}
 }

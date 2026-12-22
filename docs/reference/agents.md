@@ -514,7 +514,7 @@ The `ENV` lines of the image give the harness its variables:
   The image does not set `ANTIGRAVITY_OTEL_ENABLED`.
 
 A maker changes them, and sets `AGY_MODEL`, `AGY_EFFORT` and `AGY_HOME`, with `--env` of `sealab task run` or of `sealab realm new`.
-To turn on the telemetry of `agy`, the realm holds the service `sealab.telemetry`, and the maker sets `ANTIGRAVITY_OTEL_ENABLED=true` with `--env`, as `CLAUDE_CODE_ENABLE_TELEMETRY` for Claude Code.
+To turn on the telemetry of `agy`, the realm holds the service `sealab.telemetry.write`, and the maker sets `ANTIGRAVITY_OTEL_ENABLED=true` with `--env`, as `CLAUDE_CODE_ENABLE_TELEMETRY` for Claude Code.
 With the switch alone, `agy` sends no span.
 With both variables, a real task showed the spans `invoke_agent antigravity`, `language server startup`, `start cascade` and `send user cascade message`, beside the spans of the service.
 `agy` does not read the trace context of the task, and no setting of it that does so is known: each of its spans starts a trace of its own.
@@ -805,8 +805,8 @@ For a 404, the harness may still name the model in its own text: Claude Code 2.1
 The proxy's line is then what tells a person the truth.
 
 The proxy also serves OTLP over HTTP, beside the kinds and not as one of them.
-In a realm that holds the service `sealab.telemetry`, when that service answers and states the protocol `opentelemetry.io/otlp/v1`, it serves `127.0.0.1:4318`, the constant `OTLPAddress`, before it starts the command.
-A POST of `/v1/traces`, `/v1/metrics` or `/v1/logs` becomes a POST of `/NAME/Traces`, `/NAME/Metrics` or `/NAME/Logs` on the realm socket, where `NAME` is `sealab.telemetry`, and no other service with that protocol takes its place (see `docs/reference/telemetry.md`, "The telemetry service").
+In a realm that holds the service `sealab.telemetry.write`, when that service answers and states the protocol `opentelemetry.io/otlp/v1`, it serves `127.0.0.1:4318`, the constant `OTLPAddress`, before it starts the command.
+A POST of `/v1/traces`, `/v1/metrics` or `/v1/logs` becomes a POST of `/NAME/Traces`, `/NAME/Metrics` or `/NAME/Logs` on the realm socket, where `NAME` is `sealab.telemetry.write`, and no other service with that protocol takes its place (see `docs/reference/telemetry.md`, "The telemetry service").
 The answer passes as it is.
 Every other request gets 404 from the proxy, and does not reach the realm.
 No variable names the service, and `--require` does not know it: no command needs telemetry to start.

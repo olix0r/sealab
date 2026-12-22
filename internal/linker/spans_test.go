@@ -24,10 +24,10 @@ func TestARealmBindsTheTelemetryServiceUnderItsOwnNameAlone(t *testing.T) {
 		bound boundNames
 		ok    bool
 	}{
-		"its own name":           {boundNames{host.TelemetryName: host.TelemetryName}, true},
-		"another name for it":    {boundNames{"telemetry": host.TelemetryName}, false},
-		"its name for another":   {boundNames{host.TelemetryName: serviceA}, false},
-		"a name below it":        {boundNames{host.TelemetryName + ".x": host.TelemetryName + ".x"}, false},
+		"its own name":           {boundNames{host.TelemetryWriteName: host.TelemetryWriteName}, true},
+		"another name for it":    {boundNames{"telemetry": host.TelemetryWriteName}, false},
+		"its name for another":   {boundNames{host.TelemetryWriteName: serviceA}, false},
+		"a name below it":        {boundNames{host.TelemetryWriteName + ".x": host.TelemetryWriteName + ".x"}, false},
 		"its name in upper case": {boundNames{"Sealab.telemetry": "Sealab.telemetry"}, false},
 	} {
 		if err := c.bound.check(); (err == nil) != c.ok {
@@ -42,19 +42,19 @@ func TestARealmBindsTheTelemetryServiceUnderItsOwnNameAlone(t *testing.T) {
 	seen := make(chan http.Header, 16)
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, func(c *Config) {
-		c.Services.(*fakeHost).put(host.TelemetryName, seeing(seen, `{}`))
+		c.Services.(*fakeHost).put(host.TelemetryWriteName, seeing(seen, `{}`))
 	})
 	// The host's socket lists it with the other services.
 	names := readRoot(t, mustCall(t, rootCaller(l), "GET", "/", "")).names()
-	if !slices.Contains(names, host.TelemetryName) {
-		t.Fatalf("the host's socket lists %v, want %s among them", names, host.TelemetryName)
+	if !slices.Contains(names, host.TelemetryWriteName) {
+		t.Fatalf("the host's socket lists %v, want %s among them", names, host.TelemetryWriteName)
 	}
 	// A task of a realm that holds the name reaches the service, which
 	// learns the task's path.
-	id := startTask(t, rootCaller(l), `["`+host.TelemetryName+`"]`)
-	a := mustCall(t, socketCaller(socketOf(dir, id)), "POST", "/"+host.TelemetryName+"/Traces", `{}`)
+	id := startTask(t, rootCaller(l), `["`+host.TelemetryWriteName+`"]`)
+	a := mustCall(t, socketCaller(socketOf(dir, id)), "POST", "/"+host.TelemetryWriteName+"/Traces", `{}`)
 	if a.status != http.StatusOK {
-		t.Fatalf("the call of %s answers %d %s", host.TelemetryName, a.status, a.body)
+		t.Fatalf("the call of %s answers %d %s", host.TelemetryWriteName, a.status, a.body)
 	}
 	var fromTask http.Header
 	for fromTask == nil {
@@ -69,7 +69,7 @@ func TestARealmBindsTheTelemetryServiceUnderItsOwnNameAlone(t *testing.T) {
 	}
 	// A realm that does not hold it does not reach it.
 	other := startTask(t, rootCaller(l), `["`+serviceA+`"]`)
-	if a := mustCall(t, socketCaller(socketOf(dir, other)), "POST", "/"+host.TelemetryName+"/Traces", `{}`); a.status != http.StatusNotFound {
+	if a := mustCall(t, socketCaller(socketOf(dir, other)), "POST", "/"+host.TelemetryWriteName+"/Traces", `{}`); a.status != http.StatusNotFound {
 		t.Fatalf("a realm without the name gets %d %s, want not_found", a.status, a.body)
 	}
 }
@@ -144,9 +144,9 @@ func telemetryStandInLogs(got, logs chan<- sent, status int) http.Handler {
 			}
 		}
 		switch r.URL.Path {
-		case "/" + host.TelemetryName + "/Traces":
+		case "/" + host.TelemetryWriteName + "/Traces":
 			got <- s
-		case "/" + host.TelemetryName + "/Logs":
+		case "/" + host.TelemetryWriteName + "/Logs":
 			if logs != nil {
 				select {
 				case logs <- s:
@@ -191,7 +191,7 @@ func TestTheLinkerSendsASpanOfACall(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, func(c *Config) {
 		c.Log = slog.New(slog.NewJSONHandler(log, nil))
-		c.Services.(*fakeHost).put(host.TelemetryName, telemetryStandIn(got, http.StatusOK))
+		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
 	})
 	// The task is started through the host's socket: New makes no span,
 	// and Spawn makes one, in the path of the root.
@@ -262,12 +262,12 @@ func TestTheLinkerSendsASpanOfACall(t *testing.T) {
 func TestWhichCallsMakeASpan(t *testing.T) {
 	got := make(chan sent, 16)
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		c.Services.(*fakeHost).put(host.TelemetryName, telemetryStandIn(got, http.StatusOK))
+		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
 		c.Services.(*fakeHost).put("test.Fails", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadGateway, "unavailable", "the provider is down")
 		}))
 	})
-	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["`+RealmService+`","`+TaskService+`","`+VolumeService+`","`+serviceA+`","test.Fails","`+host.TelemetryName+`"]`)))
+	task := socketCaller(socketOf(dir, startTask(t, rootCaller(l), `["`+RealmService+`","`+TaskService+`","`+VolumeService+`","`+serviceA+`","test.Fails","`+host.TelemetryWriteName+`"]`)))
 	next(t, got)
 	for _, call := range [][2]string{
 		{"POST", "/" + RealmService + "/List"},
@@ -276,7 +276,7 @@ func TestWhichCallsMakeASpan(t *testing.T) {
 		{"GET", "/"},
 		{"GET", "/" + serviceA},
 		{"POST", "/test.Absent/Echo"},
-		{"POST", "/" + host.TelemetryName + "/Logs"},
+		{"POST", "/" + host.TelemetryWriteName + "/Logs"},
 	} {
 		// The refusal of a name that the realm does not hold is the one
 		// answer here that is not 200.
@@ -310,7 +310,7 @@ func TestWithNoTelemetryServiceNoSpanIsMade(t *testing.T) {
 	if n := len(l.spans.queue); n != 0 || l.spans.dropped.Load() != 0 {
 		t.Fatalf("with no telemetry service, %d spans wait and %d are dropped, want none made", n, l.spans.dropped.Load())
 	}
-	table.put(host.TelemetryName, telemetryStandIn(got, http.StatusOK))
+	table.put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
 	mustCall(t, task, "POST", "/"+serviceA+"/Echo", `{}`)
 	if s := next(t, got); !slices.Equal(s.names(), []string{serviceA + "/Echo"}) {
 		t.Fatalf("the spans are %v, want the one of the call", s.names())
@@ -351,7 +351,7 @@ func TestATelemetryServiceThatDoesNotAnswerHoldsNoCall(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		c.Services.(*fakeHost).put(host.TelemetryName, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.Services.(*fakeHost).put(host.TelemetryWriteName, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-release:
 			case <-r.Context().Done():
@@ -405,7 +405,7 @@ func TestAnExportThatIsRefusedIsCounted(t *testing.T) {
 	got := make(chan sent, 16)
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
 		c.Log = slog.New(slog.NewJSONHandler(log, nil))
-		c.Services.(*fakeHost).put(host.TelemetryName, telemetryStandIn(got, http.StatusServiceUnavailable))
+		c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusServiceUnavailable))
 	})
 	// The start of a task is two exports, the span of the Spawn and the
 	// record of the task's start, and each is counted.
@@ -422,7 +422,7 @@ func TestAnExportThatIsRefusedIsCounted(t *testing.T) {
 func TestTheLinkersExportGoesThroughTheSocketOfTheService(t *testing.T) {
 	got := make(chan sent, 16)
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) {
-		c.Services.(*fakeHost).put(host.TelemetryName, Upstream(serveUnix(t, telemetryStandIn(got, http.StatusOK))))
+		c.Services.(*fakeHost).put(host.TelemetryWriteName, Upstream(serveUnix(t, telemetryStandIn(got, http.StatusOK))))
 	})
 	id := startTask(t, rootCaller(l), `["`+serviceA+`"]`)
 	next(t, got)

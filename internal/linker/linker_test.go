@@ -693,7 +693,7 @@ func answeringWith(name, desc string) http.Handler {
 type fakeHost struct {
 	mu sync.Mutex
 	s  map[string]http.Handler
-	// telemetry counts the lookups of host.TelemetryName.
+	// telemetry counts the lookups of host.TelemetryWriteName.
 	telemetry int
 }
 
@@ -722,13 +722,13 @@ func (f *fakeHost) Names() ([]string, error) {
 func (f *fakeHost) Lookup(name string) http.Handler {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if name == host.TelemetryName {
+	if name == host.TelemetryWriteName {
 		f.telemetry++
 	}
 	return f.s[name]
 }
 
-// telemetryLookups returns the count of the lookups of host.TelemetryName.
+// telemetryLookups returns the count of the lookups of host.TelemetryWriteName.
 func (f *fakeHost) telemetryLookups() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -130,7 +130,7 @@ func (b boundNames) spawns() bool {
 // check refuses more than maxNames names, a name of the realm that is not a
 // service name, and a name of the system's that is bound under another name.
 // The system's names are the Linker's to give: RealmService, TaskService,
-// VolumeService, FactsService, host.TelemetryName and host.TelemetryReadName
+// VolumeService, FactsService, host.TelemetryWriteName and host.TelemetryReadName
 // are bound only under their own names, and no other name that starts with "sealab", in any case, is bound at all. The check reads nothing but b, so
 // its answer says nothing of what the maker holds.
 //
@@ -148,7 +148,7 @@ func (b boundNames) check() error {
 			return service.Errorf(service.InvalidArgument, "bind gives %q, which is not a service name: one or more parts joined by dots, each a letter and then letters, digits and underscores", name)
 		case reservedName(name) || reservedName(to):
 			if name != to || !bindsItself(name) {
-				return service.Errorf(service.InvalidArgument, "bind gives %s=%s; among names starting with sealab in any case, bind only %s, %s, %s, %s, %s and %s, each under its own name", name, to, RealmService, TaskService, VolumeService, host.TelemetryName, host.TelemetryReadName, FactsService)
+				return service.Errorf(service.InvalidArgument, "bind gives %s=%s; among names starting with sealab in any case, bind only %s, %s, %s, %s, %s and %s, each under its own name", name, to, RealmService, TaskService, VolumeService, host.TelemetryWriteName, host.TelemetryReadName, FactsService)
 			}
 		}
 	}
@@ -188,7 +188,7 @@ func (b boundNames) checkInward(what string) error {
 // binds, under its own name alone: a service of the Linker's own, or the
 // telemetry service or its read half, which a program of the host serves.
 func bindsItself(name string) bool {
-	return systemName(name) || name == host.TelemetryName || name == host.TelemetryReadName
+	return systemName(name) || name == host.TelemetryWriteName || name == host.TelemetryReadName
 }
 
 // systemName reports whether name is one of the four services that the

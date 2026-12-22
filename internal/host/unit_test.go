@@ -514,10 +514,10 @@ func TestASecondNameAddsLinesAndChangesNone(t *testing.T) {
 // The telemetry service has a name of the system's, and it has a unit as any
 // service of the host has. No other name of the system's has one.
 func TestTheTelemetryServiceHasAUnitUnderItsNameOfTheSystems(t *testing.T) {
-	text := mustUnit(t, UnitSpec{Name: TelemetryName, Also: "telemetry_read", Image: "localhost/sealab-svc-telemetry:dev", State: true})
+	text := mustUnit(t, UnitSpec{Name: TelemetryWriteName, Also: "telemetry_read", Image: "localhost/sealab-svc-telemetry:dev", State: true})
 	for _, line := range []string{
-		"ContainerName=sealab-svc-" + TelemetryName,
-		"Volume=%t/sealab/services/" + TelemetryName + ":%t/sealab/services/" + TelemetryName,
+		"ContainerName=sealab-svc-" + TelemetryWriteName,
+		"Volume=%t/sealab/services/" + TelemetryWriteName + ":%t/sealab/services/" + TelemetryWriteName,
 		"Volume=%t/sealab/services/telemetry_read:%t/sealab/services/telemetry_read",
 	} {
 		if !slices.Contains(lines(text), line) {
@@ -538,8 +538,8 @@ func TestTheTelemetryServiceHasAUnitUnderItsNameOfTheSystems(t *testing.T) {
 // name of a unit too. The operator alone writes a unit, and "sealab host
 // unit" keeps no two units apart on any name.
 func TestTheTelemetryNameIsTheSecondNameOfAUnitToo(t *testing.T) {
-	text := mustUnit(t, UnitSpec{Name: "telemetry_read", Also: TelemetryName, Image: "localhost/sealab-svc-telemetry:dev"})
-	if line := "Volume=%t/sealab/services/" + TelemetryName + ":%t/sealab/services/" + TelemetryName; !slices.Contains(lines(text), line) {
+	text := mustUnit(t, UnitSpec{Name: "telemetry_read", Also: TelemetryWriteName, Image: "localhost/sealab-svc-telemetry:dev"})
+	if line := "Volume=%t/sealab/services/" + TelemetryWriteName + ":%t/sealab/services/" + TelemetryWriteName; !slices.Contains(lines(text), line) {
 		t.Errorf("the unit lacks the line %q:\n%s", line, text)
 	}
 }
@@ -547,9 +547,9 @@ func TestTheTelemetryNameIsTheSecondNameOfAUnitToo(t *testing.T) {
 // A unit that serves the intake and the read half of the telemetry service
 // has the system's two names.
 func TestAUnitServesBothNamesOfTheTelemetryService(t *testing.T) {
-	text := mustUnit(t, UnitSpec{Name: TelemetryName, Also: TelemetryReadName, Image: "localhost/sealab-svc-telemetry:dev", State: true, Args: []string{"--read-name", TelemetryReadName}})
+	text := mustUnit(t, UnitSpec{Name: TelemetryWriteName, Also: TelemetryReadName, Image: "localhost/sealab-svc-telemetry:dev", State: true, Args: []string{"--read-name", TelemetryReadName}})
 	for _, line := range []string{
-		"Volume=%t/sealab/services/" + TelemetryName + ":%t/sealab/services/" + TelemetryName,
+		"Volume=%t/sealab/services/" + TelemetryWriteName + ":%t/sealab/services/" + TelemetryWriteName,
 		"Volume=%t/sealab/services/" + TelemetryReadName + ":%t/sealab/services/" + TelemetryReadName,
 		"ExecStartPre=/usr/bin/mkdir -p -m 0700 %t/sealab/services/" + TelemetryReadName,
 	} {

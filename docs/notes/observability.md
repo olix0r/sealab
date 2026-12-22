@@ -50,9 +50,9 @@ What follows from it:
 - **Standard at both edges.** What goes in is OTLP, and what comes out is OTLP.
 - **The Linker has no network.** It dials a socket of a service.
 - **Content is off unless a maker turns it on.** A prompt, a tool's output and the body of a call are content.
-- **Two reserved names,** and no other: `sealab.telemetry`, the intake of the telemetry service, and `sealab.telemetry.read`, its read service.
+- **Two reserved names of services of the host:** `sealab.telemetry.write`, the intake of the telemetry service, and `sealab.telemetry.read`, its read service.
   They are the two names of the system's that a program of the host serves, and a realm binds each under its own name alone, as it binds `sealab.task`.
-  The Linker sends spans to `sealab.telemetry` alone, and a view finds the read service by the name `sealab.telemetry.read` alone.
+  The Linker sends spans to `sealab.telemetry.write` alone, and a view finds the read service by the name `sealab.telemetry.read` alone.
 - **Control state has one source.** What a realm holds and the state of a task come from the Linker's records, the Runner's records and systemd, read at the call.
   No process keeps a view of control state (`docs/notes/realm-view.md`, "Constraints").
 - **Telemetry is not control state.** The telemetry service takes it and keeps it, in a process of its own.
@@ -226,7 +226,7 @@ What the Runner knows of a task, its events and the usage of its slice, the Link
 The reasons of the design:
 
 - **The Linker sends a span for a call, and for a task the span of the task's life.**
-  It sends the span to the telemetry service on that service's socket, which it finds by the name `sealab.telemetry` at each call: with no such service it makes no span.
+  It sends the span to the telemetry service on that service's socket, which it finds by the name `sealab.telemetry.write` at each call: with no such service it makes no span.
   It states the speaker `system` in the header `Sealab-Speaker`, which it removes from every call that it forwards.
   The speaker says who stated the span, and not that each field is the system's: the caller of a call chooses its endpoint, and can choose its trace and its parent.
 - **A span of the Linker's says who chose its trace.**
@@ -520,14 +520,14 @@ Each step is of use alone, and each later step stands on the ones before.
 
 ## Open
 
-- **Whether a realm binds `sealab.telemetry`.**
+- **Whether a realm binds `sealab.telemetry.write`.**
   A realm that holds it sends a harness's own export, which gives the steps of a session and the tokens by the harness's count.
   The Linker's spans need no bind.
   Now that the inference service counts the tokens, the harness's export is of use for the steps alone.
 - **Which calls make a span.**
   On one host, the Linker wrote about 2,500 lines of a call in an hour, and 1,800 of them were reads of `sealab.realm/List`.
   A span for each is a row for each, and an export of telemetry is itself a call.
-  So a call of the system's other endpoints and of `sealab.telemetry` makes none, and a call of `sealab.telemetry.read` from the root makes none (`docs/reference/telemetry.md`, "The Linker's spans").
+  So a call of the system's other endpoints and of `sealab.telemetry.write` makes none, and a call of `sealab.telemetry.read` from the root makes none (`docs/reference/telemetry.md`, "The Linker's spans").
   A view in a realm still adds a span at each poll of `Usage`: a service that says in its answer that its call makes no span would end that, and would let the root's calls of the read service have spans.
 - **What a removal of a realm states of a task that ended just before.**
   The span says `removed` for each task that the Linker had not seen end.

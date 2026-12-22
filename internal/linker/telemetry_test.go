@@ -121,7 +121,7 @@ func TestATasksExportIsKeptWithThePathThatTheLinkerStates(t *testing.T) {
 // enough.
 func TestTheLinkersSpanOfATasksCallIsInItsTrace(t *testing.T) {
 	const readService = "test.R"
-	svc, err := telemetry.New(telemetry.Config{Name: host.TelemetryName, ReadName: readService, Dir: t.TempDir()})
+	svc, err := telemetry.New(telemetry.Config{Name: host.TelemetryWriteName, ReadName: readService, Dir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestTheLinkersSpanOfATasksCallIsInItsTrace(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, func(c *Config) {
 		c.Log = slog.New(slog.NewJSONHandler(log, nil))
-		c.Services.(*fakeHost).put(host.TelemetryName, service.Handler(svc.Services()...))
+		c.Services.(*fakeHost).put(host.TelemetryWriteName, service.Handler(svc.Services()...))
 		c.Services.(*fakeHost).put(readService, service.Handler(svc.ReadServices()...))
 	})
 	id := startTask(t, rootCaller(l), `["`+serviceA+`"]`)

@@ -22,9 +22,9 @@ func TestTheTopClientsPollsAtTheHostsSocketMakeNoSpan(t *testing.T) {
 	h := newTestHost(t)
 	var mu sync.Mutex
 	var exports []string
-	serveFor(t, host.SocketPath(h.services, host.TelemetryName), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	serveFor(t, host.SocketPath(h.services, host.TelemetryWriteName), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
-			io.WriteString(w, `{"service":"`+host.TelemetryName+`","description":"A stand-in.","endpoints":[]}`)
+			io.WriteString(w, `{"service":"`+host.TelemetryWriteName+`","description":"A stand-in.","endpoints":[]}`)
 			return
 		}
 		body, _ := io.ReadAll(r.Body)

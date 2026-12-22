@@ -19,12 +19,12 @@ func TestARealmBindsTheReadServiceUnderItsOwnNameAlone(t *testing.T) {
 		want  string
 	}{
 		"its own name":         {boundNames{read: read}, ""},
-		"both names":           {boundNames{read: read, host.TelemetryName: host.TelemetryName}, ""},
+		"both names":           {boundNames{read: read, host.TelemetryWriteName: host.TelemetryWriteName}, ""},
 		"another name for it":  {boundNames{"telemetry_read": read}, refusal("telemetry_read", read)},
 		"its name for another": {boundNames{read: serviceA}, refusal(read, serviceA)},
 		"a name below it":      {boundNames{read + ".x": read + ".x"}, refusal(read+".x", read+".x")},
 		"its name in capitals": {boundNames{"sealab.telemetry.Read": "sealab.telemetry.Read"}, refusal("sealab.telemetry.Read", "sealab.telemetry.Read")},
-		"a name beside it":     {boundNames{"sealab.telemetry.write": "sealab.telemetry.write"}, refusal("sealab.telemetry.write", "sealab.telemetry.write")},
+		"a name beside it":     {boundNames{"sealab.telemetry.send": "sealab.telemetry.send"}, refusal("sealab.telemetry.send", "sealab.telemetry.send")},
 	} {
 		err := c.bound.check()
 		switch {
@@ -40,7 +40,7 @@ func TestARealmBindsTheReadServiceUnderItsOwnNameAlone(t *testing.T) {
 }
 
 func refusal(name, to string) string {
-	return "invalid_argument: bind gives " + name + "=" + to + "; among names starting with sealab in any case, bind only sealab.realm, sealab.task, sealab.volume, sealab.telemetry, sealab.telemetry.read and sealab.telemetry.facts, each under its own name"
+	return "invalid_argument: bind gives " + name + "=" + to + "; among names starting with sealab in any case, bind only sealab.realm, sealab.task, sealab.volume, sealab.telemetry.write, sealab.telemetry.read and sealab.telemetry.facts, each under its own name"
 }
 
 // A record of a realm that binds the read service restores, and the task
@@ -88,7 +88,7 @@ func TestTheLinkerSendsNothingToTheReadService(t *testing.T) {
 	if n := len(l.spans.queue); n != 0 || l.spans.dropped.Load() != 0 {
 		t.Fatalf("with the read service alone, %d spans wait and %d are dropped, want none made", n, l.spans.dropped.Load())
 	}
-	table.put(host.TelemetryName, telemetryStandIn(got, http.StatusOK))
+	table.put(host.TelemetryWriteName, telemetryStandIn(got, http.StatusOK))
 	mustCall(t, task, "POST", "/"+serviceA+"/Echo", `{}`)
 	mustCall(t, task, "POST", "/"+host.TelemetryReadName+"/Traces", `{}`)
 	next(t, got)
