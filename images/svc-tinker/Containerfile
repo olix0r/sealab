@@ -1,16 +1,17 @@
 # The image of the inference service for Thinking Machines' Tinker: the one
-# static binary sealab-svc-tinker, and nothing else. Its entry point is
+# static binary sealab-svc-tinker, and the certificate authorities. Its entry point is
 # the binary, so the unit's command is the binary's flags (docs/reference/inference.md, "The
 # inference service").
 #
 # Build from the repository root, with the static binary in bin:
 #   CGO_ENABLED=0 go build -o bin/sealab-svc-tinker ./cmd/sealab-svc-tinker
+#   cp /etc/ssl/certs/ca-certificates.crt bin/
 #   podman build -t localhost/sealab-svc-tinker:dev -f images/svc-tinker/Containerfile bin
 #
-# The image holds no certificate authority. The unit that sealab host unit prints
-# with --network mounts the host's bundle read-only at /etc/ssl/certs/ca-certificates.crt,
-# where Go reads it, so the bundle follows the host's updates and no build
-# freezes it. Without the mount, no certificate of the provider verifies.
+# The certificate authorities are the building host's, at the path where Go reads
+# them. A daemon of a realm uses them as they were at the build: a task mounts no
+# file of the host. The unit that sealab host unit prints with --network mounts the
+# host's bundle over them, which follows the host's updates.
 #
 # The image names no user, so the service runs as root of the container. In
 # rootless podman that root is the host user, which owns the key file, of
@@ -18,5 +19,6 @@
 # container is a sub-uid of the host, which can read neither. The unit drops
 # every capability and forbids new privileges.
 FROM scratch
+COPY --chmod=0644 ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY sealab-svc-tinker /sealab-svc-tinker
 ENTRYPOINT ["/sealab-svc-tinker"]

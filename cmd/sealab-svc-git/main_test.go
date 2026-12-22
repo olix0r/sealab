@@ -22,8 +22,13 @@ func TestTheServiceNeedsItsFlags(t *testing.T) {
 	for args, want := range map[*[]string]string{
 		&[]string{"--name", "git.sealab"}:                                                     "--remote",
 		&[]string{"--name", "git.sealab", "--socket", "/s", "--state", "/d"}:                  "--remote",
-		&[]string{"--name", "git.sealab", "--socket", "s", "--state", "/d", "--remote", "/r"}: "absolute --socket",
+		&[]string{"--name", "git.sealab", "--socket", "s", "--state", "/d", "--remote", "/r"}: "--socket needs an absolute path",
+		&[]string{"--name", "git.sealab", "--state", "/d", "--remote", "/r"}:                  "without --socket",
+		&[]string{"--name", "git.sealab", "--socket", "/s", "--state", "d", "--remote", "/r"}: "absolute --state",
 	} {
+		if _, err := os.Stat(service.ServeDir); err == nil && want == "without --socket" {
+			continue // This is a task of a daemon that serves.
+		}
 		var stderr strings.Builder
 		if code := run(*args, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), want) {
 			t.Errorf("%v: exit %d, stderr %q", args, code, stderr.String())

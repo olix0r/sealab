@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -43,7 +42,9 @@ func TestEachBoundOfTheCommandReachesItsAct(t *testing.T) {
 		}
 	}()
 	for i := 0; i < 500; i++ {
-		if _, err := os.Stat(sock); err == nil {
+		// The path is there before the server listens on it.
+		if c, err := net.Dial("unix", sock); err == nil {
+			c.Close()
 			break
 		}
 		time.Sleep(10 * time.Millisecond)

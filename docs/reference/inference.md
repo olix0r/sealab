@@ -6,9 +6,9 @@ This chapter describes the Anthropic service, `sealab-svc-anthropic`, whose call
 The program reaches the provider's API unless `--insecure-upstream` names another origin; the demo (`docs/reference/demo.md`) uses it for its stand-in for the provider.
 `--insecure-upstream` sends the credential of the service to the origin that it names, and the service logs a warning at its start.
 Without `--socket`, each service of this document that has a flag `--key` serves as a task of a daemon that serves the name (see "The Jev service", which gives the commands).
-The image of the Jev service alone holds the certificate authorities that such a task needs: with the image of another, no certificate of the provider verifies in a daemon, and each call gets 502.
+The image of each holds the certificate authorities that such a task needs.
 The command is `sealab-svc-anthropic --name SERVICE [--socket PATH] --key FILE [--kind auto|key|token] [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
-It is the entry point of the image `localhost/sealab-svc-anthropic:dev`, which holds that binary alone, and the binary `sealab` holds no inference service.
+It is the entry point of the image `localhost/sealab-svc-anthropic:dev`, which holds that binary and the certificate authorities, and the binary `sealab` holds no inference service.
 In this document, "the provider" is the company whose API the service calls.
 Each inference service is a service of the host, or the server of a name that the root binds (see `docs/reference/services.md`, "The host's services"), such as `main.anthropic`, which states the protocol `anthropic.com/messages/v1` in its description and has one endpoint, `Messages`, in another format than sealab's own; a service has one endpoint or more.
 Two inference services are two units, so two processes, with two names, two sockets and two secrets, so that realms can draw on two accounts, of one provider or of two.
@@ -716,8 +716,8 @@ Its entry point gives `--server /opt/llama/llama-server`, so a unit gives no `--
 The mode without `--server` stays for a server that runs elsewhere on the host.
 A unit of this image cannot use it: the unit's Exec follows the entry point, so the service always runs the server of the image, and first removes the file at the upstream path.
 It shares the program of `internal/inference`: the relay, the bounds, the record and the removal of every credential of a call work as this chapter says.
-The command is `sealab-svc-llama --name SERVICE --socket PATH [--upstream PATH] [--server PROGRAM] [--max-calls 64] [--max-calls-per-realm 16] [-- ARG...]`.
-`--upstream` is an absolute path, and by default `upstream.sock` in the directory of `--socket`.
+The command is `sealab-svc-llama --name SERVICE [--socket PATH] [--upstream PATH] [--server PROGRAM] [--max-calls 64] [--max-calls-per-realm 16] [-- ARG...]`.
+`--upstream` is an absolute path, and by default `upstream.sock` in the directory of `--socket`, or without `--socket` in the directory for temporary files.
 The service does not check the upstream at its start: a call with no server there gets 502.
 
 With `--server PROGRAM`, an absolute path, the service runs the server:
@@ -771,6 +771,20 @@ With an image whose entry point gives no `--server`, a unit without `--data` mou
 The server's socket must be `upstream.sock` in that directory, or another file of it that `--upstream` names.
 `sealab host unit` refuses `%` in an argument, so write a literal path after `--upstream`.
 
+As a daemon of a realm, the program takes no `--socket`, and the realm holds the GPU and the directory of the models:
+
+```
+bin/sealab realm bind --image llama=localhost/sealab-svc-llama:dev --device gpu=nvidia.com/gpu=all
+bin/sealab volume new llama.models --dir /srv/models
+bin/sealab realm new llama --image svc=llama --device gpu --memory 16G \
+  --volume llama.models:models:ro
+bin/sealab daemon new llama --realm llama --serve llama --device gpu svc -- --name llama \
+  -- --model /vol/models/m.gguf --device CUDA0
+bin/sealab realm bind --bind llama=llama/llama
+```
+
+The realm's `--memory` bounds the server, whose own part is large even when the GPU holds the model; the pages of the model's file count in it too, and the kernel takes those back.
+
 ## The network
 
 The Linker and the Runner have no network, and the inference service needs one.
@@ -801,11 +815,11 @@ systemctl --user daemon-reload
 systemctl --user restart sealab-svc-main.anthropic.service
 ```
 
-The unit mounts the host's bundle of certificate authorities, `/etc/ssl/certs/ca-certificates.crt`, read-only, because the image holds only the binary.
+The unit mounts the host's bundle of certificate authorities, `/etc/ssl/certs/ca-certificates.crt`, read-only over the image's own, so that they follow the host's updates.
 The service runs as root of its container, which rootless podman maps to the host user, the owner of the key file and of the socket's directory; the unit drops every capability.
 On a host that keeps the bundle at another path, put that path in the unit's line of the bundle.
 A unit whose line of the bundle names a missing file does not start.
-A unit without that line starts, every call answers 502, and the record says that the provider's certificate does not verify.
+A unit without that line uses the certificate authorities of the image, which are those of the host that built it.
 
 `--kind` is `auto`, the default, which reads the kind from the prefix `sk-ant-api` or `sk-ant-oat`; `key`, for an API key; or `token`, for a token of `claude setup-token`.
 A credential of another prefix needs `key` or `token`.

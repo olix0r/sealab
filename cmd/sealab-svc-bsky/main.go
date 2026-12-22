@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
@@ -99,17 +98,8 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	var origin, imageOrigin, streamOrigin, directoryOrigin *url.URL
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
-	// An empty --socket is a fault of a unit, and not a daemon's task.
-	if set["socket"] && !filepath.IsAbs(*socket) {
-		return errors.New("--socket needs an absolute path")
-	}
-	if !set["socket"] {
-		if !service.ValidServiceName(*svc) {
-			return fmt.Errorf("--name is %q, which is not a service name", *svc)
-		}
-		if _, err := os.Stat(service.ServeDir); err != nil {
-			return fmt.Errorf("without --socket it serves as a task of a daemon that serves a name: %w", err)
-		}
+	if err := service.CheckSocketFlag(fs, *svc, *socket); err != nil {
+		return err
 	}
 	for _, f := range []string{"insecure-image-upstream", "insecure-stream-upstream", "insecure-directory-upstream"} {
 		if *mode != "read" && set[f] {
@@ -189,10 +179,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 	}
 	log.Info("the Bluesky service serves", attrs...)
-	if !set["socket"] {
-		return service.ServeNamed(ctx, *svc, srv)
-	}
-	return service.ServeUnix(ctx, *socket, srv)
+	return service.ServeAt(ctx, *socket, *svc, srv)
 }
 
 // originOf returns the origin that the flag gives, or fallback when it is

@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"sealab/internal/host"
 	"sealab/internal/service"
 )
 
@@ -46,12 +45,11 @@ const repoRef = "com.atproto.admin.defs#repoRef"
 // The reasons of a report that is an appeal.
 var appealReasons = []string{"com.atproto.moderation.defs#reasonAppeal", "tools.ozone.report.defs#reasonAppeal"}
 
-// newKeyClient returns the client of the service called name in dir. Each of
-// its connections is to that service's socket, whatever the address of a
-// request says. It opens the socket anew for each call, so a service that
-// comes back is found, and Dial follows no link. It takes no proxy from the
-// environment and follows no redirect.
-func newKeyClient(dir *host.Dir, name string, timeout time.Duration) *http.Client {
+// newKeyClient returns the client of the service of the keys. Each of its
+// connections is one of dial, whatever the address of a request says. It dials
+// anew for each call, so a service that comes back is found. It takes no proxy
+// from the environment and follows no redirect.
+func newKeyClient(dial func(context.Context) (net.Conn, error), timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
@@ -60,7 +58,7 @@ func newKeyClient(dir *host.Dir, name string, timeout time.Duration) *http.Clien
 			DisableCompression:     true,
 			MaxResponseHeaderBytes: maxKeyAnswer,
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return dir.Dial(ctx, name)
+				return dial(ctx)
 			},
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -214,7 +212,10 @@ func (l *Labeler) lookup(ctx context.Context, did string) (signingKey, *refusal)
 		}
 		return key, nil
 	case http.StatusNotFound:
-		if code, _ := answer["code"].(string); code == service.NotFound {
+		// "not found" alone is the answer of the Linker for a name that the
+		// realm lacks, and of a service for an endpoint that it lacks. Neither
+		// says a thing of the account.
+		if code, _ := answer["code"].(string); code == service.NotFound && answer["message"] != "not found" {
 			return signingKey{}, noKey
 		}
 	}

@@ -282,9 +282,9 @@ func TestAnInwardNameNeverLeadsToAnInwardName(t *testing.T) {
 }
 
 // A call counts from before the dial until the call ends: two tasks of one
-// realm share 32, and the call above the bound answers unavailable with no
+// realm share the bound, and the call above the bound answers unavailable with no
 // dial. The count of another realm is apart.
-func TestTheCallsFromOneRealmAreBoundedAtThirtyTwo(t *testing.T) {
+func TestTheCallsFromOneRealmAreBounded(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
 	c := newNamed(t, root, `{"name":"a/b/c"}`)
@@ -344,6 +344,9 @@ func TestTheCallsFromOneRealmAreBoundedAtThirtyTwo(t *testing.T) {
 // The calls into one served name are bounded at 256 in all, and each count
 // goes when its call ends.
 func TestTheCallsIntoOneServedNameAreBoundedAt256(t *testing.T) {
+	if maxServeCalls != 256 || maxServeCallsFrom != 64 {
+		t.Errorf("the bounds are %d and %d, and docs/realm-contract.md says 256 and 64", maxServeCalls, maxServeCallsFrom)
+	}
 	l := &Linker{}
 	key := serveKey{"r", "inbox"}
 	var releases []func()
@@ -576,7 +579,7 @@ func TestAKeptNameReachesTheNewDaemonThatServesItAgain(t *testing.T) {
 	}
 }
 
-// All the realms below one realm that holds a name share one count of 32.
+// All the realms below one realm that holds a name share one count.
 func TestTheRealmsBelowOneRealmShareItsThirtyTwoCalls(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
@@ -612,8 +615,8 @@ func TestTheRealmsBelowOneRealmShareItsThirtyTwoCalls(t *testing.T) {
 	wg.Wait()
 }
 
-// The tasks of a/b/c/y hold the 32 calls into inbox that the realms below a/b/c
-// share. A task of a/b/c/x, which is being removed, opens no 33rd.
+// The tasks of a/b/c/y hold each call into inbox that the realms below a/b/c
+// share. A task of a/b/c/x, which is being removed, opens no other.
 func TestCallerThatIsBeingRemovedSharesTheBoundOfCalls(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
@@ -664,7 +667,7 @@ func TestCallerThatIsBeingRemovedSharesTheBoundOfCalls(t *testing.T) {
 	})
 	callOK(t, root, realmSvc+"/Remove", `{"realm":"a/b/c/x"}`)
 	if admitted {
-		t.Errorf("a task of a/b/c/x opened a call into inbox above the 32 of a/b/c while a/b/c/x was being removed")
+		t.Errorf("a task of a/b/c/x opened a call into inbox above the bound of a/b/c while a/b/c/x was being removed")
 	} else if refused.status != http.StatusServiceUnavailable {
 		t.Errorf("the call from a/b/c/x answered %d %s", refused.status, refused.body)
 	}

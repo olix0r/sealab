@@ -8,9 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
@@ -82,19 +80,8 @@ func (c Command) serve(args []string, stdout, stderr io.Writer) error {
 	if *svc == "" || *key == "" || fs.NArg() != 0 {
 		return errors.New("it needs --name and --key, and no argument")
 	}
-	hasSocket := false
-	fs.Visit(func(f *flag.Flag) { hasSocket = hasSocket || f.Name == "socket" })
-	// An empty --socket is a fault of a unit, and not a daemon's task.
-	if hasSocket && !filepath.IsAbs(*socket) {
-		return errors.New("--socket needs an absolute path")
-	}
-	if !hasSocket {
-		if !service.ValidServiceName(*svc) {
-			return fmt.Errorf("--name is %q, which is not a service name", *svc)
-		}
-		if _, err := os.Stat(service.ServeDir); err != nil {
-			return fmt.Errorf("without --socket it serves as a task of a daemon that serves a name: %w", err)
-		}
+	if err := service.CheckSocketFlag(fs, *svc, *socket); err != nil {
+		return err
 	}
 	if *maxCalls < 1 || *maxCallsPerRealm < 1 {
 		return errors.New("it needs --max-calls and --max-calls-per-realm of at least 1")
@@ -123,8 +110,5 @@ func Serve(ctx context.Context, log *slog.Logger, s *Service, svc, socket string
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	log.Info("the inference service serves", append([]any{slog.String("service", svc)}, attrs...)...)
-	if socket == "" {
-		return service.ServeNamed(ctx, svc, srv)
-	}
-	return service.ServeUnix(ctx, socket, srv)
+	return service.ServeAt(ctx, socket, svc, srv)
 }

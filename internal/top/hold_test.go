@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 
@@ -318,8 +319,16 @@ func TestAShrinkingPaneTakesTheFocusFromTheSections(t *testing.T) {
 	selected(t, sim, "services  6")
 	sim.SetSize(100, 20)
 	sim.PostEvent(tcell.NewEventResize(100, 20))
-	waitFor(t, "the small pane", func() bool { return !strings.Contains(strings.Join(text(sim), "\n"), "services  6") })
+	// SetSize blanks the screen, so an absent line alone does not say that the
+	// small pane is drawn.
+	waitFor(t, "the small pane", func() bool {
+		lines := text(sim)
+		return strings.Contains(lines[len(lines)-1], "q Quit") && !strings.Contains(strings.Join(lines, "\n"), "services  6")
+	})
 	key(sim, tcell.KeyDown, 0)
+	// SetSize acts at once and the key waits its turn, and nothing on the
+	// screen says that the key was taken.
+	time.Sleep(100 * time.Millisecond)
 	sim.SetSize(100, 30)
 	sim.PostEvent(tcell.NewEventResize(100, 30))
 	wait(t, sim, "services  6")

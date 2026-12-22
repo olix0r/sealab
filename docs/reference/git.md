@@ -104,6 +104,29 @@ bin/sealab realm new top --bind git=git.sealab --volume main.src:src --workdir /
 - The unit holds the configuration.
   No call and no task changes it, and every realm that holds the service may push the same refs.
 
+### As a daemon of a realm
+
+Without `--socket`, the service serves as the task of a daemon, in a realm that holds the key, the state and a network that reaches the remote:
+
+```
+mkdir -p -m 0700 ~/.local/state/sealab/services/git.sealab
+bin/sealab realm bind --image git=localhost/sealab-svc-git:dev \
+  --network lan=pasta:-T,22
+bin/sealab volume new git.sealab.key --dir ~/.config/sealab/secrets/git.sealab
+bin/sealab volume new git.sealab.state --dir ~/.local/state/sealab/services/git.sealab
+bin/sealab realm new git-sealab --image svc=git --network lan \
+  --volume git.sealab.key:key:ro --volume git.sealab.state:state
+bin/sealab daemon new sealab --realm git-sealab --serve git.sealab --network lan svc -- \
+  --name git.sealab --key /vol/key/key --state /vol/state \
+  --remote src@localhost:sealab.git --allow 'refs/heads/dev/*'
+bin/sealab realm bind --bind git.sealab=git-sealab/git.sealab
+```
+
+- `pasta:-T,22` leads port 22 of the task's own `localhost` to the host's, for a remote on the host itself.
+  A remote on another host needs only a network such as `pasta:--map-guest-addr,none`.
+- Two services do not share a state: stop the unit before the daemon starts.
+- The realm holds the key, so give it no other name and no other task.
+
 ## The key of SSH
 
 The key is a private key of SSH that the remote accepts, in the file `key` of the secret's directory, of mode 0600 or 0400.

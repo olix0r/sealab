@@ -239,7 +239,7 @@ func Unit(u UnitSpec) (string, error) {
 		line("Volume=%s:%s", state, state)
 	}
 	if u.Network || u.HostNetwork {
-		line("# The host's certificate authorities, which the image does not hold.")
+		line("# The host's certificate authorities, over those of the image.")
 		line("Volume=%s:%s:ro", CAFile, CAFile)
 	}
 	switch {

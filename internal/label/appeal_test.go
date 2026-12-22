@@ -3,6 +3,7 @@
 package label
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -153,7 +154,10 @@ func newAppealRig(t *testing.T, mod ...func(*Config)) *appealRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := newRig(t, append([]func(*Config){func(c *Config) { c.KeyService, c.Services = keysName, services }}, mod...)...)
+	r := newRig(t, append([]func(*Config){func(c *Config) {
+		c.KeyService = keysName
+		c.DialKeys = func(ctx context.Context) (net.Conn, error) { return services.Dial(ctx, keysName) }
+	}}, mod...)...)
 	a := &appealRig{rig: r, keys: k, key: newK256(t)}
 	a.p = r.serve()
 	k.set(subjectA, a.key.multikey)
@@ -665,6 +669,7 @@ func TestAServiceOfTheKeysThatGivesNoAnswerOfItsFormIsA502AndNothingChanges(t *t
 		"not_found with another status":     text(500, `{"code":"not_found","message":"their-text"}`),
 		"404 of another code":               text(404, `{"code":"unavailable","message":"their-text"}`),
 		"404 that is no error of a service": text(404, "404 page not found"),
+		"no such name or endpoint":          text(404, `{"code":"not_found","message":"not found"}`),
 		"404 with a code of another name":   text(404, `{"Code":"not_found"}`),
 		"404 with a key":                    text(404, good),
 		"a redirect":                        redirect(302, elsewhere.URL),
@@ -979,7 +984,7 @@ func TestWithoutAServiceOfTheKeysThePathsAreNotThereAndWithOneTheyTakePostAlone(
 			t.Errorf("the first socket serves %s: %d", method, w.Code)
 		}
 	}
-	a.mod = append(a.mod, func(c *Config) { c.KeyService, c.Services = "", nil })
+	a.mod = append(a.mod, func(c *Config) { c.KeyService, c.DialKeys = "", nil })
 	a.crash()
 	a.p = a.serve()
 	for _, method := range bothMethods {

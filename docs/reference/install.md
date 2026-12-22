@@ -48,6 +48,7 @@ The build needs the sha256 of the Codex package, whichever harness you run (see 
 
 ```
 CGO_ENABLED=0 go build -o bin/sealab-svc-anthropic ./cmd/sealab-svc-anthropic
+cp /etc/ssl/certs/ca-certificates.crt bin/
 podman build -t localhost/sealab-svc-anthropic:dev -f images/svc-anthropic/Containerfile bin
 podman build --target claude -t localhost/sealab-claude:dev \
   --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
@@ -178,11 +179,11 @@ A host ran a Codex agent of that build as a task in a realm, through `sealab-pro
 Build each image again after the build that it stands on, and after each build of the base image, whose binary it holds.
 
 `localhost/sealab:dev` holds only the static binary `sealab`.
-`localhost/sealab-svc-anthropic:dev` holds only the static binary `sealab-svc-anthropic`.
-`localhost/sealab-svc-openai:dev` holds only the static binary `sealab-svc-openai`.
-`localhost/sealab-svc-antigravity:dev` holds only the static binary `sealab-svc-antigravity`.
+`localhost/sealab-svc-anthropic:dev` holds the static binary `sealab-svc-anthropic` and the certificate authorities, as `localhost/sealab-svc-bsky:dev` does.
+`localhost/sealab-svc-openai:dev` holds the static binary `sealab-svc-openai` and the certificate authorities, as `localhost/sealab-svc-bsky:dev` does.
+`localhost/sealab-svc-antigravity:dev` holds the static binary `sealab-svc-antigravity` and the certificate authorities, as `localhost/sealab-svc-bsky:dev` does.
 `localhost/sealab-svc-jev:dev` holds the static binary `sealab-svc-jev` and the certificate authorities of the host that built it, as `localhost/sealab-svc-bsky:dev` does.
-`localhost/sealab-svc-tinker:dev` holds only the static binary `sealab-svc-tinker`.
+`localhost/sealab-svc-tinker:dev` holds the static binary `sealab-svc-tinker` and the certificate authorities, as `localhost/sealab-svc-bsky:dev` does.
 `localhost/sealab-svc-llama:dev` holds llama.cpp's server at `/opt/llama`, the CUDA run-time libraries that it loads, and the binary `sealab-svc-llama`.
 It holds no model.
 Its build fetches Ubuntu's packages and llama.cpp's source at one commit, which a sum checks.

@@ -1,5 +1,5 @@
 // Command sealab-svc-llama runs the inference service for a llama.cpp server,
-// as a service of the host: it serves one service name on one unix socket, and
+// as a service of the host or as a task of a daemon: it serves one service name on one unix socket, and
 // passes each call to POST /v1/messages of the server on another unix socket.
 // With --server it runs the server as its child, and ends with it; without,
 // the server is the host's own. It holds no key.
@@ -23,6 +23,7 @@ import (
 
 	"sealab/internal/inference"
 	"sealab/internal/inference/llama"
+	"sealab/internal/service"
 )
 
 const name = "sealab-svc-llama"
@@ -53,31 +54,37 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
-	svc := fs.String("name", "", "the name of this service of the host, such as main.llama")
-	socket := fs.String("socket", "", "the unix socket to serve, in a directory that no task mounts")
-	upstream := fs.String("upstream", "", "the unix socket of the llama.cpp server; the default is upstream.sock in the directory of --socket")
+	svc := fs.String("name", "", "the service name that it serves, such as main.llama")
+	socket := fs.String("socket", "", "the unix socket to serve as a service of the host, in a directory that no task mounts; without it, the program serves as a task of a daemon that serves the name, in "+service.ServeDir)
+	upstream := fs.String("upstream", "", "the unix socket of the llama.cpp server; the default is upstream.sock in the directory of --socket, or in the directory for temporary files without it")
 	server := fs.String("server", "", "the absolute path of the llama.cpp server, which the service runs as its child with the arguments after --, then --host and the upstream path; the service serves at once, so a call before the server listens gets 502; the service ends when the server ends")
 	maxCalls := fs.Int("max-calls", inference.DefaultMaxCalls, "the most calls at once of this service; a call above it gets 429")
 	maxCallsPerRealm := fs.Int("max-calls-per-realm", inference.DefaultMaxCallsPerRealm, "the most calls at once of one caller's realm path; a call above it gets 429")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fs.SetOutput(stdout)
-			fmt.Fprintf(stdout, "usage: %s --name SERVICE --socket PATH [--upstream PATH] [--server PROGRAM] [OPTION]... [-- ARG...]\n\nOptions:\n", name)
+			fmt.Fprintf(stdout, "usage: %s --name SERVICE [--socket PATH] [--upstream PATH] [--server PROGRAM] [OPTION]... [-- ARG...]\n\nOptions:\n", name)
 			fs.PrintDefaults()
 		}
 		return err
 	}
-	if *svc == "" || *socket == "" || (*server == "" && fs.NArg() != 0) {
-		return errors.New("it needs --name and --socket, and no argument without --server")
+	if *svc == "" || (*server == "" && fs.NArg() != 0) {
+		return errors.New("it needs --name, and no argument without --server")
 	}
 	if *server != "" && !filepath.IsAbs(*server) {
 		return errors.New("it needs an absolute --server")
 	}
-	if !filepath.IsAbs(*socket) {
-		return errors.New("it needs an absolute --socket")
+	if err := service.CheckSocketFlag(fs, *svc, *socket); err != nil {
+		return err
 	}
 	if *upstream == "" {
-		*upstream = filepath.Join(filepath.Dir(*socket), "upstream.sock")
+		dir := filepath.Dir(*socket)
+		if *socket == "" {
+			// No other task has this directory, and the serve directory is
+			// one that every task of the daemon shares.
+			dir = os.TempDir()
+		}
+		*upstream = filepath.Join(dir, "upstream.sock")
 	}
 	if !filepath.IsAbs(*upstream) {
 		return errors.New("it needs an absolute --upstream")

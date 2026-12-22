@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	ossignal "os/signal"
@@ -53,8 +54,8 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet(CommandName, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
-	name := fs.String("name", "", "the name of this service of the host, such as bsky.label")
-	socket := fs.String("socket", "", "the unix socket of the calls, in a directory that no task mounts")
+	name := fs.String("name", "", "the service name that it serves, such as bsky.label")
+	socket := fs.String("socket", "", "the unix socket of the calls, as a service of the host, in a directory that no task mounts; without it, the program serves as a task of a daemon that serves the name, in "+service.ServeDir)
 	dir := fs.String("state", "", "the directory of the log, the database "+storeFile+"; it exists, and the group and others have no access to it; the program makes "+PublicDir+" in it, for the public socket")
 	keyFile := fs.String("key", "", "the file that holds the signing key: 32 bytes as 64 hexadecimal digits")
 	did := fs.String("did", "", "the DID of the labeler")
@@ -76,7 +77,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return nil
 	})
 	var appeals string
-	fs.Func("appeals", "take the appeal of an account on the public socket, and exclude the account from each value; `NAME` is the service of the host that gives the key of an account, with the endpoint SigningKey, such as bsky.read, and its socket is NAME/"+host.SocketName+" in the directory above that of --socket; it may be down, and an appeal then fails", func(v string) error {
+	fs.Func("appeals", "take the appeal of an account on the public socket, and exclude the account from each value; `NAME` is the service that gives the key of an account, with the endpoint SigningKey, such as bsky.read; its socket is NAME/"+host.SocketName+" in the directory above that of --socket, and without --socket it is a name of the task's realm; it may be down, and an appeal then fails", func(v string) error {
 		if !host.ValidName(v) {
 			return errors.New("it must be the name of a service of the host")
 		}
@@ -86,19 +87,22 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fs.SetOutput(stdout)
-			fmt.Fprintf(stdout, "usage: %s --name SERVICE --socket PATH --state DIR --key FILE --did DID --value VALUE [--value VALUE]... [OPTION]...\n\nOptions:\n", CommandName)
+			fmt.Fprintf(stdout, "usage: %s --name SERVICE [--socket PATH] --state DIR --key FILE --did DID --value VALUE [--value VALUE]... [OPTION]...\n\nOptions:\n", CommandName)
 			fs.PrintDefaults()
 		}
 		return err
 	}
-	if *name == "" || *socket == "" || *dir == "" || *keyFile == "" || *did == "" || len(values) == 0 || fs.NArg() != 0 {
-		return errors.New("it needs --name, --socket, --state, --key, --did and at least one --value, and no argument")
+	if *name == "" || *dir == "" || *keyFile == "" || *did == "" || len(values) == 0 || fs.NArg() != 0 {
+		return errors.New("it needs --name, --state, --key, --did and at least one --value, and no argument")
 	}
 	if !service.ValidServiceName(*name) {
 		return fmt.Errorf("%q is no service name", *name)
 	}
-	if !filepath.IsAbs(*socket) || !filepath.IsAbs(*dir) {
-		return errors.New("it needs an absolute --socket and an absolute --state")
+	if err := service.CheckSocketFlag(fs, *name, *socket); err != nil {
+		return err
+	}
+	if !filepath.IsAbs(*dir) {
+		return errors.New("it needs an absolute --state")
 	}
 	if !bsky.ValidDID(*did) {
 		return fmt.Errorf("--did is %q, and it must be a DID: did:plc: and 24 characters of base32 in lower case, or did:web: and a host", *did)
@@ -121,18 +125,28 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if *maxStreams < 1 {
 		return fmt.Errorf("--max-streams is %d, and it must be 1 or more", *maxStreams)
 	}
-	var services *host.Dir
-	if appeals != "" {
+	var dialKeys func(context.Context) (net.Conn, error)
+	switch {
+	case appeals != "" && *socket == "":
+		// The realm of the task holds the name, and the Linker states the caller.
+		if appeals == *name {
+			return errors.New("--appeals names this service, and it must name another service")
+		}
+		dialKeys = func(ctx context.Context) (net.Conn, error) {
+			return new(net.Dialer).DialContext(ctx, "unix", service.RealmSocket)
+		}
+	case appeals != "":
 		// The Linker finds each service in a directory of its name, and those
 		// directories are in one directory.
 		dir := filepath.Dir(filepath.Dir(*socket))
 		if appeals == *name || host.SocketPath(dir, appeals) == filepath.Clean(*socket) {
 			return errors.New("--appeals names this service or its own socket, and it must name another service")
 		}
-		var err error
-		if services, err = host.DirAt(dir); err != nil {
+		services, err := host.DirAt(dir)
+		if err != nil {
 			return fmt.Errorf("--appeals: %w", err)
 		}
+		dialKeys = func(ctx context.Context) (net.Conn, error) { return services.Dial(ctx, appeals) }
 	}
 	key, err := ReadKey(*keyFile)
 	if err != nil {
@@ -146,7 +160,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("%s is not a directory", publicDir)
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	l, err := New(Config{Name: *name, Dir: *dir, DID: *did, Key: key, Values: values, MaxPerHour: *perHour, MaxPerSecond: *perSecond, MaxStreams: *maxStreams, FirstSeq: firstSeq, KeyService: appeals, Services: services, Log: log})
+	l, err := New(Config{Name: *name, Dir: *dir, DID: *did, Key: key, Values: values, MaxPerHour: *perHour, MaxPerSecond: *perSecond, MaxStreams: *maxStreams, FirstSeq: firstSeq, KeyService: appeals, DialKeys: dialKeys, Log: log})
 	if err != nil {
 		return err
 	}
@@ -167,7 +181,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	defer stop()
 	calls := &http.Server{Handler: service.Handler(l.Service()), ReadHeaderTimeout: defaultHeadTimeout}
 	done := make(chan error, 2)
-	go func() { done <- service.ServeUnix(ctx, *socket, calls) }()
+	go func() { done <- service.ServeAt(ctx, *socket, *name, calls) }()
 	go func() { done <- service.ServeUnix(ctx, filepath.Join(publicDir, PublicSocket), l.PublicServer()) }()
 	err = <-done
 	stop()

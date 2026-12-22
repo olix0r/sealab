@@ -8,7 +8,7 @@ A task asks it to apply or to remove a label, and the task never holds the key.
 With `--appeals`, an account that has a label can have it removed itself (see "Appeals").
 Its description states the protocol `sealab.olix0r.net/bluesky/label/v1`, the constant `label.Protocol` in `internal/label`.
 
-The command is `sealab-svc-label --name SERVICE --socket PATH --state DIR --key FILE --did DID --value VALUE [--value VALUE]... [--max-changes-per-hour 4000] [--max-changes-per-second 4] [--max-streams 64] [--first-seq 1] [--appeals NAME]`.
+The command is `sealab-svc-label --name SERVICE [--socket PATH] --state DIR --key FILE --did DID --value VALUE [--value VALUE]... [--max-changes-per-hour 4000] [--max-changes-per-second 4] [--max-streams 64] [--first-seq 1] [--appeals NAME]`.
 
 - `--value` is required and repeats. A value matches `^[a-z]([a-z-]{0,62}[a-z])?$`.
 - The key file holds 32 bytes as 64 hexadecimal digits, and the program reads it with the rules of the other key files (see `docs/reference/inference.md`, "The key file").
@@ -23,6 +23,7 @@ The command is `sealab-svc-label --name SERVICE --socket PATH --state DIR --key 
 - `--appeals NAME` takes the appeal of an account on the public socket (see "Appeals").
   `NAME` is another service of the host, which gives the key of an account with the endpoint `SigningKey`: the Bluesky service in its mode `read`, such as `bsky.read` (see `docs/reference/bluesky.md`, "The endpoint `SigningKey`").
   Its socket is beside the service's own: `NAME/service.sock` in the directory above the directory of `--socket`.
+  Without `--socket`, `NAME` is a name of the realm of the daemon, and the labeler calls it on the realm's socket.
   A `NAME` that is no name of a service of the host, or that is the service's own, stops the program.
   The other service may be down at the start, and may stop and come back: the labeler looks for the socket at each appeal.
   Without `--appeals`, the two paths of an appeal give 404 and the service makes no connection.
@@ -239,7 +240,7 @@ A stranger who controls the process can still send the key out in two ways:
   The labeler holds each endpoint of that service, and `Search`, for one, sends its text to Bluesky.
 
 Such a process can also sign any label and write to its own log, with or without a network.
-The labeler calls `NAME` on its socket and not through the Linker, so these calls have no span and no line in the Linker's log.
+As a service of the host, the labeler calls `NAME` on its socket and not through the Linker, so these calls have no span and no line in the Linker's log; as a daemon, it calls through the Linker.
 
 ## What it does not do yet
 
@@ -298,9 +299,29 @@ bin/sealab host unit bsky.label --image localhost/sealab-svc-label:dev \
 The unit of `bsky.read` is the one in `docs/reference/bluesky.md`, "The endpoint `Changes`", and it needs no flag for this.
 The two units start in any order.
 With `--appeals` and no `--calls`, each appeal that passes the checks before the lookup gives 502.
-A `bsky.read` from before `SigningKey` answers `not_found`, as for an account that it does not find, so such an appeal gives 401: renew `bsky.read` first.
+So does a `bsky.read` that lacks `SigningKey`: renew it first.
 
 The key file is `~/.config/sealab/secrets/bsky.label/key`, in a directory of mode 0700, with 64 hexadecimal digits.
 The state is `%S/sealab/services/bsky.label`, and the public socket is `%S/sealab/services/bsky.label/public/label.sock`.
 The unit of a tunnel mounts the `public` directory and nothing else of the state.
 `TestTheImageHoldsTheOneBinary` in `cmd/sealab-svc-label` reads the built image.
+
+### As a daemon of a realm
+
+Without `--socket`, the service serves as the task of a daemon, in a realm of its own, which holds the key's directory and the state's as volumes, and `bsky.read` for appeals:
+
+```
+mkdir -p -m 0700 ~/.local/state/sealab/services/bsky.label
+bin/sealab realm bind --image label=localhost/sealab-svc-label:dev
+bin/sealab volume new bsky.label.key --dir ~/.config/sealab/secrets/bsky.label
+bin/sealab volume new bsky.label.state --dir ~/.local/state/sealab/services/bsky.label
+bin/sealab realm new label --image svc=label --bind bsky.read \
+  --volume bsky.label.key:key:ro --volume bsky.label.state:state
+bin/sealab daemon new label --realm label --serve bsky.label svc -- --name bsky.label \
+  --key /vol/key/key --state /vol/state --did did:plc:IDENTIFIER --value spam --appeals bsky.read
+bin/sealab realm bind --bind bsky.label=label/bsky.label
+```
+
+One program at a time opens the state: stop the unit before the daemon starts.
+When the realm lacks the name of `--appeals`, each such appeal gives 502.
+A daemon of the tunnel holds the part `bsky.label.state/public` alone, in a realm of its own.

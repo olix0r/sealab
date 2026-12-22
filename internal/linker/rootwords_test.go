@@ -344,7 +344,11 @@ func TestAChangeOfAWordOfTheRootWaitsForTheTasksThatHoldIt(t *testing.T) {
 		t.Errorf("the refusal is %q", m)
 	}
 	callOK(t, root, taskSvc+"/StopDaemon", `{"daemon":"live","realm":"top/mid"}`)
-	giveRoot(t, rootCaller(l), `"images":{"x":"localhost/y"}`)
+	// The stop answers a moment before the Linker lets go of the task.
+	waitFor(t, func() bool {
+		got, err := root("POST", realmSvc+"/Bind", `{"images":{"x":"localhost/y"}}`)
+		return err == nil && got.status == 200
+	})
 	check := func(l *Linker) {
 		t.Helper()
 		wantSources(t, l, "top", "i=localhost/img", "s=localhost/x", "x=localhost/y")

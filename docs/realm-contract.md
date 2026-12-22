@@ -1145,10 +1145,10 @@ It trusts no `protocol` of a server's description.
 The span of the call has no `sealab.host_service`, but for a name that the root binds, where it is the root's name.
 Nothing that the Linker holds in place of the name reaches the server or the caller.
 
-The Linker counts the open calls into one served name, from before the connect until the call ends: at most 256 in all, and at most 32 from each calling realm.
+The Linker counts the open calls into one served name, from before the connect until the call ends: at most 256 in all, and at most 64 from each calling realm.
 The calling realm is the realm directly below the realm that holds the name, on the caller's path, and the holder itself for a task of the holder.
 For a name that the root binds, each realm directly below the root is one calling realm, and the host is one.
-So two tasks of one realm share its 32, and all the realms below one realm that holds the name share that realm's 32.
+So two tasks of one realm share its 64, and all the realms below one realm that holds the name share that realm's 64.
 A call above either bound gets `unavailable` and makes no connect.
 A fetch of a description for `GET /`, `GET /<service>`, `GET /@REALM:NAME` and `sealab.realm/Show` counts under the same bounds; the host's socket counts as one calling realm, and so does each realm above the realm that holds the name.
 A call into a server has no timeout but the stillness.

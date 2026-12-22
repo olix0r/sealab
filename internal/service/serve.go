@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"net"
 	"net/http"
@@ -66,6 +67,41 @@ const ServeDir = "/run/sealab/serve"
 // each.
 func ServeNamed(ctx context.Context, name string, srv *http.Server) error {
 	return serveNamed(ctx, ServeDir, name, srv)
+}
+
+// RealmSocket is the socket of a task's realm, in the task.
+const RealmSocket = "/run/sealab/sealab.sock"
+
+// CheckSocketFlag checks the flag --socket of a service's program after the
+// parse of fs. With the flag, the program is a service of the host, and the
+// path must be absolute: an empty one is a fault of a unit, and not a daemon's
+// task. Without it, the program serves name as a task of a daemon that serves
+// the name. ServeAt then takes the flag's value.
+func CheckSocketFlag(fs *flag.FlagSet, name, socket string) error {
+	given := false
+	fs.Visit(func(f *flag.Flag) { given = given || f.Name == "socket" })
+	if given {
+		if !filepath.IsAbs(socket) {
+			return errors.New("--socket needs an absolute path")
+		}
+		return nil
+	}
+	if !ValidServiceName(name) {
+		return fmt.Errorf("--name is %q, which is not a service name", name)
+	}
+	if _, err := os.Stat(ServeDir); err != nil {
+		return fmt.Errorf("without --socket it serves as a task of a daemon that serves a name: %w", err)
+	}
+	return nil
+}
+
+// ServeAt serves srv with ServeUnix on socket, or with ServeNamed under name
+// when socket is empty.
+func ServeAt(ctx context.Context, socket, name string, srv *http.Server) error {
+	if socket == "" {
+		return ServeNamed(ctx, name, srv)
+	}
+	return ServeUnix(ctx, socket, srv)
 }
 
 // serveNamed is ServeNamed in the directory dir.

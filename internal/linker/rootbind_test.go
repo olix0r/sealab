@@ -428,7 +428,7 @@ func (r unlistedVolumes) Volumes(ctx context.Context) ([]string, map[string]stri
 }
 
 // The host is one caller of a name of the root, and each realm directly below
-// is another: each has its own 32 open calls.
+// is another: each has its own open calls.
 func TestTheHostAndEachRealmBelowAreCallersOfANameOfTheRoot(t *testing.T) {
 	f := newRootFixture(t)
 	root := rootCaller(f.l)

@@ -117,7 +117,9 @@ func serveAndStop(t *testing.T, args ...string) (error, string) {
 			return err, stderr.String()
 		default:
 		}
-		if _, err := os.Stat(sock); err == nil {
+		// The path is there before the server listens on it.
+		if c, err := net.Dial("unix", sock); err == nil {
+			c.Close()
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -220,7 +222,9 @@ func TestTheReadServiceLogsTheLineThatAWaitBegins(t *testing.T) {
 		<-done
 	}()
 	for i := 0; i < 500; i++ {
-		if _, err := os.Stat(sock); err == nil {
+		// The path is there before the server listens on it.
+		if c, err := net.Dial("unix", sock); err == nil {
+			c.Close()
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -274,7 +278,9 @@ func TestTheServiceServesTheNetworkOfItsFlag(t *testing.T) {
 				<-done
 			}()
 			for i := 0; i < 500; i++ {
-				if _, err := os.Stat(sock); err == nil {
+				// The path is there before the server listens on it.
+				if c, err := net.Dial("unix", sock); err == nil {
+					c.Close()
 					break
 				}
 				time.Sleep(10 * time.Millisecond)

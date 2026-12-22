@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,7 +17,6 @@ import (
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 
 	"sealab/internal/bsky"
-	"sealab/internal/host"
 	"sealab/internal/service"
 )
 
@@ -66,13 +66,13 @@ type Config struct {
 	// bounds one write to a stream and one wait for a pong. They default to
 	// 20 and 10 seconds.
 	PingEvery, WriteTimeout, HeadTimeout time.Duration
-	// KeyService is the name of the service of the host that gives the key
-	// that signs for an account, with the endpoint SigningKey, and Services is
-	// the directory of the host's services, which holds its socket. With them,
+	// KeyService is the name of the service that gives the key that signs for
+	// an account, with the endpoint SigningKey, and DialKeys opens a
+	// connection on which that service answers under its name. With them,
 	// the public side takes appeals. An empty name means no appeal, and then
 	// the service calls nobody.
 	KeyService string
-	Services   *host.Dir
+	DialKeys   func(context.Context) (net.Conn, error)
 	// BodyTimeout bounds the time to read the body of an appeal, and
 	// LookupTimeout a call of KeyService. They default to 10 seconds.
 	BodyTimeout, LookupTimeout time.Duration
@@ -118,14 +118,14 @@ func New(c Config) (*Labeler, error) {
 	if c.LookupTimeout == 0 {
 		c.LookupTimeout = defaultLookupTimeout
 	}
-	if (c.KeyService == "") != (c.Services == nil) {
-		return nil, errors.New("label: the name of the service of the keys and the directory of the services go together")
+	if (c.KeyService == "") != (c.DialKeys == nil) {
+		return nil, errors.New("label: the name of the service of the keys and the dial of it go together")
 	}
 	if c.Key == nil || !bsky.ValidDID(c.DID) || len(c.Values) == 0 || c.MaxStreams < 1 {
 		return nil, errors.New("label: a service needs a key, a DID, a value and at least one stream")
 	}
 	l := &Labeler{c: c, pubkey: publicKeyMultibase(c.Key.PubKey()),
-		keys: newKeyClient(c.Services, c.KeyService, c.LookupTimeout), lookups: make(chan struct{}, maxLookups)}
+		keys: newKeyClient(c.DialKeys, c.LookupTimeout), lookups: make(chan struct{}, maxLookups)}
 	s, err := openStore(c.Dir, c.DID, l.pubkey, c.Now, c.Key, c.FirstSeq)
 	if err != nil {
 		return nil, err

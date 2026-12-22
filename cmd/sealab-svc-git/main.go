@@ -1,4 +1,4 @@
-// Command sealab-svc-git runs the git service, as a service of the host: it
+// Command sealab-svc-git runs the git service, as a service of the host or as a task of a daemon: it
 // serves one service name on one unix socket, for one remote. docs/reference/git.md,
 // "The git service", says what it does.
 package main
@@ -74,8 +74,8 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
-	svc := fs.String("name", "", "the name of this service of the host, such as git.sealab")
-	socket := fs.String("socket", "", "the unix socket to serve, in a directory that no task mounts")
+	svc := fs.String("name", "", "the service name that it serves, such as git.sealab")
+	socket := fs.String("socket", "", "the unix socket to serve as a service of the host, in a directory that no task mounts; without it, the program serves as a task of a daemon that serves the name, in "+service.ServeDir)
 	state := fs.String("state", "", "the service's directory on the disk; the copy of the remote is "+copyDir+" in it")
 	remote := fs.String("remote", "", "the URL of the remote, as git takes it, such as src@localhost:sealab.git")
 	key := fs.String("key", "", "the file of the private key of SSH, of mode 0600 or 0400; the file "+gitservice.KnownHosts+" in its directory holds the remote's host key")
@@ -87,16 +87,19 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fs.SetOutput(stdout)
-			fmt.Fprintf(stdout, "usage: %s --name SERVICE --socket PATH --state DIR --remote URL [--allow PATTERN]... [--key FILE] [--max-push BYTES] [--max-calls N] [--timeout DURATION]\n\nOptions:\n", name)
+			fmt.Fprintf(stdout, "usage: %s --name SERVICE [--socket PATH] --state DIR --remote URL [--allow PATTERN]... [--key FILE] [--max-push BYTES] [--max-calls N] [--timeout DURATION]\n\nOptions:\n", name)
 			fs.PrintDefaults()
 		}
 		return err
 	}
-	if *svc == "" || *socket == "" || *state == "" || *remote == "" || fs.NArg() != 0 {
-		return errors.New("it needs --name, --socket, --state and --remote, and no argument")
+	if *svc == "" || *state == "" || *remote == "" || fs.NArg() != 0 {
+		return errors.New("it needs --name, --state and --remote, and no argument")
 	}
-	if !filepath.IsAbs(*socket) || !filepath.IsAbs(*state) {
-		return errors.New("it needs an absolute --socket and an absolute --state")
+	if err := service.CheckSocketFlag(fs, *svc, *socket); err != nil {
+		return err
+	}
+	if !filepath.IsAbs(*state) {
+		return errors.New("it needs an absolute --state")
 	}
 	for flag, v := range map[string]int64{"--max-push": *maxPush, "--max-calls": int64(*maxCalls), "--timeout": int64(*timeout)} {
 		if v <= 0 {
@@ -125,5 +128,5 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	log.Info("the git service serves", slog.String("service", *svc), slog.String("remote", *remote),
 		slog.String("allow", allow.String()), slog.Bool("key", *key != ""),
 		slog.Int64("max_push", *maxPush), slog.Int("max_calls", *maxCalls), slog.Duration("timeout", *timeout))
-	return service.ServeUnix(ctx, *socket, srv)
+	return service.ServeAt(ctx, *socket, *svc, srv)
 }

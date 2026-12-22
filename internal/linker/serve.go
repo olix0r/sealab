@@ -17,7 +17,7 @@ const (
 	// maxServeCalls bounds the open calls into one served name, and
 	// maxServeCallsFrom the open calls into it from one calling realm.
 	maxServeCalls     = 256
-	maxServeCallsFrom = 32
+	maxServeCallsFrom = 64
 )
 
 // serveKey names a served name: the id of the realm whose daemon serves it,

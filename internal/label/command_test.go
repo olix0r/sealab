@@ -81,7 +81,7 @@ func TestTheProgramNeedsItsFlagsAndRefusesWhatItCannotServe(t *testing.T) {
 		}
 		return out
 	}
-	for _, f := range []string{"--name", "--socket", "--state", "--key", "--did", "--value"} {
+	for _, f := range []string{"--name", "--state", "--key", "--did", "--value"} {
 		if code, msg := runOnce(without(f)); code != 1 || !strings.Contains(msg, "it needs") {
 			t.Errorf("without %s: %d %q", f, code, msg)
 		}
