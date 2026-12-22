@@ -398,7 +398,7 @@ func (v *view) fillTree() {
 		if n := v.hiddenBy[l.key]; n > 0 {
 			more = " +" + strconv.Itoa(n)
 		}
-		cells := []string{id, cell(name, maxTreeName-len(more)) + more, cell(dash(cmp.Or(l.stateText, l.state)), maxTreeState), l.kindOf(), cell(l.networkOf(), maxNetwork), "-", "-", "-", "-", "-", "-", "-"}
+		cells := []string{id, cell(name, maxTreeName-len(more)) + more, cell(dash(cmp.Or(l.stateText, l.state)), maxTreeState), l.kindOf(), cell(l.networkOf(), maxNetwork), cell(l.imageOf(), maxImage), "-", "-", "-", "-", "-", "-", "-"}
 		if l.use.hasCPU {
 			cells[colCPU] = fmt.Sprintf("%.0f%%", l.use.cpu*100)
 		}
@@ -753,18 +753,20 @@ const (
 	// maxTreeState holds the first letters of a state and the time to a
 	// daemon's next start, as "never" and "100d".
 	maxTreeState = 6
-	// maxNetwork is the most cells of the words of a line's networks.
+	// maxNetwork is the most cells of the word of a line's network, and
+	// maxImage of the word of its image.
 	maxNetwork = 12
+	maxImage   = 16
 	maxTitle   = 32
 )
 
 // treeHead names the tree's columns, and treeStays is the order in which
 // they stay on a narrow pane: the name, the state, the memory, the processor
 // and the time, then the kind, the network, the calls, the tokens out and in,
-// the model, and the id.
+// the image, the model, and the id.
 var (
-	treeHead  = [12]string{"ID", "NAME", "STATE", "KIND", "NET", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL"}
-	treeStays = []int{colName, colState, colMem, colCPU, colTime, colKind, colNet, colCalls, colOut, colIn, colModel, colID}
+	treeHead  = [13]string{"ID", "NAME", "STATE", "KIND", "NET", "IMAGE", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL"}
+	treeStays = []int{colName, colState, colMem, colCPU, colTime, colKind, colNet, colCalls, colOut, colIn, colImage, colModel, colID}
 )
 
 // The columns of the tree, in the order that they show.
@@ -774,6 +776,7 @@ const (
 	colState
 	colKind
 	colNet
+	colImage
 	colCPU
 	colTime
 	colMem
@@ -954,11 +957,26 @@ func (l line) kindOf() string {
 	return "-"
 }
 
-// networkOf is the text of the column NET. It is empty only for the line of the
-// task that the view runs in, whose network the lists do not say.
+// networkOf is the text of the column NET: "-" for a task or a daemon with no
+// network. It is empty for a line of a realm, whose networks the key i names,
+// and for the line of the task that the view runs in, which the lists lack.
 func (l line) networkOf() string {
-	if l.key == "self" {
+	if !l.runs() {
 		return ""
 	}
 	return dash(l.network)
+}
+
+// imageOf is the text of the column IMAGE, and empty where that of NET is.
+func (l line) imageOf() string {
+	if !l.runs() {
+		return ""
+	}
+	return dash(l.image)
+}
+
+// runs reports whether the lists say what the line runs: it is of a task or of
+// a daemon, and not of the task that the view runs in.
+func (l line) runs() bool {
+	return (l.kind == taskLine || l.kind == daemonLine) && l.key != "self"
 }

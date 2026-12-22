@@ -18,19 +18,39 @@ func netHost() *host {
 	return h
 }
 
-// The column NET holds the word of the network of a task and of a daemon, the
-// words of the networks that a realm holds, and "-" for a line with none.
+// The column NET holds the word of the network of a task and of a daemon, and
+// "-" for one with none.
 func TestTheTreeNamesTheNetworkOfALine(t *testing.T) {
 	sim, _ := topScreen(t, serveHost(t, netHost()), 140)
 	for name, want := range map[string][]string{
 		"tttt0001   on":  {"run", "task", "inet"},
 		"tttt0002   off": {"run", "task", "-"},
 		"dddd0001   bot": {"stop", "daemon", "inet"},
-		"rrrr0001 team":  {"-", "-", "db,inet"},
-		"rrrr0002 calm":  {"-", "-", "-"},
-		"TOTAL":          {"-", "-", "-"},
 	} {
 		wantCells(t, sim, name, want...)
+	}
+}
+
+// The cells of NET and IMAGE are blank for a line of a realm, with networks or
+// with none, for TOTAL, and for the task that the view runs in.
+func TestALineThatRunsNoImageHasABlankNetworkAndImage(t *testing.T) {
+	for _, l := range []line{{kind: realmLine}, {kind: topLine}, {kind: totalLine}, {kind: removedLine}, {kind: taskLine, key: "self"}} {
+		if net, image := l.networkOf(), l.imageOf(); net != "" || image != "" {
+			t.Errorf("the line %+v has the network %q and the image %q", l, net, image)
+		}
+	}
+	sim, _ := topScreen(t, serveHost(t, netHost()), 140)
+	for _, name := range []string{"rrrr0001 team", "rrrr0002 calm", "TOTAL"} {
+		line := wait(t, sim, name)
+		_, rest, _ := strings.Cut(line, name)
+		if got := strings.Fields(rest); len(got) < 3 || got[0] != "-" || got[1] != "-" || strings.Contains(rest, "inet") {
+			t.Errorf("the line of %s is %q", name, line)
+		}
+		head := wait(t, sim, "KIND", "NET", "IMAGE")
+		at := strings.Index(head, "NET")
+		if cells := strings.TrimSpace(string([]rune(line)[at : strings.Index(head, "IMAGE")+len("IMAGE")])); cells != "" {
+			t.Errorf("the line of %s has %q under NET and IMAGE", name, cells)
+		}
 	}
 }
 
@@ -49,12 +69,12 @@ func wantCells(t *testing.T, sim tcell.SimulationScreen, name string, want ...st
 	})
 }
 
-// A realm with many networks does not push the other columns away.
+// A long word of a network does not push the other columns away.
 func TestTheColumnOfTheNetworkIsBounded(t *testing.T) {
 	h := netHost()
-	h.realms = `{"realms":[{"id":"rrrr0001","name":"team","networks":[{"network":"abcdefgh"},{"network":"ijklmnop"},{"network":"qrstuvwx"}]}]}`
+	h.tasks = `{"tasks":[{"id":"tttt0001","realm":"team","label":"on","state":"running","network":"abcdefghijklmnop"}]}`
 	sim, _ := topScreen(t, serveHost(t, h), 140)
-	wantCells(t, sim, "rrrr0001 team", "-", "-", "abcdefgh,ij…")
+	wantCells(t, sim, "tttt0001   on", "run", "task", "abcdefghijk…")
 }
 
 // The key i names the networks of a realm, and the network of a task and of a
@@ -86,13 +106,5 @@ func TestTheViewOfATaskNamesItsNetwork(t *testing.T) {
 		if rows != want {
 			t.Errorf("network %q: %d rows, want %d", network, rows, want)
 		}
-	}
-}
-
-// The line of the realm that the tree starts at names the networks of the realm.
-func TestTheTopLineOfARealmNamesItsNetworks(t *testing.T) {
-	l := line{kind: topLine, name: "team", network: "db,inet"}
-	if got := l.kindOf() + " " + l.networkOf(); got != "- db,inet" {
-		t.Errorf("the cells are %q", got)
 	}
 }

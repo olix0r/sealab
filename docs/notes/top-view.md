@@ -10,8 +10,8 @@ This note says what an operator sees and does, what the view reads, what it does
 1. **One screen shows the host as it is now.**
    The screen is the tree of realms, with the tasks of each realm below it, and a task that a task ran with no realm named below that task.
    It takes the whole screen above the line of status.
-   Each line has the id, the name, the state, in at most 6 cells, the kind, the network, the processor as a share of one core, the time, the memory, the model calls, the tokens in and out, and the model.
-   A pane too narrow for every column drops whole columns, in this order of what stays: the name, the state, the memory, the processor, the time, the kind, the network, the calls, the tokens out, the tokens in, the model, the id.
+   Each line has the id, the name, the state, in at most 6 cells, the kind, the network, the image, the processor as a share of one core, the time, the memory, the model calls, the tokens in and out, and the model.
+   A pane too narrow for every column drops whole columns, in this order of what stays: the name, the state, the memory, the processor, the time, the kind, the network, the calls, the tokens out, the tokens in, the image, the model, the id.
    The cell of a state is `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), or `never` with none; a daemon whose task runs shows `run`.
    The kind is `task`, `daemon`, or `cron` for a daemon with a schedule.
    The network is its word, and for a realm the words that it holds; the key `i` names the devices.

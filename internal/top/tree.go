@@ -126,10 +126,9 @@ type line struct {
 	task string
 	// cron says that a daemon's line is of a daemon with a schedule.
 	cron bool
-	// network is the cell of the network: the word of a task's or a daemon's
-	// network, or the words of the networks that a realm holds. It is empty for
-	// a line with none.
-	network string
+	// network is the word of a task's or a daemon's network, and image the word
+	// of its image. Each is empty when the lists say none.
+	network, image string
 	// detail is the line that the key i shows for the line, in words.
 	detail string
 	// path is the path of the line's spans, or empty when the
@@ -163,12 +162,12 @@ type node struct {
 // leaf is a task of the tree. Its sums and its use are its own, without the
 // tasks below it.
 type leaf struct {
-	id, label, state, path, trace, network string
-	devices                                []string
-	daemon, failed                         bool
-	of                                     daemon
-	sums                                   sums
-	use                                    use
+	id, label, state, path, trace, network, image string
+	devices                                       []string
+	daemon, failed                                bool
+	of                                            daemon
+	sums                                          sums
+	use                                           use
 	// below are the tasks that this task ran with no realm named.
 	below []*leaf
 }
@@ -266,7 +265,7 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 		if l, ok := leafOf[t.ID]; ok {
 			return l
 		}
-		l := &leaf{id: t.ID, label: t.Label, state: t.State, network: t.Network, devices: t.Devices, trace: strings.ToLower(t.TraceID), daemon: t.daemon, failed: t.failed, of: t.of}
+		l := &leaf{id: t.ID, label: t.Label, state: t.State, network: t.Network, image: t.Word, devices: t.Devices, trace: strings.ToLower(t.TraceID), daemon: t.daemon, failed: t.failed, of: t.of}
 		l.use = useOf(t.MemoryBytes, t.CPUUsec, cpu, t.ID)
 		leafOf[t.ID] = l
 		placing[t.ID] = true
@@ -361,7 +360,7 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 		})
 		for _, l := range tasks {
 			if l.daemon {
-				d := line{kind: daemonLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: l.of.cell(s.at), detail: l.of.detail(s.at) + usesText(l), cron: l.of.Cron != "", network: l.network, failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)}
+				d := line{kind: daemonLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: l.of.cell(s.at), detail: l.of.detail(s.at) + usesText(l), cron: l.of.Cron != "", network: l.network, image: l.image, failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)}
 				below := l.below
 				if run := liveTask(l); merge && run != nil {
 					// The running task shares the daemon's line: its use
@@ -385,14 +384,14 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 				walkTasks(below, depth+1)
 				continue
 			}
-			out = append(out, line{kind: taskLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: stateCell(l.state), detail: l.state + usesText(l), network: l.network, path: l.path, trace: l.trace, key: "task " + l.id, sums: l.sums, use: useLeaf(l)})
+			out = append(out, line{kind: taskLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: stateCell(l.state), detail: l.state + usesText(l), network: l.network, image: l.image, path: l.path, trace: l.trace, key: "task " + l.id, sums: l.sums, use: useLeaf(l)})
 			walkTasks(l.below, depth+1)
 		}
 	}
 	var walk func(n *node, depth int)
 	walk = func(n *node, depth int) {
 		for _, b := range n.below {
-			out = append(out, line{kind: realmLine, depth: depth, name: b.name, id: b.id, network: strings.Join(b.networks, ","), detail: heldText(b), path: b.path, key: b.key, sums: b.sums, use: b.use})
+			out = append(out, line{kind: realmLine, depth: depth, name: b.name, id: b.id, detail: heldText(b), path: b.path, key: b.key, sums: b.sums, use: b.use})
 			walk(b, depth+1)
 		}
 		walkTasks(n.tasks, depth)

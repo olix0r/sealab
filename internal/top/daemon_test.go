@@ -245,7 +245,7 @@ func TestTheDetailOfADaemonWithASchedule(t *testing.T) {
 	next := time.Now().Add(13*24*time.Hour + time.Hour).UTC().Truncate(time.Second)
 	h.tasks = `{"tasks":[],"daemons":[
 	 {"id":"dddd0001","name":"bad","realm":"team","state":"waiting","next_at":"` + next.Format(time.RFC3339) + `","cron":"0 3 1 * *","last_state":"failed","last_exit_code":3}]}`
-	sim, _ := topScreen(t, serveHost(t, h), 80)
+	sim, _ := topScreen(t, serveHost(t, h), 90)
 	wait(t, sim, "dddd0001   bad", "cron")
 	clickOn(t, sim, "dddd0001   bad")
 	rune_(sim, 'i')

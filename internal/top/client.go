@@ -134,10 +134,12 @@ type task struct {
 	Realm string `json:"realm"`
 	// Below is the id of the task that ran this one with no realm named,
 	// or empty: the path of this task is then below that task's path.
-	Below       string   `json:"below"`
-	TraceID     string   `json:"trace_id"`
-	Label       string   `json:"label"`
-	State       string   `json:"state"`
+	Below   string `json:"below"`
+	TraceID string `json:"trace_id"`
+	Label   string `json:"label"`
+	State   string `json:"state"`
+	// Word is the word of the image in its realm.
+	Word        string   `json:"word"`
 	Network     string   `json:"network"`
 	Devices     []string `json:"devices"`
 	MemoryBytes *uint64  `json:"memory_bytes"`
@@ -155,9 +157,11 @@ type task struct {
 
 // daemon is a daemon of the Linker's list.
 type daemon struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Realm     string   `json:"realm"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Realm string `json:"realm"`
+	// Word is the word of the image in its realm.
+	Word      string   `json:"word"`
 	Network   string   `json:"network"`
 	Devices   []string `json:"devices"`
 	State     string   `json:"state"`
@@ -219,7 +223,7 @@ func (c *client) lists(ctx context.Context, at time.Time) (*snapshot, error) {
 	}
 	s.realms, s.tasks = realms.Realms, tasks.Tasks
 	for _, d := range tasks.Daemons {
-		s.tasks = append(s.tasks, task{ID: d.ID, Realm: d.Realm, Label: d.Name, State: d.State, Network: d.Network, Devices: d.Devices, daemon: true, of: d,
+		s.tasks = append(s.tasks, task{ID: d.ID, Realm: d.Realm, Label: d.Name, State: d.State, Word: d.Word, Network: d.Network, Devices: d.Devices, daemon: true, of: d,
 			failed: d.State == "waiting" && d.LastState == "failed"})
 	}
 	var listing struct {
