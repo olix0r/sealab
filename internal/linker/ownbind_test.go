@@ -158,7 +158,7 @@ func TestAnOwnBindRefusesASourceThatNoDaemonBelowServes(t *testing.T) {
 		t.Errorf("a source that b holds inward answers %d %s", a.status, a.body)
 	}
 	callOK(t, rootCaller(f.l), realmSvc+"/Bind", `{"realm":"a/b","bind":{"in3":"c/deep"}}`)
-	for _, source := range []string{"inbox", "b/", "/inbox", "b/c/deep", "b/Bad name"} {
+	for _, source := range []string{"inbox", "b/", "/inbox", "b//deep", "b/c/Bad name"} {
 		wantCodeOf(t, bindOwn(t, task, `{"bind":{"bot":"`+source+`"}}`), http.StatusBadRequest, "invalid_argument")
 	}
 	wantCodeOf(t, bindOwn(t, task, `{"bind":{"sealab.x":"b/inbox"}}`), http.StatusBadRequest, "invalid_argument")

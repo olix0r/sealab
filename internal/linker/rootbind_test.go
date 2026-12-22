@@ -112,7 +112,7 @@ func TestARootBindRefusesWhatAnOwnBindRefuses(t *testing.T) {
 	}{
 		{`{}`, http.StatusBadRequest, "invalid_argument", "no name"},
 		{`{"bind":{"x":"svc/inbox"},"cpu_max":1000}`, http.StatusBadRequest, "invalid_argument", "cpu_max"},
-		{`{"bind":{"x":"inbox"}}`, http.StatusBadRequest, "invalid_argument", "REALM/NAME2"},
+		{`{"bind":{"x":"inbox"}}`, http.StatusBadRequest, "invalid_argument", "REALM/.../NAME2"},
 		{`{"bind":{"sealab.x":"svc/inbox"}}`, http.StatusBadRequest, "invalid_argument", "sealab.x"},
 		{`{"bind":{"x":"none/inbox"}}`, http.StatusNotFound, "not_found", "no realm none below"},
 		{`{"bind":{"x":"svc/missing"}}`, http.StatusNotFound, "not_found", "no served name missing"},

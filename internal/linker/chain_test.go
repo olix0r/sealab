@@ -167,8 +167,8 @@ func TestAMakersInwardBindIsChecked(t *testing.T) {
 	for body, want := range map[string][2]string{
 		`{"realm":"svc","bind":{"x":"gone/inbox"}}`:               {"not_found", "no realm gone below it"},
 		`{"realm":"svc","bind":{"x":"bsky/inbox"}}`:               {"not_found", "inbox"},
-		`{"realm":"svc","bind":{"x":"bsky/mods/inbox"}}`:          {"invalid_argument", "REALM/NAME2"},
-		`{"realm":"svc","bind":{"x":"/mods"}}`:                    {"invalid_argument", "REALM/NAME2"},
+		`{"realm":"svc","bind":{"x":"bsky//mods"}}`:               {"invalid_argument", "REALM/.../NAME2"},
+		`{"realm":"svc","bind":{"x":"/mods"}}`:                    {"invalid_argument", "REALM/.../NAME2"},
 		`{"realm":"svc","bind":{"sealab.task":"bsky/mods"}}`:      {"invalid_argument", "sealab.task"},
 		`{"realm":"svc/bsky","bind":{"mods":"mods/inbox"}}`:       {"already_exists", "mods"},
 		`{"realm":"svc/bsky/mods","bind":{"inbox":"mods/inbox"}}`: {"already_exists", "inbox"},

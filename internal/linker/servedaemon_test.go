@@ -381,9 +381,9 @@ func TestAHeldDaemonKeepsItsNamesInItsRealm(t *testing.T) {
 }
 
 // A restore refuses an inward name whose target is neither empty nor
-// REALM/NAME, and holds the realm.
+// REALM/.../NAME, and holds the realm.
 func TestARestoreRefusesAnInwardTargetOfAnotherForm(t *testing.T) {
-	for target, ok := range map[string]bool{"": true, "b/inbox": true, "nonsense": false, "B/inbox": false, "b/": false, "/inbox": false, "b/in/box": false} {
+	for target, ok := range map[string]bool{"": true, "b/inbox": true, "nonsense": false, "B/inbox": false, "b/": false, "/inbox": false, "b/in/box": true, "b//box": false, "b/In/box": false} {
 		f := newServeFixture(t)
 		f.restart(t, map[string]map[string]any{f.a: {"own": map[string]string{"bot": target}}})
 		a := mustCall(t, rootCaller(f.l), "POST", realmSvc+"/Show", `{"realm":"a"}`)

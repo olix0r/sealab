@@ -12,6 +12,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 
 	"sealab/internal/host"
+	"sealab/internal/runner"
 	"sealab/internal/service"
 )
 
@@ -168,13 +169,13 @@ func (b boundNames) split() (lent, inward boundNames) {
 	return lent, inward
 }
 
-// checkInward refuses a name of b that is not NAME=REALM/NAME2, with a NAME for
-// a realm to own. what says which Bind takes that form.
+// checkInward refuses a name of b that is not NAME=REALM/.../NAME2, with a NAME
+// for a realm to own. what says which Bind takes that form.
 func (b boundNames) checkInward(what string) error {
 	for _, name := range b.names() {
 		to := b[name]
-		if _, ok := splitTarget(to); !ok || to == "" {
-			return service.Errorf(service.InvalidArgument, "bind gives %s=%s, and %s takes NAME=REALM/NAME2", name, to, what)
+		if _, _, ok := splitTarget(to); !ok || to == "" {
+			return service.Errorf(service.InvalidArgument, "bind gives %s=%s, and %s takes NAME=REALM/.../NAME2, with at most %d realms", name, to, what, maxPathRealms)
 		}
 		if !validService(name) || reservedName(name) {
 			return service.Errorf(service.InvalidArgument, "bind gives %q, which is not a service name for a realm to own", name)
@@ -263,8 +264,8 @@ func realmHeldNames(id string, rec record, served []string, source *held) (map[s
 		return nil, err
 	}
 	for name, target := range rec.Own {
-		if _, ok := splitTarget(target); !ok {
-			return nil, fmt.Errorf("the realm holds the inward name %q with the target %q, which is neither empty nor REALM/NAME", name, target)
+		if _, _, ok := splitTarget(target); !ok {
+			return nil, fmt.Errorf("the realm holds the inward name %q with the target %q, which is neither empty nor REALM/.../NAME of at most %d realms", name, target, maxPathRealms)
 		}
 		if target != "" && slices.Contains(served, name) {
 			return nil, fmt.Errorf("the realm holds the name %s twice", name)
@@ -299,16 +300,25 @@ func ownedCount(own map[string]string, served []string) int {
 	return n
 }
 
-// splitTarget returns the realm and the name of the target of an inward name:
-// REALM/NAME, with a realm name and a service name. The empty target says
-// that no daemon serves the name now, and has no parts; it is a form of its
-// own, so ok is true for it.
-func splitTarget(target string) (parts [2]string, ok bool) {
+// maxPathRealms bounds the realms of the target of an inward name: the realms
+// that can lie one below another. The tasks of a realm are one level below it,
+// so no realm is at the greatest depth.
+const maxPathRealms = runner.MaxDepth - 1
+
+// splitTarget returns the realms and the name of the target of an inward name:
+// REALM/.../NAME, with one to maxPathRealms realm names, each the name of a
+// realm directly below the one before, and then a service name. The empty
+// target says that no daemon serves the name now, and has no parts; it is a
+// form of its own, so ok is true for it.
+func splitTarget(target string) (realms []string, name string, ok bool) {
 	if target == "" {
-		return parts, true
+		return nil, "", true
 	}
-	realm, name, found := strings.Cut(target, "/")
-	return [2]string{realm, name}, found && validNamePart(realm) && validService(name)
+	parts := strings.Split(target, "/")
+	realms, name = parts[:len(parts)-1], parts[len(parts)-1]
+	ok = len(realms) > 0 && len(realms) <= maxPathRealms && validService(name) &&
+		!slices.ContainsFunc(realms, func(r string) bool { return !validNamePart(r) })
+	return realms, name, ok
 }
 
 // resolveIn returns, for each name of b, the name of the host's table that it

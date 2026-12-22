@@ -94,8 +94,8 @@ type serverCall struct {
 // the call, or nil when nothing serves the name: the realm is gone, the name
 // is no served name and no inward name, the realm below or its live daemon
 // that serves the name is absent, or the target of an inward name is empty.
-// An inward name leads to a name that the realm directly below serves or holds
-// inward, so the walk goes down one realm at each step, and ends.
+// An inward name is a path to a name that a realm below serves or holds inward,
+// so the walk goes down at least one realm at each inward name, and ends.
 func (l *Linker) serverCall(token string, from *child) http.Handler {
 	id, name, ok := strings.Cut(strings.TrimPrefix(token, "@"), ":")
 	if !ok {
@@ -116,19 +116,15 @@ func (l *Linker) serverCall(token string, from *child) http.Handler {
 	// below one realm share one count.
 	caller := countedCaller(x, from)
 	for own[name] != "" {
-		part, next, _ := strings.Cut(own[name], "/")
-		if part == "" || next == "" {
+		realms, next, ok := splitTarget(own[name])
+		if !ok {
 			return nil
 		}
-		all := l.allLocked()
-		below := slices.IndexFunc(all, func(d *child) bool {
-			return d.isRealm() && d.parent == x && !d.closing && d.part == part
-		})
-		if below < 0 {
+		below, found := l.walkLocked(x, realms)
+		if found < len(realms) {
 			return nil
 		}
-		x, name = all[below], next
-		own = x.rec.Own
+		x, name, own = below, next, below.rec.Own
 	}
 	daemon := l.servingLocked(x, name)
 	if daemon == nil {
@@ -159,6 +155,24 @@ func (t *realmTable) servedToken(ref string) (string, bool) {
 		return "", false
 	}
 	return servers[i], true
+}
+
+// walkLocked goes down from the realm x, or from the root for a nil x, one
+// realm that is not being removed for each name in realms. It returns the last
+// realm that it reaches and the number of names that it took, which is
+// len(realms) when each realm is there. The caller holds l.mu.
+func (l *Linker) walkLocked(x *child, realms []string) (*child, int) {
+	all := l.allLocked()
+	for i, part := range realms {
+		below := slices.IndexFunc(all, func(d *child) bool {
+			return d.isRealm() && d.parent == x && !d.closing && d.part == part
+		})
+		if below < 0 {
+			return x, i
+		}
+		x = all[below]
+	}
+	return x, len(realms)
 }
 
 // servingLocked returns the live daemon of the realm x that serves name, the

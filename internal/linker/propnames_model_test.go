@@ -34,7 +34,7 @@ type nmDaemon struct {
 type nmRealm struct {
 	path, id string
 	services map[string]string // the maker's names, each with its source's name
-	own      map[string]string // the inward names, each REALM/NAME or ""
+	own      map[string]string // the inward names, each REALM/.../NAME or ""
 	daemons  []*nmDaemon
 	// task is the id of a task that the test runs in the realm, or "".
 	task string
@@ -137,6 +137,24 @@ func (m *nm) heldBelow(r *nmRealm, name string) bool {
 	return false
 }
 
+// end returns the last realm of the path target, read in r, and the name that
+// it ends at. The realm is nil when a realm of the path is not there.
+func (m *nm) end(r *nmRealm, target string) (*nmRealm, string) {
+	parts := strings.Split(target, "/")
+	for _, part := range parts[:len(parts)-1] {
+		var next *nmRealm
+		for _, c := range m.below(r) {
+			if nmPart(c.path) == part {
+				next = c
+			}
+		}
+		if r = next; r == nil {
+			break
+		}
+	}
+	return r, parts[len(parts)-1]
+}
+
 // kept returns the inward names that an exact Bind of r keeps.
 func (m *nm) kept(r *nmRealm) map[string]string {
 	out := map[string]string{}
@@ -145,10 +163,8 @@ func (m *nm) kept(r *nmRealm) map[string]string {
 		if target == "" {
 			keep = keep || r.servedBy(name, true) != nil
 		} else {
-			realm, name2, _ := strings.Cut(target, "/")
-			for _, c := range m.below(r) {
-				keep = keep || nmPart(c.path) == realm && (c.servedBy(name2, true) != nil || c.own[name2] != "")
-			}
+			c, name2 := m.end(r, target)
+			keep = keep || c != nil && (c.servedBy(name2, true) != nil || c.own[name2] != "")
 		}
 		if keep {
 			out[name] = target
@@ -176,16 +192,14 @@ func (m *nm) resolve(r *nmRealm, name string) nmEnd {
 		return nmEnd{class: "host"}
 	}
 	if target, ok := r.own[name]; ok && target != "" {
-		realm, name2, _ := strings.Cut(target, "/")
-		for _, c := range m.below(r) {
-			if nmPart(c.path) == realm {
-				if c.own[name2] != "" {
-					return m.resolve(c, name2)
-				}
-				return nmServer(c.servedBy(name2, false), name2)
-			}
+		c, name2 := m.end(r, target)
+		switch {
+		case c == nil:
+			return nmEnd{class: "unavailable"}
+		case c.own[name2] != "":
+			return m.resolve(c, name2)
 		}
-		return nmEnd{class: "unavailable"}
+		return nmServer(c.servedBy(name2, false), name2)
 	}
 	if _, ok := r.own[name]; ok || r.servedBy(name, false) != nil {
 		return nmServer(r.servedBy(name, false), name)
@@ -308,16 +322,11 @@ func (m *nm) planBind(r *nmRealm, bind map[string]string, exact bool) (string, f
 	return "ok", func() { r.services, r.own = services, own }
 }
 
-// takes reports whether target, REALM/NAME, is a name that a realm directly
-// below r serves or holds inward.
+// takes reports whether target is a path to a name that its last realm, below
+// r, serves or holds inward.
 func (m *nm) takes(r *nmRealm, target string) bool {
-	realm, name, _ := strings.Cut(target, "/")
-	for _, c := range m.below(r) {
-		if nmPart(c.path) == realm {
-			return c.servedBy(name, false) != nil || c.own[name] != ""
-		}
-	}
-	return false
+	c, name := m.end(r, target)
+	return c != nil && (c.servedBy(name, false) != nil || c.own[name] != "")
 }
 
 // planOwn returns the code of an inward Bind NAME=TARGET of a task of r.

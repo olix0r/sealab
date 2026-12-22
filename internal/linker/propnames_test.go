@@ -43,7 +43,7 @@ type nmOp struct {
 	kind   string // new, remove, bind, exact, own, mkdaemon, stop, start, rmdaemon, restart, sweep
 	realm  string // the path of the realm
 	name   string // the daemon, or the inward name
-	target string // REALM/NAME of an inward name
+	target string // REALM/.../NAME of an inward name
 	bind   map[string]string
 	serve  []string
 	fail   bool // the Runner refuses to make the daemon
@@ -169,7 +169,7 @@ func (d *nmDriver) next() []*nmOp {
 	case n < 10:
 		path := d.pick(nmRealmNames)
 		if ps := d.paths(); d.rng.IntN(4) > 0 && len(ps) > 0 {
-			if p := d.pick(ps); strings.Count(p, "/") < 2 {
+			if p := d.pick(ps); strings.Count(p, "/") < 3 {
 				path = p + "/" + path
 			}
 		}
@@ -233,22 +233,30 @@ func (d *nmDriver) next() []*nmOp {
 	}
 }
 
-// upward adds to bind, now and then, a name that a realm directly below the
-// realm at path holds, in the form that makes it an inward name of that realm.
+// under returns the path of each realm below the realm at path, and the path
+// from that realm to it.
+func (d *nmDriver) under(path string) (realms []*nmRealm, rel []string) {
+	for _, p := range d.paths() {
+		if r, ok := strings.CutPrefix(p, path+"/"); ok {
+			realms, rel = append(realms, d.m.realms[p]), append(rel, r)
+		}
+	}
+	return realms, rel
+}
+
+// upward adds to bind, now and then, a name that a realm below the realm at
+// path holds, by the path that makes it an inward name of that realm.
 func (d *nmDriver) upward(path string, bind map[string]string) map[string]string {
 	r := d.m.realms[path]
 	if r == nil || d.rng.IntN(2) == 0 {
 		return bind
 	}
 	var held []string
-	for _, p := range d.paths() {
-		if nmParent(p) != path {
-			continue
-		}
-		c := d.m.realms[p]
+	realms, rel := d.under(path)
+	for i, c := range realms {
 		for _, n := range c.held() {
-			if n != RealmService && (d.m.takes(r, nmPart(p)+"/"+n) || d.rng.IntN(8) == 0) {
-				held = append(held, nmPart(p)+"/"+n)
+			if target := rel[i] + "/" + n; n != RealmService && (d.m.takes(r, target) || d.rng.IntN(8) == 0) {
+				held = append(held, target)
 			}
 		}
 	}
@@ -264,11 +272,21 @@ func (d *nmDriver) upward(path string, bind map[string]string) map[string]string
 	return bind
 }
 
-// ownOp draws an inward Bind. Most are about a name of a realm below: one that
-// a daemon of the realm serves or that it holds inward, which the realm takes, or
-// one that it holds from above, which it does not.
+// randomTarget draws a path of one to three realms, which may lead nowhere.
+func (d *nmDriver) randomTarget() string {
+	target := d.pick(nmServeNames)
+	for range d.rng.IntN(3) + 1 {
+		target = d.pick(nmRealmNames) + "/" + target
+	}
+	return target
+}
+
+// ownOp draws an inward Bind. Most are about a name of a realm below, at any
+// depth: one that a daemon of that realm serves or that it holds inward, which the
+// realm takes, or one that it holds from above, which it does not. A path of two
+// or more realms that the realm takes is drawn first.
 func (d *nmDriver) ownOp() *nmOp {
-	var valid, inward, chain []*nmOp
+	var valid, inward, chain, deep []*nmOp
 	for _, p := range d.paths() {
 		r := d.m.realms[p]
 		var name string
@@ -280,9 +298,13 @@ func (d *nmDriver) ownOp() *nmOp {
 		if name == "" {
 			name = d.pick(nmServeNames)
 		}
-		for _, c := range d.m.below(r) {
+		realms, rel := d.under(p)
+		for i, c := range realms {
 			for _, n := range c.held() {
-				op := &nmOp{kind: "own", realm: p, name: name, target: nmPart(c.path) + "/" + n}
+				op := &nmOp{kind: "own", realm: p, name: name, target: rel[i] + "/" + n}
+				if strings.Contains(rel[i], "/") && d.m.takes(r, op.target) {
+					deep = append(deep, op)
+				}
 				switch _, in := c.own[n]; {
 				case c.servedBy(n, false) != nil && !in:
 					valid = append(valid, op)
@@ -295,6 +317,8 @@ func (d *nmDriver) ownOp() *nmOp {
 		}
 	}
 	switch n := d.rng.IntN(10); {
+	case n < 4 && len(deep) > 0:
+		return deep[d.rng.IntN(len(deep))]
 	case n < 3 && len(chain) > 0:
 		return chain[d.rng.IntN(len(chain))]
 	case n < 6 && len(valid) > 0:
@@ -302,7 +326,7 @@ func (d *nmDriver) ownOp() *nmOp {
 	case n < 8 && len(inward) > 0:
 		return inward[d.rng.IntN(len(inward))]
 	}
-	return &nmOp{kind: "own", realm: d.realm(), name: d.pick(nmServeNames), target: d.pick(nmRealmNames) + "/" + d.pick(nmServeNames)}
+	return &nmOp{kind: "own", realm: d.realm(), name: d.pick(nmServeNames), target: d.randomTarget()}
 }
 
 // scaffold draws the first operations of a case: a tower of realms that hold
@@ -317,7 +341,12 @@ func (d *nmDriver) scaffold() []*nmOp {
 			path += "/"
 		}
 		path += d.pick(nmRealmNames)
-		bind := d.pairs(nmParent(path))
+		// The realm above is not made yet, so a realm below the top one takes no
+		// name of it but the system's.
+		bind := map[string]string{}
+		if depth == 0 {
+			bind = d.pairs("")
+		}
 		if d.rng.IntN(10) > 0 {
 			bind[RealmService] = RealmService
 		}
@@ -338,11 +367,22 @@ func (d *nmDriver) scaffold() []*nmOp {
 		paths = append(paths, path)
 	}
 	// The realm in the middle takes a name of the realm below it, and the one
-	// above takes the name that the middle one took: a chain.
-	if len(serves) > 0 && d.rng.IntN(3) > 0 {
+	// above takes the name that the middle one took, a chain, or the name of the
+	// realm below, by its path.
+	if len(serves) > 0 && d.rng.IntN(4) > 0 {
 		ops = append(ops, &nmOp{kind: "own", realm: paths[1], name: "s3", target: nmPart(paths[2]) + "/" + serves[0]})
-		if d.rng.IntN(2) == 0 {
-			ops = append(ops, &nmOp{kind: "own", realm: paths[0], name: "s2", target: nmPart(paths[1]) + "/s3"})
+		// The name is one that the maker of the top realm did not bind.
+		name := "s2"
+		for _, n := range nmServeNames {
+			if _, bound := ops[0].bind[n]; !bound {
+				name = n
+			}
+		}
+		switch d.rng.IntN(4) {
+		case 0:
+			ops = append(ops, &nmOp{kind: "own", realm: paths[0], name: name, target: nmPart(paths[1]) + "/s3"})
+		case 1, 2:
+			ops = append(ops, &nmOp{kind: "own", realm: paths[0], name: name, target: nmPart(paths[1]) + "/" + nmPart(paths[2]) + "/" + serves[0]})
 		}
 	}
 	return ops
@@ -383,11 +423,11 @@ func (d *nmDriver) nested() *nmOp {
 		return &nmOp{kind: "bind", realm: path, bind: map[string]string{d.pick(nmServeNames): d.pick(nmHost[:2])}, quiet: true}
 	case 2:
 		path := d.pick(d.paths())
-		return &nmOp{kind: "own", realm: path, name: d.pick(nmServeNames), target: d.pick(nmRealmNames) + "/" + d.pick(nmServeNames), quiet: true}
+		return &nmOp{kind: "own", realm: path, name: d.pick(nmServeNames), target: d.randomTarget(), quiet: true}
 	default:
 		path := d.pick(nmRealmNames)
 		if ps := d.paths(); len(ps) > 0 {
-			if p := d.pick(ps); strings.Count(p, "/") < 2 {
+			if p := d.pick(ps); strings.Count(p, "/") < 3 {
 				path = p + "/" + path
 			}
 		}

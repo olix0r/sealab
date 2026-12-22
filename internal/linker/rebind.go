@@ -343,19 +343,19 @@ func (l *Linker) addInward(x *child, own map[string]string, rec record, give bou
 	}
 	for _, name := range give.names() {
 		to := give[name]
-		parts, _ := splitTarget(to)
-		var below *child
-		for _, d := range l.allLocked() {
-			if d.isRealm() && d.parent == x && !d.closing && d.part == parts[0] {
-				below = d
+		if rec.Own[name] != to {
+			realms, last, _ := splitTarget(to)
+			below, found := l.walkLocked(x, realms)
+			switch {
+			case found < len(realms):
+				holder := who
+				if found > 0 {
+					holder = "the realm " + strings.Join(realms[:found], "/")
+				}
+				return service.Errorf(service.NotFound, "%s has no realm %s below it", holder, realms[found])
+			case !l.offers(below, last, false):
+				return service.Errorf(service.NotFound, "the realm %s holds no served name %s: only a name that a daemon of the realm serves, or that the realm has from a realm below it, is a source", strings.Join(realms, "/"), last)
 			}
-		}
-		switch {
-		case rec.Own[name] == to:
-		case below == nil:
-			return service.Errorf(service.NotFound, "%s has no realm %s below it", who, parts[0])
-		case !l.offers(below, parts[1], false):
-			return service.Errorf(service.NotFound, "the realm %s holds no served name %s: only a name that a daemon of the realm serves, or that the realm has from a realm below it, is a source", parts[0], parts[1])
 		}
 		own[name] = to
 	}
@@ -709,20 +709,22 @@ func (l *Linker) heldBelow(x *child, name string) bool {
 }
 
 // keptOwn returns the inward names of x that an exact Bind keeps: a name whose
-// target the realm below serves, is starting to serve or holds inward, a name
+// path leads to a name that its last realm serves, is starting to serve or
+// holds inward, a name
 // with the empty target that a daemon of x serves or is starting to serve, and
 // a name that a realm directly below x holds.
 // The caller holds l.mu.
 func (l *Linker) keptOwn(x *child) map[string]string {
 	var kept map[string]string
 	for name, target := range x.rec.Own {
-		parts, _ := splitTarget(target)
+		realms, last, _ := splitTarget(target)
 		keep := l.heldBelow(x, name)
 		if target == "" {
 			keep = keep || slices.Contains(l.servedWith(x, true), name)
 		}
-		for _, d := range l.allLocked() {
-			keep = keep || target != "" && d.isRealm() && d.parent == x && !d.closing && d.part == parts[0] && l.offers(d, parts[1], true)
+		if target != "" {
+			below, found := l.walkLocked(x, realms)
+			keep = keep || found == len(realms) && l.offers(below, last, true)
 		}
 		if keep {
 			if kept == nil {
