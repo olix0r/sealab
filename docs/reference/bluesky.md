@@ -209,15 +209,16 @@ The service bounds no rate of `Caller` over time, so the program bounds these:
 
 - The calls that it makes for strangers in a time.
   Each can cost a request, and a directory that gets too many asks for a wait.
-  The wait holds `Caller` and `SigningKey` for every realm, for at most 15 minutes ("The wait that Bluesky asks for"), and so the appeals of a labeler that uses this service.
+  The wait holds `Caller`, `SigningKey` and `FollowRecords` of a `did:plc` for every realm, for at most 15 minutes ("The wait that Bluesky asks for"), and so the appeals of a labeler that uses this service.
 - The calls that it has open at once.
   One program can take all 4 places, and then each other call that needs one is `unavailable`.
 
 The service remembers no token and keeps no key.
 Whoever holds a token can send it again until its `exp`, which is at most an hour ahead.
-A program that minds keeps the `jti` of each token that `Caller` accepts, until its `exp`, and refuses a second use.
+`Caller` does not check the `jti`, and it accepts a token that has none.
+A program that minds refuses a token whose `jti` is absent or is not a text, keeps the `jti` of each other token that `Caller` accepts, until its `exp`, and refuses a second use.
 It reads the two from the claims of the token, after `Caller` accepts it.
-It keeps the `jti` and not the text of the token: a high S is valid, so one token has two signatures, and two texts.
+It keeps the `jti` and not the text of the token: a high S is valid, and the check ignores a line break in the third part, so one token has many texts.
 
 ## The endpoint `FollowRecords`
 

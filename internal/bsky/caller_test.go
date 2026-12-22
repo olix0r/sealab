@@ -178,6 +178,7 @@ func TestCallerNamesTheAccountThatSignedOnBothCurves(t *testing.T) {
 			"exp of an hour":            r.token(nil, member{"exp": r.clock.Now().Unix() + 3600}),
 			"members that nobody knows": r.token(member{"kid": "x"}, member{"more": member{"a": 1}}),
 			"a token with no jti":       r.token(nil, member{"jti": nil}),
+			"a jti that is no text":     r.token(nil, member{"jti": 5}),
 		} {
 			w := call(r.h, "Caller", callerIn(token))
 			if w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"did":"`+keyDID+`"}` {
@@ -214,6 +215,19 @@ func TestCallerTakesAHighS(t *testing.T) {
 			if w.Code != 200 {
 				t.Errorf("%s: %d %s", c.key.alg, w.Code, w.Body)
 			}
+		}
+	}
+}
+
+// The check ignores a line break in the third part, so one token has many texts.
+func TestCallerIgnoresALineBreakInTheThirdPart(t *testing.T) {
+	t.Parallel()
+	r := newCallerRig(t, k256Key(t), nil)
+	good := r.token(nil, nil)
+	third := strings.LastIndex(good, ".") + 1
+	for _, token := range []string{good + "\n", good[:third+4] + "\r\n\n" + good[third+4:]} {
+		if w := call(r.h, "Caller", callerIn(token)); w.Code != 200 {
+			t.Errorf("%q: %d %s", token[third:], w.Code, w.Body)
 		}
 	}
 }
@@ -376,7 +390,8 @@ func TestCallerOfADirectoryThatDoesNotAnswer(t *testing.T) {
 	}
 }
 
-// The wait that the directory asks for holds Caller and SigningKey alike.
+// The wait that the directory asks for holds Caller, SigningKey and
+// FollowRecords of a did:plc alike, in every realm.
 func TestCallerWaitsWithSigningKey(t *testing.T) {
 	t.Parallel()
 	r := newCallerRig(t, k256Key(t), func(w http.ResponseWriter, _ *http.Request) {
@@ -391,6 +406,9 @@ func TestCallerWaitsWithSigningKey(t *testing.T) {
 		if w := call(r.h, endpoint, in); code(t, w) != service.Unavailable {
 			t.Errorf("call %d: %s", i, w.Body)
 		}
+	}
+	if w := servicetest.Serve(r.h, "/a", "POST", "/bsky.test/FollowRecords", keyIn); code(t, w) != service.Unavailable {
+		t.Errorf("FollowRecords of another realm: %s", w.Body)
 	}
 	if n := len(r.d.calls()); n != 1 {
 		t.Errorf("%d requests in a wait, want 1", n)
