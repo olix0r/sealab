@@ -2,7 +2,7 @@
 
 The help has three levels.
 `sealab --help` lists the verbs by noun, the three skill commands, `sealab top`, the common options and where they apply, and the name of the guide; `sealab` alone and `sealab help` print the same.
-`sealab NOUN --help` gives one line for each verb of the noun, the common options that each of its verbs takes, and a line that points to the help of a verb for the rest.
+`sealab NOUN --help` gives one line for each verb of the noun, the common options that at least one of its verbs takes, and a line that points to the help of a verb for the rest.
 `sealab NOUN VERB --help` gives one line, a description, examples, a usage, and one row for each option of that command.
 The top help, the help of each noun and its verbs, and the help of `sealab skill` all fit in 80 columns.
 A noun alone prints the help of the noun, and `sealab help NOUN [VERB]` prints what `--help` prints at that level.

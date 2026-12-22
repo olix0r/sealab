@@ -365,8 +365,9 @@ These are in the text of that realm, which a task of that realm prints.
 It writes what the maker gave (see `docs/realm-contract.md`, "What the maker gave").
 It writes the `bind` of a stated realm as a list of names, sorted, when each name is lent under itself, and as an object when any is not.
 It writes a mount of mode `rw` as `SOURCE:NAME`, and one of mode `ro` as `SOURCE:NAME:ro`.
-A name of the realm that nothing serves now is no part of the text (see `docs/realm-contract.md`, "A daemon").
+An inward name with the empty target that no live daemon of the realm serves is no part of the text (see `docs/realm-contract.md`, "A daemon").
 `--print` names it on standard error, and the exit status stays 0.
+A name that only a stopped daemon of the realm serves, and that is no inward name, is no part of the text either, and `--print` does not name it.
 An image, a network or a device for which `Show` gives no word, and a daemon with no word for its image, are left out and named on standard error, and the exit status is 1.
 A daemon that is stopped is in the text and is named on standard error.
 The text holds the value of each variable.

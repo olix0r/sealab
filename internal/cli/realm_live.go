@@ -9,11 +9,11 @@ import (
 )
 
 // liveInside reads the inside of the caller's realm in the form of a text, the
-// daemons of each realm that are stopped, and the names of the caller's realm
-// that nothing serves, which are no part of the text. It calls List and Show of
-// sealab.realm alone. A word of an image, a network or a device that Show
-// gives no source word for has the source "", and so has the image of a daemon
-// with no word.
+// daemons of each realm that are stopped, and the inward names of the caller's
+// realm with the empty target that no live daemon serves, which are no part of
+// the text. It calls List and Show of sealab.realm alone. A word of an image, a
+// network or a device that Show gives no source word for has the source "",
+// and so has the image of a daemon with no word.
 func (c *client) liveInside() (*realmText, map[string]map[string]bool, []string, error) {
 	var own realmOut
 	if _, err := c.call(realmService, "Show", struct{}{}, &own); err != nil {

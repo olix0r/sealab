@@ -166,8 +166,10 @@ The inside is that of the realm of the task: the volumes that it owns, its
 inward names, and the realms directly below it with their daemons. --print
 writes it as one JSON text. What has no form that "sealab realm new" takes is
 left out and named on standard error, with exit status 1. A daemon that is
-stopped is written and named there too. A name of the realm that nothing serves
-now is left out and named there, and it gives no status 1.
+stopped is written and named there too. An inward name with the empty target
+that no live daemon serves is left out and named there, and it gives no status
+1. A name that only a stopped daemon of the realm serves, and that is no inward
+name, is left out and not named.
 
 --check writes each difference of a text and the realm on a line: missing,
 differs or not stated. It names a variable and shows no value. It exits 0 with

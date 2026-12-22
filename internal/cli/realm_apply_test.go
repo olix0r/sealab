@@ -370,7 +370,8 @@ func TestApplyPrintNamesADaemonStoppedByHand(t *testing.T) {
 	}
 }
 
-// A name of the caller's realm that nothing serves is no part of the text.
+// An inward name of the caller's realm with the empty target that no live
+// daemon serves is no part of the text, and --print names it.
 func TestApplyPrintNamesANameThatNothingServes(t *testing.T) {
 	t.Parallel()
 	h, id := applyHost(t)
@@ -392,6 +393,33 @@ func TestApplyPrintNamesANameThatNothingServes(t *testing.T) {
 	if code, out, errb := applyAt(socket, want, "--check", "-"); code != 0 || out != "" || errb != "" {
 		t.Errorf("--check of the printed text: exit %d, stdout %q, stderr %q", code, out, errb)
 	}
+}
+
+// --print names no name that only a stopped daemon of the realm serves, when
+// the name is no inward name. It names one that is an inward name, which a
+// removal left with the empty target.
+func TestApplyPrintNamesAStoppedDaemonsNameOnlyWhenItIsAnInwardName(t *testing.T) {
+	t.Parallel()
+	h, id := applyHost(t)
+	h.must(t, "daemon", "new", "mail", "--realm", "blog", "--serve", "inbox", "runs")
+	if code, _, errb := h.in(id, "realm", "bind", "search", "--bind", "inbox"); code != 0 {
+		t.Fatal(errb)
+	}
+	socket := readOnly(t, h, id, nil)
+	printed := func(stage, want string) {
+		t.Helper()
+		code, out, errb := applyAt(socket, "", "--print")
+		if code != 0 || errb != want || strings.Contains(out, `"inbox": "`) {
+			t.Errorf("--print with %s: exit %d, stderr %q, want %q, stdout:\n%s", stage, code, errb, want, out)
+		}
+	}
+	h.must(t, "daemon", "stop", "mail", "--realm", "blog")
+	printed("a stopped daemon of a served name", "")
+	h.must(t, "daemon", "remove", "mail", "--realm", "blog")
+	h.must(t, "daemon", "new", "post", "--realm", "blog", "--serve", "inbox", "runs")
+	printed("a live daemon of an inward name", "")
+	h.must(t, "daemon", "stop", "post", "--realm", "blog")
+	printed("a stopped daemon of an inward name", "sealab: nothing serves the name inbox of the realm now; the text leaves it out\n")
 }
 
 func TestApplyRefusesAWrongTextBeforeTheFirstCall(t *testing.T) {
