@@ -131,8 +131,9 @@ func (b boundNames) spawns() bool {
 // service name, and a name of the system's that is bound under another name.
 // The system's names are the Linker's to give: RealmService, TaskService,
 // VolumeService, FactsService, host.TelemetryWriteName and host.TelemetryReadName
-// are bound only under their own names, and no other name that starts with "sealab", in any case, is bound at all. The check reads nothing but b, so
-// its answer says nothing of what the maker holds.
+// are bound only under their own names, and no other name that starts with
+// "sealab", in any case, is bound at all. The check reads nothing but b, so its
+// answer says nothing of what the maker holds.
 //
 // New, Bind and a restore each run it, so a realm whose record holds more
 // names, or a name of the system's that this Linker does not give, does not

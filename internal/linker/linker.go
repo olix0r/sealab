@@ -850,8 +850,8 @@ func (t *realmTable) names() ([]string, error) {
 }
 
 // hostNames returns the names of the host's services now and the names of the
-// services that the Linker serves itself. It adds no name that the root binds, and takes none out: a service of
-// the host can have such a name.
+// services that the Linker serves itself. It adds no name that the root binds,
+// and takes none out: a service of the host can have such a name.
 func (l *Linker) hostNames() ([]string, error) {
 	listed, err := l.host.Names()
 	if err != nil {

@@ -62,8 +62,8 @@ func (f *serveFixture) taskOf(t *testing.T, realm string) caller {
 }
 
 // The server whose realm holds the name has its facts by every way to it: a
-// name of the root, a path from the root, a lent name, an inward name and the
-// served name itself.
+// name of the root, by the host and by a realm that is lent it, a path from the
+// root, a lent name, an inward name and the served name itself.
 func TestEveryWayToAServerWhoseRealmHoldsTheNameHasItsFacts(t *testing.T) {
 	f := newServeFixture(t)
 	inA, inB, inC := f.wired(t)
@@ -71,11 +71,13 @@ func TestEveryWayToAServerWhoseRealmHoldsTheNameHasItsFacts(t *testing.T) {
 	root := rootCaller(f.l)
 	lendFacts(t, root, "a", "a/b")
 	callOK(t, root, realmSvc+"/Bind", `{"bind":{"post":"a/b/inbox"}}`)
+	newNamed(t, root, `{"name":"y","bind":{"mail":"post"}}`)
 	for _, way := range []struct {
 		what, name string
 		who        caller
 	}{
 		{"a name of the root, from the host", "post", root},
+		{"a name of the root, lent to a realm", "mail", f.taskOf(t, "y")},
 		{"a lent name", "inbox", socketCaller(socketOf(f.dir, inC))},
 		{"an inward name", "bot", socketCaller(socketOf(f.dir, inA))},
 		{"the served name", "inbox", socketCaller(socketOf(f.dir, inB))},

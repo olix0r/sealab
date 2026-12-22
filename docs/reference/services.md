@@ -123,8 +123,8 @@ Whoever can make a daemon in that realm can serve the name in its place, and a t
 
 To move a service into a realm, stop its program, remove its directory, and bind its name at the root: while the directory holds the name, the bind is refused with `already_exists`.
 Each realm that holds the name reaches the server at its next call, with no change of the realm and no restart of its tasks.
-To keep the facts of the service, lend the realm of its daemon `sealab.telemetry.facts`, and each realm above it first: `sealab realm bind REALM --bind sealab.telemetry.facts`.
 Between the two steps, a call of the name answers `unavailable`.
+To keep the facts of the service, lend the realm of its daemon `sealab.telemetry.facts`, and each realm above it first: `sealab realm bind REALM --bind sealab.telemetry.facts`.
 To move it back, start the program again and take the name from the root.
 While the root binds a name, a service of the directory with that name is not reached, and the Linker logs once "a service of the host has a name that the root binds, and nothing reaches it while the root binds the name".
 

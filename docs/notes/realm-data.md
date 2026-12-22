@@ -189,7 +189,7 @@ Below the root, as built:
 - A realm owns more than one volume, and its tasks hold none of them.
 - The source `sealab.volume` goes, and with it the volume that a realm's own tasks hold and that goes with the realm.
 - A caller that holds the service makes a fresh volume.
-- A realm holds at most 67 names, and not 66: the system has three services.
+- A realm holds at most 68 names, and not 67: the system has four services.
 - Rule 3 of "A realm's services" names `sealab.volume` beside `sealab.realm` and `sealab.task`, and the rule on depth covers it.
 - The guide says all of it within its bounds of words (`internal/cli/skill_test.go`).
 

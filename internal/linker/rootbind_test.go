@@ -332,7 +332,7 @@ func TestAnExactOwnBindTakesInwardNamesAway(t *testing.T) {
 }
 
 // The names that the root binds count with the names of the host toward the
-// 67, and a Bind that cannot list the host's services changes nothing.
+// 68, and a Bind that cannot list the host's services changes nothing.
 func TestTheNamesOfTheRootCountTowardTheBound(t *testing.T) {
 	f := newRootFixture(t)
 	root := rootCaller(f.l)
