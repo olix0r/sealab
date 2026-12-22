@@ -223,6 +223,12 @@ func TestADoubleClickOnALineOpensItsSpan(t *testing.T) {
 	clickOn(t, sim, "worker")
 	clickOn(t, sim, "worker")
 	callsAre(t, s, openView(socket, "below", ownBlock, spanTarget(110)))
+	// A double click opens a line that was not the selected one too: its
+	// first click selects the line.
+	time.Sleep(600 * time.Millisecond)
+	doubleClickWith(t, sim, "driver-earlyanswer", tcell.ModNone)
+	// The new pane takes the place of the pane of the span before it.
+	waitFor(t, "the calls of a second span", func() bool { return len(s.Calls()) > 1 })
 }
 
 // A span whose id is no id of 16 hexadecimal digits opens no view, and the

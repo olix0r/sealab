@@ -186,6 +186,11 @@ func TestADoubleClickOpensOnlyTheSelectedLine(t *testing.T) {
 	if got, want := s.Calls()[0], open(socket, "below", ownBlock, "tttt0003"); !reflect.DeepEqual(got, want) {
 		t.Errorf("rex got\n%q\nwant\n%q", got, want)
 	}
+	// A double click opens a line that was not the selected one too: its
+	// first click selects the line.
+	time.Sleep(600 * time.Millisecond)
+	doubleClickWith(t, sim, "tttt0001   lead", tcell.ModNone)
+	waitFor(t, "a second call of rex", func() bool { return len(s.Calls()) == 2 })
 }
 
 // removedHost is teamHost with the calls of a path that the lists no longer

@@ -635,7 +635,7 @@ A view that would start with one line unfolds it, and then the only line below i
 So the view of an agent's task opens on the lines of its turn.
 The newest line is the last, and the view follows it while the last line is selected; another selection stays on its span.
 Enter and a double click on a line open the view of its span (see "The view of a span"), and `o` and `t` open its trace at that span.
-A double click selects its line when that line is not the selected one, and opens nothing.
+The second of two quick clicks on two lines selects its line and opens nothing.
 The keys and the bounds on a sender's text are those of "The view of a trace".
 When the screen has fewer than 24 rows, the upper part is one line with no border: the id, the label, the state with its exit status, the time, the memory and the processor time, in this order, so that a narrow pane cuts the last ones.
 A removal and a read that failed show on that line first after the id, and the line of status says them too.
@@ -686,7 +686,7 @@ Each call of `rex` runs off the screen, one at a time, and ends after 5 seconds.
 With no Rex, the view takes the whole screen in place of the tree, and Esc gives the tree back.
 A view that opens another view, as a view of a task opens a trace, does the same: in Rex a new pane, and with no Rex the whole screen, and Esc gives the view before back, as it was, however deep the views go.
 All views share this code: the rules of Rex above hold for each view that opens another.
-A double click on the tree selects its line when that line is not the selected one, and opens nothing.
+The second of two quick clicks on two lines of the tree selects its line and opens nothing.
 
 ## The view of a realm and of the root
 
