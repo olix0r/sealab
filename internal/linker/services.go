@@ -95,7 +95,7 @@ type nameEntry struct {
 	Name     string `json:"name" jsonschema:"A name that the realm holds, which a task in it calls by that name."`
 	Protocol string `json:"protocol,omitempty" jsonschema:"The protocol of the service that the name leads to, as GET / gives it: what the service states in its description, read now, such as anthropic.com/messages/v1. Absent when its description states none, when it cannot be read now, and for a name that leads to a server."`
 	To       string `json:"to,omitempty" jsonschema:"The caller's own name that this name leads to. Absent in an answer about the caller's realm, and for a name that leads to no service of the host, but for a name that leads to a name that the root binds."`
-	Source   string `json:"source,omitempty" jsonschema:"For a name that leads to no service of the host: where it leads, as \"daemon NAME\" for a name that the daemon NAME of the realm serves, REALM/.../NAME for an inward name of the realm, a path that starts at the realm, /REALM/.../NAME for a name that a realm above serves or takes inward, a path that starts at the root, or for a task at the task's realm, and \"nothing serves it now\" for a name of the realm that no live daemon of the realm serves; an inward name gives its target whether or not a daemon serves it now. For the host, a name that leads to a name that the root binds has to and that path, as /REALM/.../NAME. In an answer about the caller's realm, only an inward name has it. Absent for a name that leads to a service of the host, for a name that the caller's base holds from above, and in each entry of realms, as List and Show give them."`
+	Source   string `json:"source,omitempty" jsonschema:"For a name that leads to no service of the host: where it leads, as \"daemon NAME\" for a name that the daemon NAME of the realm serves, REALM/.../NAME for an inward name of the realm, a path that starts at the realm, /REALM/.../NAME for a name that a realm above serves or takes inward, a path that starts at the root, or for a task at the task's realm, and \"nothing serves it now\" for a name of the realm that no live daemon of the realm serves; an inward name gives its target whether or not a daemon serves it now. For the host, a name that leads to a name that the root binds has to and that path, as /REALM/.../NAME. In an answer about the caller's realm, only an inward name has it: its target, or \"nothing serves it now\" for one with the empty target that no live daemon of the realm serves. Absent for a name that leads to a service of the host, for a name that the caller's base holds from above, and in each entry of realms, as List and Show give them."`
 	Given    string `json:"given,omitempty" jsonschema:"What the maker of the realm gave as the source of the name, in a form that New and Bind take again. Only an entry of an answer about a realm directly below the caller's realm has it, and no entry of realms. Absent for a served name and for an inward name of the realm."`
 }
 
@@ -998,6 +998,9 @@ func (l *Linker) sourceIn(x, at, b *child, held string) string {
 	return "/" + end
 }
 
+// NothingServes is the source in Show of a name that nothing serves now.
+const NothingServes = "nothing serves it now"
+
 // sourceOf says where the name of the realm c leads when it leads to no
 // service of the host: the target of an inward name, the daemon of c that
 // serves it, or that nothing serves it. The caller holds l.mu.
@@ -1008,7 +1011,7 @@ func (l *Linker) sourceOf(c *child, name string) string {
 	if d := l.servingLocked(c, name); d != nil {
 		return "daemon " + d.part
 	}
-	return "nothing serves it now"
+	return NothingServes
 }
 
 // listRealms answers List of RealmService for caller. With usage, each realm
@@ -1125,19 +1128,25 @@ func (l *Linker) showOwn(ctx context.Context, caller *child, callerRealm *Realm,
 	case err != nil:
 		return realmOutput{}, err
 	}
+	out := realmOutput{Services: make([]nameEntry, len(names))}
 	l.mu.Lock()
-	own := l.rootRec.Own
+	// Of the names of the caller's realm, the inward names alone have a source.
+	// The root has no daemon, and no name of it has the empty target.
+	own, r := l.rootRec.Own, (*child)(nil)
 	if caller != nil {
 		own = nil
-		if r := caller.inRealm(); r != nil {
+		if r = caller.inRealm(); r != nil {
 			own = r.rec.Own
 		}
 	}
-	l.mu.Unlock()
-	out := realmOutput{Services: make([]nameEntry, len(names))}
 	for i, name := range names {
-		out.Services[i] = nameEntry{Name: name, Protocol: protocols[i], Source: own[name]}
+		to, inward := own[name]
+		if inward && to == "" && r != nil && l.servingLocked(r, name) == nil {
+			to = NothingServes
+		}
+		out.Services[i] = nameEntry{Name: name, Protocol: protocols[i], Source: to}
 	}
+	l.mu.Unlock()
 	out.Volumes, err = l.volumesOf(ctx, caller)
 	switch {
 	case err != nil && made:

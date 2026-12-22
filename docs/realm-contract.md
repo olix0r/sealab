@@ -212,7 +212,7 @@ An inward name gives its target whether or not a daemon serves it now.
 A realm below that holds the name from above has no `to`, and its source is an absolute path, `/REALM/.../NAME`: the realms from the root down to the realm that serves or takes the name, and then the name that this realm serves or the target of its inward name.
 For a task, `/` is the task's own realm, so the path names nothing above it.
 A path with no leading `/` starts at the realm that `Show` describes.
-In `Show` with no `realm`, only an inward name that leads to a realm below has a `source`.
+In `Show` with no `realm`, only an inward name has a `source`: its target, or `nothing serves it now` for one with the empty target that no live daemon of the realm serves.
 When the caller's base holds the name from above, the entry has no `source` and no `to`, and nothing above the base is named.
 An entry of `realms`, in `List` and in `Show`, has no `source`.
 `Show` reads the description of such a name from its server, as `GET /` does, and gives the `protocol` that the description states, when it is a reference.

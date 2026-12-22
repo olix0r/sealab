@@ -104,3 +104,39 @@ func TestAnAbsoluteSourceForATaskStartsAtItsRealm(t *testing.T) {
 		}
 	}
 }
+
+// Show with no realm gives an inward name with the empty target a source while
+// nothing serves it, so that a caller can tell it from a name of a realm above,
+// which has none.
+func TestShowOfTheCallersRealmSaysThatNothingServesAName(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":["`+RealmService+`"]}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a/b","bind":["`+RealmService+`"]}`)
+	k := newNamed(t, root, `{"name":"a/k"}`)
+	f.restart(t, map[string]map[string]any{
+		f.daemon: {"serve": []string{"inbox"}},
+		f.a:      {"own": map[string]string{"bot": "b/inbox", "idle": ""}},
+		f.b:      {"own": map[string]string{"inbox": ""}},
+		k:        {"services": map[string]string{"idle": "idle", RealmService: RealmService}},
+	})
+	entry := func(realm, name string) map[string]any {
+		task := socketCaller(socketOf(f.dir, spawnIn(t, rootCaller(f.l), `{"realm":"`+realm+`","image":"img"}`)))
+		return nameEntryOf(t, callOK(t, task, realmSvc+"/Show", `{}`), name)
+	}
+	check := func(realm, name string, source any) {
+		t.Helper()
+		if e := entry(realm, name); e["source"] != source || e["to"] != nil || e["given"] != nil {
+			t.Errorf("Show in %s gives %v for %s, want the source %v", realm, e, name, source)
+		}
+	}
+	check("a", "idle", "nothing serves it now")
+	check("a", "bot", "b/inbox")
+	check("a", serviceA, nil)
+	// The name of a realm above that nothing serves is lent: no source.
+	check("a/k", "idle", nil)
+	// A live daemon serves the name of the empty target.
+	check("a/b", "inbox", nil)
+	f.restart(t, map[string]map[string]any{f.daemon: {"stopped": true}})
+	check("a/b", "inbox", "nothing serves it now")
+}
