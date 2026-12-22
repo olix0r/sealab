@@ -57,7 +57,7 @@ const (
 )
 
 // ReadProtocol is what the read service speaks: the endpoints Thread, Profile,
-// Follows, Followers, AuthorFeed, Posts, Image, Search, Profiles, Changes, SigningKey and FollowRecords, with the bodies, answers and
+// Follows, Followers, AuthorFeed, Posts, Image, Search, Profiles, Changes, SigningKey, Caller and FollowRecords, with the bodies, answers and
 // errors that their descriptions state.
 const ReadProtocol = "sealab.olix0r.net/bluesky/read/v1"
 
@@ -279,6 +279,8 @@ type reader struct {
 	hosts     *http.Client
 	hostWaits hostWaits
 	repos     streamBounds
+	// callerLookups holds one value for each lookup of Caller in progress.
+	callerLookups chan struct{}
 }
 
 // New returns the read service.
@@ -297,6 +299,7 @@ func New(c Config) service.Service {
 	}
 	c.Network = c.Network.orBluesky()
 	r := &reader{
+		callerLookups:   make(chan struct{}, maxCallerLookups),
 		hosts:           c.hosts,
 		net:             c.Network,
 		log:             c.Log,
@@ -322,7 +325,7 @@ func New(c Config) service.Service {
 	imageFailures := " Errors: invalid_argument for a body that does not fit the input, or a did or a cid that does not have its form, and the service makes no call; not_found when the image host answers with status 404; unavailable for another status than 200 and 404, or while the service waits because " + c.Network.name + " asked it to, by the same rule as for the AppView and with a wait of its own for the image host, or when the image host refuses the connection or does not answer within 30 seconds, or when its body cannot be read in full; internal when an answer of status 200 has a Content-Type that is not an image type, or when the answer of this endpoint is above 1 MiB."
 	bounds := "The service bounds no rate of its own: the endpoints are"
 	if c.Network.full {
-		bounds = "Changes is one connection to Jetstream. SigningKey is one call to the directory of accounts. FollowRecords is one call for the DID document of an account and one to the account's own server. The service bounds no rate of its own, and it bounds the calls at once of Changes and of FollowRecords only: the other endpoints are"
+		bounds = "Changes is one connection to Jetstream. SigningKey is one call to the directory of accounts, and so is Caller for a token that passes each check but the signature. FollowRecords is one call for the DID document of an account and one to the account's own server. The service bounds no rate of its own, and it bounds the calls at once of Changes, of FollowRecords and of the lookups of Caller only: the other endpoints are"
 	}
 	svc := service.Service{
 		Name:        c.Name,
@@ -480,7 +483,7 @@ func New(c Config) service.Service {
 			Name:        "Changes",
 			Description: changesDescription,
 			Call:        service.Stream(http.HandlerFunc(r.changes)),
-		}, r.signingKeyEndpoint(), r.followRecordsEndpoint())
+		}, r.signingKeyEndpoint(), r.callerEndpoint(), r.followRecordsEndpoint())
 	}
 	return svc
 }

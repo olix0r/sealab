@@ -16,7 +16,7 @@ When a daemon serves the service, its realm must hold `sealab.telemetry.facts` f
 A call states it when the server answers the request that decides the call.
 A sign-in that succeeds states no status, so the first call of `Account` states no fact.
 `error.type` names the cause of an `unavailable`, or of an `unknown` of `Like`, `Reply`, `Post`, `Follow` or `Unfollow`, and it has one of three words.
-`bound` means that the bound of an act in an hour refuses the call, or that the bound of calls of `Changes` or of `FollowRecords` at once does.
+`bound` means that the bound of an act in an hour refuses the call, or that the bound of calls of `Changes` or of `FollowRecords`, or of lookups of `Caller`, at once does.
 `sign-in` means that the session has no sign-in: the key file cannot serve, the server refuses the sign-in or answers it without a member, or the session waits after a sign-in that failed.
 `upstream` means that the server does not answer, or answers with a status that the call cannot use, or that the service waits because Bluesky asked it to.
 A call that the service refuses before it makes a request, for an input that does not fit, states no fact.
@@ -45,9 +45,10 @@ Its description states the protocol `sealab.olix0r.net/bluesky/read/v1`, the con
 `Thread`, `Profile`, `Follows`, `AuthorFeed`, `Feed`, `Posts`, `Search` and `Profiles` each make one `GET` of `ORIGIN/xrpc/QUERY` at the AppView, one query of the lexicon that atproto's lexicons define.
 The body's members are the query's parameters, and the answer is the query's output, with the same members and values: the service removes the white space between tokens.
 `Image` makes one `GET` at the image host, and `SigningKey` one at the directory of accounts.
+`Caller` makes one at the directory for a token that passes each check but the signature ("The endpoint `Caller`").
 `FollowRecords` makes one for the DID document and one at the account's own server ("The endpoint `FollowRecords`").
 The service uses no proxy from the environment and follows no redirect, and a call to the AppView or to the image host ends after 30 seconds, and one to the directory after 10.
-The service bounds no rate of its own, and it bounds the calls at once of `Changes` and of `FollowRecords` only (below).
+The service bounds no rate of its own, and it bounds the calls at once of `Changes`, of `FollowRecords` and of the lookups of `Caller` only (below).
 The service puts no bound of its own on the calls of the other endpoints at once.
 The Linker bounds the open calls of one task's socket to 256, for all its services together (`realm-contract.md`, "The socket"), and the wait that Bluesky asks for (below) stops each call while it lasts.
 A program that reads the feeds of many accounts sets its own pace.
@@ -156,6 +157,67 @@ The errors are these, and none holds text of the directory:
 
 That the directory answers a `GET` of `/DID` with a document of this form is a belief that nobody checked against the service's own call to the real directory.
 The function `signingKeyOf` in `signingkey.go` holds it.
+
+## The endpoint `Caller`
+
+`Caller` says which account signed a token: the inter-service JWT of atproto, which the server of an account signs with the key of that account.
+A program that serves an XRPC method of its own calls it with the token of each request.
+The body is `{"token": JWT, "aud": DID, "lxm": NSID}`, and the answer is `{"did": DID}`, the account that signed.
+The answer holds nothing else of the token.
+`token` is the JWT alone, without the word `Bearer`.
+`aud` is the DID of the service of the program, a `did:plc` or a `did:web` of the form that `Image` takes, with no fragment.
+`lxm` is the NSID of the method that the program serves.
+The program takes `aud` from its configuration and `lxm` from its route, and never from the token.
+
+The endpoint gives a realm nothing that it could not learn with `SigningKey` and a library that checks the two curves.
+The key is public, and the check needs no secret.
+
+The checks are those of an appeal (`docs/reference/label.md`, "The checks", points 2 and 6), made by the same functions, in the package `internal/servicetoken`:
+
+| The check | Its name when it fails |
+| --- | --- |
+| The token is three parts in base64url, and its header and its claims are JSON objects. | `BadJwt` |
+| `alg` is `ES256K` or `ES256`. | `BadJwt` |
+| `typ` is not `at+jwt`, `refresh+jwt` or `dpop+jwt`. | `BadJwtType` |
+| `iss` is a `did:plc` with no fragment: a `did:web` is refused. | `BadJwtIss` |
+| `aud` is the `aud` of the body, alone or with a fragment. | `BadJwtAudience` |
+| `lxm` is the `lxm` of the body. | `BadJwtLexiconMethod` |
+| `exp` is a number that is not more than an hour ahead. | `BadJwt` |
+| `exp` is not past. | `JwtExpired` |
+| The signature is that of the key that `SigningKey` gives for `iss`, on the curve of `alg`. A high S is valid. | `BadJwtSignature` |
+
+The PDS of Bluesky sends the bare DID as `aud`, though the specification of atproto asks for a fragment, so both forms pass.
+That the PDS does so is a belief from its source (`pipethrough.ts`, `tokenAud`), which nobody checked against a token of a real PDS.
+
+The errors are these, and none holds text of the token or of the directory:
+
+- `invalid_argument` with a message `NAME: TEXT`: the token fails a check, and `NAME` is its name from the table.
+  An account that the directory does not find, or whose document has no key on one of the two curves, is `BadJwtSignature`.
+  The program answers its own caller with 401 and `NAME`.
+- `invalid_argument` with a message that starts with no name of a check: the body does not fit the input, or `aud` or `lxm` has another form.
+  This is a fault of the program, and the service makes no call to the directory.
+- `unavailable`: the directory gives a status other than 200 and 404, a redirect, or no answer in full within 10 seconds, or it asked for a wait, or 4 lookups are in progress.
+  The token may be good, so the program answers that it cannot check it now.
+- `internal`: the directory answers 200 with more than 64 KiB, or with no document of the account.
+
+A token that passes each check but the signature makes one `GET` at the directory, and a token that fails an earlier check makes none.
+A stranger can write such a token for any `did:plc`, with no valid signature.
+The service makes at most 4 of these lookups at once, for all realms together.
+A call beyond that is `unavailable` at once, with no request, and states `error.type` as `bound`.
+A call of `SigningKey` takes none of the 4 places.
+The service bounds no rate of `Caller` over time, so the program bounds these:
+
+- The calls that it makes for strangers in a time.
+  Each can cost a request, and a directory that gets too many asks for a wait.
+  The wait holds `Caller` and `SigningKey` for every realm, for at most 15 minutes ("The wait that Bluesky asks for"), and so the appeals of a labeler that uses this service.
+- The calls that it has open at once.
+  One program can take all 4 places, and then each other call that needs one is `unavailable`.
+
+The service remembers no token and keeps no key.
+Whoever holds a token can send it again until its `exp`, which is at most an hour ahead.
+A program that minds keeps the `jti` of each token that `Caller` accepts, until its `exp`, and refuses a second use.
+It reads the two from the claims of the token, after `Caller` accepts it.
+It keeps the `jti` and not the text of the token: a high S is valid, so one token has two signatures, and two texts.
 
 ## The endpoint `FollowRecords`
 
@@ -620,14 +682,14 @@ The type `Network` in `network.go` holds what differs.
 | Default AppView | `https://public.api.bsky.app` | `https://api.delve.town` |
 | Default image host | `https://cdn.bsky.app` | `https://api.delve.town` |
 | Rendition of `Image` | `feed_thumbnail` | `feed_fullsize` |
-| `Changes`, `SigningKey`, `FollowRecords`, `Labeler`, `StarterPack` | yes | no |
+| `Changes`, `SigningKey`, `Caller`, `FollowRecords`, `Labeler`, `StarterPack` | yes | no |
 | `Follow`, `Unfollow` | `app.bsky.graph.follow` | `town.delve.graph.follow` |
 
 `Like`, `Reply` and `Posts` refuse a post of the other network as `invalid_argument`, and the service sends nothing.
 `Thread` checks no form of its `uri`, and `Feed` none of its `feed`: each sends a uri of the other network to the AppView, whose status 400 is `not_found`.
 On Delvetown's image host `feed_fullsize` is the smaller rendition: its longer side has 1000 pixels, and `feed_thumbnail` has 2000.
 As JPEG, many of its `feed_thumbnail` images are above the bound of an answer.
-The service has no `Changes`, no `SigningKey`, no `FollowRecords`, no `Labeler` and no `StarterPack` for Delvetown, and it refuses `--insecure-stream-upstream`, `--insecure-directory-upstream`, `--max-labeler-per-hour` and `--max-starter-pack-records-per-hour` with `--network delve`.
+The service has no `Changes`, no `SigningKey`, no `Caller`, no `FollowRecords`, no `Labeler` and no `StarterPack` for Delvetown, and it refuses `--insecure-stream-upstream`, `--insecure-directory-upstream`, `--max-labeler-per-hour` and `--max-starter-pack-records-per-hour` with `--network delve`.
 
 An account of Delvetown may be on Delvetown's own server or on another, such as Bluesky's.
 `--pds` names that server, and the service sends the account's app password there.

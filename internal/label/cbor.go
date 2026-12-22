@@ -12,6 +12,8 @@ import (
 
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
+
+	"sealab/internal/servicetoken"
 )
 
 // Label is one label as Bluesky has it: the members of com.atproto.label.defs
@@ -136,7 +138,7 @@ func errorFrame(name, message string) []byte {
 }
 
 // base58 is the alphabet of base58btc.
-const base58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+const base58 = servicetoken.Base58
 
 // publicKeyMultibase gives the key as an #atproto_label entry of a DID
 // document has it: multibase base58btc, "z", over the multicodec of a

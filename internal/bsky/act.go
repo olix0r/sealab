@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"sealab/internal/service"
+	"sealab/internal/servicetoken"
 )
 
 // tidForm is the form of a record key that a call may name, without anchors.
@@ -30,7 +31,7 @@ var keyForm = regexp.MustCompile(`^` + tidForm + `$`)
 // didForm is the form of a DID that a call may name, without anchors. This is
 // a belief that nobody checked against a real server, as for postForm. A
 // did:web with a port does not match.
-const didForm = `did:(plc:[a-z2-7]{24}|web:[a-z0-9.-]{1,253})`
+const didForm = `did:(` + servicetoken.PLC + `|web:[a-z0-9.-]{1,253})`
 
 // maxText is the most bytes of the text of a reply. The service counts no
 // graphemes, so this bound is above the server's own bound of 300 graphemes

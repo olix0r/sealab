@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"sealab/internal/service"
+	"sealab/internal/servicetoken"
 )
 
 // The two paths of an appeal. They are on the public socket when the service
@@ -99,7 +100,7 @@ func (l *Labeler) takeAppeal(w http.ResponseWriter, r *http.Request) (any, *refu
 	} else if err != nil {
 		return nil, &refusal{http.StatusBadRequest, "InvalidRequest", "the body did not arrive in full and in time"}
 	}
-	body := objectOf(raw)
+	body := servicetoken.Object(raw)
 	if body == nil {
 		return nil, &refusal{http.StatusBadRequest, "InvalidRequest", "the body must be one JSON object"}
 	}
@@ -113,28 +114,28 @@ func (l *Labeler) takeAppeal(w http.ResponseWriter, r *http.Request) (any, *refu
 	if r.URL.Path == reportPath && !contains(appealReasons, reasonType) {
 		return nil, &refusal{http.StatusBadRequest, "InvalidRequest", "this labeler takes no report but an appeal: the reasonType must be reasonAppeal"}
 	}
-	if no := selfAppeal(body["subject"], tok.iss); no != nil {
+	if no := selfAppeal(body["subject"], tok.Issuer); no != nil {
 		return nil, no
 	}
 
 	failed := &refusal{http.StatusInternalServerError, "InternalServerError", "the service cannot read or write its log"}
 	// The check of a label comes before the lookup, so a stranger cannot make
 	// the service ask for the key of any DID.
-	if ok, err := l.store.appealable(r.Context(), tok.iss); err != nil {
+	if ok, err := l.store.appealable(r.Context(), tok.Issuer); err != nil {
 		return nil, failed
 	} else if !ok {
 		return nil, &refusal{http.StatusForbidden, "NotAppealable", "the account has no label of this labeler"}
 	}
 
-	key, no := l.lookup(r.Context(), tok.iss)
+	key, no := l.lookup(r.Context(), tok.Issuer)
 	if no != nil {
 		return nil, no
 	}
-	if !key.verify(tok.alg, tok.signed, tok.sig) {
-		return nil, badToken("BadJwtSignature", "the signature of the token is not one of the account's signing key")
+	if bad := tok.Verify(key); bad != nil {
+		return nil, badToken(bad.Name, bad.Message)
 	}
 
-	es, err := l.store.excludeAll(r.Context(), tok.iss, l.c.Values)
+	es, err := l.store.excludeAll(r.Context(), tok.Issuer, l.c.Values)
 	if err != nil {
 		return nil, failed
 	}
@@ -145,10 +146,10 @@ func (l *Labeler) takeAppeal(w http.ResponseWriter, r *http.Request) (any, *refu
 	}
 	at := l.c.Now().UTC().Format(ctsLayout)
 	if r.URL.Path == reportPath {
-		return reportAnswer{last, reasonType, accountRef{repoRef, tok.iss}, tok.iss, at}, nil
+		return reportAnswer{last, reasonType, accountRef{repoRef, tok.Issuer}, tok.Issuer, at}, nil
 	}
 	return appealAnswer{
-		Src: l.c.DID, Subject: accountRef{repoRef, tok.iss},
+		Src: l.c.DID, Subject: accountRef{repoRef, tok.Issuer},
 		Enforcement: enforcement{"none", []string{}},
 		Appeal:      appealState{"resolved", "approved", "labelRemoved", at, at},
 		IsRead:      true, CreatedAt: at, UpdatedAt: at,
@@ -171,44 +172,44 @@ func selfAppeal(subject any, iss string) *refusal {
 // It keeps none: a key that the account changed or took back must not count.
 // The answer comes from another program, so the labeler checks its form, and
 // an account that the service does not find is one with no key.
-func (l *Labeler) lookup(ctx context.Context, did string) (signingKey, *refusal) {
+func (l *Labeler) lookup(ctx context.Context, did string) (servicetoken.Key, *refusal) {
 	select {
 	case l.lookups <- struct{}{}:
 		defer func() { <-l.lookups }()
 	default:
-		return signingKey{}, &refusal{http.StatusServiceUnavailable, "ServiceUnavailable", "the service checks as many appeals as it takes at once: try again later"}
+		return servicetoken.Key{}, &refusal{http.StatusServiceUnavailable, "ServiceUnavailable", "the service checks as many appeals as it takes at once: try again later"}
 	}
 	body, err := json.Marshal(map[string]string{"did": did})
 	if err != nil {
-		return signingKey{}, noAnswer
+		return servicetoken.Key{}, noAnswer
 	}
 	// The host of the address is no address: each connection is to the socket.
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://sealab/"+l.c.KeyService+"/SigningKey", bytes.NewReader(body))
 	if err != nil {
-		return signingKey{}, noAnswer
+		return servicetoken.Key{}, noAnswer
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(service.ScopeHeader, service.RootPath().String())
 	resp, err := l.keys.Do(req)
 	if err != nil {
-		return signingKey{}, noAnswer
+		return servicetoken.Key{}, noAnswer
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxKeyAnswer+1))
 	if err != nil || len(raw) > maxKeyAnswer {
-		return signingKey{}, noAnswer
+		return servicetoken.Key{}, noAnswer
 	}
-	answer := objectOf(raw)
+	answer := servicetoken.Object(raw)
 	noKey := badToken("BadJwtSignature", "the account has no signing key that this labeler reads")
 	switch resp.StatusCode {
 	case http.StatusOK:
 		text, ok := answer["key"].(string)
 		if !ok {
-			return signingKey{}, noAnswer
+			return servicetoken.Key{}, noAnswer
 		}
-		key, err := parseMultikey(text)
+		key, err := servicetoken.ParseKey(text)
 		if err != nil {
-			return signingKey{}, noKey
+			return servicetoken.Key{}, noKey
 		}
 		return key, nil
 	case http.StatusNotFound:
@@ -216,10 +217,10 @@ func (l *Labeler) lookup(ctx context.Context, did string) (signingKey, *refusal)
 		// realm lacks, and of a service for an endpoint that it lacks. Neither
 		// says a thing of the account.
 		if code, _ := answer["code"].(string); code == service.NotFound && answer["message"] != "not found" {
-			return signingKey{}, noKey
+			return servicetoken.Key{}, noKey
 		}
 	}
-	return signingKey{}, noAnswer
+	return servicetoken.Key{}, noAnswer
 }
 
 // noAnswer is the refusal when the service of the keys cannot say which key an
