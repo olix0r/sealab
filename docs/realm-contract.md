@@ -1044,7 +1044,7 @@ When it forwards:
 - It keeps the method, the path, the query, the body and the end-to-end headers. It sets the `Host` header to a fixed value.
 - It replaces the service part of the path with the service name of the service of the host that the realm's service name reaches, and keeps the endpoint part. A realm that holds `team.anthropic` as `anthropic` calls `/anthropic/Messages`, and the service receives `/team.anthropic/Messages`. A service therefore sees its own service name in every path, whatever service name the realm holds it under.
 - It relays a request body as it arrives, and it never holds a whole body. It sets no limit on the size of a body.
-- It frames each hop anew. It removes the hop-by-hop headers, and every header that `Connection` names, in both directions, before it sets `Sealab-Realm` and `traceparent`. The Linker passes no trailer to either side, and it reads the trailer `Sealab-Facts` of the service's answer for its span: always for a service of the host, and for a server only as "A realm's services" says.
+- It frames each hop anew. It removes the hop-by-hop headers, and every header that `Connection` names, in both directions, before it sets `Sealab-Realm` and `traceparent`. The Linker passes no trailer to either side, and it reads the trailer `Sealab-Facts` of the service's answer for its span: always for a service of the host, and for a server only as "A call into a served name" says.
 - It removes every header `Sealab-Speaker` of the client's request, and sets none.
   The Linker alone states that header, on its own exports to the telemetry service.
 - When the host has the service `sealab.telemetry.write`, it sends that service a span of the call after the call ends, in the caller's path: the service and the endpoint, the status, the bytes each way, the times, and the ids of the trace.
@@ -1210,7 +1210,7 @@ These rules bind every service, whatever its format.
   The trailer needs an answer with no `Content-Length`: an answer that has one loses its facts.
   A fact names no person and holds no content of the call or of the answer: the telemetry service keeps it, and gives it to the caller's realm and to a realm above it.
   The Linker checks the form of a fact, and not what it says.
-  The facts of a server count only when the realm of its daemon holds `sealab.telemetry.facts` ("A realm's services").
+  The facts of a server count only when the realm of its daemon holds `sealab.telemetry.facts` ("A call into a served name").
 
 ## The convention of sealab's own services
 

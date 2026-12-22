@@ -316,7 +316,7 @@ mkdir -p -m 0700 ~/.local/state/sealab/services/bsky.label
 bin/sealab realm bind --image label=localhost/sealab-svc-label:dev
 bin/sealab volume new bsky.label.key --dir ~/.config/sealab/secrets/bsky.label
 bin/sealab volume new bsky.label.state --dir ~/.local/state/sealab/services/bsky.label
-bin/sealab realm new label --image svc=label --bind bsky.read \
+bin/sealab realm new label --image svc=label --bind bsky.read --bind sealab.telemetry.facts \
   --volume bsky.label.key:key:ro --volume bsky.label.state:state
 bin/sealab daemon new label --realm label --serve bsky.label svc -- --name bsky.label \
   --key /vol/key/key --state /vol/state --did did:plc:IDENTIFIER --value spam --appeals bsky.read

@@ -191,7 +191,7 @@ A realm needs no name for this: each call of a task passes the Linker.
   Its attributes are `sealab.service`, `sealab.host_service`, `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up`, `sealab.bytes_down` and `sealab.trace_by`; a span of a call into a server has no `sealab.host_service`, but for a name that the root binds, where it is the root's name.
   It has each fact of the service's trailer `Sealab-Facts`, after those, under the fact's own key: a whole number as an integer, and any other value as a string.
   A service of the host states facts always.
-  A server states them only when the realm of the daemon that serves the call holds `sealab.telemetry.facts`: else the Linker does not read its trailer, and the span has no fact and no `sealab.facts_dropped` (`docs/realm-contract.md`, "A realm's services").
+  A server states them only when the realm of the daemon that serves the call holds `sealab.telemetry.facts`: else the Linker does not read its trailer, and the span has no fact and no `sealab.facts_dropped` (`docs/realm-contract.md`, "A call into a served name").
   The operator lends the name with `sealab realm bind REALM --bind sealab.telemetry.facts`, first to each realm above and then to the realm of the daemon.
   A list that breaks a rule is dropped whole, and the span has `sealab.facts_dropped`, true.
   `docs/notes/observability.md`, "What the Linker carries", gives the form.
