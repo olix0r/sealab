@@ -412,7 +412,7 @@ func until(left time.Duration) string {
 	return strconv.Itoa(int(left/(24*time.Hour))) + "d"
 }
 
-// detail says in words what the cell and the mark do not: the state in full,
+// detail says in words what the cells do not: the state in full,
 // the time of the next start, the schedule, and the state and the exit status
 // of the last run.
 func (d daemon) detail(at time.Time) string {

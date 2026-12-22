@@ -178,7 +178,7 @@ A realm that holds a network and `sealab.task` can run any image that it holds o
 The start of a task with a network waits until the host has a default route, and the task is `starting` until then.
 
 `sealab realm show` prints the realm's networks in a table with the columns `NETWORK` and `SOURCE`, and its table of tasks then has the column `NETWORK`.
-`task show`, `daemon show` and `daemon list` print the word of a task's network, and `sealab top` marks what has a network with `⇄`.
+`task show`, `daemon show` and `daemon list` print the word of a task's network, and `sealab top` has them in the column `NET`.
 
 ## A realm's devices
 
@@ -201,7 +201,7 @@ What the task writes there is on the host's disk, no limit of the realm counts i
 No limit bounds the memory of a GPU: two tasks on one GPU can take it all from each other.
 `docs/realm-contract.md`, "A realm's devices", gives the rules.
 
-`realm show`, `task show`, `daemon show` and `daemon list` print the devices as they print the networks, under `DEVICES` for a task, and `sealab top` marks what has a device with `▣`.
+`realm show`, `task show`, `daemon show` and `daemon list` print the devices as they print the networks, under `DEVICES` for a task, and the key `i` of `sealab top` names those of a line.
 
 ## A realm's environment
 

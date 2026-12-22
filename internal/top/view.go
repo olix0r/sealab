@@ -398,7 +398,7 @@ func (v *view) fillTree() {
 		if n := v.hiddenBy[l.key]; n > 0 {
 			more = " +" + strconv.Itoa(n)
 		}
-		cells := []string{id, cell(name, maxTreeName-len(more)) + more, cell(stateOf(l), maxTreeState), "-", "-", "-", "-", "-", "-", "-"}
+		cells := []string{id, cell(name, maxTreeName-len(more)) + more, cell(dash(cmp.Or(l.stateText, l.state)), maxTreeState), l.kindOf(), cell(l.networkOf(), maxNetwork), "-", "-", "-", "-", "-", "-", "-"}
 		if l.use.hasCPU {
 			cells[colCPU] = fmt.Sprintf("%.0f%%", l.use.cpu*100)
 		}
@@ -750,17 +750,21 @@ func (v *view) fact() (string, bool) {
 const (
 	maxTreeName = 48
 	maxModel    = 24
-	// maxTreeState holds a daemon's state and its marks, as "never ◷⇄▣" and "100d ↻".
-	maxTreeState = 9
-	maxTitle     = 32
+	// maxTreeState holds the first letters of a state and the time to a
+	// daemon's next start, as "never" and "100d".
+	maxTreeState = 6
+	// maxNetwork is the most cells of the words of a line's networks.
+	maxNetwork = 12
+	maxTitle   = 32
 )
 
 // treeHead names the tree's columns, and treeStays is the order in which
 // they stay on a narrow pane: the name, the state, the memory, the processor
-// and the time, then the calls, the tokens out and in, the model, and the id.
+// and the time, then the kind, the network, the calls, the tokens out and in,
+// the model, and the id.
 var (
-	treeHead  = [10]string{"ID", "NAME", "STATE", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL"}
-	treeStays = []int{colName, colState, colMem, colCPU, colTime, colCalls, colOut, colIn, colModel, colID}
+	treeHead  = [12]string{"ID", "NAME", "STATE", "KIND", "NET", "CPU", "TIME", "MEM", "CALLS", "IN", "OUT", "MODEL"}
+	treeStays = []int{colName, colState, colMem, colCPU, colTime, colKind, colNet, colCalls, colOut, colIn, colModel, colID}
 )
 
 // The columns of the tree, in the order that they show.
@@ -768,6 +772,8 @@ const (
 	colID = iota
 	colName
 	colState
+	colKind
+	colNet
 	colCPU
 	colTime
 	colMem
@@ -934,12 +940,25 @@ func dash(s string) string {
 	return s
 }
 
-// stateOf is the text of the cell of the state of l: the mark after the
-// state, so that the words of the states line up in the column.
-func stateOf(l line) string {
-	s := dash(cmp.Or(l.stateText, l.state))
-	if l.mark != "" {
-		return s + " " + l.mark
+// kindOf is the text of the column KIND: what runs on the line, and "-" for a
+// line that stands for more than one thing, as a realm.
+func (l line) kindOf() string {
+	switch {
+	case l.kind == daemonLine && l.cron:
+		return "cron"
+	case l.kind == daemonLine:
+		return "daemon"
+	case l.kind == taskLine:
+		return "task"
 	}
-	return s
+	return "-"
+}
+
+// networkOf is the text of the column NET. It is empty only for the line of the
+// task that the view runs in, whose network the lists do not say.
+func (l line) networkOf() string {
+	if l.key == "self" {
+		return ""
+	}
+	return dash(l.network)
 }

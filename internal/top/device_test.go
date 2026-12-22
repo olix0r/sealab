@@ -15,23 +15,6 @@ func deviceHost() *host {
 	return h
 }
 
-// The mark of a device stands after the state, and after the marks of a daemon
-// and of a network. The cell of the state holds all three.
-func TestTheTreeMarksWhatHasADevice(t *testing.T) {
-	sim, _ := topScreen(t, serveHost(t, deviceHost()), 140)
-	wait(t, sim, "tttt0002   off", "run ▣")
-	wait(t, sim, "dddd0001   bot", "stop ↻⇄▣")
-	wait(t, sim, "rrrr0001 team", "- ⇄▣")
-	for _, l := range text(sim) {
-		if (strings.Contains(l, "tttt0001   on") || strings.Contains(l, "rrrr0002 calm")) && strings.Contains(l, "▣") {
-			t.Errorf("a line with no device has the mark: %q", l)
-		}
-	}
-	if got := cell(stateOf(line{mark: "◷⇄▣", stateText: "never"}), maxTreeState); got != "never ◷⇄▣" {
-		t.Errorf("the cell is %q", got)
-	}
-}
-
 // The key i names the devices after the network.
 func TestTheDetailNamesTheDevices(t *testing.T) {
 	for line, want := range map[string]string{

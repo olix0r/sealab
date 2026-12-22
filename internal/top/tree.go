@@ -116,8 +116,7 @@ type line struct {
 	// that failed.
 	failed bool
 	// stateText is the text of the cell of the state of a task or a daemon:
-	// at most 6 cells, after which stand the marks. It is empty
-	// for a line of another kind.
+	// at most 6 cells. It is empty for a line of another kind.
 	stateText string
 	// opens is the line of the task that the keys of a daemon's line open,
 	// or nil when the daemon has no task in the list.
@@ -125,10 +124,12 @@ type line struct {
 	// task is the id of the running task of a daemon's line, whose use the
 	// line shows, or empty: the task has no line of its own.
 	task string
-	// mark is what stands after the state: the cell of a daemon's line, the
-	// cell of a line that has a network, and the cell of one that has a device.
-	// It is empty for any other line.
-	mark string
+	// cron says that a daemon's line is of a daemon with a schedule.
+	cron bool
+	// network is the cell of the network: the word of a task's or a daemon's
+	// network, or the words of the networks that a realm holds. It is empty for
+	// a line with none.
+	network string
 	// detail is the line that the key i shows for the line, in words.
 	detail string
 	// path is the path of the line's spans, or empty when the
@@ -360,7 +361,7 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 		})
 		for _, l := range tasks {
 			if l.daemon {
-				d := line{kind: daemonLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: l.of.cell(s.at), detail: l.of.detail(s.at) + usesText(l), mark: markOf(l.of) + usesMark(l.network != "", len(l.devices) > 0), failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)}
+				d := line{kind: daemonLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: l.of.cell(s.at), detail: l.of.detail(s.at) + usesText(l), cron: l.of.Cron != "", network: l.network, failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)}
 				below := l.below
 				if run := liveTask(l); merge && run != nil {
 					// The running task shares the daemon's line: its use
@@ -384,14 +385,14 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 				walkTasks(below, depth+1)
 				continue
 			}
-			out = append(out, line{kind: taskLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: stateCell(l.state), detail: l.state + usesText(l), mark: usesMark(l.network != "", len(l.devices) > 0), path: l.path, trace: l.trace, key: "task " + l.id, sums: l.sums, use: useLeaf(l)})
+			out = append(out, line{kind: taskLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: stateCell(l.state), detail: l.state + usesText(l), network: l.network, path: l.path, trace: l.trace, key: "task " + l.id, sums: l.sums, use: useLeaf(l)})
 			walkTasks(l.below, depth+1)
 		}
 	}
 	var walk func(n *node, depth int)
 	walk = func(n *node, depth int) {
 		for _, b := range n.below {
-			out = append(out, line{kind: realmLine, depth: depth, name: b.name, id: b.id, mark: usesMark(len(b.networks) > 0, len(b.devices) > 0), detail: heldText(b), path: b.path, key: b.key, sums: b.sums, use: b.use})
+			out = append(out, line{kind: realmLine, depth: depth, name: b.name, id: b.id, network: strings.Join(b.networks, ","), detail: heldText(b), path: b.path, key: b.key, sums: b.sums, use: b.use})
 			walk(b, depth+1)
 		}
 		walkTasks(n.tasks, depth)
@@ -442,28 +443,6 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 		totalLine.path, totalLine.noPath = "", noPathInTask
 	}
 	return append(out, totalLine)
-}
-
-// markOf is the mark of a daemon's line, of one cell: a daemon with a schedule
-// has another mark than one without.
-func markOf(d daemon) string {
-	if d.Cron != "" {
-		return "◷"
-	}
-	return "↻"
-}
-
-// usesMark is the marks of a line with a network or with a device, each of one
-// cell.
-func usesMark(network, device bool) string {
-	mark := ""
-	if network {
-		mark = "⇄"
-	}
-	if device {
-		mark += "▣"
-	}
-	return mark
 }
 
 // usesText is the part of the detail of a task or a daemon that names its

@@ -22,7 +22,7 @@ func TestTheTreeShowsTheIdAndTheNameInTheirOwnColumns(t *testing.T) {
 		{`^\S*\s*rrrr0002   sub\s`, "a realm below a realm"},
 		{`^\S*\s*tttt0001   lead\s+run`, "a task with a label"},
 		{`^\S*\s*tttt0002\s+run`, "a task with no label"},
-		{`^\S*\s*dddd0001   bot\s+stop ↻`, "a daemon"},
+		{`^\S*\s*dddd0001   bot\s+stop\s+daemon`, "a daemon"},
 		{`^\S*\s*TOTAL\s`, "TOTAL"},
 	} {
 		re := regexp.MustCompile(c.re)
@@ -49,12 +49,14 @@ func TestTheFilterFindsALineByItsIdItsNameOrItsLabel(t *testing.T) {
 		{ID: "dddd0001", Realm: "team", Label: "bot", State: "stopped", daemon: true},
 		{ID: "tttt0001", Realm: "team", Label: "lead", State: "running"},
 		{ID: "tttt0002", Realm: "idle", State: "running"},
+		{ID: "dddd0002", Realm: "idle", State: "waiting", daemon: true, of: daemon{Cron: "0 3 1 * *"}},
 	}}
 	for text, want := range map[string]string{
 		"rrrr0002": "idle TOTAL",
 		"tttt0001": "team tttt0001 TOTAL",
 		"lead":     "team tttt0001 TOTAL",
-		"daemon":   "team dddd0001 TOTAL",
+		"daemon":   "idle dddd0002 team dddd0001 TOTAL",
+		"cron":     "idle dddd0002 TOTAL",
 	} {
 		if got := names(filtered(s.lines(nil), text)); got != want {
 			t.Errorf("the filter %q keeps %q, want %q", text, got, want)

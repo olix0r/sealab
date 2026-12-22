@@ -94,11 +94,11 @@ func TestTheKeysOfARunningDaemonOpenItsTask(t *testing.T) {
 	h := teamHost()
 	h.tasks = `{"tasks":[
 	 {"id":"tttt0001","realm":"team","below":"dddd0001","state":"running","started_at":"2026-12-14T10:00:00Z","trace_id":"` + strings.Repeat("a", 32) + `"}],
-	 "daemons":[{"id":"dddd0001","name":"bot","realm":"team","state":"running","task":"tttt0001"}]}`
+	 "daemons":[{"id":"dddd0001","name":"bot","realm":"team","state":"running","task":"tttt0001","network":"inet"}]}`
 	s := rextest.New(t, "")
 	socket := serveHost(t, h)
 	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
-	wait(t, sim, "dddd0001   bot", "run ↻")
+	wantCells(t, sim, "dddd0001   bot", "run", "daemon", "inet")
 	for _, l := range text(sim) {
 		if strings.Contains(l, "tttt0001") && !strings.Contains(l, "dddd0001") {
 			t.Fatalf("the task has a line of its own: %q", l)

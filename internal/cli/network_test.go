@@ -101,7 +101,7 @@ func TestTheHelpsAndTheGuideSayWhatANetworkIs(t *testing.T) {
 		{"task show", taskShowHelp, "realm, image, network, "},
 		{"daemon new", daemonNewHelp, "  --network WORD "},
 		{"daemon list", daemonListHelp, "NETWORK is the\nword of its tasks' network"},
-		{"top", topViewHelp, "⇄"},
+		{"top", topViewHelp, "NET is the word of the network"},
 		{"the guide", core, "A task has no network unless it names one"},
 		{"the guide", core, "volumes, images, networks, "},
 		{"the task topic", task, "`--network WORD` gives a task one network of its realm"},

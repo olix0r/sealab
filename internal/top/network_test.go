@@ -1,8 +1,11 @@
 package top
 
 import (
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/gdamore/tcell/v2"
 )
 
 // netHost is a host with a realm that holds a network, and in it a task and a
@@ -15,25 +18,43 @@ func netHost() *host {
 	return h
 }
 
-// The mark of a network stands after the state of each line that has one, and
-// after a daemon's own mark, and on no other line.
-func TestTheTreeMarksWhatHasANetwork(t *testing.T) {
+// The column NET holds the word of the network of a task and of a daemon, the
+// words of the networks that a realm holds, and "-" for a line with none.
+func TestTheTreeNamesTheNetworkOfALine(t *testing.T) {
 	sim, _ := topScreen(t, serveHost(t, netHost()), 140)
-	wait(t, sim, "tttt0001   on", "run ⇄")
-	wait(t, sim, "dddd0001   bot", "stop ↻⇄")
-	wait(t, sim, "rrrr0001 team", "- ⇄")
-	for _, name := range []string{"tttt0002   off", "rrrr0002 calm"} {
-		wait(t, sim, name)
+	for name, want := range map[string][]string{
+		"tttt0001   on":  {"run", "task", "inet"},
+		"tttt0002   off": {"run", "task", "-"},
+		"dddd0001   bot": {"stop", "daemon", "inet"},
+		"rrrr0001 team":  {"-", "-", "db,inet"},
+		"rrrr0002 calm":  {"-", "-", "-"},
+		"TOTAL":          {"-", "-", "-"},
+	} {
+		wantCells(t, sim, name, want...)
+	}
+}
+
+// wantCells waits until the line of name has the cells want right after its
+// name: the state, the kind and the network.
+func wantCells(t *testing.T, sim tcell.SimulationScreen, name string, want ...string) {
+	t.Helper()
+	waitFor(t, name+" with the cells "+strings.Join(want, " "), func() bool {
 		for _, l := range text(sim) {
-			if strings.Contains(l, name) && strings.Contains(l, "⇄") {
-				t.Errorf("a line with no network has the mark: %q", l)
+			if _, rest, ok := strings.Cut(l, name); ok {
+				got := strings.Fields(rest)
+				return len(got) >= len(want) && slices.Equal(got[:len(want)], want)
 			}
 		}
-	}
-	// A column of the longest state holds both marks.
-	if got := cell(stateOf(line{mark: "◷⇄", stateText: "never"}), maxTreeState); got != "never ◷⇄" {
-		t.Errorf("the cell is %q", got)
-	}
+		return false
+	})
+}
+
+// A realm with many networks does not push the other columns away.
+func TestTheColumnOfTheNetworkIsBounded(t *testing.T) {
+	h := netHost()
+	h.realms = `{"realms":[{"id":"rrrr0001","name":"team","networks":[{"network":"abcdefgh"},{"network":"ijklmnop"},{"network":"qrstuvwx"}]}]}`
+	sim, _ := topScreen(t, serveHost(t, h), 140)
+	wantCells(t, sim, "rrrr0001 team", "-", "-", "abcdefgh,ij…")
 }
 
 // The key i names the networks of a realm, and the network of a task and of a
@@ -65,5 +86,13 @@ func TestTheViewOfATaskNamesItsNetwork(t *testing.T) {
 		if rows != want {
 			t.Errorf("network %q: %d rows, want %d", network, rows, want)
 		}
+	}
+}
+
+// The line of the realm that the tree starts at names the networks of the realm.
+func TestTheTopLineOfARealmNamesItsNetworks(t *testing.T) {
+	l := line{kind: topLine, name: "team", network: "db,inet"}
+	if got := l.kindOf() + " " + l.networkOf(); got != "- db,inet" {
+		t.Errorf("the cells are %q", got)
 	}
 }

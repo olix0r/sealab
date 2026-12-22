@@ -76,18 +76,13 @@ func TestADaemonThatWaitsAfterAFailureIsRed(t *testing.T) {
 	wantLook(t, sim, "dddd0003   cut", "1h", plain, 0, dim|rev)
 }
 
-// The mark in the cell of the state of a daemon's line says that it is a
-// daemon, the name keeps its place, and the filter finds the line by that word.
+// The column KIND says that a line is of a daemon, and the filter finds the
+// line by that word.
 func TestADaemonLineSaysThatItIsADaemon(t *testing.T) {
 	h := colorHost()
 	h.tasks = `{"tasks":[],"daemons":[{"id":"dddd0001","name":"bot","realm":"team","state":"stopped"}]}`
 	sim, _ := topScreen(t, serveHost(t, h), 140)
-	wait(t, sim, "dddd0001   bot", "stop ↻")
-	for _, l := range text(sim) {
-		if strings.Contains(l, "↻ dddd0001") {
-			t.Errorf("the mark stands before the name: %q", l)
-		}
-	}
+	wantCells(t, sim, "dddd0001   bot", "stop", "daemon", "-")
 	s := &snapshot{realms: []realm{{ID: "rrrr0001", Name: "team"}}, tasks: []task{
 		{ID: "dddd0001", Realm: "team", Label: "bot", State: "stopped", daemon: true},
 		{ID: "tttt0001", Realm: "team", Label: "lead", State: "running"},
@@ -128,7 +123,7 @@ func TestTheOpenKeysOpenATaskOfTheDaemon(t *testing.T) {
 			s := rextest.New(t, "")
 			socket := serveHost(t, daemonOpenHost())
 			sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
-			wait(t, sim, "dddd0001   bot", "↻")
+			wait(t, sim, "dddd0001   bot", "daemon")
 			if strings.Contains(strings.Join(text(sim), "\n"), "tttt0002") {
 				t.Fatal("the tasks that ended are shown")
 			}
@@ -167,7 +162,7 @@ func TestADaemonWithNoTaskOpensNothing(t *testing.T) {
 	s := rextest.New(t, "")
 	socket := serveHost(t, daemonOpenHost())
 	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
-	wait(t, sim, "dddd0002   idle", "↻")
+	wait(t, sim, "dddd0002   idle", "daemon")
 	clickOn(t, sim, "dddd0002   idle")
 	key(sim, tcell.KeyEnter, 0)
 	wait(t, sim, "this daemon has no task to open")
@@ -221,20 +216,6 @@ func TestTheStateCellIsShort(t *testing.T) {
 	}
 }
 
-// The mark of a daemon is one cell wide, and it says whether the daemon has a
-// schedule.
-func TestTheMarkOfADaemon(t *testing.T) {
-	for _, c := range []struct {
-		d    daemon
-		want string
-	}{{daemon{}, "↻"}, {daemon{Cron: "0 3 1 * *"}, "◷"}} {
-		got := markOf(c.d)
-		if got != c.want || uniseg.StringWidth(got) != 1 {
-			t.Errorf("the mark of %+v is %q (%d cells), want %q of one cell", c.d, got, uniseg.StringWidth(got), c.want)
-		}
-	}
-}
-
 // The screen shows a daemon with the time alone in the cell of its state, red
 // after a run that failed, and no word of the daemon's state or schedule.
 func TestTheScreenShowsWhenADaemonStarts(t *testing.T) {
@@ -244,8 +225,8 @@ func TestTheScreenShowsWhenADaemonStarts(t *testing.T) {
 	 {"id":"dddd0001","name":"bad","realm":"team","state":"waiting","next_at":"` + next + `","last_state":"failed","last_exit_code":3},
 	 {"id":"dddd0002","name":"calm","realm":"team","state":"waiting","next_at":"` + next + `","cron":"0 3 1 * *"}]}`
 	sim, _ := topScreen(t, serveHost(t, h), 140)
-	wait(t, sim, "dddd0001   bad", "59m ↻")
-	wait(t, sim, "dddd0002   calm", "59m ◷")
+	wantCells(t, sim, "dddd0001   bad", "59m", "daemon", "-")
+	wantCells(t, sim, "dddd0002   calm", "59m", "cron", "-")
 	wantLook(t, sim, "dddd0001   bad", "59m", red, 0, dim|rev)
 	wantLook(t, sim, "dddd0002   calm", "59m", plain, 0, dim|rev)
 	for _, l := range text(sim) {
@@ -265,7 +246,7 @@ func TestTheDetailOfADaemonWithASchedule(t *testing.T) {
 	h.tasks = `{"tasks":[],"daemons":[
 	 {"id":"dddd0001","name":"bad","realm":"team","state":"waiting","next_at":"` + next.Format(time.RFC3339) + `","cron":"0 3 1 * *","last_state":"failed","last_exit_code":3}]}`
 	sim, _ := topScreen(t, serveHost(t, h), 80)
-	wait(t, sim, "dddd0001   bad", "◷")
+	wait(t, sim, "dddd0001   bad", "cron")
 	clickOn(t, sim, "dddd0001   bad")
 	rune_(sim, 'i')
 	wait(t, sim, "waiting, next 13d ("+next.Format("2006-01-02 15:04")+" UTC), cron 0 3 1 * *, last failed exit 3")
@@ -306,25 +287,4 @@ func TestTheDetailOfARealm(t *testing.T) {
 	clickOn(t, sim, "team")
 	rune_(sim, 'i')
 	wait(t, sim, "this line has no state")
-}
-
-// A daemon's mark stands after its state, so that the words of the states
-// line up in the column.
-func TestADaemonsMarkStandsAfterItsState(t *testing.T) {
-	for _, c := range []struct {
-		l    line
-		want string
-	}{
-		{line{mark: "↻", state: "running", stateText: "run"}, "run ↻"},
-		{line{mark: "◷", state: "running", stateText: "run"}, "run ◷"},
-		{line{mark: "◷", state: "waiting", stateText: "13d"}, "13d ◷"},
-		{line{mark: "◷", state: "waiting", stateText: "never"}, "never ◷"},
-		{line{mark: "↻", state: "stopped", stateText: "stop"}, "stop ↻"},
-		{line{state: "running", stateText: "run"}, "run"},
-		{line{}, "-"},
-	} {
-		if got := stateOf(c.l); got != c.want {
-			t.Errorf("%+v: the state is %q, want %q", c.l, got, c.want)
-		}
-	}
 }
