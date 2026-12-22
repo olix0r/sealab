@@ -184,7 +184,7 @@ func TestAnOwnBindOnlyAdds(t *testing.T) {
 	}
 }
 
-// The inward names count toward the 67 with the names that the maker bound.
+// The inward names count toward the 68 with the names that the maker bound.
 func TestAnOwnBindCountsTowardTheBound(t *testing.T) {
 	f := newOwnFixture(t)
 	root := rootCaller(f.l)

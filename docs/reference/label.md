@@ -78,6 +78,7 @@ A start with another DID or another key stops with an error that says so, becaus
 The service takes at most `--max-changes-per-hour` changes in an hour and `--max-changes-per-second` in a second.
 Above one, `Apply` and `Remove` answer `unavailable`, the message names the bound, and nothing changes.
 The call states the fact `error.type` with the word `bound` in the trailer `Sealab-Facts`, as `docs/reference/bluesky.md` describes for its services.
+When a daemon serves the service, the span has the fact only when the daemon's realm holds `sealab.telemetry.facts`.
 The counts come from the log, so a restart does not clear them.
 Each entry counts, also one of `Exclude` or of an appeal, but the bounds never refuse those two.
 

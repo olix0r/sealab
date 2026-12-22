@@ -350,7 +350,7 @@ func TestShowSaysWhatARealmHoldsAndWhereEachNameLeads(t *testing.T) {
 		t.Fatalf("the host about a: %v, want %v", got, want)
 	}
 	if got, want := names(callOK(t, root, realmSvc+"/Show", `{}`)), []any{
-		obj("name", RealmService, "protocol", RealmProtocol), obj("name", TaskService, "protocol", TaskProtocol), obj("name", VolumeService, "protocol", VolumeProtocol), obj("name", serviceA, "protocol", proto), obj("name", "test.B"),
+		obj("name", RealmService, "protocol", RealmProtocol), obj("name", TaskService, "protocol", TaskProtocol), obj("name", FactsService), obj("name", VolumeService, "protocol", VolumeProtocol), obj("name", serviceA, "protocol", proto), obj("name", "test.B"),
 	}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the host about itself: %v, want %v", got, want)
 	}
@@ -430,26 +430,26 @@ func aliases(n int, to string) string {
 	return "{" + strings.Join(parts, ",") + "}"
 }
 
-// A realm holds at most 67 names: the 64 entries that a listing of the host's
-// directory reads, and the system's three. A New and a Bind that bind more are
+// A realm holds at most 68 names: the 64 entries that a listing of the host's
+// directory reads, and the system's four. A New and a Bind that bind more are
 // refused before any other check, and the Runner is not called.
 func TestTheNamesOfARealmAreBounded(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
 	newNamed(t, root, `{"name":"grow","bind":`+aliases(60, serviceA)+`}`)
-	for _, bind := range []string{aliases(68, serviceA), aliases(68, "no.such"), aliases(5000, serviceA)} {
+	for _, bind := range []string{aliases(69, serviceA), aliases(69, "no.such"), aliases(5000, serviceA)} {
 		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","bind":`+bind+`}`), http.StatusBadRequest, service.InvalidArgument)
 		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"grow","bind":`+bind+`}`), http.StatusBadRequest, service.InvalidArgument)
 	}
 	// A Bind counts the names that the realm holds.
-	more := strings.ReplaceAll(aliases(8, serviceA), `"a`, `"b`)
+	more := strings.ReplaceAll(aliases(9, serviceA), `"a`, `"b`)
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"grow","bind":`+more+`}`), http.StatusBadRequest, service.InvalidArgument)
 	if m := len(fr.made()); m != 1 {
 		t.Fatalf("the Runner got %d Makes", m)
 	}
-	newNamed(t, root, `{"name":"x","bind":`+aliases(67, serviceA)+`}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","bind":`+strings.ReplaceAll(aliases(7, serviceA), `"a`, `"b`)+`}`)
+	newNamed(t, root, `{"name":"x","bind":`+aliases(68, serviceA)+`}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","bind":`+strings.ReplaceAll(aliases(8, serviceA), `"a`, `"b`)+`}`)
 }
 
 // A record with more names than the bound does not keep the Linker from its
@@ -460,8 +460,8 @@ func TestARestoreHoldsARealmWithMoreNamesThanTheBound(t *testing.T) {
 	l1, dir := newTestLinker(t, fr, nil)
 	a := startTask(t, rootCaller(l1), `["`+serviceA+`"]`)
 	ra := realmOfTask(t, l1, a)
-	keep := startTask(t, rootCaller(l1), aliases(67, serviceA))
-	big := strings.TrimSuffix(aliases(67, serviceA), "}") + `,"` + RealmService + `":"` + RealmService + `"}`
+	keep := startTask(t, rootCaller(l1), aliases(68, serviceA))
+	big := strings.TrimSuffix(aliases(68, serviceA), "}") + `,"` + RealmService + `":"` + RealmService + `"}`
 	writeRaw(t, l1, ra, `{"id":"`+ra+`","parent":"root","name":"big","no_run":true,"services":`+big+`}`)
 	if err := l1.Close(); err != nil {
 		t.Fatal(err)

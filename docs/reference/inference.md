@@ -151,6 +151,7 @@ A count is a whole number from 0 that fits in an `int64`, and each kind is state
 A model name that the facts of a service refuse is left out, and the counts stand.
 An answer that the provider or the caller cuts has no trailer.
 The Linker reads the trailer and puts its facts on its span of the call, and passes no trailer to the caller.
+When a daemon serves the service, the Linker reads the trailer only when the daemon's realm holds `sealab.telemetry.facts` (see `docs/reference/telemetry.md`, "The Linker's spans").
 Nobody checked that Anthropic and OpenAI state the model as `model` at these places: only llama.cpp's form was read.
 
 A call that states no count has `no_count` on its line, with one fixed text for the cause:

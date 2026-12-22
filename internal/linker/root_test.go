@@ -370,11 +370,11 @@ func TestTheRootDescribesTheLinkersOwnServiceWhenItHoldsIt(t *testing.T) {
 }
 
 // Each of the system's services describes itself completely, and names no
-// service but the three: the contract names them, and none names a service
+// service but the system's: the contract names them, and none names a service
 // of the Runner or of the host.
 func TestTheSystemsServicesDescribeThemselvesCompletely(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
-	for _, svc := range []string{RealmService, TaskService, VolumeService} {
+	for _, svc := range []string{RealmService, TaskService, VolumeService, FactsService} {
 		d := servicetest.Check(t, l.Root(), svc)
 		all := d.Description
 		for _, e := range d.Endpoints {

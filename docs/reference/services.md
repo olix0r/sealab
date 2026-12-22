@@ -92,7 +92,7 @@ It has no watch, no timer and no record of the directory, so what it finds is th
   A call by name, `GET /<service>` and a `New` or a `Bind` that binds a name into a realm read no listing, and still reach their service.
   A `realm bind` of the root reads the listing, and answers `unavailable` too.
 
-The host's own socket holds every service of the directory, `sealab.realm`, `sealab.task` and `sealab.volume`, and each name that the root binds (see "A name that the root binds").
+The host's own socket holds every service of the directory, `sealab.realm`, `sealab.task`, `sealab.volume` and `sealab.telemetry.facts`, and each name that the root binds (see "A name that the root binds").
 A realm below it holds the names that it reaches a service by: those that its maker bound into it, those that a daemon of the realm serves, and those that its maker or a task of the realm bound inward (see `docs/reference/realms.md`, "A realm's services").
 A service that starts is in the next listing of the host's socket, and no realm below it holds it.
 A service that stops keeps its directory: the host's socket lists it with an error, and a call answers `unavailable`.
@@ -117,11 +117,13 @@ bin/sealab realm new daftpunk --bind bsky.read
 `atrt` is an example of a realm directly below the root, and `read` of a name that a daemon in it serves.
 The root lends `bsky.read` as it lends a service of the directory, and `service list`, `describe` and `call` on the host take it as any other name.
 The Linker keeps these names in `root-realm.json` in its state directory, and they stay after a restart.
-To bind a name at the root is to trust its server as a service of the host: the Linker puts the facts that it states, such as a count of tokens, on the span of the call.
+To bind a name at the root is to trust its server to take the calls of that name.
+It grants no facts: the Linker puts the facts that a server states, such as a count of tokens, on the span of a call only when the server's realm holds `sealab.telemetry.facts` (see `docs/reference/telemetry.md`, "The Linker's spans").
 Whoever can make a daemon in that realm can serve the name in its place, and a task in a realm above it on the path can make one when it holds `sealab.realm` and `sealab.task`, so give no realm of the path a `sealab.realm` or a `sealab.task` that it does not need.
 
 To move a service into a realm, stop its program, remove its directory, and bind its name at the root: while the directory holds the name, the bind is refused with `already_exists`.
 Each realm that holds the name reaches the server at its next call, with no change of the realm and no restart of its tasks.
+To keep the facts of the service, lend the realm of its daemon `sealab.telemetry.facts`, and each realm above it first: `sealab realm bind REALM --bind sealab.telemetry.facts`.
 Between the two steps, a call of the name answers `unavailable`.
 To move it back, start the program again and take the name from the root.
 While the root binds a name, a service of the directory with that name is not reached, and the Linker logs once "a service of the host has a name that the root binds, and nothing reaches it while the root binds the name".
@@ -151,7 +153,7 @@ A protocol says what a service speaks, so that a client can find it, and grants 
 The Linker passes it into the entry of `GET /` and into the answer of `sealab.realm/Show`, and `sealab service list` and `sealab realm show` show it in the column `PROTOCOL`.
 The Linker passes on the protocol of any service when it is a reference, and refuses a description whose protocol is not one.
 It holds no service to a value.
-The system's three services state `sealab.olix0r.net/realm/v1`, `sealab.olix0r.net/task/v1` and `sealab.olix0r.net/volume/v1`, the constants `RealmProtocol`, `TaskProtocol` and `VolumeProtocol` in `internal/linker`.
+The services `sealab.realm`, `sealab.task` and `sealab.volume` state `sealab.olix0r.net/realm/v1`, `sealab.olix0r.net/task/v1` and `sealab.olix0r.net/volume/v1`, the constants `RealmProtocol`, `TaskProtocol` and `VolumeProtocol` in `internal/linker`.
 Their names stay fixed.
 A task serves a description for a served name, and its protocol is what the task states, as a host service's protocol is what its operator states: the entry of `GET /` has the `protocol` that the description states, when it is a reference, and has `"server": true` (`docs/realm-contract.md`, "A realm's services").
 No other name that a realm holds reaches a program in a realm, so a server is the only program in a realm that can state a protocol.
@@ -194,7 +196,7 @@ A realm that holds the name keeps it, and a call answers `unavailable`.
 A body or an answer may be a stream of any length, as `docs/realm-contract.md`, "A stream", defines it.
 The Linker passes both as they arrive and holds neither whole, and it sets no limit on their size.
 It frames each hop anew: it removes the hop-by-hop headers, and every header that `Connection` names, in both directions, before it sets `Sealab-Realm` and `traceparent`.
-It passes no trailer to either side, and it reads the trailer `Sealab-Facts` of a service's answer for its span (see `docs/reference/telemetry.md`, "The Linker's spans").
+It passes no trailer to either side, and it reads the trailer `Sealab-Facts` of a service's answer for its span, and of a server's answer only when the server's realm holds `sealab.telemetry.facts` (see `docs/reference/telemetry.md`, "The Linker's spans").
 It relays no `1xx` answer, and a `101` or any `3xx` from a service becomes `unavailable`.
 An answer that a service gives before the body has ended passes, and the Linker then reads no more of the body.
 On HTTP/1.1, an answer that leaves the body unread, the service's or the Linker's own, closes the connection after it.

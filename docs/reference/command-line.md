@@ -25,11 +25,12 @@ The images are those that `install.md` builds, and the root holds their words (s
 
 ```
 $ sealab service list
-SERVICE         PROTOCOL                     ENDPOINTS
-main.anthropic  anthropic.com/messages/v1    Messages
-sealab.realm    sealab.olix0r.net/realm/v1   New, List, Show, Bind, Remove
-sealab.task     sealab.olix0r.net/task/v1    Run, Spawn, List, Show, Wait, Output, Stop, Remove
-sealab.volume   sealab.olix0r.net/volume/v1  New, List, Show, Remove
+SERVICE                 PROTOCOL                     ENDPOINTS
+main.anthropic          anthropic.com/messages/v1    Messages
+sealab.realm            sealab.olix0r.net/realm/v1   New, List, Show, Bind, Remove
+sealab.task             sealab.olix0r.net/task/v1    Run, Spawn, List, Show, Wait, Output, Stop, Remove
+sealab.telemetry.facts  -                            -
+sealab.volume           sealab.olix0r.net/volume/v1  New, List, Show, Remove
 
 $ sealab realm new daftpunk --bind anthropic=main.anthropic --bind sealab.task \
     --image base --image claude

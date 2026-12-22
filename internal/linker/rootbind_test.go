@@ -239,34 +239,6 @@ func TestTheSpanOfACallIntoANameOfTheRootNamesItAsAServiceOfTheHost(t *testing.T
 	}
 }
 
-// The operator trusts a server by binding its name at the root, so the span of a
-// call through that name holds the facts that the server states. The same server
-// under the name of its own realm states none: a task there can serve the name.
-func TestTheSpanOfACallHoldsTheFactsOfAServerThatTheRootBindsAlone(t *testing.T) {
-	f := newRootFixture(t)
-	root := rootCaller(f.l)
-	f.bind(t, f.server, "inbox", answersOK)
-	callOK(t, root, realmSvc+"/Bind", `{"bind":{"bot":"svc/inbox"}}`)
-	newNamed(t, root, `{"name":"y","bind":{"mail":"bot"}}`)
-	mustCall(t, root, "POST", "/bot/Host", `{}`)
-	mustCall(t, f.taskIn(t, "y"), "POST", "/mail/Task", `{}`)
-	mustCall(t, f.taskIn(t, "svc"), "POST", "/inbox/Own", `{}`)
-	facts := map[string]bool{"Host": true, "Task": true, "Own": false}
-	for seen := 0; seen < len(facts); {
-		for _, sp := range next(t, f.telemetry).spans {
-			endpoint, _ := attrValue(sp, "sealab.endpoint")["stringValue"].(string)
-			want, ok := facts[endpoint]
-			if !ok {
-				continue
-			}
-			seen++
-			if got := attrValue(sp, "gen_ai.usage.output_tokens") != nil; got != want {
-				t.Errorf("the span of %s holds the fact of the server: %v, want %v: %v", endpoint, got, want, sp)
-			}
-		}
-	}
-}
-
 // A service of the host that appears under a name of the root changes nothing,
 // and the log says so once for each binding.
 func TestTheRootsBindingHoldsAgainstALaterServiceOfTheHost(t *testing.T) {

@@ -91,7 +91,7 @@ func TestTheHostGivesNoNameOfTheSystem(t *testing.T) {
 	}
 }
 
-// The host's socket holds every service of the host and the system's three
+// The host's socket holds every service of the host and the system's four
 // names; a realm holds the names that it was granted, and a name stays held
 // while its service comes and goes.
 func TestAServiceAddedChangedAndRemovedWhileARealmLives(t *testing.T) {
@@ -111,7 +111,7 @@ func TestAServiceAddedChangedAndRemovedWhileARealmLives(t *testing.T) {
 	// Added: the host's socket holds it at once, and the realm does not.
 	const serviceB = "test.B"
 	h.put(serviceB, answering(serviceB))
-	if got := readRoot(t, mustCall(t, root, "GET", "/", "")).names(); !slices.Equal(got, []string{RealmService, TaskService, VolumeService, serviceA, serviceB}) {
+	if got := readRoot(t, mustCall(t, root, "GET", "/", "")).names(); !slices.Equal(got, []string{RealmService, TaskService, FactsService, VolumeService, serviceA, serviceB}) {
 		t.Fatalf("after an add the root lists %v", got)
 	}
 	wantCodeOf(t, mustCall(t, child, "POST", "/"+serviceB+"/Call", `{}`), http.StatusNotFound, service.NotFound)

@@ -665,9 +665,9 @@ const (
 	spawning = `["` + RealmService + `","` + TaskService + `"]`
 )
 
-// rootHolds is what the root realm holds in these tests: the system's three
+// rootHolds is what the root realm holds in these tests: the system's four
 // services and the one service of the host's table.
-var rootHolds = []string{RealmService, TaskService, VolumeService, serviceA}
+var rootHolds = []string{RealmService, TaskService, VolumeService, FactsService, serviceA}
 
 // answering is a stand-in upstream service that names itself in its answer.
 // It answers GET /<name> with a description.

@@ -10,10 +10,10 @@ import (
 
 // The tests of this file call the services of the system over HTTP alone.
 
-func TestTheHostHoldsTheThreeServicesAndNoOtherNameOfTheSystem(t *testing.T) {
+func TestTheHostHoldsTheSystemsServicesAndNoOtherNameOfTheSystem(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	got := heldNames(t, rootCaller(l))
-	if !slices.Equal(got, []string{"sealab.realm", "sealab.task", "sealab.volume", serviceA}) {
+	if !slices.Equal(got, []string{"sealab.realm", "sealab.task", "sealab.telemetry.facts", "sealab.volume", serviceA}) {
 		t.Fatalf("the host holds %v", got)
 	}
 	for _, old := range []string{"/sealab.linker.Realm/Start", "/sealab.runner.Read/List", "/sealab.runner.Write/Stop"} {

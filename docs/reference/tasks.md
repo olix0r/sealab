@@ -258,7 +258,7 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   A `NAME` is a service name that does not start with `sealab`, and appears once.
   `daemon new` refuses, with `already_exists`, a name that the maker of the realm bound, an inward name of the realm that leads to a realm below, and a name that another daemon of the realm serves.
   `--serve` with `--cron` is refused, by the command line and by the Linker.
-  The names count toward the 67 names of the realm, with the names that its maker bound.
+  The names count toward the 68 names of the realm, with the names that its maker bound.
   The Linker makes the directory of the sockets, and empties it before each start of the daemon's task and after each end, and at a restore when no task of the daemon runs: a task that outlives a restart of sealab keeps its socket, and a start fails when the Linker cannot empty the directory, and the daemon tries again after its wait.
   `daemon show` gives the names in `serve`, `daemon list` gives them in the column `SERVE`, and `sealab top` gives them in the key `i`.
   `daemon remove` keeps a name that a realm directly below the daemon's realm holds, as a name that nothing serves, and a call of it answers `unavailable`; any other name goes with the daemon.

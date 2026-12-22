@@ -31,10 +31,13 @@ const (
 	// them. VolumeService makes, shows and removes the volumes that the
 	// caller's realm owns, or for the host the volumes that the host
 	// offers. A realm that holds it holds RealmService too.
+	// FactsService has no endpoint: a realm that holds it may state facts
+	// of a call, in the answers of its daemons.
 	// The Runner's services are the Linker's alone, and no realm holds one.
 	RealmService  = "sealab.realm"
 	TaskService   = "sealab.task"
 	VolumeService = "sealab.volume"
+	FactsService  = "sealab.telemetry.facts"
 	// RealmProtocol, TaskProtocol and VolumeProtocol are what the services
 	// state: each service states its own, and the names stay fixed.
 	RealmProtocol  = "sealab.olix0r.net/realm/v1"
@@ -762,6 +765,13 @@ type noHost struct{}
 func (noHost) Names() ([]string, error)   { return nil, nil }
 func (noHost) Lookup(string) http.Handler { return nil }
 
+// factsService describes FactsService. It is the same for every realm: holding
+// the name is the grant, and the Linker reads it at a call into a server.
+var factsService = service.Service{
+	Name:        FactsService,
+	Description: "Lets the servers of a realm state facts of a call, such as a count of tokens. A daemon of a realm that holds this name has the facts of its answers, from the trailer Sealab-Facts, on the system's span of each call that it serves. The realm of that daemon decides: not the caller's realm, not a realm between them, and not a realm that holds the name of the server. A realm below holds this name only when it is lent. The name has no endpoint: holding it is all that it does.",
+}
+
 // reservedName reports whether name reads as the system's: it starts with
 // "sealab" in any case, as host.ValidName refuses for a service of the host.
 // A name that differs from a name of the system's in case alone, such as
@@ -839,21 +849,21 @@ func (t *realmTable) names() ([]string, error) {
 	return slices.Compact(names), nil
 }
 
-// hostNames returns the names of the host's services now and the system's three
-// names. It adds no name that the root binds, and takes none out: a service of
+// hostNames returns the names of the host's services now and the names of the
+// services that the Linker serves itself. It adds no name that the root binds, and takes none out: a service of
 // the host can have such a name.
 func (l *Linker) hostNames() ([]string, error) {
 	listed, err := l.host.Names()
 	if err != nil {
 		return nil, fmt.Errorf("the host's services cannot be listed: %w", err)
 	}
-	names := make([]string, 0, len(listed)+3)
+	names := make([]string, 0, len(listed)+4)
 	for _, name := range listed {
 		if host.ValidName(name) {
 			names = append(names, name)
 		}
 	}
-	return append(names, RealmService, TaskService, VolumeService), nil
+	return append(names, RealmService, TaskService, VolumeService, FactsService), nil
 }
 
 // lookup returns the handler of name, which is the name of a service of the host
@@ -1198,8 +1208,8 @@ func kindOf(c *child) string {
 // the set, which restoreRoot and bindOwn fill with what the root holds.
 //
 // A Realm below the root reaches no name of the system's other than
-// RealmService, TaskService, VolumeService, host.TelemetryName and
-// host.TelemetryReadName, and each only under its own name. boundNames.check refuses any other at New, at Bind and at a restore;
+// RealmService, TaskService, VolumeService, FactsService, host.TelemetryName
+// and host.TelemetryReadName, and each only under its own name. boundNames.check refuses any other at New, at Bind and at a restore;
 // this is the last check, on the names of the host's table that the names
 // reach.
 func (l *Linker) realmOf(self *child, name string, path service.RealmPath, held *heldSet) (*Realm, error) {
@@ -1239,7 +1249,7 @@ func (l *Linker) realmOf(self *child, name string, path service.RealmPath, held 
 	}
 	realm.volumes = func(ctx context.Context) ([]volumeEntry, error) { return l.volumesOf(ctx, self) }
 	realm.spans = l.spans
-	own := service.Handler(l.realmService(self, realm), l.taskService(self, realm), l.volumeService(self))
+	own := service.Handler(l.realmService(self, realm), l.taskService(self, realm), l.volumeService(self), factsService)
 	t.own = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// A description is whole during the restore, and GET / reads it.
 		if r.Method != http.MethodGet && l.isRestoring() {
@@ -1261,11 +1271,11 @@ func (l *Linker) isRestoring() bool {
 // checkSystemNames is the last check of the names of the realm called name,
 // on the names of the host's table that they reach: a name of the system's is
 // reached only under its own name, and only RealmService, TaskService,
-// VolumeService, host.TelemetryName and host.TelemetryReadName.
+// VolumeService, FactsService, host.TelemetryName and host.TelemetryReadName.
 func checkSystemNames(name string, bound map[string]string) error {
 	for named, target := range bound {
 		if (reservedName(named) || reservedName(target)) && (named != target || !bindsItself(target)) {
-			return fmt.Errorf("realm %s: %s reaches %s, and a name of the system's is reached only under its own name, and only %s, %s, %s, %s and %s", name, named, target, RealmService, TaskService, VolumeService, host.TelemetryName, host.TelemetryReadName)
+			return fmt.Errorf("realm %s: %s reaches %s, and a name of the system's is reached only under its own name, and only %s, %s, %s, %s, %s and %s", name, named, target, RealmService, TaskService, VolumeService, host.TelemetryName, host.TelemetryReadName, FactsService)
 		}
 	}
 	return nil

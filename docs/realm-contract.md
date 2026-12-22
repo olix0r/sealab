@@ -33,7 +33,7 @@ The traffic of a network does not pass through the Linker ("A realm's networks")
   They are not lent: a realm below starts with none ("A realm's environment", "A realm's working directory").
 - A realm has no process of its own.
   A task is a program that runs in a realm, in a container with no network but the one that its start names, and holds the realm's services under the same service names ("A task").
-- The root realm, the host's own socket, is the one exception: it holds every service of the host and the system's three services, each under its own service name, and its list follows the directory where the host's services serve (`docs/reference/services.md`, "The host's services").
+- The root realm, the host's own socket, is the one exception: it holds every service of the host and the system's four services, each under its own service name, and its list follows the directory where the host's services serve (`docs/reference/services.md`, "The host's services").
 - The Linker serves each task that runs on a socket of its own.
 - This contract lets the Linker, a service, and a client be built and tested apart.
 
@@ -175,7 +175,7 @@ The member `bind` of `sealab.realm/New` and of `sealab.realm/Bind` gives the ser
 
 Each service name on the left is bound to the service name of the source on the right, and so on up to a service of the host.
 
-A realm holds at most 67 service names: the 64 services that a listing of the host's directory reads and the system's three.
+A realm holds at most 68 service names: the 64 services that a listing of the host's directory reads and the system's four.
 A `bind` that gives more service names than the bound is refused with `invalid_argument` before the checks below.
 A `Bind` without `exact` counts the service names that the realm holds with the new ones after the checks below.
 The names that the maker bound, the realm's inward names and the names that its daemons serve count together toward the bound, at a `Bind` and at a restore.
@@ -185,7 +185,7 @@ The Linker checks the service names in this order, and the first check that fail
 
 1. The source must hold each service name on the right. A service name that it does not hold gets `not_found`, the same answer as a service name that does not exist.
 2. Each name on the left is a service name.
-3. `sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry` and `sealab.telemetry.read` are bound only under their own service names, and no other service name that starts with `sealab`, in any case, is bound on either side. `sealab.volume` is bound only with `sealab.realm`: a set of service names that holds it and not the other is refused. A call that breaks this rule gets `invalid_argument`. The check reads the service names of the body alone, and for a `Bind` without `exact` the service names that the realm holds with them.
+3. `sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry`, `sealab.telemetry.read` and `sealab.telemetry.facts` are bound only under their own service names, and no other service name that starts with `sealab`, in any case, is bound on either side. `sealab.volume` is bound only with `sealab.realm`: a set of service names that holds it and not the other is refused. A call that breaks this rule gets `invalid_argument`. The check reads the service names of the body alone, and for a `Bind` without `exact` the service names that the realm holds with them.
 4. The rule on depth: see "The system's services".
 
 `sealab.realm/Bind` sets service names in a realm that the caller made, by the same checks, over the service names that the realm holds with the new ones, or, with `exact`, over the new ones alone.
@@ -507,8 +507,8 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
 - Such a `Bind` without `exact` only adds.
   A `NAME` that the realm holds in any kind answers `already_exists`: a name that its maker bound, a name that its daemon serves, an inward name, and a kept name.
   For the root, a `NAME` that a service of the host's directory has, up or down, answers `already_exists` too.
-  The names count toward the 67 of the realm, and a call that passes them answers `invalid_argument`.
-  The root counts the services of the host's directory and the system's three with them, and a `Bind` of the root that cannot list the directory answers `unavailable`, and nothing changes.
+  The names count toward the 68 of the realm, and a call that passes them answers `invalid_argument`.
+  The root counts the services of the host's directory and the system's four with them, and a `Bind` of the root that cannot list the directory answers `unavailable`, and nothing changes.
 - With `exact`, such a `Bind` gives the realm the inward names of the call alone, and takes away no name of another kind.
   On the host it gives the root the words of the call alone too, so a call that gives only `bind` and `exact` takes each word away, and is refused while a realm holds one.
   A name that the call gives as the realm holds it stays, whether or not a daemon serves its target now, and one that it gives with another target is bound to that target, which is checked as for a new name.
@@ -795,7 +795,7 @@ Such a name is a service name of the realm, which a call reaches by the socket o
   `serve` with `cron` is refused with `invalid_argument`, as is a name twice in `serve`, a name that is no service name, a name of more than 84 bytes, and a name that starts with `sealab`.
   84 is 107, the most bytes of a unix socket's path, less the 18 bytes of `/run/sealab/serve/` and the 5 of `.sock`.
   A name that the maker bound in the daemon's realm, an inward name of the realm that leads to a realm below, and a name that another daemon of the realm serves are refused with `already_exists`.
-  The names that the maker bound, the inward names and the served names count together toward the 67 names of a realm ("A realm's services").
+  The names that the maker bound, the inward names and the served names count together toward the 68 names of a realm ("A realm's services").
   An inward name with the empty target and the served name of the same spelling are one name, and count once.
   The daemon's record holds the names, `ShowDaemon` and `ListDaemons` give them in `serve`, and the realm holds them from the end of `NewDaemon`.
 - A restore counts the names of every daemon record of a realm, also those of a daemon that is held, so a daemon that is held keeps its names in its realm.
@@ -868,7 +868,7 @@ Such a name is a service name of the realm, which a call reaches by the socket o
 - A task asks about itself in `GET /`, whatever it holds: the member `realm` of the answer gives the name of the realm that it is in, from the host down, its own id, the limits that bind it and the names of the volumes that its realm owns.
   Show with no realm gives a task its realm name, task id, effective limits, service names, volumes, the names of the volumes that its realm owns, images, networks and devices.
   On the host, Show with no realm gives the root: its service names, its words of images, networks and devices with their sources, and the volumes that the host offers. `sealab realm show` with no NAME prints it.
-- The host holds the three services.
+- The host holds the four services.
   A realm holds `sealab.volume` only with `sealab.realm`: rule 3 of "A realm's services" refuses it alone at `New` and at `Bind`, and a call of it from a task of a realm that lacks it answers `not_found`, as for any service name that the caller does not hold.
 - `sealab.volume/New` makes a volume under the volume name, and answers as `Show` does.
   With `realm`, a realm that the caller made owns it.
@@ -892,12 +892,15 @@ Such a name is a service name of the realm, which a call reaches by the socket o
   It gets `not_found` for a volume name that the host does not offer, or that the realm does not own, before it looks at the realms.
   For a volume that a realm owns, the Linker writes the record without the name first, in the step that checks the holders, and then the Runner removes the volume; a volume that it no longer holds counts as removed. A Runner that fails leaves the volume in podman with no name in the record, and the removal of the owner removes it.
 - The prose of `sealab.volume` names no service other than `sealab.realm`, which a realm holds with it, and gives no size and no content of a volume.
-- None of the three services is bound under another service name, and `sealab.realm` and `sealab.task` cannot be held by a task that could not use them:
+- None of the system's services is bound under another service name, and `sealab.realm` and `sealab.task` cannot be held by a task that could not use them:
   a task at depth 16 can make no realm and run no task.
   So no realm at depth 15 holds `sealab.realm`, `sealab.task` or `sealab.volume`.
   No realm is deeper than 15 levels.
   `New` and `Bind` refuse what breaks the rule with `invalid_argument`, and so do `Spawn` and `Run`.
-- The Linker answers the three services, and reads and stops tasks through the Runner in the caller's scope. The Runner's own services are the Linker's alone, and no realm holds one.
+- `sealab.telemetry.facts` has no endpoint, and states no protocol. Its description says what holding it means.
+  A realm holds it, is lent it and loses it as it does `sealab.telemetry.read`: under its own service name alone, and only from a maker that holds it.
+  A daemon of a realm that holds it states facts of the calls that it serves ("What the Linker does").
+- The Linker answers the four services, and reads and stops tasks through the Runner in the caller's scope. The Runner's own services are the Linker's alone, and no realm holds one.
 - After a restart, the Linker serves each task as soon as it restores it, before the realms and the tasks that it restores later. Until the restore is whole, every call of a service of the system answers `unavailable`, so that no call reads a part of the realms or acts on one that is not restored yet. `GET /`, `GET /<service>` and a call of a service of the host are answered.
 - The description of each endpoint other than `Run` and `Output` gives its input schema with prose on every member, its output schema, and an example.
   `Run` and `Output` are streams: the prose of each gives its input.
@@ -934,7 +937,7 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
   The right to call a name comes from a name that the realm holds (a maker's binding, a name that a daemon of the realm serves, or an inward name), and no protocol grants it.
   The entry of a name that leads to a server has the member `server`, `true`: a task serves the name ("A realm's services").
   This holds by what a service name can reach, and no check holds it.
-  The system's services state `sealab.olix0r.net/realm/v1` (`sealab.realm`), `sealab.olix0r.net/task/v1` (`sealab.task`) and `sealab.olix0r.net/volume/v1` (`sealab.volume`), and their service names stay fixed (see "A realm's services", rule 3).
+  The system's services state `sealab.olix0r.net/realm/v1` (`sealab.realm`), `sealab.olix0r.net/task/v1` (`sealab.task`) and `sealab.olix0r.net/volume/v1` (`sealab.volume`), `sealab.telemetry.facts` states none, and their service names stay fixed (see "A realm's services", rule 3).
   `sealab-proxy` finds the service of each kind of provider by its service name, and then checks that the service speaks the kind's protocol: the check only catches a name that is bound to a service of another API, and grants nothing.
   Each kind has its own default service name: `anthropic` for the kind `anthropic`, `openai` for the kind `openai`, and `antigravity` for the kind `antigravity`.
   One `sealab-proxy` may name all three.
@@ -1041,11 +1044,11 @@ When it forwards:
 - It keeps the method, the path, the query, the body and the end-to-end headers. It sets the `Host` header to a fixed value.
 - It replaces the service part of the path with the service name of the service of the host that the realm's service name reaches, and keeps the endpoint part. A realm that holds `team.anthropic` as `anthropic` calls `/anthropic/Messages`, and the service receives `/team.anthropic/Messages`. A service therefore sees its own service name in every path, whatever service name the realm holds it under.
 - It relays a request body as it arrives, and it never holds a whole body. It sets no limit on the size of a body.
-- It frames each hop anew. It removes the hop-by-hop headers, and every header that `Connection` names, in both directions, before it sets `Sealab-Realm` and `traceparent`. The Linker passes no trailer to either side, and it reads the trailer `Sealab-Facts` of the service's answer for its span.
+- It frames each hop anew. It removes the hop-by-hop headers, and every header that `Connection` names, in both directions, before it sets `Sealab-Realm` and `traceparent`. The Linker passes no trailer to either side, and it reads the trailer `Sealab-Facts` of the service's answer for its span: always for a service of the host, and for a server only as "A realm's services" says.
 - It removes every header `Sealab-Speaker` of the client's request, and sets none.
   The Linker alone states that header, on its own exports to the telemetry service.
 - When the host has the service `sealab.telemetry`, it sends that service a span of the call after the call ends, in the caller's path: the service and the endpoint, the status, the bytes each way, the times, and the ids of the trace.
-  The span holds each fact that the service states in its trailer `Sealab-Facts`, under the fact's own key.
+  The span holds each fact that the Linker reads from the trailer `Sealab-Facts`, under the fact's own key.
   When the list breaks a rule, the Linker drops it whole and the span has `sealab.facts_dropped`.
   It sends them for a call of an endpoint of a service of the host, other than `sealab.telemetry`, from a task or from the host's socket.
   It sends them for `sealab.task/Run` and `sealab.task/Spawn` from every caller, the host's socket included.
@@ -1154,8 +1157,15 @@ The value depends on where the two are, and not on the realms through which the 
 For a daemon in a realm directly below the root and a caller below another such realm, it is the whole path, as a service of the host receives it.
 A task in the daemon's own realm and a task in a realm above it each start at the first id below that realm: `/TASK` for a task of the realm, `/DAEMON/TASK` for a task of a daemon, and `/TASK/TASK2` for a task that a task ran; the path does not say which of the two realms the task is in.
 The value `/` is that lowest realm itself, and no task: today it is the host, which reads a description or calls a name that the root binds.
-The Linker reads the `Sealab-Facts` of a server's answer when the call goes through a name that the root binds, and else it reads none.
+The Linker reads the `Sealab-Facts` of a server's answer when the realm of the daemon that serves the call holds `sealab.telemetry.facts` at the call, and else it reads none.
+That realm is the one at the end of a chain or a path of inward names.
+The caller's realm, a realm on the way and the realm that holds the name of the service do not count.
+A name of the root, a lent name, an inward name and a path lead to the same facts of the same server.
+When the realm lacks the name, the call passes as any other, and its span has no fact and no `sealab.facts_dropped`.
+A realm below a realm that holds the name holds it only when it is lent.
+Whoever can make a daemon in a realm that holds the name can state facts, such as a count of tokens that no one spent.
 The operator trusts a server by binding its name at the root, and with it whoever can make a daemon in the server's realm: such a caller can serve the name in its place.
+The binding gives no facts: those are the grant of `sealab.telemetry.facts`.
 It trusts no `protocol` of a server's description.
 The span of the call has no `sealab.host_service`, but for a name that the root binds, where it is the root's name.
 Nothing that the Linker holds in place of the name reaches the server or the caller.
@@ -1185,7 +1195,7 @@ These rules bind every service, whatever its format.
 - It never answers with a `101`, and it never treats a connection as a tunnel.
 - It reads no more of a body once its answer has begun.
   Two endpoints are the exception, and read their body while they answer: `sealab.task/Run`, and `sealab.runner.Write/StartForeground`, which the Linker alone calls.
-- Its descriptions and its errors name no service other than its own. The system's three services name each other, and no other service: this contract names all three.
+- Its descriptions and its errors name no service other than its own. The system's services name each other, and no other service: this contract names all of them.
   Example names in their prose, such as `team.anthropic`, name no service.
   The member `service` of its description is its own service name, and its prose, its errors, its headers and its bodies should not repeat that service name: a realm can hold the service under another service name, and the Linker replaces the member alone.
   A service of the host is trusted to keep this; the Linker does not check it ("What a realm can learn about names").
@@ -1200,6 +1210,7 @@ These rules bind every service, whatever its format.
   The trailer needs an answer with no `Content-Length`: an answer that has one loses its facts.
   A fact names no person and holds no content of the call or of the answer: the telemetry service keeps it, and gives it to the caller's realm and to a realm above it.
   The Linker checks the form of a fact, and not what it says.
+  The facts of a server count only when the realm of its daemon holds `sealab.telemetry.facts` ("A realm's services").
 
 ## The convention of sealab's own services
 

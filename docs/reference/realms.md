@@ -50,10 +50,10 @@ The Linker resolves each service name when it binds it, and again for a realm be
 
 A source that the maker does not hold gets `not_found`, the same answer as a service name that does not exist; the command line names the source and what the maker holds.
 To supply a missing source in `PARENT/NAME`, bind that service name in `PARENT` from a service name that its maker holds.
-`sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry` and `sealab.telemetry.read` are bound only under their own service names, and no other service name that starts with `sealab`, in any case, is bound on either side: a `New` or a `Bind` that tries gets `invalid_argument`.
+`sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry`, `sealab.telemetry.read` and `sealab.telemetry.facts` are bound only under their own service names, and no other service name that starts with `sealab`, in any case, is bound on either side: a `New` or a `Bind` that tries gets `invalid_argument`.
 `sealab.volume` is bound only with `sealab.realm`: a realm that holds it holds `sealab.realm` too, and a `New` or a `Bind` that gives one without the other gets `invalid_argument`.
 A record that holds `sealab.volume` and no `sealab.realm` does not restore: a start holds its realm.
-A realm holds at most 67 service names: the 64 services of the host's directory, `sealab.telemetry` and `sealab.telemetry.read` among them, and `sealab.realm`, `sealab.task` and `sealab.volume`.
+A realm holds at most 68 service names: the 64 services of the host's directory, `sealab.telemetry` and `sealab.telemetry.read` among them, and `sealab.realm`, `sealab.task`, `sealab.volume` and `sealab.telemetry.facts`.
 No realm reaches a service of the Runner.
 The rule on depth reads the realm's services: a realm whose tasks are at depth 16 cannot hold `sealab.realm`, `sealab.task` or `sealab.volume` (see "Names, labels, limits and depth").
 

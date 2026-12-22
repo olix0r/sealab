@@ -6,7 +6,8 @@
 // a realm directly below it takes. A task holds its realm's names,
 // and the Linker forwards a request only to a service that one of them
 // reaches. The Linker answers the system's services: sealab.realm,
-// sealab.task and sealab.volume, each to the realm that holds it.
+// sealab.task, sealab.volume and sealab.telemetry.facts, each to the realm
+// that holds it.
 // docs/realm-contract.md, "What the Linker does", fixes the behavior.
 package linker
 
@@ -266,9 +267,10 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// service too.
 	target := ""
 	// server says that the call goes to a server, which is a task and no
-	// service of the host. The span has its facts only with a target: the
-	// operator trusts the server whose name the root binds.
+	// service of the host.
 	server := false
+	// states says that the span takes the facts of the answer.
+	states := false
 	// When a relay fails after the status is sent, Upstream aborts the
 	// handler with panic(http.ErrAbortHandler), and the line must still be
 	// written. Do not recover here: the server must see the panic to cut the
@@ -311,13 +313,10 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// line: the line is the record of the call, and the span is best
 		// effort.
 		if path := m.path.String(); m.spans.wanted(path == "/", target, server, endpoint) {
-			// The error is not kept: it can quote the service's words. The
-			// trailer of a server with no name of the root is not read:
-			// whoever can make a daemon in a realm can serve one, and could
-			// state a count of tokens that no one spent.
+			// The error is not kept: it can quote the service's words.
 			var facts []sealabservice.Fact
 			var err error
-			if !server || target != "" {
+			if states {
 				facts, err = sealabservice.ReadFacts(rec.trailer)
 			}
 			m.spans.add(callSpan{
@@ -330,7 +329,7 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}()
-	m.serve(rec, r, path, service, endpoint, wellFormed, trace, &target, &server)
+	m.serve(rec, r, path, service, endpoint, wellFormed, trace, &target, &server, &states)
 	finished = true
 }
 
@@ -421,12 +420,16 @@ func (b *countedBody) count() int64 {
 
 // serve answers one request by the rules of docs/realm-contract.md, "What the
 // Linker does", in their order. It sets reached to the name of the host that
-// the asked name reaches (see hostName), when the last rules read one, and sets
-// server when the name reaches a server. It sets them before it answers, so
-// that a caller whose service aborts the handler still learns the name. Only GET / and the last rules read what the realm
+// the asked name reaches (see hostName), when the last rules read one, sets
+// server when the name reaches a server, and sets states when the span takes
+// the facts of the answer: a service of the host states them, and a server does
+// when the realm of its daemon holds FactsService, as anyone who can make a
+// daemon could else state a count of tokens that no one spent. It sets them
+// before it answers, so that a caller whose service aborts the handler still
+// learns the name. Only GET / and the last rules read what the realm
 // holds, so the answer of every other rule does not depend on which services
 // exist.
-func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path, service, endpoint string, wellFormed bool, trace callTrace, reached *string, server *bool) {
+func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path, service, endpoint string, wellFormed bool, trace callTrace, reached *string, server, states *bool) {
 	switch {
 	case asksUpgrade(r.Header):
 		// An upgraded connection is a byte tunnel that these rules no
@@ -459,6 +462,8 @@ func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path, service, end
 		// A token never reaches the line of the call, the span, or the answer.
 		*reached = hostName(target)
 		*server = held && isToken(target)
+		call, served := h.(*serverCall)
+		*states = !*server || served && call.facts
 		switch {
 		case !held:
 			writeError(w, http.StatusNotFound, "not_found", "not found")

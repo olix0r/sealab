@@ -423,7 +423,7 @@ func TestARecordWithTheVolumeServiceAndNoRealmServiceIsHeld(t *testing.T) {
 	wantKept(t, fr, l2, dev, task)
 }
 
-// ownerRealm makes the realm dev, which holds the three services of the
+// ownerRealm makes the realm dev, which holds the services of the
 // system, with the volumes of the JSON member volumes when it is not empty,
 // and a task in it. It returns the realm's id and the task as a caller.
 func ownerRealm(t *testing.T, l *Linker, dir, volumes string) (string, caller) {
@@ -843,7 +843,7 @@ func TestNewOfABadNameCallsNoRunner(t *testing.T) {
 	}
 }
 
-// tree makes the realm dev, which holds the three services of the system, and
+// tree makes the realm dev, which holds the services of the system, and
 // below it the realms aa and sub, each of which holds them too, and below sub
 // the realm leaf, which holds the volume src of dev under the name x. The task
 // of dev makes src, a task of aa makes m, and a task of sub makes notes. It

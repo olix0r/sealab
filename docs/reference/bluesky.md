@@ -11,6 +11,7 @@ The mode `account` reads the notifications of one account and a feed as that acc
 `--mode` takes `read` or `account`; any other value is an error that names the two.
 
 A call of either mode states at most two facts in the trailer `Sealab-Facts`, for the Linker to put on its span of the call.
+When a daemon serves the service, its realm must hold `sealab.telemetry.facts` for that (see `docs/reference/telemetry.md`, "The Linker's spans").
 `upstream.status_code` is the status that the server gave.
 A call states it when the server answers the request that decides the call.
 A sign-in that succeeds states no status, so the first call of `Account` states no fact.

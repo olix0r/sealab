@@ -68,7 +68,7 @@ func TestNewDaemonRefusesAServeThatBreaksARule(t *testing.T) {
 	callOK(t, root, taskSvc+"/NewDaemon", serveBody("second", "kept"))
 }
 
-// The new names count toward the 67 of the realm, with the names that its
+// The new names count toward the 68 of the realm, with the names that its
 // maker bound and its inward names.
 func TestNewDaemonCountsItsNamesTowardTheBound(t *testing.T) {
 	f := newServeFixture(t)

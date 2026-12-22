@@ -40,7 +40,7 @@ func TestARealmBindsTheReadServiceUnderItsOwnNameAlone(t *testing.T) {
 }
 
 func refusal(name, to string) string {
-	return "invalid_argument: bind gives " + name + "=" + to + "; among names starting with sealab in any case, bind only sealab.realm, sealab.task, sealab.volume, sealab.telemetry and sealab.telemetry.read, each under its own name"
+	return "invalid_argument: bind gives " + name + "=" + to + "; among names starting with sealab in any case, bind only sealab.realm, sealab.task, sealab.volume, sealab.telemetry, sealab.telemetry.read and sealab.telemetry.facts, each under its own name"
 }
 
 // A record of a realm that binds the read service restores, and the task
