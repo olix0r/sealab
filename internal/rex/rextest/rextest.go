@@ -19,16 +19,18 @@ type Stub struct {
 
 // script records each call, under its name only when it is whole, because a
 // test reads the calls while they come. It then runs the file behave of the
-// directory when there is one. The default answers a call of split or run with
+// directory, as it was before the record, when there is one: a test that sees
+// the call may replace the file for the next one. The default answers a call of split or run with
 // an object that holds a new pane, and any other call with nothing.
 const script = `#!/bin/sh
 d=%q
 n=$(cat "$d/count" 2>/dev/null || echo 0)
 n=$((n+1))
 echo $n > "$d/count"
+[ ! -f "$d/behave" ] || cp "$d/behave" "$d/behave.$n"
 for a in "$@"; do printf '%%s\0' "$a"; done > "$d/part.$n"
 mv "$d/part.$n" "$d/call.$n"
-if [ -f "$d/behave" ]; then . "$d/behave"; fi
+if [ -f "$d/behave.$n" ]; then . "$d/behave.$n"; fi
 case "$1" in
 split|run) printf '{"block_ids":["block:00000000-0000-0000-0000-%%012d"],"other":1}\n' $n ;;
 esac
@@ -47,7 +49,7 @@ func New(t testing.TB, behave string) *Stub {
 	return s
 }
 
-// Behave replaces the shell that runs at each call.
+// Behave replaces the shell that runs at each call that Calls does not give yet.
 func (s *Stub) Behave(behave string) {
 	s.t.Helper()
 	if err := os.WriteFile(filepath.Join(s.Dir, "behave"), []byte(behave), 0o644); err != nil {
