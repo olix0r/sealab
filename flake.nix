@@ -37,13 +37,17 @@
       lib.fragments = import ./nix/fragments.nix self;
 
       # The image of the agent with the tools of one shell of `mkShell`, for
-      # the option `services.sealab.images`: `shellImage { pkgs, shell, name }`.
+      # the option `services.sealab.images`: `shellImage { shell, name }`.
+      # The shell's packages come from the nixpkgs of the shell. sealab and
+      # the tools of the base come from the nixpkgs of this flake, which
+      # holds the Go that `go.mod` names.
       lib.shellImage =
         {
-          pkgs,
           shell,
           name ? "sealab-shell",
         }:
-        (build pkgs).images.shellImage { inherit shell name; };
+        (build nixpkgs.legacyPackages.${shell.stdenv.hostPlatform.system}).images.shellImage {
+          inherit shell name;
+        };
     };
 }

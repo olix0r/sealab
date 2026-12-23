@@ -80,13 +80,10 @@ let
 
   # The module `sealab` of Python is in the interpreter's own packages, so
   # `python3 -I` finds it too.
-  python = pkgs.python3.withPackages (packages: [
-    (packages.toPythonModule (
-      pkgs.runCommand "sealab-python-module" { } ''
-        install -D -m 0644 ${../images/base/sealab.py} $out/${pkgs.python3.sitePackages}/sealab.py
-      ''
-    ))
-  ]);
+  pythonModule = pkgs.runCommand "sealab-python-module" { } ''
+    install -D -m 0644 ${../images/base/sealab.py} $out/${pkgs.python3.sitePackages}/sealab.py
+  '';
+  python = pkgs.python3.withPackages (packages: [ (packages.toPythonModule pythonModule) ]);
   names = pkgs.runCommand "sealab-names" { } ''
     mkdir -p $out/bin
     ln -s ${sealab}/bin/sealab $out/bin/sealab
@@ -112,8 +109,13 @@ let
     pkgs.dockerTools.streamLayeredImage {
       name = "localhost/${name}";
       tag = "dev";
+      # The first file of a name wins, so what the caller adds stands before
+      # the tools of the base.
       contents = [
         names
+      ]
+      ++ contents
+      ++ [
         pkgs.bashInteractive
         pkgs.coreutils
         pkgs.findutils
@@ -130,8 +132,7 @@ let
         pkgs.dockerTools.binSh
         pkgs.dockerTools.usrBinEnv
         pkgs.dockerTools.caCertificates
-      ]
-      ++ contents;
+      ];
       # A home and a working directory that the user owns.
       fakeRootCommands = ''
         mkdir -p etc home/sealab work tmp
@@ -148,6 +149,8 @@ let
           "HOME=/home/sealab"
           "TMPDIR=/tmp"
           "PATH=/bin"
+          # For a Python that the caller adds in place of that of the base.
+          "PYTHONPATH=${pythonModule}/${pkgs.python3.sitePackages}"
         ]
         ++ env;
         WorkingDir = "/work";
@@ -220,10 +223,27 @@ let
       ];
     };
 
-  # The tools of a shell of `mkShell`: its packages, with no variable and no
-  # hook of the shell, and without the C compiler that `mkShell` adds to a
-  # shell by itself.
-  toolsOf = shell: lib.unique ((shell.nativeBuildInputs or [ ]) ++ (shell.buildInputs or [ ]));
+  # The tools of a shell of `mkShell`: the programs of the packages that it
+  # names. `mkShell` keeps the output `dev` of a package that has one, and
+  # the programs are in `bin`, or in `out`. `lib.getBin` gives back an output
+  # that is named, so it does not serve here. The image has no variable and no hook of the
+  # shell, no package that another package asks for, and not the C compiler
+  # that `mkShell` adds to a shell by itself.
+  toolsOf =
+    shell:
+    let
+      tools = lib.unique (
+        map (package: package.bin or package.out or package) (
+          lib.concatMap (member: shell.${member} or [ ]) [
+            "nativeBuildInputs"
+            "buildInputs"
+            "propagatedNativeBuildInputs"
+            "propagatedBuildInputs"
+          ]
+        )
+      );
+    in
+    if tools == [ ] then throw "sealab.lib.shellImage: the shell names no package" else tools;
 in
 {
   # What the flake gives as `lib`, for an image of a user's own.

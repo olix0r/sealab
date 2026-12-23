@@ -7,9 +7,12 @@
 # description gives it as values: `nix/fragments.nix` holds some.
 #
 # A switch makes what the description states and the host lacks, by the
-# functions of `nix/activate.sh`. It does not compare a realm, a daemon or a
-# volume that is there with the description, and it removes nothing. A realm
+# functions of `nix/activate.sh`. It does not bring a realm, a daemon or a
+# volume that is there to the description, and it removes nothing. A realm
 # of a stated name that the module did not make ends the switch.
+#
+# The module does by calls of the host what `sealab realm apply` does for the
+# inside of a realm from a text, because the host has no text for its root.
 #
 # Each value of the description is in the activation script, which is in the
 # store, and every user of the host reads the store. A secret goes in a
@@ -167,8 +170,8 @@ let
     );
   stated = realmsBelow "" cfg.realms;
 
-  # The first pass makes each realm with what it holds but the services of
-  # its maker, then the volumes that it owns, then its daemons.
+  # A realm is made with what it holds but the services of its maker, and
+  # then the volumes that it owns.
   make =
     { path, realm }:
     [
@@ -188,10 +191,22 @@ let
         )
       }"
     ]
-    ++ lib.mapAttrsToList (name: dir: "directory ${esc name} ${esc dir} ${esc path}") realm.directories
-    ++ lib.mapAttrsToList (
+    ++ lib.mapAttrsToList (name: dir: "directory ${esc name} ${esc dir} ${esc path}") realm.directories;
+
+  # The calls of the queue (`nix/activate.sh`, `sealab_settle`). Any order of
+  # them comes to the same end, but for one rule: the bind of a realm stands
+  # before its daemons. This order needs the fewest rounds for a daemon that
+  # serves and a realm that uses the service.
+  lend =
+    { path, realm }:
+    lib.optional (
+      realm.bind != [ ]
+    ) "later bind ${esc path} ${args (lib.unique (map bound realm.bind))}";
+  daemons =
+    { path, realm }:
+    lib.mapAttrsToList (
       name: daemon:
-      "daemon ${esc path} ${esc name} ${
+      "later daemon ${esc path} ${esc name} ${
         args (
           lib.optional (daemon.network != null) "--network=${daemon.network}"
           ++ map (v: "--device=${v}") daemon.devices
@@ -204,20 +219,12 @@ let
         )
       }"
     ) realm.daemons;
-
-  # The second pass gives each realm the services from below it, the lowest
-  # realm first, because a path may lead through a service of a realm below.
   take =
     { path, realm }:
     lib.mapAttrsToList (
-      name: target: "service ${esc (given name)} ${esc (local target)} ${esc path}"
+      name: target: "later service ${esc (given name)} ${esc (local target)} ${esc path}"
     ) realm.services;
-
-  # The third pass gives each realm the services of its maker, parents first.
-  # They come last, because a maker has a service only after the second pass.
-  lend =
-    { path, realm }:
-    lib.optional (realm.bind != [ ]) "bind ${esc path} ${args (lib.unique (map bound realm.bind))}";
+  lent = lib.partition (entry: entry.realm.bind != [ ]) stated;
 
   calls =
     lib.unique (map (image: "load ${esc (fullName image)} ${image}") rootImages)
@@ -229,11 +236,13 @@ let
     ++ lib.mapAttrsToList (word: source: "word device ${esc word} ${esc source}") cfg.devices
     ++ lib.mapAttrsToList (name: dir: "directory ${esc name} ${esc dir}") cfg.directories
     ++ lib.concatMap make stated
+    ++ lib.concatMap daemons lent.wrong
     ++ lib.concatMap take (lib.reverseList stated)
     ++ lib.mapAttrsToList (
-      name: target: "service ${esc (given name)} ${esc (local target)}"
+      name: target: "later service ${esc (given name)} ${esc (local target)}"
     ) cfg.services
-    ++ lib.concatMap lend stated;
+    ++ lib.concatMap (entry: lend entry ++ daemons entry) lent.right
+    ++ [ "settle" ];
 
   directories =
     lib.attrValues cfg.directories ++ lib.concatMap (r: lib.attrValues r.realm.directories) stated;
@@ -265,7 +274,9 @@ in
       description = ''
         The words of the root for images. Each value is a program that writes
         an image to its standard output, as `dockerTools.streamLayeredImage`
-        makes one. The module gives the word `base`.
+        makes one, with a name that begins with a host and with a stated
+        `tag`. With no tag, each build has a new name, and the word stays at
+        the old one. The module gives the word `base`.
       '';
     };
 
@@ -322,6 +333,16 @@ in
         message = "services.sealab: a directory of a volume is an absolute path of the host, and no path of the store.";
       }
       {
+        # The units name this image, and no option changes them.
+        assertion = fullName cfg.image == "localhost/sealab:dev";
+        message = "services.sealab.image: the units run the image `localhost/sealab:dev`, and this package has another name.";
+      }
+      {
+        # The Linker takes a full name of an image, with its host.
+        assertion = lib.all (image: lib.hasInfix "/" image.imageName) rootImages;
+        message = "services.sealab.images: the name of an image begins with a host, as in `localhost/NAME`.";
+      }
+      {
         # Two packages under one name would each replace the other at a switch.
         assertion =
           lib.length (lib.unique (map fullName rootImages))
@@ -339,14 +360,21 @@ in
     xdg.configFile."containers/systemd/sealab-runner.container".source =
       ../units/sealab-runner.container;
 
-    home.activation.sealab = lib.hm.dag.entryAfter [ "reloadSystemd" ] ''
-      sealab=${cfg.package}/bin/sealab
-      sealabPodman=/usr/bin/podman
-      sealabSystemctl=/usr/bin/systemctl
-      sealabJq=${pkgs.jq}/bin/jq
-      source ${./activate.sh}
+    home.activation.sealab =
+      lib.hm.dag.entryAfter
+        [
+          "linkGeneration"
+          "reloadSystemd"
+        ]
+        ''
+          sealab=${cfg.package}/bin/sealab
+          sealabPodman=/usr/bin/podman
+          sealabSystemctl=/usr/bin/systemctl
+          sealabJq=${pkgs.jq}/bin/jq
+          sealabMarks=${esc "${config.xdg.stateHome}/sealab-nix"}
+          source ${./activate.sh}
 
-      ${lib.concatMapStringsSep "\n      " (call: "sealab_${call}") calls}
-    '';
+          ${lib.concatMapStringsSep "\n      " (call: "sealab_${call}") calls}
+        '';
   };
 }

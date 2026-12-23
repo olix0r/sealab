@@ -301,7 +301,7 @@ A service is a daemon in a realm, and the options state one with the members of 
 
 | Option of `services.sealab` | What a switch makes |
 |---|---|
-| `images.WORD` | A word of the root for an image, from a package that writes an image to its standard output, as `dockerTools.streamLayeredImage` of nixpkgs makes one |
+| `images.WORD` | A word of the root for an image, from a package that writes an image to its standard output, as `dockerTools.streamLayeredImage` of nixpkgs makes one. The image has a name that begins with a host, such as `localhost/NAME`, and a stated `tag` |
 | `networks.WORD`, `devices.WORD` | A word of the root for a network or a device, with its source of the host |
 | `directories.NAME` | A volume of a directory of the host |
 | `services."/NAME"` | A service of the root, with the local name `./REALM/NAME` that leads down to its daemon |
@@ -336,37 +336,45 @@ A second use of one fragment takes another `name`, and so another realm and daem
 
 ### The tools of a project
 
-An agent can have the tools of a project and no other.
+An agent can have the tools of a project beside the tools of the base image.
 `sealab.lib.shellImage` makes the image of the agent, with Claude Code, from one shell of `mkShell`:
 
 ```
 services.sealab.images.dev = sealab.lib.shellImage {
-  inherit pkgs;
   name = "sealab-dev";
   shell = myproject.devShells.x86_64-linux.default;
 };
 ```
 
-A switch gives the root the word `dev`, and a task of `sealab realm new work --bind anthropic --image dev` has the packages of that shell beside the tools of the base image.
-The image holds the packages that the shell names, and not the shell's variables, its hook, or the C compiler that `mkShell` adds to a shell by itself.
+A switch gives the root the word `dev`, and a task of `sealab realm new work --bind anthropic --image dev` has the programs of that shell.
+
+- The image holds the programs of the packages that the shell names. A program of the shell stands before a program of the base image with the same name.
+- It does not hold the shell's variables or its hook, a package that another package asks for, or the C compiler that `mkShell` adds to a shell by itself. A tool that finds its parts through a hook, such as `pkg-config`, does not find them.
+- The packages come from the nixpkgs of the shell. sealab and the tools of the base image come from the nixpkgs of sealab's flake.
 
 ### What a switch does, and what it leaves
 
 A switch makes what the description states and the host lacks.
-It makes each realm before the realms below it, with its volumes and its daemons.
-Then each realm takes its services from below itself, and then each realm takes the services that its maker lends.
-So a stated realm can bind a service that the same description makes.
+It makes each realm before the realms below it, with the volumes that it owns.
+It then makes the daemons, the services that a realm takes from below, and the binds of the services that a maker lends, each when what it needs is there.
+A daemon is made after its realm has the services of its maker, because its first task reads the names of the realm at its start.
+So a stated realm can bind a service that the same description makes, and a daemon of that realm has it.
+A call that waits for a thing that no other call makes ends the switch after ten seconds, with the Linker's refusal.
 
-- A realm, a daemon or a volume that is there stays as it is. The switch does not compare it with the description.
-- A realm that the module made gets each stated word and each stated service that it lacks. It gets no volume and no new limit, and the switch names a stated volume that it lacks.
-- A word, a service or a volume that is there from another source stays, and the switch says so.
-- A realm of a stated name that the module did not make ends the switch. The module keeps the id of each realm that it made in `$XDG_STATE_HOME/sealab-nix`.
+- A realm, a daemon or a volume that is there stays as it is. A narrower description narrows nothing: a mount that goes to `ro`, a lower limit and a bind that is no longer stated all stay.
+- A realm that the module made gets each stated word and each stated service that it lacks. So a switch gives back a word or a service that you took from such a realm by hand. It gets no new mount and no new limit, and the switch names a stated mount that it lacks.
+- The switch names a difference in four places, and the thing stays: the source of a word of the root, of a word of a realm directly below the root, of a volume of a directory, and of a service that a realm takes from below. It compares nothing else.
+- A realm of a stated name that the module did not make ends the switch. The module keeps the id of each realm that it made in the directory `sealab-nix` of `xdg.stateHome`.
+- An image of a stated name is replaced. On a host with an install by hand, the first switch replaces `localhost/sealab:dev` and `localhost/sealab-base:dev` and restarts the two units.
 - A switch removes nothing. A realm that the description no longer states stays, with its daemons.
-- A call that the Linker refuses ends the switch, and the entries of home-manager after it do not run.
+- A call that the Linker refuses for another cause ends the switch, and the entries of home-manager after it do not run.
+
+`sealab realm apply` does the same work for the inside of one realm from a text, and it also compares and narrows (`docs/reference/realms.md`, "A realm's inside as a text").
+The module cannot use it, because the host has no text for its root.
 
 An update is `nix flake update sealab` and a switch.
 
-- A switch that brings a new image of the Linker and the Runner, or a new unit file, restarts both units, as in "Update an install". Another switch loads nothing and restarts nothing.
+- The switch restarts the Linker and the Runner when a container of theirs does not run the stated image, or when a unit file is new, as in "Update an install". Another switch loads nothing and restarts nothing.
 - The switch stops and starts no daemon, so the task of a daemon that runs keeps the image that it started with.
 - A new image takes the name of the old one, and the old one stays in podman with no name until `podman image prune` removes it.
 - If the flake sets `inputs.sealab.inputs.nixpkgs.follows`, that nixpkgs must hold the version of Go that `go.mod` names.
