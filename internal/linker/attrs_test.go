@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -237,4 +238,76 @@ func TestAServedNameKeepsTheAttributesOfItsRealm(t *testing.T) {
 	callOK(t, root, taskSvc+"/NewDaemon", `{"name":"srv","realm":"a","image":"img","args":["run"],"serve":["inbox"]}`)
 	waitFor(t, func() bool { return contains(nameList(shown(t, root, "a")), "inbox") })
 	wantAttrs(t, "with a served name", shown(t, root, "a"), true)
+}
+
+// dropAttrsLocked takes the attributes of the realm p with an exact Bind from
+// the host, as far as the change under the lock. The caller holds l.mu.
+func dropAttrsLocked(t *testing.T, l *Linker, p *child) {
+	ch, err := l.planBind(p, nil, bindInput{Images: map[string]string{"img": "img"}, Exact: true}, nil)
+	if err == nil {
+		err = l.commitBind(p, ch)
+	}
+	if err != nil {
+		t.Errorf("the realm above cannot drop its attributes: %v", err)
+	}
+}
+
+func realmAt(t *testing.T, l *Linker, name string) *child {
+	t.Helper()
+	x, err := l.realmNamed(nil, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
+}
+
+// The realm above loses the attribute while a Bind that lends it sets its
+// limits, with no lock held. The plan that the Bind makes again refuses it.
+func TestABindRefusesAnAttributeThatItsMakerLostDuringTheCall(t *testing.T) {
+	fr := newFakeRunner()
+	l, _ := newTestLinker(t, fr, nil)
+	root := rootCaller(l)
+	newNamed(t, root, `{"name":"p",`+factsAttrs+`}`)
+	newNamed(t, root, `{"name":"p/x"}`)
+	p := realmAt(t, l, "p")
+	dropped := false
+	fr.onLimit = func(runner.LimitInput) {
+		if dropped {
+			return
+		}
+		dropped = true
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		dropAttrsLocked(t, l, p)
+	}
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"p/x","memory_max":1073741824,`+factsAttrs+`}`), http.StatusNotFound, service.NotFound)
+	if !dropped {
+		t.Fatal("the Bind set no limit")
+	}
+	wantAttrs(t, "after the refusal", shown(t, root, "p/x"), false)
+}
+
+// The realm above loses the attribute after New read the held set above, and
+// before New checks the attribute again. The check answers as for an attribute
+// that the maker does not hold, and without it launch answers that the realm
+// above changed. A loss before that read meets this check alone, and no hook
+// of a test is there.
+func TestANewRefusesAnAttributeThatItsMakerLostDuringTheCall(t *testing.T) {
+	l, _ := newTestLinker(t, newFakeRunner(), nil)
+	root := rootCaller(l)
+	newNamed(t, root, `{"name":"p",`+factsAttrs+`}`)
+	p := realmAt(t, l, "p")
+	draw, dropped := l.drawID, false
+	// The Linker draws the id of the new realm with l.mu held.
+	l.drawID = func() string {
+		if !dropped {
+			dropped = true
+			dropAttrsLocked(t, l, p)
+		}
+		return draw()
+	}
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"p/x",`+factsAttrs+`}`), http.StatusNotFound, service.NotFound)
+	if !dropped {
+		t.Fatal("New drew no id")
+	}
 }
