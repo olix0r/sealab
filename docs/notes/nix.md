@@ -3,7 +3,8 @@
 A person who uses Nix has a closed set of software: a flake names each tool of a project, and the store holds them.
 sealab is a closed set of authority: a realm names each thing that a task reaches.
 This note proposes how the two meet, so that sealab comes to such a person from its repository alone, and so that software enters a realm without the operator's hand.
-Nothing of it is built.
+A prototype of the first part, the channel, exists: a flake with the binary and two images, and a module of home-manager.
+The other parts are not built.
 "What a probe found" holds what was tried by hand, and "Open questions" holds what is not settled.
 
 ## The problem
@@ -64,12 +65,19 @@ The channel changes no rule of sealab, and each later part rests on it.
 - Ubuntu 26.04 packages Nix 2.34.3. The group `nix-users` guards the daemon's socket, and the daemon does not trust a member of it.
 - A build of the daemon has the loopback interface alone, a build user, and a root of seven entries.
 - nixpkgs holds Go 1.27.4, and `go.mod` wants 1.27.
-- The units of the Linker and the Runner call `/usr/bin/mkdir`, and NixOS has no such path.
+- sealab names programs of the host at fixed paths (`docs/reference/install.md`, "What the host needs"), and the units call `/usr/bin/mkdir`. NixOS holds none of them there.
+  The paths of podman and of `systemd-cat` are flags of the Runner, and those of `cat` and of `journalctl` are constants.
+- The prototype brings sealab up in a clean account on Ubuntu from one input and one option, and the README's first realm runs. That is the first point of "Done".
+- Quadlet reads a unit file that is a link into the store.
+- A switch with no new image takes 2 seconds and restarts nothing. A switch after a change of the Go source restarts the two units and keeps the root's words.
+- The binary's package is 15 MiB with all that it needs. The base image of nixpkgs is 270 MB, and that of Debian is 150 MB.
+- Two tests of `cmd/sealab` give the proxy `PATH=/usr/bin:/bin` and cannot pass in a build of Nix.
 
 ## Open questions
 
 - **The two units.** Do the Linker and the Runner stay containers of an image that Nix builds, or do they run from the store as plain units with systemd's own walls?
   The Linker's wall is `Network=none` of its container today.
+  The prototype keeps them containers, and it changes no unit.
 - **The whole store or the needed paths.** A task that has the whole store reads and runs every program of the host's store.
   A task that has only its paths needs one mount for each, and nobody measured podman with a thousand mounts.
 - **Is an image a lent thing or data?** The note `image-build.md` asks the same.
@@ -78,4 +86,6 @@ The channel changes no rule of sealab, and each later part rests on it.
 - **Is a fetch the network?** The daemon fetches with the host's network, and the address of a fetch can carry data out.
 - **Where does a module apply the realm text?** The text of the root is not settled.
 - **Who builds for a user?** With no binary cache, each user builds each image from source.
+- **Who keeps the hash of the Go modules?** The flake states it, and it changes with `go.mod`.
+  Only a host with Nix and the network finds the new value, and a team in a realm has neither.
 - **nixpkgs.** A package there is a wider channel than a flake of this repository, and it needs a review there.
