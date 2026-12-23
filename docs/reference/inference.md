@@ -265,8 +265,14 @@ Only the provider's part differs:
 
 The operator installs it as `main.openai`, with a secret of its own:
 
+Run this command alone: it waits for the key.
+Paste the API key, then press Enter.
+
 ```
-sh demo/place-key.sh ~/.config/sealab/secrets/main.openai/key     # paste the API key, then Enter
+sh demo/place-key.sh ~/.config/sealab/secrets/main.openai/key
+```
+
+```
 bin/sealab host unit main.openai --image localhost/sealab-svc-openai:dev \
   --secret ~/.config/sealab/secrets/main.openai --network \
   > ~/.config/containers/systemd/sealab-svc-main.openai.container
