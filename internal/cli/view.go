@@ -119,20 +119,21 @@ Options:
 
 const viewServiceHelp = `Watch the calls into one service, in a terminal.
 
-The command fills the terminal with the service's name, protocol and source,
-for a name that a daemon serves or that leads inward the daemon or the
-REALM/.../NAME behind it, and the endpoints of its description, and then one
-line for each call into the name from the realm's path and below, the newest
-last, at most 200: the time, the caller (the label of its task, else its id),
-the endpoint, the status, the duration and the bytes each way. Enter on a call
-opens its trace at the call's span, o the task that called, and d, on a name
-that a daemon serves, the daemon's running task; Alt opens to the right, Ctrl in
-a tab. NAME is a name that the realm holds. With --realm, it shows the calls
-of that realm and below; with no --realm, on the host's socket, it shows the
-calls into the host's service NAME, or into the name NAME that the root binds,
-from every realm, at the path "/". At a task's socket it needs --realm. The end,
---open, --near, --last and the refusal of a realm or a name that does not exist
-are those of "sealab view realm".
+The command fills the terminal with the service's name, protocol and source, for
+a name that a daemon serves or that leads inward the daemon or the
+REALM/.../NAME behind it, and the endpoints of its description, and one line for
+each call into the name from the realm's path and below, the newest last, at
+most 200: the time, the caller (the label of its task, else its id), the
+endpoint, the status, the duration and the bytes each way. Enter on a call opens
+its trace at the call's span, o the task that called, and d, on a name that a
+daemon serves, the daemon's running task; Alt opens to the right, Ctrl in a tab.
+NAME is a name that the realm holds. With --realm, it shows the calls of that
+realm and below; with no --realm, on the host's socket, those into the host's
+service NAME, or into the name NAME that the root binds, from every realm, at
+the path "/". Calls of sealab.realm, sealab.volume, sealab.telemetry.facts or
+sealab.telemetry.write make no span, so their views show none. At a task's
+socket it needs --realm. The end, --open, --near, --last and the refusal of a
+realm or a name that does not exist are those of "sealab view realm".
 
 Examples:
   sealab view service bsky.read

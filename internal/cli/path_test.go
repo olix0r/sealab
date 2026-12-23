@@ -45,3 +45,11 @@ func TestRealmBindOfAPathNamesTheMissingPart(t *testing.T) {
 		}
 	}
 }
+
+// The help of view service says for which names the view shows no call.
+func TestTheHelpOfViewServiceNamesTheServicesWithNoSpans(t *testing.T) {
+	const says = "Calls of sealab.realm, sealab.volume, sealab.telemetry.facts or sealab.telemetry.write make no span, so their views show none."
+	if !strings.Contains(strings.Join(strings.Fields(viewServiceHelp), " "), says) {
+		t.Errorf("the help of view service does not say %q", says)
+	}
+}

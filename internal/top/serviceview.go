@@ -16,6 +16,7 @@ import (
 	"github.com/rivo/tview"
 
 	system "tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/rex"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
@@ -402,6 +403,10 @@ func (sv *serviceView) fillHead() {
 			holder = "realm"
 		}
 		line("missing", "the "+holder+" holds no name "+sv.name)
+	case sv.read && linker.NoSpan(sv.name):
+		why := "the Linker makes no span of a call of " + sv.name + ", so this view shows none"
+		line("no calls", why)
+		short = append(short, why)
 	}
 	if sv.small {
 		sv.head.SetText(cell(strings.Join(short, "  "), 1024))

@@ -432,3 +432,14 @@ func TestDOnANameHeldFromAboveOpensTheDaemonOfARealmAbove(t *testing.T) {
 		})
 	}
 }
+
+// The view of a name whose calls make no span says so, and why it shows none.
+// The view of sealab.task, whose Run and Spawn make spans, does not.
+func TestTheViewOfAServiceWithNoSpansSaysWhyItShowsNoCall(t *testing.T) {
+	h := serviceHost()
+	sim := serviceScreen(t, h, rex.View{Kind: rex.Service, ID: "sealab.realm"})
+	wait(t, sim, "no calls  the Linker makes no span of a call of sealab.realm, so this view shows none")
+	other := serviceScreen(t, serviceHost(), rex.View{Kind: rex.Service, ID: "a.server"})
+	wait(t, other, "protocol  ")
+	screenLacks(t, other, "no span")
+}

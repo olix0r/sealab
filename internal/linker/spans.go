@@ -215,6 +215,13 @@ func newSpanSender(h HostServices, log *slog.Logger) *spanSender {
 	return s
 }
 
+// NoSpan says that no call of the service target makes a span, whoever the
+// caller is: the system's own services but TaskService, whose Run and Spawn
+// make one, and the intake of the telemetry service.
+func NoSpan(target string) bool {
+	return target == host.TelemetryWriteName || target != TaskService && systemName(target)
+}
+
 // wanted reports whether a span of a call to target, at endpoint, is sent.
 // root says that the caller is the root: the host's socket. server says that
 // the call goes to a server: the span is sent, though target is empty for a
@@ -231,13 +238,13 @@ func newSpanSender(h HostServices, log *slog.Logger) *spanSender {
 // span, and that span an export.
 func (s *spanSender) wanted(root bool, target string, server bool, endpoint string) bool {
 	switch {
-	case s == nil, target == "" && !server, endpoint == "", target == host.TelemetryWriteName:
+	case s == nil, target == "" && !server, endpoint == "", NoSpan(target):
 		return false
 	case target == TaskService:
 		if endpoint != "Run" && endpoint != "Spawn" {
 			return false
 		}
-	case systemName(target), root && target == host.TelemetryReadName:
+	case root && target == host.TelemetryReadName:
 		return false
 	}
 	// With no telemetry service on the host, no span is made at all.
