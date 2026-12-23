@@ -193,7 +193,7 @@ Each task in the realm reaches a new service at its next call, and so does each 
 A service name of a realm below that is bound to a service name of the realm leads to what that service name leads to now.
 
 The realm's record holds each service name as the maker wrote it, with the source's service name on the right.
-A restore checks the bound and the rules 2, 3 and 4 again, and a realm whose service names fail them is held.
+A restore checks the bound and the rules 2 and 3 again, and a realm whose service names fail them is held.
 An earlier Linker holds a realm that binds a name of the system's that it does not give, such as `sealab.telemetry.read`.
 For a realm whose source is the root, the restore does not check the service names on the right: the root holds what the host's directory holds and what the root binds at each call, so a service name whose service is gone restores, and answers `unavailable` until a program serves again under that service name (`docs/reference/services.md`, "What the Linker finds").
 A service name of the host is looked up at each call, so a service name whose service the operator stops or removes answers `unavailable`, and reaches the service again when a program serves again under the same service name.
@@ -920,7 +920,8 @@ Such a name is a service name of the realm, which a call reaches by the socket o
 - The prose of `sealab.volume` names no service other than `sealab.realm`, which a realm holds with it, and gives no size and no content of a volume.
 - None of the system's services is bound under another service name.
 - A task is at most 16 levels below the root, and no realm is deeper than 15 levels.
-  A task at depth 16 can make no realm and run no task, and its realm may hold any service name.
+  A task at depth 16 can run no task with no realm named, and a task in a realm at depth 15 can make no realm.
+  A realm at any depth may hold any service name.
   `New`, `NewDaemon`, `Spawn` and `Run` refuse with `invalid_argument` a call that would put a realm or a task deeper.
 - `sealab.telemetry.facts` has no endpoint, and states no protocol. Its description says what holding it means.
   A realm holds it, is lent it and loses it as it does `sealab.telemetry.read`: under its own service name alone, and only from a maker that holds it.

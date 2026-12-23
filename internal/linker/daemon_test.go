@@ -935,8 +935,6 @@ func TestAStoppedDaemonShowsTheTaskWhoseStopHasNotLanded(t *testing.T) {
 	waitFor(t, func() bool { return d.show("live")["task"] == nil })
 }
 
-// A task of a daemon is one level below the realm's own tasks, so a Bind that
-// lets the realm's names spawn counts it.
 // A daemon's tasks may be at the greatest depth, whatever its realm holds, and
 // no deeper.
 func TestNewDaemonRefusesByTheDepthOfTheTasks(t *testing.T) {

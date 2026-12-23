@@ -1016,8 +1016,8 @@ func TestASeedDrawsOneSequenceOfTheTree(t *testing.T) {
 }
 
 // The sequences of a seed that is a multiple of 25 reach the greatest depth:
-// the model makes the realm at depth 15, and refuses the realm at depth 16 and
-// the one at depth 15 that holds the services of the system.
+// the model makes the realm at depth 15 that holds two services of the system,
+// and refuses the realm at depth 16.
 func TestTheDeepOpeningReachesTheDepthLimit(t *testing.T) {
 	m := newPModel()
 	ops := deepOpening()

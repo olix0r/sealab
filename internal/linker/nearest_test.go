@@ -379,9 +379,11 @@ func TestTheRuleOnDepthReadsTheRealmThatATaskIsIn(t *testing.T) {
 		t.Fatalf("a task in low holds %v", got)
 	}
 	// Its task with no realm is at the greatest depth, and that task runs
-	// none.
+	// none with no realm. It makes a realm at depth 2 and runs a task in it.
 	c = socketCaller(socketOf(dir, spawnIn(t, c, `{"image":"img"}`)))
 	wantCodeOf(t, mustCall(t, c, "POST", taskSvc+"/Spawn", `{"image":"img"}`), http.StatusBadRequest, service.InvalidArgument)
+	newBelow(t, c, `{"name":"last","bind":`+spawning+`}`)
+	spawnIn(t, c, `{"realm":"last","image":"img"}`)
 }
 
 // Records and restore: a realm that a task made restores below the realm
