@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // The command refuses a setting that it cannot serve, with one line that

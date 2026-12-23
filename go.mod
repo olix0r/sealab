@@ -1,4 +1,4 @@
-module sealab
+module tangled.org/olix0r.net/sealab
 
 go 1.27
 

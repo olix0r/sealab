@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/gitservice"
-	"sealab/internal/proxy"
+	"tangled.org/olix0r.net/sealab/internal/gitservice"
+	"tangled.org/olix0r.net/sealab/internal/proxy"
 )
 
 // TestMain runs main when the test binary runs under one of the binary's

@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"sealab/internal/runner"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // wordKind is a kind of thing that a realm holds by a word: a map from each

@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/host"
-	"sealab/internal/linker"
-	"sealab/internal/runner"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // baseImage holds sealab, sh, curl and jq. Its sealab is of the local image

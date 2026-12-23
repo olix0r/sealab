@@ -4,7 +4,7 @@ import (
 	"maps"
 	"testing"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // A maker gives a realm its environment with --env KEY=VALUE at new and at

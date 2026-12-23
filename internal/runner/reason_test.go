@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"sealab/internal/service"
-	"sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
 )
 
 // stopLags is a manager whose Stop ends the task's unit in systemd's listing,

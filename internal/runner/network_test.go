@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // The host's source of a network is pasta with an option of a closed list, or

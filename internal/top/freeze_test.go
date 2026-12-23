@@ -6,7 +6,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 
-	"sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/rex"
 )
 
 // moves are the keys that move a selection in tview's Table.

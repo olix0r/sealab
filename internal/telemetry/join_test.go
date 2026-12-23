@@ -15,8 +15,8 @@ import (
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/proto"
 
-	"sealab/internal/service"
-	"sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
 )
 
 // The task's trace and span, as its Traceparent names them.

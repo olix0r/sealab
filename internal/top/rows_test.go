@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/rex"
-	"sealab/internal/telemetry/otlp"
-	"sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 // readJSON reads the rows of the view and returns them as the command prints

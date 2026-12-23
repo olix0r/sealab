@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/host"
-	"sealab/internal/linker"
-	"sealab/internal/runner"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // rebindHost is a real Linker over a real Runner, as in

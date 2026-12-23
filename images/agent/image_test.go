@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/proxy"
+	"tangled.org/olix0r.net/sealab/internal/proxy"
 )
 
 // stage is a stage of a Containerfile: the name, the image or stage that it

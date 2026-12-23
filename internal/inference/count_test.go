@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // read feeds answer to a reader in two parts, split at offset, and ends it.

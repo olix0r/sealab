@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/service"
-	"sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
 )
 
 // Make makes the slice of a realm with no task below the caller, with its

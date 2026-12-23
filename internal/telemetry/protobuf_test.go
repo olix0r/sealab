@@ -22,8 +22,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"sealab/internal/service"
-	"sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
 )
 
 // mustHex returns the bytes of the hexadecimal text s.

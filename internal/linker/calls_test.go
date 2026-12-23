@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // callsRealm serves the demo realm over a boundListener whose bound of open

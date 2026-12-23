@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"sealab/internal/service"
-	"sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 // ReadProtocol is what the read service speaks.

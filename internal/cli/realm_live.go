@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/linker"
 )
 
 // liveInside reads the inside of the caller's realm in the form of a text, what

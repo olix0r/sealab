@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"sealab/internal/service"
-	"sealab/internal/servicetoken"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/servicetoken"
 )
 
 // The two paths of an appeal. They are on the public socket when the service

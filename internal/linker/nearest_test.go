@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/runner"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // A realm made from inside a realm belongs to that realm, and a task run in a

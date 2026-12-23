@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/inference"
-	"sealab/internal/service"
-	"sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
 )
 
 // The login is made up: its tokens are not real, and no test reads a real

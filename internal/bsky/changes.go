@@ -16,7 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // DefaultStreamOrigin is the public Jetstream of the east of the United States.

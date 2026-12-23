@@ -15,7 +15,7 @@
 // receiver.
 //
 // The store is SQLite through cgo. A package that only names the protocol
-// imports sealab/internal/telemetry/otlp, and not this one.
+// imports tangled.org/olix0r.net/sealab/internal/telemetry/otlp, and not this one.
 package telemetry
 
 import (
@@ -35,8 +35,8 @@ import (
 	"sync"
 	"time"
 
-	"sealab/internal/service"
-	"sealab/internal/telemetry/otlp"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 )
 
 // MaxResources bounds the resources of one export. The service writes its

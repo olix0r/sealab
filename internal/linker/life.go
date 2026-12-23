@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"sealab/internal/runner"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // launch is what New and Run share once the new child c is drawn: it reserves

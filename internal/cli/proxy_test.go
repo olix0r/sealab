@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/proxy"
+	"tangled.org/olix0r.net/sealab/internal/proxy"
 )
 
 // proxyRun runs the proxy with files for its standard output and error, and

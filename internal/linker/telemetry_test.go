@@ -20,9 +20,9 @@ import (
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	protobuf "google.golang.org/protobuf/proto"
 
-	"sealab/internal/host"
-	"sealab/internal/service"
-	"sealab/internal/telemetry"
+	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/telemetry"
 )
 
 // A task's export of telemetry reaches the telemetry service through the

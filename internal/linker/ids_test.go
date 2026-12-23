@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // letterID makes realms below the root with names from name, until one has an

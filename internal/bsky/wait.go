@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // The length of a wait that the network asks for: defaultWait when Retry-After is

@@ -14,10 +14,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"sealab/internal/host"
-	"sealab/internal/runner"
-	sealabservice "sealab/internal/service"
-	"sealab/internal/telemetry/otlp"
+	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	sealabservice "tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 )
 
 const (

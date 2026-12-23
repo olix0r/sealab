@@ -9,9 +9,9 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 
-	"sealab/internal/rex"
-	"sealab/internal/telemetry/otlp"
-	"sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 // clockMin is the time of a span that starts ms after noon, as a line of the

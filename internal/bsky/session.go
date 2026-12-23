@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"sealab/internal/inference"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // signInHold is how long the session makes no sign-in after a sign-in fails.

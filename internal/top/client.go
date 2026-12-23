@@ -23,8 +23,8 @@ import (
 	"strings"
 	"time"
 
-	system "sealab/internal/host"
-	"sealab/internal/telemetry/readapi"
+	system "tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 // client reads a Linker's socket.

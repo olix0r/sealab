@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // A Bind that is recorded answers with no error when the Runner cannot list

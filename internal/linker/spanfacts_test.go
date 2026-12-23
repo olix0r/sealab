@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/host"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // factsBody is the body that the services below answer with.

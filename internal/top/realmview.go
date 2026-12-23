@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"sealab/internal/rex"
-	"sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 const (

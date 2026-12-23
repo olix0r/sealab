@@ -3,7 +3,7 @@ package bsky
 import (
 	"log/slog"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // AccountProtocol is what the account service speaks: the endpoints Account,

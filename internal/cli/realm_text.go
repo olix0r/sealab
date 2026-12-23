@@ -12,9 +12,9 @@ import (
 	"strconv"
 	"strings"
 
-	"sealab/internal/host"
-	"sealab/internal/linker"
-	"sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/runner"
 )
 
 // The text of a realm's inside: docs/reference/realms.md, "A realm's inside as

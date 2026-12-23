@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // This file gives the tests of package runner_test, which import the Linker,

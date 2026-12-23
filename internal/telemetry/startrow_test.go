@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/service"
-	"sealab/internal/service/servicetest"
-	"sealab/internal/telemetry/otlp"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 )
 
 // The ids of the span of a task's life in these tests. The record of the

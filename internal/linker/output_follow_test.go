@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/runner"
 )
 
 // Output with follow asks the Runner to follow, and a call without it asks for

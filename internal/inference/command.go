@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // headTimeout bounds the time to read the head of a request, as the Linker

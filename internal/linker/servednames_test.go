@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/host"
 )
 
 // Nothing in this change makes a served name or an inward name: each test

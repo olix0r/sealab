@@ -9,7 +9,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 
-	"sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 // No test writes retryFirst or maxParts again: Run does not wait for the

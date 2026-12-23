@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // The keys that the trailer may hold: the vocabulary of a model call that the

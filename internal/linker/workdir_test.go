@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/runner"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // startedWorkdir returns the working directory of the last task that the

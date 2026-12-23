@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/service"
-	"sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
 )
 
 func TestSearchAndProfilesAreListedAndDescribed(t *testing.T) {

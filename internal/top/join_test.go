@@ -6,7 +6,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 
-	"sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/rex"
 )
 
 // rootRow finds the line of the root, "/", on the screen of the tree: its cell of

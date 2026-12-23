@@ -12,11 +12,11 @@ import (
 	"strings"
 	"syscall"
 
-	"sealab/internal/host"
-	"sealab/internal/rex"
-	"sealab/internal/service"
-	"sealab/internal/telemetry/readapi"
-	"sealab/internal/top"
+	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/internal/top"
 )
 
 // The verbs of view fill the terminal with a view of one thing. A verb opens

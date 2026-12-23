@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/runner"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // taskSpanName is the name of the span of a task's life.

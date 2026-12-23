@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/telemetry/otlp"
-	"sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 var noon = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)

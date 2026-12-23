@@ -9,7 +9,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
-	"sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/rex"
 )
 
 // frame is a view that has the screen: the tree, or a view that a line of

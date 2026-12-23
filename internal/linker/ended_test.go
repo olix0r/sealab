@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/runner"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // endRun makes the fake's task of id end in state, with code when it is not

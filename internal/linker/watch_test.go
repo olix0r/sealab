@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/runner"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // watching turns on the Linker's watch of the Runner, with a short hold.

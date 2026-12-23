@@ -13,8 +13,8 @@ import (
 	"net"
 	"time"
 
-	"sealab/internal/inference"
-	"sealab/internal/inference/anthropic"
+	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/internal/inference/anthropic"
 )
 
 // dialTimeout bounds the dial of the socket, as package inference bounds the

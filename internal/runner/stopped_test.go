@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // A realm with no task whose slice an operator stopped by hand, with a task

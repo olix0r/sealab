@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"sealab/internal/runner"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // RunnerClient is the part of the Runner that the Linker calls. An error that

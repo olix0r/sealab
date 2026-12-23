@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/linker"
 )
 
 // The stand-in realm below answers the JSON that the realm contract defines.

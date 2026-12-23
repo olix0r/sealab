@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/inference"
-	"sealab/internal/inference/antigravity"
-	"sealab/internal/linker"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/internal/inference/antigravity"
+	"tangled.org/olix0r.net/sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // The five calls of agy, written out and not taken from the table.

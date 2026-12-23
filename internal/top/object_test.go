@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/rex"
 )
 
 // teamRealm is the answer of Show for the realm team.

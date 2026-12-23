@@ -7,9 +7,9 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 
-	"sealab/internal/rex"
-	"sealab/internal/rex/rextest"
-	"sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/rex/rextest"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 // tracedHost is teamHost with the trace of the task lead in the lists, in

@@ -44,7 +44,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/internal/inference"
 )
 
 func main() {

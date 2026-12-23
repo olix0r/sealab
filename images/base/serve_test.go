@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/host"
 )
 
 // served is a python3 program that serves the name graph in a directory of

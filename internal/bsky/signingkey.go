@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // DefaultDirectoryOrigin is the directory of the accounts of the form did:plc.

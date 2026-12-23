@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 func TestAPushAboveTheBoundIsRefusedAndLeavesNothing(t *testing.T) {

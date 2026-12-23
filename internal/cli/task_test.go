@@ -17,7 +17,7 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
-	"sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/linker"
 )
 
 // newTaskHost is a host with the realm daftpunk, which holds sealab.task, and

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/runner"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // On the host, New with a directory gives it to the Runner in the root's

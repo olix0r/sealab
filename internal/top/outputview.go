@@ -18,7 +18,7 @@ import (
 	"github.com/rivo/tview"
 	"github.com/rivo/uniseg"
 
-	"sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/rex"
 )
 
 // maxPrinted is the most bytes of one stream that the view holds: the newest

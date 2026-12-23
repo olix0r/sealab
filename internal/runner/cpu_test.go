@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 func TestMakePutsCPUMaxOnTheRealmsSlice(t *testing.T) {

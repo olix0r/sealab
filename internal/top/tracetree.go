@@ -4,8 +4,8 @@ import (
 	"slices"
 	"time"
 
-	"sealab/internal/telemetry/otlp"
-	"sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 // spanKey names a span of a trace: a sender chooses the ids of its spans, so

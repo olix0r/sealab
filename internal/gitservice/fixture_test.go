@@ -15,7 +15,7 @@ import (
 	"sync"
 	"testing"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // needGit skips a test on a host without git.

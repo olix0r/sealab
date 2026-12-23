@@ -9,7 +9,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 
-	"sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 // colorFault says what is wrong with the selection of the screen: a cell of

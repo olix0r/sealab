@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/host"
 )
 
 // The intake has the name sealab.telemetry.write. A realm that binds the name

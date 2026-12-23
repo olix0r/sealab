@@ -12,7 +12,7 @@ package main
 import (
 	"os"
 
-	"sealab/internal/label"
+	"tangled.org/olix0r.net/sealab/internal/label"
 )
 
 func main() {

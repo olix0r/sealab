@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/rex/rextest"
+	"tangled.org/olix0r.net/sealab/internal/rex/rextest"
 )
 
 // --open runs rex with the task's id and never its label, and prints the id

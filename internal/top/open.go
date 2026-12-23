@@ -1,6 +1,6 @@
 package top
 
-import "sealab/internal/rex"
+import "tangled.org/olix0r.net/sealab/internal/rex"
 
 // selectedLine returns the selected line of the tree.
 func (v *view) selectedLine() (line, bool) {

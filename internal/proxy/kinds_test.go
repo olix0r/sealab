@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/linker"
-	"sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
 )
 
 // proxyKind serves the kind name in front of rl, as Run serves it, with a free

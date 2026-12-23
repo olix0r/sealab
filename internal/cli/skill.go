@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"sealab/internal/gitservice"
-	"sealab/internal/proxy"
-	"sealab/internal/rex"
-	"sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/gitservice"
+	"tangled.org/olix0r.net/sealab/internal/proxy"
+	"tangled.org/olix0r.net/sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/runner"
 )
 
 // The guide is what an agent reads to work in a realm, and "sealab skill"

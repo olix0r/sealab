@@ -15,9 +15,9 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
-	system "sealab/internal/host"
-	"sealab/internal/rex"
-	"sealab/internal/telemetry/readapi"
+	system "tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 // serviceFacts is what the lists and Show of the realm say of a name.

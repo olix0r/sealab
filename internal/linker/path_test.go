@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/runner"
 )
 
 // The tests of an inward name that takes a path. They use the realms of

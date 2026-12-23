@@ -20,7 +20,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // The driver gives the Linker and the model of model_test.go the same

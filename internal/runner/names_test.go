@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // A Runner takes as its own only the units of its own names. Two Runners

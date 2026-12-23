@@ -6,7 +6,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 
-	"sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 // foldHost has the realms team, team/sub and idle, and in team the task lead

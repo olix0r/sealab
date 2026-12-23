@@ -26,9 +26,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"sealab/internal/hop"
-	"sealab/internal/runner"
-	sealabservice "sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/hop"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	sealabservice "tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // Services maps each service name to the handler that serves it: a table that

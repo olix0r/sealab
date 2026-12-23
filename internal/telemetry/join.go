@@ -2,7 +2,7 @@
 
 package telemetry
 
-import "sealab/internal/service"
+import "tangled.org/olix0r.net/sealab/internal/service"
 
 // join puts the spans of an export of traces, and the records of an export of
 // logs, in the trace of the task that sent it, and does nothing for another

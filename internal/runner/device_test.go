@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // The host's source of a device is a CDI name, VENDOR/CLASS=NAME. podman reads

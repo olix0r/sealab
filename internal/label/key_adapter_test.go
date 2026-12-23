@@ -5,7 +5,7 @@ import (
 
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 
-	"sealab/internal/servicetoken"
+	"tangled.org/olix0r.net/sealab/internal/servicetoken"
 )
 
 // The tests of the keys and of their signatures name a key of this package.

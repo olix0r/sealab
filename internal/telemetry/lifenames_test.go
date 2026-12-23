@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/telemetry/otlp"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 )
 
 // lifeRecord is the record of a task's start, as startRecord is, with the

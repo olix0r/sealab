@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/runner"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 const inet = "pasta:--map-guest-addr,none"

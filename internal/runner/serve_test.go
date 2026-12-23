@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 const serveStart = `{"id":"cd34","image":"localhost/client:dev","serve":true}`

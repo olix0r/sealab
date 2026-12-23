@@ -11,9 +11,9 @@ import (
 	"sync"
 	"testing"
 
-	"sealab/internal/rex/rextest"
-	"sealab/internal/telemetry/readapi"
-	"sealab/internal/top"
+	"tangled.org/olix0r.net/sealab/internal/rex/rextest"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/internal/top"
 )
 
 func openedSpan(socket, split string, command ...string) []string {

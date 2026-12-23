@@ -14,8 +14,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"sealab/internal/service"
-	"sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
 )
 
 // list is an upstream that a test changes. It counts the polls.

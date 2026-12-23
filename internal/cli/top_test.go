@@ -23,10 +23,10 @@ import (
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 
-	"sealab/internal/host"
-	"sealab/internal/rex/rextest"
-	"sealab/internal/telemetry/readapi"
-	"sealab/internal/top"
+	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/rex/rextest"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/internal/top"
 )
 
 // sealab top with no terminal fails with one line and the status 1, and

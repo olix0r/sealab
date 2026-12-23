@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 const packList = "at://did:plc:bot/app.bsky.graph.list/" + keyA

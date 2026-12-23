@@ -13,9 +13,9 @@ import (
 
 	"github.com/rivo/tview"
 
-	system "sealab/internal/host"
-	"sealab/internal/rex"
-	"sealab/internal/telemetry/readapi"
+	system "tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 // The rows of a view as JSON. The rows come from the tree and from the

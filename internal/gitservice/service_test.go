@@ -16,8 +16,8 @@ import (
 	"sync"
 	"testing"
 
-	"sealab/internal/service"
-	"sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
 )
 
 func TestTheDescriptionStatesTheProtocol(t *testing.T) {

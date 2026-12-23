@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"sealab/internal/runner"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 func volumeRunner(names ...string) *fakeRunner {

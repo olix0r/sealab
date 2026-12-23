@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"sealab/internal/runner"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // change is what a Bind makes of a realm: its new record, and the held set of

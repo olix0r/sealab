@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	"sealab/internal/host"
-	sealabservice "sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/host"
+	sealabservice "tangled.org/olix0r.net/sealab/internal/service"
 )
 
 const (

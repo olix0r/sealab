@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/inference"
-	"sealab/internal/inference/tinker"
-	"sealab/internal/linker"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/internal/inference/tinker"
+	"tangled.org/olix0r.net/sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // Some calls of the SDK, written out and not taken from the table.

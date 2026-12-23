@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/runner"
-	"sealab/internal/service"
-	"sealab/internal/telemetry/otlp"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 )
 
 // startEventName is the name of the event of a task's start. The test

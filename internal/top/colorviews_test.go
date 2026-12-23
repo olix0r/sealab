@@ -7,10 +7,10 @@ import (
 
 	"github.com/rivo/tview"
 
-	"sealab/internal/rex"
-	"sealab/internal/rex/rextest"
-	"sealab/internal/telemetry/otlp"
-	"sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/rex/rextest"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 // A call of rex that failed takes the line of status in red, as a failed read

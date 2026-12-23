@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/runner"
 )
 
 func TestServiceVerbsOnTheHost(t *testing.T) {

@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/cli"
-	"sealab/internal/host"
-	"sealab/internal/linker"
-	"sealab/internal/runner"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/cli"
+	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // A task's result is its standard output, and its log is its standard error.

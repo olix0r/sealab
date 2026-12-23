@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // The Runner learns of a task's start, its end and its removal from systemd's

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"regexp"
 
-	"sealab/internal/service"
-	"sealab/internal/servicetoken"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/servicetoken"
 )
 
 // maxCallerLookups is the most lookups of a key by Caller at once. Whoever

@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // Each test binds the socket of a server itself, where a task of a daemon

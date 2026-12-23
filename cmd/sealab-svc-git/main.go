@@ -18,8 +18,8 @@ import (
 	"syscall"
 	"time"
 
-	"sealab/internal/gitservice"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/gitservice"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 const name = "sealab-svc-git"

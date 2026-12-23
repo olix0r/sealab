@@ -13,7 +13,7 @@ import (
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 
-	"sealab/internal/servicetoken"
+	"tangled.org/olix0r.net/sealab/internal/servicetoken"
 )
 
 // Label is one label as Bluesky has it: the members of com.atproto.label.defs

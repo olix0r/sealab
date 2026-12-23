@@ -4,7 +4,7 @@ import (
 	"io"
 	"os"
 
-	"sealab/internal/gitservice"
+	"tangled.org/olix0r.net/sealab/internal/gitservice"
 )
 
 // RemoteHelper runs git's helper for a remote sealab::NAME, as git runs the

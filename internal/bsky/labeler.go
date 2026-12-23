@@ -10,7 +10,7 @@ import (
 	"sort"
 	"time"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // LabelValueForm is the form of a label value that the label service and the

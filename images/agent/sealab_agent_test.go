@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/proxy"
+	"tangled.org/olix0r.net/sealab/internal/proxy"
 )
 
 // launch runs sealab-agent with args. The stand-in sealab-proxy records its

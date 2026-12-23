@@ -9,8 +9,8 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/uniseg"
 
-	"sealab/internal/rex"
-	"sealab/internal/rex/rextest"
+	"tangled.org/olix0r.net/sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/rex/rextest"
 )
 
 // A daemon is a line of its own, with the lines of the tasks that it started

@@ -41,8 +41,8 @@ import (
 	"syscall"
 	"time"
 
-	"sealab/internal/hop"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/hop"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // The bounds of time to reach the provider. The bounds of time of an answer

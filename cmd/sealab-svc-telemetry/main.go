@@ -14,7 +14,7 @@ package main
 import (
 	"os"
 
-	"sealab/internal/telemetry"
+	"tangled.org/olix0r.net/sealab/internal/telemetry"
 )
 
 func main() {

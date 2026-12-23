@@ -12,7 +12,7 @@ import (
 	"strings"
 	"syscall"
 
-	"sealab/internal/proxy"
+	"tangled.org/olix0r.net/sealab/internal/proxy"
 )
 
 // proxyUsage is the help of sealab-proxy. The binary answers to that name as

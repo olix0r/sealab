@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"sealab/internal/rex"
-	"sealab/internal/rex/rextest"
+	"tangled.org/olix0r.net/sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/rex/rextest"
 )
 
 // u opens the usage of a task, of a realm and of the line / in a new pane, with the

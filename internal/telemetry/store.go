@@ -15,7 +15,7 @@ import (
 	"strings"
 	"sync"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 
 	sqlite3 "github.com/mattn/go-sqlite3"
 )

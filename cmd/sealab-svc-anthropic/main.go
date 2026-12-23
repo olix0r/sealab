@@ -12,8 +12,8 @@ import (
 	"log/slog"
 	"os"
 
-	"sealab/internal/inference"
-	"sealab/internal/inference/anthropic"
+	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/internal/inference/anthropic"
 )
 
 const name = "sealab-svc-anthropic"

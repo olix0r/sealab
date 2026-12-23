@@ -11,8 +11,8 @@ import (
 	"log/slog"
 	"os"
 
-	"sealab/internal/inference"
-	"sealab/internal/inference/openai"
+	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/internal/inference/openai"
 )
 
 const name = "sealab-svc-openai"

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // startedEnv returns the environment of the last task that the Runner

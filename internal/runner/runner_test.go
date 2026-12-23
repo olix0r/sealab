@@ -16,8 +16,8 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/service"
-	"sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
 )
 
 // fakeManager stands in for systemd. It knows that a slice holds the units

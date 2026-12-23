@@ -12,8 +12,8 @@ import (
 	"sync"
 	"testing"
 
-	"sealab/internal/service"
-	"sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
 )
 
 // The tests of this file are about a task's life: its five states, a stop that

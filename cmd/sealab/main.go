@@ -8,9 +8,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"sealab/internal/cli"
-	"sealab/internal/gitservice"
-	"sealab/internal/proxy"
+	"tangled.org/olix0r.net/sealab/internal/cli"
+	"tangled.org/olix0r.net/sealab/internal/gitservice"
+	"tangled.org/olix0r.net/sealab/internal/proxy"
 )
 
 func main() {

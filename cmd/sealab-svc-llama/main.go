@@ -21,9 +21,9 @@ import (
 	"syscall"
 	"time"
 
-	"sealab/internal/inference"
-	"sealab/internal/inference/llama"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/internal/inference/llama"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 const name = "sealab-svc-llama"

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // linkedIn is the body of a Post with links and, when it is not empty, a pack.

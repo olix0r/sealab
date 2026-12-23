@@ -10,8 +10,8 @@ import (
 	"io"
 	"os"
 
-	"sealab/internal/inference"
-	"sealab/internal/inference/antigravity"
+	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/internal/inference/antigravity"
 )
 
 const name = "sealab-svc-antigravity"

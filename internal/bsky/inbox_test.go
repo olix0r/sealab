@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/host"
-	"sealab/internal/service"
-	"sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
 )
 
 func inboxHandler(s *Session) http.Handler {

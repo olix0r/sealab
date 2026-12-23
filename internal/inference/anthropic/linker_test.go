@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/linker"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // throughLinker serves linker.Upstream of the service on a unix socket, as

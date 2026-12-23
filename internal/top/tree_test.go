@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 // snap returns the snapshot of lists of realms and tasks, as the Linker

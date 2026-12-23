@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/host"
 )
 
 // unitLines reads a unit file into its lines, with the comments and the blank

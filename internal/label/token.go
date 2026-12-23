@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"sealab/internal/servicetoken"
+	"tangled.org/olix0r.net/sealab/internal/servicetoken"
 )
 
 // This file reads the token of an appeal from its header. Package servicetoken

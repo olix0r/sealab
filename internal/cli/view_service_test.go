@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/rex/rextest"
+	"tangled.org/olix0r.net/sealab/internal/rex/rextest"
 )
 
 // view service --open opens a pane for the name, with the id of the realm that

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	sealabhost "sealab/internal/host"
-	"sealab/internal/telemetry/otlp"
+	sealabhost "tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 )
 
 // The Linker is busy when the calls that it stated, and that ended in the

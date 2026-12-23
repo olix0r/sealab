@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	system "sealab/internal/host"
-	"sealab/internal/rex"
-	"sealab/internal/telemetry/readapi"
+	system "tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 // The view of the usage: what the model calls of a path and below it spent,

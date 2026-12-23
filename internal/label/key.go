@@ -6,7 +6,7 @@ import (
 
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 
-	"sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/internal/inference"
 )
 
 // ReadKey reads the signing key from the file at path: 64 hexadecimal digits,

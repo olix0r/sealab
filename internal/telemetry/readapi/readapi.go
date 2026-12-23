@@ -3,7 +3,7 @@
 // Usage and of Trace.
 //
 // It imports nothing of the service, so a reader builds without the store
-// and without cgo, as sealab/internal/telemetry/otlp lets a sender do.
+// and without cgo, as tangled.org/olix0r.net/sealab/internal/telemetry/otlp lets a sender do.
 package readapi
 
 // Protocol is what the read service speaks: sealab's own calls on the

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/inference/anthropic"
+	"tangled.org/olix0r.net/sealab/internal/inference/anthropic"
 )
 
 func TestTheSystemsNamesAreNoServiceOfTheHost(t *testing.T) {

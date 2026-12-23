@@ -8,8 +8,8 @@ import (
 
 	"github.com/rivo/tview"
 
-	"sealab/internal/rex"
-	"sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 // The tree of 200 lines of `sealab top`, drawn on a screen of 140 by 210.

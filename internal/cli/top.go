@@ -11,7 +11,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"golang.org/x/term"
 
-	"sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/rex"
 )
 
 const topViewHelp = `Watch realms, tasks and their telemetry in a terminal.

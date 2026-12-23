@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/runner"
 )
 
 const (

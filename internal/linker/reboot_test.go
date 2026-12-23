@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"sealab/internal/runner"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // reboot does to the fake Runner and to the realm directory dir what a reboot

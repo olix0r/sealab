@@ -13,9 +13,9 @@ import (
 	"syscall"
 	"testing"
 
-	"sealab/internal/host"
-	"sealab/internal/service"
-	"sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
 )
 
 // appview is a stand-in for the AppView: it records each request and answers

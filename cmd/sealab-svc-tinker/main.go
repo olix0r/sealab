@@ -9,8 +9,8 @@ import (
 	"io"
 	"os"
 
-	"sealab/internal/inference"
-	"sealab/internal/inference/tinker"
+	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/internal/inference/tinker"
 )
 
 const name = "sealab-svc-tinker"

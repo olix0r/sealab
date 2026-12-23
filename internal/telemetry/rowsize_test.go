@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // pagesUsed returns the bytes of the pages that the store uses, after a

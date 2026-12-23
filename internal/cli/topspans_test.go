@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/host"
-	"sealab/internal/rex"
-	"sealab/internal/telemetry/readapi"
-	"sealab/internal/top"
+	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/rex"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/internal/top"
 )
 
 // The polls of the client of "sealab top" at the host's socket make no span:

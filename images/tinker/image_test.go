@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/proxy"
+	"tangled.org/olix0r.net/sealab/internal/proxy"
 )
 
 // instructions reads the Containerfile without its comments, each instruction

@@ -34,13 +34,13 @@ import (
 	"syscall"
 	"time"
 
-	"sealab/internal/host"
-	"sealab/internal/inference/anthropic"
-	"sealab/internal/inference/antigravity"
-	"sealab/internal/inference/tinker"
-	"sealab/internal/linker"
-	"sealab/internal/service"
-	"sealab/internal/telemetry/otlp"
+	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/inference/anthropic"
+	"tangled.org/olix0r.net/sealab/internal/inference/antigravity"
+	"tangled.org/olix0r.net/sealab/internal/inference/tinker"
+	"tangled.org/olix0r.net/sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 )
 
 const (

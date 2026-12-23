@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // withStream is good() with an endpoint in another format. Its handler reads

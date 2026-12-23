@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/service"
-	"sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
 )
 
 // fakeClock is a clock that a test moves.

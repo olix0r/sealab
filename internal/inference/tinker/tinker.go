@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/internal/inference"
 )
 
 // Origin is the provider's address, and Base the path below it that holds

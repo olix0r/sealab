@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/linker"
-	"sealab/internal/proxy"
-	"sealab/internal/rex/rextest"
-	"sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/proxy"
+	"tangled.org/olix0r.net/sealab/internal/rex/rextest"
+	"tangled.org/olix0r.net/sealab/internal/runner"
 )
 
 // wholeGuide is what an agent reads when it reads everything: the core, then

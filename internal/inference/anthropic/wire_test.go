@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/inference"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // rawStandIn is a stand-in of the provider that writes its answer on the

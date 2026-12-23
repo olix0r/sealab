@@ -18,7 +18,7 @@ import (
 	"syscall"
 	"time"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // CommandName is the name of the binary of the service.

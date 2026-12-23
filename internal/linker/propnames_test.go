@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/runner"
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/runner"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // A property test of the names that a realm holds. A case is a sequence of

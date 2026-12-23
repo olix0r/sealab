@@ -21,10 +21,10 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/inference/anthropic"
-	"sealab/internal/linker"
-	"sealab/internal/service"
-	"sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/internal/inference/anthropic"
+	"tangled.org/olix0r.net/sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
 )
 
 // unixClient is an HTTP client of the unix socket at path.

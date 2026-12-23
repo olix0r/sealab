@@ -18,7 +18,7 @@ import (
 	"time"
 	"unicode"
 
-	"sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service"
 )
 
 // ErrAbsent says that Rex is not here: no pane of Rex holds this process,

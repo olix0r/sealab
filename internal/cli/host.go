@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"io"
 
-	"sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/host"
 )
 
 // The verb of host prints the host's side, and acts on no realm and no

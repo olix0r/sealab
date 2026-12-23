@@ -18,8 +18,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"sealab/internal/service"
-	"sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
 )
 
 // The DIDs of the tests are made up.

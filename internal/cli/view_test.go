@@ -14,7 +14,7 @@ import (
 
 	"github.com/gdamore/tcell/v2"
 
-	"sealab/internal/rex/rextest"
+	"tangled.org/olix0r.net/sealab/internal/rex/rextest"
 )
 
 const (

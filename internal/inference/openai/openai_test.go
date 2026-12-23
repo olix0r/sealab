@@ -19,9 +19,9 @@ import (
 	"testing"
 	"time"
 
-	"sealab/internal/inference"
-	"sealab/internal/service"
-	"sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
 )
 
 // testKey is made up. No test reads a real credential.
