@@ -191,6 +191,13 @@ rmdir $XDG_RUNTIME_DIR/sealab/services/main.anthropic
 
 A realm that holds the name keeps it, and a call answers `unavailable`.
 
+## A service in Go
+
+A Go program outside this repository writes a service with the package `tangled.org/olix0r.net/sealab/service`.
+`go get tangled.org/olix0r.net/sealab@latest` adds the module, which needs Go 1.27.
+The least program that serves a name is `Example` in `service/example_test.go`, and `service/servicetest` checks a service in the program's tests.
+The names of the two packages can change until the module has a first version.
+
 ## A stream
 
 A body or an answer may be a stream of any length, as `docs/realm-contract.md`, "A stream", defines it.

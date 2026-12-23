@@ -2,6 +2,9 @@
 
 ## Layout
 
+The module is `tangled.org/olix0r.net/sealab`.
+Another module can import `service` and `service/servicetest` alone (see `docs/reference/services.md`, "A service in Go").
+
 - `cmd/sealab`: the binary `sealab`. It is the Runner, the Linker and the command line. Under the name `git-remote-sealab` it is git's helper (see `docs/reference/git.md`, "The git service"), and under the name `sealab-proxy` it is the entry wrapper of a task's container (see `docs/reference/agents.md`, "The proxy").
 - `cmd/sealab-svc-anthropic`: the binary of the inference service for one provider, Anthropic (see `docs/reference/inference.md`, "The inference service").
 - `cmd/sealab-svc-openai`: the binary of the inference service for another provider, OpenAI (see `docs/reference/inference.md`, "The OpenAI service").
@@ -41,6 +44,7 @@
   A small DAG-CBOR encoder and the signature of a label are in `cbor.go`, the reading of the token of an appeal from its header is in `token.go`, and both need no cgo.
   The dial of the key service is in `dial.go`; it and the key file need no cgo either, and the rest needs cgo.
 - `internal/servicetoken`: the checks of the inter-service JWT of atproto and of its signature, and the reading of a Multikey, for an appeal of the label service and for `Caller` of the Bluesky service.
+- `internal/imports_test.go`: holds that `internal/bsky`, `internal/label`, `internal/servicetoken` and the commands of the two services import, of this module, `service`, `service/servicetest` and each other alone, and that no other package imports one of them.
 - `internal/hop`: the headers of one hop of HTTP/1.1, which the Linker and the inference service remove, and the record of the head of an answer that finds the headers a `Connection` header names.
 - `internal/proxy`: the proxy, `sealab-proxy`, which serves a local address for each kind of provider that the realm holds, passes its calls to the realm's name, and runs one command (see `docs/reference/agents.md`, "The proxy").
 - `internal/telemetry`: the telemetry service: the three endpoints that take OTLP as JSON and as protobuf, the stamp of where an export came from, the store that keeps the exports, the model calls and the spans, the pass to a next receiver, and the read service with `Usage`, `Trace` and `Follow`.
