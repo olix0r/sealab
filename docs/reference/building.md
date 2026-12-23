@@ -80,6 +80,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `flake.nix` and `flake.lock`: the packages for Nix, which are the binary `sealab` with the link `git-remote-sealab`, and two images (see "A build with Nix").
 - `nix/packages.nix`: the packages of the flake.
 - `nix/home-manager.nix`: the module of home-manager that installs sealab for one user.
+- `nix/fragments.nix`: values for that module that state one service each.
 
 ## Build and test
 

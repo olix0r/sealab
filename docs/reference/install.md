@@ -294,21 +294,40 @@ A switch of home-manager then does four things.
 
 `sealab realm new first --image base` and `sealab task run --realm first base -- echo hello` then work.
 
-For an agent with a model, place the key as in "An agent with a model", and add two options:
+The module names no service.
+A service is a daemon in a realm, and the description states it with the same members as `sealab realm new` and `sealab daemon new`:
+
+| Option of `services.sealab` | What a switch makes |
+|---|---|
+| `images.WORD` | A word of the root for an image, from a package |
+| `networks.WORD` | A word of the root for a network |
+| `directories.NAME` | A volume of a directory of the host |
+| `names.NAME` | A name of the root, with its path down to the realm that serves it |
+| `realms.NAME` | A realm below the root, with its `bind`, `images`, `networks`, `volumes`, `memory`, `directories`, `daemons` and `realms` |
+
+A *fragment* is a value that states one service in those options, and `nix/fragments.nix` holds the fragments of this repository.
+For an agent with a model, place the key as in "An agent with a model", and add one fragment to the modules:
 
 ```
-services.sealab.models.anthropic.enable = true;
-services.sealab.models.anthropic.secret = "/home/me/.config/sealab/secrets/anthropic";
+(sealab.lib.fragments.anthropic { secret = "/home/me/.config/sealab/secrets/anthropic"; })
 ```
 
-A switch then also loads the image of the inference service, links and starts its unit, which is the one that `sealab host unit anthropic` prints, and gives the root the word `claude`.
+A switch then makes the realm `svc/ant` with a daemon that serves `anthropic`, gives the root that name, and gives the root the words `claude`, `ant` and `inet`.
 `sealab realm new reef --bind anthropic --image claude` and `sealab task run --realm reef claude -- 'What can you reach from here?'` then work.
 The secret is a path of the host and never a path of the store, which every user of the host reads.
 The image `claude` holds Claude Code alone, the build that `images/agent/Containerfile` names.
+Another flake can hold fragments of its own, and two fragments that state the same realm merge.
+
+A switch makes what the description states and the host lacks, in this order: the words, the volumes, each realm before the realms below it, its daemons, and the names.
+
+- It changes no realm, daemon or volume that is there, but for one thing: it adds the stated names and words to a stated realm.
+- It removes nothing. A realm that the description no longer states stays, with its daemons.
+- It gives a name that a realm already holds no new path.
 
 - `services.sealab.images` adds words of the root: each name is a word, and each value is a package that writes an image to its standard output, as `dockerTools.streamLayeredImage` of nixpkgs makes one.
 - An update is `nix flake update sealab` and a switch.
-  A switch that brings a new image of the Linker and the Runner restarts both units, as in "Update an install", and one that brings a new image of the service restarts the service.
+  A switch that brings a new image of the Linker and the Runner restarts both units, as in "Update an install".
+  The switch stops and starts no daemon, so the task of a daemon that runs keeps the image that it started with.
   A switch with no new image loads nothing and restarts nothing.
 - A new image takes the name of the old one, and the old one stays in podman with no name until `podman image prune` removes it.
 - If the flake sets `inputs.sealab.inputs.nixpkgs.follows`, that nixpkgs must hold the version of Go that `go.mod` names.

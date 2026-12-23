@@ -1,6 +1,14 @@
 # The module `services.sealab` for home-manager: the command, the images in the
-# user's podman, the Linker and the Runner as units of the user, the words of
-# the root's images, and the inference service of a provider.
+# user's podman, the Linker and the Runner as units of the user, and a
+# description of the root: its words, its volumes of directories, its names,
+# and the realms below it with their daemons.
+#
+# The module names no service. A service is a daemon in a realm, and the
+# description gives it as values: `nix/fragments.nix` holds some.
+#
+# A switch makes what the description states and the host lacks. It changes
+# nothing that is there and removes nothing: the root has no text that
+# `sealab realm apply` reads, so the module cannot compare.
 #
 # It installs no podman. Rootless podman needs `newuidmap` of the host with its
 # file capabilities, which no package of a user holds. The units of `units/`
@@ -14,39 +22,151 @@ self:
   ...
 }:
 let
+  inherit (lib) types mkOption;
   cfg = config.services.sealab;
   packages = self.packages.${pkgs.stdenv.hostPlatform.system};
   podman = "/usr/bin/podman";
   systemctl = "/usr/bin/systemctl";
+  esc = lib.escapeShellArg;
+  args = lib.concatMapStringsSep " " esc;
   fullName = image: "${image.imageName}:${image.imageTag}";
-  anthropic = cfg.models.anthropic;
-  anthropicImage = packages.svc-anthropic-image;
-  # The unit of the service, as `sealab host unit` prints it.
-  anthropicUnit = pkgs.runCommand "sealab-svc-anthropic.container" { } ''
-    ${cfg.package}/bin/sealab host unit anthropic --image ${fullName anthropicImage} \
-      --secret ${lib.escapeShellArg anthropic.secret} --network > $out
-  '';
-  # Each line: the full name of an image and the program that writes it.
-  loads = lib.concatMapStringsSep "\n" (image: "load ${fullName image} ${image}") (
-    [ cfg.image ] ++ lib.optional anthropic.enable anthropicImage ++ lib.attrValues cfg.images
-  );
-  binds = lib.concatStringsSep " " (
-    lib.mapAttrsToList (word: image: "--image ${word}=${fullName image}") cfg.images
-  );
+
+  listOfStr =
+    description:
+    mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+      inherit description;
+    };
+
+  daemonType = types.submodule {
+    options = {
+      image = mkOption {
+        type = types.str;
+        description = "The word of the realm for the image of each task.";
+      };
+      network = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "The word of the realm for the network of each task, or none.";
+      };
+      serve = listOfStr "The names that the daemon serves.";
+      args = listOfStr "What the image runs.";
+      cron = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "The times at which the daemon starts a task, as `sealab daemon new --cron` reads them.";
+      };
+    };
+  };
+
+  # The members of `sealab realm new`, each as that command reads it.
+  realmType = types.submodule {
+    options = {
+      bind = listOfStr "Service names, each as `NAME` or `NAME=SOURCE`.";
+      images = listOfStr "Words of images, each as `WORD` or `WORD=SOURCE`.";
+      networks = listOfStr "Words of networks, each as `WORD` or `WORD=SOURCE`.";
+      volumes = listOfStr "Volumes, each as `SOURCE:NAME` or `SOURCE:NAME:ro`.";
+      memory = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "The memory limit of the realm, such as `2G`.";
+      };
+      directories = mkOption {
+        type = types.attrsOf types.str;
+        default = { };
+        description = "Volumes that the realm owns, each of a directory of the host.";
+      };
+      names = mkOption {
+        type = types.attrsOf types.str;
+        default = { };
+        description = "Inward names of the realm, each with its path below the realm.";
+      };
+      daemons = mkOption {
+        type = types.attrsOf daemonType;
+        default = { };
+        description = "The daemons of the realm.";
+      };
+      realms = mkOption {
+        type = types.attrsOf realmType;
+        default = { };
+        description = "The realms directly below.";
+      };
+    };
+  };
+
+  # The calls for one realm, in the order that they need: the realm, the
+  # volumes that it owns, its daemons, the realms below, and then its inward
+  # names, which lead to what a realm below serves.
+  realmCalls =
+    path: realm:
+    [
+      "realm ${esc path} ${
+        toString (
+          lib.length (
+            lib.unique (
+              map (v: "--bind=${v}") realm.bind
+              ++ map (v: "--image=${v}") realm.images
+              ++ map (v: "--network=${v}") realm.networks
+            )
+          )
+        )
+      } ${
+        args (
+          lib.unique (
+            map (v: "--bind=${v}") realm.bind
+            ++ map (v: "--image=${v}") realm.images
+            ++ map (v: "--network=${v}") realm.networks
+            ++ map (v: "--volume=${v}") realm.volumes
+          )
+          ++ lib.optional (realm.memory != null) "--memory=${realm.memory}"
+        )
+      }"
+    ]
+    ++ lib.mapAttrsToList (name: dir: "directory ${esc name} ${esc dir} ${esc path}") realm.directories
+    ++ lib.mapAttrsToList (
+      name: daemon:
+      "daemon ${esc path} ${esc name} ${
+        args (
+          lib.optional (daemon.network != null) "--network=${daemon.network}"
+          ++ lib.optional (daemon.cron != null) "--cron=${daemon.cron}"
+          ++ map (v: "--serve=${v}") daemon.serve
+          ++ [ daemon.image ]
+          ++ lib.optionals (daemon.args != [ ]) ([ "--" ] ++ daemon.args)
+        )
+      }"
+    ) realm.daemons
+    ++ lib.concatLists (lib.mapAttrsToList (name: below: realmCalls "${path}/${name}" below) realm.realms)
+    ++ lib.mapAttrsToList (name: target: "name ${esc name} ${esc target} ${esc path}") realm.names;
+
+  calls =
+    lib.unique (
+      map (image: "load ${fullName image} ${image}") ([ cfg.image ] ++ lib.attrValues cfg.images)
+    )
+    ++ [ "units" ]
+    ++ lib.optional (cfg.images != { } || cfg.networks != { }) "words ${
+      args (
+        lib.mapAttrsToList (word: image: "--image=${word}=${fullName image}") cfg.images
+        ++ lib.mapAttrsToList (word: source: "--network=${word}=${source}") cfg.networks
+      )
+    }"
+    ++ lib.mapAttrsToList (name: dir: "directory ${esc name} ${esc dir}") cfg.directories
+    ++ lib.concatLists (lib.mapAttrsToList realmCalls cfg.realms)
+    ++ lib.mapAttrsToList (name: target: "name ${esc name} ${esc target}") cfg.names;
 in
 {
   options.services.sealab = {
     enable = lib.mkEnableOption "sealab, with the Linker and the Runner as units of the user";
 
-    package = lib.mkOption {
-      type = lib.types.package;
+    package = mkOption {
+      type = types.package;
       default = packages.sealab;
       defaultText = lib.literalExpression "sealab.packages.\${system}.sealab";
       description = "The package of the command `sealab`.";
     };
 
-    image = lib.mkOption {
-      type = lib.types.package;
+    image = mkOption {
+      type = types.package;
       default = packages.sealab-image;
       defaultText = lib.literalExpression "sealab.packages.\${system}.sealab-image";
       description = ''
@@ -55,45 +175,55 @@ in
       '';
     };
 
-    images = lib.mkOption {
-      type = lib.types.attrsOf lib.types.package;
+    images = mkOption {
+      type = types.attrsOf types.package;
       default = { };
       description = ''
-        The images that the root holds. Each name is the word of the root, and
-        each value is a program that writes an image to its standard output,
-        as `dockerTools.streamLayeredImage` makes one. The module gives the
-        word `base`, and with the service `anthropic` the word `claude`.
+        The words of the root for images. Each value is a program that writes
+        an image to its standard output, as `dockerTools.streamLayeredImage`
+        makes one. The module gives the word `base`.
       '';
     };
 
-    models.anthropic = {
-      enable = lib.mkEnableOption "the inference service `anthropic`, a unit of the user that holds the key";
-
-      secret = lib.mkOption {
-        type = lib.types.str;
-        example = "/home/me/.config/sealab/secrets/anthropic";
-        description = ''
-          The directory that holds the key in the file `key`, with the mode
-          0700 and the file 0600. It is a path of the host and no path of the
-          store: every user of the host reads the store.
-        '';
+    networks = mkOption {
+      type = types.attrsOf types.str;
+      default = { };
+      example = {
+        inet = "pasta:--map-guest-addr,none";
       };
+      description = "The words of the root for networks, each with a source of the host.";
+    };
+
+    directories = mkOption {
+      type = types.attrsOf types.str;
+      default = { };
+      description = ''
+        Volumes that the host offers, each of a directory of the host. A
+        directory is a path of the host and no path of the store: every user
+        of the host reads the store, so no secret belongs there.
+      '';
+    };
+
+    names = mkOption {
+      type = types.attrsOf types.str;
+      default = { };
+      example = {
+        anthropic = "svc/anthropic";
+      };
+      description = "Names of the root, each with its path down to a realm that serves it.";
+    };
+
+    realms = mkOption {
+      type = types.attrsOf realmType;
+      default = { };
+      description = "The realms directly below the root.";
     };
   };
 
   config = lib.mkIf cfg.enable {
     home.packages = [ cfg.package ];
 
-    services.sealab.images = {
-      base = lib.mkDefault packages.base-image;
-    }
-    // lib.optionalAttrs anthropic.enable {
-      claude = lib.mkDefault packages.claude-image;
-    };
-
-    xdg.configFile."containers/systemd/sealab-svc-anthropic.container" = lib.mkIf anthropic.enable {
-      source = anthropicUnit;
-    };
+    services.sealab.images.base = lib.mkDefault packages.base-image;
 
     xdg.configFile."containers/systemd/sealab-linker.container".source =
       ../units/sealab-linker.container;
@@ -101,11 +231,13 @@ in
       ../units/sealab-runner.container;
 
     home.activation.sealab = lib.hm.dag.entryAfter [ "reloadSystemd" ] ''
+      sealab=${cfg.package}/bin/sealab
       sealabMarks="''${XDG_STATE_HOME:-$HOME/.local/state}/sealab-nix"
       sealabNew=
+
       # A mark holds the store path that an image came from, so that a switch
       # with no new image loads nothing and restarts nothing.
-      load() {
+      sealab_load() {
         mark="$sealabMarks/$(printf %s "$1" | tr '/:' '__')"
         if [ "$(cat "$mark" 2>/dev/null)" = "$2" ] && ${podman} image exists "$1"; then
           return
@@ -118,25 +250,75 @@ in
         fi
         sealabNew="$sealabNew $1 "
       }
-      ${loads}
 
       # systemd makes the two units from the files of Quadlet at a reload.
-      run ${systemctl} --user daemon-reload
-      # A unit whose image is new starts again, and another unit only starts.
-      # A restart of the Runner ends each task that a caller is attached to.
-      startOrRestart() {
-        image=$1
-        shift
+      # With a new image they start again, and a restart of the Runner ends
+      # each task that a caller is attached to.
+      sealab_units() {
+        run ${systemctl} --user daemon-reload
         case "$sealabNew" in
-          *" $image "*) run ${systemctl} --user restart "$@" ;;
-          *) run ${systemctl} --user start "$@" ;;
+          *" ${fullName cfg.image} "*) run ${systemctl} --user restart sealab-runner.service sealab-linker.service ;;
+          *) run ${systemctl} --user start sealab-runner.service sealab-linker.service ;;
         esac
       }
-      startOrRestart ${fullName cfg.image} sealab-runner.service sealab-linker.service
-      ${lib.optionalString anthropic.enable "startOrRestart ${fullName anthropicImage} sealab-svc-anthropic.service"}
-      ${lib.optionalString (cfg.images != { }) ''
-        run ${cfg.package}/bin/sealab realm bind ${binds} >/dev/null
-      ''}
+
+      sealab_words() { run $sealab realm bind "$@" >/dev/null; }
+
+      # directory NAME DIR [REALM]: a volume of a directory, which the host
+      # offers, or which REALM owns.
+      sealab_directory() {
+        name=$1 dir=$2
+        if [ -n "''${3:-}" ]; then set -- --realm "$3"; else set --; fi
+        $sealab volume show "$@" "$name" >/dev/null 2>&1 || run $sealab volume new "$@" --dir "$dir" "$name" >/dev/null
+      }
+
+      # realm PATH N FLAG...: the first N flags only add names and words. A
+      # realm that is there takes those alone, which the Linker accepts while
+      # tasks run, and keeps its volumes and its limits as they are.
+      sealab_realm() {
+        path=$1 adds=$2
+        shift 2
+        if $sealab realm show "$path" >/dev/null 2>&1; then
+          if [ "$adds" -gt 0 ]; then
+            run $sealab realm bind "''${@:1:$adds}" "$path" >/dev/null
+          fi
+        else
+          run $sealab realm new "$@" "$path" >/dev/null
+        fi
+      }
+
+      sealab_daemon() {
+        path=$1 name=$2
+        shift 2
+        $sealab daemon show --realm "$path" "$name" >/dev/null 2>&1 || run $sealab daemon new --realm "$path" "$name" "$@" >/dev/null
+      }
+
+      # name NAME TARGET [REALM]: a path leads nowhere until the daemon at
+      # its end is made, so the call has ten tries, a second apart. A realm
+      # that holds the name already keeps it, whatever its path.
+      sealab_name() {
+        if [ -n "''${DRY_RUN:-}" ]; then
+          run $sealab realm bind --bind "$1=$2" ''${3:+"$3"}
+          return
+        fi
+        tries=0
+        while :; do
+          if refusal=$($sealab realm bind --bind "$1=$2" ''${3:+"$3"} 2>&1 >/dev/null); then
+            return
+          fi
+          case "$refusal" in
+            *already_exists*) return ;;
+          esac
+          tries=$((tries + 1))
+          if [ "$tries" -ge 10 ]; then
+            errorEcho "$refusal"
+            return 1
+          fi
+          sleep 1
+        done
+      }
+
+      ${lib.concatMapStringsSep "\n      " (call: "sealab_${call}") calls}
     '';
   };
 }

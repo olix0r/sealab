@@ -28,5 +28,8 @@
 
       # The module `services.sealab` for home-manager.
       homeManagerModules.default = import ./nix/home-manager.nix self;
+
+      # Values for the module that state one service each (`nix/fragments.nix`).
+      lib.fragments = import ./nix/fragments.nix self;
     };
 }
