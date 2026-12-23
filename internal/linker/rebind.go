@@ -549,13 +549,6 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 		err = rec.Services.check()
 	}
 	if err == nil {
-		if d := l.daemonIn(x); d != nil {
-			err = checkDaemonDepth(x.path.Depth(), rec.Services.spawns(), d.part)
-		} else {
-			err = checkRealmDepth(x.path.Depth(), rec.Services.spawns())
-		}
-	}
-	if err == nil {
 		err = rec.Services.checkVolumeService()
 	}
 	if err == nil {
@@ -754,17 +747,6 @@ func (l *Linker) hindered(x, b *child, in func(realm *child) bool, taken string)
 			label = " (label " + d.label + ")"
 		}
 		return service.Errorf(service.InvalidArgument, "the task %s%s runs in the realm %s: %s is taken while a task runs", d.id, label, d.inRealm().nameFrom(b), taken)
-	}
-	return nil
-}
-
-// daemonIn returns a daemon of the realm x that is not closing, or nil. Its
-// tasks are one level deeper than the tasks of x. The caller holds l.mu.
-func (l *Linker) daemonIn(x *child) *child {
-	for _, d := range l.allLocked() {
-		if d.isDaemon() && d.parent == x && !d.closing {
-			return d
-		}
 	}
 	return nil
 }

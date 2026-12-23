@@ -118,15 +118,6 @@ func (b boundNames) logValue() []string {
 	return out
 }
 
-// spawns reports whether the names hold a service of the system: a realm
-// that holds RealmService makes realms, and one that holds TaskService runs
-// tasks, and either acts one level below the caller. See checkRealmDepth.
-func (b boundNames) spawns() bool {
-	_, realms := b[RealmService]
-	_, tasks := b[TaskService]
-	return realms || tasks
-}
-
 // check refuses more than maxNames names, a name of the realm that is not a
 // service name, and a name of the system's that is bound under another name.
 // The system's names are the Linker's to give: RealmService, TaskService,

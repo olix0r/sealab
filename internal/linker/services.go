@@ -713,7 +713,7 @@ func (l *Linker) newRealm(ctx context.Context, caller *child, callerRealm *Realm
 	if err := binds.check(); err != nil {
 		return realmOutput{}, err
 	}
-	if err := checkRealmDepth(parent.realmPath().Depth()+1, binds.spawns()); err != nil {
+	if err := checkRealmDepth(parent.realmPath().Depth() + 1); err != nil {
 		return realmOutput{}, err
 	}
 	if err := binds.checkVolumeService(); err != nil {
@@ -832,35 +832,26 @@ func (l *Linker) describeMade(ctx context.Context, caller *child, callerRealm *R
 }
 
 // checkRealmDepth refuses a realm at depth whose tasks, one level below it,
-// would be below the greatest depth, or at it with names that spawn. A task
-// at runner.MaxDepth can make no realm and run no task, because each would be
-// below the greatest depth, so it must not hold the services that do. The
-// refusal is at New and at Bind. The rule reads what a task spawns.
-func checkRealmDepth(depth int, spawns bool) error {
-	switch tasks := depth + 1; {
-	case tasks > runner.MaxDepth:
+// would be below the greatest depth.
+func checkRealmDepth(depth int) error {
+	if tasks := depth + 1; tasks > runner.MaxDepth {
 		return service.Errorf(service.InvalidArgument, "the realm would be %d levels below the root and its tasks %d, and the greatest depth is %d", depth, tasks, runner.MaxDepth)
-	case tasks == runner.MaxDepth && spawns:
-		return service.Errorf(service.InvalidArgument, "the realm would be %d levels below the root and its tasks %d, the greatest depth; it cannot hold %s or %s", depth, tasks, RealmService, TaskService)
 	}
 	return nil
 }
 
 // checkDaemonDepth refuses a realm at depth that holds a daemon, or that a
 // daemon is made in, when the tasks of the daemon, two levels below the realm,
-// pass the greatest depth or sit at it with the realm holding the services that
-// spawn. The name of the daemon is empty when it is not made yet.
-func checkDaemonDepth(depth int, spawns bool, daemon string) error {
+// would be below the greatest depth. The name of the daemon is empty when it is
+// not made yet.
+func checkDaemonDepth(depth int, daemon string) error {
 	tasks := depth + 2
-	who, verb, tail := "its daemon "+daemon, "are", "it cannot hold %s or %s"
+	who, verb := "its daemon "+daemon, "are"
 	if daemon == "" {
-		who, verb, tail = "a daemon in it", "would be", "a realm that holds %s or %s cannot hold a daemon"
+		who, verb = "a daemon in it", "would be"
 	}
-	switch {
-	case tasks > runner.MaxDepth:
+	if tasks > runner.MaxDepth {
 		return service.Errorf(service.InvalidArgument, "the realm is %d levels below the root, and the tasks of %s %s %d, and the greatest depth is %d", depth, who, verb, tasks, runner.MaxDepth)
-	case tasks == runner.MaxDepth && spawns:
-		return service.Errorf(service.InvalidArgument, "the realm is %d levels below the root, and the tasks of %s %s %d, the greatest depth; "+tail, depth, who, verb, tasks, RealmService, TaskService)
 	}
 	return nil
 }
@@ -1284,21 +1275,15 @@ func (l *Linker) runWith(ctx context.Context, caller *child, in runInput, begin 
 	case caller == nil:
 		return nil, service.Errorf(service.InvalidArgument, "on the host, realm is required")
 	}
-	depth := holder.realmPath().Depth() + 1
-	switch {
-	case depth > runner.MaxDepth:
-		return nil, service.Errorf(service.InvalidArgument, "the task would be %d levels below the root, and the greatest depth is %d", depth, runner.MaxDepth)
-	case holder == caller && depth == runner.MaxDepth:
-		// The caller holds TaskService to call Run or Spawn, and a task with no
-		// realm named holds the caller's names.
-		return nil, service.Errorf(service.InvalidArgument, "the task would be %d levels below the root, the greatest depth, and hold %s", depth, TaskService)
-	}
 	return l.runIn(ctx, holder, in, begin)
 }
 
 // runIn draws the task's child below holder, a realm, a task or a daemon, and
 // launches it. See runWith.
 func (l *Linker) runIn(ctx context.Context, holder *child, in runInput, begin func(context.Context, service.RealmPath, runner.StartInput) error) (*child, error) {
+	if depth := holder.realmPath().Depth() + 1; depth > runner.MaxDepth {
+		return nil, service.Errorf(service.InvalidArgument, "the task would be %d levels below the root, and the greatest depth is %d", depth, runner.MaxDepth)
+	}
 	// A word leads to a full name through the realm that the task runs in:
 	// holder, or the realm of the caller, which the caller's task shares.
 	images := holder.held.load().images

@@ -187,7 +187,6 @@ The Linker checks the service names in this order, and the first check that fail
 1. The source must hold each service name on the right. A service name that it does not hold gets `not_found`, the same answer as a service name that does not exist.
 2. Each name on the left is a service name.
 3. `sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry.write`, `sealab.telemetry.read` and `sealab.telemetry.facts` are bound only under their own service names, and no other service name that starts with `sealab`, in any case, is bound on either side. `sealab.volume` is bound only with `sealab.realm`: a set of service names that holds it and not the other is refused. A call that breaks this rule gets `invalid_argument`. The check reads the service names of the body alone, and for a `Bind` without `exact` the service names that the realm holds with them.
-4. The rule on depth: see "The system's services".
 
 `sealab.realm/Bind` sets service names in a realm that the caller made, by the same checks, over the service names that the realm holds with the new ones, or, with `exact`, over the new ones alone.
 Each task in the realm reaches a new service at its next call, and so does each task that such a task ran: a task holds its realm's services as the realm holds them now.
@@ -832,7 +831,7 @@ Such a name is a service name of the realm, which a call reaches by the socket o
   A removal of the realm removes the daemons in it and in the realms below it.
 - A realm holds at most 64 ended tasks of each daemon, apart from every other daemon and from the tasks that ran directly in the realm.
   A daemon counts toward the cap on live realms and tasks.
-- The tasks of a daemon are one level below the tasks of its realm, so `NewDaemon` and `Bind` refuse with `invalid_argument` what would break the rule on depth for them ("The system's services").
+- The tasks of a daemon are one level below the tasks of its realm, so `NewDaemon` refuses with `invalid_argument` a daemon whose tasks would break the rule on depth ("The system's services").
 - The caller of `NewDaemon`, `ListDaemons`, `ShowDaemon`, `StopDaemon`, `StartDaemon` and `RemoveDaemon` is the maker of the daemon's realm, as for a task that is run in a named realm ("A realm's maker").
   Every other caller gets `not_found`.
 - A daemon is recorded before the Runner makes it.
@@ -919,11 +918,10 @@ Such a name is a service name of the realm, which a call reaches by the socket o
   It gets `not_found` for a volume name that the host does not offer, or that the realm does not own, before it looks at the realms.
   For a volume that a realm owns, the Linker writes the record without the name first, in the step that checks the holders, and then the Runner removes the volume; a volume that it no longer holds counts as removed. A Runner that fails leaves the volume in podman with no name in the record, and the removal of the owner removes it.
 - The prose of `sealab.volume` names no service other than `sealab.realm`, which a realm holds with it, and gives no size and no content of a volume.
-- None of the system's services is bound under another service name, and `sealab.realm` and `sealab.task` cannot be held by a task that could not use them:
-  a task at depth 16 can make no realm and run no task.
-  So no realm at depth 15 holds `sealab.realm`, `sealab.task` or `sealab.volume`.
-  No realm is deeper than 15 levels.
-  `New` and `Bind` refuse what breaks the rule with `invalid_argument`, and so do `Spawn` and `Run`.
+- None of the system's services is bound under another service name.
+- A task is at most 16 levels below the root, and no realm is deeper than 15 levels.
+  A task at depth 16 can make no realm and run no task, and its realm may hold any service name.
+  `New`, `NewDaemon`, `Spawn` and `Run` refuse with `invalid_argument` a call that would put a realm or a task deeper.
 - `sealab.telemetry.facts` has no endpoint, and states no protocol. Its description says what holding it means.
   A realm holds it, is lent it and loses it as it does `sealab.telemetry.read`: under its own service name alone, and only from a maker that holds it.
   A daemon of a realm that holds it states facts of the calls that it serves ("What the Linker does").

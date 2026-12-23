@@ -2,10 +2,8 @@ package linker
 
 import (
 	"net/http"
-	"strconv"
 	"testing"
 
-	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -46,14 +44,6 @@ func TestTheRefusalsOfNamesLabelsAndRunsSayTheFaultAndTheThing(t *testing.T) {
 	refuse(taskSvc+"/Spawn", `{"image":"img"}`, http.StatusBadRequest, service.InvalidArgument, "on the host, realm is required")
 	refuse(realmSvc+"/Bind", `{"realm":"a","bind":{"x":"test.B"}}`, http.StatusBadRequest, service.InvalidArgument, "the task b1000000 (label one) runs in the realm a: only a change that adds names, images, networks or devices, or that leads a word to the same source, is taken while a task runs")
 	refuse(taskSvc+"/Remove", `{"task":"one","realm":"a"}`, http.StatusBadRequest, service.InvalidArgument, "task one has not ended")
-}
-
-func TestARealmAtTheGreatestDepthRefusesInOneClause(t *testing.T) {
-	err := checkRealmDepth(runner.MaxDepth-1, true)
-	want := "the realm would be " + strconv.Itoa(runner.MaxDepth-1) + " levels below the root and its tasks " + strconv.Itoa(runner.MaxDepth) + ", the greatest depth; it cannot hold " + RealmService + " or " + TaskService
-	if err == nil || err.(*service.Error).Message != want {
-		t.Fatalf("checkRealmDepth: %v, want %q", err, want)
-	}
 }
 
 func TestTheAdviceOfTheLinkerLeftItsMessages(t *testing.T) {

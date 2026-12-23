@@ -3,7 +3,7 @@ package linker
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -157,47 +157,62 @@ func deepTask(t *testing.T, l *Linker, dir string, d int) string {
 	return id
 }
 
-// The rule on depth, at its limit: a task at the greatest depth holds neither
-// of the system's services, because it could make no realm and run no task,
-// so no realm whose tasks are there holds one, and no task runs there with
-// the names of a task that holds one.
+// The rule on depth, at its limit: a realm whose tasks are at the greatest
+// depth holds any service name, and each call that would put a realm or a task
+// below that depth is refused.
 func TestTheRuleOnDepthHoldsAtTheLimit(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)
-	refused := func(a answer, says ...string) {
+	refused := func(c caller, path, body, want string) {
 		t.Helper()
+		a := mustCall(t, c, "POST", path, body)
 		wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
-		var e service.Error
-		json.Unmarshal(a.body, &e)
-		for _, want := range says {
-			if !strings.Contains(e.Message, want) {
-				t.Errorf("the refusal %q does not say %q", e.Message, want)
-			}
-		}
+		wantMessage(t, a, want)
 	}
+	max := strconv.Itoa(runner.MaxDepth)
+	realmTooDeep := "the realm would be " + max + " levels below the root and its tasks " + strconv.Itoa(runner.MaxDepth+1) + ", and the greatest depth is " + max
+	taskTooDeep := "the task would be " + strconv.Itoa(runner.MaxDepth+1) + " levels below the root, and the greatest depth is " + max
 	// A task at depth 15, in a realm at depth 14.
 	at15 := socketCaller(socketOf(dir, deepTask(t, l, dir, runner.MaxDepth-1)))
-	// A realm at depth 15, whose tasks are at depth 16, holds neither
-	// service, in either form.
-	for _, bind := range []string{`["` + RealmService + `"]`, `{"` + TaskService + `":"` + TaskService + `"}`} {
-		refused(mustCall(t, at15, "POST", realmSvc+"/New", `{"name":"deep","bind":`+bind+`}`), fmt.Sprint(runner.MaxDepth), RealmService, TaskService)
-	}
-	newBelow(t, at15, `{"name":"deep"}`)
-	deep := spawnIn(t, at15, `{"realm":"deep","image":"img"}`)
-	if got := heldNames(t, socketCaller(socketOf(dir, deep))); len(got) != 0 {
+	// The tasks of a realm at depth 15 are at depth 16. Such a realm is made
+	// with both services, or is bound to them later.
+	newBelow(t, at15, `{"name":"deep","bind":`+spawning+`}`)
+	newBelow(t, at15, `{"name":"later"}`)
+	callOK(t, at15, realmSvc+"/Bind", `{"realm":"later","bind":`+spawning+`}`)
+	lastSocket := socketOf(dir, spawnIn(t, at15, `{"realm":"later","image":"img"}`))
+	last := socketCaller(lastSocket)
+	if got := heldNames(t, last); !slices.Equal(got, []string{RealmService, TaskService}) {
 		t.Fatalf("the task at the greatest depth holds %v", got)
 	}
-	// Nor does a Bind give one later.
-	refused(mustCall(t, at15, "POST", realmSvc+"/Bind", `{"realm":"deep","bind":["`+TaskService+`"]}`), fmt.Sprint(runner.MaxDepth))
-	// No realm is below one at depth 15, and a task at depth 15 runs no task
-	// with its names, which hold the services, at the greatest depth.
-	refused(mustCall(t, at15, "POST", realmSvc+"/New", `{"name":"deep/x"}`), fmt.Sprint(runner.MaxDepth))
-	refused(mustCall(t, at15, "POST", taskSvc+"/Spawn", `{"image":"img"}`), fmt.Sprint(runner.MaxDepth), TaskService)
+	// A task at depth 15 runs a task with no realm, which holds its names.
+	spawnIn(t, at15, `{"image":"img"}`)
+	// A task at the greatest depth holds the services and can use neither to
+	// go deeper.
+	refused(last, realmSvc+"/New", `{"name":"x"}`, realmTooDeep)
+	refused(last, taskSvc+"/Spawn", `{"image":"img"}`, taskTooDeep)
+	resp := runCall(t, lastSocket, strings.NewReader(`{"image":"img"}`+"\n"))
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := answer{status: resp.StatusCode, body: body}
+	wantCodeOf(t, ran, http.StatusBadRequest, service.InvalidArgument)
+	wantMessage(t, ran, taskTooDeep)
+	// No realm is below one at depth 15, for a task or for the host.
+	refused(at15, realmSvc+"/New", `{"name":"deep/x"}`, realmTooDeep)
+	name := "h"
+	newNamed(t, rootCaller(l), `{"name":"h","bind":`+spawning+`}`)
+	for range runner.MaxDepth - 2 {
+		name += "/r"
+		newNamed(t, rootCaller(l), `{"name":"`+name+`","bind":`+spawning+`}`)
+	}
+	refused(rootCaller(l), realmSvc+"/New", `{"name":"`+name+`/x"}`, realmTooDeep)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, c := range l.realms {
-		if d := c.path.Depth(); d > runner.MaxDepth || d == runner.MaxDepth && (c.held.has(RealmService) || c.held.has(TaskService)) {
-			t.Fatalf("%s is at depth %d and holds %v", c.id, d, c.held.load().names)
+		if d := c.path.Depth(); d > runner.MaxDepth {
+			t.Fatalf("%s is at depth %d", c.id, d)
 		}
 	}
 }

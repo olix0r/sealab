@@ -937,36 +937,9 @@ func TestAStoppedDaemonShowsTheTaskWhoseStopHasNotLanded(t *testing.T) {
 
 // A task of a daemon is one level below the realm's own tasks, so a Bind that
 // lets the realm's names spawn counts it.
-func TestABindCountsTheLevelThatADaemonAdds(t *testing.T) {
-	d := newDaemonTest(t)
-	deepest := func() int {
-		d.l.mu.Lock()
-		defer d.l.mu.Unlock()
-		n := 0
-		for _, c := range d.l.realms {
-			if c.isRealm() {
-				n = max(n, c.path.Depth())
-			}
-		}
-		return n
-	}
-	// Each realm but the last holds the names that spawn, so that its child
-	// may bind them.
-	name := "c"
-	newNamed(t, d.root, `{"name":"c","bind":`+spawning+`}`)
-	for deepest() < runner.MaxDepth-3 {
-		name += "/r"
-		newNamed(t, d.root, `{"name":"`+name+`","bind":`+spawning+`}`)
-	}
-	name += "/last"
-	newNamed(t, d.root, `{"name":"`+name+`"}`)
-	callOK(t, d.root, taskSvc+"/NewDaemon", `{"name":"live","realm":"`+name+`","image":"img"}`)
-	a := mustCall(t, d.root, "POST", realmSvc+"/Bind", `{"realm":"`+name+`","bind":`+spawning+`}`)
-	wantCodeOf(t, a, 400, "invalid_argument")
-}
-
-// The endpoints give the three refusals, each with its whole message.
-func TestNewDaemonAndBindRefuseByTheDepthOfTheTasks(t *testing.T) {
+// A daemon's tasks may be at the greatest depth, whatever its realm holds, and
+// no deeper.
+func TestNewDaemonRefusesByTheDepthOfTheTasks(t *testing.T) {
 	d := newDaemonTest(t)
 	// name is a chain of realms that hold spawn, down to depth 13. plain
 	// and full are at depth 14, and below is at depth 15.
@@ -982,18 +955,85 @@ func TestNewDaemonAndBindRefuseByTheDepthOfTheTasks(t *testing.T) {
 	newNamed(t, d.root, `{"name":"`+below+`"}`)
 	newNamed(t, d.root, `{"name":"`+full+`","bind":`+spawning+`}`)
 	callOK(t, d.root, taskSvc+"/NewDaemon", `{"name":"live","realm":"`+plain+`","image":"img"}`)
-	callOK(t, d.root, taskSvc+"/StopDaemon", `{"daemon":"live","realm":"`+plain+`"}`)
-	for _, c := range []struct{ path, body, want string }{
-		{realmSvc + "/Bind", `{"realm":"` + plain + `","bind":` + spawning + `}`,
-			"the realm is 14 levels below the root, and the tasks of its daemon live are 16, the greatest depth; it cannot hold sealab.realm or sealab.task"},
-		{taskSvc + "/NewDaemon", `{"name":"x","realm":"` + full + `","image":"img"}`,
-			"the realm is 14 levels below the root, and the tasks of a daemon in it would be 16, the greatest depth; a realm that holds sealab.realm or sealab.task cannot hold a daemon"},
-		{taskSvc + "/NewDaemon", `{"name":"x","realm":"` + below + `","image":"img"}`,
-			"the realm is 15 levels below the root, and the tasks of a daemon in it would be 17, and the greatest depth is 16"},
-	} {
-		a := mustCall(t, d.root, "POST", c.path, c.body)
-		wantCodeOf(t, a, 400, service.InvalidArgument)
-		wantMessage(t, a, c.want)
+	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"`+plain+`","bind":`+spawning+`}`)
+	callOK(t, d.root, taskSvc+"/NewDaemon", `{"name":"x","realm":"`+full+`","image":"img"}`)
+	d.starts(2)
+	a := mustCall(t, d.root, "POST", taskSvc+"/NewDaemon", `{"name":"x","realm":"`+below+`","image":"img"}`)
+	wantCodeOf(t, a, 400, service.InvalidArgument)
+	wantMessage(t, a, "the realm is 15 levels below the root, and the tasks of a daemon in it would be 17, and the greatest depth is 16")
+}
+
+// The Linker refuses a daemon's task below the greatest depth itself, and does
+// not ask the Runner for it.
+func TestADaemonsTaskBelowTheGreatestDepthIsRefused(t *testing.T) {
+	d := newDaemonTest(t)
+	id := d.make("live", "")
+	d.starts(1)
+	d.call("StopDaemon", "live")
+	d.l.mu.Lock()
+	daemon := d.l.realms[id]
+	for daemon.path.Depth() < runner.MaxDepth {
+		var err error
+		if daemon.path, err = daemon.path.Child(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.l.mu.Unlock()
+	_, err := d.l.runIn(context.Background(), daemon, runInput{Image: "img"}, d.l.runner.Start)
+	want := "the task would be " + strconv.Itoa(runner.MaxDepth+1) + " levels below the root, and the greatest depth is " + strconv.Itoa(runner.MaxDepth)
+	if e, ok := err.(*service.Error); !ok || e.Code != service.InvalidArgument || e.Message != want {
+		t.Fatalf("runIn: %v, want invalid_argument %q", err, want)
+	}
+	if n := len(d.fr.started()); n != 1 {
+		t.Fatalf("the Runner had %d starts, want 1", n)
+	}
+}
+
+// A restore refuses a realm and a daemon that are too deep, and nothing by what
+// a realm holds. The records that are too deep are written by hand: no call
+// makes one.
+func TestARestoreRefusesByDepthAlone(t *testing.T) {
+	d := newDaemonTest(t)
+	name := "c"
+	newNamed(t, d.root, `{"name":"c","bind":`+spawning+`}`)
+	for range runner.MaxDepth - 3 {
+		name += "/r"
+		newNamed(t, d.root, `{"name":"`+name+`","bind":`+spawning+`}`)
+	}
+	// name is at depth 14, deep at depth 15.
+	deep := newNamed(t, d.root, `{"name":"`+name+`/deep","bind":`+spawning+`}`)
+	moved := newNamed(t, d.root, `{"name":"`+name+`/moved"}`)
+	daemon := callOK(t, d.root, taskSvc+"/NewDaemon", `{"name":"live","realm":"`+name+`","image":"img"`+cronEvery5+`}`)["id"].(string)
+	d.l.Close()
+	for _, id := range []string{moved, daemon} {
+		b, err := os.ReadFile(recordFile(d.l, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rec map[string]any
+		if err := json.Unmarshal(b, &rec); err != nil {
+			t.Fatal(err)
+		}
+		rec["parent"] = deep
+		if b, err = json.Marshal(rec); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(recordFile(d.l, id), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		d.fr.forget(id)
+	}
+	d.restart()
+	d.l.mu.Lock()
+	defer d.l.mu.Unlock()
+	if c := d.l.realms[deep]; c == nil || !c.held.has(RealmService) || !c.held.has(TaskService) {
+		t.Errorf("the realm at depth 15 that holds both services did not restore")
+	}
+	if d.l.realms[moved] != nil {
+		t.Errorf("a realm at depth 16 restored")
+	}
+	if d.l.realms[daemon] != nil {
+		t.Errorf("a daemon whose tasks would be at depth 17 restored")
 	}
 }
 
@@ -1005,9 +1045,8 @@ func TestTheDepthRefusalsOfADaemonNameTheRealmAndTheTasks(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"Bind", checkDaemonDepth(runner.MaxDepth-2, true, "live"), "the realm is " + at(runner.MaxDepth-2) + " levels below the root, and the tasks of its daemon live are " + max + ", the greatest depth; it cannot hold sealab.realm or sealab.task"},
-		{"NewDaemon at the greatest depth", checkDaemonDepth(runner.MaxDepth-2, true, ""), "the realm is " + at(runner.MaxDepth-2) + " levels below the root, and the tasks of a daemon in it would be " + max + ", the greatest depth; a realm that holds sealab.realm or sealab.task cannot hold a daemon"},
-		{"NewDaemon past it", checkDaemonDepth(runner.MaxDepth-1, false, ""), "the realm is " + at(runner.MaxDepth-1) + " levels below the root, and the tasks of a daemon in it would be " + at(runner.MaxDepth+1) + ", and the greatest depth is " + max},
+		{"a daemon that is made", checkDaemonDepth(runner.MaxDepth-1, ""), "the realm is " + at(runner.MaxDepth-1) + " levels below the root, and the tasks of a daemon in it would be " + at(runner.MaxDepth+1) + ", and the greatest depth is " + max},
+		{"a daemon that is there", checkDaemonDepth(runner.MaxDepth-1, "live"), "the realm is " + at(runner.MaxDepth-1) + " levels below the root, and the tasks of its daemon live are " + at(runner.MaxDepth+1) + ", and the greatest depth is " + max},
 	}
 	for _, c := range cases {
 		e, ok := c.err.(*service.Error)

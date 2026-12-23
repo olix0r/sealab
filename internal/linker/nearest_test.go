@@ -356,12 +356,11 @@ func TestTheRuleOnDepthReadsTheRealmThatATaskIsIn(t *testing.T) {
 	// A task at depth 15 in a realm at depth 14: the realm that it makes is
 	// at depth 15, and its tasks would be at the greatest depth.
 	at15 := socketCaller(socketOf(dir, deepTask(t, l, dir, runner.MaxDepth-1)))
-	wantCodeOf(t, mustCall(t, at15, "POST", realmSvc+"/New", `{"name":"deep","bind":["`+TaskService+`"]}`), http.StatusBadRequest, service.InvalidArgument)
-	deep := newBelow(t, at15, `{"name":"deep"}`)
+	deep := newBelow(t, at15, `{"name":"deep","bind":["`+TaskService+`"]}`)
 	if d := childOf(l, deep).path.Depth(); d != runner.MaxDepth-1 {
 		t.Fatalf("the realm is at depth %d", d)
 	}
-	if got := heldNames(t, socketCaller(socketOf(dir, spawnIn(t, at15, `{"realm":"deep","image":"img"}`)))); len(got) != 0 {
+	if got := heldNames(t, socketCaller(socketOf(dir, spawnIn(t, at15, `{"realm":"deep","image":"img"}`)))); !slices.Equal(got, []string{TaskService}) {
 		t.Fatalf("a task at the greatest depth holds %v", got)
 	}
 
@@ -379,7 +378,9 @@ func TestTheRuleOnDepthReadsTheRealmThatATaskIsIn(t *testing.T) {
 	if got := heldNames(t, socketCaller(socketOf(dir, spawnIn(t, c, `{"realm":"low","image":"img"}`)))); !slices.Equal(got, []string{RealmService, TaskService}) {
 		t.Fatalf("a task in low holds %v", got)
 	}
-	// It still runs no task with no realm at the greatest depth.
+	// Its task with no realm is at the greatest depth, and that task runs
+	// none.
+	c = socketCaller(socketOf(dir, spawnIn(t, c, `{"image":"img"}`)))
 	wantCodeOf(t, mustCall(t, c, "POST", taskSvc+"/Spawn", `{"image":"img"}`), http.StatusBadRequest, service.InvalidArgument)
 }
 

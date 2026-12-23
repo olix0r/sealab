@@ -375,6 +375,12 @@ func (l *Linker) restoreDaemon(r record, parent *child, again bool) (*child, str
 		l.log.Error("a daemon cannot be restored", slog.String("realm", r.ID), slog.Any("error", err))
 		return nil, "it cannot be restored", nil
 	}
+	// A record can hold what no call makes, so the depth is checked here as
+	// at NewDaemon.
+	if err := checkDaemonDepth(parent.realmPath().Depth(), r.Name); err != nil {
+		l.log.Error("a daemon cannot be restored", slog.String("realm", r.ID), slog.Any("error", err))
+		return nil, "it cannot be restored", nil
+	}
 	if again {
 		var e *service.Error
 		if err := l.makeAgain(l.cascadeCtx, r, parent); errors.As(err, &e) && e.Code == service.InvalidArgument {
@@ -560,7 +566,7 @@ func (l *Linker) newDaemon(ctx context.Context, caller *child, callerRealm *Real
 	if err != nil {
 		return daemonOutput{}, err
 	}
-	if err := checkDaemonDepth(x.realmPath().Depth(), x.rec.Services.spawns(), ""); err != nil {
+	if err := checkDaemonDepth(x.realmPath().Depth(), ""); err != nil {
 		return daemonOutput{}, err
 	}
 	full, err := imageOf(x, in.Image)

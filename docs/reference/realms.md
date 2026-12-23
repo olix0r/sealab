@@ -61,7 +61,6 @@ To supply a missing source in `PARENT/NAME`, bind that service name in `PARENT` 
 A record that holds `sealab.volume` and no `sealab.realm` does not restore: a start holds its realm.
 A realm holds at most 68 service names: the 64 services of the host's directory, `sealab.telemetry.write` and `sealab.telemetry.read` among them, and `sealab.realm`, `sealab.task`, `sealab.volume` and `sealab.telemetry.facts`.
 No realm reaches a service of the Runner.
-The rule on depth reads the realm's services: a realm whose tasks are at depth 16 cannot hold `sealab.realm`, `sealab.task` or `sealab.volume` (see "Names, labels, limits and depth").
 
 The description that a realm reads has `service` set to the service name that the realm holds, in `GET /` and in `GET /<service>` alike.
 The Linker checks the service's own description against the service's own name first, and gives `GET /<service>` the entry that `GET /` gives.
@@ -539,6 +538,8 @@ If the kernel cannot reclaim enough memory to keep a realm within its limit, it 
 A task whose first process the kernel kills fails, most often with status 137.
 At times the kernel also kills another process of the realm, such as the process that podman runs to watch the task, and the task then fails with no exit status.
 A task is at most 16 levels below the root.
-A realm whose tasks are at depth 16 cannot hold `sealab.realm`, `sealab.task` or `sealab.volume`, because a task there can make no realm and run no task, and no realm is deeper than 15 levels.
+No realm is deeper than 15 levels.
+A task at depth 16 can make no realm and run no task, and its realm may hold any service name.
+A call that would put a realm or a task deeper is refused with `invalid_argument`, and so is a daemon whose tasks would be deeper.
 A realm that a task makes is one level below the realm that the task is in, however deep the task is below that realm: a chain of tasks run without `--realm` deepens the tasks and not the realms that they make.
 `bin/sealab service describe --json sealab.realm/New` gives the input and output schemas, examples and common errors; `docs/realm-contract.md`, "The system's services", gives the depth rule.

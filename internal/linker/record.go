@@ -812,7 +812,7 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 	}
 	err = r.Services.check()
 	if err == nil {
-		err = checkRealmDepth(path.Depth(), r.Services.spawns())
+		err = checkRealmDepth(path.Depth())
 	}
 	if err == nil {
 		err = r.Services.checkVolumeService()

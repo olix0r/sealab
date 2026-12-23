@@ -244,18 +244,12 @@ func checkNamesM(b map[string]string) string {
 	return ""
 }
 
-func spawnsM(b map[string]string) bool {
-	_, r := b[RealmService]
-	_, t := b[TaskService]
-	return r || t
-}
-
-func checkDepthM(depth int, spawns, daemon bool) string {
+func checkDepthM(depth int, daemon bool) string {
 	tasks := depth + 1
 	if daemon {
 		tasks = depth + 2
 	}
-	if tasks > treeMaxDepth || tasks == treeMaxDepth && spawns {
+	if tasks > treeMaxDepth {
 		return codeInvalid
 	}
 	return ""
@@ -352,7 +346,7 @@ func (m *pmodel) newRealm(key string, a pargs) (*prealm, string) {
 			return nil, codeNotFound
 		}
 	}
-	for _, c := range []string{checkNamesM(a.bind), checkDepthM(depthOf(key), spawnsM(a.bind), false), checkVolumeServiceM(a.bind)} {
+	for _, c := range []string{checkNamesM(a.bind), checkDepthM(depthOf(key), false), checkVolumeServiceM(a.bind)} {
 		if c != "" {
 			return nil, c
 		}
@@ -469,13 +463,6 @@ func (m *pmodel) bind(key string, a pargs) (*prealm, string) {
 		if c != "" {
 			return nil, c
 		}
-	}
-	if len(x.daemons) > 0 {
-		if c := checkDepthM(depthOf(key), spawnsM(rec.services), true); c != "" {
-			return nil, c
-		}
-	} else if c := checkDepthM(depthOf(key), spawnsM(rec.services), false); c != "" {
-		return nil, c
 	}
 	if c := checkVolumeServiceM(rec.services); c != "" {
 		return nil, c
@@ -685,7 +672,7 @@ func (m *pmodel) newDaemon(key, name, word string, env map[string]string, workdi
 	if r == nil {
 		return nil, codeNotFound
 	}
-	if c := checkDepthM(depthOf(key), spawnsM(r.rec.services), true); c != "" {
+	if c := checkDepthM(depthOf(key), true); c != "" {
 		return nil, c
 	}
 	h, c := m.heldOf(r)

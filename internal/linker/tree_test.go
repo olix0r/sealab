@@ -869,7 +869,8 @@ func genOp(r *rand.Rand, m *pmodel) pop {
 
 // deepOpening makes a chain of realms to the greatest depth, so that the
 // steps after it meet the limit: a realm at depth 15 that holds the services
-// that spawn, a realm at depth 16, and daemons whose tasks would be too deep.
+// of the system, a realm at depth 16, and daemons whose tasks would be at the
+// greatest depth and below it.
 func deepOpening() []pop {
 	chain := func(n int) string { return strings.Repeat("a/", n-1) + "a" }
 	spawn := map[string]string{RealmService: RealmService, TaskService: TaskService}
@@ -878,8 +879,7 @@ func deepOpening() []pop {
 		ops = append(ops, pop{Kind: pNew, Path: chain(d), Bind: spawn, Images: map[string]string{"img": "img"}})
 	}
 	return append(ops,
-		pop{Kind: pNew, Path: chain(15), Bind: spawn},
-		pop{Kind: pNew, Path: chain(15), Images: map[string]string{"img": "img"}},
+		pop{Kind: pNew, Path: chain(15), Bind: spawn, Images: map[string]string{"img": "img"}},
 		pop{Kind: pNew, Path: chain(16)},
 		pop{Kind: pBind, Path: chain(15), Bind: spawn},
 		pop{Kind: pNewDaemon, Path: chain(14), Name: "d0", Word: "img"},
@@ -1017,7 +1017,7 @@ func TestASeedDrawsOneSequenceOfTheTree(t *testing.T) {
 
 // The sequences of a seed that is a multiple of 25 reach the greatest depth:
 // the model makes the realm at depth 15, and refuses the realm at depth 16 and
-// the one at depth 15 that holds the services that spawn.
+// the one at depth 15 that holds the services of the system.
 func TestTheDeepOpeningReachesTheDepthLimit(t *testing.T) {
 	m := newPModel()
 	ops := deepOpening()
@@ -1028,8 +1028,8 @@ func TestTheDeepOpeningReachesTheDepthLimit(t *testing.T) {
 	if m.realms[chain(15)] == nil || m.realms[chain(16)] != nil {
 		t.Fatalf("the model holds the realm at depth 15: %v, and the realm at depth 16: %v", m.realms[chain(15)] != nil, m.realms[chain(16)] != nil)
 	}
-	if spawnsM(m.realms[chain(15)].rec.services) {
-		t.Fatal("the realm at depth 15 holds the services that spawn")
+	if n := len(m.realms[chain(15)].rec.services); n != 2 {
+		t.Fatalf("the realm at depth 15 holds %d of the services of the system, want 2", n)
 	}
 }
 
