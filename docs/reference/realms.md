@@ -2,7 +2,7 @@
 
 A realm is a closed set of resources for work.
 It combines services, images, networks, devices, volumes, attributes and limits.
-A maker lends services, images, networks, devices and volumes by name, and a realm below gets only what the realm above holds, or, for a volume, owns.
+A maker lends services, images, networks, devices and volumes by name, and an attribute by its key, and a realm below gets only what the realm above holds, or, for a volume, owns.
 The *maker* of a realm is the host, or each task of the realm above that holds `sealab.realm` (see `docs/reference/tasks.md`, "Realms and tasks").
 A limit is shared: it binds all the tasks of a realm and all the realms below it together.
 `docs/realm-contract.md`, the opening and "Lending by name", give the rules.
@@ -102,7 +102,7 @@ bin/sealab realm show
 ```
 
 `docs/reference/install.md`, "The words of the images", gives the root the images that it builds, and the examples of each document take those words.
-`realm show` with no realm named prints the root on the host: each word with its source, each service name, and the volumes that the host offers.
+`realm show` with no realm named prints the root on the host: each word with its source, each service name, its attributes, and the volumes that the host offers.
 A name that the root binds has the source `REALM/.../NAME`, and a name of the host itself has `-`.
 
 - The sources are those of "A realm's images", "A realm's networks" and "A realm's devices".
@@ -425,6 +425,7 @@ Before its first write, it checks that the realm holds each service name, attrib
 It also checks that the realm holds `sealab.volume` to make a volume, and `sealab.task` to make a daemon or, with `--replace`, to replace one.
 For this check, `--replace` may replace each stated daemon that is not stopped and that differs, or whose realm needs a `Bind`.
 It names each one that is missing, with its place in the text, changes nothing, and exits 1.
+It refuses a key or a value of `attrs` that it does not know before this check: it names the realm in the text, changes nothing, and exits 1.
 
 It then makes these calls, once each, in this order (with `--replace`, see below):
 
@@ -502,7 +503,7 @@ The changes that a `Bind` can lose are these:
 
 - In the realm of the text, an inward name that the other added goes, one that the other removed comes back, and one that the other gave a new path gets the old path back.
   The Linker refuses the `Bind` instead when a realm directly below holds the added name, or when the old path leads nowhere.
-- In a stated realm, a service name, a word, a volume, a variable, a working directory or a limit that the other added goes.
+- In a stated realm, a service name, an attribute, a word, a volume, a variable, a working directory or a limit that the other added goes.
   So does an inward name that the other added, whose path leads nowhere and that no realm directly below it holds.
   An inward name that the other removed comes back, and one that the other gave a new path gets the old path back.
   The Linker refuses the `Bind` instead when the old path leads nowhere.

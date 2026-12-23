@@ -278,7 +278,7 @@ func TestSeveralRealmsMisused(t *testing.T) {
 		{[]string{"show", "a", ""}, `a NAME is empty`, show},
 		{[]string{"bind", "a", "", "--cpus", "1"}, `a NAME is empty`, bind},
 		{[]string{"bind", "a", "b", "--exact"}, `"sealab realm bind --exact" takes one NAME: it takes away what the options do not name`, bind},
-		{[]string{"bind", "a", "b"}, `"sealab realm bind" needs at least one option: --bind, --image, --network, --device, --volume, --env, --workdir, --memory, --processes, --cpus or --exact`, bind},
+		{[]string{"bind", "a", "b"}, `"sealab realm bind" needs at least one option: --bind, --attr, --image, --network, --device, --volume, --env, --workdir, --memory, --processes, --cpus or --exact`, bind},
 		{[]string{"bind", "a", "b", "--cpus", "x"}, `--cpus "x" is not a number of cores such as 4 or 0.5, at least 0.01`, bind},
 	} {
 		code, out, errb := s.run(append([]string{"realm"}, c.args...)...)

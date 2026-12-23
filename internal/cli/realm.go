@@ -863,7 +863,7 @@ func realmBind(c *client, a *args) error {
 		return err
 	}
 	if m.empty() && !exact {
-		return usagef("\"sealab realm bind\" needs at least one option: --bind, --image, --network, --device, --volume, --env, --workdir, --memory, --processes, --cpus or --exact")
+		return usagef("\"sealab realm bind\" needs at least one option: --bind, --attr, --image, --network, --device, --volume, --env, --workdir, --memory, --processes, --cpus or --exact")
 	}
 	bind := func(name string) ([]byte, func(io.Writer) error, error) {
 		return c.bindRealm(name, m, exact)

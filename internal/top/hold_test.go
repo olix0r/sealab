@@ -17,7 +17,8 @@ import (
 )
 
 // holdRealm is the answer of Show for a realm that holds six services, a
-// volume, two images, a network, a device, two variables and a daemon.
+// volume, two images, a network, a device, an attribute, two variables and a
+// daemon.
 func holdRealm(id string) (int, string) {
 	return 200, `{"id":"` + id + `","name":"team",
 	"services":[
@@ -31,6 +32,7 @@ func holdRealm(id string) (int, string) {
 	"images":[{"image":"base","source":"docker.io/library/ubuntu:24.04"},{"image":"claude","source":"ghcr.io/x/claude"}],
 	"networks":[{"network":"inet","source":"pasta"}],
 	"devices":[{"device":"gpu","source":"nvidia.com/gpu=0"}],
+	"attrs":{"sealab.telemetry/facts":"enabled"},
 	"env":{"TOKEN":"s3cret-value","HOME_DIR":"/home/x"},
 	"daemons":[{"name":"web","state":"running","cron":"*/5 * * * *","serve":["web.api","web.ui"]}]}`
 }
@@ -97,20 +99,21 @@ func TestAFoldedSectionHasItsCountAndTheNamesThatFit(t *testing.T) {
 
 func TestTheUpperPartOfARealmFoldsEachSectionToOneLine(t *testing.T) {
 	sim := holdScreen(t, holdRealm, 100, 30)
-	wait(t, sim, "services  6  alpha.read, bravo, charlie, delta, echo, foxtrot")
-	wait(t, sim, "volumes   1  data")
-	wait(t, sim, "images    2  base, claude")
-	wait(t, sim, "networks  1  inet")
-	wait(t, sim, "devices   1  gpu")
-	wait(t, sim, "variables 2  HOME_DIR, TOKEN")
-	wait(t, sim, "daemons   1  web")
+	wait(t, sim, "services   6  alpha.read, bravo, charlie, delta, echo, foxtrot")
+	wait(t, sim, "volumes    1  data")
+	wait(t, sim, "images     2  base, claude")
+	wait(t, sim, "networks   1  inet")
+	wait(t, sim, "devices    1  gpu")
+	wait(t, sim, "attributes 1  sealab.telemetry/facts")
+	wait(t, sim, "variables  2  HOME_DIR, TOKEN")
+	wait(t, sim, "daemons    1  web")
 	// Folded, no section shows a member's line or a variable's value.
 	for _, x := range []string{"/vol/data", "ubuntu", "p/v1", "s3cret-value", "/home/x", "web.api"} {
 		screenLacks(t, sim, x)
 	}
 	// A narrow pane shows the names that fit, and ends with the cut.
 	narrow := holdScreen(t, holdRealm, 40, 30)
-	wait(t, narrow, "services  6  alpha.read, bravo, …")
+	wait(t, narrow, "services   6  alpha.read, bravo, …")
 }
 
 // smallHolds are the keys of a small pane that shows what the realm holds.
@@ -131,13 +134,13 @@ func teamTraceScreen(t *testing.T, width, height int) tcell.SimulationScreen {
 // says how many traces it does not show.
 func TestASmallPaneShowsWhatTheRealmHolds(t *testing.T) {
 	sim := teamTraceScreen(t, 100, 14)
-	wait(t, sim, "services  6  alpha.read")
-	wait(t, sim, "daemons   1  web")
-	selected(t, sim, "services  6")
+	wait(t, sim, "services   6  alpha.read")
+	wait(t, sim, "daemons    1  web")
+	selected(t, sim, "services   6")
 	wantBar(t, sim, 100, smallHolds, "1 trace")
 	screenLacks(t, sim, " spans ")
 	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "volumes   1")
+	selected(t, sim, "volumes    1")
 	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "  data  /vol/data  rw  data0")
 }
@@ -146,9 +149,9 @@ func TestASmallPaneShowsWhatTheRealmHolds(t *testing.T) {
 // holds, and Esc and Tab give that back as it was. In the traces t opens one.
 func TestInASmallPaneTShowsTheTracesAndEscGoesBack(t *testing.T) {
 	sim := teamTraceScreen(t, 100, 14)
-	wait(t, sim, "services  6")
+	wait(t, sim, "services   6")
 	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "volumes   1")
+	selected(t, sim, "volumes    1")
 	for _, c := range []struct {
 		name      string
 		out, back func()
@@ -160,10 +163,10 @@ func TestInASmallPaneTShowsTheTracesAndEscGoesBack(t *testing.T) {
 		wait(t, sim, " spans ")
 		wait(t, sim, "team lead")
 		wantBar(t, sim, 100, strings.Replace(realmKeysText, "q Quit  ", "q Quit  Esc Back  ", 1), "1 trace")
-		screenLacks(t, sim, "services  6")
+		screenLacks(t, sim, "services   6")
 		c.back()
-		wait(t, sim, "services  6")
-		selected(t, sim, "volumes   1")
+		wait(t, sim, "services   6")
+		selected(t, sim, "volumes    1")
 		wantBar(t, sim, 100, smallHolds, "1 trace")
 	}
 	rune_(sim, 't')
@@ -173,7 +176,7 @@ func TestInASmallPaneTShowsTheTracesAndEscGoesBack(t *testing.T) {
 	key(sim, tcell.KeyEscape, 0)
 	wait(t, sim, " spans ")
 	key(sim, tcell.KeyEscape, 0)
-	wait(t, sim, "services  6")
+	wait(t, sim, "services   6")
 }
 
 // The keys that act on a trace do nothing while a small pane hides the
@@ -186,7 +189,7 @@ func TestASmallPaneThatHidesTheTracesActsOnNone(t *testing.T) {
 	for _, c := range []struct {
 		r    rune
 		next string
-	}{{'o', "volumes   1"}, {'p', "images    2"}} {
+	}{{'o', "volumes    1"}, {'p', "images     2"}} {
 		rune_(sim, c.r)
 		key(sim, tcell.KeyDown, 0)
 		selected(t, sim, c.next)
@@ -235,7 +238,7 @@ func TestEscInASmallPaneLeavesAnOpenedViewFromWhatTheRealmHolds(t *testing.T) {
 	clickOn(t, sim, "tttt0001   lead")
 	key(sim, tcell.KeyUp, 0)
 	key(sim, tcell.KeyEnter, 0)
-	wait(t, sim, "services  6")
+	wait(t, sim, "services   6")
 	sim.SetSize(140, 14)
 	sim.PostEvent(tcell.NewEventResize(140, 14))
 	opened := strings.Replace(smallHolds, "q Quit  ", "q Quit  Esc Back  ", 1)
@@ -257,11 +260,11 @@ func TestCtrlCEndsTheViewFromWhatTheRealmHolds(t *testing.T) {
 			h := teamHost()
 			h.realmShow = holdRealm
 			sim, done := sizedView(t, serveHost(t, h), rex.View{Kind: rex.Realm, ID: "rrrr0001"}, 100, height)
-			wait(t, sim, "services  6")
+			wait(t, sim, "services   6")
 			if height >= smallRows {
 				key(sim, tcell.KeyTab, 0)
 			}
-			selected(t, sim, "services  6")
+			selected(t, sim, "services   6")
 			key(sim, tcell.KeyCtrlC, 0)
 			select {
 			case err := <-done:
@@ -284,9 +287,9 @@ func TestAClickSelectsALineOfWhatTheRealmHolds(t *testing.T) {
 		t.Run(fmt.Sprintf("%d rows", height), func(t *testing.T) {
 			t.Parallel()
 			sim := holdScreen(t, holdRealm, 100, height)
-			wait(t, sim, "daemons   1")
-			clickOn(t, sim, "images    2")
-			selected(t, sim, "images    2")
+			wait(t, sim, "daemons    1")
+			clickOn(t, sim, "images     2")
+			selected(t, sim, "images     2")
 			waitFor(t, "the keys of the part", func() bool { return strings.Contains(lastRow(sim), "←→ Fold") })
 			key(sim, tcell.KeyRight, 0)
 			wait(t, sim, "  claude  ghcr.io/x/claude")
@@ -294,18 +297,18 @@ func TestAClickSelectsALineOfWhatTheRealmHolds(t *testing.T) {
 			selected(t, sim, "claude  ghcr")
 			// Down goes on from the member that the click selected.
 			key(sim, tcell.KeyDown, 0)
-			selected(t, sim, "networks  1")
+			selected(t, sim, "networks   1")
 
 			// The line below the last one is the border of a large pane, and an
 			// empty line of a small one.
-			y := rowOf(t, sim, "daemons   1") + 1
+			y := rowOf(t, sim, "daemons    1") + 1
 			// A click soon after another is a double click.
 			time.Sleep(600 * time.Millisecond)
 			sim.InjectMouse(4, y, tcell.Button1, tcell.ModNone)
 			sim.InjectMouse(4, y, tcell.ButtonNone, tcell.ModNone)
 			// The screen shows no change to wait for.
 			time.Sleep(200 * time.Millisecond)
-			if !isSelected(sim, "networks  1") {
+			if !isSelected(sim, "networks   1") {
 				t.Errorf("a click below the last line moved the selection:\n%s", strings.Join(text(sim), "\n"))
 			}
 		})
@@ -325,17 +328,17 @@ func TestAClickOnTheBorderOfWhatTheRealmHoldsSelectsNothing(t *testing.T) {
 			sim := holdScreen(t, holdRealm, 100, c.height)
 			// The part takes the focus at its first click, and draws its
 			// border for it.
-			clickOn(t, sim, "services  6")
+			clickOn(t, sim, "services   6")
 			wait(t, sim, "╔")
 			if c.open {
 				key(sim, tcell.KeyRight, 0)
 				wait(t, sim, "  alpha.read  p/v1")
 			}
-			selected(t, sim, "services  6")
-			screenLacks(t, sim, "devices   1")
+			selected(t, sim, "services   6")
+			screenLacks(t, sim, "devices    1")
 			before := text(sim)
 			// The line of status is below the bottom border.
-			bottom, side := c.height-2, rowOf(t, sim, "services  6")+1
+			bottom, side := c.height-2, rowOf(t, sim, "services   6")+1
 			for _, at := range []struct {
 				what   string
 				x, y   int
@@ -353,7 +356,7 @@ func TestAClickOnTheBorderOfWhatTheRealmHoldsSelectsNothing(t *testing.T) {
 				}
 				// The screen shows no change to wait for.
 				time.Sleep(200 * time.Millisecond)
-				if got := text(sim); !slices.Equal(got, before) || !isSelected(sim, "services  6") {
+				if got := text(sim); !slices.Equal(got, before) || !isSelected(sim, "services   6") {
 					t.Fatalf("%s changed the part:\n%s", at.what, strings.Join(got, "\n"))
 				}
 			}
@@ -369,16 +372,16 @@ func TestADoubleClickOpensASectionOfWhatTheRealmHolds(t *testing.T) {
 		t.Run(fmt.Sprintf("%d rows", height), func(t *testing.T) {
 			t.Parallel()
 			sim := holdScreen(t, holdRealm, 100, height)
-			wait(t, sim, "daemons   1")
-			clickOn(t, sim, "volumes   1")
-			clickOn(t, sim, "images    2")
-			selected(t, sim, "images    2")
+			wait(t, sim, "daemons    1")
+			clickOn(t, sim, "volumes    1")
+			clickOn(t, sim, "images     2")
+			selected(t, sim, "images     2")
 			time.Sleep(200 * time.Millisecond)
 			screenLacks(t, sim, "ghcr.io/x/claude")
 			screenLacks(t, sim, "/vol/data")
 			// The next click is not the second of the two.
 			time.Sleep(600 * time.Millisecond)
-			doubleClickWith(t, sim, "images    2", tcell.ModNone)
+			doubleClickWith(t, sim, "images     2", tcell.ModNone)
 			wait(t, sim, "  claude  ghcr.io/x/claude")
 		})
 	}
@@ -387,13 +390,13 @@ func TestADoubleClickOpensASectionOfWhatTheRealmHolds(t *testing.T) {
 // A pane with fewer rows than the sections scrolls them to the selection.
 func TestAPaneOfFewRowsScrollsTheSections(t *testing.T) {
 	sim := holdScreen(t, holdRealm, 100, 8)
-	wait(t, sim, "services  6")
-	screenLacks(t, sim, "daemons   1")
-	presses(sim, tcell.KeyDown, 6)
-	wait(t, sim, "daemons   1  web")
-	selected(t, sim, "daemons   1")
-	presses(sim, tcell.KeyUp, 6)
-	selected(t, sim, "services  6")
+	wait(t, sim, "services   6")
+	screenLacks(t, sim, "daemons    1")
+	presses(sim, tcell.KeyDown, 7)
+	wait(t, sim, "daemons    1  web")
+	selected(t, sim, "daemons    1")
+	presses(sim, tcell.KeyUp, 7)
+	selected(t, sim, "services   6")
 	key(sim, tcell.KeyRight, 0)
 	presses(sim, tcell.KeyDown, 6)
 	wait(t, sim, "  foxtrot")
@@ -404,8 +407,8 @@ func TestAPaneOfFewRowsScrollsTheSections(t *testing.T) {
 func TestAPaneOfFewRowsOpensWithItsSelectionInSight(t *testing.T) {
 	readOnce(t)
 	sim := holdScreen(t, holdRealm, 100, 8)
-	wait(t, sim, "networks  1")
-	selected(t, sim, "services  6")
+	wait(t, sim, "networks   1")
+	selected(t, sim, "services   6")
 }
 
 // A step of the wheel selects the next line, as Down does, and a click or a
@@ -416,18 +419,18 @@ func TestAClickAfterTheWheelActsOnTheLineUnderThePointer(t *testing.T) {
 		t.Run(fmt.Sprintf("double %v", double), func(t *testing.T) {
 			t.Parallel()
 			sim := holdScreen(t, holdRealm, 100, 8)
-			y := rowOf(t, sim, "networks  1")
-			wheel(sim, tcell.WheelDown, y, 6)
-			selected(t, sim, "daemons   1")
+			y := rowOf(t, sim, "networks   1")
+			wheel(sim, tcell.WheelDown, y, 7)
+			selected(t, sim, "daemons    1")
 			wheel(sim, tcell.WheelUp, y, 1)
-			selected(t, sim, "variables 2")
+			selected(t, sim, "variables  2")
 			if double {
-				doubleClickWith(t, sim, "devices   1", tcell.ModNone)
+				doubleClickWith(t, sim, "devices    1", tcell.ModNone)
 				wait(t, sim, "  gpu  nvidia.com/gpu=0")
 			} else {
-				clickOn(t, sim, "devices   1")
+				clickOn(t, sim, "devices    1")
 			}
-			selected(t, sim, "devices   1")
+			selected(t, sim, "devices    1")
 		})
 	}
 }
@@ -445,25 +448,25 @@ func TestAClickAfterTheWheelOverThePartWithNoFocusActsOnTheLineUnderThePointer(t
 		t.Run(fmt.Sprintf("double %v", double), func(t *testing.T) {
 			t.Parallel()
 			sim := holdScreen(t, show, 100, 24)
-			wait(t, sim, "services  40")
+			wait(t, sim, "services   40")
 			key(sim, tcell.KeyTab, 0)
 			key(sim, tcell.KeyRight, 0)
 			y := rowOf(t, sim, "  svc-00  p  host")
-			screenLacks(t, sim, "daemons    0")
+			screenLacks(t, sim, "daemons     0")
 			key(sim, tcell.KeyTab, 0)
-			waitFor(t, "no selection in the part", func() bool { return !isSelected(sim, "services  40") })
+			waitFor(t, "no selection in the part", func() bool { return !isSelected(sim, "services   40") })
 			// More steps than the part has lines.
 			wheel(sim, tcell.WheelDown, y, 60)
-			wait(t, sim, "daemons    0")
+			wait(t, sim, "daemons     0")
 			// The screen shows no selection to wait for.
 			time.Sleep(200 * time.Millisecond)
 			if double {
-				doubleClickWith(t, sim, "images     1", tcell.ModNone)
+				doubleClickWith(t, sim, "images      1", tcell.ModNone)
 				wait(t, sim, "  base  host")
 			} else {
-				clickOn(t, sim, "images     1")
+				clickOn(t, sim, "images      1")
 			}
-			selected(t, sim, "images     1")
+			selected(t, sim, "images      1")
 		})
 	}
 }
@@ -473,9 +476,9 @@ func TestAClickAfterTheWheelOverThePartWithNoFocusActsOnTheLineUnderThePointer(t
 func TestTheLinesStayWhereTheyWereBehindTheTraces(t *testing.T) {
 	readOnce(t)
 	sim := holdScreen(t, holdRealm, 100, 8)
-	wait(t, sim, "networks  1")
+	wait(t, sim, "networks   1")
 	presses(sim, tcell.KeyDown, 4)
-	selected(t, sim, "devices   1")
+	selected(t, sim, "devices    1")
 	before := text(sim)
 	rune_(sim, 't')
 	waitFor(t, "the traces", func() bool { return strings.Contains(lastRow(sim), "Esc Back") })
@@ -516,8 +519,9 @@ func TestAnOpenSectionHasALineForEachMember(t *testing.T) {
 		{"images", 2, []string{"base    docker.io/library/ubuntu:24.04", "claude  ghcr.io/x/claude"}},
 		{"networks", 3, []string{"inet  pasta"}},
 		{"devices", 4, []string{"gpu  nvidia.com/gpu=0"}},
-		{"variables", 5, []string{"HOME_DIR", "TOKEN"}},
-		{"daemons", 6, []string{"web  running  */5 * * * *  web.api, web.ui"}},
+		{"attributes", 5, []string{"sealab.telemetry/facts  enabled"}},
+		{"variables", 6, []string{"HOME_DIR", "TOKEN"}},
+		{"daemons", 7, []string{"web  running  */5 * * * *  web.api, web.ui"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			sim := holdScreen(t, holdRealm, 100, 30)
@@ -604,7 +608,7 @@ func TestTheColumnsOfAnOpenSectionStayPutWhileItScrolls(t *testing.T) {
 		return 200, `{"id":"` + id + `","name":"team","services":[` + b.String() + `]}`
 	}
 	sim := holdScreen(t, wide, 100, 30)
-	wait(t, sim, "services  40")
+	wait(t, sim, "services   40")
 	key(sim, tcell.KeyTab, 0)
 	key(sim, tcell.KeyRight, 0)
 	top := wait(t, sim, "  svc-00 ", "  p  host")
@@ -618,30 +622,30 @@ func TestTheColumnsOfAnOpenSectionStayPutWhileItScrolls(t *testing.T) {
 // Enter opens a section as Right does, and one section is open at a time.
 func TestOneSectionIsOpenAtATime(t *testing.T) {
 	sim := holdScreen(t, holdRealm, 100, 30)
-	wait(t, sim, "services  6")
+	wait(t, sim, "services   6")
 	key(sim, tcell.KeyTab, 0)
 	key(sim, tcell.KeyEnter, 0)
 	wait(t, sim, "  bravo       p/v1  team/bravo")
 	presses(sim, tcell.KeyDown, 7)
-	selected(t, sim, "volumes   1")
+	selected(t, sim, "volumes    1")
 	key(sim, tcell.KeyEnter, 0)
 	wait(t, sim, "  data  /vol/data  rw  data0")
-	wait(t, sim, "services  6  alpha.read, bravo")
+	wait(t, sim, "services   6  alpha.read, bravo")
 	screenLacks(t, sim, "  bravo       p/v1")
 }
 
 // Left folds the open section and selects its line.
 func TestLeftFoldsTheOpenSection(t *testing.T) {
 	sim := holdScreen(t, holdRealm, 100, 30)
-	wait(t, sim, "services  6")
+	wait(t, sim, "services   6")
 	key(sim, tcell.KeyTab, 0)
 	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "  bravo       p/v1  team/bravo")
 	key(sim, tcell.KeyDown, 0)
 	key(sim, tcell.KeyLeft, 0)
-	wait(t, sim, "services  6  alpha.read, bravo")
+	wait(t, sim, "services   6  alpha.read, bravo")
 	screenLacks(t, sim, "  bravo       p/v1")
-	selected(t, sim, "services  6")
+	selected(t, sim, "services   6")
 }
 
 func manyServices(id string) (int, string) {
@@ -663,7 +667,7 @@ func TestAnOpenSectionTakesHalfTheRowsAndScrolls(t *testing.T) {
 		return n
 	}
 	sim := holdScreen(t, manyServices, 100, 30)
-	wait(t, sim, "services  40")
+	wait(t, sim, "services   40")
 	key(sim, tcell.KeyTab, 0)
 	key(sim, tcell.KeyRight, 0)
 	wait(t, sim, "  svc-00  p  host")
@@ -680,27 +684,27 @@ func TestAnOpenSectionTakesHalfTheRowsAndScrolls(t *testing.T) {
 		t.Errorf("the scrolled section shows %d members, want 14", n)
 	}
 	// The sections below it keep their lines.
-	wait(t, sim, "volumes    0")
+	wait(t, sim, "volumes     0")
 	key(sim, tcell.KeyHome, 0)
 	wait(t, sim, "  svc-00  p  host")
-	selected(t, sim, "services  40")
+	selected(t, sim, "services   40")
 }
 
 // Tab moves the selection between the sections and the traces: the keys of
 // the bar and the reversed line follow it, and a Down moves one of the two.
 func TestTabMovesTheSelectionBetweenTheSectionsAndTheTraces(t *testing.T) {
 	sim := holdScreen(t, holdRealm, 110, 30)
-	wait(t, sim, "services  6")
-	if isSelected(sim, "services  6") {
+	wait(t, sim, "services   6")
+	if isSelected(sim, "services   6") {
 		t.Errorf("the sections show a selection before Tab")
 	}
 	key(sim, tcell.KeyTab, 0)
-	selected(t, sim, "services  6")
+	selected(t, sim, "services   6")
 	wantTaken(t, sim, "q Quit  ←→ Fold  ⏎ Open")
 	key(sim, tcell.KeyDown, 0)
-	selected(t, sim, "volumes   1")
+	selected(t, sim, "volumes    1")
 	key(sim, tcell.KeyTab, 0)
-	waitFor(t, "no selection in the sections", func() bool { return !isSelected(sim, "volumes   1") })
+	waitFor(t, "no selection in the sections", func() bool { return !isSelected(sim, "volumes    1") })
 	waitFor(t, "the keys of the tree", func() bool { return strings.HasPrefix(lastRow(sim), realmKeysText) })
 }
 
@@ -709,11 +713,11 @@ func TestTabMovesTheSelectionBetweenTheSectionsAndTheTraces(t *testing.T) {
 func TestAPaneThatShrinksShowsWhatTheRealmHolds(t *testing.T) {
 	for _, tab := range []bool{false, true} {
 		sim := teamTraceScreen(t, 100, 30)
-		wait(t, sim, "services  6")
+		wait(t, sim, "services   6")
 		wait(t, sim, "team lead")
 		if tab {
 			key(sim, tcell.KeyTab, 0)
-			selected(t, sim, "services  6")
+			selected(t, sim, "services   6")
 		}
 		resize := func(rows int) {
 			sim.SetSize(100, rows)
@@ -721,13 +725,13 @@ func TestAPaneThatShrinksShowsWhatTheRealmHolds(t *testing.T) {
 		}
 		resize(14)
 		wantBar(t, sim, 100, smallHolds, "1 trace")
-		selected(t, sim, "services  6")
+		selected(t, sim, "services   6")
 		screenLacks(t, sim, " spans ")
 		resize(30)
-		wait(t, sim, "services  6")
+		wait(t, sim, "services   6")
 		wait(t, sim, "team lead")
 		// The focus is where it was: no key moved it.
-		if got := isSelected(sim, "services  6"); got != tab {
+		if got := isSelected(sim, "services   6"); got != tab {
 			t.Errorf("after Tab %v, the sections of the grown pane have the selection: %v", tab, got)
 		}
 		resize(14)
@@ -735,7 +739,7 @@ func TestAPaneThatShrinksShowsWhatTheRealmHolds(t *testing.T) {
 		rune_(sim, 't')
 		wait(t, sim, "team lead")
 		resize(30)
-		wait(t, sim, "services  6")
+		wait(t, sim, "services   6")
 		waitFor(t, "the keys of the traces with no Esc", func() bool { return strings.HasPrefix(lastRow(sim), realmKeysText) })
 	}
 }
@@ -753,7 +757,8 @@ func rootShow(id string) (int, string) {
 	"volumes":[{"source":"main.gomod"}],
 	"images":[{"image":"base","source":"localhost/base:dev"}],
 	"networks":[{"network":"inet","source":"pasta"}],
-	"devices":[{"device":"gpu","source":"nvidia.com/gpu=0"}]}`
+	"devices":[{"device":"gpu","source":"nvidia.com/gpu=0"}],
+	"attrs":{"sealab.telemetry/facts":"enabled"}}`
 }
 
 // The view of the root is the view of a realm: the path "/", the realms
@@ -768,11 +773,12 @@ func TestTheViewOfTheRootShowsWhatTheRootHolds(t *testing.T) {
 		t.Errorf("the realms directly below the root: %q", below)
 	}
 	wait(t, sim, "usage   ")
-	wait(t, sim, "services 2  alpha.read, sealab.realm")
-	wait(t, sim, "volumes  1  main.gomod")
-	wait(t, sim, "images   1  base")
-	wait(t, sim, "networks 1  inet")
-	wait(t, sim, "devices  1  gpu")
+	wait(t, sim, "services   2  alpha.read, sealab.realm")
+	wait(t, sim, "volumes    1  main.gomod")
+	wait(t, sim, "images     1  base")
+	wait(t, sim, "networks   1  inet")
+	wait(t, sim, "devices    1  gpu")
+	wait(t, sim, "attributes 1  sealab.telemetry/facts")
 	// The root can hold no variable and no daemon.
 	for _, x := range []string{"variables", "daemons", "every realm and task", " host "} {
 		screenLacks(t, sim, x)
@@ -794,7 +800,7 @@ func TestEnterOnAServiceOfTheRootOpensItsView(t *testing.T) {
 	h := teamHost()
 	h.realmShow = rootShow
 	sim, s, socket := withRex(t, h, rex.View{Kind: rex.Host})
-	wait(t, sim, "services 2")
+	wait(t, sim, "services   2")
 	key(sim, tcell.KeyTab, 0)
 	key(sim, tcell.KeyRight, 0)
 	key(sim, tcell.KeyDown, 0)

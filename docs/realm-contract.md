@@ -18,7 +18,7 @@ It combines seven things:
 Services, images, networks, devices and volumes are *lent by name*.
 An attribute is lent by its key ("A realm's attributes").
 A maker lends only what the realm above has, and chooses the name that the new realm uses.
-At the top, the host lends: its services, its volumes, and the words of images, networks and devices that it gave the root.
+At the top, the host lends: its services, its volumes, each attribute that the Linker knows, and the words of images, networks and devices that it gave the root.
 
 Limits are *shared*.
 A realm's limit binds all its tasks and all the realms below it together.

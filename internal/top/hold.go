@@ -16,13 +16,14 @@ import (
 // The sections of what a realm holds, in the order of the view: the words
 // that name them in the line of a section.
 const (
-	holdServices  = "services"
-	holdVolumes   = "volumes"
-	holdImages    = "images"
-	holdNetworks  = "networks"
-	holdDevices   = "devices"
-	holdVariables = "variables"
-	holdDaemons   = "daemons"
+	holdServices   = "services"
+	holdVolumes    = "volumes"
+	holdImages     = "images"
+	holdNetworks   = "networks"
+	holdDevices    = "devices"
+	holdAttributes = "attributes"
+	holdVariables  = "variables"
+	holdDaemons    = "daemons"
 )
 
 // holdService, holdVolume, holdImage, holdNetwork, holdDevice and holdDaemon are the members of a
@@ -119,7 +120,7 @@ func (s holdSection) line(i int) string {
 // holds returns the sections of what Show gave. A variable has its name and
 // no value: a value can be a token, and the view never keeps it.
 func (r *realmShow) holds() []holdSection {
-	var services, volumes, images, networks, devices, variables, daemons []holdRow
+	var services, volumes, images, networks, devices, attributes, variables, daemons []holdRow
 	for _, s := range r.Services {
 		services = append(services, holdRow{s.Name, dashes(s.Name, s.Protocol, cmp.Or(s.Source, s.To)), s.Name})
 	}
@@ -140,6 +141,9 @@ func (r *realmShow) holds() []holdSection {
 	for _, d := range r.Devices {
 		devices = append(devices, holdRow{d.Device, dashes(d.Device, d.Source), ""})
 	}
+	for _, key := range slices.Sorted(maps.Keys(r.Attrs)) {
+		attributes = append(attributes, holdRow{key, dashes(key, r.Attrs[key]), ""})
+	}
 	for _, name := range slices.Sorted(maps.Keys(r.Env)) {
 		variables = append(variables, holdRow{name, []string{name}, ""})
 	}
@@ -152,6 +156,7 @@ func (r *realmShow) holds() []holdSection {
 		newHoldSection(holdImages, images),
 		newHoldSection(holdNetworks, networks),
 		newHoldSection(holdDevices, devices),
+		newHoldSection(holdAttributes, attributes),
 		newHoldSection(holdVariables, variables),
 		newHoldSection(holdDaemons, daemons),
 	}

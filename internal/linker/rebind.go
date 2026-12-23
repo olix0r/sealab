@@ -783,7 +783,8 @@ func (l *Linker) daemonBelow(x *child, in func(realm *child) bool) *child {
 // to ch. It stores none. A realm that is being made is in l.launching, not in
 // l.realms, and follows as a realm that has entered does. A realm below that
 // would hold a name, an image, a network, a device or a volume that leads
-// nowhere refuses the change. The caller holds l.mu.
+// nowhere, or an attribute that the realm above it does not hold, refuses the
+// change. The caller holds l.mu.
 func (l *Linker) followBelow(x, b *child, ch *change) error {
 	for _, d := range l.realmsBelow(x) {
 		source, ok := ch.held[d.parent]
