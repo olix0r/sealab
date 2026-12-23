@@ -161,6 +161,7 @@ func TestTheKeyOfTheTaskNeverReachesTheProviderOfTheService(t *testing.T) {
 	var mu sync.Mutex
 	var got []http.Header
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
 		mu.Lock()
 		got = append(got, r.Header.Clone())
 		mu.Unlock()

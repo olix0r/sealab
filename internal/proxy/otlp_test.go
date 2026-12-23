@@ -1,10 +1,13 @@
 package proxy
 
 import (
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"sealab/internal/host"
@@ -13,10 +16,22 @@ import (
 	"sealab/internal/telemetry/otlp"
 )
 
-// freeAddress is an address of the loopback that nothing holds now.
+// addresses counts the addresses that freeAddress gives.
+var addresses atomic.Uint32
+
+// freeAddress is an address of the loopback that nothing holds now, and that
+// nothing takes before the test binds it. A port that the kernel chose on
+// 127.0.0.1 is free after the close, and the kernel can give it to another
+// process: a proxy of another run of these tests on it has the same mark, so
+// Listen leaves the address to it. So the host part of the address is this
+// process's own, from its id, and the port is this call's own.
 func freeAddress(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	pid := os.Getpid()
+	// An id has at most 22 bits. The first bit of the second part is set, so
+	// that no address is in 127.0.0.0/16.
+	host := fmt.Sprintf("127.%d.%d.%d", 128|pid>>16&0x7f, pid>>8&0xff, pid&0xff)
+	ln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", host, 20000+addresses.Add(1)%40000))
 	if err != nil {
 		t.Fatal(err)
 	}

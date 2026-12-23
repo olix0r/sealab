@@ -56,6 +56,7 @@ func fakeServer(args []string) int {
 		return 97
 	}
 	http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
 		if r.Method != "POST" || r.URL.Path != "/v1/messages" {
 			http.Error(w, "no", 404)
 			return

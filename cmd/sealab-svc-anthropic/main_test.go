@@ -202,6 +202,7 @@ func TestTheInstanceServesOnItsSocket(t *testing.T) {
 	const key = "sk-ant-api03-made-up-not-a-key"
 	got := make(chan http.Header, 1)
 	standIn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
 		if r.URL.Path == "/v1/messages" {
 			got <- r.Header.Clone()
 		}

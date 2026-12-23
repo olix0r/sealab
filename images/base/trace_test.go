@@ -71,11 +71,11 @@ func runTraced(t *testing.T, env []string, receiver bool, program string) traced
 		io.WriteString(w, "{}")
 	}))
 	host, port, _ := net.SplitHostPort(otlp.Listener.Addr().String())
+	defer otlp.Close()
 	if !receiver {
-		// The port is free again, and nothing listens on it.
-		otlp.Close()
-	} else {
-		defer otlp.Close()
+		// Nothing listens on port 1. The port of a receiver that has closed is
+		// free, and another process can take it before the export.
+		port = "1"
 	}
 	here, err := filepath.Abs(".")
 	if err != nil {

@@ -319,6 +319,7 @@ func noKeyProvider() Provider {
 func TestAServiceWithNoKeyFileSendsNoCredential(t *testing.T) {
 	var got http.Header
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
 		got = r.Header.Clone()
 		io.WriteString(w, "{}")
 	}))
@@ -380,7 +381,10 @@ func TestARequestIDStaysWhenTheServiceHasNoKey(t *testing.T) {
 // the Linker's line of the same call.
 func TestTheRecordOfACallHasTheTraceThatArrived(t *testing.T) {
 	const trace, span = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "{}") }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		io.WriteString(w, "{}")
+	}))
 	defer srv.Close()
 	for name, c := range map[string]struct {
 		values []string
@@ -430,6 +434,7 @@ func TestTheProviderReceivesNoTraceContext(t *testing.T) {
 	const trace, span = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
 	got := make(chan http.Header, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
 		got <- r.Header.Clone()
 		io.WriteString(w, "{}")
 	}))

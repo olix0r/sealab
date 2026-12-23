@@ -763,6 +763,7 @@ func checkNoMember(t *testing.T, s string) {
 func TestAnErrorOfTheProviderPassesWithItsStatusAndItsBody(t *testing.T) {
 	const body = `{"error":{"code":429,"message":"quota","status":"RESOURCE_EXHAUSTED"}}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Retry-After", "7")
 		w.WriteHeader(429)

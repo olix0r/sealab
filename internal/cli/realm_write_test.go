@@ -470,15 +470,35 @@ func TestApplyLeavesDaemonsAsTheyAreAndNamesThem(t *testing.T) {
 	if code, _, errb := w.apply(text("a")); code != 0 {
 		t.Fatal(errb)
 	}
-	// Two failed runs: the daemon then waits 2 seconds before its next one.
-	for range 2 {
+	// After two failed runs the daemon waits 2 seconds before its next one, and
+	// each failed run doubles the wait. On a busy machine an apply can take
+	// longer, and then it reads a daemon that runs: the count of starts shows
+	// that, and the test applies again in the next wait.
+	starts := func(shown string) string {
+		_, n, _ := strings.Cut(shown, "\nstarts ")
+		return strings.Fields(n)[0]
+	}
+	for run := 1; ; run++ {
 		out := h.eventually(t, `state +running`, "daemon", "show", "d", "--realm", "blog/r")
 		_, task, _ := strings.Cut(out, "\ntask ")
 		h.runner.end(strings.Fields(task)[0], 1, "")
-		h.eventually(t, `state +waiting.*`, "daemon", "show", "d", "--realm", "blog/r")
+		waits := h.eventually(t, `state +waiting.*`, "daemon", "show", "d", "--realm", "blog/r")
+		if run < 2 {
+			continue
+		}
+		w.writes()
+		code, out, errb := w.apply(text("a"))
+		if got := w.writes(); len(got) != 0 {
+			t.Errorf("apply of a daemon that failed wrote: %v", got)
+		}
+		if run < 4 && starts(h.must(t, "daemon", "show", "d", "--realm", "blog/r")) != starts(waits) {
+			continue
+		}
+		if code != 0 || out != "" || !strings.Contains(errb, "sealab: daemon r/d: waits after a failed run\n") {
+			t.Errorf("a daemon that failed: exit %d, stdout:\n%s\nstderr:\n%s", code, out, errb)
+		}
+		break
 	}
-	w.writes()
-	w.wantApply(t, "a daemon that failed", text("a"), 0, "", "sealab: daemon r/d: waits after a failed run\n")
 
 	if code, _, errb := h.in(id, "daemon", "stop", "d", "--realm", "r"); code != 0 {
 		t.Fatal(errb)

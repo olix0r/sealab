@@ -135,6 +135,9 @@ func TestAStreamWhoseDeltaStatesTheOutputAloneGivesTheOutputAndNoCacheWrite(t *t
 		"event: message_delta\n" +
 		`data: {"type":"message_delta","delta":{},"usage":{"output_tokens":9}}` + "\n\n"
 	s := start(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The service asks for a close after the answer, so an answer before the
+		// whole body can break the write of the rest of it.
+		io.Copy(io.Discard, r.Body)
 		w.Header().Set("Content-Type", "text/event-stream")
 		io.WriteString(w, stream)
 	}))

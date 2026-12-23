@@ -141,6 +141,7 @@ func TestACallerReachesTheProviderWithIdentity(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var got []string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				io.Copy(io.Discard, r.Body)
 				got = r.Header.Values("Accept-Encoding")
 				io.WriteString(w, plainAnswer)
 			}))

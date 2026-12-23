@@ -218,6 +218,7 @@ func TestTheServicesOwnErrorHasTheFormatOfTheProvider(t *testing.T) {
 // X-Typesafe-Request-Id, as a real answer showed.
 func TestTheRecordTakesTheProvidersIdOfTheCall(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
 		w.Header().Set("X-Typesafe-Request-Id", "req-made-up-1")
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, answer)

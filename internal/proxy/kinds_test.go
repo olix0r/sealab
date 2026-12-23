@@ -376,12 +376,7 @@ func ownKinds(t *testing.T) []Kind {
 		if k.Network != "tcp" {
 			continue
 		}
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		kinds[i].Address = ln.Addr().String()
-		ln.Close()
+		kinds[i].Address = freeAddress(t)
 	}
 	return kinds
 }

@@ -322,9 +322,9 @@ func noKey(t *testing.T, in *instance, resp *http.Response, providers bool) stri
 // provider not to send the key back, and TestTheAnswerPassesUnchanged shows
 // that an echo passes.
 func TestNoAnswerAndNoLogHoldsTheKey(t *testing.T) {
-	gone := httptest.NewServer(http.NotFoundHandler())
-	goneURL := gone.URL
-	gone.Close()
+	// Nothing listens on port 1. The port of a server that has closed is free,
+	// and another process can take it before the call.
+	const goneURL = "http://127.0.0.1:1"
 	// malformed answers with a head that quotes the request's key where Go
 	// reads it, so that an error of Go's quotes the key.
 	malformed := func(head func(key string) string) func(t *testing.T) string {

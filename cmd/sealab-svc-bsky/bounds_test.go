@@ -21,6 +21,7 @@ import (
 // refused. So no flag is lost on its way, and none bounds another act.
 func TestEachBoundOfTheCommandReachesItsAct(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
 		if strings.HasSuffix(r.URL.Path, "createSession") {
 			io.WriteString(w, `{"accessJwt":"a","refreshJwt":"r","did":"did:plc:bot","handle":"bot.example"}`)
 			return

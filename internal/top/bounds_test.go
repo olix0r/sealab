@@ -104,19 +104,27 @@ func TestTheTreeHoldsEachPartOfUsage(t *testing.T) {
 // The view reads at most maxParts parts of one answer of Usage, and then
 // says that it has no usage: a part of the sums would look whole.
 func TestTheViewReadsABoundedCountOfParts(t *testing.T) {
-	old := maxParts
-	maxParts = 3
-	t.Cleanup(func() { maxParts = old })
 	one := readapi.UsageOutput{Rows: []readapi.UsageRow{row("/rrrr0001/tttt0001", "big", 1, 1, 1, 1, 1, "2026-12-14T12:00:00Z")}, More: "again"}
 	h := &host{read: "sealab.telemetry.read", realms: twoRealms, tasks: fourTasks, parts: map[string]readapi.UsageOutput{"": one, "again": one}}
 	sim, _ := screen(t, serveHost(t, h))
-	wait(t, sim, "no usage: /sealab.telemetry.read/Usage has more than 3 parts")
+	wait(t, sim, "no usage: /sealab.telemetry.read/Usage has more than 20 parts")
 	wait(t, sim, "tttt0001   lead", "run", "16.0 MiB", "-", "-", "-")
 	h.mu.Lock()
-	asked := len(h.asked)
+	asked := slices.Clone(h.asked)
 	h.mu.Unlock()
-	if asked%3 != 0 {
-		t.Errorf("the view asked Usage %d times, want 3 for each read", asked)
+	// The view polls on, so the last read can be under way. Each read before it
+	// is whole, and the first is whole because the screen shows its error.
+	for i, after := range asked {
+		want := "again"
+		if i%maxParts == 0 {
+			want = ""
+		}
+		if after != want {
+			t.Fatalf("the view asked Usage for the parts after %q, want %d parts for each read", asked, maxParts)
+		}
+	}
+	if len(asked) < maxParts {
+		t.Errorf("the view asked Usage %d times, want %d for each read", len(asked), maxParts)
 	}
 }
 

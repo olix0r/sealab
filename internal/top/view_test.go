@@ -12,9 +12,11 @@ import (
 	"sealab/internal/telemetry/readapi"
 )
 
-// No test writes retryFirst again: Run does not wait for the goroutines that
-// follow, so one of an earlier view can still read it after the test's cleanup.
-func init() { pollEvery, retryFirst = 50*time.Millisecond, 20*time.Millisecond }
+// No test writes retryFirst or maxParts again: Run does not wait for the
+// goroutines that follow and that poll, so one of an earlier view can still read
+// them after the test's cleanup. maxParts is above the parts of each answer
+// that a test gives whole.
+func init() { pollEvery, retryFirst, maxParts = 50*time.Millisecond, 20*time.Millisecond, 20 }
 
 // exportLine is a line of Follow with one export of the spans, each a span
 // of OTLP's JSON.
