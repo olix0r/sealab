@@ -47,7 +47,7 @@ bin/sealab realm remove first
 ```
 
 The first command gives the root the word `base` for the image, and a realm directly below the root takes an image by a word of the root (see `docs/reference/realms.md`, "The words of the root").
-The directory of the host's services is empty, so the root holds the services `sealab.realm`, `sealab.task`, `sealab.volume` and `sealab.telemetry.facts` alone.
+The directory of the host's services is empty, so the root holds the services `sealab.realm`, `sealab.task` and `sealab.volume` alone.
 
 This document writes `bin/sealab`, and others write `sealab`: for that form, link the binary into a directory of your `PATH`, as `ln -s "$PWD/bin/sealab" ~/.local/bin/sealab` does.
 
@@ -58,7 +58,7 @@ bin/sealab service list
 bin/sealab realm list
 ```
 
-The first command prints a table of the root's services, each with its protocol and its endpoints: `sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry.facts`, which has no endpoint, and each service of the host.
+The first command prints a table of the root's services, each with its protocol and its endpoints: `sealab.realm`, `sealab.task`, `sealab.volume`, and each service of the host.
 `sealab volume list` lists the volumes that the host offers, with `-` under `OWNER`, and it prints only its header on a new host.
 When the host has made no realm, `sealab realm list` prints only the header `REALM  ID  HOLDS  RUNNING  ENDED`.
 `bin/sealab service describe sealab.task` lists the endpoints of one service, each with the first sentence of its description, and `bin/sealab service describe sealab.task/Spawn` shows how to call one endpoint: its input, its output and examples.

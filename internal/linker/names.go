@@ -31,9 +31,9 @@ type boundNames map[string]string
 var errNamesForm = errors.New("bind is a list of names or an object of names")
 
 // maxNames bounds the names of a realm: the host.MaxEntries services that a
-// listing of the host's directory reads, and the Linker's own four names. A realm
-// can therefore hold every service of the host's directory, under one name
-// each, and its GET / costs no more than the host's own.
+// listing of the host's directory reads, and four more, which take the Linker's
+// own names. A realm can therefore hold every service of the host's directory,
+// under one name each.
 //
 // The bound is on the names and not on the services that they reach. Each
 // answer that lists names fetches one description for each service that the
@@ -121,7 +121,7 @@ func (b boundNames) logValue() []string {
 // check refuses more than maxNames names, a name of the realm that is not a
 // service name, and a name of the system's that is bound under another name.
 // The system's names are the Linker's to give: RealmService, TaskService,
-// VolumeService, FactsService, host.TelemetryWriteName and host.TelemetryReadName
+// VolumeService, host.TelemetryWriteName and host.TelemetryReadName
 // are bound only under their own names, and no other name that starts with
 // "sealab", in any case, is bound at all. The check reads nothing but b, so its
 // answer says nothing of what the maker holds.
@@ -140,7 +140,7 @@ func (b boundNames) check() error {
 			return service.Errorf(service.InvalidArgument, "bind gives %q, which is not a service name: one or more parts joined by dots, each a letter and then letters, digits and underscores", name)
 		case reservedName(name) || reservedName(to):
 			if name != to || !bindsItself(name) {
-				return service.Errorf(service.InvalidArgument, "bind gives %s=%s; among names starting with sealab in any case, bind only %s, %s, %s, %s, %s and %s, each under its own name", name, to, RealmService, TaskService, VolumeService, host.TelemetryWriteName, host.TelemetryReadName, FactsService)
+				return service.Errorf(service.InvalidArgument, "bind gives %s=%s; among names starting with sealab in any case, bind only %s, %s, %s, %s, %s and %s, each under its own name", name, to, RealmService, TaskService, VolumeService, host.TelemetryWriteName, host.TelemetryReadName, OldFactsName)
 			}
 		}
 	}
@@ -186,10 +186,10 @@ func bindsItself(name string) bool {
 	return systemName(name) || name == host.TelemetryWriteName || name == host.TelemetryReadName
 }
 
-// systemName reports whether name is one of the four services that the
+// systemName reports whether name is one of the three services that the
 // Linker serves itself.
 func systemName(name string) bool {
-	return name == RealmService || name == TaskService || name == VolumeService || name == FactsService
+	return name == RealmService || name == TaskService || name == VolumeService
 }
 
 // checkVolumeService refuses a set of names that holds VolumeService and not

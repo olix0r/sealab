@@ -79,6 +79,11 @@ type record struct {
 	//
 	// A task has none: it holds the names of what it runs in.
 	Services boundNames `json:"services"`
+	// Attrs are a realm's attributes, as its maker gave them at New and at
+	// each Bind. A restore checks each against the realm above. A record can
+	// bind OldFactsName in Services in place of one: a restore takes it as the
+	// attribute and writes nothing.
+	Attrs map[string]string `json:"attrs,omitempty"`
 	// Own are a realm's inward names: each a name of the realm, bound to
 	// REALM/.../NAME: the names of realms, each directly below the one before,
 	// and a name that a daemon of the last realm serves or an inward name of
@@ -810,7 +815,14 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 		l.log.Error("a realm cannot be restored", slog.String("realm", r.ID), slog.Any("error", err))
 		return nil, "it cannot be restored", nil
 	}
+	r.Services, r.Attrs = TakeOldName(r.Services, r.Attrs)
 	err = r.Services.check()
+	if err == nil {
+		err = checkAttrs(r.Attrs)
+	}
+	if err == nil && !lendsAttrs(heldOf(parent), r.Attrs) {
+		err = errAttrNotHeld
+	}
 	if err == nil {
 		err = checkRealmDepth(path.Depth())
 	}
@@ -842,7 +854,7 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 			l.log.Warn("the Runner did not make a realm again; it is restored with its record, and a Run in it makes it again", slog.String("realm", r.ID), slog.Any("error", err))
 		}
 	}
-	c := &child{id: r.ID, path: path, dir: filepath.Join(l.dir, r.ID), parent: parent, rec: r, held: newHeldSet(bound, w, volumes...), served: make(chan struct{})}
+	c := &child{id: r.ID, path: path, dir: filepath.Join(l.dir, r.ID), parent: parent, rec: r, held: newHeldSet(bound, w, volumes...).withAttrs(r.Attrs), served: make(chan struct{})}
 	// The check of the parent, the directory and the entry in l.realms are
 	// one step under l.mu. No call acts while the restore runs, but an end
 	// or a removal of the parent that the Linker makes itself walks
@@ -876,6 +888,7 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 		slog.String("name", c.part),
 		slog.String("parent", parent.name()),
 		slog.Any("names", r.Services.logValue()),
+		slog.Any("attrs", r.Attrs),
 		slog.Uint64("memory_max", r.MemoryMax),
 		slog.Uint64("processes_max", r.ProcessesMax),
 		slog.Uint64("cpu_max", r.CPUMax))

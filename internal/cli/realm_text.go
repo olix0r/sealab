@@ -84,6 +84,11 @@ func parseText(data []byte) (*realmText, error) {
 	if err := json.Unmarshal(b, &t); err != nil {
 		return nil, err
 	}
+	// A text that binds the old name of an attribute states the attribute.
+	for name, r := range t.Realms {
+		r.Bind, r.Attrs = linker.TakeOldName(r.Bind, r.Attrs)
+		t.Realms[name] = r
+	}
 	return &t, t.check()
 }
 

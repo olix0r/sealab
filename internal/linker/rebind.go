@@ -18,9 +18,9 @@ type change struct {
 	rec record
 	// held is the new held set of the realm and of each realm below it.
 	held map[*child]*held
-	// adds says that the change only adds names, images, networks and devices
-	// that the realm does not hold, or leads a word that it holds to the same
-	// source of the host by another way. Any other change waits for the tasks:
+	// adds says that the change only adds names, attributes, images, networks
+	// and devices that the realm does not hold, or leads a word that it holds to
+	// the same source of the host by another way. Any other change waits for the tasks:
 	// see hindered.
 	adds bool
 	// same says that the change is no change: the call leaves the record as
@@ -81,7 +81,7 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 		}
 		return l.showOwn(ctx, caller, callerRealm, true)
 	}
-	if len(in.Bind) == 0 && len(in.Images) == 0 && len(in.Networks) == 0 && len(in.Devices) == 0 && len(in.Volumes) == 0 && len(in.Env) == 0 && in.Workdir == "" &&
+	if len(in.Bind) == 0 && len(in.Attrs) == 0 && len(in.Images) == 0 && len(in.Networks) == 0 && len(in.Devices) == 0 && len(in.Volumes) == 0 && len(in.Env) == 0 && in.Workdir == "" &&
 		in.MemoryMax == 0 && in.ProcessesMax == 0 && in.CPUMax == 0 && !in.Exact {
 		return realmOutput{}, service.Errorf(service.InvalidArgument, "bind gives no name, image, network, device, volume, variable, working directory or limit, and no exact")
 	}
@@ -103,6 +103,14 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 		if !l.holds(x.parent, s) {
 			return realmOutput{}, errNotHeld
 		}
+	}
+	in.Bind, in.Attrs = TakeOldName(in.Bind, in.Attrs)
+	lent, _ = TakeOldName(lent, nil)
+	if err := checkAttrs(in.Attrs); err != nil {
+		return realmOutput{}, err
+	}
+	if !lendsAttrs(heldOf(x.parent), in.Attrs) {
+		return realmOutput{}, errAttrNotHeld
 	}
 	if err := lent.check(); err != nil {
 		return realmOutput{}, err
@@ -199,7 +207,7 @@ func (l *Linker) bindOwn(caller *child, in bindInput) error {
 		set  bool
 	}{
 		{"images", x != nil && len(in.Images) > 0}, {"networks", x != nil && len(in.Networks) > 0}, {"devices", x != nil && len(in.Devices) > 0}, {"volumes", len(in.Volumes) > 0}, {"env", len(in.Env) > 0},
-		{"workdir", in.Workdir != ""}, {"memory_max", in.MemoryMax > 0}, {"processes_max", in.ProcessesMax > 0},
+		{"attrs", len(in.Attrs) > 0}, {"workdir", in.Workdir != ""}, {"memory_max", in.MemoryMax > 0}, {"processes_max", in.ProcessesMax > 0},
 		{"cpu_max", in.CPUMax > 0},
 	} {
 		if m.set {
@@ -451,7 +459,7 @@ func (l *Linker) commitBind(x *child, ch change) error {
 	}
 	// Readers of the record's other fields hold no lock: change only the
 	// fields that a Bind changes.
-	x.rec.Services, x.rec.Own, x.rec.Images, x.rec.Networks, x.rec.Devices, x.rec.Volumes, x.rec.Env, x.rec.Workdir = ch.rec.Services, ch.rec.Own, ch.rec.Images, ch.rec.Networks, ch.rec.Devices, ch.rec.Volumes, ch.rec.Env, ch.rec.Workdir
+	x.rec.Services, x.rec.Attrs, x.rec.Own, x.rec.Images, x.rec.Networks, x.rec.Devices, x.rec.Volumes, x.rec.Env, x.rec.Workdir = ch.rec.Services, ch.rec.Attrs, ch.rec.Own, ch.rec.Images, ch.rec.Networks, ch.rec.Devices, ch.rec.Volumes, ch.rec.Env, ch.rec.Workdir
 	x.rec.MemoryMax, x.rec.ProcessesMax, x.rec.CPUMax = ch.rec.MemoryMax, ch.rec.ProcessesMax, ch.rec.CPUMax
 	for c, h := range ch.held {
 		c.held.p.Store(h)
@@ -480,6 +488,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	case in.Exact:
 		rec.Own = l.keptOwn(x)
 		rec.Services, rec.Volumes, rec.Env, rec.Workdir = maps.Clone(in.Bind), vols, maps.Clone(in.Env), in.Workdir
+		rec.Attrs = maps.Clone(in.Attrs)
 		rec.MemoryMax, rec.ProcessesMax, rec.CPUMax = in.MemoryMax, in.ProcessesMax, in.CPUMax
 		if rec.Services == nil {
 			rec.Services = boundNames{}
@@ -497,6 +506,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 			rec.Services = boundNames{}
 		}
 		maps.Copy(rec.Services, in.Bind)
+		rec.Attrs = merged(x.rec.Attrs, in.Attrs)
 		rec.Volumes = slices.Clone(x.rec.Volumes)
 		for _, v := range vols {
 			if i := slices.IndexFunc(rec.Volumes, func(o volume) bool { return o.Name == v.Name }); i >= 0 {
@@ -572,6 +582,10 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 		}
 	}
 	source := heldOf(x.parent)
+	// The maker may have lost an attribute since bind checked those of the call.
+	if !lendsAttrs(source, rec.Attrs) {
+		return change{}, errAttrNotHeld
+	}
 	var owned []string
 	var sourceID string
 	if x.parent != nil {
@@ -599,7 +613,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	if err != nil {
 		return change{}, err
 	}
-	ch := change{rec: rec, held: map[*child]*held{x: newHeldSet(bound, w, volumes...).load()}, added: boundNames{}}
+	ch := change{rec: rec, held: map[*child]*held{x: newHeldSet(bound, w, volumes...).withAttrs(rec.Attrs).load()}, added: boundNames{}}
 	for name, to := range rec.Services {
 		if _, ok := x.rec.Services[name]; !ok {
 			ch.added[name] = to
@@ -615,7 +629,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	// sources change no realm below.
 	ch.adds = addsOnly(x.rec, rec) && w.extends(x.held.load().heldWords)
 	if ch.adds {
-		ch.same = len(rec.Services) == len(x.rec.Services) && len(rec.Own) == len(x.rec.Own) && equalWords(rec, x.rec)
+		ch.same = len(rec.Services) == len(x.rec.Services) && len(rec.Attrs) == len(x.rec.Attrs) && len(rec.Own) == len(x.rec.Own) && equalWords(rec, x.rec)
 		return ch, nil
 	}
 	if err := l.hindered(x, b, func(*child) bool { return true }, "only a change that adds names, images, networks or devices, or that leads a word to the same source,"); err != nil {
@@ -635,12 +649,12 @@ func merged(old, in map[string]string) map[string]string {
 	return out
 }
 
-// addsOnly reports whether next differs from old in added names and in words of
-// images, networks and devices alone: it holds each name of old, with the same
+// addsOnly reports whether next differs from old in added names and attributes
+// and in words of images, networks and devices alone: it holds each name of old, with the same
 // source, and the rest is the same. The words compare by the source of the host
 // that each leads to: see heldWords.extends. The volumes compare in any order.
 func addsOnly(old, next record) bool {
-	return subsetOf(old.Services, next.Services) && subsetOf(old.Own, next.Own) &&
+	return subsetOf(old.Services, next.Services) && subsetOf(old.Attrs, next.Attrs) && subsetOf(old.Own, next.Own) &&
 		len(old.Volumes) == len(next.Volumes) && !slices.ContainsFunc(old.Volumes, func(v volume) bool { return !slices.Contains(next.Volumes, v) }) &&
 		maps.Equal(old.Env, next.Env) && old.Workdir == next.Workdir &&
 		old.MemoryMax == next.MemoryMax && old.ProcessesMax == next.ProcessesMax && old.CPUMax == next.CPUMax
@@ -777,6 +791,9 @@ func (l *Linker) followBelow(x, b *child, ch *change) error {
 			continue
 		}
 		bound, err := realmHeldNames(d.id, d.rec, l.servedIn(d), source)
+		if err == nil && !lendsAttrs(source, d.rec.Attrs) {
+			err = errAttrNotHeld
+		}
 		var volumes []runner.Volume
 		if err == nil {
 			volumes, err = resolveVolumesIn(source, d.parent.id, d.parent.rec.Owned, d.rec.Volumes)
@@ -788,7 +805,7 @@ func (l *Linker) followBelow(x, b *child, ch *change) error {
 		if err != nil {
 			return wouldLose(d, b, err)
 		}
-		ch.held[d] = newHeldSet(bound, w, volumes...).load()
+		ch.held[d] = newHeldSet(bound, w, volumes...).withAttrs(d.rec.Attrs).load()
 	}
 	return nil
 }

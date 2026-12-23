@@ -374,7 +374,7 @@ func TestTheRootDescribesTheLinkersOwnServiceWhenItHoldsIt(t *testing.T) {
 // of the Runner or of the host.
 func TestTheSystemsServicesDescribeThemselvesCompletely(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
-	for _, svc := range []string{RealmService, TaskService, VolumeService, FactsService} {
+	for _, svc := range []string{RealmService, TaskService, VolumeService} {
 		d := servicetest.Check(t, l.Root(), svc)
 		all := d.Description
 		for _, e := range d.Endpoints {

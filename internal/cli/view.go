@@ -130,8 +130,8 @@ daemon serves, the daemon's running task; Alt opens to the right, Ctrl in a tab.
 NAME is a name that the realm holds. With --realm, it shows the calls of that
 realm and below; with no --realm, on the host's socket, those into the host's
 service NAME, or into the name NAME that the root binds, from every realm, at
-the path "/". Calls of sealab.realm, sealab.volume, sealab.telemetry.facts or
-sealab.telemetry.write make no span, so their views show none. At a task's
+the path "/". Calls of sealab.realm, sealab.volume or sealab.telemetry.write
+make no span, so their views show none. At a task's
 socket it needs --realm. The end, --open, --near, --last and the refusal of a
 realm or a name that does not exist are those of "sealab view realm".
 

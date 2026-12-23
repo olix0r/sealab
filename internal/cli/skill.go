@@ -155,8 +155,8 @@ A realm name is unique among the realms directly below the same parent.
 Each part is 1 to 63 lower-case ASCII letters, digits or hyphens, and starts with a letter.
 A realm holds service names that its maker bound, that its daemons serve, and that were bound inward from below.
 With `+"`sealab.realm`"+`, a task adds the last kind with `+"`sealab realm bind --bind SERVICE=REALM/.../SERVED`"+`, each REALM directly below the one before.
-`+"`sealab.task`"+`, `+"`sealab.realm`"+`, `+"`sealab.volume`"+`, `+"`sealab.telemetry.write`"+`, `+"`sealab.telemetry.read`"+` and `+"`sealab.telemetry.facts`"+` bind only under their own names, `+"`sealab.volume`"+` only with `+"`sealab.realm`"+`, and no other name that starts with `+"`sealab`"+` binds.
-A daemon's facts reach its span only when its realm holds `+"`sealab.telemetry.facts`"+`.
+`+"`sealab.task`"+`, `+"`sealab.realm`"+`, `+"`sealab.volume`"+`, `+"`sealab.telemetry.write`"+` and `+"`sealab.telemetry.read`"+` bind only under their own names, `+"`sealab.volume`"+` only with `+"`sealab.realm`"+`, and no other name that starts with `+"`sealab`"+` binds.
+A daemon's facts need `+"`--attr sealab.telemetry/facts=enabled`"+` on its realm.
 `+"`sealab volume new SOURCE`"+` makes one, which no task mounts; `+"`--volume SOURCE:NAME`"+` lends it to a realm below, whose tasks have it at `+"`/vol/NAME`"+`.
 `+"`--volume SOURCE/PATH:NAME`"+` lends the directory `+"`PATH`"+` alone; it must exist; a task of a realm that holds the volume makes it. A task with a link on the path does not start. At most %[2]d parts.
 In `+"`sealab volume list`"+`, `+"`-`"+` under `+"`OWNER`"+` is your realm.
@@ -168,7 +168,7 @@ A top-level realm takes the root's: on the host, `+"`sealab realm bind --image W
 
 For a nested realm, use the volume's name in its parent.
 On the host, `+"`sealab volume list`"+` gives a top-level realm's sources.
-`+"`sealab realm bind REALM`"+` adds service names and words, or keeps a word's source, at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `+"`--exact`"+` replaces; without REALM, on the host too: `+"`--bind SERVICE=REALM/.../SERVED`"+`, which adds, or `+"`--exact`"+`.
+`+"`sealab realm bind REALM`"+` adds service names, attributes and words, or keeps a word's source, at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `+"`--exact`"+` replaces; without REALM, on the host too: `+"`--bind SERVICE=REALM/.../SERVED`"+`, which adds, or `+"`--exact`"+`.
 `+"`sealab realm apply FILE`"+` applies JSON, exact in stated realms; `+"`--replace`"+` replaces daemons; `+"`--print`"+` writes one, `+"`--check`"+` compares.
 Keep no secret in --env: the record holds it.
 A task's --env and --workdir win; a realm below gets neither.

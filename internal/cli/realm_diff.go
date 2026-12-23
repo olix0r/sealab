@@ -127,6 +127,7 @@ func differences(text, live *realmText) []difference {
 func realmDifferences(t, l statedRealm) []difference {
 	var out []difference
 	out = append(out, compare("bind", byName(t.Bind), byName(l.Bind))...)
+	out = append(out, compare("attr", byName(t.Attrs), byName(l.Attrs))...)
 	out = append(out, compare("image", byName(t.Images), byName(l.Images))...)
 	out = append(out, compare("network", byName(t.Networks), byName(l.Networks))...)
 	out = append(out, compare("device", byName(t.Devices), byName(l.Devices))...)

@@ -1,13 +1,12 @@
 // Package linker serves realms and their tasks. A realm holds a set of names,
-// each bound to a service; a `Bind` adds names, images, networks and devices at
-// any time, and leads a word to the same source by another way at any time. It
+// each bound to a service; a `Bind` adds names, attributes, images, networks
+// and devices at any time, and leads a word to the same source by another way at any time. It
 // makes any other change only while no task runs or starts in the realm or below
 // it. The root holds the words of images, networks and devices of the host that
 // a realm directly below it takes. A task holds its realm's names,
 // and the Linker forwards a request only to a service that one of them
 // reaches. The Linker answers the system's services: sealab.realm,
-// sealab.task, sealab.volume and sealab.telemetry.facts, each to the realm
-// that holds it.
+// sealab.task and sealab.volume, each to the realm that holds it.
 // docs/realm-contract.md, "What the Linker does", fixes the behavior.
 package linker
 
@@ -162,6 +161,8 @@ type held struct {
 	// heldWords are what the realm holds by words. Like volumes, they are no
 	// names.
 	heldWords
+	// attrs are the realm's attributes: see knownAttrs. They are no names.
+	attrs map[string]string
 }
 
 // heldOf returns the current version of the held set of c, or nil for the root.
@@ -182,13 +183,25 @@ func (h *heldSet) load() *held { return h.p.Load() }
 
 // store replaces the names with bound, which it copies, and what the realm
 // holds by words with w, which no one changes after, and the volumes with
-// volumes.
+// volumes. The attributes stay.
 func (h *heldSet) store(bound map[string]string, w heldWords, volumes ...runner.Volume) {
 	bound = maps.Clone(bound)
 	if bound == nil {
 		bound = map[string]string{}
 	}
-	h.p.Store(&held{bound: bound, names: slices.Sorted(maps.Keys(bound)), volumes: volumes, heldWords: w})
+	next := &held{bound: bound, names: slices.Sorted(maps.Keys(bound)), volumes: volumes, heldWords: w}
+	if old := h.p.Load(); old != nil {
+		next.attrs = old.attrs
+	}
+	h.p.Store(next)
+}
+
+// withAttrs replaces the attributes with attrs, which it copies, and returns h.
+func (h *heldSet) withAttrs(attrs map[string]string) *heldSet {
+	next := *h.load()
+	next.attrs = maps.Clone(attrs)
+	h.p.Store(&next)
+	return h
 }
 
 // has reports whether the set holds name.
@@ -423,7 +436,7 @@ func (b *countedBody) count() int64 {
 // the asked name reaches (see hostName), when the last rules read one, sets
 // server when the name reaches a server, and sets states when the span takes
 // the facts of the answer: a service of the host states them, and a server does
-// when the realm of its daemon holds FactsService, as anyone who can make a
+// when the realm of its daemon holds FactsAttr, as anyone who can make a
 // daemon could else state a count of tokens that no one spent. It sets them
 // before it answers, so that a caller whose service aborts the handler still
 // learns the name. Only GET / and the last rules read what the realm

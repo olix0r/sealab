@@ -374,7 +374,7 @@ func TestTheCallsIntoOneServedNameAreBoundedAt256(t *testing.T) {
 	}
 }
 
-// The Linker reads no facts from a server whose realm lacks FactsService, and
+// The Linker reads no facts from a server whose realm lacks the attribute of facts, and
 // the span of a call through no name of the root names no service of the host
 // and holds no token.
 func TestTheSpanOfACallIntoAServerHoldsNoFactsAndNoHostService(t *testing.T) {

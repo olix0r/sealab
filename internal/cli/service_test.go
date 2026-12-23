@@ -16,17 +16,16 @@ func TestServiceVerbsOnTheHost(t *testing.T) {
 	h := newTestHost(t)
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
 	out := h.must(t, "service", "list")
-	want := "SERVICE                 PROTOCOL                     ENDPOINTS\n" +
-		"sealab.realm            sealab.olix0r.net/realm/v1   New, List, Show, Bind, Remove\n" +
-		"sealab.task             sealab.olix0r.net/task/v1    Run, Spawn, List, Show, Wait, Output, Stop, Remove, NewDaemon, ListDaemons, ShowDaemon, StopDaemon, StartDaemon, RemoveDaemon\n" +
-		"sealab.telemetry.facts  -                            -\n" +
-		"sealab.volume           sealab.olix0r.net/volume/v1  New, List, Show, Remove\n" +
-		"team.anthropic          anthropic.com/messages/v1    Ask\n"
+	want := "SERVICE         PROTOCOL                     ENDPOINTS\n" +
+		"sealab.realm    sealab.olix0r.net/realm/v1   New, List, Show, Bind, Remove\n" +
+		"sealab.task     sealab.olix0r.net/task/v1    Run, Spawn, List, Show, Wait, Output, Stop, Remove, NewDaemon, ListDaemons, ShowDaemon, StopDaemon, StartDaemon, RemoveDaemon\n" +
+		"sealab.volume   sealab.olix0r.net/volume/v1  New, List, Show, Remove\n" +
+		"team.anthropic  anthropic.com/messages/v1    Ask\n"
 	if out != want {
 		t.Errorf("service list on the host:\n%s\nwant:\n%s", out, want)
 	}
 	var root struct{ Services []struct{ Service string } }
-	if json.Unmarshal([]byte(h.must(t, "service", "list", "--json")), &root) != nil || len(root.Services) != 5 {
+	if json.Unmarshal([]byte(h.must(t, "service", "list", "--json")), &root) != nil || len(root.Services) != 4 {
 		t.Errorf("service list --json is not GET /")
 	}
 
@@ -54,7 +53,7 @@ func TestServiceVerbsOnTheHost(t *testing.T) {
 
 	code, out, errb := h.sealab("service", "describe", "team.nosuch")
 	wantRefusal(t, "describe of no service", code, out, errb, 1,
-		"not_found: the host holds no service team.nosuch; it holds sealab.realm, sealab.task, sealab.telemetry.facts, sealab.volume, team.anthropic", "")
+		"not_found: the host holds no service team.nosuch; it holds sealab.realm, sealab.task, sealab.volume, team.anthropic", "")
 	code, out, errb = h.sealab("service", "call", "team.anthropic/Nope")
 	wantRefusal(t, "call of no endpoint", code, out, errb, 1,
 		"not_found: team.anthropic has no endpoint Nope; its endpoints are Ask", "")

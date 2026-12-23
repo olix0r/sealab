@@ -347,7 +347,7 @@ The lower part is one line for each call into the name from the path of the real
 A line has the time, `15:04:05` with the day when one line is of another day, the caller, the endpoint, the status, the duration, and the bytes up and down.
 The caller is the label of the task, and else its id; the host's socket is `host`.
 The calls are the spans of the speaker `system` whose attribute `sealab.service` is the name, or, at the path `/`, whose attribute `sealab.host_service` is the name, from one `Follow` of the path with `last` 1,000 and the exports that come after.
-The Linker makes no span of a call of `sealab.realm`, `sealab.volume`, `sealab.telemetry.facts` or `sealab.telemetry.write` (see `telemetry.md`, "The Linker's spans"), so the view of such a name shows no call, and its upper part says so.
+The Linker makes no span of a call of `sealab.realm`, `sealab.volume` or `sealab.telemetry.write` (see `telemetry.md`, "The Linker's spans"), so the view of such a name shows no call, and its upper part says so.
 The endpoint, the status and the bytes are the attributes `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up` and `sealab.bytes_down`; a span that lacks one shows `-`.
 The view holds the newest 200 calls, and says `newest 200 of N calls` in the line of status when there were more.
 A busy realm can push the calls of a quiet service out of the newest 1,000 exports, and the view then holds fewer calls than were made.

@@ -57,11 +57,16 @@ The Linker resolves each service name when it binds it, and again for a realm be
 
 A source that the maker does not hold gets `not_found`, the same answer as a service name that does not exist; the command line names the source and what the maker holds.
 To supply a missing source in `PARENT/NAME`, bind that service name in `PARENT` from a service name that its maker holds.
-`sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry.write`, `sealab.telemetry.read` and `sealab.telemetry.facts` are bound only under their own service names, and no other service name that starts with `sealab`, in any case, is bound on either side: a `New` or a `Bind` that tries gets `invalid_argument`.
+`sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry.write` and `sealab.telemetry.read` are bound only under their own service names, and no other service name that starts with `sealab`, in any case, is bound on either side: a `New` or a `Bind` that tries gets `invalid_argument`.
+The exception is `sealab.telemetry.facts` under its own name, which stands for the attribute `sealab.telemetry/facts`.
 `sealab.volume` is bound only with `sealab.realm`: a realm that holds it holds `sealab.realm` too, and a `New` or a `Bind` that gives one without the other gets `invalid_argument`.
 A record that holds `sealab.volume` and no `sealab.realm` does not restore: a start holds its realm.
-A realm holds at most 68 service names: the 64 services of the host's directory, `sealab.telemetry.write` and `sealab.telemetry.read` among them, and `sealab.realm`, `sealab.task`, `sealab.volume` and `sealab.telemetry.facts`.
+A realm holds at most 68 service names, which is room for the 64 services of the host's directory, `sealab.telemetry.write` and `sealab.telemetry.read` among them, and `sealab.realm`, `sealab.task` and `sealab.volume`.
 No realm reaches a service of the Runner.
+
+A realm also holds *attributes*, grants that no task calls, each a key with a value.
+The one attribute is `sealab.telemetry/facts` with the value `enabled`, which puts the facts that the realm's daemons state on the spans of their calls (see `docs/reference/telemetry.md`, "The Linker's spans").
+`realm new` and `realm bind` lend it with `--attr KEY=VALUE`, from a maker that holds it, and the root holds it (see `docs/realm-contract.md`, "A realm's attributes").
 
 The description that a realm reads has `service` set to the service name that the realm holds, in `GET /` and in `GET /<service>` alike.
 The Linker checks the service's own description against the service's own name first, and gives `GET /<service>` the entry that `GET /` gives.
@@ -316,7 +321,7 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
 A realm changes in place because a removal takes the volumes that it owns and every realm below it.
 `--exact` states the whole realm, so a script can run it again with the same result: a flag for each kind of removal, such as `--unbind`, could not say "and nothing else", and an empty source, such as `--env KEY=`, already means an empty value.
 A realm below follows what a name leads to now, because a record holds the source's name and a restart resolves it again.
-A call that only adds service names, images, networks and devices that the realm does not hold is taken at any time, and a call that changes nothing is no error.
+A call that only adds service names, attributes, images, networks and devices that the realm does not hold is taken at any time, and a call that changes nothing is no error.
 So is a call that gives a word another source that leads to the same image, network or device of the host.
 Any other call is refused with `invalid_argument` while a task runs or starts in the realm or in a realm below it, and while a daemon there is not stopped, and the message names one such task or the daemon (see `docs/reference/tasks.md`, "A daemon").
 A realm below follows: the Linker resolves its service names, images, networks, devices and volumes again through the realm above, and refuses a change that leaves one with a service name, an image, a network, a device or a volume that leads nowhere.
@@ -370,6 +375,7 @@ A text is one JSON object:
 - `realms` maps the name of each realm directly below to the members of `New` other than `name`, and to `daemons`.
   `daemons` maps the name of each daemon to the members of `NewDaemon` other than `name` and `realm`.
   Its `bind` holds only names that its maker lends, in either form that `New` takes, and no path.
+  A `bind` of `sealab.telemetry.facts` states the attribute `sealab.telemetry/facts`.
 
 A text says nothing of the realm itself, whose names, limits and own daemons belong to the text of the realm above.
 It says nothing of the volumes that a realm directly below owns, of its inward names, or of the realms below it.
@@ -402,7 +408,7 @@ A line gives the kind, the place and the name, and then `missing` when only the 
 `-` stands for what one side does not say.
 A line about a variable names its key, and shows no value.
 The kinds `volume`, `inward`, `realm` and `daemon` are whole objects.
-The others are the members of a realm or of a daemon: `bind`, `image`, `network`, `device`, `mount` (a volume that a realm takes), `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max`, `args`, `devices`, `serve` and `cron`.
+The others are the members of a realm or of a daemon: `bind`, `attr`, `image`, `network`, `device`, `mount` (a volume that a realm takes), `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max`, `args`, `devices`, `serve` and `cron`.
 A realm or a daemon that only one side has is one line.
 The lines come in a fixed order: the volumes, the inward names and the realms, and in a realm its members and then its daemons, each group by name.
 A mount with no mode is `rw`, a schedule is compared with one space between its fields, and the order of `devices` and of `serve` says nothing.
@@ -415,7 +421,7 @@ Each entry has `kind` and `status`, and, where they apply, `name`, `realm`, `dae
 The exit status of `--check` is 0 when the text and the realm agree, 3 when anything differs, 2 for a misuse of the command line, and 1 on an error.
 
 `sealab realm apply FILE` brings the live inside to the text of `FILE`, or of standard input for `-`.
-Before its first write, it checks that the realm holds each service name, image, network, device and volume that the text gives to a stated realm, or that the text makes it, as a volume or an inward name at the top.
+Before its first write, it checks that the realm holds each service name, attribute, image, network, device and volume that the text gives to a stated realm, or that the text makes it, as a volume or an inward name at the top.
 It also checks that the realm holds `sealab.volume` to make a volume, and `sealab.task` to make a daemon or, with `--replace`, to replace one.
 For this check, `--replace` may replace each stated daemon that is not stopped and that differs, or whose realm needs a `Bind`.
 It names each one that is missing, with its place in the text, changes nothing, and exits 1.
@@ -434,7 +440,7 @@ While that change does not pass, apply does not make the daemon.
 So plain apply never makes a source that needs that daemon.
 `--replace` makes the daemon: step 5 of the first run is then refused, and a second run takes the daemon down, changes the source and makes the daemon again.
 
-A stated realm is exact: a service name, a word, a volume, a variable, the working directory or a limit that the text omits goes.
+A stated realm is exact: a service name, an attribute, a word, a volume, a variable, the working directory or a limit that the text omits goes.
 The `Bind` then has `exact`, and gives back each inward name of that realm with its path.
 An inward name with the empty target cannot be given back, and it goes when no daemon of the realm serves it and no realm directly below holds it.
 A `Bind` that takes nothing away has no `exact`.

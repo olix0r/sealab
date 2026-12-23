@@ -33,7 +33,7 @@ const (
 // codeSkip is the code of a step that the model does not give to the Linker.
 const codeSkip = "skip"
 
-var treeHostHolds = []string{RealmService, TaskService, VolumeService, FactsService, serviceA}
+var treeHostHolds = []string{RealmService, TaskService, VolumeService, serviceA}
 
 // pvolSpec is a volume of a record as its maker wrote it: SOURCE:NAME[:MODE],
 // with the mode filled in.
@@ -236,7 +236,7 @@ func checkNamesM(b map[string]string) string {
 	for _, name := range slices.Sorted(maps.Keys(b)) {
 		to := b[name]
 		if reservedName(name) || reservedName(to) {
-			if name != to || name != RealmService && name != TaskService && name != VolumeService && name != FactsService {
+			if name != to || name != RealmService && name != TaskService && name != VolumeService {
 				return codeInvalid
 			}
 		}

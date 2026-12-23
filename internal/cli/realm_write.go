@@ -155,6 +155,12 @@ func lacked(here *rootInfo, text, live *realmText, daemons map[string]map[string
 				}
 			}
 		}
+		for _, key := range sortedNames(r.Attrs) {
+			// The root has no text, so here is a realm.
+			if value := r.Attrs[key]; here.Realm.Attrs[key] != value {
+				out = append(out, fmt.Sprintf("%s: the attribute %s=%s", below(below(place, "attrs"), key), key, value))
+			}
+		}
 		held := set(volumes)
 		for i, v := range r.Volumes {
 			source, _, _ := strings.Cut(v, ":")

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"tangled.org/olix0r.net/sealab/internal/linker"
 )
 
 // The verbs of realm call sealab.realm: New, List, Show, Bind and Remove.
@@ -28,7 +30,7 @@ func realmVerbs() []*verb {
 		"processes_max": "the flag is --processes",
 	}
 	// New and Bind take the same members.
-	memberFlags := map[string]kind{"bind": multiFlag, "image": multiFlag, "network": multiFlag, "device": multiFlag, "volume": multiFlag, "env": multiFlag, "workdir": valueFlag, "memory": valueFlag, "processes": valueFlag, "cpus": valueFlag}
+	memberFlags := map[string]kind{"bind": multiFlag, "attr": multiFlag, "image": multiFlag, "network": multiFlag, "device": multiFlag, "volume": multiFlag, "env": multiFlag, "workdir": valueFlag, "memory": valueFlag, "processes": valueFlag, "cpus": valueFlag}
 	bindFlags := maps.Clone(memberFlags)
 	bindFlags["exact"] = boolFlag
 	newHints := map[string]string{"name": nameHint, "label": nameHint, "services": bindHint, "service": bindHint, "binds": bindHint}
@@ -55,6 +57,7 @@ type realmOut struct {
 	Name         string            `json:"name"`
 	Task         string            `json:"task"`
 	Services     []nameOut         `json:"services"`
+	Attrs        map[string]string `json:"attrs,omitempty"`
 	MemoryMax    uint64            `json:"memory_max,omitempty"`
 	ProcessesMax uint64            `json:"processes_max,omitempty"`
 	CPUMax       uint64            `json:"cpu_max,omitempty"`
@@ -236,6 +239,22 @@ func binds(values []string) (map[string]string, error) {
 	return out, nil
 }
 
+// attrs reads the values of --attr: KEY=VALUE.
+func attrs(values []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, v := range values {
+		key, value, _ := strings.Cut(v, "=")
+		if key == "" || value == "" {
+			return nil, usagef("--attr %q is not KEY=VALUE", v)
+		}
+		if _, dup := out[key]; dup {
+			return nil, usagef("--attr gives the key %s twice", key)
+		}
+		out[key] = value
+	}
+	return out, nil
+}
+
 // words reads the values of --image, --network or --device, which flag
 // names: WORD=SOURCE, or WORD for WORD=WORD.
 func words(flag string, values []string) (map[string]string, error) {
@@ -351,6 +370,7 @@ func realmNew(c *client, a *args) error {
 // how its tasks run, as the flags of both verbs and a realm's text give them.
 type members struct {
 	Bind         map[string]string `json:"bind,omitempty"`
+	Attrs        map[string]string `json:"attrs,omitempty"`
 	Images       map[string]string `json:"images,omitempty"`
 	Networks     map[string]string `json:"networks,omitempty"`
 	Devices      map[string]string `json:"devices,omitempty"`
@@ -364,7 +384,7 @@ type members struct {
 
 // empty reports whether no flag gave a member.
 func (m members) empty() bool {
-	return len(m.Bind) == 0 && len(m.Images) == 0 && len(m.Networks) == 0 && len(m.Devices) == 0 && len(m.Volumes) == 0 && len(m.Env) == 0 && m.Workdir == "" &&
+	return len(m.Bind) == 0 && len(m.Attrs) == 0 && len(m.Images) == 0 && len(m.Networks) == 0 && len(m.Devices) == 0 && len(m.Volumes) == 0 && len(m.Env) == 0 && m.Workdir == "" &&
 		m.MemoryMax == 0 && m.ProcessesMax == 0 && m.CPUMax == 0
 }
 
@@ -373,6 +393,9 @@ func parseMembers(a *args) (members, error) {
 	var m members
 	var err error
 	if m.Bind, err = binds(a.multi["bind"]); err != nil {
+		return m, err
+	}
+	if m.Attrs, err = attrs(a.multi["attr"]); err != nil {
 		return m, err
 	}
 	if m.Images, err = words("image", a.multi["image"]); err != nil {
@@ -421,6 +444,9 @@ func parentOf(name string) string {
 func (c *client) whyNotFound(err error, name string, bound map[string]string) error {
 	parent := parentOf(name)
 	var held []string
+	var attrs map[string]string
+	// The root holds each attribute, and GET / of it gives none.
+	root := false
 	if parent != "" {
 		var p realmOut
 		if _, perr := c.call(realmService, "Show", map[string]string{"realm": parent}, &p); perr != nil {
@@ -432,16 +458,24 @@ func (c *client) whyNotFound(err error, name string, bound map[string]string) er
 		for _, n := range p.Services {
 			held = append(held, n.Name)
 		}
+		attrs = p.Attrs
 	} else {
 		r, rerr := c.here()
 		if rerr != nil {
 			return err
 		}
 		held = r.names()
+		if r.Realm == nil {
+			root = true
+		} else {
+			attrs = r.Realm.Attrs
+		}
 	}
+	// A holder of the attribute holds the old name, which no listing gives.
+	facts := root || attrs[linker.FactsAttr] != ""
 	var missing []string
 	for _, n := range sortedKeys(bound) {
-		if !slices.Contains(held, bound[n]) {
+		if !slices.Contains(held, bound[n]) && !(facts && bound[n] == linker.OldFactsName) {
 			missing = append(missing, bound[n])
 		}
 	}
@@ -521,6 +555,13 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error 
 	}
 	if len(r.Owned) > 0 {
 		fmt.Fprintf(&b, "owns    %s\n", strings.Join(r.Owned, ", "))
+	}
+	if len(r.Attrs) > 0 {
+		var attrs []string
+		for _, key := range sortedKeys(r.Attrs) {
+			attrs = append(attrs, key+"="+r.Attrs[key])
+		}
+		fmt.Fprintf(&b, "attrs   %s\n", strings.Join(attrs, ", "))
 	}
 	if r.Workdir != "" {
 		fmt.Fprintf(&b, "workdir %s\n", envValue(r.Workdir))
@@ -797,7 +838,7 @@ func (c *client) showOwn() error {
 		}
 		return c.print(answer, func(w io.Writer) error { return printRealm(w, &out, true, down) })
 	}
-	out := realmOut{Name: r.Realm.Name, Task: r.Realm.Task, MemoryMax: r.Realm.MemoryMax, ProcessesMax: r.Realm.ProcessesMax, CPUMax: r.Realm.CPUMax, Services: []nameOut{}, Images: r.Images, Networks: r.Networks, Devices: r.Devices, Volumes: r.Volumes, Owned: r.Realm.Owned}
+	out := realmOut{Name: r.Realm.Name, Task: r.Realm.Task, Attrs: r.Realm.Attrs, MemoryMax: r.Realm.MemoryMax, ProcessesMax: r.Realm.ProcessesMax, CPUMax: r.Realm.CPUMax, Services: []nameOut{}, Images: r.Images, Networks: r.Networks, Devices: r.Devices, Volumes: r.Volumes, Owned: r.Realm.Owned}
 	for _, s := range r.Services {
 		out.Services = append(out.Services, nameOut{Name: s.Service, Protocol: s.Protocol, Server: s.Server})
 	}

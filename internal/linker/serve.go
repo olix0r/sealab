@@ -88,7 +88,7 @@ type serverCall struct {
 	// realm is the path of the daemon's realm, from which the server learns
 	// the path of its caller.
 	realm sealabservice.RealmPath
-	// facts says that the daemon's realm held FactsService when the call was
+	// facts says that the daemon's realm held FactsAttr when the call was
 	// resolved. It is the one realm that decides: not the caller's, not a
 	// realm on the way, and not the one that holds the name of the server.
 	facts bool
@@ -134,7 +134,7 @@ func (l *Linker) serverCall(token string, from *child) http.Handler {
 	if daemon == nil {
 		return nil
 	}
-	return &serverCall{l: l, token: token, caller: caller, key: serveKey{x.id, name}, daemon: daemon.id, realm: x.path, facts: x.held.has(FactsService)}
+	return &serverCall{l: l, token: token, caller: caller, key: serveKey{x.id, name}, daemon: daemon.id, realm: x.path, facts: x.held.load().attrs[FactsAttr] == enabled}
 }
 
 // servedToken returns the token of the server that the name of the realm leads

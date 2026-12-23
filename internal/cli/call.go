@@ -60,6 +60,8 @@ type selfInfo struct {
 	ProcessesMax uint64   `json:"processes_max"`
 	CPUMax       uint64   `json:"cpu_max"`
 	Owned        []string `json:"owned"`
+	// Attrs are the attributes of the caller's realm.
+	Attrs map[string]string `json:"attrs"`
 }
 
 func (r *rootInfo) names() []string {

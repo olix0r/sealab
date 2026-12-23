@@ -5,7 +5,7 @@ One process hosts two services, each with its own name and its own socket: the i
 The intake has the name `sealab.telemetry.write`, which is the system's: the Linker finds it by that name, and sends its spans to that name alone.
 The read service has the name `sealab.telemetry.read`, which is the system's too: the Linker sends it nothing, and a view finds it by that name, and checks its protocol after the name.
 No other service of the host has a name that starts with `sealab`.
-The name `sealab.telemetry.facts` is the system's too, and no unit serves it: the Linker gives it, and a realm that holds it states facts of the calls that its daemons serve ("The Linker's spans").
+A realm that holds the attribute `sealab.telemetry/facts` states facts of the calls that its daemons serve ("The Linker's spans").
 A realm's maker binds each name apart, so a realm that sends does not read unless it also holds the read service's name.
 `docs/notes/observability.md` gives the design that it is a part of.
 `views.md` says what a person at a terminal sees of what the service holds, in `sealab top` and `sealab view`.
@@ -192,8 +192,8 @@ A realm needs no name for this: each call of a task passes the Linker.
   Its attributes are `sealab.service`, `sealab.host_service`, `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up`, `sealab.bytes_down` and `sealab.trace_by`; a span of a call into a server has no `sealab.host_service`, but for a name that the root binds, where it is the root's name.
   It has each fact of the service's trailer `Sealab-Facts`, after those, under the fact's own key: a whole number as an integer, and any other value as a string.
   A service of the host states facts always.
-  A server states them only when the realm of the daemon that serves the call holds `sealab.telemetry.facts`: else the Linker does not read its trailer, and the span has no fact and no `sealab.facts_dropped` (`docs/realm-contract.md`, "A call into a served name").
-  The operator lends the name with `sealab realm bind REALM --bind sealab.telemetry.facts`, first to each realm above and then to the realm of the daemon.
+  A server states them only when the realm of the daemon that serves the call holds the attribute `sealab.telemetry/facts`: else the Linker does not read its trailer, and the span has no fact and no `sealab.facts_dropped` (`docs/realm-contract.md`, "A call into a served name").
+  The operator lends the attribute with `sealab realm bind REALM --attr sealab.telemetry/facts=enabled`, first to each realm above and then to the realm of the daemon.
   A list that breaks a rule is dropped whole, and the span has `sealab.facts_dropped`, true.
   `docs/realm-contract.md`, "What a service does", gives the form.
   It has the status of an error when the answer is 500 or above, or when the call was cut.

@@ -53,7 +53,7 @@ func TestTheHelpsAndTheGuideSayWhatADeviceIs(t *testing.T) {
 		{"realm bind", realmBindHelp, "--device WORD[=SOURCE]"},
 		{"realm bind", realmBindHelp, "sealab realm bind --device gpu=nvidia.com/gpu=0"},
 		{"realm bind", realmBindHelp, "For the root, SOURCE is a CDI name, VENDOR/CLASS=NAME, and no path"},
-		{"realm bind", realmBindHelp, "A change that adds names, images, networks and devices is taken at any time."},
+		{"realm bind", realmBindHelp, "A change that adds names, images, networks, devices and attributes is taken at any time."},
 		{"task run", taskRunHelp, "  --device WORD "},
 		{"task run", taskRunHelp, "a read-only root unless --device names a device"},
 		{"task show", taskShowHelp, "realm, image, network, devices, state"},

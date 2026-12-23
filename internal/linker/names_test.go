@@ -350,7 +350,7 @@ func TestShowSaysWhatARealmHoldsAndWhereEachNameLeads(t *testing.T) {
 		t.Fatalf("the host about a: %v, want %v", got, want)
 	}
 	if got, want := names(callOK(t, root, realmSvc+"/Show", `{}`)), []any{
-		obj("name", RealmService, "protocol", RealmProtocol), obj("name", TaskService, "protocol", TaskProtocol), obj("name", FactsService), obj("name", VolumeService, "protocol", VolumeProtocol), obj("name", serviceA, "protocol", proto), obj("name", "test.B"),
+		obj("name", RealmService, "protocol", RealmProtocol), obj("name", TaskService, "protocol", TaskProtocol), obj("name", VolumeService, "protocol", VolumeProtocol), obj("name", serviceA, "protocol", proto), obj("name", "test.B"),
 	}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the host about itself: %v, want %v", got, want)
 	}
@@ -431,7 +431,7 @@ func aliases(n int, to string) string {
 }
 
 // A realm holds at most 68 names: the 64 entries that a listing of the host's
-// directory reads, and the system's four. A New and a Bind that bind more are
+// directory reads, and four more. A New and a Bind that bind more are
 // refused before any other check, and the Runner is not called.
 func TestTheNamesOfARealmAreBounded(t *testing.T) {
 	fr := newFakeRunner()

@@ -175,12 +175,12 @@ func (dl *dirLinker) post(t *testing.T, path string) int {
 }
 
 // The host's own socket holds every service of the directory and the system's
-// four services, as the directory is at each request. It never holds a service
+// three services, as the directory is at each request. It never holds a service
 // of the Runner, though the Linker gets one socket for both, and whatever the
 // directory holds.
 func TestTheHostsSocketHoldsTheServicesAndTheSystemsNamesAndNotTheRunner(t *testing.T) {
 	dl := newDirLinker(t)
-	system := []string{"sealab.realm", "sealab.task", "sealab.telemetry.facts", "sealab.volume"}
+	system := []string{"sealab.realm", "sealab.task", "sealab.volume"}
 	if got := dl.list(t).names(); !slices.Equal(got, system) {
 		t.Fatalf("with no service the host's socket lists %v", got)
 	}
@@ -196,10 +196,10 @@ func TestTheHostsSocketHoldsTheServicesAndTheSystemsNamesAndNotTheRunner(t *test
 	dl.serve(t, "main.anthropic", anthropic.Protocol)
 	stopOther := dl.serve(t, "team.other", "example.org/other/v1")
 	got := dl.list(t)
-	if !slices.Equal(got.names(), []string{"main.anthropic", "sealab.realm", "sealab.task", "sealab.telemetry.facts", "sealab.volume", "team.other"}) {
+	if !slices.Equal(got.names(), []string{"main.anthropic", "sealab.realm", "sealab.task", "sealab.volume", "team.other"}) {
 		t.Fatalf("the host's socket lists %v", got.names())
 	}
-	if got.Services[0].Protocol != anthropic.Protocol || got.Services[5].Protocol != "example.org/other/v1" || got.Services[1].Protocol != "sealab.olix0r.net/realm/v1" || got.Services[2].Protocol != "sealab.olix0r.net/task/v1" {
+	if got.Services[0].Protocol != anthropic.Protocol || got.Services[4].Protocol != "example.org/other/v1" || got.Services[1].Protocol != "sealab.olix0r.net/realm/v1" || got.Services[2].Protocol != "sealab.olix0r.net/task/v1" {
 		t.Fatalf("the protocols are %+v", got.Services)
 	}
 	if code := dl.post(t, "/main.anthropic/Messages"); code != http.StatusOK {
@@ -210,7 +210,7 @@ func TestTheHostsSocketHoldsTheServicesAndTheSystemsNamesAndNotTheRunner(t *test
 	// unavailable, and a call of it answers unavailable.
 	stopOther()
 	got = dl.list(t)
-	if len(got.Services) != 6 || got.Services[5].Service != "team.other" || got.Services[5].Error == nil {
+	if len(got.Services) != 5 || got.Services[4].Service != "team.other" || got.Services[4].Error == nil {
 		t.Fatalf("after a stop the host's socket lists %+v", got.Services)
 	}
 	if code := dl.post(t, "/team.other/Call"); code != http.StatusServiceUnavailable {
@@ -239,7 +239,7 @@ func TestTheHostsSocketHoldsTheServicesAndTheSystemsNamesAndNotTheRunner(t *test
 	if err := os.Symlink(filepath.Dir(dl.runner.sock), filepath.Join(dl.services, "alias")); err != nil {
 		t.Fatal(err)
 	}
-	if got := dl.list(t).names(); !slices.Equal(got, []string{"main.anthropic", "sealab.realm", "sealab.task", "sealab.telemetry.facts", "sealab.volume"}) {
+	if got := dl.list(t).names(); !slices.Equal(got, []string{"main.anthropic", "sealab.realm", "sealab.task", "sealab.volume"}) {
 		t.Fatalf("the host's socket lists %v", got)
 	}
 	for _, path := range append(writes, "/Sealab.runner.Write/Stop", "/sealabx/Call", "/linked/Call", "/alias/Call") {

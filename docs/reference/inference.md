@@ -151,7 +151,7 @@ A count is a whole number from 0 that fits in an `int64`, and each kind is state
 A model name that the facts of a service refuse is left out, and the counts stand.
 An answer that the provider or the caller cuts has no trailer.
 The Linker reads the trailer and puts its facts on its span of the call, and passes no trailer to the caller.
-When a daemon serves the service, the Linker reads the trailer only when the daemon's realm holds `sealab.telemetry.facts` (see `docs/reference/telemetry.md`, "The Linker's spans").
+When a daemon serves the service, the Linker reads the trailer only when the daemon's realm holds the attribute `sealab.telemetry/facts` (see `docs/reference/telemetry.md`, "The Linker's spans").
 Nobody checked that Anthropic and OpenAI state the model as `model` at these places: only llama.cpp's form was read.
 
 A call that states no count has `no_count` on its line, with one fixed text for the cause:
@@ -579,7 +579,7 @@ Or run it as a daemon in a realm of its own, where the operator offers the key's
 ```
 bin/sealab realm bind --image jev=localhost/sealab-svc-jev:dev --network inet=pasta:--map-guest-addr,none
 bin/sealab volume new jev.key --dir ~/.config/sealab/secrets/jev
-bin/sealab realm new jev --image svc=jev --bind sealab.telemetry.facts --network inet --volume jev.key:key:ro
+bin/sealab realm new jev --image svc=jev --attr sealab.telemetry/facts=enabled --network inet --volume jev.key:key:ro
 bin/sealab daemon new jev --realm jev --serve jev --network inet svc -- --name jev --key /vol/key/key
 bin/sealab realm bind --bind jev=jev/jev
 ```
@@ -587,7 +587,7 @@ bin/sealab realm bind --bind jev=jev/jev
 Every task of that realm reads the key, so the realm holds this daemon alone.
 Where a unit serves `jev` already, stop it and remove its service directory before the last command (see `docs/reference/services.md`, "A name that the root binds").
 The program uses the certificate authorities of its image, which are those of the host that built it.
-The bind of `sealab.telemetry.facts` is what makes the Linker read the count of tokens (see `docs/reference/telemetry.md`, "The Linker's spans").
+The attribute `sealab.telemetry/facts` is what makes the Linker read the count of tokens (see `docs/reference/telemetry.md`, "The Linker's spans").
 
 A maker binds `jev` into a realm as it binds any service of the host.
 The proxy has no kind for `jev`, so a task calls the endpoint through the Linker with a client of its own.
@@ -783,14 +783,14 @@ As a daemon of a realm, the program takes no `--socket`, and the realm holds the
 ```
 bin/sealab realm bind --image llama=localhost/sealab-svc-llama:dev --device gpu=nvidia.com/gpu=all
 bin/sealab volume new llama.models --dir /srv/models
-bin/sealab realm new llama --image svc=llama --bind sealab.telemetry.facts --device gpu --memory 16G \
+bin/sealab realm new llama --image svc=llama --attr sealab.telemetry/facts=enabled --device gpu --memory 16G \
   --volume llama.models:models:ro
 bin/sealab daemon new llama --realm llama --serve llama --device gpu svc -- --name llama \
   -- --model /vol/models/m.gguf --device CUDA0
 bin/sealab realm bind --bind llama=llama/llama
 ```
 
-The bind of `sealab.telemetry.facts` is what makes the Linker read the count of tokens (see `docs/reference/telemetry.md`, "The Linker's spans").
+The attribute `sealab.telemetry/facts` is what makes the Linker read the count of tokens (see `docs/reference/telemetry.md`, "The Linker's spans").
 The realm's `--memory` bounds the server, whose own part is large even when the GPU holds the model; the pages of the model's file count in it too, and the kernel takes those back.
 
 ## The network
