@@ -3,7 +3,7 @@
 This note proposes the noun `view`: one command for each view of the telemetry, the realms and the tasks.
 A person, a program and a click in another view all open a view by the same command line.
 Inside Rex, a view opens another in a new pane.
-`sealab view task`, `sealab view realm`, `sealab view trace`, `sealab view span`, `sealab view output`, `sealab view service`, `--open`, `--near`, the tree of `sealab top`, the rows as JSON, and `sealab skill view` are built: `docs/reference/telemetry.md`, "The view of a host" and the six sections after it, says what they do.
+`sealab view task`, `sealab view realm`, `sealab view trace`, `sealab view span`, `sealab view output`, `sealab view service`, `--open`, `--near`, the tree of `sealab top`, the rows as JSON, and `sealab skill view` are built: `docs/reference/views.md`, "The view of a host" and the six sections after it, says what they do.
 The rest is proposed.
 `top-view.md` says more of the tree of realms and tasks.
 
@@ -21,7 +21,7 @@ The rest is proposed.
 6. **A view uses the terminal's colors, and none of its own.**
    It draws with the text color and the palette indexes 1 to 6, so each view has the theme of its pane, dark or light.
    `NO_COLOR` turns the colors off.
-   "The colors of the views" in `docs/reference/telemetry.md` says what each means.
+   "The colors of the views" in `docs/reference/views.md` says what each means.
 
 ## The commands
 

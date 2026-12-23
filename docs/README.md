@@ -13,7 +13,8 @@
 | The services of the host, and how to add one | [reference/services.md](reference/services.md) |
 | The inference services: Anthropic, OpenAI, Antigravity, Jev, Tinker and llama.cpp | [reference/inference.md](reference/inference.md) |
 | The git service | [reference/git.md](reference/git.md) |
-| The telemetry service, and the views `sealab top` and `sealab view` | [reference/telemetry.md](reference/telemetry.md) |
+| The telemetry service | [reference/telemetry.md](reference/telemetry.md) |
+| The views at a terminal: `sealab top` and `sealab view` | [reference/views.md](reference/views.md) |
 | Agents: the images, the proxy, the guide and the skill | [reference/agents.md](reference/agents.md) |
 | The demo | [reference/demo.md](reference/demo.md) |
 | The contract between the Linker, a service and a client | [realm-contract.md](realm-contract.md) |

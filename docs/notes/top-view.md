@@ -3,7 +3,7 @@
 `sealab top` is a terminal view of the host's realms, tasks and telemetry: a command of `sealab` itself, in `internal/top`.
 It is built, whole, and this note says what it is.
 This note says what an operator sees and does, what the view reads, what it does not do, and what is open.
-`docs/reference/telemetry.md`, "The view of a host", says how to run it.
+`docs/reference/views.md`, "The view of a host", says how to run it.
 
 ## What an operator gets
 
@@ -28,7 +28,7 @@ This note says what an operator sees and does, what the view reads, what it does
 2. **A line opens a view that shows what it does.**
    Enter, `o` and a double click on a task, a realm or `/` open its view, in a new pane of Rex or in place of the tree: `sealab view task`, `sealab view realm REALM`, or for `/` `sealab view realm`.
    Each of those views draws the tree of spans of "The view of a trace", from another start: a task shows the spans of its path, and a realm or the host one line for each trace at or below its path.
-   `docs/reference/telemetry.md` says what each view has besides.
+   `docs/reference/views.md` says what each view has besides.
 3. **A span shows its detail.**
    The view of a span has the span's ids, times, kind and status, and its attributes, events and links as the export holds them.
    For a tool call of Claude Code, the attributes hold the tool, and its input and output when the realm's maker turned that content on.
@@ -64,7 +64,7 @@ It needs a terminal on standard input and standard output: without one, it ends 
 ## The mark
 
 The mark of `brand/` stands in the corner of the tree and says what the host does: it rests in a form that follows the running tasks, blinks while a task runs, and plays the Game of Life while the Linker is busy or the tasks change.
-`docs/reference/telemetry.md`, "The view of a host", says when and how.
+`docs/reference/views.md`, "The view of a host", says when and how.
 
 - **The wall has its own characters.**
   A character of braille has one color, and a dot of the wall that shares a character with a green dot of the chamber would turn green with it.

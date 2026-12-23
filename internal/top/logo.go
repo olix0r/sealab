@@ -15,7 +15,7 @@ import (
 // border, and runs on along the top border to the title. The mark rests when
 // no task runs, in a form that follows the running tasks (see form.go), blinks
 // when one runs, and plays the Game of Life when the Linker is busy or the
-// tasks change (see "The view of a host" in docs/reference/telemetry.md).
+// tasks change (see "The view of a host" in docs/reference/views.md).
 
 // The drawings, from the first that fits.
 const (
