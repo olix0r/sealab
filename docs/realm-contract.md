@@ -201,34 +201,6 @@ An earlier Linker holds a realm that binds a name of the system's that it does n
 For a realm whose source is the root, the restore does not check the service names on the right: the root holds what the host's directory holds and what the root binds at each call, so a service name whose service is gone restores, and answers `unavailable` until a program serves again under that service name (`docs/reference/services.md`, "What the Linker finds").
 A service name of the host is looked up at each call, so a service name whose service the operator stops or removes answers `unavailable`, and reaches the service again when a program serves again under the same service name.
 
-## A realm's attributes
-
-An attribute is a grant that no task calls: a key with a value, both strings.
-The key is the dotted name of its owner, a `/` and one word.
-The Linker reads attributes, and no service does.
-The one attribute is `sealab.telemetry/facts`, with the one value `enabled`: a daemon of a realm that holds it states facts of the calls that it serves ("A call into a served name").
-
-The member `attrs` of `sealab.realm/New` and of `sealab.realm/Bind` is an object from each key to its value.
-A key of another form, a key that the Linker does not know and a value that it does not know get `invalid_argument`.
-A maker lends an attribute by its key, and only one that its own realm holds with the same value: one that it does not hold gets `not_found`.
-The root holds each attribute that the Linker knows.
-No realm sets an attribute on itself, and no bind of a service name lends one.
-A `Bind` without `exact` sets each attribute that it gives and leaves the others.
-With `exact`, the realm holds the attributes of the call alone.
-`Show` gives `attrs`: those of the realm that it describes, those of the caller's realm with no `realm`, and on the host with no `realm` those of the root.
-The member `realm` of `GET /` gives the attributes of a task's realm too.
-
-A realm gains an attribute at any time.
-It loses one only by a change that waits for its tasks and daemons, and a maker cannot lose one that a realm below holds ("A change of a realm").
-The record of a realm holds its `attrs`.
-A restore checks each against the realm above, and a realm for which one fails is held.
-
-`sealab.telemetry.facts` in `bind`, under its own name, is taken as the attribute, in a body, in a record and in a text for `realm apply`.
-No listing gives that name.
-A maker whose realm holds the attribute holds the name, and `Show` gives the attribute and not the name.
-A restore reads a record with the name and does not write it: the record gets `attrs` at its next change.
-An earlier Linker drops the member `attrs` of a record that it reads, and restores the realm without the attribute.
-
 A realm holds two other kinds of service name, which its maker did not bind: an inward name, and a name that one of its daemons serves.
 A realm's record holds an inward name as a path, `REALM/.../NAME`: one or more names of realms, each directly below the one before and the first directly below the realm, and then a name that a daemon of the last realm serves or an inward name of that realm.
 A path has at most 15 realms, the most that can lie one below another.
@@ -282,6 +254,34 @@ The answers of `New`, `List`, `Show` and `Bind` of `sealab.realm` give the servi
 Each entry has the member `name`, the service name that the realm uses.
 In an answer about a realm that the caller made, it has the member `to`, the caller's service name that `name` leads to, when `name` leads to a service of the host.
 In each answer but `List`, it has the member `protocol` when the service states one that the Linker can read now.
+
+## A realm's attributes
+
+An attribute is a grant that no task calls: a key with a value, both strings.
+The key is the dotted name of its owner, a `/` and one word.
+The Linker reads attributes, and no service does.
+The one attribute is `sealab.telemetry/facts`, with the one value `enabled`: a daemon of a realm that holds it states facts of the calls that it serves ("A call into a served name").
+
+The member `attrs` of `sealab.realm/New` and of `sealab.realm/Bind` is an object from each key to its value.
+A key of another form, a key that the Linker does not know and a value that it does not know get `invalid_argument`.
+A maker lends an attribute by its key, and only one that its own realm holds with the same value: one that it does not hold gets `not_found`.
+The root holds each attribute that the Linker knows.
+No realm sets an attribute on itself, and no bind of a service name lends one.
+A `Bind` without `exact` sets each attribute that it gives and leaves the others.
+With `exact`, the realm holds the attributes of the call alone.
+`Show` gives `attrs`: those of the realm that it describes, those of the caller's realm with no `realm`, and on the host with no `realm` those of the root.
+The member `realm` of `GET /` gives the attributes of a task's realm too.
+
+A realm gains an attribute at any time.
+It loses one only by a change that waits for its tasks and daemons, and a maker cannot lose one that a realm below holds ("A change of a realm").
+The record of a realm holds its `attrs`.
+A restore checks each against the realm above, and a realm for which one fails is held.
+
+`sealab.telemetry.facts` in `bind`, under its own name, is taken as the attribute, in a body, in a record and in a text for `realm apply`.
+No listing gives that name.
+A maker whose realm holds the attribute holds the name, and `Show` gives the attribute and not the name.
+A restore reads a record with the name and does not write it: the record gets `attrs` at its next change.
+An earlier Linker drops the member `attrs` of a record that it reads, and restores the realm without the attribute.
 
 ## The words of the root
 
@@ -974,7 +974,7 @@ The description of an endpoint says which format the body and the answer have.
 The answer to `GET /` explains the realm in one request. It is a JSON object with these members:
 
 - `about`: prose that says how to call this socket. A client that knows only HTTP can go on from it.
-- `realm`: on the socket of a task, where the task is: `name`, the name of the realm that it is in, from the host down, such as `daftpunk/helper`, so that a task learns the name of each realm above its own and no id above its own realm; `task`, its own id; `memory_max`, `processes_max` and `cpu_max`, the limits that bind it, the least of every realm above it; `owned`, the names of the volumes that the realm that the task is in owns, sorted, absent when the realm owns none. `processes_max` and `cpu_max` are absent when no realm above the task sets them. The host's socket has no `realm`.
+- `realm`: on the socket of a task, where the task is: `name`, the name of the realm that it is in, from the host down, such as `daftpunk/helper`, so that a task learns the name of each realm above its own and no id above its own realm; `task`, its own id; `memory_max`, `processes_max` and `cpu_max`, the limits that bind it, the least of every realm above it; `owned`, the names of the volumes that the realm that the task is in owns, sorted, absent when the realm owns none. `attrs` is an object from the key of each attribute of that realm to its value, absent when the realm has none ("A realm's attributes"). `processes_max` and `cpu_max` are absent when no realm above the task sets them. The host's socket has no `realm`.
 - `services`: a list with one entry for each service name that the realm holds, sorted by service name, byte for byte.
   An entry is the description of the service that the service name reaches, as "Descriptions" defines it. The Linker gets it from the service, by the service's own service name.
   The Linker checks the form of a description before it passes it on, by the rules of "Descriptions": the answer has status 200, the `service` member is the service's own name, and no member is present that "Descriptions" does not list, repeats, or spells in another case.
