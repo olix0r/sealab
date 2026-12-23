@@ -20,6 +20,45 @@
 | The demo | [reference/demo.md](reference/demo.md) |
 | The contract between the Linker, a service and a client | [realm-contract.md](realm-contract.md) |
 
+## Words
+
+These words have a meaning of their own in the documents.
+
+| Word | Meaning | More |
+|---|---|---|
+| root | The realm of the host itself. | [realm-contract.md](realm-contract.md) |
+| operator | The person who runs sealab on the host. | [install.md](reference/install.md) |
+| realm | A closed set of services, images, networks, devices, volumes and limits for work. | [realms.md](reference/realms.md) |
+| task | A program that runs in a realm, in a container. | [tasks.md](reference/tasks.md) |
+| daemon | A standing order to run a task, which the Linker starts again. | [tasks.md](reference/tasks.md) |
+| service | An API that a realm calls by a name that it holds. | [services.md](reference/services.md) |
+| server | A daemon that serves names. | [realm-contract.md](realm-contract.md) |
+| name | What a realm calls a service that it holds. | [realms.md](reference/realms.md) |
+| bind | To give a realm a name, or a word, for a source. | [realms.md](reference/realms.md) |
+| word | What a realm calls an image, a network or a device. | [realms.md](reference/realms.md) |
+| volume | A directory on the host's disk that a realm has under a name. | [volumes.md](reference/volumes.md) |
+| maker | The host, or a task of a realm above that holds `sealab.realm`: only it binds, removes and runs in a realm. | [tasks.md](reference/tasks.md) |
+| harness | The program that runs a model as an agent, such as Claude Code. | [agents.md](reference/agents.md) |
+| Linker | The part of sealab that decides who reaches what, and serves each task's socket. | [realm-contract.md](realm-contract.md) |
+| Runner | The part of sealab that starts and stops the tasks. | [host.md](reference/host.md) |
+| unit | What systemd starts and stops, such as the transient unit of a task. | [tasks.md](reference/tasks.md) |
+| trace | The spans that have one trace id. | [telemetry.md](reference/telemetry.md) |
+| span | The record of one piece of work, such as a call or a task's life, with its times. | [telemetry.md](reference/telemetry.md) |
+
+## The notes
+
+Three notes give reasons behind what is built, and hold points that are open:
+
+- [notes/observability.md](notes/observability.md): the design of the telemetry, to read before a change of what sealab records or who reads it.
+- [notes/spans-of-long-work.md](notes/spans-of-long-work.md): how work that runs long shows in a trace, to read before a change of the spans.
+- [notes/task-transport.md](notes/task-transport.md): how one call carries a task to its caller, to read before a change of that call.
+
+[notes/open.md](notes/open.md) holds the open points of the other subjects.
+
+## The rules of work
+
+- [team/README.md](team/README.md): how a team of agents makes one change to this repository in realms, with the rules of its driver, its worker and its reviewer beside it.
+
 ## The working record
 
 sealab was built in epochs: each is a short period of work with its own aims, named after a musician or a band.
@@ -31,11 +70,10 @@ sealab was built in epochs: each is a short period of work with its own aims, na
 - [epochs/2026-11-23-ectoslavia.md](epochs/2026-11-23-ectoslavia.md): Ectoslavia, which made a realm persist across a restart, with its names, its limits, its volumes and its environment (see `docs/reference/tasks.md`, "A reboot").
 - [epochs/2026-11-25-fasme.md](epochs/2026-11-25-fasme.md): Fasme, in which agents change sealab's code in a tree of realms: a driver in the top realm, a worker and reviewers of another model in realms below it, each in a workspace of its own on one shared volume, and one pushed branch for each change.
 - [epochs/2026-11-29-guavid.md](epochs/2026-11-29-guavid.md): Guavid, which made one iteration of work something that a person can see: a realm holds its images and shows them, a task says each step, `sealab task list` shows a realm's work, a realm owns volumes and lends them down, one call carries a task's input and output, and a team starts from one `sealab task run`. It began with a study, and closed on 2026-12-13.
-- [team/README.md](team/README.md): how a team of agents makes one change to this repository in realms, with the rules of its driver, its worker and its reviewer beside it.
 
 Each epoch document holds its plan, its findings and its decisions.
 
-The epochs and the notes in `docs/notes` are the working record, and each one was true on its day.
+The epochs are the working record, and each one was true on its day.
 They cite records, such as `docs/queue.md` and the notes of single tries, that this tree does not hold.
 `README.md`, the files of `docs/reference` and the contract are the reference.
 An epoch can cite a section of `README.md` that now stands in a file of `docs/reference`, under the same title.
