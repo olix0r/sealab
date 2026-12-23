@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // The transport of the command line: one request on one realm socket, as

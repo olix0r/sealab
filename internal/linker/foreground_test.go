@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // runCall posts body to Run on the task's socket, on HTTP/2,

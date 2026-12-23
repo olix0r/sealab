@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // maxStartBody bounds the body of StartForeground, as service.Typed bounds the

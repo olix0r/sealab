@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
-	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/service"
+	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // exportAs sends one export of traces as the Linker sends its own: with the

@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/net/http2"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // keptConn is a connection that has had one request answered and stays open.

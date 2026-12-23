@@ -28,7 +28,7 @@ import (
 
 	"tangled.org/olix0r.net/sealab/internal/hop"
 	"tangled.org/olix0r.net/sealab/internal/runner"
-	sealabservice "tangled.org/olix0r.net/sealab/internal/service"
+	sealabservice "tangled.org/olix0r.net/sealab/service"
 )
 
 // Services maps each service name to the handler that serves it: a table that

@@ -52,7 +52,7 @@ _MAX_VALUE = 4096
 _MAX_KEYS = 64
 
 # A trace context of W3C Trace Context, version 00, as the Linker reads it:
-# lower-case hexadecimal, and ids that are not all zero (internal/service,
+# lower-case hexadecimal, and ids that are not all zero (service,
 # ParseTraceParent).
 _TRACEPARENT = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})")
 

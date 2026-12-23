@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"tangled.org/olix0r.net/sealab/internal/runner"
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // The tests of this file hold the Linker to the Runner's life of a task: a

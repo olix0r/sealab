@@ -16,8 +16,8 @@ import (
 	"github.com/rivo/tview"
 
 	"tangled.org/olix0r.net/sealab/internal/rex"
-	"tangled.org/olix0r.net/sealab/internal/service"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // traceData is what the view of a trace and the view of a span read alike:

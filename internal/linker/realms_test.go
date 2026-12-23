@@ -14,8 +14,8 @@ import (
 	"testing"
 
 	"tangled.org/olix0r.net/sealab/internal/runner"
-	"tangled.org/olix0r.net/sealab/internal/service"
-	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/service"
+	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // The host holds test.A and both services. The realm that it makes holds

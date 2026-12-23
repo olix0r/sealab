@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/host"
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // about is the prose of GET /. Its reader knows HTTP and nothing else.

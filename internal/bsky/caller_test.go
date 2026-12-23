@@ -18,8 +18,8 @@ import (
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	k256ecdsa "github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
-	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/service"
+	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 const (

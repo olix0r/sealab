@@ -14,8 +14,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
-	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/service"
+	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 const profileQuery = "network.bsky.jetstream.subscribeEvents"

@@ -21,8 +21,8 @@ import (
 	protobuf "google.golang.org/protobuf/proto"
 
 	"tangled.org/olix0r.net/sealab/internal/host"
-	"tangled.org/olix0r.net/sealab/internal/service"
 	"tangled.org/olix0r.net/sealab/internal/telemetry"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // A task's export of telemetry reaches the telemetry service through the

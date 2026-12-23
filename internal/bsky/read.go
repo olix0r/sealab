@@ -28,7 +28,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // DefaultOrigin is the public AppView.

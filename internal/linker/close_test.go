@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/runner"
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // quickRetries makes the pause between two tries of a stop short.

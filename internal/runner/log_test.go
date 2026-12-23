@@ -14,8 +14,8 @@ import (
 	"sync"
 	"testing"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
-	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/service"
+	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // fakeJournal stands for the journal that journalctl reads: the entries of one

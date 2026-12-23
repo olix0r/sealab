@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // tracesOf runs the command line with env beside the socket, and returns the

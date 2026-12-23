@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"tangled.org/olix0r.net/sealab/internal/runner"
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // A Bind reaches every task of the realm and every task that such a task ran,

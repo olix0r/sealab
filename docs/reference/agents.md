@@ -573,7 +573,7 @@ A task of the image cannot do this:
   Outside its volumes, it writes only below `/tmp`, `/var/tmp` and `/dev/shm`, which go with the task.
 
 Go's build cache is in `/tmp`, so every byte of it counts against the realm's memory limit.
-On one host of 16 CPUs, from an empty cache, `go build ./...`, `go vet ./...` and the tests of `internal/cli` and `internal/service` passed in a realm of `--memory 640M` and failed in one of 512M.
+On one host of 16 CPUs, from an empty cache, `go build ./...`, `go vet ./...` and the tests of `internal/cli` and `service` passed in a realm of `--memory 640M` and failed in one of 512M.
 In a realm of 4G, the memory peaked at about 0.8 GB for `go test ./...` and at about 1.7 GB for `go test -race ./...`.
 With a volume for the cache, which `--env GOCACHE=/vol/gocache` names, the next task finds the cache (see `docs/reference/realms.md`, "A realm's environment").
 
@@ -650,7 +650,7 @@ The agent then says which module it needs, and the operator runs a fill.
 
 The module cache is in `/tmp`, so every byte of it counts against the realm's memory limit, and each task unpacks its modules again.
 On one host of 16 CPUs, sealab's module cache has 15 MB after `go build ./...` and 62 MB after `go vet ./...` and the tests.
-`go build ./...`, `go vet ./...` and the tests of `internal/cli` and `internal/service` passed in a realm of `--memory 768M` and failed in one of 640M, where they pass with the image's module cache.
+`go build ./...`, `go vet ./...` and the tests of `internal/cli` and `service` passed in a realm of `--memory 768M` and failed in one of 640M, where they pass with the image's module cache.
 A realm with a volume of its own for the cache names it with `--env GOMODCACHE=/vol/NAME`, as for `GOCACHE`.
 Give no module cache to two realms that do not trust each other: `go` builds from the unpacked files and does not check them again, so a task that writes the cache changes what the other builds.
 Keep `GOPATH` in `/tmp`: a task that keeps the tree head of an earlier fill asks for tiles that no fill reads.
@@ -719,7 +719,7 @@ A kind whose client sends no warm-up has none.
      When the service of the name does not answer, its entry has no protocol, and the line says that it is unavailable now, with the Linker's reason, and gives no bind.
      A command line holds `REALM`, never the realm's name: `GET /` gives the name from the host's root, and a maker that is a task of the realm above knows its child by the last part.
      The line says the realm in words.
-   - The variable holds a value that is no valid name of a service (`ValidServiceName` in `internal/service`): the proxy ends with status 1 before it reads the realm, and the line does not put the value into a command line.
+   - The variable holds a value that is no valid name of a service (`ValidServiceName` in `service`): the proxy ends with status 1 before it reads the realm, and the line does not put the value into a command line.
    - The variable is not set and the default name is absent: the kind is not served, and the proxy prints nothing.
    - The variable is not set and the default name has another protocol: the kind is not served, and one line on standard error says so.
    - The realm socket is absent, or does not answer `GET /` with a 200 within 7 seconds, as when four other reads of `GET /` run in the realm at once: no kind is served, and one line on standard error says so.
@@ -789,7 +789,7 @@ The refusal of a connection above the bound is a 503 in the kind's error format,
 For `tinker`, the body is `{"detail":"the proxy's address ADDR has 512 open connections, its bound; close one"}`.
 An error of sealab's own from the realm socket gives the message `sealab: the realm socket answered CODE (MESSAGE) to NAME/ENDPOINT`, and for `not_found` it adds `sealab realm bind REALM --bind NAME=SOURCE`.
 The proxy holds an answer until its end when it can be sealab's error: a status of 400 or more, the content type `application/json`, and a body of at most 4 KiB.
-It reads the body as the repository's strict decoder does, `Decode` in `internal/service`: the members `code` and `message` exactly, each once and in that case, and nothing after the object.
+It reads the body as the repository's strict decoder does, `Decode` in `service`: the members `code` and `message` exactly, each once and in that case, and nothing after the object.
 An answer that is not so passes as it came.
 An answer that grows above 4 KiB while it is held passes at that point, with what was held.
 Every other answer, a stream among them, passes as it arrives.

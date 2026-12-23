@@ -10,8 +10,8 @@ import (
 	"unicode/utf8"
 
 	"tangled.org/olix0r.net/sealab/internal/runner"
-	"tangled.org/olix0r.net/sealab/internal/service"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // The service reads two things out of an export of traces: the spans of its

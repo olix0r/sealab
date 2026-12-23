@@ -10,7 +10,7 @@ import (
 	"sync"
 
 	"tangled.org/olix0r.net/sealab/internal/host"
-	sealabservice "tangled.org/olix0r.net/sealab/internal/service"
+	sealabservice "tangled.org/olix0r.net/sealab/service"
 )
 
 const (

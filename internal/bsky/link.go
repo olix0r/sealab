@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // A facet marks a part of a post's text, by the offsets of its bytes in UTF-8.

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/host"
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // traceRig is a Linker whose log the test reads, with a service of the host

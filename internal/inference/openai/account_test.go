@@ -14,12 +14,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"tangled.org/olix0r.net/sealab/internal/service"
-	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
 	"testing"
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/service"
+	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // The login is made up: its tokens are not real, and no test reads a real

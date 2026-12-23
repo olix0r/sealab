@@ -17,7 +17,7 @@ import (
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 
 	"tangled.org/olix0r.net/sealab/internal/bsky"
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // Protocol is what the label service speaks: the endpoints Apply, Remove,

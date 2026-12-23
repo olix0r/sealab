@@ -11,12 +11,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
-	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/service"
+	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // testKey is made up. No test reads a real credential.
@@ -148,54 +147,6 @@ func TestACredentialIsKnownByItsName(t *testing.T) {
 		if got := IsCredential(name); got != want {
 			t.Errorf("IsCredential(%q) is %v, want %v", name, got, want)
 		}
-	}
-}
-
-func TestTheServiceRefusesAKeyFileOfAnotherMode(t *testing.T) {
-	for _, mode := range []os.FileMode{0o700, 0o500, 0o640, 0o604, 0o600 | os.ModeSetuid, 0o600 | os.ModeSticky} {
-		p := keyFile(t, testKey, mode)
-		_, err := ReadKey(p)
-		if err == nil || strings.Contains(err.Error(), testKey) {
-			t.Errorf("mode %v: the error is %v", mode, err)
-		}
-	}
-	for _, mode := range []os.FileMode{0o600, 0o400} {
-		if _, err := ReadKey(keyFile(t, testKey, mode)); err != nil {
-			t.Errorf("mode %v: %v", mode, err)
-		}
-	}
-}
-
-func TestTheServiceFollowsNoLinkToTheKeyFile(t *testing.T) {
-	good := keyFile(t, testKey, 0o600)
-	link := good + ".link"
-	if err := os.Symlink(good, link); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ReadKey(link); err == nil {
-		t.Fatal("a link to the key file serves")
-	}
-}
-
-func TestTheServiceDoesNotWaitOnAFIFO(t *testing.T) {
-	p := keyFile(t, "", 0o600)
-	os.Remove(p)
-	if err := syscall.Mkfifo(p, 0o600); err != nil {
-		t.Skip("no FIFO here:", err)
-	}
-	done := make(chan error, 1)
-	go func() { _, err := ReadKey(p); done <- err }()
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("a FIFO serves as the key file")
-		}
-	case <-time.After(3 * time.Second):
-		// A writer ends the open that waits, so that the test ends.
-		if f, err := os.OpenFile(p, os.O_WRONLY, 0); err == nil {
-			f.Close()
-		}
-		t.Fatal("the check of a FIFO waits for a writer")
 	}
 }
 
@@ -356,7 +307,7 @@ func TestNewTakesAnEmptyKeyFileOnlyWithAProviderThatHasNoRule(t *testing.T) {
 		t.Error("a provider with no rule of a credential serves with a key file")
 	}
 	p := noKeyProvider()
-	p.Account = &Account{Origin: origin, MaxFile: maxKeyFile, Holds: func([]byte) bool { return false }, SetCredential: func(http.Header, []byte) (string, *Refusal) { return "", nil }}
+	p.Account = &Account{Origin: origin, MaxFile: service.MaxKey, Holds: func([]byte) bool { return false }, SetCredential: func(http.Header, []byte) (string, *Refusal) { return "", nil }}
 	if _, err := New(Config{Name: "main.llama", Provider: p, Upstream: origin, Log: log}); err == nil {
 		t.Error("a provider with an account serves with no key file")
 	}

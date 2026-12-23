@@ -13,8 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/inference"
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // signInHold is how long the session makes no sign-in after a sign-in fails.
@@ -200,7 +199,7 @@ func (s *Session) signIn(ctx context.Context) error {
 // signInOnce sends the sign-in and keeps its tokens. The caller holds mu.
 func (s *Session) signInOnce(ctx context.Context) error {
 	s.access, s.refresh = "", ""
-	password, err := inference.ReadKey(s.keyFile)
+	password, err := service.ReadKey(s.keyFile)
 	if err != nil {
 		s.log.Warn("the sign-in failed: the key file cannot serve", slog.String("reason", err.Error()))
 		stateErrorType(ctx, errSignIn)

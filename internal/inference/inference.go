@@ -6,7 +6,7 @@
 //
 // A service of the host is one process with one service name, one socket and one key
 // file, or no key file when its provider has no rule of a credential. This package holds the relay, the bounds on calls at once, the reader of the count of tokens, the record
-// of a call and the rules of the key file. A Provider holds what is the
+// of a call and the use of the key file, which package service reads. A Provider holds what is the
 // provider's own: its origin, its endpoints, its rule for the header of a
 // credential, its error format and the texts of the description. Packages
 // anthropic, openai, antigravity, jev, tinker and llama hold the providers.
@@ -42,7 +42,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/hop"
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // The bounds of time to reach the provider. The bounds of time of an answer
@@ -358,7 +358,7 @@ func New(c Config) (*Service, error) {
 		return nil, errors.New("a bound on calls at once must be at least 1")
 	}
 	if a := p.Account; a != nil {
-		if _, err := parseOrigin(a.Origin); err != nil || a.MaxFile < maxKeyFile || a.Holds == nil || a.SetCredential == nil {
+		if _, err := parseOrigin(a.Origin); err != nil || a.MaxFile < service.MaxKey || a.Holds == nil || a.SetCredential == nil {
 			return nil, errors.New("the provider's account lacks its origin, a bound of its file, its test of the file or its rule of a credential")
 		}
 	}
@@ -547,18 +547,18 @@ func (s *Service) load() ([]byte, bool, error) {
 	if s.keyFile == "" {
 		return nil, false, nil
 	}
-	limit := maxKeyFile
+	limit := service.MaxKey
 	if a := s.provider.Account; a != nil {
 		limit = a.MaxFile
 	}
-	data, err := readFile(s.keyFile, limit)
+	data, err := service.ReadKeyFile(s.keyFile, limit)
 	if err != nil {
 		return nil, false, err
 	}
 	if a := s.provider.Account; a != nil && a.Holds(data) {
 		return data, true, nil
 	}
-	key, err := keyBytes(data)
+	key, err := service.ParseKey(data)
 	return key, false, err
 }
 

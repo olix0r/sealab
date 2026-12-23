@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/hop"
-	sealabservice "tangled.org/olix0r.net/sealab/internal/service"
+	sealabservice "tangled.org/olix0r.net/sealab/service"
 )
 
 // upstreamHost is the Host header of every request that the Linker forwards.

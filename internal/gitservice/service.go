@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // Config is the configuration of a git service. It comes from the unit, and

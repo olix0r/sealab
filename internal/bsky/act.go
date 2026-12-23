@@ -15,8 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
 	"tangled.org/olix0r.net/sealab/internal/servicetoken"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // tidForm is the form of a record key that a call may name, without anchors.

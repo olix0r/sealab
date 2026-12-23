@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"strconv"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // CountForm names the form in which a provider states the count of tokens in

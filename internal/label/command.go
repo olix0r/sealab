@@ -20,7 +20,7 @@ import (
 
 	"tangled.org/olix0r.net/sealab/internal/bsky"
 	"tangled.org/olix0r.net/sealab/internal/host"
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // CommandName is the name of the binary of the service.

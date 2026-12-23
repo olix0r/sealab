@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // New and Bind refuse a memory_max or a cpu_max above its greatest value, with

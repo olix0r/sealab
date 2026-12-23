@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"tangled.org/olix0r.net/sealab/internal/runner"
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 func TestALabelOutsideTheCallersReachAnswersAsOneThatDoesNotExist(t *testing.T) {

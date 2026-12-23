@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // callMaps waits until log holds n lines of a call, and returns each line

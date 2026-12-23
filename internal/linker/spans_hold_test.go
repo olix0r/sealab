@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/host"
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // spanOf is a span of a call of path, for a test of the sender alone.

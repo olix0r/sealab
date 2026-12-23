@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"tangled.org/olix0r.net/sealab/internal/host"
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // factsBody is the body that the services below answer with.

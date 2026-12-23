@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // runHost is a host with the realm daftpunk and four images: data

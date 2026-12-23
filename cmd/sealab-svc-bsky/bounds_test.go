@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // TestEachBoundOfTheCommandReachesItsAct runs the command before a stand-in

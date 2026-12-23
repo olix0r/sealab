@@ -20,7 +20,7 @@ import (
 	"syscall"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // What a task printed. The unit of each task appends its standard output to

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 const oldLabeler = `{"$type":"app.bsky.labeler.service","createdAt":"2025-01-02T03:04:05.000Z","reasonTypes":["com.atproto.moderation.defs#reasonSpam"],"subjectTypes":["account"],"labels":{"values":["a<b&c"],"x":[1,` + "\n" + ` 2]},"policies":{"labelValues":["old"]}}`

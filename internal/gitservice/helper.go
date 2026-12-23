@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // HelperName is the name under which git runs the helper, for a remote whose

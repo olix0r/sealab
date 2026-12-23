@@ -253,7 +253,7 @@ Handed by Burial, item 3. Open.
 - No part of this plan's scope has a call that waits: not the inference service, and not the toy service. A service for a run's output would be the first.
 - Inferred: this question follows from "A run's output as a service" and needs no answer before it.
 
-A related fact, read in the code on `main`: `service.Scope()` in `internal/service/scope.go` is the one function, and only `Handler()` in `internal/service/service.go` puts the scope into a call.
+A related fact, read in the code on `main`: `service.Scope()` in `service/scope.go` is the one function, and only `Handler()` in `service/service.go` puts the scope into a call.
 `Handler()` reads a whole body of at most 1 MiB. A service that streams, as the inference service must, cannot use it as built, so the service framework changes in this epoch in any case.
 
 ## Findings
@@ -648,7 +648,7 @@ Planning ran nothing on the host. "Read" means read in the code.
 
 1. **The relay and a stream.**
    The timeouts of the built Linker, and what it does with a body above 1 MiB and with a response that streams for minutes.
-   - Settled, read: Burial did not change this part. `internal/linker/realm.go` has `readTimeout` of one minute, `idleTimeout` of two minutes, no write timeout, and a relay that flushes at once. The Linker limits no body. `maxBody` in `internal/service/service.go` is the limit of 1 MiB, in the service framework.
+   - Settled, read: Burial did not change this part. `internal/linker/realm.go` has `readTimeout` of one minute, `idleTimeout` of two minutes, no write timeout, and a relay that flushes at once. The Linker limits no body. `maxBody` in `service/service.go` is the limit of 1 MiB, in the service framework.
    - Settled, verified by Burial's build agent only: a call held for 60 seconds through a realm socket answers cleanly.
    - Open: no run has sent a body above 1 MiB through the Linker, or held a response that streams for minutes. A request body that takes longer than one minute to arrive is cut by `readTimeout`.
 2. **The one function.**

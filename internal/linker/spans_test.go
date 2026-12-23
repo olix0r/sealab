@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/host"
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // The telemetry service has a name of the system's, and a program of the

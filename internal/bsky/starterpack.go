@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // The limits of the endpoint StarterPack. The lexicon of the starter pack

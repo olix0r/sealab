@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // listedDirs is what podman volume ls --format=json prints for volumes made

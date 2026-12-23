@@ -28,7 +28,7 @@
   It keeps the first bytes of each task's standard output in a file, and starts a logger for each task, a second unit that copies the task's standard error to the journal, where `Output` reads the end of the log.
   It asks podman for the volumes that the label `sealab.volume` marks, makes and removes a volume that a realm owns in that realm's scope, mounts each volume of a task at its path (see `docs/reference/volumes.md`, "Volumes"), and checks that a working directory in a volume is a directory there (see `docs/reference/realms.md`, "A realm's working directory").
   Each task is in a slice of its own, below the slice of the realm that it runs in, and every call acts on the caller's realm and the realms below it.
-- `internal/inference`: the part of the inference service that does not depend on the provider: the pass-through of each endpoint of a provider to one origin for each kind of credential, the removal of the caller's credentials, the bounds on calls at once, the reader of the count of tokens, the record of a call and the rules of the key file.
+- `internal/inference`: the part of the inference service that does not depend on the provider: the pass-through of each endpoint of a provider to one origin for each kind of credential, the removal of the caller's credentials, the bounds on calls at once, the reader of the count of tokens, the record of a call and the use of the key file.
 - `internal/inference/anthropic`: what is Anthropic's: the origin and the path of the Messages API, the header of an API key and of a token, the betas of a token, the prefixes of the setting `auto`, the error format and the texts of the description.
 - `internal/inference/openai`: what is OpenAI's: the origin and the path of the Responses API, the bearer header of an API key, the origin, the path and the headers of an account login, the stale test of its token, the error format and the texts of the description.
 - `internal/inference/jev`: what is TypeSafe's: the origin, the one path, the bearer header of the key and the form of the service's own errors.
@@ -49,7 +49,7 @@
 - `internal/top`: the tree `sealab top`, and the views of a task, of a realm, of the host, of a trace, of a span, of an output and of the usage, which draw the spans of a trace, of a task or of a realm as one tree and share the detail of a span, and which open each other through one place, `nav.go`, in a pane of Rex or in place of themselves.
 - `internal/rex`: the calls of the program `rex` that open the view of a task, of a realm, of the host, of the usage, of a trace, of a span or of an output in a pane of Rex, give a pane the focus, and close a pane.
 - `internal/rex/rextest`: a stand-in for `rex` for tests, a program that records its arguments.
-- `internal/service`: the HTTP handler, the error type and the caller's scope that every service shares.
+- `service`: the HTTP handler, the error type and the caller's scope that every service shares, and the reading of a key file with the checks of its modes.
   `service.FactsOf(ctx).Add(key, value)` states a fact of a call, which `Handler` sends in the trailer `Sealab-Facts`.
   `service.ReadFacts` reads that trailer, for the Linker.
   `service.Scope` is the one place where a service learns its caller.
@@ -57,7 +57,7 @@
   `service.Typed` makes an endpoint in the convention of sealab's own services, and `service.Stream` makes an endpoint in another format (see `docs/reference/services.md`, "A stream").
   `service.ServeUnix` serves the handler on a unix socket, and `service.Stopping` tells a stream that the service stops.
   `service.ServeNamed` serves an `http.Server` at `NAME.sock` in `/run/sealab/serve`, as a server task does, with mode 0666 and the same stop.
-- `internal/service/servicetest`: checks a service's description, and calls a service on a socket as the Linker does.
+- `service/servicetest`: checks a service's description, and calls a service on a socket as the Linker does.
 - `images/sealab/Containerfile`: the image of the Linker and the Runner.
 - `images/svc-anthropic/Containerfile`: the image of the inference service, the binary `sealab-svc-anthropic` and the certificate authorities on `scratch`.
 - `images/svc-openai/Containerfile`: the image of the OpenAI inference service, the binary `sealab-svc-openai` and the certificate authorities on `scratch`.

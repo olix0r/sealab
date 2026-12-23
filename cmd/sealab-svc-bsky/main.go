@@ -18,8 +18,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/bsky"
-	"tangled.org/olix0r.net/sealab/internal/inference"
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 const name = "sealab-svc-bsky"
@@ -219,7 +218,7 @@ func startSession(account, keyFile, pds, upstream string, log *slog.Logger) (*bs
 	}
 	// The service reads the file again at each sign-in. This read stops a
 	// start with a key file that cannot serve, and discards the content.
-	if _, err := inference.ReadKey(keyFile); err != nil {
+	if _, err := service.ReadKey(keyFile); err != nil {
 		return nil, "", nil, fmt.Errorf("--key: %w", err)
 	}
 	return bsky.NewSession(bsky.SessionConfig{Origin: origin, Account: account, KeyFile: keyFile, Log: log}), def, origin, nil

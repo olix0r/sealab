@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // whole reads the answer of Follow to its end and returns the model of each

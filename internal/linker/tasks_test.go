@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/runner"
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // List answers a tree: each task, then the tasks below it, which name it in

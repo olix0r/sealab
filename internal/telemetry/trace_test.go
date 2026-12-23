@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/service/servicetest"
+	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // Two trace ids and some span ids of the tests.

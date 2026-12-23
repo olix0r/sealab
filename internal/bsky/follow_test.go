@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 const followed = "did:plc:abcdefghijklmnopqrstuvwx"

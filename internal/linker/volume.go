@@ -9,7 +9,7 @@ import (
 
 	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/runner"
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // maxVolumes bounds the volumes that a realm holds, and so the mounts of a task.

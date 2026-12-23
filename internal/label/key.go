@@ -6,15 +6,15 @@ import (
 
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 
-	"tangled.org/olix0r.net/sealab/internal/inference"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // ReadKey reads the signing key from the file at path: 64 hexadecimal digits,
 // which are 32 bytes, below the order of the curve and not zero. The file
-// follows the rules of the other key files (see inference.ReadKey). No error
+// follows the rules of the other key files (see service.ReadKey). No error
 // names the path or the content.
 func ReadKey(path string) (*secp256k1.PrivateKey, error) {
-	text, err := inference.ReadKey(path)
+	text, err := service.ReadKey(path)
 	if err != nil {
 		return nil, err
 	}

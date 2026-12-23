@@ -21,7 +21,7 @@ import (
 	"github.com/coder/websocket"
 
 	"tangled.org/olix0r.net/sealab/internal/bsky"
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // The log of the stand-in for Jetstream: the changes of made-up accounts, with

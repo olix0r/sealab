@@ -35,8 +35,8 @@ import (
 	"sync"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/service"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // MaxResources bounds the resources of one export. The service writes its

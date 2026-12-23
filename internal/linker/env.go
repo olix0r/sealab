@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"tangled.org/olix0r.net/sealab/internal/runner"
-	"tangled.org/olix0r.net/sealab/internal/service"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // maxEnv and maxEnvBytes bound the environment of a realm: the record holds
