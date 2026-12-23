@@ -81,11 +81,11 @@ The channel changes no rule of sealab, and each later part rests on it.
 - On a host with linger and podman, the prototype brings sealab up in a clean account on Ubuntu from one input and one option, and the README's first realm runs. That is the first point of "Done".
 - A service of the host is a daemon in a realm with no member that is special to it: an image, a network, a volume of the key's directory, its arguments and the name that it serves.
   The prototype states the Anthropic service so, and an agent in a realm that holds that name and the image `claude` alone answers from its model and finds no network.
-- The prototype makes the root's words, a volume of a directory, three realms, two daemons and a service from nothing in 20 seconds, by the commands of the host.
+- The prototype makes the root's words, a volume of a directory, three realms, two daemons and a service from nothing in about 20 seconds, by the commands of the host.
   It reads the host before each call, makes what is missing, and names some of what differs. It keeps the id of each realm that it made, and a realm of a stated name with another id ends the switch.
 - No fixed order of calls serves every description: a service leads to a daemon, a bind needs a service that the realm above takes from below, and a daemon needs the binds of its realm at its start.
-  The prototype puts these calls in a queue and tries a refused one again.
-- The prototype does by hand, for the root, what `sealab realm apply` does for the inside of a realm from a text. Two reviews found faults of order and of comparison in it that `realm apply` does not have.
+  The prototype puts these calls in a queue and tries a refused one again. A daemon waits while a call of its realm waits. Where two realms each serve a name that the other takes, one daemon starts with a name missing.
+- The prototype does by hand, for the root, what `sealab realm apply` does for the inside of a realm from a text. Three reviews each found faults of order or of comparison in it, which `realm apply` holds tests against.
 - A `Bind` of an inward name that the realm holds is refused with `already_exists`, also for the same path, as the contract says ("A change of a realm"). A program that runs again and again must read the realm first.
 - `sealab realm show` of the root lacked the protocol of a new service for about two minutes after its daemon started, and had it later. The Linker keeps a failed read of a description for a time.
 - An agent with the image of a shell of `mkShell` that names Go and ripgrep has both, no C compiler and no network.
