@@ -51,6 +51,7 @@ A Runner with a larger limit than the one that freed a file keeps no byte of a h
 A write to the directory wakes the Runner, which frees within about 1 ms, and it also looks every 50 ms.
 While a task prints fast, its file holds at most the limit, 256 KiB of slack, one block, and what the task writes in about 1 ms; a task that printed 50 MiB at about 1 GB/s held at most 2 MiB on the disk.
 A Runner that is down loses no byte and stops no task, and the file grows on the disk until it starts again.
+A task of `task run` without `--detach` is the exception: a stop of the Runner cuts its call, and the Linker then stops the task.
 A task that prints fast on standard output while the Runner is down can fill the disk: this is a known limit of the design.
 It keeps nothing of this in memory: after a restart it goes on from the file.
 

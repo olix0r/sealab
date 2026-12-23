@@ -27,7 +27,7 @@ These words have a meaning of their own in the documents.
 | Word | Meaning | More |
 |---|---|---|
 | root | The realm of the host itself. | [realm-contract.md](realm-contract.md) |
-| operator | The person who runs sealab on the host. | [install.md](reference/install.md) |
+| operator | The person who runs sealab on the host. | [agents.md](reference/agents.md) |
 | realm | A closed set of services, images, networks, devices, volumes and limits for work. | [realms.md](reference/realms.md) |
 | task | A program that runs in a realm, in a container. | [tasks.md](reference/tasks.md) |
 | daemon | A standing order to run a task, which the Linker starts again. | [tasks.md](reference/tasks.md) |

@@ -278,10 +278,10 @@ systemctl --user daemon-reload
 systemctl --user restart sealab-runner sealab-linker
 ```
 
-For each service of the host, print its unit again with `sealab host unit`, as at its install, and restart it.
+For each service of the host, print its unit again with `sealab host unit` into its file, as at its install, run `systemctl --user daemon-reload` again, and restart the service.
 
 - A restart of the Linker ends no realm and no task, but for a task of `task run` without `--detach`, which ends with its call (`docs/reference/host.md`, "The records of the Linker").
-- A restart of the Runner stops no task, and it cuts each follow of an output (`docs/reference/host.md`, "A follow").
+- A restart of the Runner stops no task, but for a task of `task run` without `--detach`, which ends with its call, and it cuts each follow of an output (`docs/reference/host.md`, "A follow").
 - A task that runs keeps the image that it started with, and a task that starts later runs the new image under the same word.
 - A daemon's task that runs is such a task: `sealab daemon stop NAME --realm REALM` and then `sealab daemon start NAME --realm REALM` start it on the new image.
 

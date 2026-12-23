@@ -91,8 +91,8 @@ This note holds the points of the design that are not settled, each as a questio
 
 - **One limit taken away.** `realm bind` without `--exact` sets a limit and cannot clear one.
   Does a caller need to clear one alone?
-- **A task that is kept running.** A change that is refused while a task runs needs a stop first.
-  Does `bind` say which unit or daemon to stop?
+- **A task that is kept running.** A change that is refused while a task runs needs a stop first, and the refusal names the task or the daemon.
+  Does `bind` also say which unit of the host to stop, when a unit keeps the task running?
 - **A limit below what is in use.** No task runs at a change of a limit.
   A rule that takes a limit while tasks run would meet this case.
 

@@ -23,6 +23,7 @@ bin/sealab realm new dev --bind anthropic=main.anthropic --bind sealab.realm \
 ```
 
 Each task of the realm has each volume at `/vol/NAME`, read-write, or read-only with `:ro`, with the owners and the modes that its files have.
+A file that podman put into a volume belongs to another user, and the image's user cannot replace it.
 `SOURCE` is one of three:
 
 - A volume that the host offers, by its name, for a realm that the host makes.
@@ -144,6 +145,7 @@ Two realms may hold parts that overlap, and a realm may hold a part beside the w
 The Runner mounts it with `--mount=type=bind,src=/proc/PID/fd/N,dst=/vol/NAME,nosuid,nodev`, and adds `,ro` for `:ro`.
 The unit's command is `podman unshare /bin/sh -c SCRIPT`, and the script opens the directory of the part on the descriptor `N` before it runs `podman run`.
 The script refuses unless what it opened is the directory at `PATH` below the volume's directory, so podman gets no path to resolve, and a swap of a directory for a link after the open changes nothing.
+On one host, the mount of a part adds about 20 ms to a start of 75 ms.
 No step after the open turns the descriptor back into a name: a mount by the name behind `/proc/PID/fd/N` lets such a swap win, as in Kubernetes (CVE-2021-25741).
 podman's own `subpath` does not serve: it resolves the path inside the volume, which is a wall between a container and the host, and not between two holders of one volume.
 A hook that checks the mount after podman made it would hold too, and podman would then know the volume; but it needs a program and a file on the host, and a host that lacks them would start each task with no check and say nothing.
@@ -234,6 +236,7 @@ No source of `realm new` makes a volume: an act makes it, so someone answers for
 A realm lends down only, so each holder of a volume is below its owner: lives nest, nothing dangles and nothing is counted.
 No volume changes its owner: data that must outlast a realm is written to a volume that a realm above lends, or is copied there before the realm ends.
 No task of the owner holds an owned volume, so the realm's maker decides what the tasks of a realm hold, and no act of the realm changes it.
+So a task of a realm below loads an owned volume: one such realm can hold it for writing, to load it, while the realms that work hold it read-only.
 `sealab.volume` is bound only with `sealab.realm`, because without it a realm could lend nothing.
 
 ```

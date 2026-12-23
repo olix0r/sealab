@@ -82,12 +82,12 @@ An agent whose `/vol/src` holds no clone makes it there with the same three comm
 
 A team starts as one agent does.
 The task's text is `start.md` and then the change:
-The task names the rules and `AGENTS.md` does not, because a sentence in the task serves every harness, and a harness reads its own instruction file.
 
     sealab task run --detach --label driver --realm sealab/TRACK \
       --workdir /vol/src/sealab --env CLAUDE_CONFIG_DIR=/vol/trace/NAME-driver \
       claude -- "$(cat docs/team/start.md change.md)"
 
+The task names the rules and `AGENTS.md` does not, because a sentence in the task serves every harness, and a harness reads its own instruction file.
 The label needs no name of the track: the realm has it.
 The driver starts in the clone, so its harness reads `AGENTS.md` there before the driver's first step.
 The realm's own working directory stays `/vol/src`: a task's `--workdir` is the task's alone.

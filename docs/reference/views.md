@@ -187,10 +187,8 @@ A `Follow` that ends starts again after a wait of 1 to 30 seconds, as those of t
 ## Who sees what
 
 The read service gives a caller its own path and what is below it, and a task's own path has nothing below it.
-So the tree at the host's socket shows the host: each line has its calls and a view with its spans.
-At a task's socket, the tree shows the realms and the tasks that the task can list, with no calls and no spans, and the task itself on its first line, at `/`, with its own calls and a view with its spans.
+The tree shows the realms and the tasks that the caller can list, and "The view of a host" says which lines have calls and a view at each socket.
 Inside a task, `List` of `sealab.task` gives no task that the host ran in the task's realm.
-A realm that binds no read service shows the tree with no calls, and a view with no spans.
 
 Rex has no scope: a process that holds its socket can type into each pane of the account.
 So a realm never holds that socket, and an agent in a realm opens no pane.
