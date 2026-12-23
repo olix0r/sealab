@@ -43,6 +43,8 @@ The line /, under the head, sums every line, hidden ones too, and stays in sight
 A realm's line shows the realm as a whole: its memory, its processor and its
 processor time include every task and realm below it.
 A realm's line keeps the calls of what ran below it after its removal.
+The line "removed" sums the calls of removed paths with no listed realm above
+them.
 In a task, it shows the realms and the tasks that the task can list, with no
 calls, and the task itself on the first line under / with its own calls:
 the read service gives a task its own path alone.
@@ -80,8 +82,9 @@ Keys:
   p                    open the output of the selected task
   u                    open the usage of the selected realm, task or /
   i                    say the state of the selected line in the line of status
-  /                    filter the tree by a part of an id, a name or a label, and a
-                       daemon whose task runs by the id of that task
+  /                    filter the tree by a part of an id, a name, a label or a
+                       state, by the word daemon or cron, and a daemon whose
+                       task runs by the id of that task
   e                    show or hide the tasks that ended
   Esc                  clear the filter
   q, Ctrl-C            quit

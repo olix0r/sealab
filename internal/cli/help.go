@@ -36,7 +36,7 @@ func firstLine(help string) string {
 // commonOptions are the options that the top help and the help of a noun give,
 // each with its text. A line break in a text starts a line under its first.
 var commonOptions = []struct{ option, text string }{
-	{"--json", "print the result as JSON; each verb of realm, task,\ndaemon, volume, service and host takes it, each verb\nof view takes it with --open or alone, and top with\n--open; task output and calls to endpoints without\nschemas copy their streams unchanged"},
+	{"--json", "print the result as JSON; each verb of realm, task,\ndaemon, volume, service and host takes it, each verb\nof view takes it with --open or alone, but view\noutput and top with --open only; task output and\ncalls to endpoints without schemas copy their\nstreams unchanged"},
 	{"-r, --realm NAME", "the verbs of realm but apply, of task, daemon,\nvolume and service, and view task, view realm,\nview output, view service, view usage and top\naccept it"},
 	{"-h, --help", "print this help"},
 }
@@ -210,8 +210,9 @@ networks, devices, volumes and environment, and the realms below it. It counts
 the realm's own tasks, and lists each daemon and the tasks that have not ended.
 For a name that leads to no service of the host, SOURCE is "daemon NAME" for a
 served name, REALM/.../NAME for an inward name, a path that starts at the realm,
-/REALM/.../NAME for a name from above, a path that starts at the root, and
-"nothing serves it now" for a name that no live daemon of the realm serves.
+/REALM/.../NAME for a name from above, a path that starts at the root, or in a
+task at the task's own realm, and "nothing serves it now" for a name that no
+live daemon of the realm serves.
 
 Inside a realm, with neither NAME nor --realm: the caller's realm, with its
 name, the caller's task, its limits, its services with their protocols, its
