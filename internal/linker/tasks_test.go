@@ -437,3 +437,40 @@ func TestATaskThatEndedGivesWhenItEnded(t *testing.T) {
 		}
 	}
 }
+
+// The descriptions say that a realm and an id find a task of a daemon of the
+// realm too, in each endpoint that names a task.
+func TestTheDescriptionsOfRealmNameTheTasksOfADaemon(t *testing.T) {
+	l, _ := newTestLinker(t, newFakeRunner(), nil)
+	var d struct {
+		Endpoints []struct {
+			Name        string
+			Description string
+			InputSchema struct {
+				Properties map[string]struct{ Description string }
+			}
+		}
+	}
+	if err := json.Unmarshal(mustCall(t, rootCaller(l), "GET", "/"+TaskService, "").body, &d); err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, e := range d.Endpoints {
+		var text string
+		switch e.Name {
+		case "Show", "Wait", "Stop", "Remove":
+			text = e.InputSchema.Properties["realm"].Description
+		case "Output":
+			text = e.Description
+		default:
+			continue
+		}
+		seen++
+		if !strings.Contains(text, "or a daemon of that realm must have started it") {
+			t.Errorf("%s does not say that a task of a daemon is found:\n%s", e.Name, text)
+		}
+	}
+	if seen != 5 {
+		t.Errorf("the description has %d of the five endpoints", seen)
+	}
+}
