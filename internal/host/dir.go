@@ -42,25 +42,13 @@ type Dir struct {
 	path string
 }
 
-// DirAt returns the directory of the host's services at path, an absolute,
-// clean path. It reads nothing and changes nothing, so the directory may be
-// absent, and each call then finds no service. It is for a program that calls
-// a service and does not own the directory: the Linker uses OpenDir.
-func DirAt(path string) (*Dir, error) {
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return nil, fmt.Errorf("the directory of the host's services %q is not an absolute, clean path", path)
-	}
-	return &Dir{path: path}, nil
-}
-
-// OpenDir returns the directory of the host's services at path, as DirAt does,
-// and path must be a directory that is not a link. It sets the mode of the
+// OpenDir returns the directory of the host's services at path, an absolute,
+// clean path of a directory that is not a link. It sets the mode of the
 // directory to 0700: a socket of a service takes any scope that a caller
 // states, so the mode alone keeps another user of the host from every service.
 func OpenDir(path string) (*Dir, error) {
-	d, err := DirAt(path)
-	if err != nil {
-		return nil, err
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return nil, fmt.Errorf("the directory of the host's services %q is not an absolute, clean path", path)
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -72,7 +60,7 @@ func OpenDir(path string) (*Dir, error) {
 	if err := os.Chmod(path, 0o700); err != nil {
 		return nil, fmt.Errorf("the directory of the host's services: %w", err)
 	}
-	return d, nil
+	return &Dir{path: path}, nil
 }
 
 // Path returns the path of the directory.

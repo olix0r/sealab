@@ -142,7 +142,7 @@ func TestATaskLivesOnceThroughTheLinkerOverTheRunner(t *testing.T) {
 		"args":  []string{"sh", "-c", script},
 		"env": map[string]string{
 			"HELD": heldService, "UNHELD": unheldService,
-			"HELD_SOCKET": host.SocketPath(services, heldService),
+			"HELD_SOCKET": filepath.Join(services, heldService, host.SocketName),
 		},
 	})
 	if err != nil {
@@ -371,7 +371,7 @@ func newStandIn(t *testing.T, services, name string) *standIn {
 	if err := os.Mkdir(filepath.Join(services, name), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	socket := host.SocketPath(services, name)
+	socket := filepath.Join(services, name, host.SocketName)
 	serve(t, "the stand-in "+name, func(ctx context.Context) error {
 		return service.ServeUnix(ctx, socket, &http.Server{Handler: handler})
 	}, socket)

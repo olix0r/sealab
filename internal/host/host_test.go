@@ -60,7 +60,7 @@ func TestTheLongestNameGivesASocketThatBinds(t *testing.T) {
 	if ValidName(name + "a") {
 		t.Fatalf("a name of %d bytes is taken", MaxNameLength+1)
 	}
-	worst := SocketPath(filepath.Join("/run/user/4294967295", ServicesDir), name)
+	worst := filepath.Join("/run/user/4294967295", ServicesDir, name, SocketName)
 	if len(worst) > maxSocketPath-8 {
 		t.Fatalf("the socket of the longest name, below the longest runtime directory, has %d bytes: that is within 8 of the limit %d", len(worst), maxSocketPath)
 	}

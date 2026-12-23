@@ -95,7 +95,7 @@ func TestOpenDirTakesADirectoryAndSetsItsMode(t *testing.T) {
 	base := t.TempDir()
 	os.WriteFile(filepath.Join(base, "file"), nil, 0o600)
 	os.Symlink(d.Path(), filepath.Join(base, "link"))
-	for _, p := range []string{"relative", filepath.Join(base, "absent"), filepath.Join(base, "file"), filepath.Join(base, "link"), base + "/./x/.."} {
+	for _, p := range []string{"relative", filepath.Join(base, "absent"), filepath.Join(base, "file"), filepath.Join(base, "link"), base + "/./x/..", d.Path() + "/"} {
 		if _, err := OpenDir(p); err == nil {
 			t.Errorf("OpenDir took %s", p)
 		}
@@ -110,8 +110,8 @@ func TestAServiceIsADirectoryWithItsSocket(t *testing.T) {
 	if got := names(t, d); len(got) != 0 {
 		t.Fatalf("an empty directory lists %v", got)
 	}
-	listen(t, SocketPath(d.Path(), "main.anthropic"), "main")
-	listen(t, SocketPath(d.Path(), "team.other"), "team")
+	listen(t, filepath.Join(d.Path(), "main.anthropic", SocketName), "main")
+	listen(t, filepath.Join(d.Path(), "team.other", SocketName), "team")
 	if got := names(t, d); !slices.Equal(got, []string{"main.anthropic", "team.other"}) {
 		t.Fatalf("the listing is %v", got)
 	}
@@ -137,7 +137,7 @@ func TestAServiceComesGoesAndReturns(t *testing.T) {
 	if _, err := reads(t, d, "a"); err == nil {
 		t.Fatal("a call of a service with no socket passed")
 	}
-	sock := SocketPath(d.Path(), "a")
+	sock := filepath.Join(d.Path(), "a", SocketName)
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -199,7 +199,7 @@ func TestWhatIsNoService(t *testing.T) {
 	// Names that are no service's, each with a socket that answers.
 	not := []string{"sealab.runner.Write", "Sealab.runner.Write", "sealab.linker.Realm", "sealab.runner.Read", "sealabx", "bad-name", ".hidden", "1a"}
 	for _, n := range not {
-		listen(t, SocketPath(d.Path(), n), n)
+		listen(t, filepath.Join(d.Path(), n, SocketName), n)
 	}
 	if got := names(t, d); len(got) != 0 {
 		t.Fatalf("the listing is %v", got)
@@ -228,7 +228,7 @@ func TestWhatIsNoService(t *testing.T) {
 // service and says why, and a call by name still reaches its service.
 func TestAListingReadsABoundedNumberOfEntries(t *testing.T) {
 	d := servicesDir(t)
-	listen(t, SocketPath(d.Path(), "a"), "a")
+	listen(t, filepath.Join(d.Path(), "a", SocketName), "a")
 	for i := 1; i < MaxEntries; i++ {
 		os.WriteFile(filepath.Join(d.Path(), fmt.Sprintf("f%d", i)), nil, 0o600)
 	}
@@ -253,7 +253,7 @@ func TestASwapBetweenTheProbeAndTheConnectDoesNotRedirectTheConnect(t *testing.T
 	for _, swap := range []string{"link", "socket"} {
 		t.Run(swap, func(t *testing.T) {
 			d := servicesDir(t)
-			sock := SocketPath(d.Path(), "a")
+			sock := filepath.Join(d.Path(), "a", SocketName)
 			listen(t, sock, "opened")
 			elsewhere, err := os.MkdirTemp("", "dpx-fixb")
 			if err != nil {
@@ -297,36 +297,6 @@ func TestASwapBetweenTheProbeAndTheConnectDoesNotRedirectTheConnect(t *testing.T
 				t.Fatalf("the path leads to %q after the swap", b)
 			}
 		})
-	}
-}
-
-// DirAt reads and changes nothing, so the directory may be absent at first,
-// and its mode stays: a program that mounts one service's directory alone
-// does not own the directory above it.
-func TestDirAtTakesADirectoryThatIsNotThereYetAndChangesNoMode(t *testing.T) {
-	base := servicesDir(t).Path()
-	path := filepath.Join(base, "later")
-	d, err := DirAt(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := reads(t, d, "a"); err == nil {
-		t.Error("a dial in a directory that is absent")
-	}
-	if err := os.Mkdir(path, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	listen(t, filepath.Join(path, "a", SocketName), "a")
-	if got, err := reads(t, d, "a"); got != "a" || err != nil {
-		t.Errorf("%q %v", got, err)
-	}
-	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o755 {
-		t.Errorf("the mode is %v %v", st, err)
-	}
-	for _, bad := range []string{"", "services", "/a/", "/a/../b", "/a//b"} {
-		if _, err := DirAt(bad); err == nil {
-			t.Errorf("DirAt takes %q", bad)
-		}
 	}
 }
 

@@ -335,7 +335,7 @@ func TestATelemetryDirectoryThatNoProgramServesHoldsNoCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	const name = "team.a"
-	serveSocket(t, host.SocketPath(services, name), answering(name))
+	serveSocket(t, filepath.Join(services, name, host.SocketName), answering(name))
 	d, err := host.OpenDir(services)
 	if err != nil {
 		t.Fatal(err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -22,7 +23,7 @@ func TestTheTopClientsPollsAtTheHostsSocketMakeNoSpan(t *testing.T) {
 	h := newTestHost(t)
 	var mu sync.Mutex
 	var exports []string
-	serveFor(t, host.SocketPath(h.services, host.TelemetryWriteName), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	serveFor(t, filepath.Join(h.services, host.TelemetryWriteName, host.SocketName), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			io.WriteString(w, `{"service":"`+host.TelemetryWriteName+`","description":"A stand-in.","endpoints":[]}`)
 			return
@@ -32,7 +33,7 @@ func TestTheTopClientsPollsAtTheHostsSocketMakeNoSpan(t *testing.T) {
 		exports = append(exports, r.Header.Get("Sealab-Realm")+" "+string(body))
 		mu.Unlock()
 	}))
-	serveFor(t, host.SocketPath(h.services, host.TelemetryReadName), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	serveFor(t, filepath.Join(h.services, host.TelemetryReadName, host.SocketName), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			io.WriteString(w, `{"service":"`+host.TelemetryReadName+`","protocol":"`+readapi.Protocol+`","description":"A stand-in.","endpoints":[]}`)
 			return

@@ -264,7 +264,7 @@ func (h *testHost) serveRead(t *testing.T, name string) func() []string {
 		return `{"name":"` + n + `","description":"A stand-in.","inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"examples":[{"input":{},"output":{}}]}`
 	}
 	desc := `{"service":"` + name + `","protocol":"` + readapi.Protocol + `","description":"A stand-in of the read service.","endpoints":[` + endpoint("Usage") + `,` + endpoint("Follow") + `]}`
-	serveFor(t, host.SocketPath(h.services, name), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	serveFor(t, filepath.Join(h.services, name, host.SocketName), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			w.Header().Set("Content-Type", "application/json")
 			io.WriteString(w, desc)

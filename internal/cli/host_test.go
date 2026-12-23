@@ -99,7 +99,7 @@ func newDirLinker(t *testing.T) *dirLinker {
 // a description that states protocol, and returns a function that stops it.
 func (dl *dirLinker) serve(t *testing.T, name, protocol string) func() {
 	t.Helper()
-	return serveFor(t, host.SocketPath(dl.services, name), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return serveFor(t, filepath.Join(dl.services, name, host.SocketName), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet {
 			io.WriteString(w, `{"service":"`+name+`","protocol":"`+protocol+`","description":"A service of the host.","endpoints":[]}`)
@@ -233,7 +233,7 @@ func TestTheHostsSocketHoldsTheServicesAndTheSystemsNamesAndNotTheRunner(t *test
 	if err := os.Mkdir(filepath.Join(dl.services, "linked"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(dl.runner.sock, host.SocketPath(dl.services, "linked")); err != nil {
+	if err := os.Symlink(dl.runner.sock, filepath.Join(dl.services, "linked", host.SocketName)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Dir(dl.runner.sock), filepath.Join(dl.services, "alias")); err != nil {

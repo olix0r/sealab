@@ -295,7 +295,7 @@ func TestAServiceOfTheDirectoryAppearsGoesAndReturnsWhileARealmLives(t *testing.
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.Services = HostDir(d, nil) })
 	root := rootCaller(l)
 	const name = "team.anthropic"
-	sock := host.SocketPath(services, name)
+	sock := filepath.Join(services, name, host.SocketName)
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","bind":{"anthropic":"`+name+`"}}`), http.StatusNotFound, service.NotFound)
 
 	stop := serveSocket(t, sock, stating(name, "example.org/first/v1"))
@@ -350,7 +350,7 @@ func TestAListingAboveTheBoundAnswersUnavailableAndACallByNameStillWorks(t *test
 		t.Fatal(err)
 	}
 	const name = "team.anthropic"
-	serveSocket(t, host.SocketPath(services, name), stating(name, "example.org/first/v1"))
+	serveSocket(t, filepath.Join(services, name, host.SocketName), stating(name, "example.org/first/v1"))
 	l, dir := newTestLinker(t, newFakeRunner(), func(c *Config) { c.Services = HostDir(d, nil) })
 	root := rootCaller(l)
 	id := startTask(t, root, `{"anthropic":"`+name+`"}`)

@@ -37,10 +37,6 @@ const (
 // platform's sun_path, less the byte of the terminating NUL.
 const maxSocketPath = len(syscall.RawSockaddrUnix{}.Path) - 1
 
-// SocketPath returns the socket of the service called name, below dir, the
-// directory of the host's services.
-func SocketPath(dir, name string) string { return filepath.Join(dir, name, SocketName) }
-
 // TelemetryWriteName is the name of the intake of the telemetry service. It is a
 // name of the system's, so no operator's service and no realm takes it by
 // chance, and a program of the host serves it: the Linker finds the service

@@ -72,7 +72,7 @@ func relay(t *testing.T, services, name, socket, upstream string) {
 	if err := os.Mkdir(filepath.Join(services, name), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	own := host.SocketPath(services, name)
+	own := filepath.Join(services, name, host.SocketName)
 	serve(t, "the relay "+name, func(ctx context.Context) error {
 		return service.ServeUnix(ctx, own, &http.Server{Handler: proxy})
 	}, own)
@@ -134,7 +134,7 @@ func TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker(t *testing.T) {
 		if err := os.Mkdir(filepath.Join(services, name), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		socket := host.SocketPath(services, name)
+		socket := filepath.Join(services, name, host.SocketName)
 		serve(t, "the service "+name, func(ctx context.Context) error {
 			return service.ServeUnix(ctx, socket, &http.Server{Handler: service.Handler(list...)})
 		}, socket)

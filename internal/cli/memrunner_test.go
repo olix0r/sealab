@@ -755,7 +755,7 @@ func (h *testHost) serve(t *testing.T, name, protocol string) func() {
 	desc := `{"service":"` + name + `","protocol":"` + protocol + `","description":"A service of the host for the tests.","endpoints":[` +
 		`{"name":"Ask","description":"Answers where it is from.","inputSchema":{"type":"object","properties":{"text":{"type":"string","description":"The question."}},"required":["text"]},` +
 		`"outputSchema":{"type":"object"},"examples":[{"input":{"text":"hi"},"output":{"from":"` + name + `"}}]}]}`
-	return serveFor(t, host.SocketPath(h.services, name), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return serveFor(t, filepath.Join(h.services, name, host.SocketName), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet {
 			io.WriteString(w, desc)
