@@ -4,28 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
-
-	"tangled.org/olix0r.net/sealab/internal/bsky"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// The log of the stand-in for Jetstream: the changes of made-up accounts, with
-// the sequence numbers first to last.
+// The log of the stand-in: the changes of made-up accounts, with the sequence
+// numbers first to last.
 const (
 	first = 100
 	last  = 129
@@ -33,40 +28,41 @@ const (
 
 func didOf(seq int) string { return fmt.Sprintf("did:plc:%024d", seq) }
 
-// jetstream is a stand-in for Jetstream. A connection gets each change from
-// its cursor (inclusive) to last, and then waits for the client to go.
-func jetstream(t *testing.T, open *atomic.Int32) *url.URL {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+// changes is a stand-in for a service with a stream that goes on from a
+// cursor. Each line holds one change and the cursor of the next one. A call
+// gets each change from its cursor to last, and then waits for the caller to
+// go. open counts the calls that wait.
+func changes(open *atomic.Int32) http.Handler {
+	call := service.Stream(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Cursor string }
+		body, err := io.ReadAll(r.Body)
+		if err != nil || json.Unmarshal(body, &in) != nil {
+			return
+		}
+		seq, err := strconv.Atoi(in.Cursor)
 		if err != nil {
 			return
 		}
 		open.Add(1)
 		defer open.Add(-1)
-		defer c.CloseNow()
-		ctx, cancel := context.WithCancel(r.Context())
-		defer cancel()
-		go func() { c.Read(ctx); cancel() }()
-		from := first
-		if v := r.URL.Query().Get("cursor"); v != "" {
-			from, _ = strconv.Atoi(v)
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		for ; seq <= last; seq++ {
+			fmt.Fprintf(w, `{"change":{"did":%q},"cursor":"%d"}`+"\n", didOf(seq), seq+1)
 		}
-		for seq := from; seq <= last; seq++ {
-			msg := fmt.Sprintf(`{"$type":"message","payload":{"$type":"network.bsky.jetstream.subscribeEvents#commit","seq":%d,"did":%q,"time":"2026-12-16T22:21:31.162537Z","operation":"update","collection":"app.bsky.actor.profile","rkey":"self","record":{"displayName":"n%d"},"cid":"bafyx"}}`, seq, didOf(seq), seq)
-			if c.Write(ctx, websocket.MessageText, []byte(msg)) != nil {
-				return
-			}
+		if http.NewResponseController(w).Flush() != nil {
+			return
 		}
-		<-ctx.Done()
+		<-r.Context().Done()
 	}))
-	t.Cleanup(srv.Close)
-	u, _ := url.Parse("ws://" + strings.TrimPrefix(srv.URL, "http://"))
-	return u
+	return service.Handler(service.Service{
+		Name:        "bsky.read",
+		Description: "A stand-in with a stream.",
+		Endpoints:   []service.Endpoint{{Name: "Changes", Description: "Gives the changes.", Call: call}},
+	})
 }
 
-// Two runs of a program read the changes of a stand-in for Jetstream through
-// the service and the module. The first stops in the middle, with no close of
+// Two runs of a program read the changes of a stand-in through the service
+// framework and the module. The first stops in the middle, with no close of
 // its stream, and the second goes on from its cursor: together they get each
 // change once and in order.
 func TestAProgramThatStopsGoesOnFromItsCursorAndGetsEachChangeOnce(t *testing.T) {
@@ -75,8 +71,7 @@ func TestAProgramThatStopsGoesOnFromItsCursorAndGetsEachChangeOnce(t *testing.T)
 		t.Skip("python3 is missing")
 	}
 	var open atomic.Int32
-	origin := jetstream(t, &open)
-	svc := service.Handler(bsky.New(bsky.Config{Name: "bsky.read", Origin: mustOrigin(t, "http://127.0.0.1:1"), ImageOrigin: mustOrigin(t, "http://127.0.0.1:1"), StreamOrigin: origin}))
+	svc := changes(&open)
 	dir, err := os.MkdirTemp("", "sl")
 	if err != nil {
 		t.Fatal(err)
@@ -143,17 +138,8 @@ raise SystemExit("the stream ended")
 	}
 	for i := 0; open.Load() != 0; i++ {
 		if i > 100 {
-			t.Fatalf("%d connections to Jetstream stay open after both programs ended", open.Load())
+			t.Fatalf("%d calls stay open after both programs ended", open.Load())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-}
-
-func mustOrigin(t *testing.T, s string) *url.URL {
-	t.Helper()
-	u, err := bsky.ParseOrigin(s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return u
 }

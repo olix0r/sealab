@@ -8,15 +8,20 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/service"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
+
+// protocolForm is the form of a reference of a protocol: an owner, which is a
+// domain name, one or more parts of a name, and a version. The Linker passes
+// on the protocol of a description only in this form.
+var protocolForm = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(/[a-z][a-z0-9-]*)+/v[0-9]+$`)
 
 // appview is a stand-in for the AppView: it records each request and answers
 // as its function says.
@@ -96,7 +101,7 @@ func code(t *testing.T, w *httptest.ResponseRecorder) string {
 
 func TestTheDescriptionIsComplete(t *testing.T) {
 	d := servicetest.Check(t, handlerFor(t, "http://127.0.0.1:1"), "bsky.test")
-	if d.Protocol != ReadProtocol || !host.ValidProtocol(d.Protocol) {
+	if d.Protocol != ReadProtocol || !protocolForm.MatchString(d.Protocol) {
 		t.Errorf("the protocol is %q, want %q", d.Protocol, ReadProtocol)
 	}
 	var names []string

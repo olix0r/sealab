@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/service"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
@@ -20,7 +19,7 @@ func inboxHandler(s *Session) http.Handler {
 func TestTheAccountDescriptionIsComplete(t *testing.T) {
 	p := newPDS(t)
 	d := servicetest.Check(t, inboxHandler(newTestSession(t, p, nil)), "bsky.test")
-	if d.Protocol != AccountProtocol || !host.ValidProtocol(d.Protocol) {
+	if d.Protocol != AccountProtocol || !protocolForm.MatchString(d.Protocol) {
 		t.Errorf("the protocol is %q, want %q", d.Protocol, AccountProtocol)
 	}
 	var names []string

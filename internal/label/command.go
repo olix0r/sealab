@@ -19,7 +19,6 @@ import (
 	"syscall"
 
 	"tangled.org/olix0r.net/sealab/internal/bsky"
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -77,8 +76,8 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return nil
 	})
 	var appeals string
-	fs.Func("appeals", "take the appeal of an account on the public socket, and exclude the account from each value; `NAME` is the service that gives the key of an account, with the endpoint SigningKey, such as bsky.read; its socket is NAME/"+host.SocketName+" in the directory above that of --socket, and without --socket it is a name of the task's realm; it may be down, and an appeal then fails", func(v string) error {
-		if !host.ValidName(v) {
+	fs.Func("appeals", "take the appeal of an account on the public socket, and exclude the account from each value; `NAME` is the service that gives the key of an account, with the endpoint SigningKey, such as bsky.read; its socket is NAME/"+socketName+" in the directory above that of --socket, and without --socket it is a name of the task's realm; it may be down, and an appeal then fails", func(v string) error {
+		if !validHostName(v) {
 			return errors.New("it must be the name of a service of the host")
 		}
 		appeals = v
@@ -139,14 +138,10 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		// The Linker finds each service in a directory of its name, and those
 		// directories are in one directory.
 		dir := filepath.Dir(filepath.Dir(*socket))
-		if appeals == *name || host.SocketPath(dir, appeals) == filepath.Clean(*socket) {
+		if appeals == *name || socketPath(dir, appeals) == filepath.Clean(*socket) {
 			return errors.New("--appeals names this service or its own socket, and it must name another service")
 		}
-		services, err := host.DirAt(dir)
-		if err != nil {
-			return fmt.Errorf("--appeals: %w", err)
-		}
-		dialKeys = func(ctx context.Context) (net.Conn, error) { return services.Dial(ctx, appeals) }
+		dialKeys = func(ctx context.Context) (net.Conn, error) { return dialService(ctx, dir, appeals) }
 	}
 	key, err := ReadKey(*keyFile)
 	if err != nil {

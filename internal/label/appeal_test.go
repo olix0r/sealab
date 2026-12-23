@@ -22,7 +22,6 @@ import (
 	"testing"
 	"time"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -72,7 +71,7 @@ func newKeyService(t *testing.T) *keyService {
 	return k
 }
 
-func (k *keyService) socket() string { return host.SocketPath(k.services, keysName) }
+func (k *keyService) socket() string { return filepath.Join(k.services, keysName, "service.sock") }
 
 func (k *keyService) start() {
 	k.t.Helper()
@@ -150,13 +149,9 @@ type appealRig struct {
 func newAppealRig(t *testing.T, mod ...func(*Config)) *appealRig {
 	t.Helper()
 	k := newKeyService(t)
-	services, err := host.DirAt(k.services)
-	if err != nil {
-		t.Fatal(err)
-	}
 	r := newRig(t, append([]func(*Config){func(c *Config) {
 		c.KeyService = keysName
-		c.DialKeys = func(ctx context.Context) (net.Conn, error) { return services.Dial(ctx, keysName) }
+		c.DialKeys = func(ctx context.Context) (net.Conn, error) { return dialService(ctx, k.services, keysName) }
 	}}, mod...)...)
 	a := &appealRig{rig: r, keys: k, key: newK256(t)}
 	a.p = r.serve()
@@ -854,7 +849,7 @@ func TestALookupTakesNoProxyAndReachesNoOtherService(t *testing.T) {
 	}
 	a := newAppealRig(t)
 	for _, name := range []string{"bsky.account", "label", "bsky"} {
-		path := host.SocketPath(a.keys.services, name)
+		path := filepath.Join(a.keys.services, name, "service.sock")
 		if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
 		}

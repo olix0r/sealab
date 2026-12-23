@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/bsky"
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/service"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
@@ -47,7 +46,7 @@ func newCommandRig(t *testing.T) *commandRig {
 	}
 	t.Cleanup(func() { os.RemoveAll(sd) })
 	// The directory above that of the socket is the directory of the services.
-	sock := host.SocketPath(sd, "label")
+	sock := filepath.Join(sd, "label", "service.sock")
 	if err := os.Mkdir(filepath.Dir(sock), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +321,7 @@ func TestASignedAppealBecomesANegationThroughTheRealReadService(t *testing.T) {
 	}
 	appeal("the read service is down", subjectA, 502, "UpstreamFailure")
 
-	sock := host.SocketPath(c.services, "bsky.read")
+	sock := filepath.Join(c.services, "bsky.read", "service.sock")
 	if err := os.Mkdir(filepath.Dir(sock), 0o700); err != nil {
 		t.Fatal(err)
 	}

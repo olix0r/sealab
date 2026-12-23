@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/service"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
@@ -40,7 +39,7 @@ func TestTheDescriptionsOfDelveNameItsEndpointsAndItsProtocols(t *testing.T) {
 		{delveAccount(nil), DelveAccountProtocol, "Account Notifications WaitNotifications Feed Like Reply Post Follow Unfollow"},
 	} {
 		d := servicetest.Check(t, c.h, "bsky.test")
-		if d.Protocol != c.protocol || !host.ValidProtocol(d.Protocol) {
+		if d.Protocol != c.protocol || !protocolForm.MatchString(d.Protocol) {
 			t.Errorf("the protocol is %q, want %q", d.Protocol, c.protocol)
 		}
 		var names []string
