@@ -63,7 +63,8 @@ It writes the inside of each realm as the text that `sealab realm apply` reads.
 An image in the description is a package, so one lock file pins the realms and the software that they run.
 A description holds no secret and no data: a key is a path of the host, and the content of a volume stays where it is.
 A description writes a service as the note `service-paths.md` does: `/NAME` for a name that a realm is given, and `./REALM/NAME` for a local name.
-The prototype turns both into the forms of today, and it refuses a given name of more than one part.
+The prototype turns both into the forms of today, and it refuses a given name of more than one part and a local name of one part.
+When the model of that note is built, a description of today changes in three places: `/anthropic` becomes a path such as `/model/anthropic`, the system's services move below `/sys`, and a realm whose tasks call its own daemon states that service.
 
 The first three parts are in the order of their cost, and the fourth grows with each of them.
 The channel changes no rule of sealab, and each later part rests on it.
@@ -75,19 +76,23 @@ The channel changes no rule of sealab, and each later part rests on it.
 - Ubuntu 26.04 packages Nix 2.34.3. The group `nix-users` guards the daemon's socket, and the daemon does not trust a member of it.
 - A build of the daemon has the loopback interface alone, a build user, and a root of seven entries.
 - nixpkgs holds Go 1.27.4, and `go.mod` wants 1.27.
-- sealab names programs of the host at fixed paths (`docs/reference/install.md`, "What the host needs"), and the units call `/usr/bin/mkdir`. NixOS holds none of them there.
+- sealab names programs of the host at fixed paths (`docs/reference/install.md`, "What the host needs"), and the units call `/usr/bin/mkdir`. Of them, NixOS holds only `/bin/sh` at its path.
   The paths of podman and of `systemd-cat` are flags of the Runner, and those of `cat` and of `journalctl` are constants.
-- The prototype brings sealab up in a clean account on Ubuntu from one input and one option, and the README's first realm runs. That is the first point of "Done".
+- On a host with linger and podman, the prototype brings sealab up in a clean account on Ubuntu from one input and one option, and the README's first realm runs. That is the first point of "Done".
 - A service of the host is a daemon in a realm with no member that is special to it: an image, a network, a volume of the key's directory, its arguments and the name that it serves.
   The prototype states the Anthropic service so, and an agent in a realm that holds that name and the image `claude` alone answers from its model and finds no network.
-- The prototype makes the root's words, a volume of a directory, two realms, a daemon and a name from nothing in 5 seconds, by the commands of the host, parents first. It makes what is missing and compares nothing.
-- A `Bind` of an inward name that the realm holds already is refused with `already_exists`, also for the same path.
-- A name of the root that leads through an inward name of a realm shows no protocol in `sealab realm show`, and a name with the whole path shows it. Whether that is intended was not checked.
+- The prototype makes the root's words, a volume of a directory, three realms, a daemon and a service from nothing in 11 seconds, by the commands of the host.
+  It makes the realms first, then gives each realm the services from below it, then the services of its maker, as `sealab realm apply` orders its calls.
+  It reads the host before each call, makes what is missing, and names what differs. It keeps the id of each realm that it made, and a realm of a stated name with another id ends the switch.
+- A `Bind` of an inward name that the realm holds is refused with `already_exists`, also for the same path, as the contract says ("A change of a realm"). A program that runs again and again must read the realm first.
+- `sealab realm show` of the root lacked the protocol of a new service for about two minutes after its daemon started, and had it later. The Linker keeps a failed read of a description for a time.
+- An agent with the image of a shell of `mkShell` that names Go and ripgrep has both, no C compiler and no network.
 - Quadlet reads a unit file that is a link into the store.
 - A new image takes the name of the old one, and the old one stays in podman with no name.
 - A switch with no new image takes 2 seconds and restarts nothing. A switch after a change of the Go source restarts the two units and keeps the root's words.
-- The binary's package is 15 MiB with all that it needs. The base image of nixpkgs is 270 MB, and that of Debian is 150 MB.
+- The binary's package is 15 MiB with all that it needs. The base image of nixpkgs was 270 MB before it gained the common tools of a Debian image, and that of Debian is 150 MB.
 - Two tests of `cmd/sealab` give the proxy `PATH=/usr/bin:/bin` and cannot pass in a build of Nix.
+- A review found that the first form of the prototype added a word to a realm of a stated name that it did not make. A tool that makes realms from a description must know which realms are its own.
 
 ## Open questions
 
@@ -103,7 +108,7 @@ The channel changes no rule of sealab, and each later part rests on it.
 - **The root.** The host has no text for its root.
   The prototype gives the root's words and makes the realms by commands, one at a time.
   It cannot be exact: a word, a realm or a daemon that the description drops stays, and one that differs stays as it is.
-  Does the root get a text, or does the module keep a list of what it made?
+  Does the root get a text, or does the module keep a list of what it made? The prototype keeps the ids of its realms, and no more.
 - **Which build runs?** Each image has a name that ends in `:dev`, and a text names an image by a word.
   Neither says which build a daemon runs. Does the name of an image hold the hash of its package?
 - **Who builds for a user?** With no binary cache, each user builds each image from source.
