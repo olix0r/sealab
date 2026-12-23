@@ -599,6 +599,7 @@ The mark never covers text, and the draw chooses it again each time, so it gives
 A terminal that cannot show braille keeps the border.
 With `NO_COLOR` the mark moves and has no color.
 The mark rests when no task of the tree runs: nothing moves and no timer runs.
+A daemon that runs stands for its task here: it counts as a task that runs, and its name is its label.
 The chamber rests in the pulsar when no task of the tree runs, and in a form of its own when some do: the form follows the set of running tasks.
 Each running task has a name from the names of its realms, its label, and a count when two have one name, and no id; the same work has the same form on another day, in another order, under a filter, and with lines hidden.
 The form is the first symmetric form that comes to rest or to a short cycle by the rules of the Game of Life, clear of the edge of the chamber, with enough cells to read as a mark, from a seed that the names make; a search that finds none leaves the pulsar.

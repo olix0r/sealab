@@ -338,13 +338,19 @@ func (v *view) update(snap *snapshot, err error) {
 	v.logo.work(v.running())
 }
 
-// running says that a task of the tree runs.
+// works says that the line is of a task or a daemon that runs: the line of a
+// daemon stands for its task, which then has no line of its own.
+func (l line) works() bool {
+	return (l.kind == taskLine || l.kind == daemonLine) && l.state == "running"
+}
+
+// running says that a task or a daemon of the tree runs.
 func (v *view) running() bool {
 	if v.gone {
 		return false
 	}
 	for _, l := range v.all {
-		if l.kind == taskLine && l.state == "running" {
+		if l.works() {
 			return true
 		}
 	}

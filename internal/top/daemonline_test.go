@@ -2,6 +2,7 @@ package top
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -131,5 +132,35 @@ func TestTheLookupsFindTheRunningTaskOfADaemon(t *testing.T) {
 	}
 	if got := runningTraces(snap, "/rrrr0001"); len(got) != 1 {
 		t.Errorf("runningTraces = %q, want the trace of tttt0001", got)
+	}
+}
+
+// A daemon that runs is work, though its task has no line of its own, and the
+// name of a task below it holds the daemon's. A daemon that waits is none.
+func TestADaemonThatRunsIsWorkOfTheMark(t *testing.T) {
+	s := runningDaemon()
+	s.tasks = s.tasks[:2]
+	s.tasks[1].State = "running"
+	v := newTestView(t)
+	v.update(s, nil)
+	if !v.running() {
+		t.Errorf("a daemon whose task runs did not make the tree run")
+	}
+	if got := v.work(); !slices.Equal(got, []string{"team/task bot"}) {
+		t.Errorf("the work is %q, want the daemon", got)
+	}
+	s = runningDaemon()
+	s.tasks = s.tasks[:3]
+	s.tasks[2].Label = "sub"
+	v.update(s, nil)
+	if got := v.work(); !slices.Equal(got, []string{"team/task bot", "team/task bot/task sub"}) {
+		t.Errorf("the work is %q, want the daemon and the task below it", got)
+	}
+	s = runningDaemon()
+	s.tasks = s.tasks[:1]
+	s.tasks[0].State, s.tasks[0].of.State, s.tasks[0].of.Task = "waiting", "waiting", ""
+	v.update(s, nil)
+	if v.running() || len(v.work()) != 0 {
+		t.Errorf("a daemon that waits is work: running %v, work %q", v.running(), v.work())
 	}
 }

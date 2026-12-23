@@ -130,7 +130,7 @@ func pick(names []string) (seed, form grid) {
 	return pulsar, pulsar
 }
 
-// shape sets the work of the mark: the names of the running tasks. The same
+// shape sets the work of the mark: the names of the running tasks and daemons. The same
 // work changes nothing. The first work that the mark sees sets the form with
 // no bloom; each later change starts a bloom that settles to the new form.
 func (l *logo) shape(names []string) {
@@ -151,8 +151,8 @@ func (l *logo) shape(names []string) {
 	}
 }
 
-// work names each running task of the tree by the names of the realms and of
-// the tasks above it and by its label, with a count after the first of two
+// work names each running task and daemon of the tree by the names of the
+// realms and of the tasks and daemons above it and by its label, with a count after the first of two
 // that have one name. No id is in a name: the same work has the same names on
 // another day. A task that the filter or a fold hides still counts, and a
 // removed realm has none.
@@ -163,15 +163,15 @@ func (v *view) work() []string {
 	var above, out []string
 	count := map[string]int{}
 	for _, l := range v.all {
-		if l.kind != realmLine && l.kind != taskLine {
+		if l.kind != realmLine && l.kind != taskLine && l.kind != daemonLine {
 			continue
 		}
 		name := l.name
-		if l.kind == taskLine {
+		if l.kind != realmLine {
 			name = "task " + l.label
 		}
 		above = append(above[:min(l.depth, len(above))], name)
-		if l.kind == taskLine && l.state == "running" {
+		if l.works() {
 			at := strings.Join(above, "/")
 			if count[at]++; count[at] > 1 {
 				at = fmt.Sprintf("%s#%d", at, count[at])
