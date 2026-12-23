@@ -205,6 +205,9 @@ func TestASmallPaneThatHidesTheTracesActsOnNone(t *testing.T) {
 	sim = hostScreen(t, h, 140, 14)
 	wait(t, sim, "2 traces")
 	rune_(sim, 't')
+	// The count holds a trace that has no line yet, and the line of job-0
+	// comes above the driver's: a click before it can meet another line.
+	wait(t, sim, "job-0")
 	wait(t, sim, "driver-earlyanswer", "+12")
 	clickOn(t, sim, "driver-earlyanswer")
 	selected(t, sim, "driver-earlyanswer")
