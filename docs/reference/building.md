@@ -152,6 +152,8 @@ $(nix build --no-link --print-out-paths .#base-image) | podman load
 The base image has the same entry point, user and working directory as that of `images/base/Containerfile`, and its tools come from nixpkgs.
 Its programs are in `/bin` alone, which is the whole `PATH`, and its `sh` is bash: a script that names `/usr/bin/python3` or `/usr/local/bin/sealab` does not run there.
 The image `claude` stands on the same tools, with the scripts and the entry point of the stage `claude` of `images/agent/Containerfile`, the variables that Claude Code reads, and the same build of Claude Code.
+The version of Claude Code and its two sums stand in `images/agent/Containerfile` alone, in the lines `ARG CLAUDE_VERSION`, `ARG CLAUDE_SHA256_AMD64` and `ARG CLAUDE_SHA256_ARM64`.
+`nix/packages.nix` reads them from there, so a change of those lines changes both images.
 The image of the service holds the certificate authorities of nixpkgs at the revision of `flake.lock`, and not those of the host.
 `nix/packages.nix` holds the packages, and the function behind `lib.shellImage` of the flake, which makes the image of the agent with the tools of one shell.
 `nix/home-manager.nix` is the module `services.sealab` (see `docs/reference/install.md`, "Install with Nix and home-manager").

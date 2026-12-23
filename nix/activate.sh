@@ -8,9 +8,9 @@
 # volume, a word and a service that is there stays as it is. A function
 # compares the source of a word of the root or of a realm directly below it,
 # of a volume of a directory and of a service from below, and says when it
-# differs; it compares nothing else. A realm
-# that is there and that this module did not make ends the switch. An image
-# of a stated name is replaced by the stated build.
+# differs; it compares nothing else. A realm that is there and that this
+# module did not make ends the switch. An image of a stated name is replaced
+# by the stated build.
 #
 # A bind, a daemon and a service can each need another of them first: a
 # service leads to a daemon, a realm takes a service that the realm above has

@@ -158,23 +158,36 @@ let
       };
     };
 
-  # Claude Code, the build that `images/agent/Containerfile` names.
+  # Claude Code, the build that `images/agent/Containerfile` names. The
+  # version and the two sums are read from the lines `ARG NAME=VALUE` of that
+  # file, so the two images hold one build and the file is the one place to
+  # change it.
+  containerfile = lib.splitString "\n" (builtins.readFile ../images/agent/Containerfile);
+  containerArg =
+    name:
+    let
+      line = lib.findFirst (lib.hasPrefix "ARG ${name}=") null containerfile;
+    in
+    if line == null then
+      throw "images/agent/Containerfile has no line `ARG ${name}=`"
+    else
+      lib.removePrefix "ARG ${name}=" line;
   claudeRelease =
     {
       x86_64-linux = {
         platform = "linux-x64";
-        sha256 = "90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5";
+        sha256 = containerArg "CLAUDE_SHA256_AMD64";
         loader = "lib64/ld-linux-x86-64.so.2";
       };
       aarch64-linux = {
         platform = "linux-arm64";
-        sha256 = "55193c39ec51dd1c4629b69717761f1ce4ff2fa1f119f8d9d99e5a23c27546ef";
+        sha256 = containerArg "CLAUDE_SHA256_ARM64";
         loader = "lib/ld-linux-aarch64.so.1";
       };
     }
     .${pkgs.stdenv.hostPlatform.system};
   claude = pkgs.fetchurl {
-    url = "https://downloads.claude.ai/claude-code-releases/2.1.354/${claudeRelease.platform}/claude";
+    url = "https://downloads.claude.ai/claude-code-releases/${containerArg "CLAUDE_VERSION"}/${claudeRelease.platform}/claude";
     inherit (claudeRelease) sha256;
   };
   agentScripts = pkgs.runCommand "sealab-agent-scripts" { } ''
