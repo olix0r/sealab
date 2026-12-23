@@ -500,12 +500,21 @@ func TestApplyLeavesDaemonsAsTheyAreAndNamesThem(t *testing.T) {
 		break
 	}
 
+	// A daemon that is not stopped and that differs is one that --replace
+	// replaces.
+	code, _, errb := w.apply(text("b"))
+	if code != 3 || !strings.Contains(errb, "sealab: daemon r/d: differs from the text, and apply without --replace does not change a daemon; \"sealab realm apply --replace\" replaces it\n") {
+		t.Errorf("a daemon that runs and differs: exit %d, stderr:\n%s", code, errb)
+	}
+	w.writes()
+
 	if code, _, errb := h.in(id, "daemon", "stop", "d", "--realm", "r"); code != 0 {
 		t.Fatal(errb)
 	}
 	w.wantApply(t, "a stopped daemon", text("a"), 0, "", "sealab: daemon r/d: is stopped; apply neither starts nor replaces it\n")
-	w.wantApply(t, "a daemon that differs", text("b"), 3, "args r/d: differs: text [\"b\"], realm [\"a\"]\n",
-		"sealab: daemon r/d: differs from the text, and apply does not change a daemon; remove it first: sealab daemon remove d --realm r\n")
+	w.wantApply(t, "a stopped daemon that differs", text("b"), 3, "args r/d: differs: text [\"b\"], realm [\"a\"]\n",
+		"sealab: daemon r/d: differs from the text, and apply does not change a daemon\n"+
+			"sealab: daemon r/d: is stopped; apply neither starts nor replaces it\n")
 	if got := w.writes(); len(got) != 0 {
 		t.Errorf("apply wrote: %v", got)
 	}

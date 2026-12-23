@@ -499,10 +499,16 @@ func (a *applier) reportDaemons(text, live *realmText, daemons map[string]map[st
 				continue
 			}
 			d := difference{Kind: "daemon", Realm: realm, Daemon: name}
+			now := daemons[realm][name]
 			if !a.replace && len(daemonDifferences(text.Realms[realm].Daemons[name], l)) > 0 {
-				a.report(d, "differs from the text, and apply does not change a daemon; remove it first: sealab daemon remove %s --realm %s", name, realm)
+				// --replace leaves a stopped daemon as it is.
+				if now.State == "stopped" {
+					a.report(d, "differs from the text, and apply does not change a daemon")
+				} else {
+					a.report(d, "differs from the text, and apply without --replace does not change a daemon; \"sealab realm apply --replace\" replaces it")
+				}
 			}
-			switch now := daemons[realm][name]; {
+			switch {
 			case now.State == "stopped":
 				a.report(d, "is stopped; apply neither starts nor replaces it")
 			case now.State == "waiting" && now.LastState == "failed":

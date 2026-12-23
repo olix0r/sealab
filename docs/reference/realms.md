@@ -445,7 +445,7 @@ After a refused change of a stated realm, apply makes no new daemon there.
 Without `--replace`, it also names each daemon that is not stopped and each task that runs in that realm; for `--replace`, see "Replacing daemons".
 A path that leads nowhere yet refuses its own `Bind` alone; apply that text again after the text below makes the name.
 A call that gets no answer ends the apply with status 1, and the message names what was made before it.
-Without `--replace`, apply does not change a daemon: it says so for a stated daemon that differs, and the daemon must be removed first.
+Without `--replace`, apply does not change a daemon: it says so for a stated daemon that differs, and names `--replace` for one that is not stopped.
 It names a stated daemon that is stopped, and one that waits after a failed run; neither changes the exit status.
 No line of apply holds the value of a variable.
 
