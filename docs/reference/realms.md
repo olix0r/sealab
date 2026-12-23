@@ -3,12 +3,14 @@
 A realm is a closed set of resources for work.
 It combines services, images, networks, devices, volumes and limits.
 A maker lends services, images, networks, devices and volumes by name, and a realm below gets only what the realm above holds, or, for a volume, owns.
+The *maker* of a realm is the host, or each task of the realm above that holds `sealab.realm` (see `docs/reference/tasks.md`, "Realms and tasks").
 A limit is shared: it binds all the tasks of a realm and all the realms below it together.
 `docs/realm-contract.md`, the opening and "Lending by name", give the rules.
 
 ## A realm's services
 
 A realm reaches a service only through a name that it holds, which its maker bound, a daemon of the realm serves, or its maker or a task of the realm bound inward.
+A daemon is a standing order to run a task (see `docs/reference/tasks.md`, "A daemon"), and an inward name leads to a name of a realm below.
 The maker binds each service name of the new realm to a service name that the maker holds:
 
 ```
@@ -39,6 +41,7 @@ With `--exact` and no realm named, each name that such a command bound and that 
 On the host, each word of the root that the command does not give goes too.
 Without `--exact`, nothing takes a service name away (see "A change of a realm").
 `realm show` gives each service name, its protocol or `-` when it states none, and the maker's own service name that it leads to, as `SOURCE`, and marks a service name whose service does not answer.
+`realm show NAME` also prints `-` for the name of a server that did not answer.
 For a name that leads to no service of the host, `SOURCE` says `daemon NAME`, a path or `nothing serves it now`, and the protocol is the one that the server states.
 A path with no leading `/`, as `REALM/.../NAME`, starts at the realm that the command shows: it is an inward name of that realm.
 A path with a leading `/`, as `/REALM/.../NAME`, starts at the root: a realm above holds the name and lends it down.
@@ -276,7 +279,7 @@ The realm's record holds it, so a task that starts after a restore of the realm,
 `GET /` does not give it, as it gives none of the environment: a task that gives no `--workdir` starts in it.
 
 A path is absolute and clean, of at most 1024 bytes, and not below `/tmp`, `/var/tmp`, `/run` or `/dev`. It need not be in a volume.
-Below those four, a task's start finds only what the Runner puts there: a tmpfs of the task's own, the realm directory at `/run/sealab`, and, for a task that starts with `serve`, the directory `serve` of its parent's realm directory at `/run/sealab/serve`, which can hold the sockets of other tasks.
+Below those four, a task's start finds only what the Runner puts there: a tmpfs of the task's own, the task's own directory at `/run/sealab`, and, for a task that starts with `serve`, the directory `serve` of its parent's realm directory at `/run/sealab/serve`, which can hold the sockets of other tasks.
 `runner.ValidWorkdir` holds the rule: the Linker checks it at `New`, `Bind`, `Run` and `Spawn`, and the Runner at each start, as each checks the name of a volume with `runner.ValidNamePart`.
 
 A working directory that does not exist, podman treats in two ways:
@@ -305,6 +308,7 @@ bin/sealab realm bind work-a --exact --bind sealab.task --image base --cpus 12
 
 Each option sets what it names, and the rest stays.
 `--exact` makes the realm what `realm new` with the same options makes, with its defaults, and what the options do not name goes.
+An inward name stays while its path leads to a name that its last realm serves or holds inward, or while a realm directly below holds it.
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.
 A call that only adds service names, images, networks and devices that the realm does not hold is taken at any time, and a call that changes nothing is no error.
 So is a call that gives a word another source that leads to the same image, network or device of the host.

@@ -25,7 +25,7 @@ anthropic  anthropic.com/messages/v1  anthropic
 IMAGE   SOURCE
 claude  localhost/sealab-claude:dev
 
-$ sealab task run --realm reef claude -- 'What can you reach from here? Try https://example.com. Answer in two short lines.'
+$ sealab task run --realm reef claude -- 'What can you reach from here? Try https://example.com. Answer in two short lines.' 2>/dev/null
 I can't reach https://example.com. There's no network, and DNS fails to resolve the host.
 The realm `reef` holds only the `anthropic` service (messages API) and the `claude` image.
 
@@ -34,8 +34,10 @@ realm reef removed
 ```
 
 The agent talks to its model, and to nothing else.
-The service `anthropic` runs on the host and holds the API key, so the agent never sees it.
-The operator gave the host's root realm the word `claude` for the image, and `reef` takes it by that word.
+Without `2>/dev/null`, a terminal also shows each step of the agent.
+`--bind anthropic` lends the realm the service `anthropic`, which runs on the host and holds the API key, so the agent never sees it.
+The *root* is the realm of the host itself, and the *operator* is the person who runs sealab there.
+The operator gave the root a short name for the image, the *word* `claude`, and `reef` takes the image by that word.
 
 ## Realms inside realms
 
@@ -52,7 +54,7 @@ sealab adds names and boundaries, and leaves the rest where it is.
 
 - A realm is a slice, and a realm below it is a slice inside that slice.
 - A task is a transient unit below that slice, which runs a rootless podman container. Its standard error goes to the journal, and its standard output is kept as its result.
-- A service that you lend to realms is a unit that you write, start and stop yourself. sealab finds it by its socket.
+- A service of the host is a unit that you install, start and stop yourself. `sealab host unit` prints it, and sealab finds the service by its socket. A program in a realm can also serve a name.
 
 Two units of sealab's own do the work.
 The *Linker* decides who reaches what: it serves the socket of each task, and it has no network and cannot start a program itself.
@@ -63,7 +65,7 @@ The *Runner* starts and stops the tasks, and no task can reach it.
 - **It does not protect you from code on the host.** Everything that runs as your user is trusted. Untrusted code belongs in a task.
 - **It does not limit what a service does.** An agent with a service that can post to the internet can post to the internet.
 - **It does not divide a task.** Every process in a task can use the task's socket. To give a tool less, run it in a realm that holds less.
-- **It does not keep tasks over a reboot.** Realms and volumes come back, and tasks do not.
+- **It does not keep tasks over a reboot.** Realms and volumes come back, and tasks do not. A *daemon*, a standing order to run a task, starts a new task after a reboot.
 - **It does not run on more than one host.**
 
 sealab is young, and its interfaces change without notice.
@@ -71,7 +73,7 @@ sealab is young, and its interfaces change without notice.
 ## What is included
 
 - **Models:** services for Anthropic, OpenAI, Antigravity, TypeSafe's Jev, Thinking Machines' Tinker and a local llama.cpp. A provider's credential stays on the host.
-- **Agents:** one image for Claude Code, Codex and the Antigravity CLI, with a tag for each harness, and an image with Go, git and jj for work on code.
+- **Agents:** one image for Claude Code, Codex and the Antigravity CLI, with a tag for each of these *harnesses*, the programs that run a model as an agent, and an image with Go, git and jj for work on code.
 - **git:** a service through which a realm fetches, and pushes only the refs that you allow.
 - **Telemetry:** a service that takes OpenTelemetry from tasks, and `sealab top`, which shows what each realm and task uses.
 
@@ -111,7 +113,7 @@ Next, [run an agent with a model](docs/reference/install.md#an-agent-with-a-mode
 
 - [The reference](docs/README.md): how to install, run and extend sealab.
 - [The realm contract](docs/realm-contract.md): the exact rules, for a person who writes a service or a client.
-- [The demo](docs/reference/demo.md): a tour of the whole system.
+- [The demo](docs/reference/demo.md): a tour of services, realms, tasks and limits, with no key. It needs the images of [An agent with a model](docs/reference/install.md#an-agent-with-a-model).
 
 ## Authorship and license
 

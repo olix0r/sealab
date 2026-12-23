@@ -21,6 +21,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
   `TestNoGuideTextRepeatsTenWordsOfAHelp` checks the core and each topic against the help texts.
   The verbs of `realm`, `task`, `daemon` and `volume` call `sealab.realm`, `sealab.task` (the verbs of `task` and of `daemon`) and `sealab.volume`; the verbs of `service` know no service, and render what a realm's socket describes; the verbs of `view` find a task by `sealab.task`, a realm by `sealab.realm`, or a trace or a span by the read service, and start the view of `internal/top`, or with `--open` run `rex`.
 - `internal/linker`: serves a realm's socket and forwards a request only to a service that one of the realm's names reaches.
+- `internal/cron`: the cron expression of a daemon, which `internal/linker` reads.
   `daemon.go` holds the daemon: its six endpoints of `sealab.task` and the loop that starts the next task when the last has ended (see `docs/reference/tasks.md`, "A daemon").
 - `internal/host`: what sealab knows of the host's services: the rule of a service's name, the directory where the Linker finds each service by its socket, and the Quadlet unit that `sealab host unit` prints.
 - `internal/runner`: starts and lists tasks as transient user units, over D-Bus, and learns of their ends from systemd's signals.
@@ -42,8 +43,8 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
   It needs cgo, for SQLite.
 - `internal/telemetry/otlp`: the name of the protocol of OTLP over HTTP and its three signals, for a package that names them and holds no store, as the proxy does.
 - `internal/telemetry/readapi`: the name of the read service's protocol and the input and the answer of `Usage` and of `Trace`, for a reader that holds no store.
-- `internal/top`: the tree `sealab top`, and the views of a task, of a realm, of the host, of a trace, of a span, of an output and of the usage, which draw the spans of a trace, of a task or of a realm as one tree and share the detail of a span, and which open each other through one place, `nav.go`, in a pane of Rex or in place of themselves.
-- `internal/rex`: the calls of the program `rex` that open the view of a task, of a realm, of the host, of the usage, of a trace, of a span or of an output in a pane of Rex, give a pane the focus, and close a pane.
+- `internal/top`: the tree `sealab top`, and the views of a task, of a realm, of a service, of the host, of a trace, of a span, of an output and of the usage, which draw the spans of a trace, of a task or of a realm as one tree and share the detail of a span, and which open each other through one place, `nav.go`, in a pane of Rex or in place of themselves.
+- `internal/rex`: the calls of the program `rex` that open the view of a task, of a realm, of a service, of the host, of the usage, of a trace, of a span or of an output in a pane of Rex, give a pane the focus, and close a pane.
 - `internal/rex/rextest`: a stand-in for `rex` for tests, a program that records its arguments.
 - `service`: the HTTP handler, the error type and the caller's scope that every service shares, and the reading of a key file with the checks of its modes.
   `service.FactsOf(ctx).Add(key, value)` states a fact of a call, which `Handler` sends in the trailer `Sealab-Facts`.

@@ -9,18 +9,17 @@ A task is a program that runs in a realm, in a container with a read-only root, 
 The root of a task with a device is not read-only (see `docs/reference/realms.md`, "A realm's devices").
 
 ```
-bin/sealab realm bind --image podman=quay.io/podman/stable:latest
 bin/sealab realm new team-work --bind anthropic=main.anthropic --bind sealab.task --memory 4G \
-    --image claude --image podman
+    --image claude --image base
 bin/sealab task run --realm team-work claude -- 'the task'
-bin/sealab task run --detach --realm team-work --label probe podman -- \
+bin/sealab task run --detach --realm team-work --label probe base -- \
   sh -c 'curl -s --unix-socket /run/sealab/sealab.sock http://sealab/'
 bin/sealab task wait --realm team-work probe
 bin/sealab realm remove team-work
 ```
 
 `bin/sealab` is the binary that `docs/reference/install.md`, "Install", builds, and `main.anthropic` is the inference service that `docs/reference/services.md`, "The host's services", adds.
-The first command gives the root the word `podman`, and "The words of the images" of `install.md` gives it `claude` and `base`.
+"The words of the images" of `install.md` gives the root the words `claude` and `base`.
 The examples of "A task's end" use the realm `daftpunk` of `docs/reference/realms.md`, "A realm's services".
 
 Every task runs in a realm that is named.
@@ -78,7 +77,7 @@ Every other realm and task gets `not_found`, the same answer as for one that doe
   A realm stays until its maker removes it, or until the realm that it is below goes.
   `sealab realm remove NAME` stops every task that runs in it and in every realm below it, waits for them, removes the realms with every ended task, and with `--json` gives how many of each.
   When not every stop has landed, it prints `realm NAME removing`: the removal goes on, and the names are free already.
-- **The services that a realm lacks.** Inside a realm, every verb of `task` needs `sealab.task`, every verb of `volume` needs `sealab.volume`, and `realm new`, `list`, `show NAME`, `bind`, `remove` and `apply` need `sealab.realm`.
+- **The services that a realm lacks.** Inside a realm, every verb of `task` and of `daemon` needs `sealab.task`, every verb of `volume` needs `sealab.volume`, and `realm new`, `list`, `show NAME`, `bind`, `remove` and `apply` need `sealab.realm`.
   `realm apply FILE` needs `sealab.task` too to make or replace a daemon, and `sealab.volume` to make a volume.
   When a command needs a system service that the caller's own realm lacks, the CLI reports the missing service.
   A task that holds `sealab.realm` adds to its own realm, and takes from it, only an inward name, with `realm bind` and no realm named (see `docs/realm-contract.md`, "A change of a realm").
@@ -109,8 +108,8 @@ In text, `task show` prints `by itself` for `self`.
 It is decided once, and every later answer gives the same, until the Runner loses the task: then the task is `stopped`, for the reason `lost` (see "A reboot").
 
 ```
-bin/sealab realm bind daftpunk --image podman --image base
-id=$(bin/sealab task run --detach --realm daftpunk podman -- sh -c 'echo out; exit 3')
+bin/sealab realm bind daftpunk --image base
+id=$(bin/sealab task run --detach --realm daftpunk base -- sh -c 'echo out; exit 3')
 bin/sealab task wait --for 10m "$id"
 bin/sealab task output "$id"
 bin/sealab task remove "$id"
@@ -265,7 +264,8 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   `daemon remove` keeps a name that a realm directly below the daemon's realm holds, as a name that nothing serves, and a call of it answers `unavailable`; any other name goes with the daemon.
   A `daemon new` of the same name then serves it again.
 - The state of a daemon is `running`, `waiting` with the time of its next start, or `stopped`.
-  A daemon with `--cron` gives its expression in `cron` of the JSON, and `daemon show`, `daemon list` and `sealab top` show it; `next_at` is its next matching time.
+  A daemon with `--cron` gives its expression in `cron` of the JSON, and `daemon show`, `daemon list` and `sealab top` show it.
+  While the daemon waits, `next_at` is its next matching time, or the time of the next try after a start that failed.
   `daemon show` and `daemon list` give beside it the number of starts and how the last run ended.
   `daemon show` and `daemon list` give in `image` the full name that the next start uses: the one that the word leads to in the images of the realm now, so a `realm bind` that gives the word another image changes it.
   `image` is empty when the realm no longer holds the word, and a start then fails.

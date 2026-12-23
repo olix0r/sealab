@@ -498,6 +498,7 @@ The unit's example of the secret's directory is that of `antigravity`: change th
 To install them:
 
 ```
+mkdir -p ~/.config/systemd/user
 cp units/sealab-agy-login.container ~/.config/containers/systemd/
 cp units/sealab-agy-login.timer ~/.config/systemd/user/
 systemctl --user daemon-reload
@@ -590,7 +591,7 @@ The proxy has no kind for `jev`, so a task calls the endpoint through the Linker
 `sealab-svc-tinker` is an inference service for Tinker, the training API of Thinking Machines, which the Python SDK `tinker` calls.
 A task trains and samples with the SDK and holds neither the key of the provider nor a JWT of the provider.
 It shares the program of `internal/inference`, and this section says only what differs.
-The tests run against a stand-in of the provider, built from the SDK `tinker` 0.43.0, which no task holds and no one ran against the service.
+The tests run against a stand-in of the provider, built from the SDK `tinker` 0.43.0.
 
 - The command is `sealab-svc-tinker --name SERVICE [--socket PATH] --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
   It has no `--kind`: the key, which starts with `tml-`, is the one kind of credential.
@@ -650,7 +651,6 @@ A task reaches the service through the kind `tinker` of the proxy (see `docs/ref
 - The task sets `TINKER_API_KEY=tml-sealab-placeholder`, a key of the form that the SDK needs, which the service removes, and `TINKER_TELEMETRY=0`, because the SDK's own telemetry goes to the provider.
 - A program runs under the proxy with no harness: `sealab-proxy --require tinker -- python train.py`, in a realm that binds the service under the name `tinker`, or under the name that `SEALAB_PROXY_TINKER_SERVICE` gives.
 - The tests of the kind run against stand-ins of the realm socket, of the service and of the provider, with the calls that the SDK is known to make.
-  Nobody has seen the real SDK through the proxy.
 
 The form of the service's own errors is `{"detail":"..."}`: the provider's documents give no form of its own, so this one is a guess.
 The statuses are those of the table of failures at the start of this chapter.

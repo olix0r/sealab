@@ -120,8 +120,13 @@ This way has run with a token, and not with an API key.
 
 The path in the example is an example: the operator picks it.
 
+Run the first command alone: it waits for the key.
+
 ```
 sh demo/place-key.sh $HOME/.config/sealab/secrets/main.anthropic/key
+```
+
+```
 KEY_FILE=$HOME/.config/sealab/secrets/main.anthropic/key sh demo/demo.sh
 ```
 

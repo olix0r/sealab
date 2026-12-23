@@ -194,7 +194,7 @@ A realm needs no name for this: each call of a task passes the Linker.
   A server states them only when the realm of the daemon that serves the call holds `sealab.telemetry.facts`: else the Linker does not read its trailer, and the span has no fact and no `sealab.facts_dropped` (`docs/realm-contract.md`, "A call into a served name").
   The operator lends the name with `sealab realm bind REALM --bind sealab.telemetry.facts`, first to each realm above and then to the realm of the daemon.
   A list that breaks a rule is dropped whole, and the span has `sealab.facts_dropped`, true.
-  `docs/notes/observability.md`, "What the Linker carries", gives the form.
+  `docs/realm-contract.md`, "What a service does", gives the form.
   It has the status of an error when the answer is 500 or above, or when the call was cut.
 - The Linker states a part of the span, and the caller of the call chooses the rest.
   The Linker's are the path, the service in the name, the start, the duration, the span id, and the status of an error.
@@ -467,6 +467,7 @@ A read that fails at the store has one line, `usage`, `trace` or `follow`, with 
 `sealab top` fills the terminal with a view of the socket, until `q` or Ctrl-C.
 The view is the tree of realms and tasks, with the id, the name, the state, the image, the network, the devices, the processor, the processor time, the memory, the model calls, the tokens and the model of each line, read each 2 seconds.
 ID is the first column, of 8 cells for the id that the Linker makes: the id of a line of a realm, of a task or of a daemon, and empty for `/` and `removed`.
+`removed` is one line that sums the calls of the paths that the lists no longer hold and that have no listed realm above them.
 The column widens for a longer id, and shows it whole.
 NAME holds the indentation of the tree and the name alone: the name of a realm and `/`, the label of a task, or `&` and the name of a daemon.
 A task with no label has an empty NAME.
@@ -481,7 +482,7 @@ On the line of a realm IMAGE is blank, NET is `⇄` when the realm holds a netwo
 The three are blank for `/`, which is the root and sums the tree, and on the line of the task that the view runs in, whose network, devices and image the view does not know.
 A daemon whose task runs has one line: the line shows the processor, the time, the memory, the calls, the tokens and the model of that task, and the tasks that the task ran stand below it, one step in.
 The task of that line has no line of its own, and a fold of the line counts the calls of the task and of the tasks below it.
-`i` says in the line of status the state of the selected line in full, and for a daemon the time of the next start, the schedule, the last state and exit status, and the id of its running task.
+`i` says in the line of status the state of the selected line in full, and for a daemon the time of the next start, the schedule, the names that it serves, the last state and exit status, and the id of its running task.
 It also names the network and the devices of a task or a daemon, and the networks and the devices of a realm.
 MODEL names the model of a line's calls, as the service of the call names it, or counts the models when there are more than one.
 A realm's line shows the realm as a whole: the figures of its slice include every task and realm below it.
@@ -585,9 +586,11 @@ With no read service, the tree has no calls, and a view has no spans.
 A span holds what its sender wrote, so the view bounds each text and keeps it on its line.
 Each control character, the newline too, and each character of Unicode's class Cf becomes `?` on one line: that holds the characters that change the direction and those of no width, ZWJ and ZWNJ too, so an emoji of several characters shows a `?`.
 Each `[` is followed by U+034F, which has no width, so the screen's library reads no style tag in the text; text copied from the screen holds it.
-`docs/notes/top-view.md` gives the bounds, and the rest of what the view shows.
+In a tree of spans, the name of a span has at most 32 cells, the label of a task 24, the name of a realm 40 and a command 120, and a text has at most 8 bytes for each of its cells.
+The detail of a span has at most 4 KiB of each text, 64 items of each list and 32 KiB in all, with a mark where it cuts.
 
-**The mark.**
+### The mark
+
 The mark of `brand/` stands in the bottom right corner of the box of the tree, drawn in braille.
 The right border of the box is its tether: it runs from the mark up, round the corner, and back along the top border to the title, and never covers the title.
 The first of three drawings that fits shows: the mark of 12 characters by 6, with a life; the mark of 8 by 4, with none; and the tether alone.
@@ -755,7 +758,7 @@ NAME is a name that the realm holds, a service of the host, or a name that the r
 REALM is a name or an id, as `sealab realm show` takes it.
 A realm that does not exist is refused as `sealab realm show` refuses it, and a name that the realm or the host does not hold fails with `not_found`.
 Enter on the line of a service in the upper part of the view of a realm opens the same view.
-With no `--realm`, on the host's socket, the view is the view at the path `/`: the calls into the host's service NAME, or into the name NAME that the root binds, from every realm, and from the host's socket once the Linker makes a span of those calls (see "The Linker's spans").
+With no `--realm`, on the host's socket, the view is the view at the path `/`: the calls into the host's service NAME, or into the name NAME that the root binds, from every realm, and from the host's socket (see "The Linker's spans" for the calls that make no span).
 At a task's socket it needs `--realm`, and without it is a misuse.
 The upper part has the name, the protocol, the realm and the source, and the endpoints of the description.
 The source of a name that a daemon serves is `daemon NAME`, of an inward name `REALM/.../NAME2`, and of a name from a realm above or from the root `/REALM/.../NAME2`; a name that leads to a service of the host has that service for its source.

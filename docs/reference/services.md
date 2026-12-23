@@ -165,8 +165,13 @@ Nothing checks that the program speaks the protocol that it states.
 The inference service `main.anthropic`, with its key in the directory `~/.config/sealab/secrets/main.anthropic`, which is an example: the operator picks the path.
 The commands run in the root of a checkout that has built `bin/sealab` (see `docs/reference/install.md`, "Install"):
 
+Run this command alone: it waits for the key. Paste the key, then press Enter.
+
 ```
-sh demo/place-key.sh ~/.config/sealab/secrets/main.anthropic/key     # paste the key, then Enter
+sh demo/place-key.sh ~/.config/sealab/secrets/main.anthropic/key
+```
+
+```
 bin/sealab host unit main.anthropic --image localhost/sealab-svc-anthropic:dev \
   --secret ~/.config/sealab/secrets/main.anthropic --network \
   > ~/.config/containers/systemd/sealab-svc-main.anthropic.container
@@ -176,7 +181,7 @@ bin/sealab service list
 systemctl --user stop sealab-svc-main.anthropic.service
 ```
 
-The first line places the key, in a directory of mode 0700 and a file of mode 0600 (see `docs/reference/demo.md`, "To place a key").
+The first command places the key, in a directory of mode 0700 and a file of mode 0600 (see `docs/reference/demo.md`, "To place a key").
 The second prints the unit into the user's Quadlet directory, and the next two make systemd read it and start it.
 `sealab service list` then shows `main.anthropic` with its protocol, `anthropic.com/messages/v1`, and its endpoint `Messages`: the Linker found its socket, `$XDG_RUNTIME_DIR/sealab/services/main.anthropic/service.sock`.
 After the stop, the listing marks `main.anthropic` as a service that does not answer, and a later `start` brings it back.
@@ -195,7 +200,8 @@ A realm that holds the name keeps it, and a call answers `unavailable`.
 
 A service can live in a repository of its own.
 A Go program outside this repository writes a service with the package `tangled.org/olix0r.net/sealab/service`.
-`go get tangled.org/olix0r.net/sealab@latest` adds the module, which needs Go 1.27.
+`go get tangled.org/olix0r.net/sealab/service@latest` adds the package and what it needs.
+The module needs Go 1.27.
 The least program that serves a name is `Example` in `service/example_test.go`, and `service/servicetest` checks a service in the program's tests.
 The names of the two packages can change until the module has a first version.
 

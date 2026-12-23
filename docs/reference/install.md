@@ -40,11 +40,14 @@ bin/sealab realm remove first
 The first command gives the root the word `base` for the image, and a realm directly below the root takes an image by a word of the root (see `docs/reference/realms.md`, "The words of the root").
 The directory of the host's services is empty, so the root holds the services `sealab.realm`, `sealab.task`, `sealab.volume` and `sealab.telemetry.facts` alone.
 
+This document writes `bin/sealab`, and others write `sealab`: for that form, link the binary into a directory of your `PATH`, as `ln -s "$PWD/bin/sealab" ~/.local/bin/sealab` does.
+
 ### An agent with a model
 
-An agent needs an inference service on the host and an image that holds its harness.
+An agent needs an inference service on the host and an image that holds its harness, the program that runs a model as an agent, such as Claude Code.
 These commands stand on the core's, and the build of the agent image fetches the harnesses from the network.
-The build needs the sha256 of the Codex package, whichever harness you run (see "The images"):
+The build needs the sha256 of the Codex package, whichever harness you run.
+It is in the asset list of the release `rust-v0.172.0` of `openai/codex` on GitHub, for the asset `codex-package-x86_64-unknown-linux-musl.tar.zst`: put it in place of `SHA256` below (see "The images" for arm64).
 
 ```
 CGO_ENABLED=0 go build -o bin/sealab-svc-anthropic ./cmd/sealab-svc-anthropic
@@ -52,8 +55,15 @@ cp /etc/ssl/certs/ca-certificates.crt bin/
 podman build -t localhost/sealab-svc-anthropic:dev -f images/svc-anthropic/Containerfile bin
 podman build --target claude -t localhost/sealab-claude:dev \
   --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
+```
 
-sh demo/place-key.sh ~/.config/sealab/secrets/anthropic/key     # paste the key, then Enter
+Run the next command alone: it waits for the key. Paste the key, then press Enter.
+
+```
+sh demo/place-key.sh ~/.config/sealab/secrets/anthropic/key
+```
+
+```
 bin/sealab host unit anthropic --image localhost/sealab-svc-anthropic:dev \
   --secret ~/.config/sealab/secrets/anthropic --network \
   > ~/.config/containers/systemd/sealab-svc-anthropic.container
@@ -71,6 +81,7 @@ Add `2>/dev/null` to see the answer alone.
 The key is an API key of Anthropic or a token of `claude setup-token` (see `docs/reference/inference.md`, "The key file").
 The key's directory has the mode 0700 and its file 0600, as `demo/place-key.sh` makes them.
 The name of the service is your choice: this document says `anthropic`, and other documents say `main.anthropic`.
+On this host, write `--bind anthropic` where another document writes `--bind anthropic=main.anthropic`.
 The name of the secret's directory need not be the name of the service.
 `docs/reference/services.md`, "A service of the host, from start to end" says what each command does, and how to remove the service.
 
@@ -298,6 +309,7 @@ The first command prints a table of the root's services, each with its protocol 
 When the host has made no realm, `sealab realm list` prints only the header `REALM  ID  HOLDS  RUNNING  ENDED`.
 `bin/sealab service describe sealab.task` lists the endpoints of one service, each with the first sentence of its description, and `bin/sealab service describe sealab.task/Spawn` shows how to call one endpoint: its input, its output and examples.
 
+In these examples, `daftpunk` stands for a realm that you made, and `example.Service` below for a service with an endpoint that has no schemas.
 `service call` takes its input as `KEY=VALUE` pairs or as a whole JSON body:
 
 ```
@@ -372,8 +384,8 @@ A removal is recorded before it acts: one that cannot be recorded answers `inter
 When the stops do not land in time, the removal goes on, and a later Linker finishes one that an earlier one left.
 
 ```
-systemctl --user stop sealab-svc-main.anthropic.service
-rm ~/.config/containers/systemd/sealab-svc-main.anthropic.container
+systemctl --user stop sealab-svc-anthropic.service
+rm ~/.config/containers/systemd/sealab-svc-anthropic.container
 systemctl --user stop sealab-linker sealab-runner
 rm ~/.config/containers/systemd/sealab-runner.container ~/.config/containers/systemd/sealab-linker.container
 systemctl --user daemon-reload
@@ -383,7 +395,8 @@ rm -rf $XDG_RUNTIME_DIR/sealab ${XDG_STATE_HOME:-$HOME/.local/state}/sealab/outp
 The first two lines stop and remove one service of the host; do the same for each, with its own name.
 The units are the operator's, so sealab removes none of them, and none of the operator's volumes.
 A volume that a realm owns goes with `sealab realm remove` of its realm; after the uninstall, `podman volume ls --filter label=sealab.realm` lists the ones that are left, which `podman volume rm` removes.
-The secrets stay, for a later install: remove them by hand.
+The secrets stay, and so do the images and the state of each service with `--state`, in `${XDG_STATE_HOME:-$HOME/.local/state}/sealab/services/NAME`.
+Remove by hand what no later install needs.
 
 A task that is still live is a unit named for its realm path, such as `sealab-realm-<id>-<id>.service`, in the slice `sealab-realm-<id>-<id>.slice`, and its container is `sealab-task-<id>`.
 A realm is a slice alone, and `sealab realm remove` of its name stops it with every task in it.

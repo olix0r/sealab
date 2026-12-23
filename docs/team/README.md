@@ -25,9 +25,11 @@ A line "Its start is BRANCH." makes the worker repair the work of that branch.
 A driver runs in a realm that holds:
 
 - the services `git`, `anthropic`, `sealab.realm` and `sealab.task`;
-- the images `claude`, `work` and `base`, where `claude` is the tag of the agent image that starts Claude Code (`docs/reference/agents.md`, "The agent image");
+- the images `claude`, `work` and `base`, where `claude` leads to `localhost/sealab-work-claude:dev`, the agent image on the base for the work, with jj, git and Go (`docs/reference/install.md`, "The images");
 - the volumes `src`, for the repository, the workspaces and the Go cache, and `trace`, which is the realm's own directory of the records, and the variable `GOCACHE=/vol/src/gocache`;
 - the volume `gomod`, read-only, which holds the Go modules that the operator filled, and the four variables that lead `go` to it (`docs/reference/agents.md`, "Go modules for a realm").
+
+`localhost/sealab-claude:dev` holds neither jj nor git, and a team cannot work with it: `sealab realm show` of the realm above says where its word `claude` leads.
 
 One realm serves one team at a time, because the driver names the two realms below it `work` and `review`.
 It serves one team after another: see "The next team".
@@ -90,7 +92,7 @@ Watch the team, and read the driver's report when it has ended:
     sealab task list --follow --realm sealab/TRACK
     sealab task output driver --realm sealab/TRACK
 
-The report begins with PASS or with OPEN FINDINGS.
+The report begins with PASS, OPEN FINDINGS or NO BRANCH.
 The branch is a proposal: the owner fetches it, runs the tests on the host, reads it, and merges it.
 
 ## The next team
@@ -108,7 +110,12 @@ They are in the way only when the same change starts again.
 `jj st` in a workspace takes its files into a commit, and then the workspace can go:
 
     sealab task run --realm sealab/TRACK work -- sh -c \
-      'cd /vol/src/ws/NAME && jj st && cd /vol/src/sealab && jj workspace forget NAME && rm -r /vol/src/ws/NAME'
+      'for w in NAME NAME-review; do
+         (cd /vol/src/ws/$w && jj st) && (cd /vol/src/sealab && jj workspace forget $w) && rm -r /vol/src/ws/$w
+       done'
+
+A team that ended before its review has no workspace `NAME-review`, and the command then says so and ends with a status other than 0.
+The bookmark of the change stays, and the next driver moves it.
 
 ## The end
 

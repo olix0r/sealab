@@ -28,7 +28,7 @@ $ sealab service list
 SERVICE                 PROTOCOL                     ENDPOINTS
 main.anthropic          anthropic.com/messages/v1    Messages
 sealab.realm            sealab.olix0r.net/realm/v1   New, List, Show, Bind, Remove
-sealab.task             sealab.olix0r.net/task/v1    Run, Spawn, List, Show, Wait, Output, Stop, Remove
+sealab.task             sealab.olix0r.net/task/v1    Run, Spawn, List, Show, Wait, Output, Stop, Remove, NewDaemon, ListDaemons, ShowDaemon, StopDaemon, StartDaemon, RemoveDaemon
 sealab.telemetry.facts  -                            -
 sealab.volume           sealab.olix0r.net/volume/v1  New, List, Show, Remove
 
@@ -126,13 +126,14 @@ No guide text repeats ten words of a help.
   For other copy errors, the command writes a JSON error after the task bytes on standard output when it can still write there.
 - Where a command makes several calls, `--json` prints one object of its own:
   - In a task, `realm show` with neither `NAME` nor `--realm` prints an object in the form of the answer of `sealab.realm/Show`, built from `GET /` of the task's socket, which needs none of the system's services.
-    On the host, it needs `NAME`.
+    It has no `source` of an inward name, which `sealab service call sealab.realm/Show` gives, and it adds `server` to a name that a task serves.
+    On the host, it prints the answer of `sealab.realm/Show` about the root.
   - `realm apply FILE --json` prints `{"changes":[...],"differences":[...]}`, `realm apply --check --json` prints `{"differences":[...]}`, and `realm apply --print` prints its text with or without `--json`.
   - `realm list --realm NAME` keeps the realm of that name and the realms below it, and `realm list --realm ID` keeps the realm of that id alone.
   - `service list --realm NAME` prints `{"services":[...]}`, each entry as `GET /` of that realm would give it, under the realm's own name.
   - `task run --detach --json` prints the answer of `Spawn` as it came, byte for byte.
   - `host unit --json` prints `{"name":...,"file":...,"unit":...}`, where `file` is the name of the unit's file.
-  - `view trace`, `view task` and `view realm` without `--open` print `{"spans":[...]}`, `view service` prints `{"service":NAME,"calls":[...]}`, and `view span` prints `{"span":{...}}` (see `docs/reference/telemetry.md`, "The rows as JSON").
+  - `view trace`, `view task` and `view realm` without `--open` print `{"spans":[...]}`, `view service` prints `{"service":NAME,"calls":[...]}`, `view span` prints `{"span":{...}}`, and `view usage` prints `{"usage":{...}}` (see `docs/reference/telemetry.md`, "The rows as JSON").
 
 The command line finds its socket in `$SEALAB_SOCKET`, then at `/run/sealab/sealab.sock` when that exists, which is a task's own, and then at `$XDG_RUNTIME_DIR/sealab/linker/linker.sock`, which is the host's.
 The verbs of `realm` but `apply`, and of `task`, `daemon` and `volume`, are a plain mapping of the system's services: `sealab realm new` calls `sealab.realm/New`, `sealab task run` calls `sealab.task/Run`, `sealab task run --detach` calls `sealab.task/Spawn`, `sealab daemon new` calls `sealab.task/NewDaemon`, and `sealab volume new` calls `sealab.volume/New` (see `docs/realm-contract.md`, "The system's services").

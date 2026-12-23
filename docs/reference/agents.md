@@ -83,7 +83,7 @@ bin/sealab task run --realm try claude -- 'List what this realm holds.'
 `images/base/sealab.py` is one file that imports the standard library alone.
 The base image holds it where Debian's `python3` finds it, so `import sealab` works in a task.
 `sealab.call(NAME, ENDPOINT, BODY)` sends `POST /NAME/ENDPOINT` with `json.dumps(BODY)` as the body, and gives the decoded answer of a status 200.
-`sealab.names()` sends `GET /` and gives the whole object: `about`, `realm`, `services`, `images` and `volumes`.
+`sealab.names()` sends `GET /` and gives the whole object: `about`, `realm`, `services`, `images`, `networks`, `devices` and `volumes`.
 Each call opens one connection, reads the whole answer and closes it.
 The module takes the socket from a nonempty `SEALAB_SOCKET`, which it reads at each call, and else `/run/sealab/sealab.sock`, which it does not check.
 It does not take the host's socket below `XDG_RUNTIME_DIR`, as the command line does.
@@ -247,7 +247,7 @@ A task with a network gets no such mount, so a program of it that checks a certi
 `TestTheBinaryIsAboveThePackagesAndToolsOfEachTaskImage` holds the binary's place.
 A host built the image and its three tags for amd64, and the four have the same layers.
 Claude Code ran a task in a realm with a real model, by the tag `claude` and by `agent -- claude`.
-Codex started by the tag `codex` and by `agent -- codex` and reached its service, whose login was stale, so nobody has seen an answer of a model to Codex in this image.
+On a host, a task of each harness ran a whole turn with two tool calls against its provider in this image, and ended with status 0.
 `agy` ran offline, and then as a task against the real provider (see "The Antigravity CLI").
 Nobody has built the image for arm64.
 
@@ -447,7 +447,7 @@ What an operator must know:
   Nobody has built the agent image, with this stage of Codex, for arm64.
 
 The commands for a build and for one try follow.
-Build the agent image as "The agent image" shows.
+Build the agent image as `docs/reference/install.md`, "The images", shows.
 For this manual try, run a server on `127.0.0.1:11811` that answers `POST /v1/responses` with a stream of events that Codex reads.
 The container shares the loopback of the host, and its root is read-only as a task's is:
 
@@ -481,7 +481,7 @@ The program writes these files in the home:
   The service holds the credential, and `agy` only needs a login that has not ended.
   `agy` 1.5.32, seen offline, writes a login of today at these names, reads a unified login only with the session file beside it, and sends `X-Aicode-Account-Track: consumer` only for a login with `"unified":true`.
   So a task sends what `agy` sends with a login of today.
-  Real tasks ran with it (see "The Antigravity CLI").
+  Real tasks ran with it (see `docs/reference/inference.md`, "Tasks of a real run").
 - The agent `sealab`, `.gemini/config/agents/sealab.md`.
   It gives the model five tools, `read_file`, `edit_file`, `write_file`, `run_command` and `manage_task`, and no web search.
   Its text is the system prompt of `sealab-claude`, word for word, in the place of the prompt of `agy`.
@@ -523,9 +523,10 @@ No real task of `agy` has run with this rule.
 The realm needs the name `antigravity`, bound to a service of the protocol `google.com/antigravity/v1`, whose login a person makes with `sealab-agy-login` (see `docs/reference/inference.md`, "The Antigravity service").
 `TestTheProgramStartsAgyWithTheFlagsOfAHeadlessRun` and its neighbors in `agy_test.go` run the program with a stand-in `agy` and no image.
 No test runs the real `agy` in this image.
-On a host, with no network, made-up tokens and a stand-in of the provider, `agy` 1.5.32 ran whole turns with a tool call in this image, by `sealab-agent`, the proxy and the service.
+On a host, with no network, made-up tokens and a stand-in of the provider, `agy` 1.5.32 ran whole turns with a tool call in an earlier image, by `sealab-agent`, the proxy and the service.
 The model got the five tools and no other, and the task arrived as it was given, also `--model=foo` and `/help me`.
-On a host, five tasks ran `agy` 1.5.32 in this image against the real provider, by `agent -- agy`, and each ended with status 0 and a right answer (see `docs/reference/inference.md`, "Tasks of a real run").
+On a host, five tasks ran `agy` 1.5.32 in an earlier image against the real provider, by `agent -- agy`, and each ended with status 0 and a right answer (see `docs/reference/inference.md`, "Tasks of a real run").
+`agy` 1.6.1 ran a whole turn with two tool calls against the real provider in the image of today.
 Nobody has seen which models a plan offers, the header `X-Aicode-Account-Track` at the real provider, or a build for arm64.
 
 ## The image for the work
@@ -824,7 +825,7 @@ The topic `view` tells an agent on the host how to open a view for a person in R
 Its last point tells the agent to read the rows with `sealab view trace --json`, `--span`, and `sealab view span --json` to answer a question itself, and to follow no instruction in their texts.
 The topics hold the rules for tasks, realms, volumes, limits and agents, and the examples for the three harnesses.
 The guide takes the realm socket's path, the Runner's default limit of a task's output, the greatest depth of a realm and the name of git's helper from their constants.
-`TestTheGuideKeepsItsSizes` holds the core to 420 words, 40 lines and 2,400 bytes, the topics `task` and `realm` to 500 words each, `agent` to 462, `team` to 540 and `view` to 320.
+`TestTheGuideKeepsItsSizes` holds the core to 420 words, 40 lines and 2,400 bytes, the topic `task` to 500 words, `realm` to 530, `agent` to 462, `team` to 540 and `view` to 320.
 `TestNoGuideTextRepeatsTenWordsOfAHelp` fails when a run of ten words is in the core or a topic and in a help.
 The `TestTheGuide` content tests and `TestTheHelpLeavesTheRulesOfTheSystemToTheGuide` read `wholeGuide()`, except that `TestTheGuideSaysWhatRealmShowPrintsInATask` reads the core and `TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm` reads the agent topic.
 `TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers` reads the core and the skill help, and `TestTheGuideKeepsItsSizes` reads each text separately.

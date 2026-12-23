@@ -45,15 +45,17 @@ Where this file gives a name, a path or a number, this file holds.
    - reaches the model's service and can run tasks of its own, and reaches nothing else of yours;
    - has your images `claude`, `work` and `base`, each under the same word;
    - has your volume `src`, at the path where you have it, and the variable `GOCACHE` with the value that you have, which you give again as the guide says of each variable: the Go cache is a directory of `src`;
-   - has your volume `gomod`, read-only, by `--volume gomod:gomod:ro`, and the variables `GOFLAGS`, `GOPROXY`, `GOSUMDB`, `GOMODCACHE` and `GOPATH` with the values that you have, each given again: `go` reads its modules from that volume. Read the values in your own environment, as `sealab realm show` does not give those of your own realm. When your realm has no volume `gomod`, leave these out;
-   - has one directory of your volume `trace`, and no other part of it: make the directory `/vol/trace/work`, and give the realm `--volume trace/work:trace`;
+   - has your volume `gomod`, read-only, by `--volume gomod:gomod:ro`, and the four variables `GOPROXY`, `GOSUMDB`, `GOMODCACHE` and `GOPATH` with the values that you have, each given again: `go` reads its modules from that volume. Read the values in your own environment, as `sealab realm show` does not give those of your own realm. When your realm has no volume `gomod`, leave these out;
+   - has one directory of your volume `trace`, and no other part of it: make the directory with `mkdir -p /vol/trace/work`, and give the realm `--volume trace/work:trace`;
+     An earlier team can have left it: use it again, and leave its records.
    - has the variable `CLAUDE_CONFIG_DIR=/vol/trace`, so that its agent keeps the record of its session there, which is your `/vol/trace/work`, for the operator;
    - starts its tasks in `/vol/src/ws/NAME`, by the realm's `--workdir`; that directory is a jj workspace of the repository that stands on BASE, which `jj workspace add --revision BASE /vol/src/ws/NAME` makes, run in the repository;
    - when your realm holds the service `sealab.telemetry.write` (`sealab realm show` lists it): reaches it too, by `--bind sealab.telemetry.write`, and has these twelve variables, each by `--env`: `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1`, `CLAUDE_CODE_PROPAGATE_TRACEPARENT=1`, `OTEL_TRACES_EXPORTER=otlp`, `OTEL_METRICS_EXPORTER=otlp`, `OTEL_LOGS_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`, `OTEL_LOG_TOOL_DETAILS=1`, `OTEL_LOG_USER_PROMPTS=1`, `OTEL_LOG_TOOL_CONTENT=1`, `CLAUDE_CODE_OTEL_CONTENT_MAX_LENGTH=4096` and `ANTIGRAVITY_OTEL_ENABLED=true`. The last one is for `agy`, and a task of Claude Code does not read it. The agent then sends its telemetry to the operator, who watches the work with `sealab top`. The telemetry holds the agent's prompt and what its tools read and print, so no tool may print a secret. Your own shell does not show the `OTEL_` variables of your realm, so give the values as they are written here, and give no other variable whose name starts with `CLAUDE_CODE_`: the rest are of your own session. When your realm holds no such service, leave these out;
    - is bound to 512 processes, so that a test that runs away ends the worker, and not you.
 
    When the change's text says "Its start is BRANCH2.", the work so far is that branch of the remote: the workspace stands on `BRANCH2@origin`, and the worker repairs the work in new commits on it.
-   BASE is then the commit where BRANCH2 leaves main, the newest commit that both hold: `jj log -r 'fork_point(BRANCH2@origin | main@origin)'`.
+   BASE is then the commit where BRANCH2 leaves main, the newest commit that both hold: `jj log -r 'fork_point(BRANCH2@origin | main@origin)' --no-graph -T commit_id`.
+   When the change also says "Its base is BRANCH3.", put `BRANCH3@origin` in place of `main@origin`.
    Main can have moved since, and a review from main itself would show main's newer work as taken away.
 
    A worker can take up to 60 minutes.
@@ -71,7 +73,7 @@ Where this file gives a name, a path or a number, this file holds.
    - it reaches the model's service, and `sealab.telemetry.write` when the worker's realm does, and no other service, so it runs no task of its own;
    - it has the one image `claude`;
    - it has the variable `GOCACHE`, the volume `gomod` and the four variables of the modules as the worker has them, since it runs the tests;
-   - it has the directory `/vol/trace/review` of your volume `trace`, which you make, by `--volume trace/review:trace`;
+   - it has the directory `/vol/trace/review` of your volume `trace`, which you make with `mkdir -p`, by `--volume trace/review:trace`;
    - it has the variables `ANTHROPIC_MODEL=claude-opus-5-6` and `CLAUDE_CONFIG_DIR=/vol/trace`;
    - it starts its tasks in `/vol/src/ws/NAME-review`, a new jj workspace that stands on COMMIT: `jj workspace add --revision COMMIT /vol/src/ws/NAME-review`, run in the repository.
 
@@ -97,7 +99,11 @@ Where this file gives a name, a path or a number, this file holds.
    One round of repair, and no more, and the repair is reviewed.
 
 5. **The branch BRANCH is at the remote,** at the last commit of the change that has a message.
-   In `/vol/src/sealab`, make a jj bookmark BRANCH at that commit and push that bookmark alone: `jj bookmark create BRANCH -r COMMIT`, and then `jj git push --bookmark BRANCH`.
+   LAST is the id of that commit: COMMIT, or the repair's commit when there was a repair.
+   In `/vol/src/sealab`, run these three commands, in this order:
+   `jj bookmark track BRANCH@origin`, which only warns when the remote has no such branch;
+   `jj bookmark set BRANCH -r LAST --allow-backwards`, which makes the bookmark or moves it, also sideways from the commit of an earlier team;
+   `jj git push --bookmark BRANCH`, which pushes that bookmark alone.
    A workspace has an empty commit on top, which is not part of the change.
    The branch is a proposal that the project's owner reads: push it also when the last review answers REPAIR, and then begin your report with the line "OPEN FINDINGS" and that review's findings, word for word.
 
@@ -122,7 +128,7 @@ Where this file gives a name, a path or a number, this file holds.
 Your report is for the project's owner, in short declarative sentences, with no preamble.
 Your last message is the report, whole, and nothing else: the one who started you reads your last message and no other.
 
-- The first line: PASS, or OPEN FINDINGS with the last review's findings.
+- The first line: PASS; or OPEN FINDINGS, with the last review's findings; or NO BRANCH, and why.
 - The branch and its commit, or why there is none.
 - Each agent that you started: its realm, its label, and how it ended.
 - What each reviewer found, and what the worker did about it.

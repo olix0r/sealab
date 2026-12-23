@@ -33,7 +33,7 @@ The traffic of a network does not pass through the Linker ("A realm's networks")
   They are not lent: a realm below starts with none ("A realm's environment", "A realm's working directory").
 - A realm has no process of its own.
   A task is a program that runs in a realm, in a container with no network but the one that its start names, and holds the realm's services under the same service names ("A task").
-- The root realm, the host's own socket, is the one exception: it holds every service of the host and the system's four services, each under its own service name, and its list follows the directory where the host's services serve (`docs/reference/services.md`, "The host's services").
+- The root realm, the host's own socket, is the one exception: it holds every service of the host and the system's four services, `sealab.realm`, `sealab.task`, `sealab.volume` and `sealab.telemetry.facts`, each under its own service name, and its list follows the directory where the host's services serve (`docs/reference/services.md`, "The host's services").
 - The Linker serves each task that runs on a socket of its own.
 - This contract lets the Linker, a service, and a client be built and tested apart.
 
@@ -135,7 +135,7 @@ The format of a body, the format of an answer and a service's errors are that se
   With the member `realm`, a label names a task that was run with that realm named.
   Without it, a label names a task that the caller ran with no realm named.
   A label is read before an id, and an id names one task on the whole host.
-  With an id and a realm, the task must have been run with that realm named.
+  With an id and a realm, the task must have been run with that realm named, or a daemon of that realm must have started it.
 - A realm name or a task label decides nothing about authority: it is looked up among what the caller may name, and the id that it finds is acted on as the id would be.
 
 ## Lending by name
@@ -149,7 +149,7 @@ A maker lends them by a call of `sealab.realm/New` or `sealab.realm/Bind`, which
 - The root holds words of images, networks and devices as any realm does, and a realm directly below it takes them.
   The host gives the root each word with a source of the host, by a `Bind` with no `realm` ("The words of the root").
 - A `Bind` adds what it names, and binds what the realm holds under that name already to the new source.
-  Without `exact`, it takes nothing away. With `exact`, the realm holds what the call names alone ("A change of a realm").
+  Without `exact`, it takes nothing away. With `exact`, what the call does not name goes, but for some inward names ("A change of a realm").
 - A realm below follows a change of its source, and gains nothing that a `Bind` adds above: its own maker lends ("A change of a realm").
 - A `Bind` that names no realm is the one bind that a realm's own task makes: it gives the caller's own realm an inward name for a name that a realm below serves or holds inward ("A change of a realm").
   The host makes it for the root, and gives the root its words with it.
@@ -241,8 +241,8 @@ A realm that takes a word of the root is then held too, with its record.
   Nothing reaches that service, and the Linker logs it once for each binding.
 - For the host, `Show` gives a realm's name that leads to such a name both `to`, the root's name, and `source`, the root's path as `/REALM/.../NAME`.
   For a task, the entry is that of a service of the host.
-- The host does not call a name that a realm directly below the root serves and that the root did not bind.
-  It reads its description alone, with `GET /@REALM:NAME` ("Requests").
+- The host does not call a name that leads to a server in a realm below the root, unless the root binds that server's name.
+  It reads the description of such a name alone, with `GET /@REALM:NAME` ("Requests").
 
 No realm reaches a service of the Runner: no realm holds one, so no maker can bind one, and the check of rule 3 refuses each on the left.
 
@@ -782,7 +782,7 @@ Such a name is a service name of the realm, which a call reaches by the socket o
 
 - A daemon has an id, a name ("A daemon's name"), an image word of its realm, a network word or none, the words of its devices, and the arguments, the environment and the working directory of its tasks.
   `NewDaemon` takes them, and no call changes them: a daemon with another command is removed and made again.
-  The environment and the working directory of the daemon replace those of the realm, as those of `Spawn` do.
+  A variable of the daemon wins over the realm's variable of the same name, and the daemon's working directory wins over the realm's, as for `Spawn`.
 - The daemon is the parent of its tasks.
   Each start is a task as any other, with its own id, trace, output and end, and every endpoint of `sealab.task` that takes a task works on it by its id.
   `Show` of such a task names its daemon in `daemon`, and `List` gives its id in `below`.
@@ -804,7 +804,8 @@ Such a name is a service name of the realm, which a call reaches by the socket o
   The wait holds no lock and no call.
 - A daemon may have a schedule: the member `cron` of `NewDaemon`, an expression of five fields in UTC.
   The member is `invalid_argument` when it is no expression, and the message names the field.
-  `ListDaemons` and `ShowDaemon` give it in `cron`, and give `next_at` as the next time that it matches.
+  `ListDaemons` and `ShowDaemon` give it in `cron`.
+  While the daemon waits, `next_at` is the next time that the expression matches, or the time of the next try after a start that failed.
 - The state of a daemon is `running` while a task of it runs or starts, `waiting` with `next_at`, the time of the next start, or `stopped`.
   `Show` and `List` give beside it the number of starts, and the end of the last run: its state, its exit status and when the Linker learned it.
   They give in `task` the id of a task of the daemon that is starting or runs, or whose stop has not landed, also when the state is `stopped`.
@@ -964,8 +965,8 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
   This holds by what a service name can reach, and no check holds it.
   The system's services state `sealab.olix0r.net/realm/v1` (`sealab.realm`), `sealab.olix0r.net/task/v1` (`sealab.task`) and `sealab.olix0r.net/volume/v1` (`sealab.volume`), `sealab.telemetry.facts` states none, and their service names stay fixed (see "A realm's services", rule 3).
   `sealab-proxy` finds the service of each kind of provider by its service name, and then checks that the service speaks the kind's protocol: the check only catches a name that is bound to a service of another API, and grants nothing.
-  Each kind has its own default service name: `anthropic` for the kind `anthropic`, `openai` for the kind `openai`, and `antigravity` for the kind `antigravity`.
-  One `sealab-proxy` may name all three.
+  Each kind has a default service name, which is the name of the kind (`docs/reference/agents.md`, "The proxy").
+  One `sealab-proxy` may serve every kind.
   The commands of `sealab` call the system's services by their fixed service names.
   An entry with an `error` has no protocol.
 - `images`: the realm's images, sorted by word, each with `image`, the realm's word, and `source`, the full name that it leads to; absent when it has none. On the host's socket, the images of the root ("The words of the root").
