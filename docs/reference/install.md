@@ -356,10 +356,13 @@ A switch gives the root the word `dev`, and a task of `sealab realm new work --b
 
 A switch makes what the description states and the host lacks.
 It makes each realm before the realms below it, with the volumes that it owns.
-It then makes the daemons, the services that a realm takes from below, and the binds of the services that a maker lends, each when what it needs is there.
-A daemon is made after its realm has the services of its maker, because its first task reads the names of the realm at its start.
-So a stated realm can bind a service that the same description makes, and a daemon of that realm has it.
-A call that waits for a thing that no other call makes ends the switch after ten seconds, with the Linker's refusal.
+It then makes the services that a realm takes from below, the binds of the services that a maker lends, and the daemons.
+It tries a call again when the Linker says that a name is not there yet, so the description needs no order.
+
+- A daemon that the switch makes waits until its realm has each stated service, because its first task reads the names of the realm at its start. So a stated realm can bind a service that the same description makes, and a new daemon of that realm has it.
+- Two realms can each serve a name that the other takes. Then one daemon starts with a name missing, and it has the name from its next task on.
+- A daemon that is there stays as it is. When a switch adds a service to its realm, its task that runs lacks the name: `sealab daemon stop` and `sealab daemon start` give it a new task.
+- A call that still waits after ten seconds with no other call done ends the switch, and the switch prints the Linker's refusal of each call that is left. A service with a path that leads nowhere ends so.
 
 - A realm, a daemon or a volume that is there stays as it is. A narrower description narrows nothing: a mount that goes to `ro`, a lower limit and a bind that is no longer stated all stay.
 - A realm that the module made gets each stated word and each stated service that it lacks. So a switch gives back a word or a service that you took from such a realm by hand. It gets no new mount and no new limit, and the switch names a stated mount that it lacks.

@@ -237,16 +237,19 @@ let
     };
 
   # The tools of a shell of `mkShell`: the programs of the packages that it
-  # names. `mkShell` keeps the output `dev` of a package that has one, and
-  # the programs are in `bin`, or in `out`. `lib.getBin` gives back an output
-  # that is named, so it does not serve here. The image has no variable and no hook of the
+  # names. `mkShell` puts the output `dev` in place of a package that has
+  # one, and the programs are in `bin`, or in `out`. Another named output
+  # stays as the shell names it. `lib.getBin` gives back each named output,
+  # so it does not serve here. The image has no variable and no hook of the
   # shell, no package that another package asks for, and not the C compiler
   # that `mkShell` adds to a shell by itself.
+  programsOf =
+    package: if (package.outputName or "") == "dev" then package.bin or package.out else package;
   toolsOf =
     shell:
     let
       tools = lib.unique (
-        map (package: package.bin or package.out or package) (
+        map programsOf (
           lib.concatMap (member: shell.${member} or [ ]) [
             "nativeBuildInputs"
             "buildInputs"

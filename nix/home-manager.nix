@@ -193,10 +193,9 @@ let
     ]
     ++ lib.mapAttrsToList (name: dir: "directory ${esc name} ${esc dir} ${esc path}") realm.directories;
 
-  # The calls of the queue (`nix/activate.sh`, `sealab_settle`). Any order of
-  # them comes to the same end, but for one rule: the bind of a realm stands
-  # before its daemons. This order needs the fewest rounds for a daemon that
-  # serves and a realm that uses the service.
+  # The calls of the queue (`nix/activate.sh`, `sealab_settle`). The binds
+  # and the services of every realm stand before the daemons, because a
+  # daemon waits only for a call that the queue has tried.
   lend =
     { path, realm }:
     lib.optional (
@@ -224,7 +223,6 @@ let
     lib.mapAttrsToList (
       name: target: "later service ${esc (given name)} ${esc (local target)} ${esc path}"
     ) realm.services;
-  lent = lib.partition (entry: entry.realm.bind != [ ]) stated;
 
   calls =
     lib.unique (map (image: "load ${esc (fullName image)} ${image}") rootImages)
@@ -236,12 +234,12 @@ let
     ++ lib.mapAttrsToList (word: source: "word device ${esc word} ${esc source}") cfg.devices
     ++ lib.mapAttrsToList (name: dir: "directory ${esc name} ${esc dir}") cfg.directories
     ++ lib.concatMap make stated
-    ++ lib.concatMap daemons lent.wrong
     ++ lib.concatMap take (lib.reverseList stated)
     ++ lib.mapAttrsToList (
       name: target: "later service ${esc (given name)} ${esc (local target)}"
     ) cfg.services
-    ++ lib.concatMap (entry: lend entry ++ daemons entry) lent.right
+    ++ lib.concatMap lend stated
+    ++ lib.concatMap daemons stated
     ++ [ "settle" ];
 
   directories =
@@ -328,7 +326,7 @@ in
     assertions = [
       {
         assertion = lib.all (
-          dir: lib.hasPrefix "/" dir && !lib.hasPrefix builtins.storeDir dir
+          dir: lib.hasPrefix "/" dir && !lib.hasPrefix "${builtins.storeDir}/" dir
         ) directories;
         message = "services.sealab: a directory of a volume is an absolute path of the host, and no path of the store.";
       }
@@ -339,7 +337,14 @@ in
       }
       {
         # The Linker takes a full name of an image, with its host.
-        assertion = lib.all (image: lib.hasInfix "/" image.imageName) rootImages;
+        assertion = lib.all (
+          image:
+          let
+            host = lib.head (lib.splitString "/" image.imageName);
+          in
+          lib.hasInfix "/" image.imageName
+          && (host == "localhost" || lib.hasInfix "." host || lib.hasInfix ":" host)
+        ) rootImages;
         message = "services.sealab.images: the name of an image begins with a host, as in `localhost/NAME`.";
       }
       {

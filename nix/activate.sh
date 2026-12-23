@@ -16,16 +16,21 @@
 # service leads to a daemon, a realm takes a service that the realm above has
 # from below, and a daemon reads the names of its realm once, at its start.
 # So these three go to a queue with `sealab_later`, and `sealab_settle` runs
-# the queue until it is empty: a function answers 75 when what it needs is
-# not there yet. A function of the queue runs with `set -e` off, so each step
-# in it that can fail ends with `|| return`.
+# the queue until it is empty. A function answers 75 when what it needs is
+# not there yet, and a daemon waits while a bind or a service of its realm
+# waits. Two realms can each serve a name that the other takes, and then no
+# daemon can be first with all its names: `sealab_settle` lets one waiting
+# daemon start, and that daemon has the name from its next task on.
+# A function of the queue runs with `set -e` off, so each step in it that
+# can fail ends with `|| return`.
 #
 # In a dry run each function prints the call that it would make. It still
 # reads the host, and it treats a Linker that does not answer as an empty one.
 
 sealabQueue=()
-sealabRefusal=
-declare -A sealabWaits=()
+sealabItem=
+sealabForce=
+declare -A sealabWaits=() sealabRefusals=()
 
 # sealab_mark KEY: the path of the file that holds what the module knows of KEY.
 sealab_mark() {
@@ -38,22 +43,29 @@ sealab_note() {
 }
 
 # sealab_read CALL...: the JSON of a call that reads, or nothing when the
-# Linker answers not_found. Another refusal is an error, so that a Linker
-# that does not answer is not taken for an empty one. Call it as
+# Linker answers not_found. It tries a Linker that answers unavailable ten
+# times, a second apart. Another refusal is an error, so that a Linker that
+# does not answer is not taken for an empty one. Call it as
 # `json=$(sealab_read ...) || return 1`: a status is lost in a pipe and in an
 # argument.
 sealab_read() {
-  local out
-  if out=$("$sealab" "$@" --json 2>&1); then
-    printf %s "$out"
-    return
-  fi
-  case "$out" in
-    *'"not_found"'*) return ;;
-  esac
-  [[ -v DRY_RUN ]] && return
-  errorEcho "sealab: $out" >&2
-  return 1
+  local out tries=0
+  while ! out=$("$sealab" "$@" --json 2>&1); do
+    case "$out" in
+      *'"code":"not_found"'*) return ;;
+      *'"code":"unavailable"'*)
+        tries=$((tries + 1))
+        if [ "$tries" -lt 10 ]; then
+          sleep 1
+          continue
+        fi
+        ;;
+    esac
+    [[ -v DRY_RUN ]] && return
+    errorEcho "sealab: $out" >&2
+    return 1
+  done
+  printf %s "$out"
 }
 
 # sealab_load NAME PROGRAM: PROGRAM writes the image NAME to standard output.
@@ -158,7 +170,11 @@ sealab_realm() {
       run "$sealab" realm new "$@" "$path"
       return
     fi
-    json=$("$sealab" realm new "$@" "$path" --json)
+    # With `--json` a refusal is on standard output.
+    json=$("$sealab" realm new "$@" "$path" --json) || {
+      errorEcho "sealab: realm $path: $json" >&2
+      return 1
+    }
     id=$("$sealabJq" -er .id <<<"$json")
     sealab_note "realm-$path" "$id"
     return
@@ -202,39 +218,51 @@ sealab_later() {
 }
 
 # sealab_settle: runs the queue in its order, again and again, until it is
-# empty. A round in which no call is done waits a second, because a new
-# daemon takes a moment to serve, and ten such rounds in a row end the
-# switch with the last refusal.
+# empty. When a round does no call and a daemon waits for its realm, the next
+# round lets the first such daemon start. Else a round that does no call
+# waits a second, for a Linker that answers unavailable, and ten such rounds
+# in a row end the switch with the refusal of each call that is left.
 sealab_settle() {
-  local item status idle=0 progress next
+  local status idle=0 progress next held
   while [ "${#sealabQueue[@]}" -gt 0 ]; do
     progress=
+    held=
     next=()
-    for item in "${sealabQueue[@]}"; do
+    for sealabItem in "${sealabQueue[@]}"; do
       status=0
-      eval "sealab_$item" || status=$?
+      eval "sealab_$sealabItem" || status=$?
       case "$status" in
         0) progress=1 ;;
-        75) next+=("$item") ;;
+        75) next+=("$sealabItem") ;;
+        76)
+          held=1
+          next+=("$sealabItem")
+          ;;
         *) return 1 ;;
       esac
     done
     sealabQueue=("${next[@]}")
     if [ -n "$progress" ]; then
       idle=0
-      continue
+    elif [ -n "$held" ] && [ -z "$sealabForce" ]; then
+      sealabForce=1
+    else
+      idle=$((idle + 1))
+      if [ "$idle" -ge 10 ]; then
+        errorEcho "sealab: the switch cannot go on. The Linker refuses:" >&2
+        for sealabItem in "${sealabQueue[@]}"; do
+          [[ -v "sealabRefusals[$sealabItem]" ]] && errorEcho "  ${sealabRefusals[$sealabItem]}" >&2
+        done
+        return 1
+      fi
+      sleep 1
     fi
-    idle=$((idle + 1))
-    if [ "$idle" -ge 10 ]; then
-      errorEcho "sealab: the switch cannot go on: $sealabRefusal" >&2
-      return 1
-    fi
-    sleep 1
   done
 }
 
 # sealab_try CALL...: a call that writes. It answers 75 when the Linker says
-# that a name is not there yet.
+# that a name is not there yet, or that it is busy, and keeps that refusal
+# for the end of the switch.
 sealab_try() {
   local refusal
   if [[ -v DRY_RUN ]]; then
@@ -243,8 +271,8 @@ sealab_try() {
   fi
   refusal=$("$@" 2>&1 >/dev/null) && return
   case "$refusal" in
-    *not_found* | *unavailable*)
-      sealabRefusal=$refusal
+    "sealab: not_found: "* | "sealab: unavailable: "*)
+      sealabRefusals[$sealabItem]=$refusal
       return 75
       ;;
   esac
@@ -252,53 +280,66 @@ sealab_try() {
   return 1
 }
 
+# sealab_wait STATUS KEY: notes that the call KEY of a realm waits, when
+# STATUS is 75, and that it is through, when not. KEY is `REALM|CALL`.
+sealab_wait() {
+  if [ "$1" = 75 ]; then
+    sealabWaits[$2]=1
+  else
+    unset "sealabWaits[$2]"
+  fi
+  return "$1"
+}
+
 # sealab_bind PATH NAME[=SOURCE]...: the realm PATH takes each service that
-# it lacks from its maker, in one call, because one name can need another. A
-# daemon of the realm waits until the call is through.
+# it lacks from its maker, in one call, because one name can need another.
 sealab_bind() {
-  local path=$1 json entry status=0 flags=()
+  local path=$1 json held entry status=0 flags=()
   shift
   json=$(sealab_read realm show "$path") || return 1
+  held=$("$sealabJq" -r '.services[]?.name' <<<"$json") || return 1
   for entry in "$@"; do
-    if ! "$sealabJq" -e --arg n "${entry%%=*}" 'any(.services[]?; .name == $n)' <<<"$json" >/dev/null 2>&1; then
-      flags+=("--bind=$entry")
-    fi
+    case $'\n'"$held"$'\n' in
+      *$'\n'"${entry%%=*}"$'\n'*) ;;
+      *) flags+=("--bind=$entry") ;;
+    esac
   done
   if [ "${#flags[@]}" -gt 0 ]; then
     sealab_try "$sealab" realm bind "${flags[@]}" "$path" || status=$?
   fi
-  if [ "$status" = 75 ]; then
-    sealabWaits[$path]=1
-  else
-    unset "sealabWaits[$path]"
-  fi
-  return "$status"
+  sealab_wait "$status" "$path|bind"
 }
 
 # sealab_daemon PATH NAME FLAG... IMAGE [-- ARG...]: a daemon of the realm
-# PATH. It is made after the realm has the services of its maker, because
-# its first task starts at once and reads the names of the realm then.
+# PATH. Its first task starts at once and reads the names of the realm then,
+# so it answers 76 while a bind or a service of the realm waits, unless
+# `sealab_settle` lets it start.
 sealab_daemon() {
-  local path=$1 name=$2 json
+  local path=$1 name=$2 json key
   shift 2
-  [[ -v "sealabWaits[$path]" ]] && return 75
   json=$(sealab_read daemon show --realm "$path" "$name") || return 1
-  if [ -z "$json" ]; then
-    sealab_try "$sealab" daemon new --realm "$path" "$name" "$@" || return
+  [ -z "$json" ] || return 0
+  if [ -z "$sealabForce" ]; then
+    for key in "${!sealabWaits[@]}"; do
+      [[ $key == "$path|"* ]] && return 76
+    done
   fi
+  sealabForce=
+  sealab_try "$sealab" daemon new --realm "$path" "$name" "$@" || return
 }
 
 # sealab_service NAME TARGET [REALM]: the root, or REALM, takes the service
 # NAME from TARGET, a path below it. The path leads nowhere until the daemon
-# at its end serves.
+# at its end is made.
 sealab_service() {
-  local name=$1 target=$2 realm=() json held
+  local name=$1 target=$2 realm=() json held status=0
   if [ -n "${3:-}" ]; then realm=("$3"); fi
   json=$(sealab_read realm show "${realm[@]}") || return 1
   held=$("$sealabJq" -r --arg n "$name" '.services[]? | select(.name == $n) | .source // "-"' <<<"$json") || return 1
   if [ -z "$held" ]; then
-    sealab_try "$sealab" realm bind "--bind=$name=$target" "${realm[@]}" || return
+    sealab_try "$sealab" realm bind "--bind=$name=$target" "${realm[@]}" || status=$?
   elif [ "$held" != "$target" ]; then
     warnEcho "sealab: ${3:-the root} holds the service $name from $held, and the description states $target; it stays"
   fi
+  sealab_wait "$status" "${3:-}|service $name"
 }
