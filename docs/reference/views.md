@@ -1,11 +1,13 @@
 # The views
 
 This page is for a person at a terminal, who reads `sealab top` and `sealab view`.
+A view reads and changes nothing.
 `telemetry.md` says what the telemetry service takes, keeps and answers.
 
 ## The view of a host
 
 `sealab top` fills the terminal with a view of the socket, until `q` or Ctrl-C.
+It draws one tree of realms and tasks, and each line opens a view.
 The view is the tree of realms and tasks, with the id, the name, the state, the image, the network, the devices, the processor, the processor time, the memory, the model calls, the tokens and the model of each line, read each 2 seconds.
 ID is the first column, of 8 cells for the id that the Linker makes: the id of a line of a realm, of a task or of a daemon, and empty for `/` and `removed`.
 `removed` is one line that sums the calls of the paths that the lists no longer hold and that have no listed realm above them.
@@ -37,6 +39,7 @@ The pane of Rex runs `PROGRAM top` and has the label `top`.
 REALM is a name or an id, as `sealab view realm` takes it, and `--realm NAME` has its usual meaning; two different realms are a misuse.
 A realm that does not exist is refused before the screen starts, and with `--open` too, as `sealab realm show` refuses it.
 The tree has the line of the realm in the place of `/`: first under the head, always in sight, with the sums of what is below it, with its whole name and with no fold.
+The tree shows what runs there now and what it uses; `sealab view realm` shows what was done there, and when.
 Below it is what is below the realm, at the left edge, and no line `removed`.
 Enter, `o` and a double click on it open the view of that realm.
 When the realm is removed while the view runs, the tree keeps its last picture and the line of status says `removed`.
@@ -82,6 +85,7 @@ The two lines also stand apart while the daemon or task is selected, while `e` s
 When the task ends while the line is selected, the selection goes to the line of the task, which stays until the selection moves.
 With a REALM, the line of that realm shares its line with none, and the realms below it do.
 No other line is folded when the tree opens, and a fold stays, by the key of its line, while the view runs: also when tasks start and end below it and when the lines move.
+The tree opens unfolded, because it answers what runs; a trace opens folded, because it is long.
 A fold goes when the realm comes to share its line with its one daemon or task.
 When the selected line goes into a fold, the line of the fold is selected.
 A folded line has `+N` after its name, the count of the lines that its fold hides of those that would show, so no task that ended while those are hidden.
@@ -91,6 +95,10 @@ The line of a task counts its own calls alone, so a folded one counts the calls,
 A line that the filter finds shows, also below a fold, and with no filter the folds are as they were.
 Esc clears the filter, and folds nothing.
 It reads the host and changes nothing.
+It keeps nothing between two runs, and it stops no task.
+It shows no content that a realm did not send: whether a realm sends prompts and tool output is its maker's choice, by the realm's environment.
+It shows no count of a model call that the inference service does not count, such as a call that was cut or refused.
+It has no command mode, no editing and no plugins.
 It reads the service `sealab.telemetry.read`, and no other service of its protocol.
 Enter, `o` and a double click on the line of a task, of a realm and of `/` open the view of that line: the view of a task, the view of a realm, and for `/` the view of the root, which is a view of a realm too.
 A modifier on the key or on the double click chooses the place of the pane (see "The view of a task").
@@ -115,9 +123,14 @@ Without `--open`, and without a terminal or with one that does not start, it end
 `q`, Ctrl-C, SIGINT, SIGTERM and SIGHUP each end it with the status 0, and restore the terminal.
 
 The tree reads `List` of `sealab.realm` and `List` of `sealab.task` with `usage`, and `Usage` of the read service.
+The view makes the share of a processor from two reads of `cpu_usec`, and shows none for a first read or for a counter that went down.
+It reads at most 1000 parts of one answer of `Usage`; past that it shows no calls, and says why.
+The calls and the tokens are those that the inference service counted on the Linker's spans; a harness's own count is in no sum.
+The view learns the caller's task from the member `realm` of `GET /`.
 The tree starts one `Follow` for its mark (see "The mark"), and no other: a view reads `Follow` of the read service.
 The view of a realm or of the host starts one `Follow` of its path with `last` set to 1,000, so it reads the newest exports and not the oldest that the store keeps, and it gets from them the traces that it shows.
 A `Follow` of a view that ends starts again by itself after a wait of 1 to 30 seconds, from the cursor of its last line and with no `last`, and the line of status of the view says `Follow starts again`.
+The wait doubles, and is 1 second again after a `Follow` that gave a line or lived longer than its wait.
 On the host's socket each line has its calls and its view.
 At a task's socket, the read service gives the task its own path alone: the task's own line, the first line under `/`, has its calls and its view, and no other line has either.
 `/`, under the head, sums every line, the hidden ones too, and stays in sight when the tree scrolls.
@@ -125,16 +138,19 @@ A realm's line keeps the calls of what ran below it after its removal.
 With no read service, the tree has no calls, and a view has no spans.
 
 A span holds what its sender wrote, so the view bounds each text and keeps it on its line.
-Each control character, the newline too, and each character of Unicode's class Cf becomes `?` on one line: that holds the characters that change the direction and those of no width, ZWJ and ZWNJ too, so an emoji of several characters shows a `?`.
+Each control character, the newline too, each character of Unicode's class Cf and each separator of lines becomes `?` on one line: that holds the characters that change the direction and those of no width, ZWJ and ZWNJ too, so an emoji of several characters shows a `?`.
 Each `[` is followed by U+034F, which has no width, so the screen's library reads no style tag in the text; text copied from the screen holds it.
 In a tree of spans, the name of a span has at most 32 cells, the label of a task 24, the name of a realm 40 and a command 120, and a text has at most 8 bytes for each of its cells.
 The detail of a span has at most 4 KiB of each text, 64 items of each list and 32 KiB in all, with a mark where it cuts.
+In the detail, each line of a value after its first starts with `| `, so no value reads as a field.
 
 ### The mark
 
 The mark of `brand/` stands in the bottom right corner of the box of the tree, drawn in braille.
 The right border of the box is its tether: it runs from the mark up, round the corner, and back along the top border to the title, and never covers the title.
 The first of three drawings that fits shows: the mark of 12 characters by 6, with a life; the mark of 8 by 4, with none; and the tether alone.
+A character of braille has one color, so a dot of the wall that shares a character with a green dot of the chamber would turn green with it.
+So the wall's dots always have the color of the text, and the chamber's last row and last column share their characters with the wall: their cells live in the game and do not show.
 A mark fits when the cells under it, with one row of air above and two columns of air at the left, hold no text, and the box is at least 3 times as wide as the mark and 4 rows higher.
 The mark never covers text, and the draw chooses it again each time, so it gives way when the table grows or the pane shrinks.
 A terminal that cannot show braille keeps the border.
@@ -144,10 +160,13 @@ A daemon that runs stands for its task here: it counts as a task that runs, and 
 The chamber rests in the pulsar when no task of the tree runs, and in a form of its own when some do: the form follows the set of running tasks.
 Each running task has a name from the names of its realms, its label, and a count when two have one name, and no id; the same work has the same form on another day, in another order, under a filter, and with lines hidden.
 The form is the first symmetric form that comes to rest or to a short cycle by the rules of the Game of Life, clear of the edge of the chamber, with enough cells to read as a mark, from a seed that the names make; a search that finds none leaves the pulsar.
+The form follows the names and not the ids, because a task's id is new at each run: a form from ids would say nothing that a reader could learn.
+The search is bounded, because it runs on the application's goroutine.
 The first list that the tree reads sets the form with no bloom.
 When a task starts or ends, the chamber blooms once and settles to the new form, also when the Linker is quiet, and when the work changes during a bloom, the newest work has the last word.
 While a task of the tree runs, one dot of the chamber differs for 350 ms, then none for 0.7 to 1.6 s.
 While the Linker is busy, a pulse goes down the tether, the chamber blooms by the rules of the Game of Life and settles to the form of the work, and while the Linker stays busy it blooms again, from one of a fixed list of seeds when the form is the pulsar; then a pulse goes back up.
+Each seed of the list settles to the pulsar: a seed chosen at random could settle to another pattern or to none, and the mark would never rest.
 The film has 12 frames each second.
 A frame draws the cells of the mark and of its tether, and no other cell of the screen; a draw of the whole screen draws the mark as well.
 A double click on the mark plays one whole call from its start, also while one plays.
@@ -165,9 +184,22 @@ The path of that `Follow` is `/` on the host, the path of the realm for `sealab 
 With no read service, or with a `Follow` that fails, the tree shows what it shows with no mark and says nothing new: the mark then blinks while a task runs, and blooms only when a task starts or ends.
 A `Follow` that ends starts again after a wait of 1 to 30 seconds, as those of the views do.
 
+## Who sees what
+
+The read service gives a caller its own path and what is below it, and a task's own path has nothing below it.
+So the tree at the host's socket shows the host: each line has its calls and a view with its spans.
+At a task's socket, the tree shows the realms and the tasks that the task can list, with no calls and no spans, and the task itself on its first line, at `/`, with its own calls and a view with its spans.
+Inside a task, `List` of `sealab.task` gives no task that the host ran in the task's realm.
+A realm that binds no read service shows the tree with no calls, and a view with no spans.
+
+Rex has no scope: a process that holds its socket can type into each pane of the account.
+So a realm never holds that socket, and an agent in a realm opens no pane.
+Its views work in its own task, at the task's socket, and show what the read service gives it.
+
 ## The view of a task
 
 `sealab view task TASK` fills the terminal with a view of one task, until `q`, Ctrl-C, SIGINT, SIGTERM or SIGHUP, and ends with the status 0.
+No view is a flat stream of spans: a stream and the trace of the same task show the same spans twice, and most lines of an agent's stream are parts of another line.
 TASK is an id or a label, with `--realm` as the verbs of `task` take it, and a task that does not exist is refused before the screen starts, as `sealab task show` refuses it.
 The upper part is the task's id, label, realm, image, network and devices when it has them, state with its exit status or reason, time, memory and processor time, as `Show` of `sealab.task` gives them.
 The lower part is the tree of the task's spans, drawn as "The view of a trace" draws a trace, from the path of the task's line in `sealab top`.
@@ -201,14 +233,21 @@ It needs no terminal, and it finds the task first, so a wrong TASK opens no pane
 With `--json` it prints `{"pane":"ID"}`.
 With `--json` and no `--open`, `sealab view task` and the other verbs of `view` print the rows of the view and need no terminal (see "The rows as JSON"); `sealab top --json` without `--open` is a misuse.
 Rex is here when the variable `REX_BLOCK` is set and not empty and a program `rex` is on the path.
+sealab supports no other multiplexer, and has no configuration for one.
 Otherwise `--open` fails with the code `unavailable` and the status 1, and so does a `rex` that fails: the message holds the first line that `rex` wrote on standard error.
 `--near PANE` splits PANE, and not `$REX_BLOCK`, in the command below: `-s` and `-b` both take PANE.
 PANE is `block:` and a UUID, as `--open` prints it; any other text, a label too, is a misuse that calls no `rex`.
 `--near` without `--open`, and `--near` with `--open tab`, are misuses.
+Without `--near`, `--open` splits the pane of the caller, so three views opened in a row leave the caller an eighth of its height, with the newest view first.
+sealab has no language for layouts and no command that closes a pane: `rex block close PANE` closes one.
 When `rex` ends with the status 3 for a PANE that `--near` gave, the command fails with the code `not_found` and the status 1, names PANE, and opens nothing.
 The command that runs is `rex split -s $REX_BLOCK -b $REX_BLOCK --split=right --focus=false --json --label 'task ID' --env SEALAB_SOCKET=SOCKET -- PROGRAM view task ID`, or for `tab` `rex run -s $REX_BLOCK --focus=false --json --label 'task ID' --env SEALAB_SOCKET=SOCKET -- PROGRAM view task ID`.
 It is a list of arguments with no shell.
 ID is the task's id and never its label, SOCKET is the absolute path of the socket that this process reads, and PROGRAM is the absolute path of this program.
+`-b` names the pane to split: without it, Rex takes the focused pane when `REX_BLOCK` is stale, and that pane can be any work of the person.
+`--env` passes the socket, because a new pane has the environment of Rex's server.
+PROGRAM is a full path, because Rex answers with success for a program that does not exist, and the pane closes at once.
+A click passes ids alone, because a label and the name of a span are their sender's text.
 
 In `sealab top`, Enter, `o` and a double click on the line of a task, of a realm and of `/` open the view of that line, and on the line of a daemon the view of one task of the daemon (see `docs/reference/tasks.md`, "A daemon").
 On the line `removed`, and on each line that has no spans, they open nothing, and the line of status says that the line has no spans.
@@ -393,6 +432,8 @@ An error of a span that a fold hides shows on the folded line as `(err)`; the li
 The line of a task is the span of its life: it has the label of the task, or its id when it has none, in the place of the span's name.
 The label is the one that `Trace` gives, else the one that the lists give, so a removed task has its label too, when the Linker stated it.
 Before the name stands a column with the whole name of the task's realm, on the line of each task and on no other line: another span is of the task above it.
+The realm says what a task can reach: after the label it would not read as the realm, and a line that leaves it out would look like a task with none.
+The Linker states the label and the realm's name on the span, because `List` loses both when a team's realm is removed.
 A removed realm has the last part of its name from `realm_name` of `Trace`, and before it the name of the realm above it, from the lists or from a task of that realm in the view, or `…` when nothing gives one.
 A task whose realm nothing names has `-`.
 A name of more than 40 characters loses its front, with `…`.
@@ -422,6 +463,7 @@ It reads each part of the answer of `Trace` by its `cursor`.
 Enter and a double click on a line open the view of its span (see "The view of a span").
 The tree stays as it is: its selection, its folds, its scroll and its focus.
 In Rex, one view keeps one pane for a span: Enter on a span opens the new pane below the old one and then closes the old one, so the new pane has its place.
+A pane for each span would leave no room after three of them.
 When the old pane is gone, the new pane opens where a new view opens.
 Enter again on the span that this view opened last does the same and gives the new pane the focus, because Left and Right may have moved the old pane to another span.
 The view closes no pane but one that it opened for a span.
@@ -451,6 +493,7 @@ Lines that arrive above the selected line move the scroll by as many lines, so t
 **Esc.**
 With a view before this one, which is so with no Rex alone, Esc gives that view back, and the line of status shows `Esc Back`.
 Otherwise Esc folds the selected line when it is unfolded, and the line of status shows no Esc.
+`q` alone closes the pane, so one Esc too many loses no tree.
 On a span of an open group Esc closes the group.
 When the line is folded and has a line of a parent, Esc selects that line and folds it.
 When it has none, Esc does nothing.
@@ -489,6 +532,7 @@ A span with no parent in the trace has the other spans at the left edge for its 
 | `q`, Ctrl-C | end the program |
 
 The line of status shows `Esc Back` when a view stands before this one, and no Esc otherwise.
+Esc may close this pane, as it may not close a tree, because a span costs one Enter to open again.
 While the span is open the view reads `Trace` and the lists again each 2 seconds and shows the end of the span when it comes.
 While the parent of the span is open a span after it can come, so the view reads then too.
 When neither is open it reads no more.
@@ -556,6 +600,7 @@ At a task's socket the task's own line opens its usage, and `/` opens nothing.
 The pane of Rex runs `PROGRAM view usage ID` for a realm, `PROGRAM view usage --task ID` for a task, and `PROGRAM view usage` for the host, with `--window WINDOW` before the id when the command had it.
 The id is the id and never a name or a label.
 The label is `usage ID`, or `usage host`.
+The view shows no price: the store holds none, and a list of prices in sealab would go out of date.
 
 The picture has one line for each model, the model with the most output first, and a last line `TOTAL` when there is more than one model.
 A line has the name of the model as the column MODEL of the tree writes it (a model with no name shows `-`), `CALLS`, `IN`, `CACHED` and `OUT`.
@@ -619,6 +664,7 @@ The selected line has one style, reversed, so that no color makes a part of it h
 The view of the usage gives each model one color in its row, in its share and in its bar: magenta for the model with the most output, then cyan, blue, green and yellow, and the text color for the others.
 Red is not in that list, because red says that something failed.
 The bars of time count all models together, and have the text color.
+
 The view of an output has the text color, but for its title and its line of status.
 
 With `NO_COLOR` set to a text that is not empty, or in a terminal with fewer than 8 colors, the views use no color, and they keep bold, dim and reversed.
@@ -631,6 +677,7 @@ They need no terminal and no Rex, start no screen, and read nothing after their 
 With `--open`, `--json` prints `{"pane":"ID"}`.
 A refusal and the code of an error are those of the same command without `--json`; with `--json` they stand in the object that `--json` prints for an error.
 A read that fails fails the command, and no row is printed.
+A picture is whole or it is an error, because an agent would take a part for the whole.
 
 `view trace`, `view task` and `view realm` print `{"spans":[...]}`: the rows that the view shows when it opens, in the order of the screen.
 The rows come from the tree and from the functions that write the lines of the screen, so the two say the same.
@@ -647,6 +694,7 @@ A row has these members, and leaves out each one that is empty, false or 0, but 
 | `levels` | on the row of a chain: the count of its levels; the row has the members of the first level |
 
 The object has the newest 200 rows, or with `--last N` the newest N, and before them the rows that stand above the first of them, so the depths always make a tree.
+The rows come folded and bounded, because an agent pays for each byte that it reads.
 `omitted` is the count of the older rows that it leaves out, and is not there when it leaves out none.
 `--last` needs `--json` and no `--open`, and `view span` does not take it.
 The object has `"cut":true` when the view holds a part alone: the newest 200 traces of a realm, or the first 10,000 spans of a trace.

@@ -310,6 +310,9 @@ Each option sets what it names, and the rest stays.
 `--exact` makes the realm what `realm new` with the same options makes, with its defaults, and what the options do not name goes.
 An inward name stays while its path leads to a name that its last realm serves or holds inward, or while a realm directly below holds it.
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.
+A realm changes in place because a removal takes the volumes that it owns and every realm below it.
+`--exact` states the whole realm, so a script can run it again with the same result: a flag for each kind of removal, such as `--unbind`, could not say "and nothing else", and an empty source, such as `--env KEY=`, already means an empty value.
+A realm below follows what a name leads to now, because a record holds the source's name and a restart resolves it again.
 A call that only adds service names, images, networks and devices that the realm does not hold is taken at any time, and a call that changes nothing is no error.
 So is a call that gives a word another source that leads to the same image, network or device of the host.
 Any other call is refused with `invalid_argument` while a task runs or starts in the realm or in a realm below it, and while a daemon there is not stopped, and the message names one such task or the daemon (see `docs/reference/tasks.md`, "A daemon").
@@ -317,6 +320,7 @@ A realm below follows: the Linker resolves its service names, images, networks, 
 The message names that realm.
 A call that changes a limit sets it on the realm's slice before it writes the record.
 If either fails, the Linker sets the old limits back on the slice, and nothing changes; if that fails too, the slice keeps the new limits, and the log says so.
+While that call is under way, a second `Bind` of the realm that changes a limit gets `unavailable`.
 `docs/realm-contract.md`, "A change of a realm", gives the whole rule.
 
 ## A realm's inside as a text
@@ -520,6 +524,13 @@ A task's `/tmp` and `/var/tmp` are a tmpfs, whose files are memory, so every byt
 `--cpus N` bounds the CPU time of every task in the realm and below it, together, to N cores, such as `4` or `0.5`; the least is 0.01 and the greatest is 1000.
 No realm gets a default bound: a realm that names no `--cpus` has none of its own, and a task in a realm with none above it has no bound on CPU.
 The least bound on the path binds, and each task's container gets that bound, so a program in the task reads it in its own `cpu.max`.
+The bound is a quota, so it holds also while the host is idle, and it needs that the host gives the user the controller `cpu`.
+The quota on the slice alone would not tell a program its bound: a task whose container has none sees every core of the host.
+Go since 1.25, the JVM since JDK 10 and Rust's standard library read the quota of their cgroup.
+`nproc`, `make -j$(nproc)` and Python's count of cores do not, so a maker tells them by a variable such as `OMP_NUM_THREADS`.
+sealab pins no cores: a set of cores divides the host for good and needs the controller `cpuset`, which a host may not give the user.
+It mounts no false `/proc/cpuinfo`, which needs a daemon of the host and which `nproc` does not read.
+A service of the host is in no realm, and no bound of a realm holds it.
 `realm bind` takes the same limits, and sets each one that the call gives; it cannot clear one, but `--exact` gives the defaults of `realm new`.
 The Linker sets a changed limit on the realm's slice, and a task that starts after the change has it.
 A task takes no limit of its own: its realm binds it, and a task that needs a narrower limit runs in a realm that has one.

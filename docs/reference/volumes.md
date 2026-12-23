@@ -135,9 +135,18 @@ A volume of a unit whose options in podman are `type=none`, `o=bind` and `device
 A maker lends one directory of a volume, and not the whole, with `--volume SOURCE/PATH:NAME[:ro]`.
 `SOURCE` is any of the three sources above, and `PATH` is the part: a path below the volume.
 Each task of the realm has the directory `PATH` of the volume alone at `/vol/NAME`, and no other file of the volume.
+So a realm above, which holds the volume whole, reads what the realm below wrote where it is, with no copy.
+A part has no owner and no life of its own: the volume has both.
+Whoever holds the directory above for writing decides what a path names, inside what it holds: a running task keeps the directory that it started with, and the next task gets what the path names then.
+So give the whole for writing only to a realm that may reach every part.
+Two realms may hold parts that overlap, and a realm may hold a part beside the whole.
+"What a volume shares" holds for a part as for a volume.
 The Runner mounts it with `--mount=type=bind,src=/proc/PID/fd/N,dst=/vol/NAME,nosuid,nodev`, and adds `,ro` for `:ro`.
 The unit's command is `podman unshare /bin/sh -c SCRIPT`, and the script opens the directory of the part on the descriptor `N` before it runs `podman run`.
 The script refuses unless what it opened is the directory at `PATH` below the volume's directory, so podman gets no path to resolve, and a swap of a directory for a link after the open changes nothing.
+No step after the open turns the descriptor back into a name: a mount by the name behind `/proc/PID/fd/N` lets such a swap win, as in Kubernetes (CVE-2021-25741).
+podman's own `subpath` does not serve: it resolves the path inside the volume, which is a wall between a container and the host, and not between two holders of one volume.
+A hook that checks the mount after podman made it would hold too, and podman would then know the volume; but it needs a program and a file on the host, and a host that lacks them would start each task with no check and say nothing.
 A bind copies no file of the image into a part: a task whose part is an empty directory sees it empty, also where its image holds files, and the volume holds nothing new.
 A task has at most 7 parts, because the script holds each on a descriptor of `sh`, from 3 to 9.
 A whole volume does not count.
@@ -219,6 +228,13 @@ A task of the realm makes one with `sealab volume new NAME`: the realm that the 
 The maker of a realm that it made makes one for that realm with `sealab volume new NAME --realm REALM`.
 The realm lends it to a realm that it makes, as the source of `realm new --volume SOURCE:NAME`: each task of the realm below then has it at `/vol/NAME`, read-write or read-only with `:ro`.
 A realm below of that realm gets it by the name that its source has it under, as for any volume of a source.
+
+A volume has one owner, the root or a realm, and ownership means life and nothing else.
+No source of `realm new` makes a volume: an act makes it, so someone answers for each volume from its start to its end.
+A realm lends down only, so each holder of a volume is below its owner: lives nest, nothing dangles and nothing is counted.
+No volume changes its owner: data that must outlast a realm is written to a volume that a realm above lends, or is copied there before the realm ends.
+No task of the owner holds an owned volume, so the realm's maker decides what the tasks of a realm hold, and no act of the realm changes it.
+`sealab.volume` is bound only with `sealab.realm`, because without it a realm could lend nothing.
 
 ```
 sealab volume new main.src

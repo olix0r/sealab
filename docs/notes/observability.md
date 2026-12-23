@@ -54,7 +54,7 @@ What follows from it:
   They are the two names of the system's that a program of the host serves, and a realm binds each under its own name alone, as it binds `sealab.task`.
   The Linker sends spans to `sealab.telemetry.write` alone, and a view finds the read service by the name `sealab.telemetry.read` alone.
 - **Control state has one source.** What a realm holds and the state of a task come from the Linker's records, the Runner's records and systemd, read at the call.
-  No process keeps a view of control state (`docs/notes/realm-view.md`, "Constraints").
+  No process keeps a view of control state.
 - **Telemetry is not control state.** The telemetry service takes it and keeps it, in a process of its own.
   No part decides from telemetry, so a lost signal or a stopped telemetry service loses a view and nothing else.
 - **The journal stays the record of a call.** A part writes its line of a call whether or not the telemetry service runs.
@@ -500,7 +500,7 @@ Each step is of use alone, and each later step stands on the ones before.
    A session of Claude Code has sent through them, on a Linker and a Runner of a test (`TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker` in `internal/runner`).
    The service has an image and a unit, and the operator installs it by hand (`docs/reference/telemetry.md`, "The image and the unit").
 4. **A console,** on the host. Built.
-   `sealab top` shows the tree of the realms and the tasks, with the processor, the memory and the model calls of each, from the Linker's lists and `Usage`, and the view of a line shows its spans from `Trace`, with their attributes from `Follow` (`internal/top`; `top-view.md`).
+   `sealab top` shows the tree of the realms and the tasks, with the processor, the memory and the model calls of each, from the Linker's lists and `Usage`, and the view of a line shows its spans from `Trace`, with their attributes from `Follow` (`internal/top`; `docs/reference/views.md`, "The view of a host").
 5. **The Linker's spans** ("One sender"). Built.
    The Linker sends a span for a call, the service states its facts in its answer, and the inference service counts the tokens ("The count of a model call").
 6. **Long work** (`spans-of-long-work.md`). Built.

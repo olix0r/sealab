@@ -120,3 +120,6 @@ The tests of `gomod` run `gomod/fill.sh` against Go's module proxy and Go's chec
 
 The tests that read a built image need the images of this build, and skip when podman or an image is missing.
 A test checks the form of an image, and not that its binary comes from this build, so build the images again after a change of the code that they hold (see `docs/reference/install.md`, "Install").
+
+With the race detector, on one host, in a realm, the whole suite from an empty cache took about 130 seconds with no bound on CPU and about 160 seconds with four cores, for about 940 and 380 seconds of CPU.
+These are one run each: the bounded run passed, and the other had one failed test.

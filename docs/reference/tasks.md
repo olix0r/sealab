@@ -73,6 +73,11 @@ Every other realm and task gets `not_found`, the same answer as for one that doe
   `sealab task list` shows the tasks as a tree, each with the realm that it is in, also a task that a task ran, with its time and the last line of its log.
   `sealab task list --follow` prints that table, then a row for each change, until no task runs.
   When a cell of a row is wider than its column, the watch widens the column, prints the header again at the new widths, and then prints the row.
+  What a task does now is the last line of its log: a task gets no second way to speak of itself, and no model writes a summary.
+  The command line reads that line with the call that `task output` makes, so `sealab.task/List` has no member for it, and `--json` prints what the service answers, with no line.
+  The watch lists again each 2 seconds, and appends and redraws nothing.
+  A row's `TIME` is how long a running task has run, or how long an ended task ran; the Linker keeps the start in the task's record, so the time outlasts the task's unit.
+  `LOG` is cut to the width of a terminal, and off a terminal it keeps up to 200 runes.
 - **Its life.**
   A realm stays until its maker removes it, or until the realm that it is below goes.
   `sealab realm remove NAME` stops every task that runs in it and in every realm below it, waits for them, removes the realms with every ended task, and with `--json` gives how many of each.

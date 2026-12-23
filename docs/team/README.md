@@ -2,6 +2,8 @@
 
 A team makes one change to this repository in realms: a driver, a worker, and a reviewer.
 `sealab skill team` says how a driver makes a team of realms, for any project.
+It is sealab's part, a topic of the guide: the binary that runs prints it, so it is true for the build, and every harness reads it.
+sealab has no noun, no service and no state for a team, and fixes no path in a project's repository: a team is tasks in realms.
 The files here are this project's rules.
 
 - `start.md`: the first lines of a driver's task. They say where the repository is and where the driver's rules are.
@@ -46,7 +48,7 @@ From the host, below the realm `sealab`, with a volume that the realm `sealab` o
       --workdir /vol/src --memory 8G --processes 1024 --cpus 8
 
 `--cpus 8` holds the track, its driver and every realm of its team to eight cores together, so the tests of one team leave the rest of the host free.
-The whole suite with the race detector takes about a fifth longer with four cores than with sixteen (`docs/notes/realm-cpu.md`).
+The whole suite with the race detector takes about a fifth longer with four cores than with sixteen (`docs/reference/building.md`, "Build and test").
 The realm `sealab` holds the volume of modules under the name `gomod`, and the realm `gomod-fill` is its one writer.
 A realm without the volume and the four variables builds from the image's own modules, and gets no new one.
 
@@ -64,6 +66,9 @@ The driver then shares the agent's `/vol/src`.
 The Go cache is a directory of the source volume, so it has the volume's life: the first build of a track fills it, in about 10 seconds, and it goes when the volume goes.
 No cache is shared between two tracks.
 
+A team shares the source and the cache whole, and that is a statement of trust: the reviewer runs the worker's code, with the cache for writing, so a wall there would close nothing.
+The wall of a team is on the records and on the names that each realm holds.
+
 The repository is a clone at `/vol/src/sealab`, a jj repository colocated with git.
 A new volume holds none.
 Make the clone once for a volume, with a task of the image `work`, which starts in `/vol/src`:
@@ -77,6 +82,7 @@ An agent whose `/vol/src` holds no clone makes it there with the same three comm
 
 A team starts as one agent does.
 The task's text is `start.md` and then the change:
+The task names the rules and `AGENTS.md` does not, because a sentence in the task serves every harness, and a harness reads its own instruction file.
 
     sealab task run --detach --label driver --realm sealab/TRACK \
       --workdir /vol/src/sealab --env CLAUDE_CONFIG_DIR=/vol/trace/NAME-driver \
