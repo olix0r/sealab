@@ -147,7 +147,7 @@ An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Er
   In a task, `service list --realm` shows such a name of a realm below as `not read` with its source, and `service describe --realm` refuses it.
 - `realm show`, `realm bind` and `realm remove` take several NAMEs, and each realm is a call of its own.
   A NAME given twice counts once, and `--realm` beside more than one NAME is a misuse.
-  A failure of one realm does not stop the others: standard error names the realm, and the status is 1 at the end.
+  A failure of one realm does not stop the others: in text mode, standard error names the realm, and the status is 1 at the end.
   `realm remove` with several NAMEs first checks each with `Show`, and removes nothing when a check fails.
   One removal takes a realm and each realm below it that the command names.
 - In text mode, the CLI writes `sealab: CODE: MESSAGE` to standard error.
