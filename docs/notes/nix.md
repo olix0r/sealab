@@ -3,7 +3,7 @@
 A person who uses Nix has a closed set of software: a flake names each tool of a project, and the store holds them.
 sealab is a closed set of authority: a realm names each thing that a task reaches.
 This note proposes how the two meet, so that sealab comes to such a person from its repository alone, and so that software enters a realm without the operator's hand.
-A prototype of the first part, the channel, exists: a flake with the binary and four images, and a module of home-manager that also installs one inference service.
+A prototype of the first part, the channel, exists: a flake with the binary and four images, and a module of home-manager that makes what a description of the root states.
 The other parts are not built.
 "What a probe found" holds what was tried by hand, and "Open questions" holds what is not settled.
 
@@ -34,6 +34,7 @@ The other parts are not built.
 - The contract takes a word of Nix only where it cannot do without one.
 - A wall is on the service's side. Nix's own rule of trust is no wall of sealab: an account that the Nix daemon trusts is root.
 - The realm text stays JSON, and a file stays an input. Nix prints the text, and `sealab realm apply` reads it.
+- The description names no service. Its form is the members of a realm and of a daemon, and a service is a value in that form, which any flake can hold.
 
 ## Done
 
@@ -75,8 +76,11 @@ The channel changes no rule of sealab, and each later part rests on it.
 - sealab names programs of the host at fixed paths (`docs/reference/install.md`, "What the host needs"), and the units call `/usr/bin/mkdir`. NixOS holds none of them there.
   The paths of podman and of `systemd-cat` are flags of the Runner, and those of `cat` and of `journalctl` are constants.
 - The prototype brings sealab up in a clean account on Ubuntu from one input and one option, and the README's first realm runs. That is the first point of "Done".
-- With two more options, an agent in a realm that holds the service `anthropic` and the image `claude` alone answers from its model and finds no network. The key is in a directory of the host that the unit of the service mounts.
-- `sealab host unit` prints the same unit for the same arguments, so a build of Nix can run it.
+- A service of the host is a daemon in a realm with no member that is special to it: an image, a network, a volume of the key's directory, its arguments and the name that it serves.
+  The prototype states the Anthropic service so, and an agent in a realm that holds that name and the image `claude` alone answers from its model and finds no network.
+- The prototype makes the root's words, a volume of a directory, two realms, a daemon and a name from nothing in 5 seconds, by the commands of the host, parents first. It makes what is missing and compares nothing.
+- A `Bind` of an inward name that the realm holds already is refused with `already_exists`, also for the same path.
+- A name of the root that leads through an inward name of a realm shows no protocol in `sealab realm show`, and a name with the whole path shows it. Whether that is intended was not checked.
 - Quadlet reads a unit file that is a link into the store.
 - A new image takes the name of the old one, and the old one stays in podman with no name.
 - A switch with no new image takes 2 seconds and restarts nothing. A switch after a change of the Go source restarts the two units and keeps the root's words.
@@ -95,8 +99,8 @@ The channel changes no rule of sealab, and each later part rests on it.
 - **How narrow is the service `nix`?** The daemon's protocol is wide: a caller of the raw socket reads each store path and adds paths.
 - **Is a fetch the network?** The daemon fetches with the host's network, and the address of a fetch can carry data out.
 - **The root.** The host has no text for its root.
-  The module gives the root's words and would make the first realms by commands, one at a time.
-  It cannot be exact there: a word or a realm that the description drops stays.
+  The prototype gives the root's words and makes the realms by commands, one at a time.
+  It cannot be exact: a word, a realm or a daemon that the description drops stays, and one that differs stays as it is.
   Does the root get a text, or does the module keep a list of what it made?
 - **Which build runs?** Each image has a name that ends in `:dev`, and a text names an image by a word.
   Neither says which build a daemon runs. Does the name of an image hold the hash of its package?
