@@ -163,58 +163,86 @@ let
     install -D -m 0755 ${../images/agent/sealab-agent} $out/bin/sealab-agent
     install -D -m 0755 ${../images/agent/sealab-claude} $out/bin/sealab-claude
   '';
-in
-{
-  inherit sealab;
-  default = sealab;
-
-  # The image of the Linker and the Runner, as `images/sealab/Containerfile` builds it.
-  sealab-image = pkgs.dockerTools.streamLayeredImage {
-    name = "localhost/sealab";
-    tag = "dev";
-    config.Entrypoint = [ "${sealab}/bin/sealab" ];
-  };
-
-  # The base image of a task. Its entry point is the proxy.
-  base-image = taskImage { name = "sealab-base"; };
-
   # The image of the agent for one harness, Claude Code, with the entry
   # point, the scripts and the variables of the stage `claude` of
   # `images/agent/Containerfile`.
-  claude-image = taskImage {
-    name = "sealab-claude";
-    contents = [ agentScripts ];
-    # The release is a program that names the C library's loader at its
-    # usual path, so the image holds a link there, and the program is the
-    # file as it was fetched. The skill is the one that this binary writes.
-    commands = ''
-      install -m 0755 ${claude} bin/claude
-      mkdir -p ${dirOf claudeRelease.loader}
-      ln -s ${pkgs.stdenv.cc.bintools.dynamicLinker} ${claudeRelease.loader}
-      HOME=$PWD/home/sealab ${sealab}/bin/sealab skill setup
-    '';
-    env = [
-      "ANTHROPIC_BASE_URL=http://localhost"
-      "ANTHROPIC_UNIX_SOCKET=/tmp/sealab-proxy/anthropic.sock"
-      "ANTHROPIC_API_KEY=sealab-placeholder-not-a-key"
-      "CLAUDE_CODE_MAX_RETRIES=4"
-      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"
-      "DISABLE_TELEMETRY=1"
-      "DISABLE_ERROR_REPORTING=1"
-      "DISABLE_AUTOUPDATER=1"
-      "DISABLE_UPDATES=1"
-      "DISABLE_GROWTHBOOK=1"
-      "CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1"
-      "DISABLE_INSTALLATION_CHECKS=1"
-      "CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK=1"
-      "DISABLE_COST_WARNINGS=1"
-    ];
-    entrypoint = [
-      "/bin/sealab-agent"
-      "claude"
-    ];
+  claudeImage =
+    {
+      name ? "sealab-claude",
+      contents ? [ ],
+    }:
+    taskImage {
+      inherit name;
+      contents = [ agentScripts ] ++ contents;
+      # The release is a program that names the C library's loader at its
+      # usual path, so the image holds a link there, and the program is the
+      # file as it was fetched. The skill is the one that this binary writes.
+      commands = ''
+        install -m 0755 ${claude} bin/claude
+        mkdir -p ${dirOf claudeRelease.loader}
+        ln -s ${pkgs.stdenv.cc.bintools.dynamicLinker} ${claudeRelease.loader}
+        HOME=$PWD/home/sealab ${sealab}/bin/sealab skill setup
+      '';
+      env = [
+        "ANTHROPIC_BASE_URL=http://localhost"
+        "ANTHROPIC_UNIX_SOCKET=/tmp/sealab-proxy/anthropic.sock"
+        "ANTHROPIC_API_KEY=sealab-placeholder-not-a-key"
+        "CLAUDE_CODE_MAX_RETRIES=4"
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"
+        "DISABLE_TELEMETRY=1"
+        "DISABLE_ERROR_REPORTING=1"
+        "DISABLE_AUTOUPDATER=1"
+        "DISABLE_UPDATES=1"
+        "DISABLE_GROWTHBOOK=1"
+        "CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1"
+        "DISABLE_INSTALLATION_CHECKS=1"
+        "CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK=1"
+        "DISABLE_COST_WARNINGS=1"
+      ];
+      entrypoint = [
+        "/bin/sealab-agent"
+        "claude"
+      ];
+    };
+
+  # The tools of a shell of `mkShell`: its packages, with no variable and no
+  # hook of the shell, and without the C compiler that `mkShell` adds to a
+  # shell by itself.
+  toolsOf = shell: lib.unique ((shell.nativeBuildInputs or [ ]) ++ (shell.buildInputs or [ ]));
+in
+{
+  # What the flake gives as `lib`, for an image of a user's own.
+  images = {
+    inherit taskImage claudeImage;
+    # The image of the agent with the tools of one shell.
+    shellImage =
+      {
+        shell,
+        name ? "sealab-shell",
+      }:
+      claudeImage {
+        inherit name;
+        contents = toolsOf shell;
+      };
   };
 
-  # The image of the inference service for Anthropic.
-  svc-anthropic-image = serviceImage "anthropic";
+  packages = {
+    inherit sealab;
+    default = sealab;
+
+    # The image of the Linker and the Runner, as `images/sealab/Containerfile` builds it.
+    sealab-image = pkgs.dockerTools.streamLayeredImage {
+      name = "localhost/sealab";
+      tag = "dev";
+      config.Entrypoint = [ "${sealab}/bin/sealab" ];
+    };
+
+    # The base image of a task. Its entry point is the proxy.
+    base-image = taskImage { name = "sealab-base"; };
+
+    claude-image = claudeImage { };
+
+    # The image of the inference service for Anthropic.
+    svc-anthropic-image = serviceImage "anthropic";
+  };
 }

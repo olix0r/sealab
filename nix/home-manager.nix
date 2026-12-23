@@ -159,7 +159,9 @@ let
         )
       }"
     ) realm.daemons
-    ++ lib.concatLists (lib.mapAttrsToList (name: below: realmCalls "${path}/${name}" below) realm.realms)
+    ++ lib.concatLists (
+      lib.mapAttrsToList (name: below: realmCalls "${path}/${name}" below) realm.realms
+    )
     ++ lib.mapAttrsToList (
       name: target: "service ${esc (given name)} ${esc (local target)} ${esc path}"
     ) realm.services;
@@ -169,12 +171,14 @@ let
       map (image: "load ${fullName image} ${image}") ([ cfg.image ] ++ lib.attrValues cfg.images)
     )
     ++ [ "units" ]
-    ++ lib.optional (cfg.images != { } || cfg.networks != { }) "words ${
-      args (
-        lib.mapAttrsToList (word: image: "--image=${word}=${fullName image}") cfg.images
-        ++ lib.mapAttrsToList (word: source: "--network=${word}=${source}") cfg.networks
-      )
-    }"
+    ++
+      lib.optional (cfg.images != { } || cfg.networks != { })
+        "words ${
+          args (
+            lib.mapAttrsToList (word: image: "--image=${word}=${fullName image}") cfg.images
+            ++ lib.mapAttrsToList (word: source: "--network=${word}=${source}") cfg.networks
+          )
+        }"
     ++ lib.mapAttrsToList (name: dir: "directory ${esc name} ${esc dir}") cfg.directories
     ++ lib.concatLists (lib.mapAttrsToList realmCalls cfg.realms)
     ++ lib.mapAttrsToList (

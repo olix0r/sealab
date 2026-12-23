@@ -321,6 +321,20 @@ The secret is a path of the host and never a path of the store, which every user
 The image `claude` holds Claude Code alone, the build that `images/agent/Containerfile` names.
 Another flake can hold fragments of its own, and two fragments that state the same realm merge.
 
+An agent can have the tools of a project and no other.
+`sealab.lib.shellImage` makes the image of the agent, with Claude Code, from one shell of `mkShell`:
+
+```
+services.sealab.images.dev = sealab.lib.shellImage {
+  inherit pkgs;
+  name = "sealab-dev";
+  shell = myproject.devShells.x86_64-linux.default;
+};
+```
+
+A switch gives the root the word `dev`, and a task of `sealab realm new work --bind anthropic --image dev` has the packages of that shell beside the tools of the base image.
+The image holds the packages that the shell names, and not the shell's variables, its hook, or the C compiler that `mkShell` adds to a shell by itself.
+
 A switch makes what the description states and the host lacks, in this order: the words, the volumes, each realm before the realms below it, its daemons, and the services.
 
 - It changes no realm, daemon or volume that is there, but for one thing: it adds the stated services and words to a stated realm.

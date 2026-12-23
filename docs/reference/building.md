@@ -150,7 +150,7 @@ $(nix build --no-link --print-out-paths .#base-image) | podman load
 
 The base image has the same entry point, user and working directory as that of `images/base/Containerfile`, and its tools come from nixpkgs.
 The image `claude` stands on the same tools, with the scripts, the variables and the entry point of the stage `claude` of `images/agent/Containerfile`, and with the same build of Claude Code.
-`nix/packages.nix` holds the packages.
+`nix/packages.nix` holds the packages, and the function behind `lib.shellImage` of the flake, which makes the image of the agent with the tools of one shell.
 `nix/home-manager.nix` is the module `services.sealab` (see `docs/reference/install.md`, "Install with Nix and home-manager").
 
 - The source of the build is `go.mod`, `go.sum`, `cmd`, `internal` and `service`, so a change of another file builds nothing again.
