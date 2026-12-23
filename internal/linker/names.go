@@ -178,7 +178,10 @@ func (b boundNames) checkInward(what string) error {
 		if _, _, ok := splitTarget(to); !ok || to == "" {
 			return service.Errorf(service.InvalidArgument, "bind gives %s=%s, and %s takes NAME=REALM/.../NAME2, with at most %d realms", name, to, what, maxPathRealms)
 		}
-		if !validService(name) || reservedName(name) {
+		switch {
+		case !validService(name):
+			return service.Errorf(service.InvalidArgument, "bind gives %q, which is not a service name: one or more parts joined by dots, each a letter and then letters, digits and underscores", name)
+		case reservedName(name):
 			return service.Errorf(service.InvalidArgument, "bind gives %q, which is not a service name for a realm to own", name)
 		}
 	}

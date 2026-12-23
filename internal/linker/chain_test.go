@@ -188,6 +188,16 @@ func TestAMakersInwardBindIsChecked(t *testing.T) {
 	}
 }
 
+// An inward name that is no service name gets the form of one, in the words of
+// NewDaemon's serve.
+func TestAnInwardNameThatIsNoServiceNameGetsTheForm(t *testing.T) {
+	f := newChainFixture(t)
+	for _, body := range []string{`{"realm":"svc","bind":{"a-b":"bsky/mods"}}`, `{"bind":{"a-b":"svc/mods"}}`} {
+		wantMessage(t, mustCall(t, f.root, "POST", realmSvc+"/Bind", body),
+			`bind gives "a-b", which is not a service name: one or more parts joined by dots, each a letter and then letters, digits and underscores`)
+	}
+}
+
 // One Bind gives a name from above and an inward name, and an exact Bind keeps
 // an inward name that leads to a name that the realm below holds inward. An
 // exact Bind that gives the inward name another target moves it.
