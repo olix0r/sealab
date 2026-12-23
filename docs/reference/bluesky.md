@@ -186,8 +186,9 @@ The checks are those of an appeal (`docs/reference/label.md`, "The checks", poin
 | `exp` is not past. | `JwtExpired` |
 | The signature is that of the key that `SigningKey` gives for `iss`, on the curve of `alg`. A high S is valid. | `BadJwtSignature` |
 
-The PDS of Bluesky sends the bare DID as `aud`, though the specification of atproto asks for a fragment, so both forms pass.
-That the PDS does so is a belief from its source (`pipethrough.ts`, `tokenAud`), which nobody checked against a token of a real PDS.
+A PDS that Bluesky hosts sends the bare DID as `aud` for a call with the header `atproto-proxy: DID#atproto_labeler`.
+The specification of atproto asks for a fragment, and the source of the PDS (`pipethrough.ts`, `tokenAud`) calls the bare form a first phase, so the form can change, and both forms pass.
+Not checked: a PDS that Bluesky does not host, and a real token on P-256.
 
 The errors are these, and none holds text of the token or of the directory:
 

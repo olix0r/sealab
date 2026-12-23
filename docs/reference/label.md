@@ -224,8 +224,10 @@ An app from before that method calls `createReport` with `reasonAppeal`.
 These points are beliefs, because nobody saw a real appeal reach the service:
 
 - The account's server sends the call to the endpoint of the `#atproto_labeler` entry in the labeler's DID document, so the public socket must be behind that endpoint for `POST` too.
-- It signs with the key of `#atproto`, with the bare DID of the labeler as `aud` and an `exp` a minute ahead, as the source of the reference server says.
+- It signs with the key of `#atproto` and with an `exp` a minute ahead, as the source of the reference server says.
 - The app takes the two answers as they are.
+
+A PDS that Bluesky hosts sends the bare DID of the labeler as `aud` in a call that it passes on (`docs/reference/bluesky.md`, "The endpoint `Caller`").
 
 The tests use a stand-in for the service `NAME`, keys that they make, and the signatures of the fixtures of atproto (`TestTheSignaturesOfTheFixturesOfAtprotoVerify`).
 One test runs the program beside the real read service of Bluesky, with a stand-in for the directory of accounts (`TestASignedAppealBecomesANegationThroughTheRealReadService`).
