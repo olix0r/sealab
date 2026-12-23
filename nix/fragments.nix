@@ -21,7 +21,7 @@ self: {
         images.ant = lib.mkDefault packages.svc-anthropic-image;
         images.claude = lib.mkDefault packages.claude-image;
         networks.inet = lib.mkDefault "pasta:--map-guest-addr,none";
-        names.${name} = "svc/ant/${name}";
+        services."/${name}" = "./svc/ant/${name}";
         realms.svc = {
           images = [ "ant" ];
           networks = [ "inet" ];

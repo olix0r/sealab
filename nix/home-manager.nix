@@ -1,7 +1,7 @@
 # The module `services.sealab` for home-manager: the command, the images in the
 # user's podman, the Linker and the Runner as units of the user, and a
-# description of the root: its words, its volumes of directories, its names,
-# and the realms below it with their daemons.
+# description of the root: its words, its volumes of directories, its
+# services, and the realms below it with their daemons.
 #
 # The module names no service. A service is a daemon in a realm, and the
 # description gives it as values: `nix/fragments.nix` holds some.
@@ -30,6 +30,29 @@ let
   esc = lib.escapeShellArg;
   args = lib.concatMapStringsSep " " esc;
   fullName = image: "${image.imageName}:${image.imageTag}";
+
+  # A service is written as the design of the service paths writes it: `/NAME`
+  # is a name that a realm is given, and `./REALM/NAME` is a local name, which
+  # leads down to a daemon. The commands of this version take a given name of
+  # one part with no `/` before it, and a local name with no `./`.
+  given =
+    path:
+    let
+      name = lib.removePrefix "/" path;
+    in
+    if !lib.hasPrefix "/" path || name == "" || lib.hasInfix "/" name then
+      throw "services.sealab: ${path}: a given name is `/NAME`, with one part"
+    else
+      name;
+  local =
+    path:
+    if !lib.hasPrefix "./" path then
+      throw "services.sealab: ${path}: a local name is `./REALM/NAME`"
+    else
+      lib.removePrefix "./" path;
+  # A bind of a realm: `/NAME`, or `/NAME=/SOURCE` for a name of the maker
+  # under another name.
+  bound = entry: lib.concatMapStringsSep "=" given (lib.splitString "=" entry);
 
   listOfStr =
     description:
@@ -63,7 +86,7 @@ let
   # The members of `sealab realm new`, each as that command reads it.
   realmType = types.submodule {
     options = {
-      bind = listOfStr "Service names, each as `NAME` or `NAME=SOURCE`.";
+      bind = listOfStr "Services that the maker lends, each as `/NAME` or `/NAME=/SOURCE`.";
       images = listOfStr "Words of images, each as `WORD` or `WORD=SOURCE`.";
       networks = listOfStr "Words of networks, each as `WORD` or `WORD=SOURCE`.";
       volumes = listOfStr "Volumes, each as `SOURCE:NAME` or `SOURCE:NAME:ro`.";
@@ -77,10 +100,10 @@ let
         default = { };
         description = "Volumes that the realm owns, each of a directory of the host.";
       };
-      names = mkOption {
+      services = mkOption {
         type = types.attrsOf types.str;
         default = { };
-        description = "Inward names of the realm, each with its path below the realm.";
+        description = "Services that the realm takes from below itself, each as `/NAME` with a local name, `./REALM/NAME`.";
       };
       daemons = mkOption {
         type = types.attrsOf daemonType;
@@ -96,8 +119,8 @@ let
   };
 
   # The calls for one realm, in the order that they need: the realm, the
-  # volumes that it owns, its daemons, the realms below, and then its inward
-  # names, which lead to what a realm below serves.
+  # volumes that it owns, its daemons, the realms below, and then its
+  # services, which lead to what a realm below serves.
   realmCalls =
     path: realm:
     [
@@ -105,7 +128,7 @@ let
         toString (
           lib.length (
             lib.unique (
-              map (v: "--bind=${v}") realm.bind
+              map (v: "--bind=${bound v}") realm.bind
               ++ map (v: "--image=${v}") realm.images
               ++ map (v: "--network=${v}") realm.networks
             )
@@ -114,7 +137,7 @@ let
       } ${
         args (
           lib.unique (
-            map (v: "--bind=${v}") realm.bind
+            map (v: "--bind=${bound v}") realm.bind
             ++ map (v: "--image=${v}") realm.images
             ++ map (v: "--network=${v}") realm.networks
             ++ map (v: "--volume=${v}") realm.volumes
@@ -137,7 +160,9 @@ let
       }"
     ) realm.daemons
     ++ lib.concatLists (lib.mapAttrsToList (name: below: realmCalls "${path}/${name}" below) realm.realms)
-    ++ lib.mapAttrsToList (name: target: "name ${esc name} ${esc target} ${esc path}") realm.names;
+    ++ lib.mapAttrsToList (
+      name: target: "service ${esc (given name)} ${esc (local target)} ${esc path}"
+    ) realm.services;
 
   calls =
     lib.unique (
@@ -152,7 +177,9 @@ let
     }"
     ++ lib.mapAttrsToList (name: dir: "directory ${esc name} ${esc dir}") cfg.directories
     ++ lib.concatLists (lib.mapAttrsToList realmCalls cfg.realms)
-    ++ lib.mapAttrsToList (name: target: "name ${esc name} ${esc target}") cfg.names;
+    ++ lib.mapAttrsToList (
+      name: target: "service ${esc (given name)} ${esc (local target)}"
+    ) cfg.services;
 in
 {
   options.services.sealab = {
@@ -204,13 +231,13 @@ in
       '';
     };
 
-    names = mkOption {
+    services = mkOption {
       type = types.attrsOf types.str;
       default = { };
       example = {
-        anthropic = "svc/anthropic";
+        "/anthropic" = "./svc/ant/anthropic";
       };
-      description = "Names of the root, each with its path down to a realm that serves it.";
+      description = "Services of the root, each as `/NAME` with a local name, `./REALM/NAME`, which leads down to the daemon that serves it.";
     };
 
     realms = mkOption {
@@ -293,10 +320,10 @@ in
         $sealab daemon show --realm "$path" "$name" >/dev/null 2>&1 || run $sealab daemon new --realm "$path" "$name" "$@" >/dev/null
       }
 
-      # name NAME TARGET [REALM]: a path leads nowhere until the daemon at
+      # service NAME TARGET [REALM]: a path leads nowhere until the daemon at
       # its end is made, so the call has ten tries, a second apart. A realm
       # that holds the name already keeps it, whatever its path.
-      sealab_name() {
+      sealab_service() {
         if [ -n "''${DRY_RUN:-}" ]; then
           run $sealab realm bind --bind "$1=$2" ''${3:+"$3"}
           return

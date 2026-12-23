@@ -302,8 +302,11 @@ A service is a daemon in a realm, and the description states it with the same me
 | `images.WORD` | A word of the root for an image, from a package |
 | `networks.WORD` | A word of the root for a network |
 | `directories.NAME` | A volume of a directory of the host |
-| `names.NAME` | A name of the root, with its path down to the realm that serves it |
-| `realms.NAME` | A realm below the root, with its `bind`, `images`, `networks`, `volumes`, `memory`, `directories`, `daemons` and `realms` |
+| `services."/NAME"` | A service of the root, with the local name `./REALM/NAME` that leads down to its daemon |
+| `realms.NAME` | A realm below the root, with its `bind`, `images`, `networks`, `volumes`, `memory`, `directories`, `services`, `daemons` and `realms` |
+
+A service is written as a path: `/NAME` is a name that a realm is given, and `./REALM/NAME` is a name below the realm.
+The module turns each into the form that the commands of this version take, and it refuses a given name of more than one part.
 
 A *fragment* is a value that states one service in those options, and `nix/fragments.nix` holds the fragments of this repository.
 For an agent with a model, place the key as in "An agent with a model", and add one fragment to the modules:
@@ -312,17 +315,17 @@ For an agent with a model, place the key as in "An agent with a model", and add 
 (sealab.lib.fragments.anthropic { secret = "/home/me/.config/sealab/secrets/anthropic"; })
 ```
 
-A switch then makes the realm `svc/ant` with a daemon that serves `anthropic`, gives the root that name, and gives the root the words `claude`, `ant` and `inet`.
+A switch then makes the realm `svc/ant` with a daemon that serves `anthropic`, gives the root the service `/anthropic`, and gives the root the words `claude`, `ant` and `inet`.
 `sealab realm new reef --bind anthropic --image claude` and `sealab task run --realm reef claude -- 'What can you reach from here?'` then work.
 The secret is a path of the host and never a path of the store, which every user of the host reads.
 The image `claude` holds Claude Code alone, the build that `images/agent/Containerfile` names.
 Another flake can hold fragments of its own, and two fragments that state the same realm merge.
 
-A switch makes what the description states and the host lacks, in this order: the words, the volumes, each realm before the realms below it, its daemons, and the names.
+A switch makes what the description states and the host lacks, in this order: the words, the volumes, each realm before the realms below it, its daemons, and the services.
 
-- It changes no realm, daemon or volume that is there, but for one thing: it adds the stated names and words to a stated realm.
+- It changes no realm, daemon or volume that is there, but for one thing: it adds the stated services and words to a stated realm.
 - It removes nothing. A realm that the description no longer states stays, with its daemons.
-- It gives a name that a realm already holds no new path.
+- It gives a service that a realm already holds no new path.
 
 - `services.sealab.images` adds words of the root: each name is a word, and each value is a package that writes an image to its standard output, as `dockerTools.streamLayeredImage` of nixpkgs makes one.
 - An update is `nix flake update sealab` and a switch.
