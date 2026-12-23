@@ -13,7 +13,6 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `cmd/sealab-svc-tinker`: the binary of the inference service for Thinking Machines' Tinker, a training API (see `docs/reference/inference.md`, "The Tinker service").
 - `cmd/sealab-svc-llama`: the binary of the inference service for a llama.cpp server, which it runs as its child or finds on a unix socket of the host, and which holds no key (see `docs/reference/inference.md`, "The llama service").
 - `cmd/sealab-svc-git`: the binary of the git service (see `docs/reference/git.md`, "The git service").
-  It needs cgo, for SQLite.
 - `cmd/sealab-svc-telemetry`: the binary of the telemetry service (see `docs/reference/telemetry.md`, "The telemetry service").
 - `internal/cli`: the command line, the commands that run the Runner and the Linker, and the entry of the proxy.
   `help.go` holds the verb texts and builds the top help, `nounHelp` in `nouns.go` builds noun help, and `skillHelp` in `skill.go` gives the skill help.
