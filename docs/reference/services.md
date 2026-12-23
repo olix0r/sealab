@@ -163,7 +163,7 @@ Nothing checks that the program speaks the protocol that it states.
 ### A service of the host, from start to end
 
 The inference service `main.anthropic`, with its key in the directory `~/.config/sealab/secrets/main.anthropic`, which is an example: the operator picks the path.
-The commands run in the root of a checkout that has built `bin/sealab` (see `docs/reference/install.md`, "Install"):
+The commands run in the root of a checkout that has built `bin/sealab` (see `docs/reference/install.md`, "Install").
 
 Run this command alone: it waits for the key. Paste the key, then press Enter.
 

@@ -805,7 +805,7 @@ Such a name is a service name of the realm, which a call reaches by the socket o
 - A daemon may have a schedule: the member `cron` of `NewDaemon`, an expression of five fields in UTC.
   The member is `invalid_argument` when it is no expression, and the message names the field.
   `ListDaemons` and `ShowDaemon` give it in `cron`.
-  While the daemon waits, `next_at` is the next time that the expression matches, or the time of the next try after a start that failed.
+  While the daemon waits, `next_at` is the next time that the expression matches, or the time of the next try after a start that failed, or the present time when a time was missed or a start is due now.
 - The state of a daemon is `running` while a task of it runs or starts, `waiting` with `next_at`, the time of the next start, or `stopped`.
   `Show` and `List` give beside it the number of starts, and the end of the last run: its state, its exit status and when the Linker learned it.
   They give in `task` the id of a task of the daemon that is starting or runs, or whose stop has not landed, also when the state is `stopped`.

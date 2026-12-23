@@ -48,7 +48,7 @@ The change is the text after this file.
 - When a finding names the message of an earlier commit of this change, reword that commit: `jj describe -r ID -m "..."`.
   The commits after it follow by themselves and get new ids.
   Give the new id of the last commit of the change in your COMMIT line.
-  jj refuses this for a commit that the remote holds, with "is immutable": leave that commit, and name the finding in your report.
+  jj refuses this, with "is immutable", for a commit of main and for a commit of a branch of the remote that the clone does not track: leave that commit, and name the finding in your report.
 
 ## Your report
 

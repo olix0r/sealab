@@ -21,8 +21,8 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
   `TestNoGuideTextRepeatsTenWordsOfAHelp` checks the core and each topic against the help texts.
   The verbs of `realm`, `task`, `daemon` and `volume` call `sealab.realm`, `sealab.task` (the verbs of `task` and of `daemon`) and `sealab.volume`; the verbs of `service` know no service, and render what a realm's socket describes; the verbs of `view` find a task by `sealab.task`, a realm by `sealab.realm`, or a trace or a span by the read service, and start the view of `internal/top`, or with `--open` run `rex`.
 - `internal/linker`: serves a realm's socket and forwards a request only to a service that one of the realm's names reaches.
-- `internal/cron`: the cron expression of a daemon, which `internal/linker` reads.
   `daemon.go` holds the daemon: its six endpoints of `sealab.task` and the loop that starts the next task when the last has ended (see `docs/reference/tasks.md`, "A daemon").
+- `internal/cron`: the cron expression of a daemon, which `internal/linker` reads.
 - `internal/host`: what sealab knows of the host's services: the rule of a service's name, the directory where the Linker finds each service by its socket, and the Quadlet unit that `sealab host unit` prints.
 - `internal/runner`: starts and lists tasks as transient user units, over D-Bus, and learns of their ends from systemd's signals.
   It makes the slice of a realm with no task, a slice with no unit.

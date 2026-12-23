@@ -265,7 +265,7 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   A `daemon new` of the same name then serves it again.
 - The state of a daemon is `running`, `waiting` with the time of its next start, or `stopped`.
   A daemon with `--cron` gives its expression in `cron` of the JSON, and `daemon show`, `daemon list` and `sealab top` show it.
-  While the daemon waits, `next_at` is its next matching time, or the time of the next try after a start that failed.
+  While the daemon waits, `next_at` is its next matching time, or the time of the next try after a start that failed, or the present time when a time was missed or a start is due now.
   `daemon show` and `daemon list` give beside it the number of starts and how the last run ended.
   `daemon show` and `daemon list` give in `image` the full name that the next start uses: the one that the word leads to in the images of the realm now, so a `realm bind` that gives the word another image changes it.
   `image` is empty when the realm no longer holds the word, and a start then fails.
