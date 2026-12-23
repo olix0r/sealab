@@ -6,7 +6,7 @@
 |---|---|
 | The command line: the verbs, a first session, a call of an endpoint, what a command prints | [reference/command-line.md](reference/command-line.md) |
 | The layout of this repository, the build and the tests | [reference/building.md](reference/building.md) |
-| What the host needs, install, an agent on your files, update and uninstall | [reference/install.md](reference/install.md) |
+| What the host needs, install, an agent on your files, install with Nix, update and uninstall | [reference/install.md](reference/install.md) |
 | What sealab keeps on a host, where, and with what bounds | [reference/host.md](reference/host.md) |
 | Realms: their names, images, networks, devices, environment, changes, limits and their inside as a text | [reference/realms.md](reference/realms.md) |
 | Volumes | [reference/volumes.md](reference/volumes.md) |
@@ -52,6 +52,11 @@ Three notes give reasons behind what is built, and hold points that are open:
 - [notes/observability.md](notes/observability.md): the design of the telemetry, to read before a change of what sealab records or who reads it.
 - [notes/spans-of-long-work.md](notes/spans-of-long-work.md): how work that runs long shows in a trace, to read before a change of the spans.
 - [notes/task-transport.md](notes/task-transport.md): how one call carries a task to its caller, to read before a change of that call.
+
+One note proposes what is built in part:
+
+- [notes/nix.md](notes/nix.md): sealab for a person who uses Nix, to read before a change of `flake.nix` or `nix/`.
+  It cites `image-build.md` and `service-paths.md`, two proposals that this tree does not hold.
 
 [notes/open.md](notes/open.md) holds the open points of the other subjects.
 
