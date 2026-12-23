@@ -82,6 +82,47 @@ With Rex here, the core names the topic `view` and keeps the same bounds.
 No guide text repeats ten words of a help.
 `skill` is no noun, and takes no `--json` and no `--realm`.
 
+## A call of an endpoint
+
+In these examples, `daftpunk` stands for a realm that you made, and `example.Service` below for a service with an endpoint that has no schemas.
+`service call` takes its input as `KEY=VALUE` pairs or as a whole JSON body:
+
+```
+bin/sealab service call sealab.realm/Show realm=daftpunk
+bin/sealab service call sealab.realm/Show '{"realm":"daftpunk"}'
+bin/sealab service call sealab.realm/Show @body.json
+echo '{"realm":"daftpunk"}' | bin/sealab service call sealab.realm/Show -
+```
+
+`KEY=VALUE` pairs are typed by the endpoint's input schema: `KEY=a KEY=b` for a list, and `KEY.NAME=VALUE` for an object of strings, such as `bind.anthropic=main.anthropic`.
+An argument that starts with `{` or `@`, or is a lone `-`, is a whole JSON body, and a body cannot be mixed with pairs.
+`call` reads the service's description first, to learn the endpoint's input.
+When `sealab service call` checks `KEY=VALUE` pairs, it names an unknown member, a missing required member, or a member whose value has the wrong type, and prints the command's usage in text mode.
+`sealab service describe SERVICE/ENDPOINT` gives the endpoint's input.
+`call` indents its answer with two spaces on a terminal and prints one line otherwise, and an answer ends with a newline.
+It refuses a body or an answer above 16 MiB.
+With `--json`, `list`, `describe` and `call` print the socket's answer as it came, for `jq`.
+On the host, `--realm NAME` answers for a realm that the caller made: `service list --realm` lists the realm's names, `describe --realm` shows what a name leads to, and `call --realm` finds what the name leads to in that realm at the moment of the call, and calls that as the caller.
+A name that a daemon serves or that is inward leads to no service of the host: `list --realm` and `describe --realm` read its description from the server, and `call --realm` refuses it, and says to run the command in a task of the realm.
+A name that leads to a name that the root binds is called as one that leads to a service of the host.
+A call with `--realm` of `sealab.realm`, `sealab.task` or `sealab.volume` is refused: each answers about its caller.
+Call `sealab.realm`, `sealab.task` and `sealab.volume` without `--realm` and give the input that the endpoint describes, with the member `realm` where it has one.
+
+An endpoint without schemas carries another format, which its description names.
+`service describe SERVICE/ENDPOINT` shows it with its description.
+`service call` sends its body as it is, whole as an argument, from a file or from standard input, or sends no body, and copies the answer to standard output as it arrives:
+
+```
+bin/sealab service call example.Service/Raw '{"text":"hi"}'
+bin/sealab service call example.Service/Raw @request.json > answer
+bin/sealab service call example.Service/Raw - < request.json
+bin/sealab service call example.Service/Raw
+```
+
+Neither the body nor the answer has a limit, and the command holds neither.
+An answer other than 200 is copied too, and the command exits with status 1.
+An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Errors") is not copied: the command prints it on standard error, whether the Linker or the service wrote it.
+
 ## What a command prints
 
 - In text mode, the list commands print tables with header rows, and `realm show`, `task show`, `daemon show` and `daemon new` print keys and values.
