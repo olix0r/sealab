@@ -1,0 +1,81 @@
+# sealab for a person who uses Nix
+
+A person who uses Nix has a closed set of software: a flake names each tool of a project, and the store holds them.
+sealab is a closed set of authority: a realm names each thing that a task reaches.
+This note proposes how the two meet, so that sealab comes to such a person from its repository alone, and so that software enters a realm without the operator's hand.
+Nothing of it is built.
+"What a probe found" holds what was tried by hand, and "Open questions" holds what is not settled.
+
+## The problem
+
+- sealab comes to a host by hand. The README has twelve commands, `podman build` makes each image, and an update repeats them.
+- Software enters a realm by the operator alone. A task has a read-only root and no network, so it cannot add a tool that its image lacks, and a script of the operator fills the volume `gomod`.
+- A realm cannot build an image. The note `image-build.md` is parked on three problems of that.
+- A project that Nix builds says exactly which tools it needs, and sealab cannot use that statement.
+- The sandboxes for agents that people who use Nix build today put a wall around files. By their own descriptions, the agent then has the network and the credential, because it must reach its model.
+
+## Outcomes
+
+- A person who uses Nix names sealab's repository and has sealab: the command, the units and the images, with no build by hand.
+- An update is a change of one pinned revision, and a step back is the same change.
+- An agent works with the tools that a project names, and with no other software.
+- An agent that works on a project that Nix builds can build and test that project.
+- Software enters a realm, is built there and runs there with no step by the operator. Each step uses something that a maker lent.
+- A realm's software stays a closed set unless its maker opens it.
+- The operator reads exactly which software a realm holds.
+
+## Constraints
+
+- A host with no Nix runs sealab as today. Nix is one way in, and the core does not need it.
+- No new primitive where one exists: a build is lent as a service is lent, and software is lent as an image is lent.
+- The contract takes a word of Nix only where it cannot do without one.
+- A wall is on the service's side. Nix's own rule of trust is no wall of sealab: an account that the Nix daemon trusts is root.
+- The realm text stays JSON, and a file stays an input. Nix prints the text, and `sealab realm apply` reads it.
+
+## Done
+
+1. In an account of a host that has Nix and is not NixOS, one input and one option bring sealab up, and the README's first realm runs.
+2. The same holds on NixOS, in a test that boots a machine, and after a reboot of it.
+3. A task runs with the tools of a project's flake as its image.
+4. A team in a realm builds sealab's own images, and the operator takes no step.
+
+## The parts
+
+**The channel.** A flake at the top of the tree gives the binaries as packages.
+A module of home-manager gives a user the Linker and the Runner as user units, with their images.
+A module of NixOS adds what only root sets: linger, the id ranges and podman.
+
+**Software as store paths.** The source of an image is a path of the store.
+In the first form, Nix builds an image and podman loads it, and the contract does not change.
+In the second form, the Runner gives podman the store path as the root of the task, with the paths that it needs, and nothing is copied.
+The second form changes "A realm's images" of the contract, where a source of the root is a full image name.
+
+**A build as a lent service.** A realm that holds the name `nix` gives a derivation and gets a store path.
+A fetch is a right of its own, and each fetch states the hash of what it fetches.
+With both, an agent changes source in a volume, builds it, gives the result a word, and runs it in a realm below.
+
+The parts are in the order of their cost.
+The channel changes no rule of sealab, and each later part rests on it.
+
+## What a probe found
+
+- A task of the image `base` makes a user namespace and a bind mount inside it. Nix uses this to show a store of any directory at `/nix/store`.
+- The host's AppArmor rule restricts user namespaces for a program with no profile, so a Nix with no daemon is a poor fit on Ubuntu.
+- Ubuntu 26.04 packages Nix 2.34.3. The group `nix-users` guards the daemon's socket, and the daemon does not trust a member of it.
+- A build of the daemon has the loopback interface alone, a build user, and a root of seven entries.
+- nixpkgs holds Go 1.27.4, and `go.mod` wants 1.27.
+- The units of the Linker and the Runner call `/usr/bin/mkdir`, and NixOS has no such path.
+
+## Open questions
+
+- **The two units.** Do the Linker and the Runner stay containers of an image that Nix builds, or do they run from the store as plain units with systemd's own walls?
+  The Linker's wall is `Network=none` of its container today.
+- **The whole store or the needed paths.** A task that has the whole store reads and runs every program of the host's store.
+  A task that has only its paths needs one mount for each, and nobody measured podman with a thousand mounts.
+- **Is an image a lent thing or data?** The note `image-build.md` asks the same.
+  A store path is data, and a program with no name gives no authority.
+- **How narrow is the service `nix`?** The daemon's protocol is wide: a caller of the raw socket reads each store path and adds paths.
+- **Is a fetch the network?** The daemon fetches with the host's network, and the address of a fetch can carry data out.
+- **Where does a module apply the realm text?** The text of the root is not settled.
+- **Who builds for a user?** With no binary cache, each user builds each image from source.
+- **nixpkgs.** A package there is a wider channel than a flake of this repository, and it needs a review there.
