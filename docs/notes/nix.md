@@ -3,7 +3,7 @@
 A person who uses Nix has a closed set of software: a flake names each tool of a project, and the store holds them.
 sealab is a closed set of authority: a realm names each thing that a task reaches.
 This note proposes how the two meet, so that sealab comes to such a person from its repository alone, and so that software enters a realm without the operator's hand.
-A prototype of the first part, the channel, exists: a flake with the binary and two images, and a module of home-manager.
+A prototype of the first part, the channel, exists: a flake with the binary and four images, and a module of home-manager that also installs one inference service.
 The other parts are not built.
 "What a probe found" holds what was tried by hand, and "Open questions" holds what is not settled.
 
@@ -24,6 +24,8 @@ The other parts are not built.
 - Software enters a realm, is built there and runs there with no step by the operator. Each step uses something that a maker lent.
 - A realm's software stays a closed set unless its maker opens it.
 - The operator reads exactly which software a realm holds.
+- One description holds a user's whole setup: the services of the host, the images, the realms and their daemons.
+  A second host that applies it has the same setup, without the secrets and the data.
 
 ## Constraints
 
@@ -55,7 +57,12 @@ The second form changes "A realm's images" of the contract, where a source of th
 A fetch is a right of its own, and each fetch states the hash of what it fetches.
 With both, an agent changes source in a volume, builds it, gives the result a word, and runs it in a realm below.
 
-The parts are in the order of their cost.
+**The setup as one description.** The module holds the services of the host, the words of the root and the realms below it.
+It writes the inside of each realm as the text that `sealab realm apply` reads.
+An image in the description is a package, so one lock file pins the realms and the software that they run.
+A description holds no secret and no data: a key is a path of the host, and the content of a volume stays where it is.
+
+The first three parts are in the order of their cost, and the fourth grows with each of them.
 The channel changes no rule of sealab, and each later part rests on it.
 
 ## What a probe found
@@ -68,7 +75,10 @@ The channel changes no rule of sealab, and each later part rests on it.
 - sealab names programs of the host at fixed paths (`docs/reference/install.md`, "What the host needs"), and the units call `/usr/bin/mkdir`. NixOS holds none of them there.
   The paths of podman and of `systemd-cat` are flags of the Runner, and those of `cat` and of `journalctl` are constants.
 - The prototype brings sealab up in a clean account on Ubuntu from one input and one option, and the README's first realm runs. That is the first point of "Done".
+- With two more options, an agent in a realm that holds the service `anthropic` and the image `claude` alone answers from its model and finds no network. The key is in a directory of the host that the unit of the service mounts.
+- `sealab host unit` prints the same unit for the same arguments, so a build of Nix can run it.
 - Quadlet reads a unit file that is a link into the store.
+- A new image takes the name of the old one, and the old one stays in podman with no name.
 - A switch with no new image takes 2 seconds and restarts nothing. A switch after a change of the Go source restarts the two units and keeps the root's words.
 - The binary's package is 15 MiB with all that it needs. The base image of nixpkgs is 270 MB, and that of Debian is 150 MB.
 - Two tests of `cmd/sealab` give the proxy `PATH=/usr/bin:/bin` and cannot pass in a build of Nix.
@@ -84,7 +94,12 @@ The channel changes no rule of sealab, and each later part rests on it.
   A store path is data, and a program with no name gives no authority.
 - **How narrow is the service `nix`?** The daemon's protocol is wide: a caller of the raw socket reads each store path and adds paths.
 - **Is a fetch the network?** The daemon fetches with the host's network, and the address of a fetch can carry data out.
-- **Where does a module apply the realm text?** The text of the root is not settled.
+- **The root.** The host has no text for its root.
+  The module gives the root's words and would make the first realms by commands, one at a time.
+  It cannot be exact there: a word or a realm that the description drops stays.
+  Does the root get a text, or does the module keep a list of what it made?
+- **Which build runs?** Each image has a name that ends in `:dev`, and a text names an image by a word.
+  Neither says which build a daemon runs. Does the name of an image hold the hash of its package?
 - **Who builds for a user?** With no binary cache, each user builds each image from source.
 - **Who keeps the hash of the Go modules?** The flake states it, and it changes with `go.mod`.
   Only a host with Nix and the network finds the new value, and a team in a realm has neither.
