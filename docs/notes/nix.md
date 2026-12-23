@@ -81,12 +81,15 @@ The channel changes no rule of sealab, and each later part rests on it.
 - On a host with linger and podman, the prototype brings sealab up in a clean account on Ubuntu from one input and one option, and the README's first realm runs. That is the first point of "Done".
 - A service of the host is a daemon in a realm with no member that is special to it: an image, a network, a volume of the key's directory, its arguments and the name that it serves.
   The prototype states the Anthropic service so, and an agent in a realm that holds that name and the image `claude` alone answers from its model and finds no network.
-- The prototype makes the root's words, a volume of a directory, three realms, a daemon and a service from nothing in 11 seconds, by the commands of the host.
-  It makes the realms first, then gives each realm the services from below it, then the services of its maker, as `sealab realm apply` orders its calls.
-  It reads the host before each call, makes what is missing, and names what differs. It keeps the id of each realm that it made, and a realm of a stated name with another id ends the switch.
+- The prototype makes the root's words, a volume of a directory, three realms, two daemons and a service from nothing in 20 seconds, by the commands of the host.
+  It reads the host before each call, makes what is missing, and names some of what differs. It keeps the id of each realm that it made, and a realm of a stated name with another id ends the switch.
+- No fixed order of calls serves every description: a service leads to a daemon, a bind needs a service that the realm above takes from below, and a daemon needs the binds of its realm at its start.
+  The prototype puts these calls in a queue and tries a refused one again.
+- The prototype does by hand, for the root, what `sealab realm apply` does for the inside of a realm from a text. Two reviews found faults of order and of comparison in it that `realm apply` does not have.
 - A `Bind` of an inward name that the realm holds is refused with `already_exists`, also for the same path, as the contract says ("A change of a realm"). A program that runs again and again must read the realm first.
 - `sealab realm show` of the root lacked the protocol of a new service for about two minutes after its daemon started, and had it later. The Linker keeps a failed read of a description for a time.
 - An agent with the image of a shell of `mkShell` that names Go and ripgrep has both, no C compiler and no network.
+  `mkShell` keeps the output `dev` of a package such as `openssl`, so an image takes the output `bin` of each package.
 - Quadlet reads a unit file that is a link into the store.
 - A new image takes the name of the old one, and the old one stays in podman with no name.
 - A switch with no new image takes 2 seconds and restarts nothing. A switch after a change of the Go source restarts the two units and keeps the root's words.
@@ -108,7 +111,7 @@ The channel changes no rule of sealab, and each later part rests on it.
 - **The root.** The host has no text for its root.
   The prototype gives the root's words and makes the realms by commands, one at a time.
   It cannot be exact: a word, a realm or a daemon that the description drops stays, and one that differs stays as it is.
-  Does the root get a text, or does the module keep a list of what it made? The prototype keeps the ids of its realms, and no more.
+  Does the root get a text, or does the module keep a list of what it made? The prototype keeps the ids of its realms, and it repeats the work of `realm apply` with less care. With a text for the root, the module is a text and one call.
 - **Which build runs?** Each image has a name that ends in `:dev`, and a text names an image by a word.
   Neither says which build a daemon runs. Does the name of an image hold the hash of its package?
 - **Who builds for a user?** With no binary cache, each user builds each image from source.
