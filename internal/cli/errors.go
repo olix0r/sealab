@@ -67,6 +67,22 @@ type exitError struct{ code int }
 
 func (e *exitError) Error() string { return fmt.Sprintf("exit status %d", e.code) }
 
+// asCLIError returns err with the code and the exit status that report gives
+// it.
+func asCLIError(err error) cliError {
+	var (
+		ce *cliError
+		ae *apiError
+	)
+	switch {
+	case errors.As(err, &ce):
+		return *ce
+	case errors.As(err, &ae):
+		return cliError{code: ae.Code, msg: ae.Message, exit: 1}
+	}
+	return cliError{code: "internal", msg: err.Error(), exit: 1}
+}
+
 // report prints err and returns the exit status: as one JSON object on
 // stdout when asJSON, and else as lines on stderr. In text mode, report
 // appends the usage after a misuse when the caller supplies it.
@@ -78,17 +94,7 @@ func report(err error, asJSON bool, usage string, stdout, stderr io.Writer) int 
 	if errors.As(err, &xe) {
 		return xe.code
 	}
-	var (
-		ce *cliError
-		ae *apiError
-	)
-	e := cliError{code: "internal", msg: err.Error(), exit: 1}
-	switch {
-	case errors.As(err, &ce):
-		e = *ce
-	case errors.As(err, &ae):
-		e = cliError{code: ae.Code, msg: ae.Message, exit: 1}
-	}
+	e := asCLIError(err)
 	if asJSON {
 		out := struct {
 			Code    string `json:"code"`

@@ -151,13 +151,13 @@ func TestAMisuseNamesItsHelp(t *testing.T) {
 		args        []string
 		line, usage string
 	}{
-		{[]string{"realm", "bind"}, `invalid_argument: "sealab realm bind" needs at least one option: --bind, --image, --network, --device, --volume, --env, --workdir, --memory, --processes, --cpus or --exact`, "  sealab realm bind [options] [NAME]\n"},
+		{[]string{"realm", "bind"}, `invalid_argument: "sealab realm bind" needs at least one option: --bind, --image, --network, --device, --volume, --env, --workdir, --memory, --processes, --cpus or --exact`, "  sealab realm bind [options] [NAME]...\n"},
 		{[]string{"realm", "new"}, `invalid_argument: "sealab realm new" needs NAME`, "  sealab realm new [options] NAME\n"},
 		{[]string{"realm", "new", "a", "b"}, `invalid_argument: "sealab realm new" takes one NAME, and "b" is a second`, "  sealab realm new [options] NAME\n"},
 		{[]string{"realm", "new", "a", "--processes", "x"}, `invalid_argument: --processes "x" is not a whole number above 0`, "  sealab realm new [options] NAME\n"},
 		{[]string{"realm", "new", "a", "--bind", "a=b", "--bind", "a=c"}, `invalid_argument: --bind gives the name a twice`, "  sealab realm new [options] NAME\n"},
 		{[]string{"realm", "new", "a", "--image", "a=b", "--image", "a"}, `invalid_argument: --image gives the word a twice`, "  sealab realm new [options] NAME\n"},
-		{[]string{"realm", "bind", "a", "--image", "=b"}, `invalid_argument: --image "=b" is not WORD or WORD=SOURCE`, "  sealab realm bind [options] [NAME]\n"},
+		{[]string{"realm", "bind", "a", "--image", "=b"}, `invalid_argument: --image "=b" is not WORD or WORD=SOURCE`, "  sealab realm bind [options] [NAME]...\n"},
 		{[]string{"realm", "new", "a", "--memory", "x"}, `invalid_argument: --memory "x" is not a size such as 512M or 2G`, "  sealab realm new [options] NAME\n"},
 		{[]string{"task", "show"}, `invalid_argument: "sealab task show" needs TASK`, "  sealab task show [options] TASK\n"},
 		{[]string{"task", "show", "a", "b"}, `invalid_argument: "sealab task show" takes one TASK, and "b" is a second`, "  sealab task show [options] TASK\n"},

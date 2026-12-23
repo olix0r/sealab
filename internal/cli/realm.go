@@ -136,6 +136,87 @@ func realmArg(c *command, a *args, required bool) (string, error) {
 	return "", nil
 }
 
+// realmArgs returns the realms that realm show, bind and remove act on: each
+// NAME once, in the order of the command. Of at most one NAME it returns what
+// realmArg returns.
+func realmArgs(c *command, a *args, required bool) ([]string, error) {
+	var names []string
+	for _, name := range a.pos {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	if len(names) <= 1 {
+		one := *a
+		one.pos = names
+		name, err := realmArg(c, &one, required)
+		return []string{name}, err
+	}
+	if err := c.noRest(a); err != nil {
+		return nil, err
+	}
+	switch {
+	case a.realm != "":
+		return nil, usagef("--realm gives one realm, and there are %d NAMEs", len(names))
+	// An empty realm in a call is the caller's own.
+	case slices.Contains(names, ""):
+		return nil, usagef("a NAME is empty")
+	}
+	return names, nil
+}
+
+// realmCall makes the call of a verb for one realm. It returns the answer as
+// --json prints it, and what writes it as text.
+type realmCall func(name string) (answer []byte, render func(io.Writer) error, err error)
+
+// printRealms runs call for each realm of names, and goes on after a failure.
+// In text mode it writes sep between two answers, and each failure on standard
+// error with the realm's name. With --json it prints one object, with the
+// answer or the error of each realm. It returns status 1 after a failure.
+func (c *client) printRealms(names []string, sep string, call realmCall) error {
+	type failure struct {
+		Name  string   `json:"name"`
+		Error apiError `json:"error"`
+	}
+	answers := []any{}
+	failed, between := false, ""
+	var lost error
+	for _, name := range names {
+		answer, render, err := call(name)
+		switch {
+		case err != nil:
+			failed = true
+			e := asCLIError(err)
+			if c.json {
+				answers = append(answers, failure{name, apiError{e.code, e.msg}})
+				continue
+			}
+			report(failf(e.code, "realm %s: %s", name, e.msg), false, "", c.stdout, c.stderr)
+		case c.json:
+			answers = append(answers, json.RawMessage(answer))
+		default:
+			// A write that fails does not keep the next realm from its call.
+			_, err := io.WriteString(c.stdout, between)
+			between = sep
+			if err == nil {
+				err = render(c.stdout)
+			}
+			lost = cmp.Or(lost, c.write(err))
+		}
+	}
+	if c.json {
+		b, err := json.Marshal(map[string]any{"realms": answers})
+		if err != nil {
+			return err
+		}
+		lost = c.write(printRaw(c.stdout, b))
+	}
+	if lost == nil && failed {
+		return &exitError{code: 1}
+	}
+	return lost
+}
+
 // binds reads the values of --bind: NAME=SOURCE, or NAME for NAME=NAME.
 func binds(values []string) (map[string]string, error) {
 	out := map[string]string{}
@@ -650,39 +731,47 @@ func realmList(c *client, a *args) error {
 }
 
 func realmShow(c *client, a *args) error {
-	cmd := c.cmd
-	name, err := realmArg(cmd, a, false)
+	names, err := realmArgs(c.cmd, a, false)
 	if err != nil {
 		return err
 	}
-	if name == "" {
+	if len(names) > 1 {
+		return c.printRealms(names, "\n", c.showRealm)
+	}
+	if names[0] == "" {
 		return c.showOwn()
 	}
+	answer, render, err := c.showRealm(names[0])
+	if err != nil {
+		return err
+	}
+	return c.print(answer, render)
+}
+
+// showRealm is the realmCall of show.
+func (c *client) showRealm(name string) ([]byte, func(io.Writer) error, error) {
 	var out realmOut
 	answer, err := c.call(realmService, "Show", map[string]any{"realm": name, "usage": true}, &out)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	if c.json {
-		return c.write(printRaw(c.stdout, answer))
-	}
-	// A name whose service does not answer: the caller's own name that it
-	// leads to has an error in the caller's GET /, or is gone from it.
-	down := map[string]bool{}
-	if r, err := c.here(); err == nil {
-		for _, n := range out.Services {
-			// A name that leads to no service of the host was not tried.
-			if e := r.entry(n.To); n.To != "" && (e == nil || e.Error != nil) {
-				down[n.Name] = true
+	return answer, func(w io.Writer) error {
+		// A name whose service does not answer: the caller's own name that it
+		// leads to has an error in the caller's GET /, or is gone from it.
+		down := map[string]bool{}
+		if r, err := c.here(); err == nil {
+			for _, n := range out.Services {
+				// A name that leads to no service of the host was not tried.
+				if e := r.entry(n.To); n.To != "" && (e == nil || e.Error != nil) {
+					down[n.Name] = true
+				}
 			}
 		}
-	}
-	return c.write(func() error {
-		if err := printRealm(c.stdout, &out, false, down); err != nil {
+		if err := printRealm(w, &out, false, down); err != nil {
 			return err
 		}
-		return printRealmTasks(c.stdout, &out)
-	}())
+		return printRealmTasks(w, &out)
+	}, nil
 }
 
 // showOwn shows the realm that the caller is in, from GET /, which needs
@@ -720,70 +809,177 @@ func (c *client) showOwn() error {
 }
 
 func realmBind(c *client, a *args) error {
-	cmd := c.cmd
-	name, err := realmArg(cmd, a, false)
+	names, err := realmArgs(c.cmd, a, false)
 	if err != nil {
 		return err
+	}
+	exact := a.bools["exact"]
+	if exact && len(names) > 1 {
+		return usagef("\"sealab realm bind --exact\" takes one NAME: it takes away what the options do not name")
 	}
 	m, err := parseMembers(a)
 	if err != nil {
 		return err
 	}
-	if m.empty() && !a.bools["exact"] {
+	if m.empty() && !exact {
 		return usagef("\"sealab realm bind\" needs at least one option: --bind, --image, --network, --device, --volume, --env, --workdir, --memory, --processes, --cpus or --exact")
 	}
+	bind := func(name string) ([]byte, func(io.Writer) error, error) {
+		return c.bindRealm(name, m, exact)
+	}
+	if len(names) > 1 {
+		return c.printRealms(names, "\n", bind)
+	}
+	answer, render, err := bind(names[0])
+	if err != nil {
+		return err
+	}
+	return c.print(answer, render)
+}
+
+// bindRealm is the realmCall of bind. It changes nothing of m, which the next
+// realm takes too.
+func (c *client) bindRealm(name string, m members, exact bool) ([]byte, func(io.Writer) error, error) {
 	in := struct {
 		Realm string `json:"realm,omitempty"`
 		members
 		Exact bool `json:"exact,omitempty"`
-	}{name, m, a.bools["exact"]}
+	}{name, m, exact}
 	var out realmOut
 	answer, err := c.call(realmService, "Bind", in, &out)
 	switch {
 	case isCode(err, "not_found") && name == "":
 		// The caller's own realm: the message says which part was not found.
-		return err
+		return nil, nil, err
 	case isCode(err, "not_found"):
 		var shown realmOut
 		if _, serr := c.call(realmService, "Show", map[string]string{"realm": name}, &shown); isCode(serr, "not_found") {
-			return err
+			return nil, nil, err
 		}
 		if shown.Name != "" {
 			name = shown.Name
 		}
 		// A source with a "/" is an inward name, which the realm reads itself:
 		// err names its missing part.
-		maps.DeleteFunc(m.Bind, func(_, source string) bool { return strings.Contains(source, "/") })
-		return c.whyNotFound(err, name, m.Bind)
+		bound := maps.Clone(m.Bind)
+		maps.DeleteFunc(bound, func(_, source string) bool { return strings.Contains(source, "/") })
+		return nil, nil, c.whyNotFound(err, name, bound)
 	case err != nil:
-		return err
+		return nil, nil, err
 	}
-	return c.print(answer, func(w io.Writer) error { return printRealm(w, &out, name == "", nil) })
+	return answer, func(w io.Writer) error { return printRealm(w, &out, name == "", nil) }, nil
 }
 
-func realmRemove(c *client, a *args) error {
-	cmd := c.cmd
-	name, err := realmArg(cmd, a, true)
-	if err != nil {
-		return err
-	}
-	var out struct {
-		TasksStopped int  `json:"tasks_stopped"`
-		TasksRemoved int  `json:"tasks_removed"`
-		Realms       int  `json:"realms"`
-		Done         bool `json:"done"`
-	}
-	answer, err := c.call(realmService, "Remove", map[string]string{"realm": name}, &out)
-	if err != nil {
-		return err
-	}
-	return c.print(answer, func(w io.Writer) error {
-		if out.Done {
+// removeOut is an answer of Remove.
+type removeOut struct {
+	TasksStopped int  `json:"tasks_stopped"`
+	TasksRemoved int  `json:"tasks_removed"`
+	Realms       int  `json:"realms"`
+	Done         bool `json:"done"`
+}
+
+// removedLine returns what writes the line of a removal of the realm name.
+func removedLine(name string, done bool) func(io.Writer) error {
+	return func(w io.Writer) error {
+		if done {
 			// A removal that is done exits 0 though its line is lost.
 			fmt.Fprintf(w, "realm %s removed\n", name)
 			return nil
 		}
 		_, err := fmt.Fprintf(w, "realm %s removing\n", name)
 		return err
+	}
+}
+
+func (c *client) removeRealm(name string) ([]byte, removeOut, error) {
+	var out removeOut
+	answer, err := c.call(realmService, "Remove", map[string]string{"realm": name}, &out)
+	return answer, out, err
+}
+
+func realmRemove(c *client, a *args) error {
+	names, err := realmArgs(c.cmd, a, true)
+	if err != nil {
+		return err
+	}
+	if len(names) > 1 {
+		return c.removeRealms(names)
+	}
+	answer, out, err := c.removeRealm(names[0])
+	if err != nil {
+		return err
+	}
+	return c.print(answer, removedLine(names[0], out.Done))
+}
+
+// removeRealms removes several realms, and none when the check of one fails. A
+// removal takes the realms below its realm, so a realm below another of names
+// has no call of its own.
+func (c *client) removeRealms(names []string) error {
+	// paths are the names that Show gives: each from the caller's realm down,
+	// also for a realm that names gives by its id.
+	paths, bad := map[string]string{}, map[string]error{}
+	var badNames []string
+	for _, name := range names {
+		var shown realmOut
+		if _, err := c.call(realmService, "Show", map[string]string{"realm": name}, &shown); err != nil {
+			bad[name], badNames = err, append(badNames, name)
+			continue
+		}
+		paths[name] = cmp.Or(shown.Name, name)
+	}
+	if len(bad) > 0 {
+		// Text names the bad realms. --json has an element for each realm.
+		listed := badNames
+		if c.json {
+			listed = names
+		}
+		return c.printRealms(listed, "", func(name string) ([]byte, func(io.Writer) error, error) {
+			return nil, nil, cmp.Or(bad[name], failf("invalid_argument", "not removed: the check of another NAME failed"))
+		})
+	}
+	type removal struct {
+		answer []byte
+		out    removeOut
+		err    error
+	}
+	removals := map[string]removal{}
+	return c.printRealms(names, "", func(name string) ([]byte, func(io.Writer) error, error) {
+		// top is the first NAME of the highest realm that holds this one.
+		top := ""
+		for _, other := range names {
+			covers := paths[name] == paths[other] || strings.HasPrefix(paths[name], paths[other]+"/")
+			if covers && (top == "" || len(paths[other]) < len(paths[top])) {
+				top = other
+			}
+		}
+		r, made := removals[top]
+		if !made {
+			r.answer, r.out, r.err = c.removeRealm(top)
+			removals[top] = r
+		}
+		var element any
+		switch {
+		case r.err != nil && name == top:
+			return nil, nil, r.err
+		case r.err != nil:
+			e := asCLIError(r.err)
+			return nil, nil, failf(e.code, "not removed with realm %s: %s", top, e.msg)
+		case name == top:
+			// The answer has no name.
+			members := map[string]any{}
+			if err := json.Unmarshal(r.answer, &members); err != nil {
+				return nil, nil, err
+			}
+			members["name"] = name
+			element = members
+		default:
+			element = struct {
+				Name string `json:"name"`
+				removeOut
+			}{name, removeOut{Done: r.out.Done}}
+		}
+		b, err := json.Marshal(element)
+		return b, removedLine(name, r.out.Done), err
 	})
 }

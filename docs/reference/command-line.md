@@ -131,6 +131,7 @@ An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Er
   The table has the column `DIRECTORY` too when a volume of the list is made of a directory of the host, with `-` for each other volume. Only the host reads a directory.
   `realm show NAME`, and `realm show` in a task, print the line `owns A, B` among their first lines when the realm owns volumes.
   `task stop`, `task remove`, `daemon stop`, `daemon start`, `daemon remove`, `realm remove` and `volume remove` each print one short status line.
+  `realm remove NAME...` prints one such line for each NAME.
   `skill remove` prints one status message for each path it handles successfully, with the path printed verbatim.
   `task run --detach` prints the new id alone.
   `task run` prints the task's output and log, and the end line of a task that did not exit 0, and no id otherwise.
@@ -144,6 +145,11 @@ An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Er
   On the host, `service list --realm` and `service describe --realm` read the description of such a name.
   `service call --realm` refuses it, and says to run the command in a task of the realm.
   In a task, `service list --realm` shows such a name of a realm below as `not read` with its source, and `service describe --realm` refuses it.
+- `realm show`, `realm bind` and `realm remove` take several NAMEs, and each realm is a call of its own.
+  A NAME given twice counts once, and `--realm` beside more than one NAME is a misuse.
+  A failure of one realm does not stop the others: standard error names the realm, and the status is 1 at the end.
+  `realm remove` with several NAMEs first checks each with `Show`, and removes nothing when a check fails.
+  One removal takes a realm and each realm below it that the command names.
 - In text mode, the CLI writes `sealab: CODE: MESSAGE` to standard error.
   In text mode, a misuse (status 2) prints the error line, an empty line, `Usage:`, and the usage from the command's help.
   A misuse of `sealab skill` prints only the error line.
@@ -171,6 +177,10 @@ An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Er
     On the host, it prints the answer of `sealab.realm/Show` about the root.
   - `realm apply FILE --json` prints `{"changes":[...],"differences":[...]}`, `realm apply --check --json` prints `{"differences":[...]}`, and `realm apply --print` prints its text with or without `--json`.
   - `realm list --realm NAME` keeps the realm of that name and the realms below it, and `realm list --realm ID` keeps the realm of that id alone.
+  - `realm show`, `realm bind` and `realm remove` with several NAMEs print `{"realms":[...]}`, with one element for each NAME in order.
+    An element is the answer of the endpoint for that realm, or `{"name":NAME,"error":{"code":...,"message":...}}`.
+    An element of `remove` has the member `name` too.
+    For a realm that goes with the removal of one above it, the counts of the element are 0.
   - `service list --realm NAME` prints `{"services":[...]}`, each entry as `GET /` of that realm would give it, under the realm's own name.
   - `task run --detach --json` prints the answer of `Spawn` as it came, byte for byte.
   - `host unit --json` prints `{"name":...,"file":...,"unit":...}`, where `file` is the name of the unit's file.

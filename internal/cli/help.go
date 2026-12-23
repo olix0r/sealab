@@ -201,7 +201,7 @@ Options:
 The guide to work in a realm: sealab skill
 `
 
-	realmShowHelp = `Show one realm.
+	realmShowHelp = `Show realms.
 
 The command prints each name that the realm holds, its protocol, and where it
 leads among the caller's own names. It prints the realm's limits, memory and
@@ -212,7 +212,7 @@ For a name that leads to no service of the host, SOURCE is "daemon NAME" for a
 served name, REALM/.../NAME for an inward name, a path that starts at the realm,
 /REALM/.../NAME for a name from above, a path that starts at the root, or in a
 task at the task's own realm, and "nothing serves it now" for a name that no
-live daemon of the realm serves.
+live daemon of the realm serves. Several realms print one after another.
 
 Inside a realm, with neither NAME nor --realm: the caller's realm, with its
 name, the caller's task, its limits, its services with their protocols, its
@@ -222,13 +222,14 @@ volumes that the host offers. A name of the host itself has the SOURCE "-".
 
 Examples:
   sealab realm show team
+  sealab realm show team team/helper
   sealab realm show
 
 Usage:
-  sealab realm show [options] [NAME]
+  sealab realm show [options] [NAME]...
 
 Options:
-  -r, --realm NAME  supply the realm as NAME or with --realm; when both are
+  -r, --realm NAME  supply one realm as NAME or with --realm; when both are
                     given, their values must match exactly
   --json            print the result as JSON
   -h, --help        print this help
@@ -236,18 +237,18 @@ Options:
 The guide to work in a realm: sealab skill
 `
 
-	realmBindHelp = `Change a realm in place.
+	realmBindHelp = `Change realms in place.
 
-The realm is one that "sealab realm list" lists. Each option sets what it names,
-as for "sealab realm new", and the rest stays. With --exact, the realm becomes
-what "sealab realm new" makes, and the rest goes. A change that adds names,
-images, networks and devices is taken at any time. So is one that leads a word
-to the same thing of the host. Any other is refused while a task runs, or a
-daemon is not stopped, in the realm or below it, or when a realm below loses
-what it holds. With no NAME, the command adds a name to the task's realm, or to
-the root on the host: SOURCE is REALM/.../NAME2, a path down to a realm that
-serves NAME2 or took it so. In a task it takes only --bind and --exact, and
---exact takes only such names away. With NAME, the path starts below NAME.
+The realm is one that "sealab realm list" lists. Several realms take the change
+in order: one keeps it when a later one fails. --exact takes one NAME. Each
+option sets what it names; the rest stays. A change that adds names, images,
+networks and devices is taken at any time. So is one that leads a word to the
+same thing of the host. Any other is refused while a task runs, or a daemon is
+not stopped, in the realm or below it, or when a realm below loses what it
+holds. With no NAME, it adds a name to the task's realm, or to the root on the
+host: SOURCE is REALM/.../NAME2, a path down to a realm that serves NAME2 or
+took it so. In a task it takes only --bind and --exact, and --exact takes only
+such names away. With NAME, the path starts below NAME.
 
 On the host, it also gives the root words, each with a SOURCE of the host. A
 change of a word is refused while a task runs, or a daemon is not stopped, in a
@@ -257,6 +258,7 @@ each word too, and is refused while a realm holds one.
 
 Examples:
   sealab realm bind team --cpus 12
+  sealab realm bind team blog --cpus 2
   sealab realm bind team --bind search=team.search
   sealab realm bind team --image base
   sealab realm bind team --exact --bind git=git.sealab --cpus 12
@@ -267,10 +269,10 @@ Examples:
   sealab realm bind --device gpu=nvidia.com/gpu=0
 
 Usage:
-  sealab realm bind [options] [NAME]
+  sealab realm bind [options] [NAME]...
 
 Options:
-  -r, --realm NAME                  supply the realm as NAME or with --realm;
+  -r, --realm NAME                  supply one realm as NAME or with --realm;
                                     when both are given, their values must
                                     match exactly
   --exact                           the realm becomes what realm new with the
@@ -311,7 +313,7 @@ Options:
 The guide to work in a realm: sealab skill
 `
 
-	realmRemoveHelp = `Remove a realm, with its tasks.
+	realmRemoveHelp = `Remove realms, with their tasks.
 
 The command stops every task that runs in the realm and in every realm below it,
 waits for them, and removes the realms with every ended task and its output. The
@@ -319,16 +321,19 @@ daemons of the realm go too. It asks nothing, and --json gives how many of each
 it removed. One of NAME and --realm is required.
 
 It prints "realm NAME removed" when the removal is done. It prints
-"realm NAME removing" and exits 0 when the removal goes on.
+"realm NAME removing" and exits 0 when the removal goes on. With several
+NAMEs, it removes nothing when one of them is not there. One removal takes a
+realm and the realms below it.
 
 Examples:
   sealab realm remove team
+  sealab realm remove team blog
 
 Usage:
-  sealab realm remove [options] [NAME]
+  sealab realm remove [options] [NAME]...
 
 Options:
-  -r, --realm NAME  supply the realm as NAME or with --realm; when both are
+  -r, --realm NAME  supply one realm as NAME or with --realm; when both are
                     given, their values must match exactly
   --json            print how many tasks it stopped and removed, and how many
                     realms

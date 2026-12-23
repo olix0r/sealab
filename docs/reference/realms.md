@@ -42,6 +42,7 @@ On the host, each word of the root that the command does not give goes too.
 Without `--exact`, nothing takes a service name away (see "A change of a realm").
 `realm show` gives each service name, its protocol or `-` when it states none, and the maker's own service name that it leads to, as `SOURCE`, and marks a service name whose service does not answer.
 `realm show NAME` also prints `-` for the name of a server that did not answer.
+`realm show NAME...` prints several realms one after another, with an empty line between them.
 For a name that leads to no service of the host, `SOURCE` says `daemon NAME`, a path or `nothing serves it now`, and the protocol is the one that the server states.
 A path with no leading `/`, as `REALM/.../NAME`, starts at the realm that the command shows: it is an inward name of that realm.
 A path with a leading `/`, as `/REALM/.../NAME`, starts at the root: a realm above holds the name and lends it down.
@@ -306,6 +307,9 @@ bin/sealab realm bind work-a --exact --bind sealab.task --image base --cpus 12
 ```
 
 Each option sets what it names, and the rest stays.
+`realm bind NAME... OPTIONS` makes the same change to each realm in order, each with a call of its own.
+It is not one act: a realm that takes the change keeps it when a later one fails.
+`--exact` takes one NAME, because it takes away what the options do not name.
 `--exact` makes the realm what `realm new` with the same options makes, with its defaults, and what the options do not name goes.
 An inward name stays while its path leads to a name that its last realm serves or holds inward, or while a realm directly below holds it.
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.

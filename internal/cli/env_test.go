@@ -26,7 +26,7 @@ func TestARealmsEnvironmentIsGivenWithEnvAndShown(t *testing.T) {
 	h.must(t, "task", "wait", id)
 	wantLines(t, "realm bind", h.must(t, "realm", "bind", "dev", "--env", "A=b", "--env", "MODE=bound"), `GOCACHE +/vol/gocache`, `MODE +bound`, `A +b`)
 	code, out, errb := h.sealab("realm", "bind", "dev", "--env", "A")
-	wantRefusal(t, "an env at bind that is no KEY=VALUE", code, out, errb, 2, `invalid_argument: --env "A" is not KEY=VALUE`, "  sealab realm bind [options] [NAME]\n")
+	wantRefusal(t, "an env at bind that is no KEY=VALUE", code, out, errb, 2, `invalid_argument: --env "A" is not KEY=VALUE`, "  sealab realm bind [options] [NAME]...\n")
 	for _, bad := range []string{"A", "=b"} {
 		code, out, errb := h.sealab("realm", "new", "x", "--env", bad)
 		wantRefusal(t, "--env "+bad, code, out, errb, 2, `invalid_argument: --env "`+bad+`" is not KEY=VALUE`, "  sealab realm new [options] NAME\n")
