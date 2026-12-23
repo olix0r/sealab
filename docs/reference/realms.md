@@ -1,7 +1,7 @@
 # Realms
 
 A realm is a closed set of resources for work.
-It combines services, images, networks, devices, volumes and limits.
+It combines services, images, networks, devices, volumes, attributes and limits.
 A maker lends services, images, networks, devices and volumes by name, and a realm below gets only what the realm above holds, or, for a volume, owns.
 The *maker* of a realm is the host, or each task of the realm above that holds `sealab.realm` (see `docs/reference/tasks.md`, "Realms and tasks").
 A limit is shared: it binds all the tasks of a realm and all the realms below it together.
@@ -324,7 +324,7 @@ A realm below follows what a name leads to now, because a record holds the sourc
 A call that only adds service names, attributes, images, networks and devices that the realm does not hold is taken at any time, and a call that changes nothing is no error.
 So is a call that gives a word another source that leads to the same image, network or device of the host.
 Any other call is refused with `invalid_argument` while a task runs or starts in the realm or in a realm below it, and while a daemon there is not stopped, and the message names one such task or the daemon (see `docs/reference/tasks.md`, "A daemon").
-A realm below follows: the Linker resolves its service names, images, networks, devices and volumes again through the realm above, and refuses a change that leaves one with a service name, an image, a network, a device or a volume that leads nowhere.
+A realm below follows: the Linker resolves its service names, images, networks, devices and volumes again through the realm above, checks its attributes against it, and refuses a change that leaves one with a service name, an image, a network, a device or a volume that leads nowhere, or with an attribute that the realm above does not hold.
 The message names that realm.
 A call that changes a limit sets it on the realm's slice before it writes the record.
 If either fails, the Linker sets the old limits back on the slice, and nothing changes; if that fails too, the slice keeps the new limits, and the log says so.

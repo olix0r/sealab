@@ -46,10 +46,10 @@ func TakeOldName[B ~map[string]string](bind B, attrs map[string]string) (B, map[
 	return bind, out
 }
 
-// checkAttrs refuses a key that is no key of an attribute, and a key or a value
+// CheckAttrs refuses a key that is no key of an attribute, and a key or a value
 // that the Linker does not know. It reads attrs alone, so its answer says
 // nothing of what the maker holds.
-func checkAttrs(attrs map[string]string) error {
+func CheckAttrs(attrs map[string]string) error {
 	for _, key := range slices.Sorted(maps.Keys(attrs)) {
 		owner, word, ok := strings.Cut(key, "/")
 		value, known := knownAttrs[key]

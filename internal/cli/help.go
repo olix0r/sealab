@@ -217,10 +217,10 @@ task at the task's own realm, and "nothing serves it now" for a name that no
 live daemon of it serves. Several realms print one after another.
 
 Inside a realm, with neither NAME nor --realm: the caller's realm, with its
-name, the caller's task, its limits, its services with their protocols, its
-images, its networks, its devices, its volumes, the volumes that it owns and its
-attributes. On the host: the root, with its words and their sources, its names
-and the volumes that the host offers. A name of the host has the SOURCE "-".
+name, the caller's task, its limits, its services and protocols, its images, its
+networks, its devices, its volumes, the volumes that it owns and its attributes.
+On the host: the root, with its words and their sources, its names, its
+attributes and the volumes that the host offers. A host name has the SOURCE "-".
 
 Examples:
   sealab realm show team

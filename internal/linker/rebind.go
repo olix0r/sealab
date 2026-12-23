@@ -106,7 +106,7 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 	}
 	in.Bind, in.Attrs = TakeOldName(in.Bind, in.Attrs)
 	lent, _ = TakeOldName(lent, nil)
-	if err := checkAttrs(in.Attrs); err != nil {
+	if err := CheckAttrs(in.Attrs); err != nil {
 		return realmOutput{}, err
 	}
 	if !lendsAttrs(heldOf(x.parent), in.Attrs) {

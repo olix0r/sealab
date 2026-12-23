@@ -121,3 +121,20 @@ func TestApplyNeedsTheAttributesThatItLends(t *testing.T) {
 	wantRefusal(t, "apply", code, out.String(), errb.String(), 1,
 		`not_found: apply changed nothing, because the realm lacks what the text needs: realms.a.attrs["sealab.telemetry/facts"]: the attribute sealab.telemetry/facts=enabled`, "")
 }
+
+// A key or a value that the Linker does not know is a wrong argument, as for New
+// and Bind, and not an attribute that the realm lacks.
+func TestApplyRefusesAnAttributeThatTheLinkerDoesNotKnow(t *testing.T) {
+	t.Parallel()
+	h, id := attrsHost(t)
+	socket := h.realms + "/" + id + "/sealab.sock"
+	for _, c := range []struct{ attr, message string }{
+		{`"sealab.telemetry/nosuch":"enabled"`, `attrs gives "sealab.telemetry/nosuch", which is no attribute that the system knows`},
+		{`"sealab.telemetry/facts":"disabled"`, `attrs gives sealab.telemetry/facts="disabled", and its one value is enabled`},
+		{`"facts":"enabled"`, `attrs gives "facts", which is not the key of an attribute: the dotted name of its owner, a "/" and one word`},
+	} {
+		text := `{"protocol":"sealab.olix0r.net/realm/v1","realms":{"search":{"attrs":{` + c.attr + `}}}}`
+		code, out, errb := applyAt(socket, text, "-")
+		wantRefusal(t, c.attr, code, out, errb, 1, "invalid_argument: apply changed nothing: realms.search: "+c.message, "")
+	}
+}

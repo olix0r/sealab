@@ -818,7 +818,7 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 	r.Services, r.Attrs = TakeOldName(r.Services, r.Attrs)
 	err = r.Services.check()
 	if err == nil {
-		err = checkAttrs(r.Attrs)
+		err = CheckAttrs(r.Attrs)
 	}
 	if err == nil && !lendsAttrs(heldOf(parent), r.Attrs) {
 		err = errAttrNotHeld

@@ -18,7 +18,7 @@ import (
 // about is the prose of GET /. Its reader knows HTTP and nothing else.
 const about = `This socket serves one realm: a list of services, which its maker can change. ` +
 	`GET / gives this answer. In it, "services" holds the description of each service that the realm holds, sorted by name. ` +
-	`On the socket of a task, "realm" says where the caller is: the name of the caller's realm, the id of the caller's task, the limits that bind the caller, and the names of the volumes that the caller's realm owns. ` +
+	`On the socket of a task, "realm" says where the caller is: the name of the caller's realm, the id of the caller's task, the limits that bind the caller, the names of the volumes that the caller's realm owns, and the attributes of the caller's realm. ` +
 	`GET /<service> gives the description of one service. ` +
 	`A description lists the service's endpoints. Each endpoint has a name and prose. An endpoint with schemas also has an inputSchema for the body of a call, an outputSchema for the answer, and examples. ` +
 	`A call of an endpoint with schemas is POST /<service>/<endpoint> with one JSON object as the body, of at most 1 MiB. An empty body means {}. ` +
