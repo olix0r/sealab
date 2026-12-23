@@ -220,7 +220,15 @@ func (c *client) noTask(err error, body map[string]string) error {
 		}
 	}
 	if body["realm"] != "" {
-		return failf("not_found", "task %s not found in realm %s", ref, body["realm"])
+		// The Linker says after the task why a name is not one.
+		why := ""
+		var answer *apiError
+		if errors.As(err, &answer) {
+			if _, after, ok := strings.Cut(answer.Message, "task "+ref+" not found"); ok {
+				why = after
+			}
+		}
+		return failf("not_found", "task %s not found in realm %s%s", ref, body["realm"], why)
 	}
 	if validLabel(ref) {
 		if r, rerr := c.here(); rerr == nil && r.Realm != nil {

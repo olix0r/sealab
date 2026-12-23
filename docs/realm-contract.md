@@ -136,6 +136,7 @@ The format of a body, the format of an answer and a service's errors are that se
   Without it, a label names a task that the caller ran with no realm named.
   A label is read before an id, and an id names one task on the whole host.
   With an id and a realm, the task must have been run with that realm named, or a daemon of that realm must have started it.
+  With a realm, the name or the id of a daemon of that realm is no task: `Show`, `Wait` and `Output` answer `not_found`, and the message says that it is a daemon and names its last task when it has one.
 - A realm name or a task label decides nothing about authority: it is looked up among what the caller may name, and the id that it finds is acted on as the id would be.
 
 ## Lending by name

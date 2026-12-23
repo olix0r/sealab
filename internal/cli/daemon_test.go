@@ -177,3 +177,38 @@ func TestADaemonHasNotEnded(t *testing.T) {
 		}
 	}
 }
+
+// A task's verb that gets the name or the id of a daemon says that it is one,
+// and names its last task when it has one.
+func TestATaskVerbOfADaemonSaysThatItIsOne(t *testing.T) {
+	h := newTestHost(t)
+	h.must(t, "realm", "new", "team", "--image", "runs")
+	h.must(t, "daemon", "new", "bot", "--realm", "team", "runs")
+	out := h.eventually(t, `state +running`, "daemon", "show", "bot", "--realm", "team")
+	_, rest, _ := strings.Cut(out, "\ntask ")
+	first := strings.Fields(rest)[0]
+	h.runner.end(first, 1, "")
+	var last string
+	h.eventually(t, `starts +2`, "daemon", "show", "bot", "--realm", "team")
+	out = h.eventually(t, `state +running`, "daemon", "show", "bot", "--realm", "team")
+	_, rest, _ = strings.Cut(out, "\ntask ")
+	last = strings.Fields(rest)[0]
+	out = h.must(t, "daemon", "show", "bot", "--realm", "team", "--json")
+	_, rest, _ = strings.Cut(out, `"id":"`)
+	id, _, _ := strings.Cut(rest, `"`)
+	h.must(t, "daemon", "new", "nightly", "--realm", "team", "--cron", "0 3 1 1 *", "runs")
+
+	for _, verb := range []string{"show", "wait", "output"} {
+		for ref, why := range map[string]string{
+			"bot":     "bot is a daemon, and its last task is " + last,
+			id:        id + " is a daemon, and its last task is " + last,
+			"nightly": "nightly is a daemon, and it has no task",
+		} {
+			code, _, errb := h.sealab("task", verb, "--realm", "team", ref)
+			want := "sealab: not_found: task " + ref + " not found in realm team: " + why + "\n"
+			if code != 1 || !strings.Contains(errb, want) {
+				t.Errorf("task %s %s: exit %d, stderr %q, want %q", verb, ref, code, errb, want)
+			}
+		}
+	}
+}

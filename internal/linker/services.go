@@ -625,6 +625,9 @@ func (l *Linker) taskNamed(caller *child, ref, realm string, own bool) (*child, 
 	d, ok := l.realms[ref]
 	switch {
 	case !ok || !d.isTask():
+		if realm != "" && !own {
+			return nil, l.noTaskLocked(caller, holder, ref)
+		}
 		return nil, noTask(ref)
 	case realm != "" && d.parent != holder && !(d.parent.isDaemon() && d.parent.parent == holder):
 		return nil, noTask(ref)
@@ -634,6 +637,32 @@ func (l *Linker) taskNamed(caller *child, ref, realm string, own bool) (*child, 
 		return nil, noTask(ref)
 	}
 	return d, nil
+}
+
+// noTaskLocked answers that the realm holder has no task ref. When ref is the
+// name or the id of a daemon there, which caller may read, it says so and names
+// the daemon's last task: the lists show that name as the label of the daemon's
+// task. The caller holds l.mu.
+func (l *Linker) noTaskLocked(caller, holder *child, ref string) error {
+	var d, last *child
+	for _, x := range l.realms {
+		if x.isDaemon() && x.parent == holder && (x.part == ref || x.id == ref) && mayRead(caller, x) {
+			d = x
+		}
+	}
+	if d == nil {
+		return noTask(ref)
+	}
+	for _, t := range l.realms {
+		if t.isTask() && t.parent == d && (last == nil || t.rec.StartedAt.After(last.rec.StartedAt)) {
+			last = t
+		}
+	}
+	why := "it has no task"
+	if last != nil {
+		why = "its last task is " + last.id
+	}
+	return service.Errorf(service.NotFound, "task %s not found: %s is a daemon, and %s", ref, ref, why)
 }
 
 // newRealm makes a realm for caller, served by callerRealm. See New.
