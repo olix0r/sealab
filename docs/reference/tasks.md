@@ -295,7 +295,7 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   Every other caller gets `not_found`.
 - The path of a task that a daemon started has the daemon's id before its own: `/REALM/DAEMON/TASK`.
   The telemetry service keeps and reads a path by its prefix, so a reader in the realm sees the calls of such a task under `DAEMON/TASK`.
-  No other service of this repository reads the shape of a path: the others write it in a log line, and the label service tests only for the root.
+  No other service of this repository reads the shape of a path: the others write it in a log line.
 
 A daemon is no service.
 A service is an API that a realm can call, by a name that it holds, and a daemon is a task that the Linker starts again: no realm calls the daemon itself.

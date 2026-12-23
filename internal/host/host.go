@@ -60,9 +60,6 @@ const TelemetryReadName = "sealab.telemetry.read"
 // differs from one of them in case alone reads as the system's in a listing,
 // so the test ignores case, and it takes the whole prefix, so that sealabx is
 // refused too.
-//
-// internal/label, validHostName, holds a copy of this rule, as it cannot
-// import this package.
 func ValidName(name string) bool {
 	return len(name) <= MaxNameLength &&
 		service.ValidServiceName(name) &&

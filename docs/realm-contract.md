@@ -1299,7 +1299,6 @@ A client of such a service therefore sees errors in two formats on one socket: t
 | `unknown` | 500 | The request may have reached the service's own server, and the call cannot tell whether the act happened: the server did not answer, did not answer in full, or answered with a status that does not say. Only a service gives it. A caller that sends the call again may do the act twice, unless the call has a key that makes the act happen once. |
 
 A service uses `unknown` only for an endpoint that states it.
-In the mode `account` of the Bluesky service, only `Like` and `Reply` give it (`docs/reference/bluesky.md`, "The mode account"); every other endpoint of both modes keeps `unavailable` for the same causes.
 
 These six codes and their statuses are borrowed from the Connect protocol.
 A service in the convention uses no other code. A client treats a code that it does not know as `internal`.
@@ -1317,7 +1316,6 @@ These endpoints wait:
 
 - `sealab.task/Wait` takes a task and `timeout_seconds`, at most 60, and answers as `Show` does, without `args`, `env` and `workdir`: at once when the task has ended, and else when the time passes. A state of `starting` or `running` in the answer says that the time passed first.
 - The Runner's `Wait`, which the Linker alone calls, takes a cursor, which the client copies from the last answer, and answers with the events after it and the next cursor. A cursor is opaque to the client. The answer counts the events that the Runner dropped since the cursor, when its log was too short; a client that sees a number above zero reads the full state again.
-- `WaitNotifications` of the Bluesky service in the mode `account` takes a cursor and `timeout_seconds`, from 1 to 60, and answers whether the account's newest notifications changed (`docs/reference/bluesky.md`, "The mode account"). It carries no notification: the client then reads them.
 
 ## A stream
 

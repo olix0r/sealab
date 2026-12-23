@@ -74,7 +74,6 @@ sealab is young, and its interfaces change without notice.
 - **Agents:** one image for Claude Code, Codex and the Antigravity CLI, with a tag for each harness, and an image with Go, git and jj for work on code.
 - **git:** a service through which a realm fetches, and pushes only the refs that you allow.
 - **Telemetry:** a service that takes OpenTelemetry from tasks, and `sealab top`, which shows what each realm and task uses.
-- **Bluesky:** a service that reads, a service that posts, and a service that holds the key and the log of a labeler.
 
 You run only the ones that you want, and the core needs none of them.
 

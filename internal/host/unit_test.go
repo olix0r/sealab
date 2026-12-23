@@ -560,8 +560,8 @@ func TestAUnitServesBothNamesOfTheTelemetryService(t *testing.T) {
 }
 
 // TestTheUnitOfTheLabelServiceGivesTheKeyAndTheStateAndNoNetwork holds the
-// unit that docs/reference/label.md, "The image and the unit", prints for a
-// service without --appeals: the label service needs no option of its own.
+// unit of a program with a key, a state and arguments of its own: it has no
+// network.
 func TestTheUnitOfTheLabelServiceGivesTheKeyAndTheStateAndNoNetwork(t *testing.T) {
 	text := mustUnit(t, UnitSpec{
 		Name:   "bsky.label",
@@ -584,8 +584,6 @@ func TestTheUnitOfTheLabelServiceGivesTheKeyAndTheStateAndNoNetwork(t *testing.T
 // service, read-only, and the unit makes it, so that neither unit waits for
 // the other at a boot. The unit gives no network and no flag for it.
 func TestAUnitOfAProgramThatCallsAService(t *testing.T) {
-	// The unit that docs/reference/label.md, "The image and the unit", prints
-	// for a label service with --appeals.
 	text := mustUnit(t, UnitSpec{
 		Name:   "bsky.label",
 		Calls:  "bsky.read",

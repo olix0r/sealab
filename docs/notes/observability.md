@@ -488,7 +488,7 @@ Each step is of use alone, and each later step stands on the ones before.
 
 1. **The join, in the journal.** Built.
    The Linker takes or makes a trace context for each call, passes `traceparent` on, and writes the trace id, the span id, the duration and the bytes on its line of the call.
-   Each service writes the trace id on its line, as do the Linker and the inference service (`service/trace.go`; `traceOf` in `internal/linker/realm.go`), and the Bluesky service for an act (`internal/bsky/act.go`).
+   Each service writes the trace id on its line, as do the Linker and the inference service (`service/trace.go`; `traceOf` in `internal/linker/realm.go`).
    The inference service removes the trace context from its call to the provider (`outboundHeader` in `internal/inference/inference.go`).
    An operator joins the lines of one call by one id.
    A task's environment holds its trace context, a call of the task with no context of its own is in that trace, and `Show` and `List` give its id (`tracedEnv` and `taskTrace` in `internal/linker/env.go`).

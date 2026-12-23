@@ -86,7 +86,6 @@ CGO_ENABLED=0 go build -o bin/sealab-svc-jev ./cmd/sealab-svc-jev
 CGO_ENABLED=0 go build -o bin/sealab-svc-tinker ./cmd/sealab-svc-tinker
 CGO_ENABLED=0 go build -o bin/sealab-svc-llama ./cmd/sealab-svc-llama
 CGO_ENABLED=0 go build -o bin/sealab-svc-git ./cmd/sealab-svc-git
-CGO_ENABLED=0 go build -o bin/sealab-svc-bsky ./cmd/sealab-svc-bsky
 cp /etc/ssl/certs/ca-certificates.crt bin/
 podman build -t localhost/sealab-svc-openai:dev -f images/svc-openai/Containerfile bin
 podman build -t localhost/sealab-svc-antigravity:dev -f images/svc-antigravity/Containerfile bin
@@ -94,10 +93,9 @@ podman build -t localhost/sealab-svc-jev:dev -f images/svc-jev/Containerfile bin
 podman build -t localhost/sealab-svc-tinker:dev -f images/svc-tinker/Containerfile bin
 podman build -t localhost/sealab-svc-llama:dev -f images/svc-llama/Containerfile bin
 podman build -t localhost/sealab-svc-git:dev -f images/svc-git/Containerfile bin
-podman build -t localhost/sealab-svc-bsky:dev -f images/svc-bsky/Containerfile bin
 ```
 
-The telemetry service and the label service build in another way, with cgo and a static C library: `docs/reference/telemetry.md`, "The build" and "The image and the unit" give the commands of the first, and `docs/reference/label.md`, "The build" and "The image and the unit" those of the second.
+The telemetry service builds in another way, with cgo and a static C library: `docs/reference/telemetry.md`, "The build" and "The image and the unit" give its commands.
 
 ### The images
 
@@ -179,11 +177,12 @@ A host ran a Codex agent of that build as a task in a realm, through `sealab-pro
 Build each image again after the build that it stands on, and after each build of the base image, whose binary it holds.
 
 `localhost/sealab:dev` holds only the static binary `sealab`.
-`localhost/sealab-svc-anthropic:dev` holds the static binary `sealab-svc-anthropic` and the certificate authorities, as `localhost/sealab-svc-bsky:dev` does.
-`localhost/sealab-svc-openai:dev` holds the static binary `sealab-svc-openai` and the certificate authorities, as `localhost/sealab-svc-bsky:dev` does.
-`localhost/sealab-svc-antigravity:dev` holds the static binary `sealab-svc-antigravity` and the certificate authorities, as `localhost/sealab-svc-bsky:dev` does.
-`localhost/sealab-svc-jev:dev` holds the static binary `sealab-svc-jev` and the certificate authorities of the host that built it, as `localhost/sealab-svc-bsky:dev` does.
-`localhost/sealab-svc-tinker:dev` holds the static binary `sealab-svc-tinker` and the certificate authorities, as `localhost/sealab-svc-bsky:dev` does.
+`localhost/sealab-svc-anthropic:dev` holds the static binary `sealab-svc-anthropic` and the certificate authorities of the host that built it, for a daemon of a realm; the unit of a service of the host mounts the host's own over them.
+On a host whose bundle of certificate authorities is at another path, copy that file to `bin/ca-certificates.crt`.
+`localhost/sealab-svc-openai:dev` holds the static binary `sealab-svc-openai` and the certificate authorities, as `localhost/sealab-svc-anthropic:dev` does.
+`localhost/sealab-svc-antigravity:dev` holds the static binary `sealab-svc-antigravity` and the certificate authorities, as `localhost/sealab-svc-anthropic:dev` does.
+`localhost/sealab-svc-jev:dev` holds the static binary `sealab-svc-jev` and the certificate authorities of the host that built it, as `localhost/sealab-svc-anthropic:dev` does.
+`localhost/sealab-svc-tinker:dev` holds the static binary `sealab-svc-tinker` and the certificate authorities, as `localhost/sealab-svc-anthropic:dev` does.
 `localhost/sealab-svc-llama:dev` holds llama.cpp's server at `/opt/llama`, the CUDA run-time libraries that it loads, and the binary `sealab-svc-llama`.
 It holds no model.
 Its build fetches Ubuntu's packages and llama.cpp's source at one commit, which a sum checks.
@@ -192,9 +191,6 @@ The first stage is about 7 GB, and the image is about 1 GB.
 The build compiles CUDA for one GPU architecture, `CUDA_ARCH`, which is 86 by default: for another GPU, give `--build-arg CUDA_ARCH=NUMBER`.
 A later build that changes only the binary takes seconds.
 `localhost/sealab-svc-git:dev` holds the static binary `sealab-svc-git` on Debian 13 slim, with git and the client of SSH, which the build fetches from Debian.
-`localhost/sealab-svc-bsky:dev` holds the static binary `sealab-svc-bsky` and the certificate authorities of the host that built it, for a daemon of a realm; the unit of a service of the host mounts the host's own over them.
-On a host whose bundle of certificate authorities is at another path, copy that file to `bin/ca-certificates.crt`.
-`localhost/sealab-svc-label:dev` holds only the static binary `sealab-svc-label`.
 The Runner's and the Linker's units use paths under `$XDG_RUNTIME_DIR/sealab` that are the same inside the container and on the host.
 
 The Runner keeps what each task printed on standard output in `$XDG_STATE_HOME/sealab/output` (by default `~/.local/state/sealab/output`), which its unit makes with mode 0700 and mounts at the same path.

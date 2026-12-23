@@ -13,8 +13,6 @@
 | The services of the host, and how to add one | [reference/services.md](reference/services.md) |
 | The inference services: Anthropic, OpenAI, Antigravity, Jev, Tinker and llama.cpp | [reference/inference.md](reference/inference.md) |
 | The git service | [reference/git.md](reference/git.md) |
-| The Bluesky service | [reference/bluesky.md](reference/bluesky.md) |
-| The label service of a Bluesky labeler | [reference/label.md](reference/label.md) |
 | The telemetry service, and the views `sealab top` and `sealab view` | [reference/telemetry.md](reference/telemetry.md) |
 | Agents: the images, the proxy, the guide and the skill | [reference/agents.md](reference/agents.md) |
 | The demo | [reference/demo.md](reference/demo.md) |

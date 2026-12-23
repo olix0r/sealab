@@ -30,7 +30,7 @@ sealab host unit NAME --image IMAGE [--also NAME] [--calls NAME] [--secret DIR] 
   The unit, its container and its state have the first name alone.
   The command checks that the second name is a service name and is not the first. It cannot check that no other unit has the name: the operator keeps it apart (see `docs/reference/telemetry.md`, "The image and the unit").
   An empty `--also` is no second name, as an empty `--secret` is no secret.
-- `--calls NAME` is another service of the host that the program calls, as `sealab-svc-label` does with `--appeals`.
+- `--calls NAME` is another service of the host that the program calls.
   The unit makes the directory of that name and mounts it read-only, and passes no flag for it: the program learns the name from its own arguments.
   The unit gets no network for it and no order with the other unit, so each of the two starts and stops alone, and the program finds the socket while the other service is up.
   The program then holds all of that service: it can make each call, and state any scope.
@@ -193,6 +193,7 @@ A realm that holds the name keeps it, and a call answers `unavailable`.
 
 ## A service in Go
 
+A service can live in a repository of its own.
 A Go program outside this repository writes a service with the package `tangled.org/olix0r.net/sealab/service`.
 `go get tangled.org/olix0r.net/sealab@latest` adds the module, which needs Go 1.27.
 The least program that serves a name is `Example` in `service/example_test.go`, and `service/servicetest` checks a service in the program's tests.
