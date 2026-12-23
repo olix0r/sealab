@@ -1,14 +1,23 @@
 # Install and uninstall
 
+## What the host needs
+
+- Linux with systemd, a user manager of systemd for your user, and rootless podman with Quadlet.
+- `/usr/bin/podman`, `/usr/bin/journalctl`, `/usr/bin/systemd-cat`, `/usr/bin/cat` and `/bin/sh`, at those paths.
+- Go 1.27, the version that `go.mod` names, or a later one, and `git` for the repository.
+- The network at each build: Go fetches the modules of `go.mod`, and podman fetches a Debian image and Debian's packages.
+- A file system for `$XDG_STATE_HOME`, by default `~/.local/state`, on a disk that can free a range of a file (`FALLOC_FL_PUNCH_HOLE`).
+- For the service of a model: its key, and the host's certificate authorities, by default `/etc/ssl/certs/ca-certificates.crt`.
+- For the image for the work alone: a static `jj` ("The images").
+
+sealab runs on a host with systemd 259 and podman 5.7, and older versions are not tested.
+
 ## Install
 
-The host needs rootless podman with Quadlet, a systemd user manager, and Go of the version that `go.mod` names, or a later one.
 Run every command from the repository root.
 Run `loginctl enable-linger` once, before the first `systemctl --user start`.
 It needs no root on a host with systemd's own policy.
 Without it, the user manager ends at the last logout, with every task, and no unit starts at a boot before a login.
-
-The build needs the network: Go fetches the modules of `go.mod`, and podman fetches a Debian image and Debian's packages.
 
 ```
 CGO_ENABLED=0 go build -o bin/sealab ./cmd/sealab
@@ -98,6 +107,29 @@ The name of the service is your choice: this document says `anthropic`, and othe
 On this host, write `--bind anthropic` where another document writes `--bind anthropic=main.anthropic`.
 The name of the secret's directory need not be the name of the service.
 `docs/reference/services.md`, "A service of the host, from start to end" says what each command does, and how to remove the service.
+
+### An agent that works on your files
+
+This example gives an agent a copy of the directory `~/notes`, and takes one file of its work back.
+It stands on "An agent with a model".
+
+```
+bin/sealab volume new notes
+bin/sealab realm new desk --bind anthropic --image base --image claude \
+  --volume notes:work --workdir /vol/work
+tar -C ~/notes -c . | bin/sealab task run --realm desk base -- tar -C /vol/work -x
+bin/sealab task run --realm desk claude -- 'Read the files here. Write what is still to do in todo.md.'
+bin/sealab task run --realm desk base -- cat /vol/work/todo.md > ~/notes/agent-todo.md
+bin/sealab realm remove desk
+bin/sealab volume remove notes
+```
+
+The third command copies your files into the volume, and the fifth writes the result into `~/notes`.
+The last two remove the realm, and then the volume with the copy.
+The agent can change and delete every file in `/vol/work`, and it can send what it reads there to its model.
+It cannot reach `~/notes`.
+`sealab volume new NAME --dir DIR` lends a directory itself in place of a copy, and then a task can change each file there that its user may write (`docs/reference/volumes.md`, "A volume of a directory of the host").
+A copy is safer than the one original that you have.
 
 ### The other services
 
@@ -234,6 +266,24 @@ The second command prints the words of the root with their sources.
 The examples of the other documents take these words, as in `sealab realm new dev --image base`.
 The words stay after a restart and a reboot, and a build of an image under the same name needs no new command.
 `docs/reference/realms.md`, "The words of the root", says how a word gets a new source and how it goes.
+
+## Update an install
+
+Get the new code, as with `git pull`, and build again: the binary and the images of "Install", and each other image that you built.
+Then copy the units again and restart them:
+
+```
+cp units/sealab-runner.container units/sealab-linker.container ~/.config/containers/systemd/
+systemctl --user daemon-reload
+systemctl --user restart sealab-runner sealab-linker
+```
+
+For each service of the host, print its unit again with `sealab host unit`, as at its install, and restart it.
+
+- A restart of the Linker ends no realm and no task, but for a task of `task run` without `--detach`, which ends with its call (`docs/reference/host.md`, "The records of the Linker").
+- A restart of the Runner stops no task, and it cuts each follow of an output (`docs/reference/host.md`, "A follow").
+- A task that runs keeps the image that it started with, and a task that starts later runs the new image under the same word.
+- A daemon's task that runs is such a task: `sealab daemon stop NAME --realm REALM` and then `sealab daemon start NAME --realm REALM` start it on the new image.
 
 ## Stop and uninstall
 

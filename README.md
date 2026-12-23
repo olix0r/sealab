@@ -107,7 +107,7 @@ bin/sealab task run --realm first base -- echo hello
 bin/sealab realm remove first
 ```
 
-Next, [run an agent with a model](docs/reference/install.md#an-agent-with-a-model).
+Next, [run an agent with a model](docs/reference/install.md#an-agent-with-a-model), and then [an agent that works on your files](docs/reference/install.md#an-agent-that-works-on-your-files).
 
 ## Read more
 
