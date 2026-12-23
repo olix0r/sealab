@@ -44,23 +44,35 @@ func TestOutputPassesFollowToTheRunnerAndNothingElseChanges(t *testing.T) {
 // Runner is behind a socket, as in
 // TestAFollowedOutputThatTheRunnerCutsReachesTheCallerAsACut, because the
 // stillness binds a call that passes through Upstream.
+//
+// The stillness binds each call on a socket, and on a busy machine a Spawn can
+// be silent for longer. So the root makes the realm and the task, in process,
+// and the followed call is the one call on the socket. The task is silent until
+// the cut ends its call, and prints again only when no cut comes.
 func TestAFollowedOutputThatIsSilentForTheStillnessIsCut(t *testing.T) {
-	const still = 200 * time.Millisecond
+	const still, silent = 200 * time.Millisecond, 5 * time.Second
 	read := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The server sees that the caller goes only after the whole body.
+		io.Copy(io.Discard, r.Body)
 		io.WriteString(w, "a")
 		w.(http.Flusher).Flush()
-		time.Sleep(4 * still)
-		io.WriteString(w, "b")
+		select {
+		case <-r.Context().Done():
+		case <-time.After(silent):
+			io.WriteString(w, "b")
+		}
 	})
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, func(c *Config) { c.Read, c.stillTimeout = Upstream(serveUnix(t, read)), still })
 	root := rootCaller(l)
-	inside := socketCaller(socketOf(dir, startTask(t, root, spawning)))
-	newBelow(t, inside, `{"name":"mine"}`)
-	spawnIn(t, inside, `{"realm":"mine","image":"img","label":"o"}`)
+	newWords(t, root, `{"name":"above","bind":`+spawning+`}`, "img")
+	caller := spawnIn(t, root, `{"realm":"above","image":"img"}`)
+	newWords(t, root, `{"name":"above/mine"}`, "img")
+	spawnIn(t, root, `{"realm":"above/mine","image":"img","label":"o"}`)
+	inside := socketCaller(socketOf(dir, caller))
 	a, err := inside("POST", taskSvc+"/Output", `{"realm":"mine","task":"o","follow":true}`)
 	if err == nil || strings.Contains(string(a.body), "b") {
-		t.Fatalf("a followed call that is silent for %v: %v, %d %q; want a cut before the next byte", 4*still, err, a.status, a.body)
+		t.Fatalf("a followed call that is silent for %v: %v, %d %q; want a cut before the next byte", silent, err, a.status, a.body)
 	}
 }
 

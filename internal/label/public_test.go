@@ -472,9 +472,26 @@ func TestAStreamThatDoesNotReadHoldsBackNoOtherStreamAndNoCall(t *testing.T) {
 	slow, _ := p.raw("?cursor=0")
 	slow.(*net.UnixConn).SetReadBuffer(1)
 	good := p.dial("?cursor=0")
-	got := make(chan []uint64, 1)
+	// The reader keeps the frames, and the test checks them after. The service
+	// waits WriteTimeout for a pong, and a ping comes after the frames that are
+	// in the socket: a check of each signature before the next read can take
+	// longer than that on a busy machine.
+	type read struct {
+		frames [][]byte
+		err    error
+	}
+	got := make(chan read, 1)
 	go func() {
-		got <- p.seqs(good, 300)
+		var all read
+		for len(all.frames) < 300 && all.err == nil {
+			var typ websocket.MessageType
+			var msg []byte
+			if typ, msg, all.err = good.Read(context.Background()); all.err == nil && typ != websocket.MessageBinary {
+				all.err = fmt.Errorf("a frame is one binary message, and this is %v", typ)
+			}
+			all.frames = append(all.frames, msg)
+		}
+		got <- all
 		// It goes on reading, so it answers the pings.
 		for {
 			if _, _, err := good.Read(context.Background()); err != nil {
@@ -490,10 +507,17 @@ func TestAStreamThatDoesNotReadHoldsBackNoOtherStreamAndNoCall(t *testing.T) {
 		t.Errorf("300 calls took %v", d)
 	}
 	select {
-	case seqs := <-got:
-		for i, seq := range seqs {
-			if seq != uint64(i+1) {
-				t.Fatalf("frame %d has the number %d", i, seq)
+	case all := <-got:
+		if all.err != nil {
+			t.Fatalf("the stream that reads, at frame %d: %v\n%s", len(all.frames), all.err, p.logs())
+		}
+		for i, msg := range all.frames {
+			f := readFrame(t, msg, p.key)
+			if f.Op != 1 || f.T != "#labels" || len(f.Labels) != 1 {
+				t.Fatalf("frame %+v", f)
+			}
+			if f.Seq != uint64(i+1) {
+				t.Fatalf("frame %d has the number %d", i, f.Seq)
 			}
 		}
 	case <-time.After(30 * time.Second):

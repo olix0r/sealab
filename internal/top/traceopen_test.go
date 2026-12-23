@@ -59,9 +59,6 @@ func onlyPath(calls []string, path string) bool {
 // call lives, and the span that the export does not hold says that the store
 // no longer holds its attributes. The Follow starts no more.
 func TestAFollowOfAnEndedTaskEndsAndAMissingSpanSaysSo(t *testing.T) {
-	old := retryFirst
-	retryFirst = 50 * time.Millisecond
-	t.Cleanup(func() { retryFirst = old })
 	h := traceHost(driverTrace())
 	h.byPath = map[string][]string{w2Path: {exportLine(w2Path, otlpSpan(traceID, sid(20+101), "session", strAttr("x.y", "kept"))), `{}`}}
 	sim, _ := traceScreen(t, serveHost(t, h), 140, 30, "")
@@ -206,9 +203,6 @@ func TestAFailedReadOfTheTraceKeepsTheTree(t *testing.T) {
 // A Follow of a task that runs goes on, and starts again after a cut from the
 // cursor of its last line.
 func TestAFollowOfARunningTaskStartsAgainAfterACut(t *testing.T) {
-	old := retryFirst
-	retryFirst = 50 * time.Millisecond
-	t.Cleanup(func() { retryFirst = old })
 	h := traceHost(driverTrace())
 	h.byPath = map[string][]string{w1Path: {exportLine(w1Path, otlpSpan(traceID, sid(10+101), "session", strAttr("x.y", "kept")))}}
 	close(h.feed)

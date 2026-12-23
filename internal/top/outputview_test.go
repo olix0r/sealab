@@ -130,12 +130,6 @@ func (p *printer) hostOf() *host {
 
 var outputTarget = rex.View{Kind: rex.Output, ID: "tttt0001"}
 
-func quickRetry(t *testing.T) {
-	first := retryFirst
-	retryFirst = 20 * time.Millisecond
-	t.Cleanup(func() { retryFirst = first })
-}
-
 // leaves waits until no line of the screen holds x.
 func leaves(t *testing.T, sim tcell.SimulationScreen, x string) {
 	t.Helper()
@@ -243,7 +237,6 @@ func TestAScrollBeforeTheSecondTextKeepsThePlace(t *testing.T) {
 // has, and a follow of the log starts at the end of the log again, with no
 // line twice.
 func TestACutFollowOfTheOutputGoesOn(t *testing.T) {
-	quickRetry(t)
 	p := newPrinter("one\n", "log-one\n")
 	sim, _ := viewScreen(t, serveHost(t, p.hostOf()), outputTarget)
 	wait(t, sim, "║one")
@@ -293,7 +286,6 @@ func TestAnOutputWithNoTextSaysSo(t *testing.T) {
 // A task that cuts its output short and writes it again makes the view read
 // it from the start.
 func TestAnOutputThatTheTaskCutShortIsReadAgain(t *testing.T) {
-	quickRetry(t)
 	p := newPrinter("a long first text\n", "")
 	sim, _ := viewScreen(t, serveHost(t, p.hostOf()), outputTarget)
 	wait(t, sim, "║a long first text")
@@ -304,7 +296,6 @@ func TestAnOutputThatTheTaskCutShortIsReadAgain(t *testing.T) {
 
 // A read that fails shows in the line of status until one answers.
 func TestAFailedReadOfTheOutputShowsAndHeals(t *testing.T) {
-	quickRetry(t)
 	p := newPrinter("one\n", "")
 	p.fail = 5
 	sim, _ := viewScreen(t, serveHost(t, p.hostOf()), outputTarget)

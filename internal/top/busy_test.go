@@ -140,9 +140,6 @@ func TestTheTreeFollowsTheTracesOfItsScope(t *testing.T) {
 // A Follow that fails changes nothing that the tree says, and starts again
 // after a wait, from the cursor of its last line.
 func TestAFollowThatEndsStartsAgainAndSaysNothing(t *testing.T) {
-	old1, old2 := retryFirst, retryMost
-	retryFirst, retryMost = 20*time.Millisecond, 40*time.Millisecond
-	defer func() { retryFirst, retryMost = old1, old2 }()
 	h := teamHost()
 	h.first = `{"path":"/rrrr0001","cursor":"c1"}`
 	h.feed = make(chan string)
