@@ -1,0 +1,220 @@
+# The packages of the flake: the binaries, and the images as programs that
+# write themselves to standard output (`dockerTools.streamLayeredImage`), so
+# that no copy of an image is in the store.
+{
+  pkgs,
+  lib,
+  version,
+  systems,
+}:
+let
+  # One binary of `cmd/`. The images copy it to a root with no C library.
+  binary =
+    name: extra:
+    pkgs.buildGoModule (
+      {
+        pname = name;
+        inherit version;
+
+        # The source is the Go tree alone, so that a change of a document
+        # or of an image builds nothing again.
+        src = lib.fileset.toSource {
+          root = ../.;
+          fileset = lib.fileset.unions [
+            ../go.mod
+            ../go.sum
+            ../cmd
+            ../internal
+            ../service
+          ];
+        };
+
+        vendorHash = "sha256-oH/Qe84EjgFYW6s/jHYUgHFdRSTONJ1PQpAC+9rWMds=";
+
+        subPackages = [ "cmd/${name}" ];
+
+        env.CGO_ENABLED = 0;
+        ldflags = [
+          "-s"
+          "-w"
+        ];
+
+        meta = {
+          description = "Systemd environments for agents";
+          homepage = "https://tangled.org/olix0r.net/sealab";
+          license = lib.licenses.unlicense;
+          mainProgram = name;
+          platforms = systems;
+        };
+      }
+      // extra
+    );
+
+  sealab = binary "sealab" {
+    # Two tests give the proxy `PATH=/usr/bin:/bin` and run `sleep` and
+    # `cat`. A build of Nix has only `sh` there, so the two cannot pass.
+    checkFlags = [
+      "-skip=^(TestAStopOfACommandThatSleepsEndsAtOnce|TestACommandHasTheStandardInputOfTheRun)$"
+    ];
+
+    # Under this name the binary is git's helper for a remote `sealab::NAME`.
+    postInstall = ''
+      ln -s sealab $out/bin/git-remote-sealab
+    '';
+  };
+
+  # The image of the service of one provider, as `images/svc-NAME/Containerfile`
+  # builds it: the binary and the certificate authorities.
+  serviceImage =
+    name:
+    let
+      program = binary "sealab-svc-${name}" { };
+    in
+    pkgs.dockerTools.streamLayeredImage {
+      name = "localhost/sealab-svc-${name}";
+      tag = "dev";
+      contents = [ pkgs.dockerTools.caCertificates ];
+      config.Entrypoint = [ "${program}/bin/sealab-svc-${name}" ];
+    };
+
+  python = pkgs.python3;
+  pythonModule = pkgs.runCommand "sealab-python-module" { } ''
+    install -D -m 0644 ${../images/base/sealab.py} $out/${python.sitePackages}/sealab.py
+  '';
+  names = pkgs.runCommand "sealab-names" { } ''
+    mkdir -p $out/bin
+    ln -s ${sealab}/bin/sealab $out/bin/sealab
+    ln -s ${sealab}/bin/sealab $out/bin/sealab-proxy
+    ln -s ${sealab}/bin/sealab $out/bin/git-remote-sealab
+  '';
+
+  # An image of a task: the tools of `images/base/Containerfile` from nixpkgs
+  # in place of Debian, a user that is not root, and what `extra` adds.
+  taskImage =
+    {
+      name,
+      contents ? [ ],
+      commands ? "",
+      env ? [ ],
+      entrypoint ? [
+        "/bin/sealab-proxy"
+        "--"
+      ],
+    }:
+    pkgs.dockerTools.streamLayeredImage {
+      name = "localhost/${name}";
+      tag = "dev";
+      contents = [
+        names
+        pkgs.bashInteractive
+        pkgs.coreutils
+        pkgs.curl
+        pkgs.jq
+        python
+        pkgs.dockerTools.binSh
+        pkgs.dockerTools.usrBinEnv
+        pkgs.dockerTools.caCertificates
+      ]
+      ++ contents;
+      # A home and a working directory that the user owns.
+      fakeRootCommands = ''
+        mkdir -p etc home/sealab work tmp
+        echo 'root:x:0:0:root:/root:/bin/sh' > etc/passwd
+        echo 'sealab:x:1000:1000:sealab:/home/sealab:/bin/bash' >> etc/passwd
+        printf 'root:x:0:\nsealab:x:1000:\n' > etc/group
+        chmod 1777 tmp
+        ${commands}
+        chown -R 1000:1000 home/sealab work
+      '';
+      config = {
+        User = "1000:1000";
+        Env = [
+          "HOME=/home/sealab"
+          "TMPDIR=/tmp"
+          "PATH=/bin"
+          "PYTHONPATH=${pythonModule}/${python.sitePackages}"
+        ]
+        ++ env;
+        WorkingDir = "/work";
+        Entrypoint = entrypoint;
+      };
+    };
+
+  # Claude Code, the build that `images/agent/Containerfile` names.
+  claudeRelease =
+    {
+      x86_64-linux = {
+        platform = "linux-x64";
+        sha256 = "90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5";
+        loader = "lib64/ld-linux-x86-64.so.2";
+      };
+      aarch64-linux = {
+        platform = "linux-arm64";
+        sha256 = "55193c39ec51dd1c4629b69717761f1ce4ff2fa1f119f8d9d99e5a23c27546ef";
+        loader = "lib/ld-linux-aarch64.so.1";
+      };
+    }
+    .${pkgs.stdenv.hostPlatform.system};
+  claude = pkgs.fetchurl {
+    url = "https://downloads.claude.ai/claude-code-releases/2.1.354/${claudeRelease.platform}/claude";
+    inherit (claudeRelease) sha256;
+  };
+  agentScripts = pkgs.runCommand "sealab-agent-scripts" { } ''
+    install -D -m 0755 ${../images/agent/sealab-agent} $out/bin/sealab-agent
+    install -D -m 0755 ${../images/agent/sealab-claude} $out/bin/sealab-claude
+  '';
+in
+{
+  inherit sealab;
+  default = sealab;
+
+  # The image of the Linker and the Runner, as `images/sealab/Containerfile` builds it.
+  sealab-image = pkgs.dockerTools.streamLayeredImage {
+    name = "localhost/sealab";
+    tag = "dev";
+    config.Entrypoint = [ "${sealab}/bin/sealab" ];
+  };
+
+  # The base image of a task. Its entry point is the proxy.
+  base-image = taskImage { name = "sealab-base"; };
+
+  # The image of the agent for one harness, Claude Code, with the entry
+  # point, the scripts and the variables of the stage `claude` of
+  # `images/agent/Containerfile`.
+  claude-image = taskImage {
+    name = "sealab-claude";
+    contents = [ agentScripts ];
+    # The release is a program that names the C library's loader at its
+    # usual path, so the image holds a link there, and the program is the
+    # file as it was fetched. The skill is the one that this binary writes.
+    commands = ''
+      install -m 0755 ${claude} bin/claude
+      mkdir -p ${dirOf claudeRelease.loader}
+      ln -s ${pkgs.stdenv.cc.bintools.dynamicLinker} ${claudeRelease.loader}
+      HOME=$PWD/home/sealab ${sealab}/bin/sealab skill setup
+    '';
+    env = [
+      "ANTHROPIC_BASE_URL=http://localhost"
+      "ANTHROPIC_UNIX_SOCKET=/tmp/sealab-proxy/anthropic.sock"
+      "ANTHROPIC_API_KEY=sealab-placeholder-not-a-key"
+      "CLAUDE_CODE_MAX_RETRIES=4"
+      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"
+      "DISABLE_TELEMETRY=1"
+      "DISABLE_ERROR_REPORTING=1"
+      "DISABLE_AUTOUPDATER=1"
+      "DISABLE_UPDATES=1"
+      "DISABLE_GROWTHBOOK=1"
+      "CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1"
+      "DISABLE_INSTALLATION_CHECKS=1"
+      "CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK=1"
+      "DISABLE_COST_WARNINGS=1"
+    ];
+    entrypoint = [
+      "/bin/sealab-agent"
+      "claude"
+    ];
+  };
+
+  # The image of the inference service for Anthropic.
+  svc-anthropic-image = serviceImage "anthropic";
+}

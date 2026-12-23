@@ -78,6 +78,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `gomod/fill.sh`: fills a Go module proxy for a realm, on the host, with the network (see `docs/reference/agents.md`, "Go modules for a realm"), and `gomod/fill_test.go`, its tests.
 - `units/`: the Quadlet units of the Runner and the Linker, two examples of a volume (see `docs/reference/volumes.md`, "Volumes"), and the unit and the timer that renew the login of `agy` (see `docs/reference/inference.md`, "The Antigravity service"). `sealab host unit` prints the unit of each service of the host.
 - `flake.nix` and `flake.lock`: the packages for Nix, which are the binary `sealab` with the link `git-remote-sealab`, and two images (see "A build with Nix").
+- `nix/packages.nix`: the packages of the flake.
 - `nix/home-manager.nix`: the module of home-manager that installs sealab for one user.
 
 ## Build and test
@@ -139,7 +140,7 @@ nix run . -- help
 `nix run git+https://tangled.org/olix0r.net/sealab -- help` builds and runs the command with no clone.
 The package holds the binary alone.
 
-The packages `sealab-image` and `base-image` are the images `localhost/sealab:dev` and `localhost/sealab-base:dev`.
+The packages `sealab-image`, `base-image`, `claude-image` and `svc-anthropic-image` are the images `localhost/sealab:dev`, `localhost/sealab-base:dev`, `localhost/sealab-claude:dev` and `localhost/sealab-svc-anthropic:dev`.
 Each is a program that writes its image to standard output, so no copy of the image is in the store:
 
 ```
@@ -147,6 +148,8 @@ $(nix build --no-link --print-out-paths .#base-image) | podman load
 ```
 
 The base image has the same entry point, user and working directory as that of `images/base/Containerfile`, and its tools come from nixpkgs.
+The image `claude` stands on the same tools, with the scripts, the variables and the entry point of the stage `claude` of `images/agent/Containerfile`, and with the same build of Claude Code.
+`nix/packages.nix` holds the packages.
 `nix/home-manager.nix` is the module `services.sealab` (see `docs/reference/install.md`, "Install with Nix and home-manager").
 
 - The source of the build is `go.mod`, `go.sum`, `cmd`, `internal` and `service`, so a change of another file builds nothing again.

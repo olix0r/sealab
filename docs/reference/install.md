@@ -294,10 +294,23 @@ A switch of home-manager then does four things.
 
 `sealab realm new first --image base` and `sealab task run --realm first base -- echo hello` then work.
 
-- `services.sealab.images` holds the words of the root: each name is a word, and each value is a package that writes an image to its standard output, as `dockerTools.streamLayeredImage` of nixpkgs makes one.
+For an agent with a model, place the key as in "An agent with a model", and add two options:
+
+```
+services.sealab.models.anthropic.enable = true;
+services.sealab.models.anthropic.secret = "/home/me/.config/sealab/secrets/anthropic";
+```
+
+A switch then also loads the image of the inference service, links and starts its unit, which is the one that `sealab host unit anthropic` prints, and gives the root the word `claude`.
+`sealab realm new reef --bind anthropic --image claude` and `sealab task run --realm reef claude -- 'What can you reach from here?'` then work.
+The secret is a path of the host and never a path of the store, which every user of the host reads.
+The image `claude` holds Claude Code alone, the build that `images/agent/Containerfile` names.
+
+- `services.sealab.images` adds words of the root: each name is a word, and each value is a package that writes an image to its standard output, as `dockerTools.streamLayeredImage` of nixpkgs makes one.
 - An update is `nix flake update sealab` and a switch.
-  A switch that brings a new image of the Linker and the Runner restarts both units, as in "Update an install".
+  A switch that brings a new image of the Linker and the Runner restarts both units, as in "Update an install", and one that brings a new image of the service restarts the service.
   A switch with no new image loads nothing and restarts nothing.
+- A new image takes the name of the old one, and the old one stays in podman with no name until `podman image prune` removes it.
 - If the flake sets `inputs.sealab.inputs.nixpkgs.follows`, that nixpkgs must hold the version of Go that `go.mod` names.
 - The module stops nothing and removes no image: "Stop and uninstall" holds the steps.
 
