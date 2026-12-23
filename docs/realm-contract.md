@@ -875,7 +875,7 @@ Such a name is a service name of the realm, which a call reaches by the socket o
 | --- | --- |
 | `sealab realm new` | `sealab.realm/New` |
 | `sealab realm list`, `show`, `bind`, `remove` | `sealab.realm/List`, `Show`, `Bind`, `Remove` |
-| `sealab realm apply` | `GET /`, `sealab.realm/List`, `Show`; with a `FILE`, also `New`, `Bind`, `sealab.task/NewDaemon`, `sealab.volume/New` |
+| `sealab realm apply` | `GET /`, `sealab.realm/List`, `Show`; with a `FILE`, also `New`, `Bind`, `sealab.task/NewDaemon`, `sealab.volume/New`; with `--replace`, also `sealab.task/RemoveDaemon` |
 | `sealab task run` | `sealab.task/Run` |
 | `sealab task run --detach` | `sealab.task/Spawn` |
 | `sealab task list`, `show`, `wait`, `output`, `stop`, `remove` | `sealab.task/List`, `Show`, `Wait`, `Output`, `Stop`, `Remove` |

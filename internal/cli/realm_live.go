@@ -94,8 +94,13 @@ func stated(r *realmOut) statedRealm {
 		out.Volumes = append(out.Volumes, v.Given)
 	}
 	for _, d := range r.Daemons {
-		out.Daemons[d.Name] = daemonMembers{Image: d.Word, Args: d.Args, Network: d.Network, Devices: slices.Sorted(slices.Values(d.Devices)),
-			Env: d.Env, Workdir: d.Workdir, Serve: slices.Sorted(slices.Values(d.Serve)), Cron: d.Cron}
+		out.Daemons[d.Name] = d.members()
 	}
 	return out
+}
+
+// members writes a daemon that Show gave as the members of NewDaemon.
+func (d *daemonOut) members() daemonMembers {
+	return daemonMembers{Image: d.Word, Args: d.Args, Network: d.Network, Devices: slices.Sorted(slices.Values(d.Devices)),
+		Env: d.Env, Workdir: d.Workdir, Serve: slices.Sorted(slices.Values(d.Serve)), Cron: d.Cron}
 }

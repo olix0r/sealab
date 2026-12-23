@@ -164,30 +164,34 @@ The guide to work in a realm: sealab skill
 
 The inside of the task's realm is its volumes, its inward names, and the realms
 directly below it with their daemons. "apply FILE" makes and changes what the
-text states, removes no realm, daemon or volume, stops no task or daemon,
-writes each change and difference left, and names on standard error what the
-Linker refuses. A stated realm is exact: an omitted member goes.
---print writes the inside as a JSON text. What has no form that
-"sealab realm new" takes is left out and named on standard error, with status 1.
-A stopped daemon is written and named there. An inward name with the empty
-target that no live daemon serves is left out and named, with no status 1. A
-name that only a stopped daemon serves, and that is no inward name, is left out
-and not named. --check writes each difference on a line: missing, differs or not
-stated, with no value of a variable. It and --print change nothing.
-"apply FILE" and --check exit 0 with no difference, 3 with one, 2 for a misuse
-and 1 on an error. The root has no text.
+text states, removes no realm or volume, and without --replace removes no daemon
+and stops no task, writes each change and difference left, and names on standard
+error what the Linker refuses. A stated realm is exact: an omitted member goes.
+--replace ends each stated daemon that is not stopped and that differs or blocks
+a change, with its tasks and output, and makes it again. --print writes the
+inside as a JSON text. What has no form that "sealab realm new" takes is left
+out and named on standard error, with status 1. A stopped daemon is written and
+named there. An inward name with the empty target that no live daemon serves is
+left out and named, with no status 1. A name that only a stopped daemon serves,
+and that is no inward name, is left out and not named. --check writes each
+difference on a line: missing, differs or not stated, with no value of a
+variable. It and --print change nothing. "apply FILE" and --check exit 0 with no
+difference, 3 with one, 2 for a misuse and 1 on an error. The root has no text.
 
 Examples:
   sealab realm apply blog.json
   sealab realm apply - --json
+  sealab realm apply --replace blog.json
   sealab realm apply --print
   sealab realm apply --check blog.json
   sealab realm apply --check - --json
 
 Usage:
-  sealab realm apply (FILE | --print | --check FILE) [options]
+  sealab realm apply (FILE [--replace] | --print | --check FILE) [options]
 
 Options:
+  --replace     with FILE, replace the stated daemons that differ or block a
+                change
   --print       write the inside of the realm as a text
   --check FILE  compare the text of FILE, or of standard input for -, with
                 the realm

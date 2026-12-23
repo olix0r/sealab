@@ -138,6 +138,7 @@ The command line finds its socket in `$SEALAB_SOCKET`, then at `/run/sealab/seal
 The verbs of `realm` but `apply`, and of `task`, `daemon` and `volume`, are a plain mapping of the system's services: `sealab realm new` calls `sealab.realm/New`, `sealab task run` calls `sealab.task/Run`, `sealab task run --detach` calls `sealab.task/Spawn`, `sealab daemon new` calls `sealab.task/NewDaemon`, and `sealab volume new` calls `sealab.volume/New` (see `docs/realm-contract.md`, "The system's services").
 `sealab realm apply` makes several calls: it brings a realm's inside to a text, writes that inside as a text, or compares one with it (see `docs/reference/realms.md`, "A realm's inside as a text").
 It takes no `--realm`.
+`realm apply --replace FILE` also removes and makes again each stated daemon that is not stopped and that differs from the text or blocks a change; `--print` and `--check` take no `--replace`.
 `service` is the generic layer: it knows no service, and renders what a socket describes.
 
 The commands `sealab runner` and `sealab linker` run the system's own parts in their units (see `docs/reference/install.md`, "Install").

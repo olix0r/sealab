@@ -16,7 +16,8 @@ import (
 
 // The verbs of realm call sealab.realm: New, List, Show, Bind and Remove.
 // apply makes several calls, and writes with New, Bind, NewDaemon and
-// sealab.volume/New alone: see realm_apply.go.
+// sealab.volume/New alone, and with --replace with RemoveDaemon too: see
+// realm_apply.go.
 
 func realmVerbs() []*verb {
 	nameHint := "the name is the argument NAME"
@@ -42,7 +43,7 @@ func realmVerbs() []*verb {
 		}, realmBindHelp, realmBind},
 		{command{noun: "realm", verb: "remove"}, realmRemoveHelp, realmRemove},
 		{command{noun: "realm", verb: "apply",
-			flags: map[string]kind{"print": boolFlag, "check": valueFlag},
+			flags: map[string]kind{"print": boolFlag, "check": valueFlag, "replace": boolFlag},
 			hints: map[string]string{"realm": "apply acts on the realm of its task: sealab task run --realm NAME IMAGE -- sealab realm apply"},
 		}, realmApplyHelp, realmApply},
 	}

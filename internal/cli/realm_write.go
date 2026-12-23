@@ -9,21 +9,28 @@ import (
 )
 
 // realm apply FILE writes: it makes the calls that bring the inside of the
-// caller's realm to a text, once each, in a fixed order: the missing owned
-// volumes, the stated realms, the missing daemons, the inward names, and the
-// names of those that stated realms take. It holds no rule on what passes live
-// and what a running task blocks: it makes the call, and the Linker says. The
-// comparison of the text with the live inside after the calls is the verdict.
+// caller's realm to a text, in a fixed order: the missing owned volumes, the
+// stated realms, the missing daemons, the inward names, and the names of those
+// that stated realms take. It holds no rule on what passes live and what a
+// running task blocks: it makes the call, and the Linker says. Only after a
+// refusal does --replace read what work runs. The comparison of the text with
+// the live inside after the calls is the verdict.
 //
-// No call removes a realm, a daemon, a volume or an inward name with a target,
-// or stops, starts or replaces a task or a daemon.
+// No call removes a realm, a volume or an inward name with a target, or stops
+// or starts a task or a daemon by itself. Without --replace no call removes or
+// replaces a daemon: realm_replace.go.
 
 // applier is one apply.
 type applier struct {
 	c *client
-	// done are the changes made so far. The status of each is "made" or
-	// "changed".
+	// replace says that apply removes a stated daemon that differs or blocks,
+	// and makes it again.
+	replace bool
+	// done are the changes made so far. The status of each is "made",
+	// "changed" or "replaced".
 	done []difference
+	// gone are the daemons that apply removed and has not made again.
+	gone []string
 }
 
 // report writes on standard error what concerns the thing of d.
@@ -31,24 +38,37 @@ func (a *applier) report(d difference, format string, args ...any) {
 	fmt.Fprintf(a.c.stderr, "sealab: %s: %s\n", d.thing(), oneLine(fmt.Sprintf(format, args...)))
 }
 
+// refusal reports the refusal of a call about the thing of d.
+func (a *applier) refusal(d difference, refused *apiError) {
+	a.report(d, "%s: %s", refused.Code, refused.Message)
+}
+
 // call makes one call about the thing of d. It reports a refusal of the Linker
 // and returns false, and the apply goes on. An error is a call with no answer,
 // which ends the apply.
 func (a *applier) call(d difference, svc, endpoint string, in, out any) (bool, error) {
+	refused, err := a.try(d, svc, endpoint, in, out)
+	if refused != nil {
+		a.refusal(d, refused)
+	}
+	return refused == nil && err == nil, err
+}
+
+// try is call, but it returns the refusal and does not report it.
+func (a *applier) try(d difference, svc, endpoint string, in, out any) (*apiError, error) {
 	_, err := a.c.call(svc, endpoint, in, out)
 	var refused *apiError
 	switch {
 	case errors.As(err, &refused):
-		a.report(d, "%s: %s", refused.Code, refused.Message)
-		return false, nil
+		return refused, nil
 	case err != nil:
 		at := "the call for " + d.thing() + " got no answer"
 		if endpoint != "Show" {
 			at += ", and may have been made"
 		}
-		return false, a.ended(at, err)
+		return nil, a.ended(at, err)
 	}
-	return true, nil
+	return nil, nil
 }
 
 // write is call for a call that writes, and notes the change d that it made.
@@ -75,13 +95,18 @@ func (a *applier) ended(at string, err error) error {
 	if len(things) > 0 {
 		made = strings.Join(things, ", ")
 	}
+	if len(a.gone) > 0 {
+		made += ". Removed and not made again: " + strings.Join(a.gone, ", ") + "; the next apply makes each that is missing when the Linker takes its definition in the text"
+	}
 	return failf(code, "apply ended: %s. Made before it: %s. %s", at, made, msg)
 }
 
 // lacked returns each thing that the calls of an apply of text need and the
 // caller's realm lacks, with its place in the text: a source that the realm
-// does not hold and the text does not make, and a service of the system.
-func lacked(here *rootInfo, text, live *realmText) []string {
+// does not hold and the text does not make, and a service of the system. With
+// replace, apply may replace a stated daemon that is not stopped, when it
+// differs or its realm needs a Bind. daemons holds what Show gave.
+func lacked(here *rootInfo, text, live *realmText, daemons map[string]map[string]daemonOut, replace bool) []string {
 	set := func(list []string) map[string]bool {
 		out := map[string]bool{}
 		for _, name := range list {
@@ -137,10 +162,23 @@ func lacked(here *rootInfo, text, live *realmText) []string {
 				out = append(out, fmt.Sprintf("%s: the volume %s", at1(below(place, "volumes"), i), source))
 			}
 		}
+		if here.holds(taskService) {
+			continue
+		}
+		now, exists := live.Realms[realm]
+		bind := exists && len(memberDifferences(lendable(r.members, here.names(), now.Bind), now.members)) > 0
 		for _, name := range sortedNames(r.Daemons) {
-			if _, ok := live.Realms[realm].Daemons[name]; !ok && !here.holds(taskService) {
-				out = append(out, fmt.Sprintf("%s: %s, to make the daemon", below(below(place, "daemons"), name), taskService))
+			l, ok := now.Daemons[name]
+			var to string
+			switch {
+			case !ok:
+				to = "make"
+			case replace && daemons[realm][name].State != "stopped" && (bind || len(daemonDifferences(r.Daemons[name], l)) > 0):
+				to = "replace"
+			default:
+				continue
 			}
+			out = append(out, fmt.Sprintf("%s: %s, to %s the daemon", below(below(place, "daemons"), name), taskService, to))
 		}
 	}
 	return out
@@ -196,11 +234,14 @@ type bindBody struct {
 // changeRealm brings the members of the realm name, which has live, to what
 // of text is lendable, and returns false when the Linker refuses. It sends
 // exact only when a member goes. held are the names that the caller holds.
-func (a *applier) changeRealm(name string, text, live members, held []string) (bool, error) {
+// With replace it can take the daemons of the realm down for the Bind, and
+// took then says that it did.
+func (a *applier) changeRealm(name string, r statedRealm, live members, held []string) (ok, took bool, err error) {
+	text := r.members
 	want := lendable(text, held, live.Bind)
 	found := memberDifferences(want, live)
 	if len(found) == 0 {
-		return true, nil
+		return true, false, nil
 	}
 	d := difference{Kind: "realm", Realm: name, Status: "changed"}
 	in := bindBody{Realm: name, members: want}
@@ -209,13 +250,13 @@ func (a *applier) changeRealm(name string, text, live members, held []string) (b
 		// not give.
 		var now realmOut
 		if ok, err := a.call(d, realmService, "Show", map[string]string{"realm": name}, &now); !ok {
-			return false, err
+			return false, false, err
 		}
 		live = stated(&now).members
 		want = lendable(text, held, live.Bind)
 		in.members = want
 		if found = memberDifferences(want, live); len(found) == 0 {
-			return true, nil
+			return true, false, nil
 		}
 		if in.Exact = goes(found); in.Exact {
 			// An exact Bind keeps each inward name that it gives as the realm
@@ -229,11 +270,20 @@ func (a *applier) changeRealm(name string, text, live members, held []string) (b
 			maps.Copy(in.Bind, want.Bind)
 		}
 	}
-	ok, err := a.write(d, realmService, "Bind", in)
-	if !ok && err == nil {
-		err = a.blockers(d, name)
+	refused, err := a.try(d, realmService, "Bind", in, nil)
+	switch {
+	case err != nil:
+		return false, false, err
+	case refused == nil:
+		a.done = append(a.done, d)
+		return true, false, nil
+	// Running work is refused as invalid_argument, and so are other faults,
+	// such as a wrong limit: the code alone does not tell them apart.
+	case a.replace && refused.Code == "invalid_argument":
+		return a.takeDown(d, name, r.Daemons, in, refused)
 	}
-	return ok, err
+	a.refusal(d, refused)
+	return false, false, a.blockers(d, name)
 }
 
 // blockers names each daemon that is not stopped and each task that runs in the
@@ -243,12 +293,32 @@ func (a *applier) blockers(d difference, name string) error {
 	if ok, err := a.call(d, realmService, "Show", map[string]string{"realm": name}, &out); !ok {
 		return err
 	}
+	for _, b := range work("", &out, nil) {
+		a.report(d, "%s", b)
+	}
+	return nil
+}
+
+// work names each daemon of out that is not stopped and each task of out that
+// runs. It passes over the daemons of ends and what they started. where follows
+// each name, for another realm than that of the line.
+func work(where string, out *realmOut, ends []daemonOut) []string {
+	var named []string
+	ending := func(name string) bool {
+		return slices.ContainsFunc(ends, func(e daemonOut) bool { return e.Name == name })
+	}
 	for _, daemon := range out.Daemons {
-		if daemon.State != "stopped" {
-			a.report(d, "the daemon %s is not stopped", daemon.Name)
+		if daemon.State != "stopped" && !ending(daemon.Name) {
+			named = append(named, fmt.Sprintf("the daemon %s%s is not stopped", daemon.Name, where))
 		}
 	}
+	// A task comes before the tasks that it ran, which end with it.
+	with := map[string]bool{}
 	for _, t := range out.Tasks {
+		if ending(t.Daemon) || with[t.Below] {
+			with[t.ID] = true
+			continue
+		}
 		if t.ended() {
 			continue
 		}
@@ -256,9 +326,9 @@ func (a *applier) blockers(d difference, name string) error {
 		if t.Label != "" {
 			label = " (label " + t.Label + ")"
 		}
-		a.report(d, "the task %s%s runs", t.ID, label)
+		named = append(named, fmt.Sprintf("the task %s%s%s runs", t.ID, label, where))
 	}
-	return nil
+	return named
 }
 
 // changeOwn gives the inward name of the caller's realm the path to, and
@@ -303,10 +373,10 @@ func (a *applier) writeText(here *rootInfo, text, live *realmText) error {
 	refused, absent := map[string]bool{}, map[string]bool{}
 	for _, name := range sortedNames(text.Realms) {
 		l, exists := live.Realms[name]
-		var ok bool
+		var ok, took bool
 		var err error
 		if exists {
-			ok, err = a.changeRealm(name, text.Realms[name].members, l.members, here.names())
+			ok, took, err = a.changeRealm(name, text.Realms[name], l.members, here.names())
 		} else {
 			ok, err = a.write(difference{Kind: "realm", Realm: name, Status: "made"}, realmService, "New", struct {
 				Name string `json:"name"`
@@ -318,6 +388,11 @@ func (a *applier) writeText(here *rootInfo, text, live *realmText) error {
 			return err
 		}
 		refused[name] = !ok
+		if a.replace && exists && ok && !took {
+			if err := a.replaceDiffering(name, text.Realms[name].Daemons, l.Daemons); err != nil {
+				return err
+			}
+		}
 	}
 
 	for _, realm := range sortedNames(text.Realms) {
@@ -336,17 +411,20 @@ func (a *applier) writeText(here *rootInfo, text, live *realmText) error {
 				a.report(difference{Kind: "realm", Realm: realm}, "apply makes no new daemon there, because the change of the realm was refused")
 				break
 			}
-			// A daemon would block the last Bind of this apply.
-			if waiting {
+			// A daemon would block the last Bind of this apply. With replace,
+			// the next apply takes it down for that Bind, and the source may
+			// need it.
+			if waiting && !a.replace {
 				a.report(difference{Kind: "realm", Realm: realm}, "apply makes no new daemon there, because it would block the change of the name %s to the source %s", changes, source)
 				break
 			}
-			if _, err := a.write(difference{Kind: "daemon", Realm: realm, Daemon: name, Status: "made"}, taskService, "NewDaemon", struct {
-				Name  string `json:"name"`
-				Realm string `json:"realm"`
-				daemonMembers
-			}{name, realm, daemons[name]}); err != nil {
+			d := difference{Kind: "daemon", Realm: realm, Daemon: name, Status: "made"}
+			made, err := a.newDaemon(d, daemons[name])
+			if err != nil {
 				return err
+			}
+			if made {
+				a.done = append(a.done, d)
 			}
 		}
 	}
@@ -401,9 +479,18 @@ func (a *applier) writeText(here *rootInfo, text, live *realmText) error {
 	return nil
 }
 
+// newDaemon makes the daemon of d with the members m.
+func (a *applier) newDaemon(d difference, m daemonMembers) (bool, error) {
+	return a.call(d, taskService, "NewDaemon", struct {
+		Name  string `json:"name"`
+		Realm string `json:"realm"`
+		daemonMembers
+	}{d.Daemon, d.Realm, m}, nil)
+}
+
 // reportDaemons names on standard error each stated daemon that apply leaves as
-// it is: one that differs, one that is stopped, and one that waits after a
-// failed run. daemons holds what Show gave.
+// it is: without replace one that differs, and then one that is stopped, and
+// one that waits after a failed run. daemons holds what Show gave.
 func (a *applier) reportDaemons(text, live *realmText, daemons map[string]map[string]daemonOut) {
 	for _, realm := range sortedNames(text.Realms) {
 		for _, name := range sortedNames(text.Realms[realm].Daemons) {
@@ -412,7 +499,7 @@ func (a *applier) reportDaemons(text, live *realmText, daemons map[string]map[st
 				continue
 			}
 			d := difference{Kind: "daemon", Realm: realm, Daemon: name}
-			if len(daemonDifferences(text.Realms[realm].Daemons[name], l)) > 0 {
+			if !a.replace && len(daemonDifferences(text.Realms[realm].Daemons[name], l)) > 0 {
 				a.report(d, "differs from the text, and apply does not change a daemon; remove it first: sealab daemon remove %s --realm %s", name, realm)
 			}
 			switch now := daemons[realm][name]; {
@@ -427,19 +514,19 @@ func (a *applier) reportDaemons(text, live *realmText, daemons map[string]map[st
 
 // applyText brings the inside of the caller's realm to text, and prints the
 // changes and then each difference that is left.
-func (c *client) applyText(text *realmText) error {
+func (c *client) applyText(text *realmText, replace bool) error {
 	here, err := c.here()
 	if err != nil {
 		return err
 	}
-	live, _, _, err := c.liveInside()
+	live, daemons, _, err := c.liveInside()
 	if err != nil {
 		return err
 	}
-	if missing := lacked(here, text, live); len(missing) > 0 {
+	if missing := lacked(here, text, live, daemons, replace); len(missing) > 0 {
 		return failf("not_found", "apply changed nothing, because the realm lacks what the text needs: %s", strings.Join(missing, "; "))
 	}
-	a := &applier{c: c, done: []difference{}}
+	a := &applier{c: c, replace: replace, done: []difference{}}
 	if err := a.writeText(here, text, live); err != nil {
 		return err
 	}

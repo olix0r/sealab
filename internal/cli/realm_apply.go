@@ -13,9 +13,10 @@ import (
 )
 
 // realm apply FILE brings the inside of the caller's realm to a text
-// (realm_write.go). --print writes that inside as one text (realm_text.go,
-// realm_live.go), and --check compares a text with it (realm_diff.go). Those
-// two make no call that writes.
+// (realm_write.go), and with --replace it replaces daemons (realm_replace.go).
+// --print writes that inside as one text (realm_text.go, realm_live.go), and
+// --check compares a text with it (realm_diff.go). Those two make no call that
+// writes.
 
 // differsStatus is the exit status of an apply or a --check that leaves or
 // finds a difference.
@@ -27,11 +28,14 @@ func realmApply(c *client, a *args) error {
 	}
 	file, check := a.vals["check"]
 	print, write := a.bools["print"], len(a.pos) > 0
+	replace := a.bools["replace"]
 	switch {
 	case len(a.pos) > 1:
 		return usagef("\"sealab realm apply\" takes one FILE, and %q is a second", a.pos[1])
 	case print && check || write && (print || check):
 		return usagef("\"sealab realm apply\" takes FILE, --print or --check, one of them")
+	case replace && (print || check):
+		return usagef("\"sealab realm apply\" takes --replace with FILE alone")
 	case !write && !print && !check:
 		return usagef("\"sealab realm apply\" needs FILE, --print or --check FILE")
 	case write:
@@ -52,7 +56,7 @@ func realmApply(c *client, a *args) error {
 		return usagef("\"sealab realm apply\" acts in the realm of a task: the root has no text")
 	}
 	if write {
-		return c.applyText(text)
+		return c.applyText(text, replace)
 	}
 	live, daemons, unserved, err := c.liveInside()
 	if err != nil {

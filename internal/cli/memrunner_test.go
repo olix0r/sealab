@@ -77,6 +77,8 @@ type memRunner struct {
 	readErr error
 	// listErr is what List answers when it is set.
 	listErr error
+	// removeErr is what Remove answers when it is set.
+	removeErr error
 }
 
 // memCut says where a followed call is cut. A call with head set is cut before
@@ -388,6 +390,9 @@ func (s *memRunner) Stop(_ context.Context, scope service.RealmPath, id string) 
 func (s *memRunner) Remove(_ context.Context, scope service.RealmPath, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.removeErr != nil {
+		return s.removeErr
+	}
 	top, err := s.find(scope, id)
 	if err != nil {
 		return err

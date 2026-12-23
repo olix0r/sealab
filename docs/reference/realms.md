@@ -329,6 +329,7 @@ From above, run it in a task of the realm:
 bin/sealab task run --realm blog base -- sealab realm apply --print > blog.json
 bin/sealab task run --realm blog base -- sealab realm apply --check - < blog.json
 bin/sealab task run --realm blog base -- sealab realm apply - < blog.json
+bin/sealab task run --realm blog base -- sealab realm apply --replace - < blog.json
 ```
 
 A text is one JSON object:
@@ -404,10 +405,11 @@ The exit status of `--check` is 0 when the text and the realm agree, 3 when anyt
 
 `sealab realm apply FILE` brings the live inside to the text of `FILE`, or of standard input for `-`.
 Before its first write, it checks that the realm holds each service name, image, network, device and volume that the text gives to a stated realm, or that the text makes it, as a volume or an inward name at the top.
-It also checks that the realm holds `sealab.volume` to make a volume, and `sealab.task` to make a daemon.
+It also checks that the realm holds `sealab.volume` to make a volume, and `sealab.task` to make a daemon or, with `--replace`, to replace one.
+For this check, `--replace` may replace each stated daemon that is not stopped and that differs, or whose realm needs a `Bind`.
 It names each one that is missing, with its place in the text, changes nothing, and exits 1.
 
-It then makes these calls, once each, in this order:
+It then makes these calls, once each, in this order (with `--replace`, see below):
 
 1. `sealab.volume/New` for each volume that the realm does not own.
 2. `New` for each stated realm that is missing, and `Bind` for each one whose members differ.
@@ -416,16 +418,18 @@ It then makes these calls, once each, in this order:
 5. `Bind` for each stated realm that takes a name that step 4 made.
 
 So two realms can serve names to each other: step 2 makes each without the name, and step 5 adds it.
-Apply makes no new daemon in a realm that holds a name whose source step 5 is to change, because the daemon would block that change; it says so, and the next apply makes the daemon.
+Without `--replace`, apply makes no new daemon in a realm that holds a name whose source step 5 is to change, because the daemon would block that change; it says so, and the next apply makes the daemon.
 While that change does not pass, apply does not make the daemon.
-So a source that needs that daemon never appears: apply a text with the old source, stop the daemon, and apply the text.
+So plain apply never makes a source that needs that daemon.
+`--replace` makes the daemon: step 5 of the first run is then refused, and a second run takes the daemon down, changes the source and makes the daemon again.
 
 A stated realm is exact: a service name, a word, a volume, a variable, the working directory or a limit that the text omits goes.
 The `Bind` then has `exact`, and gives back each inward name of that realm with its path.
 An inward name with the empty target cannot be given back, and it goes when no daemon of the realm serves it and no realm directly below holds it.
 A `Bind` that takes nothing away has no `exact`.
 The inward names of the realm that the text does not state stay.
-No call removes a realm, a daemon, a volume or an inward name with a target, or stops, starts or replaces a task or a daemon.
+No call removes a realm, a volume or an inward name with a target, or stops or starts a task or a daemon by itself.
+Without `--replace`, no call removes or replaces a daemon.
 
 Apply writes a line for each change that it made, such as `realm search: made`, and then each difference that is left, as `--check` writes it.
 With `--json` it prints one object, `{"changes":[...],"differences":[...]}`.
@@ -433,15 +437,51 @@ The exit status is 0 when no difference is left, 3 when one is, 2 for a misuse, 
 A second apply of a text that agrees makes no call that writes.
 
 A call that the Linker refuses is named on standard error with the thing that it was for and the Linker's message, and the other calls go on.
-After a refused change of a stated realm, apply also names each daemon that is not stopped and each task that runs in that realm, and makes no new daemon there.
+After a refused change of a stated realm, apply makes no new daemon there.
+Without `--replace`, it also names each daemon that is not stopped and each task that runs in that realm; for `--replace`, see "Replacing daemons".
 A path that leads nowhere yet refuses its own `Bind` alone; apply that text again after the text below makes the name.
 A call that gets no answer ends the apply with status 1, and the message names what was made before it.
-Apply does not change a daemon: it says so for a stated daemon that differs, and the daemon must be removed first.
+Without `--replace`, apply does not change a daemon: it says so for a stated daemon that differs, and the daemon must be removed first.
 It names a stated daemon that is stopped, and one that waits after a failed run; neither changes the exit status.
 No line of apply holds the value of a variable.
 
+### Replacing daemons
+
+`sealab realm apply --replace FILE` does two things more, each with `sealab.task/RemoveDaemon` and then `NewDaemon`.
+`--print` and `--check` take no `--replace`.
+
+- When a stated daemon differs from the text, apply removes it and makes it from the text.
+  Other work in the realm or below it does not hinder this.
+- When the Linker refuses the `Bind` of a stated realm in step 2 as `invalid_argument`, apply removes each stated daemon of that realm that is not stopped, makes the same `Bind` again, and makes the daemons from the text.
+
+In a realm whose `New` or `Bind` stays refused, apply replaces no daemon, also none that differs.
+So a name that a stated daemon serves, and that the text now lends to its realm, is refused as `already_exists`: remove the daemon first.
+A realm that needs both is taken down once, and apply removes each daemon at most once in a run.
+So the `Bind` of step 5 takes no daemon down: when it is refused, apply reports it, and a second `apply --replace` finishes the change.
+A removal ends the daemon's task and removes the daemon's ended tasks and what they printed (see `docs/realm-contract.md`, "A daemon").
+A daemon that is stopped is not removed, made or started.
+The names that a daemon serves, the inward names that lead to them and the realms that hold them stay, and a call in between answers `unavailable`.
+A daemon with `cron` keeps its schedule, and its replacement starts no task; a time that passes between the removal and the making starts none.
+
+Apply removes nothing for a refused `Bind` in these cases, and names what hinders:
+
+- A task runs in the realm that no stated daemon of the realm started, a daemon there is not stopped and the text does not state it, or a realm below holds such work.
+- `Show` gives no word for the image of a daemon that apply would remove.
+
+Apply cannot tell a `Bind` that work blocks from one that is wrong in another way, such as a `processes_max` below 64, because the Linker refuses both as `invalid_argument`.
+In a realm that has a stated daemon that is not stopped and no other work, such a `Bind` takes the daemons down, is refused again, and each daemon comes back.
+
+When the `Bind` or the `NewDaemon` of the text is refused after a removal, apply makes the daemon again by the definition that `Show` gave right before the removal, names it on standard error, and counts no change.
+When that is refused too, apply says that the daemon is gone, and the next apply makes it when the Linker takes its definition in the text.
+When `RemoveDaemon` answers that the stop has not landed (`done: false`), apply makes no `Bind` in that realm, and makes the daemons that it removed by their old definitions.
+When a call gets no answer, the message names each daemon that apply removed and did not make again.
+Each replaced daemon is one change, such as `daemon search/server: replaced`.
+
 Apply takes no lock.
-It reads again right before each `Bind` with `exact`, and a change that another caller makes between that read and the `Bind` can be lost:
+It reads again right before each `Bind` with `exact`, and a change that another caller makes between that read and the `Bind` can be lost.
+With `--replace`, a `Bind` that follows removals is the one that was read before them, and apply reads the daemons of a realm again right before it removes one.
+A daemon that another stops between apply's read of it and its removal is removed, and its new daemon is not stopped.
+The changes that a `Bind` can lose are these:
 
 - In the realm of the text, an inward name that the other added goes, one that the other removed comes back, and one that the other gave a new path gets the old path back.
   The Linker refuses the `Bind` instead when a realm directly below holds the added name, or when the old path leads nowhere.

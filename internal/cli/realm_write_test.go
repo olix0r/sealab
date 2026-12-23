@@ -12,18 +12,25 @@ import (
 )
 
 // writing is a socket in front of the socket of a task, which passes the calls
-// that apply reads with and the four by which it writes, and fails the test at
-// any other. It keeps each call in order.
+// that apply reads with and the four by which it writes, and with replaces
+// RemoveDaemon too, and fails the test at any other. It keeps each call in
+// order.
 type writing struct {
 	socket string
 	// before, when not nil, runs before a call is passed on. When it panics with
 	// http.ErrAbortHandler, the call gets no answer and the Linker has it not.
 	before func(call string)
-	mu     sync.Mutex
-	calls  []string
+	// replaces says that the apply is one with --replace.
+	replaces bool
+	// edit, when not nil, changes each answer of Show.
+	edit  func(map[string]any)
+	mu    sync.Mutex
+	calls []string
 }
 
 var writeCalls = []string{"/sealab.realm/New", "/sealab.realm/Bind", "/sealab.task/NewDaemon", "/sealab.volume/New"}
+
+const removeCall = "/sealab.task/RemoveDaemon"
 
 // front starts a writing socket. cut names a call that it breaks off, with no
 // answer and before the Linker has it.
@@ -37,17 +44,26 @@ func front(t *testing.T, h *testHost, id, cut string) *writing {
 		defer w.mu.Unlock()
 		w.calls = append(w.calls, r.URL.Path+" "+string(body))
 	}
-	w.socket = inFront(t, h, id, nil, func(rw http.ResponseWriter, r *http.Request, proxy http.Handler) bool {
+	edit := func(answer map[string]any) {
+		if w.edit != nil {
+			w.edit(answer)
+		}
+	}
+	w.socket = inFront(t, h, id, edit, func(rw http.ResponseWriter, r *http.Request, proxy http.Handler) bool {
 		record(r)
 		if cut != "" && r.URL.Path == cut {
 			panic(http.ErrAbortHandler)
 		}
-		if w.before != nil {
+		// A handler can still run when a test sets another before.
+		w.mu.Lock()
+		before := w.before
+		w.mu.Unlock()
+		if before != nil {
 			body, _ := io.ReadAll(r.Body)
 			r.Body = io.NopCloser(bytes.NewReader(body))
-			w.before(r.URL.Path + " " + string(body))
+			before(r.URL.Path + " " + string(body))
 		}
-		if r.Method != http.MethodPost || !slices.Contains(writeCalls, r.URL.Path) {
+		if r.Method != http.MethodPost || !slices.Contains(writeCalls, r.URL.Path) && (r.URL.Path != removeCall || !w.replaces) {
 			return false
 		}
 		proxy.ServeHTTP(rw, r)
@@ -62,7 +78,7 @@ func (w *writing) writes() []string {
 	defer w.mu.Unlock()
 	var out []string
 	for _, c := range w.calls {
-		if path, _, _ := strings.Cut(c, " "); slices.Contains(writeCalls, path) {
+		if path, _, _ := strings.Cut(c, " "); slices.Contains(writeCalls, path) || path == removeCall {
 			out = append(out, c)
 		}
 	}
