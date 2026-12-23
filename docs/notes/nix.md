@@ -62,6 +62,8 @@ With both, an agent changes source in a volume, builds it, gives the result a wo
 It writes the inside of each realm as the text that `sealab realm apply` reads.
 An image in the description is a package, so one lock file pins the realms and the software that they run.
 A description holds no secret and no data: a key is a path of the host, and the content of a volume stays where it is.
+A description writes a service as the note `service-paths.md` does: `/NAME` for a name that a realm is given, and `./REALM/NAME` for a local name.
+The prototype turns both into the forms of today, and it refuses a given name of more than one part.
 
 The first three parts are in the order of their cost, and the fourth grows with each of them.
 The channel changes no rule of sealab, and each later part rests on it.
