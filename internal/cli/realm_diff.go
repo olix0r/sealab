@@ -30,8 +30,8 @@ type difference struct {
 	Live any `json:"live,omitempty"`
 }
 
-// line is d as one line.
-func (d difference) line() string {
+// thing names what d is about: its kind, its place and its name.
+func (d difference) thing() string {
 	place := d.Realm
 	if d.Daemon != "" {
 		place += "/" + d.Daemon
@@ -46,7 +46,12 @@ func (d difference) line() string {
 		}
 		out += " " + part
 	}
-	out += ": " + d.Status
+	return out
+}
+
+// line is d as one line.
+func (d difference) line() string {
+	out := d.thing() + ": " + d.Status
 	if d.Text != nil || d.Live != nil {
 		out += ": text " + said(d.Text) + ", realm " + said(d.Live)
 	}

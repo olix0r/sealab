@@ -20,6 +20,13 @@ import (
 // at any other call. edit, when not nil, changes each answer of Show.
 func readOnly(t *testing.T, h *testHost, id string, edit func(map[string]any)) string {
 	t.Helper()
+	return inFront(t, h, id, edit, nil)
+}
+
+// inFront is readOnly, and it gives each call to first, when not nil, with the
+// proxy that passes a call on. A call that first says it took goes no further.
+func inFront(t *testing.T, h *testHost, id string, edit func(map[string]any), first func(http.ResponseWriter, *http.Request, http.Handler) bool) string {
+	t.Helper()
 	task := filepath.Join(h.realms, id, "sealab.sock")
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) { r.Out.URL.Scheme, r.Out.URL.Host = "http", "sealab" },
@@ -48,6 +55,9 @@ func readOnly(t *testing.T, h *testHost, id string, edit func(map[string]any)) s
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	socket := filepath.Join(dir, "ro.sock")
 	stop := serveFor(t, socket, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if first != nil && first(w, r, proxy) {
+			return
+		}
 		switch r.Method + " " + r.URL.Path {
 		case "GET /", "POST /sealab.realm/Show", "POST /sealab.realm/List":
 			proxy.ServeHTTP(w, r)
@@ -426,6 +436,7 @@ func TestApplyRefusesAWrongTextBeforeTheFirstCall(t *testing.T) {
 	t.Parallel()
 	const p = `"protocol":"sealab.olix0r.net/realm/v1"`
 	const noVolumeName = `is not the name of a volume: one or more parts joined by ".", each an ASCII letter, then ASCII letters, digits or "_", at most 48 bytes in all, and no start with sealab in any case`
+	const noVariable = `: a name is not the name of a variable: letters, digits and "_", and no digit first`
 	in := func(realm string) string { return `{` + p + `,"realms":{"a":{` + realm + `}}}` }
 	daemon := func(d string) string { return in(`"daemons":{"d":{` + d + `}}`) }
 	for _, c := range []struct{ name, text, message string }{
@@ -451,7 +462,7 @@ func TestApplyRefusesAWrongTextBeforeTheFirstCall(t *testing.T) {
 		{"a number for a list", `{` + p + `,"volumes":1}`, `volumes: want a list, not a number`},
 		{"a string for a number", in(`"processes_max":"64"`), `realms.a.processes_max: want a whole number of 0 or more, not a string`},
 		{"a fraction", in(`"memory_max":1.5`), `realms.a.memory_max: want a whole number of 0 or more, not 1.5`},
-		{"a number in env", in(`"env":{"a.b":1}`), `realms.a.env["a.b"]: want a string, not a number`},
+		{"a number in env", in(`"env":{"K":1}`), `realms.a.env.K: want a string, not a number`},
 		{"a number for bind", in(`"bind":1`), `realms.a.bind: want a list or an object, not a number`},
 		{"a mount at the top", `{` + p + `,"volumes":["code:code"]}`, `volumes[0]: "code:code" is a mount, and the top lists the names of the volumes that the realm owns`},
 		{"a bare name in a realm", in(`"volumes":["code"]`), `realms.a.volumes[0]: "code" is no mount: a realm takes SOURCE:NAME, SOURCE:NAME:ro or SOURCE:NAME:rw`},
@@ -465,6 +476,20 @@ func TestApplyRefusesAWrongTextBeforeTheFirstCall(t *testing.T) {
 		{"a wrong daemon name", in(`"daemons":{"D":{"image":"x"}}`), `realms.a.daemons.D: "D" is not the name of a daemon: one part, a lower-case letter, then lower-case letters, digits or "-", at most 63 bytes`},
 		{"a daemon with no image", daemon(``), `realms.a.daemons.d: the member "image" is missing`},
 		{"a device twice", daemon(`"image":"x","devices":["g","g"]`), `realms.a.daemons.d.devices[1]: "g" is given twice`},
+		{"a value in a name", in(`"env":{"TOKEN=secret":""}`), `realms.a.env` + noVariable},
+		{"a value in a daemon's name", daemon(`"image":"x","env":{"TOKEN: secret":""}`), `realms.a.daemons.d.env` + noVariable},
+		{"a value in a name of a number", in(`"env":{"TOKEN=secret":1}`), `realms.a.env` + noVariable},
+		{"a value in a daemon's name of a number", daemon(`"image":"x","env":{"TOKEN=secret":1}`), `realms.a.daemons.d.env` + noVariable},
+		{"a value in a name given twice", in(`"env":{"TOKEN=secret":"","TOKEN=secret":""}`), `realms.a.env` + noVariable},
+		{"a value in a daemon's name given twice", daemon(`"image":"x","env":{"TOKEN=secret":"","TOKEN=secret":""}`), `realms.a.daemons.d.env` + noVariable},
+		{"a value in a name of an object", in(`"env":{"TOKEN=secret":{"x":1,"x":2}}`), `realms.a.env` + noVariable},
+		{"a value that is an object", in(`"env":{"K":{"secret":1,"secret":2}}`), `realms.a.env.K: a member is given twice`},
+		{"a value deep in an object", in(`"env":{"K":{"secret":{"x":1,"x":2}}}`), `realms.a.env.K: a member is given twice`},
+		{"a list for env", in(`"env":[{"TOKEN=secret":1,"TOKEN=secret":2}]`), `realms.a.env: a member is given twice`},
+		{"a value in an env at the top", `{` + p + `,"env":{"TOKEN=secret":1,"TOKEN=secret":2}}`, `env` + noVariable},
+		{"a value in an env of another case", in(`"Env":{"TOKEN=secret":1,"TOKEN=secret":2}`), `realms.a.Env` + noVariable},
+		{"a realm with the name env", `{` + p + `,"realms":{"env":{"workdir":"/a","workdir":"/b"}}}`, `realms.env: the member "workdir" is given twice`},
+		{"a value in a realm with the name env", `{` + p + `,"realms":{"env":{"env":{"TOKEN=secret":1}}}}`, `realms.env.env` + noVariable},
 		{"a served name twice", daemon(`"image":"x","serve":["g","g"]`), `realms.a.daemons.d.serve[1]: "g" is given twice`},
 		{"too large", "{" + strings.Repeat(" ", maxText), "the text is larger than 1 MiB"},
 	} {
@@ -490,9 +515,12 @@ func TestApplyMisuse(t *testing.T) {
 		name, socket, message string
 		args                  []string
 	}{
-		{"neither", socket, `"sealab realm apply" needs --print or --check FILE`, nil},
-		{"both", socket, `"sealab realm apply" takes --print or --check, not both`, []string{"--print", "--check", "-"}},
-		{"an argument", socket, `"sealab realm apply" takes no argument, and "x" is one; a text to compare goes after --check`, []string{"--print", "x"}},
+		{"neither", socket, `"sealab realm apply" needs FILE, --print or --check FILE`, nil},
+		{"both", socket, `"sealab realm apply" takes FILE, --print or --check, one of them`, []string{"--print", "--check", "-"}},
+		{"a FILE and --print", socket, `"sealab realm apply" takes FILE, --print or --check, one of them`, []string{"--print", "x"}},
+		{"a FILE and --check", socket, `"sealab realm apply" takes FILE, --print or --check, one of them`, []string{"--check", "-", "x"}},
+		{"two FILEs", socket, `"sealab realm apply" takes one FILE, and "y" is a second`, []string{"x", "y"}},
+		{"apply on the host", h.root, `"sealab realm apply" acts in the realm of a task: the root has no text`, []string{"-"}},
 		{"--realm", socket, `"--realm" is not a flag of "sealab realm apply"; apply acts on the realm of its task: sealab task run --realm NAME IMAGE -- sealab realm apply`, []string{"--print", "--realm", "dev"}},
 		{"print on the host", h.root, `"sealab realm apply" acts in the realm of a task: the root has no text`, []string{"--print"}},
 		{"check on the host", h.root, `"sealab realm apply" acts in the realm of a task: the root has no text`, []string{"--check", "-"}},

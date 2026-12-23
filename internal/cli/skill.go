@@ -169,7 +169,7 @@ A top-level realm takes the root's: on the host, `+"`sealab realm bind --image W
 For a nested realm, use the volume's name in its parent.
 On the host, `+"`sealab volume list`"+` gives a top-level realm's sources.
 `+"`sealab realm bind REALM`"+` adds service names and words, or keeps a word's source, at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `+"`--exact`"+` replaces; without REALM, on the host too: `+"`--bind SERVICE=REALM/.../SERVED`"+`, which adds, or `+"`--exact`"+`.
-`+"`sealab realm apply --print`"+` writes your realm's inside as a JSON text, and `+"`--check FILE`"+` compares one.
+`+"`sealab realm apply FILE`"+` applies a JSON text, exact in stated realms; `+"`--print`"+` writes one, `+"`--check`"+` compares.
 Keep no secret in --env: the record holds it.
 A task's --env and --workdir win; a realm below gets neither.
 The working directory is an absolute path, not below /tmp, /var/tmp, /run or /dev. `+"`sealab task run`"+` refuses one in a volume unless it exists there.

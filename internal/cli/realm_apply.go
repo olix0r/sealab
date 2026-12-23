@@ -7,15 +7,18 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 )
 
-// realm apply reads: --print writes the inside of the caller's realm as one
-// text (realm_text.go, realm_live.go), and --check compares a text with it
-// (realm_diff.go). Neither makes a call that writes.
+// realm apply FILE brings the inside of the caller's realm to a text
+// (realm_write.go). --print writes that inside as one text (realm_text.go,
+// realm_live.go), and --check compares a text with it (realm_diff.go). Those
+// two make no call that writes.
 
-// differsStatus is the exit status of a --check that finds a difference.
+// differsStatus is the exit status of an apply or a --check that leaves or
+// finds a difference.
 const differsStatus = 3
 
 func realmApply(c *client, a *args) error {
@@ -23,17 +26,20 @@ func realmApply(c *client, a *args) error {
 		return err
 	}
 	file, check := a.vals["check"]
+	print, write := a.bools["print"], len(a.pos) > 0
 	switch {
-	case len(a.pos) > 0:
-		return usagef("\"sealab realm apply\" takes no argument, and %q is one; a text to compare goes after --check", a.pos[0])
-	case a.bools["print"] && check:
-		return usagef("\"sealab realm apply\" takes --print or --check, not both")
-	case !a.bools["print"] && !check:
-		return usagef("\"sealab realm apply\" needs --print or --check FILE")
+	case len(a.pos) > 1:
+		return usagef("\"sealab realm apply\" takes one FILE, and %q is a second", a.pos[1])
+	case print && check || write && (print || check):
+		return usagef("\"sealab realm apply\" takes FILE, --print or --check, one of them")
+	case !write && !print && !check:
+		return usagef("\"sealab realm apply\" needs FILE, --print or --check FILE")
+	case write:
+		file = a.pos[0]
 	}
 	// A wrong text is refused before the first call.
 	var text *realmText
-	if check {
+	if check || write {
 		var err error
 		if text, err = c.readText(file); err != nil {
 			return err
@@ -45,14 +51,17 @@ func realmApply(c *client, a *args) error {
 	case host:
 		return usagef("\"sealab realm apply\" acts in the realm of a task: the root has no text")
 	}
-	live, stopped, unserved, err := c.liveInside()
+	if write {
+		return c.applyText(text)
+	}
+	live, daemons, unserved, err := c.liveInside()
 	if err != nil {
 		return err
 	}
 	if check {
-		return c.printDifferences(differences(text, live))
+		return c.printDifferences(nil, differences(text, live))
 	}
-	return c.printText(live, stopped, unserved)
+	return c.printText(live, daemons, unserved)
 }
 
 // readText reads and parses the text of file, or of standard input for "-".
@@ -109,9 +118,9 @@ func shortBind(bind map[string]string) any {
 
 // printText prints live as a text, in the short forms of New. What Show gave no
 // word for is left out and named on standard error, and the status is then 1.
-// A daemon that is stopped, which stopped names, is in the text and is named
+// A daemon that daemons gives as stopped is in the text and is named
 // too. A name in unserved is named, and changes no status.
-func (c *client) printText(live *realmText, stopped map[string]map[string]bool, unserved []string) error {
+func (c *client) printText(live *realmText, daemons map[string]map[string]daemonOut, unserved []string) error {
 	for _, name := range unserved {
 		fmt.Fprintf(c.stderr, "sealab: nothing serves the name %s of the realm now; the text leaves it out\n", name)
 	}
@@ -139,7 +148,7 @@ func (c *client) printText(live *realmText, stopped map[string]map[string]bool, 
 			case r.Daemons[name].Image == "":
 				leave("daemon "+name, "its image")
 				delete(r.Daemons, name)
-			case stopped[realm][name]:
+			case daemons[realm][name].State == "stopped":
 				fmt.Fprintf(c.stderr, "sealab: daemon %s of realm %s is stopped; the text holds its definition\n", name, realm)
 			}
 		}
@@ -162,20 +171,26 @@ func (c *client) printText(live *realmText, stopped map[string]map[string]bool, 
 	return nil
 }
 
-// printDifferences prints each difference on a line, or with --json all of
-// them as one object.
-func (c *client) printDifferences(all []difference) error {
+// printDifferences prints each change and then each difference on a line, or
+// with --json all of them as one object. A --check has no changes, which is
+// nil.
+func (c *client) printDifferences(changes, all []difference) error {
 	var err error
 	if c.json {
 		if all == nil {
 			all = []difference{}
 		}
-		err = encodeJSON(c.stdout, struct {
+		out := struct {
+			Changes     any          `json:"changes,omitempty"`
 			Differences []difference `json:"differences"`
-		}{all}, "")
+		}{Differences: all}
+		if changes != nil {
+			out.Changes = changes
+		}
+		err = encodeJSON(c.stdout, out, "")
 	} else {
 		var b strings.Builder
-		for _, d := range all {
+		for _, d := range slices.Concat(changes, all) {
 			b.WriteString(d.line() + "\n")
 		}
 		_, err = io.WriteString(c.stdout, b.String())

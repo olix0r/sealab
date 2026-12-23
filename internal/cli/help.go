@@ -160,35 +160,38 @@ Options:
 The guide to work in a realm: sealab skill
 `
 
-	realmApplyHelp = `Print a realm's inside as a text, or compare one.
+	realmApplyHelp = `Apply a text of a realm's inside, print one, or compare one.
 
-The inside is that of the realm of the task: the volumes that it owns, its
-inward names, and the realms directly below it with their daemons. --print
-writes it as one JSON text. What has no form that "sealab realm new" takes is
-left out and named on standard error, with exit status 1. A daemon that is
-stopped is written and named there too. An inward name with the empty target
-that no live daemon serves is left out and named there, and it gives no status
-1. A name that only a stopped daemon of the realm serves, and that is no inward
-name, is left out and not named.
-
---check writes each difference of a text and the realm on a line: missing,
-differs or not stated. It names a variable and shows no value. It exits 0 with
-no difference, 3 with one, 2 for a misuse and 1 on an error. No form of the
-command changes anything. The root has no text.
+The inside of the task's realm is its volumes, its inward names, and the realms
+directly below it with their daemons. "apply FILE" makes and changes what the
+text states, removes no realm, daemon or volume, stops no task or daemon,
+writes each change and difference left, and names on standard error what the
+Linker refuses. A stated realm is exact: an omitted member goes.
+--print writes the inside as a JSON text. What has no form that
+"sealab realm new" takes is left out and named on standard error, with status 1.
+A stopped daemon is written and named there. An inward name with the empty
+target that no live daemon serves is left out and named, with no status 1. A
+name that only a stopped daemon serves, and that is no inward name, is left out
+and not named. --check writes each difference on a line: missing, differs or not
+stated, with no value of a variable. It and --print change nothing.
+"apply FILE" and --check exit 0 with no difference, 3 with one, 2 for a misuse
+and 1 on an error. The root has no text.
 
 Examples:
+  sealab realm apply blog.json
+  sealab realm apply - --json
   sealab realm apply --print
   sealab realm apply --check blog.json
   sealab realm apply --check - --json
 
 Usage:
-  sealab realm apply (--print | --check FILE) [options]
+  sealab realm apply (FILE | --print | --check FILE) [options]
 
 Options:
   --print       write the inside of the realm as a text
   --check FILE  compare the text of FILE, or of standard input for -, with
                 the realm
-  --json        with --check, print the differences as one object
+  --json        with FILE or --check, print the result as one object
   -h, --help    print this help
 
 The guide to work in a realm: sealab skill

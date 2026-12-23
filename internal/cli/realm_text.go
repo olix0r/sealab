@@ -55,7 +55,7 @@ func parseText(data []byte) (*realmText, error) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
-	v, err := readValue(dec, "")
+	v, err := readValue(dec, "", inFields)
 	if err != nil {
 		return nil, err
 	}
@@ -87,9 +87,37 @@ func parseText(data []byte) (*realmText, error) {
 	return &t, t.check()
 }
 
+// within says what the members of an object in a text are, and so what a refusal
+// may write of them.
+type within int
+
+const (
+	inFields    within = iota // the members of a realm, of a daemon or of the text
+	inNames                   // realms or daemons, each under its name
+	inVariables               // variables
+	inValue                   // a part of the value of a variable
+)
+
+// member is what the value of the member name holds. An env in a place where no
+// text has one, or in another case, holds variables too.
+func (w within) member(name string) within {
+	switch {
+	case w == inVariables || w == inValue:
+		return inValue
+	case w == inFields && (name == "realms" || name == "daemons"):
+		return inNames
+	case w == inFields && strings.EqualFold(name, "env"):
+		return inVariables
+	}
+	return inFields
+}
+
 // readValue reads the next value of dec, which holds valid JSON. It refuses an
 // object that gives a member twice, of which encoding/json keeps the last.
-func readValue(dec *json.Decoder, place string) (any, error) {
+// It refuses a name that no variable has before it reads the value, so that no
+// later refusal has that name in its place. No refusal writes a part of the
+// value of a variable.
+func readValue(dec *json.Decoder, place string, w within) (any, error) {
 	tok, err := dec.Token()
 	if err != nil {
 		return nil, err
@@ -102,11 +130,22 @@ func readValue(dec *json.Decoder, place string) (any, error) {
 			if err != nil {
 				return nil, err
 			}
-			name := tok.(string)
+			name, at := tok.(string), place
+			if w == inVariables {
+				if err := envName(place, name); err != nil {
+					return nil, err
+				}
+			}
+			if w != inValue {
+				at = below(place, name)
+			}
 			if _, twice := out[name]; twice {
+				if w == inValue {
+					return nil, fmt.Errorf("%s: a member is given twice", place)
+				}
 				return nil, fmt.Errorf("%s: the member %q is given twice", placeName(place), name)
 			}
-			if out[name], err = readValue(dec, below(place, name)); err != nil {
+			if out[name], err = readValue(dec, at, w.member(name)); err != nil {
 				return nil, err
 			}
 		}
@@ -114,8 +153,15 @@ func readValue(dec *json.Decoder, place string) (any, error) {
 		return out, err
 	case json.Delim('['):
 		out := []any{}
+		if w == inVariables {
+			w = inValue
+		}
 		for dec.More() {
-			v, err := readValue(dec, at1(place, len(out)))
+			at := place
+			if w != inValue {
+				at = at1(place, len(out))
+			}
+			v, err := readValue(dec, at, w)
 			if err != nil {
 				return nil, err
 			}
@@ -347,6 +393,15 @@ func (r statedRealm) check(place string) error {
 		if err := once(below(at, "serve"), d.Serve); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// envName refuses a name that no variable has, and does not write it: a name
+// such as "KEY=VALUE" holds a value, which the refusal of the Linker shows.
+func envName(place, name string) error {
+	if !runner.ValidEnvName(name) {
+		return fmt.Errorf("%s: a name is not the name of a variable: letters, digits and \"_\", and no digit first", place)
 	}
 	return nil
 }

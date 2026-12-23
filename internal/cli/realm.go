@@ -15,7 +15,8 @@ import (
 )
 
 // The verbs of realm call sealab.realm: New, List, Show, Bind and Remove.
-// apply reads only, with GET /, List and Show: see realm_apply.go.
+// apply makes several calls, and writes with New, Bind, NewDaemon and
+// sealab.volume/New alone: see realm_apply.go.
 
 func realmVerbs() []*verb {
 	nameHint := "the name is the argument NAME"

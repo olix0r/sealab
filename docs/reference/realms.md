@@ -318,8 +318,9 @@ If either fails, the Linker sets the old limits back on the slice, and nothing c
 ## A realm's inside as a text
 
 The inside of a realm is the volumes that it owns, its inward names, and the realms directly below it with their daemons.
-`sealab realm apply` writes that inside as one text, and compares a text with it.
-It changes nothing: it reads `GET /`, `sealab.realm/List` and `sealab.realm/Show`, so it needs a realm that holds `sealab.realm`.
+`sealab realm apply` brings that inside to a text, writes it as one text, and compares a text with it.
+It reads `GET /`, `sealab.realm/List` and `sealab.realm/Show`, so it needs a realm that holds `sealab.realm`.
+`--print` and `--check` change nothing.
 It acts on the realm of the task that runs it, and takes no `--realm`.
 The host has no text for its root, so the command there is a misuse.
 From above, run it in a task of the realm:
@@ -327,6 +328,7 @@ From above, run it in a task of the realm:
 ```
 bin/sealab task run --realm blog base -- sealab realm apply --print > blog.json
 bin/sealab task run --realm blog base -- sealab realm apply --check - < blog.json
+bin/sealab task run --realm blog base -- sealab realm apply - < blog.json
 ```
 
 A text is one JSON object:
@@ -400,8 +402,57 @@ Each entry has `kind` and `status`, and, where they apply, `name`, `realm`, `dae
 
 The exit status of `--check` is 0 when the text and the realm agree, 3 when anything differs, 2 for a misuse of the command line, and 1 on an error.
 
+`sealab realm apply FILE` brings the live inside to the text of `FILE`, or of standard input for `-`.
+Before its first write, it checks that the realm holds each service name, image, network, device and volume that the text gives to a stated realm, or that the text makes it, as a volume or an inward name at the top.
+It also checks that the realm holds `sealab.volume` to make a volume, and `sealab.task` to make a daemon.
+It names each one that is missing, with its place in the text, changes nothing, and exits 1.
+
+It then makes these calls, once each, in this order:
+
+1. `sealab.volume/New` for each volume that the realm does not own.
+2. `New` for each stated realm that is missing, and `Bind` for each one whose members differ.
+3. `NewDaemon` for each stated daemon that is missing.
+4. `Bind` for each inward name of the realm that is missing or has another path, one call for each.
+5. `Bind` for each stated realm that takes a name that step 4 made.
+
+So two realms can serve names to each other: step 2 makes each without the name, and step 5 adds it.
+Apply makes no new daemon in a realm that holds a name whose source step 5 is to change, because the daemon would block that change; it says so, and the next apply makes the daemon.
+While that change does not pass, apply does not make the daemon.
+So a source that needs that daemon never appears: apply a text with the old source, stop the daemon, and apply the text.
+
+A stated realm is exact: a service name, a word, a volume, a variable, the working directory or a limit that the text omits goes.
+The `Bind` then has `exact`, and gives back each inward name of that realm with its path.
+An inward name with the empty target cannot be given back, and it goes when no daemon of the realm serves it and no realm directly below holds it.
+A `Bind` that takes nothing away has no `exact`.
+The inward names of the realm that the text does not state stay.
+No call removes a realm, a daemon, a volume or an inward name with a target, or stops, starts or replaces a task or a daemon.
+
+Apply writes a line for each change that it made, such as `realm search: made`, and then each difference that is left, as `--check` writes it.
+With `--json` it prints one object, `{"changes":[...],"differences":[...]}`.
+The exit status is 0 when no difference is left, 3 when one is, 2 for a misuse, and 1 on an error.
+A second apply of a text that agrees makes no call that writes.
+
+A call that the Linker refuses is named on standard error with the thing that it was for and the Linker's message, and the other calls go on.
+After a refused change of a stated realm, apply also names each daemon that is not stopped and each task that runs in that realm, and makes no new daemon there.
+A path that leads nowhere yet refuses its own `Bind` alone; apply that text again after the text below makes the name.
+A call that gets no answer ends the apply with status 1, and the message names what was made before it.
+Apply does not change a daemon: it says so for a stated daemon that differs, and the daemon must be removed first.
+It names a stated daemon that is stopped, and one that waits after a failed run; neither changes the exit status.
+No line of apply holds the value of a variable.
+
+Apply takes no lock.
+It reads again right before each `Bind` with `exact`, and a change that another caller makes between that read and the `Bind` can be lost:
+
+- In the realm of the text, an inward name that the other added goes, one that the other removed comes back, and one that the other gave a new path gets the old path back.
+  The Linker refuses the `Bind` instead when a realm directly below holds the added name, or when the old path leads nowhere.
+- In a stated realm, a service name, a word, a volume, a variable, a working directory or a limit that the other added goes.
+  So does an inward name that the other added, whose path leads nowhere and that no realm directly below it holds.
+  An inward name that the other removed comes back, and one that the other gave a new path gets the old path back.
+  The Linker refuses the `Bind` instead when the old path leads nowhere.
+
 A wrong text is refused before the first call, with the place in the text.
-Such are an unknown member, a wrong type, a member given twice, an unknown `protocol`, a mount in the `volumes` at the top, a bare volume name in the `volumes` of a realm, a path in the `bind` of a stated realm, and a name in the `volumes` at the top that no volume can have.
+Such are an unknown member, a wrong type, a member given twice, an unknown `protocol`, a mount in the `volumes` at the top, a bare volume name in the `volumes` of a realm, a path in the `bind` of a stated realm, a name in the `volumes` at the top that no volume can have, and a name in an `env` that no variable has.
+The refusal of the last does not write the name, which can hold a value.
 A text over 1 MiB is refused.
 The command reads JSON alone: it refuses a text whose first byte that is not white space is not `{`.
 

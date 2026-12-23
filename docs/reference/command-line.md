@@ -111,7 +111,7 @@ No guide text repeats ten words of a help.
   The codes are those of `docs/realm-contract.md`, "Errors", and two of the command line's own: `deadline_exceeded` when `task wait --for` passes, and `canceled` when an interrupt ends `task run`, `task wait`, `task list` or `task output`.
   A misuse has the code `invalid_argument`.
 - The exit status is 0 when the command is done, 1 when a call failed, 2 for a misuse of the command line, and 141 when standard output closed early.
-  `realm apply --check` exits 3 when the text and the realm differ.
+  `realm apply FILE` and `realm apply --check` exit 3 when the text and the realm differ.
   An interrupt ends `task run`, `task wait`, `task list` and `task output` with 130, `sealab top`, `sealab view task`, `sealab view realm`, `sealab view service`, `sealab view trace`, `sealab view span`, `sealab view output` and `sealab view usage` with 0, and another command of a noun with 1.
   `task wait` and `task run` exit with the task's own exit status when it ended (see `docs/reference/tasks.md`, "A task's end").
   `task wait --output` exits as `task wait` does, except that a cut result turns the status 0 into 1.
@@ -127,7 +127,7 @@ No guide text repeats ten words of a help.
 - Where a command makes several calls, `--json` prints one object of its own:
   - In a task, `realm show` with neither `NAME` nor `--realm` prints an object in the form of the answer of `sealab.realm/Show`, built from `GET /` of the task's socket, which needs none of the system's services.
     On the host, it needs `NAME`.
-  - `realm apply --check --json` prints `{"differences":[...]}`, and `realm apply --print` prints its text with or without `--json`.
+  - `realm apply FILE --json` prints `{"changes":[...],"differences":[...]}`, `realm apply --check --json` prints `{"differences":[...]}`, and `realm apply --print` prints its text with or without `--json`.
   - `realm list --realm NAME` keeps the realm of that name and the realms below it, and `realm list --realm ID` keeps the realm of that id alone.
   - `service list --realm NAME` prints `{"services":[...]}`, each entry as `GET /` of that realm would give it, under the realm's own name.
   - `task run --detach --json` prints the answer of `Spawn` as it came, byte for byte.
@@ -136,7 +136,7 @@ No guide text repeats ten words of a help.
 
 The command line finds its socket in `$SEALAB_SOCKET`, then at `/run/sealab/sealab.sock` when that exists, which is a task's own, and then at `$XDG_RUNTIME_DIR/sealab/linker/linker.sock`, which is the host's.
 The verbs of `realm` but `apply`, and of `task`, `daemon` and `volume`, are a plain mapping of the system's services: `sealab realm new` calls `sealab.realm/New`, `sealab task run` calls `sealab.task/Run`, `sealab task run --detach` calls `sealab.task/Spawn`, `sealab daemon new` calls `sealab.task/NewDaemon`, and `sealab volume new` calls `sealab.volume/New` (see `docs/realm-contract.md`, "The system's services").
-`sealab realm apply` makes several calls that read, and writes a realm's inside as a text or compares one with it (see `docs/reference/realms.md`, "A realm's inside as a text").
+`sealab realm apply` makes several calls: it brings a realm's inside to a text, writes that inside as a text, or compares one with it (see `docs/reference/realms.md`, "A realm's inside as a text").
 It takes no `--realm`.
 `service` is the generic layer: it knows no service, and renders what a socket describes.
 
