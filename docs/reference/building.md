@@ -77,6 +77,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `demo/place-key.sh`: places a key file for the inference service, and never shows the key.
 - `gomod/fill.sh`: fills a Go module proxy for a realm, on the host, with the network (see `docs/reference/agents.md`, "Go modules for a realm"), and `gomod/fill_test.go`, its tests.
 - `units/`: the Quadlet units of the Runner and the Linker, two examples of a volume (see `docs/reference/volumes.md`, "Volumes"), and the unit and the timer that renew the login of `agy` (see `docs/reference/inference.md`, "The Antigravity service"). `sealab host unit` prints the unit of each service of the host.
+- `flake.nix` and `flake.lock`: the package `sealab` for Nix, which is the binary `sealab` with the link `git-remote-sealab` (see "A build with Nix").
 
 ## Build and test
 
@@ -123,3 +124,23 @@ A test checks the form of an image, and not that its binary comes from this buil
 
 With the race detector, on one host, in a realm, the whole suite from an empty cache took about 130 seconds with no bound on CPU and about 160 seconds with four cores, for about 940 and 380 seconds of CPU.
 These are one run each: the bounded run passed, and the other had one failed test.
+
+## A build with Nix
+
+`flake.nix` gives the package `sealab` for `x86_64-linux` and `aarch64-linux`, and it is the default package.
+It needs Nix with the features `nix-command` and `flakes`.
+
+```
+nix build .#sealab
+nix run . -- help
+```
+
+`nix run git+https://tangled.org/olix0r.net/sealab -- help` builds and runs the command with no clone.
+The package holds the binary alone: it installs no unit and builds no image.
+
+- The source of the build is `go.mod`, `go.sum`, `cmd`, `internal` and `service`, so a change of another file builds nothing again.
+- `vendorHash` is the hash of the modules that `go.mod` names.
+  After a change of `go.mod` or `go.sum`, `nix build` fails and names the new hash, and that hash goes in `flake.nix`.
+  Only a host with Nix and the network finds it: a task has neither.
+- The build runs the tests of `cmd/sealab` alone, and it skips two of them, which run `sleep` and `cat` from `/usr/bin` or `/bin`, where a build of Nix has only `sh`.
+- `flake.lock` pins nixpkgs. `nix flake update` moves it, on a host with the network.
