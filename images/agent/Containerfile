@@ -32,9 +32,8 @@
 # harnesses' layers anew.
 #
 # Build from the repository root, after the base image and its stage lower. The
-# sha256 of the Codex release package has no default, because nobody has
-# fetched the package here: it is in the release's asset list on GitHub, under
-# the tag rust-v$CODEX_VERSION.
+# sha256 of the Codex release package has no default: it is in the release's
+# asset list on GitHub, under the tag rust-v$CODEX_VERSION.
 #   podman build -t localhost/sealab-agent:dev \
 #     --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
 #   podman build --target claude -t localhost/sealab-claude:dev \

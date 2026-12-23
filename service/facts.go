@@ -10,7 +10,7 @@ import (
 )
 
 // FactsTrailer is the trailer that carries the facts of a call.
-// docs/notes/observability.md, "What the Linker carries", gives its form: a
+// docs/realm-contract.md, "What a service does", gives its form: a
 // list of key=value pairs with a comma between two pairs.
 const FactsTrailer = "Sealab-Facts"
 
