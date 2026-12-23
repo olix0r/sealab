@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -24,6 +25,8 @@ type realmStub struct {
 	// full is the name that Show answers for a realm that a call names
 	// otherwise.
 	full map[string]string
+	// going marks the call "Remove realm" of a removal that goes on.
+	going map[string]bool
 }
 
 func newRealmStub(t *testing.T) *realmStub {
@@ -34,7 +37,7 @@ func newRealmStub(t *testing.T) *realmStub {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	s := &realmStub{sock: filepath.Join(dir, "s.sock"), fail: map[string]apiError{}, full: map[string]string{}}
+	s := &realmStub{sock: filepath.Join(dir, "s.sock"), fail: map[string]apiError{}, full: map[string]string{}, going: map[string]bool{}}
 	serveFor(t, s.sock, s)
 	return s
 }
@@ -65,7 +68,7 @@ func (s *realmStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		name = full
 	}
 	if endpoint == "Remove" {
-		io.WriteString(w, `{"tasks_stopped":1,"tasks_removed":2,"realms":1,"done":true}`)
+		fmt.Fprintf(w, `{"tasks_stopped":1,"tasks_removed":2,"realms":1,"done":%t}`, !s.going[call])
 		return
 	}
 	json.NewEncoder(w).Encode(map[string]any{"name": name, "services": []any{}})
@@ -171,6 +174,48 @@ func TestRemoveOfSeveralRealmsAsJSON(t *testing.T) {
 		`{"name":"b","error":{"code":"not_found","message":"realm b not found"}}]}`+"\n", "")
 }
 
+// A removal that goes on says so for its realm and for each realm below it.
+func TestRemoveOfSeveralRealmsThatGoesOn(t *testing.T) {
+	s := newRealmStub(t)
+	s.going["Remove t"] = true
+	code, out, errb := s.run("realm", "remove", "t", "t/a")
+	want(t, "remove", code, out, errb, 0, "realm t removing\nrealm t/a removing\n", "")
+	s.wantCalls(t, "remove", "Show t", "Show t/a", "Remove t")
+
+	code, out, errb = s.run("realm", "remove", "t", "t/a", "--json")
+	want(t, "remove --json", code, out, errb, 0, `{"realms":[`+
+		`{"done":false,"name":"t","realms":1,"tasks_removed":2,"tasks_stopped":1},`+
+		`{"name":"t/a","tasks_stopped":0,"tasks_removed":0,"realms":0,"done":false}]}`+"\n", "")
+}
+
+// A closed standard output keeps no realm from its call. The pipe is a real
+// one: it takes the empty write between two lines of remove, and failWriter
+// does not.
+func TestSeveralRealmsWithAClosedPipe(t *testing.T) {
+	s := newRealmStub(t)
+	read, closed, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	read.Close()
+	defer closed.Close()
+	for _, c := range []struct {
+		args  []string
+		code  int
+		calls []string
+	}{
+		{[]string{"bind", "a", "b", "c", "--cpus", "1"}, 141, []string{"Bind a", "Bind b", "Bind c"}},
+		{[]string{"remove", "a", "b", "c"}, 0, []string{"Show a", "Show b", "Show c", "Remove a", "Remove b", "Remove c"}},
+	} {
+		var errb strings.Builder
+		code := Run(append([]string{"realm"}, c.args...), strings.NewReader(""), closed, &errb, at(s.sock))
+		if code != c.code || errb.String() != "" {
+			t.Errorf("%s: exit %d, stderr %q, want %d", c.args[0], code, errb.String(), c.code)
+		}
+		s.wantCalls(t, c.args[0], c.calls...)
+	}
+}
+
 func TestShowOfSeveralRealms(t *testing.T) {
 	s := newRealmStub(t)
 	_, one, _ := s.run("realm", "show", "a")
@@ -229,6 +274,7 @@ func TestSeveralRealmsMisused(t *testing.T) {
 		{[]string{"show", "a", "b", "--realm", "a"}, `--realm gives one realm, and there are 2 NAMEs`, show},
 		{[]string{"bind", "a", "b", "--realm", "c", "--cpus", "1"}, `--realm gives one realm, and there are 2 NAMEs`, bind},
 		{[]string{"remove", "a", "b", "--realm", "a"}, `--realm gives one realm, and there are 2 NAMEs`, remove},
+		{[]string{"remove", "a", "b", "--", "c"}, `"sealab realm remove" takes no arguments after --`, remove},
 		{[]string{"show", "a", ""}, `a NAME is empty`, show},
 		{[]string{"bind", "a", "", "--cpus", "1"}, `a NAME is empty`, bind},
 		{[]string{"bind", "a", "b", "--exact"}, `"sealab realm bind --exact" takes one NAME: it takes away what the options do not name`, bind},
