@@ -77,7 +77,8 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `demo/place-key.sh`: places a key file for the inference service, and never shows the key.
 - `gomod/fill.sh`: fills a Go module proxy for a realm, on the host, with the network (see `docs/reference/agents.md`, "Go modules for a realm"), and `gomod/fill_test.go`, its tests.
 - `units/`: the Quadlet units of the Runner and the Linker, two examples of a volume (see `docs/reference/volumes.md`, "Volumes"), and the unit and the timer that renew the login of `agy` (see `docs/reference/inference.md`, "The Antigravity service"). `sealab host unit` prints the unit of each service of the host.
-- `flake.nix` and `flake.lock`: the package `sealab` for Nix, which is the binary `sealab` with the link `git-remote-sealab` (see "A build with Nix").
+- `flake.nix` and `flake.lock`: the packages for Nix, which are the binary `sealab` with the link `git-remote-sealab`, and two images (see "A build with Nix").
+- `nix/home-manager.nix`: the module of home-manager that installs sealab for one user.
 
 ## Build and test
 
@@ -127,7 +128,7 @@ These are one run each: the bounded run passed, and the other had one failed tes
 
 ## A build with Nix
 
-`flake.nix` gives the package `sealab` for `x86_64-linux` and `aarch64-linux`, and it is the default package.
+`flake.nix` gives its packages for `x86_64-linux` and `aarch64-linux`, and `sealab` is the default package.
 It needs Nix with the features `nix-command` and `flakes`.
 
 ```
@@ -136,7 +137,17 @@ nix run . -- help
 ```
 
 `nix run git+https://tangled.org/olix0r.net/sealab -- help` builds and runs the command with no clone.
-The package holds the binary alone: it installs no unit and builds no image.
+The package holds the binary alone.
+
+The packages `sealab-image` and `base-image` are the images `localhost/sealab:dev` and `localhost/sealab-base:dev`.
+Each is a program that writes its image to standard output, so no copy of the image is in the store:
+
+```
+$(nix build --no-link --print-out-paths .#base-image) | podman load
+```
+
+The base image has the same entry point, user and working directory as that of `images/base/Containerfile`, and its tools come from nixpkgs.
+`nix/home-manager.nix` is the module `services.sealab` (see `docs/reference/install.md`, "Install with Nix and home-manager").
 
 - The source of the build is `go.mod`, `go.sum`, `cmd`, `internal` and `service`, so a change of another file builds nothing again.
 - `vendorHash` is the hash of the modules that `go.mod` names.

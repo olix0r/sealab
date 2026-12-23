@@ -267,6 +267,40 @@ The examples of the other documents take these words, as in `sealab realm new de
 The words stay after a restart and a reboot, and a build of an image under the same name needs no new command.
 `docs/reference/realms.md`, "The words of the root", says how a word gets a new source and how it goes.
 
+## Install with Nix and home-manager
+
+On a host with Nix, the module `services.sealab` of this repository's flake installs sealab for one user, with no build by hand.
+The host needs the first two lines of "What the host needs", and linger as in "Install".
+It needs no Go and no clone of the repository.
+NixOS does not hold those programs at those paths, so the module is not for NixOS.
+
+In the flake of your home-manager configuration, add the input and the module:
+
+```
+inputs.sealab.url = "git+https://tangled.org/olix0r.net/sealab";
+
+modules = [
+  sealab.homeManagerModules.default
+  { services.sealab.enable = true; }
+];
+```
+
+A switch of home-manager then does four things.
+
+- It puts the command `sealab` in your profile.
+- It loads the images `localhost/sealab:dev` and `localhost/sealab-base:dev` in your podman. Nix builds both, and the base image holds the tools of nixpkgs, not of Debian.
+- It links the Quadlet units of the Linker and the Runner, reloads systemd, and starts the two units.
+- It gives the root the word `base`.
+
+`sealab realm new first --image base` and `sealab task run --realm first base -- echo hello` then work.
+
+- `services.sealab.images` holds the words of the root: each name is a word, and each value is a package that writes an image to its standard output, as `dockerTools.streamLayeredImage` of nixpkgs makes one.
+- An update is `nix flake update sealab` and a switch.
+  A switch that brings a new image of the Linker and the Runner restarts both units, as in "Update an install".
+  A switch with no new image loads nothing and restarts nothing.
+- If the flake sets `inputs.sealab.inputs.nixpkgs.follows`, that nixpkgs must hold the version of Go that `go.mod` names.
+- The module stops nothing and removes no image: "Stop and uninstall" holds the steps.
+
 ## Update an install
 
 Get the new code, as with `git pull`, and build again: the binary and the images of "Install", and each other image that you built.
