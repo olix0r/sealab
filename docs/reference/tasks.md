@@ -4,7 +4,7 @@
 
 A realm has a name, which its maker gives, and which is how a person acts on it.
 A name is unique among the realms directly below one realm, or directly below the host, and a realm below another is a path: `daftpunk/helper`.
-A realm holds names, images, networks, devices, volumes, an environment, a working directory and limits, and has no process of its own.
+A realm holds names, images, networks, devices, volumes, attributes, an environment, a working directory and limits, and has no process of its own.
 A task is a program that runs in a realm, in a container with a read-only root, no network unless its start names one of the realm's (see `docs/reference/realms.md`, "A realm's networks"), no device unless its start names it, and `/tmp` and the realm's volumes to write in, and it holds the realm's names under the same names.
 The root of a task with a device is not read-only (see `docs/reference/realms.md`, "A realm's devices").
 
@@ -318,7 +318,7 @@ A daemon persists with its realm, and a task does not.
 
 - **At a start of the Linker,** each recorded realm that the Runner does not list is made again in the Runner, from the top down, with its id, its name and its limits, and then restored with its names.
   The Linker logs "realm made again" for each.
-  So after a reboot every realm comes back, with its names, its images, its volumes, the volumes that it owns, its environment and its working directory, and with no task.
+  So after a reboot every realm comes back, with its names, its attributes, its images, its volumes, the volumes that it owns, its environment and its working directory, and with no task.
 - **A daemon** is made again in the Runner as a realm is, below its realm, and keeps its stop.
   A daemon that is not stopped starts one task at once, with no wait, when the Linker starts and finds no task of it that runs: after a reboot, or when its task ended while the Linker was away.
   A daemon with a schedule starts one task at once only when it missed a time ("A daemon").

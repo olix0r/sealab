@@ -83,7 +83,7 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 	}
 	if len(in.Bind) == 0 && len(in.Attrs) == 0 && len(in.Images) == 0 && len(in.Networks) == 0 && len(in.Devices) == 0 && len(in.Volumes) == 0 && len(in.Env) == 0 && in.Workdir == "" &&
 		in.MemoryMax == 0 && in.ProcessesMax == 0 && in.CPUMax == 0 && !in.Exact {
-		return realmOutput{}, service.Errorf(service.InvalidArgument, "bind gives no name, image, network, device, volume, variable, working directory or limit, and no exact")
+		return realmOutput{}, service.Errorf(service.InvalidArgument, "bind gives no name, attribute, image, network, device, volume, variable, working directory or limit, and no exact")
 	}
 	if err := in.Bind.checkCount(0); err != nil {
 		return realmOutput{}, err
@@ -632,7 +632,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 		ch.same = len(rec.Services) == len(x.rec.Services) && len(rec.Attrs) == len(x.rec.Attrs) && len(rec.Own) == len(x.rec.Own) && equalWords(rec, x.rec)
 		return ch, nil
 	}
-	if err := l.hindered(x, b, func(*child) bool { return true }, "only a change that adds names, images, networks or devices, or that leads a word to the same source,"); err != nil {
+	if err := l.hindered(x, b, func(*child) bool { return true }, "only a change that adds names, attributes, images, networks or devices, or that leads a word to the same source,"); err != nil {
 		return change{}, err
 	}
 	if err := l.followBelow(x, b, &ch); err != nil {

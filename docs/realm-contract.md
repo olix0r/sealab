@@ -144,8 +144,8 @@ The format of a body, the format of an answer and a service's errors are that se
 
 ## Lending by name
 
-A realm holds services, images, networks, devices and volumes.
-A maker lends them by a call of `sealab.realm/New` or `sealab.realm/Bind`, which binds them in the members `bind`, `images`, `networks`, `devices` and `volumes`.
+A realm holds services, images, networks, devices, volumes and attributes.
+A maker lends them by a call of `sealab.realm/New` or `sealab.realm/Bind`, which binds them in the members `bind`, `images`, `networks`, `devices`, `volumes` and `attrs`.
 
 - The source of a realm is the realm that it is directly below: the host for a realm that the host makes, the realm that the caller is in for a realm that a task makes, and the realm `PARENT` for a realm `PARENT/NAME`.
 - A maker lends only what its source holds, or, for a volume, owns.
@@ -158,7 +158,7 @@ A maker lends them by a call of `sealab.realm/New` or `sealab.realm/Bind`, which
 - A `Bind` that names no realm is the one bind that a realm's own task makes: it gives the caller's own realm an inward name for a name that a realm below serves or holds inward ("A change of a realm").
   The host makes it for the root, and gives the root its words with it.
 - The realm's record holds each service name, attribute, image, network, device and volume as its maker gave it, and a restart of the Linker restores the realm from there.
-  For a realm whose source is a realm, a restore resolves each service name, image, network, device and volume again against what the source restored, and a realm for which one fails is held.
+  For a realm whose source is a realm, a restore resolves each service name, image, network, device and volume again against what the source restored, checks each attribute against it, and a realm for which one fails is held.
   For a realm whose source is the root, a restore resolves each word of an image, a network and a device against the words of the root, and does not ask the host whether it holds a service, an image, a network, a device or a volume ("A realm's services", "The words of the root", "A realm's volumes").
 - A realm whose record names a task as its parent is held: no realm is below a task.
   A realm or a task whose record and the Runner differ on its parent, at a restore or at a later check of the Runner's list, is held.
@@ -883,7 +883,7 @@ Such a name is a service name of the realm, which a call reaches by the socket o
 ## A reboot
 
 - A realm's record is on the disk, and it is what is true.
-  After a reboot of the host, each realm whose record restores comes back with its id, its name, its services, its limits, its images, its networks, its devices, its volumes, the volumes that it owns, its environment and its working directory.
+  After a reboot of the host, each realm whose record restores comes back with its id, its name, its services, its attributes, its limits, its images, its networks, its devices, its volumes, the volumes that it owns, its environment and its working directory.
   No task of it runs: each task comes back ended, as the last item says.
   A loss of power soon after the write of a record that did not sync can bring back the record before it, and the realm is then as that record says (`docs/reference/tasks.md`, "A reboot").
 - A realm ends by `sealab.realm/Remove`, or with the realm above it.

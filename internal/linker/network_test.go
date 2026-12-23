@@ -135,7 +135,7 @@ func TestABindAddsANetworkAtAnyTimeAndChangesNoneWhileATaskRuns(t *testing.T) {
 	} {
 		a := mustCall(t, root, "POST", realmSvc+"/Bind", body)
 		wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
-		if !strings.Contains(messageOf(a), "only a change that adds names, images, networks or devices, or that leads a word to the same source, is taken while a task runs") {
+		if !strings.Contains(messageOf(a), "only a change that adds names, attributes, images, networks or devices, or that leads a word to the same source, is taken while a task runs") {
 			t.Errorf("the refusal of %s is %q", body, messageOf(a))
 		}
 	}

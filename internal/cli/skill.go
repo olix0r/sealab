@@ -72,7 +72,7 @@ A task writes in /tmp, /var/tmp, /dev/shm, its realm's writable volumes, and, fo
 /tmp, /var/tmp and /dev/shm are memory: each byte counts against your realm's limit.
 No person reads your questions: decide, act, and end with your answer.
 
-Run `+"`sealab realm show`"+` first: it names your realm, limits, volumes, images, networks, devices, and each service that it holds, with its protocol when available.
+Run `+"`sealab realm show`"+` first: it names your realm, limits, attributes, volumes, images, networks, devices, and each service that it holds, with any protocol.
 `+"`sealab service list`"+` gives each service's endpoints.
 A protocol is for discovery: it grants nothing.
 This table needs services that your realm may not hold: `+"`sealab.task`"+` for tasks, `+"`sealab.realm`"+` for realms, `+"`sealab.volume`"+` for volumes.

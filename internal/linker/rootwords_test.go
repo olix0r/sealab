@@ -550,7 +550,8 @@ func TestADaemonTakesTheNewSourceOfAWordOfTheRoot(t *testing.T) {
 func TestTheRealmServiceDescribesTheWordsOfTheRoot(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	var d struct {
-		Endpoints []struct {
+		Description string
+		Endpoints   []struct {
 			Name        string
 			Description string
 			InputSchema struct {
@@ -561,7 +562,7 @@ func TestTheRealmServiceDescribesTheWordsOfTheRoot(t *testing.T) {
 	if err := json.Unmarshal(mustCall(t, rootCaller(l), "GET", "/"+RealmService, "").body, &d); err != nil {
 		t.Fatal(err)
 	}
-	text := map[string]string{}
+	text := map[string]string{"the service": d.Description}
 	for _, e := range d.Endpoints {
 		text[e.Name] = e.Description
 		for name, p := range e.InputSchema.Properties {
@@ -569,6 +570,7 @@ func TestTheRealmServiceDescribesTheWordsOfTheRoot(t *testing.T) {
 		}
 	}
 	for where, want := range map[string]string{
+		"the service":   "A realm is a closed set of services, images, networks, devices, volumes, attributes and limits: through its socket",
 		"New images":    "the root, which holds the words that a Bind with no realm gives it",
 		"New networks":  "A source is a word held by the immediate parent, as for images.",
 		"New devices":   "A source is a word held by the immediate parent, as for images.",

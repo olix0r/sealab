@@ -42,7 +42,7 @@ The operator gave the root a short name for the image, the *word* `claude`, and 
 ## Realms inside realms
 
 An agent whose realm holds the services `sealab.realm` and `sealab.task` can make realms of its own, and run tasks in them.
-It can lend only what it has: a realm below holds the same services, images, networks, devices and volumes, or fewer.
+It can lend only what it has: a realm below holds the same services, images, networks, devices, volumes and attributes, or fewer.
 Limits are shared: the limit of a realm binds everything in it and below it together.
 
 So an agent can give a helper a read-only view of its files, half of its memory and no model, and needs nobody's permission to do it.
