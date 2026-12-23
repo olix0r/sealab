@@ -63,8 +63,9 @@ let
     '';
   };
 
-  # The image of the service of one provider, as `images/svc-NAME/Containerfile`
-  # builds it: the binary and the certificate authorities.
+  # The image of a service that is one binary with the certificate
+  # authorities, as `images/svc-anthropic/Containerfile` builds one. The
+  # authorities are those of nixpkgs at the revision of `flake.lock`.
   serviceImage =
     name:
     let
@@ -77,10 +78,15 @@ let
       config.Entrypoint = [ "${program}/bin/sealab-svc-${name}" ];
     };
 
-  python = pkgs.python3;
-  pythonModule = pkgs.runCommand "sealab-python-module" { } ''
-    install -D -m 0644 ${../images/base/sealab.py} $out/${python.sitePackages}/sealab.py
-  '';
+  # The module `sealab` of Python is in the interpreter's own packages, so
+  # `python3 -I` finds it too.
+  python = pkgs.python3.withPackages (packages: [
+    (packages.toPythonModule (
+      pkgs.runCommand "sealab-python-module" { } ''
+        install -D -m 0644 ${../images/base/sealab.py} $out/${pkgs.python3.sitePackages}/sealab.py
+      ''
+    ))
+  ]);
   names = pkgs.runCommand "sealab-names" { } ''
     mkdir -p $out/bin
     ln -s ${sealab}/bin/sealab $out/bin/sealab
@@ -88,8 +94,10 @@ let
     ln -s ${sealab}/bin/sealab $out/bin/git-remote-sealab
   '';
 
-  # An image of a task: the tools of `images/base/Containerfile` from nixpkgs
-  # in place of Debian, a user that is not root, and what `extra` adds.
+  # An image of a task: the tools of `images/base/Containerfile` and the
+  # common tools of a Debian image, from nixpkgs, with a user that is not
+  # root, and what the arguments add. Each program is in `/bin`, which is the
+  # whole `PATH`, and `sh` is bash.
   taskImage =
     {
       name,
@@ -108,6 +116,14 @@ let
         names
         pkgs.bashInteractive
         pkgs.coreutils
+        pkgs.findutils
+        pkgs.gnugrep
+        pkgs.gnused
+        pkgs.gawk
+        pkgs.gnutar
+        pkgs.gzip
+        pkgs.diffutils
+        pkgs.hostname
         pkgs.curl
         pkgs.jq
         python
@@ -132,7 +148,6 @@ let
           "HOME=/home/sealab"
           "TMPDIR=/tmp"
           "PATH=/bin"
-          "PYTHONPATH=${pythonModule}/${python.sitePackages}"
         ]
         ++ env;
         WorkingDir = "/work";
@@ -163,9 +178,9 @@ let
     install -D -m 0755 ${../images/agent/sealab-agent} $out/bin/sealab-agent
     install -D -m 0755 ${../images/agent/sealab-claude} $out/bin/sealab-claude
   '';
-  # The image of the agent for one harness, Claude Code, with the entry
-  # point, the scripts and the variables of the stage `claude` of
-  # `images/agent/Containerfile`.
+  # The image of the agent for one harness, Claude Code, with the entry point
+  # and the scripts of the stage `claude` of `images/agent/Containerfile`,
+  # and the variables that Claude Code reads. It holds no other harness.
   claudeImage =
     {
       name ? "sealab-claude",

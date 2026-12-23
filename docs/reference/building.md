@@ -77,9 +77,10 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `demo/place-key.sh`: places a key file for the inference service, and never shows the key.
 - `gomod/fill.sh`: fills a Go module proxy for a realm, on the host, with the network (see `docs/reference/agents.md`, "Go modules for a realm"), and `gomod/fill_test.go`, its tests.
 - `units/`: the Quadlet units of the Runner and the Linker, two examples of a volume (see `docs/reference/volumes.md`, "Volumes"), and the unit and the timer that renew the login of `agy` (see `docs/reference/inference.md`, "The Antigravity service"). `sealab host unit` prints the unit of each service of the host.
-- `flake.nix` and `flake.lock`: the packages for Nix, which are the binary `sealab` with the link `git-remote-sealab`, and two images (see "A build with Nix").
+- `flake.nix` and `flake.lock`: the packages for Nix, which are the binary `sealab` with the link `git-remote-sealab`, and four images (see "A build with Nix").
 - `nix/packages.nix`: the packages of the flake.
 - `nix/home-manager.nix`: the module of home-manager that installs sealab for one user.
+- `nix/activate.sh`: the functions that a switch of that module runs.
 - `nix/fragments.nix`: values for that module that state one service each.
 
 ## Build and test
@@ -139,7 +140,7 @@ nix run . -- help
 ```
 
 `nix run git+https://tangled.org/olix0r.net/sealab -- help` builds and runs the command with no clone.
-The package holds the binary alone.
+The package holds the binary and the link `git-remote-sealab`.
 
 The packages `sealab-image`, `base-image`, `claude-image` and `svc-anthropic-image` are the images `localhost/sealab:dev`, `localhost/sealab-base:dev`, `localhost/sealab-claude:dev` and `localhost/sealab-svc-anthropic:dev`.
 Each is a program that writes its image to standard output, so no copy of the image is in the store:
@@ -149,13 +150,15 @@ $(nix build --no-link --print-out-paths .#base-image) | podman load
 ```
 
 The base image has the same entry point, user and working directory as that of `images/base/Containerfile`, and its tools come from nixpkgs.
-The image `claude` stands on the same tools, with the scripts, the variables and the entry point of the stage `claude` of `images/agent/Containerfile`, and with the same build of Claude Code.
+Its programs are in `/bin` alone, which is the whole `PATH`, and its `sh` is bash: a script that names `/usr/bin/python3` or `/usr/local/bin/sealab` does not run there.
+The image `claude` stands on the same tools, with the scripts and the entry point of the stage `claude` of `images/agent/Containerfile`, the variables that Claude Code reads, and the same build of Claude Code.
+The image of the service holds the certificate authorities of nixpkgs at the revision of `flake.lock`, and not those of the host.
 `nix/packages.nix` holds the packages, and the function behind `lib.shellImage` of the flake, which makes the image of the agent with the tools of one shell.
 `nix/home-manager.nix` is the module `services.sealab` (see `docs/reference/install.md`, "Install with Nix and home-manager").
 
-- The source of the build is `go.mod`, `go.sum`, `cmd`, `internal` and `service`, so a change of another file builds nothing again.
+- The source of a binary is `go.mod`, `go.sum`, `cmd`, `internal` and `service`, so a change of another file builds no binary again.
 - `vendorHash` is the hash of the modules that `go.mod` names.
-  After a change of `go.mod` or `go.sum`, `nix build` fails and names the new hash, and that hash goes in `flake.nix`.
+  After a change of `go.mod` or `go.sum`, `nix build` fails and names the new hash, and that hash goes in `nix/packages.nix`.
   Only a host with Nix and the network finds it: a task has neither.
-- The build runs the tests of `cmd/sealab` alone, and it skips two of them, which run `sleep` and `cat` from `/usr/bin` or `/bin`, where a build of Nix has only `sh`.
+- The build of a binary runs the tests of its own command alone. That of `sealab` skips two of them, which run `sleep` and `cat` from `/usr/bin` or `/bin`, where a build of Nix has only `sh`.
 - `flake.lock` pins nixpkgs. `nix flake update` moves it, on a host with the network.

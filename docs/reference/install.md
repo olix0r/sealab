@@ -270,9 +270,9 @@ The words stay after a restart and a reboot, and a build of an image under the s
 ## Install with Nix and home-manager
 
 On a host with Nix, the module `services.sealab` of this repository's flake installs sealab for one user, with no build by hand.
-The host needs the first two lines of "What the host needs", and linger as in "Install".
+The host needs the first two lines of "What the host needs" and its line on `$XDG_STATE_HOME`, and linger as in "Install".
 It needs no Go and no clone of the repository.
-NixOS does not hold those programs at those paths, so the module is not for NixOS.
+Of the programs in that list, NixOS holds only `/bin/sh` at its path, so the module is not for NixOS.
 
 In the flake of your home-manager configuration, add the input and the module:
 
@@ -288,25 +288,37 @@ modules = [
 A switch of home-manager then does four things.
 
 - It puts the command `sealab` in your profile.
-- It loads the images `localhost/sealab:dev` and `localhost/sealab-base:dev` in your podman. Nix builds both, and the base image holds the tools of nixpkgs, not of Debian.
+- It loads the images `localhost/sealab:dev` and `localhost/sealab-base:dev` in your podman. Nix builds both, and the base image holds the tools of nixpkgs, not of Debian (`docs/reference/building.md`, "A build with Nix").
 - It links the Quadlet units of the Linker and the Runner, reloads systemd, and starts the two units.
 - It gives the root the word `base`.
 
 `sealab realm new first --image base` and `sealab task run --realm first base -- echo hello` then work.
 
+### A description of the root
+
 The module names no service.
-A service is a daemon in a realm, and the description states it with the same members as `sealab realm new` and `sealab daemon new`:
+A service is a daemon in a realm, and the options state one with the members of `sealab realm new` and `sealab daemon new`:
 
 | Option of `services.sealab` | What a switch makes |
 |---|---|
-| `images.WORD` | A word of the root for an image, from a package |
-| `networks.WORD` | A word of the root for a network |
+| `images.WORD` | A word of the root for an image, from a package that writes an image to its standard output, as `dockerTools.streamLayeredImage` of nixpkgs makes one |
+| `networks.WORD`, `devices.WORD` | A word of the root for a network or a device, with its source of the host |
 | `directories.NAME` | A volume of a directory of the host |
 | `services."/NAME"` | A service of the root, with the local name `./REALM/NAME` that leads down to its daemon |
-| `realms.NAME` | A realm below the root, with its `bind`, `images`, `networks`, `volumes`, `memory`, `directories`, `services`, `daemons` and `realms` |
+| `realms.NAME` | A realm below the root |
+
+A realm has `bind`, `images`, `networks`, `devices`, `volumes`, `env`, `workdir`, `memory`, `processes` and `cpus`, the `directories` that it owns, the `services` that it takes from below itself, its `daemons`, and the `realms` below it.
+A daemon has `image`, `network`, `devices`, `serve`, `args`, `env`, `workdir` and `cron`.
 
 A service is written as a path: `/NAME` is a name that a realm is given, and `./REALM/NAME` is a name below the realm.
-The module turns each into the form that the commands of this version take, and it refuses a given name of more than one part.
+The module turns each into the form that the commands of this version take.
+It refuses, when the description is built, a given name of more than one part and a local name of one part.
+
+Each value of the description is in the store, and every user of the host reads the store.
+A secret goes in a directory of the host, as a volume, and never in an argument or a variable.
+The module refuses a directory that is a path of the store.
+
+### A fragment
 
 A *fragment* is a value that states one service in those options, and `nix/fragments.nix` holds the fragments of this repository.
 For an agent with a model, place the key as in "An agent with a model", and add one fragment to the modules:
@@ -315,11 +327,14 @@ For an agent with a model, place the key as in "An agent with a model", and add 
 (sealab.lib.fragments.anthropic { secret = "/home/me/.config/sealab/secrets/anthropic"; })
 ```
 
-A switch then makes the realm `svc/ant` with a daemon that serves `anthropic`, gives the root the service `/anthropic`, and gives the root the words `claude`, `ant` and `inet`.
+A switch then makes the realm `svc/anthropic` with a daemon that serves `anthropic`, gives the root the service `/anthropic`, and gives the root the words `claude`, `ant` and `inet`.
 `sealab realm new reef --bind anthropic --image claude` and `sealab task run --realm reef claude -- 'What can you reach from here?'` then work.
-The secret is a path of the host and never a path of the store, which every user of the host reads.
 The image `claude` holds Claude Code alone, the build that `images/agent/Containerfile` names.
-Another flake can hold fragments of its own, and two fragments that state the same realm merge.
+Another flake can hold fragments of its own.
+Two fragments may state one realm, such as `svc`: their words and the realms below it are joined.
+A second use of one fragment takes another `name`, and so another realm and daemon.
+
+### The tools of a project
 
 An agent can have the tools of a project and no other.
 `sealab.lib.shellImage` makes the image of the agent, with Claude Code, from one shell of `mkShell`:
@@ -335,17 +350,24 @@ services.sealab.images.dev = sealab.lib.shellImage {
 A switch gives the root the word `dev`, and a task of `sealab realm new work --bind anthropic --image dev` has the packages of that shell beside the tools of the base image.
 The image holds the packages that the shell names, and not the shell's variables, its hook, or the C compiler that `mkShell` adds to a shell by itself.
 
-A switch makes what the description states and the host lacks, in this order: the words, the volumes, each realm before the realms below it, its daemons, and the services.
+### What a switch does, and what it leaves
 
-- It changes no realm, daemon or volume that is there, but for one thing: it adds the stated services and words to a stated realm.
-- It removes nothing. A realm that the description no longer states stays, with its daemons.
-- It gives a service that a realm already holds no new path.
+A switch makes what the description states and the host lacks.
+It makes each realm before the realms below it, with its volumes and its daemons.
+Then each realm takes its services from below itself, and then each realm takes the services that its maker lends.
+So a stated realm can bind a service that the same description makes.
 
-- `services.sealab.images` adds words of the root: each name is a word, and each value is a package that writes an image to its standard output, as `dockerTools.streamLayeredImage` of nixpkgs makes one.
-- An update is `nix flake update sealab` and a switch.
-  A switch that brings a new image of the Linker and the Runner restarts both units, as in "Update an install".
-  The switch stops and starts no daemon, so the task of a daemon that runs keeps the image that it started with.
-  A switch with no new image loads nothing and restarts nothing.
+- A realm, a daemon or a volume that is there stays as it is. The switch does not compare it with the description.
+- A realm that the module made gets each stated word and each stated service that it lacks. It gets no volume and no new limit, and the switch names a stated volume that it lacks.
+- A word, a service or a volume that is there from another source stays, and the switch says so.
+- A realm of a stated name that the module did not make ends the switch. The module keeps the id of each realm that it made in `$XDG_STATE_HOME/sealab-nix`.
+- A switch removes nothing. A realm that the description no longer states stays, with its daemons.
+- A call that the Linker refuses ends the switch, and the entries of home-manager after it do not run.
+
+An update is `nix flake update sealab` and a switch.
+
+- A switch that brings a new image of the Linker and the Runner, or a new unit file, restarts both units, as in "Update an install". Another switch loads nothing and restarts nothing.
+- The switch stops and starts no daemon, so the task of a daemon that runs keeps the image that it started with.
 - A new image takes the name of the old one, and the old one stays in podman with no name until `podman image prune` removes it.
 - If the flake sets `inputs.sealab.inputs.nixpkgs.follows`, that nixpkgs must hold the version of Go that `go.mod` names.
 - The module stops nothing and removes no image: "Stop and uninstall" holds the steps.
