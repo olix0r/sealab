@@ -55,6 +55,9 @@ type traceData struct {
 	nudge chan struct{}
 	// onTick runs on each tick of flush, off the application's goroutine.
 	onTick func()
+	// ticker makes the clock of flush: its ticks, and the call that ends
+	// them. A test is its own clock.
+	ticker func(every time.Duration) (ticks <-chan time.Time, stop func())
 	// noPoll says that the view reads its traces another way. path is the
 	// path of the last read of Trace.
 	noPoll bool
@@ -109,7 +112,7 @@ var errNoReader = errors.New("no read service answers at the socket")
 
 func newTraceData(ctx context.Context, app *tview.Application, c *client, id string) *traceData {
 	ctx, cancel := context.WithCancel(ctx)
-	d := &traceData{ctx: ctx, cancel: cancel, app: app, c: c, every: pollEvery, id: id, nudge: make(chan struct{}, 1),
+	d := &traceData{ctx: ctx, cancel: cancel, app: app, c: c, every: pollEvery, ticker: newTicker, id: id, nudge: make(chan struct{}, 1),
 		attrs: map[spanKey]attrInfo{}, missing: map[spanKey]bool{}, follows: map[string]*followState{}, sem: make(chan struct{}, maxFollows)}
 	d.accept = func(trace string) bool { return strings.EqualFold(trace, d.id) }
 	return d
@@ -157,16 +160,22 @@ func (d *traceData) queue(f func()) { queueOf(d.ctx, d.app.QueueUpdateDraw, f) }
 
 func (d *traceData) queueOnly(f func()) { queueOf(d.ctx, d.app.QueueUpdate, f) }
 
+// newTicker is the clock of a time.Ticker.
+func newTicker(every time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTicker(every)
+	return t.C, t.Stop
+}
+
 // flush draws the tree again, at most each drawEvery, when exports gave
 // attributes that the tree does not show.
 func (d *traceData) flush() {
-	tick := time.NewTicker(drawEvery)
-	defer tick.Stop()
+	ticks, stop := d.ticker(drawEvery)
+	defer stop()
 	for {
 		select {
 		case <-d.ctx.Done():
 			return
-		case <-tick.C:
+		case <-ticks:
 		}
 		if d.dirty.Swap(false) {
 			d.queue(d.redraw)

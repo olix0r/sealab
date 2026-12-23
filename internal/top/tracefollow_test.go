@@ -27,8 +27,8 @@ func (c countedFlex) Draw(screen tcell.Screen) {
 
 // followedView returns a view of a trace of 66 turns that runs on a screen of
 // 140 by 30, with the count of its rebuilds and of its whole draws. It reads
-// no lists.
-func followedView(t testing.TB) (tv *traceView, rebuilds, draws *atomic.Int32) {
+// no lists. Each of opts changes the view before it starts.
+func followedView(t testing.TB, opts ...func(*traceView)) (tv *traceView, rebuilds, draws *atomic.Int32) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	app := tview.NewApplication()
@@ -47,6 +47,9 @@ func followedView(t testing.TB) (tv *traceView, rebuilds, draws *atomic.Int32) {
 	done := make(chan struct{})
 	go func() { app.Run(); close(done) }()
 	t.Cleanup(func() { cancel(); app.Stop(); <-done })
+	for _, o := range opts {
+		o(tv)
+	}
 	tv.traceData.start()
 	// Wait for the first draw.
 	for draws.Load() == 0 {
@@ -74,14 +77,40 @@ func feed(tb testing.TB, tv *traceView, e *followState, tool string) {
 }
 
 // A burst of lines of Follow gives one rebuild in one drawEvery, and each
-// tool that a line named shows.
+// tool that a line named shows. The test is the clock of the view, so a slow
+// host adds no tick.
 func TestABurstOfLinesGivesOneRebuildInADrawEvery(t *testing.T) {
-	tv, rebuilds, _ := followedView(t)
+	ticks := make(chan time.Time)
+	var every atomic.Int64
+	tv, rebuilds, _ := followedView(t, func(tv *traceView) {
+		tv.ticker = func(d time.Duration) (<-chan time.Time, func()) {
+			every.Store(int64(d))
+			return ticks, func() {}
+		}
+	})
+	// tick returns when flush takes the tick, so after what it did at the one
+	// before.
+	tick := func() {
+		t.Helper()
+		select {
+		case ticks <- time.Time{}:
+		case <-time.After(waitMost):
+			t.Fatal("flush takes no tick of the view's clock")
+		}
+	}
 	e := &followState{cancel: func() {}}
 	feed(t, tv, e, "Bash")
-	time.Sleep(3 * drawEvery)
-	if n := rebuilds.Load(); n < 1 || n > 2 {
-		t.Errorf("a burst of 1000 lines gave %d rebuilds, want 1 or 2", n)
+	if n := rebuilds.Load(); n != 0 {
+		t.Errorf("a burst of 1000 lines gave %d rebuilds before a tick, want none", n)
+	}
+	tick()
+	tick()
+	tick()
+	if n := rebuilds.Load(); n != 1 {
+		t.Errorf("a burst of 1000 lines gave %d rebuilds, want 1", n)
+	}
+	if d := time.Duration(every.Load()); d != drawEvery {
+		t.Errorf("flush ticks each %v, want %v", d, drawEvery)
 	}
 	// What the lines said is in the view.
 	done := make(chan int, 1)
