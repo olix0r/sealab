@@ -202,7 +202,7 @@ func (c *client) printRealms(names []string, sep string, call realmCall) error {
 			_, err := io.WriteString(c.stdout, between)
 			between = sep
 			if err == nil {
-				err = render(c.stdout)
+				err = render(c.out())
 			}
 			lost = cmp.Or(lost, c.write(err))
 		}
@@ -513,6 +513,7 @@ func sortedKeys(m map[string]string) []string {
 // service does not answer.
 func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error {
 	var b strings.Builder
+	columns := columnsOf(w)
 	root := own && r.Task == ""
 	switch {
 	case root:
@@ -585,14 +586,14 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error 
 		}
 		rows = append(rows, row)
 	}
-	table(&b, header, rows)
+	table(&b, columns, header, rows)
 	if len(r.Images) > 0 {
 		var rows [][]string
 		for _, i := range r.Images {
 			rows = append(rows, []string{i.Image, i.Source})
 		}
 		b.WriteString("\n")
-		table(&b, []string{"IMAGE", "SOURCE"}, rows)
+		table(&b, columns, []string{"IMAGE", "SOURCE"}, rows)
 	}
 	if len(r.Networks) > 0 {
 		var rows [][]string
@@ -600,7 +601,7 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error 
 			rows = append(rows, []string{n.Network, n.Source})
 		}
 		b.WriteString("\n")
-		table(&b, []string{"NETWORK", "SOURCE"}, rows)
+		table(&b, columns, []string{"NETWORK", "SOURCE"}, rows)
 	}
 	if len(r.Devices) > 0 {
 		var rows [][]string
@@ -608,7 +609,7 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error 
 			rows = append(rows, []string{d.Device, d.Source})
 		}
 		b.WriteString("\n")
-		table(&b, []string{"DEVICE", "SOURCE"}, rows)
+		table(&b, columns, []string{"DEVICE", "SOURCE"}, rows)
 	}
 	if len(r.Volumes) > 0 {
 		header := []string{"VOLUME", "PATH", "MODE"}
@@ -629,7 +630,7 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error 
 			rows = append(rows, row)
 		}
 		b.WriteString("\n")
-		table(&b, header, rows)
+		table(&b, columns, header, rows)
 	}
 	if len(r.Env) > 0 {
 		var rows [][]string
@@ -637,7 +638,7 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error 
 			rows = append(rows, []string{k, envValue(r.Env[k])})
 		}
 		b.WriteString("\n")
-		table(&b, []string{"VARIABLE", "VALUE"}, rows)
+		table(&b, columns, []string{"VARIABLE", "VALUE"}, rows)
 	}
 	if _, err := io.WriteString(w, b.String()); err != nil {
 		return err
@@ -666,7 +667,7 @@ func printRealmTasks(w io.Writer, r *realmOut) error {
 	var b strings.Builder
 	if len(r.Realms) > 0 {
 		b.WriteString("\n")
-		realmTable(&b, r.Realms)
+		realmTable(&b, columnsOf(w), r.Realms)
 	}
 	b.WriteString("\n")
 	// A task comes after the task that ran it.
@@ -703,14 +704,14 @@ func printRealmTasks(w io.Writer, r *realmOut) error {
 	if len(r.Devices) > 0 {
 		header = append(header, "DEVICES")
 	}
-	table(&b, append(header, "STATE", "STATUS"), rows)
+	table(&b, columnsOf(w), append(header, "STATE", "STATUS"), rows)
 	_, err := io.WriteString(w, b.String())
 	return err
 }
 
 // realmTable writes a table of realms, as List gives them: each with what it
 // holds and the number of its tasks that run and that ended.
-func realmTable(w io.Writer, realms []realmEntry) {
+func realmTable(w io.Writer, columns int, realms []realmEntry) {
 	var rows [][]string
 	for _, r := range realms {
 		var held []string
@@ -719,7 +720,7 @@ func realmTable(w io.Writer, realms []realmEntry) {
 		}
 		rows = append(rows, []string{dash(r.Name), r.ID, dash(strings.Join(held, ", ")), strconv.Itoa(r.TasksRunning), strconv.Itoa(r.TasksEnded)})
 	}
-	table(w, []string{"REALM", "ID", "HOLDS", "RUNNING", "ENDED"}, rows)
+	table(w, columns, []string{"REALM", "ID", "HOLDS", "RUNNING", "ENDED"}, rows)
 }
 
 // realmEntry is an entry of the answer of List. realmList writes it again for
@@ -767,7 +768,7 @@ func realmList(c *client, a *args) error {
 		return c.write(printRaw(c.stdout, answer))
 	}
 	var b strings.Builder
-	realmTable(&b, out.Realms)
+	realmTable(&b, c.out().columns, out.Realms)
 	return c.write(printRaw(c.stdout, []byte(b.String())))
 }
 
@@ -846,7 +847,7 @@ func (c *client) showOwn() error {
 		b, _ := json.Marshal(out)
 		return c.write(printRaw(c.stdout, b))
 	}
-	return c.write(printRealm(c.stdout, &out, true, down))
+	return c.write(printRealm(c.out(), &out, true, down))
 }
 
 func realmBind(c *client, a *args) error {

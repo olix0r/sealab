@@ -59,23 +59,27 @@ func isTerminal(w io.Writer) bool {
 }
 
 // outputWidth is the width in columns that prose is wrapped to: the width of
-// the terminal when w is one, and 80 otherwise. A terminal's width is COLUMNS
-// when it holds a number above zero, and else the size that the terminal
-// reports.
+// the terminal when w is one that says its width, and 80 otherwise.
 func outputWidth(w io.Writer, getenv Getenv) int {
-	const fallback = 80
+	if n := terminalWidth(w, getenv); n > 0 {
+		return n
+	}
+	return 80
+}
+
+// terminalWidth is the width in columns of the terminal that w is, or 0 when w
+// is no terminal or its width is not known. A terminal's width is COLUMNS when
+// it holds a number above zero, and else the size that the terminal reports.
+func terminalWidth(w io.Writer, getenv Getenv) int {
 	if !isTerminal(w) {
-		return fallback
+		return 0
 	}
 	if v, ok := getenv("COLUMNS"); ok {
 		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n > 0 {
 			return n
 		}
 	}
-	if n := terminalColumns(w.(*os.File)); n > 0 {
-		return n
-	}
-	return fallback
+	return terminalColumns(w.(*os.File))
 }
 
 // printRaw prints an answer as received, with a final newline.

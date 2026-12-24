@@ -144,7 +144,8 @@ realms that the host made. Inside a realm, they are the realms below the
 caller's realm, whichever of its tasks made them.
 
 Each realm has the names that it holds and the number of its tasks that run and
-that have ended.
+that have ended. A terminal can cut a line: "sealab realm show NAME" gives what
+a realm holds.
 
 Examples:
   sealab realm list
@@ -450,8 +451,9 @@ running, waiting until the time of its next start, or stopped. NETWORK is the
 word of its tasks' network, and DEVICES the words of their devices, or "-" for
 none. STARTS is the number of its starts, LAST is how its last run ended, CRON
 is its schedule in UTC, or "-" for a daemon with none, and SERVE is the names
-that it serves, or "-". "sealab task list" and "sealab realm show" show each
-daemon with its tasks.
+that it serves, or "-". A terminal can cut a line: "sealab daemon show NAME
+--realm REALM" gives each name. "sealab task list" and "sealab realm show" show
+each daemon with its tasks.
 
 Examples:
   sealab daemon list
@@ -720,7 +722,8 @@ Each service has its protocol and its endpoints. On the host, --realm NAME
 selects a realm that "sealab realm list" lists, and the host reads the
 description of a name of that realm that a server serves. In a task, --realm
 shows such a name of a realm below as "not read" in place of a protocol, with
-its source.
+its source. A terminal can cut a line: "sealab service describe NAME" gives
+each endpoint.
 
 Examples:
   sealab service list

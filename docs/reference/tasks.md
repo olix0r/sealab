@@ -66,6 +66,7 @@ Every other realm and task gets `not_found`, the same answer as for one that doe
 
 - **What the maker sees.**
   `sealab realm list` lists the realms that the caller made, with the names that each holds and the number of its tasks that run and that ended.
+  A terminal can cut the names (see `command-line.md`, "What a command prints"), and `sealab realm show NAME` gives what a realm holds.
   `sealab realm show NAME` lists the realms below NAME that the caller made, with the same counts, and the tasks of NAME that have not ended, as a tree.
   Its line `tasks` counts the tasks of NAME that run and that ended, and `sealab task list --realm NAME` and `--json` give the ended ones too.
   An ended task has a row only when a task that it ran has not ended.
@@ -266,6 +267,7 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   The names count toward the 68 names of the realm, with the names that its maker bound.
   The Linker makes the directory of the sockets, and empties it before each start of the daemon's task and after each end, and at a restore when no task of the daemon runs: a task that outlives a restart of sealab keeps its socket, and a start fails when the Linker cannot empty the directory, and the daemon tries again after its wait.
   `daemon show` gives the names in `serve`, `daemon list` gives them in the column `SERVE`, and `sealab top` gives them in the key `i`.
+  A terminal can cut the column (see `command-line.md`, "What a command prints").
   `daemon remove` keeps a name that a realm directly below the daemon's realm holds, as a name that nothing serves, and a call of it answers `unavailable`; any other name goes with the daemon.
   A `daemon new` of the same name then serves it again.
 - The state of a daemon is `running`, `waiting` with the time of its next start, or `stopped`.

@@ -979,7 +979,7 @@ func (l *taskRows) table(lines map[string]string, now time.Time) ([]int, int, er
 	for _, r := range rows {
 		r[7] = dash(cutRunes(r[7], cut))
 	}
-	return widths, cut, table(c.stdout, taskColumns, rows)
+	return widths, cut, table(c.stdout, 0, taskColumns, rows)
 }
 
 func taskList(c *client, a *args) error {

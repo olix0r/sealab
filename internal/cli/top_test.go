@@ -104,6 +104,13 @@ func TestTopTakesOneRealmAndHasAHelp(t *testing.T) {
 // the test's controlling terminal.
 func ptyOf(t *testing.T) *os.File {
 	t.Helper()
+	_, pts := ptyPair(t)
+	return pts
+}
+
+// ptyPair returns both sides of a new pseudo-terminal, as ptyOf makes it.
+func ptyPair(t *testing.T) (*os.File, *os.File) {
+	t.Helper()
 	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {
 		t.Skipf("no pseudo-terminal: %v", err)
@@ -124,7 +131,7 @@ func ptyOf(t *testing.T) *os.File {
 	if !term.IsTerminal(int(pts.Fd())) {
 		t.Fatal("the pseudo-terminal is no terminal")
 	}
-	return pts
+	return ptmx, pts
 }
 
 // startsNot is a screen whose Init fails, as tcell's does with no

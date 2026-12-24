@@ -22,6 +22,7 @@ With `--open`, `--json` prints `{"pane":"ID"}`; `sealab top --json` and `sealab 
 The host runs the Runner and the Linker, and serves one service of the host, `main.anthropic` (see `docs/reference/install.md`, "Install" and `docs/reference/services.md`, "A service of the host, from start to end").
 The ids differ each time.
 The images are those that `install.md` builds, and the root holds their words (see `install.md`, "The words of the images").
+The lists are whole, as a pipe gets them; a narrower terminal cuts them (see "What a command prints").
 
 ```
 $ sealab service list
@@ -125,6 +126,12 @@ An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Er
 ## What a command prints
 
 - In text mode, the list commands print tables with header rows, and `realm show`, `task show`, `daemon show` and `daemon new` print keys and values.
+- On a terminal, `service list`, `realm list`, `daemon list`, `volume list` and the tables of `realm show` cut cells so that a line fits the width, which is `COLUMNS` or else what the terminal reports.
+  A list of names (`ENDPOINTS`, `HOLDS`, `SERVE`, `DEVICES`, `REALMS`) is cut first, at a name, and says how many names it leaves out: `New, List, +3`, or `+5` alone.
+  Then a single value (`PROTOCOL`, `SOURCE`, `PATH`, `VALUE`, `DIRECTORY`, and `IMAGE` after the first column) is cut at its end with `…`.
+  No column is narrower than its header, the first column stays whole, and so does each other column, so a narrow terminal can still get a wider line.
+  Off a terminal, with a width that is not known, and with `--json`, nothing is cut.
+  `task list` cuts `LOG` alone.
   `volume show` and `volume new` print the line `volume NAME`, the line `owner NAME` when the volume has an owner other than the caller's realm, the line `directory DIR` when the volume is made of a directory of the host, an empty line, and a table with the header `REALM NAME MODE PART`.
   `volume list` prints a table with the header `VOLUME OWNER REALMS`, and `-` under `OWNER` for a volume that the caller's own realm owns and for a volume that the host offers.
   The table has the column `DIRECTORY` too when a volume of the list is made of a directory of the host, with `-` for each other volume. Only the host reads a directory.

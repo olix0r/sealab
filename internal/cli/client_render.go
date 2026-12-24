@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"unicode/utf8"
@@ -231,9 +233,29 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// screen is a writer to a terminal that is columns wide, or to no terminal when
+// columns is 0.
+type screen struct {
+	io.Writer
+	columns int
+}
+
+// out is standard output, with the width that a table written to it fits.
+func (c *client) out() screen { return screen{c.stdout, terminalWidth(c.stdout, c.getenv)} }
+
+// columnsOf is the width that a table written to w fits, or 0 for any width.
+func columnsOf(w io.Writer) int {
+	s, _ := w.(screen)
+	return s.columns
+}
+
 // table prints rows under a header, each column as wide as its widest cell,
-// with two spaces between columns and no space at the end of a line.
-func table(w io.Writer, header []string, rows [][]string) error {
+// with two spaces between columns and no space at the end of a line. With
+// columns above 0, it first cuts the cells of rows as fitTable does.
+func table(w io.Writer, columns int, header []string, rows [][]string) error {
+	if columns > 0 {
+		fitTable(columns, header, rows)
+	}
 	widths := columnWidths(header, rows)
 	var b strings.Builder
 	for _, r := range append([][]string{header}, rows...) {
@@ -241,6 +263,80 @@ func table(w io.Writer, header []string, rows [][]string) error {
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// cuts says how fitTable cuts the columns of a header, in the order that it cuts
+// them: first the lists of names, then the single values. A header that it
+// lacks has cells that stay whole.
+var cuts = []struct {
+	headers []string
+	cell    func(string, int) string
+}{
+	{[]string{"ENDPOINTS", "HOLDS", "SERVE", "DEVICES", "REALMS"}, cutNames},
+	{[]string{"PROTOCOL", "SOURCE", "PATH", "VALUE", "DIRECTORY", "IMAGE"}, cutValue},
+}
+
+// fitTable cuts cells of rows so that no line of the table is wider than columns. It
+// narrows the widest column of a kind first, and none below its header. The
+// first column names its row and stays whole. When the cells that stay whole
+// leave no room, the table is wider than columns.
+func fitTable(columns int, header []string, rows [][]string) {
+	for _, cut := range cuts {
+		widths := columnWidths(header, rows)
+		over := 2*(len(header)-1) - columns
+		for _, w := range widths {
+			over += w
+		}
+		limits := slices.Clone(widths)
+		for ; over > 0; over-- {
+			widest := 0
+			for i := 1; i < len(header); i++ {
+				if slices.Contains(cut.headers, header[i]) && limits[i] > utf8.RuneCountInString(header[i]) && (widest == 0 || limits[i] > limits[widest]) {
+					widest = i
+				}
+			}
+			if widest == 0 {
+				break
+			}
+			limits[widest]--
+		}
+		for _, r := range rows {
+			for i := range r {
+				if limits[i] < widths[i] {
+					r[i] = cut.cell(r[i], limits[i])
+				}
+			}
+		}
+	}
+}
+
+// cutNames cuts a list of names with commas between them to n runes, at a
+// name, and says how many names it leaves out. When not even the first name
+// fits, it gives their number alone.
+func cutNames(cell string, n int) string {
+	if utf8.RuneCountInString(cell) <= n {
+		return cell
+	}
+	names := strings.Split(cell, ",")
+	space := ""
+	if len(names) > 1 && strings.HasPrefix(names[1], " ") {
+		space = " "
+	}
+	for kept := len(names) - 1; kept > 0; kept-- {
+		s := strings.Join(names[:kept], ",") + "," + space + "+" + strconv.Itoa(len(names)-kept)
+		if utf8.RuneCountInString(s) <= n {
+			return s
+		}
+	}
+	return "+" + strconv.Itoa(len(names))
+}
+
+// cutValue cuts a value to n runes, the last of them "…".
+func cutValue(cell string, n int) string {
+	if utf8.RuneCountInString(cell) <= n {
+		return cell
+	}
+	return cutRunes(cell, n-1) + "…"
 }
 
 // columnWidths is the width of each column of a table: that of its widest cell.

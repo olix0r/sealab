@@ -74,7 +74,7 @@ func printVolume(w io.Writer, v *heldVolume) error {
 	for _, r := range v.Realms {
 		rows = append(rows, []string{r.Realm, r.Name, r.Mode, dash(r.Part)})
 	}
-	return table(w, []string{"REALM", "NAME", "MODE", "PART"}, rows)
+	return table(w, 0, []string{"REALM", "NAME", "MODE", "PART"}, rows)
 }
 
 // volumeCall calls endpoint with the name, and prints the volume that it
@@ -132,7 +132,7 @@ func volumeList(c *client, a *args) error {
 			}
 			rows = append(rows, row)
 		}
-		return table(w, head, rows)
+		return table(w, columnsOf(w), head, rows)
 	})
 }
 

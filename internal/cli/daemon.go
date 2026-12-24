@@ -241,7 +241,7 @@ func daemonList(c *client, a *args) error {
 			}
 			rows = append(rows, []string{d.Name, d.ID, dash(d.Realm), word, dash(d.Network), dash(strings.Join(d.Devices, ", ")), d.stateCell(), strconv.Itoa(d.Starts), d.last(), dash(d.Cron), dash(strings.Join(d.Serve, ", "))})
 		}
-		return table(w, []string{"DAEMON", "ID", "REALM", "IMAGE", "NETWORK", "DEVICES", "STATE", "STARTS", "LAST", "CRON", "SERVE"}, rows)
+		return table(w, columnsOf(w), []string{"DAEMON", "ID", "REALM", "IMAGE", "NETWORK", "DEVICES", "STATE", "STARTS", "LAST", "CRON", "SERVE"}, rows)
 	})
 }
 

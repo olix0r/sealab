@@ -129,7 +129,7 @@ func serviceList(c *client, a *args) error {
 		}
 		rows = append(rows, []string{s.Service, dash(s.Protocol), dash(strings.Join(endpointNames(s), ", "))})
 	}
-	table(&b, []string{"SERVICE", "PROTOCOL", "ENDPOINTS"}, rows)
+	table(&b, c.out().columns, []string{"SERVICE", "PROTOCOL", "ENDPOINTS"}, rows)
 	return c.write(printRaw(c.stdout, []byte(b.String())))
 }
 

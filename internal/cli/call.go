@@ -190,7 +190,7 @@ func (c *client) print(answer []byte, render func(io.Writer) error) error {
 	if c.json {
 		return c.write(printRaw(c.stdout, answer))
 	}
-	return c.write(render(c.stdout))
+	return c.write(render(c.out()))
 }
 
 // write turns a failed write to standard output into the command's error: a
