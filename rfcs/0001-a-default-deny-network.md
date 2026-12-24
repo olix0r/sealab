@@ -146,7 +146,7 @@ A demonstration on one host holds each line.
 
 1. A task with no allowance resolves no name and opens no connection.
 2. A task with `out https` fetches a page over HTTPS, and fails at once on port 22, on plain HTTP and on the host's loopback.
-3. A task with `out https to` one name reaches that name, and fails on another name at the same address.
+3. A task with `out https to` one name reaches that name, and fails when its ClientHello names another name at the same address. What the provider serves behind the allowed name is outside the wall.
 4. A task with `out https` and a UDP allowance does both; a task with the UDP allowance alone reaches its peer and fetches no page.
 5. A task with an ingress allowance accepts a connection from the stated source and from no other, and a second task that claims the same port of the host does not start.
 6. A set that is not within its source is refused before any task starts.
