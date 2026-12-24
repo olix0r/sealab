@@ -55,7 +55,7 @@ The kernel is trusted. A fault of the kernel is outside this RFC.
 - **R4. Egress and ingress.** Each allowance has a direction. A connection that a task accepts needs an allowance as one that it opens does.
 - **R5. Names.** An allowance can name a host by its domain. The task's image holds no certificate of ours, so the piece opens no TLS.
 - **R6. Carriers.** A program such as an iroh endpoint gets what it needs from general allowances, named as one bundle. No allowance claims to tell one program's UDP from another's: see "Prior art", "iroh".
-- **R7. The host is closed.** No allowance reaches an address of the host unless it names that address.
+- **R7. The host is closed.** No allowance reaches an address of the host unless it names the host.
 - **R8. Memory safety.** The code that reads bytes that a task or a peer controls is memory-safe, or runs where its capture gives nothing beyond what the task already holds.
 - **R9. A wall behind the piece.** A captured piece reaches no more than the task's allowances name. The kernel, or a second process that reads no traffic, holds that wall.
 - **R10. Tasks stand apart.** One task's piece holds nothing of another task.
@@ -66,20 +66,19 @@ The kernel is trusted. A fault of the kernel is outside this RFC.
 
 ## Allowances, by example
 
-The grammar is an open question. These examples fix what it must say.
+RFC 0003 gives the language. These examples show what it says.
 
 | Allowance | Meaning |
 |---|---|
-| `out https` | TCP port 443 to any public address, with a TLS ClientHello; the names it needs from DNS |
-| `out https to api.example.com` | the same, to that name alone |
+| `out tls to public:443` | TCP port 443 to any public address, with a TLS ClientHello; the names it needs from DNS |
+| `out tls to api.example.com:443` | the same, to that name alone |
 | `out tcp to 192.0.2.7:22` | one address and one port |
-| `out host:22` | port 22 of the host itself |
+| `out tcp to host:22` | port 22 of the host itself |
 | `out udp to 192.0.2.7:4433` | UDP to one address and one port |
-| `in udp 4433` | datagrams to port 4433 of the host, which this task alone claims |
-| `iroh-relay` | a bundle: `out https to` the relay's name, and no UDP |
-| `in tcp 8080` | connections to port 8080 of the task, from a stated source |
+| `in udp 4433 from public` | datagrams from public addresses to port 4433 of the host, which this task alone claims |
+| `in tcp 8080 from 192.0.2.0/24` | connections from that prefix to port 8080 of the host, which the task accepts on its port 8080 |
 
-`out https` + `in udp 4433` is a network. `out https to api.example.com` is within `out https`.
+The first and the sixth together are a network. The second is within the first.
 
 ## Non-goals
 
@@ -132,24 +131,24 @@ Each line rests on a reading of the program's source or on a trial on one host: 
 
 - **What exists covers parts.** `pasta` with nftables gives R1, R4 and R12 by address. A proxy gives R5 for HTTPS, at the cost of R12. Nothing gives R2 and R3 in a form that a supervisor can lend, and nothing gives R9.
 - **The gap is not a network stack.** Two trials show that the kernel of the task's own namespace ends every TCP connection and every UDP datagram of the task and hands it, with its destination, to one process. The namespace has no interface to the outside. A user-mode TCP/IP stack, in any language, parses packets for nothing.
-- **What must be written is small.** A process in the task's namespace accepts what the kernel hands it. A process on the host decides each opening by the allowances and joins the bytes. Neither reads a packet. The estimate of a stack in Rust was 5,000 to 8,000 lines; this is less, and the part that faces a task's bytes is a reader of one TLS ClientHello and of DNS questions.
-- **Memory safety is then cheap, and matters less than place.** The piece that reads a task's bytes holds no socket of the host. The piece that holds sockets of the host reads requests of a few fields.
+- **What must be written is small.** A process in the task's namespace accepts what the kernel hands it. A process on the host decides each opening by the allowances and opens it, and a third moves the bytes. None parses a packet of the task's traffic. The estimate of a stack in Rust was 5,000 to 8,000 lines; this is less, and the part that faces a task's bytes is a reader of one TLS ClientHello and of DNS questions.
+- **Memory safety is then cheap, and matters less than place.** The process that reads a task's first bytes holds no socket of the host. The process that opens sockets of the host reads requests of a few fields, and no traffic. The process that moves the bytes can open nothing.
 - **Speed decides nothing.** Every option moves more than 1 Gbit/s, and a chain of two joined processes measured 3.9 to 4.7 GiB/s.
-- **R9 is met in part.** The task cannot leave its namespace, and the kernel holds that. The process that opens sockets of the host is confined by a namespace of its own, seccomp and Landlock by port. A wall by address behind it needs one step by root.
+- **R9 rests on a process that reads no traffic.** The task cannot leave its namespace, and the kernel holds that. The process that opens sockets of the host reads no traffic, and seccomp and Landlock confine it. A wall by address behind it, held by the kernel, needs one step by root.
 - **A rule by name has a hard limit.** With a resolver of ours and a check of the server name, a connection ends at a host that serves the allowed name. On a shared address, the request inside TLS can still name another site. Only opened TLS closes that, and R5 excludes it.
 
-RFC 0002 gives the design.
+RFC 0002 gives the mechanism, and RFC 0003 the language of allowances.
 
 ## Done
 
 A demonstration on one host holds each line.
 
 1. A task with no allowance resolves no name and opens no connection.
-2. A task with `out https` fetches a page over HTTPS, and fails at once on port 22, on plain HTTP and on the host's loopback.
-3. A task with `out https to` one name reaches that name, and fails when its ClientHello names another name at the same address. What the provider serves behind the allowed name is outside the wall.
-4. A task with `out https` and a UDP allowance does both; a task with the UDP allowance alone reaches its peer and fetches no page.
+2. A task with `out tls to public:443` fetches a page over HTTPS, and fails at once on port 22, on plain HTTP and on the host's loopback.
+3. A task with `out tls to` one name reaches that name, and fails when its ClientHello names another name at the same address. What the provider serves behind the allowed name is outside the wall.
+4. A task with `out tls to public:443` and a UDP allowance does both; a task with the UDP allowance alone reaches its peer and fetches no page.
 5. A task with an ingress allowance accepts a connection from the stated source and from no other, and a second task that claims the same port of the host does not start.
 6. A set that is not within its source is refused before any task starts.
 7. The supervisor shows each opened and each refused connection of a task.
-8. A piece that is made to misbehave on purpose reaches nothing outside its task's allowances.
+8. A process of ours that is made to misbehave on purpose reaches nothing outside its task's allowances.
 9. The loads of R11 run within the stated factor.
