@@ -80,8 +80,7 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	if *upstream == "" {
 		dir := filepath.Dir(*socket)
 		if *socket == "" {
-			// No other task has this directory, and the serve directory is
-			// one that every task of the daemon shares.
+			// No other task has this directory. The serve directory holds only the sockets of served names, which the Linker dials.
 			dir = os.TempDir()
 		}
 		*upstream = filepath.Join(dir, "upstream.sock")

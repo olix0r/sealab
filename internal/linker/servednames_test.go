@@ -71,10 +71,22 @@ func (f *serveFixture) restart(t *testing.T, set map[string]map[string]any) {
 	f.l = relink(t, f.fr, f.l, f.config)
 }
 
+// lastTaskOf returns the id of the last task that the Linker asked the Runner to
+// start for the daemon, or "".
+func lastTaskOf(fr *fakeRunner, daemon string) string {
+	calls := fr.callLog()
+	for i := len(calls) - 1; i >= 0; i-- {
+		if w := strings.Fields(calls[i]); len(w) == 3 && w[0] == "Start" && strings.HasSuffix(w[1], daemon) {
+			return w[2]
+		}
+	}
+	return ""
+}
+
 // daemonLive waits until the Linker has started a task of the daemon since
-// the last restart: a start whose scope ends in the daemon's id. The Linker
-// makes and empties the directory serve before it starts the task, and no more
-// while the task runs, so a socket that a test binds after this stays.
+// the last restart: a start whose scope ends in the daemon's id. The task's
+// directory is there until the task ends, so a socket that a test binds after
+// this stays.
 func (f *serveFixture) daemonLive(t *testing.T, daemon string) {
 	t.Helper()
 	waitFor(t, func() bool {

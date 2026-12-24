@@ -265,7 +265,8 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   `daemon new` refuses, with `already_exists`, a name that the maker of the realm bound, an inward name of the realm that leads to a realm below, and a name that another daemon of the realm serves.
   `--serve` with `--cron` is refused, by the command line and by the Linker.
   The names count toward the 68 names of the realm, with the names that its maker bound.
-  The Linker makes the directory of the sockets, and empties it before each start of the daemon's task and after each end, and at a restore when no task of the daemon runs: a task that outlives a restart of sealab keeps its socket, and a start fails when the Linker cannot empty the directory, and the daemon tries again after its wait.
+  The directory `/run/sealab/serve` is the task's own: the Linker makes it empty before the start, and it goes when the task ends.
+  A task that outlives a restart of sealab keeps its socket.
   `daemon show` gives the names in `serve`, `daemon list` gives them in the column `SERVE`, and `sealab top` gives them in the key `i`.
   A terminal can cut the column (see `command-line.md`, "What a command prints").
   `daemon remove` keeps a name that a realm directly below the daemon's realm holds, as a name that nothing serves, and a call of it answers `unavailable`; any other name goes with the daemon.
@@ -324,7 +325,7 @@ A daemon persists with its realm, and a task does not.
 - **A daemon** is made again in the Runner as a realm is, below its realm, and keeps its stop.
   A daemon that is not stopped starts one task at once, with no wait, when the Linker starts and finds no task of it that runs: after a reboot, or when its task ended while the Linker was away.
   A daemon with a schedule starts one task at once only when it missed a time ("A daemon").
-  A task of it that still runs is kept, and no other starts.
+  A task of it that still runs is kept, and no other starts, unless the daemon's own directory holds a directory `serve` (`docs/realm-contract.md`, "The socket").
 - **A task that the Runner no longer holds** ends, and stays: its record says that it ended, and nothing starts it again.
   `task show` gives the state `stopped` and the reason `lost`; `task list` shows `stopped` with status `-`.
   `task wait` prints `task ID stopped` and exits 1, and `task output` returns no bytes, with or without `--follow`: its unit, and what it printed, are gone.

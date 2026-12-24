@@ -72,9 +72,9 @@ func (l *Linker) takeServeCall(key serveKey, caller string) (release func(), ok 
 	}, true
 }
 
-// serverCall is the handler of a call into a served name: the daemon that
-// serves the name now, and the name as the server knows it. The Linker's token
-// goes no further than this handler.
+// serverCall is the handler of a call into a served name: the live task of the
+// daemon that serves the name now, and the name as the server knows it. The
+// Linker's token goes no further than this handler.
 type serverCall struct {
 	l *Linker
 	// token is what the realm holds, which is in the path of the request that
@@ -84,7 +84,9 @@ type serverCall struct {
 	// counts.
 	caller string
 	key    serveKey
-	daemon string
+	// task is the task whose socket the call dials, or "" when the daemon has
+	// no live task: the dial then fails.
+	task string
 	// realm is the path of the daemon's realm, from which the server learns
 	// the path of its caller.
 	realm sealabservice.RealmPath
@@ -119,7 +121,7 @@ func (l *Linker) serverCall(token string, from *child) http.Handler {
 	if daemon == nil {
 		return nil
 	}
-	return &serverCall{l: l, token: token, caller: caller, key: serveKey{x.id, name}, daemon: daemon.id, realm: x.path, facts: x.held.load().attrs[FactsAttr] == enabled}
+	return &serverCall{l: l, token: token, caller: caller, key: serveKey{x.id, name}, task: l.servingTaskLocked(daemon), realm: x.path, facts: x.held.load().attrs[FactsAttr] == enabled}
 }
 
 // servedToken returns the token of the server that the name of the realm leads
@@ -211,33 +213,33 @@ func (s *serverCall) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.URL.RawPath = ""
 	r.Header.Set(sealabservice.ScopeHeader, from.From(s.realm).String())
 	UpstreamDial(func(ctx context.Context) (net.Conn, error) {
-		return host.DialBelow(ctx, s.l.dir, s.daemon, serveName, s.key.name+".sock")
+		return host.DialBelow(ctx, s.l.dir, s.task, serveName, s.key.name+".sock")
 	}).ServeHTTP(w, r)
 }
 
-// servingTask returns the name that the token leads to at the end of its chain,
-// and the id of the live task of the daemon that serves it now, or "" when no daemon serves it or the daemon has no live
-// task. Of the tasks that the daemon runs itself, and not of the tasks that
-// those tasks run, it is the task that the Linker accepted last, with the
+// servingTaskLocked returns the id of the live task of the daemon d, or "" when
+// d has none. Of the tasks that the daemon runs itself, and not of the tasks
+// that those tasks run, it is the task that the Linker accepted last, with the
 // greater id on a tie: while an old task stops and a new one starts, the answer
 // does not move back and forth, and each move would be one more fetch of the
-// description.
+// description. The caller holds l.mu.
+func (l *Linker) servingTaskLocked(d *child) string {
+	live := slices.DeleteFunc(l.liveTasksLocked(d), func(c *child) bool { return c.parent != d })
+	if len(live) == 0 {
+		return ""
+	}
+	return slices.MaxFunc(live, func(a, b *child) int {
+		return cmp.Or(a.rec.StartedAt.Compare(b.rec.StartedAt), strings.Compare(a.id, b.id))
+	}).id
+}
+
+// servingTask returns the name that the token leads to at the end of its chain,
+// and the task that a call of it dials now, or "" when no daemon serves it or
+// the daemon has no live task.
 func (l *Linker) servingTask(token string) (task string, key serveKey) {
 	call, ok := l.serverCall(token, nil).(*serverCall)
 	if !ok {
 		return "", serveKey{}
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	d := l.realms[call.daemon]
-	if d == nil {
-		return "", call.key
-	}
-	live := slices.DeleteFunc(l.liveTasksLocked(d), func(c *child) bool { return c.parent != d })
-	if len(live) > 0 {
-		return slices.MaxFunc(live, func(a, b *child) int {
-			return cmp.Or(a.rec.StartedAt.Compare(b.rec.StartedAt), strings.Compare(a.id, b.id))
-		}).id, call.key
-	}
-	return "", call.key
+	return call.task, call.key
 }

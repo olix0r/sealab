@@ -16,30 +16,35 @@ import (
 
 const serveStart = `{"id":"cd34","image":"localhost/client:dev","serve":true}`
 
-// serveRealms makes the serve directory of the parent ab12 and of the task cd34.
+// serveRealms makes the serve directory of the task cd34. The parent ab12 has
+// none.
 func serveRealms(t *testing.T, realms string) {
 	t.Helper()
-	for _, id := range []string{"ab12", "cd34"} {
-		if err := os.Mkdir(filepath.Join(realms, id, "serve"), 0o700); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Mkdir(filepath.Join(realms, "cd34", "serve"), 0o700); err != nil {
+		t.Fatal(err)
 	}
 }
 
-// A task with serve has the serve directory of its parent's realm directory,
-// read-write, at /run/sealab/serve, next to its own read-only /run/sealab.
-// One without serve has no such argument: its arguments are the same as ever.
-func TestStartWithServeMountsTheParentsServeDirectoryReadWrite(t *testing.T) {
+// A task with serve has the serve directory of its own realm directory,
+// read-write, at /run/sealab/serve, inside its own read-only /run/sealab, and
+// no directory of its parent. One without serve has no such argument: its
+// arguments are the same as ever.
+func TestStartWithServeMountsItsOwnServeDirectoryReadWrite(t *testing.T) {
 	h, f, realms := newRunner(t, "ab12", "cd34")
 	f.add("/ab12", `sealab task "work-a"`, "active")
 	serveRealms(t, realms)
 	callAs(t, h, "/ab12", "/sealab.runner.Write/Start", serveStart, &struct{}{})
 	argv := f.started["sealab-realm-ab12-cd34.service"].Argv
 	own := "--volume=" + filepath.Join(realms, "cd34") + ":/run/sealab:ro"
-	serve := "--volume=" + filepath.Join(realms, "ab12", "serve") + ":/run/sealab/serve:rw"
+	serve := "--volume=" + filepath.Join(realms, "cd34", "serve") + ":/run/sealab/serve:rw"
 	i, j := slices.Index(argv, own), slices.Index(argv, serve)
 	if i < 0 || j < i || j > slices.Index(argv, "--") {
 		t.Fatalf("command %q has no %q after %q and before the image", argv, serve, own)
+	}
+	for _, a := range argv {
+		if strings.Contains(a, filepath.Join(realms, "ab12")) {
+			t.Errorf("command %q mounts %q of the parent", argv, a)
+		}
 	}
 }
 
@@ -71,52 +76,46 @@ func TestStartWithServeAndAPartKeepsBothMounts(t *testing.T) {
 	f.dirs["/host/volumes/sealab-vol-src/_data/ws"] = true
 	callAs(t, h, "/ab12", "/sealab.runner.Write/Start", `{"id":"cd34","image":"localhost/client:dev","serve":true,"volumes":[{"name":"team.src","path":"/vol/src","part":"ws"}]}`, &struct{}{})
 	argv := f.started["sealab-realm-ab12-cd34.service"].Argv
-	if !slices.Contains(argv, "--volume="+filepath.Join(realms, "ab12", "serve")+":/run/sealab/serve:rw") || !slices.Contains(argv, "unshare") {
+	if !slices.Contains(argv, "--volume="+filepath.Join(realms, "cd34", "serve")+":/run/sealab/serve:rw") || !slices.Contains(argv, "unshare") {
 		t.Fatalf("command %q lacks the mount of serve or the script of parts", argv)
 	}
 }
 
-// A serve directory that is missing, a file or a link, at either place, is
-// refused, and nothing starts.
-func TestStartWithServeRefusesWhatIsNoDirectoryAtEitherPlace(t *testing.T) {
-	for _, place := range []string{"ab12", "cd34"} {
-		for _, kind := range []string{"missing", "file", "link"} {
-			h, f, realms := newRunner(t, "ab12", "cd34")
-			f.add("/ab12", `sealab task "work-a"`, "active")
-			serveRealms(t, realms)
-			p := filepath.Join(realms, place, "serve")
-			os.Remove(p)
-			switch kind {
-			case "file":
-				os.WriteFile(p, nil, 0o600)
-			case "link":
-				os.Symlink(t.TempDir(), p)
-			}
-			w := callAs(t, h, "/ab12", "/sealab.runner.Write/Start", serveStart, nil)
-			wantCode(t, w, service.InvalidArgument)
-			if len(f.started) != 0 {
-				t.Errorf("%s of %s: a unit started: %v", kind, place, f.started)
-			}
+// A serve directory that is missing, a file or a link is refused, and nothing
+// starts.
+func TestStartWithServeRefusesWhatIsNoDirectory(t *testing.T) {
+	for _, kind := range []string{"missing", "file", "link"} {
+		h, f, realms := newRunner(t, "ab12", "cd34")
+		f.add("/ab12", `sealab task "work-a"`, "active")
+		p := filepath.Join(realms, "cd34", "serve")
+		switch kind {
+		case "file":
+			os.WriteFile(p, nil, 0o600)
+		case "link":
+			os.Symlink(t.TempDir(), p)
+		}
+		w := callAs(t, h, "/ab12", "/sealab.runner.Write/Start", serveStart, nil)
+		wantCode(t, w, service.InvalidArgument)
+		if len(f.started) != 0 {
+			t.Errorf("%s: a unit started: %v", kind, f.started)
 		}
 	}
 }
 
-func TestStartWithServeAtTheRootIsRefused(t *testing.T) {
+// A task that the root starts has a serve directory of its own, as any task
+// has: the mount needs no parent.
+func TestStartWithServeAtTheRootMountsItsOwn(t *testing.T) {
 	h, f, realms := newRunner(t, "cd34")
-	// Both places that a missing check would look at hold a serve directory.
-	for _, d := range []string{filepath.Join(realms, "cd34", "serve"), filepath.Join(realms, "serve")} {
-		if err := os.Mkdir(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	wantCode(t, call(t, h, "/sealab.runner.Write/Start", serveStart, nil), service.InvalidArgument)
-	if len(f.started) != 0 {
-		t.Errorf("a unit started: %v", f.started)
+	serveRealms(t, realms)
+	call(t, h, "/sealab.runner.Write/Start", serveStart, &struct{}{})
+	argv := f.started["sealab-realm-cd34.service"].Argv
+	if want := "--volume=" + filepath.Join(realms, "cd34", "serve") + ":/run/sealab/serve:rw"; !slices.Contains(argv, want) {
+		t.Fatalf("command %q has no %q", argv, want)
 	}
 }
 
 // A task of uid 1000 binds a socket at /run/sealab/serve, opens it to every
-// user, and a client on the host reaches it by the host's path of the parent's
+// user, and a client on the host reaches it by the host's path of the task's
 // serve directory. The task's own /run/sealab stays read-only.
 func TestAServeDirectoryHoldsASocketThatTheHostReaches(t *testing.T) {
 	t.Parallel()
@@ -134,13 +133,12 @@ func TestAServeDirectoryHoldsASocketThatTheHostReaches(t *testing.T) {
 	if err := os.Chmod(filepath.Join(e.realms, id), 0o711); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{filepath.Join(e.realms, parent, "serve"), filepath.Join(e.realms, id, "serve")} {
-		if err := os.Mkdir(p, 0o777); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(p, 0o777); err != nil {
-			t.Fatal(err)
-		}
+	serve := filepath.Join(e.realms, id, "serve")
+	if err := os.Mkdir(serve, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(serve, 0o777); err != nil {
+		t.Fatal(err)
 	}
 	script := `
 import os, socket, sys
@@ -158,7 +156,7 @@ c, _ = s.accept()
 c.sendall(b"hello")
 sys.exit(42)`
 	e.startIn(t, "/"+parent, StartInput{ID: id, Image: nonRootImage, Args: []string{"python3", "-c", script}, Serve: true})
-	sock := filepath.Join(e.realms, parent, "serve", "x.sock")
+	sock := filepath.Join(serve, "x.sock")
 	var conn net.Conn
 	var err error
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {

@@ -54,10 +54,12 @@ func (c countingAccept) Accept() (net.Conn, error) {
 	return conn, err
 }
 
-// serveDir makes the serve directory of the daemon, as the daemon half does.
+// serveDir makes the serve directory of the daemon's last task, as a start of
+// the task does.
 func (f *serveFixture) serveDir(t *testing.T, daemon string) string {
 	t.Helper()
-	dir := filepath.Join(f.dir, daemon, "serve")
+	f.daemonLive(t, daemon)
+	dir := filepath.Join(f.dir, lastTaskOf(f.fr, daemon), "serve")
 	if err := os.MkdirAll(dir, 0o777); err != nil {
 		t.Fatal(err)
 	}
@@ -67,11 +69,10 @@ func (f *serveFixture) serveDir(t *testing.T, daemon string) string {
 	return dir
 }
 
-// bind binds NAME.sock in the serve directory of the daemon, with mode 0666,
+// bind binds NAME.sock in the serve directory of the daemon's task, with mode 0666,
 // and serves h on it. The server also answers GET /NAME with a description.
 func (f *serveFixture) bind(t *testing.T, daemon, name string, h http.Handler) *serverStandIn {
 	t.Helper()
-	f.daemonLive(t, daemon)
 	s := &serverStandIn{}
 	path := filepath.Join(f.serveDir(t, daemon), name+".sock")
 	ln, err := net.Listen("unix", path)
@@ -203,7 +204,7 @@ func TestAServerReceivesTheCallersPathFromTheRealmThatHoldsBoth(t *testing.T) {
 // Each case answers unavailable at once, and the server is not reached when
 // one is bound.
 func TestACallOfAServerThatNothingServesAnswersUnavailable(t *testing.T) {
-	cases := []string{"no file", "mode 0755", "a link", "not live", "no daemon", "other name", "empty target"}
+	cases := []string{"no file", "mode 0755", "a link", "a link for the directory", "not live", "no daemon", "other name", "empty target"}
 	for _, name := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := newServeFixture(t)
@@ -218,6 +219,14 @@ func TestACallOfAServerThatNothingServesAnswersUnavailable(t *testing.T) {
 			case "a link":
 				s = f.bind(t, f.daemon, "real", answersOK)
 				os.Symlink(filepath.Join(dir, "real.sock"), filepath.Join(dir, "inbox.sock"))
+			case "a link for the directory":
+				s = f.bind(t, f.daemon, "inbox", answersOK)
+				if err := os.Rename(dir, dir+".real"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(dir+".real", dir); err != nil {
+					t.Fatal(err)
+				}
 			case "not live":
 				s = f.bind(t, f.daemon, "inbox", answersOK)
 				f.restart(t, map[string]map[string]any{f.daemon: {"stopped": true}})

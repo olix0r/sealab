@@ -302,7 +302,7 @@ func newPropCase(t *testing.T, realms []string) *propCase {
 	}
 	// A Linker that restarts keeps the task of a daemon that runs, and starts
 	// one for a daemon whose task has not started. The restart waits for the
-	// first, so that no start empties the directory serve after a bind.
+	// first, so that each daemon keeps the task whose directory the test binds in.
 	for _, d := range c.daemons {
 		f.daemonLive(t, d)
 	}
@@ -588,11 +588,11 @@ func (c *propCase) probe() {
 	c.t.Helper()
 	for i, name := range []string{"inbox", "admin"} {
 		if c.stopped[i] {
-			// The daemon's directory serve is emptied, and the Linker
-			// dials no more.
+			// The task's directory is gone, and the Linker dials no
+			// more.
 			continue
 		}
-		socket := filepath.Join(c.f.dir, c.daemons[i], serveName, name+".sock")
+		socket := filepath.Join(c.f.dir, lastTaskOf(c.f.fr, c.daemons[i]), serveName, name+".sock")
 		client := &http.Client{Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, "unix", socket)

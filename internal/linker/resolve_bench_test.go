@@ -64,7 +64,7 @@ func BenchmarkCall(b *testing.B) {
 			b.Fatal("the daemon did not start")
 		}
 	}
-	serve := filepath.Join(dir, daemon, "serve")
+	serve := filepath.Join(dir, lastTaskOf(fr, daemon), "serve")
 	if err := os.MkdirAll(serve, 0o777); err != nil {
 		b.Fatal(err)
 	}

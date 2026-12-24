@@ -124,7 +124,7 @@ It compares the Linker's count of open calls for each served name and each count
 A failure names its seed and the operations up to the failing step, and `SEALAB_PROP_SEED=N` runs the one seed N.
 
 The property test of serve, `TestServeAndItsSocketsHoldAcrossTheLifeOfADaemon` in `internal/linker`, draws a sequence of daemon starts, stops, removals, task ends, restarts and calls to the names that daemons serve.
-It compares the Linker, its calls and the sockets in the directories of the daemons with a model after each step.
+It compares the Linker, its calls and the sockets in the directories of their tasks with a model after each step.
 `go test` runs 50 cases, and `SEALAB_PROP_CASES` sets the number of cases.
 A failure names its seed and the operations up to the failing step, and `SEALAB_PROP_SEED=N` runs the one seed N.
 

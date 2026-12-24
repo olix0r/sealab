@@ -800,11 +800,6 @@ func (l *Linker) beginCloseWith(c *child, reason string, ended *runner.Task, mus
 		if l.realms[d.id] == d {
 			delete(l.realms, d.id)
 		}
-		if p := d.parent; d.isTask() && p.isDaemon() && !p.closing && len(p.rec.Serve) > 0 {
-			// The task may have left files in serve.
-			p.run.dirty = true
-			l.kickLocked(p)
-		}
 		if d.isTask() && (!d.ended || d.stopPending) {
 			l.removing[d] = true
 			job.live = append(job.live, d)
@@ -1045,13 +1040,10 @@ func (c *child) realmPath() service.RealmPath {
 const (
 	realmDirMode = 0o711
 	socketMode   = 0o666
-	// serveName is the directory of a daemon that serves names, in the daemon's
-	// directory. The mode of a daemon's serve lets its task, which runs as
-	// another user, bind there; the mode of the mount point in the task's own
-	// directory is that of any directory of the Linker's below the realms.
-	serveName      = "serve"
-	serveDirMode   = 0o777
-	serveMountMode = 0o755
+	// serveName is the directory of a task that serves names, in the task's
+	// directory. Its mode lets a task that runs as another user bind there.
+	serveName    = "serve"
+	serveDirMode = 0o777
 )
 
 // open makes the realm directory and its socket, and serves h on it. The
@@ -1159,12 +1151,7 @@ func (c *child) stopServing() {
 func (c *child) close() error {
 	c.closeOnce.Do(func() {
 		c.stopServing()
-		if c.rec.IsDaemon && len(c.rec.Serve) > 0 {
-			// A directory of a mode that bars the Linker would fail the
-			// removal below.
-			emptyServeDir(c.dir)
-		}
-		c.closeErr = os.RemoveAll(c.dir)
+		c.closeErr = removeDir(c.dir)
 	})
 	return c.closeErr
 }

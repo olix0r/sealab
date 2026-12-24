@@ -82,9 +82,6 @@ type daemonRun struct {
 	nextAt time.Time
 	// now says that the next start comes with no wait.
 	now bool
-	// dirty says that a task of the daemon ended since the loop emptied the
-	// directory serve. Only a daemon that serves names has it set.
-	dirty bool
 	// retry says that the last start of a daemon with a schedule failed: its
 	// time is not served, and the next start comes at nextAt.
 	retry bool
@@ -148,7 +145,6 @@ func (l *Linker) noteRunEndLocked(d, c *child, end *runner.Task, at time.Time, r
 		state, exit = end.State, end.ExitCode
 	}
 	d.rec.LastState, d.rec.LastExit, d.rec.LastEndedAt = state, exit, at
-	d.run.dirty = len(d.rec.Serve) > 0
 	if !restoring && d.run.sched == nil {
 		d.run.ended(at.Sub(c.rec.StartedAt), at)
 	}
@@ -190,6 +186,9 @@ func (l *Linker) superviseDaemons() {
 // and makes no call.
 func (l *Linker) superviseDaemon(d *child) {
 	l.background(func() {
+		if !l.dropSharedServe(d) {
+			return
+		}
 		first := true
 		for {
 			act, until := l.daemonStep(d, first)
@@ -199,13 +198,6 @@ func (l *Linker) superviseDaemon(d *child) {
 				return
 			case daemonStart:
 				l.startDaemonTask(d)
-				continue
-			case daemonEmpty:
-				// The loop is the only one that starts a task, so no task
-				// of the daemon binds in the directory meanwhile.
-				if err := emptyServeDir(d.dir); err != nil {
-					l.log.Warn("the Linker could not empty the directory serve of a daemon after the end of its task; the next start tries again", slog.String("realm", d.id), slog.String("name", d.part), slog.Any("error", err))
-				}
 				continue
 			case daemonStop:
 				_, err := l.stopDaemonTasks(l.cascadeCtx, d, func(*child) service.RealmPath { return service.RootPath() }, "stopped with daemon "+d.part)
@@ -240,9 +232,6 @@ const (
 	daemonWait daemonAct = iota
 	// daemonStart starts a task now.
 	daemonStart
-	// daemonEmpty empties the directory serve of the daemon, whose last task
-	// ended.
-	daemonEmpty
 	// daemonStop stops the tasks that run below a stopped daemon.
 	daemonStop
 	// daemonEnd ends the loop.
@@ -257,10 +246,6 @@ func (l *Linker) daemonStep(d *child, first bool) (daemonAct, time.Time) {
 		return daemonEnd, time.Time{}
 	}
 	live := l.liveTasksLocked(d)
-	if d.run.dirty && len(live) == 0 {
-		d.run.dirty = false
-		return daemonEmpty, time.Time{}
-	}
 	if d.rec.Stopped {
 		// A task that runs below a stopped daemon, as after a crash between
 		// the record of the stop and the stop of the task, ends here. A task
@@ -322,17 +307,10 @@ func (l *Linker) startDaemonTask(d *child) {
 	ctx, cancel := context.WithTimeout(ctx, l.callTimeout)
 	defer cancel()
 	begin := l.runner.Start
-	var err error
 	if len(d.rec.Serve) > 0 {
-		// A task of the last run may have left files, and no task is live.
-		if err = makeServeDir(d.dir); err == nil {
-			err = emptyServeDir(d.dir)
-		}
 		begin = l.startServing
 	}
-	if err == nil {
-		_, err = l.runIn(ctx, d, in, begin)
-	}
+	_, err := l.runIn(ctx, d, in, begin)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed || d.closing {
@@ -351,15 +329,42 @@ func (l *Linker) startDaemonTask(d *child) {
 	l.log.Warn("a daemon did not start its task; the Linker tries again after a wait", slog.String("realm", d.id), slog.String("name", d.part), slog.Any("error", err))
 	now := l.clock.Now()
 	d.rec.LastState, d.rec.LastExit, d.rec.LastEndedAt = runner.StateFailed, nil, now
-	if mayHaveStarted(err) {
-		// The task may have run and left files in serve.
-		d.run.dirty = len(d.rec.Serve) > 0
-	}
 	d.run.ended(0, now)
 	if d.run.sched != nil {
 		d.run.retry = true
 	}
 	l.writeDaemonLocked(d)
+}
+
+// dropSharedServe ends the tasks of a daemon that has a directory serve in its
+// own directory, and removes that directory. A Linker that gave the daemon the
+// directory mounted it in each task, so such a task listens there, where no
+// call dials. The directory alone says so, and it goes only after the end of
+// each task is recorded, so that a Linker that restarts in between still stops
+// the task. A stop that cannot be recorded is tried again; a stop that the
+// Runner does not take is tried again as each stop is. It reports false when the
+// Linker closes first.
+func (l *Linker) dropSharedServe(d *child) bool {
+	shared := filepath.Join(d.dir, serveName)
+	for {
+		if _, err := os.Lstat(shared); errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+		_, err := l.stopDaemonTasks(l.cascadeCtx, d, func(*child) service.RealmPath { return service.RootPath() }, "its socket is in the directory serve of daemon "+d.part)
+		if err == nil {
+			break
+		}
+		l.log.Warn("the Linker could not stop a task that uses the directory serve of its daemon; it tries again", slog.String("realm", d.id), slog.String("name", d.part), slog.Any("error", err))
+		if !l.sleep(l.retryFirst) {
+			return false
+		}
+	}
+	// A directory of a mode that bars the Linker would fail the removal.
+	emptyServeDir(d.dir)
+	if err := os.RemoveAll(shared); err != nil {
+		l.log.Warn("the Linker could not remove the directory serve of a daemon; a restart tries again", slog.String("realm", d.id), slog.String("name", d.part), slog.Any("error", err))
+	}
+	return true
 }
 
 // restoreDaemon restores the daemon of r below parent, as restoreRealm
@@ -407,16 +412,6 @@ func (l *Linker) restoreDaemon(r record, parent *child, again bool) (*child, str
 		return nil, "it cannot be restored", nil
 	}
 	err = c.reopen(nil, nil, l.log)
-	if err == nil && len(r.Serve) > 0 {
-		// A task that outlived the Linker still listens in the directory,
-		// so a restore does not empty it: the loop does, once the restore
-		// has found that no task of the daemon runs. A directory that
-		// cannot be made fails only the start of a task.
-		if merr := makeServeDir(c.dir); merr != nil {
-			l.log.Warn("the Linker could not make the directory serve of a daemon at a restore; the next start tries again", slog.String("realm", r.ID), slog.String("name", c.part), slog.Any("error", merr))
-		}
-		run.dirty = true
-	}
 	if err == nil {
 		l.realms[r.ID] = c
 	}
@@ -589,11 +584,6 @@ func (l *Linker) newDaemon(ctx context.Context, caller *child, callerRealm *Real
 	}
 	c := &child{id: id, path: path, dir: filepath.Join(l.dir, id), parent: x, rec: rec, part: in.Name, held: x.held, served: make(chan struct{}), run: run}
 	if _, err := l.launch(ctx, c, nil, func(ctx context.Context) error {
-		if len(in.Serve) > 0 {
-			if err := makeServeDir(c.dir); err != nil {
-				return err
-			}
-		}
 		return l.runner.Make(ctx, x.realmPath(), runner.MakeInput{ID: id, Label: &in.Name})
 	}); err != nil {
 		return daemonOutput{}, err
@@ -937,8 +927,8 @@ func (l *Linker) refreshHeldLocked(x *child) {
 	x.held.store(bound, h.heldWords, h.volumes...)
 }
 
-// makeServeDir makes the directory serve in the daemon's directory dir, or
-// sets its mode when it is there.
+// makeServeDir makes the directory serve in the task's directory dir, or sets
+// its mode when it is there.
 func makeServeDir(dir string) error {
 	p := filepath.Join(dir, serveName)
 	if err := os.Mkdir(p, serveDirMode); err != nil && !errors.Is(err, fs.ErrExist) {
@@ -952,22 +942,32 @@ func makeServeDir(dir string) error {
 	return os.Chmod(p, serveDirMode)
 }
 
-// emptyServeDir removes everything inside the directory serve of the daemon's
+// emptyServeDir removes everything inside the directory serve of the
 // directory dir. A task made the content: a link in it is removed, not followed,
-// and a directory of a mode that bars the Linker is made readable first, with a
-// chmod of the opened directory, so that no link leads the chmod elsewhere.
+// and a directory of a mode that bars the Linker, serve itself too, is made
+// readable first, with a chmod of the opened directory, so that no link leads
+// the chmod elsewhere.
 func emptyServeDir(dir string) error {
 	p := filepath.Join(dir, serveName)
-	if info, err := os.Lstat(p); err != nil {
-		return err
-	} else if !info.IsDir() {
-		return fmt.Errorf("%s is not a directory", p)
+	parent, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return &os.PathError{Op: "open", Path: dir, Err: err}
 	}
-	fd, err := unix.Open(p, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	defer unix.Close(parent)
+	fd, err := openDirAt(parent, serveName)
 	if err != nil {
 		return &os.PathError{Op: "open", Path: p, Err: err}
 	}
 	return emptyAt(fd, p)
+}
+
+// removeDir removes the directory of a realm, a daemon or a task, with what a
+// task left in its directory serve.
+func removeDir(dir string) error {
+	// Most have no directory serve, and a failure to empty one shows in the
+	// removal.
+	emptyServeDir(dir)
+	return os.RemoveAll(dir)
 }
 
 // emptyAt removes the entries of the directory that fd opens, and closes fd.
@@ -1027,14 +1027,10 @@ func openDirAt(parent int, name string) (int, error) {
 }
 
 // startServing is the Runner's Start for a task of a daemon that serves names:
-// it makes the mount point in the task's own directory, which launch made, and
-// asks for the mount of the daemon's serve directory.
+// it makes the directory serve in the task's own directory, which launch made,
+// and asks for the mount of it.
 func (l *Linker) startServing(ctx context.Context, scope service.RealmPath, in runner.StartInput) error {
-	mount := filepath.Join(l.dir, in.ID, serveName)
-	if err := os.Mkdir(mount, serveMountMode); err != nil && !errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	if err := os.Chmod(mount, serveMountMode); err != nil {
+	if err := makeServeDir(filepath.Join(l.dir, in.ID)); err != nil {
 		return err
 	}
 	in.Serve = true

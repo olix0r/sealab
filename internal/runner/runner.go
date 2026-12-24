@@ -91,7 +91,7 @@ const (
 	// realmMount is where a task sees its realm directory.
 	realmMount = "/run/sealab"
 	// serveMount is where a task with serve sees the serve directory of its
-	// parent's realm directory.
+	// own realm directory.
 	serveMount = realmMount + "/serve"
 
 	// stopGrace is the time that a task has to end after SIGTERM, before
@@ -362,7 +362,7 @@ type StartInput struct {
 	Volumes      []Volume          `json:"volumes,omitempty" jsonschema:"The volumes of the task, each at its path: one that the host offers, by a name that Volumes gives, a volume that a realm on the task's path owns, by the realm's id and the volume's name. With a part, the task has that directory of the volume alone. When a volume is not on the host now, Start answers unavailable, and podman makes no empty one. When absent, the task has no volume."`
 	Network      string            `json:"network,omitempty" jsonschema:"The network of the task: pasta, alone or with options after a colon, or the name of a podman network of the host. The options of pasta are --map-guest-addr,none, --no-map-gw, -4 and -T,PORT, joined by commas, and no other. The traffic does not pass through the caller. The task is starting until the host has a default route. When absent, the task has no network."`
 	Devices      []string          `json:"devices,omitempty" jsonschema:"The devices of the task, each the CDI name of a device of the host, VENDOR/CLASS=NAME, such as nvidia.com/gpu=0. A path is refused. The root file system of a task with a device is not read-only. When absent, the task has no device."`
-	Serve        bool              `json:"serve,omitempty" jsonschema:"When true, the task has the directory serve of its parent's realm directory at /run/sealab/serve, read-write, so that it can bind a unix socket there that its parent's realm can reach. The parent is the last id of the caller's scope, so a call at the root scope with serve answers invalid_argument. The directory serve must exist, and be no link, in the realm directory of the parent and in the task's own, which is the mount point; if either is not a directory, Start answers invalid_argument and starts nothing. StartForeground refuses serve. When absent or false, the task has no such mount."`
+	Serve        bool              `json:"serve,omitempty" jsonschema:"When true, the task has the directory serve of its own realm directory at /run/sealab/serve, read-write, so that it can bind a unix socket there that the host can reach. The directory serve must exist, and be no link, in the realm directory of the task; if it is not a directory, Start answers invalid_argument and starts nothing. StartForeground refuses serve. When absent or false, the task has no such mount."`
 }
 
 // MakeInput is the body of Make. It has the members of a realm and no other:
@@ -492,7 +492,7 @@ func (r *Runner) Services() []service.Service {
 			Endpoints: []service.Endpoint{
 				{
 					Name:        "Start",
-					Description: fmt.Sprintf("Starts a task directly below the caller and returns its id. The task sees its realm directory at /run/sealab, read-only, and with serve, the directory serve of its parent's realm directory at /run/sealab/serve, read-write, and each volume of volumes at its path, and no other host path. The root file system of a task with no device is read-only: it can write only below /tmp, /var/tmp and /dev/shm, each a tmpfs whose bytes count against memory_max, with serve below /run/sealab/serve, and, when its image runs as root, in /run and /dev. A task with a device writes wherever its user may, on the host's disk outside those, and no limit counts it. It holds no capability and gains none. The task is starting from the moment that the call accepts it; the call returns then, and does not wait for the container to run or to end. A task with a network is starting until the host has a default route, and it fails when none comes in the time that the host gives a start. sealab's rules: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d. Errors: invalid_argument for an id, an image, a network, a device, a variable name, a label or a limit that is not allowed, for a processes_max below %[2]d, for a task deeper than %[1]d levels, when the realm directory of the id does not exist or is not a directory, and for serve at the root scope or when the directory serve of the parent's realm directory or of the id's is no directory or a link; invalid_argument for a volume that is not at /vol/NAME or whose source is not one, and for a part that is no path of the form or no directory in its volume, and for more than %[3]d volumes with a part; unavailable when a volume of volumes is not on the host, and when the directory of the host that it is made of is not there or has a link on its path; internal when podman's volumes cannot be listed, and when podman does not answer whether a directory is there; not_found when the caller is not live: its own task is not starting or running, or a task above it is not, or it is a realm with no task that is being removed, and also while a Stop or a Remove of it or of a realm above it is in progress; already_exists when a task or a realm with the id exists anywhere on the host, also a task that has ended and that no one has removed, and when the output of an earlier task with the id is not yet removed. A part that is no directory of its volume when the start opens it fails the task at its start with status 3 and one line in its log that names /vol/NAME.", MaxDepth, MinProcesses, MaxParts),
+					Description: fmt.Sprintf("Starts a task directly below the caller and returns its id. The task sees its realm directory at /run/sealab, read-only, and with serve, the directory serve of its own realm directory at /run/sealab/serve, read-write, and each volume of volumes at its path, and no other host path. The root file system of a task with no device is read-only: it can write only below /tmp, /var/tmp and /dev/shm, each a tmpfs whose bytes count against memory_max, with serve below /run/sealab/serve, and, when its image runs as root, in /run and /dev. A task with a device writes wherever its user may, on the host's disk outside those, and no limit counts it. It holds no capability and gains none. The task is starting from the moment that the call accepts it; the call returns then, and does not wait for the container to run or to end. A task with a network is starting until the host has a default route, and it fails when none comes in the time that the host gives a start. sealab's rules: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d. Errors: invalid_argument for an id, an image, a network, a device, a variable name, a label or a limit that is not allowed, for a processes_max below %[2]d, for a task deeper than %[1]d levels, when the realm directory of the id does not exist or is not a directory, and for serve when the directory serve of the realm directory of the id is no directory or a link; invalid_argument for a volume that is not at /vol/NAME or whose source is not one, and for a part that is no path of the form or no directory in its volume, and for more than %[3]d volumes with a part; unavailable when a volume of volumes is not on the host, and when the directory of the host that it is made of is not there or has a link on its path; internal when podman's volumes cannot be listed, and when podman does not answer whether a directory is there; not_found when the caller is not live: its own task is not starting or running, or a task above it is not, or it is a realm with no task that is being removed, and also while a Stop or a Remove of it or of a realm above it is in progress; already_exists when a task or a realm with the id exists anywhere on the host, also a task that has ended and that no one has removed, and when the output of an earlier task with the id is not yet removed. A part that is no directory of its volume when the start opens it fails the task at its start with status 3 and one line in its log that names /vol/NAME.", MaxDepth, MinProcesses, MaxParts),
 					Examples: []service.Example{{
 						Input:  `{"id":"p07dq4ze","image":"localhost/client:dev","args":["sh","-c","sleep 300"],"env":{"MODE":"demo"},"label":"sleep-c"}`,
 						Output: `{"id":"p07dq4ze"}`,
@@ -1074,11 +1074,7 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 	if scope.IsRoot() {
 		in.MemoryMax = MemoryLimit(in.MemoryMax)
 	}
-	parent := scope.Last()
-	if in.Serve && parent == "" {
-		return startOutput{}, nil, nil, service.Errorf(service.InvalidArgument, "serve needs a parent realm, and the caller is the root")
-	}
-	argv, err := r.podmanArgs(in, parent)
+	argv, err := r.podmanArgs(in)
 	if err != nil {
 		return startOutput{}, nil, nil, err
 	}
@@ -1110,10 +1106,8 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 		return startOutput{}, nil, nil, service.Errorf(service.InvalidArgument, "the realm directory of %s does not exist or is not a directory", in.ID)
 	}
 	if in.Serve {
-		for _, id := range []string{parent, in.ID} {
-			if err := r.checkServeDir(id); err != nil {
-				return startOutput{}, nil, nil, err
-			}
+		if err := r.checkServeDir(in.ID); err != nil {
+			return startOutput{}, nil, nil, err
 		}
 	}
 	// No unit has the id. The task's unit appends to its new file.
@@ -1746,8 +1740,7 @@ func ValidRealms(dir string) bool {
 	return filepath.IsAbs(dir) && filepath.Clean(dir) == dir && !strings.ContainsAny(dir, ":,")
 }
 
-// podmanArgs builds the argument list for one task. The parent is the id of
-// the realm above it, which serve needs.
+// podmanArgs builds the argument list for one task.
 //
 // A task with no network has --network=none. Network adds no mount and takes
 // away no other argument. A task with a device has a writable root, and each
@@ -1760,7 +1753,7 @@ func ValidRealms(dir string) bool {
 // is the Runner's own path, which the command sealab runner checks with
 // ValidRealms, and an id, which checkStart has checked: neither has a colon or
 // a comma.
-func (r *Runner) podmanArgs(in StartInput, parent string) ([]string, error) {
+func (r *Runner) podmanArgs(in StartInput) ([]string, error) {
 	invalid := func(format string, args ...any) ([]string, error) {
 		return nil, service.Errorf(service.InvalidArgument, format, args...)
 	}
@@ -1867,14 +1860,14 @@ func (r *Runner) podmanArgs(in StartInput, parent string) ([]string, error) {
 	}
 	argv = append(argv, "--volume="+r.realmDir(in.ID)+":"+realmMount+":ro")
 	if in.Serve {
-		argv = append(argv, "--volume="+filepath.Join(r.realmDir(parent), serveDir)+":"+serveMount+":rw")
+		argv = append(argv, "--volume="+filepath.Join(r.realmDir(in.ID), serveDir)+":"+serveMount+":rw")
 	}
 	argv = append(argv, "--", in.Image)
 	return append(argv, in.Args...), nil
 }
 
-// serveDir is the name of the directory that a daemon's task binds sockets in,
-// inside a realm directory.
+// serveDir is the name of the directory that a task with serve binds sockets
+// in, inside its realm directory.
 const serveDir = "serve"
 
 // checkServeDir answers invalid_argument unless serve is a directory, and no

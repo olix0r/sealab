@@ -20,10 +20,14 @@ func servedHost(t *testing.T) (h *testHost, kid string) {
 	t.Helper()
 	h = newTestHost(t)
 	h.must(t, "realm", "new", "team", "--image", "runs")
-	out := h.must(t, "daemon", "new", "inbox", "--realm", "team", "--serve", "inbox", "runs", "--", "python3", "-m", "app.inbox")
-	id := regexp.MustCompile(`id      ([a-z0-9]{8})`).FindStringSubmatch(out)[1]
+	h.must(t, "daemon", "new", "inbox", "--realm", "team", "--serve", "inbox", "runs", "--", "python3", "-m", "app.inbox")
 	h.eventually(t, `state   running`, "daemon", "show", "inbox", "--realm", "team")
-	path := filepath.Join(h.realms, id, "serve", "inbox.sock")
+	show := h.must(t, "daemon", "show", "inbox", "--realm", "team", "--json")
+	task := regexp.MustCompile(`"task":"([a-z0-9]{8})"`).FindStringSubmatch(show)
+	if task == nil {
+		t.Fatalf("daemon show gives no task:\n%s", show)
+	}
+	path := filepath.Join(h.realms, task[1], "serve", "inbox.sock")
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)

@@ -391,15 +391,15 @@ The guide to work in a realm: sealab skill
 
 	daemonNewHelp = `Make a daemon: a standing order to run a task.
 
-Without --cron, the daemon starts a task of IMAGE at once, and starts the next
-when that task has ended, however it ended. Each start is a task as any other,
-with its own id and output, and "sealab task show" names its daemon. The wait
-before a start is 1 second, doubles after each run to 60 seconds, and is 1
-second again after a run of 60 seconds or more. The daemon lasts: a restart of
-sealab keeps the task that runs, and a reboot is followed by one start. It holds
-what its realm holds. IMAGE is a word of the realm's images, and ARG... is what
-the image runs. It does not watch a task that hangs, and it sends no message
-when a task fails. To change a daemon, remove it and make it again.
+Without --cron, the daemon starts a task of IMAGE at once, and the next when
+that one ends, however it ends. Each start is a task as any other, with its own
+id and output, and "sealab task show" names its daemon. The wait before a start
+is 1 second, doubles after each run to 60 seconds, and is 1 second again after a
+run of 60 seconds or more. The daemon lasts: a restart of sealab keeps the task
+that runs, unless the daemon's own directory holds a directory serve, and a
+reboot is followed by one start. It holds what its realm holds. IMAGE is a word
+of the realm's images, and ARG... is what the image runs. It watches for no hang
+and sends no message on failure. To change a daemon, remove and remake it.
 
 With --cron EXPR, the daemon starts no task at once: it starts one at each
 minute that EXPR matches, in UTC, with no wait. EXPR has five fields: minute,

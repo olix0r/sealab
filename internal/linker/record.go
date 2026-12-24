@@ -552,7 +552,7 @@ func (l *Linker) restore() error {
 			if k := recs[id]; k.IsRealm && !k.Closing {
 				heldRealms = append(heldRealms, k)
 			}
-			os.RemoveAll(filepath.Join(l.dir, id))
+			removeDir(filepath.Join(l.dir, id))
 			for _, k := range children[id] {
 				if !decided[k.ID] {
 					walk(k.ID)
@@ -571,7 +571,7 @@ func (l *Linker) restore() error {
 		}
 		decided[r.ID] = true
 		if r.Closing {
-			if err := os.RemoveAll(filepath.Join(l.dir, r.ID)); err != nil {
+			if err := removeDir(filepath.Join(l.dir, r.ID)); err != nil {
 				l.log.Error("a realm directory did not close", slog.String("realm", r.ID), slog.Any("error", err))
 			}
 			l.log.Info("removal resumed", slog.String("realm", r.ID), labelAttr(r.Label))
@@ -1047,7 +1047,7 @@ func (l *Linker) restoreTask(r record, parent *child, run runner.Task) (*child, 
 		c.ended, c.endedAt = true, c.rec.EndedAt
 		// A task that ended has no directory: a Linker that stopped
 		// between the record and the removal of the directory leaves it.
-		err = os.RemoveAll(c.dir)
+		err = removeDir(c.dir)
 		l.realms[r.ID] = c
 		if !runner.Ended(run.State) {
 			// The end is recorded, and the Runner still runs the task:
@@ -1109,7 +1109,7 @@ func (l *Linker) restoreLabelLocked(c *child, label *string) string {
 // removeRealmDir removes the directory of id, which has nothing in memory, and
 // logs its removal.
 func (l *Linker) removeRealmDir(id string, label *string, reason string, attrs ...any) {
-	if err := os.RemoveAll(filepath.Join(l.dir, id)); err != nil {
+	if err := removeDir(filepath.Join(l.dir, id)); err != nil {
 		l.log.Error("a realm directory did not close", slog.String("realm", id), slog.Any("error", err))
 		return
 	}
@@ -1158,7 +1158,7 @@ func (l *Linker) sweep(runs map[string]runner.Task, known map[string]bool) {
 					// A task that a direct call to the Runner started
 					// has a realm directory, which the Runner needs,
 					// and nothing else removes it.
-					if err := os.RemoveAll(filepath.Join(l.dir, run.ID)); err != nil {
+					if err := removeDir(filepath.Join(l.dir, run.ID)); err != nil {
 						l.log.Error("a realm directory cannot be removed", slog.String("realm", run.ID), slog.Any("error", err))
 					}
 					l.log.Info("removed what no record names", slog.String("realm", run.ID), labelAttr(run.Label), slog.String("state", run.State))

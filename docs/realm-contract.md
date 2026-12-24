@@ -49,21 +49,19 @@ The format of a body, the format of an answer and a service's errors are that se
 ## The socket
 
 - Each task that runs has one unix socket, and no other task can see it. A realm has no socket, because no process is in it; a task that ended has none either.
-- Each realm and each task has its own directory on the host. A task's directory holds its socket and, when it is there, the directory `serve`, and nothing else. A realm's directory holds at most the directory `serve`, and reserves its id.
+- Each realm and each task has its own directory on the host. A task's directory holds its socket and, when it is there, the directory `serve`, and nothing else. A realm's directory and a daemon's hold nothing, and each reserves its id.
 - A task's container mounts its directory, read-only, at `/run/sealab`. The socket is then at `/run/sealab/sealab.sock`.
-  A task that its caller starts with `serve` also has the directory `serve` of its parent's realm directory, read-write, at `/run/sealab/serve`.
-  The parent is the last id of the caller's scope, so a call at the root scope cannot ask for `serve`.
-  The directory `serve` must be a directory, and no link, in the parent's realm directory and in the task's own, which holds the mount point; the Runner refuses a start otherwise.
-- A daemon that serves names has the directory `serve` in its own directory, with mode 0777, so that a task of any user binds there.
-  The Linker makes it at `NewDaemon` and at each restore of the daemon, and it goes with the daemon.
-  The Linker makes `serve`, with mode 0755, in the directory of each task that the daemon starts, as the mount point, before it asks the Runner for the task, and it asks with `serve`.
-  So the task has the directory of its daemon at `/run/sealab/serve`, and no other task has it.
+  A task that its caller starts with `serve` also has the directory `serve` of its own directory, read-write, at `/run/sealab/serve`, and no other task has it.
+  The directory `serve` must be a directory, and no link, in the task's own directory; the Runner refuses a start otherwise.
+- The Linker makes `serve`, with mode 0777, so that a task of any user binds there, in the directory of each task of a daemon that serves names, before it asks the Runner for the task, and it asks with `serve`.
   The task binds `/run/sealab/serve/NAME.sock`, with mode 0666, for each name that its daemon serves.
-- The Linker removes everything inside the directory `serve` of a daemon before each start of the daemon's task, after each end of it, and at a restore when no task of the daemon runs, so that nothing stays from one run to the next.
-  A task that outlives a restart of the Linker keeps its socket, and its end empties the directory.
-  A restore that cannot make or empty the directory does not stop the Linker: the next start of the daemon's task tries again, and when it cannot empty the directory, the start fails as any failed start of a daemon does, and the daemon tries again after its wait.
-  A daemon that serves no name has no such directory, and its tasks start with no `serve`.
-- A task's container mounts no directory of the Linker's sockets or of a service's sockets, other than its own directory and, with `serve`, the directory `serve` of its parent's realm directory: not the parent of the directories, not another directory of a realm or a task, and not a service's socket directory.
+  A daemon that serves no name starts its tasks with no `serve`.
+- The directory of a task goes when the task ends, when a stop of it is accepted, or when it is removed, with everything that the task left in `serve`, so that nothing stays from one run of a daemon to the next.
+  A task that outlives a restart of the Linker keeps its directory and its socket.
+- A daemon's own directory holds a directory `serve` when a Linker mounted that one directory in each task of the daemon.
+  At a restore, the Linker stops each task of such a daemon, and then removes the directory.
+  No task of the daemon starts until the stop has landed, and the next one has a directory of its own.
+- A task's container mounts no directory of the Linker's sockets or of a service's sockets, other than its own directory and, with `serve`, the directory `serve` in it: not the parent of the directories, not another directory of a realm or a task, and not a service's socket directory.
   A read-only mount does not stop a connection, so every socket that a task can see is authority that it holds.
 - A task's container has a read-only root file system, unless the task has a device ("A realm's devices"). The task can write below `/tmp`, `/var/tmp` and `/dev/shm`, each a tmpfs, in each volume of its realm that is not read-only ("A realm's volumes"), and, when it started with `serve`, in `/run/sealab/serve`.
   `/run` and `/dev` are tmpfs that belong to the container's root: a task whose image runs as root writes there too, and a task of another user does not. `/run/sealab` is read-only for both, but for `/run/sealab/serve` of a task that started with `serve`.
@@ -896,7 +894,7 @@ Such a name is a service name of the realm, which a call reaches by the socket o
 - If a restart or a reboot cuts a `New` short before the Linker records that the realm is made, the `New` makes no realm: the next start removes what it made.
   If it cuts the `New` short after that record and before the answer, the realm stays, and `List` shows it by its name.
 - A daemon persists with its realm, with its stop in force or not.
-  After a restart of the Linker, a daemon whose task still runs keeps that task and starts no other.
+  After a restart of the Linker, a daemon whose task still runs keeps that task and starts no other, unless the daemon's own directory holds a directory `serve` ("The socket").
   After a reboot, or when its task ended while the Linker was away, the daemon starts the next task once, with no wait.
   A daemon with `cron` does so only when it missed a time.
 - A task does not persist. A task that the host no longer holds, as after a reboot, ends and stays as an ended task stays ("A task's end"): `Show`, `Wait` and `List` give it `stopped`, with the reason `lost` and no exit status, and `Output` gives an empty answer. Nothing starts it again. A task that ended before the reboot is `lost` too: its state, its status and what it printed were the host's.
@@ -1202,8 +1200,10 @@ When `NAME` is an inward name of that realm, the Linker goes on from there in th
 A step that finds no realm, no daemon and no inward name answers `unavailable`.
 Each step is taken at the call, so a change below is followed by the next call.
 An inward name of the root is resolved the same way, for the host and for each realm that holds it.
-It then connects to the socket `NAME.sock` in the daemon's directory `serve`, and the Linker opens each part of the path without following a link, and checks that the file is a socket of mode 0666 exactly.
-No daemon, a daemon that is stopped, no file, a file that is not a socket of mode 0666, a link and a failed connect each give `unavailable` at once.
+It then connects to the socket `NAME.sock` in the directory `serve` of the daemon's live task.
+That task is, of the tasks that the daemon runs itself and that the Runner may hold as running, the one that the Linker accepted last.
+The Linker opens each part of the path without following a link, and checks that the file is a socket of mode 0666 exactly.
+No daemon, a daemon that is stopped or has no live task, no file, a file that is not a socket of mode 0666, a link and a failed connect each give `unavailable` at once.
 
 The call carries the served name in its path in place of the name that the realm holds.
 Its `Sealab-Realm` is the caller's path from the lowest realm that holds both the caller and the daemon: the ids below that realm, down to the calling task.

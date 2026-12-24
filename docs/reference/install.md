@@ -445,7 +445,7 @@ An update is `nix flake update sealab` and a switch.
 
 - A switch that changed the image of the two units, or the text of a unit file, starts the Linker and the Runner again after the new image is loaded, as in "Update an install". A switch that changed neither starts neither again.
 - A step back to an older generation is such a switch: it gives the two units the image of that generation. It removes no realm that a newer description made.
-- The switch stops and starts no daemon, so the task of a daemon that runs keeps the image that it started with.
+- The switch stops and starts no daemon, so the task of a daemon that runs keeps the image that it started with, unless the Linker replaces the task at its restart ("Update an install").
 - A new image takes the name of the old one, and the old one stays in podman with no name until `podman image prune` removes it.
 - If the flake sets `inputs.sealab.inputs.nixpkgs.follows`, that nixpkgs must hold the version of Go that `go.mod` names.
 - The module removes no image. Nobody has tried a removal of the module: stop `sealab-apply`, the Linker and the Runner first, as in "Stop and uninstall", and then remove the module and switch, because the unit files are the module's. On NixOS the two links in `~/.config/containers/systemd` of the account stay, also after another name in `services.sealab.user`: remove them by hand.
@@ -463,7 +463,8 @@ systemctl --user restart sealab-runner sealab-linker
 
 For each service of the host, print its unit again with `sealab host unit` into its file, as at its install, run `systemctl --user daemon-reload` again, and restart the service.
 
-- A restart of the Linker ends no realm and no task, but for a task of `task run` without `--detach`, which ends with its call (`docs/reference/host.md`, "The records of the Linker").
+- A restart of the Linker ends no realm and no task, but for a task of `task run` without `--detach`, which ends with its call (`docs/reference/host.md`, "The records of the Linker"), and the task of a daemon whose own directory holds a directory `serve`.
+  The Linker stops such a task, and the daemon starts the next one with a directory of its own (`docs/realm-contract.md`, "The socket").
 - A restart of the Runner stops no task, but for a task of `task run` without `--detach`, which ends with its call, and it cuts each follow of an output (`docs/reference/host.md`, "A follow").
 - A task that runs keeps the image that it started with, and a task that starts later runs the new image under the same word.
 - A daemon's task that runs is such a task: `sealab daemon stop NAME --realm REALM` and then `sealab daemon start NAME --realm REALM` start it on the new image.

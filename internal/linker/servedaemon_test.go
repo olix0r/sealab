@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -34,7 +36,51 @@ func jsonOf(v any) string {
 	return string(data)
 }
 
-func daemonServeDir(f *serveFixture, id string) string { return filepath.Join(f.dir, id, "serve") }
+// bindAt binds NAME.sock in dir as a task does, with mode 0666, and answers
+// each call with answer.
+func bindAt(t *testing.T, dir, name, answer string) {
+	t.Helper()
+	p := filepath.Join(dir, name+".sock")
+	ln, err := net.Listen("unix", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The socket stays when the server closes, as that of a task does.
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	if err := os.Chmod(p, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, answer) })}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+}
+
+// serveOf is the directory serve of the task.
+func (d *daemonTest) serveOf(task string) string { return filepath.Join(d.dir, task, "serve") }
+
+// callInbox calls inbox from a new task of the realm a.
+func (d *daemonTest) callInbox() func() answer {
+	d.t.Helper()
+	c := socketCaller(socketOf(d.dir, spawnIn(d.t, d.root, `{"realm":"a","image":"img"}`)))
+	return func() answer {
+		d.t.Helper()
+		return mustCall(d.t, c, "POST", "/inbox/Call", `{}`)
+	}
+}
+
+func wantAnswer(t *testing.T, a answer, body string) {
+	t.Helper()
+	if a.status != http.StatusOK || string(a.body) != body {
+		t.Fatalf("the call answers %d %s, want %s", a.status, a.body, body)
+	}
+}
+
+func wantNoDirectory(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s is there: %v", path, err)
+	}
+}
 
 // Each refusal of NewDaemon that serve causes, with its code.
 func TestNewDaemonRefusesAServeThatBreaksARule(t *testing.T) {
@@ -89,9 +135,9 @@ func TestNewDaemonCountsItsNamesTowardTheBound(t *testing.T) {
 	}
 }
 
-// A daemon that serves holds the directory serve, with its mode, and its task
-// has the mount point and asks the Runner for the mount.
-func TestADaemonThatServesHasTheDirectoryAndItsTaskTheMount(t *testing.T) {
+// A task of a daemon that serves has the directory serve of its own, with its
+// mode, before the Linker asks the Runner for it. The daemon has none.
+func TestATaskOfADaemonThatServesHasItsOwnDirectoryAndTheMount(t *testing.T) {
 	f := newServeFixture(t)
 	var mount os.FileInfo
 	var mountErr error
@@ -105,10 +151,7 @@ func TestADaemonThatServesHasTheDirectoryAndItsTaskTheMount(t *testing.T) {
 	f.fr.mu.Unlock()
 	root := rootCaller(f.l)
 	id := callOK(t, root, taskSvc+"/NewDaemon", serveBody("srv2", "inbox", "admin"))["id"].(string)
-	info, err := os.Lstat(daemonServeDir(f, id))
-	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o777 {
-		t.Fatalf("the directory serve of the daemon is %v, %v; want a directory of mode 0777", info, err)
-	}
+	wantNoDirectory(t, filepath.Join(f.dir, id, "serve"))
 	shown := callOK(t, root, taskSvc+"/ShowDaemon", `{"daemon":"srv2","realm":"a"}`)
 	if got := fmt.Sprint(shown["serve"]); got != "[inbox admin]" {
 		t.Errorf("Show of the daemon gives serve %s", got)
@@ -126,8 +169,8 @@ func TestADaemonThatServesHasTheDirectoryAndItsTaskTheMount(t *testing.T) {
 	})
 	f.fr.mu.Lock()
 	defer f.fr.mu.Unlock()
-	if mountErr != nil || !mount.IsDir() || mount.Mode().Perm() != 0o755 {
-		t.Errorf("at the start of the task its mount point is %v, %v; want a directory of mode 0755", mount, mountErr)
+	if mountErr != nil || !mount.IsDir() || mount.Mode().Perm() != 0o777 {
+		t.Errorf("at the start of the task its directory serve is %v, %v; want a directory of mode 0777", mount, mountErr)
 	}
 	if i := slices.IndexFunc(f.fr.starts, func(s runner.StartInput) bool { return s.Serve }); i < 0 || len(f.fr.starts) != 2 {
 		t.Errorf("the tasks started as %+v, want the task of the daemon that serves with serve, and the other without", f.fr.starts)
@@ -188,107 +231,236 @@ func entriesOf(t *testing.T, dir string) []string {
 	return out
 }
 
-// The directory is empty before each start and after each end, and a link in it
-// is removed and not followed.
-func TestTheDirectoryServeIsEmptiedBeforeAStartAndAfterAnEnd(t *testing.T) {
+// A call reaches the socket in the directory of the daemon's live task. Each
+// task starts with an empty directory, and a task that ended has none.
+func TestACallReachesTheSocketOfTheLiveTaskOfTheDaemon(t *testing.T) {
 	d := newDaemonTest(t)
-	var seen [][]string
+	id := d.make("srv", `,"serve":["inbox"]`)
+	first := d.starts(1)[0]
+	call := d.callInbox()
+	bindAt(t, d.serveOf(first), "inbox", "first")
+	wantAnswer(t, call(), "first")
+	d.end(first, runner.StateExited, nil)
+	d.clk.waitWaits(t, 1)
+	wantNoDirectory(t, filepath.Join(d.dir, first))
+	d.clk.advance(time.Second)
+	second := d.starts(3)[2]
+	if got := entriesOf(t, d.serveOf(second)); len(got) != 0 {
+		t.Fatalf("the directory of the second task holds %v", got)
+	}
+	bindAt(t, d.serveOf(second), "inbox", "second")
+	wantAnswer(t, call(), "second")
+	wantNoDirectory(t, filepath.Join(d.dir, id, "serve"))
+}
+
+// Between two runs, and while the Runner starts the next task, a call answers
+// that the server cannot be reached. For a stopped daemon it answers that no
+// task serves the name.
+func TestACallWithNoSocketToReachAnswersUnavailable(t *testing.T) {
+	d := newDaemonTest(t)
+	d.make("srv", `,"serve":["inbox"]`)
+	first := d.starts(1)[0]
+	call := d.callInbox()
+	unreached := func(when, message string) {
+		t.Helper()
+		a := call()
+		wantCodeOf(t, a, http.StatusServiceUnavailable, "unavailable")
+		wantMessage(t, a, message)
+	}
+	// A process that the task left behind still listens.
+	bindAt(t, d.serveOf(first), "inbox", "first")
+	d.end(first, runner.StateExited, nil)
+	d.clk.waitWaits(t, 1)
+	unreached("between two runs", "the service cannot be reached")
+	entered, release := make(chan string, 1), make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	// A test that fails holds no start: the Linker's Close waits for it.
+	t.Cleanup(free)
 	d.fr.mu.Lock()
 	d.fr.onStart = func(in runner.StartInput) error {
-		// The serve directories of the daemon and of the task that starts.
-		dirs, _ := filepath.Glob(filepath.Join(d.dir, "*", "serve"))
-		var names []string
-		for _, dir := range dirs {
-			es, _ := os.ReadDir(dir)
-			for _, e := range es {
-				names = append(names, e.Name())
-			}
-		}
-		seen = append(seen, names)
+		entered <- in.ID
+		<-release
 		return nil
 	}
 	d.fr.mu.Unlock()
-	id := d.make("srv", `,"serve":["inbox"]`)
-	dir := filepath.Join(d.dir, id, "serve")
-	ids := d.starts(1)
-	fillServe(t, dir)
-	d.end(ids[0], runner.StateExited, nil)
-	d.clk.waitWaits(t, 1)
-	if got := entriesOf(t, dir); len(got) != 0 {
-		t.Fatalf("after the end of the task the directory holds %v", got)
-	}
-	fillServe(t, dir)
 	d.clk.advance(time.Second)
-	d.starts(2)
+	second := <-entered
+	unreached("during the start", "the service cannot be reached")
+	bindAt(t, d.serveOf(second), "inbox", "second")
+	wantAnswer(t, call(), "second")
+	free()
+	d.starts(3)
 	d.fr.mu.Lock()
-	defer d.fr.mu.Unlock()
-	if len(seen) != 2 || len(seen[0]) != 0 || len(seen[1]) != 0 {
-		t.Fatalf("the directory held %v at the starts of the tasks, want nothing", seen)
+	d.fr.onStart = nil
+	d.fr.mu.Unlock()
+	d.call("StopDaemon", "srv")
+	unreached("after the stop", goneServer)
+}
+
+// The Linker removes a task's directory when it accepts the stop, before the
+// Runner ends the task. A call in between answers that the server cannot be
+// reached, and after the stop the next task answers.
+func TestACallWhileTheTaskOfTheDaemonStopsAnswersUnavailable(t *testing.T) {
+	d := newDaemonTest(t)
+	d.make("srv", `,"serve":["inbox"]`)
+	first := d.starts(1)[0]
+	call := d.callInbox()
+	bindAt(t, d.serveOf(first), "inbox", "first")
+	wantAnswer(t, call(), "first")
+	entered, release := make(chan struct{}), make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	// A test that fails holds no stop: the Linker's Close waits for it.
+	t.Cleanup(free)
+	d.fr.mu.Lock()
+	d.fr.beforeStop = func(id string) {
+		if id == first {
+			close(entered)
+			<-release
+		}
 	}
-	if _, err := os.Lstat("/bin"); err != nil {
-		t.Fatal("the link was followed")
+	d.fr.mu.Unlock()
+	stopped := make(chan error, 1)
+	go func() {
+		a, err := d.root("POST", taskSvc+"/Stop", `{"task":"`+first+`"}`)
+		if err == nil && a.status != http.StatusOK {
+			err = fmt.Errorf("Stop answers %d %s", a.status, a.body)
+		}
+		stopped <- err
+	}()
+	<-entered
+	a := call()
+	wantCodeOf(t, a, http.StatusServiceUnavailable, "unavailable")
+	wantMessage(t, a, "the service cannot be reached")
+	free()
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		d.clk.advance(time.Second)
+		return len(d.fr.started()) == 3
+	})
+	second := d.starts(3)[2]
+	bindAt(t, d.serveOf(second), "inbox", "second")
+	wantAnswer(t, call(), "second")
+}
+
+// The end of a task removes its directory, whatever the task left in serve.
+func TestTheDirectoryOfATaskGoesWhateverItsServeHolds(t *testing.T) {
+	for _, what := range []string{"files", "a closed serve"} {
+		t.Run(what, func(t *testing.T) {
+			if what == "a closed serve" && os.Geteuid() == 0 {
+				t.Skip("root removes what a plain user cannot")
+			}
+			d := newDaemonTest(t)
+			d.make("srv", `,"serve":["inbox"]`)
+			id := d.starts(1)[0]
+			fillServe(t, d.serveOf(id))
+			if what == "a closed serve" {
+				if err := os.Chmod(d.serveOf(id), 0); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { os.Chmod(d.serveOf(id), 0o700) })
+			}
+			d.end(id, runner.StateExited, nil)
+			d.clk.waitWaits(t, 1)
+			wantNoDirectory(t, filepath.Join(d.dir, id))
+		})
 	}
 }
 
-// A directory that cannot be emptied fails the start, as any failed start of a
-// daemon fails, and the daemon tries again later.
-func TestAStartFailsWhenTheDirectoryCannotBeEmptied(t *testing.T) {
+// A restore removes the directory of a task that ended while no Linker ran,
+// also when the task closed its serve.
+func TestARestoreRemovesTheDirectoryOfATaskThatClosedItsServe(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes what a plain user cannot")
+	}
+	d := newDaemonTest(t)
+	d.make("srv", `,"serve":["inbox"]`)
+	id := d.starts(1)[0]
+	fillServe(t, d.serveOf(id))
+	if err := os.Chmod(d.serveOf(id), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(d.serveOf(id), 0o700) })
+	if err := d.l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	endRun(d.fr, id, runner.StateExited, nil)
+	d.restart()
+	wantNoDirectory(t, filepath.Join(d.dir, id))
+}
+
+// isStopOf matches the Runner's Stop of the task id in the call log.
+func isStopOf(id string) func(string) bool {
+	return func(call string) bool { return strings.HasPrefix(call, "Stop ") && strings.HasSuffix(call, " "+id) }
+}
+
+// oldForm leaves what a Linker that gave each daemon one directory serve leaves:
+// that directory, with a socket and a directory that the task made.
+func oldForm(t *testing.T, d *daemonTest, daemon string) string {
+	t.Helper()
+	shared := filepath.Join(d.dir, daemon, "serve")
+	if err := os.MkdirAll(shared, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	fillServe(t, shared)
+	if err := os.Remove(filepath.Join(shared, "inbox.sock")); err != nil {
+		t.Fatal(err)
+	}
+	bindAt(t, shared, "inbox", "old")
+	return shared
+}
+
+// A task of a daemon that runs at a restore with the daemon's directory serve
+// has its socket there. The Linker stops it, removes the directory, and starts
+// a task with a directory of its own. No task starts while a Stop fails.
+func TestARestoreOfTheOldFormReplacesTheTaskThatRuns(t *testing.T) {
 	d := newDaemonTest(t)
 	id := d.make("srv", `,"serve":["inbox"]`)
-	dir := filepath.Join(d.dir, id, "serve")
-	ids := d.starts(1)
-	d.end(ids[0], runner.StateExited, nil)
-	d.clk.waitWaits(t, 1)
-	// A file in place of the directory cannot be emptied, as any user.
-	if err := os.Remove(dir); err != nil {
+	first := d.starts(1)[0]
+	if err := d.l.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(dir, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	d.clk.advance(time.Second)
-	d.clk.waitWaits(t, 1)
-	if got := d.show("srv"); got["last_state"] != runner.StateFailed || got["state"] != daemonWaiting {
-		t.Fatalf("after the start that cannot empty the directory the daemon is %v", got)
-	}
+	shared := oldForm(t, d, id)
+	d.fr.mu.Lock()
+	d.fr.stopErr = service.Errorf(service.Unavailable, "the Runner is away")
+	d.fr.mu.Unlock()
+	d.restart()
+	waitFor(t, func() bool { return slices.ContainsFunc(d.fr.callLog(), isStopOf(first)) })
 	if n := len(d.fr.started()); n != 1 {
-		t.Fatalf("the Runner had %d starts, want only the first", n)
+		t.Fatalf("the Runner had %d starts while the old task runs", n)
 	}
-	os.Remove(dir)
-	if err := os.Mkdir(dir, 0o777); err != nil {
-		t.Fatal(err)
-	}
-	d.clk.advance(2 * time.Second)
-	d.starts(2)
+	d.fr.mu.Lock()
+	d.fr.stopErr = nil
+	d.fr.mu.Unlock()
+	// The next start waits as after any run, when the stop lands late.
+	waitFor(t, func() bool {
+		d.clk.advance(time.Second)
+		return len(d.fr.started()) == 2
+	})
+	second := d.starts(2)[1]
+	wantNoDirectory(t, shared)
+	call := d.callInbox()
+	bindAt(t, d.serveOf(second), "inbox", "new")
+	wantAnswer(t, call(), "new")
 }
 
-// A restore makes the directory again, and the loop empties it when no task of
-// the daemon runs.
-func TestARestoreMakesTheDirectoryServeAgainAndEmptiesItWhenNoTaskRuns(t *testing.T) {
-	f := newServeFixture(t)
-	root := rootCaller(f.l)
-	id := callOK(t, root, taskSvc+"/NewDaemon", serveBody("srv2", "inbox"))["id"].(string)
-	if err := f.l.Close(); err != nil {
+// The daemon's directory serve goes at a restore also when no task of the
+// daemon runs.
+func TestARestoreOfTheOldFormRemovesTheDirectoryOfADaemonWithNoTask(t *testing.T) {
+	d := newDaemonTest(t)
+	id := d.make("srv", `,"serve":["inbox"]`)
+	d.starts(1)
+	d.call("StopDaemon", "srv")
+	if err := d.l.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range f.fr.started() {
-		endRun(f.fr, s.ID, runner.StateExited, nil)
-	}
-	fillServe(t, daemonServeDir(f, id))
-	f.l = relink(t, f.fr, f.l, f.config)
-	waitFor(t, func() bool { return len(entriesOf(t, daemonServeDir(f, id))) == 0 })
-	// A reboot loses the directories of the realms.
-	if err := f.l.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(daemonServeDir(f, id)); err != nil {
-		t.Fatal(err)
-	}
-	f.l = relink(t, f.fr, f.l, f.config)
-	info, err := os.Lstat(daemonServeDir(f, id))
-	if err != nil || info.Mode().Perm() != 0o777 {
-		t.Errorf("after a restore with no directory it is %v, %v; want mode 0777", info, err)
-	}
+	shared := oldForm(t, d, id)
+	d.restart()
+	waitFor(t, func() bool {
+		_, err := os.Lstat(shared)
+		return errors.Is(err, os.ErrNotExist)
+	})
 }
 
 // serveBelow makes a daemon in a that serves inbox and other, and a realm a/c
@@ -416,53 +588,18 @@ func TestAnExactBindDropsAnEmptyTargetOnlyWhenNothingServesOrHoldsIt(t *testing.
 	}
 }
 
-// A task that outlives the Linker keeps its socket through a restore, and its
-// end empties the directory.
+// A task that outlives the Linker keeps its socket through a restore, and calls
+// reach it.
 func TestARestoreKeepsTheSocketOfATaskThatStillRuns(t *testing.T) {
 	d := newDaemonTest(t)
-	id := d.make("srv", `,"serve":["inbox"]`)
-	ids := d.starts(1)
-	sock := filepath.Join(d.dir, id, "serve", "inbox.sock")
-	if err := os.WriteFile(sock, nil, 0o666); err != nil {
-		t.Fatal(err)
-	}
+	d.make("srv", `,"serve":["inbox"]`)
+	id := d.starts(1)[0]
+	bindAt(t, d.serveOf(id), "inbox", "kept")
 	d.restart()
 	d.settle("srv")
-	if _, err := os.Lstat(sock); err != nil {
-		t.Fatalf("the socket of the task that runs: %v", err)
-	}
-	d.end(ids[0], runner.StateExited, nil)
-	d.settle("srv")
-	if got := entriesOf(t, filepath.Join(d.dir, id, "serve")); len(got) != 0 {
-		t.Errorf("after the end the directory holds %v", got)
-	}
-}
-
-// A directory that the Linker cannot empty at a restore fails no restore.
-func TestARestoreWithADirectoryThatCannotBeEmptiedStartsTheLinker(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root removes what a plain user cannot")
-	}
-	d := newDaemonTest(t)
-	id := d.make("srv", `,"serve":["inbox"]`)
-	ids := d.starts(1)
-	d.end(ids[0], runner.StateExited, nil)
-	d.clk.waitWaits(t, 1)
-	d.l.Close()
-	locked := filepath.Join(d.dir, id, "serve", "locked")
-	if err := os.Mkdir(locked, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(locked, "f"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(locked, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(locked, 0o700) })
-	d.restart()
-	if got := d.show("srv"); got["id"] != id {
-		t.Fatalf("the daemon after the restore is %v", got)
+	wantAnswer(t, d.callInbox()(), "kept")
+	if n := len(d.fr.started()); n != 2 {
+		t.Errorf("the Runner had %d starts, want the task of the daemon and the caller", n)
 	}
 }
 
@@ -619,70 +756,6 @@ func TestRemoveDaemonThatFailsChangesNoRecordOfTheRealm(t *testing.T) {
 	}
 }
 
-// The directory serve is emptied after a task of the daemon ends, a Remove of
-// the task takes the end, and a StopDaemon comes before the removal lands.
-func TestServeDirectoryIsEmptiedAfterAnEndThatARemoveTakes(t *testing.T) {
-	dt := newDaemonTest(t)
-	id := dt.make("srv", `,"serve":["inbox"]`)
-	ids := dt.starts(1)
-	dir := filepath.Join(dt.dir, id, "serve")
-	if err := os.WriteFile(filepath.Join(dir, "inbox.sock"), nil, 0o666); err != nil {
-		t.Fatal(err)
-	}
-	endRun(dt.fr, ids[0], runner.StateExited, nil)
-	inStop, goOn := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	dt.fr.mu.Lock()
-	dt.fr.beforeStop = func(sid string) {
-		if sid == ids[0] {
-			once.Do(func() { close(inStop); <-goOn })
-		}
-	}
-	dt.fr.mu.Unlock()
-	removed := make(chan answer, 1)
-	go func() { removed <- mustCall(t, dt.root, "POST", taskSvc+"/Remove", `{"task":"`+ids[0]+`"}`) }()
-	<-inStop
-	dt.call("StopDaemon", "srv")
-	close(goOn)
-	if a := <-removed; a.status != http.StatusOK {
-		t.Fatalf("Remove answers %d %s", a.status, a.body)
-	}
-	dt.settle("srv")
-	if got := entriesOf(t, dir); len(got) != 0 {
-		t.Errorf("after the end of the task and its removal the directory serve holds %v; the daemon is %v", got, dt.show("srv")["state"])
-	}
-}
-
-// A start that fails with an error after which the task may have run counts as
-// a run that failed, and the directory serve is emptied after it.
-func TestServeDirectoryIsEmptiedAfterAStartThatMayHaveStarted(t *testing.T) {
-	dt := newDaemonTest(t)
-	var once sync.Once
-	dt.fr.mu.Lock()
-	dt.fr.onStart = func(in runner.StartInput) error {
-		var err error
-		once.Do(func() {
-			dirs, _ := filepath.Glob(filepath.Join(dt.dir, "*", "serve"))
-			for _, d := range dirs {
-				if info, e := os.Lstat(d); e == nil && info.Mode().Perm() == 0o777 {
-					os.WriteFile(filepath.Join(d, "inbox.sock"), nil, 0o666)
-				}
-			}
-			err = service.Errorf(service.Unavailable, "the Runner did not answer in time")
-		})
-		return err
-	}
-	dt.fr.mu.Unlock()
-	id := dt.make("srv", `,"serve":["inbox"]`)
-	dt.clk.waitWaits(t, 1)
-	if got := dt.show("srv"); got["last_state"] != runner.StateFailed {
-		t.Fatalf("the daemon is %v, want the start failed", got)
-	}
-	if got := entriesOf(t, filepath.Join(dt.dir, id, "serve")); len(got) != 0 {
-		t.Errorf("after the start that failed the directory serve holds %v while the daemon waits", got)
-	}
-}
-
 // A directory of mode 0000 that a task leaves in serve stops neither the next
 // start of the daemon nor the removal of its directory.
 func TestDirectoryOfModeZeroInServeWedgesNoDaemon(t *testing.T) {
@@ -692,7 +765,7 @@ func TestDirectoryOfModeZeroInServeWedgesNoDaemon(t *testing.T) {
 	dt := newDaemonTest(t)
 	id := dt.make("srv", `,"serve":["inbox"]`)
 	ids := dt.starts(1)
-	locked := filepath.Join(dt.dir, id, "serve", "locked")
+	locked := filepath.Join(dt.serveOf(ids[0]), "locked")
 	if err := os.Mkdir(locked, 0o755); err != nil {
 		t.Fatal(err)
 	}

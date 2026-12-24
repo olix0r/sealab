@@ -23,18 +23,19 @@ import (
 // This property runs a daemon that serves through random operations, and
 // compares the Linker with a model that holds only what the contract says:
 //
-//   - at each Start of the Runner the directory serve of the daemon is empty;
+//   - at each Start of the Runner the task has an empty directory serve of mode
+//     0777, and the daemon has none;
 //   - a call into a served name gets the answer of the socket that the last
 //     task of the serving daemon bound, or is unavailable;
-//   - when the daemon has no task that the Linker takes for live, the
-//     directory serve is empty;
+//   - a task that the Linker knows to have ended has no directory, and nor has
+//     a task of a start that failed;
 //   - the directory of a daemon exists exactly while its record does, and
-//     serve exists, with mode 0777, exactly for a daemon that serves.
+//     holds no serve.
 //
 // A task that the test binds for stands in with a unix socket of its own,
 // which answers with the token "DAEMON/TASK". A socket outlives the end of
 // its task, as a process that the task left behind does, so that a socket
-// that the Linker leaves in serve stays reachable.
+// that the Linker leaves in a directory stays reachable.
 //
 // SEALAB_PROP_CASES sets the number of cases, and SEALAB_PROP_SEED runs one
 // seed alone.
@@ -78,10 +79,6 @@ type propDaemon struct {
 	serve    []string
 	stopped  bool
 	tasks    []*propTask
-	// late says that a socket was bound after the Linker had emptied serve for the
-	// end of the last task, as a process that the task left behind does. The
-	// next start empties it.
-	late bool
 }
 
 func (m *propDaemon) last() *propTask {
@@ -118,6 +115,8 @@ type propServeCase struct {
 	violations []string
 	failNext   string
 	servers    []*http.Server
+	// failed holds the ids of the tasks whose start failed.
+	failed []string
 }
 
 func (c *propServeCase) hookFail(format string, args ...any) {
@@ -143,20 +142,21 @@ func (c *propServeCase) onStart(in runner.StartInput) error {
 		return nil
 	}
 	daemon := c.daemonOfTask(in.ID)
-	dir := filepath.Join(c.d.dir, daemon, "serve")
-	es, err := os.ReadDir(dir)
-	if err != nil || len(es) > 0 {
-		var names []string
-		for _, e := range es {
-			names = append(names, e.Name())
-		}
-		c.hookFail("at the start of task %s the directory serve of daemon %s holds %v, %v", in.ID, daemon, names, err)
+	dir := filepath.Join(c.d.dir, in.ID, "serve")
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o777 {
+		c.hookFail("at the start of task %s of daemon %s its directory serve is %v, %v; want a directory of mode 0777", in.ID, daemon, info, err)
+	}
+	if es, _ := os.ReadDir(dir); len(es) > 0 {
+		c.hookFail("at the start of task %s of daemon %s its directory serve holds %d entries", in.ID, daemon, len(es))
 	}
 	c.mu.Lock()
 	fail := c.failNext
 	c.failNext = ""
 	if fail == "" {
 		c.starts = append(c.starts, propStart{daemon, in.ID})
+	} else {
+		c.failed = append(c.failed, in.ID)
 	}
 	c.mu.Unlock()
 	switch fail {
@@ -165,17 +165,17 @@ func (c *propServeCase) onStart(in runner.StartInput) error {
 	case "unavailable":
 		// The container started, and left sockets, before the answer was lost.
 		for _, n := range propNames {
-			c.listen(daemon, n, "phantom")
+			c.listen(in.ID, n, "phantom")
 		}
 		return service.Errorf(service.Unavailable, "the Runner cannot be reached")
 	}
 	return nil
 }
 
-// listen binds NAME.sock in serve of the daemon as a task would, with mode
+// listen binds NAME.sock in serve of the task as the task would, with mode
 // 0666, and answers each request with token.
-func (c *propServeCase) listen(daemon, name, token string) {
-	p := filepath.Join(c.d.dir, daemon, "serve", name+".sock")
+func (c *propServeCase) listen(task, name, token string) {
+	p := filepath.Join(c.d.dir, task, "serve", name+".sock")
 	os.Remove(p)
 	ln, err := net.Listen("unix", p)
 	if err != nil {
@@ -232,7 +232,6 @@ func (c *propServeCase) sync() {
 				t := &propTask{id: s.task, daemon: s.daemon, bound: map[string]bool{}}
 				m.tasks = append(m.tasks, t)
 				c.tasks[s.task] = t
-				m.late = false
 			}
 		}
 	}
@@ -412,9 +411,6 @@ func (c *propServeCase) apply(o propServeOp) string {
 	case "rmtask":
 		t := m.last()
 		t.removed = true
-		// The removal marks the daemon dirty, so that the loop empties serve
-		// again, even of a socket that a process of the task bound late.
-		m.late = false
 		return status(taskSvc+"/Remove", `{"task":"`+t.id+`"}`, http.StatusOK)
 	case "stop":
 		m.stopped = true
@@ -430,11 +426,13 @@ func (c *propServeCase) apply(o propServeOp) string {
 		return status(taskSvc+"/RemoveDaemon", body, http.StatusOK)
 	case "bind":
 		t := m.last()
-		if t.learned || t.removed {
-			m.late = true
+		// A task that ended has no directory to bind in, once the Linker
+		// knows the end.
+		if _, err := os.Lstat(filepath.Join(c.d.dir, t.id)); err != nil && (t.ended || t.removed) {
+			return ""
 		}
 		for _, n := range o.names {
-			c.listen(m.id, n, m.id+"/"+t.id)
+			c.listen(t.id, n, m.id+"/"+t.id)
 			t.bound[n] = true
 		}
 	case "call":
@@ -502,47 +500,28 @@ func (c *propServeCase) check() string {
 	for _, m := range c.existing() {
 		exists[m.id] = true
 	}
-	var wantServe []string
 	for _, m := range c.ever {
 		_, derr := os.Lstat(filepath.Join(c.d.dir, m.id))
 		_, rerr := os.Lstat(recordFile(c.d.l, m.id))
 		if (derr == nil) != exists[m.id] || (rerr == nil) != exists[m.id] {
 			return fmt.Sprintf("daemon %s (%s) exists: %v; its directory: %v, its record: %v", m.name, m.id, exists[m.id], derr, rerr)
 		}
-		if !exists[m.id] {
-			continue
+		if _, err := os.Lstat(filepath.Join(c.d.dir, m.id, "serve")); err == nil {
+			return fmt.Sprintf("daemon %s has a directory serve", m.name)
 		}
-		info, err := os.Lstat(filepath.Join(c.d.dir, m.id, "serve"))
-		if len(m.serve) == 0 {
-			if err == nil {
-				return fmt.Sprintf("daemon %s serves nothing and has a directory serve", m.name)
+		for _, t := range m.tasks {
+			gone := !exists[m.id] || t.removed || t.ended && t.learned
+			if _, err := os.Lstat(filepath.Join(c.d.dir, t.id)); gone && err == nil {
+				return fmt.Sprintf("the task %s of daemon %s is gone or ended, and has a directory", t.id, m.name)
 			}
-			continue
-		}
-		wantServe = append(wantServe, m.id)
-		if err != nil || !info.IsDir() || info.Mode().Perm() != 0o777 {
-			return fmt.Sprintf("the directory serve of daemon %s is %v, %v; want a directory of mode 0777", m.name, info, err)
-		}
-		if es, _ := os.ReadDir(filepath.Join(c.d.dir, m.id, "serve")); len(es) > 0 && !m.live() && !m.late {
-			var names []string
-			for _, e := range es {
-				names = append(names, e.Name())
-			}
-			return fmt.Sprintf("the directory serve of daemon %s holds %v and no task of it is live", m.name, names)
 		}
 	}
-	// A directory serve of mode 0777 is the daemon's, and a task's mount point has 0755.
-	dirs, _ := filepath.Glob(filepath.Join(c.d.dir, "*", "serve"))
-	var got []string
-	for _, p := range dirs {
-		if info, err := os.Lstat(p); err == nil && info.Mode().Perm() == 0o777 {
-			got = append(got, filepath.Base(filepath.Dir(p)))
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, id := range c.failed {
+		if _, err := os.Lstat(filepath.Join(c.d.dir, id)); err == nil {
+			return fmt.Sprintf("the task %s, whose start failed, has a directory", id)
 		}
-	}
-	slices.Sort(got)
-	slices.Sort(wantServe)
-	if !slices.Equal(got, wantServe) {
-		return fmt.Sprintf("the directories serve of mode 0777 are of %v, want %v", got, wantServe)
 	}
 	return ""
 }
