@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"tangled.org/olix0r.net/sealab/internal/inbox"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -81,41 +82,92 @@ func withHooks(t *testing.T, args []string, timeout float64) {
 	}
 }
 
-// With the local address there, as when the harness of an agent starts another,
-// the harness gets the hooks, and the front serves no inbox and replaces no socket.
+// With the local address there, the front gives no hook and no words on
+// messages, does not read SEALAB_INBOX, and makes no socket.
 func TestWithTheLocalAddressThereTheClaudeFrontServesNoInbox(t *testing.T) {
-	for idle, timeout := range map[string]float64{"": 60, "0": 60, "90": 150, "3600": 3660} {
-		f := standIn(t, recorder)
-		if err := os.Mkdir(f.serve, 0o755); err != nil {
+	f := standIn(t, recorder)
+	if err := os.Mkdir(f.serve, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	local := filepath.Join(f.dir, "inbox.sock")
+	listen(t, "unix", local)
+	before, _ := os.Lstat(local)
+	r := f.run(t, "claude", []string{"SEALAB_INBOX_IDLE=90", "SEALAB_INBOX=no name"}, "task")
+	if r.status != 0 || r.stderr != "" {
+		t.Fatalf("status %d, stderr %q", r.status, r.stderr)
+	}
+	if got, want := f.args(t), claudeArgs("claude-sonnet-5-6", "task"); !slices.Equal(got, want) {
+		t.Errorf("arguments:\n%q\nwant\n%q", got, want)
+	}
+	if after, err := os.Lstat(local); err != nil || !os.SameFile(before, after) {
+		t.Errorf("the local address is replaced or removed: %v", err)
+	}
+	if es, err := os.ReadDir(f.serve); err != nil || len(es) != 0 {
+		t.Errorf("the directory of the served names holds %v, %v", es, err)
+	}
+}
+
+// A front inside the harness of another leaves that front's inbox as it is: the
+// messages in its queue and both of its sockets.
+func TestTheClaudeFrontLeavesTheInboxOfAnotherFrontAlone(t *testing.T) {
+	f := standIn(t, recorder)
+	if err := os.Mkdir(f.serve, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var errb syncBuffer
+	end, err := inbox.Serve(inbox.Config{ServeDir: f.serve, Dir: f.dir, Name: "inbox", Prefix: "outer", Stderr: &errb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(end)
+	served, local := filepath.Join(f.serve, "inbox.sock"), filepath.Join(f.dir, "inbox.sock")
+	if got := call(t, served, "/inbox/Send", `{"text":"one"}`); got != "{}" {
+		t.Fatalf("Send: %q", got)
+	}
+	before := map[string]os.FileInfo{}
+	for _, path := range []string{served, local} {
+		info, err := os.Lstat(path)
+		if err != nil {
 			t.Fatal(err)
 		}
-		local := filepath.Join(f.dir, "inbox.sock")
-		listen(t, "unix", local)
-		before, _ := os.Lstat(local)
-		r := f.run(t, "claude", []string{"SEALAB_INBOX_IDLE=" + idle, "SEALAB_INBOX=no name"}, "task")
-		if r.status != 0 || r.stderr != "" {
-			t.Fatalf("%q: status %d, stderr %q", idle, r.status, r.stderr)
+		before[path] = info
+	}
+	r := f.run(t, "claude", []string{"SEALAB_INBOX_IDLE=90"}, "task")
+	if r.status != 0 || r.stderr != "" {
+		t.Fatalf("status %d, stderr %q", r.status, r.stderr)
+	}
+	if got, want := f.args(t), claudeArgs("claude-sonnet-5-6", "task"); !slices.Equal(got, want) {
+		t.Errorf("arguments:\n%q\nwant\n%q", got, want)
+	}
+	for path, info := range before {
+		if after, err := os.Lstat(path); err != nil || !os.SameFile(info, after) {
+			t.Errorf("%s is replaced or removed: %v", path, err)
 		}
-		withHooks(t, f.args(t), timeout)
-		if after, err := os.Lstat(local); err != nil || !os.SameFile(before, after) {
-			t.Errorf("the local address is replaced or removed: %v", err)
-		}
-		if es, err := os.ReadDir(f.serve); err != nil || len(es) != 0 {
-			t.Errorf("the directory of the served names holds %v, %v", es, err)
-		}
+	}
+	if got := call(t, local, "/Take", `{}`); !strings.Contains(got, `"text":"one"`) {
+		t.Errorf("Take: %q", got)
 	}
 }
 
 // With the directory of the served names, the front serves both sockets before
 // the harness starts, and ends them after it.
 func TestWithTheDirectoryOfServedNamesTheClaudeFrontServesTheInbox(t *testing.T) {
-	for value, name := range map[string]string{"": "inbox", "mine": "mine"} {
+	for _, c := range []struct {
+		value, name, idle string
+		timeout           float64
+	}{
+		{"", "inbox", "", 60},
+		{"mine", "mine", "0", 60},
+		{"", "inbox", "90", 150},
+		{"mine", "mine", "3600", 3660},
+	} {
+		value, name := c.value, c.name
 		f := standIn(t, waiting)
 		if err := os.Mkdir(f.serve, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		served, local := filepath.Join(f.serve, name+".sock"), filepath.Join(f.dir, "inbox.sock")
-		cmd := f.command(t, "claude", []string{"SEALAB_INBOX=" + value}, "task")
+		cmd := f.command(t, "claude", []string{"SEALAB_INBOX=" + value, "SEALAB_INBOX_IDLE=" + c.idle}, "task")
 		var errb syncBuffer
 		cmd.Stderr = &errb
 		if err := cmd.Start(); err != nil {
@@ -137,7 +189,7 @@ func TestWithTheDirectoryOfServedNamesTheClaudeFrontServesTheInbox(t *testing.T)
 		if want := "claude: the inbox ends with messages that were not read: 1\n"; r.status != 0 || r.stderr != want {
 			t.Errorf("status %d, stderr %q, want %q", r.status, r.stderr, want)
 		}
-		withHooks(t, f.args(t), 60)
+		withHooks(t, f.args(t), c.timeout)
 		for _, path := range []string{served, local} {
 			if _, err := os.Lstat(path); err == nil {
 				t.Errorf("%s is there after the end", path)

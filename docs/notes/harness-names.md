@@ -34,7 +34,7 @@ The front does this:
 
 **The inbox.** The front of a harness that can read a message during its work serves the inbox of the task, and today that is `claude` alone.
 With a task, and with the directory of servers in its task, the front serves the name of the inbox and the local address of `Take` before it starts the harness, and it gives the harness the two hooks.
-It serves no inbox when the local address is there already, as when the harness of an agent starts another.
+When the local address is there already, as when the harness of an agent starts another, the front serves no inbox and gives no hooks.
 The command of a hook is a name of the binary.
 At its end the front waits for the end of the inbox, so that the line about unread messages is written.
 The fronts of `codex` and `agy` serve no inbox: a queue that nobody reads takes a message and loses it.

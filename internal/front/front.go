@@ -66,7 +66,8 @@ type session struct {
 	Config
 	task string
 	kind proxy.Kind
-	// inbox says that the task has an inbox, which the harness reads.
+	// inbox says that this front serves the inbox of the task, which its
+	// harness then reads.
 	inbox bool
 }
 
@@ -173,25 +174,28 @@ func Run(c Config) int {
 }
 
 // serveInbox serves the inbox of the task, unless its local address is there
-// already, as when the harness of an agent starts another: a second server
-// would replace the sockets of the first and remove them at its end. It notes whether the task then has an inbox.
+// already, as when the harness of an agent starts another. That inbox is of the
+// front that serves it: a second server would replace its sockets and remove
+// them at its end, and a harness with its hooks would take its messages. It
+// notes whether this front serves the inbox.
 func (s *session) serveInbox() (end func(), err error) {
 	local := filepath.Join(s.Dir, "inbox.sock")
 	there := func() bool {
 		info, err := os.Stat(local)
 		return err == nil && info.Mode().Type() == os.ModeSocket
 	}
-	end = func() {}
-	if !there() {
-		name, err := inbox.Name(s.value(inbox.Var))
-		if err != nil {
-			return nil, err
-		}
-		end, err = inbox.Serve(inbox.Config{ServeDir: s.ServeDir, Dir: s.Dir, Name: name, Prefix: s.Name, Stderr: os.Stderr})
-		if err != nil {
-			return nil, err
-		}
+	if there() {
+		return func() {}, nil
 	}
+	name, err := inbox.Name(s.value(inbox.Var))
+	if err != nil {
+		return nil, err
+	}
+	end, err = inbox.Serve(inbox.Config{ServeDir: s.ServeDir, Dir: s.Dir, Name: name, Prefix: s.Name, Stderr: os.Stderr})
+	if err != nil {
+		return nil, err
+	}
+	// Serve makes no address when the directory of the served names is not there.
 	s.inbox = there()
 	return end, nil
 }

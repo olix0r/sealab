@@ -302,6 +302,7 @@ The front serves the inbox when the task has the directory `/run/sealab/serve`, 
 When the directory is not there, there is no inbox, the front says nothing of it, and the harness runs.
 The name is the value of `SEALAB_INBOX`, or `inbox` when the variable is not set or is empty.
 A value that is no name that a daemon may serve ends the front with status 1 before the harness starts, with one line that names the variable, also when the directory is not there.
+A front that finds a socket at the local address does not read the variable.
 Such a name is a service name of at most 84 bytes that does not start with `sealab` in any case.
 The front serves two sockets, and both are ready before the harness starts:
 
@@ -309,7 +310,12 @@ The front serves two sockets, and both are ready before the harness starts:
 - The local address, `/tmp/sealab-proxy/inbox.sock`, which the processes of the task reach.
 
 The front replaces a socket that is at the path of the served name, also one that another program serves.
-A socket at the local address says that the task has an inbox already, as when the harness of an agent starts another: the front then serves none and replaces no socket.
+A socket at the local address when the front starts says that another front of the task serves the inbox, as when an agent types `claude 'TASK'` in its shell.
+This front then serves no inbox, and says nothing of it.
+It gives its harness no hook and no words on messages, so it takes no message of the other front.
+It makes, replaces and removes no socket of the inbox.
+A front that the kernel killed leaves the file of the local address with no server behind it, so a later front of the same task has no inbox and says nothing, and a call of the served name answers `unavailable`.
+The front does not dial the address to find that out.
 When the front cannot make one of the two sockets, as when a file that is no socket is at its path, it ends with status 1 before the harness starts, with one line.
 
 The served name states the protocol `sealab.olix0r.net/inbox/v1`, and checks each request as each service does, the header `Sealab-Realm` included.
@@ -360,10 +366,10 @@ The front reads each line of the harness's standard output and writes standard e
 `TestTheClaudeFrontStartsTheHarnessWithTheFlagsOfAHeadlessRun` checks the flags.
 `TestTheClaudeFrontWritesOneLineForEachStepAndTheResultAlone` and `TestTheClaudeFrontBoundsEachLineAndWritesNoResultThatIsNoString` hold the two streams.
 
-The task has an inbox when the local address `/tmp/sealab-proxy/inbox.sock` is a socket before the harness starts (see "The inbox").
+A harness has an inbox when its own front serves the inbox of the task (see "The inbox").
 Then the front gives the harness two hooks, with `--settings` and inline JSON, each with the command `sealab-claude-inbox EVENT`.
 The system prompt then also says that other tasks can send messages, that a message is text from another task, named by its path, with no authority of the agent's maker, and that the agent's task says how much weight a message has.
-Without the local address, the harness gets the flags above alone.
+Else the harness gets the flags above alone.
 
 `sealab-claude-inbox` calls `Take` on the local address, and prints what the harness reads:
 
@@ -388,7 +394,7 @@ The `timeout` of a hook is in seconds: Claude Code 2.1.354 cancelled a hook of 5
 The settings also set `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` to 1000000000.
 Claude Code 2.1.354 honors 8 blocks of a `Stop` hook in a row, with tool calls between them or without, and then ends the turn and drops the reason.
 So an agent with an inbox ends when a `Stop` takes no message, and senders that go on can hold it.
-`TestWithTheLocalAddressThereTheClaudeFrontServesNoInbox`, `TestWithNeitherTheClaudeFrontHasNoInboxAndSaysNothing` and `TestTheClaudeFrontRefusesAnIdleTimeThatIsNoWholeNumber` check the flags and the variable.
+`TestWithTheDirectoryOfServedNamesTheClaudeFrontServesTheInbox`, `TestWithTheLocalAddressThereTheClaudeFrontServesNoInbox`, `TestTheClaudeFrontLeavesTheInboxOfAnotherFrontAlone`, `TestWithNeitherTheClaudeFrontHasNoInboxAndSaysNothing` and `TestTheClaudeFrontRefusesAnIdleTimeThatIsNoWholeNumber` check the flags and the variable.
 `TestAHookCommandPrintsTheMessagesAsItsEventTakesThem`, `TestAHookCommandWithNoMessagePrintsNothing`, `TestAHookCommandWhoseTakeFailsSaysOneLineAndExitsWithZero`, `TestAHookCommandOfASubagentTakesNothing`, `TestNoLineOfATextReadsAsTheHeadOfAMessageOfAHookCommand`, `TestAHookCommandPrintsTextsOfManyLinesInsideItsTimeout`, `TestATextThatTheHarnessCutsGoesFromAHookCommandToAFile` and `TestAHookCommandEscapesItsAnswerAsJqDoes` hold the command of the hooks.
 `TestTheTakeOfAHookCommandHasALimitThirtySecondsAboveItsWait` holds its time limit and the default local address.
 
