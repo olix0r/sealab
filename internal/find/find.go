@@ -48,8 +48,29 @@ func URL(name string, below ...string) string {
 
 // Cache holds the decision for each service in one run of a command.
 type Cache struct {
-	mu    sync.Mutex
-	names map[string]string
+	mu        sync.Mutex
+	decisions map[string]*decision
+}
+
+// decision is the name found for one service, or "" before there is one. Its
+// lock is held while Find asks, so the lookup of one service waits for no
+// lookup of another.
+type decision struct {
+	mu   sync.Mutex
+	name string
+}
+
+// of returns the decision for the service at path.
+func (c *Cache) of(path string) *decision {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.decisions == nil {
+		c.decisions = map[string]*decision{}
+	}
+	if c.decisions[path] == nil {
+		c.decisions[path] = &decision{}
+	}
+	return c.decisions[path]
 }
 
 // Find returns the name by which to call s: its path when get of the path
@@ -59,10 +80,11 @@ type Cache struct {
 // the code not_found. Any other error is Find's own, and is no decision: the
 // next call asks again.
 func (c *Cache) Find(s Service, get func(url string) ([]byte, error), notFound func(error) bool) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if name, ok := c.names[s.Path]; ok {
-		return name, nil
+	found := c.of(s.Path)
+	found.mu.Lock()
+	defer found.mu.Unlock()
+	if found.name != "" {
+		return found.name, nil
 	}
 	name := s.Name
 	answer, err := get(s.Path)
@@ -80,10 +102,7 @@ func (c *Cache) Find(s Service, get func(url string) ([]byte, error), notFound f
 	case !notFound(err):
 		return "", err
 	}
-	if c.names == nil {
-		c.names = map[string]string{}
-	}
-	c.names[s.Path] = name
+	found.name = name
 	return name, nil
 }
 

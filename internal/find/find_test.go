@@ -3,6 +3,7 @@ package find
 import (
 	"errors"
 	"testing"
+	"time"
 )
 
 // An answer to GET of the path that is an error other than not_found is the
@@ -22,5 +23,30 @@ func TestAnErrorOtherThanNotFoundIsNoDecision(t *testing.T) {
 	}
 	if asked != 2 {
 		t.Errorf("get ran %d times, want 2", asked)
+	}
+}
+
+// A lookup of one service does not wait for the lookup of another that hangs.
+func TestALookupDoesNotWaitForTheLookupOfAnotherService(t *testing.T) {
+	asked, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	none := errors.New("not_found")
+	notFound := func(error) bool { return true }
+	var c Cache
+	go c.Find(Task, func(string) ([]byte, error) {
+		close(asked)
+		<-release
+		return nil, none
+	}, notFound)
+	<-asked
+	done := make(chan struct{})
+	go func() {
+		c.Find(Realm, func(string) ([]byte, error) { return nil, none }, notFound)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Error("Find of the realm service waits for that of the task service")
 	}
 }

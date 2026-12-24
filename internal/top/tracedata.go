@@ -294,7 +294,7 @@ func (d *traceData) readTrace(reader, id, path string, room int) (spans []readap
 			return spans, more || out.Cursor != "", nil
 		}
 		if part+1 == maxParts {
-			return nil, false, fmt.Errorf("/%s/Trace has more than %d parts", reader, maxParts)
+			return nil, false, fmt.Errorf("%s has more than %d parts", find.URL(reader, "Trace"), maxParts)
 		}
 		in.Cursor = out.Cursor
 	}

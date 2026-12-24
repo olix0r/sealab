@@ -83,7 +83,9 @@ _SYSTEM = (
 
 # The name found for each service of the system, by its socket and its path.
 _found = {}
-_found_lock = threading.Lock()
+# A lock for each socket and path, held while the module asks, so the lookup of
+# one service waits for no lookup of another.
+_asking = {}
 
 # The codes of docs/realm-contract.md, "Errors", with their statuses. A client
 # reads any other code as internal.
@@ -234,7 +236,8 @@ def _find(name):
     else:
         return name
     key = (_socket(), path)
-    with _found_lock:
+    # setdefault is atomic, so two threads get the same lock.
+    with _asking.setdefault(key, threading.Lock()):
         if key not in _found:
             try:
                 d = _request("GET", path)

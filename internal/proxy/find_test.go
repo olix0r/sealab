@@ -79,25 +79,47 @@ func TestAKindThatTheSetLacksIsNamedByItsPath(t *testing.T) {
 	}
 }
 
-// An answer to GET /model that is an error other than not_found serves no kind,
-// and the proxy does not search GET /.
-func TestAnErrorOfTheReadOfTheSetServesNoKind(t *testing.T) {
-	s := &findtest.Stand{Layout: findtest.Names}
-	down := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/model" {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			io.WriteString(w, `{"code":"unavailable","message":"down"}`)
-			return
-		}
-		s.ServeHTTP(w, r)
-	})
-	r := newRun(t, servicetest.Listen(t, down), `: > "$DIR/ran"`)
-	status, err := r.runBounded(t)
-	if status != 0 || err != nil || !r.ran() {
-		t.Fatalf("status %d, %v: %s", status, err, r.errput())
-	}
-	if !strings.Contains(r.errput(), "no kind is served") || s.Count("GET /") != 0 {
-		t.Errorf("saw %v: %s", s.Seen(), r.errput())
+// Only a set with entries takes the place of GET /. At any other answer to
+// GET /model the proxy searches GET / for the model, as it does for
+// not_found.
+func TestAnyAnswerThatIsNoSetLeavesTheSearchOfTheList(t *testing.T) {
+	for says, answer := range map[string]struct {
+		status int
+		body   string
+	}{
+		"a server named model": {http.StatusOK, `{"service":"/model","description":"A server.","endpoints":[]}`},
+		"unavailable":          {http.StatusServiceUnavailable, `{"code":"unavailable","message":"down"}`},
+		"another error":        {http.StatusInternalServerError, `broken`},
+		"no JSON":              {http.StatusOK, `broken`},
+	} {
+		t.Run(says, func(t *testing.T) {
+			s := &findtest.Stand{Layout: findtest.Names}
+			odd := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/model" {
+					w.WriteHeader(answer.status)
+					io.WriteString(w, answer.body)
+					return
+				}
+				s.ServeHTTP(w, r)
+			})
+			r := newRun(t, servicetest.Listen(t, odd), holdScript)
+			r.c.otlpAddress = freeAddress(t)
+			r.c.Require = []string{"anthropic"}
+			status, err := r.during(t, func() {
+				resp, err := r.anthropicAddress().Post("http://localhost/v1/messages", "application/json", strings.NewReader("{}"))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				resp.Body.Close()
+			})
+			if err != nil || status != 3 {
+				t.Fatalf("status %d, %v: %s", status, err, r.errput())
+			}
+			if s.Count("POST /anthropic/Messages") != 1 {
+				t.Errorf("saw %v, want a call of /anthropic", s.Seen())
+			}
+		})
 	}
 }
 

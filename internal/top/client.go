@@ -335,7 +335,7 @@ func (c *client) usage(ctx context.Context, reader string, in readapi.UsageInput
 			return rows, after, nil
 		}
 		if part+1 == maxParts {
-			return nil, "", fmt.Errorf("/%s/Usage has more than %d parts", reader, maxParts)
+			return nil, "", fmt.Errorf("%s has more than %d parts", find.URL(reader, "Usage"), maxParts)
 		}
 		in.After = out.More
 	}

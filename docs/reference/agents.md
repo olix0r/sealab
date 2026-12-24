@@ -711,7 +711,8 @@ The loopback of a task is its own, so no other task reaches the port.
 Any user of the task can connect to it, as any can call the realm socket.
 A kind whose client sends no warm-up has none.
 
-1. It reads the realm socket once, at its start: `GET /model`, whose member `entries` lists the models, and `GET /` when `/model` answers `not_found` or has no such member.
+1. It reads the realm socket once, at its start: `GET /model`, whose member `entries` lists the models, and `GET /` when `GET /model` gives no such member.
+   An error of `GET /model`, such as `not_found` or `unavailable`, gives none.
    It waits at most 7 seconds for each answer: the Linker's own bound for `GET /`, 5 seconds, `DescribeTimeout` in `internal/linker`, and a margin of 2 seconds.
    The Linker answers `GET /` after at most its bound even when a service of the realm does not describe itself, and the proxy waits for that answer.
    With a set `/model`, the realm's name of a kind is `/model/` and the name that step 2 chooses, and the entries of the set alone say what the realm holds.
@@ -730,7 +731,7 @@ A kind whose client sends no warm-up has none.
    - The variable holds a value that is no valid name of a service (`ValidServiceName` in `service`): the proxy ends with status 1 before it reads the realm, and the line does not put the value into a command line.
    - The variable is not set and the default name is absent: the kind is not served, and the proxy prints nothing.
    - The variable is not set and the default name has another protocol: the kind is not served, and one line on standard error says so.
-   - The realm socket is absent, or does not answer a read of step 1 within 7 seconds, as when four other reads of `GET /` run in the realm at once, or answers it with an error other than `not_found` for `/model`: no kind is served, and one line on standard error says so.
+   - The realm socket is absent, or gives no answer to the `GET /` of step 1 within 7 seconds, as when four other reads of `GET /` run in the realm at once, or answers it with an error: no kind is served, and one line on standard error says so.
      The command runs, unless the variable is set or the kind is required: that is the error above.
    - `--require KIND` makes a kind that is not served an error before the command starts, with the same line.
 3. It serves each address before it starts the command, so that a program that starts later finds it.

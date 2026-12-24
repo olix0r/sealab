@@ -3,7 +3,9 @@ package base
 import (
 	"io"
 	"net/http"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/find/findtest"
 )
@@ -17,6 +19,11 @@ import json, sealab
 for name in ("sealab.task", "/sys/task", "sealab.realm", "sealab.volume", "sealab.telemetry.write", "sealab.telemetry.read"):
     sealab.call(name, "List", {})
     sealab.call(name, "List", {})
+    # The stand-in answers no stream: the request is what the test holds.
+    try:
+        list(sealab.stream(name, "Follow", {}))
+    except sealab.Error:
+        pass
 sealab.call("/model/anthropic", "Messages", {})
 print(json.dumps({"ok": True}))
 `
@@ -37,6 +44,9 @@ print(json.dumps({"ok": True}))
 				}
 				if s.Count("GET "+v.path) != 1 || s.Count("POST "+s.Target(v.name)+"/List") != calls {
 					t.Errorf("saw %v, want one GET %s and %d calls of %s", s.Seen(), v.path, calls, s.Target(v.name))
+				}
+				if s.Count("POST "+s.Target(v.name)+"/Follow") != calls/2 {
+					t.Errorf("saw %v, want %d streams of %s", s.Seen(), calls/2, s.Target(v.name))
 				}
 			}
 			if s.Count("POST /model/anthropic/Messages") != 1 || s.Count("GET /") != 0 {
@@ -87,5 +97,41 @@ except sealab.Error as e:
 `)
 	if got["code"] != "unavailable" || len(s.Seen()) != 0 {
 		t.Errorf("got %v and saw %v, want unavailable and no call", got, s.Seen())
+	}
+}
+
+// A lookup of one service does not wait for the lookup of another that hangs.
+func TestThePythonClientFindsAServiceWhileAnotherLookupHangs(t *testing.T) {
+	asked, released := make(chan struct{}), make(chan struct{})
+	var waited atomic.Bool
+	s := &findtest.Stand{Layout: findtest.Paths}
+	got := run(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sys/task":
+			close(asked)
+			select {
+			case <-released:
+			case <-time.After(5 * time.Second):
+				waited.Store(true)
+			}
+		case "/probe/Asked":
+			<-asked
+		case "/sys/realm/List":
+			close(released)
+		}
+		s.ServeHTTP(w, r)
+	}, "", `
+import json, threading, sealab
+t = threading.Thread(target=sealab.call, args=("sealab.task", "List", {}))
+t.start()
+# A name of no service of the system is called with no lookup. Its answer comes
+# when the lookup of the task service is under way.
+sealab.call("probe", "Asked", {})
+sealab.call("sealab.realm", "List", {})
+t.join()
+print(json.dumps({"ok": True}))
+`)
+	if got["ok"] != true || waited.Load() {
+		t.Errorf("got %v: the lookup of the realm service waited for that of the task service; saw %v", got, s.Seen())
 	}
 }

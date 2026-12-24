@@ -749,22 +749,18 @@ func listing(ctx context.Context, socket string, timeout time.Duration) (realmHo
 }
 
 // holds reads what the proxy serves: the set of the models, or GET / when
-// there is no set, and the intake of telemetry. Each request waits at most
-// timeout.
+// GET of the set gives no set with entries, and the intake of telemetry. Each
+// request waits at most timeout.
 func holds(ctx context.Context, socket string, timeout time.Duration) (realmHolds, error) {
 	var set struct {
 		Entries []entry `json:"entries"`
 	}
-	body, err := get(ctx, socket, modelSet, timeout)
-	switch {
-	case err == nil:
-		if err := json.Unmarshal(body, &set); err != nil {
-			return realmHolds{}, fmt.Errorf("the realm socket %s answered GET %s with no JSON: %w", socket, modelSet, err)
-		}
-	case !isNotFound(err):
-		return realmHolds{}, err
+	// An error, or an answer that is no JSON, leaves the set with no entries,
+	// and so does the description of a service with the name model. The
+	// search of GET / follows, and its own failure is the one to tell.
+	if body, err := get(ctx, socket, modelSet, timeout); err == nil && json.Unmarshal(body, &set) != nil {
+		set.Entries = nil
 	}
-	// A description of a service with the name model has no member entries.
 	h := realmHolds{Entries: set.Entries, Set: set.Entries != nil}
 	var root *realmHolds
 	if !h.Set {
