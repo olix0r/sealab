@@ -12,7 +12,8 @@ type Realm struct {
 	// ByLeft, when it is not nil, maps the one part of the left side of each
 	// bind of the realm to the bind. A resolution then looks a path up there,
 	// and does not read Binds. A bind there with no right side is no bind.
-	// Check reads Binds alone.
+	// Check takes the binds to check from Binds, and resolves the paths above
+	// them through ByLeft when it is not nil.
 	ByLeft  map[string]Bind
 	Daemons []Daemon
 	// Realms are the realms directly below, by name.

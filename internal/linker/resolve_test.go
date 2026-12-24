@@ -153,17 +153,23 @@ func TestANameThatARealmAboveDroppedIsANameOfThatRealm(t *testing.T) {
 func TestTheWayDownIsTheAnswerOfPaths(t *testing.T) {
 	f := newServeFixture(t)
 	second := callOK(t, rootCaller(f.l), taskSvc+"/NewDaemon", `{"name":"second","realm":"a/b","image":"img","args":["run"]}`)["id"].(string)
+	above := callOK(t, rootCaller(f.l), taskSvc+"/NewDaemon", `{"name":"above","realm":"a","image":"img","args":["run"]}`)["id"].(string)
 	f.restart(t, map[string]map[string]any{
 		f.daemon: {"serve": []string{"inbox"}},
 		second:   {"serve": []string{"other"}},
+		above:    {"serve": []string{"inbox"}},
 		f.a: {
 			"services": map[string]string{serviceA: serviceA},
 			"own":      map[string]string{"bot": "b/inbox"},
 		},
 	})
-	for name, daemon := range map[string]string{"inbox": f.daemon, "other": second} {
-		f.bind(t, daemon, name, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			io.WriteString(w, "served "+name)
+	for _, d := range []struct{ daemon, name, body string }{
+		{f.daemon, "inbox", "served inbox"},
+		{second, "other", "served other"},
+		{above, "inbox", "served above"},
+	} {
+		f.bind(t, d.daemon, d.name, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, d.body)
 		}))
 	}
 	root := rootCaller(f.l)
@@ -189,6 +195,11 @@ func TestTheWayDownIsTheAnswerOfPaths(t *testing.T) {
 	if status, body := bot(); status != http.StatusOK || body != "served other" {
 		t.Errorf("paths.Resolve names the daemon other, and the call answers %d %q", status, body)
 	}
+	// No realm in the answer is the realm that asks, which is a.
+	answers(func(a *paths.Answer) { a.Realm = nil })
+	if status, body := bot(); status != http.StatusOK || body != "served above" {
+		t.Errorf("paths.Resolve names the realm a, and the call answers %d %q", status, body)
+	}
 	answers(func(a *paths.Answer) { *a = paths.Answer{Kind: paths.NotFound} })
 	if status, body := bot(); status != http.StatusServiceUnavailable {
 		t.Errorf("paths.Resolve names no daemon, and the call answers %d %q", status, body)
@@ -203,10 +214,13 @@ func TestTheWayDownIsTheAnswerOfPaths(t *testing.T) {
 // at the base or above it, below the root, serves, holds inward or lacks.
 func TestLentIsTheNameThatTheBaseHolds(t *testing.T) {
 	root := newHeldSet(nil, heldWords{}).of(RootRealm, nil)
-	a := newHeldSet(map[string]paths.Bind{"y": lentBind("y", "y")}, heldWords{}).of("a", root)
+	a := newHeldSet(map[string]paths.Bind{"y": lentBind("y", "y"), "k": lentBind("k", "k")}, heldWords{}).of("a", root)
 	b := newHeldSet(map[string]paths.Bind{"x": lentBind("x", "y"), "o": ownBind("o", ""), "r2": lentBind("r2", "gone")}, heldWords{}).of("b", a)
 	c := newHeldSet(map[string]paths.Bind{"z": lentBind("z", "x"), "w": lentBind("w", "o"), "q": lentBind("q", "gone"), "r": lentBind("r", "r2")}, heldWords{}).of("c", b)
 	d := newHeldSet(map[string]paths.Bind{"z": lentBind("z", "o"), "again": lentBind("again", "x")}, heldWords{}).of("d", b)
+	// e lends the name x as b does, from another source.
+	e := newHeldSet(map[string]paths.Bind{"x": lentBind("x", "k")}, heldWords{}).of("e", a)
+	g := newHeldSet(map[string]paths.Bind{"z": lentBind("z", "x")}, heldWords{}).of("g", e)
 	// A listing has one memo for its base, across names and realms.
 	memos := [3]map[string]map[string]string{{}, {}, {}}
 	for _, x := range []struct {
@@ -224,6 +238,8 @@ func TestLentIsTheNameThatTheBaseHolds(t *testing.T) {
 		// d holds what c holds, under other names, and the other way round.
 		{d, "z", [3]string{"", "", ""}},
 		{d, "again", [3]string{"y", "y", "x"}},
+		// g holds x as c does, from e and not from b.
+		{g, "z", [3]string{"k", "k", "x"}},
 	} {
 		tree := x.h.tree()
 		for base, want := range x.want {
