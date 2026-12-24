@@ -227,7 +227,7 @@ func TestOnATerminalEachTableOfRealmShowFits(t *testing.T) {
 		"tasks":    []obj{{"id": "6f9yphxl", "image": "base", "state": "running", "devices": numbered("gpu", 20)}},
 	}
 	sock := answers(t, map[string]any{"/sealab.realm/Show": show, "/": obj{"services": []obj{}}})
-	for _, args := range [][]string{{"realm", "show", "team"}, {"realm", "show", "team", "team"}} {
+	for _, args := range [][]string{{"realm", "show", "team"}, {"realm", "show", "team", "other"}} {
 		out := onTerminal(t, sock, 70, args...)
 		if widest(out) > 70 {
 			t.Errorf("%q: %d columns:\n%s", args, widest(out), out)
@@ -236,6 +236,12 @@ func TestOnATerminalEachTableOfRealmShowFits(t *testing.T) {
 			if !strings.Contains(out, want) {
 				t.Errorf("%q: no %q in\n%s", args, want, out)
 			}
+		}
+		// IMAGE is a header of cuts. As the first column of its table, it stays
+		// whole, also when SOURCE gets narrower than it.
+		out = onTerminal(t, sock, 40, args...)
+		if want := "\na-long-word-of-an-image  localhost/ssss…\n"; !strings.Contains(out, want) {
+			t.Errorf("%q: 40 columns: no %q in\n%s", args, want, out)
 		}
 	}
 }
