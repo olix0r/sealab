@@ -1,8 +1,8 @@
 // Package runner starts, stops, removes and enumerates tasks. A task is one
 // container, started as a transient systemd user unit that wraps "podman run".
 // systemd holds the state of each task's unit; the output directory holds what
-// each task printed and the mark of each stop; the event log decides the end of
-// each task once (events.endLocked).
+// each task printed, the mark of each stop and the seccomp profile; the event
+// log decides the end of each task once (events.endLocked).
 //
 // Each task is in a realm of its own, and each realm has its own slice, below
 // the slice of the realm that started it. A realm has at most one task: Make
@@ -270,7 +270,8 @@ type Runner struct {
 	Podman string
 	// Realms is the directory that holds each realm's directory, at
 	// Realms/<id>. It is an absolute path with no colon and no comma, and it
-	// is the same path on the host, where podman reads it, and here.
+	// is the same path on the host, where podman reads it, and here. A Runner
+	// with no Output keeps the seccomp profile of its tasks in it.
 	Realms string
 	// Watcher reports systemd's changes of units, from which the Runner
 	// keeps the log that Wait reads; Watch runs it. Without one, the log
@@ -281,7 +282,9 @@ type Runner struct {
 	// output, and of FreeOutput. A nil Log discards them.
 	Log *slog.Logger
 	// Output is the directory of the files that hold what each task printed
-	// on standard output, Output/<id>. The Runner opens each file and hands
+	// on standard output, Output/<id>, and the seccomp profile of the tasks,
+	// which podman reads on the host, so it is the same path there and here.
+	// The Runner opens each file and hands
 	// the descriptor to the task's unit. It must be on a disk; see output.go.
 	// When it is empty, a task's standard output goes to the journal, and
 	// Output of stdout answers no byte. Standard error always goes to the
@@ -1078,6 +1081,13 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 	if err != nil {
 		return startOutput{}, nil, nil, err
 	}
+	// No task starts without the profile.
+	if err := r.writeSeccomp(); err != nil {
+		if r.Log != nil {
+			r.Log.Error("the seccomp profile cannot be written, so no task starts", slog.String("path", r.seccompPath()), slog.Any("error", err))
+		}
+		return startOutput{}, nil, nil, service.Errorf(service.Internal, "the task does not start: the Runner cannot write its seccomp profile")
+	}
 	// podman is asked before the lock, because an ask starts a unit.
 	mounts, parts, dirs, err := r.volumeArgs(ctx, scope, in.Volumes)
 	if err != nil {
@@ -1836,6 +1846,9 @@ func (r *Runner) podmanArgs(in StartInput) ([]string, error) {
 		// No member of StartInput restores either: a member that gives a
 		// capability back would fail open.
 		"--cap-drop=all", "--security-opt=no-new-privileges",
+		// The Runner's own profile, not podman's default (seccomp.go).
+		// start writes the file before the task's unit runs podman.
+		"--security-opt=seccomp="+r.seccompPath(),
 		// An image may ask for capabilities with this label, as
 		// quay.io/podman/stable does. podman grants none of them under
 		// --cap-drop=all, and without the empty label it writes an error

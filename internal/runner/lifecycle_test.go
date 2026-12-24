@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -125,6 +126,7 @@ func TestStartRefusesAnIDWhoseFileOrMarkIsStillThere(t *testing.T) {
 		}
 		// The refused Start leaves no file that it made.
 		left, _ := filepath.Glob(filepath.Join(out, "*"))
+		left = slices.DeleteFunc(left, func(p string) bool { return filepath.Base(p) == seccompFile })
 		if len(left) != 1 || filepath.Base(left[0]) != name {
 			t.Fatalf("with %s left: the directory holds %v", name, left)
 		}

@@ -20,7 +20,7 @@ Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus
 [Service]
 ExecStartPre=/usr/bin/mkdir -p %t/sealab/runner
 ExecStartPre=/usr/bin/mkdir -p -m 0700 %t/sealab/realms
-# What each task printed. %S is the user's state directory, on a disk: on a
+# What each task printed, and the seccomp profile of the tasks. %S is the user's state directory, on a disk: on a
 # tmpfs, a task's output would count against the memory limit that binds it.
 ExecStartPre=/usr/bin/mkdir -p -m 0700 %S/sealab/output
 Restart=on-failure

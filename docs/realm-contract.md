@@ -69,6 +69,11 @@ The format of a body, the format of an answer and a service's errors are that se
   Every byte in a tmpfs counts against a memory limit, and every task has one above it: the limit of each realm above it ("A realm's limits").
 - A volume can hold a socket that a task put there. Every realm that has the volume reaches that socket, so two realms that share a volume can pass each other what they hold.
 - A task's container holds no capability and gains none, also through a setuid file. A task whose user is root keeps only what the owner of a file may do.
+- A task's container opens a socket of the families `AF_UNIX`, `AF_INET`, `AF_INET6` and `AF_NETLINK`, and of no other, so that no task reaches past its network through a family that no network namespace binds, such as `AF_VSOCK`.
+  A socket or a socket pair of another family gets `EAFNOSUPPORT`, and a `NETLINK_AUDIT` socket gets `EINVAL`.
+  A task has no `io_uring`, which makes a socket past this rule.
+- A task runs 64-bit programs of the host's architecture alone: the kernel ends a 32-bit program at its first system call.
+  Each task has these walls, also one with a device, and whatever podman's own default on the host is.
 - The Linker listens before the task starts.
 - The socket carries HTTP/1.1 and HTTP/2, both without TLS, and HTTP/2 by prior knowledge alone: a client sends the HTTP/2 preface and no upgrade.
 - No request carries a credential. Holding the socket is the identity of the task.

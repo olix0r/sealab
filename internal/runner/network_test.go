@@ -46,13 +46,20 @@ func TestOnlyPastaWithAKnownOptionAndTheNameOfANetworkAreSources(t *testing.T) {
 }
 
 // startArgv starts the task cd34 with the members of body beside its id and its
-// image, and returns the command of its unit.
+// image, and returns the command of its unit. The directory of the seccomp
+// profile, which each Runner of a test has of its own, is taken out.
 func startArgv(t *testing.T, members string) []string {
 	t.Helper()
 	h, f, _ := newRunner(t, "cd34")
 	f.asked = listed
 	call(t, h, "/sealab.runner.Write/Start", `{"id":"cd34","image":"localhost/i"`+members+`}`, &struct{}{})
-	return f.started["sealab-realm-cd34.service"].Argv
+	argv := f.started["sealab-realm-cd34.service"].Argv
+	for i, a := range argv {
+		if path, ok := strings.CutPrefix(a, "--security-opt=seccomp="); ok {
+			argv[i] = "--security-opt=seccomp=" + filepath.Base(path)
+		}
+	}
+	return argv
 }
 
 // A start with a network has that network in the place of none and the wait for

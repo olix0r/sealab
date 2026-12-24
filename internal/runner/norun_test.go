@@ -162,11 +162,14 @@ func TestRemoveOfARealmWithNoTaskEndsAndClearsEveryTaskInIt(t *testing.T) {
 	if len(f.units) != 2 {
 		t.Fatalf("units remain: %v", f.units)
 	}
-	if es, _ := os.ReadDir(out); len(es) != 0 {
-		var names []string
-		for _, e := range es {
+	es, _ := os.ReadDir(out)
+	var names []string
+	for _, e := range es {
+		if e.Name() != seccompFile {
 			names = append(names, e.Name())
 		}
+	}
+	if len(names) != 0 {
 		t.Fatalf("files remain: %v", names)
 	}
 	wantCode(t, call(t, h, "/sealab.runner.Read/Get", `{"id":"hold"}`, nil), service.NotFound)

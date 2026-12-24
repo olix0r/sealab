@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1392,4 +1393,146 @@ func TestAFollowOfARunSendsItsOutputAsItPrintsAndEndsWithTheRun(t *testing.T) {
 		t.Fatalf("after the stream: %+v", run)
 	}
 	e.stop(t, id)
+}
+
+// perlOutput runs script with args in a task of testImage until it exits with
+// status 0, and returns what it printed.
+func (e *podmanEnv) perlOutput(t *testing.T, script string, args ...string) string {
+	t.Helper()
+	id := e.newRun(t)
+	e.start(t, StartInput{ID: id, Image: testImage, Args: append([]string{"perl", "-e", script}, args...)})
+	e.waitState(t, id, "exited", 30*time.Second)
+	out := string(e.outputOf(t, id))
+	e.stop(t, id)
+	e.assertNothingLeft(t, id, container{})
+	return out
+}
+
+// familiesScript prints, for each socket family from 0 to 45, a line with what
+// socket and socketpair gave over the socket types 1, 2, 3 and 5: "open" or the
+// number of the error. It ends with the error of a NETLINK_AUDIT socket.
+const familiesScript = `
+for my $f (0 .. 45) {
+	my (%one, %pair);
+	for my $type (1, 2, 3, 5) {
+		$one{socket(my $s, $f, $type, 0) ? "open" : 0 + $!} = 1;
+		$pair{socketpair(my $a, my $b, $f, $type, 0) ? "open" : 0 + $!} = 1;
+	}
+	print "$f socket ", join(",", sort keys %one), " socketpair ", join(",", sort keys %pair), "\n";
+}
+print "audit ", (socket(my $s, 16, 3, 9) ? "open" : 0 + $!), "\n";`
+
+// 1, 2, 10 and 16 are AF_UNIX, AF_INET, AF_INET6 and AF_NETLINK, and 97 is
+// EAFNOSUPPORT. The kernel gives 97 too for a family that it lacks.
+func TestATaskOpensASocketOfFourFamiliesAlone(t *testing.T) {
+	t.Parallel()
+	e := testPodman(t)
+	lines := strings.Split(strings.TrimSpace(e.perlOutput(t, familiesScript)), "\n")
+	if len(lines) != 47 {
+		t.Fatalf("the task printed %d lines, want 47: %q", len(lines), lines)
+	}
+	for f, line := range lines[:46] {
+		refused := fmt.Sprintf("%d socket 97 socketpair 97", f)
+		switch f {
+		case 1, 2, 10, 16:
+			fields := strings.Fields(line)
+			if len(fields) != 5 || !strings.Contains(fields[2], "open") || slices.Contains(strings.Split(fields[4], ","), "97") {
+				t.Errorf("%q, want a socket of the family %d that opens", line, f)
+			}
+		default:
+			if line != refused {
+				t.Errorf("%q, want %q", line, refused)
+			}
+		}
+	}
+	if lines[46] != "audit 22" {
+		t.Errorf("%q, want %q: EINVAL", lines[46], "audit 22")
+	}
+}
+
+// vsockScript serves (serve) or dials the vsock port $ARGV[1]. 40 is AF_VSOCK,
+// 0xffffffff any CID and 1 the CID of the host's loopback.
+const vsockScript = `$| = 1;
+my ($mode, $port) = @ARGV;
+sub at { pack("S S L L x4", 40, 0, $port, $_[0]) }
+socket(my $s, 40, 1, 0) or do { print "socket: ", 0 + $!, "\n"; exit };
+if ($mode eq "serve") {
+	bind($s, at(0xffffffff)) && listen($s, 1) or die "listen: $!";
+	print "ready\n";
+	accept(my $c, $s) or die "accept: $!";
+	sysread($c, my $m, 100);
+	print "received: $m\n";
+} else {
+	connect($s, at(1)) or do { print "connect: ", 0 + $!, "\n"; exit };
+	syswrite($s, "hello");
+	print "sent\n";
+}`
+
+func TestTwoTasksPassNoBytesOverVsock(t *testing.T) {
+	t.Parallel()
+	e := testPodman(t)
+	const port = "47123"
+	server := e.newRun(t)
+	e.start(t, StartInput{ID: server, Image: testImage, Args: []string{"perl", "-e", vsockScript, "serve", port}})
+	deadline := time.Now().Add(30 * time.Second)
+	for len(e.outputOf(t, server)) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the server prints nothing; its errors: %s", e.streamOf(t, server, StreamStderr))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if got := e.perlOutput(t, vsockScript, "dial", port); got != "socket: 97\n" {
+		t.Errorf("the client printed %q, want no socket", got)
+	}
+	if got := string(e.outputOf(t, server)); got != "socket: 97\n" {
+		t.Errorf("the server printed %q, want no socket", got)
+	}
+	e.stop(t, server)
+	e.assertNothingLeft(t, server, container{})
+}
+
+// 425, 426 and 427 are io_uring_setup, io_uring_enter and io_uring_register on
+// x86_64 and on aarch64, and 38 is ENOSYS.
+func TestATaskHasNoIOURing(t *testing.T) {
+	t.Parallel()
+	e := testPodman(t)
+	script := `my $params = "\0" x 120;
+for my $call (425, 426, 427) {
+	print((syscall($call, 4, $params) < 0 ? 0 + $! : "done"), "\n");
+}`
+	if got := e.perlOutput(t, script); got != "38\n38\n38\n" {
+		t.Errorf("the io_uring calls gave %q, want ENOSYS for each", got)
+	}
+}
+
+// A 32-bit program does not run: the filter kills it with SIGSYS, which a
+// shell gives as the status 159. The test builds one with the host's Go.
+func TestATaskRunsNo32BitProgram(t *testing.T) {
+	t.Parallel()
+	goarch, ok := map[string]string{"amd64": "386", "arm64": "arm"}[runtime.GOARCH]
+	if !ok {
+		t.Skip("no 32-bit architecture beside", runtime.GOARCH)
+	}
+	gotool, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go is missing")
+	}
+	e := testPodman(t)
+	id := e.newRun(t)
+	src := filepath.Join(t.TempDir(), "main.go")
+	if err := os.WriteFile(src, []byte("package main\n\nfunc main() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	build := exec.Command(gotool, "build", "-o", filepath.Join(e.realms, id, "program32"), src)
+	build.Env = append(os.Environ(), "GOARCH="+goarch, "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v: %s", err, out)
+	}
+	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", "/run/sealab/program32; echo $?"}})
+	e.waitState(t, id, "exited", 30*time.Second)
+	if got := string(e.outputOf(t, id)); got != "159\n" {
+		t.Errorf("the 32-bit program ended with %q, want 159; its errors: %s", got, e.streamOf(t, id, StreamStderr))
+	}
+	e.stop(t, id)
+	e.assertNothingLeft(t, id, container{})
 }

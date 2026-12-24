@@ -7,6 +7,13 @@ This page is for an operator who asks what sealab keeps on a host, where, and wi
 
 The Runner's and the Linker's units use paths under `$XDG_RUNTIME_DIR/sealab` that are the same inside the container and on the host.
 
+## The seccomp profile of tasks
+
+Each task runs under a seccomp profile that the Runner holds in its binary, and not under podman's default of the host (`docs/realm-contract.md`, "The socket").
+The Runner writes it to `seccomp.json` in the directory of the kept output, where podman reads it.
+At each start of a task, the Runner writes the file anew unless it holds the profile of that Runner.
+When it cannot write it, the start fails, and the Runner's log names the path and says why.
+
 ## The kept output
 
 The Runner keeps what each task printed on standard output in `$XDG_STATE_HOME/sealab/output` (by default `~/.local/state/sealab/output`), which its unit makes with mode 0700 and mounts at the same path.

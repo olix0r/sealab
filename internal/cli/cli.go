@@ -104,7 +104,7 @@ func runRunner(args []string, stdout, stderr io.Writer) error {
 	socket := fs.String("socket", "", "the unix socket to serve")
 	podman := fs.String("podman", "/usr/bin/podman", "the path of podman on the host")
 	realms := fs.String("realms", "", "the directory that holds the realm directories, at the same path here and on the host; the Runner only reads it")
-	output := fs.String("output", "", "the directory of the files that hold what each task printed on standard output, at the same path here and on the host; on a disk, not on a tmpfs")
+	output := fs.String("output", "", "the directory of the files that hold what each task printed on standard output, and of the seccomp profile of the tasks, at the same path here and on the host; on a disk, not on a tmpfs")
 	limit := fs.Int64("output-limit", runner.DefaultOutputLimit, "the number of bytes of a task's standard output that the Runner keeps, the first ones, and the bound of an answer with the end of its log")
 	systemdCat := fs.String("systemd-cat", "/usr/bin/systemd-cat", "the path of systemd-cat on the host, under which a task's stop commands print to the journal and not into the task's output")
 	cat := fs.String("cat", "/usr/bin/cat", "the path of cat on the host, with which a task's logger copies the task's standard error to the journal")

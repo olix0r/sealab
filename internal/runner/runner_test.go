@@ -374,6 +374,7 @@ func TestStartMakesTheSliceThenTheRunNamedByThePath(t *testing.T) {
 			"--network=none", "--pull=never", "--log-driver=passthrough",
 			"--read-only", "--read-only-tmpfs=true", "--image-volume=ignore",
 			"--cap-drop=all", "--security-opt=no-new-privileges",
+			"--security-opt=seccomp=" + realms + "/seccomp.json",
 			"--label=io.containers.capabilities=",
 			"--name=" + "sealab-task-cd34",
 			"--env=A=1", "--env=B=2",
