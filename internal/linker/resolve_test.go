@@ -144,3 +144,55 @@ func TestANameThatARealmAboveDroppedIsANameOfThatRealm(t *testing.T) {
 		}
 	}
 }
+
+// A call goes down to the daemon that paths.Resolve names, and a Bind takes an
+// inward name whose source paths.Resolve finds. The Linker finds neither by a
+// second way: with another answer of the package, it does what that answer
+// says.
+func TestTheWayDownIsTheAnswerOfPaths(t *testing.T) {
+	f := newServeFixture(t)
+	second := callOK(t, rootCaller(f.l), taskSvc+"/NewDaemon", `{"name":"second","realm":"a/b","image":"img","args":["run"]}`)["id"].(string)
+	f.restart(t, map[string]map[string]any{
+		f.daemon: {"serve": []string{"inbox"}},
+		second:   {"serve": []string{"other"}},
+		f.a: {
+			"services": map[string]string{serviceA: serviceA},
+			"own":      map[string]string{"bot": "b/inbox"},
+		},
+	})
+	for name, daemon := range map[string]string{"inbox": f.daemon, "other": second} {
+		f.bind(t, daemon, name, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			io.WriteString(w, "served "+name)
+		}))
+	}
+	root := rootCaller(f.l)
+	call := socketCaller(socketOf(f.dir, spawnIn(t, root, `{"realm":"a","image":"img"}`)))
+	answers := func(change func(*paths.Answer)) {
+		f.l.mu.Lock()
+		defer f.l.mu.Unlock()
+		f.l.resolve = func(tree *paths.Realm, realm []string, p paths.Path) paths.Answer {
+			a := paths.Resolve(tree, realm, p)
+			change(&a)
+			return a
+		}
+	}
+	bot := func() (int, string) {
+		a := mustCall(t, call, "POST", "/bot/Call", `{}`)
+		return a.status, string(a.body)
+	}
+
+	if status, body := bot(); status != http.StatusOK || body != "served inbox" {
+		t.Fatalf("the call of bot answers %d %q", status, body)
+	}
+	answers(func(a *paths.Answer) { a.Daemon = "other" })
+	if status, body := bot(); status != http.StatusOK || body != "served other" {
+		t.Errorf("paths.Resolve names the daemon other, and the call answers %d %q", status, body)
+	}
+	answers(func(a *paths.Answer) { *a = paths.Answer{Kind: paths.NotFound} })
+	if status, body := bot(); status != http.StatusServiceUnavailable {
+		t.Errorf("paths.Resolve names no daemon, and the call answers %d %q", status, body)
+	}
+	if a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"more":"b/other"}}`); a.status != http.StatusNotFound {
+		t.Errorf("paths.Resolve finds no source, and Bind answers %d %s", a.status, a.body)
+	}
+}

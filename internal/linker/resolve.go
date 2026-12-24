@@ -186,10 +186,11 @@ func inwardTarget(s paths.Step) string {
 
 // downTree returns the tree of the bind b of one realm: that realm as the
 // root, and each realm that the right side names below it, with no bind. The
-// last of them has the daemon of the name that the right side ends in, when
-// serves says so. No other has a daemon: a realm's name and a served name may
-// be one word, and the right side names a realm with each part but its last.
-func downTree(b paths.Bind, serves bool) *paths.Realm {
+// last of them has a daemon of each name in offered, which holds the names that
+// a right side can end at. No other has a daemon: a realm's name and a served
+// name may be one word, and the right side names a realm with each part but its
+// last.
+func downTree(b paths.Bind, offered []string) *paths.Realm {
 	root := &paths.Realm{Binds: []paths.Bind{b}}
 	parts := b.Right.Parts()
 	at := root
@@ -198,8 +199,8 @@ func downTree(b paths.Bind, serves bool) *paths.Realm {
 		at.Realms = map[string]*paths.Realm{part: next}
 		at = next
 	}
-	if serves {
-		at.Daemons = []paths.Daemon{{Name: parts[len(parts)-1]}}
+	for _, name := range offered {
+		at.Daemons = append(at.Daemons, paths.Daemon{Name: name})
 	}
 	return root
 }
@@ -209,38 +210,53 @@ func downTree(b paths.Bind, serves bool) *paths.Realm {
 // the daemon and the name that it serves there. The daemon is nil when
 // nothing serves the name now. The caller holds l.mu.
 //
-// A right side that ends at an inward name of the realm below leads on from
-// there, which a local path of the package does not: it ends at a daemon. So
-// this asks the package again, from that realm. Each turn goes down at least
-// one realm.
+// The package says where the right side of a name's bind ends. A local path of
+// the package ends at a daemon, so each name that the last realm serves or
+// holds inward is a daemon of the tree. A right side that ends at an inward
+// name leads on from there, so this asks the package again, from that realm.
+// Each turn goes down at least one realm.
 func (l *Linker) daemonLocked(x *child, name string) (realm *child, served string, daemon *child) {
 	for {
-		own := l.ownLocked(x)
-		b := ownBind(name, own[name])
+		b := ownBind(name, l.ownLocked(x)[name])
 		parts := b.Right.Parts()
 		if len(parts) == 0 {
 			return nil, "", nil
 		}
-		realms, last := parts[:len(parts)-1], parts[len(parts)-1]
-		below, inward := x, false
-		if len(realms) > 0 {
-			var found int
-			if below, found = l.walkLocked(x, realms); found < len(realms) {
-				return nil, "", nil
-			}
-			inward = below.rec.Own[last] != ""
-		}
-		if !inward {
-			daemon = l.servingLocked(below, last)
-		}
-		if a := paths.Resolve(downTree(b, daemon != nil), nil, b.Left); a.Kind == paths.Server {
-			return below, a.Daemon, daemon
-		}
-		if !inward {
+		realms := parts[:len(parts)-1]
+		last, found := l.walkLocked(x, realms)
+		if found < len(realms) {
 			return nil, "", nil
 		}
-		x, name = below, last
+		var serving []string
+		for _, d := range l.allLocked() {
+			if d.isDaemon() && d.parent == last && !d.closing && !d.rec.Stopped {
+				serving = append(serving, d.rec.Serve...)
+			}
+		}
+		a := l.resolve(downTree(b, offered(serving, l.ownLocked(last))), nil, b.Left)
+		if a.Kind != paths.Server {
+			return nil, "", nil
+		}
+		if realm, found = l.walkLocked(x, a.Realm); found < len(a.Realm) {
+			return nil, "", nil
+		}
+		if l.ownLocked(realm)[a.Daemon] == "" {
+			return realm, a.Daemon, l.servingLocked(realm, a.Daemon)
+		}
+		x, name = realm, a.Daemon
 	}
+}
+
+// offered returns served, the names that the daemons of a realm serve, with
+// each name of own that the realm holds inward. A name of own with the empty
+// target is a name of those daemons, and is not inward.
+func offered(served []string, own map[string]string) []string {
+	for name, target := range own {
+		if target != "" {
+			served = append(served, name)
+		}
+	}
+	return served
 }
 
 // ownLocked returns the inward names of the realm x, or of the root for a nil

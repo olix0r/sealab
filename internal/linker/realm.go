@@ -65,8 +65,9 @@ type Realm struct {
 	all bool
 	// held is the names that the realm holds, each with its bind, which
 	// leads to the name of t that it reaches.
-	// A request cannot reach a handler for a name that is absent there, so a service that is not bound and a service that does
-	// not exist take the same code path. Bind adds names to it and binds
+	// A request cannot reach a handler for a name that is absent there, so a
+	// service that is not bound and a service that does not exist take the
+	// same code path. Bind adds names to it and binds
 	// held names to new sources while the realm serves.
 	held *heldSet
 	// self says where the caller is, for the member realm of GET /. It is

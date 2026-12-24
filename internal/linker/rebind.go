@@ -377,9 +377,7 @@ func (l *Linker) addInward(x *child, own map[string]string, rec record, give bou
 // a daemon that is starting. The caller holds l.mu.
 func (l *Linker) offers(x *child, target string, starting bool) bool {
 	b := ownBind("source", target)
-	parts := b.Right.Parts()
-	name := parts[len(parts)-1]
-	return x.rec.Own[name] != "" || paths.Resolve(downTree(b, slices.Contains(l.servedWith(x, starting), name)), nil, b.Left).Kind == paths.Server
+	return l.resolve(downTree(b, offered(l.servedWith(x, starting), x.rec.Own)), nil, b.Left).Kind == paths.Server
 }
 
 // planRoot sets in rec, a copy of the record of the root, the words that the Bind

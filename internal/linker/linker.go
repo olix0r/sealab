@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -368,6 +369,9 @@ type Linker struct {
 
 	mu     sync.Mutex
 	closed bool
+	// resolve is paths.Resolve, which says where a call goes down. A test sets
+	// another, to see that the Linker goes where the answer says.
+	resolve func(*paths.Realm, []string, paths.Path) paths.Answer
 	// serveCalls counts the open calls into each served name. Its own lock
 	// guards it, so that the end of a call never waits for mu.
 	serveCalls serveCalls
@@ -638,6 +642,7 @@ func New(cfg Config) (*Linker, error) {
 	}
 	l := &Linker{
 		read:      cfg.Read,
+		resolve:   paths.Resolve,
 		runner:    cfg.Runner,
 		dir:       dir,
 		state:     state,
