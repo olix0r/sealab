@@ -57,9 +57,9 @@ No failure opens a path, because the island has no way out.
 ## TCP
 
 1. A program calls `connect`.
-2. The island's table resets at once a connection to a port, or to a class of address, that no allowance can match (tried). It logs the packet's headers to the gate, which sends them to the opener for a fact (tried).
+2. The island's table resets at once a connection to a port that no allowance names (tried). It logs the packet's headers to the gate, which sends them to the opener for a fact (tried).
 3. The kernel hands every other outward connection to the gate's listener by `tproxy`, with no address translation. The accepted socket's own address is the destination (tried).
-4. The gate sends the opener the request `tcp ADDRESS PORT`. Where only a `tls` allowance can permit the opening, the gate first looks at the first bytes without consuming them, and adds whether they are a ClientHello, and its server name. It reads at most 16 KiB in 10 seconds. It refuses a hello with two server names.
+4. The gate sends the opener the request `tcp ADDRESS PORT`. The gate holds no allowance. When the opener answers that only a `tls` allowance can permit the opening, the gate looks at the first bytes without consuming them, and sends whether they are a ClientHello, and its server name. It reads at most 16 KiB in 10 seconds. It refuses a hello with two server names.
 5. The opener decides. It refuses loopback and each address of the host, whatever the request says, unless an allowance says `host`. It asks the kernel which addresses are the host's at that moment.
 6. On a yes, the gate passes the accepted socket to the opener (tried: to look, and then to pass). The opener connects a socket of the host, and passes both to the mover.
 7. The mover copies bytes each way with plain reads and writes. An end or a reset of one side becomes the same on the other. It stops reading one side while the other is full.
@@ -69,9 +69,9 @@ Under an allowance by name, the true peer may be another address of that name.
 
 | Refusal | What the program sees |
 |---|---|
-| a port or a class of address outside every allowance | `connect` fails at once with "connection refused" |
+| a port outside every allowance | `connect` fails at once with "connection refused" |
 | a name outside every allowance | the lookup fails at once |
-| a ClientHello with a server name that no allowance names | a TLS alert, then the close |
+| a ClientHello with a server name that no allowance names | a TLS alert, then a reset |
 | any other refusal, and a far host that is down | `connect` succeeds, then a reset |
 
 A task has at most 4,096 openings at one time.
@@ -119,6 +119,15 @@ A further connection is reset.
 - No opening is a call of the supervisor. The traffic passes beside sealab's services, as it does today, and a restart of them ends no connection.
 - The processes run in the task's own unit, so their CPU counts against the task.
 
+## What the island does not hold
+
+The island holds IP traffic alone.
+A socket of another family passes beside it: two containers with no network exchange bytes over `AF_VSOCK` under podman 5.7's default profile (tried).
+
+- The task's seccomp profile must refuse each socket family but `AF_UNIX`, `AF_INET`, `AF_INET6` and `AF_NETLINK`, and must refuse `io_uring`, which makes sockets beside the filter.
+- It should refuse a new user namespace. A task that makes one holds every capability over a network namespace of its own; that opens no path, and it opens much kernel code.
+- sealab's profile for a task does all three. `rasta run` alone must give podman such a profile.
+
 ## Facts
 
 The opener writes one line of JSON for each decision, on a descriptor that it got at its start (R13).
@@ -164,7 +173,7 @@ The host must hold `ip` and `nft`.
 |---|---|---|
 | 1 | the island, the gate, the opener and the resolver, unconfined; the language and `within`; `tcp` and `tls`, by address and by name; DNS; facts of the opener | 1, 2, 3, 6 |
 | 2 | facts of the table's refusals; the bounds; DNS over TCP | 7 |
-| 3 | the mover as its own process; confinement of each process; a build that misbehaves on purpose | 8 |
+| 3 | the mover as its own process; confinement of each process; the task's seccomp profile under `rasta run`; a build that misbehaves on purpose | 8 |
 | 4 | UDP | 4 |
 | 5 | ingress and the claim of a port | 5 |
 | 6 | the build that misbehaves, again; the loads of R11 | 8, 9 |
