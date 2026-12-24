@@ -268,12 +268,12 @@ The examples of the other documents take these words, as in `sealab realm new de
 The words stay after a restart and a reboot, and a build of an image under the same name needs no new command.
 `docs/reference/realms.md`, "The words of the root", says how a word gets a new source and how it goes.
 
-## Install with Nix and home-manager
+## Install with Nix
 
 On a host with Nix, the module `services.sealab` of this repository's flake installs sealab for one user, with no build by hand.
+The flake has the module for home-manager, and for NixOS ("For an account of NixOS").
 The host needs the first two lines of "What the host needs" and its line on `$XDG_STATE_HOME`, and linger as in "Install".
 It needs no Go and no clone of the repository.
-Of the programs in that list, NixOS holds only `/bin/sh` at its path, so the module is not for NixOS.
 
 In the flake of your home-manager configuration, add the input and the module:
 
@@ -281,19 +281,65 @@ In the flake of your home-manager configuration, add the input and the module:
 inputs.sealab.url = "git+https://tangled.org/olix0r.net/sealab";
 
 modules = [
-  sealab.homeManagerModules.default
+  sealab.homeModules.default
   { services.sealab.enable = true; }
 ];
 ```
 
-A switch of home-manager then does four things.
+The flake gives the same module as `homeManagerModules.default`, the name that older flakes use.
+The module names each program of the host in the directory `services.sealab.hostPrograms`, by default `/usr/bin`.
+On NixOS, set it to `/run/current-system/sw/bin`.
 
-- It puts the command `sealab` in your profile.
-- It loads the images `localhost/sealab:dev` and `localhost/sealab-base:dev` in your podman. Nix builds both, and the base image holds the tools of nixpkgs, not of Debian (`docs/reference/building.md`, "A build with Nix").
-- It links the Quadlet units of the Linker and the Runner, reloads systemd, and starts the two units.
-- It gives the root the word `base`.
+A switch of home-manager places files and does no work of its own.
+It puts the command `sealab` in your profile, and it places the Quadlet units of the Linker and the Runner and one unit of your user, `sealab-apply`, which does the work in this order:
+
+- It loads the images `localhost/sealab:dev` and `localhost/sealab-base:dev` in your podman. A load that fails ends the unit, and a Linker and a Runner that run stay as they are.
+- It starts the Linker and the Runner, or starts them again when their image or the text of a unit file is new. Nothing else starts the two: the module writes their unit files with no target that wants them, so that neither starts before its image is there.
+- It gives the root the word `base`, and makes what the description states ("A description of the root").
+
+Nix builds both images, and the base image holds the tools of nixpkgs, not of Debian (`docs/reference/building.md`, "A build with Nix").
+home-manager starts the unit when a switch changed its script, and waits for it, and your user manager starts it at a boot.
+A switch whose unit fails still ends with the status 0: it prints `sealab-apply.service failed`, and `journalctl --user -u sealab-apply` holds the cause.
+After a repair of the cause, `systemctl --user restart sealab-apply` runs the unit again.
+
+home-manager starts no unit in a user manager that is still starting, and a user manager reads the units that are in the home when it starts.
+So with home-manager as a module of NixOS, a boot into a configuration that places units which the home did not hold can leave them unstarted for a user that lingers, until the user manager starts again.
+The first boot of a machine that is built with the configuration is such a boot.
+Order the user manager after the activation, with the user's id and name:
+
+```
+systemd.services."user@1000" = {
+  overrideStrategy = "asDropin";
+  after = [ "home-manager-alice.service" ];
+};
+```
 
 `sealab realm new first --image base` and `sealab task run --realm first base -- echo hello` then work.
+
+### For an account of NixOS
+
+The module of NixOS states sealab for one account in the configuration of the system, with no home-manager:
+
+```
+imports = [ sealab.nixosModules.default ];
+services.sealab.enable = true;
+```
+
+- It makes the account `sealab`, a regular user with its home in `/var/lib/sealab`. `services.sealab.user` names another regular user, which your configuration states. A system user does not serve: journald keeps a journal of its own for a regular user alone, and sealab reads the log of a task from it.
+- It gives the account linger and a range of sub-ids, and it turns podman on.
+- It places the unit `sealab-apply` where every user manager reads it, with a condition that holds for the account alone. The unit links the unit files of the Linker and the Runner in the home of the account. The account's own user manager runs all three, and no part of sealab runs as root.
+- It takes the same description, in the same options.
+
+A command runs as the account, with the runtime directory of its user manager:
+
+```
+sudo -iu sealab
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+sealab realm show
+```
+
+After a switch of the system, the account's user manager starts `sealab-apply` again when its script changed, also while the unit runs.
+The switch does not wait for the unit and does not report its failure: `journalctl --user -u sealab-apply`, as the account, holds it.
 
 ### A description of the root
 
@@ -322,7 +368,7 @@ The module refuses a directory that is a path of the store.
 ### A fragment
 
 A *fragment* is a value that states one service in those options, and `nix/fragments.nix` holds the fragments of this repository.
-For an agent with a model, place the key as in "An agent with a model", and add one fragment to the modules:
+For an agent with a model, place the key as in "An agent with a model", in a directory that the account of sealab reads, and add one fragment to the modules:
 
 ```
 (sealab.lib.fragments.anthropic { secret = "/home/me/.config/sealab/secrets/anthropic"; })
@@ -355,7 +401,9 @@ A switch gives the root the word `dev`, and a task of `sealab realm new work --b
 
 ### What a switch does, and what it leaves
 
-A switch makes what the description states and the host lacks.
+The unit `sealab-apply` makes what the description states and the host lacks.
+It runs at each boot, and after each switch that changed the description or an image.
+Below, "a switch" is one run of that unit.
 It makes each realm before the realms below it, with the volumes that it owns.
 It then makes the services that a realm takes from below, the binds of the services that a maker lends, and the daemons.
 It tries a call again when the Linker says that a name is not there yet, so the description needs no order.
@@ -363,26 +411,27 @@ It tries a call again when the Linker says that a name is not there yet, so the 
 - A daemon that the switch makes waits until its realm has each stated service, because its first task reads the names of the realm at its start. So a stated realm can bind a service that the same description makes, and a new daemon of that realm has it.
 - Two realms can each serve a name that the other takes. Then one daemon starts with a name missing, and it has the name from its next task on.
 - A daemon that is there stays as it is. When a switch adds a service to its realm, its task that runs lacks the name: `sealab daemon stop` and `sealab daemon start` give it a new task.
-- A call that still waits after ten seconds with no other call done ends the switch, and the switch prints the Linker's refusal of each call that is left. A service with a path that leads nowhere ends so.
+- A call that still waits after ten seconds with no other call done ends the unit with an error, and its journal holds the Linker's refusal of each call that is left. A service with a path that leads nowhere ends so.
 
 - A realm, a daemon or a volume that is there stays as it is. A narrower description narrows nothing: a mount that goes to `ro`, a lower limit and a bind that is no longer stated all stay.
-- A realm that the module made gets each stated word and each stated service that it lacks. So a switch gives back a word or a service that you took from such a realm by hand. It gets no new mount and no new limit, and the switch names a stated mount that it lacks.
-- The switch names a difference in four places, and the thing stays: the source of a word of the root, of a word of a realm directly below the root, of a volume of a directory, and of a service that a realm takes from below. It compares nothing else.
-- A realm of a stated name that the module did not make ends the switch. The module keeps the id of each realm that it made in the directory `sealab-nix` of `xdg.stateHome`.
-- An image of a stated name is replaced. On a host with an install by hand, the first switch replaces `localhost/sealab:dev` and `localhost/sealab-base:dev` and restarts the two units.
+- A realm that the module made gets each stated word and each stated service that it lacks. So a switch gives back a word or a service that you took from such a realm by hand. It gets no new mount and no new limit, and the journal names a stated mount that it lacks.
+- The journal of the unit names a difference in four places, and the thing stays: the source of a word of the root, of a word of a realm directly below the root, of a volume of a directory, and of a service that a realm takes from below. It compares nothing else.
+- A realm of a stated name that the module did not make ends the unit with an error. The module keeps the id of each realm that it made in the directory `sealab-nix` of your state directory, by default `~/.local/state`.
+- An image of a stated name is replaced.
 - A switch removes nothing. A realm that the description no longer states stays, with its daemons.
-- A call that the Linker refuses for another cause ends the switch, and the entries of home-manager after it do not run.
+- A call that the Linker refuses for another cause ends the unit with an error, and the calls after it do not run.
 
 `sealab realm apply` does the same work for the inside of one realm from a text, and it also compares and narrows (`docs/reference/realms.md`, "A realm's inside as a text").
 The module cannot use it, because the host has no text for its root.
 
 An update is `nix flake update sealab` and a switch.
 
-- The switch restarts the Linker and the Runner when a container of theirs does not run the stated image, or when a unit file is new, as in "Update an install". Another switch loads nothing and restarts nothing.
+- A switch that changed the image of the two units, or the text of a unit file, starts the Linker and the Runner again after the new image is loaded, as in "Update an install". A switch that changed neither starts neither again.
+- A step back to an older generation is such a switch: it gives the two units the image of that generation. It removes no realm that a newer description made.
 - The switch stops and starts no daemon, so the task of a daemon that runs keeps the image that it started with.
 - A new image takes the name of the old one, and the old one stays in podman with no name until `podman image prune` removes it.
 - If the flake sets `inputs.sealab.inputs.nixpkgs.follows`, that nixpkgs must hold the version of Go that `go.mod` names.
-- The module stops nothing and removes no image: "Stop and uninstall" holds the steps.
+- The module removes no image. Nobody has tried a removal of the module: stop `sealab-apply`, the Linker and the Runner first, as in "Stop and uninstall", and then remove the module and switch, because the unit files are the module's. On NixOS the two links in `~/.config/containers/systemd` of the account stay, also after another name in `services.sealab.user`: remove them by hand.
 
 ## Update an install
 

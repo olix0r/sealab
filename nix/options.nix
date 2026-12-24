@@ -1,0 +1,179 @@
+# The options `services.sealab`, which the module of home-manager and the
+# module of NixOS both read: the package, the images, and a description of
+# the root with its words, its volumes of directories, its services, and the
+# realms below it with their daemons.
+#
+# The description names no service. A service is a daemon in a realm, and the
+# description gives it as values: `nix/fragments.nix` holds some.
+self:
+{ lib, pkgs, ... }:
+let
+  inherit (lib) types mkOption;
+  packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+
+  listOfStr =
+    description:
+    mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+      inherit description;
+    };
+  strOrNone =
+    description:
+    mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      inherit description;
+    };
+  variables = mkOption {
+    type = types.attrsOf types.str;
+    default = { };
+    description = "Environment variables. A value is in the store, which every user of the host reads.";
+  };
+
+  daemonType = types.submodule {
+    options = {
+      image = mkOption {
+        type = types.str;
+        description = "The word of the realm for the image of each task.";
+      };
+      network = strOrNone "The word of the realm for the network of each task, or none.";
+      devices = listOfStr "The words of the realm for the devices of each task.";
+      serve = listOfStr "The names that the daemon serves, each of one part.";
+      args = listOfStr "What the image runs. An argument is in the store, which every user of the host reads.";
+      env = variables;
+      workdir = strOrNone "The directory where each task starts.";
+      cron = strOrNone "The times at which the daemon starts a task, as `sealab daemon new --cron` reads them.";
+    };
+  };
+
+  # The members of `sealab realm new`. A word and a volume are as that
+  # command reads them, and a service is a path.
+  realmType = types.submodule {
+    options = {
+      bind = listOfStr "Services that the maker lends, each as `/NAME` or `/NAME=/SOURCE`.";
+      images = listOfStr "Words of images, each as `WORD` or `WORD=SOURCE`.";
+      networks = listOfStr "Words of networks, each as `WORD` or `WORD=SOURCE`.";
+      devices = listOfStr "Words of devices, each as `WORD` or `WORD=SOURCE`.";
+      volumes = listOfStr "Volumes, each as `SOURCE:NAME` or `SOURCE:NAME:ro`.";
+      env = variables;
+      workdir = strOrNone "The directory where a task of the realm starts.";
+      memory = strOrNone "The memory limit of the realm, such as `2G`.";
+      processes = mkOption {
+        type = types.nullOr types.ints.positive;
+        default = null;
+        description = "The limit on processes and threads of the realm.";
+      };
+      cpus = strOrNone "The bound on CPU of the realm, in cores, such as `0.5`.";
+      directories = mkOption {
+        type = types.attrsOf types.str;
+        default = { };
+        description = "Volumes that the realm owns, each of a directory of the host.";
+      };
+      services = mkOption {
+        type = types.attrsOf types.str;
+        default = { };
+        description = "Services that the realm takes from below itself, each as `/NAME` with a local name, `./REALM/NAME`.";
+      };
+      daemons = mkOption {
+        type = types.attrsOf daemonType;
+        default = { };
+        description = "The daemons of the realm.";
+      };
+      realms = mkOption {
+        type = types.attrsOf realmType;
+        default = { };
+        description = "The realms directly below.";
+      };
+    };
+  };
+in
+{
+  options.services.sealab = {
+    enable = lib.mkEnableOption "sealab, with the Linker and the Runner as units of a user";
+
+    package = mkOption {
+      type = types.package;
+      default = packages.sealab;
+      defaultText = lib.literalExpression "sealab.packages.\${system}.sealab";
+      description = "The package of the command `sealab`.";
+    };
+
+    image = mkOption {
+      type = types.package;
+      default = packages.sealab-image;
+      defaultText = lib.literalExpression "sealab.packages.\${system}.sealab-image";
+      description = ''
+        The image of the Linker and the Runner, as a program that writes the
+        image to its standard output. The units name it `localhost/sealab:dev`.
+      '';
+    };
+
+    hostPrograms = mkOption {
+      type = types.str;
+      default = "/usr/bin";
+      example = "/run/current-system/sw/bin";
+      description = ''
+        The directory of the host that holds `podman`, `systemctl`,
+        `journalctl`, `systemd-cat`, `cat` and `mkdir`. The units name each
+        program there by its full path. Rootless podman needs `newuidmap` of the host, so
+        podman is a program of the host and no package of this module.
+      '';
+    };
+
+    images = mkOption {
+      type = types.attrsOf types.package;
+      default = { };
+      description = ''
+        The words of the root for images. Each value is a program that writes
+        an image to its standard output, as `dockerTools.streamLayeredImage`
+        makes one, with a name that begins with a host and with a stated
+        `tag`. With no tag, each build has a new name, and the word stays at
+        the old one. The module gives the word `base`.
+      '';
+    };
+
+    networks = mkOption {
+      type = types.attrsOf types.str;
+      default = { };
+      example = {
+        inet = "pasta:--map-guest-addr,none";
+      };
+      description = "The words of the root for networks, each with a source of the host.";
+    };
+
+    devices = mkOption {
+      type = types.attrsOf types.str;
+      default = { };
+      example = {
+        gpu = "nvidia.com/gpu=0";
+      };
+      description = "The words of the root for devices, each with a source of the host.";
+    };
+
+    directories = mkOption {
+      type = types.attrsOf types.str;
+      default = { };
+      description = ''
+        Volumes that the host offers, each of a directory of the host. A
+        directory is a path of the host and no path of the store: every user
+        of the host reads the store, so no secret belongs there.
+      '';
+    };
+
+    services = mkOption {
+      type = types.attrsOf types.str;
+      default = { };
+      example = {
+        "/anthropic" = "./svc/anthropic/anthropic";
+      };
+      description = "Services of the root, each as `/NAME` with a local name, `./REALM/NAME`, which leads down to the daemon that serves it.";
+    };
+
+    realms = mkOption {
+      type = types.attrsOf realmType;
+      default = { };
+      description = "The realms directly below the root.";
+    };
+  };
+}

@@ -1,15 +1,15 @@
-# The functions of the activation of `nix/home-manager.nix`. The activation of
-# home-manager sources this file in bash with `set -eu` and `pipefail`, and
-# gives `run`, `verboseEcho`, `warnEcho` and `errorEcho`, which write to
-# standard output. It sets `sealab`, `sealabPodman`, `sealabSystemctl` and
-# `sealabJq` to the programs, and `sealabMarks` to the directory of the marks.
+# The functions of the unit `sealab-apply.service`, which `nix/units.nix`
+# states. Its script sources this file in bash with `set -eu` and
+# `pipefail`. It sets `sealab`, `sealabPodman`, `sealabSystemctl` and
+# `sealabJq` to the programs, and `sealabMarks` to the directory of the
+# marks. A message goes to standard error, and so to the journal of the unit.
 #
 # Each function makes a thing that the host lacks. A realm, a daemon, a
 # volume, a word and a service that is there stays as it is. A function
 # compares the source of a word of the root or of a realm directly below it,
 # of a volume of a directory and of a service from below, and says when it
 # differs; it compares nothing else. A realm that is there and that this
-# module did not make ends the switch. An image of a stated name is replaced
+# module did not make ends the unit with an error. An image of a stated name is replaced
 # by the stated build.
 #
 # A bind, a daemon and a service can each need another of them first: a
@@ -23,9 +23,6 @@
 # daemon start, and that daemon has the name from its next task on.
 # A function of the queue runs with `set -e` off, so each step in it that
 # can fail ends with `|| return`.
-#
-# In a dry run each function prints the call that it would make. It still
-# reads the host, and it treats a Linker that does not answer as an empty one.
 
 sealabQueue=()
 sealabItem=
@@ -38,7 +35,6 @@ sealab_mark() {
 }
 
 sealab_note() {
-  [[ -v DRY_RUN ]] && return
   mkdir -p "$sealabMarks" && printf %s "$2" > "$(sealab_mark "$1")"
 }
 
@@ -61,8 +57,7 @@ sealab_read() {
         fi
         ;;
     esac
-    [[ -v DRY_RUN ]] && return
-    errorEcho "sealab: $out" >&2
+    echo "sealab: $out" >&2
     return 1
   done
   printf %s "$out"
@@ -70,7 +65,7 @@ sealab_read() {
 
 # sealab_load NAME PROGRAM: PROGRAM writes the image NAME to standard output.
 # The mark holds the program and the id of the image that it gave, so a
-# switch with no new image loads nothing, and an image that another build
+# start with no new image loads nothing, and an image that another build
 # put under the name is replaced.
 sealab_load() {
   local name=$1 program=$2 id errors
@@ -78,16 +73,12 @@ sealab_load() {
   if [ -n "$id" ] && [ "$(cat "$(sealab_mark "image-$name")" 2>/dev/null)" = "$program $id" ]; then
     return
   fi
-  if [[ -v DRY_RUN ]]; then
-    echo "$program | $sealabPodman load"
-    return
-  fi
-  verboseEcho "sealab: loading $name"
+  echo "sealab: loading $name" >&2
   errors=$(mktemp)
   if ! "$program" 2>"$errors" | "$sealabPodman" load --quiet >/dev/null; then
     cat "$errors" >&2
     rm -f "$errors"
-    errorEcho "sealab: the image $name did not load" >&2
+    echo "sealab: the image $name did not load" >&2
     return 1
   fi
   rm -f "$errors"
@@ -95,34 +86,51 @@ sealab_load() {
   sealab_note "image-$name" "$program $id"
 }
 
-# sealab_units IMAGE FILE...: the Linker and the Runner run IMAGE from the
-# unit files FILE. systemd makes the two units from the files of Quadlet at a
-# reload. The two restart when a container of theirs runs another image, or
-# none, or when the unit files are not those of the last restart: the mark
-# of the files goes before the restart and comes back after it. A restart of
-# the Runner ends each task that a caller is attached to.
-sealab_units() {
-  local image=$1 want unit fresh=1
+# sealab_place DIR NAME FILE...: links each FILE as NAME in DIR, the
+# directory of the user where Quadlet reads unit files. The module of NixOS
+# calls it, after the loads and before `sealab_units`, which reloads systemd
+# when the text of a file is new. home-manager places its own links.
+sealab_place() {
+  local dir=$1
   shift
-  run "$sealabSystemctl" --user daemon-reload
-  if [[ -v DRY_RUN ]]; then
-    echo "$sealabSystemctl --user start or restart sealab-runner.service sealab-linker.service"
-    return
-  fi
-  want=$("$sealabPodman" image inspect --format '{{.Id}}' "$image")
-  [ "$(cat "$(sealab_mark units)" 2>/dev/null)" = "$*" ] || fresh=
-  for unit in sealab-runner sealab-linker; do
-    [ "$("$sealabPodman" container inspect --format '{{.Image}}' "systemd-$unit" 2>/dev/null || true)" = "$want" ] || fresh=
+  mkdir -p "$dir"
+  while [ "$#" -ge 2 ]; do
+    ln -sfn "$2" "$dir/$1"
+    shift 2
   done
+}
+
+# sealab_units IMAGE KEY: the Linker and the Runner run IMAGE from the unit
+# files whose text has the hash KEY. Nothing else starts the two: their unit
+# files, as the modules write them, are wanted by no target, so that the two
+# never start before their image is loaded. A unit that does not run starts.
+# The two restart when a container of theirs runs another image, or when
+# KEY is not that of the last restart: the mark of the key goes before the
+# restart and comes back after it. systemd makes the two units from the
+# files of Quadlet at a reload. A restart of the Runner ends each task that
+# a caller is attached to.
+sealab_units() {
+  local image=$1 key=$2 want unit runs fresh=1
+  want=$("$sealabPodman" image inspect --format '{{.Id}}' "$image")
+  if [ "$(cat "$(sealab_mark units)" 2>/dev/null)" != "$key" ]; then
+    fresh=
+    "$sealabSystemctl" --user daemon-reload
+  fi
+  for unit in sealab-runner sealab-linker; do
+    runs=$("$sealabPodman" container inspect --format '{{.Image}}' "systemd-$unit" 2>/dev/null || true)
+    [ -z "$runs" ] || [ "$runs" = "$want" ] || fresh=
+  done
+  # A unit that failed often refuses a start until its count is reset.
+  "$sealabSystemctl" --user reset-failed sealab-runner.service sealab-linker.service 2>/dev/null || true
   if [ -n "$fresh" ]; then
     "$sealabSystemctl" --user start sealab-runner.service sealab-linker.service
   else
     rm -f "$(sealab_mark units)"
     "$sealabSystemctl" --user restart sealab-runner.service sealab-linker.service
-    sealab_note units "$*"
+    sealab_note units "$key"
   fi
-  # A Linker that does not answer ends the switch here, with its own message.
-  "$sealab" realm show >/dev/null
+  # A Linker that does not answer ends the unit here, with its own message.
+  sealab_read realm show >/dev/null
 }
 
 # sealab_word KIND WORD SOURCE: a word of the root for an image, a network or
@@ -133,9 +141,9 @@ sealab_word() {
   held=$("$sealabJq" -r --arg k "$kind" --arg w "$word" \
     '.[$k + "s"][]? | select(.[$k] == $w) | .source' <<<"$json")
   if [ -z "$held" ]; then
-    run --quiet "$sealab" realm bind "--$kind=$word=$source"
+    "$sealab" realm bind "--$kind=$word=$source" >/dev/null
   elif [ "$held" != "$source" ]; then
-    warnEcho "sealab: the root holds the $kind $word from $held, and the description states $source; it stays"
+    echo "sealab: the root holds the $kind $word from $held, and the description states $source; it stays" >&2
   fi
 }
 
@@ -147,16 +155,16 @@ sealab_directory() {
   json=$(sealab_read volume show "${owner[@]}" "$name")
   held=$("$sealabJq" -r '.directory // "-"' <<<"$json")
   if [ -z "$held" ]; then
-    run --quiet "$sealab" volume new "${owner[@]}" --dir "$dir" "$name"
+    "$sealab" volume new "${owner[@]}" --dir "$dir" "$name" >/dev/null
   elif [ "$held" != "$dir" ]; then
-    warnEcho "sealab: the volume $name is of $held, and the description states $dir; it stays"
+    echo "sealab: the volume $name is of $held, and the description states $dir; it stays" >&2
   fi
 }
 
 # sealab_realm PATH FLAG...: the realm PATH, with no service of its maker,
 # which sealab_bind adds. The mark holds the id of a realm that this function
 # made. A realm that is there with another id is not this module's, and the
-# switch ends: to add a word or a volume to it would give its tasks more than
+# unit ends with an error: to add a word or a volume to it would give its tasks more than
 # its maker gave. A realm of this module gets each stated word that it lacks,
 # which the Linker takes while tasks run, and nothing else of it changes.
 # The Linker says which word of the maker a word is from only for a realm
@@ -166,13 +174,9 @@ sealab_realm() {
   shift
   json=$(sealab_read realm show "$path")
   if [ -z "$json" ]; then
-    if [[ -v DRY_RUN ]]; then
-      run "$sealab" realm new "$@" "$path"
-      return
-    fi
     # With `--json` a refusal is on standard output.
     json=$("$sealab" realm new "$@" "$path" --json) || {
-      errorEcho "sealab: realm $path: $json" >&2
+      echo "sealab: realm $path: $json" >&2
       return 1
     }
     id=$("$sealabJq" -er .id <<<"$json")
@@ -181,7 +185,7 @@ sealab_realm() {
   fi
   id=$("$sealabJq" -r .id <<<"$json")
   if [ "$(cat "$(sealab_mark "realm-$path")" 2>/dev/null)" != "$id" ]; then
-    errorEcho "sealab: the realm $path is there, and this module did not make it: $(sealab_mark "realm-$path") does not hold its id, $id. Remove the realm, or state another name." >&2
+    echo "sealab: the realm $path is there, and this module did not make it: $(sealab_mark "realm-$path") does not hold its id, $id. Remove the realm, or state another name, and then run: systemctl --user restart sealab-apply" >&2
     return 1
   fi
   for flag in "$@"; do
@@ -195,16 +199,16 @@ sealab_realm() {
         held=$("$sealabJq" -r --arg k "$kind" --arg w "$word" \
           '.[$k + "s"][]? | select(.[$k] == $w) | .given // "?"' <<<"$json")
         if [ -z "$held" ]; then
-          run --quiet "$sealab" realm bind "$flag" "$path"
+          "$sealab" realm bind "$flag" "$path" >/dev/null
         elif [ "$held" != "?" ] && [ "$held" != "$source" ]; then
-          warnEcho "sealab: the realm $path holds the $kind $word from $held, and the description states $source; it stays"
+          echo "sealab: the realm $path holds the $kind $word from $held, and the description states $source; it stays" >&2
         fi
         ;;
       --volume=*)
         word=${flag#*:}
         word=${word%%:*}
         if ! "$sealabJq" -e --arg n "$word" 'any(.volumes[]?; .name == $n)' <<<"$json" >/dev/null; then
-          warnEcho "sealab: the realm $path lacks the volume $word, and a switch gives a realm that is there no volume"
+          echo "sealab: the realm $path lacks the volume $word, and the description gives a realm that is there no volume" >&2
         fi
         ;;
     esac
@@ -221,7 +225,7 @@ sealab_later() {
 # empty. When a round does no call and a daemon waits for its realm, the next
 # round lets the first such daemon start. Else a round that does no call
 # waits a second, for a Linker that answers unavailable, and ten such rounds
-# in a row end the switch with the refusal of each call that is left.
+# in a row end the unit with the refusal of each call that is left.
 sealab_settle() {
   local status idle=0 progress next held
   while [ "${#sealabQueue[@]}" -gt 0 ]; do
@@ -249,9 +253,9 @@ sealab_settle() {
     else
       idle=$((idle + 1))
       if [ "$idle" -ge 10 ]; then
-        errorEcho "sealab: the switch cannot go on. The Linker refuses:" >&2
+        echo "sealab: the description is not made in full. The Linker refuses:" >&2
         for sealabItem in "${sealabQueue[@]}"; do
-          [[ -v "sealabRefusals[$sealabItem]" ]] && errorEcho "  ${sealabRefusals[$sealabItem]}" >&2
+          [[ -v "sealabRefusals[$sealabItem]" ]] && echo "  ${sealabRefusals[$sealabItem]}" >&2
         done
         return 1
       fi
@@ -262,13 +266,9 @@ sealab_settle() {
 
 # sealab_try CALL...: a call that writes. It answers 75 when the Linker says
 # that a name is not there yet, or that it is busy, and keeps that refusal
-# for the end of the switch.
+# for the end of the unit.
 sealab_try() {
   local refusal
-  if [[ -v DRY_RUN ]]; then
-    run "$@"
-    return
-  fi
   refusal=$("$@" 2>&1 >/dev/null) && return
   case "$refusal" in
     "sealab: not_found: "* | "sealab: unavailable: "*)
@@ -276,7 +276,7 @@ sealab_try() {
       return 75
       ;;
   esac
-  errorEcho "$refusal" >&2
+  echo "$refusal" >&2
   return 1
 }
 
@@ -339,7 +339,7 @@ sealab_service() {
   if [ -z "$held" ]; then
     sealab_try "$sealab" realm bind "--bind=$name=$target" "${realm[@]}" || status=$?
   elif [ "$held" != "$target" ]; then
-    warnEcho "sealab: ${3:-the root} holds the service $name from $held, and the description states $target; it stays"
+    echo "sealab: ${3:-the root} holds the service $name from $held, and the description states $target; it stays" >&2
   fi
   sealab_wait "$status" "${3:-}|service $name"
 }

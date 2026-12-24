@@ -3,7 +3,8 @@
 The first stage of `nix.md` is built: a flake and a module of home-manager bring sealab up for a user of a host that is not NixOS.
 A probe ran the same module on NixOS, and the fixed paths of the host's programs are the one gap that it found.
 This note proposes the second stage: sealab on NixOS, for a user and for an account that the system states, in a form that a reviewer of nixpkgs accepts.
-Nothing of it is built.
+"Paths", "Work in units", "A module of NixOS" and "The check" are built (`docs/reference/install.md`, "Install with Nix").
+"The practice of nixpkgs" is not, but for the two names of the module of home-manager.
 
 ## Outcomes
 
@@ -40,13 +41,17 @@ Each default is the path of today.
 The module writes the two unit files with the path of `mkdir` and with the four flags, from one option that holds the directory of the host's programs.
 
 **Work in units.** The activation script of the prototype goes.
-One unit loads the images in podman before the Runner and the Linker start, and it loads an image again only when its package changed.
-One unit runs after the Linker: it gives the root its words and makes what the description states.
-The description is a file of the generation, so a step back gives the older file to the same unit.
-This part moves the calls of `nix/activate.sh` into a unit, and it does not change them.
+One unit of the user, `sealab-apply`, does its work in the same order: it loads each image whose package changed, it starts the Runner and the Linker, or starts them again when their image or the text of a unit file is new, and it gives the root its words and makes what the description states.
+A load that fails ends the unit before it touches what runs.
+The description is a script of the generation, so a step back gives the older script to the same unit.
+The functions of the calls are in `nix/switch.sh`, and this part does not change them.
+The unit alone starts the Runner and the Linker, and no target wants the two: a unit that a boot starts before its image is loaded fails again and again, and a unit that is ordered after it waits without end.
+The two do not require a unit of their own for the load: a restart of such a unit stops the two before the load, so a load that fails leaves them down.
 
 **A module of NixOS.** The option `services.sealab` of the system has `enable` and `user`.
-It makes the account if the system does not state it, with linger and a range of sub-ids, it turns podman on, and it places the units for that one account where Quadlet reads the units of a user.
+It makes the account `sealab`, or takes an account that the system states, with linger and a range of sub-ids, and it turns podman on.
+The account is a regular user, because journald keeps a journal of its own for a regular user alone.
+The unit `sealab-apply` stands where every user manager reads it, with a condition on the account, and it links the unit files of the Runner and the Linker in the account's home before it reloads systemd.
 It takes the same description as the module of home-manager, from one file of options that both modules read.
 
 **The check.** A test of NixOS is a check of the flake, with the cases of "Done".
@@ -55,7 +60,7 @@ The test machine has no network, so it runs no task with a model.
 **The practice of nixpkgs.** The package and the modules have a `meta` with a maintainer and a description of each option.
 The package names its test.
 A file `default.nix` gives the package and the modules without flakes.
-The flake gives the module of home-manager as `homeModules` and as `homeManagerModules`, because both names are in use, and the module of NixOS as `nixosModules`.
+The flake gives the module of home-manager as `homeModules`, the name that `nix flake check` knows, and as `homeManagerModules`, which older flakes use, and the module of NixOS as `nixosModules`.
 
 ## Not in this stage
 
@@ -68,13 +73,14 @@ The flake gives the module of home-manager as `homeModules` and as `homeManagerM
 
 - **The root.** The unit that makes the description repeats the work of `sealab realm apply`, as the prototype does, and what a description drops stays on the host.
   With a text for the root, that unit is one call, and a step back is exact for realms and daemons too (`nix.md`, "Open questions").
-- **Who starts a unit again after a switch?** A switch at boot needs no step, because the user manager starts the units.
-  A switch on a running host must start again a unit whose file changed, and Quadlet's units are not units that home-manager wrote.
-- **Where does the check run?** A test of NixOS needs KVM, and a build of the Nix daemon runs as a build user that has no right to it on this host.
-  The probe ran the test's driver outside of a build.
+- **Is a user's activation script of NixOS the right hand for a restart?** home-manager starts again a unit of its own whose file changed, and the two work units are such units.
+  A switch of NixOS starts no unit of a user again, so the module of NixOS does it in `system.userActivationScripts`, as home-manager does for its own unit. The unit writes the path of its script in the runtime directory when it starts, and the activation script compares it, so a switch while the unit runs starts it again.
+- **Where does the check run each week?** A test of NixOS needs KVM, and a build user of the Nix daemon has no right to it on Ubuntu.
+  A user with that right runs the test's driver outside of a build, in about two minutes. Nothing runs it on a schedule.
 - **Which NixOS?** The package takes the nixpkgs of sealab's flake, which holds the Go of `go.mod`. The system gives podman and systemd.
   Does the check hold the stable release, the unstable channel, or both?
 - **The wait for the network.** A unit of Quadlet waits for the network of the system by podman's own unit: about 85 seconds on a machine with none.
   Is that right for the Linker and the Runner, which need no network?
-- **An account of its own, or a named user?** The module of NixOS can make an account `sealab`, or it can take a user that a person logs in as.
+- **How does a person reach the account?** The module of NixOS makes an account `sealab`, or takes a named user.
+  A person works in the account `sealab` through `sudo`, with the runtime directory set by hand.
 - **Who reads it from outside?**

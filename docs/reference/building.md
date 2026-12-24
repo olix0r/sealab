@@ -83,8 +83,12 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `flake.nix` and `flake.lock`: the packages for Nix, which are the binary `sealab` with the link `git-remote-sealab`, and four images (see "A build with Nix").
 - `nix/packages.nix`: the packages of the flake.
 - `nix/home-manager.nix`: the module of home-manager that installs sealab for one user.
-- `nix/activate.sh`: the functions that a switch of that module runs.
-- `nix/fragments.nix`: values for that module that state one service each.
+- `nix/nixos.nix`: the module of NixOS that installs sealab for one account of the system.
+- `nix/options.nix`: the options of both modules, with the description of the root.
+- `nix/units.nix`: the unit files and the script that both modules place.
+- `nix/switch.sh`: the functions that the script runs.
+- `nix/fragments.nix`: values for the two modules that state one service each.
+- `nix/nixos-test.nix`: a test that boots NixOS with each module (see "A build with Nix").
 
 ## Build and test
 
@@ -160,7 +164,20 @@ The version of Claude Code and its two sums stand in `images/agent/Containerfile
 `nix/packages.nix` reads them from there, so a change of those lines changes both images.
 The image of the service holds the certificate authorities of nixpkgs at the revision of `flake.lock`, and not those of the host.
 `nix/packages.nix` holds the packages, and the function behind `lib.shellImage` of the flake, which makes the image of the agent with the tools of one shell.
-`nix/home-manager.nix` is the module `services.sealab` (see `docs/reference/install.md`, "Install with Nix and home-manager").
+`nix/home-manager.nix` and `nix/nixos.nix` are the two modules `services.sealab` (see `docs/reference/install.md`, "Install with Nix").
+Both read the options of `nix/options.nix` and place the files of `nix/units.nix`: the two unit files, and the script of the unit `sealab-apply`, which calls the functions of `nix/switch.sh`.
+
+`nix/nixos-test.nix` is a test that boots two machines of NixOS, one for each module, with no program in `/usr/bin`: a boot makes a description, one more realm starts no unit again, another text of a unit file or another image starts the Linker and the Runner again, a step back gives them the first image, and the realm and the daemon are the same after a reboot.
+It is the check `nixos` of the flake, for `x86_64-linux` alone.
+
+```
+nix build .#checks.x86_64-linux.nixos.driver
+result/bin/nixos-test-driver
+```
+
+The second command runs the machines with KVM, for a user that may open `/dev/kvm`, in about two minutes.
+`nix flake check` runs the same test in a build of the Nix daemon.
+On Ubuntu a build user may not open `/dev/kvm`, so the machines would run with no KVM, and nobody has run the test so: `nix flake check --no-build` evaluates each output and runs no test.
 
 - The source of a binary is `go.mod`, `go.sum`, `cmd`, `internal` and `service`, so a change of another file builds no binary again.
 - `vendorHash` is the hash of the modules that `go.mod` names.

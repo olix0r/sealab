@@ -4,8 +4,17 @@
   # go.mod names a version of Go that only the unstable channel holds.
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
+  # The test of NixOS takes the module of home-manager from here. A flake
+  # that uses sealab gives its own home-manager.
+  inputs.home-manager.url = "github:nix-community/home-manager";
+  inputs.home-manager.inputs.nixpkgs.follows = "nixpkgs";
+
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      home-manager,
+    }:
     let
       lib = nixpkgs.lib;
       # sealab needs systemd, so it has no package for another kernel.
@@ -30,8 +39,21 @@
       # The binaries and the images (`nix/packages.nix`).
       packages = lib.genAttrs systems (system: (build nixpkgs.legacyPackages.${system}).packages);
 
-      # The module `services.sealab` for home-manager.
-      homeManagerModules.default = import ./nix/home-manager.nix self;
+      # A machine of NixOS that boots and makes a description
+      # (`nix/nixos-test.nix`). No test runs on aarch64.
+      checks.x86_64-linux.nixos = import ./nix/nixos-test.nix {
+        inherit self home-manager;
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      };
+
+      # The module `services.sealab` for NixOS: sealab for one account of the
+      # system.
+      nixosModules.default = import ./nix/nixos.nix self;
+
+      # The module `services.sealab` for home-manager. `nix flake check`
+      # knows the name `homeModules`, and older flakes use the other name.
+      homeModules.default = import ./nix/home-manager.nix self;
+      homeManagerModules.default = self.homeModules.default;
 
       # Values for the module that state one service each (`nix/fragments.nix`).
       lib.fragments = import ./nix/fragments.nix self;

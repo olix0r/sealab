@@ -1,0 +1,248 @@
+# A test that boots two machines of NixOS. On the first, a user takes the
+# module of home-manager as a part of the system's configuration. On the
+# second, the module of NixOS states sealab for an account of its own. On
+# each, with no program at `/usr/bin` and no step in the account:
+#
+# - a boot makes the description, and the log of a task comes back from the
+#   journal;
+# - a switch to a configuration with one more realm makes the realm and
+#   starts neither the Linker nor the Runner again;
+# - a switch to a configuration with another text of a unit file starts the
+#   Runner again from that text;
+# - a switch to a configuration with another image for the two units starts
+#   both again with it, and a step back gives them the first image;
+# - after a reboot the realm and the daemon are the ones from before.
+#
+# On the second machine, a switch while the unit runs is not lost, and
+# another user who lingers has no Linker and no Runner.
+#
+# `nix build .#checks.x86_64-linux.nixos.driver` builds the program of the
+# test, and `result/bin/nixos-test-driver` runs it with KVM for a user that
+# may use it. A machine has no network, so no task runs with a model.
+{
+  self,
+  pkgs,
+  home-manager,
+}:
+let
+  packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+
+  description = {
+    enable = true;
+    realms.first = {
+      images = [ "base" ];
+      daemons.tick = {
+        image = "base";
+        args = [
+          "sleep"
+          "3600"
+        ];
+      };
+    };
+  };
+
+  # Three next configurations, each with one change: one more realm,
+  # another text of the Runner's unit file, which names the same programs by
+  # another spelling of their directory, and another build of the image of
+  # the two units.
+  next = {
+    realm.realms.second.images = [ "base" ];
+    text.hostPrograms = pkgs.lib.mkForce "/run/current-system/sw/bin/.";
+    image.image = packages.sealab-image.override (old: {
+      config = (old.config or { }) // {
+        Labels.generation = "next";
+      };
+    });
+  };
+
+  machine = {
+    virtualisation.memorySize = 4096;
+    virtualisation.diskSize = 8192;
+    virtualisation.cores = 4;
+    virtualisation.podman.enable = true;
+    environment.systemPackages = [ pkgs.jq ];
+    # A unit of Quadlet waits for this target, which nothing else of the
+    # machine starts.
+    systemd.targets.network-online.wantedBy = [ "multi-user.target" ];
+  };
+in
+pkgs.testers.runNixOSTest {
+  name = "sealab";
+
+  nodes.user = {
+    imports = [
+      machine
+      home-manager.nixosModules.home-manager
+    ];
+    users.users.alice = {
+      isNormalUser = true;
+      uid = 1000;
+      linger = true;
+    };
+    # At the first boot of a machine, home-manager places the units of a
+    # user while the user manager of a user that lingers starts. A user
+    # manager that starts first does not see the units, and home-manager
+    # starts no unit in a user manager that is still starting.
+    systemd.services."user@1000" = {
+      overrideStrategy = "asDropin";
+      after = [ "home-manager-alice.service" ];
+    };
+    home-manager.useGlobalPkgs = true;
+    home-manager.useUserPackages = true;
+    home-manager.users.alice = {
+      imports = [ self.homeModules.default ];
+      home.stateVersion = "25.11";
+      services.sealab = description // {
+        hostPrograms = "/run/current-system/sw/bin";
+      };
+    };
+    specialisation.realm.configuration.home-manager.users.alice.services.sealab = next.realm;
+    specialisation.text.configuration.home-manager.users.alice.services.sealab = next.text;
+    specialisation.image.configuration.home-manager.users.alice.services.sealab = next.image;
+  };
+
+  nodes.system = {
+    imports = [
+      machine
+      self.nixosModules.default
+    ];
+    services.sealab = description;
+    specialisation.realm.configuration.services.sealab = next.realm;
+    specialisation.text.configuration.services.sealab = next.text;
+    specialisation.image.configuration.services.sealab = next.image;
+    users.users.bob = {
+      isNormalUser = true;
+      linger = true;
+    };
+  };
+
+  testScript = ''
+    import datetime
+
+    def walk(machine, account, paused):
+        uid = machine.succeed(f"id -u {account}").strip()
+
+        def user(command):
+            return f"su - {account} -c 'export XDG_RUNTIME_DIR=/run/user/{uid}; {command}'"
+
+        def show():
+            print(machine.execute(user("systemctl --user status --no-pager \"sealab-*\"; journalctl --user --no-pager -n 80; podman ps -a; podman images") + " 2>&1")[1])
+
+        def made():
+            machine.wait_for_unit("multi-user.target")
+            machine.wait_for_unit(f"user@{uid}.service")
+            status, _ = machine.execute(
+                user("until systemctl --user is-active sealab-apply.service; do systemctl --user is-failed sealab-apply.service && exit 1; sleep 1; done"),
+                timeout=datetime.timedelta(minutes=5),
+            )
+            if status != 0:
+                show()
+                raise Exception("the description is not made")
+
+        def until(command):
+            status, _ = machine.execute(user(f"until {command}; do sleep 1; done"), timeout=datetime.timedelta(minutes=3))
+            if status != 0:
+                show()
+                raise Exception(f"not so: {command}")
+
+        def image():
+            return machine.succeed(user("podman image inspect --format {{.Id}} localhost/sealab:dev")).strip()
+
+        def container():
+            return machine.succeed(user("podman container inspect --format {{.Id}} systemd-sealab-runner systemd-sealab-linker")).split()
+
+        def ids():
+            return machine.succeed(user("sealab realm show first --json | jq -r .id; sealab daemon show --realm first tick --json | jq -r .id")).split()
+
+        def spelling(there):
+            until(("" if there else "! ") + "podman container inspect --format {{.Config.Cmd}} systemd-sealab-runner | grep -q bin/./podman")
+            made()
+
+        def switch(configuration):
+            machine.succeed(f"/run/booted-system{configuration}/bin/switch-to-configuration test >&2")
+
+        def runs(want):
+            until(f"[ \"$(podman container inspect --format {{{{.Image}}}} systemd-sealab-runner)\" = {want} ]")
+            until(f"[ \"$(podman container inspect --format {{{{.Image}}}} systemd-sealab-linker)\" = {want} ]")
+            made()
+
+        with subtest(f"{account}: a boot makes the description"):
+            machine.succeed("for program in podman systemctl journalctl systemd-cat cat mkdir; do test ! -e /usr/bin/$program || exit 1; done")
+            made()
+            assert "hello" in machine.succeed(user("sealab task run --realm first base -- echo hello"))
+            # The log of a task goes through `cat` and comes back through
+            # `journalctl`, each at the path that the Runner was given.
+            machine.succeed(user("sealab task run --detach --label noisy --realm first base -- sh -c \"echo oops >&2\""))
+            machine.succeed(user("sealab task wait --realm first noisy"))
+            until("sealab task output --realm first noisy 2>&1 | grep -q oops")
+            first = image()
+            runs(first)
+            before = ids()
+            assert len(before) == 2, before
+
+        if paused:
+            # The unit stops at its start, as a unit does that still loads
+            # an image, and a switch to another configuration comes then.
+            with subtest(f"{account}: a switch while the unit runs is not lost"):
+                mark = "$XDG_RUNTIME_DIR/sealab-apply.script"
+                machine.succeed(user(f"rm {mark}; systemctl --user --no-block restart sealab-apply.service; until [ -e {mark} ]; do sleep 0.05; done; systemctl --user kill --signal=SIGSTOP sealab-apply.service"))
+                assert "activating" in machine.execute(user("systemctl --user is-active sealab-apply.service"))[1]
+                switch("/specialisation/text")
+                spelling(True)
+                switch("")
+                spelling(False)
+
+        with subtest(f"{account}: one more realm starts no unit again"):
+            started = container()
+            switch("/specialisation/realm")
+            until("sealab realm show second >/dev/null 2>&1")
+            made()
+            assert container() == started, "the Linker or the Runner started again"
+            assert image() == first
+
+        with subtest(f"{account}: another text of a unit file starts the Runner again from it"):
+            switch("/specialisation/text")
+            spelling(True)
+            assert image() == first
+            switch("")
+            spelling(False)
+            assert ids() == before
+
+        with subtest(f"{account}: another image starts the two units again with it"):
+            switch("/specialisation/image")
+            until(f"[ \"$(podman image inspect --format {{{{.Id}}}} localhost/sealab:dev)\" != {first} ]")
+            runs(image())
+            assert ids() == before
+
+        with subtest(f"{account}: a step back gives the image of the generation before"):
+            switch("")
+            until(f"[ \"$(podman image inspect --format {{{{.Id}}}} localhost/sealab:dev)\" = {first} ]")
+            runs(first)
+            assert "back" in machine.succeed(user("sealab task run --realm first base -- echo back"))
+
+        with subtest(f"{account}: the realm and the daemon are the same after a reboot"):
+            machine.shutdown()
+            machine.start()
+            made()
+            runs(first)
+            assert ids() == before
+            # The unit starts neither of the two again at a boot.
+            for unit in ["sealab-runner", "sealab-linker"]:
+                assert machine.succeed(user(f"journalctl --user --boot --unit {unit}.service --output cat | grep -c ^Started")).strip() == "1", unit
+            assert "again" in machine.succeed(user("sealab task run --realm first base -- echo again"))
+
+    start_all()
+    walk(user, "alice", False)
+    walk(system, "sealab", True)
+
+    with subtest("an administrator reaches the account"):
+        system.succeed("sudo -iu sealab sh -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); sealab realm show first'")
+
+    with subtest("another user who lingers has no Linker and no Runner"):
+        bob = "su - bob -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); "
+        system.wait_until_succeeds(bob + "systemctl --user is-system-running'")
+        system.fail(bob + "systemctl --user cat sealab-linker.service'")
+        system.fail(bob + "systemctl --user cat sealab-runner.service'")
+        system.fail(bob + "systemctl --user is-active sealab-apply.service'")
+  '';
+}
