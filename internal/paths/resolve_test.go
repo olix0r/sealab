@@ -49,8 +49,8 @@ var sets = world{
 	"r":           {binds: "/model, /x, /one=/model/a, /gone=/model/z, /renamed=/model, /lost=/nothing"},
 }
 
-// The open case: r holds /model and the longer /model/x, and the lender's
-// /model leads to a server now.
+// r holds /model and the longer /model/x, and the lender's /model leads to a
+// server now.
 var (
 	shutNow = world{
 		"":  {binds: "/model=./o/d, /other=./o/e"},
@@ -64,6 +64,16 @@ var own = world{
 	"bot":       {binds: "own /inbox=./inbox, own /deep=./kid/d", daemons: "inbox"},
 	"bot/kid":   {daemons: "d"},
 	"bot/asker": {binds: "/in=/inbox, /mine=./me", daemons: ""},
+}
+
+// The note's project: the root binds the services of atrt below its path, atrt
+// takes each set below a shorter name, and atrt/bot takes one path.
+var project = world{
+	"":                 {binds: "/atrt/bsky/read=./svc/bsky/read/read, /atrt/bsky/account/simhorse=./svc/bsky/account/simhorse"},
+	"svc/bsky/read":    {daemons: "read"},
+	"svc/bsky/account": {daemons: "simhorse"},
+	"atrt":             {binds: "/bsky=/atrt/bsky"},
+	"atrt/bot":         {binds: "/bsky/account=/bsky/account/simhorse"},
 }
 
 var cases = []struct {
@@ -109,15 +119,19 @@ var cases = []struct {
 	{"point 8: the same service under a bind that names it", sets.with("models", "", "b"), "r", "/one", "unavailable"},
 	{"point 8: a bind names a path that the set does not hold", sets, "r", "/gone", "unavailable"},
 	{"point 8: the lender has no bind of the path", sets, "r", "/lost", "unavailable"},
-	{"point 8: the lender lost its one bind of the path", guard.with("", "/model/llama=./svc/llama/llama", ""), "foo/guard", "/model/anthropic", "unavailable"},
+	{"point 8: the lender lost its one bind of the path", guard.with("foo", "", ""), "foo/guard", "/model/anthropic", "unavailable"},
 	{"point 8: a set of binds does not hold it", guard, "foo", "/model/none", "not_found"},
 	{"brief: a bound path alone that leads to a set", sets, "r", "/model", "not_found"},
 	{"brief: a bound path alone that leads to a set of binds", guard, "foo", "/model", "not_found"},
 
-	{"brief, not settled: a longer path below a set that is now a server", shutNow, "r", "/model/x", "unavailable"},
-	{"brief, not settled: the shorter path reaches the server", shutNow, "r", "/model/x2", "./o/d x2"},
-	{"brief, not settled: the daemon there is stopped", shutStopped, "r", "/model/x", "unavailable"},
-	{"brief, not settled: the daemon there is removed, and the longer bind answers again", shutNow.with("o", "", "e"), "r", "/model/x", "./o/e"},
+	{"point 5: a longer bind below a server is unavailable", shutNow, "r", "/model/x", "unavailable"},
+	{"point 5: the shorter bind reaches the server", shutNow, "r", "/model/x2", "./o/d x2"},
+	{"point 5: a longer bind below a stopped daemon", shutStopped, "r", "/model/x", "unavailable"},
+	{"point 5: the daemon there is removed, and the longer bind answers again", shutNow.with("o", "", "e"), "r", "/model/x", "./o/e"},
+
+	{"a project: atrt reaches a service of its set", project, "atrt", "/bsky/read", "./svc/bsky/read/read"},
+	{"a project: atrt/bot reaches the one path that it takes", project, "atrt/bot", "/bsky/account", "./svc/bsky/account/simhorse"},
+	{"a project: atrt/bot takes no other path of the project", project, "atrt/bot", "/bsky/read", "not_found"},
 
 	{"own tasks: a task reaches its realm's daemon through a bind", own, "bot", "/inbox", "./bot/inbox"},
 	{"own tasks: and a daemon of a realm below", own, "bot", "/deep/y", "./bot/kid/d y"},
@@ -176,9 +190,9 @@ func TestExplain(t *testing.T) {
 		{"a stopped daemon", stopped, "foo/work", "/model/anthropic", "unavailable", []string{
 			"foo/work: /model/anthropic=./guard/budget -> ./guard/budget",
 		}},
-		// The open case answers before it takes the bind.
-		{"the open case", shutNow, "r", "/model/x", "unavailable", nil},
-		{"the open case above the realm that asks", shutNow.with("r/s", "/model", ""), "r/s", "/model/x", "unavailable", []string{
+		// A longer bind below a server answers before walk takes it.
+		{"a longer bind below a server", shutNow, "r", "/model/x", "unavailable", nil},
+		{"a longer bind below a server above the realm that asks", shutNow.with("r/s", "/model", ""), "r/s", "/model/x", "unavailable", []string{
 			"r/s: /model=/model -> /model/x",
 		}},
 		{"a name that a set does not hold", sets, "r", "/model/z", "not_found", []string{

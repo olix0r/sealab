@@ -73,9 +73,10 @@ func unavailable(format string, args ...any) Answer {
 }
 
 // walk follows the binds from the realm up, and then the names of the realms
-// down. Each given right side goes one realm up, so it ends. With openCase
-// set, it answers the open case: see below.
-func walk(root *Realm, realm []string, p Path, openCase bool) ([]Step, Answer) {
+// down. Each given right side goes one realm up, so it ends. With
+// refuseBelowServer set, a longer bind below a bind that leads to a server
+// answers unavailable.
+func walk(root *Realm, realm []string, p Path, refuseBelowServer bool) ([]Step, Answer) {
 	chain, ok := line(root, realm)
 	if !ok {
 		return nil, none("the tree has no realm %q", strings.Join(realm, "/"))
@@ -96,13 +97,13 @@ func walk(root *Realm, realm []string, p Path, openCase bool) ([]Step, Answer) {
 			}
 			return steps, none("no bind of the realm %q holds %s", strings.Join(realm[:at], "/"), Path{parts: parts})
 		}
-		// The open case, a choice that is not settled: a realm holds a longer
-		// path below a set, and the set is a server now. The path is
-		// unavailable, so that neither the server nor the longer bind answers
-		// it. A removal of that server's daemon lets the longer bind answer
-		// again: the tree does not tell a removed daemon from a removed set,
-		// and a removed set must not shut a longer bind.
-		if openCase {
+		// A set can gain a server below which a realm holds a longer bind. The
+		// path is then unavailable: the longer bind does not hide the server,
+		// and the server does not take the path. A removal of that server's
+		// daemon lets the longer bind answer again: the tree does not tell a
+		// removed daemon from a removed set, and a removed set must not shut a
+		// longer bind.
+		if refuseBelowServer {
 			for _, above := range chain[at].Binds {
 				n := len(above.Left.parts)
 				if n < len(b.Left.parts) && under(b.Left.parts, above.Left.parts) && leadsToDaemon(root, realm[:at], above.Left) {
