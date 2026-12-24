@@ -2,20 +2,23 @@ package linker
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"tangled.org/olix0r.net/sealab/internal/paths"
 )
 
 // This file gives internal/paths what the Linker holds, as plain data, and
-// reads its answers. The rule that says where a name leads is the package's.
+// reads its answers. The rule that says where a path leads is the package's.
 //
-// A name of a realm is the given path /NAME. A name that the maker of the
-// realm bound to the name TO is the bind /NAME=/TO. A name that the realm has
-// from its own daemons is the bind /NAME=./NAME, and an inward name is the
-// bind /NAME=./REALM/.../NAME2, each a bind of the realm's own. The root's
-// inward names are its binds, and the services of the host and of the Linker
-// are its servers that are no daemon.
+// A bind of a realm has the key of its left side, the parts joined by "/". A
+// bind that the maker of the realm made to a given path TO is /KEY=/TO, and
+// one to a local path ./TO of the maker is /KEY=./TO. A name that the realm has
+// from its own daemons and tasks is the bind /NAME=./NAME, and an inward bind
+// is /KEY=./REALM/.../NAME, each a bind of the realm's own. A local path reads
+// no bind. The root's inward
+// binds are its binds, and the services of the host and of the Linker are its
+// servers that are no daemon and no task.
 
 // parsePath reads s, or gives no path for what is none.
 func parsePath(s string) paths.Path {
@@ -23,19 +26,22 @@ func parsePath(s string) paths.Path {
 	return p
 }
 
-// lentBind is the bind of the name that the maker bound to the name to of the
-// source. Its right side is no path when to is no name.
+// lentBind is the bind that the maker gave: the key of the left side and the
+// value of the right. Its right side is no path when to is none.
 func lentBind(name, to string) paths.Bind {
 	b := paths.Bind{Left: parsePath("/" + name)}
-	if validService(to) {
+	switch {
+	case isLocal(to):
+		b.Right = parsePath(to)
+	case validKey(to):
 		b.Right = parsePath("/" + to)
 	}
 	return b
 }
 
-// ownBind is the bind of a name that a realm has from below: the inward name
-// with the target REALM/.../NAME2, or with the empty target a name of its own
-// daemons.
+// ownBind is a bind that a realm has from below: the inward bind with the
+// target REALM/.../NAME, or with the empty target a name of its own daemons and
+// tasks.
 func ownBind(name, target string) paths.Bind {
 	if target == "" {
 		target = name
@@ -43,8 +49,8 @@ func ownBind(name, target string) paths.Bind {
 	return paths.Bind{Left: parsePath("/" + name), Right: parsePath("./" + target), Own: true}
 }
 
-// lentNames returns each name of bound that the maker bound, with the name of
-// the source that it is bound to.
+// lentNames returns each key of bound that the maker bound to a given path,
+// with the key of that path.
 func lentNames(bound map[string]paths.Bind) map[string]string {
 	out := map[string]string{}
 	for name, b := range bound {
@@ -55,7 +61,7 @@ func lentNames(bound map[string]paths.Bind) map[string]string {
 	return out
 }
 
-// upTree is the tree that the names of one realm are resolved in on the way
+// upTree is the tree that the paths of one realm are resolved in on the way
 // up: the realm and each realm above it, with their binds alone.
 type upTree struct {
 	root *paths.Realm
@@ -96,7 +102,7 @@ func (h *heldSet) tree() upTree {
 		id := t.sets[i].id
 		switch {
 		case id == RootRealm:
-			at.ByLeft = v.bound
+			at.ByLeft, at.Has = v.bound, t.sets[i].hostHas
 			continue
 		case i == 0:
 			// A realm of no Linker: its names are those of its table.
@@ -110,7 +116,7 @@ func (h *heldSet) tree() upTree {
 	return t
 }
 
-// route is where one name of a realm leads on the way up, as internal/paths
+// route is where one path of a realm leads on the way up, as internal/paths
 // gives it.
 type route struct {
 	upTree
@@ -118,11 +124,20 @@ type route struct {
 	// up, to the first bind with a local right side.
 	steps  []paths.Step
 	answer paths.Answer
+	// named counts the parts of the path at the end of steps that the binds
+	// name, and parts those of the path that was asked.
+	named, parts int
 }
 
 func (t upTree) route(name string) route {
-	steps, a := paths.Explain(t.root, t.ids, t.path(name))
-	return route{upTree: t, steps: steps, answer: a}
+	p := t.path(name)
+	steps, a := paths.Explain(t.root, t.ids, p)
+	// A path that is local or that no bind takes names all of itself.
+	named := 0
+	for _, s := range steps {
+		named = len(s.Bind.Right.Parts()) + max(0, named-len(s.Bind.Left.Parts()))
+	}
+	return route{upTree: t, steps: steps, answer: a, named: named, parts: len(p.Parts())}
 }
 
 // line returns the Line of the realm in the tree, which has each realm that ids
@@ -174,7 +189,7 @@ func (t upTree) lent(line paths.Line, name string, base int, memo map[string]map
 				known = map[string]string{}
 				memo[t.ids[d-2]] = known
 			}
-			above = s.Path.Parts()[0]
+			above = strings.Join(s.Path.Parts(), "/")
 			if found, ok := known[above]; ok {
 				to, known = found, nil
 				return false
@@ -204,12 +219,15 @@ func (r route) step(depth int) (paths.Step, bool) {
 	return paths.Step{}, false
 }
 
-// local returns the step with a local right side, which is at the realm that
-// serves the name or holds it inward, and false for a route with none.
+// local returns the step with a local right side, and false for a route with
+// none. The Realm of the step is the realm that the local path starts at: the
+// realm of a bind of its own, which serves the path or holds it inward, and
+// for a bind that a maker made, the maker's.
 //
-// A realm above can lack a bind of the name: no check reads a realm that is
+// A realm above can lack a bind of a name: no check reads a realm that is
 // being removed. The name is then a name of that realm that nothing serves,
-// and the step is the one of its own bind.
+// and the step is the one of its own bind. A path of more parts gets no such
+// step: a local path there could lead to a server that no bind names.
 func (r route) local() (paths.Step, bool) {
 	n := len(r.steps)
 	if n == 0 {
@@ -217,113 +235,212 @@ func (r route) local() (paths.Step, bool) {
 	}
 	last := r.steps[n-1]
 	if last.Path.Local() {
+		if !last.Bind.Own && len(last.Realm) > 0 {
+			last.Realm = last.Realm[:len(last.Realm)-1]
+		}
 		return last, true
 	}
-	if r.answer.Kind == paths.Outside {
+	if r.answer.Kind != paths.Unavailable || len(last.Path.Parts()) != 1 {
 		return paths.Step{}, false
 	}
 	b := ownBind(last.Path.Parts()[0], "")
 	return paths.Step{Realm: r.ids[:len(r.ids)-n], Bind: b, Path: b.Right}, true
 }
 
-// target returns what the name of the route reaches: the token of the realm
-// that serves it or holds it inward, or the name of the service of the host.
-// It is empty for a name whose own bind has no right side.
+// target returns what the path of the route reaches: the token of a local path
+// from the realm that it starts at, or the path of the service of the host. It
+// is empty for a path that reaches neither.
 func (r route) target() string {
 	if s, ok := r.local(); ok {
-		return token(r.sets[len(s.Realm)].id, s.Bind.Left.Parts()[0])
+		parts := s.Path.Parts()
+		named := r.named
+		if len(s.Path.Parts()) == 1 && named == 0 {
+			named = 1
+		}
+		id := r.sets[len(s.Realm)].id
+		out := token(id, strings.Join(parts, "/"))
+		count := strconv.Itoa(named)
+		if spelled := len(s.Bind.Right.Parts()); spelled != named {
+			count += "," + strconv.Itoa(spelled)
+		}
+		switch {
+		case id == RootRealm:
+			// noteHidden reads the left side of the root's bind.
+			out += "!" + count + "!" + strings.Join(s.Bind.Left.Parts(), "/")
+		case count != strconv.Itoa(len(parts)):
+			out += "!" + count
+		}
+		return out
 	}
-	if r.answer.Kind == paths.Outside {
+	// The host has no path of two parts that a bind names.
+	if r.answer.Kind == paths.Outside && r.named <= 1 {
 		return strings.Join(r.answer.Rest, "/")
 	}
 	return ""
 }
 
-// inwardTarget returns the target of the inward name whose bind s took, in the
-// form of a record: REALM/.../NAME, or empty for a name of the realm's own
-// daemons.
-func inwardTarget(s paths.Step) string {
-	if parts := s.Path.Parts(); len(parts) > 1 {
-		return strings.Join(parts, "/")
+// splitToken returns the parts of a token: the id of the realm that its local
+// path starts at, the parts of the path, how many of them the local right side
+// writes, and how many the binds name.
+func splitToken(t string) (id string, parts []string, spelled, named int, ok bool) {
+	id, rest, ok := strings.Cut(strings.TrimPrefix(t, "@"), ":")
+	if !ok {
+		return "", nil, 0, 0, false
 	}
-	return ""
+	path, count, _ := strings.Cut(rest, "!")
+	parts = strings.Split(path, "/")
+	named = len(parts)
+	spelled = named
+	if count, _, _ = strings.Cut(count, "!"); count != "" {
+		of, right, differ := strings.Cut(count, ",")
+		named, _ = strconv.Atoi(of)
+		spelled = named
+		if differ {
+			spelled, _ = strconv.Atoi(right)
+		}
+	}
+	return id, parts, spelled, named, true
 }
 
-// downTree returns the tree of the bind b of one realm: that realm as the
-// root, and each realm that the right side names below it, with no bind. The
-// last of them has a daemon of each name in offered, which holds the names that
-// a right side can end at. No other has a daemon: a realm's name and a served
-// name may be one word, and the right side names a realm with each part but its
-// last.
-func downTree(b paths.Bind, offered []string) *paths.Realm {
-	root := &paths.Realm{Binds: []paths.Bind{b}}
-	parts := b.Right.Parts()
+// inwardTarget returns the target of the bind that s took, in the form of a
+// record: REALM/.../NAME, or empty for a name of the realm's own daemons
+// and tasks. own holds the inward names of the realm of the bind: they tell
+// such a name from a bind to the realm below of the same name.
+func inwardTarget(s paths.Step, own map[string]string) string {
+	parts := s.Path.Parts()
+	if s.Bind.Own && len(parts) == 1 && parts[0] == strings.Join(s.Bind.Left.Parts(), "/") && own[parts[0]] == "" {
+		return ""
+	}
+	return strings.Join(parts, "/")
+}
+
+// lead is where a local path leads from a realm.
+type lead struct {
+	// kind is paths.Server for a path that leads to a daemon or a task that serves,
+	// paths.Unavailable for one that leads to nothing, and paths.NotFound for
+	// a path that a lent set does not hold.
+	kind paths.Kind
+	// realm is the realm of the server, served the name that it serves there,
+	// daemon the live daemon or task, and rest what follows the name in the path. They
+	// are set when kind is paths.Server, and realm also when set is.
+	realm  *child
+	served string
+	daemon *child
+	rest   []string
+	// stopped says that a daemon serves the path and is stopped, and set that
+	// the path ends at a realm and at no server. realm is that realm.
+	stopped, set bool
+}
+
+// whole reports whether the path ends where a bind of it can lead: at a server,
+// with no rest, or at a set.
+func (a lead) whole() bool {
+	return a.kind == paths.Server && len(a.rest) == 0 || a.stopped || a.set
+}
+
+// below returns the realm directly below x, or below the root for a nil x,
+// that has the name part and is not being removed, or nil.
+func below(all []*child, x *child, part string) *child {
+	i := slices.IndexFunc(all, func(d *child) bool {
+		return d.isRealm() && d.parent == x && !d.closing && d.part == part
+	})
+	if i < 0 {
+		return nil
+	}
+	return all[i]
+}
+
+// servers returns the daemon that the tree has for name in the realm x: a live
+// one when a daemon or a task serves the name there, and else a stopped one for
+// a stopped daemon. With starting, a daemon that is starting counts. A daemon
+// or a task that a restore held is stopped. The caller holds l.mu.
+func servers(all []*child, launching map[*child]bool, x *child, name string, starting bool) []paths.Daemon {
+	found, live := false, false
+	for _, d := range all {
+		switch {
+		case d.parent != x:
+		case d.isDaemon():
+			if !d.closing && (starting || !launching[d]) && slices.Contains(d.rec.Serve, name) {
+				found, live = true, live || !d.rec.Stopped
+			}
+		case slices.Contains(d.serves(), name):
+			found, live = true, true
+		}
+	}
+	if x != nil && (slices.Contains(x.heldServe, name) || slices.Contains(x.heldLocal, name)) {
+		found = true
+	}
+	if !found {
+		return nil
+	}
+	return []paths.Daemon{{Name: name, Stopped: !live}}
+}
+
+// downTree returns the tree of a local path from the realm x: x as the root,
+// and each realm that the path goes through below it, with no bind but the
+// one that asks, which spells the first spelled parts. Each realm of the tree
+// has the server, if any, of the part of the path that follows it. The caller
+// holds l.mu.
+func (l *Linker) downTree(all []*child, x *child, parts []string, spelled int, starting bool) *paths.Realm {
+	root := &paths.Realm{Binds: []paths.Bind{{
+		Left: parsePath("/at"), Right: parsePath("./" + strings.Join(parts[:spelled], "/")), Own: true,
+	}}}
 	at := root
-	for _, part := range parts[:len(parts)-1] {
+	for _, part := range parts {
+		at.Daemons = servers(all, l.launching, x, part, starting)
+		if x = below(all, x, part); x == nil {
+			break
+		}
 		next := &paths.Realm{}
 		at.Realms = map[string]*paths.Realm{part: next}
 		at = next
 	}
-	for _, name := range offered {
-		at.Daemons = append(at.Daemons, paths.Daemon{Name: name})
-	}
 	return root
 }
 
-// daemonLocked returns the server that the name leads to, a live daemon or
-// task, which the realm x, or the root for a nil x, serves or holds inward, with
-// the realm of the server and the name that it serves there. The server is nil
-// when nothing serves the name now. The caller holds l.mu.
-//
-// The package says where the right side of a name's bind ends. A local path of
-// the package ends at a daemon, so each name that a daemon or a task of the last
-// realm serves, or that the realm holds inward, is a daemon of the tree. A right
-// side that ends at an inward name leads on from there, so this asks the package
-// again, from that realm.
-// Each turn goes down at least one realm.
-func (l *Linker) daemonLocked(x *child, name string) (realm *child, served string, daemon *child) {
-	for {
-		b := ownBind(name, l.ownLocked(x)[name])
-		parts := b.Right.Parts()
-		if len(parts) == 0 {
-			return nil, "", nil
-		}
-		realms := parts[:len(parts)-1]
-		last, found := l.walkLocked(x, realms)
-		if found < len(realms) {
-			return nil, "", nil
-		}
-		var serving []string
-		for _, d := range l.allLocked() {
-			if d.parent == last {
-				serving = append(serving, d.serves()...)
+// leadLocked returns where the path of parts leads from the realm x, or from
+// the root for a nil x. spelled counts the parts that the local right side
+// writes, and named those that the binds name, a longer bind below included.
+// With starting, a daemon that is starting counts. The caller holds l.mu.
+func (l *Linker) leadLocked(x *child, parts []string, spelled, named int, starting bool) lead {
+	all := l.allLocked()
+	query := parsePath("/at/" + strings.Join(parts[spelled:], "/"))
+	if spelled == len(parts) {
+		query = parsePath("/at")
+	}
+	a := l.resolve(l.downTree(all, x, parts, spelled, starting), nil, query)
+	if a.Kind != paths.Server {
+		out := lead{kind: a.Kind}
+		last, found := l.walkLocked(x, parts)
+		switch {
+		case found == len(parts) && a.Kind == paths.NotFound:
+			out.set, out.realm = true, last
+		case found >= len(parts)-1 && a.Kind == paths.Unavailable:
+			// A stopped daemon at the last part comes before a realm of
+			// its name.
+			at := last
+			if found == len(parts) {
+				at = last.parent
 			}
+			d := servers(all, l.launching, at, parts[len(parts)-1], starting)
+			out.stopped = len(d) > 0 && d[0].Stopped
 		}
-		a := l.resolve(downTree(b, offered(serving, l.ownLocked(last))), nil, b.Left)
-		if a.Kind != paths.Server {
-			return nil, "", nil
+		// A set holds or lacks only what is below it.
+		if found < named && a.Kind == paths.NotFound {
+			out.kind = paths.Unavailable
 		}
-		if realm, found = l.walkLocked(x, a.Realm); found < len(a.Realm) {
-			return nil, "", nil
-		}
-		if l.ownLocked(realm)[a.Daemon] == "" {
-			return realm, a.Daemon, l.servingLocked(realm, a.Daemon)
-		}
-		x, name = realm, a.Daemon
+		return out
 	}
-}
-
-// offered returns served, the names that the daemons and tasks of a realm serve,
-// with each name of own that the realm holds inward. A name of own with the
-// empty target is not inward: it is a name that the realm serves or that
-// nothing serves.
-func offered(served []string, own map[string]string) []string {
-	for name, target := range own {
-		if target != "" {
-			served = append(served, name)
-		}
+	realm, found := l.walkLocked(x, a.Realm)
+	if found < len(a.Realm) {
+		return lead{kind: paths.Unavailable}
 	}
-	return served
+	daemon := l.servingLocked(realm, a.Daemon)
+	if daemon == nil {
+		stopped := starting && len(servers(all, l.launching, realm, a.Daemon, true)) > 0
+		return lead{kind: paths.Unavailable, stopped: stopped}
+	}
+	return lead{kind: paths.Server, realm: realm, served: a.Daemon, daemon: daemon, rest: a.Rest}
 }
 
 // ownLocked returns the inward names of the realm x, or of the root for a nil

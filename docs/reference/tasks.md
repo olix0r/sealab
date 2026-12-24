@@ -126,7 +126,7 @@ bin/sealab task remove "$id"
 `task wait` waits until the task has ended, and without `--output` prints one line on standard output: `task ID STATE, exit N`, or `task ID STATE` for a task with no exit status.
 `task show` calls `sealab.task/Show` and gives the label and the reason for the end.
 `task wait` calls `sealab.task/Wait`, which the Linker holds for at most 60 seconds at a time, and calls again until the end; `--for` bounds the wait: the command asks again only until the time has passed, and takes an end that the last call returns.
-`--json` prints the last answer of `Wait`, the task in the form of `sealab.task/Show` without `args`, `env`, `workdir` and `serve`.
+`--json` prints the last answer of `Wait`, the task in the form of `sealab.task/Show` without `args`, `env`, `workdir`, `serve` and `local`.
 `task output` prints what the task printed, its standard output to standard output exactly as the task printed it, and the end of its standard error to standard error, as lines from the journal.
 For a text result, `x=$(sealab task output TASK 2>/dev/null)` captures the retained standard output with trailing newlines removed.
 The Runner keeps 1 MiB of standard output by default, the first bytes, and gives the last lines of standard error that fit in 1 MiB.
@@ -213,12 +213,14 @@ bin/sealab task run --detach --realm team --serve inbox base -- python3 -m app.i
 
 - Only the maker of the realm uses it, with `--realm`.
   A task that a task runs with no realm named serves no name, so no task takes a name that the tasks beside it call.
-- Each `NAME` is a name of the realm from the start until the task has ended or a stop of it is accepted, and the realm can lend it to the realms below it.
+- The realm binds `/NAME` to `./NAME` from the start until the task has ended or a stop of it is accepted, and can lend it to the realms below it.
+- With `--local`, the realm gets no bind of a name of `--serve`: a call reaches one by the local path `./NAME`, from a bind.
+  A name that the realm still holds with nothing that serves it is a bind to `./NAME`, and reaches the task.
 - The task binds `/run/sealab/serve/NAME.sock`, as a task of a daemon does (see "A daemon").
   A call before it binds answers `unavailable`.
-- The start is refused with `already_exists` when the realm holds `NAME` already, as for `daemon new`.
+- The start is refused with `already_exists` when `NAME` is taken, as for `daemon new`; with `--local`, only a name that a daemon or another task of the realm serves is taken.
 - When the task has ended, or when a stop of it is accepted, the name goes, but for a name that a realm directly below holds: that name stays, as one that nothing serves.
-- `realm show` gives the source of the name as `task ID`, and `task show` gives the names in the line `serve`.
+- `realm show` gives the source of the name as `task ID`, and `task show` gives the names in the line `serve`, and writes a local name as `./NAME`.
   `task list` has no column for them: the table is wide already, and `realm show` says which task serves each name.
 - A daemon differs from such a task in one thing: the Linker starts it again, and so it keeps its names between its tasks.
 
@@ -278,18 +280,22 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   A daemon with `--cron` does not start a task at once after a reboot, as a daemon without it does.
   A daemon that is stopped misses no time: `daemon start` ends the stop, and times that passed during the stop give no start.
 - `--serve NAME` makes the daemon a server, and may be given more than once.
-  Each `NAME` becomes a name of the daemon's realm, which the realm can lend to the realms below it.
+  The daemon's realm binds `/NAME` to `./NAME`, and can lend it to the realms below it.
   Each task of the daemon binds a unix socket at `/run/sealab/serve/NAME.sock`, with mode 0666, for each name.
   A `NAME` is a service name that does not start with `sealab`, and appears once.
-  `daemon new` refuses, with `already_exists`, a name that the maker of the realm bound, an inward name of the realm that leads to a realm below, and a name that another daemon or a task of the realm serves.
+  Without `--local`, `daemon new` refuses, with `already_exists`, a name that the maker of the realm bound, a name that a bind of the realm is below, an inward name of the realm that has a target, and a name that another daemon or a task of the realm serves; with `--local`, it refuses only the last of these.
   `--serve` with `--cron` is refused, by the command line and by the Linker.
-  The names count toward the 68 names of the realm, with the names that its maker bound.
+  Without `--local`, the names count toward the 128 binds of the realm, with the binds that its maker made.
   The directory `/run/sealab/serve` is the task's own: the Linker makes it empty before the start, and it goes when the task ends.
   A task that outlives a restart of sealab keeps its socket.
   `daemon show` gives the names in `serve`, `daemon list` gives them in the column `SERVE`, and `sealab top` gives them in the key `i`.
   A terminal can cut the column (see `command-line.md`, "What a command prints").
   `daemon remove` keeps a name that a realm directly below the daemon's realm holds, as a name that nothing serves, and a call of it answers `unavailable`; any other name goes with the daemon.
   A `daemon new` of the same name then serves it again, and so does a `task run --serve`.
+- `--local` goes with `--serve`, and keeps the names local: the realm gets no bind of them.
+  A name that the realm still holds with nothing that serves it is a bind to `./NAME`, and reaches the daemon.
+  A call reaches one by the local path `./NAME`, from a bind: in the realm above, `sealab realm bind --bind /PATH=./REALM/NAME` binds it.
+  `daemon show` and `daemon list` write each as `./NAME`.
 - The state of a daemon is `running`, `waiting` with the time of its next start, or `stopped`.
   A daemon with `--cron` gives its expression in `cron` of the JSON, and `daemon show`, `daemon list` and `sealab top` show it.
   While the daemon waits, `next_at` is its next matching time, or the time of the next try after a start that failed, or the present time when a time was missed or a start is due now.
@@ -326,7 +332,7 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
 
 A daemon is no service.
 A service is an API that a realm can call, by a name that it holds, and a daemon is a task that the Linker starts again: no realm calls the daemon itself.
-A daemon with `--serve` gives its realm names, and a call of such a name reaches the socket of the daemon's task.
+A daemon with `--serve` serves names, and a call of such a name reaches the socket of the daemon's task.
 
 A daemon does not cover a program that hangs: a task that runs and does nothing is a running task, and the daemon starts nothing while it runs.
 It sends no message to a person when its tasks fail.

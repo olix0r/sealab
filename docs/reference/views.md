@@ -334,13 +334,14 @@ ID is the realm's id and never its name.
 
 `sealab view service NAME [--realm REALM]` has the form of `sealab view realm`: the same end, the same refusal before the screen starts, `--open WHERE`, `--near PANE` and `--json`.
 NAME is a name that the realm holds, a service of the host, or a name that the root binds.
+It is a path, with or without its first `/`.
 REALM is a name or an id, as `sealab realm show` takes it.
 A realm that does not exist is refused as `sealab realm show` refuses it, and a name that the realm or the host does not hold fails with `not_found`.
 Enter on the line of a service in the upper part of the view of a realm opens the same view.
 With no `--realm`, on the host's socket, the view is the view at the path `/`: the calls into the host's service NAME, or into the name NAME that the root binds, from every realm, and from the host's socket (see `telemetry.md`, "The Linker's spans", for the calls that make no span).
 At a task's socket it needs `--realm`, and without it is a misuse.
 The upper part has the name, the protocol, the realm and the source, and the endpoints of the description.
-The source of a name that a daemon serves is `daemon NAME`, of a name that a task serves `task ID`, of an inward name `REALM/.../NAME2`, and of a name from a realm above or from the root `/REALM/.../NAME2`; a name that leads to a service of the host has that service for its source.
+The source of a name that a daemon serves is `daemon NAME`, of a name that a task serves `task ID`, of an inward name `./REALM/.../NAME2`, and of a name from a realm above or from the root `/REALM/.../NAME2`; a name that leads to a service of the host has that service for its source.
 At the path `/`, the view shows no realm and no source.
 The endpoints are those that `GET /SERVICE` gives for the name of the host that the name leads to; any other name that a daemon or a task serves or that leads inward has none, and shows `-`.
 The lower part is one line for each call into the name from the path of the realm, or `/`, and below, the newest at the bottom, which the view follows as the view of a realm follows traces.
@@ -357,8 +358,7 @@ Enter on a call opens the trace at the call's span, and `o` the view of the task
 `d` opens the view of the server's task, which is the server's side of the call: for a daemon, its running task.
 The daemon is, for the source `daemon NAME`, the daemon of the realm that serves the name, and for a path, the daemon that serves NAME2 in the last realm of the path, which starts at the realm, or with a leading `/` at the root.
 For a name that a task serves, at the end of either, `d` opens that task.
-When the last realm holds NAME2 inward too, by a path of one realm, `d` goes on from there, one realm down at each step, to the daemon or the task at the end.
-`d` does not follow a longer path from there, and opens nothing.
+A path reads no bind, so `d` goes on through no bind of the last realm.
 When no daemon and no task serves the name, or its daemon has no running task, `d` says so in the line of status and opens nothing; at `/` there is no realm, and `d` opens nothing.
 The keys are `q Quit`, `Esc Back` in a view that another view opened, `⏎ Open`, `o Task` and `d Daemon`.
 

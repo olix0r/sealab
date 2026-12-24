@@ -397,7 +397,9 @@ func newObjView(ctx context.Context, app *tview.Application, c *client, nav *nav
 		if r, ok := sub.(*realmSubject); ok {
 			id = r.id
 		}
-		o.hold = newHoldView(func(name string) { nav.open(rex.View{Kind: rex.Service, ID: name, Realm: id}, tv) })
+		o.hold = newHoldView(func(name string) {
+			nav.open(rex.View{Kind: rex.Service, ID: strings.TrimPrefix(name, "/"), Realm: id}, tv)
+		})
 		o.hold.table.SetFocusFunc(func() { o.showPart(o.inHold()) })
 		// The table calls this while HasFocus still says true.
 		o.hold.table.SetBlurFunc(func() { o.showPart(o.small && !o.traces) })

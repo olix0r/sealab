@@ -47,38 +47,39 @@ func splitTarget(arg string) (service, endpoint string, hasEndpoint bool, err er
 
 // heldBy returns the descriptions of the names that a realm holds: of the
 // caller's own realm, or with realm of a realm that the caller made, each
-// under the realm's own name. A realm's name leads to a name of the caller's,
-// whose description the caller reads. On the host, a name that a server serves
-// has the description that the server gives. A task reads none for such a name,
-// and nor does the host for a name that its base holds from above.
-func (c *client) heldBy(realm string) ([]*description, error) {
+// under the realm's own name. paths is what stands before a path of that
+// realm in a request of the host, and "" for a caller that reads no path of it.
+// A realm's name leads to a name of the caller's, whose description the caller
+// reads. A name that leads to no service of the host has a server or is a set:
+// the host reads it by its path, and a task reads nothing for it.
+func (c *client) heldBy(realm string) (out []*description, paths string, err error) {
 	if realm == "" {
 		r, err := c.here()
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		return r.Services, nil
+		return r.Services, "", nil
 	}
 	var shown realmOut
 	if _, err := c.call(realmService, "Show", map[string]string{"realm": realm}, &shown); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	r, err := c.here()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	out := []*description{}
+	if r.Realm == nil {
+		paths = "@" + shown.ID + ":"
+	}
+	out = []*description{}
 	for _, n := range shown.Services {
 		path := n.To
 		if n.To == "" {
-			// A name that leads to no service of the host has a server. Its
-			// source is empty for a name that the caller's base holds from
-			// above, which nothing names.
-			if n.Source == "" || r.Realm != nil {
+			if r.Realm != nil {
 				out = append(out, &description{Service: n.Name, Source: n.Source, notRead: true})
 				continue
 			}
-			path = "@" + shown.ID + ":" + n.Name
+			path = paths + strings.TrimPrefix(n.Name, "/")
 		}
 		d, err := c.describe(path)
 		if err != nil {
@@ -91,7 +92,7 @@ func (c *client) heldBy(realm string) ([]*description, error) {
 		d.Service, d.Source, d.served = n.Name, n.Source, n.To == ""
 		out = append(out, d)
 	}
-	return out, nil
+	return out, paths, nil
 }
 
 // describe reads GET /SERVICE.
@@ -115,7 +116,7 @@ func serviceList(c *client, a *args) error {
 	if len(a.pos) > 0 {
 		return usagef("\"sealab service list\" takes no argument")
 	}
-	held, err := c.heldBy(a.realm)
+	held, _, err := c.heldBy(a.realm)
 	if err != nil {
 		return err
 	}
@@ -142,6 +143,9 @@ func serviceList(c *client, a *args) error {
 		case s.Error != nil:
 			rows = append(rows, []string{s.Service, "does not answer: " + oneLine(s.Error.Message), "-"})
 			continue
+		case s.Entries != nil:
+			rows = append(rows, []string{s.Service, "a set", "-"})
+			continue
 		}
 		rows = append(rows, []string{s.Service, dash(s.Protocol), dash(strings.Join(endpointNames(s), ", "))})
 	}
@@ -165,17 +169,18 @@ func realmFlag(realm string) string {
 }
 
 // serviceOf returns the description of svc: of the caller's own name, or
-// with realm of the realm's name. A name that is not held is a refusal that
-// says what is held.
+// with realm of the realm's name. With realm, the host reads a path below or
+// above a held name too: a path below a set, or a set of binds. Any other name
+// that is not held is a refusal that says what is held.
 func (c *client) serviceOf(svc, realm string) (*description, error) {
 	if realm != "" {
-		held, err := c.heldBy(realm)
+		held, paths, err := c.heldBy(realm)
 		if err != nil {
 			return nil, err
 		}
 		var names []string
 		for _, d := range held {
-			if d.Service == svc {
+			if samePath(d.Service, svc) {
 				if d.notRead {
 					return nil, leadsToNoService(svc, realm, d.Source)
 				}
@@ -185,6 +190,27 @@ func (c *client) serviceOf(svc, realm string) (*description, error) {
 				return d, nil
 			}
 			names = append(names, d.Service)
+		}
+		// A path below a set, or above a bind, is no name that the realm
+		// holds. The host reads it.
+		if paths != "" && slices.ContainsFunc(names, func(name string) bool { return meets(svc, name) }) {
+			path := "/" + strings.TrimPrefix(svc, "/")
+			d, err := c.describe(paths + path[1:])
+			switch {
+			case err == nil:
+				d.Service, d.served = path, true
+				return d, nil
+			case !isCode(err, "not_found"):
+				return nil, err
+			}
+			// A set lists a path that the host reads no description of: a
+			// service of the host that a realm holds from above.
+			if i := strings.LastIndex(path, "/"); i > 0 {
+				set, err := c.describe(paths + path[1:i])
+				if err == nil && slices.ContainsFunc(set.Entries, func(e *description) bool { return e.Service == path }) {
+					return nil, usagef("%s of the realm %s leads to a service of the host that --realm does not read: run the command in a task of the realm", path, realm)
+				}
+			}
 		}
 		return nil, failf("not_found", "the realm %s holds no name %s; it holds %s", realm, svc, orNothing(names))
 	}
@@ -202,6 +228,12 @@ func (c *client) serviceOf(svc, realm string) (*description, error) {
 		}
 	}
 	return d, err
+}
+
+// meets reports whether one of two names of a realm is below the other.
+func meets(a, b string) bool {
+	a, b = "/"+strings.TrimPrefix(a, "/")+"/", "/"+strings.TrimPrefix(b, "/")+"/"
+	return a != b && (strings.HasPrefix(a, b) || strings.HasPrefix(b, a))
 }
 
 // leadsToNoService is the refusal of a call with --realm of a name that leads
@@ -266,6 +298,9 @@ func serviceDescribe(c *client, a *args) error {
 				b = d.raw
 			}
 			return c.write(printRaw(c.stdout, b))
+		}
+		if d.Entries != nil {
+			return c.write(renderSet(c.stdout, svc, a.realm, d.Entries))
 		}
 		return c.write(renderService(c.stdout, d, a.realm, width))
 	}
@@ -348,7 +383,7 @@ func serviceCall(c *client, a *args) error {
 		}
 		held := false
 		for _, n := range shown.Services {
-			if n.Name == svc {
+			if samePath(n.Name, svc) {
 				target, held = n.To, true
 			}
 		}

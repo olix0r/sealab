@@ -32,9 +32,9 @@ func traceSocket(t *testing.T, read string, spans []readapi.Span) (string, func(
 	var asked []string
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		services := `{"service":"sealab.task","protocol":"sealab.olix0r.net/task/v1"},{"service":"a.other","protocol":"` + readapi.Protocol + `","error":{"code":"unavailable","message":"down"}}` + `,{"service":"a.server","protocol":"` + readapi.Protocol + `","server":true}`
+		services := `{"service":"/sealab.task","protocol":"sealab.olix0r.net/task/v1"},{"service":"/a.other","protocol":"` + readapi.Protocol + `","error":{"code":"unavailable","message":"down"}}` + `,{"service":"/a.server","protocol":"` + readapi.Protocol + `","server":true}`
 		if read != "" {
-			services += `,{"service":"` + read + `","protocol":"` + readapi.Protocol + `"}`
+			services += `,{"service":"/` + read + `","protocol":"` + readapi.Protocol + `"}`
 		}
 		w.Write([]byte(`{"about":"x","services":[` + services + `]}`))
 	})

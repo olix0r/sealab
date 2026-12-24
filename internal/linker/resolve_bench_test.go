@@ -13,9 +13,8 @@ import (
 	"time"
 )
 
-// BenchmarkCall measures one call: through a chain of three realms down to a
-// daemon's name, and of a name of the system that the maker lends down three
-// realms.
+// BenchmarkCall measures one call: down a path of three realms to a daemon's
+// name, and of a name of the system that the maker lends down three realms.
 func BenchmarkCall(b *testing.B) {
 	temp := func() string {
 		dir, err := os.MkdirTemp("", "sl")
@@ -51,7 +50,7 @@ func BenchmarkCall(b *testing.B) {
 	}
 	daemon := call(taskSvc+"/NewDaemon", `{"name":"srv","realm":"a/b/c","image":"img","args":["run"],"serve":["echo"]}`)
 	call(realmSvc+"/Bind", `{"realm":"a/b","bind":{"again":"c/echo"}}`)
-	call(realmSvc+"/Bind", `{"realm":"a","bind":{"bot":"b/again"}}`)
+	call(realmSvc+"/Bind", `{"realm":"a","bind":{"bot":"b/c/echo"}}`)
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
 		var started bool
 		for _, c := range fr.callLog() {

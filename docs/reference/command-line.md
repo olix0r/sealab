@@ -26,21 +26,21 @@ The lists are whole, as a pipe gets them; a narrower terminal cuts them (see "Wh
 
 ```
 $ sealab service list
-SERVICE         PROTOCOL                     ENDPOINTS
-main.anthropic  anthropic.com/messages/v1    Messages
-sealab.realm    sealab.olix0r.net/realm/v1   New, List, Show, Bind, Remove
-sealab.task     sealab.olix0r.net/task/v1    Run, Spawn, List, Show, Wait, Output, Stop, Remove, NewDaemon, ListDaemons, ShowDaemon, StopDaemon, StartDaemon, RemoveDaemon
-sealab.volume   sealab.olix0r.net/volume/v1  New, List, Show, Remove
+SERVICE          PROTOCOL                     ENDPOINTS
+/main.anthropic  anthropic.com/messages/v1    Messages
+/sealab.realm    sealab.olix0r.net/realm/v1   New, List, Show, Explain, Bind, Remove
+/sealab.task     sealab.olix0r.net/task/v1    Run, Spawn, List, Show, Wait, Output, Stop, Remove, NewDaemon, ListDaemons, ShowDaemon, StopDaemon, StartDaemon, RemoveDaemon
+/sealab.volume   sealab.olix0r.net/volume/v1  New, List, Show, Remove
 
-$ sealab realm new daftpunk --bind anthropic=main.anthropic --bind sealab.task \
+$ sealab realm new daftpunk --bind /anthropic=/main.anthropic --bind /sealab.task \
     --image base --image agent
 realm   daftpunk
 id      8azi3trx
 limits  memory 2G, processes 512, cpus -
 
-SERVICE      PROTOCOL                   SOURCE
-anthropic    anthropic.com/messages/v1  main.anthropic
-sealab.task  sealab.olix0r.net/task/v1  sealab.task
+SERVICE       PROTOCOL                   SOURCE
+/anthropic    anthropic.com/messages/v1  /main.anthropic
+/sealab.task  sealab.olix0r.net/task/v1  /sealab.task
 
 IMAGE   SOURCE
 agent  localhost/sealab-agent:dev
@@ -94,9 +94,9 @@ bin/sealab service call sealab.realm/Show @body.json
 echo '{"realm":"daftpunk"}' | bin/sealab service call sealab.realm/Show -
 ```
 
-`KEY=VALUE` pairs are typed by the endpoint's input schema: `KEY=a KEY=b` for a list, and `KEY.NAME=VALUE` for an object of strings, such as `bind.anthropic=main.anthropic`.
+`KEY=VALUE` pairs are typed by the endpoint's input schema: `KEY=a KEY=b` for a list, and `KEY.NAME=VALUE` for an object of strings, such as `bind./anthropic=/main.anthropic`.
 An argument that starts with `{` or `@`, or is a lone `-`, is a whole JSON body, and a body cannot be mixed with pairs.
-`SERVICE` is a name, or a path with `/` between its parts, which starts with `/`, such as `/sys/task`.
+`SERVICE` is a path with `/` between its parts, which starts with `/`, such as `/sys/task` or `/anthropic`, or a name, which is the path of that one part.
 The last part of `/sys/task/List` is the endpoint.
 `describe` takes a path for the service whole when its parent is no service.
 `call` reads the service's description first, to learn the endpoint's input.
@@ -106,7 +106,7 @@ When `sealab service call` checks `KEY=VALUE` pairs, it names an unknown member,
 It refuses a body or an answer above 16 MiB.
 With `--json`, `list`, `describe` and `call` print the socket's answer as it came, for `jq`.
 On the host, `--realm NAME` answers for a realm that the caller made: `service list --realm` lists the realm's names, `describe --realm` shows what a name leads to, and `call --realm` finds what the name leads to in that realm at the moment of the call, and calls that as the caller.
-A name that a daemon or a task serves or that is inward leads to no service of the host: `list --realm` and `describe --realm` read its description from the server, and `call --realm` refuses it, and says to run the command in a task of the realm.
+A path that leads to a name that a daemon or a task serves, or that is bound inward, leads to no service of the host: `list --realm` and `describe --realm` read its description from the server, and `call --realm` refuses it, and says to run the command in a task of the realm.
 A name that leads to a name that the root binds is called as one that leads to a service of the host.
 A call with `--realm` of `sealab.realm`, `sealab.task` or `sealab.volume` is refused: each answers about its caller.
 Call `sealab.realm`, `sealab.task` and `sealab.volume` without `--realm` and give the input that the endpoint describes, with the member `realm` where it has one.
@@ -117,6 +117,7 @@ A `GET` that gives another protocol, or `not_found`, makes it use the name: `sea
 Any other answer is an error.
 A client asks once for each service in a run, and names in its messages the form that it found.
 `service describe` and `service call` call the name or the path that the command line gives.
+`service describe` of a path that is a set prints each entry directly below it, with its protocol, or `a set`.
 
 An endpoint without schemas carries another format, which its description names.
 `service describe SERVICE/ENDPOINT` shows it with its description.
@@ -150,9 +151,10 @@ An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Er
   `task list` reads the last line of the log of each row, for at most 64 rows, the rows that run first, and writes on standard error how many rows it left without a line and how many reads failed.
   `task list --follow` with `--json` is a misuse.
   `task list` and `realm show` draw each daemon as a row before its tasks, and `daemon list` gives the daemons alone, with the names that each serves in the column `SERVE`.
-  On the host, `realm show NAME` gives a name that leads to no service of the host a `SOURCE` of `daemon NAME`, `task ID`, `REALM/.../NAME` from that realm, `/REALM/.../NAME` from the root, or `nothing serves it now`, and the protocol that its server states, as for any name.
+  On the host, `realm show NAME` gives a name that leads to no service of the host a `SOURCE` of `daemon NAME`, `task ID`, `./REALM/.../NAME` from that realm, `/REALM/.../NAME` from the root, or `nothing serves it now`, and the protocol that its server states, as for any name.
   `PROTOCOL` of `realm show` and `service list`, and the line `protocol PROTOCOL` of `service describe`, give the protocol that a description states for a name that a server serves, as for any other name.
   On the host, `service list --realm` and `service describe --realm` read the description of such a name.
+  On the host, `service list --realm` shows a name that is a set as `a set`, and `service describe --realm` lists a set and reads a server below it, but `describe` and `call` refuse a service of the host below a set that the realm holds from the realm above, and say to run the command in a task of the realm.
   `service call --realm` refuses it, and says to run the command in a task of the realm.
   In a task, `service list --realm` shows such a name of a realm below as `not read` with its source, and `service describe --realm` refuses it.
 - On a terminal, `service list`, `realm list`, `daemon list`, `volume list` and the tables of `realm show` cut cells so that a line fits the width, which is `COLUMNS` or else what the terminal reports.
@@ -189,7 +191,7 @@ An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Er
   For other copy errors, the command writes a JSON error after the task bytes on standard output when it can still write there.
 - Where a command makes several calls, `--json` prints one object of its own:
   - In a task, `realm show` with neither `NAME` nor `--realm` prints an object in the form of the answer of `sealab.realm/Show`, built from `GET /` of the task's socket, which needs none of the system's services.
-    It has no `source` of an inward name, which `sealab service call sealab.realm/Show` gives, and it adds `server` to a name that a task serves.
+    It has no `source` of an inward bind, which `sealab service call sealab.realm/Show` gives, and it adds `server` to a name that a task serves.
     On the host, it prints the answer of `sealab.realm/Show` about the root.
   - `realm apply FILE --json` prints `{"changes":[...],"differences":[...]}`, `realm apply --check --json` prints `{"differences":[...]}`, and `realm apply --print` prints its text with or without `--json`.
   - `realm list --realm NAME` keeps the realm of that name and the realms below it, and `realm list --realm ID` keeps the realm of that id alone.
@@ -197,7 +199,7 @@ An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Er
     An element is the answer of the endpoint for that realm, or `{"name":NAME,"error":{"code":...,"message":...}}`.
     An element of `remove` has the member `name` too.
     For a realm that goes with the removal of one above it, the counts of the element are 0.
-  - `service list --realm NAME` prints `{"services":[...]}`, each entry as `GET /` of that realm would give it, under the realm's own name.
+  - `service list --realm NAME` prints `{"services":[...]}`, each entry as `GET /` of that realm would give it, under the realm's own path.
   - `task run --detach --json` prints the answer of `Spawn` as it came, byte for byte.
   - `host unit --json` prints `{"name":...,"file":...,"unit":...}`, where `file` is the name of the unit's file.
   - `view trace`, `view task` and `view realm` without `--open` print `{"spans":[...]}`, `view service` prints `{"service":NAME,"calls":[...]}`, `view span` prints `{"span":{...}}`, and `view usage` prints `{"usage":{...}}` (see `docs/reference/views.md`, "The rows as JSON").

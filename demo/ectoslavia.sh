@@ -177,7 +177,7 @@ x "sealab task run --realm ecto base -- sealab realm show"
 x "sealab task run --realm ecto base -- curl -s --unix-socket /run/sealab/sealab.sock http://sealab/ |
     jq -c '[[.services[].service], [.volumes[] | [.name, .path, .mode]]]'"
 eq "GET / of a task gives its realm's volumes apart from its services, each with where it is" "$OUT" \
-  '[["sealab.realm","sealab.task"],[["gocache","/vol/gocache","rw"],["memory","/vol/memory","rw"],["src","/vol/src","rw"]]]'
+  '[["/sealab.realm","/sealab.task"],[["gocache","/vol/gocache","rw"],["memory","/vol/memory","rw"],["src","/vol/src","rw"]]]'
 
 head_ "4. Source: one task commits, and the next task sees the commit."
 note "Each task is a new container. What one leaves in a volume, the next finds."

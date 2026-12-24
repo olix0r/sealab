@@ -52,7 +52,7 @@ func TestATaskBindsAServedNameOfARealmBelowAndCallsIt(t *testing.T) {
 	if a.status != http.StatusOK {
 		t.Fatalf("Bind answers %d %s", a.status, a.body)
 	}
-	if !strings.Contains(string(a.body), `"bot"`) {
+	if !strings.Contains(string(a.body), `"/bot"`) {
 		t.Errorf("the answer does not hold bot: %s", a.body)
 	}
 	if got := ownOf(t, f); got["bot"] != "b/inbox" || len(got) != 1 {
@@ -61,7 +61,7 @@ func TestATaskBindsAServedNameOfARealmBelowAndCallsIt(t *testing.T) {
 	// Another task of a, started before and after, sees the name at once.
 	other := f.inA(t)
 	for _, c := range []caller{task, other} {
-		if g := mustCall(t, c, "GET", "/", ""); !strings.Contains(string(g.body), `"bot"`) {
+		if g := mustCall(t, c, "GET", "/", ""); !strings.Contains(string(g.body), `"/bot"`) {
 			t.Errorf("GET / does not hold bot: %s", g.body)
 		}
 		if r := mustCall(t, c, "POST", "/bot/Call", `{}`); r.status != http.StatusOK {
@@ -132,8 +132,8 @@ func TestAnOwnBindTakesOnlyBind(t *testing.T) {
 }
 
 // Each source that is no served name of a realm directly below is refused, and
-// the message says why. A name that the realm below holds from above is no
-// source, and one that it holds inward is.
+// the message says why. A name that the realm below holds from above, or
+// inward, is a bind, and no source.
 func TestAnOwnBindRefusesASourceThatNoDaemonBelowServes(t *testing.T) {
 	f := newOwnFixture(t)
 	root := rootCaller(f.l)
@@ -145,7 +145,6 @@ func TestAnOwnBindRefusesASourceThatNoDaemonBelowServes(t *testing.T) {
 	for _, c := range []struct{ name, source, want string }{
 		{"no realm", "none/inbox", "no realm none below"},
 		{"no name", "b/missing", "holds no served name missing"},
-		{"held from above", "b/above", "holds no served name above"},
 		{"served below b", "b/deep", "holds no served name deep"},
 	} {
 		a := bindOwn(t, task, `{"bind":{"bot":"`+c.source+`"}}`)
@@ -154,15 +153,17 @@ func TestAnOwnBindRefusesASourceThatNoDaemonBelowServes(t *testing.T) {
 			t.Errorf("%s: the message is %q, want %q", c.name, m, c.want)
 		}
 	}
-	if a := bindOwn(t, task, `{"bind":{"up":"b/in2"}}`); a.status != http.StatusOK {
-		t.Errorf("a source that b holds inward answers %d %s", a.status, a.body)
-	}
+	refusedAtBind(t, bindOwn(t, task, `{"bind":{"bot":"b/above"}}`), "a name from above",
+		"./b/above meets the bind of /above of the realm b, and a local path reads no bind")
+	refusedAtBind(t, bindOwn(t, task, `{"bind":{"up":"b/in2"}}`), "an inward name",
+		"./b/in2 meets the bind of /in2 of the realm b, and a local path reads no bind: give ./b/c/deep")
+	callOK(t, task, realmSvc+"/Bind", `{"bind":{"up":"./b/c/deep"}}`)
 	callOK(t, rootCaller(f.l), realmSvc+"/Bind", `{"realm":"a/b","bind":{"in3":"c/deep"}}`)
 	for _, source := range []string{"inbox", "b/", "/inbox", "b//deep", "b/c/Bad name"} {
 		wantCodeOf(t, bindOwn(t, task, `{"bind":{"bot":"`+source+`"}}`), http.StatusBadRequest, "invalid_argument")
 	}
 	wantCodeOf(t, bindOwn(t, task, `{"bind":{"sealab.x":"b/inbox"}}`), http.StatusBadRequest, "invalid_argument")
-	if got := ownOf(t, f); len(got) != 1 || got["up"] != "b/in2" {
+	if got := ownOf(t, f); len(got) != 1 || got["up"] != "b/c/deep" {
 		t.Errorf("the record of a holds %v, want up alone", got)
 	}
 }
@@ -184,7 +185,7 @@ func TestAnOwnBindOnlyAdds(t *testing.T) {
 	}
 }
 
-// The inward names count toward the 68 with the names that the maker bound.
+// The inward names count toward maxNames with the names that the maker bound.
 func TestAnOwnBindCountsTowardTheBound(t *testing.T) {
 	f := newOwnFixture(t)
 	root := rootCaller(f.l)

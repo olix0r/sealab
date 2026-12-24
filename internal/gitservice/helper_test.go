@@ -33,7 +33,7 @@ func (w *world) realm(held bool) string {
 		if r.Method == http.MethodGet && r.URL.Path == "/" {
 			rw.Header().Set("Content-Type", "application/json")
 			if held {
-				fmt.Fprintf(rw, `{"services":[{"service":"git","protocol":%q}]}`, Protocol)
+				fmt.Fprintf(rw, `{"services":[{"service":"/git","protocol":%q}]}`, Protocol)
 			} else {
 				rw.Write([]byte(`{"services":[]}`))
 			}
@@ -186,6 +186,26 @@ func TestARealmWithoutTheNameCannotFetchOrPush(t *testing.T) {
 	}
 	if w.at("refs/heads/x") != "" {
 		t.Error("the push landed")
+	}
+}
+
+// A realm that holds the name for a service of another protocol is told that,
+// and not that it holds no name.
+func TestAFetchSaysThatTheNameLeadsToAServiceOfAnotherProtocol(t *testing.T) {
+	w := newWorld(t, "refs/heads/*")
+	with := w.newTask(w.realm(true))
+	with.git("", "clone", "--quiet", "sealab::git", "c")
+	other := w.newTask(listen(t, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/" {
+			rw.Write([]byte(`{"services":[{"service":"/git","protocol":"other/v1"}]}`))
+			return
+		}
+		service.WriteError(rw, service.Errorf(service.NotFound, "not found"))
+	})))
+	other.dir = with.dir
+	out, err := other.gitErr("c", "fetch", "origin")
+	if err == nil || !strings.Contains(out, `this realm's name git leads to a service of the protocol "other/v1"`) {
+		t.Errorf("git fetch: %v\n%s", err, out)
 	}
 }
 

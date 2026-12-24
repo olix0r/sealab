@@ -613,9 +613,12 @@ class Endpoint:
     schemas has no examples. The Linker refuses a description that breaks
     these rules. serve checks no body against a schema, but that it is an
     object.
+
+    With TAKES_REST, the endpoint takes a path below its own, which rest()
+    gives. Without it, such a path answers not_found.
     """
 
-    def __init__(self, fn, description, input_schema=None, output_schema=None, examples=None):
+    def __init__(self, fn, description, input_schema=None, output_schema=None, examples=None, takes_rest=False):
         if not callable(fn):
             raise TypeError("the function of an endpoint is callable")
         if not isinstance(description, str):
@@ -637,6 +640,7 @@ class Endpoint:
         self.input_schema = input_schema
         self.output_schema = output_schema
         self.examples = examples
+        self.takes_rest = takes_rest
 
     def _described(self, name):
         d = {"name": name, "description": self.description}
@@ -673,8 +677,8 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
 
     ENDPOINTS maps each endpoint name to an Endpoint. The socket is
     DIRECTORY/NAME.sock with mode 0666, which the Linker needs for a name that
-    a task serves. GET of /NAME gives the description. A path below the name
-    goes to the endpoint of its first part, and rest() gives what follows that
+    a task serves. GET of /NAME gives the description. A path below an
+    endpoint that takes a rest goes to it, and rest() gives what follows its
     part. Each call runs in its own thread, in a span named for the
     endpoint, a child of the trace context of the header traceparent.
 
@@ -769,8 +773,9 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
         def _endpoint(self):
             """(name, Endpoint, rest) of the endpoint of the path, or None.
 
-            A rest with an empty part, "." or ".." is no path. A query after
-            the rest is no part of it.
+            An endpoint that takes no rest has no path below it. A rest with an
+            empty part, "." or ".." is no path. A query after the rest is no
+            part of it.
             """
             prefix = "/" + name + "/"
             if not self.path.startswith(prefix):
@@ -780,7 +785,9 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
             if slash and any(p in ("", ".", "..") for p in below.split("/")):
                 return None
             ep = endpoints.get(key)
-            return None if ep is None else (key, ep, below)
+            if ep is None or (slash and not ep.takes_rest):
+                return None
+            return (key, ep, below)
 
         def _body(self):
             """The body of the request, at most _MAX_BODY bytes; empty is {}."""

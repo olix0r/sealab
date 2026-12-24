@@ -177,7 +177,8 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
 })
 ```
 
-- `sealab.Endpoint(fn, description, input_schema=None, output_schema=None, examples=None)` is one endpoint.
+- `sealab.Endpoint(fn, description, input_schema=None, output_schema=None, examples=None, takes_rest=False)` is one endpoint.
+  `takes_rest=True` says that it takes a path below its own.
   It has both schemas or neither, and `ValueError` refuses one schema alone.
   `examples` is a list of objects with `input` and `output`, and is `[]` on an endpoint with schemas when it is not given.
   `input_schema` is a `dict` with `"type": "object"`, `output_schema` is a `dict`, and an endpoint with no schemas has no examples: `ValueError` refuses each other case.
@@ -192,7 +193,8 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
   The function gives a `dict`, which the module sends as JSON with status 200.
 - The module checks that the body is a JSON object of at most 1 MiB, and checks no schema.
   A body that is no object, or is above 1 MiB, gets `invalid_argument`.
-- A path below the name goes to the endpoint of its first part, and `sealab.rest()` gives the function what follows that part: `a/b` for `/NAME/ENDPOINT/a/b`, `""` for `/NAME/ENDPOINT`, and `None` outside a call and in a thread that the function starts.
+- A path below an endpoint of `takes_rest=True` goes to that endpoint, and `sealab.rest()` gives the function what follows its part: `a/b` for `/NAME/ENDPOINT/a/b`, `""` for `/NAME/ENDPOINT`, and `None` outside a call and in a thread that the function starts.
+  A path below any other endpoint answers `not_found`.
   A query is no part of it.
 - An endpoint that the service lacks, a path with an empty part, `.` or `..` after the endpoint, and any other path get `not_found`.
   A method other than `POST` on an endpoint, other than `GET` on the name, and `POST` on the name get `invalid_argument`.

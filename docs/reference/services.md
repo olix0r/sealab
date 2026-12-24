@@ -93,11 +93,12 @@ It has no watch, no timer and no record of the directory, so what it finds is th
   A `realm bind` of the root reads the listing, and answers `unavailable` too.
 
 The host's own socket holds every service of the directory, `sealab.realm`, `sealab.task` and `sealab.volume`, and each name that the root binds (see "A name that the root binds").
-A realm below it holds the names that it reaches a service by: those that its maker bound into it, those that a daemon or a task of the realm serves, and those that its maker or a task of the realm bound inward (see `docs/reference/realms.md`, "A realm's services").
+A realm below it holds the paths that it reaches a service by: those that its maker bound into it, the binds of the names that a daemon or a task of the realm serves, and its inward binds (see `docs/reference/realms.md`, "A realm's services").
 A service that starts is in the next listing of the host's socket, and no realm below it holds it.
 A service that stops keeps its directory: the host's socket lists it with an error, and a call answers `unavailable`.
 A realm whose name leads to it gets the same, and keeps the name: when the program serves again, the next call reaches it.
 When the directory goes, the host's socket no longer holds the name, unless the root binds it, and a `New` of the host's socket that binds it gets `not_found`.
+The host's directory gives each service the path `/NAME`.
 A restart of the Linker restores a realm whose record names a service that the directory no longer has, with that name unavailable.
 
 The Linker gets the Runner's socket with the flag `--runner`.
@@ -109,9 +110,9 @@ A record that names it, which no Linker writes, is held at a restore.
 A daemon, or a task that serves, in a realm at any depth below the root can serve a name of the host in place of a program in the directory:
 
 ```
-bin/sealab realm bind --bind bsky.read=atrt/read
-bin/sealab service describe bsky.read
-bin/sealab realm new daftpunk --bind bsky.read
+bin/sealab realm bind --bind /bsky.read=./atrt/read
+bin/sealab service describe /bsky.read
+bin/sealab realm new daftpunk --bind /bsky.read
 ```
 
 `atrt` is an example of a realm directly below the root, and `read` of a name that a daemon in it serves.
@@ -133,7 +134,7 @@ While the root binds a name, a service of the directory with that name is not re
 
 ```
 bin/sealab realm show
-bin/sealab realm bind --exact --bind other.name=atrt/other --image base=localhost/sealab-base:dev
+bin/sealab realm bind --exact --bind /other.name=./atrt/other --image base=localhost/sealab-base:dev
 bin/sealab realm bind --exact --image base=localhost/sealab-base:dev
 ```
 
@@ -228,8 +229,8 @@ It also closes a connection on which no byte moves for 15 minutes.
 The same 15 minutes close a kept connection that sends no request.
 
 `service.Handler` gives a `GET` of `/<service>` the description.
-It gives a request below the name to the endpoint of its first part, and `service.Rest` gives the handler what follows that part: `a/b` for `/<service>/<endpoint>/a/b`, and nothing for the endpoint's own path.
-A path with an empty part, `.` or `..` after the endpoint gets `not_found`.
+It gives a request below an endpoint with `TakesRest` to that endpoint, and `service.Rest` gives the handler what follows the endpoint's part: `a/b` for `/<service>/<endpoint>/a/b`, and nothing for the endpoint's own path.
+A path below any other endpoint gets `not_found`, as does one with an empty part, `.` or `..` after the endpoint.
 
 A service in Go offers an endpoint in another format with `service.Stream`.
 The endpoint has a name and a description and no schema.

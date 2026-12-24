@@ -118,14 +118,14 @@ const printedInside = `{
     "index"
   ],
   "bind": {
-    "find": "search/find",
-    "seek": "search/find"
+    "/find": "./search/find",
+    "/seek": "./search/find"
   },
   "realms": {
     "other": {
       "bind": {
-        "find": "find",
-        "posts": "posts.read"
+        "/find": "/find",
+        "/posts": "/posts.read"
       },
       "images": {
         "tools": "runs"
@@ -133,8 +133,8 @@ const printedInside = `{
     },
     "search": {
       "bind": [
-        "posts.read",
-        "sealab.task"
+        "/posts.read",
+        "/sealab.task"
       ],
       "images": {
         "runs": "runs"
@@ -211,8 +211,8 @@ func TestApplyPrintsTheInsideAndCheckOfThatTextFindsNoDifference(t *testing.T) {
 	// spaces state the same inside.
 	other := " \n" + strings.NewReplacer(`"0 3 * * *"`, `"0  3 * * *"`, `"index:index"`, `"index:index:rw"`,
 		`"bind": [
-        "posts.read",
-        "sealab.task"
+        "/posts.read",
+        "/sealab.task"
       ],`, `"bind": {"sealab.task": "sealab.task", "posts.read": "posts.read"},`).Replace(printedInside)
 	for _, form := range []string{`"cron": "0  3 * * *"`, `"index:index:rw",`, `"bind": {"sealab.task": "sealab.task", "posts.read": "posts.read"},`} {
 		if !strings.Contains(other, form) {
@@ -258,14 +258,14 @@ func TestApplyCheckWritesEachDifferenceOnALineInAFixedOrder(t *testing.T) {
 }`
 	const want = `volume cache: missing
 volume index: not stated
-inward api: missing: text "search/find", realm -
-inward find: differs: text "search/nothing", realm "search/find"
-inward seek: not stated: text -, realm "search/find"
+inward /api: missing: text "./search/find", realm -
+inward /find: differs: text "./search/nothing", realm "./search/find"
+inward /seek: not stated: text -, realm "./search/find"
 realm extra: missing
 realm other: not stated
-bind search extra: missing: text "posts.read", realm -
-bind search posts.read: differs: text "sealab.task", realm "posts.read"
-bind search sealab.task: not stated: text -, realm "sealab.task"
+bind search /extra: missing: text "/posts.read", realm -
+bind search /posts.read: differs: text "/sealab.task", realm "/posts.read"
+bind search /sealab.task: not stated: text -, realm "/sealab.task"
 image search base: missing: text "base2", realm -
 image search more: missing: text "runs", realm -
 image search runs: not stated: text -, realm "runs"
@@ -303,7 +303,7 @@ daemon search/weekly: missing
 	}
 	for i, one := range map[int]string{
 		0:  `{"kind":"volume","name":"cache","status":"missing"}`,
-		8:  `{"kind":"bind","name":"posts.read","realm":"search","status":"differs","text":"sealab.task","live":"posts.read"}`,
+		8:  `{"kind":"bind","name":"/posts.read","realm":"search","status":"differs","text":"/sealab.task","live":"/posts.read"}`,
 		18: `{"kind":"env","name":"DATA_DIR","realm":"search","status":"differs"}`,
 		22: `{"kind":"processes_max","realm":"search","status":"differs","text":128,"live":64}`,
 		31: `{"kind":"daemon","realm":"search","daemon":"weekly","status":"missing"}`,
@@ -395,11 +395,11 @@ func TestApplyPrintNamesANameThatNothingServes(t *testing.T) {
 	socket := readOnly(t, h, id, nil)
 	// The realm below keeps the name that its maker lends.
 	want := strings.Replace(printedInside, `"bind": [
-        "posts.read",`, `"bind": [
-        "inbox",
-        "posts.read",`, 1)
+        "/posts.read",`, `"bind": [
+        "/inbox",
+        "/posts.read",`, 1)
 	code, out, errb := applyAt(socket, "", "--print")
-	if code != 0 || out != want || errb != "sealab: nothing serves the name inbox of the realm now; the text leaves it out\n" {
+	if code != 0 || out != want || errb != "sealab: nothing serves the name /inbox of the realm now; the text leaves it out\n" {
 		t.Errorf("--print: exit %d, stderr %q, stdout:\n%s", code, errb, out)
 	}
 	if code, out, errb := applyAt(socket, want, "--check", "-"); code != 0 || out != "" || errb != "" {
@@ -421,7 +421,7 @@ func TestApplyPrintNamesAStoppedDaemonsNameOnlyWhenItIsAnInwardName(t *testing.T
 	printed := func(stage, want string) {
 		t.Helper()
 		code, out, errb := applyAt(socket, "", "--print")
-		if code != 0 || errb != want || strings.Contains(out, `"inbox": "`) {
+		if code != 0 || errb != want || strings.Contains(out, `"/inbox": "`) {
 			t.Errorf("--print with %s: exit %d, stderr %q, want %q, stdout:\n%s", stage, code, errb, want, out)
 		}
 	}
@@ -431,7 +431,7 @@ func TestApplyPrintNamesAStoppedDaemonsNameOnlyWhenItIsAnInwardName(t *testing.T
 	h.must(t, "daemon", "new", "post", "--realm", "blog", "--serve", "inbox", "runs")
 	printed("a live daemon of an inward name", "")
 	h.must(t, "daemon", "stop", "post", "--realm", "blog")
-	printed("a stopped daemon of an inward name", "sealab: nothing serves the name inbox of the realm now; the text leaves it out\n")
+	printed("a stopped daemon of an inward name", "sealab: nothing serves the name /inbox of the realm now; the text leaves it out\n")
 }
 
 func TestApplyRefusesAWrongTextBeforeTheFirstCall(t *testing.T) {
@@ -609,7 +609,7 @@ func TestTheSampleOfCheckInTheReferenceIsWhatItWrites(t *testing.T) {
 	search := object(realms["search"])
 	daemons := object(search["daemons"])
 	text["volumes"] = []string{"cache", "index"}
-	object(text["bind"])["find"] = "search/nothing"
+	object(text["bind"])["/find"] = "search/nothing"
 	delete(realms, "other")
 	object(search["env"])["DATA_DIR"] = "/vol/other"
 	search["processes_max"] = 128

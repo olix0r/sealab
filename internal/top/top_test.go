@@ -95,9 +95,9 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && r.URL.Path == "/":
 		// The service that does not answer is the first by name, so a
 		// reader that took it would have no usage.
-		services := `{"service":"sealab.realm","protocol":"sealab.olix0r.net/realm/v1"},{"service":"a.other","protocol":"` + readapi.Protocol + `","error":{"code":"unavailable","message":"down"}}` + `,{"service":"a.server","protocol":"` + readapi.Protocol + `","server":true}`
+		services := `{"service":"/sealab.realm","protocol":"sealab.olix0r.net/realm/v1"},{"service":"/a.other","protocol":"` + readapi.Protocol + `","error":{"code":"unavailable","message":"down"}}` + `,{"service":"/a.server","protocol":"` + readapi.Protocol + `","server":true}`
 		if h.read != "" {
-			services += `,{"service":"` + h.read + `","protocol":"` + readapi.Protocol + `"}`
+			services += `,{"service":"/` + h.read + `","protocol":"` + readapi.Protocol + `"}`
 		}
 		realm := ""
 		if h.self != "" {

@@ -67,7 +67,7 @@ func benchmarkList(b *testing.B, above []string) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			if len(out.Realms) != 40+len(above) || out.Realms[0].Services[0].To != serviceA {
+			if len(out.Realms) != 40+len(above) || out.Realms[0].Services[0].To != "/"+serviceA {
 				b.Fatalf("the listing is not the realms: %d", len(out.Realms))
 			}
 		}

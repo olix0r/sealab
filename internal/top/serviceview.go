@@ -42,7 +42,7 @@ func (c *client) factsOf(ctx context.Context, snap *snapshot, realm, name string
 	if realm == "" {
 		f.path, f.daemonWhy = "/", "d opens the task that serves a name that a realm holds"
 		for _, s := range snap.services {
-			if s.name == name {
+			if find.URL(s.name) == find.URL(name) {
 				f.held, f.protocol = true, s.protocol
 			}
 		}
@@ -61,7 +61,7 @@ func (c *client) factsOf(ctx context.Context, snap *snapshot, realm, name string
 	}
 	f.path, f.realm = line.path, rs.Name
 	for _, s := range rs.Services {
-		if s.Name == name {
+		if find.URL(s.Name) == find.URL(name) {
 			f.held, f.protocol, f.to, f.source = true, s.Protocol, s.To, cmp.Or(s.Source, s.To)
 		}
 	}
@@ -72,16 +72,20 @@ func (c *client) factsOf(ctx context.Context, snap *snapshot, realm, name string
 		return f, false, nil
 	}
 	// A daemon serves the name in the realm itself, or the source is a path: from
-	// this realm, or with a leading "/" from the root, which at a task's socket
-	// is the task's realm, with the empty name.
-	dealm, served := rs.Name, name
-	if i := strings.LastIndex(f.source, "/"); i >= 0 {
-		dealm, served = f.source[:i], f.source[i+1:]
-		if strings.HasPrefix(f.source, "/") {
+	// this realm, with "./" first, or with a leading "/" from the root, which at
+	// a task's socket is the task's realm, with the empty name.
+	dealm, served := rs.Name, strings.TrimPrefix(name, "/")
+	if source := strings.TrimPrefix(f.source, "./"); strings.Contains(source, "/") {
+		i := strings.LastIndex(source, "/")
+		dealm, served = source[:i], source[i+1:]
+		if strings.HasPrefix(source, "/") {
 			dealm = strings.TrimPrefix(dealm, "/")
 		} else {
 			dealm = rs.Name + "/" + dealm
 		}
+	} else if source != f.source {
+		// "./NAME" is a name that the realm serves.
+		served = source
 	}
 	found := func(realm string, is func(daemon) bool) bool {
 		for _, t := range snap.tasks {
@@ -96,36 +100,32 @@ func (c *client) factsOf(ctx context.Context, snap *snapshot, realm, name string
 		}
 		return false
 	}
+	// named reports whether the daemon d serves name for this service: only a
+	// source leads to a local name.
+	named := func(d daemon, name string) bool {
+		return slices.Contains(d.Serve, name) && (!d.Local || f.source != "")
+	}
 	// serves looks for the daemon that serves the name in the realm. A realm
-	// that serves no such name may hold it inward, from a realm below it: Show
-	// of that realm says so, and each step goes one realm down.
+	// with no such daemon may have a task that serves it: Show of that realm
+	// says so.
 	serves := func(in, name string) {
-		for {
-			if found(in, func(d daemon) bool { return slices.Contains(d.Serve, name) }) {
-				return
-			}
-			var below realmShow
-			if err := c.sys(ctx, find.Realm, "Show", map[string]any{"realm": in}, &below); err != nil {
-				return
-			}
-			i := slices.IndexFunc(below.Services, func(s holdService) bool { return s.Name == name })
-			if i < 0 || below.Services[i].To != "" {
-				return
-			}
-			if id, ok := strings.CutPrefix(below.Services[i].Source, "task "); ok {
-				f.daemon, f.daemonWhy = id, ""
-				return
-			}
-			part, next, ok := strings.Cut(below.Services[i].Source, "/")
-			if !ok || part == "" {
-				// A name from above is no step down.
-				return
-			}
-			in, name = strings.TrimPrefix(in+"/"+part, "/"), next
+		if found(in, func(d daemon) bool { return named(d, strings.TrimPrefix(name, "/")) }) {
+			return
+		}
+		var below realmShow
+		if err := c.sys(ctx, find.Realm, "Show", map[string]any{"realm": in}, &below); err != nil {
+			return
+		}
+		i := slices.IndexFunc(below.Services, func(s holdService) bool { return find.URL(s.Name) == find.URL(name) })
+		if i < 0 || below.Services[i].To != "" {
+			return
+		}
+		if id, ok := strings.CutPrefix(below.Services[i].Source, "task "); ok {
+			f.daemon, f.daemonWhy = id, ""
 		}
 	}
 	if dealm == rs.Name {
-		found(dealm, func(d daemon) bool { return slices.Contains(d.Serve, served) })
+		found(dealm, func(d daemon) bool { return named(d, served) })
 	} else {
 		serves(dealm, served)
 	}

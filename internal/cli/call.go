@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/find"
@@ -48,7 +49,7 @@ type client struct {
 // itself.
 func (c *client) system(name string) (string, error) {
 	for _, s := range []find.Service{find.Realm, find.Task, find.Volume, find.TelemetryRead} {
-		if s.Name == name {
+		if find.URL(s.Name) == find.URL(name) {
 			if c.cache == nil {
 				c.cache = &find.Cache{}
 			}
@@ -91,12 +92,63 @@ func (r *rootInfo) names() []string {
 	return n
 }
 
-func (r *rootInfo) holds(name string) bool { return slices.Contains(r.names(), name) }
+// samePath reports whether a and b name one path: a name alone is the path of
+// that one part.
+func samePath(a, b string) bool { return find.URL(a) == find.URL(b) }
+
+// reach is what the caller's realm can lend: the paths that it holds, and
+// those of them that are sets.
+type reach struct{ names, sets []string }
+
+// holds reports whether r can lend the path source: it holds the path or a
+// path below it, or the path is below one of its sets.
+func (r reach) holds(source string) bool {
+	return slices.ContainsFunc(r.names, func(name string) bool {
+		return samePath(name, source) || isBelow(name, source)
+	}) || slices.ContainsFunc(r.sets, func(set string) bool { return isBelow(source, set) })
+}
+
+// isBelow reports whether the path of a is below the path of b.
+func isBelow(a, b string) bool { return strings.HasPrefix(find.URL(a), find.URL(b)+"/") }
+
+// reachOf returns what the caller's realm, which GET / describes as here, can
+// lend of the paths sources. It asks only for a source that no server of here
+// is at or below: a bind with no server yet is no entry of GET /, and a path
+// below a set is in no listing.
+func (c *client) reachOf(here *rootInfo, sources []string) (reach, error) {
+	out := reach{names: here.names()}
+	var ask []string
+	for _, source := range sources {
+		if !isLocal(source) && !out.holds(source) {
+			ask = append(ask, source)
+		}
+	}
+	if len(ask) == 0 {
+		return out, nil
+	}
+	var own realmOut
+	if _, err := c.call(realmService, "Show", struct{}{}, &own); err != nil {
+		return out, err
+	}
+	for _, s := range own.Services {
+		out.names = append(out.names, s.Name)
+		if !slices.ContainsFunc(ask, func(source string) bool { return isBelow(source, s.Name) }) {
+			continue
+		}
+		// A server, and a path that does not answer, is no set.
+		if d, err := c.describe(s.Name); err == nil && d.Entries != nil {
+			out.sets = append(out.sets, s.Name)
+		}
+	}
+	return out, nil
+}
+
+func (r *rootInfo) holds(name string) bool { return r.entry(name) != nil }
 
 // entry returns the entry of GET / for name, or nil.
 func (r *rootInfo) entry(name string) *description {
 	for _, s := range r.Services {
-		if s.Service == name {
+		if samePath(s.Service, name) {
 			return s
 		}
 	}

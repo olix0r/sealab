@@ -58,7 +58,7 @@ func TestRealmShowNamesTheSourceOfAServedName(t *testing.T) {
 	h, _ := servedHost(t)
 	for realm, source := range map[string]string{"team": "daemon inbox", "team/kid": "/team/inbox"} {
 		out := h.must(t, "realm", "show", realm)
-		wantLines(t, "realm show "+realm, out, `SERVICE +PROTOCOL +SOURCE`, `inbox +x.example/inbox/v1 +`+source)
+		wantLines(t, "realm show "+realm, out, `SERVICE +PROTOCOL +SOURCE`, `/inbox +x.example/inbox/v1 +`+source)
 		wantAbsent(t, "realm show "+realm, out, "does not answer", "claimed")
 	}
 	out := h.must(t, "realm", "show", "team/kid", "--json")
@@ -69,7 +69,7 @@ func TestRealmShowNamesTheSourceOfAServedName(t *testing.T) {
 	h.must(t, "daemon", "remove", "inbox", "--realm", "team")
 	for _, realm := range []string{"team", "team/kid"} {
 		out := h.must(t, "realm", "show", realm)
-		wantLines(t, "realm show "+realm+" after the removal", out, `inbox +- +nothing serves it now`)
+		wantLines(t, "realm show "+realm+" after the removal", out, `/inbox +- +nothing serves it now`)
 		wantAbsent(t, "realm show "+realm+" after the removal", out, "does not answer", "daemon inbox")
 	}
 }
@@ -82,7 +82,7 @@ func TestATaskShowsTheProtocolThatAServerStates(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("realm show: exit %d: %s", code, errb)
 	}
-	wantLines(t, "realm show", out, `inbox +x.example/inbox/v1`)
+	wantLines(t, "realm show", out, `/inbox +x.example/inbox/v1`)
 	wantAbsent(t, "realm show", out, "claimed")
 	code, out, errb = h.in(kid, "realm", "show", "--json")
 	if code != 0 || !strings.Contains(out, `"server":true`) {
@@ -92,13 +92,13 @@ func TestATaskShowsTheProtocolThatAServerStates(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("service list: exit %d: %s", code, errb)
 	}
-	wantLines(t, "service list", out, `inbox +x.example/inbox/v1 +Say`)
+	wantLines(t, "service list", out, `/inbox +x.example/inbox/v1 +Say`)
 	wantAbsent(t, "service list", out, "claimed")
 	code, out, errb = h.in(kid, "service", "describe", "inbox")
 	if code != 0 {
 		t.Fatalf("service describe: exit %d: %s", code, errb)
 	}
-	wantLines(t, "service describe", out, `inbox`, `protocol x.example/inbox/v1`)
+	wantLines(t, "service describe", out, `/inbox`, `protocol x.example/inbox/v1`)
 	wantAbsent(t, "service describe", out, "claimed")
 	code, out, _ = h.in(kid, "service", "call", "inbox/Say", "{}")
 	if code != 0 || !strings.Contains(out, "said") {
@@ -132,12 +132,12 @@ func TestTheHostReadsAServedNameOfARealmAndRefusesItsCall(t *testing.T) {
 	}
 	wantAbsent(t, "stderr", errb, "//", "has no endpoint")
 	out = h.must(t, "service", "list", "--realm", "team")
-	wantLines(t, "service list --realm", out, `inbox +x.example/inbox/v1 +Say`)
+	wantLines(t, "service list --realm", out, `/inbox +x.example/inbox/v1 +Say`)
 	wantAbsent(t, "service list --realm", out, "does not answer", "not read")
 	// A name that nothing serves now does not answer.
 	h.must(t, "daemon", "remove", "inbox", "--realm", "team")
 	out = h.must(t, "service", "list", "--realm", "team")
-	wantLines(t, "service list --realm after the removal", out, `inbox +does not answer: .*`)
+	wantLines(t, "service list --realm after the removal", out, `/inbox +does not answer: .*`)
 }
 
 // A daemon's list and its JSON show what it serves.

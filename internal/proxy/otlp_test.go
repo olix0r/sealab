@@ -173,6 +173,27 @@ func TestTheProxyCallsTheTelemetryServiceByItsName(t *testing.T) {
 	}
 }
 
+// The Linker lists a name in GET / as a path, with "/" first.
+func TestTheProxyFindsTheTelemetryServiceThatTheListingGivesAsAPath(t *testing.T) {
+	rl := holdsTelemetry("/" + host.TelemetryWriteName)
+	r := newRun(t, servicetest.Listen(t, rl), holdScript)
+	r.c.otlpAddress = freeAddress(t)
+	status, err := r.during(t, func() {
+		resp, err := http.Post("http://"+r.c.otlpAddress+"/v1/logs", "application/json", strings.NewReader(`{}`))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		resp.Body.Close()
+	})
+	if err != nil || status != 3 {
+		t.Fatalf("status %d, %v", status, err)
+	}
+	if reqs := rl.seen(); len(reqs) != 1 || reqs[0].uri != "/sealab.telemetry.write/Logs" {
+		t.Fatalf("the realm saw %+v, want one call of /sealab.telemetry.write/Logs", reqs)
+	}
+}
+
 // A realm that holds no service by the name sealab.telemetry.write gets no address
 // of OTLP, whatever protocol its other services state.
 func TestTheProxyServesNoOTLPWithoutTheTelemetryName(t *testing.T) {

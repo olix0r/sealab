@@ -309,7 +309,7 @@ func TestShowAndGETListAnInwardAndAServedNameWithNoToken(t *testing.T) {
 	}
 	index := mustCall(t, task, "GET", "/", "")
 	leaks(t, "GET /", string(index.body))
-	if !strings.Contains(string(index.body), `"service":"inbox"`) {
+	if !strings.Contains(string(index.body), `"service":"/inbox"`) {
 		t.Errorf("GET / does not list inbox: %s", index.body)
 	}
 	leaks(t, "the log", f.log.String())

@@ -3,7 +3,7 @@
 //
 // A realm has given paths, such as /model, which its binds make, and local
 // paths, such as ./guard/budget, which lead down by the names of the realms
-// below it to a daemon. A path is split at "/" alone, and a dot has no
+// below it to a daemon, and read no bind. A path is split at "/" alone, and a dot has no
 // meaning.
 package paths
 

@@ -18,6 +18,8 @@ import (
 	"time"
 	"unicode"
 
+	"tangled.org/olix0r.net/sealab/internal/find"
+	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -145,8 +147,8 @@ func (v View) check() error {
 	}
 	switch v.Kind {
 	case Service:
-		if !service.ValidServiceName(v.ID) {
-			return errors.New("the service name is not one or more parts joined by dots")
+		if _, err := paths.Parse(find.URL(v.ID)); err != nil {
+			return errors.New("the service name is not a path")
 		}
 		if v.Realm != "" && !service.ValidID(v.Realm) {
 			return errors.New("the realm id is not 1 to 32 lower-case letters and digits")

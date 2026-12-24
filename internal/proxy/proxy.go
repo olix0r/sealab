@@ -823,7 +823,7 @@ func variable(environ []string, key string) string {
 // that it is down.
 func (k Kind) judge(h realmHolds, service string) (absent bool, err error) {
 	for _, s := range h.Entries {
-		if s.Service != service {
+		if find.URL(s.Service) != find.URL(service) {
 			continue
 		}
 		if s.Protocol == k.Protocol {
@@ -1039,8 +1039,8 @@ const OTLPAddress = "127.0.0.1:4318"
 // it, and no variable names its service.
 func telemetryService(h realmHolds) (string, bool) {
 	for _, e := range h.Entries {
-		if e.Service == host.TelemetryWriteName && e.Protocol == otlp.Protocol && e.Error == nil {
-			return e.Service, true
+		if find.URL(e.Service) == find.URL(host.TelemetryWriteName) && e.Protocol == otlp.Protocol && e.Error == nil {
+			return host.TelemetryWriteName, true
 		}
 	}
 	return "", false

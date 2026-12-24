@@ -266,6 +266,9 @@ func (d *pdriver) step(o pop) error {
 		if err := json.Unmarshal(a.body, out); err != nil {
 			return tfault(path, unreadable, succeeds, "%s %s: %s: %v", path, b, a.body, err)
 		}
+		if err := bareDecoded(out); err != nil {
+			return tfault(path, unreadable, succeeds, "%s %s: %s: %v", path, b, a.body, err)
+		}
 		if err := d.learn(o, res, out); err != nil {
 			return err
 		}

@@ -390,7 +390,7 @@ func (h *Helper) explain(ctx context.Context, notFound *service.Error) error {
 		return notFound
 	}
 	for _, s := range root.Services {
-		if s.Service == h.Name {
+		if strings.TrimPrefix(s.Service, "/") == h.Name {
 			if s.Protocol == Protocol {
 				return notFound
 			}

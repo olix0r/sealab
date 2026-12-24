@@ -29,11 +29,11 @@ var (
 	TelemetryRead  = Service{"/telemetry/read", host.TelemetryReadName, readapi.Protocol}
 )
 
-// Today returns today's name of the service of the system at the path name,
-// and name itself when it is no such path.
+// Today returns today's name of the service of the system at the path name, or
+// that name is with "/" first, and name itself when it is neither.
 func Today(name string) string {
 	for _, s := range []Service{Realm, Task, Volume, TelemetryWrite, TelemetryRead} {
-		if s.Path == name {
+		if s.Path == name || URL(s.Name) == name {
 			return s.Name
 		}
 	}

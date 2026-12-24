@@ -124,6 +124,9 @@ type Endpoint struct {
 	// convention of sealab's own services, and Stream one in another
 	// format.
 	Call Call
+	// TakesRest says that the endpoint takes a path below its own, which Rest
+	// gives. An endpoint that does not say so answers not_found for one.
+	TakesRest bool
 }
 
 // Example is one call and its answer. Input and Output each hold one JSON
@@ -165,9 +168,9 @@ type Call struct {
 // tooling that speaks it. docs/realm-contract.md, "Descriptions", gives the
 // rule.
 //
-// h serves each call: a POST of the endpoint's path, or of a path below it,
-// which Rest gives, in a request
-// that carries one valid ScopeHeader. Handler checks all of that before h
+// h serves each call: a POST of the endpoint's path, or, for an endpoint that
+// takes a rest, of a path below it, which Rest gives, in a request that carries
+// one valid ScopeHeader. Handler checks all of that before h
 // runs, and h learns the caller with Scope(r.Context()), as every endpoint
 // does; the header itself does not reach h. h reads the body itself and
 // writes the answer itself, as a stream. Neither has a limit of its size, and
@@ -513,13 +516,13 @@ func jsonFields(t reflect.Type) map[string]reflect.Type {
 const maxBody = 1 << 20
 
 // Handler serves the given services on the paths of the contract. The Linker
-// forwards only paths of the form /<service> and /<service>/<endpoint>; this
-// handler never normalizes a path.
+// forwards paths of the form /<service>, /<service>/<endpoint> and
+// /<service>/<endpoint>/<rest>; this handler never normalizes a path.
 //
-// GET of /<service> gives the description. A path below the name goes to the
-// endpoint of its first part, and Rest gives the endpoint what follows that
-// part. A path with an empty part, "." or ".." after the endpoint is not
-// found.
+// GET of /<service> gives the description. A path below an endpoint that takes
+// a rest goes to that endpoint, and Rest gives the endpoint what follows its
+// part. A path below any other endpoint is not found, as is one with an empty
+// part, "." or ".." after the endpoint.
 //
 // Every request must carry exactly one ScopeHeader whose value is a realm
 // path, also a request for a description and a request for a path that no
@@ -528,7 +531,8 @@ const maxBody = 1 << 20
 // reads the path with Scope.
 //
 // An endpoint that Stream or Duplex makes is matched the same way, and its handler runs
-// only for a POST of its path, or of a path below it, in a valid scope.
+// only for a POST of its path, or of a path below it that it takes, in a valid
+// scope.
 //
 // Handler panics on an endpoint without a Call, on an example that is not
 // JSON, and on an endpoint that Stream makes with examples.
@@ -536,6 +540,7 @@ func Handler(services ...Service) http.Handler {
 	descriptions := map[string][]byte{}
 	calls := map[string]func(context.Context, []byte) (any, error){}
 	streams := map[string]Call{}
+	takesRest := map[string]bool{}
 	for _, s := range services {
 		body, err := describe(s)
 		if err != nil {
@@ -543,6 +548,7 @@ func Handler(services ...Service) http.Handler {
 		}
 		descriptions["/"+s.Name] = body
 		for _, e := range s.Endpoints {
+			takesRest["/"+s.Name+"/"+e.Name] = e.TakesRest
 			if e.Call.stream != nil {
 				streams["/"+s.Name+"/"+e.Name] = e.Call
 				continue
@@ -567,7 +573,7 @@ func Handler(services ...Service) http.Handler {
 			w.Write(body)
 			return
 		}
-		if endpoint, rest, ok := splitRest(path); ok {
+		if endpoint, rest, ok := splitRest(path); ok && takesRest[endpoint] {
 			path = endpoint
 			r = r.WithContext(context.WithValue(r.Context(), restKey{}, rest))
 		}

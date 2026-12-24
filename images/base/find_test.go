@@ -76,6 +76,17 @@ func TestServeGivesAPathBelowAnEndpointWithItsRest(t *testing.T) {
 	}
 }
 
+// An endpoint that does not say that it takes a rest answers not_found for a
+// path below it (point 6 of the forms), for each method.
+func TestServeAnswersNotFoundBelowAnEndpointThatTakesNoRest(t *testing.T) {
+	s := serve(t, ``)
+	for _, method := range []string{"POST", "GET", "PUT"} {
+		if status, _, body := s.do(t, method, "/graph/Cluster/a", `{}`); status != 404 {
+			t.Errorf("%s below Cluster: %d %s, want 404", method, status, body)
+		}
+	}
+}
+
 // An answer to GET of the path that is an error other than not_found is the
 // error of the call, which then does not go to today's name.
 func TestThePythonClientRaisesAnErrorOfTheReadOfAPath(t *testing.T) {

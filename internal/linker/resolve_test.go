@@ -261,6 +261,11 @@ func TestAListingResolvesTheNamesThatStoodUnderTheLock(t *testing.T) {
 	f.l.mu.Unlock()
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"d","bind":{"test.A":"test.B"}}`)
 	setTos()
+	for _, e := range entries {
+		if err := bareEntries(e.Services); err != nil {
+			t.Fatal(err)
+		}
+	}
 	i := slices.IndexFunc(entries, func(e realmEntry) bool { return e.Name == "d" })
 	if i < 0 {
 		t.Fatalf("no entry of d in %v", entries)

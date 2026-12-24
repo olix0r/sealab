@@ -116,13 +116,11 @@ func TestAServerWhoseRealmLacksTheAttributeHasNoFacts(t *testing.T) {
 func TestARealmBetweenDoesNotGiveTheServerFacts(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	c := newNamed(t, root, `{"name":"a/b/c"}`)
+	newNamed(t, root, `{"name":"a/b/c"}`)
 	d := callOK(t, root, taskSvc+"/NewDaemon", `{"name":"deep","realm":"a/b/c","image":"img","args":["run"]}`)["id"].(string)
 	f.restart(t, map[string]map[string]any{
 		d:   {"serve": []string{"inbox"}},
-		f.a: {"own": map[string]string{"bot": "b/again"}},
-		f.b: {"own": map[string]string{"again": "c/inbox"}},
-		c:   {},
+		f.a: {"own": map[string]string{"bot": "b/c/inbox"}},
 	})
 	f.bind(t, d, "inbox", answersOK)
 	root = rootCaller(f.l)

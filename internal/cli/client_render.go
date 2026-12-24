@@ -92,6 +92,29 @@ func renderService(w io.Writer, d *description, realm string, width int) error {
 	return err
 }
 
+// renderSet prints what is directly below the set at path.
+func renderSet(w io.Writer, path, realm string, entries []*description) error {
+	var b strings.Builder
+	b.WriteString(find.URL(path) + "\n\n")
+	named := 0
+	for _, e := range entries {
+		named = max(named, utf8.RuneCountInString(e.Service))
+	}
+	for _, e := range entries {
+		what := dash(e.Protocol)
+		switch {
+		case e.Set:
+			what = "a set"
+		case e.Error != nil:
+			what = "does not answer: " + oneLine(e.Error.Message)
+		}
+		fmt.Fprintf(&b, "  %s%s%s\n", e.Service, strings.Repeat(" ", named-utf8.RuneCountInString(e.Service)+2), what)
+	}
+	b.WriteString("\nFor one of them: sealab service describe " + realmFlag(realm) + "PATH\n")
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
 // renderEndpoint prints one endpoint: what it does, each member of its input
 // and output with its type and the first sentence of its description, its
 // examples, each as the command line that sends it, and the command that

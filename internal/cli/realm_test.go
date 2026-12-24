@@ -55,14 +55,14 @@ func TestRealmVerbsOnTheHost(t *testing.T) {
 	out := h.must(t, "realm", "new", "daftpunk", "--bind", "anthropic=team.anthropic", "--bind", "sealab.task", "--memory", "1G", "--image", "runs")
 	wantLines(t, "realm new", out,
 		`realm   daftpunk`, `id      [a-z0-9]{8}`, `limits  memory 1G, processes 512, cpus -`,
-		`SERVICE +PROTOCOL +SOURCE`, `anthropic +anthropic\.com/messages/v1 +team\.anthropic`, `sealab\.task +sealab\.olix0r\.net/task/v1 +sealab\.task`)
+		`SERVICE +PROTOCOL +SOURCE`, `/anthropic +anthropic\.com/messages/v1 +/team\.anthropic`, `/sealab\.task +sealab\.olix0r\.net/task/v1 +/sealab\.task`)
 	wantAbsent(t, "realm new", out, "run a task in it", "LEADS TO")
 	out = h.must(t, "realm", "new", "daftpunk/helper", "--bind", "anthropic", "--processes", "128", "--image", "runs")
-	wantLines(t, "realm new below", out, `realm   daftpunk/helper`, `limits  memory -, processes 128, cpus -`, `anthropic +anthropic\.com/messages/v1 +team\.anthropic`)
+	wantLines(t, "realm new below", out, `realm   daftpunk/helper`, `limits  memory -, processes 128, cpus -`, `/anthropic +anthropic\.com/messages/v1 +/team\.anthropic`)
 
 	out = h.must(t, "realm", "list")
 	wantLines(t, "realm list", out, `REALM +ID +HOLDS +RUNNING +ENDED`,
-		`daftpunk +[a-z0-9]{8} +anthropic, sealab\.task +0 +0`, `daftpunk/helper +[a-z0-9]{8} +anthropic +0 +0`)
+		`daftpunk +[a-z0-9]{8} +/anthropic, /sealab\.task +0 +0`, `daftpunk/helper +[a-z0-9]{8} +/anthropic +0 +0`)
 	wantAbsent(t, "realm list", out, "From the host", "The realms that you made")
 	out = h.must(t, "realm", "list", "--realm", "daftpunk/helper")
 	if strings.Contains(out, "sealab.task") || !strings.Contains(out, "daftpunk/helper") {
@@ -70,16 +70,16 @@ func TestRealmVerbsOnTheHost(t *testing.T) {
 	}
 
 	out = h.must(t, "realm", "bind", "daftpunk", "--bind", "other=team.other")
-	wantLines(t, "realm bind", out, `SERVICE +PROTOCOL +SOURCE`, `other +example\.org/other/v1 +team\.other`, `anthropic +anthropic\.com/messages/v1 +team\.anthropic`)
+	wantLines(t, "realm bind", out, `SERVICE +PROTOCOL +SOURCE`, `/other +example\.org/other/v1 +/team\.other`, `/anthropic +anthropic\.com/messages/v1 +/team\.anthropic`)
 
 	id := h.task(t, "daftpunk", "--label", "build")
 	out = h.must(t, "realm", "show", "daftpunk")
-	wantLines(t, "realm show", out, `realm   daftpunk`, `limits  memory 1G, processes 512, cpus -`, `other +example\.org/other/v1 +team\.other`,
+	wantLines(t, "realm show", out, `realm   daftpunk`, `limits  memory 1G, processes 512, cpus -`, `/other +example\.org/other/v1 +/team\.other`,
 		`TASK +LABEL +IMAGE +STATE +STATUS`, id+` +build +runs +running +-`)
 	// A name whose service does not answer is marked.
 	stopOther()
 	out = h.must(t, "realm", "show", "--realm", "daftpunk")
-	wantLines(t, "realm show of a service that is down", out, `other +does not answer +team\.other`, `anthropic +anthropic\.com/messages/v1 +team\.anthropic`)
+	wantLines(t, "realm show of a service that is down", out, `/other +does not answer +/team\.other`, `/anthropic +anthropic\.com/messages/v1 +/team\.anthropic`)
 
 	h.runner.end(id, 0, "done\n")
 	h.must(t, "task", "wait", id)
@@ -147,7 +147,7 @@ func TestRealmVerbsPrintTheAnswerWithJSON(t *testing.T) {
 		Services []struct{ Name, To string }
 	}
 	out := h.must(t, "realm", "new", "--json", "daftpunk", "--bind", "sealab.task")
-	if json.Unmarshal([]byte(out), &made) != nil || made.Name != "daftpunk" || len(made.Services) != 1 || made.Services[0].To != "sealab.task" {
+	if json.Unmarshal([]byte(out), &made) != nil || made.Name != "daftpunk" || len(made.Services) != 1 || made.Services[0].To != "/sealab.task" {
 		t.Fatalf("realm new --json: %s", out)
 	}
 	for _, args := range [][]string{{"realm", "list"}, {"realm", "show", "daftpunk"}, {"realm", "bind", "daftpunk", "--bind", "sealab.realm"}, {"realm", "remove", "daftpunk"}} {
@@ -191,7 +191,7 @@ func TestRealmVerbsInsideARealm(t *testing.T) {
 	}
 	wantLines(t, "realm show inside", out, `realm   daftpunk`, `task    `+id,
 		`limits  memory 1G, processes 512, cpus -`,
-		`SERVICE +PROTOCOL`, `anthropic +anthropic\.com/messages/v1`, `sealab\.realm +sealab\.olix0r\.net/realm/v1`, `sealab\.task +sealab\.olix0r\.net/task/v1`)
+		`SERVICE +PROTOCOL`, `/anthropic +anthropic\.com/messages/v1`, `/sealab\.realm +sealab\.olix0r\.net/realm/v1`, `/sealab\.task +sealab\.olix0r\.net/task/v1`)
 	wantAbsent(t, "realm show inside", out, "you are in", "which you are", "the least of yours", "how to call a name")
 	if regexp.MustCompile(`PROTOCOL +SOURCE`).MatchString(out) {
 		t.Errorf("realm show inside holds the SOURCE of the names:\n%s", out)
@@ -208,7 +208,7 @@ func TestRealmVerbsInsideARealm(t *testing.T) {
 	for _, n := range own.Services {
 		protocols[n.Name] = n.Protocol
 	}
-	if protocols["sealab.realm"] != "sealab.olix0r.net/realm/v1" || protocols["sealab.task"] != "sealab.olix0r.net/task/v1" {
+	if protocols["/sealab.realm"] != "sealab.olix0r.net/realm/v1" || protocols["/sealab.task"] != "sealab.olix0r.net/task/v1" {
 		t.Errorf("realm show --json inside: the protocols are %v", protocols)
 	}
 
@@ -222,18 +222,18 @@ func TestRealmVerbsInsideARealm(t *testing.T) {
 	}
 	// A realm made inside a realm belongs to it, and has no limit of its
 	// own.
-	wantLines(t, "realm new inside", out, `realm   helper`, `limits  memory -, processes -, cpus -`, `anthropic +anthropic\.com/messages/v1 +anthropic`)
+	wantLines(t, "realm new inside", out, `realm   helper`, `limits  memory -, processes -, cpus -`, `/anthropic +anthropic\.com/messages/v1 +/anthropic`)
 	wantAbsent(t, "realm new inside", out, "It belongs to", "run a task in it")
 	// The maker of daftpunk sees it as daftpunk/helper.
 	if out := h.must(t, "realm", "list"); !strings.Contains(out, "daftpunk/helper") {
 		t.Errorf("the host does not list daftpunk/helper:\n%s", out)
 	}
 	_, out, _ = h.in(id, "realm", "list")
-	wantLines(t, "realm list inside", out, `REALM +ID +HOLDS +RUNNING +ENDED`, `helper +[a-z0-9]{8} +anthropic, sealab\.task +0 +0`)
+	wantLines(t, "realm list inside", out, `REALM +ID +HOLDS +RUNNING +ENDED`, `helper +[a-z0-9]{8} +/anthropic, /sealab\.task +0 +0`)
 	_, out, _ = h.in(id, "realm", "show", "helper")
-	wantLines(t, "realm show helper inside", out, `realm   helper`, `anthropic +anthropic\.com/messages/v1 +anthropic`)
+	wantLines(t, "realm show helper inside", out, `realm   helper`, `/anthropic +anthropic\.com/messages/v1 +/anthropic`)
 	_, out, _ = h.in(id, "realm", "bind", "helper", "--bind", "sealab.realm")
-	wantLines(t, "realm bind inside", out, `SERVICE +PROTOCOL +SOURCE`, `sealab\.realm +sealab\.olix0r\.net/realm/v1 +sealab\.realm`)
+	wantLines(t, "realm bind inside", out, `SERVICE +PROTOCOL +SOURCE`, `/sealab\.realm +sealab\.olix0r\.net/realm/v1 +/sealab\.realm`)
 	_, out, _ = h.in(id, "realm", "remove", "helper")
 	if out != "realm helper removed\n" {
 		t.Errorf("realm remove inside: %q", out)
@@ -348,25 +348,25 @@ func TestRealmRefusals(t *testing.T) {
 		"already_exists: realm daftpunk already exists", "")
 	code, out, errb = h.sealab("realm", "new", "other", "--bind", "anthropic=team.nosuch")
 	wantRefusal(t, "a source that the host does not hold", code, out, errb, 1,
-		"not_found: the host holds no name team.nosuch to bind; the host holds sealab.realm, sealab.task, sealab.volume, team.anthropic", "")
+		"not_found: the host holds no name team.nosuch to bind; the host holds /sealab.realm, /sealab.task, /sealab.volume, /team.anthropic", "")
 	code, out, errb = h.sealab("realm", "new", "daftpunk/helper", "--bind", "search=team.anthropic")
 	wantRefusal(t, "a source that the realm above does not hold", code, out, errb, 1,
-		"not_found: daftpunk holds no name team.anthropic; it holds anthropic", "")
+		"not_found: daftpunk holds no name team.anthropic; it holds /anthropic", "")
 	code, out, errb = h.sealab("realm", "new", "daftpunk/helper", "--bind", "a=team.one", "--bind", "b=team.two")
 	wantRefusal(t, "two sources that the realm above does not hold", code, out, errb, 1,
-		"not_found: daftpunk holds no name team.one; it holds anthropic", "")
+		"not_found: daftpunk holds no name team.one; it holds /anthropic", "")
 	code, out, errb = h.sealab("realm", "new", "other", "--bind", "a=svc/api")
 	wantRefusal(t, "a path, which New takes for a name of the host", code, out, errb, 1,
-		"not_found: the host holds no name svc/api to bind; the host holds sealab.realm, sealab.task, sealab.volume, team.anthropic", "")
+		"not_found: the host holds no name svc/api to bind; the host holds /sealab.realm, /sealab.task, /sealab.volume, /team.anthropic", "")
 	code, out, errb = h.sealab("realm", "new", "daftpunk/helper", "--bind", "a=svc/api")
 	wantRefusal(t, "a path, which New takes for a name of the realm above", code, out, errb, 1,
-		"not_found: daftpunk holds no name svc/api; it holds anthropic", "")
+		"not_found: daftpunk holds no name svc/api; it holds /anthropic", "")
 	code, out, errb = h.sealab("realm", "new", "nope/helper")
 	wantRefusal(t, "a realm below one that does not exist", code, out, errb, 1,
 		"not_found: realm nope not found", "")
 	code, out, errb = h.sealab("realm", "bind", "daftpunk", "--bind", "x=team.nosuch")
 	wantRefusal(t, "a bind of a source that the host does not hold", code, out, errb, 1,
-		"not_found: the host holds no name team.nosuch to bind; the host holds sealab.realm, sealab.task, sealab.volume, team.anthropic", "")
+		"not_found: the host holds no name team.nosuch to bind; the host holds /sealab.realm, /sealab.task, /sealab.volume, /team.anthropic", "")
 	code, out, errb = h.sealab("realm", "list", "--realm", "nosuch")
 	wantRefusal(t, "list of a realm that does not exist", code, out, errb, 1, "not_found: realm nosuch not found", "")
 	code, out, errb = h.sealab("realm", "show", "nosuch")
@@ -376,7 +376,7 @@ func TestRealmRefusals(t *testing.T) {
 	h.must(t, "realm", "new", "maker", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs")
 	code, out, errb = h.in(h.task(t, "maker"), "realm", "new", "x", "--bind", "a=team.nosuch")
 	wantRefusal(t, "a source that the realm of a task does not hold", code, out, errb, 1,
-		"not_found: the caller holds no name team.nosuch to bind; the caller holds sealab.realm, sealab.task", "")
+		"not_found: the caller holds no name team.nosuch to bind; the caller holds /sealab.realm, /sealab.task", "")
 
 	for _, c := range realmRefusals {
 		code, out, errb := h.sealab(c.args...)
@@ -430,11 +430,11 @@ func TestRealmShowAndTaskListGiveThePictureOfATree(t *testing.T) {
 	counted := func(pattern string) bool { return regexp.MustCompile("(?m)^" + pattern + "$").MatchString(out) }
 	waitUntilCLI(t, func() bool {
 		out = h.must(t, "realm", "show", "proj")
-		return counted(`proj/a +[a-z0-9]{8} +sealab\.task +1 +1`) && counted(`proj/b +[a-z0-9]{8} +- +0 +1`)
+		return counted(`proj/a +[a-z0-9]{8} +/sealab\.task +1 +1`) && counted(`proj/b +[a-z0-9]{8} +- +0 +1`)
 	})
-	wantLines(t, "realm show proj", out, `realm   proj`, `sealab\.task +sealab\.olix0r\.net/task/v1 +sealab\.task`,
+	wantLines(t, "realm show proj", out, `realm   proj`, `/sealab\.task +sealab\.olix0r\.net/task/v1 +/sealab\.task`,
 		`REALM +ID +HOLDS +RUNNING +ENDED`,
-		`proj/a +[a-z0-9]{8} +sealab\.task +1 +1`, `proj/b +[a-z0-9]{8} +- +0 +1`,
+		`proj/a +[a-z0-9]{8} +/sealab\.task +1 +1`, `proj/b +[a-z0-9]{8} +- +0 +1`,
 		`TASK +LABEL +IMAGE +STATE +STATUS`)
 	wantAbsent(t, "realm show proj", out, "No task runs", "The realms below it", "every task, as a tree")
 	if !strings.HasSuffix(out, "\nTASK  LABEL  IMAGE  STATE  STATUS\n") {

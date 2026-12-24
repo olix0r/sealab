@@ -463,7 +463,7 @@ func decodeAs[T any](a answer) (T, error) {
 	if err := json.Unmarshal(a.body, &out); err != nil {
 		return out, fmt.Errorf("%s: %w", a.body, err)
 	}
-	return out, nil
+	return out, bareDecoded(&out)
 }
 
 func (d *driver) decodeRealm(a answer) (any, error) {
@@ -496,6 +496,7 @@ func (d *driver) decodeRoot(a answer) (any, error) {
 	for _, e := range o.Services {
 		var name string
 		json.Unmarshal(e["service"], &name)
+		name = strings.TrimPrefix(name, "/")
 		// The fixture serves each name that a realm holds.
 		if msg, ok := e["error"]; ok {
 			return nil, &unreadableError{"reports the service " + name + " unavailable", fmt.Sprintf("GET / reports the service %s unavailable: %s", name, msg)}

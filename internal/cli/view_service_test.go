@@ -87,7 +87,7 @@ func TestViewServiceMisuseAndNoTerminal(t *testing.T) {
 		{"view service --open left t", `--open takes right, below or tab, and "left" is none`},
 		{"view service", `needs NAME`},
 		{"view service a b", `takes one NAME, and "b" is a second`},
-		{"view service a/b", `NAME is a service name`},
+		{"view service a//b", `NAME is a path`},
 		{"view service --near block:00000000-0000-0000-0000-000000000001 a", `--near needs --open`},
 		{"view service --last 1 a", `--last needs --json`},
 		{"view service --json --last 0 a", `--last takes a whole number above 0`},

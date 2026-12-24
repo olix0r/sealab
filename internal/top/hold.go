@@ -62,6 +62,7 @@ type holdDaemon struct {
 	State string   `json:"state"`
 	Cron  string   `json:"cron"`
 	Serve []string `json:"serve"`
+	Local bool     `json:"local"`
 }
 
 // holdRow is a member of a section: its name, which the folded line lists,
@@ -148,7 +149,7 @@ func (r *realmShow) holds() []holdSection {
 		variables = append(variables, holdRow{name, []string{name}, ""})
 	}
 	for _, d := range r.Daemons {
-		daemons = append(daemons, holdRow{d.Name, dashes(d.Name, d.State, d.Cron, strings.Join(d.Serve, ", ")), ""})
+		daemons = append(daemons, holdRow{d.Name, dashes(d.Name, d.State, d.Cron, servedNames(d.Serve, d.Local)), ""})
 	}
 	return []holdSection{
 		newHoldSection(holdServices, services),

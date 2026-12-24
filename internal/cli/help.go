@@ -101,9 +101,11 @@ Usage:
 Options:
   -r, --realm NAME                  make the new realm below the realm PARENT
                                     that the caller gives here, as PARENT/NAME
-  --bind NAME[=SOURCE]              the new realm calls SOURCE under the name
-                                    NAME; --bind NAME is short for --bind
-                                    NAME=NAME
+  --bind PATH[=SOURCE]              the new realm holds SOURCE, and all below
+                                    it, at PATH; SOURCE is a path, or
+                                    ./REALM/.../NAME down to a served name or a
+                                    set; a local path reads no bind; --bind
+                                    PATH is short for --bind PATH=PATH
   --attr KEY=VALUE                  the new realm holds the attribute KEY with
                                     VALUE, as the realm above does, or the root
   --image WORD[=SOURCE]             each task of the realm runs SOURCE by the
@@ -215,10 +217,10 @@ time, the volumes that it owns, its working directory, images, networks,
 devices, volumes and environment, its attributes and the realms below it. It
 counts its own tasks, and lists each daemon and the tasks that have not ended.
 For a name that leads to no service of the host, SOURCE is "daemon NAME" or
-"task ID" for a served name, REALM/.../NAME for an inward name, a path that
-starts at the realm, /REALM/.../NAME from above, a path that starts at the root,
-or in a task at the task's own realm, and "nothing serves it now" for a name
-that no live daemon or task serves. Several realms print one after another.
+"task ID" for a served name, ./REALM/.../NAME for an inward name, a path from
+the realm, /REALM/.../NAME from above, a path that starts at the root, or in a
+task at the task's own realm, and "nothing serves it now" for a name that no
+live daemon or task serves. Several realms print one after another.
 
 Inside a realm, with neither NAME nor --realm: the caller's realm, with its
 name, the caller's task, its limits, its services and protocols, its images, its
@@ -247,20 +249,20 @@ The guide to work in a realm: sealab skill
 
 The realm is one that "sealab realm list" lists. Several realms take the change
 in order: one keeps it when a later one fails. --exact takes one NAME. Each
-option sets what it names; the rest stays. A change that adds names, images,
-networks, devices and attributes is taken at any time. So is one that leads a
-word to the same thing of the host. Any other is refused while a task runs, or
-a daemon is not stopped, in the realm or below it, or when a realm below loses
-what it holds. With no NAME, the command adds a name to the task's realm, or to
-the root on the host: SOURCE is REALM/.../NAME2, a path down to a realm that
-serves NAME2 or took it so. In a task it takes only --bind and --exact, and
---exact takes only such names away. With NAME, the path starts below NAME.
+option sets what it names. A change that adds names, images, networks, devices
+and attributes is taken at any time, but for a name above or below another one
+of the realm. So is one that leads a word to the same thing of the host. Any
+other is refused while a task runs or a daemon is not stopped, at or below the
+realm, or when a realm below loses what it holds. With no NAME, it adds a name
+to the task's realm, or to the root on the host: SOURCE is REALM/.../NAME2, a
+path down to a realm that serves NAME2. NAME2 may be a set. A local path reads
+no bind. In a task it takes only --bind and --exact, and --exact takes only
+such names away. With NAME, the path starts below NAME.
 
 On the host, it also gives the root words, each with a SOURCE of the host. A
 change of a word is refused while a task runs, or a daemon is not stopped, in a
-realm that holds it. With --exact, each name and word of the root that the
-command does not give goes, of every kind. So --exact with only --bind takes
-each word too, and is refused while a realm holds one.
+realm that holds it. --exact drops the rest of the root. So --exact with only
+--bind takes each word too, and is refused while a realm holds one.
 
 Examples:
   sealab realm bind team --cpus 12
@@ -283,9 +285,12 @@ Options:
                                     match exactly
   --exact                           the realm becomes what realm new with the
                                     same options makes, and what the options do
-                                    not name goes
-  --bind NAME[=SOURCE]              the realm calls SOURCE under the name NAME;
-                                    --bind NAME is short for --bind NAME=NAME
+                                    not name goes; without it, the rest stays
+  --bind PATH[=SOURCE]              the realm holds SOURCE, and all below it,
+                                    at PATH; --bind PATH is short for --bind
+                                    PATH=PATH. A bind above or below another
+                                    bind of the realm changes where a path
+                                    leads, and waits as another change does
   --attr KEY=VALUE                  the realm holds the attribute KEY with
                                     VALUE, which the realm above holds too
   --image WORD[=SOURCE]             each task of the realm runs SOURCE by the
@@ -320,6 +325,32 @@ Options:
                                     cores (4, 0.5)
   --json                            print the result as JSON
   -h, --help                        print this help
+
+The guide to work in a realm: sealab skill
+`
+
+	realmExplainHelp = `Say where a path leads, bind by bind.
+
+PATH is a path of the caller's realm, or with --realm of a realm that the caller
+made: a given path such as /model/anthropic, or a local path such as
+./guard/budget. On the host, with no --realm, it is a path of the root.
+
+The command prints a step for each bind, from the realm up, and then the end:
+server, set, not_found, unavailable or above. It goes as far as the caller's own
+names go. "above" says that a bind leads above the caller, and the command names
+no realm there.
+
+Examples:
+  sealab realm explain /inbox
+  sealab realm explain /model/anthropic --realm team
+
+Usage:
+  sealab realm explain [options] PATH
+
+Options:
+  -r, --realm NAME  the realm whose path it is
+  --json            print the result as JSON
+  -h, --help        print this help
 
 The guide to work in a realm: sealab skill
 `
@@ -389,11 +420,15 @@ Options:
                     which is on the host's disk and under no limit
   --env KEY=VALUE   an environment variable of the task; not for a secret
   --workdir PATH    the directory where the task starts, in place of its realm's
-  --serve NAME      serve NAME while the task runs: NAME is then a name of the
-                    realm, and its calls reach the socket that the task binds at
+  --serve NAME      serve NAME while the task runs: without --local, NAME is
+                    then a name of the realm. Its calls reach the socket that
+                    the task binds at
                     /run/sealab/serve/NAME.sock with mode 0666; may be given
                     more than once. Only the maker of the realm may use it, with
                     --realm.
+  --local           keep the names of --serve local: one serves ./NAME, and
+                    the realm gets no bind of it; a name that the realm still
+                    holds with nothing that serves it reaches the task
   --json            with --detach, print {"id":"..."}; not without it
   -h, --help        print this help
 
@@ -433,15 +468,20 @@ Usage:
 Options:
   -r, --realm NAME  the realm of the daemon; required
   --cron EXPR       start a task at each minute that EXPR matches, in UTC
-  --serve NAME      serve NAME, a name of the realm that it may lend below; may
-                    be given more than once; not with --cron. Each task binds
+  --serve NAME      serve NAME: the realm binds /NAME to ./NAME, and may lend
+                    it below; may be given more than once; not with --cron.
+                    Each task binds
                     /run/sealab/serve/NAME.sock, with mode 0666, and answers
                     HTTP on it: GET /NAME gives its description, and each call
                     carries in Sealab-Realm the path of its caller, by ids, from
                     the lowest realm that holds the caller and the daemon.
                     A NAME is a service name that does not start with sealab;
-                    the realm's maker did not bind it, and no other daemon or
-                    task of the realm serves it.
+                    no other daemon or task of the realm serves it, and without
+                    --local the realm's maker did not bind it.
+  --local           keep the names of --serve local: the realm gets no bind of
+                    them, so a task of the realm calls one only after a bind
+                    of ./NAME; a name that the realm still holds with nothing
+                    that serves it reaches the daemon
   --network WORD    the network of each task, a word of the realm's networks
   --device WORD     a device of each task, a word of the realm's devices; may be
                     given more than once
@@ -761,7 +801,8 @@ its full description. If the endpoint has schemas, it prints its input and
 output, then any examples. Each section shows member entries, "none", or the
 schema as indented JSON. A member entry gives the name, the type, "required"
 when the schema requires it, and the first sentence of the description when
-present. An endpoint without schemas shows a command that sends a file. With
+present. An endpoint without schemas shows a command that sends a file. For a
+path that is a set, it lists what is directly below the path. With
 --json, the command prints the description whole. On the host, --realm NAME
 selects a realm that "sealab realm list" lists. In a task, --realm refuses a
 name that a server serves: describe it in a task of the realm.

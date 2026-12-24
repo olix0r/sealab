@@ -76,6 +76,14 @@ var host = world{
 	"r/s": {binds: "/task"},
 }
 
+// A daemon of o and a realm directly below o have one name.
+var twin = world{
+	"":    {binds: "/b=./o/r"},
+	"o":   {daemons: "r"},
+	"o/r": {daemons: "q"},
+	"k":   {binds: "/b, /q=/b/q"},
+}
+
 // The server /m/d is inside the set /m, and r binds a path below it.
 var inSet = world{
 	"":  {binds: "/m=./o, /other=./o/e"},
@@ -166,6 +174,11 @@ var cases = []struct {
 	{"point 3: a realm sees its local names with no bind", own, "bot", "./kid/d", "./bot/kid/d"},
 	{"point 3: a local name that is not there", own, "bot", "./kid/none", "not_found"},
 	{"point 3: a local name of a realm alone", own, "bot", "./kid", "not_found"},
+
+	{"point 3: ./KID/REST is ./REST of the realm KID, beside a daemon of that name", twin, "", "./o/r/q", "./o/r/q"},
+	{"point 3: ./NAME is the daemon, beside a realm of that name", twin, "", "./o/r", "./o/r"},
+	{"point 6: the daemon that the right side ends at takes what a bind below adds", twin, "k", "/b/q", "./o/r q"},
+	{"point 6: and takes it under a bind that names it", twin, "k", "/q", "./o/r q"},
 }
 
 func TestResolve(t *testing.T) {

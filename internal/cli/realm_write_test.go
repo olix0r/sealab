@@ -168,7 +168,7 @@ func TestApplyMakesTheExampleAndASecondApplyWritesNothing(t *testing.T) {
 	h, id := emptyBlog(t)
 	h.must(t, "volume", "new", "code", "--realm", "blog")
 	w := front(t, h, id, "")
-	w.wantApply(t, "the first apply", blogText, 0, "volume index: made\nrealm search: made\ndaemon search/server: made\ninward find: made\n")
+	w.wantApply(t, "the first apply", blogText, 0, "volume index: made\nrealm search: made\ndaemon search/server: made\ninward /find: made\n")
 	if code, out, errb := applyAt(w.socket, blogText, "--check", "-"); code != 0 || out != "" || errb != "" {
 		t.Errorf("--check after the apply: exit %d, stdout %q, stderr %q", code, out, errb)
 	}
@@ -202,7 +202,7 @@ func TestApplyMakesTwoRealmsThatServeNamesToEachOther(t *testing.T) {
     "b": {"bind": ["x"], "images": {"base": "base"}, "daemons": {"d": {"image": "base", "serve": ["y"]}}}
   }
 }`
-	w.wantApply(t, "the first apply", text, 0, "realm a: made\nrealm b: made\ndaemon a/d: made\ndaemon b/d: made\ninward x: made\ninward y: made\nbind a y: made\nbind b x: made\n")
+	w.wantApply(t, "the first apply", text, 0, "realm a: made\nrealm b: made\ndaemon a/d: made\ndaemon b/d: made\ninward /x: made\ninward /y: made\nbind a /y: made\nbind b /x: made\n")
 	w.again(t, text)
 }
 
@@ -257,8 +257,8 @@ func TestApplyMakesAStatedRealmExactAndKeepsItsInwardNames(t *testing.T) {
 	if got := w.writes(); len(got) != 1 || !strings.Contains(got[0], `"exact":true`) {
 		t.Errorf("a loss wrote: %v", got)
 	}
-	if got := sourcesOf(t, h, "blog/search")["api"]; got != "store/api" {
-		t.Errorf("the inward name api of search leads to %q, want store/api", got)
+	if got := sourcesOf(t, h, "blog/search")["/api"]; got != "./store/api" {
+		t.Errorf("the inward name api of search leads to %q, want ./store/api", got)
 	}
 	w.again(t, text(less), stopped)
 }
@@ -272,19 +272,19 @@ func TestApplyGivesAnInwardNameItsNewTargetAndKeepsTheRest(t *testing.T) {
 	w := front(t, h, id, "")
 	const realms = `"realms":{"a":{"images":{"base":"base"},"daemons":{"d":{"image":"base","serve":["x","z"]}}},"b":{"images":{"base":"base"},"daemons":{"d":{"image":"base","serve":["x"]}}},"c":{"bind":["posts.read"]}}`
 	w.wantApply(t, "the first apply", `{`+protocolOf+`,"bind":{"x":"a/x","other":"a/z"},`+realms+`}`, 0,
-		"realm a: made\nrealm b: made\nrealm c: made\ndaemon a/d: made\ndaemon b/d: made\ninward other: made\ninward x: made\n")
+		"realm a: made\nrealm b: made\nrealm c: made\ndaemon a/d: made\ndaemon b/d: made\ninward /other: made\ninward /x: made\n")
 	w.writes()
 	const moved = `{` + protocolOf + `,"bind":{"x":"b/x"},` + realms + `}`
-	w.wantApply(t, "another target", moved, 3, "inward x: changed\ninward other: not stated: text -, realm \"a/z\"\n")
+	w.wantApply(t, "another target", moved, 3, "inward /x: changed\ninward /other: not stated: text -, realm \"./a/z\"\n")
 	calls := w.all()
 	i := slices.IndexFunc(calls, func(c string) bool { return strings.HasPrefix(c, "/sealab.realm/Bind ") })
-	if i < 1 || calls[i] != `/sealab.realm/Bind {"bind":{"other":"a/z","x":"b/x"},"exact":true}` || calls[i-1] != "/sealab.realm/Show {}" {
+	if i < 1 || calls[i] != `/sealab.realm/Bind {"bind":{"/other":"./a/z","/x":"./b/x"},"exact":true}` || calls[i-1] != "/sealab.realm/Show {}" {
 		t.Errorf("the calls: %q", calls)
 	}
 	w.writes()
 
 	// A stated realm too.
-	w.wantApply(t, "a loss", strings.Replace(moved, `"bind":["posts.read"]`, "", 1), 3, "realm c: changed\ninward other: not stated: text -, realm \"a/z\"\n")
+	w.wantApply(t, "a loss", strings.Replace(moved, `"bind":["posts.read"]`, "", 1), 3, "realm c: changed\ninward /other: not stated: text -, realm \"./a/z\"\n")
 }
 
 // A change that work blocks names that work, adds no daemon to that realm, and
@@ -340,7 +340,7 @@ func TestApplyGoesOnAfterARefusal(t *testing.T) {
 	const text = `{` + protocolOf + `,"realms":{
   "small":{"bind":["find"],"images":{"base":"base"},"processes_max":1,"daemons":{"d":{"image":"base"}}},
   "wide":{"images":{"base":"base"},"daemons":{"d":{"image":"base","serve":["find"]}}}},"bind":{"find":"wide/find"}}`
-	errb := w.wantApply(t, "a refused New", text, 3, "realm wide: made\ndaemon wide/d: made\ninward find: made\nrealm small: missing\n",
+	errb := w.wantApply(t, "a refused New", text, 3, "realm wide: made\ndaemon wide/d: made\ninward /find: made\nrealm small: missing\n",
 		"sealab: realm small: invalid_argument: ",
 		"sealab: realm small: apply makes no daemon there, because the realm was not made\n")
 	if strings.Count(errb, "\n") != 2 {
@@ -374,7 +374,7 @@ func TestApplyRemovesNothingThatTheTextDoesNotState(t *testing.T) {
 	}
 	w.writes()
 	w.wantApply(t, "unstated objects", blogText, 3, `volume spare: not stated
-inward seek: not stated: text -, realm "search/find"
+inward /seek: not stated: text -, realm "./search/find"
 realm extra: not stated
 daemon search/more: not stated
 `)
@@ -385,7 +385,7 @@ daemon search/more: not stated
 	lends := strings.Replace(blogText, `"search": {`, `"m": {"volumes": ["spare:spare"]}, "search": {`, 1)
 	w.wantApply(t, "a volume that the text does not list", lends, 3, `realm m: made
 volume spare: not stated
-inward seek: not stated: text -, realm "search/find"
+inward /seek: not stated: text -, realm "./search/find"
 realm extra: not stated
 daemon search/more: not stated
 `)
@@ -406,7 +406,7 @@ func TestApplyChangesNothingWhenASourceIsMissing(t *testing.T) {
 	code, out, errb := w.apply(text)
 	wantRefusal(t, "a missing source", code, out, errb, 1, `not_found: apply changed nothing, because the realm lacks what the text needs: `+
 		`volumes[0]: sealab.volume, to make the volume code; `+
-		`realms.search.bind["posts.read"]: the name posts.read; `+
+		`realms.search.bind["/posts.read"]: the name /posts.read; `+
 		`realms.search.images.base: the image nope; `+
 		`realms.search.networks.n: the network inet; `+
 		`realms.search.devices.g: the device gpu; `+
@@ -428,15 +428,15 @@ func TestApplyOfANameTwoLevelsDown(t *testing.T) {
   "search":{"bind":["sealab.realm","sealab.task"],"images":{"base":"base"}}}}`
 	w.wantApply(t, "the first apply", upper, 3, `realm front: made
 realm search: made
-inward api: missing: text "search/store/api", realm -
-bind front api: missing: text "api", realm -
-`, "sealab: inward api: not_found: ")
+inward /api: missing: text "./search/store/api", realm -
+bind front /api: missing: text "/api", realm -
+`, "sealab: inward /api: not_found: ")
 
 	lower := front(t, h, strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "blog/search", "base")), "")
 	lower.wantApply(t, "the lower text", `{`+protocolOf+`,"realms":{"store":{"images":{"base":"base"},"daemons":{"db":{"image":"base","serve":["api"]}}}}}`, 0,
 		"realm store: made\ndaemon store/db: made\n")
 
-	w.wantApply(t, "the upper text again", upper, 0, "inward api: made\nbind front api: made\n")
+	w.wantApply(t, "the upper text again", upper, 0, "inward /api: made\nbind front /api: made\n")
 	w.again(t, upper)
 }
 
@@ -599,11 +599,11 @@ func TestApplyTakesAnExactBindOfAStatedRealmFromTheReadBeforeIt(t *testing.T) {
 		}
 	})
 	w.wantApply(t, "a source by hand", `{`+protocolOf+`,"bind":{"later":"c/nothing"},"realms":{"c":{"bind":{"find":"later"},"images":{"base":"base"}}}}`, 3, `realm c: changed
-inward later: missing: text "c/nothing", realm -
-bind c find: differs: text "later", realm "posts.other"
-`, "sealab: inward later: not_found: ")
-	if got := sourcesOf(t, h, "blog/c")["api"]; got != "store/api" {
-		t.Errorf("the inward name api of c leads to %q, want store/api", got)
+inward /later: missing: text "./c/nothing", realm -
+bind c /find: differs: text "/later", realm "/posts.other"
+`, "sealab: inward /later: not_found: ")
+	if got := sourcesOf(t, h, "blog/c")["/api"]; got != "./store/api" {
+		t.Errorf("the inward name api of c leads to %q, want ./store/api", got)
 	}
 
 	w.before = nil
@@ -631,7 +631,7 @@ func TestApplyTakesAnInwardNameFromTheReadBeforeItsBind(t *testing.T) {
 		hand      []string
 		writes    []string
 	}{
-		{"a name that went", "inward x: made\n", []string{"realm", "bind", "--exact"}, []string{`/sealab.realm/Bind {"bind":{"x":"a/z"}}`}},
+		{"a name that went", "inward /x: made\n", []string{"realm", "bind", "--exact"}, []string{`/sealab.realm/Bind {"bind":{"/x":"./a/z"}}`}},
 		{"a name with the new path", "", []string{"realm", "bind", "--exact", "--bind", "x=a/z"}, nil},
 	} {
 		h, id := emptyBlog(t)
@@ -676,7 +676,7 @@ func TestApplyUndoesAChangeThatLandsBetweenItsReadAndItsExactBind(t *testing.T) 
 		}
 	}
 	less := strings.Replace(realms, `,"runs":"runs"`, "", 1)
-	w.wantApply(t, "an apply with a change by hand", `{`+protocolOf+`,"bind":{"x":"a/z"},`+less+`}`, 0, "realm c: changed\ninward x: changed\n")
+	w.wantApply(t, "an apply with a change by hand", `{`+protocolOf+`,"bind":{"x":"a/z"},`+less+`}`, 0, "realm c: changed\ninward /x: changed\n")
 }
 
 // A name that a stated realm has, and that the text binds to an inward name
@@ -687,9 +687,9 @@ func TestApplyKeepsANameThatWaitsForItsNewSource(t *testing.T) {
 	w := front(t, h, id, "")
 	w.wantApply(t, "the first apply", `{`+protocolOf+`,"realms":{"c":{"bind":{"find":"posts.read"},"env":{"GONE":"1"}}}}`, 0, "realm c: made\n")
 	w.wantApply(t, "a source that leads nowhere", `{`+protocolOf+`,"bind":{"api":"c/nothing"},"realms":{"c":{"bind":{"find":"api"}}}}`, 3, `realm c: changed
-inward api: missing: text "c/nothing", realm -
-bind c find: differs: text "api", realm "posts.read"
-`, "sealab: inward api: not_found: ")
+inward /api: missing: text "./c/nothing", realm -
+bind c /find: differs: text "/api", realm "/posts.read"
+`, "sealab: inward /api: not_found: ")
 }
 
 // takes is a text where the realm c takes the name api, which a daemon of s
@@ -710,8 +710,8 @@ func TestApplyMakesNoDaemonThatWouldBlockALaterBind(t *testing.T) {
 	w := front(t, h, id, "")
 	w.wantApply(t, "the first apply", took, 0, "realm c: made\n")
 	text := takes(`,"daemons":{"n":{"image":"base"}}`)
-	w.wantApply(t, "the new source", text, 3, "realm s: made\ndaemon s/d: made\ninward api: made\nbind c find: changed\ndaemon c/n: missing\n",
-		"sealab: realm c: apply makes no new daemon there, because it would block the change of the name find to the source api\n")
+	w.wantApply(t, "the new source", text, 3, "realm s: made\ndaemon s/d: made\ninward /api: made\nbind c /find: changed\ndaemon c/n: missing\n",
+		"sealab: realm c: apply makes no new daemon there, because it would block the change of the name /find to the source /api\n")
 	w.wantApply(t, "the apply after it", text, 0, "daemon c/n: made\n")
 	w.again(t, text)
 }
@@ -725,7 +725,7 @@ func TestApplyNamesTheDaemonThatBlocksTheLastBind(t *testing.T) {
 	w.wantApply(t, "the first apply", strings.Replace(took, `"base"}}`, `"base"},"daemons":{"n":{"image":"base"}}}`, 1), 0, "realm c: made\ndaemon c/n: made\n")
 	h.eventually(t, `state +running`, "daemon", "show", "n", "--realm", "blog/c")
 	w.wantApply(t, "the new source", takes(`,"daemons":{"n":{"image":"base"}}`), 3,
-		"realm s: made\ndaemon s/d: made\ninward api: made\nbind c find: differs: text \"api\", realm \"posts.read\"\n",
+		"realm s: made\ndaemon s/d: made\ninward /api: made\nbind c /find: differs: text \"/api\", realm \"/posts.read\"\n",
 		"sealab: realm c: invalid_argument: the daemon n runs in the realm c",
 		"sealab: realm c: the daemon n is not stopped\n")
 }

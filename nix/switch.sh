@@ -361,13 +361,15 @@ sealab_wait() {
 # sealab_bind PATH NAME[=SOURCE]...: the realm PATH takes each service that
 # it lacks from its maker, in one call, because one name can need another.
 sealab_bind() {
-  local path=$1 json held entry status=0 flags=()
+  local path=$1 json held entry name status=0 flags=()
   shift
   json=$(sealab_read realm show "$path") || return 1
-  held=$("$sealabJq" -r '.services[]?.name' <<<"$json") || return 1
+  # Show gives each name as a path, and a description may state either form.
+  held=$("$sealabJq" -r '.services[]?.name | ltrimstr("/")' <<<"$json") || return 1
   for entry in "$@"; do
+    name=${entry%%=*}
     case $'\n'"$held"$'\n' in
-      *$'\n'"${entry%%=*}"$'\n'*) ;;
+      *$'\n'"${name#/}"$'\n'*) ;;
       *) flags+=("--bind=$entry") ;;
     esac
   done
@@ -402,10 +404,10 @@ sealab_service() {
   local name=$1 target=$2 realm=() json held status=0
   if [ -n "${3:-}" ]; then realm=("$3"); fi
   json=$(sealab_read realm show "${realm[@]}") || return 1
-  held=$("$sealabJq" -r --arg n "$name" '.services[]? | select(.name == $n) | .source // "-"' <<<"$json") || return 1
+  held=$("$sealabJq" -r --arg n "${name#/}" '.services[]? | select((.name | ltrimstr("/")) == $n) | .source // "-" | ltrimstr("./")' <<<"$json") || return 1
   if [ -z "$held" ]; then
     sealab_try "$sealab" realm bind "--bind=$name=$target" "${realm[@]}" || status=$?
-  elif [ "$held" != "$target" ]; then
+  elif [ "$held" != "${target#./}" ]; then
     echo "sealab: ${3:-the root} holds the service $name from $held, and the description states $target; it stays" >&2
   fi
   sealab_wait "$status" "${3:-}|service $name"

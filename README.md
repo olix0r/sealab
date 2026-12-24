@@ -19,8 +19,8 @@ realm   reef
 id      rn2ceetx
 limits  memory 2G, processes 512, cpus 2
 
-SERVICE    PROTOCOL                   SOURCE
-anthropic  anthropic.com/messages/v1  anthropic
+SERVICE     PROTOCOL                   SOURCE
+/anthropic  anthropic.com/messages/v1  /anthropic
 
 IMAGE   SOURCE
 agent  localhost/sealab-agent:dev

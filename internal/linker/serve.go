@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/paths"
 	sealabservice "tangled.org/olix0r.net/sealab/service"
 )
 
@@ -97,55 +98,63 @@ type serverCall struct {
 }
 
 // serverCall resolves token now, by names alone, and returns the handler of
-// the call, or nil when nothing serves the name: the realm is gone, the name
-// is no served name and no inward name, the realm below or the daemon or task
-// of it that serves the name is absent, or the target of an inward name is empty.
-// See daemonLocked.
+// the call, or nil when nothing serves the path: the realm is gone, no part of
+// the path is a served name, or the realm below or its live daemon or task that
+// serves the name is absent. See leadLocked.
 func (l *Linker) serverCall(token string, from *child) http.Handler {
-	id, name, ok := strings.Cut(strings.TrimPrefix(token, "@"), ":")
-	if !ok {
+	call, _ := l.leadToken(token, from)
+	if call == nil {
 		return nil
+	}
+	return call
+}
+
+// leadToken is serverCall with where the path of the token leads.
+func (l *Linker) leadToken(token string, from *child) (*serverCall, lead) {
+	id, parts, spelled, named, ok := splitToken(token)
+	if !ok {
+		return nil, lead{kind: paths.Unavailable}
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	// The root is no child: x is nil for it.
 	x := l.realms[id]
 	if id != RootRealm && (x == nil || !x.isRealm() || x.closing) {
-		return nil
+		return nil, lead{kind: paths.Unavailable}
 	}
 	// The bound counts the realm directly below the holder on the caller's
 	// path, and the holder itself for a task of the holder: all the realms
 	// below one realm share one count.
 	caller := countedCaller(x, from)
-	x, name, daemon := l.daemonLocked(x, name)
-	if daemon == nil {
-		return nil
+	at := l.leadLocked(x, parts, spelled, named, false)
+	if at.kind != paths.Server {
+		return nil, at
 	}
-	return &serverCall{l: l, token: token, caller: caller, key: serveKey{x.id, name}, task: l.servingTaskLocked(daemon), realm: x.path, facts: x.held.load().attrs[FactsAttr] == enabled}
+	return &serverCall{l: l, token: token, caller: caller, key: serveKey{at.realm.id, at.served}, task: l.servingTaskLocked(at.daemon), realm: at.realm.path, facts: at.realm.held.load().attrs[FactsAttr] == enabled}, at
 }
 
-// servedToken returns the token of the server that the name of the realm leads
-// to, for ref of the form REALM:NAME, where REALM is a realm's id and NAME a
-// name that the realm holds. It reports false when the realm does not hold the
-// name, or the name leads to a service of the host.
-func (t *realmTable) servedToken(ref string) (string, bool) {
-	id, name, ok := strings.Cut(ref, ":")
-	if !ok || !validService(name) {
-		return "", false
+// view returns the realm of ref, of the form ID:PATH, as the host reads it, and
+// the parts of PATH. Its names are those of the realm with the id ID, and it
+// reads them as the host: a server learns of the host's socket, and the calls
+// and the descriptions count under the host's bounds. It reports false when no
+// realm has the id, or PATH is no path.
+func (m *Realm) view(ref string) (*Realm, []string, bool) {
+	t, linked := m.t.(*realmTable)
+	id, path, ok := strings.Cut(ref, ":")
+	if !linked || !ok {
+		return nil, nil, false
 	}
-	l := t.l
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	x := l.realms[id]
+	parts, ok := splitPath("/" + path)
+	if !ok {
+		return nil, nil, false
+	}
+	t.l.mu.Lock()
+	defer t.l.mu.Unlock()
+	x := t.l.realms[id]
 	if x == nil || !x.isRealm() || x.closing {
-		return "", false
+		return nil, nil, false
 	}
-	names, _, _, servers := l.leadsTo(x, nil)
-	i := slices.Index(names, name)
-	if i < 0 || servers[i] == "" {
-		return "", false
-	}
-	return servers[i], true
+	return &Realm{name: m.name, path: m.path, t: m.t, held: x.held, log: m.log, describeTimeout: m.describeTimeout, describing: m.describing, clock: m.clock}, parts, true
 }
 
 // walkLocked goes down from the realm x, or from the root for a nil x, one
@@ -246,7 +255,7 @@ func (l *Linker) servingTaskLocked(d *child) string {
 	}).id
 }
 
-// servingTask returns the name that the token leads to at the end of its chain,
+// servingTask returns the name that the token leads to,
 // and the task that a call of it dials now, or "" when nothing serves it or
 // its daemon has no live task.
 func (l *Linker) servingTask(token string) (task string, key serveKey) {

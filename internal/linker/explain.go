@@ -1,0 +1,165 @@
+package linker
+
+import (
+	"errors"
+	"strings"
+
+	"tangled.org/olix0r.net/sealab/internal/paths"
+	"tangled.org/olix0r.net/sealab/service"
+)
+
+// This file answers Explain: the steps from a path of a realm to its server.
+
+// The ends of an explanation.
+const (
+	endServer      = "server"
+	endSet         = "set"
+	endNotFound    = "not_found"
+	endUnavailable = "unavailable"
+	// endAbove says that a bind leads above the caller, which sees no more.
+	endAbove = "above"
+)
+
+type explainInput struct {
+	Path  string `json:"path" jsonschema:"The path to explain: a given path of the realm, such as /model/anthropic, or a local path from it, such as ./guard/budget."`
+	Realm string `json:"realm,omitempty" jsonschema:"The realm whose path it is: a realm that the caller made, as the caller writes its name, or its id. When absent, the caller's own realm, or for the host the root."`
+}
+
+type explainStep struct {
+	Realm string `json:"realm,omitempty" jsonschema:"The realm that holds the bind, as the caller writes it. Absent for the caller's own realm, or for the host the root."`
+	From  string `json:"from" jsonschema:"The left side of the bind."`
+	To    string `json:"to,omitempty" jsonschema:"The right side of the bind: a path of the realm above, or a local path of the realm. Absent for a bind that leads above the caller."`
+	Path  string `json:"path,omitempty" jsonschema:"The path after the step, in the realm that lends. Absent as to is."`
+}
+
+type explainOutput struct {
+	Steps  []explainStep `json:"steps" jsonschema:"Each bind that the path takes, from the realm of the path up. A local path takes none."`
+	End    string        `json:"end" jsonschema:"What the path leads to: server, set, not_found, unavailable, or above for a bind that leads above the caller."`
+	Realm  string        `json:"realm,omitempty" jsonschema:"The realm of the server, as the caller writes it. Absent for the caller's own realm, for a service of the host, and when end is not server."`
+	Daemon string        `json:"daemon,omitempty" jsonschema:"The daemon that serves, when the server is a daemon."`
+	Task   string        `json:"task,omitempty" jsonschema:"The id of the task that serves, when the server is a task."`
+	Name   string        `json:"name,omitempty" jsonschema:"The name that the server serves, or for a service of the host its name."`
+	Rest   string        `json:"rest,omitempty" jsonschema:"What follows the name in the path, which goes to the server."`
+	Reason string        `json:"reason,omitempty" jsonschema:"Why the path reaches no server, or why a call of it answers unavailable now."`
+}
+
+// explain answers Explain for caller. It names no realm above the base of the
+// caller.
+func (l *Linker) explain(caller *child, in explainInput) (explainOutput, error) {
+	p, err := paths.Parse(in.Path)
+	if err != nil {
+		return explainOutput{}, service.Errorf(service.InvalidArgument, "%v", err)
+	}
+	b, _ := base(caller)
+	x := b
+	if in.Realm != "" {
+		if x, err = l.realmNamed(caller, in.Realm); err != nil {
+			return explainOutput{}, err
+		}
+	}
+	out := explainOutput{Steps: []explainStep{}}
+	parts := p.Parts()
+	var h *heldSet
+	var r route
+	// served says that the root has the service that the path leaves the binds
+	// for. holdsName takes l.mu, so it is asked before the lock.
+	served := false
+	if !p.Local() {
+		h = l.heldSetOf(x)
+		r = h.tree().route(strings.Join(parts, "/"))
+		served = r.answer.Kind == paths.Outside && l.root.holdsName(r.answer.Rest[0])
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if p.Local() {
+		l.explainLead(&out, b, l.leadLocked(x, parts, len(parts), len(parts), false), in.Path)
+		l.explainMet(&out, x, parts)
+		return out, nil
+	}
+	id, hid, above, hidden := l.hiddenLocked(r)
+	at := x
+	for _, s := range r.steps {
+		for at != nil && at.path.Depth() > len(s.Realm) {
+			at = at.parent
+		}
+		step := explainStep{From: s.Bind.Left.String()}
+		if at != b {
+			step.Realm = at.nameFrom(b)
+		}
+		// A maker's bind of the caller's own realm leads above it.
+		if b != nil && at == b && !s.Bind.Own {
+			out.Steps = append(out.Steps, step)
+			out.End = endAbove
+			return out, nil
+		}
+		step.To, step.Path = s.Bind.Right.String(), s.Path.String()
+		out.Steps = append(out.Steps, step)
+		// Each realm gives one step, and a realm below can hold the same left
+		// side: the realm tells the step.
+		if hidden && r.sets[len(s.Realm)].id == id {
+			out.End, out.Reason = endUnavailable, "the bind of /"+hid+" is below /"+above+", which leads to a server and is no set"
+			return out, nil
+		}
+	}
+	if s, ok := r.local(); ok {
+		l.explainLead(&out, b, l.leadStepLocked(r, s), s.Path.String())
+		// A realm that is gone has no bind to meet.
+		id := r.sets[len(s.Realm)].id
+		if from := l.realms[id]; from != nil || id == RootRealm {
+			l.explainMet(&out, from, s.Path.Parts())
+		}
+		return out, nil
+	}
+	outside := r.answer.Kind == paths.Outside
+	switch {
+	case served:
+		out.End, out.Name, out.Rest = endServer, r.answer.Rest[0], strings.Join(r.answer.Rest[1:], "/")
+	case l.listLocked(h, parts).set:
+		out.End = endSet
+	case r.answer.Kind == paths.Unavailable || outside && len(r.steps) > 0:
+		out.End, out.Reason = endUnavailable, "a bind leads to nothing"
+	default:
+		out.End, out.Reason = endNotFound, "no bind holds "+in.Path
+	}
+	return out, nil
+}
+
+// explainLead sets the end of out from at, where the local path to leads. The
+// path goes down from a realm at or below the base b. The caller holds l.mu.
+func (l *Linker) explainLead(out *explainOutput, b *child, at lead, to string) {
+	switch {
+	case at.kind == paths.Server:
+		out.End, out.Name, out.Rest = endServer, at.served, strings.Join(at.rest, "/")
+		if at.realm != b {
+			out.Realm = at.realm.nameFrom(b)
+		}
+		if at.daemon.isTask() {
+			out.Task = at.daemon.id
+		} else {
+			out.Daemon = at.daemon.part
+		}
+		if l.servingTaskLocked(at.daemon) == "" {
+			out.Reason = "the daemon has no task that runs"
+		}
+	case at.stopped:
+		out.End, out.Reason = endUnavailable, "the daemon at "+to+" is stopped"
+	case at.set:
+		out.End = endSet
+	case at.kind == paths.Unavailable:
+		out.End, out.Reason = endUnavailable, "there is no daemon or realm at "+to
+	default:
+		out.End, out.Reason = endNotFound, "there is no daemon or realm at "+to
+	}
+}
+
+// explainMet gives, for a local path of parts from x that leads to nothing, the
+// bind that the path meets as the reason. The caller holds l.mu.
+func (l *Linker) explainMet(out *explainOutput, x *child, parts []string) {
+	if out.End != endUnavailable && out.End != endNotFound {
+		return
+	}
+	var met *service.Error
+	if errors.As(l.meetsBindLocked(x, parts), &met) {
+		out.Reason = met.Message
+	}
+}

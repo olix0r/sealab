@@ -266,31 +266,6 @@ func TestACallOfAServerThatNothingServesAnswersUnavailable(t *testing.T) {
 	}
 }
 
-// An inward name leads to an inward name of the realm directly below, and the
-// call goes on down to the daemon.
-func TestAnInwardNameLeadsOnThroughAnInwardNameBelow(t *testing.T) {
-	f := newServeFixture(t)
-	c := newNamed(t, rootCaller(f.l), `{"name":"a/b/c"}`)
-	d := callOK(t, rootCaller(f.l), taskSvc+"/NewDaemon", `{"name":"srv","realm":"a/b/c","image":"img","args":["run"]}`)["id"].(string)
-	f.restart(t, map[string]map[string]any{
-		d:   {"serve": []string{"inbox"}},
-		f.a: {"own": map[string]string{"bot": "b/again"}},
-		f.b: {"own": map[string]string{"again": "c/inbox"}},
-		c:   {},
-	})
-	s := f.bind(t, d, "inbox", answersOK)
-	inA := spawnIn(t, rootCaller(f.l), `{"realm":"a","image":"img"}`)
-	// a holds bot, which leads to the name again of a/b, and again leads on
-	// to a live server in a/b/c.
-	a := mustCall(t, socketCaller(socketOf(f.dir, inA)), "POST", "/bot/Call", `{}`)
-	if a.status != http.StatusOK {
-		t.Errorf("the call answers %d %s", a.status, a.body)
-	}
-	if got := s.calls(); len(got) != 1 || got[0].path != "/inbox/Call" {
-		t.Errorf("the server got %v, want one call of /inbox/Call", got)
-	}
-}
-
 // A call counts from before the dial until the call ends: two tasks of one
 // realm share the bound, and the call above the bound answers unavailable with no
 // dial. The count of another realm is apart.
@@ -443,7 +418,7 @@ func TestGETRootDescribesAServerAsAClaim(t *testing.T) {
 		}
 		var entry map[string]any
 		for _, e := range out.Services {
-			if e["service"] == "inbox" {
+			if e["service"] == "/inbox" {
 				entry = e
 			}
 		}
@@ -719,7 +694,7 @@ func TestTheHostReadsTheDescriptionOfAServedName(t *testing.T) {
 		if err := json.Unmarshal(a.body, &entry); err != nil || a.status != http.StatusOK {
 			t.Fatalf("GET of %s of %s answers %d %s", c.name, c.realm, a.status, a.body)
 		}
-		if entry["server"] != true || entry["protocol"] != "x.example/inbox/v1" || entry["service"] != c.name {
+		if entry["server"] != true || entry["protocol"] != "x.example/inbox/v1" || entry["service"] != "/"+c.name {
 			t.Errorf("GET of %s of %s gives %s", c.name, c.realm, a.body)
 		}
 		leaks(t, "the description of "+c.name, string(a.body))
@@ -811,6 +786,7 @@ func TestAShowOfATaskGivesTheProtocolOfAServedName(t *testing.T) {
 		}
 		var out map[string]any
 		json.Unmarshal(a.body, &out)
+		bareShow(t, out)
 		e := nameEntryOf(t, out, c.name)
 		if e["protocol"] != "x.example/inbox/v1" {
 			t.Errorf("a task's Show %s gives %v for %s, want the protocol of the server", c.show, e, c.name)

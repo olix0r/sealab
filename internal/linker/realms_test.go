@@ -46,6 +46,7 @@ func TestNewMakesARealmWithNoTaskAndNoSocket(t *testing.T) {
 	}
 	var rec map[string]any
 	json.Unmarshal(data, &rec)
+	bareRecord(t, rec)
 	wantRec := map[string]any{
 		"id": id, "parent": RootRealm, "name": "team-work", "no_run": true,
 		"services":   map[string]any{"anthropic": serviceA, TaskService: TaskService},
@@ -364,7 +365,7 @@ func TestEveryExampleOfTheSystemsServicesIsACallThatWorks(t *testing.T) {
 	root := rootCaller(l)
 	examples := map[string][]servicetest.Example{}
 	for _, svc := range []string{RealmService, TaskService} {
-		for _, e := range servicetest.Check(t, l.Root(), svc).Endpoints {
+		for _, e := range servicetest.Check(t, bareDescriptions(t, l.Root()), svc).Endpoints {
 			examples[svc+"/"+e.Name] = e.Examples
 		}
 	}
@@ -422,6 +423,8 @@ func TestEveryExampleOfTheSystemsServicesIsACallThatWorks(t *testing.T) {
 	send(root, realm+"/New", 1)
 	send(root, realm+"/List", 0)
 	send(root, realm+"/Show", 0)
+	send(root, realm+"/Explain", 0)
+	send(root, realm+"/Explain", 1)
 	send(root, realm+"/Bind", 0)
 	send(root, task+"/Spawn", 0)
 	send(root, task+"/List", 0)

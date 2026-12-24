@@ -12,11 +12,12 @@ import (
 	"strings"
 	"syscall"
 
+	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/rex"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 	"tangled.org/olix0r.net/sealab/internal/top"
-	"tangled.org/olix0r.net/sealab/service"
 )
 
 // The verbs of view fill the terminal with a view of one thing. A verb opens
@@ -121,7 +122,7 @@ const viewServiceHelp = `Watch the calls into one service, in a terminal.
 
 The command fills the terminal with the service's name, protocol and source, for
 a name that a daemon or a task serves or that leads inward the daemon, the task
-or the REALM/.../NAME behind it, and the endpoints of its description, and one
+or the ./REALM/.../NAME behind it, and the endpoints of its description, and one
 line for each call into the name from the realm's path and below, the newest
 last, at most 200: the time, the caller (the label of its task, else its id),
 the endpoint, the status, the duration and the bytes each way. Enter on a call
@@ -613,14 +614,16 @@ func viewService(c *client, a *args) error {
 		return usagef("\"sealab %s\" needs NAME", c.cmd.name())
 	case len(a.pos) > 1:
 		return usagef("\"sealab %s\" takes one NAME, and %q is a second", c.cmd.name(), a.pos[1])
-	case !service.ValidServiceName(a.pos[0]):
-		return usagef("NAME is a service name, one or more parts joined by dots, and %q is not", a.pos[0])
+	}
+	if _, err := paths.Parse(find.URL(a.pos[0])); err != nil {
+		return usagef("NAME is a path, such as /model/anthropic, and %q is not", a.pos[0])
 	}
 	p, err := viewWhere(c, a, true)
 	if err != nil {
 		return err
 	}
-	v := rex.View{Kind: rex.Service, ID: a.pos[0]}
+	// The spans of the Linker name a path with no "/" first.
+	v := rex.View{Kind: rex.Service, ID: strings.TrimPrefix(a.pos[0], "/")}
 	if a.realm == "" {
 		root, err := c.here()
 		switch {
@@ -628,7 +631,7 @@ func viewService(c *client, a *args) error {
 			return err
 		case root.Realm != nil:
 			return usagef("\"sealab view service\" needs --realm at a task's socket")
-		case !slices.Contains(root.names(), v.ID):
+		case !root.holds(v.ID):
 			return failf("not_found", "the host holds no service %s; it holds %s", v.ID, orNothing(root.names()))
 		}
 		return showView(c, v, p)
@@ -642,7 +645,7 @@ func viewService(c *client, a *args) error {
 	for _, n := range r.Services {
 		names = append(names, n.Name)
 	}
-	if !slices.Contains(names, v.ID) {
+	if !slices.ContainsFunc(names, func(name string) bool { return samePath(name, v.ID) }) {
 		return failf("not_found", "the realm %s holds no name %s; it holds %s", a.realm, v.ID, orNothing(names))
 	}
 	return showView(c, v, p)
@@ -715,8 +718,8 @@ func readerOf(c *client) (string, error) {
 		return "", err
 	}
 	for _, s := range root.Services {
-		if s.Service == host.TelemetryReadName && s.Protocol == readapi.Protocol && s.Error == nil {
-			return s.Service, nil
+		if samePath(s.Service, host.TelemetryReadName) && s.Protocol == readapi.Protocol && s.Error == nil {
+			return host.TelemetryReadName, nil
 		}
 	}
 	return "", failf("unavailable", "no service %s of the protocol %s answers at the socket", host.TelemetryReadName, readapi.Protocol)

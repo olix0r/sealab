@@ -35,6 +35,7 @@ func readRecordMap(t *testing.T, l *Linker, id string) map[string]any {
 	if err := json.Unmarshal(data, &m); err != nil {
 		t.Fatal(err)
 	}
+	bareRecord(t, m)
 	return m
 }
 

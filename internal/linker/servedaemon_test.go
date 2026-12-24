@@ -89,6 +89,7 @@ func TestNewDaemonRefusesAServeThatBreaksARule(t *testing.T) {
 	f.restart(t, map[string]map[string]any{f.a: {"own": map[string]string{"bot": "b/inbox", "kept": ""}}})
 	root = rootCaller(f.l)
 	callOK(t, root, taskSvc+"/NewDaemon", serveBody("first", "taken"))
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","bind":{"/s/x":"/test.A"}}`)
 	for _, c := range []struct {
 		what, body string
 		status     int
@@ -103,6 +104,7 @@ func TestNewDaemonRefusesAServeThatBreaksARule(t *testing.T) {
 		{"a name that the maker bound", serveBody("x7", "test.B"), http.StatusConflict, "already_exists"},
 		{"an inward name", serveBody("x8", "bot"), http.StatusConflict, "already_exists"},
 		{"a name that another daemon serves", serveBody("x9", "taken"), http.StatusConflict, "already_exists"},
+		{"a name with a bind below it", serveBody("x10", "s"), http.StatusConflict, "already_exists"},
 	} {
 		wantCodeOf(t, mustCall(t, root, "POST", taskSvc+"/NewDaemon", c.body), c.status, c.code)
 		if ds := callOK(t, root, taskSvc+"/ListDaemons", `{}`)["daemons"].([]any); len(ds) != 2 {
@@ -114,7 +116,7 @@ func TestNewDaemonRefusesAServeThatBreaksARule(t *testing.T) {
 	callOK(t, root, taskSvc+"/NewDaemon", serveBody("second", "kept"))
 }
 
-// The new names count toward the 68 of the realm, with the names that its
+// The new names count toward the maxNames of the realm, with the names that its
 // maker bound and its inward names.
 func TestNewDaemonCountsItsNamesTowardTheBound(t *testing.T) {
 	f := newServeFixture(t)

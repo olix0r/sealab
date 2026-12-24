@@ -579,7 +579,7 @@ need 15 "the program of $SVC_team serves on its socket" test -S "$SERVICES/$SVC_
 cmd "ls -l $SERVICES $SERVICES/*"
 ls -l "$SERVICES" "$SERVICES/$SVC_main" "$SERVICES/$SVC_team" | indent
 note "The Linker reads the directory when someone asks. sealab service list asks each service for its description, with the protocol that the service states."
-proto() { "$S" service list --json 2>/dev/null | jq -r --arg s "$1" '[.services[] | select(.service == $s) | .protocol // .error.code // "none"] | join(" ")'; }
+proto() { "$S" service list --json 2>/dev/null | jq -r --arg s "$1" '[.services[] | select(.service == "/" + $s) | .protocol // .error.code // "none"] | join(" ")'; }
 listed() { [ "$(proto "$1")" = "$PROTOCOL" ]; }
 wait_for 15 listed "$SVC_main"
 wait_for 15 listed "$SVC_team"
@@ -616,7 +616,7 @@ shows new3
 "$S" realm show "$R" --json > "$T/realm3.json"
 R1=$(jq -r .id "$T/realm3.json")
 eq "the realm holds one name, anthropic, which leads to $SVC_team, with its protocol" \
-  "$(jq -r '[.services[] | "\(.name)=\(.to) \(.protocol)"] | join(", ")' "$T/realm3.json")" "anthropic=$SVC_team $PROTOCOL"
+  "$(jq -r '[.services[] | "\(.name)=\(.to) \(.protocol)"] | join(", ")' "$T/realm3.json")" "/anthropic=/$SVC_team $PROTOCOL"
 pause
 note "The realm is a slice of systemd's, and its limits are the slice's. The kernel holds them."
 cmd "systemctl --user show -p MemoryMax -p MemorySwapMax -p TasksMax $(slice_of "$R1")"
@@ -741,7 +741,7 @@ sl json5 60 task run --realm "$R" --label asks-json base -- sealab realm show --
 shows json5
 eq "each command exits 0" "$(status_of top5) $(status_of show5) $(status_of list5) $(status_of desc5) $(status_of ep5) $(status_of json5)" "0 0 0 0 0 0"
 eq "the task learns its realm, $R, its own id, and one name, anthropic, with its protocol" \
-  "$(jq -r '"\(.name) \(.task) \([.services[] | "\(.name) \(.protocol)"] | join(","))"' "$T/json5.out" 2>/dev/null)" "$R $(task_id "$R" asks-json) anthropic $PROTOCOL"
+  "$(jq -r '"\(.name) \(.task) \([.services[] | "\(.name) \(.protocol)"] | join(","))"' "$T/json5.out" 2>/dev/null)" "$R $(task_id "$R" asks-json) /anthropic $PROTOCOL"
 eq "nothing that the task read names $SVC_team: it knows the service as anthropic" "$(cat "$T/show5.out" "$T/show5.err" "$T/list5.out" "$T/list5.err" "$T/desc5.out" "$T/desc5.err" "$T/ep5.out" "$T/ep5.err" "$T/json5.out" "$T/json5.err" | grep -c -F "$SVC_team")" 0
 pause
 
@@ -877,7 +877,7 @@ cmd "sealab task run --realm $R/helper base -- sh -c 'sealab realm show; sealab 
 "$S" task run --realm "$R/helper" base -- sh -c 'sealab realm show; sealab service call anthropic/Messages "$1"' sh "$BODY" 2>&1 | indent
 sl in7 60 task run --realm "$R/helper" base -- sh -c 'sealab realm show --json; echo; sealab service call --json anthropic/Messages "$1"; echo "status $?"' sh "$BODY"
 eq "The child's only service is sealab.task, its image is base, and the limits of $R bind it." \
-  "$(head -n 1 "$T/in7.out" | jq -r '"\([.services[].name] | join(",")) \([.images[].image] | join(",")) \(.memory_max) \(.processes_max)"' 2>/dev/null)" "sealab.task base 536870912 256"
+  "$(head -n 1 "$T/in7.out" | jq -r '"\([.services[].name] | join(",")) \([.images[].image] | join(",")) \(.memory_max) \(.processes_max)"' 2>/dev/null)" "/sealab.task base 536870912 256"
 eq "its call of anthropic exits 1 with not_found" "$(grep '^status ' "$T/in7.out") $(grep '^{"code"' "$T/in7.out" | jq -r .code 2>/dev/null)" "status 1 not_found"
 pause
 
@@ -916,7 +916,7 @@ cmd "sealab realm show $R/nest"
 sl nest7 15 realm show "$R/nest"
 shows nest7
 eq "the task exited 0; after its end the host reads $R/nest, whose anthropic leads, through anthropic of $R, to $SVC_team" \
-  "$(status_of maker7) $(end_of "$(task_id "$R" maker)") $("$S" realm show "$R/nest" --json 2>/dev/null | jq -r '[.services[] | "\(.name)=\(.to)"] | join(",")')" "0 exited 0 self anthropic=$SVC_team"
+  "$(status_of maker7) $(end_of "$(task_id "$R" maker)") $("$S" realm show "$R/nest" --json 2>/dev/null | jq -r '[.services[] | "\(.name)=\(.to)"] | join(",")')" "0 exited 0 self /anthropic=/$SVC_team"
 pause
 
 # ---- 8. an agent as a task -------------------------------------------------------------
@@ -1142,7 +1142,7 @@ our_units | indent
 cmd "sealab service list"
 "$S" service list 2>&1 | indent
 eq "no unit sealab-svc-demo.* is loaded" "$(our_units | wc -l | tr -d ' ')" 0
-eq "the host lists neither $SVC_main nor $SVC_team" "$("$S" service list --json | jq -r --arg a "$SVC_main" --arg b "$SVC_team" '[.services[] | select(.service == $a or .service == $b)] | length')" 0
+eq "the host lists neither $SVC_main nor $SVC_team" "$("$S" service list --json | jq -r --arg a "$SVC_main" --arg b "$SVC_team" '[.services[] | select(.service == "/" + $a or .service == "/" + $b)] | length')" 0
 eq "the directory of the host's services is as before (its names, types and modes)" "$(services_state)" "$SERVICES_BEFORE"
 eq "the user's Quadlet files are as before" "$(units_state)" "$UNITS_BEFORE"
 eq "the secrets are as before (their names, types and modes)" "$(secrets_state)" "$SECRETS_BEFORE"

@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"unicode"
 
+	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 )
 
@@ -39,6 +41,7 @@ func realmVerbs() []*verb {
 		{command{noun: "realm", verb: "new", flags: memberFlags, hints: newHints}, realmNewHelp, realmNew},
 		{command{noun: "realm", verb: "list"}, realmListHelp, realmList},
 		{command{noun: "realm", verb: "show"}, realmShowHelp, realmShow},
+		{command{noun: "realm", verb: "explain"}, realmExplainHelp, realmExplain},
 		{command{noun: "realm", verb: "bind",
 			flags: bindFlags,
 			hints: limitHints,
@@ -473,14 +476,28 @@ func (c *client) whyNotFound(err error, name string, bound map[string]string) er
 	}
 	// A holder of the attribute holds the old name, which no listing gives.
 	facts := root || attrs[linker.FactsAttr] != ""
+	// A source at, below or above a path of the holder can be one that it
+	// holds. A bind with no server yet is in no GET /, so Show gives the
+	// caller's own binds.
+	may := reach{held, held}
 	var missing []string
 	for _, n := range sortedKeys(bound) {
-		if !slices.Contains(held, bound[n]) && !(facts && bound[n] == linker.OldFactsName) {
+		// The Linker says what a local path lacks.
+		if !strings.HasPrefix(bound[n], "./") && !may.holds(bound[n]) && !(facts && bound[n] == linker.OldFactsName) {
 			missing = append(missing, bound[n])
 		}
 	}
+	if len(missing) > 0 && parent == "" {
+		var own realmOut
+		if _, oerr := c.call(realmService, "Show", struct{}{}, &own); oerr == nil {
+			for _, n := range own.Services {
+				may.names, may.sets = append(may.names, n.Name), append(may.sets, n.Name)
+			}
+			missing = slices.DeleteFunc(missing, may.holds)
+		}
+	}
 	if len(missing) == 0 {
-		return err
+		return namesSources(err, held, bound)
 	}
 	list := "nothing"
 	if len(held) > 0 {
@@ -495,6 +512,28 @@ func (c *client) whyNotFound(err error, name string, bound map[string]string) er
 		who = "the host holds"
 	}
 	return failf("not_found", "%s no name %s to bind; %s %s", who, strings.Join(missing, " or "), who, list)
+}
+
+// namesSources adds to the Linker's refusal of a source that is not held each
+// source of bound that the holder of held may lack: one that is no held name
+// and above none. A held name may be a set, so no one of them is surely the
+// source. The Linker names no source: see its errNotHeld.
+func namesSources(err error, held []string, bound map[string]string) error {
+	var e *apiError
+	if !errors.As(err, &e) || e.Message != "the source holds no such name to bind" {
+		return err
+	}
+	may := reach{names: held}
+	var sources []string
+	for _, n := range sortedKeys(bound) {
+		if !strings.HasPrefix(bound[n], "./") && !may.holds(bound[n]) {
+			sources = append(sources, find.URL(bound[n]))
+		}
+	}
+	if len(sources) == 0 {
+		return err
+	}
+	return failf("not_found", "%s: %s", e.Message, strings.Join(sources, " or "))
 }
 
 func sortedKeys(m map[string]string) []string {
@@ -901,10 +940,12 @@ func (c *client) bindRealm(name string, m members, exact bool) ([]byte, func(io.
 		if shown.Name != "" {
 			name = shown.Name
 		}
-		// A source with a "/" is an inward name, which the realm reads itself:
-		// err names its missing part.
+		// A local path is an inward name, which the realm reads itself: err
+		// names its missing part. REALM/NAME is one, with no "./".
 		bound := maps.Clone(m.Bind)
-		maps.DeleteFunc(bound, func(_, source string) bool { return strings.Contains(source, "/") })
+		maps.DeleteFunc(bound, func(_, source string) bool {
+			return strings.HasPrefix(source, "./") || !strings.HasPrefix(source, "/") && strings.Contains(source, "/")
+		})
 		return nil, nil, c.whyNotFound(err, name, bound)
 	case err != nil:
 		return nil, nil, err

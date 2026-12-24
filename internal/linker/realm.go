@@ -1,8 +1,10 @@
 // Package linker serves realms and their tasks. A realm holds a set of names,
 // each bound to a service; a `Bind` adds names, attributes, images, networks
-// and devices at any time, and leads a word to the same source by another way at any time. It
-// makes any other change only while no task runs or starts in the realm or below
-// it. The root holds the words of images, networks and devices of the host that
+// and devices at any time, and leads a word to the same source by another way at
+// any time. A name that is above or below one that the realm holds is an
+// exception: it changes where a path leads, and waits for the tasks that reach
+// the path. Any other change is made only while no task runs or starts in the
+// realm or below it. The root holds the words of images, networks and devices of the host that
 // a realm directly below it takes. A task holds its realm's names,
 // and the Linker forwards a request only to a service that one of them
 // reaches. The Linker answers the system's services: sealab.realm,
@@ -141,7 +143,7 @@ func newRealmHeld(name string, path sealabservice.RealmPath, t table, held *held
 		return nil, fmt.Errorf("realm %s: a realm that holds every name has no list", name)
 	}
 	for named, b := range h.bound {
-		if !validService(named) || len(b.Right.Parts()) == 0 {
+		if !validKey(named) || len(b.Right.Parts()) == 0 {
 			return nil, fmt.Errorf("realm %s: %q to %q does not bind a service name to a service name", name, named, strings.Join(b.Right.Parts(), "/"))
 		}
 	}
@@ -163,6 +165,9 @@ type heldSet struct {
 	// realm of no Linker. Neither changes.
 	up *heldSet
 	id string
+	// hostHas reports whether the host has a service of the name. The root's set
+	// has it alone.
+	hostHas func(name string) bool
 }
 
 // held is one version of a heldSet. It never changes.
@@ -172,6 +177,9 @@ type held struct {
 	bound map[string]paths.Bind
 	// names lists the names in order.
 	names []string
+	// shown holds each name of names as a client writes it. A listing does
+	// not build them, for it reads far more names than a change sets.
+	shown []string
 	// volumes are the realm's volumes, as the Runner mounts them, sorted
 	// by path. A realm's volumes are no names: they are apart, and a
 	// volume and a name may be spelled alike.
@@ -214,6 +222,10 @@ func (h *heldSet) store(bound map[string]paths.Bind, w heldWords, volumes ...run
 		bound = map[string]paths.Bind{}
 	}
 	next := &held{bound: bound, names: slices.Sorted(maps.Keys(bound)), volumes: volumes, heldWords: w}
+	next.shown = make([]string, len(next.names))
+	for i, name := range next.names {
+		next.shown[i] = "/" + name
+	}
 	if old := h.p.Load(); old != nil {
 		next.attrs = old.attrs
 	}
@@ -266,6 +278,94 @@ func (m *Realm) reach(name string) (h http.Handler, target string, held bool) {
 	return h, target, true
 }
 
+// found is what a path of a request leads to from the realm.
+type found struct {
+	// kind is paths.Server for a path that a bind leads to a server,
+	// paths.Unavailable for a bind that leads to nothing, and paths.NotFound
+	// for a path that no bind takes, that a lent set does not hold, or that is
+	// a set itself.
+	kind paths.Kind
+	// used counts the parts of the path that name the server, and below holds
+	// the rest of the path, which goes to the server.
+	used  int
+	below []string
+	// h is the handler of the server, and nil when nothing serves it now.
+	// target is what h gets in place of the used parts, and host the name of
+	// the host that the path reaches, for the log.
+	h      http.Handler
+	target string
+	host   string
+	// message says why kind is paths.Unavailable.
+	message string
+}
+
+// find resolves the path of parts, as the realm's binds give it now.
+//
+// Every call resolves its path anew. Do not keep the answer in a held set: a
+// service of the host moves into a realm and back while the realms that hold
+// its name, and their tasks, stay as they are.
+func (m *Realm) find(parts []string) found {
+	miss := found{kind: paths.NotFound, used: min(1, len(parts))}
+	if len(parts) == 0 {
+		return miss
+	}
+	miss.below = parts[1:]
+	t, linked := m.t.(*realmTable)
+	r := m.held.tree().route(strings.Join(parts, "/"))
+	if len(r.steps) == 0 && !m.all {
+		return miss
+	}
+	if linked && t.l.hiddenBelow(r) {
+		return found{kind: paths.Unavailable, used: miss.used, below: miss.below, message: goneServer}
+	}
+	if s, ok := r.local(); ok {
+		if !linked {
+			return miss
+		}
+		out := found{kind: paths.Server, target: r.target(), message: goneServer}
+		if r.sets[len(s.Realm)].id == RootRealm {
+			out.host = strings.Join(s.Bind.Left.Parts(), "/")
+			t.l.noteHidden(out.target)
+		}
+		call, at := t.l.leadToken(out.target, t.from)
+		if call == nil {
+			out.kind, out.used, out.below = at.kind, miss.used, miss.below
+			return out
+		}
+		// A right side can go on below its server, so the rest can hold parts
+		// that the caller did not write. The bind of the caller is used whole.
+		out.h, out.used = call, max(len(r.steps[0].Bind.Left.Parts()), len(parts)-len(at.rest))
+		out.below = at.rest
+		return out
+	}
+	// The host has no path of two parts that a bind names.
+	if r.answer.Kind != paths.Outside || r.named > 1 {
+		if r.answer.Kind != paths.NotFound {
+			miss.kind, miss.message = paths.Unavailable, goneServer
+		}
+		return miss
+	}
+	name := r.answer.Rest[0]
+	out := found{kind: paths.Server, target: name, host: name, used: len(parts) - len(r.answer.Rest) + 1, message: gone}
+	out.below = parts[out.used:]
+	out.h = m.t.lookup(name)
+	// The root holds what the host has, and no other name.
+	if out.h == nil && m.all && len(r.steps) == 0 {
+		return miss
+	}
+	return out
+}
+
+// lister returns the view of the realm's paths for one answer, and false for a
+// realm of no Linker.
+func (m *Realm) lister() (lister, bool) {
+	t, ok := m.t.(*realmTable)
+	if !ok {
+		return lister{}, false
+	}
+	return lister{m: m, l: t.l, h: m.held}, true
+}
+
 // holdsName reports whether the realm holds name now.
 func (m *Realm) holdsName(name string) bool {
 	_, _, held := m.reach(name)
@@ -277,10 +377,17 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// percent escape, and a service that decodes it could then see a
 	// different path than the one checked here.
 	path := r.URL.EscapedPath()
-	// splitPath reads no list of services, so the log line can carry the
-	// names that the client asked for, whichever rule answers. Both are empty
-	// for a path of another form.
-	service, endpoint, wellFormed := splitPath(path)
+	// splitPath reads no list of services, so the log line can carry what the
+	// client asked for, whichever rule answers. serve sets them to the path of
+	// the server and the endpoint when a bind leads to one. Both are empty for
+	// a path of another form.
+	parts, wellFormed := splitPath(path)
+	service, endpoint := "", ""
+	if wellFormed {
+		if service = parts[0]; len(parts) == 2 {
+			endpoint = parts[1]
+		}
+	}
 	began := time.Now()
 	// Every call has a trace context, whichever rule answers it, so that
 	// the line of a refusal joins the client's trace as the line of a
@@ -366,7 +473,7 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}()
-	m.serve(rec, r, path, service, endpoint, wellFormed, trace, &target, &server, &states)
+	m.serve(rec, r, path, parts, wellFormed, trace, &service, &endpoint, &target, &server, &states)
 	finished = true
 }
 
@@ -466,7 +573,7 @@ func (b *countedBody) count() int64 {
 // aborts the handler still learns the name. Only GET / and the last rules read what the realm
 // holds, so the answer of every other rule does not depend on which services
 // exist.
-func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path, service, endpoint string, wellFormed bool, trace callTrace, reached *string, server, states *bool) {
+func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path string, parts []string, wellFormed bool, trace callTrace, service, endpoint, reached *string, server, states *bool) {
 	switch {
 	case asksUpgrade(r.Header):
 		// An upgraded connection is a byte tunnel that these rules no
@@ -478,49 +585,88 @@ func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path, service, end
 	case r.Method == http.MethodGet && path == "/":
 		m.serveRoot(w, r)
 	case m.all && r.Method == http.MethodGet && strings.HasPrefix(path, "/@"):
-		// The host reads the description of a served name, and calls no
-		// endpoint of it.
-		t, _ := m.t.(*realmTable)
-		token, ok := "", false
-		_, name, _ := strings.Cut(path, ":")
-		if t != nil {
-			token, ok = t.servedToken(strings.TrimPrefix(path, "/@"))
-		}
+		// The host reads a path of a realm that is a set, and the
+		// description of a server that a path leads to. It calls no
+		// endpoint this way.
+		view, parts, ok := m.view(strings.TrimPrefix(path, "/@"))
 		if !ok {
 			writeError(w, http.StatusNotFound, "not_found", "not found")
 			return
 		}
 		*server = true
-		m.serveDescription(w, r, name, token)
+		view.serveRead(w, r, parts)
 	case !wellFormed:
 		writeError(w, http.StatusNotFound, "not_found", "not found")
 	default:
-		h, target, held := m.reach(service)
-		// A token never reaches the line of the call, the span, or the answer.
-		*reached = hostName(target)
-		*server = held && isToken(target)
-		call, served := h.(*serverCall)
-		*states = !*server || served && call.facts
-		switch {
-		case !held:
-			writeError(w, http.StatusNotFound, "not_found", "not found")
-		case h == nil:
-			// The realm holds the name, and nothing serves it now: no
-			// service of the host has it, or no daemon and no task serves the
-			// name. Either may come back.
-			msg := gone
-			if isToken(target) {
-				msg = goneServer
+		f := m.find(parts)
+		asked := strings.Join(parts[:f.used], "/")
+		if f.kind == paths.Server {
+			*service, *endpoint = asked, ""
+			if len(f.below) > 0 {
+				*endpoint = f.below[0]
 			}
-			writeError(w, http.StatusServiceUnavailable, "unavailable", msg)
-		case r.Method == http.MethodGet && endpoint == "":
+		}
+		// A token never reaches the line of the call, the span, or the answer.
+		*reached = f.host
+		*server = isToken(f.target)
+		call, served := f.h.(*serverCall)
+		*states = !*server || served && call.facts
+		if f.kind != paths.Server && r.Method == http.MethodGet && m.serveIfSet(w, r, parts) {
+			return
+		}
+		switch {
+		case f.kind == paths.NotFound:
+			writeError(w, http.StatusNotFound, "not_found", "not found")
+		case f.h == nil || f.kind != paths.Server:
+			// A bind leads to nothing now: no service of the host has the
+			// name, or no daemon and no task serves the path. Either may come
+			// back.
+			writeError(w, http.StatusServiceUnavailable, "unavailable", f.message)
+		case r.Method == http.MethodGet && len(f.below) == 0:
 			// The description passes the check of GET /, so the two
 			// answers agree.
-			m.serveDescription(w, r, service, service)
+			m.serveDescription(w, r, asked, asked)
+		case len(f.below) > 0 && !validPart(f.below[0]):
+			writeError(w, http.StatusNotFound, "not_found", "not found")
 		default:
-			h.ServeHTTP(w, m.stated(r, service, target, trace))
+			f.h.ServeHTTP(w, m.stated(r, f.target, f.below, trace))
 		}
 	}
+}
+
+// serveRead answers the host's GET of the path of parts of the realm: the
+// entries of a set, or the description of a server. A path that leads to a
+// service of the host, or below a server, has no answer: the host reads a
+// service of the host by its own name.
+func (m *Realm) serveRead(w http.ResponseWriter, r *http.Request, parts []string) {
+	f := m.find(parts)
+	if f.kind != paths.Server && m.serveIfSet(w, r, parts) {
+		return
+	}
+	switch {
+	case f.kind == paths.NotFound || f.kind == paths.Server && (len(f.below) > 0 || !isToken(f.target)):
+		writeError(w, http.StatusNotFound, "not_found", "not found")
+	case f.kind != paths.Server || f.h == nil:
+		writeError(w, http.StatusServiceUnavailable, "unavailable", f.message)
+	default:
+		asked := strings.Join(parts[:f.used], "/")
+		m.serveDescription(w, r, asked, f.target)
+	}
+}
+
+// serveIfSet answers GET of the path of parts when it is a set, and reports
+// whether it did.
+func (m *Realm) serveIfSet(w http.ResponseWriter, r *http.Request, parts []string) bool {
+	s, ok := m.lister()
+	if !ok {
+		return false
+	}
+	key := strings.Join(parts, "/")
+	in := s.list(key)
+	if in.set {
+		m.serveSet(w, r, s, key, in)
+	}
+	return in.set
 }
 
 // stated returns a copy of r that states this realm as the caller, with the
@@ -547,10 +693,11 @@ func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path, service, end
 // it. The rule for the trace state reads whether the client's value is valid,
 // and no rule reads it to decide who the caller is or what the caller may do.
 //
-// The service part of the path becomes target, so that a service sees its
-// own name and matches its paths as it always does. The path has passed
-// splitPath, so it holds no escape, and the raw path is the path.
-func (m *Realm) stated(r *http.Request, asked, target string, trace callTrace) *http.Request {
+// The path becomes target and then below, the parts of the path below the
+// server, so that a service sees its own name and matches its paths as it
+// always does. The path has passed splitPath, so it holds no escape, and the
+// raw path is the path.
+func (m *Realm) stated(r *http.Request, target string, below []string, trace callTrace) *http.Request {
 	r = r.Clone(r.Context())
 	hop.Remove(r.Header)
 	for name := range r.Header {
@@ -563,7 +710,7 @@ func (m *Realm) stated(r *http.Request, asked, target string, trace callTrace) *
 	}
 	r.Header.Set(sealabservice.ScopeHeader, m.path.String())
 	r.Header.Set(sealabservice.TraceHeader, trace.next.String())
-	r.URL.Path = "/" + target + strings.TrimPrefix(r.URL.Path, "/"+asked)
+	r.URL.Path = "/" + strings.Join(append([]string{target}, below...), "/")
 	r.URL.RawPath = ""
 	return r
 }
@@ -586,26 +733,33 @@ func asksUpgrade(h http.Header) bool {
 	return false
 }
 
-// splitPath accepts exactly /<service> and /<service>/<endpoint>.
+// splitPath returns the parts of the path of a request: /PART, with more parts
+// after a "/". The first part names a path, and no part is empty, "." or "..",
+// or holds a character that a service might read as another, such as a percent
+// escape.
 //
-// A realm's service names bound what it reaches only through this rule. Several
-// services can share one upstream socket, so a path that a service might normalize, such as
-// /a.Read/../a.Write/Start, must never be forwarded. Do not relax this to
-// path.Clean or to a prefix match: the first segment would still name a held
-// service while the path reaches another one.
-func splitPath(path string) (service, endpoint string, ok bool) {
-	rest, found := strings.CutPrefix(path, "/")
-	if !found {
-		return "", "", false
+// A realm's binds bound what it reaches only through this rule. Several
+// services can share one upstream socket, so a path that a service might
+// normalize, such as /a.Read/../a.Write/Start, must never be forwarded. Do not
+// relax this to path.Clean or to a prefix match: the first parts would still
+// name a held service while the path reaches another one.
+func splitPath(path string) (parts []string, ok bool) {
+	rest, ok := strings.CutPrefix(path, "/")
+	if !ok {
+		return nil, false
 	}
-	service, endpoint, hasEndpoint := strings.Cut(rest, "/")
-	if !validService(service) {
-		return "", "", false
+	parts = strings.Split(rest, "/")
+	if !validKey(parts[0]) {
+		return nil, false
 	}
-	if hasEndpoint && !validPart(endpoint) {
-		return "", "", false
+	for _, p := range parts[1:] {
+		if p == "" || p == "." || p == ".." || strings.IndexFunc(p, func(c rune) bool {
+			return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-' || c == '~')
+		}) >= 0 {
+			return nil, false
+		}
 	}
-	return service, endpoint, true
+	return parts, true
 }
 
 // validService reports whether s is a service name.

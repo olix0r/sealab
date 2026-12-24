@@ -490,6 +490,8 @@ type child struct {
 	// the realm keeps its names. It is nil for anything but a realm, and
 	// guarded by Linker.mu.
 	heldServe []string
+	// heldLocal are those that are local: see record.Local.
+	heldLocal []string
 	// heldHolds are the names that the realms directly below a realm hold and
 	// that a restore held with their records: no child stands for such a
 	// realm, and a daemon or a task of the realm that serves one of the names
@@ -500,6 +502,16 @@ type child struct {
 	stopOnce  sync.Once
 	closeOnce sync.Once
 	closeErr  error
+}
+
+// hold keeps in the realm c the names that the held record r serves. The
+// caller holds Linker.mu.
+func (c *child) hold(r record) {
+	if r.Local {
+		c.heldLocal = append(c.heldLocal, r.Serve...)
+	} else {
+		c.heldServe = append(c.heldServe, r.Serve...)
+	}
 }
 
 // isRealm reports whether c is a realm, and not a daemon, a task or the root.
@@ -798,7 +810,12 @@ func (t *realmTable) server(token string) http.Handler {
 // when token is the token of such a name. The root's binding holds, so nothing
 // reaches the service. It logs once for each binding.
 func (l *Linker) noteHidden(token string) {
-	name, ok := strings.CutPrefix(token, rootToken)
+	rest, ok := strings.CutPrefix(token, rootToken)
+	if !ok {
+		return
+	}
+	_, after, _ := strings.Cut(rest, "!")
+	_, name, ok := strings.Cut(after, "!")
 	if !ok {
 		return
 	}
@@ -1146,7 +1163,7 @@ func (l *Linker) hold(c *child, run runner.Task) {
 	if !c.isRealm() && !c.ended && c.parent.isRealm() && len(rec.Serve) > 0 {
 		// A daemon or a task that is held keeps its names in its realm, as after a
 		// restore.
-		c.parent.heldServe = append(c.parent.heldServe, rec.Serve...)
+		c.parent.hold(rec)
 		l.refreshHeldLocked(c.parent)
 	}
 	// A child below c whose own New or Run has not returned finds c closing
@@ -1197,6 +1214,7 @@ func (l *Linker) realmOf(self *child, name string, path service.RealmPath, held 
 	if held == nil {
 		// The root alone has no held set yet.
 		held = newHeldSet(nil, heldWords{}).of(RootRealm, nil)
+		held.hostHas = func(name string) bool { return l.host.Lookup(name) != nil }
 	}
 	if err := checkSystemNames(name, lentNames(held.load().bound)); err != nil {
 		return nil, err

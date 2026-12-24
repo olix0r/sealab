@@ -17,7 +17,7 @@ import (
 func daemonVerbs() []*verb {
 	return []*verb{
 		{command{noun: "daemon", verb: "new",
-			flags: map[string]kind{"network": valueFlag, "device": multiFlag, "env": multiFlag, "workdir": valueFlag, "cron": valueFlag, "serve": multiFlag},
+			flags: map[string]kind{"network": valueFlag, "device": multiFlag, "env": multiFlag, "workdir": valueFlag, "cron": valueFlag, "serve": multiFlag, "local": boolFlag},
 			hints: map[string]string{"image": "IMAGE is an argument", "args": "the task's own arguments go after --", "arg": "the task's own arguments go after --", "label": "a daemon's name is the argument NAME"},
 		}, daemonNewHelp, daemonNew},
 		{command{noun: "daemon", verb: "list"}, daemonListHelp, daemonList},
@@ -37,6 +37,7 @@ type daemonMembers struct {
 	Env     map[string]string `json:"env,omitempty"`
 	Workdir string            `json:"workdir,omitempty"`
 	Serve   []string          `json:"serve,omitempty"`
+	Local   bool              `json:"local,omitempty"`
 	Cron    string            `json:"cron,omitempty"`
 }
 
@@ -53,6 +54,7 @@ type daemonOut struct {
 	Env          map[string]string `json:"env"`
 	Workdir      string            `json:"workdir"`
 	Serve        []string          `json:"serve"`
+	Local        bool              `json:"local"`
 	Cron         string            `json:"cron"`
 	State        string            `json:"state"`
 	NextAt       time.Time         `json:"next_at"`
@@ -72,6 +74,18 @@ func (d *daemonOut) stateCell() string {
 		return "waiting until " + d.NextAt.UTC().Format(time.RFC3339)
 	}
 	return d.State
+}
+
+// served are the names that a daemon or a task serves as show writes them: a
+// local name as ./NAME.
+func served(serve []string, local bool) string {
+	names := slices.Clone(serve)
+	if local {
+		for i := range names {
+			names[i] = "./" + names[i]
+		}
+	}
+	return strings.Join(names, ", ")
 }
 
 // last is the end of the last run as a cell: its state and its exit status, or
@@ -195,6 +209,9 @@ func daemonNew(c *client, a *args) error {
 	case len(a.multi["serve"]) > 0 && a.vals["cron"] != "":
 		return usagef("\"sealab daemon new\" takes --serve or --cron, not both: a daemon with a schedule answers nearly never")
 	}
+	if a.bools["local"] && len(a.multi["serve"]) == 0 {
+		return usagef("--local goes with --serve")
+	}
 	env, err := envs(a.multi["env"])
 	if err != nil {
 		return err
@@ -203,7 +220,7 @@ func daemonNew(c *client, a *args) error {
 		Name  string `json:"name"`
 		Realm string `json:"realm"`
 		daemonMembers
-	}{a.pos[0], a.realm, daemonMembers{a.pos[1], a.rest, a.vals["network"], a.multi["device"], env, a.vals["workdir"], a.multi["serve"], a.vals["cron"]}}
+	}{a.pos[0], a.realm, daemonMembers{a.pos[1], a.rest, a.vals["network"], a.multi["device"], env, a.vals["workdir"], a.multi["serve"], a.bools["local"], a.vals["cron"]}}
 	var out daemonOut
 	answer, err := c.call(taskService, "NewDaemon", in, &out)
 	if err != nil {
@@ -239,7 +256,7 @@ func daemonList(c *client, a *args) error {
 			if word == "" {
 				word = d.Image
 			}
-			rows = append(rows, []string{d.Name, d.ID, dash(d.Realm), word, dash(d.Network), dash(strings.Join(d.Devices, ", ")), d.stateCell(), strconv.Itoa(d.Starts), d.last(), dash(d.Cron), dash(strings.Join(d.Serve, ", "))})
+			rows = append(rows, []string{d.Name, d.ID, dash(d.Realm), word, dash(d.Network), dash(strings.Join(d.Devices, ", ")), d.stateCell(), strconv.Itoa(d.Starts), d.last(), dash(d.Cron), dash(served(d.Serve, d.Local))})
 		}
 		return table(w, columnsOf(w), []string{"DAEMON", "ID", "REALM", "IMAGE", "NETWORK", "DEVICES", "STATE", "STARTS", "LAST", "CRON", "SERVE"}, rows)
 	})
@@ -279,7 +296,7 @@ func printDaemon(w io.Writer, d *daemonOut) error {
 		fmt.Fprintf(&b, "env     %s=%s\n", k, envValue(d.Env[k]))
 	}
 	if len(d.Serve) > 0 {
-		fmt.Fprintf(&b, "serve   %s\n", strings.Join(d.Serve, ", "))
+		fmt.Fprintf(&b, "serve   %s\n", served(d.Serve, d.Local))
 	}
 	if d.Cron != "" {
 		fmt.Fprintf(&b, "cron    %s  (UTC)\n", d.Cron)

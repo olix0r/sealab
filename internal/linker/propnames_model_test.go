@@ -164,7 +164,7 @@ func (m *nm) kept(r *nmRealm) map[string]string {
 			keep = keep || r.servedBy(name, true) != nil
 		} else {
 			c, name2 := m.end(r, target)
-			keep = keep || c != nil && (c.servedBy(name2, true) != nil || c.own[name2] != "")
+			keep = keep || c != nil && c.servedBy(name2, true) != nil
 		}
 		if keep {
 			out[name] = target
@@ -193,11 +193,8 @@ func (m *nm) resolve(r *nmRealm, name string) nmEnd {
 	}
 	if target, ok := r.own[name]; ok && target != "" {
 		c, name2 := m.end(r, target)
-		switch {
-		case c == nil:
+		if c == nil {
 			return nmEnd{class: "unavailable"}
-		case c.own[name2] != "":
-			return m.resolve(c, name2)
 		}
 		return nmServer(c.servedBy(name2, false), name2)
 	}
@@ -290,8 +287,10 @@ func (m *nm) planBind(r *nmRealm, bind map[string]string, exact bool) (string, f
 	if own == nil {
 		own = map[string]string{}
 	}
-	missing := false
-	for name, target := range up {
+	// The first target, by name, that is no source answers.
+	refused := ""
+	for _, name := range slices.Sorted(maps.Keys(up)) {
+		target := up[name]
 		old := own[name]
 		if exact && old != "" {
 			delete(own, name)
@@ -300,11 +299,13 @@ func (m *nm) planBind(r *nmRealm, bind map[string]string, exact bool) (string, f
 		if _, bound := services[name]; bound || inward || r.servedBy(name, true) != nil {
 			return "already_exists", nil
 		}
-		missing = missing || r.own[name] != target && !m.takes(r, target)
+		if refused == "" && r.own[name] != target && !m.takes(r, target) {
+			refused = m.refusal(r, target)
+		}
 		own[name] = target
 	}
-	if missing {
-		return "not_found", nil
+	if refused != "" {
+		return refused, nil
 	}
 	if !nmSubset(r.services, services) || !nmSubset(r.own, own) {
 		if m.running(r) || m.hasTask(r) {
@@ -323,10 +324,37 @@ func (m *nm) planBind(r *nmRealm, bind map[string]string, exact bool) (string, f
 }
 
 // takes reports whether target is a path to a name that its last realm, below
-// r, serves or holds inward.
+// r, serves.
 func (m *nm) takes(r *nmRealm, target string) bool {
 	c, name := m.end(r, target)
-	return c != nil && (c.servedBy(name, false) != nil || c.own[name] != "")
+	return c != nil && c.servedBy(name, false) != nil
+}
+
+// refusal returns the code of a target that is no source: invalid_argument
+// when its way lands on a bind of a realm, where no server and no realm of the
+// name is, and else not_found.
+func (m *nm) refusal(r *nmRealm, target string) string {
+	parts := strings.Split(target, "/")
+	for i, part := range parts {
+		var next *nmRealm
+		for _, c := range m.below(r) {
+			if nmPart(c.path) == part {
+				next = c
+			}
+		}
+		switch {
+		case next != nil && i < len(parts)-1:
+		case r.servedBy(part, true) != nil:
+			return "not_found"
+		case next == nil:
+			if _, bound := r.services[part]; bound || r.own[part] != "" {
+				return "invalid_argument"
+			}
+			return "not_found"
+		}
+		r = next
+	}
+	return "not_found"
 }
 
 // planOwn returns the code of an inward Bind NAME=TARGET of a task of r.
@@ -341,7 +369,7 @@ func (m *nm) planOwn(r *nmRealm, name, target string) (string, func()) {
 		return "already_exists", nil
 	}
 	if !m.takes(r, target) {
-		return "not_found", nil
+		return m.refusal(r, target), nil
 	}
 	return "ok", func() {
 		own := maps.Clone(r.own)

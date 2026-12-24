@@ -166,11 +166,11 @@ In `+"`sealab volume list`"+`, `+"`-`"+` under `+"`OWNER`"+` is your realm.
 A top-level realm takes the root's: on the host, `+"`sealab realm bind --image WORD=FULL_NAME`"+` gives one.
 
 - Run in it: `+"`sealab task run --realm helper base -- sh -c 'pwd'`"+`
-- Remove it, with its tasks: `+"`sealab realm remove helper`"+`
+- Remove it, with tasks: `+"`sealab realm remove helper`"+`
 
 For a nested realm, use the volume's name in its parent.
 On the host, `+"`sealab volume list`"+` gives a top-level realm's sources.
-`+"`sealab realm bind REALM`"+` adds service names, attributes and words, or keeps a word's source, at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `+"`--exact`"+` replaces; without REALM, on the host too: `+"`--bind SERVICE=REALM/.../SERVED`"+`, which adds, or `+"`--exact`"+`.
+`+"`sealab realm bind REALM`"+` adds service names, attributes and words, or keeps a word's source, at any time; nested binds and other changes need no running or starting task and no unstopped daemon in REALM or below; `+"`--exact`"+` replaces; without REALM, on the host too: `+"`--bind SERVICE=REALM/.../SERVED`"+`, which adds, or `+"`--exact`"+`.
 `+"`sealab realm apply FILE`"+` applies JSON, exact in stated realms; `+"`--replace`"+` replaces daemons; `+"`--print`"+` writes one, `+"`--check`"+` compares.
 Keep no secret in --env: the record holds it.
 A task's --env and --workdir win; a realm below gets neither.
@@ -190,7 +190,7 @@ A realm is at most %[1]d levels below the host.
 
 Your realm holds sealab.realm, sealab.task and the service of each model that the team uses, and each image and each volume that you give below. ` + "`sealab realm show`" + ` says what it holds.
 
-A worker runs in a realm of its own below yours. That realm reaches the model's service and sealab.task, so the worker can run tasks of its own.
+A worker runs in a realm of its own below yours. That realm reaches the model's service and sealab.task, so the worker can run its own tasks.
 It has your images under the same words. It has each of your volumes under the same name, and so at the same path.
 In ` + "`--volume SOURCE:NAME`" + `, SOURCE is the volume's name in your realm.
 A realm below gets none of your environment: give it --env. Bound it with --processes and --cpus.
@@ -210,7 +210,7 @@ A Codex reviewer runs codex with CODEX_MODEL, and its realm binds openai.
 
 A daemon runs a task again when the last has ended. ` + "`sealab daemon new DAEMON --realm REALM IMAGE -- ARG...`" + ` makes one below yours.
 
-- A daemon or ` + "`task run --realm`" + ` with ` + "`--serve SERVED`" + ` is a server, whose realm holds SERVED: letters, digits, ` + "`_`" + ` and dots, with no ` + "`sealab`" + ` first.
+- A daemon or ` + "`task run --realm`" + ` with ` + "`--serve SERVED`" + `, without ` + "`--local`" + `, is a server, whose realm holds SERVED: letters, digits, ` + "`_`" + ` and dots, with no ` + "`sealab`" + ` first.
 - A server calls ` + "`sealab.serve(SERVED, DESCRIPTION, {\"ENDPOINT\": sealab.Endpoint(fn, DESCRIPTION)})`" + ` in Python, which binds ` + "`/run/sealab/serve/SERVED.sock`" + `.
 - ` + "`Sealab-Realm`" + ` is the caller's path from the lowest shared realm. SERVED takes at most 256 open calls, and 64 from each calling realm.
 - With ` + "`sealab.realm`" + `, a task binds SERVED of a realm below: ` + "`sealab realm bind --bind SERVICE=REALM/.../SERVED`" + `. ` + "`--bind`" + ` in ` + "`realm new`" + ` and ` + "`realm bind REALM`" + ` then lends SERVICE below.

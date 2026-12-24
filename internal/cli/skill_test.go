@@ -1250,7 +1250,7 @@ func TestTheRealmTopicSaysWhereAServiceNameComesFromAndWhenItChanges(t *testing.
 		"`sealab.task`, `sealab.realm`, `sealab.volume`, `sealab.telemetry.write` and `sealab.telemetry.read` bind only under their own names, `sealab.volume` only with `sealab.realm`, and no other name that starts with `sealab` binds.",
 		"A server's facts need `--attr sealab.telemetry/facts=enabled` on its realm.",
 		"`sealab realm show` prints `-` for no protocol and `does not answer` for a failed description; `realm show REALM` prints `-` for a server that has not answered.",
-		"`sealab realm bind REALM` adds service names, attributes and words, or keeps a word's source, at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `--exact` replaces; without REALM, on the host too: `--bind SERVICE=REALM/.../SERVED`, which adds, or `--exact`.",
+		"`sealab realm bind REALM` adds service names, attributes and words, or keeps a word's source, at any time; nested binds and other changes need no running or starting task and no unstopped daemon in REALM or below; `--exact` replaces; without REALM, on the host too: `--bind SERVICE=REALM/.../SERVED`, which adds, or `--exact`.",
 	} {
 		if !strings.Contains(realm, s) {
 			t.Errorf("the realm topic does not say %q", s)

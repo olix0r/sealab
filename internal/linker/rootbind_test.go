@@ -82,7 +82,7 @@ func TestTheRootBindsAServedNameAndKeepsItAfterARestart(t *testing.T) {
 		if e := readRoot(t, all).entry(t, "bot"); string(e["server"]) != "true" || e["error"] != nil {
 			t.Errorf("GET / gives %s for bot", e)
 		}
-		if a := mustCall(t, root, "GET", "/bot", ""); a.status != http.StatusOK || !strings.Contains(string(a.body), `"service":"bot"`) {
+		if a := mustCall(t, root, "GET", "/bot", ""); a.status != http.StatusOK || !strings.Contains(string(a.body), `"service":"/bot"`) {
 			t.Errorf("GET /bot answers %d %s", a.status, a.body)
 		}
 		wantCodeOf(t, mustCall(t, root, "POST", "/inbox/Call", `{}`), http.StatusNotFound, "not_found")
@@ -332,7 +332,7 @@ func TestAnExactOwnBindTakesInwardNamesAway(t *testing.T) {
 }
 
 // The names that the root binds count with the names of the host toward the
-// 68, and a Bind that cannot list the host's services changes nothing.
+// maxNames, and a Bind that cannot list the host's services changes nothing.
 func TestTheNamesOfTheRootCountTowardTheBound(t *testing.T) {
 	f := newRootFixture(t)
 	root := rootCaller(f.l)

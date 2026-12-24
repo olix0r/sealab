@@ -41,7 +41,7 @@ func TestARestoreHoldsARealmThatHoldsTheIntakeUnderAnotherName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := `"` + write + `":"` + write + `"`
+	now := `"/` + write + `":"/` + write + `"`
 	if !strings.Contains(string(data), now) {
 		t.Fatalf("the record is %s, want it to hold %s", data, now)
 	}

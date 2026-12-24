@@ -178,7 +178,7 @@ func TestAServiceDescriptionIsCheckedAsGETRootChecksIt(t *testing.T) {
 	one := do(ok, "GET", "/"+serviceA, "")
 	entry := readRoot(t, mustCall(t, rootCallerOf(ok), "GET", "/", "")).entry(t, serviceA)
 	var a, b any
-	json.Unmarshal(one.Body.Bytes(), &a)
+	json.Unmarshal(bareService(t, one.Body.Bytes()), &a)
 	json.Unmarshal(must(json.Marshal(entry)), &b)
 	if one.Code != http.StatusOK || one.Header().Get("Content-Type") != "application/json" || !reflect.DeepEqual(a, b) {
 		t.Fatalf("GET /%s answered %d %s, want the entry of GET /, %s", serviceA, one.Code, one.Body.String(), must(json.Marshal(entry)))
@@ -231,7 +231,6 @@ func TestAPathOfAnotherFormNeverReachesAService(t *testing.T) {
 		"//" + readService + "/List",
 		"/" + readService + "/",
 		"/" + readService + "/List/",
-		"/" + readService + "/List/extra",
 		"/" + readService + "/Li%73t",
 		"/" + readService + "/List;x",
 		"/" + readService + "/1List",

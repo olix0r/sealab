@@ -127,11 +127,20 @@ func walk(l Line, p Path, refuseBelowServer bool, step func(Step) bool) Answer {
 	// missing among them is gone, and the path is unavailable. What is missing
 	// below them is not in a set, and the path is not found.
 	named := 0
+	// spelled counts the parts that the local right side of the last step
+	// writes, or all of a local p. The count leaves out what a longer bind
+	// below adds, so a realm below reaches the server that the holder of the
+	// local path reaches.
+	spelled := len(p.parts)
 	for local := p.local; !local; {
 		b, ok := chain[at].longest(parts)
 		if !ok {
-			if chain[at].Outside && !chain[at].holds(parts) {
-				return Answer{Kind: Outside, Realm: realm[:at:at], Rest: parts, server: true}
+			if r := chain[at]; r.Outside && !r.holds(parts) {
+				// A path in a set is no server. It is left to the reader only
+				// when the binds name all of it.
+				if inSet := r.inSet(parts); !inSet || len(parts) <= named {
+					return Answer{Kind: Outside, Realm: realm[:at:at], Rest: parts, server: !inSet}
+				}
 			}
 			// The lender has the named path as a set when it has a bind below
 			// it.
@@ -157,6 +166,7 @@ func walk(l Line, p Path, refuseBelowServer bool, step func(Step) bool) Answer {
 			return unavailable("the bind of %s has a given right side and no realm above to lend it", b.Left)
 		}
 		named = len(b.Right.parts) + max(0, named-len(b.Left.parts))
+		spelled = len(b.Right.parts)
 		// The parts of a path never change, so a path with no rest shares
 		// those of the right side.
 		if rest := parts[len(b.Left.parts):]; len(rest) > 0 {
@@ -174,7 +184,11 @@ func walk(l Line, p Path, refuseBelowServer bool, step func(Step) bool) Answer {
 	}
 	r, where := chain[at], slices.Clone(realm[:at])
 	for i, name := range parts {
-		if d, ok := r.daemon(name); ok {
+		// Before the last spelled part, a part names a realm alone: ./KID/REST
+		// is ./REST of KID, and a daemon of the name KID does not take the
+		// place of a realm that is gone. From that part on, a daemon comes
+		// before a realm of the same name, and takes the path, with the rest.
+		if d, ok := r.daemon(name); ok && i >= spelled-1 {
 			if d.Stopped {
 				a := unavailable("the daemon %s of the realm %q is stopped", name, strings.Join(where, "/"))
 				a.server = true
@@ -193,12 +207,22 @@ func walk(l Line, p Path, refuseBelowServer bool, step func(Step) bool) Answer {
 	return none("%q is a set, and no server", strings.Join(where, "/"))
 }
 
+// inSet reports whether parts are below a set of r: a bind is below their first
+// part, and no server that is no daemon has its name.
+func (r *Realm) inSet(parts []string) bool {
+	return len(parts) > 1 && r.holds(parts[:1]) && (r.Has == nil || !r.Has(parts[0]))
+}
+
 // holds reports whether a bind of r has a left side at parts or below them.
 func (r *Realm) holds(parts []string) bool {
 	if r.ByLeft != nil {
-		// Each left side has one part, so none is below parts.
-		_, ok := r.longest(parts)
-		return ok && len(parts) == 1
+		at := strings.Join(parts, "/")
+		for left, b := range r.ByLeft {
+			if len(b.Right.parts) > 0 && len(left) >= len(at) && left[:len(at)] == at && (len(left) == len(at) || left[len(at)] == '/') {
+				return true
+			}
+		}
+		return false
 	}
 	return slices.ContainsFunc(r.Binds, func(b Bind) bool { return under(b.Left.parts, parts) })
 }
@@ -206,11 +230,18 @@ func (r *Realm) holds(parts []string) bool {
 // longest returns the bind of r with the longest left side that parts is under.
 func (r *Realm) longest(parts []string) (out Bind, ok bool) {
 	if r.ByLeft != nil {
-		b, ok := r.ByLeft[parts[0]]
-		if !ok || len(b.Right.parts) == 0 {
-			return Bind{}, false
+		// A call of an endpoint has more parts than any left side, so the
+		// lookup cuts the joined path and joins it once.
+		for at := strings.Join(parts, "/"); ; {
+			if b, ok := r.ByLeft[at]; ok && len(b.Right.parts) > 0 {
+				return b, true
+			}
+			i := strings.LastIndexByte(at, '/')
+			if i < 0 {
+				return Bind{}, false
+			}
+			at = at[:i]
 		}
-		return b, true
 	}
 	// Every resolution scans the binds, so the scan copies only what it
 	// takes.

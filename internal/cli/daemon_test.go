@@ -118,7 +118,7 @@ func TestADaemonThatServesShowsItsNames(t *testing.T) {
 		t.Errorf("daemon show --json:\n%s", out)
 	}
 	out = h.must(t, "realm", "show", "team")
-	wantLines(t, "realm show", out, `inbox +.*`, `admin +.*`)
+	wantLines(t, "realm show", out, `/inbox +.*`, `/admin +.*`)
 	code, _, errb := h.sealab("daemon", "new", "both", "--realm", "team", "--serve", "x", "--cron", "0 3 * * *", "runs")
 	if code != 2 || !strings.Contains(errb, `takes --serve or --cron, not both`) {
 		t.Errorf("daemon new with --serve and --cron: exit %d, %q", code, errb)

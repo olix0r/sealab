@@ -86,16 +86,20 @@ type record struct {
 	Attrs map[string]string `json:"attrs,omitempty"`
 	// Own are a realm's inward names: each a name of the realm, bound to
 	// REALM/.../NAME: the names of realms, each directly below the one before,
-	// and a name that a daemon or a task of the last realm serves or an inward name of
-	// that realm. The realm holds the name apart from Services: a source of its maker
-	// from above never replaces it, and an exact Bind may give it another target.
-	// A record of an earlier Linker has none. The record of the root holds
-	// these names, its Images, Networks and Devices, and its ID alone.
-	Own map[string]string `json:"own,omitempty"`
+	// and a name that a daemon or a task of the last realm serves, or the name
+	// of a realm below it. The realm holds the
+	// name apart from Services: a source of its maker from above never replaces
+	// it, and an exact Bind may give it another target. A record of an earlier
+	// Linker has none. The record of the root holds these names, its Images,
+	// Networks and Devices, and its ID alone.
+	Own ownNames `json:"own,omitempty"`
 	// Serve are the names that a daemon or a task serves, each a name of the realm that
 	// the daemon is in. The realm holds them apart from Services. A record of
 	// an earlier Linker has none.
 	Serve []string `json:"serve,omitempty"`
+	// Local says that the names of Serve are local alone: the realm has no
+	// bind of them, and reaches one by a bind that it or its maker makes.
+	Local bool `json:"local,omitempty"`
 	// Volumes are a realm's volumes, as its maker gave them at New and at
 	// each Bind. A
 	// restore resolves each source again through the realm above, and checks each
@@ -690,7 +694,7 @@ func (l *Linker) restore() error {
 	l.mu.Lock()
 	for _, r := range recs {
 		if p := l.realms[r.Parent]; !r.IsRealm && !r.Closing && !r.Ended && l.realms[r.ID] == nil && p.isRealm() {
-			p.heldServe = append(p.heldServe, r.Serve...)
+			p.hold(r)
 		}
 	}
 	// A realm was restored with the names of a task that ended while no Linker
@@ -738,6 +742,9 @@ func (l *Linker) restore() error {
 	}
 	l.mu.Lock()
 	l.above, l.restoring = above, false
+	// Before the return for a held record, and with every realm and daemon
+	// there: a daemon that is not yet restored would look like no server.
+	l.logMetLocked()
 	l.mu.Unlock()
 	// A start that holds a record removes nothing that no record names.
 	// Neither the records nor the Runner's list need link a held record to

@@ -9,67 +9,89 @@ A limit is shared: it binds all the tasks of a realm and all the realms below it
 
 ## A realm's services
 
-A realm reaches a service only through a name that it holds, which its maker bound, a daemon or a task of the realm serves, or its maker or a task of the realm bound inward.
-A daemon is a standing order to run a task (see `docs/reference/tasks.md`, "A daemon"), a task serves a name while it runs ("A task that serves a name"), and an inward name leads to a name of a realm below.
-The maker binds each service name of the new realm to a service name that the maker holds:
+A realm reaches a service only through a bind that it holds: a bind of its maker, or a bind of its own.
+A realm's own bind is an inward bind, or the bind `/NAME=./NAME` of a name that a daemon or a task of the realm serves.
+A daemon is a standing order to run a task (see `docs/reference/tasks.md`, "A daemon"), a task serves a name while it runs ("A task that serves a name"), and an inward bind leads to a name of the realm or of a realm below, or to a realm below, which is a set.
+The maker binds each path of the new realm to a path that the maker holds, with everything below it:
 
 ```
-bin/sealab realm new daftpunk --bind anthropic=main.anthropic --bind sealab.task \
+bin/sealab realm new daftpunk --bind /anthropic=/main.anthropic --bind /sealab.task \
     --image base
-bin/sealab realm bind daftpunk --bind search=team.search
+bin/sealab realm bind daftpunk --bind /search=/team.search
 bin/sealab realm show daftpunk
 ```
 
 `bin/sealab` is the binary that `docs/reference/install.md`, "Install", builds.
-`main.anthropic` is a service of the host, and `team.search` stands for any service name that the maker holds.
-`--bind NAME=SOURCE` binds the realm's service name `NAME` to the maker's service name `SOURCE`, and `--bind NAME` binds `NAME` under itself.
-`realm bind` sets service names in a realm that the caller made: it binds a service name that the realm holds to the new source, and adds a service name that it does not hold.
+`/main.anthropic` leads to a service of the host, and `/team.search` stands for any path that the maker holds.
+`--bind LEFT=RIGHT` binds the realm's path `LEFT` to the maker's path `RIGHT`, and `--bind PATH` binds `PATH` under itself.
+`RIGHT` is a path, such as `/model`, or a local path, such as `./svc/bsky`, which leads down by the names of realms to a name that a daemon or a task serves, or to a realm, which is a set.
+A local path reads no bind: `./c` does not lead through a bind of `c`, and gets `invalid_argument` with a message that names the bind, and the path to give in its place when there is one (see `docs/realm-contract.md`, "A realm's services").
+A name with no `/` first is taken too: `a=b` is `/a=/b`, `a` is `/a`, and `a=r/s` is `/a=./r/s`.
+So `--bind /bsky=./svc/bsky` lends each name below `svc/bsky`, now and later, and `--bind /bsky/read=./svc/bsky/read` lends one.
+Of the binds of a realm, the longest left side that matches a path wins.
+Only a set takes a longer bind below it, and a realm holds at most 128 binds.
+A realm's own bind is not above or below another bind of the realm: a call that would give such a pair gets `already_exists`.
+`realm bind` sets binds in a realm that the caller made: it binds a left side that the realm holds to the new right side, and adds one that it does not hold.
 A task that runs in a realm reaches a new service at its next call.
-`realm bind` with no realm named acts on the caller's own realm, and takes only `--bind NAME=REALM/.../NAME2` and `--exact`.
-`REALM/.../NAME2` is a path: one or more names of realms, each directly below the one before and the first directly below the caller's realm, and then a name that a daemon or a task of the last realm serves, or that the last realm holds inward (see `docs/realm-contract.md`, "A change of a realm").
-`realm bind OUTER --bind NAME=REALM/.../NAME2` gives the realm `OUTER` such a name, with the path read in `OUTER`, and with no task in `OUTER`.
+`realm bind` with no realm named acts on the caller's own realm, and takes only `--bind /PATH=./REALM/.../NAME2` and `--exact`.
+`./REALM/.../NAME2` is a local path: the names of realms, each directly below the one before and the first directly below the caller's realm, and then a name that a daemon or a task of the last realm serves, or that a realm directly below the last realm has, which is a set; with no `REALM`, the last realm is the caller's own (see `docs/realm-contract.md`, "A change of a realm").
+`realm bind OUTER --bind /PATH=./REALM/.../NAME2` gives the realm `OUTER` such a bind, with the path read in `OUTER`, and with no task in `OUTER`.
+When the maker of `OUTER` bound `/PATH` to a local path, the new path is read from the maker.
 So one command takes a name from any depth:
 
 ```
-bin/sealab realm bind --bind bsky.read=svc/bsky/read/api
+bin/sealab realm bind --bind /bsky.read=./svc/bsky/read/api
 ```
 
 Here a daemon in `svc/bsky/read` serves `api`.
-No realm between needs a bind, and `realm show` of such a realm does not give the name.
+No realm between needs a bind, and `realm show` of such a realm does not give the bind.
 On the host it acts on the root (see `docs/reference/services.md`, "A name that the root binds"), and takes `--image`, `--network` and `--device` too (see "The words of the root").
-With `--exact` and no realm named, each name that such a command bound and that this one does not give goes; in a realm, the command is refused when a realm below holds such a name.
+With `--exact` and no realm named, each inward bind that such a command made and that this one does not give goes; in a realm, the command is refused when a realm below holds it, or holds a path above it that no other bind keeps.
+It is refused too when it moves a bind or takes one away, and a path that a realm at any depth below holds then leads to no server and no set, where it led to one before.
 On the host, each word of the root that the command does not give goes too.
-Without `--exact`, nothing takes a service name away (see "A change of a realm").
-`realm show` gives each service name, its protocol or `-` when it states none, and the maker's own service name that it leads to, as `SOURCE`, and marks a service name whose service does not answer.
+Without `--exact`, nothing takes a bind away (see "A change of a realm").
+`realm show` gives each left side, its protocol or `-` when it states none, and the maker's own path that it leads to, as `SOURCE`, and marks one whose service does not answer.
 `realm show NAME` also prints `-` for the name of a server that did not answer.
 `realm show NAME...` prints several realms one after another, with an empty line between them.
-For a name that leads to no service of the host, `SOURCE` says `daemon NAME`, `task ID`, a path or `nothing serves it now`, and the protocol is the one that the server states.
-A path with no leading `/`, as `REALM/.../NAME`, starts at the realm that the command shows: it is an inward name of that realm.
+For a path that leads to no service of the host, `SOURCE` says `daemon NAME`, `task ID`, a path or `nothing serves it now`, and the protocol is the one that the server states.
+A local path, as `./REALM/.../NAME`, starts at the realm that the command shows: it is an inward bind of that realm.
 A path with a leading `/`, as `/REALM/.../NAME`, starts at the root: a realm above holds the name and lends it down.
 In a task, such a path starts at the task's own realm.
-`--bind` takes no leading `/`: a realm takes a name only from a realm below it, or from the realm above that lends it.
+`realm show NAME --json` marks each bind of the realm's own with `own`.
 `docs/realm-contract.md`, "A realm's services", gives the whole rule.
 
-A task in `daftpunk` calls `/anthropic/Messages`, and the Linker passes the call on to `main.anthropic` as `/main.anthropic/Messages`, so the service sees its own name.
-The task cannot call `/main.anthropic/Messages`: it holds no such service name, and the Linker answers `not_found`.
-A realm below it, `daftpunk/helper`, binds a service name of `daftpunk`, such as `--bind anthropic`, and reaches `main.anthropic` too, through both service names.
-The Linker checks each service name when it binds it, and again for a realm below when the realm above changes and when a restart restores the realm, and it resolves the service name at each call, one step for each realm on the way up.
+`sealab realm explain PATH` prints each bind that a path takes, from the realm up, and what the path leads to.
+With `--realm NAME`, the path is one of a realm that you made.
+It goes as far as your own names go: at a bind of your maker it says `above`, and names no realm above you.
+For a local path that meets a bind, it names that bind and says that a local path reads no bind.
 
-A source that the maker does not hold gets `not_found`, the same answer as a service name that does not exist; the command line names the source and what the maker holds.
-To supply a missing source in `PARENT/NAME`, bind that service name in `PARENT` from a service name that its maker holds.
-`sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry.write` and `sealab.telemetry.read` are bound only under their own service names, and no other service name that starts with `sealab`, in any case, is bound on either side: a `New` or a `Bind` that tries gets `invalid_argument`.
+```
+bin/sealab realm explain /anthropic --realm daftpunk
+```
+
+A task in `daftpunk` calls `/anthropic/Messages`, and the Linker passes the call on to `main.anthropic` as `/main.anthropic/Messages`, so the service sees its own name.
+The task cannot call `/main.anthropic/Messages`: it holds no such path, and the Linker answers `not_found`.
+A realm below it, `daftpunk/helper`, binds a path of `daftpunk`, such as `--bind /anthropic`, and reaches `main.anthropic` too, through both binds.
+The Linker checks each bind when it makes it, and again for a realm below when the realm above changes and when a restart restores the realm, and it resolves the path at each call, one step for each realm on the way up.
+A bind that leads to nothing answers `unavailable`, and a path that no bind matches answers `not_found`.
+
+A source that the maker does not hold gets `not_found`, the same answer as a path that does not exist; the command line names the source and what the maker holds.
+To supply a missing source in `PARENT/NAME`, bind that path in `PARENT` from a path that its maker holds.
+`sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry.write` and `sealab.telemetry.read` are bound only under their own paths, and no other part that starts with `sealab`, in any case, is bound on either side: a `New` or a `Bind` that tries gets `invalid_argument`.
 The exception is `sealab.telemetry.facts` under its own name, which stands for the attribute `sealab.telemetry/facts`.
 `sealab.volume` is bound only with `sealab.realm`: a realm that holds it holds `sealab.realm` too, and a `New` or a `Bind` that gives one without the other gets `invalid_argument`.
 A record that holds `sealab.volume` and no `sealab.realm` does not restore: a start holds its realm.
-A realm holds at most 68 service names, which is room for the 64 services of the host's directory, `sealab.telemetry.write` and `sealab.telemetry.read` among them, and `sealab.realm`, `sealab.task` and `sealab.volume`.
+A realm holds at most 128 binds: those that its maker bound, its inward binds and the binds of the names that its daemons and tasks serve, together.
 No realm reaches a service of the Runner.
 
 A realm also holds *attributes*, grants that no task calls, each a key with a value.
 The one attribute is `sealab.telemetry/facts` with the value `enabled`, which puts the facts that the realm's daemons and tasks state on the spans of their calls (see `docs/reference/telemetry.md`, "The Linker's spans").
 `realm new` and `realm bind` lend it with `--attr KEY=VALUE`, from a maker that holds it, and the root holds it (see `docs/realm-contract.md`, "A realm's attributes").
 
-The description that a realm reads has `service` set to the service name that the realm holds, in `GET /` and in `GET /<service>` alike.
-The Linker checks the service's own description against the service's own name first, and gives `GET /<service>` the entry that `GET /` gives.
+The description that a realm reads has `service` set to the path that reaches the service, in `GET /` and in `GET /<path>` alike.
+The Linker checks the service's own description against the service's own name first, and gives `GET /<path>` of a server the entry that `GET /` gives.
+`GET` of a set gives `{"entries":[...]}`, one for each part directly below it.
+A bind that goes on below a server has an entry with an `error`.
 The Linker sets that member alone.
 The prose of a description, and the headers and the bodies of a service's answers, pass as the service wrote them, so a service of the host that names itself there tells a realm its name.
 `docs/realm-contract.md`, "What a realm can learn about names", gives the limit.
@@ -81,13 +103,18 @@ A maker learns the services of a realm that it made with `sealab realm show NAME
 Neither ever gives the name of a service of the host that the caller does not hold under that name.
 
 `sealab realm show NAME --json` of a realm directly below your own gives, in the member `given` of each entry of `services`, `images`, `networks`, `devices` and `volumes`, what the maker of the realm gave for it, in a form that `New` and `Bind` take again.
-For a service name, an image, a network and a device, `given` is the maker's word for the source.
+For a bind, `given` is the right side, and for an image, a network and a device, it is the maker's word for the source.
 For a volume, it is `SOURCE:NAME:MODE`, with the mode that the maker gave, and `SOURCE/PATH` for a part.
-A served name and an inward name of the realm have no `given`, and neither has an image, a network or a device whose record holds no word that `New` takes, a realm further below, or `realm show` with no NAME (see `docs/realm-contract.md`, "What the maker gave").
+A served name and an inward bind of the realm have no `given`, and neither has an image, a network or a device whose record holds no word that `New` takes, a realm further below, or `realm show` with no NAME (see `docs/realm-contract.md`, "What the maker gave").
 
-What a service name is bound to changes only at `realm bind`, which binds it to a new source while no task runs in the realm or in a realm below it (see "A change of a realm").
-What a service name of the host leads to is decided at each call: a server when the root binds the name, and else the service of the host's directory.
-The realm's record holds each service name with the maker's service name on the right, and a restart of the Linker restores it from there.
+What a left side is bound to changes only at `realm bind`, which binds it to a new right side while no task runs in the realm or in a realm below it (see "A change of a realm").
+What a path of the host leads to is decided at each call: a server when the root binds the name, and else the service of the host's directory.
+The realm's record holds each bind as two paths, and a restart of the Linker restores it from there.
+A record of names restores, and is written in paths at its next change.
+An earlier Linker followed a local path through a bind of a realm below.
+A local path reads no bind, so a bind whose local path lands on a bind, where no daemon, task or realm of that name is, leads to nothing after the change.
+The operator binds the path to the server.
+`sealab realm explain` names the bind that the path meets, and the Linker's log has a line for it at each restart.
 The Linker's line "call" keeps the name that the task asked for in `service`, and adds `host_service`, the service of the host that served it, or the name that the root binds and that the call reached.
 
 ## The words of the root
@@ -102,8 +129,8 @@ bin/sealab realm show
 ```
 
 `docs/reference/install.md`, "The words of the images", gives the root the images that it builds, and the examples of each document take those words.
-`realm show` with no realm named prints the root on the host: each word with its source, each service name, its attributes, and the volumes that the host offers.
-A name that the root binds has the source `REALM/.../NAME`, and a name of the host itself has `-`.
+`realm show` with no realm named prints the root on the host: each word with its source, each path, its attributes, and the volumes that the host offers.
+A name that the root binds has the source `./REALM/.../NAME`, and a name of the host itself has `-`.
 
 - The sources are those of "A realm's images", "A realm's networks" and "A realm's devices".
 - The root holds at most 64 words of images, and at most 16 of networks and 16 of devices.
@@ -112,7 +139,7 @@ A name that the root binds has the source `REALM/.../NAME`, and a name of the ho
 - A word gets a new source with the same command, and each realm that holds the word has the new source.
   The command is refused while a task runs, or a daemon is not stopped, in a realm at any depth that holds what the word leads to through it, and the message names one.
 - `--exact` with no realm named acts on all that the root holds: each name and each word that the command does not give goes.
-  So `realm bind --exact --bind NAME=REALM/.../NAME2` also takes every word.
+  So `realm bind --exact --bind /PATH=./REALM/.../NAME2` also takes every word.
   The command is refused, and nothing changes, when a realm holds a word that it does not give.
 
 A realm from before the root held words keeps its sources of the host, and works as before.
@@ -245,7 +272,7 @@ bin/sealab realm new dev --volume main.gocache:gocache --env GOCACHE=/vol/gocach
 
 A key has the rule of a task's `--env`: letters, digits and `_`, and no digit first.
 A value holds no NUL byte.
-A realm has at most 64 variables, of at most 32768 bytes in their names and values, and a `New` over either bound is refused after the checks of the realm's name and of the number of its service names, and before any key, service name or volume is checked.
+A realm has at most 64 variables, of at most 32768 bytes in their names and values, and a `New` over either bound is refused after the checks of the realm's name and of the number of its binds, and before any key, service name or volume is checked.
 Each task of the realm has each variable, also a task that a task of the realm runs without `--realm`, and a task's own `--env` wins for a key that both give.
 Each variable passes over the image's own, as a task's `--env` does.
 A realm below gets none of them: its maker gives its own, as it gives its volumes.
@@ -320,15 +347,17 @@ Each option sets what it names, and the rest stays.
 It is not one act: a realm that takes the change keeps it when a later one fails.
 `--exact` takes one NAME, because it takes away what the options do not name.
 `--exact` makes the realm what `realm new` with the same options makes, with its defaults, and what the options do not name goes.
-An inward name stays while its path leads to a name that its last realm serves or holds inward, or while a realm directly below holds it.
+An inward bind stays while its path leads to a name that its last realm serves or to a realm, or while a realm directly below holds it.
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.
 A realm changes in place because a removal takes the volumes that it owns and every realm below it.
 `--exact` states the whole realm, so a script can run it again with the same result: a flag for each kind of removal, such as `--unbind`, could not say "and nothing else", and an empty source, such as `--env KEY=`, already means an empty value.
 A realm below follows what a name leads to now, because a record holds the source's name and a restart resolves it again.
-A call that only adds service names, attributes, images, networks and devices that the realm does not hold is taken at any time, and a call that changes nothing is no error.
-So is a call that gives a word another source that leads to the same image, network or device of the host.
+A call that only adds binds, attributes, images, networks and devices that the realm does not hold is taken at any time, and a call that changes nothing is no error.
+A bind above or below another bind of the realm is an exception: it changes where a path leads.
+It waits as any other change does, while a task runs in the realm, or in a realm below that reaches the path.
+A call that gives a word another source that leads to the same image, network or device of the host is taken at any time too.
 Any other call is refused with `invalid_argument` while a task runs or starts in the realm or in a realm below it, and while a daemon there is not stopped, and the message names one such task or the daemon (see `docs/reference/tasks.md`, "A daemon").
-A realm below follows: the Linker resolves its service names, images, networks, devices and volumes again through the realm above, checks its attributes against it, and refuses a change that leaves one with a service name, an image, a network, a device or a volume that leads nowhere, or with an attribute that the realm above does not hold.
+A realm below follows: the Linker resolves its binds, images, networks, devices and volumes again through the realm above, checks its attributes against it, and refuses a change that leaves one with a bind, an image, a network, a device or a volume that leads nowhere, or with an attribute that the realm above does not hold.
 The message names that realm.
 A call that changes a limit sets it on the realm's slice before it writes the record.
 If either fails, the Linker sets the old limits back on the slice, and nothing changes; if that fails too, the slice keeps the new limits, and the log says so.
@@ -337,7 +366,7 @@ While that call is under way, a second `Bind` of the realm that changes a limit 
 
 ## A realm's inside as a text
 
-The inside of a realm is the volumes that it owns, its inward names, and the realms directly below it with their daemons.
+The inside of a realm is the volumes that it owns, its inward binds, and the realms directly below it with their daemons.
 `sealab realm apply` brings that inside to a text, writes it as one text, and compares a text with it.
 It reads `GET /`, `sealab.realm/List` and `sealab.realm/Show`, so it needs a realm that holds `sealab.realm`.
 `--print` and `--check` change nothing.
@@ -358,10 +387,10 @@ A text is one JSON object:
 {
   "protocol": "sealab.olix0r.net/realm/v1",
   "volumes": ["index"],
-  "bind": {"find": "search/find"},
+  "bind": {"/find": "./search/find"},
   "realms": {
     "search": {
-      "bind": ["posts.read"],
+      "bind": ["/posts.read"],
       "images": {"base": "base"},
       "volumes": ["code:code:ro", "index:index"],
       "env": {"DATA_DIR": "/vol/index"},
@@ -375,10 +404,12 @@ A text is one JSON object:
 
 - `protocol` is the protocol of `sealab.realm`, and a text must have it.
 - `volumes` lists the names of the volumes that the realm owns.
-- `bind` maps each inward name of the realm to its path, `REALM/.../NAME`, with no leading `/`.
+- `bind` maps each inward bind of the realm to its local path, `./REALM/.../NAME`.
+  The command also reads the form with no `./` and no `/` first on the left.
 - `realms` maps the name of each realm directly below to the members of `New` other than `name`, and to `daemons`.
   `daemons` maps the name of each daemon to the members of `NewDaemon` other than `name` and `realm`.
-  Its `bind` holds only names that its maker lends, in either form that `New` takes, and no path.
+  Its `bind` holds what its maker lends, in a form that `New` takes.
+  A right side such as `r/s`, with neither `/` nor `./` first, is refused: it reads as an inward name, which is in the text of that realm.
   A `bind` of `sealab.telemetry.facts` states the attribute `sealab.telemetry/facts`.
 
 A text says nothing of the realm itself, whose names, limits and own daemons belong to the text of the realm above.
@@ -401,7 +432,7 @@ The text holds the value of each variable.
 
 ```
 volume cache: missing
-inward find: differs: text "search/nothing", realm "search/find"
+inward /find: differs: text "./search/nothing", realm "./search/find"
 realm other: not stated
 env search DATA_DIR: differs
 processes_max search: differs: text 128, realm 64
@@ -413,7 +444,7 @@ A line gives the kind, the place and the name, and then `missing` when only the 
 `-` stands for what one side does not say.
 A line about a variable names its key, and shows no value.
 The kinds `volume`, `inward`, `realm` and `daemon` are whole objects.
-The others are the members of a realm or of a daemon: `bind`, `attr`, `image`, `network`, `device`, `mount` (a volume that a realm takes), `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max`, `args`, `devices`, `serve` and `cron`.
+The others are the members of a realm or of a daemon: `bind`, `attr`, `image`, `network`, `device`, `mount` (a volume that a realm takes), `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max`, `args`, `devices`, `serve`, `local` and `cron`.
 A realm or a daemon that only one side has is one line.
 The lines come in a fixed order: the volumes, the inward names and the realms, and in a realm its members and then its daemons, each group by name.
 A mount with no mode is `rw`, a schedule is compared with one space between its fields, and the order of `devices` and of `serve` says nothing.
@@ -426,10 +457,12 @@ Each entry has `kind` and `status`, and, where they apply, `name`, `realm`, `dae
 The exit status of `--check` is 0 when the text and the realm agree, 3 when anything differs, 2 for a misuse of the command line, and 1 on an error.
 
 `sealab realm apply FILE` brings the live inside to the text of `FILE`, or of standard input for `-`.
-Before its first write, it checks that the realm holds each service name, attribute, image, network, device and volume that the text gives to a stated realm, or that the text makes it, as a volume or an inward name at the top.
+Before its first write, it checks that the realm holds each path of a right side, attribute, image, network, device and volume that the text gives to a stated realm, or that the text makes it, as a volume or an inward name at the top.
 It also checks that the realm holds `sealab.volume` to make a volume, and `sealab.task` to make a daemon or, with `--replace`, to replace one.
 For this check, `--replace` may replace each stated daemon that is not stopped and that differs, or whose realm needs a `Bind`.
 It names each one that is missing, with its place in the text, changes nothing, and exits 1.
+The realm holds a path when it holds the path or a path below it, or holds a bind above it that is a set.
+A path below an inward name that the text makes is for the Linker to find.
 It refuses a key or a value of `attrs` that it does not know before this check: it names the realm in the text, changes nothing, and exits 1.
 
 It then makes these calls, once each, in this order (with `--replace`, see below):
@@ -446,7 +479,7 @@ While that change does not pass, apply does not make the daemon.
 So plain apply never makes a source that needs that daemon.
 `--replace` makes the daemon: step 5 of the first run is then refused, and a second run takes the daemon down, changes the source and makes the daemon again.
 
-A stated realm is exact: a service name, an attribute, a word, a volume, a variable, the working directory or a limit that the text omits goes.
+A stated realm is exact: a bind, an attribute, a word, a volume, a variable, the working directory or a limit that the text omits goes.
 The `Bind` then has `exact`, and gives back each inward name of that realm with its path.
 An inward name with the empty target cannot be given back, and it goes when no daemon or task of the realm serves it and no realm directly below holds it.
 A `Bind` that takes nothing away has no `exact`.
@@ -461,6 +494,9 @@ A second apply of a text that agrees makes no call that writes.
 
 A call that the Linker refuses is named on standard error with the thing that it was for and the Linker's message, and the other calls go on.
 After a refused change of a stated realm, apply makes no new daemon there.
+A `Bind` reads a local path from the realm that it changes, and a text reads it from the realm of the text.
+So apply gives a stated realm a new local path only in the `New` that makes the realm.
+For a realm that exists, apply names the path, makes no `Bind` of that realm, and says to remove the realm and to apply the text again.
 Without `--replace`, it also names each daemon that is not stopped and each task that runs in that realm; for `--replace`, see "Replacing daemons".
 A path that leads nowhere yet refuses its own `Bind` alone; apply that text again after the text below makes the name.
 A call that gets no answer ends the apply with status 1, and the message names what was made before it.
@@ -478,7 +514,7 @@ No line of apply holds the value of a variable.
 - When the Linker refuses the `Bind` of a stated realm in step 2 as `invalid_argument`, apply removes each stated daemon of that realm that is not stopped, makes the same `Bind` again, and makes the daemons from the text.
 
 In a realm whose `New` or `Bind` stays refused, apply replaces no daemon, also none that differs.
-So a name that a stated daemon serves, and that the text now lends to its realm, is refused as `already_exists`: remove the daemon first.
+So a name that a stated daemon serves without `local`, and that the text now lends to its realm, is refused as `already_exists`: remove the daemon first.
 A realm that needs both is taken down once, and apply removes each daemon at most once in a run.
 So the `Bind` of step 5 takes no daemon down: when it is refused, apply reports it, and a second `apply --replace` finishes the change.
 A removal ends the daemon's task and removes the daemon's ended tasks and what they printed (see `docs/realm-contract.md`, "A daemon").
@@ -508,13 +544,13 @@ The changes that a `Bind` can lose are these:
 
 - In the realm of the text, an inward name that the other added goes, one that the other removed comes back, and one that the other gave a new path gets the old path back.
   The Linker refuses the `Bind` instead when a realm directly below holds the added name, or when the old path leads nowhere.
-- In a stated realm, a service name, an attribute, a word, a volume, a variable, a working directory or a limit that the other added goes.
+- In a stated realm, a bind, an attribute, a word, a volume, a variable, a working directory or a limit that the other added goes.
   So does an inward name that the other added, whose path leads nowhere and that no realm directly below it holds.
   An inward name that the other removed comes back, and one that the other gave a new path gets the old path back.
   The Linker refuses the `Bind` instead when the old path leads nowhere.
 
 A wrong text is refused before the first call, with the place in the text.
-Such are an unknown member, a wrong type, a member given twice, an unknown `protocol`, a mount in the `volumes` at the top, a bare volume name in the `volumes` of a realm, a path in the `bind` of a stated realm, a name in the `volumes` at the top that no volume can have, and a name in an `env` that no variable has.
+Such are an unknown member, a wrong type, a member given twice, an unknown `protocol`, a mount in the `volumes` at the top, a bare volume name in the `volumes` of a realm, a right side such as `r/s`, with neither `/` nor `./` first, in the `bind` of a stated realm, a name in the `volumes` at the top that no volume can have, and a name in an `env` that no variable has.
 The refusal of the last does not write the name, which can hold a value.
 A text over 1 MiB is refused.
 The command reads JSON alone: it refuses a text whose first byte that is not white space is not `{`.
@@ -556,7 +592,7 @@ At times the kernel also kills another process of the realm, such as the process
 A task is at most 16 levels below the root.
 No realm is deeper than 15 levels.
 A task at depth 16 can run no task without `--realm`, and a task in a realm at depth 15 can make no realm.
-A realm at any depth may hold any service name.
+A realm at any depth may hold any path.
 A call that would put a realm or a task deeper is refused with `invalid_argument`, and so is a daemon whose tasks would be deeper.
 A realm that a task makes is one level below the realm that the task is in, however deep the task is below that realm: a chain of tasks run without `--realm` deepens the tasks and not the realms that they make.
 `bin/sealab service describe --json sealab.realm/New` gives the input and output schemas, examples and common errors; `docs/realm-contract.md`, "The system's services", gives the depth rule.

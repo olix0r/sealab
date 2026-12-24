@@ -913,6 +913,7 @@ func callOK(t *testing.T, c caller, path, body string) map[string]any {
 	if err := json.Unmarshal(a.body, &out); err != nil {
 		t.Fatalf("%s: %v: %s", path, err, a.body)
 	}
+	bareShow(t, out)
 	return out
 }
 

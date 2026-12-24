@@ -29,6 +29,9 @@ func TestABindThatIsRecordedAnswersWhenTheTasksCannotBeRead(t *testing.T) {
 	if err := json.Unmarshal(a.body, &out); err != nil {
 		t.Fatal(err)
 	}
+	if err := bareEntries(out.Services); err != nil {
+		t.Fatal(err)
+	}
 	if len(out.Services) != 1 || out.Services[0].Name != serviceA {
 		t.Fatalf("the answer holds the names %+v", out.Services)
 	}
@@ -56,6 +59,9 @@ func TestANewThatMakesTheRealmAnswersWhenNoProtocolCanBeRead(t *testing.T) {
 	}
 	var out realmOutput
 	if err := json.Unmarshal(a.body, &out); err != nil {
+		t.Fatal(err)
+	}
+	if err := bareEntries(out.Services); err != nil {
 		t.Fatal(err)
 	}
 	if len(out.Services) != 1 || out.Services[0].Name != serviceA || out.Services[0].Protocol != "" {

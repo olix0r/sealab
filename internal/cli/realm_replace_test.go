@@ -333,7 +333,7 @@ func TestReplaceRemovesNothingForARefusalThatIsNoWork(t *testing.T) {
 	_, _, w := made(t, oneRealm(rMembers, rDaemon))
 	// The daemon serves the name x, so no maker binds it.
 	w.wantReplace(t, "a name that the daemon serves", oneRealm(rMembers+`,"bind":{"x":"posts.read"}`, rDaemon), 3,
-		"bind r x: missing: text \"posts.read\", realm -\n", "sealab: realm r: already_exists: ")
+		"bind r /x: missing: text \"/posts.read\", realm -\n", "sealab: realm r: already_exists: ")
 	if got, want := w.kinds(), []string{"Bind"}; !slices.Equal(got, want) {
 		t.Errorf("apply wrote %v, want %v", got, want)
 	}
@@ -351,7 +351,7 @@ func TestReplaceFinishesInTwoRunsWhatPlainApplyCannot(t *testing.T) {
 		}
 	}
 	w.writes()
-	w.wantReplace(t, "the first run", text, 3, "daemon r/d: made\ninward api: made\nbind r find: differs: text \"api\", realm \"posts.read\"\n",
+	w.wantReplace(t, "the first run", text, 3, "daemon r/d: made\ninward /api: made\nbind r /find: differs: text \"/api\", realm \"/posts.read\"\n",
 		"sealab: realm r: invalid_argument: ", "sealab: realm r: the daemon d is not stopped\n")
 	if got := w.kinds(); slices.Contains(got, "RemoveDaemon") {
 		t.Errorf("the first run removed a daemon that it made: %v", got)

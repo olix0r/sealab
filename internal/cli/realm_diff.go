@@ -168,6 +168,7 @@ func daemonDifferences(t, l daemonMembers) []difference {
 	out = append(out, variables(t.Env, l.Env)...)
 	out = append(out, compare("workdir", one(t.Workdir), one(l.Workdir))...)
 	out = append(out, compare("serve", set(t.Serve), set(l.Serve))...)
+	out = append(out, compare("local", one(t.Local), one(l.Local))...)
 	return append(out, compare("cron", one(schedule(t.Cron)), one(schedule(l.Cron)))...)
 }
 

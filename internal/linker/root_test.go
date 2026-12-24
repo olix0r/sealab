@@ -52,6 +52,12 @@ func readRoot(t *testing.T, a answer) rootAnswer {
 	if r.Services == nil {
 		t.Fatalf("services is null: %s", a.body)
 	}
+	// Each entry names its service by a path.
+	for _, e := range r.Services {
+		var path string
+		json.Unmarshal(e["service"], &path)
+		e["service"], _ = json.Marshal(bare(t, path, "/"))
+	}
 	return r
 }
 
@@ -353,7 +359,7 @@ func TestTheRootDescribesTheLinkersOwnServiceWhenItHoldsIt(t *testing.T) {
 	if got := r.names(); !slices.Equal(got, slices.Sorted(slices.Values(rootHolds))) {
 		t.Fatalf("services %v, want %v", got, rootHolds)
 	}
-	d := servicetest.Check(t, l.Root(), RealmService)
+	d := servicetest.Check(t, bareDescriptions(t, l.Root()), RealmService)
 	var got servicetest.Description
 	if err := service.Decode(must(json.Marshal(r.entry(t, RealmService))), &got); err != nil {
 		t.Fatal(err)
@@ -375,7 +381,7 @@ func TestTheRootDescribesTheLinkersOwnServiceWhenItHoldsIt(t *testing.T) {
 func TestTheSystemsServicesDescribeThemselvesCompletely(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	for _, svc := range []string{RealmService, TaskService, VolumeService} {
-		d := servicetest.Check(t, l.Root(), svc)
+		d := servicetest.Check(t, bareDescriptions(t, l.Root()), svc)
 		all := d.Description
 		for _, e := range d.Endpoints {
 			if len(e.Examples) == 0 && e.Name != "Output" && e.Name != "Run" {

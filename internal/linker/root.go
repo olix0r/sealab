@@ -19,7 +19,8 @@ import (
 const about = `This socket serves one realm: a list of services, which its maker can change. ` +
 	`GET / gives this answer. In it, "services" holds the description of each service that the realm holds, sorted by name. ` +
 	`On the socket of a task, "realm" says where the caller is: the name of the caller's realm, the id of the caller's task, the limits that bind the caller, the names of the volumes that the caller's realm owns, and the attributes of the caller's realm. ` +
-	`GET /<service> gives the description of one service. ` +
+	`A service is at a path, such as /model/anthropic, and "service" gives that path. "cut" is true when the list holds the first 256 services alone. ` +
+	`GET /<service> gives the description of one service, and GET of a path with more services below it gives "entries": one for each part directly below, each a service with its "protocol", or a "set" with more below. ` +
 	`A description lists the service's endpoints. Each endpoint has a name and prose. An endpoint with schemas also has an inputSchema for the body of a call, an outputSchema for the answer, and examples. ` +
 	`A call of an endpoint with schemas is POST /<service>/<endpoint> with one JSON object as the body, of at most 1 MiB. An empty body means {}. ` +
 	`For example: curl --unix-socket <this socket> -d '{}' http://sealab/<service>/<endpoint>. ` +
@@ -75,6 +76,10 @@ func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, service.Unavailable, err.Error())
 		return
 	}
+	cut := false
+	if s, ok := m.lister(); ok {
+		names, cut = s.serverPaths(names)
+	}
 	entries := make([]json.RawMessage, len(names))
 	for i, d := range m.describeAll(ctx, r.Context(), &fetches, names, m.targets(names), nil) {
 		entries[i] = d.entry
@@ -100,11 +105,12 @@ func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request) {
 		About    string            `json:"about"`
 		Realm    *selfInfo         `json:"realm,omitempty"`
 		Services []json.RawMessage `json:"services"`
+		Cut      bool              `json:"cut,omitempty"`
 		Volumes  []volumeEntry     `json:"volumes,omitempty"`
 		Images   []imageEntry      `json:"images,omitempty"`
 		Networks []networkEntry    `json:"networks,omitempty"`
 		Devices  []deviceEntry     `json:"devices,omitempty"`
-	}{about, self, entries, volumes, shownImages(held), shownNetworks(held), shownDevices(held)}); err != nil {
+	}{about, self, entries, cut, volumes, shownImages(held), shownNetworks(held), shownDevices(held)}); err != nil {
 		writeError(w, http.StatusInternalServerError, service.Internal, "the realm cannot be described")
 		return
 	}
@@ -178,6 +184,11 @@ func (m *Realm) describeAll(ctx, logCtx context.Context, fetches *sync.WaitGroup
 	return out
 }
 
+// noServer is the target of a name that reaches no server of its own: see
+// missesLocked. It is a token that leads nowhere, so the entry of the name has
+// the error of a server that no task serves.
+const noServer = "@"
+
 // target returns the name of the table that the held name reaches, and false
 // when the realm does not hold name. A token is its own target: only the
 // Linker asks for one, for a description that it reads for the host.
@@ -189,10 +200,18 @@ func (m *Realm) target(name string) (string, bool) {
 	if isToken(name) {
 		return name, true
 	}
-	if !m.all && !m.held.has(name) {
+	r := m.held.tree().route(name)
+	if !m.all && len(r.steps) == 0 {
 		return "", false
 	}
-	return m.held.tree().route(name).target(), true
+	if t, ok := m.t.(*realmTable); ok {
+		t.l.mu.Lock()
+		defer t.l.mu.Unlock()
+		if t.l.missesLocked(r) {
+			return noServer, true
+		}
+	}
+	return r.target(), true
 }
 
 // targets returns target of each name, with "" for a name that the realm does
@@ -389,7 +408,7 @@ func (m *Realm) await(ctx, logCtx context.Context, name, target string, f *fetch
 	if isToken(name) {
 		as = own
 	}
-	entry, err := checkDescription(own, as, f.got.body, server)
+	entry, err := checkDescription(own, "/"+as, f.got.body, server)
 	if err != nil {
 		message := "the service's description does not follow the contract: " + err.Error()
 		return described{m.unavailable(logCtx, name, message, server), message}
@@ -505,7 +524,7 @@ func (m *Realm) unavailable(ctx context.Context, name, message string, server bo
 	entry, _ := json.Marshal(struct {
 		Service string        `json:"service"`
 		Error   service.Error `json:"error"`
-	}{name, service.Error{Code: service.Unavailable, Message: message}})
+	}{"/" + name, service.Error{Code: service.Unavailable, Message: message}})
 	return entry
 }
 

@@ -179,7 +179,7 @@ func TestApplyLacksNoServiceThatItHoldsAtItsPath(t *testing.T) {
 	text := &realmText{Volumes: []string{"v"}, Realms: map[string]statedRealm{
 		"r": {Daemons: map[string]daemonMembers{"d": {}}},
 	}}
-	if got := c.lacked(&rootInfo{Realm: &selfInfo{}}, text, &realmText{}, nil, false); len(got) != 0 {
+	if got := c.lacked(reach{}, &rootInfo{Realm: &selfInfo{}}, text, &realmText{}, nil, false); len(got) != 0 {
 		t.Errorf("lacked = %q; saw %v", got, s.Seen())
 	}
 }

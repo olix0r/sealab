@@ -151,12 +151,15 @@ func TestARestoreChecksTheFormOfAPathAlone(t *testing.T) {
 	}
 }
 
-// A path may end at a name that the last realm holds inward.
-func TestAPathEndsAtAnInwardName(t *testing.T) {
+// A path reads no bind: one that ends at a name that the last realm holds
+// inward is refused, with the path to the daemon, which is taken.
+func TestAPathThatEndsAtAnInwardNameIsRefused(t *testing.T) {
 	f := newChainFixture(t)
 	s := f.bind(t, f.daemon, "inbox", answersOK)
 	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc/bsky","bind":{"held":"mods/inbox"}}`)
-	callOK(t, f.root, realmSvc+"/Bind", `{"bind":{"m":"svc/bsky/held"}}`)
+	refusedAtBind(t, mustCall(t, f.root, "POST", realmSvc+"/Bind", `{"bind":{"m":"svc/bsky/held"}}`), "the bind through held",
+		"./svc/bsky/held meets the bind of /held of the realm svc/bsky, and a local path reads no bind: give ./svc/bsky/mods/inbox")
+	callOK(t, f.root, realmSvc+"/Bind", `{"bind":{"m":"svc/bsky/mods/inbox"}}`)
 	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"team","bind":["m"]}`)
 	f.wantCall(t, f.taskIn(t, "team"), "m", http.StatusOK)
 	if got := posts(s); len(got) != 1 || got[0].path != "/inbox/Call" {
@@ -290,8 +293,9 @@ func TestARealmOnAPathMayBeNamedSealab(t *testing.T) {
 
 // A maker lends a name that its holder has by a path as any name. The open calls
 // count by the realm directly below the holder, not by a realm of the path, and
-// the server receives the caller's path as for any call. A lend takes no path:
-// a source with a "/" is a name of the realm that takes it.
+// the server receives the caller's path as for any call. A Bind of a realm
+// takes a source with a "/" for a path from that realm, and a New takes it for
+// a path from the maker.
 func TestALentNameOfAPathCountsByTheRealmBelowItsHolder(t *testing.T) {
 	f := newChainFixture(t)
 	f.hold(t, "svc")
@@ -301,7 +305,7 @@ func TestALentNameOfAPathCountsByTheRealmBelowItsHolder(t *testing.T) {
 		ids[n] = newNamed(t, f.root, `{"name":"`+n+`","bind":["m"]}`)
 	}
 	wantCodeOf(t, mustCall(t, f.root, "POST", realmSvc+"/Bind", `{"realm":"svc/c","bind":{"n":"bsky/mods/inbox"}}`), http.StatusNotFound, "not_found")
-	wantCodeOf(t, mustCall(t, f.root, "POST", realmSvc+"/New", `{"name":"svc/g","bind":{"n":"bsky/mods/inbox"},"images":{"img":"img"}}`), http.StatusNotFound, "not_found")
+	callOK(t, f.root, realmSvc+"/New", `{"name":"svc/g","bind":{"n":"bsky/mods/inbox"},"images":{"img":"img"}}`)
 	release := make(chan struct{})
 	s := f.bind(t, f.daemon, "inbox", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		<-release

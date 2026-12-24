@@ -9,8 +9,8 @@ import (
 // Realm is a realm of a tree. The root of the tree has no maker.
 type Realm struct {
 	Binds []Bind
-	// ByLeft, when it is not nil, maps the one part of the left side of each
-	// bind of the realm to the bind. A resolution then looks a path up there,
+	// ByLeft, when it is not nil, maps the parts of the left side of each bind
+	// of the realm, joined by "/", to the bind. A resolution then looks a path up there,
 	// and does not read Binds. A bind there with no right side is no bind.
 	// Check takes the binds to check from Binds, and resolves the paths above
 	// them through ByLeft when it is not nil.
@@ -23,7 +23,12 @@ type Realm struct {
 	// does not list those servers, so whoever reads the answer looks for one.
 	// The root of a host has them: its services' directory, and the services
 	// that are built in.
+	//
+	// A first part that a bind is below names a set, unless Has says that a
+	// server has that name. No server serves a path in a set. Has may be nil,
+	// for a realm where no server has a name.
 	Outside bool
+	Has     func(name string) bool
 }
 
 // Bind maps the given path Left of a realm, with everything below it, to the

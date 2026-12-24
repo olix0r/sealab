@@ -18,7 +18,7 @@ func TestTaskRunWithServeServesTheNames(t *testing.T) {
 	if got := h.runner.starts; len(got) != 2 || slices.ContainsFunc(got, func(s runner.StartInput) bool { return !s.Serve }) {
 		t.Errorf("the starts are %+v, want two with serve", got)
 	}
-	wantLines(t, "realm show", h.must(t, "realm", "show", "daftpunk"), `inbox +\S+ +task `+id, `admin +\S+ +task `+id)
+	wantLines(t, "realm show", h.must(t, "realm", "show", "daftpunk"), `/inbox +\S+ +task `+id, `/admin +\S+ +task `+id)
 	wantLines(t, "task show", h.must(t, "task", "show", id), `serve +inbox, admin`)
 }
 

@@ -182,7 +182,7 @@ func TestShowOfARealmGivesTheRealmsBelowItAndItsTree(t *testing.T) {
 	for _, r := range proj.Realms {
 		var held []string
 		for _, n := range r.Services {
-			held = append(held, n.Name+"="+n.To)
+			held = append(held, bare(t, n.Name, "/")+"="+bare(t, n.To, "/"))
 		}
 		got = append(got, fmt.Sprintf("%s %s %d %d", r.Name, strings.Join(held, ","), r.Running, r.Ended))
 	}

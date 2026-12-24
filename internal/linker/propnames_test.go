@@ -720,6 +720,7 @@ func (d *nmDriver) checkShow() {
 		}
 		var show map[string]any
 		json.Unmarshal(a.body, &show)
+		bareShow(d.t, show)
 		if got, want := nmNames(show), d.m.realms[path].held(); !slices.Equal(got, want) {
 			d.failf("Show of %s lists %v, the model says %v", path, got, want)
 		}

@@ -109,7 +109,7 @@ func (a *applier) ended(at string, err error) error {
 // does not hold and the text does not make, and a service of the system. With
 // replace, apply may replace a stated daemon that is not stopped, when it
 // differs or its realm needs a Bind. daemons holds what Show gave.
-func (c *client) lacked(here *rootInfo, text, live *realmText, daemons map[string]map[string]daemonOut, replace bool) []string {
+func (c *client) lacked(held reach, here *rootInfo, text, live *realmText, daemons map[string]map[string]daemonOut, replace bool) []string {
 	set := func(list []string) map[string]bool {
 		out := map[string]bool{}
 		for _, name := range list {
@@ -130,8 +130,10 @@ func (c *client) lacked(here *rootInfo, text, live *realmText, daemons map[strin
 	for _, v := range here.Volumes {
 		volumes = append(volumes, v.Name)
 	}
-	// The text makes its inward names and its volumes.
-	names := append(here.names(), sortedNames(text.Bind)...)
+	// The text makes its inward names and its volumes. The Linker says what
+	// is below an inward name that the text makes.
+	made := sortedNames(text.Bind)
+	names := reach{append(slices.Clone(held.names), made...), append(slices.Clone(held.sets), made...)}
 	volumes = append(append(volumes, here.Realm.Owned...), text.Volumes...)
 
 	var out []string
@@ -142,12 +144,17 @@ func (c *client) lacked(here *rootInfo, text, live *realmText, daemons map[strin
 	}
 	for _, realm := range sortedNames(text.Realms) {
 		r, place := text.Realms[realm], below("realms", realm)
+		// A local path is for the Linker to find.
+		for _, name := range sortedNames(r.Bind) {
+			if source := r.Bind[name]; !isLocal(source) && !names.holds(source) {
+				out = append(out, fmt.Sprintf("%s: the name %s", below(below(place, "bind"), name), source))
+			}
+		}
 		for _, k := range []struct {
 			member, one string
 			sources     map[string]string
 			held        map[string]bool
 		}{
-			{"bind", "name", r.Bind, set(names)},
 			{"images", "image", r.Images, set(images)},
 			{"networks", "network", r.Networks, set(networks)},
 			{"devices", "device", r.Devices, set(devices)},
@@ -164,10 +171,10 @@ func (c *client) lacked(here *rootInfo, text, live *realmText, daemons map[strin
 				out = append(out, fmt.Sprintf("%s: the attribute %s=%s", below(below(place, "attrs"), key), key, value))
 			}
 		}
-		held := set(volumes)
+		volumeSet := set(volumes)
 		for i, v := range r.Volumes {
 			source, _, _ := strings.Cut(v, ":")
-			if source, _, _ = strings.Cut(source, "/"); !held[source] {
+			if source, _, _ = strings.Cut(source, "/"); !volumeSet[source] {
 				out = append(out, fmt.Sprintf("%s: the volume %s", at1(below(place, "volumes"), i), source))
 			}
 		}
@@ -175,7 +182,7 @@ func (c *client) lacked(here *rootInfo, text, live *realmText, daemons map[strin
 			continue
 		}
 		now, exists := live.Realms[realm]
-		bind := exists && len(memberDifferences(lendable(r.members, here.names(), now.Bind), now.members)) > 0
+		bind := exists && len(memberDifferences(lendable(r.members, held, now.Bind), now.members)) > 0
 		for _, name := range sortedNames(r.Daemons) {
 			l, ok := now.Daemons[name]
 			var to string
@@ -196,10 +203,10 @@ func (c *client) lacked(here *rootInfo, text, live *realmText, daemons map[strin
 // lendable returns the members of a stated realm that apply can give it now. A
 // bound source that the caller does not hold yet is an inward name that a later
 // call makes: the realm keeps what it has under that name, which live gives.
-func lendable(m members, held []string, live map[string]string) members {
+func lendable(m members, held reach, live map[string]string) members {
 	bind := map[string]string{}
 	for name, source := range m.Bind {
-		if !slices.Contains(held, source) {
+		if !isLocal(source) && !held.holds(source) {
 			var ok bool
 			if source, ok = live[name]; !ok {
 				continue
@@ -214,9 +221,9 @@ func lendable(m members, held []string, live map[string]string) members {
 // waits returns the first name of a stated realm that keeps another source
 // until the last call changes it, with the source of the text: the caller does
 // not hold that source yet, and it holds each source that the realm has.
-func waits(text map[string]string, held []string, live map[string]string) (string, string, bool) {
+func waits(text map[string]string, held reach, live map[string]string) (string, string, bool) {
 	for _, name := range sortedNames(text) {
-		if _, ok := live[name]; ok && !slices.Contains(held, text[name]) {
+		if _, ok := live[name]; ok && !isLocal(text[name]) && !held.holds(text[name]) {
 			return name, text[name], true
 		}
 	}
@@ -242,10 +249,10 @@ type bindBody struct {
 
 // changeRealm brings the members of the realm name, which has live, to what
 // of text is lendable, and returns false when the Linker refuses. It sends
-// exact only when a member goes. held are the names that the caller holds.
+// exact only when a member goes. held is what the caller can lend.
 // With replace it can take the daemons of the realm down for the Bind, and
 // took then says that it did.
-func (a *applier) changeRealm(name string, r statedRealm, live members, held []string) (ok, took bool, err error) {
+func (a *applier) changeRealm(name string, r statedRealm, live members, held reach) (ok, took bool, err error) {
 	text := r.members
 	want := lendable(text, held, live.Bind)
 	found := memberDifferences(want, live)
@@ -272,11 +279,20 @@ func (a *applier) changeRealm(name string, r statedRealm, live members, held []s
 			// holds it. A name with the empty target has no path to give.
 			in.Bind = map[string]string{}
 			for _, s := range now.Services {
-				if s.Given == "" && strings.Contains(s.Source, "/") && !strings.HasPrefix(s.Source, "/") {
+				if s.Given == "" && isLocal(s.Source) {
 					in.Bind[s.Name] = s.Source
 				}
 			}
 			maps.Copy(in.Bind, want.Bind)
+		}
+	}
+	// A Bind reads a local path from the realm that it changes, and the path
+	// of a text is the maker's. Only a path that the realm holds from its
+	// maker stays the maker's.
+	for _, path := range sortedNames(want.Bind) {
+		if to := want.Bind[path]; isLocal(to) && !isLocal(live.Bind[path]) {
+			a.report(d, "apply gives %s=%s only to a realm that it makes: a Bind reads a local path from the realm that it changes; remove the realm, and apply the text again", path, to)
+			return false, false, nil
 		}
 	}
 	refused, err := a.try(d, realmService, "Bind", in, nil)
@@ -367,7 +383,7 @@ func (a *applier) changeOwn(name, to string, held bool) (bool, error) {
 
 // writeText makes the calls of an apply of text to the live inside. The
 // caller's realm holds what lacked asks for.
-func (a *applier) writeText(here *rootInfo, text, live *realmText) error {
+func (a *applier) writeText(held reach, text, live *realmText) error {
 	for _, name := range text.Volumes {
 		if slices.Contains(live.Volumes, name) {
 			continue
@@ -385,12 +401,12 @@ func (a *applier) writeText(here *rootInfo, text, live *realmText) error {
 		var ok, took bool
 		var err error
 		if exists {
-			ok, took, err = a.changeRealm(name, text.Realms[name], l.members, here.names())
+			ok, took, err = a.changeRealm(name, text.Realms[name], l.members, held)
 		} else {
 			ok, err = a.write(difference{Kind: "realm", Realm: name, Status: "made"}, realmService, "New", struct {
 				Name string `json:"name"`
 				members
-			}{name, lendable(text.Realms[name].members, here.names(), nil)})
+			}{name, lendable(text.Realms[name].members, held, nil)})
 			absent[name] = !ok
 		}
 		if err != nil {
@@ -406,7 +422,7 @@ func (a *applier) writeText(here *rootInfo, text, live *realmText) error {
 
 	for _, realm := range sortedNames(text.Realms) {
 		daemons := text.Realms[realm].Daemons
-		changes, source, waiting := waits(text.Realms[realm].Bind, here.names(), live.Realms[realm].Bind)
+		changes, source, waiting := waits(text.Realms[realm].Bind, held, live.Realms[realm].Bind)
 		for _, name := range sortedNames(daemons) {
 			if _, ok := live.Realms[realm].Daemons[name]; ok {
 				continue
@@ -456,10 +472,18 @@ func (a *applier) writeText(here *rootInfo, text, live *realmText) error {
 
 	// A realm gets the names that the calls above made. This adds names, which
 	// passes while tasks run.
+	var madeNames []string
+	for name, ok := range made {
+		if ok {
+			madeNames = append(madeNames, name)
+		}
+	}
+	// The Linker says what is below a name that the calls made.
+	now := reach{madeNames, madeNames}
 	for _, realm := range sortedNames(text.Realms) {
 		add := map[string]string{}
 		for name, source := range text.Realms[realm].Bind {
-			if made[source] {
+			if !isLocal(source) && now.holds(source) {
 				add[name] = source
 			}
 		}
@@ -546,11 +570,19 @@ func (c *client) applyText(text *realmText, replace bool) error {
 	if err != nil {
 		return err
 	}
-	if missing := c.lacked(here, text, live, daemons, replace); len(missing) > 0 {
+	var sources []string
+	for _, r := range text.Realms {
+		sources = slices.AppendSeq(sources, maps.Values(r.Bind))
+	}
+	held, err := c.reachOf(here, sources)
+	if err != nil {
+		return err
+	}
+	if missing := c.lacked(held, here, text, live, daemons, replace); len(missing) > 0 {
 		return failf("not_found", "apply changed nothing, because the realm lacks what the text needs: %s", strings.Join(missing, "; "))
 	}
 	a := &applier{c: c, replace: replace, done: []difference{}}
-	if err := a.writeText(here, text, live); err != nil {
+	if err := a.writeText(held, text, live); err != nil {
 		return err
 	}
 	after, daemons, _, err := c.liveInside()

@@ -19,6 +19,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -192,8 +193,10 @@ type daemon struct {
 	NextAt time.Time `json:"next_at"`
 	// Cron is the daemon's schedule in UTC, or empty.
 	Cron string `json:"cron"`
-	// Serve are the names that the daemon serves.
+	// Serve are the names that the daemon serves, and Local says that they are
+	// local: the Linker makes no bind of them.
 	Serve []string `json:"serve"`
+	Local bool     `json:"local"`
 	// Task is the id of the task that is live, or empty.
 	Task string `json:"task"`
 	// LastExitCode is the exit status of the last run, or nil.
@@ -285,7 +288,7 @@ func (c *client) lists(ctx context.Context, at time.Time) (*snapshot, error) {
 	// the protocol too, and the protocol grants nothing.
 	for _, svc := range listing.Services {
 		s.services = append(s.services, listedService{svc.Service, svc.Protocol})
-		if reader == system.TelemetryReadName && svc.Service == reader && svc.Protocol == readapi.Protocol && len(svc.Error) == 0 {
+		if reader == system.TelemetryReadName && find.URL(svc.Service) == find.URL(reader) && svc.Protocol == readapi.Protocol && len(svc.Error) == 0 {
 			s.reader = svc.Service
 		}
 	}
@@ -473,7 +476,7 @@ func (d daemon) detail(at time.Time) string {
 		parts = append(parts, "cron "+d.Cron)
 	}
 	if len(d.Serve) > 0 {
-		parts = append(parts, "serve "+strings.Join(d.Serve, ", "))
+		parts = append(parts, "serve "+servedNames(d.Serve, d.Local))
 	}
 	if d.LastState != "" {
 		last := "last " + d.LastState
@@ -483,4 +486,16 @@ func (d daemon) detail(at time.Time) string {
 		parts = append(parts, last)
 	}
 	return strings.Join(parts, ", ")
+}
+
+// servedNames are the names that a daemon serves as a line shows them: a local
+// name as ./NAME.
+func servedNames(serve []string, local bool) string {
+	names := slices.Clone(serve)
+	if local {
+		for i := range names {
+			names[i] = "./" + names[i]
+		}
+	}
+	return strings.Join(names, ", ")
 }

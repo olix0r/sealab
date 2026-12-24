@@ -96,7 +96,7 @@ sealab.serve(os.environ.get("NAME", "graph"), "Answers questions about the follo
     "Unknown": sealab.Endpoint(unknown, "Raises unknown."),
     "NoDict": sealab.Endpoint(nodict, "Gives a list."),
     "Who": sealab.Endpoint(who, "Says the caller."),
-    "Rest": sealab.Endpoint(rest, "Says the rest of the path."),
+    "Rest": sealab.Endpoint(rest, "Says the rest of the path.", takes_rest=True),
     "Block": sealab.Endpoint(block, "Waits."),
     "Release": sealab.Endpoint(release, "Releases."),
 }, directory=os.environ["SERVE_DIR"], %s)

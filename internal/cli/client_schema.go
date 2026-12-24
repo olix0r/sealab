@@ -23,6 +23,10 @@ type description struct {
 	Description string      `json:"description"`
 	Endpoints   []*endpoint `json:"endpoints"`
 	Error       *apiError   `json:"error"`
+	// Entries are what is directly below a path that is a set, and Set says
+	// that one of them is a set.
+	Entries []*description `json:"entries,omitzero"`
+	Set     bool           `json:"set,omitempty"`
 
 	// Source is where a name that leads to no service of the host leads, as
 	// Show gives it, for a description that heldBy cannot read.

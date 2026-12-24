@@ -33,7 +33,7 @@ func partsSocket(t *testing.T, parts [][]readapi.Span) (string, func() int) {
 	calls := 0
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"about":"x","services":[{"service":"a.server","protocol":"` + readapi.Protocol + `","server":true},{"service":"sealab.telemetry.read","protocol":"` + readapi.Protocol + `"}]}`))
+		w.Write([]byte(`{"about":"x","services":[{"service":"/a.server","protocol":"` + readapi.Protocol + `","server":true},{"service":"/sealab.telemetry.read","protocol":"` + readapi.Protocol + `"}]}`))
 	})
 	mux.HandleFunc("/sealab.telemetry.read/Trace", func(w http.ResponseWriter, r *http.Request) {
 		var in readapi.TraceInput
