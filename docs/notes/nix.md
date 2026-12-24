@@ -84,7 +84,7 @@ The channel changes no rule of sealab, and each later part rests on it.
 - A unit of Quadlet waits for the network of the system, by podman's own unit. On a machine with no network, each start of the two units waits about 85 seconds and then goes on.
 - On a host with linger and podman, the prototype brings sealab up in a clean account on Ubuntu from one input and one option, and the README's first realm runs. That is the first point of "Done".
 - A service of the host is a daemon in a realm with no member that is special to it: an image, a network, a volume of the key's directory, its arguments and the name that it serves.
-  The prototype states the Anthropic service so, and an agent in a realm that holds that name and the image `claude` alone answers from its model and finds no network.
+  The prototype states the Anthropic service so, and an agent in a realm that holds that name and the image `agent` alone answers from its model and finds no network.
 - The prototype makes the root's words, a volume of a directory, three realms, two daemons and a service from nothing in about 20 seconds, by the commands of the host.
   It reads the host before each call, makes what is missing, and names some of what differs. It keeps the id of each realm that it made, and a realm of a stated name with another id ends the switch.
 - No fixed order of calls serves every description: a service leads to a daemon, a bind needs a service that the realm above takes from below, and a daemon needs the binds of its realm at its start.

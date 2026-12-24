@@ -190,27 +190,33 @@ let
     url = "https://downloads.claude.ai/claude-code-releases/${containerArg "CLAUDE_VERSION"}/${claudeRelease.platform}/claude";
     inherit (claudeRelease) sha256;
   };
-  agentScripts = pkgs.runCommand "sealab-agent-scripts" { } ''
-    install -D -m 0755 ${../images/agent/sealab-agent} $out/bin/sealab-agent
-    install -D -m 0755 ${../images/agent/sealab-claude} $out/bin/sealab-claude
-    install -D -m 0755 ${../images/agent/sealab-claude-inbox} $out/bin/sealab-claude-inbox
+  # The names under which the binary is the front of Claude Code and the
+  # command of its hooks (`docs/reference/agents.md`, "The fronts").
+  fronts = pkgs.runCommand "sealab-fronts" { } ''
+    mkdir -p $out/bin
+    ln -s ${sealab}/bin/sealab $out/bin/claude
+    ln -s ${sealab}/bin/sealab $out/bin/sealab-claude-inbox
   '';
-  # The image of the agent for one harness, Claude Code, with the entry point
-  # and the scripts of the stage `claude` of `images/agent/Containerfile`,
-  # and the variables that Claude Code reads. It holds no other harness.
-  claudeImage =
+  # The image of the agents with one harness, Claude Code, and the variables
+  # that Claude Code reads. Its entry point is the proxy, as in the base
+  # image, so a task names the program that it runs: `claude 'TASK'` starts
+  # an agent, and any other program of the image runs as it is. It holds no
+  # other harness.
+  agentImage =
     {
-      name ? "sealab-claude",
+      name ? "sealab-agent",
       contents ? [ ],
     }:
     taskImage {
       inherit name;
-      contents = [ agentScripts ] ++ contents;
+      contents = [ fronts ] ++ contents;
       # The release is a program that names the C library's loader at its
       # usual path, so the image holds a link there, and the program is the
-      # file as it was fetched. The skill is the one that this binary writes.
+      # file as it was fetched. It is at the path where the front starts it,
+      # which is not in `PATH`: `claude` in `PATH` is the front. The skill is
+      # the one that this binary writes.
       commands = ''
-        install -m 0755 ${claude} bin/claude
+        install -D -m 0755 ${claude} usr/local/libexec/sealab/claude
         mkdir -p ${dirOf claudeRelease.loader}
         ln -s ${pkgs.stdenv.cc.bintools.dynamicLinker} ${claudeRelease.loader}
         HOME=$PWD/home/sealab ${sealab}/bin/sealab skill setup
@@ -230,10 +236,6 @@ let
         "DISABLE_INSTALLATION_CHECKS=1"
         "CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK=1"
         "DISABLE_COST_WARNINGS=1"
-      ];
-      entrypoint = [
-        "/bin/sealab-agent"
-        "claude"
       ];
     };
 
@@ -265,14 +267,14 @@ in
 {
   # What the flake gives as `lib`, for an image of a user's own.
   images = {
-    inherit taskImage claudeImage;
-    # The image of the agent with the tools of one shell.
+    inherit taskImage agentImage;
+    # The image of the agents with the tools of one shell.
     shellImage =
       {
         shell,
         name ? "sealab-shell",
       }:
-      claudeImage {
+      agentImage {
         inherit name;
         contents = toolsOf shell;
       };
@@ -292,7 +294,7 @@ in
     # The base image of a task. Its entry point is the proxy.
     base-image = taskImage { name = "sealab-base"; };
 
-    claude-image = claudeImage { };
+    agent-image = agentImage { };
 
     # The image of the inference service for Anthropic.
     svc-anthropic-image = serviceImage "anthropic";

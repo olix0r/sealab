@@ -6,8 +6,8 @@
 # flake can hold fragments of its own in the same form.
 self: {
   # The inference service for Anthropic, as a daemon in the realm `svc/REALM`.
-  # The root has it as `/NAME`, and it has the words `claude`, for the image of
-  # the agent, and `inet`, for a network. `secret` is the directory of the
+  # The root has it as `/NAME`, and it has the words `agent`, for the image of
+  # the agents, and `inet`, for a network. `secret` is the directory of the
   # host that holds the key in the file `key`.
   #
   # `--map-guest-addr,none` closes one address of the host to a task, and no
@@ -26,7 +26,7 @@ self: {
     {
       services.sealab = {
         images.ant = lib.mkDefault packages.svc-anthropic-image;
-        images.claude = lib.mkDefault packages.claude-image;
+        images.agent = lib.mkDefault packages.agent-image;
         networks.inet = lib.mkDefault "pasta:--map-guest-addr,none";
         services."/${name}" = "./svc/${realm}/${name}";
         realms.svc = {

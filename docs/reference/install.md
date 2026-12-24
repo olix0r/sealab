@@ -382,9 +382,10 @@ For an agent with a model, place the key as in "An agent with a model", in a dir
 (sealab.lib.fragments.anthropic { secret = "/home/me/.config/sealab/secrets/anthropic"; })
 ```
 
-A switch then makes the realm `svc/anthropic` with a daemon that serves `anthropic`, gives the root the service `/anthropic`, and gives the root the words `claude`, `ant` and `inet`.
-`sealab realm new reef --bind anthropic --image claude` and `sealab task run --realm reef claude -- 'What can you reach from here?'` then work.
-The image `claude` holds Claude Code alone, the build that `images/agent/Containerfile` names.
+A switch then makes the realm `svc/anthropic` with a daemon that serves `anthropic`, gives the root the service `/anthropic`, and gives the root the words `agent`, `ant` and `inet`.
+`sealab realm new reef --bind anthropic --image agent` and `sealab task run --realm reef agent -- claude 'What can you reach from here?'` then work.
+The image `agent` of Nix holds one harness, Claude Code, the build that `images/agent/Containerfile` names.
+Its entry point is the proxy, and `claude` in it is the front (see `docs/reference/agents.md`, "The fronts").
 Another flake can hold fragments of its own.
 Two fragments may state one realm, such as `svc`: their words and the realms below it are joined.
 A second use of one fragment takes another `name`, and so another realm and daemon.
@@ -392,7 +393,7 @@ A second use of one fragment takes another `name`, and so another realm and daem
 ### The tools of a project
 
 An agent can have the tools of a project beside the tools of the base image.
-`sealab.lib.shellImage` makes the image of the agent, with Claude Code, from one shell of `mkShell`:
+`sealab.lib.shellImage` makes the image of the agents, with Claude Code, from one shell of `mkShell`:
 
 ```
 services.sealab.images.dev = sealab.lib.shellImage {
@@ -402,6 +403,7 @@ services.sealab.images.dev = sealab.lib.shellImage {
 ```
 
 A switch gives the root the word `dev`, and a task of `sealab realm new work --bind anthropic --image dev` has the programs of that shell.
+`sealab task run --realm work dev -- go test ./...` runs a program of the shell, and `sealab task run --realm work dev -- claude 'the task'` starts an agent that has the same programs.
 
 - The image holds the programs of the packages that the shell names. A program of the shell stands before a program of the base image with the same name.
 - It does not hold the shell's variables or its hook, a package that another package asks for, or the C compiler that `mkShell` adds to a shell by itself. A tool that finds its parts through a hook, such as `pkg-config`, does not find them.

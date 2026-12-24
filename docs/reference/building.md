@@ -155,7 +155,7 @@ nix run . -- help
 `nix run git+https://tangled.org/olix0r.net/sealab -- help` builds and runs the command with no clone.
 The package holds the binary and the link `git-remote-sealab`.
 
-The packages `sealab-image`, `base-image`, `claude-image` and `svc-anthropic-image` are the images `localhost/sealab:dev`, `localhost/sealab-base:dev`, `localhost/sealab-claude:dev` and `localhost/sealab-svc-anthropic:dev`.
+The packages `sealab-image`, `base-image`, `agent-image` and `svc-anthropic-image` are the images `localhost/sealab:dev`, `localhost/sealab-base:dev`, `localhost/sealab-agent:dev` and `localhost/sealab-svc-anthropic:dev`.
 Each is a program that writes its image to standard output, so no copy of the image is in the store:
 
 ```

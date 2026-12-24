@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"tangled.org/olix0r.net/sealab/internal/front"
 	"tangled.org/olix0r.net/sealab/internal/proxy"
 )
 
@@ -221,5 +222,25 @@ func TestTheBaseKeepsTheEntryPointOfACommand(t *testing.T) {
 	}
 	if !strings.Contains(string(base), `ENTRYPOINT ["/usr/local/bin/sealab-proxy", "--"]`) {
 		t.Errorf("images/base/Containerfile has not the entry point of a command")
+	}
+}
+
+// The image of the agents of Nix takes its files from a list of its own, in
+// nix/packages.nix. It holds what the front of Claude Code needs: the two names
+// of the binary, and the program of the vendor at the path where the front
+// starts it.
+func TestTheNixImageHoldsTheNamesAndTheProgramOfClaudeCode(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "nix", "packages.nix"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"ln -s ${sealab}/bin/sealab $out/bin/claude\n",
+		"ln -s ${sealab}/bin/sealab $out/bin/" + front.HookName + "\n",
+		"install -D -m 0755 ${claude} usr/local/libexec/sealab/claude\n",
+	} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("nix/packages.nix lacks: %s", want)
+		}
 	}
 }
