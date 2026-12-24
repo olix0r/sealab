@@ -72,13 +72,15 @@ The format of a body, the format of an answer and a service's errors are that se
 - A task's container opens a socket of the families `AF_UNIX`, `AF_INET`, `AF_INET6` and `AF_NETLINK`, and of no other, so that no task reaches past its network through a family that no network namespace binds, such as `AF_VSOCK`.
   A socket or a socket pair of another family gets `EAFNOSUPPORT`, and a `NETLINK_AUDIT` socket gets `EINVAL`.
   A task has no `io_uring`, which makes a socket past this rule.
+- A task makes no user namespace, in which a process would hold each capability: `unshare -U` gets `EPERM`.
+  A sandbox that needs one does not start in a task.
 - A task runs 64-bit programs of the host's architecture alone: the kernel ends a 32-bit program at its first system call.
   Each task has these walls, also one with a device, and whatever podman's own default on the host is.
 - The Linker listens before the task starts.
 - The socket carries HTTP/1.1 and HTTP/2, both without TLS, and HTTP/2 by prior knowledge alone: a client sends the HTTP/2 preface and no upgrade.
 - No request carries a credential. Holding the socket is the identity of the task.
 - Every process that can reach the socket holds the task. The directory has mode 0711 and the socket has mode 0666, so that a process that is not root in its container can connect.
-  A user boundary inside a task's container therefore does not protect the socket: a process of any user in the container, or in a nested user namespace, holds the whole task.
+  A user boundary inside a task's container therefore does not protect the socket: a process of any user in the container holds the whole task.
   A task that must give a tool less runs the tool in a realm that holds less.
 - The directory that holds all of these directories has mode 0700. It alone keeps another user of the host from a task, because the modes of a task's directory stop nobody.
 - The Linker bounds the number of open connections to one socket. A connection above the bound gets `unavailable` and is closed. It may wait for its answer while other refusals are in progress. The bound is 256 by default, and `sealab linker --max-connections` sets another; it is the same for every socket, and one socket's connections do not count against another's.

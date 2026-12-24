@@ -30,6 +30,12 @@ import (
 //     32-bit or an x32 call. socketcall hides a socket's family behind a
 //     pointer, where no filter reads it.
 //
+//   - No task makes a user namespace, in which its process would hold each
+//     capability: unshare and clone with CLONE_NEWUSER get EPERM. The flags of
+//     each are argument 0 on x86_64 and on aarch64. clone3 passes its flags
+//     behind a pointer, so it is out and gets ENOSYS, at which a C library
+//     takes clone.
+//
 //   - setns is allowed alone. The resolved default names it in an ALLOW rule
 //     and in an EPERM rule, and in a task the ALLOW rule wins.
 //

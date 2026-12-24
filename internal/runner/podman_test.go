@@ -1536,3 +1536,64 @@ func TestATaskRunsNo32BitProgram(t *testing.T) {
 	e.stop(t, id)
 	e.assertNothingLeft(t, id, container{})
 }
+
+// No task makes a user namespace: unshare and clone with CLONE_NEWUSER (0x10000000)
+// give EPERM (1), and clone3 (435) gives ENOSYS (38). The child of a clone that
+// the kernel takes exits at once.
+func TestATaskMakesNoUserNamespace(t *testing.T) {
+	t.Parallel()
+	e := testPodman(t)
+	clone, ok := map[string]string{"amd64": "56", "arm64": "220"}[runtime.GOARCH]
+	if !ok {
+		t.Skip("no number of clone for", runtime.GOARCH)
+	}
+	script := `$| = 1;
+print((system("unshare -U true") ? "refused" : "made"), "\n");
+print((system("unshare -U -r -n true") ? "refused" : "made"), "\n");
+my $pid = syscall($ARGV[0], 0x10000000 | 17, 0, 0, 0, 0);
+exit 0 if $pid == 0;
+print "clone ", ($pid < 0 ? 0 + $! : "made"), "\n";
+my $args = pack("Q11", 0, 0, 0, 0, 17, 0, 0, 0, 0, 0, 0);
+$pid = syscall(435, $args, length $args);
+exit 0 if $pid == 0;
+print "clone3 ", ($pid < 0 ? 0 + $! : "made"), "\n";
+$pid = fork() // die "fork: $!";
+exit 0 if $pid == 0;
+waitpid($pid, 0);
+print "fork ", $?, "\n";`
+	want := "refused\nrefused\nclone 1\nclone3 38\nfork 0\n"
+	if got := e.perlOutput(t, script, clone); got != want {
+		t.Errorf("the task printed %q, want %q", got, want)
+	}
+}
+
+// A C library that gets ENOSYS from clone3 makes a thread with clone. perl of
+// testImage has no threads, so this test takes the base image, with python3. Its
+// user is not root, and crun gives the output to that user, so the test reads it
+// as root of podman's user namespace.
+func TestAProgramWithThreadsRunsInATask(t *testing.T) {
+	t.Parallel()
+	if !unshared(t) {
+		return
+	}
+	e := testPodman(t)
+	const image = "localhost/sealab-base:dev"
+	if exec.Command(e.podman, "image", "exists", image).Run() != nil {
+		t.Skipf("the image %s is missing", image)
+	}
+	script := `
+import threading
+done = []
+threads = [threading.Thread(target=done.append, args=(i,)) for i in range(8)]
+for t in threads: t.start()
+for t in threads: t.join()
+print(sorted(done))`
+	id := e.newRun(t)
+	e.start(t, StartInput{ID: id, Image: image, Args: []string{"python3", "-c", script}})
+	e.waitState(t, id, "exited", 30*time.Second)
+	if got := string(e.outputOf(t, id)); got != "[0, 1, 2, 3, 4, 5, 6, 7]\n" {
+		t.Errorf("the task printed %q; its errors: %s", got, e.streamOf(t, id, StreamStderr))
+	}
+	e.stop(t, id)
+	e.assertNothingLeft(t, id, container{})
+}

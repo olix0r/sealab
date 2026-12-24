@@ -157,6 +157,11 @@ func TestTheProfileAnswersEachCall(t *testing.T) {
 		einval       = uint(syscall.EINVAL)
 		enosys       = uint(syscall.ENOSYS)
 		eafnosupport = uint(syscall.EAFNOSUPPORT)
+
+		newUser = uint64(syscall.CLONE_NEWUSER)
+		sigchld = uint64(syscall.SIGCHLD)
+		// The flags of a thread of glibc.
+		thread = uint64(0x3d0f00)
 	)
 	open := []uint64{syscall.AF_UNIX, syscall.AF_INET, syscall.AF_INET6, syscall.AF_NETLINK}
 	families := []uint64{46, 255, 1<<32 | 2, 1<<32 | 40, ^uint64(0)}
@@ -207,6 +212,20 @@ func TestTheProfileAnswersEachCall(t *testing.T) {
 		{"setns", nil, ok},
 		{"open_by_handle_at", nil, eperm},
 		{"userfaultfd", nil, eperm},
+		// No user namespace. The flags of clone are argument 0 on x86_64
+		// and on aarch64. A C library takes clone when clone3 is ENOSYS.
+		{"unshare", []uint64{newUser}, eperm},
+		{"unshare", []uint64{newUser | syscall.CLONE_NEWNET}, eperm},
+		{"unshare", []uint64{1<<32 | newUser}, eperm},
+		{"unshare", []uint64{syscall.CLONE_FS | syscall.CLONE_FILES}, ok},
+		{"unshare", []uint64{syscall.CLONE_NEWNET}, ok},
+		{"clone", []uint64{sigchld}, ok},
+		{"clone", []uint64{thread}, ok},
+		{"clone", []uint64{sigchld, newUser}, ok},
+		{"clone", []uint64{sigchld | newUser}, eperm},
+		{"clone", []uint64{thread | newUser}, eperm},
+		{"clone", []uint64{^uint64(0)}, eperm},
+		{"clone3", nil, enosys},
 	} {
 		if got := p.errno(t, c.name, c.args...); got != c.want {
 			t.Errorf("%s%v: errno %d, want %d", c.name, c.args, got, c.want)
