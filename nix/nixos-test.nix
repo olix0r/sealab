@@ -25,6 +25,12 @@
 # service makes the service, and a task of a realm clones through it,
 # pushes a ref that the service allows, and is refused another.
 #
+# On the second machine also, with a stand-in for the provider on the
+# machine's loopback: a switch to a configuration with the fragment of the
+# OpenAI service makes the service and gives the image of the agents the
+# harness Codex and no other, and the front of `codex` in a task of a realm
+# sends its task to the stand-in, with the key of the service.
+#
 # `nix build .#checks.x86_64-linux.nixos.driver` builds the program of the
 # test, and `result/bin/nixos-test-driver` runs it with KVM for a user that
 # may use it. A machine has no network, so no task runs with a model.
@@ -35,6 +41,12 @@
 }:
 let
   packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+  # The version of the Codex CLI that the image must hold.
+  codexVersion = pkgs.lib.removePrefix "ARG CODEX_VERSION=" (
+    pkgs.lib.findFirst (pkgs.lib.hasPrefix "ARG CODEX_VERSION=") "" (
+      pkgs.lib.splitString "\n" (builtins.readFile ../images/agent/Containerfile)
+    )
+  );
 
   description = {
     enable = true;
@@ -67,6 +79,42 @@ let
       };
     });
   };
+
+  # A stand-in for the provider of the OpenAI service. It writes the path,
+  # the credential and the body of each call to a file, and answers 400, so
+  # that the harness ends at its first call.
+  standin = pkgs.writeText "standin.py" ''
+    import http.server, json
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def body(self):
+            if "chunked" not in self.headers.get("transfer-encoding", ""):
+                return self.rfile.read(int(self.headers.get("content-length", 0)))
+            data = b""
+            while True:
+                size = int(self.rfile.readline().split(b";")[0], 16)
+                data += self.rfile.read(size)
+                self.rfile.readline()
+                if size == 0:
+                    return data
+
+        def do_POST(self):
+            call = {
+                "path": self.path,
+                "authorization": self.headers.get("authorization", ""),
+                "body": self.body().decode("utf-8", "replace"),
+            }
+            with open("/var/log/standin.jsonl", "a") as record:
+                record.write(json.dumps(call) + "\n")
+            answer = json.dumps({"error": {"message": "stand-in: no model", "type": "invalid_request_error", "param": None, "code": None}}).encode()
+            self.send_response(400)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(answer)))
+            self.end_headers()
+            self.wfile.write(answer)
+
+    http.server.HTTPServer(("127.0.0.1", 18080), Handler).serve_forever()
+  '';
 
   machine = {
     virtualisation.memorySize = 4096;
@@ -156,6 +204,27 @@ pkgs.testers.runNixOSTest {
       services.sealab.realms.code = {
         bind = [ "/git" ];
         images = [ "work" ];
+      };
+    };
+
+    specialisation.codex.configuration = {
+      imports = [
+        (self.lib.fragments.openai { secret = "/var/lib/sealab/secrets/openai"; })
+      ];
+      # The provider of the service is the stand-in: port 18080 of the
+      # daemon's own `localhost` is that of the machine.
+      services.sealab.networks.inet = "pasta:--map-guest-addr,none,-T,18080";
+      services.sealab.realms.svc.realms.openai.daemons.openai.args = pkgs.lib.mkAfter [
+        "--insecure-upstream"
+        "http://127.0.0.1:18080"
+      ];
+      services.sealab.realms.pair = {
+        bind = [ "/openai" ];
+        images = [ "agent" ];
+      };
+      systemd.services.standin = {
+        wantedBy = [ "multi-user.target" ];
+        serviceConfig.ExecStart = "${pkgs.python3}/bin/python3 ${standin}";
       };
     };
   };
@@ -363,5 +432,26 @@ pkgs.testers.runNixOSTest {
         # commit pass, the push fails, and its message names the patterns.
         system.succeed(task + "if git push -q origin HEAD:refs/heads/main 2>/tmp/refusal; then exit 1; fi; grep -F refs/heads/dev/ /tmp/refusal\"'")
         system.succeed("su - git -c 'test \"$(git --git-dir repo.git log --format=%s main)\" = first'")
+
+    with subtest("the front of codex sends its task through the OpenAI service"):
+        # A made-up key: the stand-in is the provider.
+        system.succeed("su - sealab -c 'install -d -m 700 secrets/openai && echo sk-made-up-for-the-test > secrets/openai/key && chmod 600 secrets/openai/key'")
+        system.succeed("/run/booted-system/specialisation/codex/bin/switch-to-configuration test >&2")
+        system.wait_for_unit("standin.service")
+        system.wait_until_succeeds(sealab + "sealab service list | grep -q ^openai'", timeout=300)
+        system.wait_until_succeeds(sealab + "sealab realm show pair >/dev/null 2>&1'", timeout=300)
+        # The image of the agents holds the harness of the fragment, the
+        # release that the Containerfile names, with the programs that Codex
+        # finds beside itself, and no other harness.
+        agent = sealab + "sealab task run --realm pair agent -- "
+        version = system.succeed(agent + "codex --version'").strip()
+        assert version == "codex-cli ${codexVersion}", version
+        system.succeed(agent + "sh -c \"test -x /opt/codex/bin/codex-code-mode-host && ! command -v claude && ! test -e /usr/local/libexec/sealab/claude\"'")
+        # The task has the variables of the image alone, without which the
+        # front starts no Codex. The stand-in answers 400, so the task fails.
+        system.fail(agent + "codex \"Say the word sealabtask.\"' >&2")
+        calls = system.succeed("cat /var/log/standin.jsonl")
+        assert "/v1/responses" in calls and "sealabtask" in calls, calls
+        assert "Bearer sk-made-up-for-the-test" in calls, calls
   '';
 }

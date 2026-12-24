@@ -84,9 +84,10 @@
         {
           shell,
           name ? "sealab-shell",
+          harnesses ? [ "claude" ],
         }:
         (build nixpkgs.legacyPackages.${shell.stdenv.hostPlatform.system}).images.shellImage {
-          inherit shell name;
+          inherit shell name harnesses;
         };
     };
 }

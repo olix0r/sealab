@@ -263,6 +263,7 @@ Only the provider's part differs:
   The description of the service and its protocol are the same for both kinds.
 - It reads the count of tokens in the Responses form and sets no budget.
 
+An install with Nix states the service as a daemon of a realm with the fragment `openai` (`docs/reference/install.md`, "A fragment").
 The operator installs it as `main.openai`, with a secret of its own:
 
 Run this command alone: it waits for the key.

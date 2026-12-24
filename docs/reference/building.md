@@ -83,7 +83,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `demo/place-key.sh`: places a key file for the inference service, and never shows the key.
 - `gomod/fill.sh`: fills a Go module proxy for a realm, on the host, with the network (see `docs/reference/agents.md`, "Go modules for a realm"), and `gomod/fill_test.go`, its tests.
 - `units/`: the Quadlet units of the Runner and the Linker, two examples of a volume (see `docs/reference/volumes.md`, "Volumes"), and the unit and the timer that renew the login of `agy` (see `docs/reference/inference.md`, "The Antigravity service"). `sealab host unit` prints the unit of each service of the host.
-- `flake.nix` and `flake.lock`: the packages for Nix, which are the binary `sealab` with the link `git-remote-sealab`, and seven images (see "A build with Nix").
+- `flake.nix` and `flake.lock`: the packages for Nix, which are the binary `sealab` with the link `git-remote-sealab`, and eight images (see "A build with Nix").
 - `nix/packages.nix`: the packages of the flake.
 - `nix/home-manager.nix`: the module of home-manager that installs sealab for one user, and places the skill of an agent of the host.
 - `nix/nixos.nix`: the module of NixOS that installs sealab for one account of the system.
@@ -156,6 +156,9 @@ nix run . -- help
 The package holds the binary and the link `git-remote-sealab`.
 
 The packages `sealab-image`, `base-image`, `agent-image`, `svc-anthropic-image` and `svc-telemetry-image` are the images `localhost/sealab:dev`, `localhost/sealab-base:dev`, `localhost/sealab-agent:dev`, `localhost/sealab-svc-anthropic:dev` and `localhost/sealab-svc-telemetry:dev`.
+The package `svc-openai-image` is `localhost/sealab-svc-openai:dev`.
+The package `agent-image` holds one harness, Claude Code; the function behind it takes a list `harnesses`, of `claude` and `codex`, and a description gives it the harnesses that it states (`docs/reference/install.md`, "A fragment").
+The Codex CLI is the release whose version `images/agent/Containerfile` names, and `nix/packages.nix` holds the two sums of its package, because that file holds none.
 The package `svc-git-image` is the image `localhost/sealab-svc-git:dev`, with the binary, git and the client of SSH from nixpkgs, and `work-image` is `localhost/sealab-git-agent:dev`, the image of the agents with `git`, `jj` and `patch`; it holds no Go and no module cache, unlike the image of `images/work`.
 Each image of the agents of Nix has the identity `sealab work <work@sealab.invalid>` for git and jj, and `XDG_CONFIG_HOME=/tmp/config`, as the image of `images/work` has.
 Each is a program that writes its image to standard output, so no copy of the image is in the store:
@@ -177,6 +180,7 @@ Both read the options of `nix/options.nix` and place the files of `nix/units.nix
 
 `nix/nixos-test.nix` is a test that boots two machines of NixOS, one for each module, with no program in `/usr/bin`: a boot makes a description, one more realm starts no unit again, another text of a unit file or another image starts the Linker and the Runner again, a step back gives them the first image, and the realm and the daemon are the same after a reboot.
 On the second machine, with a remote that the machine serves over SSH, a task of a realm clones through the git service with git and with jj, pushes a ref that the service allows with each, and is refused another with a message that names the patterns.
+On the second machine, with a stand-in for the provider on the machine's loopback, a switch to the fragment `openai` gives the image of the agents the harness Codex and no other, and the front of `codex` in a task sends its task to the stand-in with the key of the service.
 On each machine the telemetry service answers with a span of the Linker, one more realm does not start it again, another text of its unit file does, and after the reboot its oldest export is the one from before.
 It is the check `nixos` of the flake, for `x86_64-linux` alone.
 

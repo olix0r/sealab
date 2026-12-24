@@ -190,46 +190,71 @@ let
     url = "https://downloads.claude.ai/claude-code-releases/${containerArg "CLAUDE_VERSION"}/${claudeRelease.platform}/claude";
     inherit (claudeRelease) sha256;
   };
-  # The names under which the binary is the front of Claude Code and the
-  # command of its hooks (`docs/reference/agents.md`, "The fronts").
-  fronts = pkgs.runCommand "sealab-fronts" { } ''
-    mkdir -p $out/bin
-    ln -s ${sealab}/bin/sealab $out/bin/claude
-    ln -s ${sealab}/bin/sealab $out/bin/sealab-claude-inbox
-  '';
-  # The image of the agents with one harness, Claude Code, and the variables
-  # that Claude Code reads. Its entry point is the proxy, as in the base
-  # image, so a task names the program that it runs: `claude 'TASK'` starts
-  # an agent, and any other program of the image runs as it is. It holds no
-  # other harness.
-  agentImage =
+  # The Codex CLI, the release whose version `images/agent/Containerfile`
+  # names. That file holds no sum of the package, so the two sums are here,
+  # and a new version there fails this fetch until they follow. The fetch
+  # has the version in its name for that: Nix finds a fetched file by its
+  # name and its sum, and the file's name at the vendor holds no version,
+  # so without it a store with the old file would give the old release
+  # under the new version. The package
+  # is whole but for `codex-resources/voice`, which a task cannot use:
+  # `codex` finds the other programs beside itself, and the default model
+  # runs each tool call through one of them. The programs are statically
+  # linked, so they need no library of the image.
+  codexRelease =
     {
-      name ? "sealab-agent",
-      contents ? [ ],
-    }:
-    taskImage {
-      inherit name;
-      contents = [ fronts ] ++ contents;
-      # The release is a program that names the C library's loader at its
-      # usual path, so the image holds a link there, and the program is the
-      # file as it was fetched. It is at the path where the front starts it,
-      # which is not in `PATH`: `claude` in `PATH` is the front. The skill is
-      # the one that this binary writes.
+      x86_64-linux = {
+        target = "x86_64-unknown-linux-musl";
+        hash = "sha256-QOFauXgwtxpkKktzKMpMMBvwteD6r+aKqm4alLBP8V8=";
+      };
+      aarch64-linux = {
+        target = "aarch64-unknown-linux-musl";
+        hash = "sha256-62JbYTaQjp5fcN4z70FmmM77cEP0n9WuFUxbpZQ9NOo=";
+      };
+    }
+    .${pkgs.stdenv.hostPlatform.system};
+  codexVersion = containerArg "CODEX_VERSION";
+  codex =
+    pkgs.runCommand "codex-package-${codexVersion}"
+      {
+        nativeBuildInputs = [ pkgs.zstd ];
+        package = pkgs.fetchurl {
+          name = "codex-package-${codexVersion}-${codexRelease.target}.tar.zst";
+          url = "https://github.com/openai/codex/releases/download/rust-v${codexVersion}/codex-package-${codexRelease.target}.tar.zst";
+          inherit (codexRelease) hash;
+        };
+      }
+      ''
+        mkdir $out
+        zstd -dc $package | tar -x -C $out
+        rm -rf $out/codex-resources/voice
+        for program in bin/codex bin/codex-code-mode-host bin/codex-exec-server codex-path/rg; do
+          test -x $out/$program || { echo "the package lacks $program" >&2; exit 1; }
+        done
+      '';
+
+  # What each harness is in the image of the agents
+  # (`docs/reference/agents.md`, "The fronts"): the names under which the
+  # binary is its front, the program of its vendor at the path where the
+  # front starts it, which is not in `PATH`, and the variables that the
+  # harness reads, as the `ENV` lines of `images/agent/Containerfile` give
+  # them.
+  harnessParts = {
+    # The second name is the command of the hooks of Claude Code. The
+    # release is a program that names the C library's loader at its usual
+    # path, so the image holds a link there, and the program is the file as
+    # it was fetched.
+    claude = {
+      names = ''
+        ln -s ${sealab}/bin/sealab $out/bin/claude
+        ln -s ${sealab}/bin/sealab $out/bin/sealab-claude-inbox
+      '';
       commands = ''
         install -D -m 0755 ${claude} usr/local/libexec/sealab/claude
         mkdir -p ${dirOf claudeRelease.loader}
         ln -s ${pkgs.stdenv.cc.bintools.dynamicLinker} ${claudeRelease.loader}
-        HOME=$PWD/home/sealab ${sealab}/bin/sealab skill setup
-        printf '[user]\n\tname = sealab work\n\temail = work@sealab.invalid\n' > etc/gitconfig
       '';
-      # A task has no identity of a person and a home that it cannot write.
-      # git and jj of an image with them, such as that of a shell, commit
-      # as this identity, which `images/work/Containerfile` gives too, and
-      # jj keeps its settings of a repository below `/tmp`.
       env = [
-        "JJ_USER=sealab work"
-        "JJ_EMAIL=work@sealab.invalid"
-        "XDG_CONFIG_HOME=/tmp/config"
         "ANTHROPIC_BASE_URL=http://localhost"
         "ANTHROPIC_UNIX_SOCKET=/tmp/sealab-proxy/anthropic.sock"
         "ANTHROPIC_API_KEY=sealab-placeholder-not-a-key"
@@ -245,6 +270,75 @@ let
         "CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK=1"
         "DISABLE_COST_WARNINGS=1"
       ];
+    };
+    # The package is at `/opt/codex`, as in the image of the Containerfile,
+    # and stays a path of the store: the image holds it as a layer of its
+    # own and not as a copy.
+    codex = {
+      names = ''
+        ln -s ${sealab}/bin/sealab $out/bin/codex
+      '';
+      commands = ''
+        mkdir -p opt usr/local/libexec/sealab
+        ln -s ${codex} opt/codex
+        ln -s /opt/codex/bin/codex usr/local/libexec/sealab/codex
+      '';
+      env = [
+        "SEALAB_KEY=sealab-placeholder-not-a-key"
+        "CODEX_MAX_RETRIES=4"
+      ];
+    };
+  };
+  # The image of the agents with the harnesses that the caller names. Its
+  # entry point is the proxy, as in the base image, so a task names the
+  # program that it runs: `claude 'TASK'` starts an agent, and any other
+  # program of the image runs as it is.
+  #
+  # `withHarnesses` gives the same image with other harnesses. A description
+  # that states harnesses puts them in each image of the agents that it
+  # names (`nix/options.nix`, `images`), so an image of a user's own tools
+  # follows the inference services of the description. An image that a
+  # caller changed with `override` has no `withHarnesses`, and stays as it
+  # is.
+  agentImage =
+    {
+      name ? "sealab-agent",
+      contents ? [ ],
+      harnesses ? [ "claude" ],
+    }@args:
+    let
+      parts = map (
+        harness:
+        harnessParts.${harness}
+          or (throw "sealab: ${harness} is no harness of the image of the agents: ${lib.concatStringsSep ", " (lib.attrNames harnessParts)}")
+      ) (lib.sort lib.lessThan (lib.unique harnesses));
+      fronts = pkgs.runCommand "sealab-fronts" { } ''
+        mkdir -p $out/bin
+        ${lib.concatMapStrings (part: part.names) parts}
+      '';
+    in
+    taskImage {
+      inherit name;
+      contents = [ fronts ] ++ contents;
+      # The skill is the one that this binary writes.
+      commands = ''
+        ${lib.concatMapStrings (part: part.commands) parts}
+        HOME=$PWD/home/sealab ${sealab}/bin/sealab skill setup
+        printf '[user]\n\tname = sealab work\n\temail = work@sealab.invalid\n' > etc/gitconfig
+      '';
+      # A task has no identity of a person and a home that it cannot write.
+      # git and jj of an image with them, such as that of a shell, commit
+      # as this identity, which `images/work/Containerfile` gives too, and
+      # jj keeps its settings of a repository below `/tmp`.
+      env = [
+        "JJ_USER=sealab work"
+        "JJ_EMAIL=work@sealab.invalid"
+        "XDG_CONFIG_HOME=/tmp/config"
+      ]
+      ++ lib.concatMap (part: part.env) parts;
+    }
+    // {
+      withHarnesses = harnesses: agentImage (args // { inherit harnesses; });
     };
 
   # The tools of a shell of `mkShell`: the programs of the packages that it
@@ -281,9 +375,10 @@ in
       {
         shell,
         name ? "sealab-shell",
+        harnesses ? [ "claude" ],
       }:
       agentImage {
-        inherit name;
+        inherit name harnesses;
         contents = toolsOf shell;
       };
   };
@@ -306,6 +401,7 @@ in
 
     # The image of the inference service for Anthropic.
     svc-anthropic-image = serviceImage "anthropic";
+    svc-openai-image = serviceImage "openai";
 
     # The image of the git service: the binary, git, and OpenSSH for its client,
     # as `images/svc-git/Containerfile` builds it. git runs `ssh` for a

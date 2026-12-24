@@ -20,6 +20,16 @@ let
       throw "sealab.lib.fragments.${fragment}: ${realm} is no name of a realm: a lower-case letter and then lower-case letters, digits and `-`; give `realm` beside `name`"
     else
       value;
+  # Two uses with one realm would join their flags into one daemon: of the
+  # git service, one that serves the last remote with the patterns of both.
+  single = fragment: realm: config: lib: [
+    {
+      assertion =
+        lib.count (arg: arg == "--name") config.services.sealab.realms.svc.realms.${realm}.daemons.${realm}.args
+        == 1;
+      message = "sealab.lib.fragments.${fragment}: two uses state the realm svc/${realm}; give each a `name`, or a `realm`, of its own";
+    }
+  ];
 in
 {
   # The git service for one remote, as a daemon in the realm `svc/REALM`.
@@ -79,17 +89,9 @@ in
     let
       packages = self.packages.${pkgs.stdenv.hostPlatform.system};
       keyed = secret != null;
-      stated = config.services.sealab.realms.svc.realms.${realm}.daemons.${realm}.args;
     in
     {
-      # Two uses with one realm would join their flags into one daemon,
-      # which then serves the last remote with the patterns of both.
-      assertions = [
-        {
-          assertion = lib.count (arg: arg == "--remote") stated == 1;
-          message = "sealab.lib.fragments.git: two uses state the realm svc/${realm}; give each a `name`, or a `realm`, of its own";
-        }
-      ];
+      assertions = single "git" realm config lib;
       services.sealab = {
         images.git = lib.mkDefault packages.svc-git-image;
         images.work = lib.mkDefault packages.work-image;
@@ -138,7 +140,8 @@ in
   # The inference service for Anthropic, as a daemon in the realm `svc/REALM`.
   # The root has it as `/NAME`, and it has the words `agent`, for the image of
   # the agents, and `inet`, for a network. `secret` is the directory of the
-  # host that holds the key in the file `key`.
+  # host that holds the key in the file `key`. The images of the agents of
+  # the description hold the harness `claude`.
   #
   # The two realms hold the attribute `sealab.telemetry/facts`: the service
   # states the tokens of each call, and without the attribute on its realm
@@ -155,14 +158,21 @@ in
       realm ? name,
     }:
     named "anthropic" name realm (
-    { pkgs, lib, ... }:
+    {
+      config,
+      pkgs,
+      lib,
+      ...
+    }:
     let
       packages = self.packages.${pkgs.stdenv.hostPlatform.system};
     in
     {
+      assertions = single "anthropic" realm config lib;
       services.sealab = {
         images.ant = lib.mkDefault packages.svc-anthropic-image;
         images.agent = lib.mkDefault packages.agent-image;
+        harnesses = [ "claude" ];
         networks.inet = lib.mkDefault "pasta:--map-guest-addr,none";
         services."/${name}" = "./svc/${realm}/${name}";
         realms.svc = {
@@ -184,6 +194,72 @@ in
                 name
                 "--key"
                 "/vol/key/key"
+              ];
+            };
+          };
+        };
+      };
+    }
+    );
+
+  # The inference service for OpenAI, as a daemon in the realm `svc/REALM`,
+  # in the form of `anthropic`, with the same words `agent` and `inet`. The
+  # images of the agents of the description hold the harness `codex`.
+  #
+  # `secret` is the directory of the host that holds the credential. It is an
+  # API key in the file `key`, or, with `login`, the file `auth.json` of a
+  # login of the Codex CLI with an account. The service reads a login and
+  # never makes it fresh: only a use of the CLI of the host with that
+  # directory does, and a login that goes stale gets 401
+  # (`docs/reference/inference.md`, "An account login"). The service is
+  # told which of the two it serves, so that a file of the one kind is
+  # never sent in the form of the other.
+  openai =
+    {
+      secret,
+      login ? false,
+      name ? "openai",
+      realm ? name,
+    }:
+    named "openai" name realm (
+    {
+      config,
+      pkgs,
+      lib,
+      ...
+    }:
+    let
+      packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+    in
+    {
+      assertions = single "openai" realm config lib;
+      services.sealab = {
+        images.oai = lib.mkDefault packages.svc-openai-image;
+        images.agent = lib.mkDefault packages.agent-image;
+        harnesses = [ "codex" ];
+        networks.inet = lib.mkDefault "pasta:--map-guest-addr,none";
+        services."/${name}" = "./svc/${realm}/${name}";
+        realms.svc = {
+          attrs."sealab.telemetry/facts" = "enabled";
+          images = [ "oai" ];
+          networks = [ "inet" ];
+          directories."${name}.key" = secret;
+          realms.${realm} = {
+            attrs."sealab.telemetry/facts" = "enabled";
+            images = [ "oai" ];
+            networks = [ "inet" ];
+            volumes = [ "${name}.key:key:ro" ];
+            daemons.${realm} = {
+              image = "oai";
+              network = "inet";
+              serve = [ name ];
+              args = [
+                "--name"
+                name
+                "--key"
+                (if login then "/vol/key/auth.json" else "/vol/key/key")
+                "--kind"
+                (if login then "account" else "key")
               ];
             };
           };

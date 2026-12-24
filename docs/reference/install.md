@@ -391,8 +391,34 @@ For an agent with a model, place the key as in "An agent with a model", in a dir
 A switch then makes the realm `svc/anthropic` with a daemon that serves `anthropic`, gives the root the service `/anthropic`, and gives the root the words `agent`, `ant` and `inet`.
 The two realms hold the attribute `sealab.telemetry/facts`, so the telemetry service counts the tokens of each call (`docs/reference/telemetry.md`, "The Linker's spans").
 `sealab realm new reef --bind anthropic --image agent` and `sealab task run --realm reef agent -- claude 'What can you reach from here?'` then work.
-The image `agent` of Nix holds one harness, Claude Code, the build that `images/agent/Containerfile` names.
+The image `agent` then holds the harness Claude Code, the build that `images/agent/Containerfile` names.
 Its entry point is the proxy, and `claude` in it is the front (see `docs/reference/agents.md`, "The fronts").
+
+The fragment `openai` states the inference service for OpenAI in the same form, for the harness Codex (`docs/reference/inference.md`, "The OpenAI service"):
+
+```
+(sealab.lib.fragments.openai { secret = "/home/me/.config/sealab/secrets/openai"; })
+```
+
+- `secret` is a directory of the host that holds an API key in the file `key`, of mode 0600.
+- With `login = true`, the directory holds the file `auth.json` of a login of the Codex CLI with an account, in place of a key. `CODEX_HOME=DIR codex login --device-auth` on the host makes it. The service reads it and never makes it fresh: a login that nobody uses with the CLI of the host and that directory goes stale, and each call then gets 401 (`docs/reference/inference.md`, "An account login").
+- The directory is of mode 0700 and belongs to the account of sealab, as the directory of a key does. On NixOS that account is the one of the module, so the login runs as that account.
+- A change of `login` reaches no daemon that is there: remove the daemon and start the unit again, as the text on the fragment `git` below says.
+
+A switch then makes the realm `svc/openai` with a daemon that serves `openai`, and gives the root the service `/openai` and the words `agent`, `oai` and `inet`.
+`sealab realm new pair --bind openai --image agent` and `sealab task run --realm pair agent -- codex 'What can you reach from here?'` then work.
+
+A fragment of an inference service brings its harness.
+Each image of the agents of the description holds the harnesses that the description states in the option `harnesses`: `anthropic` states `claude`, and `openai` states `codex`.
+So with one of the two fragments the images hold one harness, and with both they hold both.
+The rule holds for the image `agent`, for the image `work` of the fragment `git`, and for an image of `sealab.lib.shellImage`.
+Nix fetches no harness that the description does not state; Claude Code is about 370 MB, and the package of Codex about 450 MB.
+With no harness stated, an image of the agents holds Claude Code, as its package builds it, and Nix fetches that.
+The first harness that is stated takes the place of that default.
+So a description that runs a harness whose fragment it does not use states that harness itself, beside the fragments: one that serves Anthropic by a daemon of its own and adds the fragment `openai` states `services.sealab.harnesses = [ "claude" ];`.
+A description that drops a fragment drops its harness: the realm of the old service stays, as a switch removes nothing, and the images lose the program, so a task that runs it ends with 127.
+An image that a caller changed with `override` stays as it is.
+
 The fragment `git` states the git service for one remote, so that a task with no key and no network clones, fetches and pushes (`docs/reference/git.md`):
 
 ```
@@ -431,7 +457,7 @@ A second use of one fragment takes another `name`, and so another realm and daem
 ### The tools of a project
 
 An agent can have the tools of a project beside the tools of the base image.
-`sealab.lib.shellImage` makes the image of the agents, with Claude Code, from one shell of `mkShell`:
+`sealab.lib.shellImage` makes the image of the agents, with the harnesses of the description, from one shell of `mkShell`:
 
 ```
 services.sealab.images.dev = sealab.lib.shellImage {

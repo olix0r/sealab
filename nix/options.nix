@@ -6,10 +6,16 @@
 # The description names no service. A service is a daemon in a realm, and the
 # description gives it as values: `nix/fragments.nix` holds some.
 self:
-{ lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   inherit (lib) types mkOption;
   packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+  harnesses = config.services.sealab.harnesses;
 
   listOfStr =
     description:
@@ -177,12 +183,36 @@ in
         }
       );
       default = { };
+      # An image of the agents holds the harnesses that the description
+      # states. With none stated, it is as its package builds it.
+      apply = lib.mapAttrs (
+        word: image:
+        if harnesses != [ ] && image ? withHarnesses then image.withHarnesses harnesses else image
+      );
       description = ''
         The words of the root for images. Each value is a program that writes
         an image to its standard output, as `dockerTools.streamLayeredImage`
         makes one, with a name that begins with a host and with a stated
         `tag`. With no tag, each build has a new name, and the word stays at
         the old one. The module gives the word `base`.
+      '';
+    };
+
+    harnesses = mkOption {
+      type = types.listOf (
+        types.enum [
+          "claude"
+          "codex"
+        ]
+      );
+      default = [ ];
+      description = ''
+        The harnesses that each image of the agents of the description holds:
+        the package `agent-image`, the package `work-image`, and an image of
+        `sealab.lib.shellImage`. A fragment of an inference service states
+        its own, so the images follow the services: `claude` with
+        `anthropic`, and `codex` with `openai`. With none stated, an image
+        holds what its package builds, which is `claude`.
       '';
     };
 
