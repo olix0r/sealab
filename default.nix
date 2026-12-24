@@ -1,5 +1,5 @@
-# sealab without flakes: the packages, the two modules and the fragments,
-# from the same files as `flake.nix`.
+# sealab without flakes: the packages, the two modules, the fragments and
+# `shellImage`, from the same files as `flake.nix`.
 #
 #   let sealab = import PATH { inherit pkgs; }; in
 #   { imports = [ sealab.nixosModules.default ]; services.sealab.enable = true; }
@@ -28,4 +28,7 @@ in
   nixosModules.default = import ./nix/nixos.nix self;
   homeModules.default = import ./nix/home-manager.nix self;
   lib.fragments = import ./nix/fragments.nix self;
+  # The image of the agents with the tools of one shell. The shell and the
+  # base both come from `pkgs`.
+  lib.shellImage = build.images.shellImage;
 }

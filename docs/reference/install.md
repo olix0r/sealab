@@ -319,7 +319,7 @@ services.sealab.enable = true;
 - It makes the account `sealab`, a regular user with its home in `/var/lib/sealab`. `services.sealab.user` names another regular user, which your configuration states. A system user does not serve: journald keeps a journal of its own for a regular user alone, and sealab reads the log of a task from it.
 - It gives the account linger and a range of sub-ids, and it turns podman on.
 - It places the unit `sealab-apply` where every user manager reads it, with a condition that holds for the account alone. The unit links the unit files of the Linker and the Runner in the home of the account. The account's own user manager runs all three, and no part of sealab runs as root.
-- It takes the same description, in the same options.
+- It takes the same description, in the same options, but for `skill` ("The skill of an agent of the host").
 
 A command runs as the account, with the runtime directory of its user manager:
 
@@ -346,7 +346,7 @@ in
 }
 ```
 
-`sealab.homeModules.default` is the module of home-manager, and `sealab.packages` holds the packages.
+`sealab.homeModules.default` is the module of home-manager, `sealab.packages` holds the packages, and `sealab.lib` holds `fragments` and `shellImage`.
 `pkgs` is a nixpkgs with the Go that `go.mod` names: today the unstable channel alone holds it, and `flake.lock` names a revision that builds.
 
 ### A description of the root
@@ -408,6 +408,29 @@ A switch gives the root the word `dev`, and a task of `sealab realm new work --b
 - The image holds the programs of the packages that the shell names. A program of the shell stands before a program of the base image with the same name.
 - It does not hold the shell's variables or its hook, a package that another package asks for, or the C compiler that `mkShell` adds to a shell by itself. A tool that finds its parts through a hook, such as `pkg-config`, does not find them.
 - The packages come from the nixpkgs of the shell. sealab and the tools of the base image come from the nixpkgs of sealab's flake.
+
+### The skill of an agent of the host
+
+An agent that you prompt on the host reads the skill `sealab`, which tells it to run `sealab skill` (`docs/reference/agents.md`, "The guide and the skill").
+The guide is the same for each install, and does not say that Nix states this one.
+In a trial, an agent without that fact proposed a network for a realm that lacked a tool.
+The module of home-manager places the skill with a paragraph that says it, from two options:
+
+```
+services.sealab.skill = {
+  description = "/home/me/home/flake.nix";
+  switch = "home-manager switch --flake /home/me/home#me";
+};
+```
+
+- `description` is the file that states your sealab, as the agent opens it: an absolute path, and no path of the store. `switch` is the command that the agent runs after a change of it. State both, or neither. A value holds no backtick and no new line.
+- A switch then places `~/.claude/skills/sealab/SKILL.md`, where Claude Code looks when `CLAUDE_CONFIG_DIR` is not set. The module places it nowhere else.
+- The file holds each line that `sealab skill setup` of the package writes, but the comment that names that command, and then the paragraph. The paragraph tells the agent where the description is, which command switches, how to see that a switch failed, what a switch leaves as it is, that a tool is a package in an image under a new word, the form of `sealab.lib.shellImage`, and which commands on the host name a realm.
+- By default, home-manager stops a switch at a file that it did not place. If the home holds a skill from `sealab skill setup`, run `sealab skill remove` first, or move the file away when that command refuses it.
+- With neither `CLAUDE_CONFIG_DIR` nor `CODEX_HOME` set, `sealab skill setup` and `sealab skill remove` refuse the file of the module, because its content is not theirs. Their message says to move the file away: do not, because the two options place it and remove it.
+- The module of NixOS has no such option and places no skill.
+
+`docs/reference/nix-first-hour.md` walks from no sealab to the first prompt.
 
 ### What a switch does, and what it leaves
 

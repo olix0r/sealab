@@ -13,8 +13,9 @@
 #   both again with it, and a step back gives them the first image;
 # - after a reboot the realm and the daemon are the ones from before.
 #
-# On the second machine, a switch while the unit runs is not lost, and
-# another user who lingers has no Linker and no Runner.
+# On the first machine, the home of the user holds the skill with the
+# paragraph on Nix. On the second, a switch while the unit runs is not lost,
+# and another user who lingers has no Linker and no Runner.
 #
 # `nix build .#checks.x86_64-linux.nixos.driver` builds the program of the
 # test, and `result/bin/nixos-test-driver` runs it with KVM for a user that
@@ -94,6 +95,10 @@ pkgs.testers.runNixOSTest {
       home.stateVersion = "25.11";
       services.sealab = description // {
         hostPrograms = "/run/current-system/sw/bin";
+        skill = {
+          description = "/etc/nixos/alice.nix";
+          switch = "nixos-rebuild switch --flake /etc/nixos#user";
+        };
       };
     };
     specialisation.realm.configuration.home-manager.users.alice.services.sealab = next.realm;
@@ -234,6 +239,25 @@ pkgs.testers.runNixOSTest {
     start_all()
     walk(user, "alice", False)
     walk(system, "sealab", True)
+
+    with subtest("the home of a user holds the skill with the paragraph on Nix"):
+        skill = "/home/alice/.claude/skills/sealab/SKILL.md"
+        # The file begins with each line that the installed binary writes,
+        # but the comment that names `sealab skill setup`.
+        user.succeed("su - alice -c 'HOME=/tmp/plain sealab skill setup'")
+        user.succeed("grep -v '^<!--' /tmp/plain/.claude/skills/sealab/SKILL.md > /tmp/want; test -s /tmp/want")
+        user.succeed(f"grep -v '^<!--' {skill} | cmp -n $(stat -c %s /tmp/want) /tmp/want -")
+        user.fail(f"grep -F 'Remove it with' {skill}")
+        user.succeed(f"grep -F 'The file `/etc/nixos/alice.nix`' {skill}")
+        user.succeed(f"grep -F 'run `nixos-rebuild switch --flake /etc/nixos#user`' {skill}")
+        # The paragraph names the unit that an agent reads after a switch,
+        # and the function that states an image of tools.
+        user.succeed(f"grep -F 'is-active sealab-apply' {skill}")
+        user.succeed(f"grep -F 'sealab.lib.shellImage' {skill}")
+        # The commands of the binary refuse the file of the module.
+        user.fail("su - alice -c 'sealab skill setup'")
+        user.fail("su - alice -c 'sealab skill remove'")
+        user.succeed(f"test -L {skill}")
 
     with subtest("an administrator reaches the account"):
         system.succeed("sudo -iu sealab sh -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); sealab realm show first'")

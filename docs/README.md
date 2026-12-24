@@ -7,6 +7,7 @@
 | The command line: the verbs, a first session, a call of an endpoint, what a command prints | [reference/command-line.md](reference/command-line.md) |
 | The layout of this repository, the build and the tests | [reference/building.md](reference/building.md) |
 | What the host needs, install, an agent on your files, install with Nix, update and uninstall | [reference/install.md](reference/install.md) |
+| The first hour with Nix: from no sealab to an agent of yours that uses it | [reference/nix-first-hour.md](reference/nix-first-hour.md) |
 | What sealab keeps on a host, where, and with what bounds | [reference/host.md](reference/host.md) |
 | Realms: their names, images, networks, devices, attributes, environment, changes, limits and their inside as a text | [reference/realms.md](reference/realms.md) |
 | Volumes | [reference/volumes.md](reference/volumes.md) |

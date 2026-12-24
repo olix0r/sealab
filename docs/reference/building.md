@@ -85,7 +85,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `units/`: the Quadlet units of the Runner and the Linker, two examples of a volume (see `docs/reference/volumes.md`, "Volumes"), and the unit and the timer that renew the login of `agy` (see `docs/reference/inference.md`, "The Antigravity service"). `sealab host unit` prints the unit of each service of the host.
 - `flake.nix` and `flake.lock`: the packages for Nix, which are the binary `sealab` with the link `git-remote-sealab`, and four images (see "A build with Nix").
 - `nix/packages.nix`: the packages of the flake.
-- `nix/home-manager.nix`: the module of home-manager that installs sealab for one user.
+- `nix/home-manager.nix`: the module of home-manager that installs sealab for one user, and places the skill of an agent of the host.
 - `nix/nixos.nix`: the module of NixOS that installs sealab for one account of the system.
 - `nix/options.nix`: the options of both modules, with the description of the root.
 - `nix/units.nix`: the unit files and the script that both modules place.
