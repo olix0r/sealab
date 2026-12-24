@@ -127,9 +127,12 @@ func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// next one, so a body passes as it arrives.
 		body.flush = bw.Flush
 	}
-	written = make(chan struct{})
+	// The writer closes done, and not written, which the deferred function
+	// above can set to nil before the writer first runs.
+	done := make(chan struct{})
+	written = done
 	go func() {
-		defer close(written)
+		defer close(done)
 		err := out.Write(requestWriter{bw})
 		if err == nil {
 			err = bw.Flush()
