@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"tangled.org/olix0r.net/sealab/internal/inbox"
 	"tangled.org/olix0r.net/sealab/internal/proxy"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -75,7 +76,7 @@ proxy says nothing of it. The name is the value of SEALAB_INBOX, or inbox when
 the variable is not set or is empty. A value that is no name that a daemon may
 serve ends the proxy before COMMAND starts, with one line. When the proxy
 cannot make a socket of the inbox, it ends in the same way. The name speaks
-` + proxy.InboxProtocol + `. Its one endpoint, Send, takes
+` + inbox.Protocol + `. Its one endpoint, Send, takes
 {"text": "..."} with 1 to 65536 bytes of text. The queue is in memory and holds
 at most 64 messages.
 

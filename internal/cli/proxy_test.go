@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"tangled.org/olix0r.net/sealab/internal/inbox"
 	"tangled.org/olix0r.net/sealab/internal/proxy"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -68,7 +69,7 @@ func TestTheFlagInboxAsksForTheInbox(t *testing.T) {
 func TestProxyHelpSaysWhatTheInboxIs(t *testing.T) {
 	_, out, _ := proxyRun(t, "--help")
 	words := strings.Join(strings.Fields(out), " ")
-	for _, s := range []string{"--inbox", service.ServeDir, "SEALAB_INBOX, or inbox when", proxy.InboxProtocol, "1 to 65536 bytes", "at most 64 messages", proxy.DefaultDir + "/inbox.sock", "from 0 to 3600"} {
+	for _, s := range []string{"--inbox", service.ServeDir, "SEALAB_INBOX, or inbox when", inbox.Protocol, "1 to 65536 bytes", "at most 64 messages", proxy.DefaultDir + "/inbox.sock", "from 0 to 3600"} {
 		if !strings.Contains(words, s) {
 			t.Errorf("the help lacks %q", s)
 		}

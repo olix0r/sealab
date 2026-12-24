@@ -42,6 +42,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `internal/gitservice`: the git service and git's helper for a remote `sealab::NAME`, and the bodies and the bundles that the two share.
 - `internal/hop`: the headers of one hop of HTTP/1.1, which the Linker and the inference service remove, and the record of the head of an answer that finds the headers a `Connection` header names.
 - `internal/proxy`: the proxy, `sealab-proxy`, which serves a local address for each kind of provider that the realm holds, passes its calls to the realm's name, serves the inbox of a task when it is asked, and runs one command (see `docs/reference/agents.md`, "The proxy").
+- `internal/inbox`: the inbox of a task, a queue of messages under a served name and a local address, which the proxy serves (see `docs/reference/agents.md`, "The inbox").
 - `internal/telemetry`: the telemetry service: the three endpoints that take OTLP as JSON and as protobuf, the stamp of where an export came from, the store that keeps the exports, the model calls and the spans, the pass to a next receiver, and the read service with `Usage`, `Trace` and `Follow`.
   It needs cgo, for SQLite.
 - `internal/telemetry/otlp`: the name of the protocol of OTLP over HTTP and its three signals, for a package that names them and holds no store, as the proxy does.

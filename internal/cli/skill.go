@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"tangled.org/olix0r.net/sealab/internal/gitservice"
+	"tangled.org/olix0r.net/sealab/internal/inbox"
 	"tangled.org/olix0r.net/sealab/internal/proxy"
 	"tangled.org/olix0r.net/sealab/internal/rex"
 	"tangled.org/olix0r.net/sealab/internal/runner"
@@ -280,7 +281,7 @@ The standard command and agent images lack git and jj. For work that needs them,
 The agent image that sealab builds starts Claude Code without the tools AskUserQuestion, ScheduleWakeup, WebFetch, WebSearch.
 `, claude.DefaultService, claude.Protocol, claude.ServiceVar(),
 			codex.DefaultService, codex.Protocol, codex.ServiceVar(),
-			agy.DefaultService, agy.Protocol, agy.ServiceVar(), proxy.InboxProtocol), true
+			agy.DefaultService, agy.Protocol, agy.ServiceVar(), inbox.Protocol), true
 	}
 	return "", false
 }

@@ -10,7 +10,7 @@
 // kind. A further kind is one entry of Kinds. It needs a handler of its own only
 // when its wire is no call of a method and a path that a Call states. When it
 // is asked, the proxy also serves the inbox of the task, which is no kind: see
-// serveInbox.
+// the package internal/inbox.
 package proxy
 
 import (
@@ -39,6 +39,7 @@ import (
 
 	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/inbox"
 	"tangled.org/olix0r.net/sealab/internal/inference/anthropic"
 	"tangled.org/olix0r.net/sealab/internal/inference/antigravity"
 	"tangled.org/olix0r.net/sealab/internal/inference/tinker"
@@ -282,7 +283,7 @@ var ErrServed = errors.New("the address is served already")
 func (k Kind) Listen(dir, service string) (net.Listener, error) {
 	addr := k.Address
 	if k.Network == "unix" {
-		if err := makeDir(dir); err != nil {
+		if err := inbox.MakeDir(dir); err != nil {
 			return nil, err
 		}
 		addr = filepath.Join(dir, k.Address)
@@ -313,30 +314,6 @@ func (k Kind) Listen(dir, service string) (net.Listener, error) {
 		return nil, err
 	}
 	return ln, nil
-}
-
-// makeDir makes the directory of the unix addresses, dir, when it is not there,
-// and sets its mode to 0700. It refuses a dir that is a link or that another
-// user owns.
-func makeDir(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("cannot make the directory of the addresses: %w", err)
-	}
-	// Chmod follows a link, so the directory is looked at as it is.
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return fmt.Errorf("cannot look at the directory of the addresses: %w", err)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("the directory of the addresses %s is a link or no directory", dir)
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
-		return fmt.Errorf("the directory of the addresses %s belongs to another user", dir)
-	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return fmt.Errorf("cannot close the directory of the addresses to others: %w", err)
-	}
-	return nil
 }
 
 // serve serves h on ln with the rules of a realm socket: the Linker's own
@@ -876,7 +853,7 @@ type Config struct {
 	Dir string
 	// Require names the kinds that must be served.
 	Require []string
-	// Inbox asks the proxy for the inbox of the task: see serveInbox.
+	// Inbox asks the proxy for the inbox of the task: see inbox.Serve.
 	Inbox bool
 	// ServeDir is the directory of the served names; service.ServeDir when "".
 	ServeDir string
@@ -950,7 +927,7 @@ func Run(ctx context.Context, c Config) (int, error) {
 	}
 	var inboxAt string
 	if c.Inbox {
-		name, err := inboxName(c.Environ)
+		name, err := inbox.Name(variable(c.Environ, inbox.Var))
 		if err != nil {
 			return 1, err
 		}
@@ -1030,7 +1007,7 @@ func Run(ctx context.Context, c Config) (int, error) {
 		}
 	}
 	if c.Inbox {
-		end, err := serveInbox(c, dir, inboxAt)
+		end, err := inbox.Serve(inbox.Config{ServeDir: c.ServeDir, Dir: dir, Name: inboxAt, Prefix: Name, Stderr: c.Stderr})
 		if err != nil {
 			return 1, err
 		}

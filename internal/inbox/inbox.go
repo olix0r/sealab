@@ -1,4 +1,7 @@
-package proxy
+// Package inbox is the inbox of a task: the queue of the messages that other
+// tasks send it, under a served name and a local address. The proxy serves it
+// when its flag asks. The inbox is no kind of provider.
+package inbox
 
 import (
 	"cmp"
@@ -12,17 +15,19 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// InboxProtocol is the protocol of the inbox.
-const InboxProtocol = "sealab.olix0r.net/inbox/v1"
+// Protocol is the protocol of the inbox.
+const Protocol = "sealab.olix0r.net/inbox/v1"
+
+// Var is the variable that names the inbox.
+const Var = "SEALAB_INBOX"
 
 const (
-	// inboxVar is the variable that names the inbox.
-	inboxVar = "SEALAB_INBOX"
 	// maxText is the most bytes of the text of a message.
 	maxText = 64 << 10
 	// maxQueue is the most messages that wait.
@@ -34,14 +39,14 @@ const (
 	maxInboxName = 107 - len(service.ServeDir) - len("/") - len(".sock")
 )
 
-// inboxName is the name of the inbox: the value of the variable, or "inbox"
-// when it is not set or is empty. It must be a name that a daemon may serve, as
-// the Linker's NewDaemon takes it: a service name of at most maxInboxName bytes
+// Name is the name of the inbox for value, the value of Var: the value, or
+// "inbox" when it is empty. It must be a name that a daemon may serve, as the
+// Linker's NewDaemon takes it: a service name of at most maxInboxName bytes
 // that does not start with sealab in any case.
-func inboxName(environ []string) (string, error) {
-	name := cmp.Or(variable(environ, inboxVar), "inbox")
+func Name(value string) (string, error) {
+	name := cmp.Or(value, "inbox")
 	if !service.ValidServiceName(name) || len(name) > maxInboxName || strings.HasPrefix(strings.ToLower(name), "sealab") {
-		return "", fmt.Errorf("the variable %s does not hold a name that a daemon may serve: %.256q is not a service name of at most %d bytes that does not start with sealab", inboxVar, name, maxInboxName)
+		return "", fmt.Errorf("the variable %s does not hold a name that a daemon may serve: %.256q is not a service name of at most %d bytes that does not start with sealab", Var, name, maxInboxName)
 	}
 	return name, nil
 }
@@ -54,10 +59,12 @@ type message struct {
 }
 
 // inbox is the queue of the messages that wait. The text of a message is
-// content of a task: the proxy writes no text on standard error, in a log or in
+// content of a task: the inbox writes no text on standard error, in a log or in
 // a span.
 type inbox struct {
 	stderr io.Writer
+	// prefix starts each line on stderr.
+	prefix string
 	mu     sync.Mutex
 	queue  []message
 	// arrived is closed, and made anew, when a message comes.
@@ -99,7 +106,7 @@ func (b *inbox) send(ctx context.Context, in sendInput) (struct{}, error) {
 func (b *inbox) handler(name string) http.Handler {
 	return service.Handler(service.Service{
 		Name:        name,
-		Protocol:    InboxProtocol,
+		Protocol:    Protocol,
 		Description: "The inbox of a task: a caller sends text, and a program of the task reads it.",
 		Endpoints: []service.Endpoint{{
 			Name:        "Send",
@@ -198,38 +205,50 @@ func (b *inbox) take(w http.ResponseWriter, r *http.Request) {
 		err = http.NewResponseController(w).Flush()
 	}
 	if err != nil && n > 0 {
-		fmt.Fprintf(b.stderr, "%s: the answer to a Take cannot be written, and its messages are lost: %d\n", Name, n)
+		fmt.Fprintf(b.stderr, "%s: the answer to a Take cannot be written, and its messages are lost: %d\n", b.prefix, n)
 	}
 }
 
-// serveInbox serves the inbox of the task when the directory of the served
-// names is there: the name, as service.ServeNamed serves one, and the local
-// address inbox.sock in the directory of the addresses. Both are ready when it
-// returns. end closes both, with each call that is open, and says on Stderr how
-// many messages were not read.
-func serveInbox(c Config, dir, name string) (end func(), err error) {
+// Config is one inbox.
+type Config struct {
+	// ServeDir is the directory of the served names; service.ServeDir when "".
+	ServeDir string
+	// Dir is the directory of the local address.
+	Dir string
+	// Name is the served name, as Name gives it.
+	Name string
+	// Prefix starts each line on Stderr: the name of the caller's program.
+	Prefix string
+	Stderr io.Writer
+}
+
+// Serve serves the inbox of the task when the directory of the served names is
+// there: the name, as service.ServeNamed serves one, and the local address
+// inbox.sock in Dir. Both are ready when it returns. end closes both, with each
+// call that is open, and says on Stderr how many messages were not read.
+func Serve(c Config) (end func(), err error) {
 	serveDir := cmp.Or(c.ServeDir, service.ServeDir)
 	if info, err := os.Stat(serveDir); err != nil || !info.IsDir() {
 		return func() {}, nil
 	}
-	named, err := service.ListenNamed(serveDir, name)
+	named, err := service.ListenNamed(serveDir, c.Name)
 	if err != nil {
 		return nil, fmt.Errorf("cannot serve the inbox: %w", err)
 	}
-	if err := makeDir(dir); err != nil {
+	if err := MakeDir(c.Dir); err != nil {
 		named.Close()
 		return nil, err
 	}
 	// The directory is closed to others, so the mode of this socket opens
 	// nothing. A stale socket is replaced, as for the name.
-	local, err := service.ListenNamed(dir, "inbox")
+	local, err := service.ListenNamed(c.Dir, "inbox")
 	if err != nil {
 		named.Close()
 		return nil, fmt.Errorf("cannot serve the local address of the inbox: %w", err)
 	}
-	b := &inbox{stderr: c.Stderr, arrived: make(chan struct{})}
+	b := &inbox{stderr: c.Stderr, prefix: c.Prefix, arrived: make(chan struct{})}
 	servers := map[net.Listener]*http.Server{
-		named: {Handler: b.handler(name)},
+		named: {Handler: b.handler(c.Name)},
 		local: {Handler: http.HandlerFunc(b.take), DisableGeneralOptionsHandler: true},
 	}
 	for ln, srv := range servers {
@@ -247,7 +266,31 @@ func serveInbox(c Config, dir, name string) (end func(), err error) {
 		}
 		b.answers.Wait()
 		if unread > 0 {
-			fmt.Fprintf(c.Stderr, "%s: the inbox ends with messages that were not read: %d\n", Name, unread)
+			fmt.Fprintf(c.Stderr, "%s: the inbox ends with messages that were not read: %d\n", c.Prefix, unread)
 		}
 	}, nil
+}
+
+// MakeDir makes the directory of the unix addresses, dir, when it is not there,
+// and sets its mode to 0700. It refuses a dir that is a link or that another
+// user owns.
+func MakeDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("cannot make the directory of the addresses: %w", err)
+	}
+	// Chmod follows a link, so the directory is looked at as it is.
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("cannot look at the directory of the addresses: %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("the directory of the addresses %s is a link or no directory", dir)
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("the directory of the addresses %s belongs to another user", dir)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return fmt.Errorf("cannot close the directory of the addresses to others: %w", err)
+	}
+	return nil
 }

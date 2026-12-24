@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/inbox"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/proxy"
 	"tangled.org/olix0r.net/sealab/internal/rex/rextest"
@@ -564,7 +565,7 @@ func TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm(t *testing.T) {
 func TestTheGuideSaysHowATaskSendsToAnInbox(t *testing.T) {
 	_, agent, _ := run("skill", "agent")
 	want := "A Claude Code agent of a daemon with `--serve inbox` reads messages. " +
-		"`sealab realm show` lists its inbox with the protocol `" + proxy.InboxProtocol + "`. " +
+		"`sealab realm show` lists its inbox with the protocol `" + inbox.Protocol + "`. " +
 		"Send with `sealab service call NAME/Send text=TEXT`, and name in TEXT the inbox for an answer."
 	if !strings.Contains(strings.ReplaceAll(agent, "\n", " "), want) {
 		t.Errorf("the agent topic does not say %q:\n%s", want, agent)
