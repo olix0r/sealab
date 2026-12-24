@@ -88,4 +88,5 @@ The switch applies each change of your configuration of home-manager, not the ag
 
 - The tools of a project: `sealab.lib.shellImage` makes an image from a shell of your project, and one image then runs `go test ./...` and an agent with the same tools (`docs/reference/install.md`, "The tools of a project"). Your agent can state it for you.
 - The files of a project: a realm has them as a volume, from the options `directories` and `volumes`. A switch gives a volume to a realm only when it makes the realm, so state the volume with a new realm (`docs/reference/install.md`, "A description of the root" and "An agent that works on your files").
+- A repository: the fragment `git` states the git service for one remote, and a task then clones and pushes with no key of its own (`docs/reference/install.md`, "A fragment").
 - Each rule of a switch: `docs/reference/install.md`, "What a switch does, and what it leaves".

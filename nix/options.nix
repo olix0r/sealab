@@ -153,7 +153,29 @@ in
     };
 
     images = mkOption {
-      type = types.attrsOf types.package;
+      # Two fragments, or two uses of one, may state one word with one
+      # package: equal values are one value. Nix compares two packages by
+      # their path in the store alone, and the module reads the name and
+      # the tag of an image, so those are compared too.
+      type = types.attrsOf (
+        types.package
+        // {
+          merge =
+            loc: defs:
+            let
+              first = (lib.head defs).value;
+              same =
+                def:
+                def.value == first
+                && (def.value.imageName or null) == (first.imageName or null)
+                && (def.value.imageTag or null) == (first.imageTag or null);
+            in
+            if lib.all same defs then
+              first
+            else
+              throw "The option `${lib.showOption loc}` has values that differ, in ${lib.showFiles (map (def: def.file) defs)}.";
+        }
+      );
       default = { };
       description = ''
         The words of the root for images. Each value is a program that writes

@@ -106,6 +106,8 @@ bin/sealab realm new top --bind git=git.sealab --volume main.src:src --workdir /
 
 ### As a daemon of a realm
 
+An install with Nix states the service in this form with the fragment `git` (`docs/reference/install.md`, "A fragment").
+
 Without `--socket`, the service serves as a task that serves the name, in a realm that holds the key, the state and a network that reaches the remote; here a daemon runs that task:
 
 ```

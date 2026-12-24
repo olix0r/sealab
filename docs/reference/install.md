@@ -393,6 +393,37 @@ The two realms hold the attribute `sealab.telemetry/facts`, so the telemetry ser
 `sealab realm new reef --bind anthropic --image agent` and `sealab task run --realm reef agent -- claude 'What can you reach from here?'` then work.
 The image `agent` of Nix holds one harness, Claude Code, the build that `images/agent/Containerfile` names.
 Its entry point is the proxy, and `claude` in it is the front (see `docs/reference/agents.md`, "The fronts").
+The fragment `git` states the git service for one remote, so that a task with no key and no network clones, fetches and pushes (`docs/reference/git.md`):
+
+```
+(sealab.lib.fragments.git {
+  remote = "git@example.org:me/project.git";
+  secret = "/home/me/.config/sealab/secrets/git";
+  state = "/home/me/.local/state/sealab-git";
+  allow = [ "refs/heads/dev/*" ];
+})
+```
+
+- `remote` is the URL of the remote, as git takes it.
+- `secret` is a directory of the host that holds the private key of SSH in the file `key`, of mode 0600, and the remote's host key in the file `known_hosts` (`docs/reference/git.md`, "The key of SSH"). A remote that needs no key, such as a public one over HTTPS, takes no `secret`. The service takes no other credential: put no password and no token in the URL, because each value of the description is in the store, and the fragment refuses a URL with a password.
+- `state` is a directory of the host for the service's copy of the remote. Make it before the switch, with `install -d -m 700`: a switch makes no directory of the host. A `state` or a `secret` that is not there ends the unit before it makes a daemon, also the daemons of the other fragments. Each use of the fragment has a `state` of its own.
+- `allow` holds the patterns of the refs that a task may push. With none, the service pushes no ref.
+- `network` is the word of the root for a network that reaches the remote, by default `inet`. For a remote on the host itself, state a word such as `networks.lan = "pasta:--map-guest-addr,none,-T,22"` and give `network = "lan"`.
+- `name` is the name of the service, by default `git`, and `realm` the name of its realm below `svc`, by default the same. A name of a service with a dot or an upper-case letter is no name of a realm, so give `realm` beside it. `anthropic` takes the two in the same way.
+
+A switch then makes the realm `svc/git` with a daemon that serves `git`, gives the root the service `/git`, and gives the root the words `git`, for the image of the service, `work`, for the image of the agents with `git`, `jj` and `patch`, and `inet`.
+A realm with `bind = [ "/git" ]` and `images = [ "work" ]` then runs `git clone sealab::git DIR` and `git push origin HEAD:refs/heads/dev/change`, or `jj git clone sealab::git DIR` and `jj git push --bookmark dev/change`.
+A task commits as `sealab work <work@sealab.invalid>`, the identity of each image of the agents of Nix.
+The guide starts an agent with the word `agent`: a realm of a team whose agents work on the repository states `images = [ "work" "agent=work" ]`, so that the word leads to the image with git.
+After the switch, `sealab task run --realm REALM work -- sealab service call git/Refs` answers with the refs of the remote when the service reaches it. A wrong mode of the key or no `known_hosts` passes the switch, and the daemon's task then ends again and again: `sealab daemon list --realm svc` counts its starts.
+
+The daemon keeps the flags that it was made with ("What a switch does, and what it leaves").
+So a change of `allow`, of `remote` or of `network` reaches no service that runs, and a narrower `allow` still pushes the old refs.
+Remove the daemon with `sealab daemon remove --realm svc/git git`, and start the unit again with `systemctl --user restart sealab-apply`.
+A new `remote` also needs an empty `state`, because the service refuses a copy of another remote, and a `secret` that comes later needs a new realm: remove `svc/git` first.
+A second remote is a second use of the fragment with another `name`; a realm takes it as `git` with `bind = [ "/git=/NAME" ]`.
+The realm of the daemon holds the key, so state no other daemon and no other name there.
+
 Another flake can hold fragments of its own.
 Two fragments may state one realm, such as `svc`: their words and the realms below it are joined.
 A second use of one fragment takes another `name`, and so another realm and daemon.

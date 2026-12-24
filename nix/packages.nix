@@ -220,8 +220,16 @@ let
         mkdir -p ${dirOf claudeRelease.loader}
         ln -s ${pkgs.stdenv.cc.bintools.dynamicLinker} ${claudeRelease.loader}
         HOME=$PWD/home/sealab ${sealab}/bin/sealab skill setup
+        printf '[user]\n\tname = sealab work\n\temail = work@sealab.invalid\n' > etc/gitconfig
       '';
+      # A task has no identity of a person and a home that it cannot write.
+      # git and jj of an image with them, such as that of a shell, commit
+      # as this identity, which `images/work/Containerfile` gives too, and
+      # jj keeps its settings of a repository below `/tmp`.
       env = [
+        "JJ_USER=sealab work"
+        "JJ_EMAIL=work@sealab.invalid"
+        "XDG_CONFIG_HOME=/tmp/config"
         "ANTHROPIC_BASE_URL=http://localhost"
         "ANTHROPIC_UNIX_SOCKET=/tmp/sealab-proxy/anthropic.sock"
         "ANTHROPIC_API_KEY=sealab-placeholder-not-a-key"
@@ -298,6 +306,58 @@ in
 
     # The image of the inference service for Anthropic.
     svc-anthropic-image = serviceImage "anthropic";
+
+    # The image of the git service: the binary, git, and OpenSSH for its client,
+    # as `images/svc-git/Containerfile` builds it. git runs `ssh` for a
+    # remote over SSH, and SSH refuses a user that has no entry, so the
+    # image has one for its root. The build runs the tests of the service,
+    # which run real git.
+    svc-git-image =
+      let
+        program = binary "sealab-svc-git" {
+          subPackages = [
+            "cmd/sealab-svc-git"
+            "internal/gitservice"
+          ];
+          nativeCheckInputs = [ pkgs.gitMinimal ];
+        };
+      in
+      pkgs.dockerTools.streamLayeredImage {
+        name = "localhost/sealab-svc-git";
+        tag = "dev";
+        contents = [
+          pkgs.gitMinimal
+          pkgs.openssh
+          pkgs.dockerTools.caCertificates
+        ];
+        fakeRootCommands = ''
+          mkdir -p etc tmp
+          echo 'root:x:0:0:root:/root:/bin/sh' > etc/passwd
+          echo 'root:x:0:' > etc/group
+          chmod 1777 tmp
+        '';
+        config = {
+          Entrypoint = [ "${program}/bin/sealab-svc-git" ];
+          Env = [
+            "PATH=/bin"
+            "TMPDIR=/tmp"
+          ];
+        };
+      };
+
+    # The image for work on a repository: the image of the agents with git,
+    # jj and patch. git finds the helper `git-remote-sealab` in `/bin`, and
+    # so reaches the git service of its realm. Its name is not that of the
+    # image that `images/agent` builds on the base for the work, which
+    # holds Go: a host may have both.
+    work-image = agentImage {
+      name = "sealab-git-agent";
+      contents = [
+        pkgs.gitMinimal
+        pkgs.jujutsu
+        pkgs.patch
+      ];
+    };
 
     # The image of the telemetry service. Its store is SQLite, which is C,
     # so this one binary is built with cgo, and the image holds the C

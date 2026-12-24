@@ -4,7 +4,132 @@
 # words and the realms below it are joined. Each fragment names its own realm
 # and daemon below it, so that two uses of one fragment do not meet. Another
 # flake can hold fragments of its own in the same form.
-self: {
+self:
+let
+  # A name of a service is parts joined by dots, each a letter and then
+  # letters, digits and `_`. A name of a realm is a lower-case letter and
+  # then lower-case letters, digits and `-`. A fragment uses its `name` as
+  # both unless it is given a `realm`, so it refuses here what the Linker
+  # would refuse at a switch, when it ends the unit before the daemons.
+  part = "[A-Za-z][A-Za-z0-9_]*";
+  named =
+    fragment: name: realm: value:
+    if builtins.match "${part}(\\.${part})*" name == null then
+      throw "sealab.lib.fragments.${fragment}: ${name} is no name of a service: parts joined by dots, each a letter and then letters, digits and `_`"
+    else if builtins.match "[a-z][a-z0-9-]*" realm == null || builtins.stringLength realm > 63 then
+      throw "sealab.lib.fragments.${fragment}: ${realm} is no name of a realm: a lower-case letter and then lower-case letters, digits and `-`; give `realm` beside `name`"
+    else
+      value;
+in
+{
+  # The git service for one remote, as a daemon in the realm `svc/REALM`.
+  # The root has it as `/NAME`, and it has the words `git`, for the image of
+  # the service, `work`, for the image of the agents with git and jj, and,
+  # with no other `network`, `inet`.
+  #
+  # `remote` is the URL of the remote, as git takes it. `state` is a
+  # directory of the host that is there, for the service's copy of the
+  # remote. `secret` is the directory of the host that holds the private key
+  # of SSH in the file `key` and the remote's host key in the file
+  # `known_hosts`; a remote that needs no key has none. `allow` holds the
+  # patterns of the refs that a caller may push: with none, the service
+  # pushes no ref. `network` is the word of the root for a network that
+  # reaches the remote.
+  #
+  # The realm of the daemon holds the key, so it has no other name and no
+  # other task.
+  git =
+    {
+      remote,
+      state,
+      secret ? null,
+      allow ? [ ],
+      network ? "inet",
+      name ? "git",
+      realm ? name,
+    }:
+    # A pattern is a ref's full name with at most one `*`, as the service
+    # takes it: a daemon whose flags the service refuses ends again and
+    # again, and no switch sees it. A credential in the URL would be in the
+    # store, in the arguments of the task and in the journal.
+    assert builtins.all (
+      pattern:
+      builtins.match "refs/[^*[:space:]]+(\\*[^*[:space:]]*)?" pattern != null
+      || throw "sealab.lib.fragments.git: ${pattern} is no pattern of a ref: a full name that starts with refs/, with at most one * and no white space"
+    ) allow;
+    assert
+      builtins.match "[a-z+]+://[^/@]*:[^/@]*@.*" remote == null
+      || throw "sealab.lib.fragments.git: the remote holds a password, and each value of the description is in the store";
+    assert
+      secret != null
+      || builtins.match "(ssh://.*|[^/:]+@[^/:]+:.*)" remote == null
+      || throw "sealab.lib.fragments.git: the remote ${remote} is over SSH, and the service has no key for it: give `secret`";
+    named "git" name realm (
+    {
+      config,
+      pkgs,
+      lib,
+      ...
+    }:
+    let
+      packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+      keyed = secret != null;
+      stated = config.services.sealab.realms.svc.realms.${realm}.daemons.${realm}.args;
+    in
+    {
+      # Two uses with one realm would join their flags into one daemon,
+      # which then serves the last remote with the patterns of both.
+      assertions = [
+        {
+          assertion = lib.count (arg: arg == "--remote") stated == 1;
+          message = "sealab.lib.fragments.git: two uses state the realm svc/${realm}; give each a `name`, or a `realm`, of its own";
+        }
+      ];
+      services.sealab = {
+        images.git = lib.mkDefault packages.svc-git-image;
+        images.work = lib.mkDefault packages.work-image;
+        networks = lib.mkIf (network == "inet") {
+          inet = lib.mkDefault "pasta:--map-guest-addr,none";
+        };
+        services."/${name}" = "./svc/${realm}/${name}";
+        realms.svc = {
+          images = [ "git" ];
+          networks = [ network ];
+          directories = {
+            "${name}.state" = state;
+          }
+          // lib.optionalAttrs keyed { "${name}.key" = secret; };
+          realms.${realm} = {
+            images = [ "git" ];
+            networks = [ network ];
+            volumes = [ "${name}.state:state" ] ++ lib.optional keyed "${name}.key:key:ro";
+            daemons.${realm} = {
+              image = "git";
+              inherit network;
+              serve = [ name ];
+              args = [
+                "--name"
+                name
+                "--state"
+                "/vol/state"
+                "--remote"
+                remote
+              ]
+              ++ lib.optionals keyed [
+                "--key"
+                "/vol/key/key"
+              ]
+              ++ lib.concatMap (pattern: [
+                "--allow"
+                pattern
+              ]) allow;
+            };
+          };
+        };
+      };
+    }
+    );
+
   # The inference service for Anthropic, as a daemon in the realm `svc/REALM`.
   # The root has it as `/NAME`, and it has the words `agent`, for the image of
   # the agents, and `inet`, for a network. `secret` is the directory of the
@@ -24,6 +149,7 @@ self: {
       name ? "anthropic",
       realm ? name,
     }:
+    named "anthropic" name realm (
     { pkgs, lib, ... }:
     let
       packages = self.packages.${pkgs.stdenv.hostPlatform.system};
@@ -58,5 +184,6 @@ self: {
           };
         };
       };
-    };
+    }
+    );
 }

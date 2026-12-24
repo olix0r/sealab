@@ -20,6 +20,11 @@
 # paragraph on Nix. On the second, a switch while the unit runs is not lost,
 # and another user who lingers has no Linker and no Runner.
 #
+# On the second machine also, with a remote that the machine itself serves
+# over SSH: a switch to a configuration with the fragment of the git
+# service makes the service, and a task of a realm clones through it,
+# pushes a ref that the service allows, and is refused another.
+#
 # `nix build .#checks.x86_64-linux.nixos.driver` builds the program of the
 # test, and `result/bin/nixos-test-driver` runs it with KVM for a user that
 # may use it. A machine has no network, so no task runs with a model.
@@ -125,6 +130,33 @@ pkgs.testers.runNixOSTest {
     users.users.bob = {
       isNormalUser = true;
       linger = true;
+    };
+
+    # The remote of the git service: an account of this machine, over SSH.
+    services.openssh.enable = true;
+    users.users.git.isNormalUser = true;
+    environment.systemPackages = [ pkgs.git ];
+    # A task with a network waits until the host has a default route.
+    networking.defaultGateway = {
+      address = "192.168.1.254";
+      interface = "eth1";
+    };
+    specialisation.git.configuration = {
+      imports = [
+        (self.lib.fragments.git {
+          remote = "git@localhost:repo.git";
+          secret = "/var/lib/sealab/secrets/git";
+          state = "/var/lib/sealab/git-state";
+          allow = [ "refs/heads/dev/*" ];
+          network = "lan";
+        })
+      ];
+      # Port 22 of the task's own `localhost` is that of the machine.
+      services.sealab.networks.lan = "pasta:--map-guest-addr,none,-T,22";
+      services.sealab.realms.code = {
+        bind = [ "/git" ];
+        images = [ "work" ];
+      };
     };
   };
 
@@ -307,5 +339,29 @@ pkgs.testers.runNixOSTest {
         system.fail(bob + "systemctl --user cat sealab-linker.service'")
         system.fail(bob + "systemctl --user cat sealab-runner.service'")
         system.fail(bob + "systemctl --user is-active sealab-apply.service'")
+
+    with subtest("a realm clones and pushes through the git service"):
+        sealab = "su - sealab -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); "
+        commit = "git -c user.name=test -c user.email=test@localhost commit -q --allow-empty -m"
+        system.wait_for_open_port(22)
+        system.succeed(f"su - git -c 'git init -q --bare -b main repo.git && git clone -q repo.git work && cd work && {commit} first && git push -q origin HEAD:main && mkdir -m 700 ~/.ssh'")
+        # The key of the service, the host key of the remote, and the
+        # directory of the copy, each in a directory of the account.
+        system.succeed("su - sealab -c 'install -d -m 700 secrets secrets/git git-state && ssh-keygen -q -t ed25519 -N \"\" -f secrets/git/key && ssh-keyscan -t ed25519 localhost > secrets/git/known_hosts'")
+        system.succeed("install -o git -m 600 /var/lib/sealab/secrets/git/key.pub /home/git/.ssh/authorized_keys")
+        system.succeed("/run/booted-system/specialisation/git/bin/switch-to-configuration test >&2")
+        system.wait_until_succeeds(sealab + "sealab service list | grep -q ^git'", timeout=300)
+        system.wait_until_succeeds(sealab + "sealab realm show code >/dev/null 2>&1'", timeout=300)
+        # A task commits with the identity of the image, as git and as jj.
+        task = sealab + "sealab task run --realm code work -- sh -c \"cd /tmp && git clone -q sealab::git r && cd r && git commit -q --allow-empty -m second && "
+        subjects = system.succeed(task + "git log --format=%s && git push -q origin HEAD:refs/heads/dev/x\"'")
+        assert "first" in subjects, subjects
+        system.succeed("su - git -c 'git --git-dir repo.git log --format=%s dev/x | grep -qx second'")
+        system.succeed(sealab + "sealab task run --realm code work -- sh -c \"cd /tmp && jj git clone sealab::git j && cd j && jj new main@origin -m third && jj bookmark create dev/y -r @ && jj git push --bookmark dev/y\"' >&2")
+        system.succeed("su - git -c 'git --git-dir repo.git log --format=%s dev/y | grep -qx third'")
+        # The service allows no push to another ref: the clone and the
+        # commit pass, the push fails, and its message names the patterns.
+        system.succeed(task + "if git push -q origin HEAD:refs/heads/main 2>/tmp/refusal; then exit 1; fi; grep -F refs/heads/dev/ /tmp/refusal\"'")
+        system.succeed("su - git -c 'test \"$(git --git-dir repo.git log --format=%s main)\" = first'")
   '';
 }
