@@ -60,6 +60,11 @@ in
     assert
       builtins.match "[a-z+]+://[^/@]*:[^/@]*@.*" remote == null
       || throw "sealab.lib.fragments.git: the remote holds a password, and each value of the description is in the store";
+    # Over HTTP a token is often the user part alone. A remote over SSH
+    # names its user there, which is no secret.
+    assert
+      builtins.match "https?://[^/@]*@.*" remote == null
+      || throw "sealab.lib.fragments.git: the remote names a user in a URL of HTTP, which may be a token, and each value of the description is in the store";
     assert
       secret != null
       || builtins.match "(ssh://.*|[^/:]+@[^/:]+:.*)" remote == null
