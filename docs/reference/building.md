@@ -135,6 +135,7 @@ These are one run each: the bounded run passed, and the other had one failed tes
 ## A build with Nix
 
 `flake.nix` gives its packages for `x86_64-linux` and `aarch64-linux`, and `sealab` is the default package.
+Nobody has built them for `aarch64-linux`, and no test runs on that platform.
 It needs Nix with the features `nix-command` and `flakes`.
 
 ```

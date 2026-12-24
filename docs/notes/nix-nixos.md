@@ -62,7 +62,7 @@ The flake gives the module of home-manager as `homeModules` and as `homeManagerM
 - A sealab that runs as root. No need of today asks for it, and it gives up the wall of the sub-ids.
 - A pull request to nixpkgs. It follows the read of "Done", point 5.
 - Software as store paths, and a build as a lent service (`nix.md`, "The parts").
-- A host of aarch64.
+- A test on aarch64. The flake gives its packages for that platform, and sealab keeps it where that costs nothing, but no check runs there.
 
 ## Open questions
 
