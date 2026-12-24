@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -361,7 +362,7 @@ func (l *Linker) addInward(x *child, own map[string]string, rec record, give bou
 					holder = "the realm " + strings.Join(realms[:found], "/")
 				}
 				return service.Errorf(service.NotFound, "%s has no realm %s below it", holder, realms[found])
-			case !l.offers(below, last, false):
+			case !l.offers(below, to, false):
 				return service.Errorf(service.NotFound, "the realm %s holds no served name %s: only a name that a daemon of the realm serves, or that the realm has from a realm below it, is a source", strings.Join(realms, "/"), last)
 			}
 		}
@@ -370,11 +371,15 @@ func (l *Linker) addInward(x *child, own map[string]string, rec record, give bou
 	return nil
 }
 
-// offers reports whether the realm x serves name or holds it inward, so that
-// the realm above takes it. A name that nothing serves now is no source. With
-// starting, a daemon that is starting counts. The caller holds l.mu.
-func (l *Linker) offers(x *child, name string, starting bool) bool {
-	return x.rec.Own[name] != "" || slices.Contains(l.servedWith(x, starting), name)
+// offers reports whether the target REALM/.../NAME of an inward name, whose
+// last realm is x, is a source: x serves NAME or holds it inward. A name that
+// nothing serves now is no source. A stopped daemon counts, and with starting
+// a daemon that is starting. The caller holds l.mu.
+func (l *Linker) offers(x *child, target string, starting bool) bool {
+	b := ownBind("source", target)
+	parts := b.Right.Parts()
+	name := parts[len(parts)-1]
+	return x.rec.Own[name] != "" || paths.Resolve(downTree(b, slices.Contains(l.servedWith(x, starting), name)), nil, b.Left).Kind == paths.Server
 }
 
 // planRoot sets in rec, a copy of the record of the root, the words that the Bind
@@ -724,14 +729,14 @@ func (l *Linker) heldBelow(x *child, name string) bool {
 func (l *Linker) keptOwn(x *child) map[string]string {
 	var kept map[string]string
 	for name, target := range x.rec.Own {
-		realms, last, _ := splitTarget(target)
+		realms, _, _ := splitTarget(target)
 		keep := l.heldBelow(x, name)
 		if target == "" {
 			keep = keep || slices.Contains(l.servedWith(x, true), name)
 		}
 		if target != "" {
 			below, found := l.walkLocked(x, realms)
-			keep = keep || found == len(realms) && l.offers(below, last, true)
+			keep = keep || found == len(realms) && l.offers(below, target, true)
 		}
 		if keep {
 			if kept == nil {

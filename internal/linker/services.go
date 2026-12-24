@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 
+	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -764,7 +765,7 @@ func (l *Linker) newRealm(ctx context.Context, caller *child, callerRealm *Realm
 	above := l.wordSource(parent)
 	src := above
 	if parent == nil {
-		// The names of the host resolve through no held set: see resolveIn.
+		// The names of the host are checked against no held set: see lentIn.
 		src = nil
 	}
 	id := l.freeID()
@@ -774,7 +775,7 @@ func (l *Linker) newRealm(ctx context.Context, caller *child, callerRealm *Realm
 	}
 	bound, err := realmHeldNames(id, record{Services: binds}, nil, src)
 	if err != nil {
-		// The source holds each name on the right, so a failed resolve does
+		// The source holds each name on the right, so a failed check does
 		// not happen; a realm that it reached would hold nothing that it names.
 		return realmOutput{}, service.Errorf(service.Internal, "a name of the new realm cannot be resolved")
 	}
@@ -800,7 +801,7 @@ func (l *Linker) newRealm(ctx context.Context, caller *child, callerRealm *Realm
 	if err != nil {
 		return realmOutput{}, err
 	}
-	c := &child{id: id, path: path, dir: filepath.Join(l.dir, id), parent: parent, rec: rec, part: name, held: newHeldSet(bound, w, volumes...).withAttrs(attrs), served: make(chan struct{})}
+	c := &child{id: id, path: path, dir: filepath.Join(l.dir, id), parent: parent, rec: rec, part: name, held: newHeldSet(bound, w, volumes...).withAttrs(attrs).of(id, l.heldSetOf(parent)), served: make(chan struct{})}
 	if _, err := l.launch(ctx, c, nil, func(ctx context.Context) error {
 		// A removal of a volume that the parent owns may have run since
 		// resolveVolumes. Now the realm is in l.launching, so a removal
@@ -985,30 +986,38 @@ func setGiven(out *realmOutput, r record) {
 // The caller holds l.mu.
 func (l *Linker) leadsTo(x, b *child) (names, tos, sources, servers []string) {
 	names = slices.Clone(x.held.load().names)
+	tree := x.held.tree()
+	// base is the depth of b.
+	base := 0
+	if b != nil {
+		base = b.path.Depth()
+	}
 	for _, name := range names {
-		at, held := x, name
-		to, ok := at.rec.Services[held]
-		for ok && at.parent != b && at.parent.isRealm() {
-			at, held = at.parent, to
-			to, ok = at.rec.Services[held]
+		r := tree.route(name)
+		to, source, server := "", "", ""
+		// The bind of the realm directly below the base gives the name that
+		// the base holds.
+		if s, ok := r.step(base + 1); ok && !s.Path.Local() {
+			to = strings.Join(s.Path.Parts(), "/")
 		}
-		source, server := "", ""
-		if ok && b != nil && isToken(b.held.load().bound[to]) {
-			at, held, ok = b, to, false
-			// The base holds the name from above, so the entry names nothing
-			// above the base: it has no to and no source.
-			if _, lent := b.rec.Services[held]; !lent {
-				source = l.sourceIn(x, at, b, held)
-			}
-			to, server = "", b.held.load().bound[to]
-		} else if !ok {
-			to, source = "", l.sourceIn(x, at, b, held)
-			server = token(at.id, held)
-		} else if b == nil {
-			// The root holds the name, so to is a name of the caller's, as for a
-			// service of the host, and the source says what the root binds it to.
-			if own := l.rootRec.Own[to]; own != "" {
-				source = "/" + own
+		if s, ok := r.local(); ok {
+			switch depth := len(s.Realm); {
+			case depth > base:
+				source, server = l.sourceIn(x, b, s), r.target()
+			case depth == 0:
+				// The root binds the name, so to is a name of the caller's,
+				// as for a service of the host. For the host, the source
+				// says what the root binds it to.
+				if b == nil {
+					source = "/" + inwardTarget(s)
+				}
+			default:
+				// The base holds the name from above, so the entry names
+				// nothing above the base: it has no to and no source.
+				if depth == base {
+					source = l.sourceIn(x, b, s)
+				}
+				to, server = "", r.target()
 			}
 		}
 		tos = append(tos, to)
@@ -1018,19 +1027,23 @@ func (l *Linker) leadsTo(x, b *child) (names, tos, sources, servers []string) {
 	return names, tos, sources, servers
 }
 
-// sourceIn is sourceOf for a name of the realm x that the realm at holds as
-// held: at is x, or a realm above it that lends the name down. A path that
-// starts at x has no leading "/". One that starts above x does not lead there
-// from x, so it is absolute: "/", the realms from the base b down to at, and
-// what at holds. The caller holds l.mu.
-func (l *Linker) sourceIn(x, at, b *child, held string) string {
-	if at == x {
-		return l.sourceOf(at, held)
+// sourceIn is sourceOf for a name of the realm x, whose bind with a local right
+// side s took: at x, or at a realm above it that lends the name down. A path
+// that starts at x has no leading "/". One that starts above x does not lead
+// there from x, so it is absolute: "/", the realms from the base b down to the
+// realm of the bind, and what that holds. The caller holds l.mu.
+func (l *Linker) sourceIn(x, b *child, s paths.Step) string {
+	at := x
+	for at.path.Depth() > len(s.Realm) {
+		at = at.parent
 	}
-	end := at.rec.Own[held]
+	held, end := s.Bind.Left.Parts()[0], inwardTarget(s)
+	if at == x {
+		return l.sourceOf(at, held, end)
+	}
 	if end == "" {
 		if l.servingLocked(at, held) == nil {
-			return l.sourceOf(at, held)
+			return l.sourceOf(at, held, end)
 		}
 		end = held
 	}
@@ -1046,9 +1059,9 @@ const NothingServes = "nothing serves it now"
 // sourceOf says where the name of the realm c leads when it leads to no
 // service of the host: the target of an inward name, the daemon of c that
 // serves it, or that nothing serves it. The caller holds l.mu.
-func (l *Linker) sourceOf(c *child, name string) string {
-	if to := c.rec.Own[name]; to != "" {
-		return to
+func (l *Linker) sourceOf(c *child, name, target string) string {
+	if target != "" {
+		return target
 	}
 	if d := l.servingLocked(c, name); d != nil {
 		return "daemon " + d.part
@@ -1173,7 +1186,10 @@ func (l *Linker) showOwn(ctx context.Context, caller *child, callerRealm *Realm,
 	out := realmOutput{Services: make([]nameEntry, len(names))}
 	l.mu.Lock()
 	// Of the names of the caller's realm, the inward names alone have a source.
-	// The root has no daemon, and no name of it has the empty target.
+	// The root has no daemon, and no name of it has the empty target. A name
+	// that a daemon of the realm serves leads where an inward name with the
+	// empty target does, and only the latter is in the record.
+	tree := callerRealm.held.tree()
 	own, r := l.rootRec.Own, (*child)(nil)
 	if caller != nil {
 		own = nil
@@ -1182,11 +1198,15 @@ func (l *Linker) showOwn(ctx context.Context, caller *child, callerRealm *Realm,
 		}
 	}
 	for i, name := range names {
-		to, inward := own[name]
-		if inward && to == "" && r != nil && l.servingLocked(r, name) == nil {
-			to = NothingServes
+		source := ""
+		// The caller's realm is the last of the tree.
+		if s, ok := tree.route(name).step(len(tree.ids)); ok && s.Path.Local() {
+			source = inwardTarget(s)
+			if _, kept := own[name]; source == "" && kept && r != nil && l.servingLocked(r, name) == nil {
+				source = NothingServes
+			}
 		}
-		out.Services[i] = nameEntry{Name: name, Protocol: protocols[i], Source: to}
+		out.Services[i] = nameEntry{Name: name, Protocol: protocols[i], Source: source}
 	}
 	l.mu.Unlock()
 	out.Volumes, err = l.volumesOf(ctx, caller)

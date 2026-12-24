@@ -40,7 +40,9 @@ type Answer struct {
 	server bool
 }
 
-// Step is one bind that the resolution took.
+// Step is one bind that the resolution took. Its slices, and those of an
+// Answer, share memory with the tree and with the realm that was asked, and
+// the reader does not change them.
 type Step struct {
 	// Realm is the realm that holds Bind, as its names from the root.
 	Realm []string
@@ -91,7 +93,7 @@ func walk(root *Realm, realm []string, p Path, refuseBelowServer bool) ([]Step, 
 	if !ok {
 		return nil, none("the tree has no realm %q", strings.Join(realm, "/"))
 	}
-	var steps []Step
+	steps := make([]Step, 0, len(realm)+1)
 	at, parts := len(realm), p.parts
 	// named counts the parts of the path that the binds so far name. What is
 	// missing among them is gone, and the path is unavailable. What is missing
@@ -101,7 +103,7 @@ func walk(root *Realm, realm []string, p Path, refuseBelowServer bool) ([]Step, 
 		b, ok := longest(chain[at].Binds, parts)
 		if !ok {
 			if chain[at].Outside && !slices.ContainsFunc(chain[at].Binds, func(b Bind) bool { return under(b.Left.parts, parts) }) {
-				return steps, Answer{Kind: Outside, Realm: slices.Clone(realm[:at]), Rest: slices.Clone(parts), server: true}
+				return steps, Answer{Kind: Outside, Realm: realm[:at:at], Rest: parts, server: true}
 			}
 			// The lender has the named path as a set when it has a bind below
 			// it.
@@ -127,9 +129,15 @@ func walk(root *Realm, realm []string, p Path, refuseBelowServer bool) ([]Step, 
 			return steps, unavailable("the bind of %s has a given right side and no realm above to lend it", b.Left)
 		}
 		named = len(b.Right.parts) + max(0, named-len(b.Left.parts))
-		parts = slices.Concat(b.Right.parts, parts[len(b.Left.parts):])
+		// The parts of a path never change, so a path with no rest shares
+		// those of the right side.
+		if rest := parts[len(b.Left.parts):]; len(rest) > 0 {
+			parts = slices.Concat(b.Right.parts, rest)
+		} else {
+			parts = slices.Clip(b.Right.parts)
+		}
 		local = b.Right.local
-		steps = append(steps, Step{Realm: slices.Clone(realm[:at]), Bind: b, Path: Path{local: local, parts: parts}})
+		steps = append(steps, Step{Realm: realm[:at:at], Bind: b, Path: Path{local: local, parts: parts}})
 		if !b.Own && at > 0 {
 			at--
 		}
@@ -157,9 +165,11 @@ func walk(root *Realm, realm []string, p Path, refuseBelowServer bool) ([]Step, 
 
 // longest returns the bind with the longest left side that parts is under.
 func longest(binds []Bind, parts []string) (out Bind, ok bool) {
-	for _, b := range binds {
-		if under(parts, b.Left.parts) && len(b.Left.parts) > len(out.Left.parts) {
-			out, ok = b, true
+	// Every resolution scans the binds, so the scan copies only what it
+	// takes.
+	for i := range binds {
+		if b := &binds[i]; under(parts, b.Left.parts) && len(b.Left.parts) > len(out.Left.parts) {
+			out, ok = *b, true
 		}
 	}
 	return out, ok

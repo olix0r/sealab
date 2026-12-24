@@ -1,0 +1,262 @@
+package linker
+
+import (
+	"slices"
+	"strings"
+
+	"tangled.org/olix0r.net/sealab/internal/paths"
+)
+
+// This file gives internal/paths what the Linker holds, as plain data, and
+// reads its answers. The rule that says where a name leads is the package's.
+//
+// A name of a realm is the given path /NAME. A name that the maker of the
+// realm bound to the name TO is the bind /NAME=/TO. A name that the realm has
+// from its own daemons is the bind /NAME=./NAME, and an inward name is the
+// bind /NAME=./REALM/.../NAME2, each a bind of the realm's own. The root's
+// inward names are its binds, and the services of the host and of the Linker
+// are its servers that are no daemon.
+
+// parsePath reads s, or gives no path for what is none.
+func parsePath(s string) paths.Path {
+	p, _ := paths.Parse(s)
+	return p
+}
+
+// lentBind is the bind of the name that the maker bound to the name to of the
+// source. Its right side is no path when to is no name.
+func lentBind(name, to string) paths.Bind {
+	b := paths.Bind{Left: parsePath("/" + name)}
+	if validService(to) {
+		b.Right = parsePath("/" + to)
+	}
+	return b
+}
+
+// ownBind is the bind of a name that a realm has from below: the inward name
+// with the target REALM/.../NAME2, or with the empty target a name of its own
+// daemons.
+func ownBind(name, target string) paths.Bind {
+	if target == "" {
+		target = name
+	}
+	return paths.Bind{Left: parsePath("/" + name), Right: parsePath("./" + target), Own: true}
+}
+
+// lentNames returns each name of bound that the maker bound, with the name of
+// the source that it is bound to.
+func lentNames(bound map[string]paths.Bind) map[string]string {
+	out := map[string]string{}
+	for name, b := range bound {
+		if !b.Right.Local() {
+			out[name] = strings.Join(b.Right.Parts(), "/")
+		}
+	}
+	return out
+}
+
+// upTree is the tree that the names of one realm are resolved in on the way
+// up: the realm and each realm above it, with their binds alone.
+type upTree struct {
+	root *paths.Realm
+	// ids names each realm below the root, down to the realm, so the
+	// resolution of a bind of the realm at depth d has d of them. A realm of
+	// no Linker has one, under a root with no bind.
+	ids []string
+	// sets holds the held set of the root and of each realm below it, at the
+	// index of its depth. A realm of no Linker has no root's here.
+	sets []*heldSet
+	// binds are the realm's own.
+	binds map[string]paths.Bind
+}
+
+// tree builds the upTree of the realm of h. It takes no lock. It reads one
+// version of each held set, all of which stood at one time: a Bind that
+// stores a version meanwhile makes it read them again.
+func (h *heldSet) tree() upTree {
+	var t upTree
+	for s := h; s != nil; s = s.up {
+		t.sets = append(t.sets, s)
+	}
+	slices.Reverse(t.sets)
+	versions := make([]*held, len(t.sets))
+	for stood := false; !stood; {
+		for i, s := range t.sets {
+			versions[i] = s.load()
+		}
+		stood = true
+		for i, s := range t.sets {
+			stood = stood && s.load() == versions[i]
+		}
+	}
+	t.binds = versions[len(versions)-1].bound
+	t.root = &paths.Realm{Outside: true}
+	at := t.root
+	for i, v := range versions {
+		id := t.sets[i].id
+		switch {
+		case id == RootRealm:
+			at.Binds = v.binds
+			continue
+		case i == 0:
+			// A realm of no Linker: its names are those of its table.
+			t.sets = append([]*heldSet{nil}, t.sets...)
+		}
+		next := &paths.Realm{Binds: v.binds}
+		at.Realms = map[string]*paths.Realm{id: next}
+		at = next
+		t.ids = append(t.ids, id)
+	}
+	return t
+}
+
+// route is where one name of a realm leads on the way up, as internal/paths
+// gives it.
+type route struct {
+	upTree
+	// steps holds the bind that each realm gave, from the realm that asked
+	// up, to the first bind with a local right side.
+	steps  []paths.Step
+	answer paths.Answer
+}
+
+func (t upTree) route(name string) route {
+	p := t.binds[name].Left
+	if len(p.Parts()) == 0 {
+		// The root holds names that no bind of its own takes.
+		p = parsePath("/" + name)
+	}
+	steps, a := paths.Explain(t.root, t.ids, p)
+	return route{upTree: t, steps: steps, answer: a}
+}
+
+// step returns the step that took the bind of the realm at depth, and false
+// when the route has none there.
+func (r route) step(depth int) (paths.Step, bool) {
+	if i := len(r.ids) - depth; i >= 0 && i < len(r.steps) {
+		return r.steps[i], true
+	}
+	return paths.Step{}, false
+}
+
+// local returns the step with a local right side, which is at the realm that
+// serves the name or holds it inward, and false for a route with none.
+//
+// A realm above can lack a bind of the name: no check reads a realm that is
+// being removed. The name is then a name of that realm that nothing serves,
+// and the step is the one of its own bind.
+func (r route) local() (paths.Step, bool) {
+	n := len(r.steps)
+	if n == 0 {
+		return paths.Step{}, false
+	}
+	last := r.steps[n-1]
+	if last.Path.Local() {
+		return last, true
+	}
+	if r.answer.Kind == paths.Outside {
+		return paths.Step{}, false
+	}
+	b := ownBind(last.Path.Parts()[0], "")
+	return paths.Step{Realm: r.ids[:len(r.ids)-n], Bind: b, Path: b.Right}, true
+}
+
+// target returns what the name of the route reaches: the token of the realm
+// that serves it or holds it inward, or the name of the service of the host.
+// It is empty for a name whose own bind has no right side.
+func (r route) target() string {
+	if s, ok := r.local(); ok {
+		return token(r.sets[len(s.Realm)].id, s.Bind.Left.Parts()[0])
+	}
+	if r.answer.Kind == paths.Outside {
+		return strings.Join(r.answer.Rest, "/")
+	}
+	return ""
+}
+
+// inwardTarget returns the target of the inward name whose bind s took, in the
+// form of a record: REALM/.../NAME, or empty for a name of the realm's own
+// daemons.
+func inwardTarget(s paths.Step) string {
+	if parts := s.Path.Parts(); len(parts) > 1 {
+		return strings.Join(parts, "/")
+	}
+	return ""
+}
+
+// downTree returns the tree of the bind b of one realm: that realm as the
+// root, and each realm that the right side names below it, with no bind. The
+// last of them has the daemon of the name that the right side ends in, when
+// serves says so. No other has a daemon: a realm's name and a served name may
+// be one word, and the right side names a realm with each part but its last.
+func downTree(b paths.Bind, serves bool) *paths.Realm {
+	root := &paths.Realm{Binds: []paths.Bind{b}}
+	parts := b.Right.Parts()
+	at := root
+	for _, part := range parts[:len(parts)-1] {
+		next := &paths.Realm{}
+		at.Realms = map[string]*paths.Realm{part: next}
+		at = next
+	}
+	if serves {
+		at.Daemons = []paths.Daemon{{Name: parts[len(parts)-1]}}
+	}
+	return root
+}
+
+// daemonLocked returns the live daemon that the name leads to, which the
+// realm x, or the root for a nil x, serves or holds inward, with the realm of
+// the daemon and the name that it serves there. The daemon is nil when
+// nothing serves the name now. The caller holds l.mu.
+//
+// A right side that ends at an inward name of the realm below leads on from
+// there, which a local path of the package does not: it ends at a daemon. So
+// this asks the package again, from that realm. Each turn goes down at least
+// one realm.
+func (l *Linker) daemonLocked(x *child, name string) (realm *child, served string, daemon *child) {
+	for {
+		own := l.ownLocked(x)
+		b := ownBind(name, own[name])
+		parts := b.Right.Parts()
+		if len(parts) == 0 {
+			return nil, "", nil
+		}
+		realms, last := parts[:len(parts)-1], parts[len(parts)-1]
+		below, inward := x, false
+		if len(realms) > 0 {
+			var found int
+			if below, found = l.walkLocked(x, realms); found < len(realms) {
+				return nil, "", nil
+			}
+			inward = below.rec.Own[last] != ""
+		}
+		if !inward {
+			daemon = l.servingLocked(below, last)
+		}
+		if a := paths.Resolve(downTree(b, daemon != nil), nil, b.Left); a.Kind == paths.Server {
+			return below, a.Daemon, daemon
+		}
+		if !inward {
+			return nil, "", nil
+		}
+		x, name = below, last
+	}
+}
+
+// ownLocked returns the inward names of the realm x, or of the root for a nil
+// x. The caller holds l.mu.
+func (l *Linker) ownLocked(x *child) map[string]string {
+	if x == nil {
+		return l.rootRec.Own
+	}
+	return x.rec.Own
+}
+
+// heldSetOf returns the held set that lends to a realm directly below c, or
+// below the root for a nil c.
+func (l *Linker) heldSetOf(c *child) *heldSet {
+	if c == nil {
+		return l.root.held
+	}
+	return c.held
+}

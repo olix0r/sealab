@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/hop"
+	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	sealabservice "tangled.org/olix0r.net/sealab/service"
 )
@@ -60,10 +61,10 @@ type Realm struct {
 	// all says that the realm holds every name of t under its own name, as
 	// the host's socket does. Otherwise it holds the names of bound and no
 	// other, whether t has their services now or not. The names that the root
-	// binds inward are in held too: see Linker.leadsFromRoot.
+	// binds inward are in held too.
 	all bool
-	// held is the names that the realm holds, each bound to the name of t
-	// that it reaches. A request cannot reach a handler for a name that is
+	// held is the names that the realm holds, each with its bind, which
+	// leads to the name of t that it reaches. A request cannot reach a handler for a name that is
 	// absent there, so a service that is not bound and a service that does
 	// not exist take the same code path. Bind adds names to it and binds
 	// held names to new sources while the realm serves.
@@ -118,7 +119,14 @@ func NewRealm(name string, path sealabservice.RealmPath, table Services, holds [
 // name that t has at each request, under its own name, and bound must be
 // empty.
 func newRealm(name string, path sealabservice.RealmPath, t table, bound map[string]string, all bool, log *slog.Logger) (*Realm, error) {
-	return newRealmHeld(name, path, t, newHeldSet(bound, heldWords{}), all, log)
+	binds := make(map[string]paths.Bind, len(bound))
+	for named, target := range bound {
+		if !validService(named) || !validService(target) {
+			return nil, fmt.Errorf("realm %s: %q to %q does not bind a service name to a service name", name, named, target)
+		}
+		binds[named] = lentBind(named, target)
+	}
+	return newRealmHeld(name, path, t, newHeldSet(binds, heldWords{}), all, log)
 }
 
 // newRealmHeld is newRealm with the names of held, which the realm shares
@@ -131,9 +139,9 @@ func newRealmHeld(name string, path sealabservice.RealmPath, t table, held *held
 	if all && len(h.bound) > 0 {
 		return nil, fmt.Errorf("realm %s: a realm that holds every name has no list", name)
 	}
-	for named, target := range h.bound {
-		if !validService(named) || !isToken(target) && !validService(target) {
-			return nil, fmt.Errorf("realm %s: %q to %q does not bind a service name to a service name", name, named, target)
+	for named, b := range h.bound {
+		if !validService(named) || len(b.Right.Parts()) == 0 {
+			return nil, fmt.Errorf("realm %s: %q to %q does not bind a service name to a service name", name, named, strings.Join(b.Right.Parts(), "/"))
 		}
 	}
 	if log == nil {
@@ -146,12 +154,23 @@ func newRealmHeld(name string, path sealabservice.RealmPath, t table, held *held
 // whole set at once, so a reader sees the set before a Bind or after it. A
 // task shares the set of the realm that it runs in, so a name or an image that
 // a Bind sets reaches every task in that realm at its next call.
-type heldSet struct{ p atomic.Pointer[held] }
+type heldSet struct {
+	p atomic.Pointer[held]
+	// up is the held set of the realm that lends to this one: the realm
+	// above, or the root. It is nil for the root and for a realm of no
+	// Linker. id is the realm's id, RootRealm for the root, and empty for a
+	// realm of no Linker. Neither changes.
+	up *heldSet
+	id string
+}
 
 // held is one version of a heldSet. It never changes.
 type held struct {
-	// bound maps each name to the name of the table that it reaches.
-	bound map[string]string
+	// bound maps each name to its bind, as internal/paths reads it: see
+	// resolve.go. binds holds the same, in the order of names, less each
+	// that has no right side.
+	bound map[string]paths.Bind
+	binds []paths.Bind
 	// names lists the names in order.
 	names []string
 	// volumes are the realm's volumes, as the Runner mounts them, sorted
@@ -173,7 +192,13 @@ func heldOf(c *child) *held {
 	return c.held.load()
 }
 
-func newHeldSet(bound map[string]string, w heldWords, volumes ...runner.Volume) *heldSet {
+// of makes h the held set of the realm id, which up lends to.
+func (h *heldSet) of(id string, up *heldSet) *heldSet {
+	h.id, h.up = id, up
+	return h
+}
+
+func newHeldSet(bound map[string]paths.Bind, w heldWords, volumes ...runner.Volume) *heldSet {
 	h := &heldSet{}
 	h.store(bound, w, volumes...)
 	return h
@@ -184,12 +209,17 @@ func (h *heldSet) load() *held { return h.p.Load() }
 // store replaces the names with bound, which it copies, and what the realm
 // holds by words with w, which no one changes after, and the volumes with
 // volumes. The attributes stay.
-func (h *heldSet) store(bound map[string]string, w heldWords, volumes ...runner.Volume) {
+func (h *heldSet) store(bound map[string]paths.Bind, w heldWords, volumes ...runner.Volume) {
 	bound = maps.Clone(bound)
 	if bound == nil {
-		bound = map[string]string{}
+		bound = map[string]paths.Bind{}
 	}
 	next := &held{bound: bound, names: slices.Sorted(maps.Keys(bound)), volumes: volumes, heldWords: w}
+	for _, name := range next.names {
+		if b := bound[name]; len(b.Right.Parts()) > 0 {
+			next.binds = append(next.binds, b)
+		}
+	}
 	if old := h.p.Load(); old != nil {
 		next.attrs = old.attrs
 	}

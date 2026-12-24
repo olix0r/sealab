@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -72,10 +73,9 @@ type record struct {
 	// Services are a realm's names, each bound to a name of its source, as
 	// its maker wrote them at New and at each Bind. The record holds the
 	// source's name and not the host's service that it reaches: a restore
-	// resolves it again through the source's restored names, so it checks
-	// the chain again, and a name of the host is looked up at each call, so
-	// a service that is removed and written again under its name is reached
-	// again.
+	// checks that the source holds it, and each call resolves the chain
+	// through the sources, and looks a name of the host up, so a service
+	// that is removed and written again under its name is reached again.
 	//
 	// A task has none: it holds the names of what it runs in.
 	Services boundNames `json:"services"`
@@ -98,7 +98,7 @@ type record struct {
 	Serve []string `json:"serve,omitempty"`
 	// Volumes are a realm's volumes, as its maker gave them at New and at
 	// each Bind. A
-	// restore resolves each source again, as for Services, and checks each
+	// restore resolves each source again through the realm above, and checks each
 	// name: a volume that holds a path and no name fails the check, and its
 	// realm is held.
 	Volumes []volume `json:"volumes,omitempty"`
@@ -762,7 +762,7 @@ func (l *Linker) restoreRoot() error {
 		return fmt.Errorf("the record of the root cannot be read, and every record stays: %w", err)
 	}
 	var r record
-	var bound map[string]string
+	var bound map[string]paths.Bind
 	if err = json.Unmarshal(data, &r); err == nil && r.ID != rootRecordID {
 		err = fmt.Errorf("the record names realm %q", r.ID)
 	}
@@ -829,7 +829,7 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 	if err == nil {
 		err = r.Services.checkVolumeService()
 	}
-	var bound map[string]string
+	var bound map[string]paths.Bind
 	var volumes []runner.Volume
 	var w heldWords
 	if err == nil {
@@ -854,7 +854,7 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 			l.log.Warn("the Runner did not make a realm again; it is restored with its record, and a Run in it makes it again", slog.String("realm", r.ID), slog.Any("error", err))
 		}
 	}
-	c := &child{id: r.ID, path: path, dir: filepath.Join(l.dir, r.ID), parent: parent, rec: r, held: newHeldSet(bound, w, volumes...).withAttrs(r.Attrs), served: make(chan struct{})}
+	c := &child{id: r.ID, path: path, dir: filepath.Join(l.dir, r.ID), parent: parent, rec: r, held: newHeldSet(bound, w, volumes...).withAttrs(r.Attrs).of(r.ID, l.heldSetOf(parent)), served: make(chan struct{})}
 	// The check of the parent, the directory and the entry in l.realms are
 	// one step under l.mu. No call acts while the restore runs, but an end
 	// or a removal of the parent that the Linker makes itself walks

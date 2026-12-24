@@ -98,8 +98,7 @@ type serverCall struct {
 // the call, or nil when nothing serves the name: the realm is gone, the name
 // is no served name and no inward name, the realm below or its live daemon
 // that serves the name is absent, or the target of an inward name is empty.
-// An inward name is a path to a name that a realm below serves or holds inward,
-// so the walk goes down at least one realm at each inward name, and ends.
+// See daemonLocked.
 func (l *Linker) serverCall(token string, from *child) http.Handler {
 	id, name, ok := strings.Cut(strings.TrimPrefix(token, "@"), ":")
 	if !ok {
@@ -108,29 +107,15 @@ func (l *Linker) serverCall(token string, from *child) http.Handler {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	// The root is no child: x is nil for it.
-	x, own := l.realms[id], l.rootRec.Own
-	if id != RootRealm {
-		if x == nil || !x.isRealm() || x.closing {
-			return nil
-		}
-		own = x.rec.Own
+	x := l.realms[id]
+	if id != RootRealm && (x == nil || !x.isRealm() || x.closing) {
+		return nil
 	}
 	// The bound counts the realm directly below the holder on the caller's
 	// path, and the holder itself for a task of the holder: all the realms
 	// below one realm share one count.
 	caller := countedCaller(x, from)
-	for own[name] != "" {
-		realms, next, ok := splitTarget(own[name])
-		if !ok {
-			return nil
-		}
-		below, found := l.walkLocked(x, realms)
-		if found < len(realms) {
-			return nil
-		}
-		x, name, own = below, next, below.rec.Own
-	}
-	daemon := l.servingLocked(x, name)
+	x, name, daemon := l.daemonLocked(x, name)
 	if daemon == nil {
 		return nil
 	}

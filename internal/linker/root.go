@@ -181,18 +181,18 @@ func (m *Realm) describeAll(ctx, logCtx context.Context, fetches *sync.WaitGroup
 // target returns the name of the table that the held name reaches, and false
 // when the realm does not hold name. A token is its own target: only the
 // Linker asks for one, for a description that it reads for the host.
+//
+// Every call resolves its name anew. Do not keep the target in a held set: a
+// service of the host moves into a realm and back while the realms that hold
+// its name, and their tasks, stay as they are.
 func (m *Realm) target(name string) (string, bool) {
 	if isToken(name) {
 		return name, true
 	}
-	target, held := name, m.all
-	if !m.all {
-		target, held = m.held.load().bound[name]
+	if !m.all && !m.held.has(name) {
+		return "", false
 	}
-	if t, ok := m.t.(*realmTable); ok && held {
-		target = t.l.leadsFromRoot(target)
-	}
-	return target, held
+	return m.held.tree().route(name).target(), true
 }
 
 // targets returns target of each name, with "" for a name that the realm does

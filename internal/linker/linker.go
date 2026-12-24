@@ -789,20 +789,6 @@ func (t *realmTable) server(token string) http.Handler {
 	return t.l.serverCall(token, t.from)
 }
 
-// leadsFromRoot returns what target, a target of a held name, leads to now: the
-// token of the root's inward name when target is a name of the host that the
-// root binds, and else target.
-//
-// Every realm asks at each call and at each listing. Do not resolve it into the
-// held set of a realm: a service of the host moves into a realm and back while
-// the realms that hold its name, and their tasks, stay as they are.
-func (l *Linker) leadsFromRoot(target string) string {
-	if to, ok := l.root.held.load().bound[target]; ok {
-		return to
-	}
-	return target
-}
-
 // noteHidden logs that the host has a service of a name that the root binds,
 // when token is the token of such a name. The root's binding holds, so nothing
 // reaches the service. It logs once for each binding.
@@ -1204,9 +1190,10 @@ func kindOf(c *child) string {
 // reach.
 func (l *Linker) realmOf(self *child, name string, path service.RealmPath, held *heldSet) (*Realm, error) {
 	if held == nil {
-		held = newHeldSet(nil, heldWords{})
+		// The root alone has no held set yet.
+		held = newHeldSet(nil, heldWords{}).of(RootRealm, nil)
 	}
-	if err := checkSystemNames(name, held.load().bound); err != nil {
+	if err := checkSystemNames(name, lentNames(held.load().bound)); err != nil {
 		return nil, err
 	}
 	t := &realmTable{l: l}

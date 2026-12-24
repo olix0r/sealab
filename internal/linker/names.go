@@ -12,6 +12,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 
 	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -242,22 +243,22 @@ func serveNames(records []record) []string {
 	return slices.Compact(out)
 }
 
-// realmHeldNames returns the names that the realm id holds, each with what it
-// reaches: the names that its maker bound, resolved through source, which is
-// nil when the source is the root and for the root itself; and a token for each
-// inward name of rec and each name in served, which is what the realm's daemons
-// serve. A realm below that its maker lends such a name holds the same token,
-// through source.
+// realmHeldNames returns the names that the realm id holds, each with its
+// bind: the names that its maker bound, which source must hold, where source
+// is nil when it is the root and for the root itself; and each inward name of
+// rec and each name in served, which is what the realm's daemons serve.
 // Every held set of a realm is built here, so that no change of the realm
 // loses an inward or a served name.
-func realmHeldNames(id string, rec record, served []string, source *held) (map[string]string, error) {
+func realmHeldNames(id string, rec record, served []string, source *held) (map[string]paths.Bind, error) {
 	if err := rec.Services.checkCount(ownedCount(rec.Own, served)); err != nil {
 		return nil, err
 	}
-	bound, err := resolveIn(source, rec.Services)
+	bound, err := lentIn(source, rec.Services)
 	if err != nil {
 		return nil, err
 	}
+	// lent is what the last check reads, below.
+	lent := lentNames(bound)
 	for name, target := range rec.Own {
 		if _, _, ok := splitTarget(target); !ok {
 			return nil, fmt.Errorf("the realm holds the inward name %q with the target %q, which is neither empty nor REALM/.../NAME of at most %d realms", name, target, maxPathRealms)
@@ -273,9 +274,9 @@ func realmHeldNames(id string, rec record, served []string, source *held) (map[s
 		if _, twice := bound[name]; twice {
 			return nil, fmt.Errorf("the realm holds the name %s twice", name)
 		}
-		bound[name] = token(id, name)
+		bound[name] = ownBind(name, rec.Own[name])
 	}
-	if err := checkSystemNames(id, bound); err != nil {
+	if err := checkSystemNames(id, lent); err != nil {
 		return nil, err
 	}
 	return bound, nil
@@ -316,30 +317,19 @@ func splitTarget(target string) (realms []string, name string, ok bool) {
 	return realms, name, ok
 }
 
-// resolveIn returns, for each name of b, the name of the host's table that it
-// reaches through source, which is the source's held set, nil for the root.
-// For a realm whose source is the root, the source's name is the host's own,
-// and Linker.leadsFromRoot says at each call whether the root binds it.
-// For any other source, it is what that name reaches in the source: so a name
-// is resolved once, when its realm is made, a Bind sets it, or a start of the
-// Linker restores it, and a call costs one lookup. A Bind resolves again each
-// realm below. Each source name must be a name that the source holds.
-func resolveIn(source *held, b boundNames) (map[string]string, error) {
-	out := make(map[string]string, len(b))
-	var bound map[string]string
-	if source != nil {
-		bound = source.bound
-	}
+// lentIn returns the bind of each name of b, which the maker bound to a name of
+// source, the source's held set. Each source name must be a name that the
+// source holds. The source is nil when it is the root: the names of the host
+// are not checked here, as a service of the host comes and goes.
+func lentIn(source *held, b boundNames) (map[string]paths.Bind, error) {
+	out := make(map[string]paths.Bind, len(b))
 	for name, to := range b {
-		if source == nil {
-			out[name] = to
-			continue
+		if source != nil {
+			if _, ok := source.bound[to]; !ok {
+				return nil, fmt.Errorf("its name %s is bound to %s, which its source does not hold", name, to)
+			}
 		}
-		target, ok := bound[to]
-		if !ok {
-			return nil, fmt.Errorf("its name %s is bound to %s, which its source does not hold", name, to)
-		}
-		out[name] = target
+		out[name] = lentBind(name, to)
 	}
 	return out, nil
 }
