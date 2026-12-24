@@ -37,7 +37,7 @@
 #
 # The system prompt holds only what an agent must know before it can read
 # anything: where it is, where the guide is, and that no person answers. It is
-# the prompt of sealab-claude, word for word.
+# the prompt of sealab-claude without an inbox, word for word.
 if [ "$#" -ne 1 ]; then
 	echo "usage: sealab-codex TASK" >&2
 	exit 2

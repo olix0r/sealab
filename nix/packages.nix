@@ -193,6 +193,7 @@ let
   agentScripts = pkgs.runCommand "sealab-agent-scripts" { } ''
     install -D -m 0755 ${../images/agent/sealab-agent} $out/bin/sealab-agent
     install -D -m 0755 ${../images/agent/sealab-claude} $out/bin/sealab-claude
+    install -D -m 0755 ${../images/agent/sealab-claude-inbox} $out/bin/sealab-claude-inbox
   '';
   # The image of the agent for one harness, Claude Code, with the entry point
   # and the scripts of the stage `claude` of `images/agent/Containerfile`,

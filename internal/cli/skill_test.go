@@ -559,6 +559,18 @@ func TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm(t *testing.T) {
 	}
 }
 
+// A task finds an agent's inbox by its protocol, and sends to it. Only the
+// image's Claude Code reads one.
+func TestTheGuideSaysHowATaskSendsToAnInbox(t *testing.T) {
+	_, agent, _ := run("skill", "agent")
+	want := "A Claude Code agent of a daemon with `--serve inbox` reads messages. " +
+		"`sealab realm show` lists its inbox with the protocol `" + proxy.InboxProtocol + "`. " +
+		"Send with `sealab service call NAME/Send text=TEXT`, and name in TEXT the inbox for an answer."
+	if !strings.Contains(strings.ReplaceAll(agent, "\n", " "), want) {
+		t.Errorf("the agent topic does not say %q:\n%s", want, agent)
+	}
+}
+
 // The guide gives the example of a helper for each harness, because the proxy of
 // a harness's image needs that harness's name in the realm: a Codex agent that
 // follows the example of Claude Code in a realm that holds openai and no

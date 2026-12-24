@@ -44,20 +44,25 @@ func launch(t *testing.T, args ...string) (status int, stderr string, got []stri
 }
 
 // The launcher replaces itself with the proxy, which requires the kind of the
-// harness and runs the program of the harness with the task. The status is the
+// harness and runs the program of the harness with the task. It asks for the
+// inbox for Claude Code alone: no program of another harness reads one, and a
+// queue that nobody reads loses a sender's message. The status is the
 // proxy's, and the task is one argument, also when it starts with a dash.
 func TestTheLauncherRunsTheProxyWithTheKindOfTheHarness(t *testing.T) {
-	for _, c := range []struct{ harness, kind string }{
-		{"claude", "anthropic"},
-		{"codex", "openai"},
-		{"agy", "antigravity"},
+	for _, c := range []struct {
+		harness, kind string
+		flags         []string
+	}{
+		{"claude", "anthropic", []string{"--inbox"}},
+		{"codex", "openai", nil},
+		{"agy", "antigravity", nil},
 	} {
 		if _, ok := proxy.Lookup(c.kind); !ok {
 			t.Errorf("the proxy has no kind %s", c.kind)
 		}
 		task := "-a task that starts with a dash"
 		status, stderr, got := launch(t, c.harness, task)
-		want := []string{"--require", c.kind, "--", "sealab-" + c.harness, task}
+		want := slices.Concat([]string{"--require", c.kind}, c.flags, []string{"--", "sealab-" + c.harness, task})
 		if status != 7 || stderr != "" || !slices.Equal(got, want) {
 			t.Errorf("%s: status %d, stderr %q, proxy arguments %q, want %q", c.harness, status, stderr, got, want)
 		}

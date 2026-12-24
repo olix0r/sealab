@@ -30,7 +30,8 @@ import (
 //
 // The sentences that no constant gives are the tools that the image of the agents
 // starts Claude Code without and the lines that it writes for its steps
-// (images/agent/sealab-claude), the words of the
+// (images/agent/sealab-claude), that Claude Code reads an inbox
+// (images/agent/sealab-agent), the words of the
 // examples, which a realm of the reader may name otherwise, that /tmp, /var/tmp and /dev/shm are memory
 // (a tmpfs of the Runner), that pwd gives the working directory, the refusal of
 // a long sleep by Claude Code (docs/reference/agents.md, "The proxy"),
@@ -251,6 +252,10 @@ For a Claude Code agent, the realm must hold the name %[1]s with the protocol %[
 For a Codex agent, the realm must hold the name %[4]s with the protocol %[5]s, or another name with %[6]s set to it.
 For an agy agent, the realm must hold the name %[7]s with the protocol %[8]s, or another name with %[9]s set to it.
 
+A Claude Code agent of a daemon with `+"`--serve inbox`"+` reads messages.
+`+"`sealab realm show`"+` lists its inbox with the protocol `+"`%[10]s`"+`.
+Send with `+"`sealab service call NAME/Send text=TEXT`"+`, and name in TEXT the inbox for an answer.
+
 - Start an agy agent, and go on: `+"`sealab task run --detach --label helper agy -- 'the task of the agent'`"+`
 
 Change the model and the effort of a Codex agent with --env: `+"`sealab task run --detach --env CODEX_MODEL=MODEL --env CODEX_REASONING_EFFORT=WORD codex -- 'the task of the agent'`"+`
@@ -275,7 +280,7 @@ The standard command and agent images lack git and jj. For work that needs them,
 The agent image that sealab builds starts Claude Code without the tools AskUserQuestion, ScheduleWakeup, WebFetch, WebSearch.
 `, claude.DefaultService, claude.Protocol, claude.ServiceVar(),
 			codex.DefaultService, codex.Protocol, codex.ServiceVar(),
-			agy.DefaultService, agy.Protocol, agy.ServiceVar()), true
+			agy.DefaultService, agy.Protocol, agy.ServiceVar(), proxy.InboxProtocol), true
 	}
 	return "", false
 }

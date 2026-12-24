@@ -4,14 +4,19 @@
 # the service of the harness that runs, and no other. The table below is the
 # one place that pairs a harness with its kind (internal/proxy, Kinds).
 #
+# The proxy serves the inbox of the task for Claude Code alone: no program of
+# another harness reads one, and a queue that nobody reads would take a
+# sender's message and lose it.
+#
 # A tag of the image, such as claude, gives the harness as the entry point's
 # first argument, so a task of the tag takes the task alone.
 if [ "$#" -ne 2 ]; then
 	echo "usage: sealab-agent HARNESS TASK" >&2
 	exit 2
 fi
+inbox=
 case "$1" in
-claude) kind=anthropic ;;
+claude) kind=anthropic inbox=--inbox ;;
 codex) kind=openai ;;
 agy) kind=antigravity ;;
 *)
@@ -19,4 +24,4 @@ agy) kind=antigravity ;;
 	exit 2
 	;;
 esac
-exec sealab-proxy --require "$kind" -- "sealab-$1" "$2"
+exec sealab-proxy --require "$kind" $inbox -- "sealab-$1" "$2"

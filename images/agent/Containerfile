@@ -1,7 +1,8 @@
 # The image of the agents: the files of the base image, with three harnesses,
 # Claude Code, the Codex CLI and the Antigravity CLI agy, the program of each
 # (sealab-claude, sealab-codex and sealab-agy), the launcher sealab-agent, the
-# program of the login of agy, sealab-agy-login, and the skill of Claude Code.
+# program of the hooks of Claude Code, sealab-claude-inbox, the program of the
+# login of agy, sealab-agy-login, and the skill of Claude Code.
 # Its entry point is the launcher, so a task of this image takes two arguments,
 # the harness and the agent's task: `sealab task run agent -- agy
 # 'TASK'` (docs/reference/agents.md, "The agent image").
@@ -135,7 +136,7 @@ FROM ${BASE} AS agent
 COPY --from=claude-release /out/ /
 COPY --from=codex-release /out/ /
 COPY --from=agy-release /out/ /
-COPY --chmod=0755 sealab-agent sealab-claude sealab-codex sealab-agy sealab-agy-login /usr/local/bin/
+COPY --chmod=0755 sealab-agent sealab-claude sealab-claude-inbox sealab-codex sealab-agy sealab-agy-login /usr/local/bin/
 COPY --from=sealab /usr/local/bin/sealab /usr/local/bin/sealab
 # The skill sealab of Claude Code, which the image's user owns, at
 # ~/.claude/skills/sealab/SKILL.md. Its body says to run "sealab skill", so

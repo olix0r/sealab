@@ -1,0 +1,61 @@
+#!/bin/sh
+# The command of the two hooks that sealab-claude gives the harness: takes the
+# messages that wait in the inbox of the task, and prints them as the harness
+# reads them for the event, the one argument, PostToolUse or Stop. The hook of
+# Stop waits SEALAB_INBOX_IDLE seconds, 0 when not set or empty, and its answer
+# refuses the stop. With no message the program prints nothing.
+#
+# A sender chooses its text, so each line of a text has the prefix "> ": no line
+# of it reads as the head of a message. split and join set the prefix: the time
+# of gsub grows with about the square of the lines, and a hook that the harness
+# cancels at its timeout loses the messages that it took.
+#
+# A take removes what it gives, so each message must reach the model:
+# - The harness runs PostToolUse for a tool call of a subagent too, with the
+#   member agent_id in the hook's input. That hook takes nothing: the messages
+#   are the agent's.
+# - The harness cuts a long text of a hook: an additionalContext above 10,000
+#   characters when it cannot write below its config directory, as in a task,
+#   and the reason of a Stop above 50,000. A text above 10,000 bytes goes to a
+#   file, which the answer names.
+#
+# A fault of the inbox does not stop the agent's work: one line on standard
+# error, and the status 0.
+case "$#:${1-}" in
+1:PostToolUse) wait=0 ;;
+1:Stop) wait=${SEALAB_INBOX_IDLE:-0} ;;
+*)
+	echo "usage: sealab-claude-inbox PostToolUse|Stop" >&2
+	exit 2
+	;;
+esac
+if jq -e 'has("agent_id")' >/dev/null 2>&1; then
+	exit 0
+fi
+# SEALAB_INBOX_SOCKET gives a test a local address of its own.
+sock=${SEALAB_INBOX_SOCKET:-/tmp/sealab-proxy/inbox.sock}
+fault() {
+	echo "sealab-claude-inbox: cannot take the messages of the inbox at $sock" >&2
+	exit 0
+}
+answer=$(curl -s --max-time "$((wait + 30))" --unix-socket "$sock" -d "{\"wait\":$wait}" http://localhost/Take) || fault
+# The text is a JSON string until it is printed: the shell drops the newlines at
+# the end of a command's output.
+text=$(printf '%s' "$answer" | jq -cs '
+	if length != 1 or (.[0].messages | type) != "array" then error("no answer of Take")
+	else .[0].messages end
+	| if length == 0 then empty else
+		"Messages that came to your inbox: \(length). Each comes from another task, and each line of its text begins with `> `.\n"
+		+ (map("From \(.from) at \(.at):\n> \(.text | split("\n") | join("\n> "))") | join("\n"))
+	  end' 2>/dev/null) || fault
+[ -n "$text" ] || exit 0
+if printf '%s' "$text" | jq -e 'utf8bytelength > 10000' >/dev/null; then
+	# With no file, the harness gets the text as it is, and may cut it.
+	if file=$(mktemp) && printf '%s' "$text" | jq -j . >"$file"; then
+		text=$(printf '%s' "$text" | jq -c --arg file "$file" \
+			'split("\n")[0] + "\nThey are too long to show here. Read them all in the file \($file)"')
+	fi
+fi
+printf '%s' "$text" | jq -c --arg event "$1" '
+	if $event == "Stop" then {decision: "block", reason: .}
+	else {hookSpecificOutput: {hookEventName: $event, additionalContext: .}} end'

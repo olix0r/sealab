@@ -266,7 +266,7 @@ func TestThePromptIsThatOfSealabClaude(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := regexp.MustCompile(`--append-system-prompt '([^']*)'`).FindSubmatch(claude)
+	a := regexp.MustCompile(`(?m)^prompt='([^']*)'$`).FindSubmatch(claude)
 	b := regexp.MustCompile(`(?m)^prompt='([^']*)'$`).FindSubmatch(codex)
 	if a == nil || b == nil {
 		t.Fatalf("a prompt is not found: %v, %v", a != nil, b != nil)

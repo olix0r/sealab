@@ -95,7 +95,7 @@ func TestEachHarnessIsInAStageAndALayerOfItsOwn(t *testing.T) {
 			t.Errorf("the stage agent has %d COPY of %s, want 1", n, c)
 		}
 	}
-	programs := "COPY --chmod=0755 sealab-agent sealab-claude sealab-codex sealab-agy sealab-agy-login /usr/local/bin/"
+	programs := "COPY --chmod=0755 sealab-agent sealab-claude sealab-claude-inbox sealab-codex sealab-agy sealab-agy-login /usr/local/bin/"
 	at, last := -1, -1
 	for i, in := range agent.body {
 		if in == programs {
@@ -220,6 +220,31 @@ func TestTheImageSetsTheHarnessesByNameAndValue(t *testing.T) {
 	openai, _ := proxy.Lookup("openai")
 	if !strings.Contains(string(codex), `"http://`+openai.Address+`/v1"`) {
 		t.Errorf("sealab-codex does not give the harness the address %s of the kind", openai.Address)
+	}
+}
+
+// The image claude of Nix takes its programs from a list of its own, in
+// agentScripts. It lacks none that Claude Code runs: the launcher, and each
+// program of this directory for Claude Code.
+func TestTheNixImageHoldsEachProgramOfClaudeCode(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "nix", "packages.nix"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, list, ok := strings.Cut(string(data), "  agentScripts = ")
+	list, _, end := strings.Cut(list, "\n  '';\n")
+	if !ok || !end {
+		t.Fatal("nix/packages.nix has no agentScripts")
+	}
+	programs, err := filepath.Glob("sealab-claude*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range append(programs, "sealab-agent") {
+		want := "install -D -m 0755 ${../images/agent/" + p + "} $out/bin/" + p + "\n"
+		if !strings.Contains(list+"\n", want) {
+			t.Errorf("agentScripts lacks: %s", want)
+		}
 	}
 }
 

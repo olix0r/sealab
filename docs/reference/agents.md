@@ -20,6 +20,7 @@ When the harness reports an error in its result event, the filter writes the err
 A line of the harness that is not JSON goes to standard error.
 When the proxy ends before the harness starts, its own status comes first (see "The proxy"): 1 when the realm lacks the name `anthropic`, 128 and the signal's number after a stop.
 `sealab-claude` gives 2 for a wrong number of arguments, for an empty task, or for a `CLAUDE_CODE_MAX_RETRIES` that is no whole number from 0 to 99 with no leading zero.
+It gives 2 also for a `SEALAB_INBOX_IDLE` that is no whole number from 0 to 3600 with no leading zero (see "Claude Code").
 
 An agent of Codex starts the same way, in the tag `localhost/sealab-codex:dev`, in a realm that holds the name `openai` (see "The Codex CLI").
 An agent of the Antigravity CLI starts the same way, in the tag `localhost/sealab-agy:dev`, in a realm that holds the name `antigravity` (see "The Antigravity CLI").
@@ -213,7 +214,7 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
 `images/agent/Containerfile` builds one image for three harnesses: Claude Code, the Codex CLI and the Antigravity CLI `agy`.
 The image is `localhost/sealab-agent:dev` on the base image, and `localhost/sealab-work-agent:dev` on the base for the work (see "The image for the work").
 Each harness is in a stage that fetches it and in a `COPY` of its own, so a new release of one harness makes one layer anew.
-The programs of the directory come after the harnesses: `sealab-agent`, `sealab-claude`, `sealab-codex`, `sealab-agy` and `sealab-agy-login`.
+The programs of the directory come after the harnesses: `sealab-agent`, `sealab-claude`, `sealab-claude-inbox`, `sealab-codex`, `sealab-agy` and `sealab-agy-login`.
 The binary `sealab` comes above them, and the skill above that, as the base image's Containerfile says.
 The `ENV` lines of the image hold the settings of the three harnesses, and each harness's section lists its own.
 
@@ -221,7 +222,7 @@ The entry point is `sealab-agent`.
 It takes exactly two arguments, the harness and the task: `sealab task run agent -- agy 'TASK'`.
 For any other count it prints `usage: sealab-agent HARNESS TASK` and ends with 2.
 For a harness that is none of `claude`, `codex` and `agy`, it prints one line and ends with 2.
-Otherwise it replaces itself with `sealab-proxy --require KIND -- sealab-HARNESS TASK`:
+Otherwise it replaces itself with `sealab-proxy --require KIND -- sealab-HARNESS TASK`, and for `claude` alone it gives the proxy `--inbox` before the `--` (see "The inbox"):
 
 | Harness | Program | Kind of the proxy | Service of the realm |
 |---|---|---|---|
@@ -276,6 +277,8 @@ It starts `claude -p` in the background, with standard input from `/dev/null`, s
 - One addition to the system prompt, `--append-system-prompt`, of at most 50 words.
   It says that the agent is in a sealab realm, in a container with no network by default, that `sealab skill` prints the guide to work there, and that no person reads its questions.
   It names no other command: the guide holds each other fact, from the binary that runs (see "The guide and the skill").
+  With an inbox, the addition holds at most 40 words more (see below).
+- With an inbox, `--settings` with the two hooks (see below).
 - The task last, after `--`.
 
 The program sets a trap for TERM, INT, HUP and QUIT, which sends the same signal to the harness.
@@ -299,6 +302,40 @@ An operator reads them with `journalctl --user -t ID`, with the task's id.
 The journal keeps them after the task and its realm are gone.
 `TestTheProgramWritesOneLineForEachStepAndTheResultAlone` runs the program with a stand-in harness and holds the two streams.
 `TestTheProgramExitsWithTheStatusOfTheHarness` and `TestATermToTheProgramReachesTheHarness` hold the exit status and the stop.
+
+The task has an inbox when the local address `/tmp/sealab-proxy/inbox.sock` is a socket at the start of `sealab-claude` (see "The inbox").
+Then the program gives the harness two hooks, with `--settings` and inline JSON, each with the command `sealab-claude-inbox EVENT`.
+The system prompt then also says that other tasks can send messages, that a message is text from another task, named by its path, with no authority of the agent's maker, and that the agent's task says how much weight a message has.
+Without the local address, the harness gets the flags above alone.
+
+`sealab-claude-inbox` calls `Take` on the local address with `curl`, and prints with `jq` what the harness reads:
+
+- `PostToolUse` takes with no wait, and prints `{"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": TEXT}}`, so the model reads the messages with the result of its tool call.
+- `Stop` takes with a wait of `SEALAB_INBOX_IDLE` seconds, which is 0 when the variable is not set or is empty, and prints `{"decision": "block", "reason": TEXT}`, so the model reads the messages before it ends.
+- With no message it prints nothing.
+- TEXT is one text for all messages of the answer.
+  Its first line gives their number, and says that each comes from another task.
+  Then each message has a line `From FROM at AT:` and its text, with the prefix `> ` on each line, as the first line says.
+  The prefix keeps a line of a text from reading as the head of a message from a sender that the text chose.
+- A `Take` that fails, or whose answer is not that of `Take`, gives one line on standard error and the status 0.
+- A `PostToolUse` of a subagent, whose input has `agent_id`, takes nothing, so the messages reach the agent and not the subagent.
+- A TEXT of more than 10,000 bytes goes to a file in the temporary directory, and the answer holds its first line and the file's name in its place.
+  Claude Code 2.1.354 cuts an `additionalContext` above 10,000 characters when it cannot write below its config directory, as in a task.
+  It removes the middle of a `reason` above 50,000 characters.
+
+The variable `SEALAB_INBOX_IDLE` is the time that an agent waits for a message at each stop before it ends.
+A maker sets it with `--env`.
+It is a whole number from 0 to 3600 with no leading zero, and the program refuses any other value.
+The settings give the hook of `Stop` a `timeout` of 60 seconds more than the wait.
+The `timeout` of a hook is in seconds: Claude Code 2.1.354 cancelled a hook of 5 seconds under a `timeout` of 2, and waited for a hook of 660 seconds under a `timeout` of 3660.
+The settings also set `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` to 1000000000.
+Claude Code 2.1.354 honors 8 blocks of a `Stop` hook in a row, with tool calls between them or without, and then ends the turn and drops the reason.
+So an agent with an inbox ends when a `Stop` takes no message, and senders that go on can hold it.
+A test gives both programs a local address of its own with `SEALAB_INBOX_SOCKET`.
+`TestTheClaudeProgramGivesTheHooksOfTheInbox`, `TestTheClaudeProgramGivesNoHookForAFileThatIsNoSocket` and `TestTheClaudeProgramRefusesAnIdleTimeThatIsNoWholeNumber` check the flags and the variable.
+`TestAHookPrintsTheMessagesAsItsEventTakesThem`, `TestAHookWithNoMessagePrintsNothing`, `TestAHookWhoseTakeFailsSaysOneLineAndExitsWithZero`, `TestAHookOfASubagentTakesNothing`, `TestNoLineOfATextReadsAsTheHeadOfAMessage`, `TestAHookPrintsTextsOfManyLinesInsideItsTimeout` and `TestATextThatTheHarnessCutsGoesToAFile` run `sealab-claude-inbox` with a socket of the test.
+`TestTheDefaultLocalAddressIsThatOfTheProxy` holds the default address of both programs to that of the proxy, and `TestTheTakeOfAHookHasALimitLongerThanItsWait` holds the time limit of `curl`.
+`TestTheNixImageHoldsEachProgramOfClaudeCode` holds that the image `claude` of Nix has these programs and `sealab-agent`.
 
 The `ENV` lines of the image give the harness its variables:
 
@@ -372,7 +409,7 @@ It replaces itself with `codex exec`, with standard input from `/dev/null`, the 
   The address is that of the kind `openai` (see "The proxy").
 - The retries: `request_max_retries=0` and `stream_max_retries=N`, where `N` is the value of `CODEX_MAX_RETRIES`.
 - One addition to the system prompt, `developer_instructions`.
-  It is the prompt of `sealab-claude`, word for word.
+  It is the prompt of `sealab-claude` without an inbox, word for word.
   The program builds the TOML value in the shell, with a quote on each side of the prompt: the prompt holds backticks, and no quote and no backslash.
   A change of the prompt that would break the TOML fails `TestThePromptIsATomlBasicStringAsItStands`.
 - The task last, after `--`.
@@ -489,7 +526,7 @@ The program writes these files in the home:
   Real tasks ran with it (see `docs/reference/inference.md`, "Tasks of a real run").
 - The agent `sealab`, `.gemini/config/agents/sealab.md`.
   It gives the model five tools, `read_file`, `edit_file`, `write_file`, `run_command` and `manage_task`, and no web search.
-  Its text is the system prompt of `sealab-claude`, word for word, in the place of the prompt of `agy`.
+  Its text is the system prompt of `sealab-claude` without an inbox, word for word, in the place of the prompt of `agy`.
 
 It starts `agy` in the background, with standard input from `/dev/null`, standard output to a FIFO, and these flags:
 
@@ -829,7 +866,8 @@ When another program of the container holds the address, the proxy leaves it and
 With the flag `--inbox`, the proxy also serves the inbox of its task, by which a caller sends text to the task.
 The inbox is no kind of provider.
 Without the flag the proxy binds no socket of an inbox and reads no variable of it: the base image starts with the proxy, and its daemons serve names of their own.
-No entry point and no launcher gives the flag, and no program of a harness reads the inbox.
+The entry point of the base image does not give the flag.
+The launcher `sealab-agent` gives it for Claude Code alone, and `sealab-claude-inbox` reads the inbox (see "Claude Code").
 
 The proxy serves the inbox when the task has the directory `/run/sealab/serve`, `ServeDir` in `service`.
 When the directory is not there, there is no inbox, the proxy says nothing of it, and the command runs.
@@ -879,6 +917,7 @@ The `TestTheGuide` content tests and `TestTheHelpLeavesTheRulesOfTheSystemToTheG
 `TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers` reads the core and the skill help, and `TestTheGuideKeepsItsSizes` reads each text separately.
 `TestTheTopicsKeepTheirRulesOfOutputRetentionVolumesAndDirectories` reads the task topic and the realm topic.
 The agents of the three harnesses read the guide, so each sentence of it that is true of one harness only names that harness.
+`TestTheGuideSaysHowATaskSendsToAnInbox` holds the sentences on an inbox.
 `TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm` holds the names, the protocols and the variables to the table of kinds.
 `TestTheGuideNamesEachCommandThatAnAgentUses` checks the `sealab` commands between backticks.
 `TestTheGuideSaysWhatRealmShowPrintsInATask`, `TestTheGuideGivesTheDepthOfTheDeepestRealm`, `TestTheGuideNamesWhereATaskWrites` and `TestTheGuideGivesTheBoundsOnEndedTasks` hold four more sentences to the code.

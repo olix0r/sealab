@@ -15,7 +15,7 @@
 # that agy sends what it sends with a login of today. The third is the agent
 # sealab, which gives the model five tools and no web search, and whose text is
 # the system prompt in place of agy's own. The
-# prompt is that of sealab-claude, word for word.
+# prompt is that of sealab-claude without an inbox, word for word.
 #
 # The permissions are off: the bound is the realm. The task comes last, as
 # the value of --print with one space before it. Without the space, agy takes a

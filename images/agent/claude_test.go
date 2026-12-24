@@ -14,6 +14,10 @@ import (
 	"time"
 )
 
+// noInbox gives sealab-claude a path of the local address where nothing is, so
+// that a test in a task with an inbox sees the flags of a task with none.
+const noInbox = "SEALAB_INBOX_SOCKET=/nonexistent/inbox.sock"
+
 // The other arguments of the harness: the system prompt is systemPrompt.
 func claudeWantArgs(model, task string) []string {
 	return []string{
@@ -60,7 +64,7 @@ func claudeStart(t *testing.T, bin, rec string, env []string, args ...string) er
 		t.Fatal(err)
 	}
 	cmd := exec.Command("/bin/sh", append([]string{script}, args...)...)
-	cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "REC=" + rec}, env...)
+	cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "REC=" + rec, noInbox}, env...)
 	cmd.Stdin = strings.NewReader("a line\n")
 	return cmd.Run()
 }
@@ -114,7 +118,7 @@ func claudeRefused(t *testing.T, env []string, args ...string) (status int, stde
 	rec, bin := claudeStandIn(t)
 	cmd := exec.Command("/bin/sh", "sealab-claude")
 	cmd.Args = append([]string{"sh", "sealab-claude"}, args...)
-	cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "REC=" + rec}, env...)
+	cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "REC=" + rec, noInbox}, env...)
 	var buf bytes.Buffer
 	cmd.Stderr = &buf
 	err := cmd.Run()
@@ -295,7 +299,7 @@ func TestAConfigDirectoryThatStartsWithADashIsMadeAndStaysEmpty(t *testing.T) {
 	}
 	cmd := exec.Command("/bin/sh", script, "task")
 	cmd.Dir = work
-	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "REC=" + rec, "CLAUDE_CODE_MAX_RETRIES=2", "HOME=" + home, "CLAUDE_CONFIG_DIR=-traces"}
+	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "REC=" + rec, "CLAUDE_CODE_MAX_RETRIES=2", "HOME=" + home, "CLAUDE_CONFIG_DIR=-traces", noInbox}
 	cmd.Stdin = strings.NewReader("a line\n")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
@@ -338,7 +342,7 @@ func claudeRun(t *testing.T, harness string) (cmd *exec.Cmd, rec string, stdout,
 		t.Fatal(err)
 	}
 	cmd = exec.Command("/bin/sh", script, "task")
-	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "REC=" + rec, "CLAUDE_CODE_MAX_RETRIES=2", "TMPDIR=" + t.TempDir()}
+	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "REC=" + rec, "CLAUDE_CODE_MAX_RETRIES=2", "TMPDIR=" + t.TempDir(), noInbox}
 	stdout, stderr = new(bytes.Buffer), new(bytes.Buffer)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	return cmd, rec, stdout, stderr
