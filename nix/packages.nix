@@ -233,6 +233,54 @@ let
         done
       '';
 
+  # The Antigravity CLI `agy`, the release that
+  # `images/agent/Containerfile` names with its two sums. The archive holds
+  # one file, `antigravity`, which is `agy`. The fetch has the version in
+  # its name, as that of Codex has.
+  agyVersion = containerArg "AGY_VERSION";
+  agyRelease =
+    {
+      x86_64-linux = {
+        platform = "linux-x64";
+        archive = "cli_linux_x64.tar.gz";
+        sha512 = containerArg "AGY_SHA512_AMD64";
+      };
+      aarch64-linux = {
+        platform = "linux-arm";
+        archive = "cli_linux_arm64.tar.gz";
+        sha512 = containerArg "AGY_SHA512_ARM64";
+      };
+    }
+    .${pkgs.stdenv.hostPlatform.system};
+  agy =
+    pkgs.runCommand "agy-${agyVersion}"
+      {
+        archive = pkgs.fetchurl {
+          name = "agy-${agyVersion}-${agyRelease.archive}";
+          url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/${agyVersion}/${agyRelease.platform}/${agyRelease.archive}";
+          inherit (agyRelease) sha512;
+        };
+      }
+      ''
+        mkdir $out
+        tar -xzf $archive -C $out
+        test "$(ls $out)" = antigravity || { echo "the archive holds more or less than antigravity" >&2; ls -R $out >&2; exit 1; }
+      '';
+  # Claude Code and `agy` are programs that name the C library's loader at
+  # its usual path, so an image with either holds a link there, and each
+  # program is the file as it was fetched.
+  loader = ''
+    mkdir -p ${dirOf claudeRelease.loader}
+    ln -sfn ${pkgs.stdenv.cc.bintools.dynamicLinker} ${claudeRelease.loader}
+  '';
+  # `agy` at the path where its front and the program of its login start it,
+  # as a path of the store, so that an image holds it as a layer of its own.
+  agyProgram = ''
+    mkdir -p usr/local/libexec/sealab
+    ln -s ${agy}/antigravity usr/local/libexec/sealab/agy
+    ${loader}
+  '';
+
   # What each harness is in the image of the agents
   # (`docs/reference/agents.md`, "The fronts"): the names under which the
   # binary is its front, the program of its vendor at the path where the
@@ -240,10 +288,7 @@ let
   # harness reads, as the `ENV` lines of `images/agent/Containerfile` give
   # them.
   harnessParts = {
-    # The second name is the command of the hooks of Claude Code. The
-    # release is a program that names the C library's loader at its usual
-    # path, so the image holds a link there, and the program is the file as
-    # it was fetched.
+    # The second name is the command of the hooks of Claude Code.
     claude = {
       names = ''
         ln -s ${sealab}/bin/sealab $out/bin/claude
@@ -251,8 +296,7 @@ let
       '';
       commands = ''
         install -D -m 0755 ${claude} usr/local/libexec/sealab/claude
-        mkdir -p ${dirOf claudeRelease.loader}
-        ln -s ${pkgs.stdenv.cc.bintools.dynamicLinker} ${claudeRelease.loader}
+        ${loader}
       '';
       env = [
         "ANTHROPIC_BASE_URL=http://localhost"
@@ -288,7 +332,28 @@ let
         "CODEX_MAX_RETRIES=4"
       ];
     };
+    # The image of the agents holds no program of the login of `agy`: the
+    # image of the renewal does (`agy-login-image`).
+    agy = {
+      names = ''
+        ln -s ${sealab}/bin/sealab $out/bin/agy
+      '';
+      commands = agyProgram;
+      env = [
+        "CLOUD_CODE_URL=http://127.0.0.1:11812"
+        "AGY_CLI_DISABLE_AUTO_UPDATE=true"
+        "AGY_CLI_MODEL_API_MAX_RETRIES=4"
+        "ANTIGRAVITY_OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318"
+      ];
+    };
   };
+
+  # The program of the login of `agy`, that of `images/agent`: it makes a
+  # login on a terminal and, with `--renew`, renews one that ends within
+  # its margin.
+  agyLogin = pkgs.runCommand "sealab-agy-login" { } ''
+    install -D -m 0755 ${../images/agent/sealab-agy-login} $out/bin/sealab-agy-login
+  '';
   # The image of the agents with the harnesses that the caller names. Its
   # entry point is the proxy, as in the base image, so a task names the
   # program that it runs: `claude 'TASK'` starts an agent, and any other
@@ -402,6 +467,41 @@ in
     # The image of the inference service for Anthropic.
     svc-anthropic-image = serviceImage "anthropic";
     svc-openai-image = serviceImage "openai";
+    svc-antigravity-image = serviceImage "antigravity";
+
+    # The image of the login of `agy`: `agy`, the program
+    # `sealab-agy-login`, and what that program runs. It has no user, so
+    # its task is the root of the container, which is the owner of the
+    # directory of the login; the images of the agents run as a user that
+    # cannot write there. It has no entry point: a daemon runs
+    # `sealab-agy-login --renew` at times of cron, in the place of the unit
+    # and the timer of a host (`docs/reference/inference.md`, "The
+    # renewal"), and a person runs `sealab-agy-login` once with podman.
+    # `agy` here holds the token that renews the login, so it fetches no
+    # release of itself, as in the image of the agents.
+    agy-login-image = pkgs.dockerTools.streamLayeredImage {
+      name = "localhost/sealab-agy-login";
+      tag = "dev";
+      contents = [
+        agyLogin
+        pkgs.coreutils
+        pkgs.jq
+        pkgs.diffutils
+        pkgs.dockerTools.binSh
+        pkgs.dockerTools.caCertificates
+      ];
+      fakeRootCommands = ''
+        mkdir -p etc tmp var/tmp
+        echo 'root:x:0:0:root:/root:/bin/sh' > etc/passwd
+        echo 'root:x:0:' > etc/group
+        chmod 1777 tmp var/tmp
+        ${agyProgram}
+      '';
+      config.Env = [
+        "PATH=/bin"
+        "AGY_CLI_DISABLE_AUTO_UPDATE=true"
+      ];
+    };
 
     # The image of the git service: the binary, git, and OpenSSH for its client,
     # as `images/svc-git/Containerfile` builds it. git runs `ssh` for a

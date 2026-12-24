@@ -27,9 +27,13 @@
 #
 # On the second machine also, with a stand-in for the provider on the
 # machine's loopback: a switch to a configuration with the fragment of the
-# OpenAI service makes the service and gives the image of the agents the
-# harness Codex and no other, and the front of `codex` in a task of a realm
-# sends its task to the stand-in, with the key of the service.
+# OpenAI service and the fragment of the Antigravity service makes the two
+# services and gives the image of the agents the harnesses Codex and agy,
+# and not Claude Code. The front of `codex` in a task of a realm sends its
+# task to the stand-in with the key of the service, and the front of `agy`
+# with the token of the login. The daemon that renews the login of agy runs
+# the program on the login, and a task of its realm can write the login's
+# directory.
 #
 # `nix build .#checks.x86_64-linux.nixos.driver` builds the program of the
 # test, and `result/bin/nixos-test-driver` runs it with KVM for a user that
@@ -80,9 +84,11 @@ let
     });
   };
 
-  # A stand-in for the provider of the OpenAI service. It writes the path,
-  # the credential and the body of each call to a file, and answers 400, so
-  # that the harness ends at its first call.
+  # A stand-in for the provider of the OpenAI service and of the
+  # Antigravity service. It writes the path, the credential and the body of
+  # each call to a file. It answers a model call with 400, so that the
+  # harness ends at its first one, and the calls of agy for the facts of its
+  # account as `standInRealm` of `images/agent/built_test.go` does.
   standin = pkgs.writeText "standin.py" ''
     import http.server, json
 
@@ -106,8 +112,25 @@ let
             }
             with open("/var/log/standin.jsonl", "a") as record:
                 record.write(json.dumps(call) + "\n")
-            answer = json.dumps({"error": {"message": "stand-in: no model", "type": "invalid_request_error", "param": None, "code": None}}).encode()
-            self.send_response(400)
+            status = 200
+            if self.path.endswith(":loadCodeAssist"):
+                answer = {"currentTier": {"id": "free-tier"}, "cloudaicompanionProject": "p"}
+            elif self.path.endswith(":fetchAvailableModels"):
+                answer = {
+                    "defaultAgentModelId": "m",
+                    "agentModelSorts": [{"displayName": "Recommended", "groups": [{"modelIds": ["m"]}]}],
+                    "models": {"m": {"displayName": "M", "model": "MODEL_PLACEHOLDER_M7", "maxTokens": 100000, "maxOutputTokens": 1000}},
+                }
+            elif self.path.startswith("/v1internal:streamGenerateContent"):
+                status = 400
+                answer = {"error": {"code": 400, "message": "stand-in: no model", "status": "INVALID_ARGUMENT"}}
+            elif self.path.startswith("/v1internal:"):
+                answer = {}
+            else:
+                status = 400
+                answer = {"error": {"message": "stand-in: no model", "type": "invalid_request_error", "param": None, "code": None}}
+            answer = json.dumps(answer).encode()
+            self.send_response(status)
             self.send_header("content-type", "application/json")
             self.send_header("content-length", str(len(answer)))
             self.end_headers()
@@ -207,19 +230,27 @@ pkgs.testers.runNixOSTest {
       };
     };
 
-    specialisation.codex.configuration = {
+    specialisation.harnesses.configuration = {
       imports = [
         (self.lib.fragments.openai { secret = "/var/lib/sealab/secrets/openai"; })
+        (self.lib.fragments.antigravity { secret = "/var/lib/sealab/secrets/antigravity"; })
       ];
-      # The provider of the service is the stand-in: port 18080 of the
+      # The provider of each service is the stand-in: port 18080 of the
       # daemon's own `localhost` is that of the machine.
       services.sealab.networks.inet = "pasta:--map-guest-addr,none,-T,18080";
       services.sealab.realms.svc.realms.openai.daemons.openai.args = pkgs.lib.mkAfter [
         "--insecure-upstream"
         "http://127.0.0.1:18080"
       ];
+      services.sealab.realms.svc.realms.antigravity.daemons.antigravity.args = pkgs.lib.mkAfter [
+        "--insecure-upstream"
+        "http://127.0.0.1:18080"
+      ];
       services.sealab.realms.pair = {
-        bind = [ "/openai" ];
+        bind = [
+          "/openai"
+          "/antigravity"
+        ];
         images = [ "agent" ];
       };
       systemd.services.standin = {
@@ -436,7 +467,13 @@ pkgs.testers.runNixOSTest {
     with subtest("the front of codex sends its task through the OpenAI service"):
         # A made-up key: the stand-in is the provider.
         system.succeed("su - sealab -c 'install -d -m 700 secrets/openai && echo sk-made-up-for-the-test > secrets/openai/key && chmod 600 secrets/openai/key'")
-        system.succeed("/run/booted-system/specialisation/codex/bin/switch-to-configuration test >&2")
+        # A made-up login of agy that ends in 3 minutes, so that the first
+        # task of the daemon of the renewal takes it up.
+        login = '{"token":{"access_token":"ya29.made-up-for-the-test","token_type":"Bearer","refresh_token":"made-up","expiry":"%s"},"auth_method":"consumer","id_token_email":"nobody@example.invalid"}'
+        soon = system.succeed("date -u -d '+3 minutes' +%Y-%m-%dT%H:%M:%SZ").strip()
+        system.succeed("su - sealab -c 'install -d -m 700 secrets/antigravity'")
+        system.succeed(f"install -o sealab -g sealab -m 600 /dev/stdin /var/lib/sealab/secrets/antigravity/antigravity-oauth-token <<'EOF'\n{login % soon}\nEOF")
+        system.succeed("/run/booted-system/specialisation/harnesses/bin/switch-to-configuration test >&2")
         system.wait_for_unit("standin.service")
         system.wait_until_succeeds(sealab + "sealab service list | grep -Eq \"^/?openai \"'", timeout=300)
         system.wait_until_succeeds(sealab + "sealab realm show pair >/dev/null 2>&1'", timeout=300)
@@ -446,12 +483,41 @@ pkgs.testers.runNixOSTest {
         agent = sealab + "sealab task run --realm pair agent -- "
         version = system.succeed(agent + "codex --version'").strip()
         assert version == "codex-cli ${codexVersion}", version
-        system.succeed(agent + "sh -c \"test -x /opt/codex/bin/codex-code-mode-host && ! command -v claude && ! test -e /usr/local/libexec/sealab/claude\"'")
+        system.succeed(agent + "sh -c \"test -x /opt/codex/bin/codex-code-mode-host && command -v agy && ! command -v claude && ! test -e /usr/local/libexec/sealab/claude\"'")
         # The task has the variables of the image alone, without which the
         # front starts no Codex. The stand-in answers 400, so the task fails.
         system.fail(agent + "codex \"Say the word sealabtask.\"' >&2")
         calls = system.succeed("cat /var/log/standin.jsonl")
         assert "/v1/responses" in calls and "sealabtask" in calls, calls
         assert "Bearer sk-made-up-for-the-test" in calls, calls
+
+    with subtest("the front of agy sends its task through the Antigravity service, and a daemon renews the login"):
+        system.wait_until_succeeds(sealab + "sealab service list | grep -Eq \"^/?antigravity \"'", timeout=300)
+        # The image of the login holds what the program runs: `agy` with
+        # its loader, and the certificates for a call to Google. The
+        # program prints the same line when one of them is missing as when
+        # no address answers, so the step looks at each.
+        login_task = sealab + "sealab task run --realm svc/antigravity-login agy-login -- "
+        system.succeed(login_task + "sh -c \"/usr/local/libexec/sealab/agy --version && jq --version && timeout 5 true && cmp /bin/sh /bin/sh && test -s /etc/ssl/certs/ca-certificates.crt\"'")
+        # A task of the realm writes the directory of the login, as the
+        # program must when a renewal succeeds.
+        system.succeed(login_task + "sh -c \"touch /vol/key/probe && rm /vol/key/probe\"'")
+        # The daemon of the renewal starts a task at each second minute,
+        # which runs the program on the login. The login is within the
+        # margin, and no address of Google answers here, so the renewal
+        # fails, and the program says so and keeps the login.
+        system.wait_until_succeeds("journalctl --no-pager | grep -q 'sealab-agy-login: the login did not renew'", timeout=300)
+        system.succeed("grep -q ya29.made-up-for-the-test /var/lib/sealab/secrets/antigravity/antigravity-oauth-token")
+        # A login that lasts, in place of the first by a rename, as the
+        # program puts one. The service reads the file at each call.
+        system.succeed(f"install -o sealab -g sealab -m 600 /dev/stdin /var/lib/sealab/secrets/antigravity/next <<'EOF'\n{login % '2099-01-01T00:00:00Z'}\nEOF")
+        system.succeed("mv /var/lib/sealab/secrets/antigravity/next /var/lib/sealab/secrets/antigravity/antigravity-oauth-token")
+        system.succeed(agent + "agy --version'")
+        system.succeed("rm /var/log/standin.jsonl")
+        system.execute(agent + "agy \"Say the word sealabtask.\"' >&2")
+        calls = system.succeed("cat /var/log/standin.jsonl")
+        model = [call for call in calls.splitlines() if ":streamGenerateContent?alt=sse" in call]
+        assert model and "sealabtask" in model[0], calls
+        assert "Bearer ya29.made-up-for-the-test" in model[0], calls
   '';
 }

@@ -203,6 +203,7 @@ in
         types.enum [
           "claude"
           "codex"
+          "agy"
         ]
       );
       default = [ ];
@@ -211,7 +212,8 @@ in
         the package `agent-image`, the package `work-image`, and an image of
         `sealab.lib.shellImage`. A fragment of an inference service states
         its own, so the images follow the services: `claude` with
-        `anthropic`, and `codex` with `openai`. With none stated, an image
+        `anthropic`, `codex` with `openai`, and `agy` with `antigravity`. With
+        none stated, an image
         holds what its package builds, which is `claude`.
       '';
     };

@@ -3,7 +3,7 @@
 A person who uses Nix has a closed set of software: a flake names each tool of a project, and the store holds them.
 sealab is a closed set of authority: a realm names each thing that a task reaches.
 This note proposes how the two meet, so that sealab comes to such a person from its repository alone, and so that software enters a realm without the operator's hand.
-A prototype of the first part, the channel, exists: a flake with the binary and eight images, and a module of home-manager that makes what a description of the root states.
+A prototype of the first part, the channel, exists: a flake with the binary and ten images, and a module of home-manager that makes what a description of the root states.
 The other parts are not built.
 "What a probe found" holds what was tried by hand, and "Open questions" holds what is not settled.
 

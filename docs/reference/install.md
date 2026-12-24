@@ -408,11 +408,43 @@ The fragment `openai` states the inference service for OpenAI in the same form, 
 A switch then makes the realm `svc/openai` with a daemon that serves `openai`, and gives the root the service `/openai` and the words `agent`, `oai` and `inet`.
 `sealab realm new pair --bind openai --image agent` and `sealab task run --realm pair agent -- codex 'What can you reach from here?'` then work.
 
+The fragment `antigravity` states the inference service for the harness `agy`, on a Google account's subscription (`docs/reference/inference.md`, "The Antigravity service"):
+
+```
+(sealab.lib.fragments.antigravity { secret = "/home/me/.config/sealab/secrets/antigravity"; })
+```
+
+`secret` is a directory of the host of mode 0700 that holds the login and nothing else, and that the account of sealab owns.
+Make it, with `install -d -m 700`, and switch.
+A directory that is not there ends the unit of the switch before it makes a daemon, also the daemons of the other fragments: make it, and start the unit again with `systemctl --user restart sealab-apply`.
+A switch then makes the realm `svc/antigravity` with a daemon that serves `antigravity`, and gives the root the service `/antigravity` and the words `agent`, `antigravity`, `agy-login` and `inet`.
+Until a login is there, the service refuses to start, and its daemon starts it again, at most a minute apart.
+So `sealab service list` says that `antigravity` does not answer, and the service serves within a minute of the login.
+Then make the login, once, at a terminal, as the account of sealab, when `systemctl --user is-active sealab-apply` says `active`: the image is there from then.
+The source of the mount is the value of `secret`:
+
+```
+podman run --rm -it --pull=never --read-only --tmpfs /tmp --tmpfs /var/tmp \
+  -v /home/me/.config/sealab/secrets/antigravity:/run/sealab/secret \
+  localhost/sealab-agy-login:dev sealab-agy-login
+```
+
+The program runs `agy login --no-browser`, which prints an address to open and takes a code, and puts the login in the directory as the file `antigravity-oauth-token`.
+On NixOS the account of sealab is that of the module, and "For an account of NixOS" says how to act as it; its directory is below its own home, such as `/var/lib/sealab/secrets/antigravity`.
+`sealab realm new trio --bind antigravity --image agent` and `sealab task run --realm trio agent -- agy 'What can you reach from here?'` then work.
+
+A login ends within the hour, and the service never renews one.
+So the switch also makes the realm `svc/antigravity-login`, which holds the directory writable, with the daemon `renew`.
+The daemon starts a task at each second minute, which runs `sealab-agy-login --renew`, in the place of the unit and the timer of a host (`docs/reference/inference.md`, "The renewal").
+The task does nothing for a login that lasts more than 230 seconds, and it is the root of its container, which is the owner of the directory on the host.
+Until a login is there, each task says that there is none to renew; `sealab task list --realm svc/antigravity-login` names the tasks, and `sealab task output` shows the line of one.
+When the renewal keeps failing on a network that works, make a new login by the same command.
+
 A fragment of an inference service brings its harness.
-Each image of the agents of the description holds the harnesses that the description states in the option `harnesses`: `anthropic` states `claude`, and `openai` states `codex`.
-So with one of the two fragments the images hold one harness, and with both they hold both.
+Each image of the agents of the description holds the harnesses that the description states in the option `harnesses`: `anthropic` states `claude`, `openai` states `codex`, and `antigravity` states `agy`.
+So with one of the fragments the images hold one harness, and with all three they hold all three.
 The rule holds for the image `agent`, for the image `work` of the fragment `git`, and for an image of `sealab.lib.shellImage`.
-Nix fetches no harness that the description does not state; Claude Code is about 370 MB, and the package of Codex about 450 MB.
+Nix fetches no harness that the description does not state; Claude Code is about 370 MB, the package of Codex about 450 MB, and `agy` about 370 MB.
 With no harness stated, an image of the agents holds Claude Code, as its package builds it, and Nix fetches that.
 The first harness that is stated takes the place of that default.
 So a description that runs a harness whose fragment it does not use states that harness itself, beside the fragments: one that serves Anthropic by a daemon of its own and adds the fragment `openai` states `services.sealab.harnesses = [ "claude" ];`.

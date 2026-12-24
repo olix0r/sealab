@@ -454,6 +454,9 @@ The kind `antigravity` of the proxy serves the five paths at `127.0.0.1:11812` (
 
 ##### The steps of a login of the service's own
 
+An install with Nix states the service, and a daemon that renews the login, with the fragment `antigravity`, and makes the login with an image of its own (`docs/reference/install.md`, "A fragment").
+The steps below are those of a host that builds its images from the Containerfiles.
+
 The program `sealab-agy-login` of the agent image (see `docs/reference/agents.md`, "The agent image") makes the login and renews it.
 It runs `agy` with a private home, and writes the login into the directory of the secret as a new file of mode 0600 and a rename, so that the service never reads a part.
 The directory holds the login and nothing else.

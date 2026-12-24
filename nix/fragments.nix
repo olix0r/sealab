@@ -267,4 +267,90 @@ in
       };
     }
     );
+
+  # The inference service for the Antigravity CLI `agy`, as a daemon in the
+  # realm `svc/REALM`, in the form of `anthropic`, with the same words
+  # `agent` and `inet`. The images of the agents of the description hold the
+  # harness `agy`.
+  #
+  # `secret` is the directory of the host that holds the login of a Google
+  # account in the file `antigravity-oauth-token`. The service reads it and
+  # never renews it, and a login ends within the hour. So a second realm,
+  # `svc/REALM-login`, holds the directory writable, and its daemon starts
+  # a task every two minutes that renews a login within its margin, with
+  # the image of the word `agy-login`. Each task has the image and the
+  # network of its own start. A person makes the first login with that
+  # image (`docs/reference/install.md`, "A fragment").
+  antigravity =
+    {
+      secret,
+      name ? "antigravity",
+      realm ? name,
+    }:
+    assert
+      builtins.stringLength realm <= 57
+      || throw "sealab.lib.fragments.antigravity: the realm ${realm}-login has a name of more than 63 bytes";
+    named "antigravity" name realm (
+    {
+      config,
+      pkgs,
+      lib,
+      ...
+    }:
+    let
+      packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+    in
+    {
+      assertions = single "antigravity" realm config lib;
+      services.sealab = {
+        images.antigravity = lib.mkDefault packages.svc-antigravity-image;
+        images.agy-login = lib.mkDefault packages.agy-login-image;
+        images.agent = lib.mkDefault packages.agent-image;
+        harnesses = [ "agy" ];
+        networks.inet = lib.mkDefault "pasta:--map-guest-addr,none";
+        services."/${name}" = "./svc/${realm}/${name}";
+        realms.svc = {
+          attrs."sealab.telemetry/facts" = "enabled";
+          images = [
+            "antigravity"
+            "agy-login"
+          ];
+          networks = [ "inet" ];
+          directories."${name}.key" = secret;
+          realms.${realm} = {
+            attrs."sealab.telemetry/facts" = "enabled";
+            images = [ "antigravity" ];
+            networks = [ "inet" ];
+            volumes = [ "${name}.key:key:ro" ];
+            daemons.${realm} = {
+              image = "antigravity";
+              network = "inet";
+              serve = [ name ];
+              args = [
+                "--name"
+                name
+                "--key"
+                "/vol/key/antigravity-oauth-token"
+              ];
+            };
+          };
+          realms."${realm}-login" = {
+            images = [ "agy-login" ];
+            networks = [ "inet" ];
+            volumes = [ "${name}.key:key" ];
+            daemons.renew = {
+              image = "agy-login";
+              network = "inet";
+              cron = "*/2 * * * *";
+              env.SEALAB_AGY_LOGIN_DIR = "/vol/key";
+              args = [
+                "sealab-agy-login"
+                "--renew"
+              ];
+            };
+          };
+        };
+      };
+    }
+    );
 }
