@@ -892,7 +892,8 @@ func (l *Linker) describeRealm(ctx context.Context, caller *child, callerRealm *
 			tasks = append(tasks, d)
 		}
 	}
-	out := realmOutput{ID: x.id, Name: x.nameFrom(b), MemoryMax: x.rec.MemoryMax, ProcessesMax: x.rec.ProcessesMax, CPUMax: x.rec.CPUMax, Realms: l.realmEntriesLocked(caller, x), Attrs: x.held.load().attrs, Volumes: shownVolumes(x, true), Images: shownImages(x.held.load()), Networks: shownNetworks(x.held.load()), Devices: shownDevices(x.held.load()), Owned: slices.Clone(x.rec.Owned), Env: x.rec.Env, Workdir: x.rec.Workdir}
+	realms, setTos := l.realmEntriesLocked(caller, x)
+	out := realmOutput{ID: x.id, Name: x.nameFrom(b), MemoryMax: x.rec.MemoryMax, ProcessesMax: x.rec.ProcessesMax, CPUMax: x.rec.CPUMax, Realms: realms, Attrs: x.held.load().attrs, Volumes: shownVolumes(x, true), Images: shownImages(x.held.load()), Networks: shownNetworks(x.held.load()), Devices: shownDevices(x.held.load()), Owned: slices.Clone(x.rec.Owned), Env: x.rec.Env, Workdir: x.rec.Workdir}
 	for _, d := range l.realms {
 		if d.isDaemon() && d.parent == x {
 			out.Daemons = append(out.Daemons, l.daemonOut(caller, d))
@@ -910,6 +911,7 @@ func (l *Linker) describeRealm(ctx context.Context, caller *child, callerRealm *
 		setGiven(&out, x.rec)
 	}
 	l.mu.Unlock()
+	setTos()
 	// A name that leads to a server is asked by its token, which stays here.
 	asked := make([]string, len(tos))
 	for i := range tos {
@@ -971,6 +973,14 @@ func setGiven(out *realmOutput, r record) {
 	}
 }
 
+// baseDepth is the depth of the base b, which is 0 for the host's nil.
+func baseDepth(b *child) int {
+	if b == nil {
+		return 0
+	}
+	return b.path.Depth()
+}
+
 // leadsTo returns the names of the realm x, sorted, and for each the name that
 // it leads to among the names of the base b: through each realm above x up to
 // b. A task whose base is b holds b's names, so it reads its own names and
@@ -987,19 +997,11 @@ func setGiven(out *realmOutput, r record) {
 func (l *Linker) leadsTo(x, b *child) (names, tos, sources, servers []string) {
 	names = slices.Clone(x.held.load().names)
 	tree := x.held.tree()
-	// base is the depth of b.
-	base := 0
-	if b != nil {
-		base = b.path.Depth()
-	}
+	base := baseDepth(b)
+	line, memo := tree.line(), map[string]map[string]string{}
 	for _, name := range names {
 		r := tree.route(name)
-		to, source, server := "", "", ""
-		// The bind of the realm directly below the base gives the name that
-		// the base holds.
-		if s, ok := r.step(base + 1); ok && !s.Path.Local() {
-			to = strings.Join(s.Path.Parts(), "/")
-		}
+		to, source, server := tree.lent(line, name, base, memo), "", ""
 		if s, ok := r.local(); ok {
 			switch depth := len(s.Realm); {
 			case depth > base:
@@ -1017,7 +1019,7 @@ func (l *Linker) leadsTo(x, b *child) (names, tos, sources, servers []string) {
 				if depth == base {
 					source = l.sourceIn(x, b, s)
 				}
-				to, server = "", r.target()
+				server = r.target()
 			}
 		}
 		tos = append(tos, to)
@@ -1084,8 +1086,10 @@ func (l *Linker) listRealms(ctx context.Context, caller *child, usage bool) (rea
 		}
 	}
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	out := realmListOutput{Realms: l.realmEntriesLocked(caller, nil)}
+	entries, setTos := l.realmEntriesLocked(caller, nil)
+	l.mu.Unlock()
+	setTos()
+	out := realmListOutput{Realms: entries}
 	for i := range out.Realms {
 		if run, ok := runs[out.Realms[i].ID]; ok && run.State == runner.StateOpen {
 			out.Realms[i].MemoryBytes, out.Realms[i].CPUUsec = run.MemoryBytes, run.CPUUsec
@@ -1097,7 +1101,12 @@ func (l *Linker) listRealms(ctx context.Context, caller *child, usage bool) (rea
 // realmEntriesLocked returns an entry for each realm that caller acts on,
 // sorted by name: every one when top is nil, and else each one below top. The
 // caller holds l.mu.
-func (l *Linker) realmEntriesLocked(caller, top *child) []realmEntry {
+//
+// The entries lack the member to of their names until the caller calls setTos.
+// It resolves in trees that hold each realm's names as they are now, and reads
+// nothing that l.mu guards, so a caller calls it after it unlocks l.mu: a
+// listing of many names does not hold up the calls of the realms.
+func (l *Linker) realmEntriesLocked(caller, top *child) (entries []realmEntry, setTos func()) {
 	out := []realmEntry{}
 	byRealm := map[*child]*realmEntry{}
 	b, _ := base(caller)
@@ -1110,14 +1119,17 @@ func (l *Linker) realmEntriesLocked(caller, top *child) []realmEntry {
 	slices.SortFunc(mine, func(x, y *child) int {
 		return strings.Compare(x.nameFrom(b)+"\x00"+x.id, y.nameFrom(b)+"\x00"+y.id)
 	})
-	for _, d := range mine {
-		names, tos, _, _ := l.leadsTo(d, b)
+	trees := make([]upTree, len(mine))
+	for i, d := range mine {
+		names := d.held.load().names
+		trees[i] = d.held.tree()
 		e := realmEntry{ID: d.id, Name: d.nameFrom(b), Services: make([]nameEntry, len(names)), Networks: shownNetworks(d.held.load()), Devices: shownDevices(d.held.load())}
-		for i := range names {
-			e.Services[i] = nameEntry{Name: names[i], To: tos[i]}
+		for j, name := range names {
+			e.Services[j].Name = name
 		}
 		out = append(out, e)
 	}
+	depth := baseDepth(b)
 	for i, d := range mine {
 		byRealm[d] = &out[i]
 	}
@@ -1133,7 +1145,16 @@ func (l *Linker) realmEntriesLocked(caller, top *child) []realmEntry {
 			}
 		}
 	}
-	return out
+	return out, func() {
+		memo := map[string]map[string]string{}
+		for i, tree := range trees {
+			line := tree.line()
+			for j := range out[i].Services {
+				e := &out[i].Services[j]
+				e.To = tree.lent(line, e.Name, depth, memo)
+			}
+		}
+	}
 }
 
 // showRealm answers Show of RealmService: of the realm that ref names, or of

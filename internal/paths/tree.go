@@ -8,7 +8,12 @@ import (
 
 // Realm is a realm of a tree. The root of the tree has no maker.
 type Realm struct {
-	Binds   []Bind
+	Binds []Bind
+	// ByLeft, when it is not nil, maps the one part of the left side of each
+	// bind of the realm to the bind. A resolution then looks a path up there,
+	// and does not read Binds. A bind there with no right side is no bind.
+	// Check reads Binds alone.
+	ByLeft  map[string]Bind
 	Daemons []Daemon
 	// Realms are the realms directly below, by name.
 	Realms map[string]*Realm
@@ -38,7 +43,7 @@ type Daemon struct {
 // line returns the realms from the root to the realm name, or false when the
 // tree does not have it.
 func line(root *Realm, name []string) ([]*Realm, bool) {
-	out := []*Realm{root}
+	out := append(make([]*Realm, 0, len(name)+1), root)
 	for _, part := range name {
 		next := out[len(out)-1].Realms[part]
 		if next == nil {
@@ -96,7 +101,7 @@ func Check(root *Realm, realm []string) error {
 		// Only a set takes a longer left side below it. A server at a shorter
 		// path takes this path as its rest, and would get it at the removal of
 		// the bind.
-		if above, ok := serverAbove(root, realm, b.Left); ok {
+		if above, ok := serverAbove(Line{realm: realm, chain: chain}, b.Left); ok {
 			return fmt.Errorf("the bind of %s is below %s, which leads to a server", b.Left, above)
 		}
 	}

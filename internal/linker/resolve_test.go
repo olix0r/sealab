@@ -3,6 +3,7 @@ package linker
 import (
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -194,5 +195,61 @@ func TestTheWayDownIsTheAnswerOfPaths(t *testing.T) {
 	}
 	if a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"a","bind":{"more":"b/other"}}`); a.status != http.StatusNotFound {
 		t.Errorf("paths.Resolve finds no source, and Bind answers %d %s", a.status, a.body)
+	}
+}
+
+// The member to of a listing is the name that the base holds, which the bind of
+// the realm directly below the base gives. It is empty for a name that a realm
+// at the base or above it, below the root, serves, holds inward or lacks.
+func TestLentIsTheNameThatTheBaseHolds(t *testing.T) {
+	root := newHeldSet(nil, heldWords{}).of(RootRealm, nil)
+	a := newHeldSet(map[string]paths.Bind{"y": lentBind("y", "y")}, heldWords{}).of("a", root)
+	b := newHeldSet(map[string]paths.Bind{"x": lentBind("x", "y"), "o": ownBind("o", ""), "r2": lentBind("r2", "gone")}, heldWords{}).of("b", a)
+	c := newHeldSet(map[string]paths.Bind{"z": lentBind("z", "x"), "w": lentBind("w", "o"), "q": lentBind("q", "gone"), "r": lentBind("r", "r2")}, heldWords{}).of("c", b)
+	d := newHeldSet(map[string]paths.Bind{"z": lentBind("z", "o"), "again": lentBind("again", "x")}, heldWords{}).of("d", b)
+	// A listing has one memo for its base, across names and realms.
+	memos := [3]map[string]map[string]string{{}, {}, {}}
+	for _, x := range []struct {
+		h    *heldSet
+		name string
+		want [3]string
+	}{
+		{c, "z", [3]string{"y", "y", "x"}},
+		// b serves it, c holds it from b.
+		{c, "w", [3]string{"", "", ""}},
+		// b lacks it.
+		{c, "q", [3]string{"", "", ""}},
+		// a lacks it.
+		{c, "r", [3]string{"", "", ""}},
+		// d holds what c holds, under other names, and the other way round.
+		{d, "z", [3]string{"", "", ""}},
+		{d, "again", [3]string{"y", "y", "x"}},
+	} {
+		tree := x.h.tree()
+		for base, want := range x.want {
+			if got := tree.lent(tree.line(), x.name, base, memos[base]); got != want {
+				t.Errorf("lent(%q, %d) of %s = %q, want %q", x.name, base, x.h.id, got, want)
+			}
+		}
+	}
+}
+
+// A listing gives each name the to that it had under Linker.mu, though it
+// resolves the to later.
+func TestAListingResolvesTheNamesThatStoodUnderTheLock(t *testing.T) {
+	f := newServeFixture(t)
+	root := rootCaller(f.l)
+	newNamed(t, root, `{"name":"d","bind":["test.A","test.B"]}`)
+	f.l.mu.Lock()
+	entries, setTos := f.l.realmEntriesLocked(nil, nil)
+	f.l.mu.Unlock()
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"d","bind":{"test.A":"test.B"}}`)
+	setTos()
+	i := slices.IndexFunc(entries, func(e realmEntry) bool { return e.Name == "d" })
+	if i < 0 {
+		t.Fatalf("no entry of d in %v", entries)
+	}
+	if got, want := entries[i].Services, []nameEntry{{Name: serviceA, To: serviceA}, {Name: "test.B", To: "test.B"}}; !slices.Equal(got, want) {
+		t.Errorf("the entry of d is %v, want %v: the Bind came after the lock", got, want)
 	}
 }

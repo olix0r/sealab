@@ -259,3 +259,11 @@ func TestParse(t *testing.T) {
 		}
 	}
 }
+
+// A bind of ByLeft with no right side is no bind.
+func TestABindOfByLeftWithNoRightSideIsNoBind(t *testing.T) {
+	root := &Realm{Outside: true, ByLeft: map[string]Bind{"a": {Left: path(t, "/a")}}}
+	if got := Resolve(root, nil, path(t, "/a")); show(got) != "outside a" {
+		t.Errorf("Resolve = %s", show(got))
+	}
+}

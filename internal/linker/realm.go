@@ -168,10 +168,8 @@ type heldSet struct {
 // held is one version of a heldSet. It never changes.
 type held struct {
 	// bound maps each name to its bind, as internal/paths reads it: see
-	// resolve.go. binds holds the same, in the order of names, less each
-	// that has no right side.
+	// resolve.go.
 	bound map[string]paths.Bind
-	binds []paths.Bind
 	// names lists the names in order.
 	names []string
 	// volumes are the realm's volumes, as the Runner mounts them, sorted
@@ -216,11 +214,6 @@ func (h *heldSet) store(bound map[string]paths.Bind, w heldWords, volumes ...run
 		bound = map[string]paths.Bind{}
 	}
 	next := &held{bound: bound, names: slices.Sorted(maps.Keys(bound)), volumes: volumes, heldWords: w}
-	for _, name := range next.names {
-		if b := bound[name]; len(b.Right.Parts()) > 0 {
-			next.binds = append(next.binds, b)
-		}
-	}
 	if old := h.p.Load(); old != nil {
 		next.attrs = old.attrs
 	}

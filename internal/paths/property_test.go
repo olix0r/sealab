@@ -3,6 +3,7 @@ package paths
 import (
 	"maps"
 	"math/rand/v2"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -323,4 +324,49 @@ func TestASetGivesWhatIsBelowItsSourceNow(t *testing.T) {
 		}
 	}
 	some(t, added, "a set")
+}
+
+// A realm with ByLeft resolves as the realm with the same binds in Binds, and
+// Follow gives the steps of Explain until its step says to stop.
+func TestByLeftAndFollowResolveAsExplain(t *testing.T) {
+	indexed, long := 0, 0
+	for seed := range uint64(trees) {
+		root, other := generate(t, seed), generate(t, seed)
+		for _, name := range realmsOf(other, nil) {
+			r := at(other, name)
+			if len(r.Binds) == 0 || slices.ContainsFunc(r.Binds, func(b Bind) bool { return len(b.Left.parts) != 1 }) {
+				continue
+			}
+			r.ByLeft = map[string]Bind{}
+			for _, b := range r.Binds {
+				r.ByLeft[b.Left.parts[0]] = b
+			}
+			r.Binds = nil
+			indexed++
+		}
+		for _, name := range realmsOf(root, nil) {
+			for _, p := range givenPaths {
+				steps, want := Explain(root, name, p)
+				got, a := Explain(other, name, p)
+				if !reflect.DeepEqual(got, steps) || !reflect.DeepEqual(a, want) {
+					t.Fatalf("seed %d: %v %s: %v and %s by ByLeft, %v and %s by Binds", seed, name, p, got, show(a), steps, show(want))
+				}
+				var all, first []Step
+				l, ok := NewLine(root, name)
+				if !ok {
+					t.Fatalf("seed %d: no line of %v", seed, name)
+				}
+				l.Follow(p, func(s Step) bool { all = append(all, s); return true })
+				l.Follow(p, func(s Step) bool { first = append(first, s); return false })
+				if !slices.EqualFunc(all, steps, func(a, b Step) bool { return reflect.DeepEqual(a, b) }) || len(first) != min(1, len(steps)) {
+					t.Fatalf("seed %d: %v %s: Follow gives %v and %v, Explain %v", seed, name, p, all, first, steps)
+				}
+				if len(steps) > 1 {
+					long++
+				}
+			}
+		}
+	}
+	some(t, indexed, "a realm with an index")
+	some(t, long, "two steps")
 }

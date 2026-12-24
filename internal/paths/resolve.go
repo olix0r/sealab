@@ -60,17 +60,47 @@ func Resolve(root *Realm, realm []string, p Path) Answer {
 
 // Explain is Resolve with each step that it takes.
 func Explain(root *Realm, realm []string, p Path) ([]Step, Answer) {
-	return walk(root, realm, p, true)
+	l, ok := NewLine(root, realm)
+	if !ok {
+		return nil, none("the tree has no realm %q", strings.Join(realm, "/"))
+	}
+	steps := make([]Step, 0, len(realm)+1)
+	a := walk(l, p, true, func(s Step) bool {
+		steps = append(steps, s)
+		return true
+	})
+	return steps, a
+}
+
+// Line is the realms of a tree from the root down to one realm, for a caller
+// that follows many paths of that realm.
+type Line struct {
+	realm []string
+	chain []*Realm
+}
+
+// NewLine returns the Line of the realm whose names from the root are realm, or
+// false when the tree does not have it.
+func NewLine(root *Realm, realm []string) (Line, bool) {
+	chain, ok := line(root, realm)
+	return Line{realm: realm, chain: chain}, ok
+}
+
+// Follow gives to step each step that Explain takes for the path p of the
+// realm, in order, until step returns false. It makes no list of them and finds
+// no realm again, so a caller that resolves many paths does not pay for either.
+func (l Line) Follow(p Path, step func(Step) bool) {
+	walk(l, p, true, step)
 }
 
 // serverAbove returns a path above left that the binds lead to a server or
 // below one. A stopped daemon counts, so that a stop and a start of a daemon
 // change no answer of Check. The path need not be a left side: a set may hold
 // the server.
-func serverAbove(root *Realm, realm []string, left Path) (Path, bool) {
+func serverAbove(l Line, left Path) (Path, bool) {
 	for n := 1; n < len(left.parts); n++ {
 		above := Path{parts: left.parts[:n]}
-		if _, a := walk(root, realm, above, false); a.server {
+		if a := walk(l, above, false, nil); a.server {
 			return above, true
 		}
 	}
@@ -87,30 +117,28 @@ func unavailable(format string, args ...any) Answer {
 
 // walk follows the binds from the realm up, and then the names of the realms
 // down. Each given right side goes one realm up, so it ends. With
-// refuseBelowServer set, a longer bind below a server answers unavailable.
-func walk(root *Realm, realm []string, p Path, refuseBelowServer bool) ([]Step, Answer) {
-	chain, ok := line(root, realm)
-	if !ok {
-		return nil, none("the tree has no realm %q", strings.Join(realm, "/"))
-	}
-	steps := make([]Step, 0, len(realm)+1)
+// refuseBelowServer set, a longer bind below a server answers unavailable. A
+// step that is not nil gets each step, and ends the walk with no answer when it
+// returns false.
+func walk(l Line, p Path, refuseBelowServer bool, step func(Step) bool) Answer {
+	chain, realm := l.chain, l.realm
 	at, parts := len(realm), p.parts
 	// named counts the parts of the path that the binds so far name. What is
 	// missing among them is gone, and the path is unavailable. What is missing
 	// below them is not in a set, and the path is not found.
 	named := 0
 	for local := p.local; !local; {
-		b, ok := longest(chain[at].Binds, parts)
+		b, ok := chain[at].longest(parts)
 		if !ok {
-			if chain[at].Outside && !slices.ContainsFunc(chain[at].Binds, func(b Bind) bool { return under(b.Left.parts, parts) }) {
-				return steps, Answer{Kind: Outside, Realm: realm[:at:at], Rest: parts, server: true}
+			if chain[at].Outside && !chain[at].holds(parts) {
+				return Answer{Kind: Outside, Realm: realm[:at:at], Rest: parts, server: true}
 			}
 			// The lender has the named path as a set when it has a bind below
 			// it.
-			if named > 0 && !slices.ContainsFunc(chain[at].Binds, func(b Bind) bool { return under(b.Left.parts, parts[:named]) }) {
-				return steps, unavailable("the realm %q has no bind of %s", strings.Join(realm[:at], "/"), Path{parts: parts[:named]})
+			if named > 0 && !chain[at].holds(parts[:named]) {
+				return unavailable("the realm %q has no bind of %s", strings.Join(realm[:at], "/"), Path{parts: parts[:named]})
 			}
-			return steps, none("no bind of the realm %q holds %s", strings.Join(realm[:at], "/"), Path{parts: parts})
+			return none("no bind of the realm %q holds %s", strings.Join(realm[:at], "/"), Path{parts: parts})
 		}
 		// A set can gain a server below which a realm holds a longer bind. The
 		// path is then unavailable: the longer bind does not hide the server,
@@ -119,14 +147,14 @@ func walk(root *Realm, realm []string, p Path, refuseBelowServer bool) ([]Step, 
 		// removed daemon from a removed set, and a removed set must not shut a
 		// longer bind.
 		if refuseBelowServer {
-			if above, ok := serverAbove(root, realm[:at], b.Left); ok {
-				return steps, unavailable("the realm %q binds %s below %s, which leads to a server and is no set", strings.Join(realm[:at], "/"), b.Left, above)
+			if above, ok := serverAbove(Line{realm: realm[:at], chain: chain[:at+1]}, b.Left); ok {
+				return unavailable("the realm %q binds %s below %s, which leads to a server and is no set", strings.Join(realm[:at], "/"), b.Left, above)
 			}
 		}
 		// A given right side needs a realm above, and a bind of the maker. No
 		// tree that passes Check has another, which could lead round.
 		if !b.Right.local && (b.Own || at == 0) {
-			return steps, unavailable("the bind of %s has a given right side and no realm above to lend it", b.Left)
+			return unavailable("the bind of %s has a given right side and no realm above to lend it", b.Left)
 		}
 		named = len(b.Right.parts) + max(0, named-len(b.Left.parts))
 		// The parts of a path never change, so a path with no rest shares
@@ -137,7 +165,9 @@ func walk(root *Realm, realm []string, p Path, refuseBelowServer bool) ([]Step, 
 			parts = slices.Clip(b.Right.parts)
 		}
 		local = b.Right.local
-		steps = append(steps, Step{Realm: realm[:at:at], Bind: b, Path: Path{local: local, parts: parts}})
+		if step != nil && !step(Step{Realm: realm[:at:at], Bind: b, Path: Path{local: local, parts: parts}}) {
+			return Answer{}
+		}
 		if !b.Own && at > 0 {
 			at--
 		}
@@ -148,27 +178,44 @@ func walk(root *Realm, realm []string, p Path, refuseBelowServer bool) ([]Step, 
 			if d.Stopped {
 				a := unavailable("the daemon %s of the realm %q is stopped", name, strings.Join(where, "/"))
 				a.server = true
-				return steps, a
+				return a
 			}
-			return steps, Answer{Kind: Server, Realm: where, Daemon: name, Rest: slices.Clone(parts[i+1:]), server: true}
+			return Answer{Kind: Server, Realm: where, Daemon: name, Rest: slices.Clone(parts[i+1:]), server: true}
 		}
 		if r = r.Realms[name]; r == nil {
 			if i < named {
-				return steps, unavailable("the realm %q has no daemon or realm %s", strings.Join(where, "/"), name)
+				return unavailable("the realm %q has no daemon or realm %s", strings.Join(where, "/"), name)
 			}
-			return steps, none("the realm %q has no daemon or realm %s", strings.Join(where, "/"), name)
+			return none("the realm %q has no daemon or realm %s", strings.Join(where, "/"), name)
 		}
 		where = append(where, name)
 	}
-	return steps, none("%q is a set, and no server", strings.Join(where, "/"))
+	return none("%q is a set, and no server", strings.Join(where, "/"))
 }
 
-// longest returns the bind with the longest left side that parts is under.
-func longest(binds []Bind, parts []string) (out Bind, ok bool) {
+// holds reports whether a bind of r has a left side at parts or below them.
+func (r *Realm) holds(parts []string) bool {
+	if r.ByLeft != nil {
+		// Each left side has one part, so none is below parts.
+		_, ok := r.longest(parts)
+		return ok && len(parts) == 1
+	}
+	return slices.ContainsFunc(r.Binds, func(b Bind) bool { return under(b.Left.parts, parts) })
+}
+
+// longest returns the bind of r with the longest left side that parts is under.
+func (r *Realm) longest(parts []string) (out Bind, ok bool) {
+	if r.ByLeft != nil {
+		b, ok := r.ByLeft[parts[0]]
+		if !ok || len(b.Right.parts) == 0 {
+			return Bind{}, false
+		}
+		return b, true
+	}
 	// Every resolution scans the binds, so the scan copies only what it
 	// takes.
-	for i := range binds {
-		if b := &binds[i]; under(parts, b.Left.parts) && len(b.Left.parts) > len(out.Left.parts) {
+	for i := range r.Binds {
+		if b := &r.Binds[i]; under(parts, b.Left.parts) && len(b.Left.parts) > len(out.Left.parts) {
 			out, ok = *b, true
 		}
 	}

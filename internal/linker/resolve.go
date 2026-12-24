@@ -96,13 +96,13 @@ func (h *heldSet) tree() upTree {
 		id := t.sets[i].id
 		switch {
 		case id == RootRealm:
-			at.Binds = v.binds
+			at.ByLeft = v.bound
 			continue
 		case i == 0:
 			// A realm of no Linker: its names are those of its table.
 			t.sets = append([]*heldSet{nil}, t.sets...)
 		}
-		next := &paths.Realm{Binds: v.binds}
+		next := &paths.Realm{ByLeft: v.bound}
 		at.Realms = map[string]*paths.Realm{id: next}
 		at = next
 		t.ids = append(t.ids, id)
@@ -121,13 +121,78 @@ type route struct {
 }
 
 func (t upTree) route(name string) route {
-	p := t.binds[name].Left
-	if len(p.Parts()) == 0 {
-		// The root holds names that no bind of its own takes.
-		p = parsePath("/" + name)
-	}
-	steps, a := paths.Explain(t.root, t.ids, p)
+	steps, a := paths.Explain(t.root, t.ids, t.path(name))
 	return route{upTree: t, steps: steps, answer: a}
+}
+
+// line returns the Line of the realm in the tree, which has each realm that ids
+// names.
+func (t upTree) line() paths.Line {
+	l, _ := paths.NewLine(t.root, t.ids)
+	return l
+}
+
+// path is the given path that the name of the realm is.
+func (t upTree) path(name string) paths.Path {
+	if p := t.binds[name].Left; len(p.Parts()) > 0 {
+		return p
+	}
+	// The root holds names that no bind of its own takes.
+	return parsePath("/" + name)
+}
+
+// lent returns the member to of the name of the realm for a caller whose base
+// is at depth base, which is 0 for the host: the name that the base holds, as
+// the bind of the realm directly below the base gives it. It is empty when
+// that bind gives none, and when a realm at the base or above it, below the
+// root, serves the name, holds it inward or lacks it.
+//
+// line is the Line of the realm in the tree. memo holds, by the id of a realm
+// that lends and then by the name there, what one listing has found: it has one
+// base, and trees of one time. After its first step, the walk of a name is the
+// walk of the name in the realm above, so the realms below one lender walk that
+// once.
+func (t upTree) lent(line paths.Line, name string, base int, memo map[string]map[string]string) (to string) {
+	// last is the depth of the realm of the last step, and local says that
+	// its bind has a local right side.
+	last, local := 0, false
+	var known map[string]string
+	var above string
+	line.Follow(t.path(name), func(s paths.Step) bool {
+		last, local = len(s.Realm), s.Path.Local()
+		if local {
+			if last > 0 && last <= base {
+				to = ""
+			}
+			return false
+		}
+		if last == base+1 {
+			to = strings.Join(s.Path.Parts(), "/")
+		}
+		if d := len(t.ids); last == d && d > base+1 {
+			if known = memo[t.ids[d-2]]; known == nil {
+				known = map[string]string{}
+				memo[t.ids[d-2]] = known
+			}
+			above = s.Path.Parts()[0]
+			if found, ok := known[above]; ok {
+				to, known = found, nil
+				return false
+			}
+		}
+		// The host reads no more. A base below the root must see where the
+		// name ends.
+		return last > base+1 || base > 0
+	})
+	// The walk ends one realm above the last step when that realm lacks the
+	// bind: see local.
+	if !local && last > 1 && last-1 <= base {
+		to = ""
+	}
+	if known != nil {
+		known[above] = to
+	}
+	return to
 }
 
 // step returns the step that took the bind of the realm at depth, and false
