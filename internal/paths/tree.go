@@ -12,6 +12,12 @@ type Realm struct {
 	Daemons []Daemon
 	// Realms are the realms directly below, by name.
 	Realms map[string]*Realm
+	// Outside says that servers that are no daemon serve given paths of the
+	// realm: each path that no bind takes and that no bind is below. The tree
+	// does not list those servers, so whoever reads the answer looks for one.
+	// The root of a host has them: its services' directory, and the services
+	// that are built in.
+	Outside bool
 }
 
 // Bind maps the given path Left of a realm, with everything below it, to the
@@ -89,13 +95,9 @@ func Check(root *Realm, realm []string) error {
 		}
 		// Only a set takes a longer left side below it. A server at a shorter
 		// path takes this path as its rest, and would get it at the removal of
-		// the bind. The shorter path need not be a left side: a set may hold
-		// the server.
-		for n := 1; n < len(b.Left.parts); n++ {
-			above := Path{parts: b.Left.parts[:n]}
-			if leadsToDaemon(root, realm, above) {
-				return fmt.Errorf("the bind of %s is below %s, which leads to a server", b.Left, above)
-			}
+		// the bind.
+		if above, ok := serverAbove(root, realm, b.Left); ok {
+			return fmt.Errorf("the bind of %s is below %s, which leads to a server", b.Left, above)
 		}
 	}
 	return nil

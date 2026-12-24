@@ -3,8 +3,8 @@
 //
 // A realm has given paths, such as /model, which its binds make, and local
 // paths, such as ./guard/budget, which lead down by the names of the realms
-// below it to a daemon. A path is split at "/" alone, and no part holds a
-// dot.
+// below it to a daemon. A path is split at "/" alone, and a dot has no
+// meaning.
 package paths
 
 import (
@@ -21,8 +21,9 @@ type Path struct {
 	parts []string
 }
 
-// A part has the form of a name of a realm or a daemon.
-var part = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+// A part takes each name of a realm, of a daemon and of a service, so it may
+// hold a dot, and has no greatest length.
+var part = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]*$`)
 
 // Parse reads /PART/... as a given path and ./PART/... as a local one.
 func Parse(s string) (Path, error) {
@@ -33,7 +34,7 @@ func Parse(s string) (Path, error) {
 	}
 	parts := strings.Split(rest, "/")
 	if !ok || slices.ContainsFunc(parts, func(p string) bool { return !part.MatchString(p) }) {
-		return Path{}, fmt.Errorf("%q is no path: /PART or ./PART, with more parts after a \"/\", each a lower-case letter, then lower-case letters, digits or \"-\", at most 63 bytes", s)
+		return Path{}, fmt.Errorf("%q is no path: /PART or ./PART, with more parts after a \"/\", each a letter, then letters, digits, \".\", \"_\" or \"-\"", s)
 	}
 	return Path{local: local, parts: parts}, nil
 }
@@ -44,6 +45,9 @@ func (p Path) String() string {
 	}
 	return "/" + strings.Join(p.parts, "/")
 }
+
+// Parts returns the parts of p. The caller does not change them.
+func (p Path) Parts() []string { return p.parts }
 
 // Local reports whether p is a local path.
 func (p Path) Local() bool { return p.local }

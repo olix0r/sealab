@@ -22,6 +22,7 @@ var checks = []struct {
 	{"point 5: in either order", sets.with("r", "/x/y=/model, /x", ""), "r", "leads to a server"},
 	{"point 5: the server is stopped", sets.with("r", "/s=/model/b, /s/y=/model", ""), "r", "leads to a server"},
 	{"point 5: its removal would give a server of the set that path", sets.with("r", "/model, /model/a/v1=/x", ""), "r", "leads to a server"},
+	{"point 5: below a server that is no daemon", host.with("r", "/g=/git, /g/x=/sealab.task", ""), "r", "leads to a server"},
 	{"point 5: one name of a set from another source", sets.with("r", "/model, /model/a=/x", ""), "r", ""},
 	{"point 5: below a bind that leads to nothing", sets.with("r", "/lost=/nothing, /lost/y=/model", ""), "r", ""},
 	{"own tasks: a local right side", own, "bot", ""},

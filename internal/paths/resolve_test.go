@@ -66,6 +66,23 @@ var own = world{
 	"bot/asker": {binds: "/in=/inbox, /mine=./me", daemons: ""},
 }
 
+// A root with servers that are no daemon: the services of the host's directory
+// and of the Linker. The root binds one name to a served name below, and two
+// paths below /model.
+var host = world{
+	"":    {outside: true, binds: "/bsky.read=./svc/bsky.read, /model/a=./svc/a"},
+	"svc": {daemons: "bsky.read, a"},
+	"r":   {binds: "/task=/sealab.task, /read=/bsky.read, /gone=/model/z, /model"},
+	"r/s": {binds: "/task"},
+}
+
+// The server /m/d is inside the set /m, and r binds a path below it.
+var inSet = world{
+	"":  {binds: "/m=./o, /other=./o/e"},
+	"o": {daemons: "d, e"},
+	"r": {binds: "/m, /m/d/x=/other"},
+}
+
 // The note's project: the root binds the services of atrt below its path, atrt
 // takes each set below a shorter name, and atrt/bot takes one path.
 var project = world{
@@ -129,6 +146,16 @@ var cases = []struct {
 	{"point 5: a longer bind below a stopped daemon", shutStopped, "r", "/model/x", "unavailable"},
 	{"point 5: the daemon there is removed, and the longer bind answers again", shutNow.with("o", "", "e"), "r", "/model/x", "./o/e"},
 
+	{"root: a server that is no daemon serves a name", host, "r/s", "/task/Run", "outside sealab.task/Run"},
+	{"root: the root's own call of such a name", host, "", "/sealab.task", "outside sealab.task"},
+	{"root: a name that the root binds to a served name below", host, "r", "/read", "./svc/bsky.read"},
+	{"root: a path that the root binds below is a set", host, "", "/model", "not_found"},
+	{"root: a path that the root's set does not hold is served outside", host, "r", "/gone", "outside model/z"},
+	{"a part with dots is one part", host, "", "/bsky", "outside bsky"},
+	{"point 5: a longer bind below a server inside a set", inSet, "r", "/m/d/x", "unavailable"},
+	{"point 5: the set's server answers", inSet, "r", "/m/d/y", "./o/d y"},
+	{"point 5: a longer bind below a server that is no daemon", host.with("r", "/g=/git, /g/x=/sealab.task", ""), "r", "/g/x", "unavailable"},
+
 	{"a project: atrt reaches a service of its set", project, "atrt", "/bsky/read", "./svc/bsky/read/read"},
 	{"a project: atrt/bot reaches the one path that it takes", project, "atrt/bot", "/bsky/account", "./svc/bsky/account/simhorse"},
 	{"a project: atrt/bot takes no other path of the project", project, "atrt/bot", "/bsky/read", "not_found"},
@@ -149,7 +176,7 @@ func TestResolve(t *testing.T) {
 			if show(got) != c.want {
 				t.Errorf("Resolve(%q, %s) = %s (%s), want %s", c.realm, c.path, show(got), got.Reason, c.want)
 			}
-			if got.Kind != Server && got.Reason == "" {
+			if got.Kind != Server && got.Kind != Outside && got.Reason == "" {
 				t.Error("the answer gives no reason")
 			}
 		})
@@ -217,16 +244,16 @@ func TestExplain(t *testing.T) {
 }
 
 func TestParse(t *testing.T) {
-	long := strings.Repeat("a", 63)
-	for _, s := range []string{"/a", "/a/b-2", "./a", "./a/b", "/" + long} {
+	// A part is a name of a realm, of a daemon or of a service, whatever its
+	// length. A dot has no meaning: no part is split at one.
+	long := strings.Repeat("a", 64)
+	for _, s := range []string{"/a", "/a/b-2", "./a", "./a/b", "/a.b", "./a/b.c_D", "/A", "/" + long} {
 		p, err := Parse(s)
 		if err != nil || p.String() != s || p.Local() != strings.HasPrefix(s, "./") {
 			t.Errorf("Parse(%q) = %q, local %t, %v", s, p, p.Local(), err)
 		}
 	}
-	// A dot has no meaning: no part is split at one, and no name of a realm or
-	// a daemon holds one.
-	for _, s := range []string{"", "/", "./", ".", "a", "a/b", "//a", "/a/", "/a//b", "./a/", "/.", "/..", "./..", "/a.b", "/A", "/1", "/-a", "/a_b", "/a b", "/" + long + "a"} {
+	for _, s := range []string{"", "/", "./", ".", "a", "a/b", "//a", "/a/", "/a//b", "./a/", "/.", "/..", "./..", "/.a", "/1", "/-a", "/_a", "/a b", "/a@b", "/a:b", "/a=b"} {
 		if p, err := Parse(s); err == nil {
 			t.Errorf("Parse(%q) = %q, want an error", s, p)
 		}

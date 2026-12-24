@@ -17,6 +17,9 @@ const (
 	Unavailable
 	// Server is the answer when a daemon serves the path.
 	Server
+	// Outside is the answer when the path leads to a server that is no daemon,
+	// if there is one: see Realm.Outside.
+	Outside
 )
 
 // Answer is what a path leads to.
@@ -24,15 +27,17 @@ type Answer struct {
 	Kind Kind
 	// Realm, Daemon and Rest are set when Kind is Server: the names of the
 	// server's realm from the root, the daemon, and the rest of the path for
-	// it.
+	// it. When Kind is Outside, Realm is the realm that has the server, and
+	// Rest is the whole path there.
 	Realm  []string
 	Daemon string
 	Rest   []string
 	// Reason says why there is no server. It is for a log: it may name what is
 	// above the realm that asked, which that realm does not see.
 	Reason string
-	// daemon is set when the path leads to a daemon, serving or stopped.
-	daemon bool
+	// server is set when the path leads to a server: a daemon, serving or
+	// stopped, or a server that is no daemon.
+	server bool
 }
 
 // Step is one bind that the resolution took.
@@ -56,12 +61,18 @@ func Explain(root *Realm, realm []string, p Path) ([]Step, Answer) {
 	return walk(root, realm, p, true)
 }
 
-// leadsToDaemon reports whether the binds lead p to a daemon or below one. A
-// stopped daemon counts, so that a stop and a start of a daemon change no
-// answer of Check.
-func leadsToDaemon(root *Realm, realm []string, p Path) bool {
-	_, a := walk(root, realm, p, false)
-	return a.daemon
+// serverAbove returns a path above left that the binds lead to a server or
+// below one. A stopped daemon counts, so that a stop and a start of a daemon
+// change no answer of Check. The path need not be a left side: a set may hold
+// the server.
+func serverAbove(root *Realm, realm []string, left Path) (Path, bool) {
+	for n := 1; n < len(left.parts); n++ {
+		above := Path{parts: left.parts[:n]}
+		if _, a := walk(root, realm, above, false); a.server {
+			return above, true
+		}
+	}
+	return Path{}, false
 }
 
 func none(format string, args ...any) Answer {
@@ -74,8 +85,7 @@ func unavailable(format string, args ...any) Answer {
 
 // walk follows the binds from the realm up, and then the names of the realms
 // down. Each given right side goes one realm up, so it ends. With
-// refuseBelowServer set, a longer bind below a bind that leads to a server
-// answers unavailable.
+// refuseBelowServer set, a longer bind below a server answers unavailable.
 func walk(root *Realm, realm []string, p Path, refuseBelowServer bool) ([]Step, Answer) {
 	chain, ok := line(root, realm)
 	if !ok {
@@ -90,6 +100,9 @@ func walk(root *Realm, realm []string, p Path, refuseBelowServer bool) ([]Step, 
 	for local := p.local; !local; {
 		b, ok := longest(chain[at].Binds, parts)
 		if !ok {
+			if chain[at].Outside && !slices.ContainsFunc(chain[at].Binds, func(b Bind) bool { return under(b.Left.parts, parts) }) {
+				return steps, Answer{Kind: Outside, Realm: slices.Clone(realm[:at]), Rest: slices.Clone(parts), server: true}
+			}
 			// The lender has the named path as a set when it has a bind below
 			// it.
 			if named > 0 && !slices.ContainsFunc(chain[at].Binds, func(b Bind) bool { return under(b.Left.parts, parts[:named]) }) {
@@ -104,11 +117,8 @@ func walk(root *Realm, realm []string, p Path, refuseBelowServer bool) ([]Step, 
 		// removed daemon from a removed set, and a removed set must not shut a
 		// longer bind.
 		if refuseBelowServer {
-			for _, above := range chain[at].Binds {
-				n := len(above.Left.parts)
-				if n < len(b.Left.parts) && under(b.Left.parts, above.Left.parts) && leadsToDaemon(root, realm[:at], above.Left) {
-					return steps, unavailable("the realm %q binds %s below %s, which leads to a server and is no set", strings.Join(realm[:at], "/"), b.Left, above.Left)
-				}
+			if above, ok := serverAbove(root, realm[:at], b.Left); ok {
+				return steps, unavailable("the realm %q binds %s below %s, which leads to a server and is no set", strings.Join(realm[:at], "/"), b.Left, above)
 			}
 		}
 		// A given right side needs a realm above, and a bind of the maker. No
@@ -129,10 +139,10 @@ func walk(root *Realm, realm []string, p Path, refuseBelowServer bool) ([]Step, 
 		if d, ok := r.daemon(name); ok {
 			if d.Stopped {
 				a := unavailable("the daemon %s of the realm %q is stopped", name, strings.Join(where, "/"))
-				a.daemon = true
+				a.server = true
 				return steps, a
 			}
-			return steps, Answer{Kind: Server, Realm: where, Daemon: name, Rest: slices.Clone(parts[i+1:]), daemon: true}
+			return steps, Answer{Kind: Server, Realm: where, Daemon: name, Rest: slices.Clone(parts[i+1:]), server: true}
 		}
 		if r = r.Realms[name]; r == nil {
 			if i < named {
