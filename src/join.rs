@@ -67,6 +67,9 @@ pub fn join(task: TcpStream, far: TcpStream) -> Joined {
         // Urgent data stays in the stream, in its place.
         let _ = SockRef::from(stream).set_out_of_band_inline(true);
         let _ = stream.set_nodelay(true);
+        // A limit of time on a socket would end a connection that rests.
+        let _ = stream.set_read_timeout(None);
+        let _ = stream.set_write_timeout(None);
     }
     let broken = AtomicBool::new(false);
     let (up, down) = std::thread::scope(|scope| {

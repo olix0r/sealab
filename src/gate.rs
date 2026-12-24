@@ -8,7 +8,7 @@ use crate::allow::Set;
 use crate::decide::Hello;
 use crate::dns::{self, NoQuestion, Question};
 use crate::hello::{self, Found};
-use crate::island::{self, Listeners};
+use crate::island::{self, Families, Listeners};
 use crate::join::reset;
 use crate::sys;
 use crate::wire::{Chan, Down, Up};
@@ -58,6 +58,14 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Looks at the first bytes of a connection without consuming them.
 pub fn read_hello(stream: &TcpStream) -> Hello {
+    let found = look(stream);
+    // The limit of time belongs to the look, not to the socket: the opener
+    // gets the socket next, and a connection may rest as long as it likes.
+    let _ = stream.set_read_timeout(None);
+    found
+}
+
+fn look(stream: &TcpStream) -> Hello {
     let deadline = Instant::now() + HELLO_WAIT;
     let mut buf = vec![0u8; hello::MAX];
     let mut seen = 0;
@@ -299,9 +307,13 @@ fn enter_island() -> io::Result<()> {
     std::fs::write("/proc/self/gid_map", format!("0 {gid} 1"))
 }
 
-/// The piece: `rasta gate SET OPENER READY`.
+/// The piece: `rasta gate SET FAMILIES OPENER READY`.
 pub fn main(args: &[String]) -> Result<(), String> {
     let set = Set::parse(args.first().ok_or("the gate takes a set")?).map_err(|e| e.to_string())?;
+    let families = args
+        .get(1)
+        .and_then(|text| Families::parse(text))
+        .ok_or("the gate takes the families of the host")?;
     let fd = |at: usize| -> Result<_, String> {
         let number = args
             .get(at)
@@ -309,11 +321,11 @@ pub fn main(args: &[String]) -> Result<(), String> {
             .ok_or("the gate takes two descriptors")?;
         sys::inherited(number).map_err(|e| format!("descriptor {number}: {e}"))
     };
-    let opener = Chan::from_fd(fd(1)?);
-    let mut ready = std::fs::File::from(fd(2)?);
+    let opener = Chan::from_fd(fd(2)?);
+    let mut ready = std::fs::File::from(fd(3)?);
     sys::die_with_parent().map_err(|e| e.to_string())?;
     enter_island().map_err(|e| format!("the island's namespaces: {e}"))?;
-    island::make(&set).map_err(|e| format!("the island: {e}"))?;
+    island::make(&set, families).map_err(|e| format!("the island: {e}"))?;
     let listeners = island::listeners().map_err(|e| format!("the island's sockets: {e}"))?;
     confine().map_err(|e| e.to_string())?;
     ready.write_all(b"g").map_err(|e| e.to_string())?;
@@ -353,6 +365,7 @@ mod tests {
             Hello::Name(Name::parse("api.example.com").unwrap())
         );
         let _task = writer.join().unwrap();
+        assert_eq!(accepted.read_timeout().unwrap(), None);
         // The look consumed nothing: whoever holds the socket next reads every byte.
         let mut again = vec![0u8; bytes.len()];
         (&accepted).read_exact(&mut again).unwrap();

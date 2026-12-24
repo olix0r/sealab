@@ -4,6 +4,7 @@
 
 use crate::allow::{Allowance, Proto, Set};
 use crate::decide::HOST_V4;
+use crate::island::Families;
 use crate::resolver;
 use crate::sys::{self, Pass};
 use crate::wire::Chan;
@@ -14,7 +15,7 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -180,6 +181,24 @@ fn status_code(status: Option<ExitStatus>) -> i32 {
     }
 }
 
+/// Names the process to blame for an end. When one piece fails, its peers end
+/// in good order a moment later, or a moment before: the one that failed is the cause.
+fn first_failure(inbox: &Receiver<Event>, who: usize, status: Option<ExitStatus>) -> usize {
+    if !status.is_some_and(|status| status.success()) {
+        return who;
+    }
+    let deadline = Instant::now() + Duration::from_millis(300);
+    while let Ok(event) = inbox.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        match event {
+            Event::Gone(other, status) if !status.is_some_and(|status| status.success()) => {
+                return other
+            }
+            _ => {}
+        }
+    }
+    who
+}
+
 /// Runs the pieces and podman. It gives the exit status of the whole.
 fn supervise(run: &Run) -> Result<i32, String> {
     let nameservers: Vec<IpAddr> = if run.nameservers.is_empty() {
@@ -236,7 +255,7 @@ fn supervise(run: &Run) -> Result<i32, String> {
             GATE,
             piece(
                 "gate",
-                std::slice::from_ref(&set),
+                &[set.clone(), Families::of_host().text()],
                 &[&gate_end, &ready_writers[GATE]],
             )?,
         );
@@ -290,7 +309,8 @@ fn supervise(run: &Run) -> Result<i32, String> {
     while ready != [true; 3] {
         match inbox.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(Event::Ready(who)) => ready[who] = true,
-            Ok(Event::Gone(who, _)) => {
+            Ok(Event::Gone(who, status)) => {
+                let who = first_failure(&inbox, who, status);
                 running.end_pieces();
                 return Err(format!("{} ends before the start is whole", WHO[who]));
             }
@@ -321,7 +341,12 @@ fn supervise(run: &Run) -> Result<i32, String> {
                 running.end_pieces();
                 return Ok(status_code(status));
             }
-            Ok(Event::Gone(who, _)) => {
+            Ok(Event::Gone(who, status)) => {
+                let who = first_failure(&inbox, who, status);
+                if who == PODMAN {
+                    running.end_pieces();
+                    return Ok(FAILED);
+                }
                 // The task has no network now. Podman passes the signal to the container.
                 eprintln!("rasta: {} ends; the container ends with it", WHO[who]);
                 running.signal(PODMAN, sys::SIGTERM);

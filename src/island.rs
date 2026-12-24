@@ -5,11 +5,12 @@
 #![forbid(unsafe_code)]
 
 use crate::allow::{Ports, Proto, Set};
+use crate::decide::{HOST_V4, HOST_V6};
 use crate::sys;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::fmt::Write as _;
 use std::io::{self, Write as _};
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
 use std::os::fd::AsFd;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -22,27 +23,83 @@ pub const UDP_PORT: u16 = 15002;
 pub const OWN_V4: &str = "10.255.255.2";
 pub const OWN_V6: &str = "fd00:7261::2";
 
-/// The lines for `ip -batch -`: the interfaces, and all of IPv4.
-pub fn ip_batch() -> String {
+/// The families that the host routes. The island has a default route for each,
+/// and for no other: a program then learns at once that a family leads nowhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Families {
+    pub v4: bool,
+    pub v6: bool,
+}
+
+impl Families {
+    /// Asks the kernel for a route to one public address of each family. A UDP
+    /// socket that connects sends no packet.
+    pub fn of_host() -> Families {
+        let routes = |local: &str, far: &str| {
+            UdpSocket::bind(local)
+                .and_then(|socket| socket.connect(far))
+                .is_ok()
+        };
+        Families {
+            v4: routes("0.0.0.0:0", "1.1.1.1:53"),
+            v6: routes("[::]:0", "[2606:4700:4700::1111]:53"),
+        }
+    }
+
+    pub fn text(self) -> String {
+        format!(
+            "{}{}",
+            if self.v4 { "4" } else { "" },
+            if self.v6 { "6" } else { "" }
+        )
+    }
+
+    pub fn parse(text: &str) -> Option<Families> {
+        match text {
+            "" | "4" | "6" | "46" => Some(Families {
+                v4: text.contains('4'),
+                v6: text.contains('6'),
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// The lines for `ip -batch -`: the interfaces, and all of IPv4. The address
+/// that stands for the host has a route in each island, for the nameserver.
+pub fn ip_batch(families: Families) -> String {
     format!(
         "link set lo up\n\
          link add d0 type dummy\n\
          addr add {OWN_V4}/32 dev d0\n\
          addr add {OWN_V6}/128 dev d0\n\
          link set d0 up\n\
-         route add default dev d0\n\
+         route add {HOST_V4}/32 dev d0\n\
+         {}\
          rule add fwmark 1 lookup 100\n\
-         route add local 0.0.0.0/0 dev lo table 100\n"
+         route add local 0.0.0.0/0 dev lo table 100\n",
+        if families.v4 {
+            "route add default dev d0\n"
+        } else {
+            ""
+        }
     )
 }
 
 /// The lines for `ip -6 -batch -`. A line of a batch takes no option of its own,
 /// so the family is an option of the whole batch.
-pub fn ip6_batch() -> String {
-    "route add default dev d0\n\
-     rule add fwmark 1 lookup 100\n\
-     route add local ::/0 dev lo table 100\n"
-        .to_string()
+pub fn ip6_batch(families: Families) -> String {
+    format!(
+        "route add {HOST_V6}/128 dev d0\n\
+         {}\
+         rule add fwmark 1 lookup 100\n\
+         route add local ::/0 dev lo table 100\n",
+        if families.v6 {
+            "route add default dev d0\n"
+        } else {
+            ""
+        }
+    )
 }
 
 /// The ranges of TCP ports that the `out` allowances name, merged and in order.
@@ -151,9 +208,9 @@ fn feed(name: &str, args: &[&str], text: &str) -> io::Result<()> {
 }
 
 /// Makes the island in the network namespace of this process, as `island.sh` does.
-pub fn make(set: &Set) -> io::Result<()> {
-    feed("ip", &["-batch", "-"], &ip_batch())?;
-    feed("ip", &["-6", "-batch", "-"], &ip6_batch())?;
+pub fn make(set: &Set, families: Families) -> io::Result<()> {
+    feed("ip", &["-batch", "-"], &ip_batch(families))?;
+    feed("ip", &["-6", "-batch", "-"], &ip6_batch(families))?;
     // A packet that `tproxy` hands over arrives on `lo` with a source of `d0`.
     for interface in ["all", "lo", "d0"] {
         std::fs::write(
@@ -288,7 +345,48 @@ mod tests {
             assert!(text.lines().any(|have| have == line), "no line {line:?} in\n{text}");
         }
         assert_eq!(text.matches('{').count(), text.matches('}').count());
-        assert!(ip_batch().contains("addr add 10.255.255.2/32 dev d0\n"));
-        assert!(!ip_batch().contains("10.255.255.1"));
+    }
+
+    #[test]
+    fn the_routes_follow_the_host() {
+        let both = Families { v4: true, v6: true };
+        // The lines of `island.sh`, and a route to the address that stands for the host.
+        assert_eq!(
+            ip_batch(both),
+            "link set lo up\nlink add d0 type dummy\naddr add 10.255.255.2/32 dev d0\naddr add fd00:7261::2/128 dev d0\n\
+             link set d0 up\nroute add 10.255.255.1/32 dev d0\nroute add default dev d0\n\
+             rule add fwmark 1 lookup 100\nroute add local 0.0.0.0/0 dev lo table 100\n"
+        );
+        assert_eq!(
+            ip6_batch(both),
+            "route add fd00:7261::1/128 dev d0\nroute add default dev d0\nrule add fwmark 1 lookup 100\nroute add local ::/0 dev lo table 100\n"
+        );
+        // The addresses that stand for the host are no addresses of the island.
+        assert!(
+            !ip_batch(both).contains("addr add 10.255.255.1")
+                && !ip_batch(both).contains("addr add fd00:7261::1/")
+        );
+        let none = Families {
+            v4: false,
+            v6: false,
+        };
+        assert!(!ip_batch(none).contains("default") && !ip6_batch(none).contains("default"));
+        assert!(ip_batch(none).contains("route add 10.255.255.1/32 dev d0\n"));
+        for families in [
+            both,
+            none,
+            Families {
+                v4: true,
+                v6: false,
+            },
+            Families {
+                v4: false,
+                v6: true,
+            },
+        ] {
+            assert_eq!(Families::parse(&families.text()), Some(families));
+        }
+        assert_eq!(Families::parse("64"), None);
+        let _ = Families::of_host();
     }
 }

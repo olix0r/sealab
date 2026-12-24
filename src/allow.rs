@@ -232,9 +232,14 @@ impl Dest {
         if text.contains('/') || text.contains(':') || text.parse::<IpAddr>().is_ok() {
             return Prefix::parse(text).map(Dest::Prefix);
         }
-        Name::parse(text)
-            .map(Dest::Name)
-            .ok_or("this is no destination: public, a prefix, a name, *.NAME or host")
+        match Name::parse(text) {
+            // Printed, such a name would read as the word.
+            Some(name) if ["public", "host"].contains(&name.as_str()) => {
+                Err("\"public\" and \"host\" are words of the grammar, in lower case")
+            }
+            Some(name) => Ok(Dest::Name(name)),
+            None => Err("this is no destination: public, a prefix, a name, *.NAME or host"),
+        }
     }
 
     /// True when the name is one that this destination states.
@@ -792,6 +797,8 @@ mod tests {
             ("out tcp to 300.0.0.1:22", 1, 4),
             ("out tcp to [2001:db8::1]:22", 1, 4),
             ("out tcp to host@:22", 1, 4),
+            ("out tcp to HOST:22", 1, 4),
+            ("out tls to Public.:443", 1, 4),
             ("out tcp to host@example.com:22", 1, 4),
             ("out tcp to public:22 x", 1, 5),
             ("out https\nin tcp", 2, 3),

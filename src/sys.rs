@@ -1,6 +1,8 @@
 //! Each system call that needs `unsafe`. No function here reads a byte that a
 //! task or a peer wrote: the payloads pass through as slices.
 
+#![allow(unsafe_code)]
+
 use std::io;
 use std::mem;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};

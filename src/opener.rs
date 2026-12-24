@@ -693,7 +693,12 @@ pub mod tests {
             (&open["proto"], &open["name"]),
             (&"tls".into(), &"any.test".into())
         );
-        assert_eq!(facts.last().unwrap()["reset"], true);
+        // The far side's reset lands in the copy loop, or already in the connect.
+        let close = facts.last().unwrap();
+        assert!(
+            close["reset"] == true || close["error"].is_string(),
+            "{close}"
+        );
         // A name that no allowance names: refused, with the alert.
         bench.send(Up::Tcp {
             id: 3,

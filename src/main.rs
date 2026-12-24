@@ -2,6 +2,10 @@
 //!
 //! One binary. `check`, `within` and `run` are its commands. `gate`, `opener`
 //! and `resolver` are the pieces that `run` starts, each as this binary again.
+//!
+//! `unsafe` stands in the module `sys` alone. Each other module forbids it.
+
+#![deny(unsafe_code)]
 
 mod allow;
 mod decide;
