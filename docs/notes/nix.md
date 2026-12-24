@@ -48,6 +48,7 @@ The other parts are not built.
 **The channel.** A flake at the top of the tree gives the binaries as packages.
 A module of home-manager gives a user the Linker and the Runner as user units, with their images.
 A module of NixOS adds what only root sets: linger, the id ranges and podman.
+The note `nix-nixos.md` proposes that second stage.
 
 **Software as store paths.** The source of an image is a path of the store.
 In the first form, Nix builds an image and podman loads it, and the contract does not change.
