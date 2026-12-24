@@ -341,6 +341,23 @@ sealab realm show
 After a switch of the system, the account's user manager starts `sealab-apply` again when its script changed, also while the unit runs.
 The switch does not wait for the unit and does not report its failure: `journalctl --user -u sealab-apply`, as the account, holds it.
 
+### Without flakes
+
+`default.nix` gives the same packages and the same modules to a configuration that uses no flake:
+
+```
+let
+  sealab = import /path/to/sealab { inherit pkgs; };
+in
+{
+  imports = [ sealab.nixosModules.default ];
+  services.sealab.enable = true;
+}
+```
+
+`sealab.homeModules.default` is the module of home-manager, and `sealab.packages` holds the packages.
+`pkgs` is a nixpkgs with the Go that `go.mod` names: today the unstable channel alone holds it, and `flake.lock` names a revision that builds.
+
 ### A description of the root
 
 The module names no service.

@@ -89,6 +89,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `nix/switch.sh`: the functions that the script runs.
 - `nix/fragments.nix`: values for the two modules that state one service each.
 - `nix/nixos-test.nix`: a test that boots NixOS with each module (see "A build with Nix").
+- `default.nix`: the packages and the two modules for a configuration with no flake, from the same files.
 
 ## Build and test
 
@@ -139,6 +140,7 @@ These are one run each: the bounded run passed, and the other had one failed tes
 ## A build with Nix
 
 `flake.nix` gives its packages for `x86_64-linux` and `aarch64-linux`, and `sealab` is the default package.
+On `x86_64-linux` the package names its test, as a package of nixpkgs does: `sealab.tests.nixos` is the test of NixOS.
 Nobody has built them for `aarch64-linux`, and no test runs on that platform.
 It needs Nix with the features `nix-command` and `flakes`.
 

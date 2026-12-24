@@ -37,7 +37,24 @@
     in
     {
       # The binaries and the images (`nix/packages.nix`).
-      packages = lib.genAttrs systems (system: (build nixpkgs.legacyPackages.${system}).packages);
+      # On x86_64 the package `sealab` names its test, as a package of
+      # nixpkgs does.
+      packages = lib.genAttrs systems (
+        system:
+        let
+          packages = (build nixpkgs.legacyPackages.${system}).packages;
+          named = packages.sealab.overrideAttrs (old: {
+            passthru = (old.passthru or { }) // {
+              tests.nixos = self.checks.x86_64-linux.nixos;
+            };
+          });
+        in
+        packages
+        // lib.optionalAttrs (system == "x86_64-linux") {
+          sealab = named;
+          default = named;
+        }
+      );
 
       # A machine of NixOS that boots and makes a description
       # (`nix/nixos-test.nix`). No test runs on aarch64.

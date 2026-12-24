@@ -88,16 +88,23 @@ sealab_load() {
 
 # sealab_place DIR NAME FILE...: links each FILE as NAME in DIR, the
 # directory of the user where Quadlet reads unit files. The module of NixOS
-# calls it, after the loads and before `sealab_units`, which reloads systemd
-# when the text of a file is new. home-manager places its own links.
+# calls it, after the loads and before `sealab_units`. home-manager places
+# its own links. A link that changes makes systemd reload here, and not by
+# the key of `sealab_units` alone: after a run that was stopped between its
+# reload and its restart, the key is that of the files before, while systemd
+# holds the units of the files after.
 sealab_place() {
-  local dir=$1
+  local dir=$1 changed=
   shift
   mkdir -p "$dir"
   while [ "$#" -ge 2 ]; do
-    ln -sfn "$2" "$dir/$1"
+    if [ "$(readlink "$dir/$1" 2>/dev/null || true)" != "$2" ]; then
+      ln -sfn "$2" "$dir/$1"
+      changed=1
+    fi
     shift 2
   done
+  [ -z "$changed" ] || "$sealabSystemctl" --user daemon-reload
 }
 
 # sealab_units IMAGE KEY: the Linker and the Runner run IMAGE from the unit

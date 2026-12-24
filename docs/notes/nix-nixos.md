@@ -4,7 +4,8 @@ The first stage of `nix.md` is built: a flake and a module of home-manager bring
 A probe ran the same module on NixOS, and the fixed paths of the host's programs are the one gap that it found.
 This note proposes the second stage: sealab on NixOS, for a user and for an account that the system states, in a form that a reviewer of nixpkgs accepts.
 "Paths", "Work in units", "A module of NixOS" and "The check" are built (`docs/reference/install.md`, "Install with Nix").
-"The practice of nixpkgs" is not, but for the two names of the module of home-manager.
+Of "The practice of nixpkgs", the names of the modules, the file `default.nix` and the test that the package names are built.
+A maintainer in `meta` is not: no person is named yet.
 
 ## Outcomes
 
