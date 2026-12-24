@@ -46,13 +46,15 @@ The front does what the three scripts do:
 - It ends with the status of the harness.
 
 **The inbox.** The front of a harness that can read a message during its work serves the inbox of the task, and today that is `claude` alone.
-With a task as its one argument, and with the directory of servers in its task, the front serves the name of the inbox and the local address of `Take` before it starts the harness, and it gives the harness the two hooks.
+With a task, and with the directory of servers in its task, the front serves the name of the inbox and the local address of `Take` before it starts the harness, and it gives the harness the two hooks.
+It serves no inbox when the local address is there already, as under a proxy that serves one.
 The command of a hook is a name of the binary, in place of a script.
 At its end the front waits for the end of the inbox, so that the line about unread messages is written.
 The fronts of `codex` and `agy` serve no inbox: a queue that nobody reads takes a message and loses it.
 The proxy then knows nothing of an inbox, and its flag `--inbox` goes with the launcher that gives it.
 
-**The arguments.** With one argument that is no flag, the argument is the task, and the front gives the defaults of sealab.
+**The arguments.** With one argument that does not start with `-`, the argument is the task, and the front gives the defaults of sealab.
+With `--` and one argument after it, that argument is the task, whatever its first character.
 With any other arguments, the front starts the program of the vendor with them unchanged, and adds nothing: `claude --version` is the vendor's.
 
 **The images.** The image `base` stays as it is: it is the image of the agents without the harnesses.
