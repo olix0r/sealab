@@ -674,7 +674,7 @@ What a volume of modules does not do:
 
 ## The proxy
 
-`sealab-proxy [--require KIND]... [--] COMMAND [ARG]...` is a second name of the binary `sealab`, as `git-remote-sealab` is.
+`sealab-proxy [--require KIND]... [--inbox] [--] COMMAND [ARG]...` is a second name of the binary `sealab`, as `git-remote-sealab` is.
 It is no command of `sealab`, and neither `sealab --help` nor the guide of `sealab skill` names it.
 `sealab-proxy --help` prints its own help.
 It is a wrapper for the entry point of a container, for the programs that need the address of a provider: its code knows no program, and names no flag, variable or path of a harness.
@@ -823,6 +823,44 @@ Every other request gets 404 from the proxy, and does not reach the realm.
 No variable names the service, and `--require` does not know it: no command needs telemetry to start.
 A realm that holds no such service has no such address, and the proxy says nothing of it.
 When another program of the container holds the address, the proxy leaves it and says nothing; any other failed listen is one line on standard error, and the command runs.
+
+### The inbox
+
+With the flag `--inbox`, the proxy also serves the inbox of its task, by which a caller sends text to the task.
+The inbox is no kind of provider.
+Without the flag the proxy binds no socket of an inbox and reads no variable of it: the base image starts with the proxy, and its daemons serve names of their own.
+No entry point and no launcher gives the flag, and no program of a harness reads the inbox.
+
+The proxy serves the inbox when the task has the directory `/run/sealab/serve`, `ServeDir` in `service`.
+When the directory is not there, there is no inbox, the proxy says nothing of it, and the command runs.
+The name is the value of `SEALAB_INBOX`, or `inbox` when the variable is not set or is empty.
+A value that is no name that a daemon may serve ends the proxy with status 1 before the command starts, with one line that names the variable, also when the directory is not there.
+Such a name is a service name of at most 84 bytes that does not start with `sealab` in any case.
+The proxy serves two sockets, and both are ready before the command starts:
+
+- The served name, `/run/sealab/serve/NAME.sock`, with the mode 0666, as `ServeNamed` serves a name.
+- The local address, `/tmp/sealab-proxy/inbox.sock`, which the processes of the task reach.
+
+The proxy replaces a socket that is at either path, also one that another program serves.
+When the proxy cannot make one of the two sockets, as when a file that is no socket is at its path, it ends with status 1 before the command starts, with one line.
+
+The served name states the protocol `sealab.olix0r.net/inbox/v1`, and checks each request as each service does, the header `Sealab-Realm` included.
+It has one endpoint, `Send`, which takes `{"text": "..."}` and answers `{}` when the message is in the queue.
+It does not wait for a reader.
+The text is a string that is not empty, of at most 65,536 bytes, and any other body gets `invalid_argument`.
+The queue is in memory and holds at most 64 messages, and a `Send` into a full queue gets `unavailable`.
+Each message holds the text, the caller's path, and the time of its arrival in UTC.
+
+The local address has one call, `POST /Take`, with `{}` or `{"wait": SECONDS}`, where SECONDS is a whole number from 0 to 3600.
+It answers `{"messages": [{"from": "/a/b", "text": "...", "at": "2026-01-02T03:04:05Z"}]}`, in the order of arrival, and removes those messages from the queue.
+With no message and a wait, it answers when a message comes or when the wait ends, then with an empty list.
+Each message goes to one `Take`, and a `Take` whose caller goes away during the wait takes no message.
+An answer that cannot be written loses its messages, and the proxy says how many in one line on standard error.
+Any other request gets an error in sealab's own form, `{"code", "message"}`.
+
+A text is content of a task: the proxy writes no text of a message on standard error, in a log or in a span.
+The proxy ends when the command ends, and no open `Take` or `Send` holds it.
+When messages wait then, it says in one line on standard error how many were not read.
 
 ## The guide and the skill
 

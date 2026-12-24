@@ -69,6 +69,26 @@ func ServeNamed(ctx context.Context, name string, srv *http.Server) error {
 	return serveNamed(ctx, ServeDir, name, srv)
 }
 
+// ListenNamed returns the listener of ServeNamed for name in the directory dir,
+// which is ServeDir in a task: the socket NAME.sock with the mode 0666, in place
+// of a stale socket. The socket is ready when it returns, for a program that
+// must say so before it goes on. The caller serves it and closes it.
+func ListenNamed(dir, name string) (net.Listener, error) {
+	path, err := namedSocket(dir, name)
+	if err != nil {
+		return nil, err
+	}
+	return listenUnix(path, 0o666)
+}
+
+// namedSocket is the path of the socket of name in dir.
+func namedSocket(dir, name string) (string, error) {
+	if !ValidServiceName(name) {
+		return "", fmt.Errorf("%q is not a service name", name)
+	}
+	return filepath.Join(dir, name+".sock"), nil
+}
+
 // RealmSocket is the socket of a task's realm, in the task.
 const RealmSocket = "/run/sealab/sealab.sock"
 
@@ -106,31 +126,18 @@ func ServeAt(ctx context.Context, socket, name string, srv *http.Server) error {
 
 // serveNamed is ServeNamed in the directory dir.
 func serveNamed(ctx context.Context, dir, name string, srv *http.Server) error {
-	if !ValidServiceName(name) {
-		return fmt.Errorf("%q is not a service name", name)
+	path, err := namedSocket(dir, name)
+	if err != nil {
+		return err
 	}
-	return serveUnix(ctx, filepath.Join(dir, name+".sock"), 0o666, false, srv, nil)
+	return serveUnix(ctx, path, 0o666, false, srv, nil)
 }
 
 // serveUnix is ServeUnixWith with the mode of the socket as a parameter, and
 // with ready to say whether it sends READY=1.
 func serveUnix(ctx context.Context, path string, mode os.FileMode, ready bool, srv *http.Server, wrap func(net.Listener) net.Listener) error {
-	if info, err := os.Lstat(path); err == nil {
-		if info.Mode().Type() != os.ModeSocket {
-			return fmt.Errorf("%s exists and is not a socket", path)
-		}
-		if err := os.Remove(path); err != nil {
-			return err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	ln, err := net.Listen("unix", path)
+	ln, err := listenUnix(path, mode)
 	if err != nil {
-		return err
-	}
-	if err := os.Chmod(path, mode); err != nil {
-		ln.Close()
 		return err
 	}
 	if ready {
@@ -167,6 +174,31 @@ func serveUnix(ctx context.Context, path string, mode os.FileMode, ready bool, s
 		return err
 	}
 	return nil
+}
+
+// listenUnix listens on a unix socket at path with the mode mode. A stale socket
+// file at path is replaced. Any other file at path is an error, and listenUnix
+// leaves it alone.
+func listenUnix(path string, mode os.FileMode) (net.Listener, error) {
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode().Type() != os.ModeSocket {
+			return nil, fmt.Errorf("%s exists and is not a socket", path)
+		}
+		if err := os.Remove(path); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	return ln, nil
 }
 
 // notifyReady sends READY=1 to the socket that NOTIFY_SOCKET names, if any. A

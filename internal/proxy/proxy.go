@@ -8,7 +8,9 @@
 // holds the facts of one provider, with the provider's own handler of its
 // wire, and the general parts take every word of the provider's from the
 // kind. A further kind is one entry of Kinds. It needs a handler of its own only
-// when its wire is no call of a method and a path that a Call states.
+// when its wire is no call of a method and a path that a Call states. When it
+// is asked, the proxy also serves the inbox of the task, which is no kind: see
+// serveInbox.
 package proxy
 
 import (
@@ -280,22 +282,8 @@ var ErrServed = errors.New("the address is served already")
 func (k Kind) Listen(dir, service string) (net.Listener, error) {
 	addr := k.Address
 	if k.Network == "unix" {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, fmt.Errorf("cannot make the directory of the addresses: %w", err)
-		}
-		// Chmod follows a link, so the directory is looked at as it is.
-		info, err := os.Lstat(dir)
-		if err != nil {
-			return nil, fmt.Errorf("cannot look at the directory of the addresses: %w", err)
-		}
-		if !info.IsDir() {
-			return nil, fmt.Errorf("the directory of the addresses %s is a link or no directory", dir)
-		}
-		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
-			return nil, fmt.Errorf("the directory of the addresses %s belongs to another user", dir)
-		}
-		if err := os.Chmod(dir, 0o700); err != nil {
-			return nil, fmt.Errorf("cannot close the directory of the addresses to others: %w", err)
+		if err := makeDir(dir); err != nil {
+			return nil, err
 		}
 		addr = filepath.Join(dir, k.Address)
 		// The kernel limits the path of a unix socket to 107 bytes.
@@ -325,6 +313,30 @@ func (k Kind) Listen(dir, service string) (net.Listener, error) {
 		return nil, err
 	}
 	return ln, nil
+}
+
+// makeDir makes the directory of the unix addresses, dir, when it is not there,
+// and sets its mode to 0700. It refuses a dir that is a link or that another
+// user owns.
+func makeDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("cannot make the directory of the addresses: %w", err)
+	}
+	// Chmod follows a link, so the directory is looked at as it is.
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("cannot look at the directory of the addresses: %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("the directory of the addresses %s is a link or no directory", dir)
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("the directory of the addresses %s belongs to another user", dir)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return fmt.Errorf("cannot close the directory of the addresses to others: %w", err)
+	}
+	return nil
 }
 
 // serve serves h on ln with the rules of a realm socket: the Linker's own
@@ -797,13 +809,7 @@ func holds(ctx context.Context, socket string, timeout time.Duration) (realmHold
 // second result is true when the variable names it. A value that is no valid
 // name of a service is an error.
 func (k Kind) service(environ []string) (string, bool, error) {
-	prefix := k.ServiceVar() + "="
-	name := ""
-	for _, e := range environ {
-		if v, ok := strings.CutPrefix(e, prefix); ok {
-			name = v
-		}
-	}
+	name := variable(environ, k.ServiceVar())
 	if name == "" {
 		return k.DefaultService, false, nil
 	}
@@ -812,6 +818,18 @@ func (k Kind) service(environ []string) (string, bool, error) {
 		return "", true, fmt.Errorf("the variable %s does not hold a valid name of a service: %q is not a valid name", k.ServiceVar(), name)
 	}
 	return name, true, nil
+}
+
+// variable returns the value of the variable key in environ, the last one when
+// it is there twice, or "" when it is not there.
+func variable(environ []string, key string) string {
+	value := ""
+	for _, e := range environ {
+		if v, ok := strings.CutPrefix(e, key+"="); ok {
+			value = v
+		}
+	}
+	return value
 }
 
 // judge says whether the realm holds the name service with the kind's
@@ -858,6 +876,10 @@ type Config struct {
 	Dir string
 	// Require names the kinds that must be served.
 	Require []string
+	// Inbox asks the proxy for the inbox of the task: see serveInbox.
+	Inbox bool
+	// ServeDir is the directory of the served names; service.ServeDir when "".
+	ServeDir string
 	// Path is the command's program, and Args its argument list, Args[0]
 	// included.
 	Path string
@@ -889,10 +911,11 @@ type Config struct {
 }
 
 // Run reads what the realm holds, serves the address of each kind that the realm
-// holds, starts the command, passes each signal on to it, and returns its
-// exit status: the status of an exit, or 128 and the number of the signal
-// that ended it. The error is the proxy's own, before the command ran, and the
-// status is then 1, or 126 for a command that the system cannot start.
+// holds, serves the inbox when c.Inbox asks for it, starts the command, passes
+// each signal on to it, and returns its exit status: the status of an exit, or
+// 128 and the number of the signal that ended it. The error is the proxy's
+// own, before the command ran, and the status is then 1, or 126 for a command
+// that the system cannot start.
 //
 // A kind is required when Require names it or its variable is set. A kind
 // that is required and not served is an error, and the command does not
@@ -924,6 +947,14 @@ func Run(ctx context.Context, c Config) (int, error) {
 			return 1, err
 		}
 		chosenFor[i] = chosen{name, named}
+	}
+	var inboxAt string
+	if c.Inbox {
+		name, err := inboxName(c.Environ)
+		if err != nil {
+			return 1, err
+		}
+		inboxAt = name
 	}
 	held, sig, err := discover(ctx, c)
 	if sig != nil {
@@ -997,6 +1028,13 @@ func Run(ctx context.Context, c Config) (int, error) {
 		default:
 			fmt.Fprintf(c.Stderr, "%s: the telemetry of this realm's name %s is not served: %v\n", Name, name, err)
 		}
+	}
+	if c.Inbox {
+		end, err := serveInbox(c, dir, inboxAt)
+		if err != nil {
+			return 1, err
+		}
+		defer end()
 	}
 	env := c.Environ
 	if env == nil {

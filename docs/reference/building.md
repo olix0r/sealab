@@ -41,7 +41,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `internal/inference/llama`: what is the llama.cpp server's: the origin that no call leaves the host for, the dial of its unix socket, no rule of a credential and the texts of the description.
 - `internal/gitservice`: the git service and git's helper for a remote `sealab::NAME`, and the bodies and the bundles that the two share.
 - `internal/hop`: the headers of one hop of HTTP/1.1, which the Linker and the inference service remove, and the record of the head of an answer that finds the headers a `Connection` header names.
-- `internal/proxy`: the proxy, `sealab-proxy`, which serves a local address for each kind of provider that the realm holds, passes its calls to the realm's name, and runs one command (see `docs/reference/agents.md`, "The proxy").
+- `internal/proxy`: the proxy, `sealab-proxy`, which serves a local address for each kind of provider that the realm holds, passes its calls to the realm's name, serves the inbox of a task when it is asked, and runs one command (see `docs/reference/agents.md`, "The proxy").
 - `internal/telemetry`: the telemetry service: the three endpoints that take OTLP as JSON and as protobuf, the stamp of where an export came from, the store that keeps the exports, the model calls and the spans, the pass to a next receiver, and the read service with `Usage`, `Trace` and `Follow`.
   It needs cgo, for SQLite.
 - `internal/telemetry/otlp`: the name of the protocol of OTLP over HTTP and its three signals, for a package that names them and holds no store, as the proxy does.
@@ -57,6 +57,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
   `service.Typed` makes an endpoint in the convention of sealab's own services, and `service.Stream` makes an endpoint in another format (see `docs/reference/services.md`, "A stream").
   `service.ServeUnix` serves the handler on a unix socket, and `service.Stopping` tells a stream that the service stops.
   `service.ServeNamed` serves an `http.Server` at `NAME.sock` in `/run/sealab/serve`, as a server task does, with mode 0666 and the same stop.
+  `service.ListenNamed` gives the listener of such a socket alone, for a program that must know when the socket is ready.
 - `service/servicetest`: checks a service's description, and calls a service on a socket as the Linker does.
 - `images/sealab/Containerfile`: the image of the Linker and the Runner.
 - `images/svc-anthropic/Containerfile`: the image of the inference service, the binary `sealab-svc-anthropic` and the certificate authorities on `scratch`.
