@@ -17,7 +17,7 @@ A test of the Linker sends a task's export to it through a realm's socket, and r
 It runs a Linker and a Runner of its own, under the names of a test, and it calls a real model, so it runs only when its caller names an image and an inference service:
 
 ```
-SEALAB_TEST_TELEMETRY_IMAGE=localhost/sealab-claude:dev \
+SEALAB_TEST_TELEMETRY_IMAGE=localhost/sealab-agent:dev \
 SEALAB_TEST_UPSTREAM_SOCKET=$XDG_RUNTIME_DIR/sealab/services/anthropic/service.sock \
 SEALAB_TEST_UPSTREAM_SERVICE=anthropic \
     go test -run TestAHarnessSendsTelemetry ./internal/runner/
@@ -25,7 +25,7 @@ SEALAB_TEST_UPSTREAM_SERVICE=anthropic \
 
 The image and the service in the example are examples: the caller names the image that `docs/reference/install.md`, "Install", builds, and the inference service that the host runs.
 
-The image is the tag `claude` of the agent image, built with a `sealab` of this tree.
+The image is the agent image, built with a `sealab` of this tree, and the task runs `claude` in it.
 The socket is the named inference service's own.
 A Linker's socket passes no facts, so `Usage` would give no row.
 The test passes each model call on to that service, and it holds no key.

@@ -426,7 +426,7 @@ func (l *Linker) restoreDaemon(r record, parent *child, again bool) (*child, str
 type daemonNewInput struct {
 	Name    string            `json:"name" jsonschema:"The daemon's name: one part, a lower-case letter, then lower-case letters, digits or -, at most 63 bytes. A name is unique among the daemons of one realm."`
 	Realm   string            `json:"realm" jsonschema:"The realm that the daemon is in, a realm that the caller made: its name as the caller writes it, such as daftpunk, or its id. The daemon holds what the realm holds, and the realm is always named."`
-	Image   string            `json:"image" jsonschema:"The image that each task of the daemon runs: a word of the realm's images, as Show of sealab.realm lists them, such as claude."`
+	Image   string            `json:"image" jsonschema:"The image that each task of the daemon runs: a word of the realm's images, as Show of sealab.realm lists them, such as agent."`
 	Network string            `json:"network,omitempty" jsonschema:"The network of each task of the daemon: a word of the realm's networks, as for Spawn and Run. When absent, the tasks have no network."`
 	Devices []string          `json:"devices,omitempty" jsonschema:"The devices of each task of the daemon: words of the realm's devices, as for Spawn and Run. When absent, the tasks have none."`
 	Args    []string          `json:"args,omitempty" jsonschema:"What the image runs: the command and its arguments, as for Spawn and Run. When absent, the image's own command runs."`

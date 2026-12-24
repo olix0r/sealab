@@ -33,7 +33,7 @@ sealab.task     sealab.olix0r.net/task/v1    Run, Spawn, List, Show, Wait, Outpu
 sealab.volume   sealab.olix0r.net/volume/v1  New, List, Show, Remove
 
 $ sealab realm new daftpunk --bind anthropic=main.anthropic --bind sealab.task \
-    --image base --image claude
+    --image base --image agent
 realm   daftpunk
 id      8azi3trx
 limits  memory 2G, processes 512, cpus -
@@ -43,18 +43,18 @@ anthropic    anthropic.com/messages/v1  main.anthropic
 sealab.task  sealab.olix0r.net/task/v1  sealab.task
 
 IMAGE   SOURCE
-base    localhost/sealab-base:dev
-claude  localhost/sealab-claude:dev
+agent  localhost/sealab-agent:dev
+base   localhost/sealab-base:dev
 
 $ sealab task run --realm daftpunk base -- sh -c 'echo hello'
 hello
 
-$ sealab task run --detach --realm daftpunk --label agent claude -- 'List what this realm holds.'
+$ sealab task run --detach --realm daftpunk --label agent agent -- claude 'List what this realm holds.'
 6f9yphxl
 
 $ sealab task list
 TASK        LABEL  REALM     IMAGE   STATE    STATUS  TIME  LOG
-6f9yphxl    agent  daftpunk  claude  running  -       12s   Bash: sealab realm show
+6f9yphxl    agent  daftpunk  agent   running  -       12s   Bash: sealab realm show
   yvqc8zyk  -      daftpunk  base    exited   0       2s    -
 zpy8zeqn    -      daftpunk  base    exited   0       0s    -
 

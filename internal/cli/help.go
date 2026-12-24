@@ -88,7 +88,7 @@ network reach each other. No limit bounds the memory of a device.
 
 Examples:
   sealab realm new team --bind anthropic=team.anthropic
-  sealab realm new team --image claude --image tools=base
+  sealab realm new team --image agent --image tools=base
   sealab realm new team --network inet --device gpu
   sealab realm new team/helper --bind anthropic --memory 512M
 
@@ -358,13 +358,13 @@ standard output and standard error as the task writes them, and the command
 exits with the task's status. When the task did not exit 0, its end line comes
 last on standard error. An interrupt of the command ends the task. With
 --detach, the task outlives the command and has no input, and the command prints
-its id; --json goes with --detach alone. ARG... is what the image runs: a
-command, an agent's task, or HARNESS and TASK for the image agent.
+its id; --json goes with --detach alone. ARG... is what the image runs: in
+sealab's images, a program and its arguments, such as a harness and its task.
 
 Examples:
   sealab task run base -- sh -c 'echo hello'
   sealab task run --realm dev base -- tar c -C /vol/src . > src.tar
-  sealab task run --detach --label helper claude -- 'Fix the test'
+  sealab task run --detach --label helper agent -- claude 'Fix the test'
   sealab task run agent -- agy 'Fix the test'
 
 Usage:

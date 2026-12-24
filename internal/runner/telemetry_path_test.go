@@ -34,8 +34,8 @@ import (
 // harness needs a model, and the test holds none, so it runs only when its
 // caller names all three:
 //
-//   - telemetryImage: the tag claude, whose proxy is of this tree, so that it
-//     serves the address of OTLP.
+//   - telemetryImage: the image of the agents, whose proxy is of this tree,
+//     so that it serves the address of OTLP.
 //   - upstreamSocket: the socket of an inference service of the protocol
 //     anthropic.com/messages/v1, the service's own. A Linker's socket does
 //     not do: Upstream passes no trailer, so the service's facts are lost
@@ -176,7 +176,7 @@ func TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker(t *testing.T) {
 	body, err := json.Marshal(map[string]any{
 		"name":   "path",
 		"bind":   []string{inference, intake},
-		"images": map[string]string{"claude": "claude"},
+		"images": map[string]string{"agent": "agent"},
 		"env":    env,
 	})
 	if err != nil {
@@ -185,12 +185,12 @@ func TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker(t *testing.T) {
 	var made struct {
 		ID string `json:"id"`
 	}
-	root.call(t, "Bind of the root", "/sealab.realm/Bind", fmt.Sprintf(`{"images":{"claude":%q}}`, image), &struct{}{})
+	root.call(t, "Bind of the root", "/sealab.realm/Bind", fmt.Sprintf(`{"images":{"agent":%q}}`, image), &struct{}{})
 	root.call(t, "New of the realm", "/sealab.realm/New", string(body), &made)
 	var task struct {
 		ID string `json:"id"`
 	}
-	root.call(t, "Spawn of the task", "/sealab.task/Spawn", `{"realm":"path","image":"claude","label":"asker","args":["demo: say pong"]}`, &task)
+	root.call(t, "Spawn of the task", "/sealab.task/Spawn", `{"realm":"path","image":"agent","label":"asker","args":["claude","demo: say pong"]}`, &task)
 	end := root.waitEnd(t, "Wait of the task", task.ID)
 	output := root.raw(t, "Output of the task", "/sealab.task/Output", fmt.Sprintf(`{"task":%q}`, task.ID))
 	if end.State != "exited" {

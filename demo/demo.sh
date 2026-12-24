@@ -22,7 +22,7 @@
 # exits with status 1 if a check failed. A failed step of the set-up stops it
 # with status 2.
 #
-# Every model call goes through the proxy of the tag claude, as a task of
+# Every model call goes through the proxy of the image of the agents, as a task of
 # that image. A call by hand is only one that the Linker answers by itself,
 # which never reaches the provider.
 #
@@ -47,7 +47,7 @@ else S=sealab
 fi
 P=${PAUSE:-3}
 BASE=localhost/sealab-base:dev
-AGENT=localhost/sealab-claude:dev
+AGENT=localhost/sealab-agent:dev
 PIMAGE=localhost/sealab-svc-anthropic:dev
 PROTOCOL=anthropic.com/messages/v1
 PLACEHOLDER=sealab-placeholder-not-a-key
@@ -74,7 +74,7 @@ SVC_main=demo.main SVC_team=demo.team
 CTR_main=sealab-svc-demo.main CTR_team=sealab-svc-demo.team
 UNIT_main=$CTR_main.service UNIT_team=$CTR_team.service
 # The agent's task of a model call. Every model call of the demo goes through
-# the proxy of the tag claude: a call by hand sends no header anthropic-version, and
+# the proxy of the image of the agents: a call by hand sends no header anthropic-version, and
 # the provider refuses it. The stand-in's script demo/provider/ping.json plays
 # this task.
 PONG='demo: say pong'
@@ -195,8 +195,8 @@ end_of() { "$S" task show "$1" --json 2>/dev/null | jq -r '"\(.state) \(.exit_co
 # PONG_ID the task's id.
 pong() {
   PONG_J=$(jcur) PONG_R=$(rec_lines)
-  cmd "sealab task run --realm $R --label $2 claude -- '$PONG'"
-  sl "$1" "$LIMIT" task run --realm "$R" --label "$2" claude -- "$PONG"
+  cmd "sealab task run --realm $R --label $2 agent -- claude '$PONG'"
+  sl "$1" "$LIMIT" task run --realm "$R" --label "$2" agent -- claude "$PONG"
   shows "$1"
   PONG_ID=$(task_id "$R" "$2")
 }
@@ -391,8 +391,8 @@ command -v "$S" >/dev/null 2>&1 || [ -x "$S" ] || { echo "demo.sh cannot find '$
 for img in "$BASE" "$AGENT" "$PIMAGE"; do
   podman image exists "$img" || { echo "demo.sh: the image $img is missing. docs/reference/install.md, \"Install\", builds it." >&2; exit 2; }
 done
-# The realm of the demo takes the words base and claude of the root.
-for word in "base=$BASE" "claude=$AGENT"; do
+# The realm of the demo takes the words base and agent of the root.
+for word in "base=$BASE" "agent=$AGENT"; do
   "$S" realm show --json 2>/dev/null | jq -e --arg w "$word" 'any(.images[]?; "\(.image)=\(.source)" == $w)' >/dev/null ||
     { echo "demo.sh: the root does not hold the image $word. Give it with: sealab realm bind --image $word" >&2; exit 2; }
 done
@@ -608,8 +608,8 @@ pause
 head_ "3. A realm named $R, which holds anthropic."
 note "The operator makes the realm $R. It holds one name, anthropic, which leads to the host's $SVC_team. It has no process: nothing runs in it until a task runs."
 note "Its limits bind all of its tasks together: 512 MiB of memory, and 256 processes and threads."
-cmd "sealab realm new $R --bind anthropic=$SVC_team --memory 512M --processes 256 --image base --image claude"
-sl new3 15 realm new "$R" --bind "anthropic=$SVC_team" --memory 512M --processes 256 --image base --image claude
+cmd "sealab realm new $R --bind anthropic=$SVC_team --memory 512M --processes 256 --image base --image agent"
+sl new3 15 realm new "$R" --bind "anthropic=$SVC_team" --memory 512M --processes 256 --image base --image agent
 [ "$(status_of new3)" = 0 ] && MADE_REALM=yes
 shows new3
 [ "$MADE_REALM" = yes ] || halt 2 "sealab realm new $R failed"
@@ -821,7 +821,7 @@ eq "the command exits 0, and the same task, with no restart, ran its helper: bot
   "$(status_of bind6) $(end_of "$TW") $(end_of "$TWH")" "0 exited 0 self exited 0 self"
 pause
 
-note "A task of $R calls anthropic, which it holds, through the proxy: a task of the tag claude, with the agent's task as its one argument."
+note "A task of $R calls anthropic, which it holds, through the proxy: a task of the image agent, which runs claude with the agent's task."
 note "The harness speaks the provider's format, and the proxy gives it the name anthropic. A call by hand lacks what the provider requires, such as the header anthropic-version."
 pong pong6 pong
 TP6=$PONG_ID J6P=$PONG_J R6=$PONG_R
@@ -922,7 +922,7 @@ pause
 # ---- 8. an agent as a task -------------------------------------------------------------
 
 head_ "8. An agent works as a task, and runs a helper of its own."
-note "The agent is a task of $R, of the tag claude, with its task as its one argument. It runs its helper with sealab task run, and names no service: the helper holds what $R holds."
+note "The agent is a task of $R, of the image agent, which runs claude with its task. It runs its helper with sealab task run, and names no service: the helper holds what $R holds."
 if [ "$WAY" = standin ]; then
   note "The agent's task. Its model is the stand-in, which plays demo/provider/agent.json:"
 else
@@ -930,8 +930,8 @@ else
 fi
 printf '%s\n' "$TASK_AGENT" | sed 's/^/    | /'
 R8=$(rec_lines)
-cmd "sealab task run --realm $R --label agent claude -- \"<the task>\""
-( timeout "$LIMIT" "$S" task run --realm "$R" --label agent claude -- "$TASK_AGENT" < /dev/null > "$T/agent.out" 2> "$T/agent.err"
+cmd "sealab task run --realm $R --label agent agent -- claude \"<the task>\""
+( timeout "$LIMIT" "$S" task run --realm "$R" --label agent agent -- claude "$TASK_AGENT" < /dev/null > "$T/agent.out" 2> "$T/agent.err"
   echo $? > "$T/agent.status" ) &
 BGS="$BGS $!"
 AGENT_BG=$!

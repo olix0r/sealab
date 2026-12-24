@@ -133,12 +133,12 @@ A maker gives them with `--image WORD[=SOURCE]`, at `realm new` and at `realm bi
 ```
 bin/sealab realm new dev \
     --bind anthropic=main.anthropic --bind sealab.task --bind sealab.realm \
-    --image claude
+    --image agent
 bin/sealab realm bind dev --image base
 ```
 
 `--image WORD` is short for `--image WORD=WORD`.
-A task of the realm runs the image by its word: `sealab task run --realm dev claude -- 'the task'`, or inside the realm, `sealab task run claude -- 'the task'`.
+A task of the realm runs the image by its word: `sealab task run --realm dev agent -- claude 'the task'`, or inside the realm, `sealab task run agent -- claude 'the task'`.
 `task run` takes only a word of the realm's images: a full name gets `invalid_argument`, and the message names the realm's images.
 A realm with no images cannot start a new task.
 A task already running there can continue across a Linker restart.
@@ -147,13 +147,13 @@ A realm has at most 64 images.
 
 `SOURCE` is one of two:
 
-- A full name, for the root, such as `localhost/sealab-claude:dev` (see "The words of the root").
+- A full name, for the root, such as `localhost/sealab-agent:dev` (see "The words of the root").
   The Linker checks the form of the name at the `Bind`.
   A full name has the form `host[:port]/path[:tag][@sha256:DIGEST]`, where the host is `localhost` or holds a dot, so `alpine:latest` gets `invalid_argument`.
   The host pulls no image at a start: the operator loads or pulls each image first, as with `podman pull`.
   If the image is missing when podman starts the task, the task fails and `Wait` reports its status.
 - A word held by its immediate parent, for a realm, whether the host or a task makes it. The immediate parent of a realm directly below the root is the root.
-  A task of `dev` makes `realm new build --image agent=claude`, and from the host it is `realm new dev/build --image agent=claude`.
+  A task of `dev` makes `realm new build --image helper=agent`, and from the host it is `realm new dev/build --image helper=agent`.
   A full name there is refused with `invalid_argument`, and a word that the parent lacks with `not_found`.
 
 `realm bind --image` adds an image, or binds a word that the realm holds to a new source.

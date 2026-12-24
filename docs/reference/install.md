@@ -77,7 +77,7 @@ It is in the asset list of the release `rust-v0.172.0` of `openai/codex` on GitH
 CGO_ENABLED=0 go build -o bin/sealab-svc-anthropic ./cmd/sealab-svc-anthropic
 cp /etc/ssl/certs/ca-certificates.crt bin/
 podman build -t localhost/sealab-svc-anthropic:dev -f images/svc-anthropic/Containerfile bin
-podman build --target claude -t localhost/sealab-claude:dev \
+podman build -t localhost/sealab-agent:dev \
   --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
 ```
 
@@ -94,10 +94,12 @@ bin/sealab host unit anthropic --image localhost/sealab-svc-anthropic:dev \
 systemctl --user daemon-reload
 systemctl --user start sealab-svc-anthropic.service
 
-bin/sealab realm bind --image claude=localhost/sealab-claude:dev
-bin/sealab realm new reef --bind anthropic --image claude
-bin/sealab task run --realm reef claude -- 'What can you reach from here?'
+bin/sealab realm bind --image agent=localhost/sealab-agent:dev
+bin/sealab realm new reef --bind anthropic --image agent
+bin/sealab task run --realm reef agent -- claude 'What can you reach from here?'
 ```
+
+`agent` is the realm's word for the image, and `claude` is the program that the task runs.
 
 The agent's steps come on standard error and its answer on standard output, so a terminal shows the start of the answer twice.
 Add `2>/dev/null` to see the answer alone.
@@ -116,10 +118,10 @@ It stands on "An agent with a model".
 
 ```
 bin/sealab volume new notes
-bin/sealab realm new desk --bind anthropic --image base --image claude \
+bin/sealab realm new desk --bind anthropic --image base --image agent \
   --volume notes:work --workdir /vol/work
 tar -C ~/notes -c . | bin/sealab task run --realm desk base -- tar -C /vol/work -x
-bin/sealab task run --realm desk claude -- 'Read the files here. Write what is still to do in todo.md.'
+bin/sealab task run --realm desk agent -- claude 'Read the files here. Write what is still to do in todo.md.'
 bin/sealab task run --realm desk base -- cat /vol/work/todo.md > ~/notes/agent-todo.md
 bin/sealab realm remove desk
 bin/sealab volume remove notes
@@ -172,25 +174,20 @@ The module `sealab` for Python is in the stage `lower`, so a change of `images/b
 A change of a layer makes anew each layer that stands on it, so an image built on `localhost/sealab-base:dev` or on `localhost/sealab-work:dev` makes all of its own layers anew at each change of the code.
 
 The agent image is layers on the stage `lower` of the base image, with the binary of the base image, so it needs both builds of the core (see `docs/reference/agents.md`, "The agent image").
-Its build context is `images/agent`, which holds the programs that start the harnesses.
-The sha256 of the release package of the Codex CLI is a build argument with no default: the build stops without it, for every tag.
+Its build context is `images/agent`, which holds the program that makes and renews the login of `agy`.
+The sha256 of the release package of the Codex CLI is a build argument with no default: the build stops without it.
 The sum is in the release's asset list on GitHub, under the tag `rust-v0.172.0`, for the asset `codex-package-x86_64-unknown-linux-musl.tar.zst`.
 For an arm64 host, give `CODEX_SHA256_ARM64`, the sha256 of `codex-package-aarch64-unknown-linux-musl.tar.zst`.
 
 ```
 podman build -t localhost/sealab-agent:dev \
   --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
-for h in claude codex agy; do
-  podman build --target $h -t localhost/sealab-$h:dev \
-    --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
-done
 ```
 
-The tags `claude`, `codex` and `agy` change the entry point alone, so the three builds after the first make no layer.
-`sealab task run claude -- 'TASK'` runs a tag, and `sealab task run agent -- agy 'TASK'` runs the image.
+It is one image for the three harnesses, and it runs a plain command too.
+`sealab task run agent -- claude 'TASK'` starts Claude Code, `codex` and `agy` in the place of `claude` start the two others, and `sealab task run agent -- sh -c 'CMD'` runs a command.
 The release of `agy` is pinned in the Containerfile, by version and sha512.
-A host built the image and its three tags for amd64, and the four have the same layers.
-Nobody has built them for arm64.
+Nobody has built this image for arm64.
 
 The image for the work is a build, on the stage `lower` of the base image (see `docs/reference/agents.md`, "The image for the work").
 `demo/ectoslavia.sh` needs it, with the base image.
@@ -218,15 +215,11 @@ With the same files at the same paths, a build with a context made anew kept the
 The stage `lower` holds all of the image but the binary, and the image's top layer copies the `sealab` of the base image.
 Build it again after each build of the base image, and after a change of `go.mod`.
 
-The image of an agent that works on sealab is a build of `images/agent` on the stage `lower` of the image for the work, with the same tags under the name `sealab-work-`:
+The image of an agent that works on sealab is a build of `images/agent` on the stage `lower` of the image for the work, under the name `sealab-work-agent`:
 
 ```
 podman build --build-arg BASE=localhost/sealab-work-lower:dev -t localhost/sealab-work-agent:dev \
   --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
-for h in claude codex agy; do
-  podman build --build-arg BASE=localhost/sealab-work-lower:dev --target $h -t localhost/sealab-work-$h:dev \
-    --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
-done
 ```
 
 A host built an earlier image of Codex from a build file of its own, and the real Codex CLI ran in it with a stand-in for the realm.
@@ -257,9 +250,7 @@ Give the root a word for each image that you built, once:
 
 ```
 bin/sealab realm bind --image base=localhost/sealab-base:dev \
-  --image agent=localhost/sealab-agent:dev --image claude=localhost/sealab-claude:dev \
-  --image codex=localhost/sealab-codex:dev --image agy=localhost/sealab-agy:dev \
-  --image work=localhost/sealab-work:dev
+  --image agent=localhost/sealab-agent:dev --image work=localhost/sealab-work:dev
 bin/sealab realm show
 ```
 

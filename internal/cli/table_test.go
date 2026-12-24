@@ -174,11 +174,11 @@ func TestOnATerminalRealmListCutsHolds(t *testing.T) {
 
 func TestOnATerminalDaemonListCutsServeAndDevices(t *testing.T) {
 	sock := answers(t, map[string]any{"/sealab.task/ListDaemons": obj{"daemons": []obj{{
-		"name": "live", "id": "abcd1234", "realm": "team", "image": "localhost/sealab-work-claude:dev", "state": "running",
+		"name": "live", "id": "abcd1234", "realm": "team", "image": "localhost/sealab-work-agent:dev", "state": "running",
 		"devices": numbered("gpu", 9), "serve": numbered("served.", 9),
 	}}}})
 	for columns, wants := range map[int][]string{
-		140: {"live ", "abcd1234", "localhost/sealab-work-claude:dev", "gpu01, gpu02, +7", "served.01, +8"},
+		140: {"live ", "abcd1234", "localhost/sealab-work-agent:dev", "gpu01, gpu02, +7", "served.01, +8"},
 		// The lists are at their smallest, and then the image is cut.
 		105: {"live ", "abcd1234", "localhost/", "…", " +9 "},
 	} {

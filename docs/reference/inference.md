@@ -367,7 +367,7 @@ The provider says:
 The pages are `https://learn.chatgpt.com/docs/auth` for the first and `https://learn.chatgpt.com/docs/auth/ci-cd-auth` for the others.
 This design has one reader of the file, the service, for all calls, and the page gives no word on many calls at once.
 
-One run on a host called the real backend: a Codex agent of the image `localhost/sealab-codex:dev`, as a task in a realm that held this service with a login of its own, made three model calls with the model `gpt-6.2-astra`, each answered 200, and ended with 0.
+One run on a host called the real backend: a Codex agent of an earlier image of Codex, as a task in a realm that held this service with a login of its own, made three model calls with the model `gpt-6.2-astra`, each answered 200, and ended with 0.
 So the backend took the task's request with the two headers of the login and without the headers `Version` and `X-Codex-Routing-Hint` that the CLI sets with a login.
 The service's record of each of those calls says that the client went away: Codex closes a call when it has the end of the response.
 

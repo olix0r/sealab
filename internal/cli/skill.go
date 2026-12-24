@@ -82,8 +82,8 @@ This table needs services that your realm may not hold: `+"`sealab.task`"+` for 
 | To | Run |
 |---|---|
 | run a command | `+"`sealab task run base -- sh -c 'CMD'`"+` |
-| start a Claude Code agent | `+"`sealab task run --detach --label helper claude -- 'its task'`"+` |
-| start a Codex agent | `+"`sealab task run --detach --label helper codex -- 'its task'`"+` |
+| start a Claude Code agent | `+"`sealab task run --detach --label helper agent -- claude 'its task'`"+` |
+| start a Codex agent | `+"`sealab task run --detach --label helper agent -- codex 'its task'`"+` |
 | read the result alone | `+"`sealab task output helper 2>/dev/null`"+` |
 | stop | `+"`sealab task stop helper`"+` |
 | make a realm below with your `+"`src`"+` volume | `+"`sealab realm new helper --bind sealab.task --volume src:src --workdir /vol/src --image base`"+` |
@@ -98,7 +98,7 @@ In Python: `+"`sealab.call(SERVICE, ENDPOINT, BODY)`"+`.
 - An agent's realm needs its harness's service: %[3]s for Claude Code, %[4]s for Codex, %[6]s for agy.
 
 Read more: %[5]s
-`+"`sealab --help`"+` lists each command, and "sealab NOUN VERB --help" gives the help of one.
+`+"`sealab --help`"+` lists each command, and "sealab NOUN VERB --help" describes one.
 `, containerSocket, strings.TrimPrefix(gitservice.HelperName, "git-remote-"),
 		claude.DefaultService, codex.DefaultService, more, agy.DefaultService)
 }
@@ -115,7 +115,7 @@ func guideTopic(name string) (string, bool) {
 
 `+"`pwd`"+` gives your working directory.
 An error with the code unavailable can pass: call again.
-Find IMAGE with `+"`sealab realm show [REALM]`"+`, using the realm of the run. After --, a command image takes the command.
+Find IMAGE with `+"`sealab realm show [REALM]`"+`, using the realm of the run. After --, give the program and its arguments.
 With no arguments, IMAGE uses its default command, if any.
 `+"`--network WORD`"+` gives a task one network of its realm, and each `+"`--device WORD`"+` a device.
 A task's --workdir wins; else it starts in its realm's working directory, else the image's.
@@ -197,16 +197,16 @@ A realm below gets none of your environment: give it --env. Bound it with --proc
 ` + "`--volume traces/work:traces`" + ` lends the directory work of your volume traces alone, for what the worker alone writes, and you make that directory first.
 
 - Make the directory: ` + "`mkdir /vol/traces/work`" + `
-- Make the realm of a worker: ` + "`sealab realm new work --bind anthropic --bind sealab.task --volume src:src --volume traces/work:traces --image claude --image base --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --workdir /vol/src/DIR --processes 256`" + `
-- Start the worker: ` + "`sealab task run --realm work --detach --label worker claude -- 'the task of the worker'`" + `
+- Make the realm of a worker: ` + "`sealab realm new work --bind anthropic --bind sealab.task --volume src:src --volume traces/work:traces --image agent --image base --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --workdir /vol/src/DIR --processes 256`" + `
+- Start the worker: ` + "`sealab task run --realm work --detach --label worker agent -- claude 'the task of the worker'`" + `
 - Wait for it, and read its report: ` + "`sealab task wait --output --realm work --for 5m worker`" + `
 
 A reviewer is Claude Code of another model than the worker's. Its realm reaches the model's service alone, so it runs no task.
-A Codex reviewer sets CODEX_MODEL, uses the image codex, and its realm binds openai.
+A Codex reviewer runs codex with CODEX_MODEL, and its realm binds openai.
 
 - Make the directory: ` + "`mkdir /vol/traces/review`" + `
-- Make the realm of a reviewer: ` + "`sealab realm new review --bind anthropic --volume src:src --volume traces/review:traces --image claude --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env ANTHROPIC_MODEL=MODEL --workdir /vol/src/DIR --processes 256`" + `
-- Start the reviewer: ` + "`sealab task run --realm review --detach --label reviewer claude -- 'the task of the reviewer'`" + `
+- Make the realm of a reviewer: ` + "`sealab realm new review --bind anthropic --volume src:src --volume traces/review:traces --image agent --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env ANTHROPIC_MODEL=MODEL --workdir /vol/src/DIR --processes 256`" + `
+- Start the reviewer: ` + "`sealab task run --realm review --detach --label reviewer agent -- claude 'the task of the reviewer'`" + `
 
 A daemon runs a task again when the last has ended. ` + "`sealab daemon new DAEMON --realm REALM IMAGE -- ARG...`" + ` makes one below yours.
 
@@ -247,8 +247,7 @@ You open a view, and the person in Rex drives it.
 	case "agent":
 		return fmt.Sprintf(`# Agents
 
-A Claude Code agent starts in the image claude, a Codex agent in codex, and an agy agent in agy, in these examples: after --, its one argument is its task.
-A realm that wants every harness under one word uses the image agent: `+"`sealab task run agent -- agy 'TASK'`"+`.
+`+"`agent`"+` is the realm's word for the image of the agents, and the program after `+"`--`"+`, `+"`claude`, `codex`"+` or `+"`agy`"+`, chooses the harness.
 For a Claude Code agent, the realm must hold the name %[1]s with the protocol %[2]s, or another name with %[3]s set to it.
 For a Codex agent, the realm must hold the name %[4]s with the protocol %[5]s, or another name with %[6]s set to it.
 For an agy agent, the realm must hold the name %[7]s with the protocol %[8]s, or another name with %[9]s set to it.
@@ -256,10 +255,11 @@ For an agy agent, the realm must hold the name %[7]s with the protocol %[8]s, or
 A Claude Code agent with `+"`--serve inbox`"+` reads messages.
 `+"`sealab realm show`"+` lists its inbox with the protocol `+"`%[10]s`"+`.
 Send with `+"`sealab service call NAME/Send text=TEXT`"+`, and name in TEXT the inbox for an answer.
+From the host, `+"`service call --realm`"+` reaches only a name that leads to a service of the host, so send from a task of the realm.
 
-- Start an agy agent, and go on: `+"`sealab task run --detach --label helper agy -- 'the task of the agent'`"+`
+- Start an agy agent, and go on: `+"`sealab task run --detach --label helper agent -- agy 'the task of the agent'`"+`
 
-Change the model and the effort of a Codex agent with --env: `+"`sealab task run --detach --env CODEX_MODEL=MODEL --env CODEX_REASONING_EFFORT=WORD codex -- 'the task of the agent'`"+`
+Change the model and the effort of a Codex agent with --env: `+"`sealab task run --detach --env CODEX_MODEL=MODEL --env CODEX_REASONING_EFFORT=WORD agent -- codex 'the task of the agent'`"+`
 
 A Claude Code agent or an agy agent prints its final message alone, and writes one line for each step to standard error.
 `+"`sealab task output --follow helper`"+` shows the lines as they come.
@@ -268,10 +268,10 @@ On success, Codex writes its final message to standard output and its transcript
 `+"`sealab task output helper 2>/dev/null`"+` discards the transcript, and shows the final message only as far as the Runner keeps it.
 
 An agent's record of its session stays in a volume when its realm or its task sets CLAUDE_CONFIG_DIR (Claude Code), CODEX_HOME (Codex) or AGY_HOME (agy) to a directory the agent can write there.
-This example uses your `+"`traces`"+` volume and the images `+"`claude`"+` and `+"`codex`"+`: for one harness, give its image only.
+This example uses your `+"`traces`"+` volume, for a Claude Code and a Codex agent: for one harness, give its variable only.
 
 Make the directory: `+"`mkdir /vol/traces/helper`"+`
-- Make a realm that keeps the records: `+"`sealab realm new helper --bind sealab.task --volume traces/helper:traces --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env CODEX_HOME=/vol/traces/codex --image claude --image codex`"+`
+- Make a realm that keeps the records: `+"`sealab realm new helper --bind sealab.task --volume traces/helper:traces --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env CODEX_HOME=/vol/traces/codex --image agent`"+`
 The realm helper reaches that directory alone, and you have its records at `+"`/vol/traces/helper`"+`.
 
 Claude Code writes each session record below `+"`projects`"+` in its config directory.

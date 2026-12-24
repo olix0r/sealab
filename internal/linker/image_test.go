@@ -15,7 +15,7 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-const claude = "localhost/sealab-claude:dev"
+const agent = "localhost/sealab-agent:dev"
 
 // showImages returns the images that Show gives of the realm ref, for c.
 func showImages(t *testing.T, c caller, ref string) []imageEntry {
@@ -37,15 +37,15 @@ func TestARealmRunsTheImageOfItsWord(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	giveRoot(t, root, `"images":{"claude":"`+claude+`","base":"localhost/base"}`)
-	newNamed(t, root, `{"name":"top","images":{"claude":"claude","base":"base"}}`)
-	wantVolumes(t, "the images", showImages(t, root, "top"), []imageEntry{{"base", "localhost/base", "base"}, {"claude", claude, "claude"}})
-	id := spawnIn(t, root, `{"realm":"top","image":"claude"}`)
-	if got := fr.started()[0].Image; got != claude {
-		t.Fatalf("the Runner started %q, want %q", got, claude)
+	giveRoot(t, root, `"images":{"agent":"`+agent+`","base":"localhost/base"}`)
+	newNamed(t, root, `{"name":"top","images":{"agent":"agent","base":"base"}}`)
+	wantVolumes(t, "the images", showImages(t, root, "top"), []imageEntry{{"agent", agent, "agent"}, {"base", "localhost/base", "base"}})
+	id := spawnIn(t, root, `{"realm":"top","image":"agent"}`)
+	if got := fr.started()[0].Image; got != agent {
+		t.Fatalf("the Runner started %q, want %q", got, agent)
 	}
 	shown := taskShown(t, root, "top", id)
-	if shown["image"] != claude || shown["word"] != "claude" {
+	if shown["image"] != agent || shown["word"] != "agent" {
 		t.Fatalf("Show of the task gives %v", shown)
 	}
 }
@@ -56,16 +56,16 @@ func TestARealmBelowTakesAnImageByTheWordAbove(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	giveRoot(t, root, `"images":{"claude":"`+claude+`"}`)
-	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"claude":"claude"}}`)
-	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"claude"}`)))
-	newBelow(t, inside, `{"name":"low","images":{"agent":"claude"}}`)
-	spawnIn(t, root, `{"realm":"top/low","image":"agent"}`)
-	if got := fr.started()[1].Image; got != claude {
-		t.Fatalf("the Runner started %q, want %q", got, claude)
+	giveRoot(t, root, `"images":{"agent":"`+agent+`"}`)
+	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"agent":"agent"}}`)
+	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"agent"}`)))
+	newBelow(t, inside, `{"name":"low","images":{"tools":"agent"}}`)
+	spawnIn(t, root, `{"realm":"top/low","image":"tools"}`)
+	if got := fr.started()[1].Image; got != agent {
+		t.Fatalf("the Runner started %q, want %q", got, agent)
 	}
-	wantCodeOf(t, mustCall(t, inside, "POST", realmSvc+"/New", `{"name":"full","images":{"agent":"`+claude+`"}}`), http.StatusBadRequest, service.InvalidArgument)
-	a := mustCall(t, inside, "POST", realmSvc+"/New", `{"name":"lost","images":{"agent":"gemini"}}`)
+	wantCodeOf(t, mustCall(t, inside, "POST", realmSvc+"/New", `{"name":"full","images":{"tools":"`+agent+`"}}`), http.StatusBadRequest, service.InvalidArgument)
+	a := mustCall(t, inside, "POST", realmSvc+"/New", `{"name":"lost","images":{"tools":"gemini"}}`)
 	wantCodeOf(t, a, http.StatusNotFound, service.NotFound)
 	wantMessage(t, a, "the source holds no image gemini")
 }
@@ -114,16 +114,16 @@ func TestABindAddsAnImage(t *testing.T) {
 	newNamed(t, root, `{"name":"top","bind":`+spawning+`}`)
 	task := spawnIn(t, root, `{"realm":"top","image":"img"}`)
 	inside := socketCaller(socketOf(dir, task))
-	wantCodeOf(t, mustCall(t, inside, "POST", taskSvc+"/Spawn", `{"image":"claude"}`), http.StatusNotFound, service.NotFound)
-	giveRoot(t, root, `"images":{"claude":"`+claude+`"}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","images":{"claude":"claude"}}`)
-	spawnIn(t, inside, `{"image":"claude"}`)
-	if got := fr.started()[1].Image; got != claude {
-		t.Fatalf("the Runner started %q, want %q", got, claude)
+	wantCodeOf(t, mustCall(t, inside, "POST", taskSvc+"/Spawn", `{"image":"agent"}`), http.StatusNotFound, service.NotFound)
+	giveRoot(t, root, `"images":{"agent":"`+agent+`"}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","images":{"agent":"agent"}}`)
+	spawnIn(t, inside, `{"image":"agent"}`)
+	if got := fr.started()[1].Image; got != agent {
+		t.Fatalf("the Runner started %q, want %q", got, agent)
 	}
 	giveRoot(t, root, `"images":{"claude2":"localhost/other"}`)
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"top","images":{"claude":"claude2"}}`), http.StatusBadRequest, service.InvalidArgument)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","images":{"claude":"claude"}}`)
+	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"top","images":{"agent":"claude2"}}`), http.StatusBadRequest, service.InvalidArgument)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","images":{"agent":"agent"}}`)
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"top"}`), http.StatusBadRequest, service.InvalidArgument)
 }
 
@@ -230,11 +230,11 @@ func TestARealmKeepsItsImagesAcrossARestart(t *testing.T) {
 	fr := newFakeRunner()
 	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	giveRoot(t, root, `"images":{"claude":"`+claude+`"}`)
-	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"claude":"claude"}}`)
-	task := spawnIn(t, root, `{"realm":"top","image":"claude"}`)
+	giveRoot(t, root, `"images":{"agent":"`+agent+`"}`)
+	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"agent":"agent"}}`)
+	task := spawnIn(t, root, `{"realm":"top","image":"agent"}`)
 	inside := socketCaller(socketOf(dir, task))
-	newBelow(t, inside, `{"name":"low","images":{"agent":"claude"}}`)
+	newBelow(t, inside, `{"name":"low","images":{"tools":"agent"}}`)
 	giveRoot(t, root, `"images":{"base":"localhost/base"}`)
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","images":{"base":"base"}}`)
 	if err := l.Close(); err != nil {
@@ -242,13 +242,13 @@ func TestARealmKeepsItsImagesAcrossARestart(t *testing.T) {
 	}
 	l2 := relink(t, fr, l, nil)
 	root = rootCaller(l2)
-	wantVolumes(t, "the images", showImages(t, root, "top"), []imageEntry{{"base", "localhost/base", "base"}, {"claude", claude, "claude"}})
-	wantVolumes(t, "the images below", showImages(t, root, "top/low"), []imageEntry{{"agent", claude, ""}})
-	if shown := taskShown(t, root, "top", task); shown["word"] != "claude" || shown["image"] != claude {
+	wantVolumes(t, "the images", showImages(t, root, "top"), []imageEntry{{"agent", agent, "agent"}, {"base", "localhost/base", "base"}})
+	wantVolumes(t, "the images below", showImages(t, root, "top/low"), []imageEntry{{"tools", agent, ""}})
+	if shown := taskShown(t, root, "top", task); shown["word"] != "agent" || shown["image"] != agent {
 		t.Fatalf("Show of the task gives %v", shown)
 	}
-	spawnIn(t, root, `{"realm":"top/low","image":"agent"}`)
-	if got := fr.started(); got[len(got)-1].Image != claude {
+	spawnIn(t, root, `{"realm":"top/low","image":"tools"}`)
+	if got := fr.started(); got[len(got)-1].Image != agent {
 		t.Fatalf("the Runner started %+v", got[len(got)-1])
 	}
 }
@@ -258,14 +258,14 @@ func TestARecordWhoseImageFailsIsHeld(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
-	giveRoot(t, root, `"images":{"claude":"`+claude+`"}`)
-	dev := newNamed(t, root, `{"name":"dev","images":{"claude":"claude"}}`)
-	task := spawnIn(t, root, `{"realm":"dev","image":"claude"}`)
+	giveRoot(t, root, `"images":{"agent":"`+agent+`"}`)
+	dev := newNamed(t, root, `{"name":"dev","images":{"agent":"agent"}}`)
+	task := spawnIn(t, root, `{"realm":"dev","image":"agent"}`)
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
 	rec := readRecordMap(t, l, dev)
-	rec["images"] = map[string]any{"claude": "ubuntu:24.04"}
+	rec["images"] = map[string]any{"agent": "ubuntu:24.04"}
 	raw, _ := json.Marshal(rec)
 	if err := os.WriteFile(recordFile(l, dev), raw, 0o600); err != nil {
 		t.Fatal(err)
@@ -279,17 +279,17 @@ func TestARecordWhoseImageFailsIsHeld(t *testing.T) {
 func TestTheRootAndShowGiveTheImages(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
-	giveRoot(t, root, `"images":{"claude":"`+claude+`"}`)
-	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"claude":"claude"}}`)
-	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"claude"}`)))
-	want := []imageEntry{{"claude", claude, ""}}
+	giveRoot(t, root, `"images":{"agent":"`+agent+`"}`)
+	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"agent":"agent"}}`)
+	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"agent"}`)))
+	want := []imageEntry{{"agent", agent, ""}}
 	wantVolumes(t, "GET / of the task", readRoot(t, mustCall(t, inside, "GET", "/", "")).Images, want)
 	var shown struct{ Images []imageEntry }
 	raw, _ := json.Marshal(callOK(t, inside, realmSvc+"/Show", `{}`))
 	json.Unmarshal(raw, &shown)
 	wantVolumes(t, "Show of the task's realm", shown.Images, want)
 	wantVolumes(t, "GET / of the host", readRoot(t, mustCall(t, root, "GET", "/", "")).Images,
-		[]imageEntry{{"claude", claude, ""}, {"i", "localhost/i", ""}, {"img", "localhost/img", ""}, {"img2", "localhost/img2", ""}})
+		[]imageEntry{{"agent", agent, ""}, {"i", "localhost/i", ""}, {"img", "localhost/img", ""}, {"img2", "localhost/img2", ""}})
 }
 
 // A word of the realm below leads, through its parent's word, to the parent's
@@ -298,12 +298,12 @@ func TestTheRootAndShowGiveTheImages(t *testing.T) {
 func TestABindOfARealmBelowTakesTheParentsWord(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
-	giveRoot(t, root, `"images":{"a":"`+claude+`","b":"`+claude+`"}`)
+	giveRoot(t, root, `"images":{"a":"`+agent+`","b":"`+agent+`"}`)
 	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"a":"a","b":"b"}}`)
 	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"a"}`)))
 	newBelow(t, inside, `{"name":"low","images":{"x":"a"}}`)
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"top/low","images":{"x":"b","y":"b"}}`)
-	want := []imageEntry{{"x", claude, ""}, {"y", claude, ""}}
+	want := []imageEntry{{"x", agent, ""}, {"y", agent, ""}}
 	wantVolumes(t, "images of top/low", showImages(t, root, "top/low"), want)
 }
 
@@ -311,7 +311,7 @@ func TestABindOfARealmBelowTakesTheParentsWord(t *testing.T) {
 func TestABindWithAnImageThatFailsAddsNoName(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
-	giveRoot(t, root, `"images":{"a":"`+claude+`"}`)
+	giveRoot(t, root, `"images":{"a":"`+agent+`"}`)
 	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"images":{"a":"a"}}`)
 	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"top","image":"a"}`)))
 	callOK(t, inside, realmSvc+"/New", `{"name":"low"}`)
@@ -536,11 +536,11 @@ func TestASpawnFromATaskReadsTheImagesOfTheTargetRealm(t *testing.T) {
 func TestWaitGivesTheWordOfATask(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
-	giveRoot(t, root, `"images":{"claude":"`+claude+`"}`)
-	newNamed(t, root, `{"name":"top","images":{"claude":"claude"}}`)
-	byWord := spawnIn(t, root, `{"realm":"top","image":"claude"}`)
+	giveRoot(t, root, `"images":{"agent":"`+agent+`"}`)
+	newNamed(t, root, `{"name":"top","images":{"agent":"agent"}}`)
+	byWord := spawnIn(t, root, `{"realm":"top","image":"agent"}`)
 	got := callOK(t, root, taskSvc+"/Wait", `{"realm":"top","task":"`+byWord+`"}`)
-	if got["word"] != "claude" || got["image"] != claude {
+	if got["word"] != "agent" || got["image"] != agent {
 		t.Errorf("Wait gives %v", got)
 	}
 }

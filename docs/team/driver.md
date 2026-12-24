@@ -37,13 +37,13 @@ Where this file gives a name, a path or a number, this file holds.
    Make each of the two directories if it is not there.
 
 2. **A worker makes the change.**
-   The worker is a task of the image `claude`, a word of your realm's images: the tag `claude` of the agent image.
-   Its one argument is its brief: the file `docs/team/worker.md`, whole, and then the change's text, whole.
+   The worker is a task of the image `agent`, a word of your realm's images, and it runs `claude`.
+   The one argument of `claude` is the worker's brief: the file `docs/team/worker.md`, whole, and then the change's text, whole.
    Its label is `worker`.
    The worker runs in a realm of its own below yours, named `work`.
    That realm:
    - reaches the model's service and can run tasks of its own, and reaches nothing else of yours;
-   - has your images `claude`, `work` and `base`, each under the same word;
+   - has your images `agent`, `work` and `base`, each under the same word;
    - has your volume `src`, at the path where you have it, and the variable `GOCACHE` with the value that you have, which you give again as the guide says of each variable: the Go cache is a directory of `src`;
    - has your volume `gomod`, read-only, by `--volume gomod:gomod:ro`, and the four variables `GOPROXY`, `GOSUMDB`, `GOMODCACHE` and `GOPATH` with the values that you have, each given again: `go` reads its modules from that volume. Read the values in your own environment, as `sealab realm show` does not give those of your own realm. When your realm has no volume `gomod`, leave these out;
    - has one directory of your volume `trace`, and no other part of it: make the directory with `mkdir -p /vol/trace/work`, and give the realm `--volume trace/work:trace`;
@@ -66,12 +66,12 @@ Where this file gives a name, a path or a number, this file holds.
    Give up after three workers.
 
 3. **A reviewer reviews the worker's commit,** COMMIT.
-   The reviewer is a task of the image `claude`.
-   Its one argument is its brief: the file `docs/team/reviewer.md`, whole, then the line `BASE: ` with the id of BASE, then the line `COMMIT: ` with the id of COMMIT, and then the change's text, whole.
+   The reviewer is a task of the image `agent`, and it runs `claude`.
+   The one argument of `claude` is the reviewer's brief: the file `docs/team/reviewer.md`, whole, then the line `BASE: ` with the id of BASE, then the line `COMMIT: ` with the id of COMMIT, and then the change's text, whole.
    Its label is `reviewer`.
    The reviewer runs in a realm of its own below yours, named `review`, which is as the worker's realm but for this:
    - it reaches the model's service, and `sealab.telemetry.write` when the worker's realm does, and no other service, so it runs no task of its own;
-   - it has the one image `claude`;
+   - it has the one image `agent`;
    - it has the variable `GOCACHE`, the volume `gomod` and the four variables of the modules as the worker has them, since it runs the tests;
    - it has the directory `/vol/trace/review` of your volume `trace`, which you make with `mkdir -p`, by `--volume trace/review:trace`;
    - it has the variables `ANTHROPIC_MODEL=claude-opus-5-6` and `CLAUDE_CONFIG_DIR=/vol/trace`;

@@ -14,7 +14,7 @@ A program that runs in one is a *task*, in a container with no network, or with 
 A task reaches the services of its realm through one unix socket, and sealab puts no credential in the container.
 
 ```console
-$ sealab realm new reef --bind anthropic --image claude --memory 2G --cpus 2
+$ sealab realm new reef --bind anthropic --image agent --memory 2G --cpus 2
 realm   reef
 id      rn2ceetx
 limits  memory 2G, processes 512, cpus 2
@@ -23,11 +23,11 @@ SERVICE    PROTOCOL                   SOURCE
 anthropic  anthropic.com/messages/v1  anthropic
 
 IMAGE   SOURCE
-claude  localhost/sealab-claude:dev
+agent  localhost/sealab-agent:dev
 
-$ sealab task run --realm reef claude -- 'What can you reach from here? Try https://example.com. Answer in two short lines.' 2>/dev/null
+$ sealab task run --realm reef agent -- claude 'What can you reach from here? Try https://example.com. Answer in two short lines.' 2>/dev/null
 I can't reach https://example.com. There's no network, and DNS fails to resolve the host.
-The realm `reef` holds only the `anthropic` service (messages API) and the `claude` image.
+The realm `reef` holds only the `anthropic` service (messages API) and the `agent` image.
 
 $ sealab realm remove reef
 realm reef removed
@@ -37,7 +37,8 @@ The agent talks to its model, and to nothing else.
 Without `2>/dev/null`, a terminal also shows each step of the agent.
 `--bind anthropic` lends the realm the service `anthropic`, which runs on the host and holds the API key, so the agent never sees it.
 The *root* is the realm of the host itself, and the *operator* is the person who runs sealab there.
-The operator gave the root a short name for the image, the *word* `claude`, and `reef` takes the image by that word.
+The operator gave the root a short name for the image of the agents, the *word* `agent`, and `reef` takes the image by that word.
+The program after `--`, here `claude`, chooses the harness.
 
 ## Realms inside realms
 
@@ -73,7 +74,7 @@ sealab is young, and its interfaces change without notice.
 ## What is included
 
 - **Models:** services for Anthropic, OpenAI, Antigravity, TypeSafe's Jev, Thinking Machines' Tinker and a local llama.cpp. A provider's credential stays on the host.
-- **Agents:** one image for Claude Code, Codex and the Antigravity CLI, with a tag for each of these *harnesses*, the programs that run a model as an agent, and an image with Go, git and jj for work on code.
+- **Agents:** one image for Claude Code, Codex and the Antigravity CLI, where the task names one of these *harnesses*, the programs that run a model as an agent, and an image with Go, git and jj for work on code.
 - **git:** a service through which a realm fetches, and pushes only the refs that you allow.
 - **Telemetry:** a service that takes OpenTelemetry from tasks, and `sealab top`, which shows what each realm and task uses.
 

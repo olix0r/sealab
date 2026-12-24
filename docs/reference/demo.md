@@ -11,8 +11,8 @@ KEY_FILE=$HOME/.config/sealab/secrets/NAME/key sh demo/demo.sh
 
 ## What it needs
 
-- The installed Runner and Linker (see `docs/reference/install.md`, "Install"), and the images `localhost/sealab-svc-anthropic:dev`, `localhost/sealab-base:dev` and `localhost/sealab-claude:dev`.
-  The root holds the last two under the words `base` and `claude` (see `docs/reference/install.md`, "The words of the images"), and the demo refuses to start when it does not.
+- The installed Runner and Linker (see `docs/reference/install.md`, "Install"), and the images `localhost/sealab-svc-anthropic:dev`, `localhost/sealab-base:dev` and `localhost/sealab-agent:dev`.
+  The root holds the last two under the words `base` and `agent` (see `docs/reference/install.md`, "The words of the images"), and the demo refuses to start when it does not.
 - `jq`, `curl`, `podman`, `systemctl`, `journalctl`, `timeout` and `sha256sum`, and `go` to build the stand-in for the provider.
 - `HOME` must be a path of letters, digits and `. _ / @ + -`, because a unit names the secrets below it.
 - `XDG_RUNTIME_DIR` must be `/run/user/UID`, where the installed units keep their sockets, and the command `ip` must exist unless `STANDIN_ADDR` is set.
@@ -38,7 +38,7 @@ Act 6 checks that the refusal names the missing service.
 Where the demo shows a message to the person who watches, it prints the message, and the check reads the exit status and the `code`.
 The demo also reads `host_service` from the Linker's `call` record to identify the host service that served the call.
 
-Every call of the demo that reaches the provider goes through the proxy: a task of the tag `claude`, with the agent's task as its one argument.
+Every call of the demo that reaches the provider goes through the proxy: a task of the image `agent`, which runs `claude` with the agent's task.
 A call by hand, with `sealab service call` or `curl`, sends no header `anthropic-version`, and the provider refuses it, so the demo calls by hand only where the Linker answers by itself: a name that the realm does not hold, and a service that is down.
 
 ## What each act shows
@@ -54,7 +54,7 @@ A call by hand, with `sealab service call` or `curl`, sends no header `anthropic
    Each service's directory holds its socket, and `sealab service list` shows both services with the protocol that each states.
    After `systemctl --user stop`, the listing shows `demo.main` as `unavailable`; after `start`, it is back, and the Linker did not restart.
 3. **A realm named `demo`, which holds `anthropic`.**
-   `sealab realm new demo --bind anthropic=demo.team --memory 512M --processes 256 --image base --image claude`.
+   `sealab realm new demo --bind anthropic=demo.team --memory 512M --processes 256 --image base --image agent`.
    The realm is a slice, and the kernel holds its limits: `memory.max`, `memory.swap.max` 0 and `pids.max`.
 4. **Tasks: cheap, with a label, several at once.**
    Two tasks with labels run at once, each with a socket of its own, and the cgroup of each is inside the realm's slice.
@@ -81,7 +81,7 @@ A call by hand, with `sealab service call` or `curl`, sends no header `anthropic
    `demo` holds neither `demo.main` nor `sealab.realm`, so a realm below it cannot bind either.
    The operator binds `sealab.realm` into `demo`, and a task of `demo` makes the realm `nest` and ends; `demo/nest` stays.
 8. **An agent works as a task.**
-   The tag `claude` runs as a task of `demo`, with the stand-in as its model, and runs a helper of its own with `sealab task run`.
+   `claude` runs in a task of `demo` of the image `agent`, with the stand-in as its model, and runs a helper of its own with `sealab task run`.
    While the helper runs, the operator looks into the agent's container: `ANTHROPIC_API_KEY` is the placeholder in each process that has it, and no key is in the environment or the arguments of any process, or in `podman inspect`.
    A second task of `demo` sees neither the agent nor its helper, and only the tasks of `demo/helper`.
    The agent ends with status 0, and its helper stays below it, ended; every model call carried the key of `demo.team`.

@@ -323,3 +323,24 @@ func entryError(t *testing.T, r rootAnswer, name string) string {
 	t.Fatalf("no entry of %s", name)
 	return ""
 }
+
+// An image is a word of a realm, and no word of the system is the name of a
+// harness: the image of the agents has one word, and the arguments of a task
+// name the program that it runs.
+func TestNoPublishedInputGivesAHarnessAsTheWordOfAnImage(t *testing.T) {
+	run := service.SchemaFor[runInput]()
+	for name, words := range map[string]string{
+		"New":            service.SchemaFor[newInput]().Properties["images"].Description,
+		"Bind":           service.SchemaFor[bindInput]().Properties["images"].Description,
+		"Run and Spawn":  run.Properties["image"].Description,
+		"New of daemons": service.SchemaFor[daemonNewInput]().Properties["image"].Description,
+	} {
+		if words == "" || regexp.MustCompile(`\b(claude|codex|agy)\b`).MatchString(words) {
+			t.Errorf("the description of the images of %s: %q", name, words)
+		}
+	}
+	want := "What the image runs: a program and its arguments, such as claude and its task in the image of the agents. When absent, the image's own command runs."
+	if got := run.Properties["args"].Description; got != want {
+		t.Errorf("the description of the arguments of Run and Spawn: %q, want %q", got, want)
+	}
+}

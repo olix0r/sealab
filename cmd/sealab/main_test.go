@@ -181,7 +181,7 @@ func TestTheImagesHoldTheHelperAndTheProxyBesideSealab(t *testing.T) {
 	if err != nil {
 		t.Skip("podman is missing")
 	}
-	for _, image := range []string{"localhost/sealab-base:dev", "localhost/sealab-claude:dev", "localhost/sealab-codex:dev", "localhost/sealab-work:dev", "localhost/sealab-work-claude:dev"} {
+	for _, image := range []string{"localhost/sealab-base:dev", "localhost/sealab-agent:dev", "localhost/sealab-work:dev", "localhost/sealab-work-agent:dev"} {
 		t.Run(image, func(t *testing.T) {
 			if exec.Command(podman, "image", "exists", image).Run() != nil {
 				t.Skipf("the image %s is missing", image)
@@ -204,7 +204,7 @@ func TestTheImagesHoldPythonWithItsHTTPClientAndUnittest(t *testing.T) {
 	if err != nil {
 		t.Skip("podman is missing")
 	}
-	for _, image := range []string{"localhost/sealab-base:dev", "localhost/sealab-claude:dev", "localhost/sealab-codex:dev", "localhost/sealab-work:dev", "localhost/sealab-work-claude:dev"} {
+	for _, image := range []string{"localhost/sealab-base:dev", "localhost/sealab-agent:dev", "localhost/sealab-work:dev", "localhost/sealab-work-agent:dev"} {
 		t.Run(image, func(t *testing.T) {
 			if exec.Command(podman, "image", "exists", image).Run() != nil {
 				t.Skipf("the image %s is missing", image)

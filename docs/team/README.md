@@ -27,11 +27,11 @@ A line "Its start is BRANCH." makes the worker repair the work of that branch.
 A driver runs in a realm that holds:
 
 - the services `git`, `anthropic`, `sealab.realm` and `sealab.task`;
-- the images `claude`, `work` and `base`, where `claude` leads to `localhost/sealab-work-claude:dev`, the agent image on the base for the work, with jj, git and Go (`docs/reference/install.md`, "The images");
+- the images `agent`, `work` and `base`, where `agent` leads to `localhost/sealab-work-agent:dev`, the agent image on the base for the work, with jj, git and Go (`docs/reference/install.md`, "The images");
 - the volumes `src`, for the repository, the workspaces and the Go cache, and `trace`, which is the realm's own directory of the records, and the variable `GOCACHE=/vol/src/gocache`;
 - the volume `gomod`, read-only, which holds the Go modules that the operator filled, and the four variables that lead `go` to it (`docs/reference/agents.md`, "Go modules for a realm").
 
-`localhost/sealab-claude:dev` holds neither jj nor git, and a team cannot work with it: `sealab realm show` of the realm above says where its word `claude` leads.
+`localhost/sealab-agent:dev` holds neither jj nor git, and a team cannot work with it: `sealab realm show` of the realm above says where its word `agent` leads.
 
 One realm serves one team at a time, because the driver names the two realms below it `work` and `review`.
 It serves one team after another: see "The next team".
@@ -42,7 +42,7 @@ From the host, below the realm `sealab`, with a volume that the realm `sealab` o
     sealab volume new --realm sealab src.TRACK
     sealab task run --realm sealab base -- mkdir -p /vol/trace/TRACK
     sealab realm new sealab/TRACK --bind git --bind anthropic --bind sealab.realm --bind sealab.task \
-      --image claude --image work --image base \
+      --image agent --image work --image base \
       --volume src.TRACK:src --volume trace/TRACK:trace --volume gomod:gomod:ro --env GOCACHE=/vol/src/gocache \
       --env GOPROXY=file:///vol/gomod --env GOSUMDB=sum.golang.org --env GOMODCACHE=/tmp/gomod --env GOPATH=/tmp/go \
       --workdir /vol/src --memory 8G --processes 1024 --cpus 8
@@ -56,7 +56,7 @@ An agent in a realm that holds those services, images and volumes makes the driv
 
     mkdir -p /vol/trace/track
     sealab realm new track --bind git --bind anthropic --bind sealab.realm --bind sealab.task \
-      --image claude --image work --image base \
+      --image agent --image work --image base \
       --volume src:src --volume trace/track:trace --volume gomod:gomod:ro --env GOCACHE=/vol/src/gocache \
       --env GOPROXY=file:///vol/gomod --env GOSUMDB=sum.golang.org --env GOMODCACHE=/tmp/gomod --env GOPATH=/tmp/go \
       --workdir /vol/src
@@ -85,7 +85,7 @@ The task's text is `start.md` and then the change:
 
     sealab task run --detach --label driver --realm sealab/TRACK \
       --workdir /vol/src/sealab --env CLAUDE_CONFIG_DIR=/vol/trace/NAME-driver \
-      claude -- "$(cat docs/team/start.md change.md)"
+      agent -- claude "$(cat docs/team/start.md change.md)"
 
 The task names the rules and `AGENTS.md` does not, because a sentence in the task serves every harness, and a harness reads its own instruction file.
 The label needs no name of the track: the realm has it.

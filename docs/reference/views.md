@@ -20,7 +20,7 @@ A text with a mark finds a name as the tree writes it, as `svc/`, `&bot` or `jev
 The state is at most 6 cells: `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), red after a run that failed, or `never` with no next time; a daemon whose task runs shows `run`.
 NET is the word of the network of a task or a daemon, as `inet`, in at most 12 cells, and `-` says that there is none.
 DEV has the words of the devices of a task or a daemon, as `gpu`, in the same way.
-IMAGE is the word of the image of a task or a daemon, as its realm calls it, such as `claude`, in at most 16 cells.
+IMAGE is the word of the image of a task or a daemon, as its realm calls it, such as `agent`, in at most 16 cells.
 On the line of a realm IMAGE is blank, NET is `⇄` when the realm holds a network, and DEV is `▣` when it holds a device; the key `i` names them.
 The three are blank for `/`, which is the root and sums the tree, and on the line of the task that the view runs in, whose network, devices and image the view does not know.
 A daemon whose task runs has one line: the line shows the processor, the time, the memory, the calls, the tokens and the model of that task, and the tasks that the task ran stand below it, one step in.

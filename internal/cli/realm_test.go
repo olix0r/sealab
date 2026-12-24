@@ -97,18 +97,18 @@ func TestRealmVerbsOnTheHost(t *testing.T) {
 // name.
 func TestARealmGivesItsImagesToTheTasksThatRunByTheirWords(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "bind", "--image", "claude=localhost/sealab-claude:dev")
-	out := h.must(t, "realm", "new", "dev", "--image", "claude")
-	wantLines(t, "realm new", out, `IMAGE +SOURCE`, `claude +localhost/sealab-claude:dev`)
+	h.must(t, "realm", "bind", "--image", "agent=localhost/sealab-agent:dev")
+	out := h.must(t, "realm", "new", "dev", "--image", "agent")
+	wantLines(t, "realm new", out, `IMAGE +SOURCE`, `agent +localhost/sealab-agent:dev`)
 	h.must(t, "realm", "bind", "--image", "base=localhost/sealab-base:dev")
 	out = h.must(t, "realm", "bind", "dev", "--image", "base")
-	wantLines(t, "realm bind", out, `base +localhost/sealab-base:dev`, `claude +localhost/sealab-claude:dev`)
+	wantLines(t, "realm bind", out, `base +localhost/sealab-base:dev`, `agent +localhost/sealab-agent:dev`)
 	out = h.must(t, "realm", "show", "dev")
 	wantLines(t, "realm show", out, `IMAGE +SOURCE`, `base +localhost/sealab-base:dev`)
 	var shown struct {
 		Images []struct{ Image, Source, Given string }
 	}
-	if err := json.Unmarshal([]byte(h.must(t, "realm", "show", "dev", "--json")), &shown); err != nil || len(shown.Images) != 2 || shown.Images[0].Image != "base" || shown.Images[1].Source != "localhost/sealab-claude:dev" || shown.Images[1].Given != "claude" {
+	if err := json.Unmarshal([]byte(h.must(t, "realm", "show", "dev", "--json")), &shown); err != nil || len(shown.Images) != 2 || shown.Images[0].Source != "localhost/sealab-agent:dev" || shown.Images[0].Given != "agent" || shown.Images[1].Image != "base" {
 		t.Errorf("realm show --json: %+v, %v", shown, err)
 	}
 	if out := h.must(t, "realm", "new", "bare"); strings.Contains(out, "IMAGE") {
@@ -119,22 +119,22 @@ func TestARealmGivesItsImagesToTheTasksThatRunByTheirWords(t *testing.T) {
 // --image WORD is short for --image WORD=WORD, and each --image adds a word.
 func TestARealmTakesImagesByWordAndByRepeatedFlags(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "bind", "--image", "claude=localhost/sealab-claude:dev")
-	h.must(t, "realm", "new", "dev", "--image", "claude")
-	out := h.must(t, "realm", "new", "dev/sub", "--image", "claude", "--image", "agent=claude")
-	wantLines(t, "realm new dev/sub", out, `agent +localhost/sealab-claude:dev`, `claude +localhost/sealab-claude:dev`)
+	h.must(t, "realm", "bind", "--image", "agent=localhost/sealab-agent:dev")
+	h.must(t, "realm", "new", "dev", "--image", "agent")
+	out := h.must(t, "realm", "new", "dev/sub", "--image", "agent", "--image", "tools=agent")
+	wantLines(t, "realm new dev/sub", out, `agent +localhost/sealab-agent:dev`, `tools +localhost/sealab-agent:dev`)
 }
 
 // Inside a task, unnamed realm show --json gives the realm's images.
 func TestRealmShowWithJSONInATaskGivesTheImages(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "bind", "--image", "claude=localhost/sealab-claude:dev")
-	h.must(t, "realm", "new", "dev", "--bind", "sealab.task", "--image", "claude", "--image", "runs")
+	h.must(t, "realm", "bind", "--image", "agent=localhost/sealab-agent:dev")
+	h.must(t, "realm", "new", "dev", "--bind", "sealab.task", "--image", "agent", "--image", "runs")
 	code, out, errb := h.in(h.task(t, "dev"), "realm", "show", "--json")
 	var shown struct {
 		Images []struct{ Image, Source string }
 	}
-	if code != 0 || json.Unmarshal([]byte(out), &shown) != nil || len(shown.Images) != 2 || shown.Images[0].Image != "claude" || shown.Images[0].Source != "localhost/sealab-claude:dev" {
+	if code != 0 || json.Unmarshal([]byte(out), &shown) != nil || len(shown.Images) != 2 || shown.Images[0].Image != "agent" || shown.Images[0].Source != "localhost/sealab-agent:dev" {
 		t.Fatalf("realm show --json in a task: exit %d, stdout %q, stderr %q", code, out, errb)
 	}
 }
@@ -326,7 +326,7 @@ var realmRefusals = []refusal{
 		"  sealab realm new [options] NAME\n"},
 	{[]string{"realm", "new", "x", "anthropic=team.anthropic"}, `invalid_argument: "anthropic=team.anthropic" is no argument of "sealab realm new"; use --bind NAME=SOURCE for a service or --image WORD=SOURCE for an image`,
 		"  sealab realm new [options] NAME\n"},
-	{[]string{"realm", "new", "x", "claude=localhost/sealab-claude:dev"}, `invalid_argument: "claude=localhost/sealab-claude:dev" is no argument of "sealab realm new"; use --bind NAME=SOURCE for a service or --image WORD=SOURCE for an image`,
+	{[]string{"realm", "new", "x", "agent=localhost/sealab-agent:dev"}, `invalid_argument: "agent=localhost/sealab-agent:dev" is no argument of "sealab realm new"; use --bind NAME=SOURCE for a service or --image WORD=SOURCE for an image`,
 		"  sealab realm new [options] NAME\n"},
 	{[]string{"realm", "new", "x", "--memory", "lots"}, `invalid_argument: --memory "lots" is not a size such as 512M or 2G`,
 		"  sealab realm new [options] NAME\n"},

@@ -150,7 +150,7 @@ func TestTheHelpsAndTheGuideSayWhatTheRootHolds(t *testing.T) {
 	_, realm, _ := run("skill", "realm")
 	for _, c := range []struct{ name, text, want string }{
 		{"realm new", realmNewHelp, `is a word of the realm above. For a top-level realm it is a word of the root, which "sealab realm bind" with no NAME gives on the host.`},
-		{"realm new", realmNewHelp, "sealab realm new team --image claude --image tools=base"},
+		{"realm new", realmNewHelp, "sealab realm new team --image agent --image tools=base"},
 		{"realm bind", realmBindHelp, "So is one that leads a word to the same thing of the host."},
 		{"realm bind", realmBindHelp, "sealab realm bind --image base=localhost/sealab-base:dev"},
 		{"realm bind", realmBindHelp, "For the root, SOURCE is the full name of an image"},

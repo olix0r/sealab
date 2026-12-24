@@ -368,8 +368,8 @@ func TestRealmHelpSaysWhatShowWithoutNamePrints(t *testing.T) {
 	}
 	h := newTestHost(t)
 	h.runner.volumes = []string{"team.src"}
-	h.must(t, "realm", "bind", "--image", "claude=localhost/sealab-claude:dev")
-	h.must(t, "realm", "new", "dev", "--volume", "team.src:src", "--workdir", "/vol/src", "--env", "K=V", "--attr", factsAttr, "--bind", "sealab.task", "--image", "claude", "--image", "runs")
+	h.must(t, "realm", "bind", "--image", "agent=localhost/sealab-agent:dev")
+	h.must(t, "realm", "new", "dev", "--volume", "team.src:src", "--workdir", "/vol/src", "--env", "K=V", "--attr", factsAttr, "--bind", "sealab.task", "--image", "agent", "--image", "runs")
 	h.must(t, "volume", "new", "notes", "--realm", "dev")
 	code, show, errb := h.in(h.task(t, "dev"), "realm", "show")
 	if code != 0 {
@@ -403,7 +403,7 @@ func TestTheTaskHelpSaysEachStreamAndTheCut(t *testing.T) {
 		{taskRunHelp, "its output and log come to standard output and standard error as the task writes them"},
 		{taskRunHelp, "When the task did not exit 0, its end line comes last on standard error."},
 		{taskRunHelp, "--json goes with --detach alone."},
-		{taskRunHelp, "runs: a command, an agent's task, or HARNESS and TASK for the image agent."},
+		{taskRunHelp, "ARG... is what the image runs: in sealab's images, a program and its arguments, such as a harness and its task."},
 		{taskRunHelp, "sealab task run agent -- agy 'Fix the test'"},
 		{taskShowHelp, "and byte counts for standard output. It prints the image"},
 		{taskOutputHelp, "prints the task's standard output to standard output, and the end of its standard error, the last lines from the host's journal, to standard error"},
@@ -676,7 +676,7 @@ func TestTheHelpSaysThatTaskRunTakesAWordAndWhatListAndShowPrint(t *testing.T) {
 	if !strings.Contains(run, `IMAGE, a word of the target realm's images, in a container`) || strings.Contains(run, "full name") {
 		t.Errorf("task run --help does not take a word alone:\n%s", taskRunHelp)
 	}
-	for _, example := range []string{"sealab task run --detach --label helper claude -- 'Fix the test'", "sealab task run base -- sh -c 'echo hello'", "sealab task run --realm dev base -- tar c -C /vol/src . > src.tar"} {
+	for _, example := range []string{"sealab task run --detach --label helper agent -- claude 'Fix the test'", "sealab task run base -- sh -c 'echo hello'", "sealab task run --realm dev base -- tar c -C /vol/src . > src.tar"} {
 		if !strings.Contains(taskRunHelp, example) {
 			t.Errorf("task run --help lacks the example %q:\n%s", example, taskRunHelp)
 		}

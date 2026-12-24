@@ -86,17 +86,17 @@ func TestTaskRunWaitsForTheEnd(t *testing.T) {
 // full name.
 func TestATaskRunByAWordShowsTheWordAndTheFullName(t *testing.T) {
 	h := newTestHost(t)
-	h.must(t, "realm", "bind", "--image", "claude=localhost/sealab-claude:dev")
-	h.must(t, "realm", "new", "dev", "--image", "claude")
-	byWord := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "dev", "claude"))
-	if got := h.runner.starts[0].Image; got != "localhost/sealab-claude:dev" {
+	h.must(t, "realm", "bind", "--image", "agent=localhost/sealab-agent:dev")
+	h.must(t, "realm", "new", "dev", "--image", "agent")
+	byWord := strings.TrimSpace(h.must(t, "task", "run", "--detach", "--realm", "dev", "agent"))
+	if got := h.runner.starts[0].Image; got != "localhost/sealab-agent:dev" {
 		t.Errorf("the Runner started %q", got)
 	}
 	wantLines(t, "task list", h.must(t, "task", "list"),
-		byWord+` +- +dev +claude +running +- +[0-9hms.-]+ +-`)
-	wantLines(t, "task show", h.must(t, "task", "show", byWord), `image   claude=localhost/sealab-claude:dev`)
+		byWord+` +- +dev +agent +running +- +[0-9hms.-]+ +-`)
+	wantLines(t, "task show", h.must(t, "task", "show", byWord), `image   agent=localhost/sealab-agent:dev`)
 	var shown struct{ Image, Word string }
-	if err := json.Unmarshal([]byte(h.must(t, "task", "show", byWord, "--json")), &shown); err != nil || shown.Word != "claude" || shown.Image != "localhost/sealab-claude:dev" {
+	if err := json.Unmarshal([]byte(h.must(t, "task", "show", byWord, "--json")), &shown); err != nil || shown.Word != "agent" || shown.Image != "localhost/sealab-agent:dev" {
 		t.Errorf("task show --json: %+v, %v", shown, err)
 	}
 }

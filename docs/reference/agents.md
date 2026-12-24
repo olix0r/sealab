@@ -1,29 +1,28 @@
 # The agent
 
-An agent runs in a realm as a task of a tag of the agent image, here `localhost/sealab-claude:dev`, with its task as the one argument (see "The agent image"):
+An agent runs in a realm as a task of the agent image, here `localhost/sealab-agent:dev` under the word `agent`, and the task names the harness, here `claude`, with the agent's task as its one argument (see "The agent image"):
 
 ```
 bin/sealab realm new agents --bind anthropic=main.anthropic --bind sealab.task \
-    --image claude --image base
-bin/sealab task run --realm agents claude -- \
+    --image agent --image base
+bin/sealab task run --realm agents agent -- claude \
   'List what this realm holds, and say what you found.'
 ```
 
-The root holds the words `claude` and `base` (see `docs/reference/install.md`, "The words of the images").
+The root holds the words `agent` and `base` (see `docs/reference/install.md`, "The words of the images").
 
 For Claude Code, standard output holds the final message, which comes from the result event of the harness, and nothing else on success.
 Standard error, the task's log, holds one line for each step, and its last line is the start of the final message.
 A terminal shows both streams, so it shows the answer twice: `2>/dev/null` leaves the answer alone.
 The log keeps the line so that `sealab task list` and the journal show how the agent ended.
 The exit status is the harness's when the harness runs: 0 when the agent answered, 1 when it failed.
-When the harness reports an error in its result event, the filter writes the error to standard output, so a script reads the text and the status together.
+When the harness reports an error in its result event, the front writes the error to standard output, so a script reads the text and the status together.
 A line of the harness that is not JSON goes to standard error.
-When the proxy ends before the harness starts, its own status comes first (see "The proxy"): 1 when the realm lacks the name `anthropic`, 128 and the signal's number after a stop.
-`sealab-claude` gives 2 for a wrong number of arguments, for an empty task, or for a `CLAUDE_CODE_MAX_RETRIES` that is no whole number from 0 to 99 with no leading zero.
-It gives 2 also for a `SEALAB_INBOX_IDLE` that is no whole number from 0 to 3600 with no leading zero (see "Claude Code").
+When the proxy ends before the front starts, its own status comes first (see "The proxy").
+The front ends with 1 before the harness starts when the realm lacks the name `anthropic`, and with 2 for a task or a variable that it refuses (see "The fronts").
 
-An agent of Codex starts the same way, in the tag `localhost/sealab-codex:dev`, in a realm that holds the name `openai` (see "The Codex CLI").
-An agent of the Antigravity CLI starts the same way, in the tag `localhost/sealab-agy:dev`, in a realm that holds the name `antigravity` (see "The Antigravity CLI").
+An agent of Codex starts the same way, with `codex` in the place of `claude`, in a realm that holds the name `openai` (see "The Codex CLI").
+An agent of the Antigravity CLI starts the same way, with `agy`, in a realm that holds the name `antigravity` (see "The Antigravity CLI").
 Codex writes its final message to standard output.
 It writes its transcript to standard error: the prompt, each command with its output, its errors and the final message again.
 The Runner returns the kept prefix of the final message and the last lines of the transcript that fit in the limit.
@@ -36,7 +35,7 @@ In a task with no network, that address answers nothing.
 In a task with a network, a call to that address goes past the realm's service, with the credential that the task's environment holds.
 The inference service puts its own credential in the place of any other, so no credential of the task reaches the provider through it.
 
-A command runs in the base image, with what follows `--` of `task run` as the command, always:
+What follows `--` of `task run` is the program and its arguments, in the base image and in the agent image:
 
 ```
 bin/sealab task run --detach --realm agents base -- sleep 600
@@ -65,18 +64,18 @@ The image holds no credential and no setting of the host.
 Its entry point is `["/usr/local/bin/sealab-proxy", "--"]`, so what follows `--` in `sealab task run IMAGE -- ...` is a command, always.
 
 `images/agent/Containerfile` builds `localhost/sealab-agent:dev` on `ARG BASE=localhost/sealab-base-lower:dev`, with the binary of `ARG SEALAB=localhost/sealab-base:dev` (see "The agent image").
-It holds three harnesses, Claude Code, the Codex CLI and the Antigravity CLI `agy`, the programs that start them, and the harness's skill `sealab` at `/home/sealab/.claude/skills/sealab/SKILL.md`, which `sealab skill setup` writes at the build, as the image's user (see "The guide and the skill").
-Its entry point is `["/usr/local/bin/sealab-agent"]`, so what follows `--` in `sealab task run IMAGE -- ...` is two arguments, the harness and the task, always.
+It holds three harnesses, Claude Code, the Codex CLI and the Antigravity CLI `agy`, their names as links to `sealab`, and the harness's skill `sealab` at `/home/sealab/.claude/skills/sealab/SKILL.md`, which `sealab skill setup` writes at the build, as the image's user (see "The guide and the skill").
+Its entry point is that of the base image, so what follows `--` in `sealab task run IMAGE -- ...` is a command, always.
 
 `images/work/Containerfile` builds `localhost/sealab-work:dev`, the image of a task that works on sealab's code in a realm, on `ARG BASE=localhost/sealab-base-lower:dev`, with the binary of `ARG SEALAB=localhost/sealab-base:dev` and with no harness (see "The image for the work").
 Its stage `lower`, the image without the binary, is `localhost/sealab-work-lower:dev`.
-The image of an agent that works on sealab is `images/agent` built with `--build-arg BASE=localhost/sealab-work-lower:dev`, named `localhost/sealab-work-agent:dev`, with the tags `localhost/sealab-work-claude:dev`, `localhost/sealab-work-codex:dev` and `localhost/sealab-work-agy:dev` (see `docs/reference/install.md`, "Install").
+The image of an agent that works on sealab is `images/agent` built with `--build-arg BASE=localhost/sealab-work-lower:dev`, named `localhost/sealab-work-agent:dev` (see `docs/reference/install.md`, "Install").
 
 A try on a host, with a realm that holds `anthropic`:
 
 ```
-bin/sealab realm new try --bind anthropic=main.anthropic --image claude
-bin/sealab task run --realm try claude -- 'List what this realm holds.'
+bin/sealab realm new try --bind anthropic=main.anthropic --image agent
+bin/sealab task run --realm try agent -- claude 'List what this realm holds.'
 ```
 
 ## The module `sealab` for Python
@@ -214,31 +213,18 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
 `images/agent/Containerfile` builds one image for three harnesses: Claude Code, the Codex CLI and the Antigravity CLI `agy`.
 The image is `localhost/sealab-agent:dev` on the base image, and `localhost/sealab-work-agent:dev` on the base for the work (see "The image for the work").
 Each harness is in a stage that fetches it and in a `COPY` of its own, so a new release of one harness makes one layer anew.
-The programs of the directory come after the harnesses: `sealab-agent`, `sealab-claude`, `sealab-claude-inbox`, `sealab-codex`, `sealab-agy` and `sealab-agy-login`.
+The program of the directory, `sealab-agy-login`, and the links come after the harnesses.
 The binary `sealab` comes above them, and the skill above that, as the base image's Containerfile says.
 The `ENV` lines of the image hold the settings of the three harnesses, and each harness's section lists its own.
 
-The entry point is `sealab-agent`.
-It takes exactly two arguments, the harness and the task: `sealab task run agent -- agy 'TASK'`.
-For any other count it prints `usage: sealab-agent HARNESS TASK` and ends with 2.
-For a harness that is none of `claude`, `codex` and `agy`, it prints one line and ends with 2.
-Otherwise it replaces itself with `sealab-proxy --require KIND -- sealab-HARNESS TASK`, and for `claude` alone it gives the proxy `--inbox` before the `--` (see "The inbox"):
+The entry point is `["/usr/local/bin/sealab-proxy", "--"]`, as in the base image, so a task names the program that it runs.
+`sealab task run agent -- claude 'TASK'` starts an agent, with `codex` or `agy` in the place of `claude`, and `sealab task run agent -- sh -c 'CMD'` runs a command.
+The image has no tag for a harness.
+A task whose first argument is no program ends with 127 and one line of the proxy, which says that the first argument of a task names the program that it runs.
 
-| Harness | Program | Kind of the proxy | Service of the realm |
-|---|---|---|---|
-| `claude` | `sealab-claude` | `anthropic` | `anthropic` |
-| `codex` | `sealab-codex` | `openai` | `openai` |
-| `agy` | `sealab-agy` | `antigravity` | `antigravity` |
-
-So a realm needs the service of the harness that runs, and no other.
-The table is one `case` in `sealab-agent`: it has no option and no default harness.
-
-The last three targets of the Containerfile are tags: `claude`, `codex` and `agy`.
-Each stands on the image and sets the entry point alone, `["/usr/local/bin/sealab-agent", "HARNESS"]`, and adds no file.
-They make `localhost/sealab-claude:dev`, `localhost/sealab-codex:dev` and `localhost/sealab-agy:dev`, and on the base for the work `localhost/sealab-work-claude:dev`, `localhost/sealab-work-codex:dev` and `localhost/sealab-work-agy:dev`.
-A task of a tag takes one argument, the task: `sealab task run claude -- 'TASK'`.
-A wrong count ends with 2 and the usage line of `sealab-agent`.
-The last stage of the file is the image again, so a build with no `--target` makes `agent`.
+`claude`, `codex`, `agy` and `sealab-claude-inbox` in `/usr/local/bin` are links to `sealab` (see "The fronts").
+The program of each vendor is `/usr/local/libexec/sealab/NAME`, and none is on the path.
+A program of the image that starts a vendor's program with arguments of its own names it by that path, because under the name on the path an argument that does not start with `-` is a task.
 
 `docs/reference/install.md`, "Install", gives the build commands.
 The sha256 of the Codex package is a build argument with no default.
@@ -248,35 +234,63 @@ The image holds no certificate authority, because a task has no network by defau
 A container that speaks to a server by TLS itself, as the login does, mounts the host's bundle read-only.
 A task with a network gets no such mount, so a program of it that checks a certificate needs a bundle in a volume, or an image that holds one.
 
-`TestTheLauncherRunsTheProxyWithTheKindOfTheHarness`, `TestTheLauncherRefusesAHarnessThatItDoesNotKnow` and `TestTheLauncherTakesExactlyTwoArguments` run `sealab-agent` with a stand-in `sealab-proxy`.
-`TestTheTagsStandOnTheImageAndChangeTheEntryPointAlone`, `TestEachHarnessIsInAStageAndALayerOfItsOwn`, `TestTheImagePinsTheReleaseOfAgyAndGivesCodexNoSum` and `TestTheImageSetsTheHarnessesByNameAndValue` read the Containerfile.
+`TestTheImageStartsTheProxyAloneAndHasNoTag`, `TestEachHarnessIsInAStageAndALayerOfItsOwn`, `TestTheImagePinsTheReleaseOfAgyAndGivesCodexNoSum` and `TestTheImageSetsTheHarnessesByNameAndValue` read the Containerfile.
 `TestTheBinaryIsAboveThePackagesAndToolsOfEachTaskImage` holds the binary's place.
-A host built the image and its three tags for amd64, and the four have the same layers.
-Claude Code ran a task in a realm with a real model, by the tag `claude` and by `agent -- claude`.
-On a host, a task of each harness ran a whole turn with two tool calls against its provider in this image, and ended with status 0.
-`agy` ran offline, and then as a task against the real provider (see "The Antigravity CLI").
+`TestTheBuiltImageRunsACommandAndEachAgent` runs a command and each harness in the built image, with a stand-in realm, and skips when the image is not there.
+A host ran a task of each harness, with two tool calls against its provider, in an earlier form of this image, and each ended with status 0.
 Nobody has built the image for arm64.
 
 ## The fronts
 
 The binary `sealab` has the names `claude`, `codex` and `agy`, under which it is the front of that harness, and the name `sealab-claude-inbox`, under which it is the command of a hook.
-No image links the four names yet: the images start the harnesses by the scripts.
-A front starts the vendor's program `/usr/local/libexec/sealab/NAME`, and ends with 126 when that program cannot start.
-`NAME TASK`, where TASK does not start with `-`, and `NAME -- TASK` give it a task.
-With any other arguments the front replaces itself with the vendor's program, and adds nothing.
+The image of the agents links the four names, and holds the program of each vendor at `/usr/local/libexec/sealab/NAME` (see "The agent image").
+So a task starts an agent with `claude`, `codex` or `agy` as its program.
 
-With a task, a front does what the script of its harness does, as the harness's section says.
-Its own errors and the lines about its inbox start with its name, and the lines of the log for the steps of the harness do not.
-It reads the events of the harness itself, with no FIFO and no `jq`.
-Before it starts the harness, it connects to the local address of the harness's kind, and ends with 1 when nothing answers.
-The command of a hook calls `Take` itself, with no `curl` and no `jq`.
+`NAME TASK`, where TASK does not start with `-`, and `NAME -- TASK` give a front a task.
+With any other arguments the front replaces itself with the vendor's program, with the arguments, the environment and the standard streams as they are, and adds nothing: `claude --version` is the vendor's.
+A front ends with 126 when the vendor's program cannot start.
 
-The front of `claude` serves the inbox of its task when no proxy does, as the proxy does with `--inbox` (see "The inbox").
-A proxy does when the local address `/tmp/sealab-proxy/inbox.sock` is a socket already.
-The front ends its inbox after the harness, and gives the harness the two hooks when the task has an inbox either way.
-The fronts of `codex` and `agy` serve no inbox.
+With a task, a front does this, in order:
 
-The tests of `internal/front` run each front with a stand-in harness, and hold the command of a hook to the output of the script.
+1. It refuses a task or a variable that it does not take, with one line and the status 2, and the harness does not start.
+   An empty task is one, and each harness's section names the others.
+2. It connects to the local address of the harness's kind (see "The proxy").
+   When nothing answers, it ends with 1, and the line names the service that the realm lacks.
+   So a realm needs the service of the harness that runs, and no other:
+
+   | Name | Kind of the proxy | Service of the realm |
+   |---|---|---|
+   | `claude` | `anthropic` | `anthropic` |
+   | `codex` | `openai` | `openai` |
+   | `agy` | `antigravity` | `antigravity` |
+
+3. The front of `claude` serves the inbox of the task (see "The inbox").
+   The fronts of `codex` and `agy` serve no inbox: a queue that nobody reads takes a message and loses it.
+4. It starts the harness headless, with the flags and the system prompt of sealab, and with `/dev/null` as standard input.
+
+The front of `claude` and that of `agy` stay the parent of the harness.
+The proxy is PID 1 and returns when its child ends, and the container then ends with every process in it, so a filter beside the harness could end before the final message.
+The front reads the events of the harness itself, until every process that holds the harness's standard output has closed it.
+It writes one line for each step to standard error, and the final message alone to standard output.
+It passes TERM, INT, HUP and QUIT to the harness, and ends with the status of the harness, or 128 and the number of the signal that ended it.
+The front of `codex` replaces itself with the harness, whose own streams are the log and the final message, and whose status is that of the task.
+
+The front's own errors and the lines about its inbox start with its name, and the lines of the log for the steps of the harness do not.
+A front that fails before the harness for any other reason ends with 1.
+
+The lines of the log have a bound: each run of white space or control characters becomes one space, and the text is cut to its first 200 characters.
+The lines hold the agent's commands.
+A caller follows them with `sealab task output --follow ID`.
+An operator reads them with `journalctl --user -t ID`, with the task's id.
+The journal keeps them after the task and its realm are gone.
+
+The system prompt says that the agent is in a sealab realm, in a container with no network by default, that `sealab skill` prints the guide to work there, and that no person reads its questions.
+It has at most 50 words, and names no other command: the guide holds each other fact, from the binary that runs (see "The guide and the skill").
+
+The tests of `internal/front` run each front with a stand-in harness.
+`TestOtherArgumentsReplaceTheFrontWithTheProgramOfTheVendor`, `TestATaskAfterTwoDashesIsAnyString` and `TestAnEmptyTaskIsRefused` hold the forms.
+`TestWithNoAddressOfItsKindTheFrontStartsNoHarness`, `TestEachSignalForAFrontReachesItsHarness` and `TestTheFrontExitsWithTheStatusOfTheHarness` hold the address, the signals and the status.
+`TestTheImageLinksEachFrontAndHoldsEachProgramBelowLibexec` holds the names and the places of the vendors' programs.
 
 ### The inbox
 
@@ -318,15 +332,9 @@ When messages wait then, it says in one line on standard error how many were not
 The front takes the signals TERM, INT, HUP and QUIT before it makes the sockets, and stops after it removed them, so a signal at any time leaves no socket.
 `TestASignalAtAnyTimeRemovesTheSocketsOfTheInboxOfTheClaudeFront` holds this, and the tests of `internal/inbox` hold the queue and its two addresses.
 
-## Claude Code
+### Claude Code
 
-The program `sealab-claude` takes exactly one argument, and prints one line of usage for any other count.
-It cannot replace itself with the harness.
-The proxy is PID 1 and returns when its child ends, and the container then ends with every process in it.
-A filter that the program left behind would end with the program, and the end of the filter could cut the final message.
-So the program stays the proxy's child.
-It makes a directory with `mktemp -d` and a FIFO in it with `mkfifo`, and exits with status 1 if either fails.
-It starts `claude -p` in the background, with standard input from `/dev/null`, standard output to the FIFO, the system prompt below, and these flags:
+The front of `claude` starts `claude -p`, with these flags:
 
 - The model: `--model`, the value of `ANTHROPIC_MODEL`, or `claude-sonnet-5-6` when that is not set or is empty.
 - The permissions off, with `--dangerously-skip-permissions`, because the bound is the realm.
@@ -335,19 +343,12 @@ It starts `claude -p` in the background, with standard input from `/dev/null`, s
   No MCP server: `--strict-mcp-config`.
   One JSON event for each step: `--output-format stream-json --verbose`.
   No transcript on the disk: `--no-session-persistence`, unless `CLAUDE_CONFIG_DIR` is set and not empty (see below).
-- One addition to the system prompt, `--append-system-prompt`, of at most 50 words.
-  It says that the agent is in a sealab realm, in a container with no network by default, that `sealab skill` prints the guide to work there, and that no person reads its questions.
-  It names no other command: the guide holds each other fact, from the binary that runs (see "The guide and the skill").
+- One addition to the system prompt, `--append-system-prompt`: the prompt of "The fronts".
   With an inbox, the addition holds at most 40 words more (see below).
 - With an inbox, `--settings` with the two hooks (see below).
 - The task last, after `--`.
 
-The program sets a trap for TERM, INT, HUP and QUIT, which sends the same signal to the harness.
-It starts `jq` in the background, with the FIFO as its input, and waits for the harness, then for `jq`.
-A trapped signal interrupts `wait` with a status above 128 while the harness still runs, so the program tests the harness with `kill -0` and waits again.
-It removes the directory and exits with the harness's status.
-
-The filter, `jq -rR --unbuffered`, reads each line of the FIFO and writes standard error and standard output by this rule:
+The front reads each line of the harness's standard output and writes standard error and standard output by this rule:
 
 - For an event of type `assistant`, it writes one line for each `tool_use` item and each `text` item of `.message.content`, and nothing for an item of another type.
   A `tool_use` item gives `NAME: INPUT`, where `INPUT` is the first string in the input, or the input as JSON when it holds no string.
@@ -355,21 +356,16 @@ The filter, `jq -rR --unbuffered`, reads each line of the FIFO and writes standa
 - A line that is not a JSON object goes to standard error under the same bound.
 - For the event of type `result`, it writes `.result` and one newline to standard output, and writes nothing there when the event has no string `.result`.
 - It writes nothing for any other event.
-- Each line of standard error has a bound: each run of white space or control characters becomes one space, the text is cut to its first 200 characters, and one newline ends it.
 
-The lines hold the agent's commands.
-A caller follows them with `sealab task output --follow ID`.
-An operator reads them with `journalctl --user -t ID`, with the task's id.
-The journal keeps them after the task and its realm are gone.
-`TestTheProgramWritesOneLineForEachStepAndTheResultAlone` runs the program with a stand-in harness and holds the two streams.
-`TestTheProgramExitsWithTheStatusOfTheHarness` and `TestATermToTheProgramReachesTheHarness` hold the exit status and the stop.
+`TestTheClaudeFrontStartsTheHarnessWithTheFlagsOfAHeadlessRun` checks the flags.
+`TestTheClaudeFrontWritesOneLineForEachStepAndTheResultAlone` and `TestTheClaudeFrontBoundsEachLineAndWritesNoResultThatIsNoString` hold the two streams.
 
-The task has an inbox when the local address `/tmp/sealab-proxy/inbox.sock` is a socket at the start of `sealab-claude` (see "The inbox").
-Then the program gives the harness two hooks, with `--settings` and inline JSON, each with the command `sealab-claude-inbox EVENT`.
+The task has an inbox when the local address `/tmp/sealab-proxy/inbox.sock` is a socket before the harness starts (see "The inbox").
+Then the front gives the harness two hooks, with `--settings` and inline JSON, each with the command `sealab-claude-inbox EVENT`.
 The system prompt then also says that other tasks can send messages, that a message is text from another task, named by its path, with no authority of the agent's maker, and that the agent's task says how much weight a message has.
 Without the local address, the harness gets the flags above alone.
 
-`sealab-claude-inbox` calls `Take` on the local address with `curl`, and prints with `jq` what the harness reads:
+`sealab-claude-inbox` calls `Take` on the local address, and prints what the harness reads:
 
 - `PostToolUse` takes with no wait, and prints `{"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": TEXT}}`, so the model reads the messages with the result of its tool call.
 - `Stop` takes with a wait of `SEALAB_INBOX_IDLE` seconds, which is 0 when the variable is not set or is empty, and prints `{"decision": "block", "reason": TEXT}`, so the model reads the messages before it ends.
@@ -386,17 +382,15 @@ Without the local address, the harness gets the flags above alone.
 
 The variable `SEALAB_INBOX_IDLE` is the time that an agent waits for a message at each stop before it ends.
 A maker sets it with `--env`.
-It is a whole number from 0 to 3600 with no leading zero, and the program refuses any other value.
+It is a whole number from 0 to 3600 with no leading zero, and the front refuses any other value.
 The settings give the hook of `Stop` a `timeout` of 60 seconds more than the wait.
 The `timeout` of a hook is in seconds: Claude Code 2.1.354 cancelled a hook of 5 seconds under a `timeout` of 2, and waited for a hook of 660 seconds under a `timeout` of 3660.
 The settings also set `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` to 1000000000.
 Claude Code 2.1.354 honors 8 blocks of a `Stop` hook in a row, with tool calls between them or without, and then ends the turn and drops the reason.
 So an agent with an inbox ends when a `Stop` takes no message, and senders that go on can hold it.
-A test gives both programs a local address of its own with `SEALAB_INBOX_SOCKET`.
-`TestTheClaudeProgramGivesTheHooksOfTheInbox`, `TestTheClaudeProgramGivesNoHookForAFileThatIsNoSocket` and `TestTheClaudeProgramRefusesAnIdleTimeThatIsNoWholeNumber` check the flags and the variable.
-`TestAHookPrintsTheMessagesAsItsEventTakesThem`, `TestAHookWithNoMessagePrintsNothing`, `TestAHookWhoseTakeFailsSaysOneLineAndExitsWithZero`, `TestAHookOfASubagentTakesNothing`, `TestNoLineOfATextReadsAsTheHeadOfAMessage`, `TestAHookPrintsTextsOfManyLinesInsideItsTimeout` and `TestATextThatTheHarnessCutsGoesToAFile` run `sealab-claude-inbox` with a socket of the test.
-`TestTheDefaultLocalAddressIsThatOfTheProxy` holds the default address of both programs to that of the proxy, and `TestTheTakeOfAHookHasALimitLongerThanItsWait` holds the time limit of `curl`.
-`TestTheNixImageHoldsEachProgramOfClaudeCode` holds that the image `claude` of Nix has these programs and `sealab-agent`.
+`TestWithTheLocalAddressThereTheClaudeFrontServesNoInbox`, `TestWithNeitherTheClaudeFrontHasNoInboxAndSaysNothing` and `TestTheClaudeFrontRefusesAnIdleTimeThatIsNoWholeNumber` check the flags and the variable.
+`TestAHookCommandPrintsTheMessagesAsItsEventTakesThem`, `TestAHookCommandWithNoMessagePrintsNothing`, `TestAHookCommandWhoseTakeFailsSaysOneLineAndExitsWithZero`, `TestAHookCommandOfASubagentTakesNothing`, `TestNoLineOfATextReadsAsTheHeadOfAMessageOfAHookCommand`, `TestAHookCommandPrintsTextsOfManyLinesInsideItsTimeout`, `TestATextThatTheHarnessCutsGoesFromAHookCommandToAFile` and `TestAHookCommandEscapesItsAnswerAsJqDoes` hold the command of the hooks.
+`TestTheTakeOfAHookCommandHasALimitThirtySecondsAboveItsWait` holds its time limit and the default local address.
 
 The `ENV` lines of the image give the harness its variables:
 
@@ -411,18 +405,17 @@ The `ENV` lines of the image give the harness its variables:
   A `not_found` of the Linker is not retried, and that task ended in less than a second.
 
 A maker changes `ANTHROPIC_MODEL` or `CLAUDE_CODE_MAX_RETRIES` with `--env` of `sealab task run` or of `sealab realm new`.
-The program refuses a `CLAUDE_CODE_MAX_RETRIES` that is no whole number from 0 to 99 with no leading zero, and an empty task, each with one line and the status 2, and the harness does not start.
+The front refuses a `CLAUDE_CODE_MAX_RETRIES` that is no whole number from 0 to 99 with no leading zero.
 Against the stand-in, the harness's writes below its home fail with no message, and the harness still answers.
 A tool's write there fails with `Read-only file system`, and the model reads that line.
 The proxy sets no variable and removes none.
 The harness refuses a Bash command that starts with a long `sleep`, such as `sleep 25; echo done`, and the model gets a tool error.
-`TestTheProgramStartsTheHarnessWithTheFlagsOfAHeadlessRun` runs the program with a stand-in `claude` and no image.
 
 A maker keeps each Claude Code session record in a volume by setting `--env CLAUDE_CONFIG_DIR=DIR` on `sealab realm new` or `sealab task run`, where `DIR` is a directory the agent can write in that volume.
-When the variable is set and not empty, the program makes the directory with `mkdir -p`, and gives the harness every flag but `--no-session-persistence`.
-If `mkdir` fails, that command writes its diagnostic to standard error and the program exits with status 1.
+When the variable is set and not empty, the front makes the directory and its parents, and gives the harness every flag but `--no-session-persistence`.
+If it cannot make the directory, it says why on standard error and ends with status 1.
 With a nonempty `CLAUDE_CONFIG_DIR`, Claude Code looks for the user skill `sealab` at `$CLAUDE_CONFIG_DIR/skills/sealab/SKILL.md`.
-The program writes nothing in the config directory.
+The front writes nothing in the config directory.
 The maker runs `sealab skill setup` as a task in the realm with `CLAUDE_CONFIG_DIR` set to the same `DIR` as the agent's task (see "The guide and the skill").
 If the maker sets the variable on the agent task alone, the setup task needs its own `--env CLAUDE_CONFIG_DIR=DIR`.
 For a session in `/work`, Claude Code 2.1.330 writes `projects/-work/<session id>.jsonl` below its config directory.
@@ -430,29 +423,28 @@ A record holds the prompt, the whole system prompt and each tool result, includi
 The inference service supplies its credential on the host, so the harness does not receive it.
 Two Claude tasks with one config directory share `.claude.json` and the auto-memory directory, `projects/-work/memory/`.
 Each task of the realm has the same volume and can read the records there that its user has permission to read.
-`TestAConfigDirectoryOfTheCallerKeepsTheSessionAndStaysEmpty`, `TestAConfigDirectoryWithSkillsKeepsThem`, `TestAnEmptyConfigDirectoryChangesNothing` and `TestAConfigDirectoryThatCannotBeMadeEndsTheTask` check the arguments, the config directory, that the directory has no entry the program wrote, that a `skills` entry stays, and the refusal when the directory cannot be made.
-`TestTheProgramLeavesAVariableNamedPersistenceAsTheCallerSetIt`, `TestAConfigDirectoryThatStartsWithADashIsMadeAndStaysEmpty` and `TestAConfigDirectoryThatTakesNoEntryStartsTheHarness` check that a variable of the caller passes, that a directory named with a leading dash is made and stays empty, and that a directory that takes no new entry still starts the harness with status 0.
+`TestTheClaudeFrontKeepsTheSessionInAConfigDirectoryOfTheCaller`, `TestAnEmptyConfigDirectoryOfTheClaudeFrontChangesNothing` and `TestAConfigDirectoryThatTheClaudeFrontCannotMakeEndsTheTask` check the arguments, the config directory, that the directory has no entry that the front wrote, that a `skills` entry stays, and the refusal when the directory cannot be made.
+`TestTheClaudeFrontMakesAConfigDirectoryThatStartsWithADash` and `TestAConfigDirectoryThatTakesNoEntryStartsTheHarnessOfTheClaudeFront` check that a directory named with a leading dash is made, and that a directory that takes no new entry still starts the harness.
 
-## The Codex CLI
+### The Codex CLI
 
-The program `sealab-codex` takes exactly one argument, and prints one line of usage and ends with 2 for any other count.
-It refuses a task that is empty, and a task that is one dash, with one line and the status 2: `codex exec -- -` reads the prompt from standard input, which is `/dev/null`.
+The front of `codex` refuses a task that is one dash, as it refuses an empty one: `codex exec -- -` reads the prompt from standard input, which is `/dev/null`.
 Unless `CODEX_HOME` is set and not empty (see below), it makes a new directory of mode 0700 below `/var/tmp` as `CODEX_HOME`.
-It replaces itself with `codex exec`, with standard input from `/dev/null`, the system prompt below, and these flags:
+It replaces itself with `codex exec`, with these flags:
 
 - The model: `-m`, the value of `CODEX_MODEL`, or `gpt-6.2-astra` when that is not set or is empty.
 - The reasoning effort: `-c model_reasoning_effort="WORD"`, where `WORD` is the value of `CODEX_REASONING_EFFORT`, when that is set and not empty.
-  Otherwise the program gives no such setting, and the model's own default holds.
-  The program refuses a value that is not empty and is no word of 1 to 16 small letters, with one line and the status 2, and the harness does not start.
+  Otherwise the front gives no such setting, and the model's own default holds.
+  The front refuses a value that is not empty and is no word of 1 to 16 small letters, with one line and the status 2, and the harness does not start.
   Which words serve is the provider's matter: Codex 0.172.0 passes any word on to the model's address, and prints no line for one that it does not know.
-  With the real provider, `low` served in a task of the tag codex, and `high` in a Codex CLI on a host.
+  With the real provider, `low` served in a task of an earlier image of Codex, and `high` in a Codex CLI on a host.
   In a run with a stand-in for the realm, it sent `low`, `medium`, `high`, `none`, `minimal`, `xhigh` and a word that is none, each as given; nobody has seen the provider's answer to each.
   With no `CODEX_REASONING_EFFORT`, Codex 0.172.0 sent `low` for the default model, and its banner says "reasoning effort: none".
   The image has no `ENV` line for it.
 - The access program: `-c model_providers.sealab.capabilities.cyber_access_programs=true` and `--cyber-access-program WORD`, where `WORD` is the value of `CODEX_CYBER_ACCESS_PROGRAM`, when that is set and not empty.
   Codex 0.172.0 needs both: without the setting it drops the program and prints no line.
-  When `CODEX_CYBER_ACCESS_PROGRAM` is unset or empty, `sealab-codex` passes neither the setting nor the option.
-  The program refuses a value that is not empty and holds a character other than a small letter, a digit or `_`, with one line and the status 2, and the harness does not start.
+  When `CODEX_CYBER_ACCESS_PROGRAM` is unset or empty, the front passes neither the setting nor the option.
+  The front refuses a value that is not empty and holds a character other than a small letter, a digit or `_`, with one line and the status 2, and the harness does not start.
   Which words serve is the harness's matter: today they are `standard`, `daybreak_blue` and `daybreak_red`.
   The variable asks for the program.
   It restricts no task, because any task that holds `openai` can send the same member in its body.
@@ -470,9 +462,9 @@ It replaces itself with `codex exec`, with standard input from `/dev/null`, the 
   The address is that of the kind `openai` (see "The proxy").
 - The retries: `request_max_retries=0` and `stream_max_retries=N`, where `N` is the value of `CODEX_MAX_RETRIES`.
 - One addition to the system prompt, `developer_instructions`.
-  It is the prompt of `sealab-claude` without an inbox, word for word.
-  The program builds the TOML value in the shell, with a quote on each side of the prompt: the prompt holds backticks, and no quote and no backslash.
-  A change of the prompt that would break the TOML fails `TestThePromptIsATomlBasicStringAsItStands`.
+  It is the prompt of "The fronts", word for word.
+  The front builds the TOML value with a quote on each side of the prompt: the prompt holds backticks, and no quote and no backslash.
+  A change of the prompt that would break the TOML fails `TestThePromptOfTheCodexFrontIsATomlBasicStringAsItStands`.
 - The task last, after `--`.
 
 The `ENV` lines of the image hold what is fixed:
@@ -480,25 +472,25 @@ The `ENV` lines of the image hold what is fixed:
 - The credential: `SEALAB_KEY=sealab-placeholder-not-a-key`, which is not a key.
   The inference service removes every credential of a call and sets its own.
 - The retries: `CODEX_MAX_RETRIES=4`.
-  The program refuses a value that is no whole number from 0 to 99 with no leading zero, and a variable that is not set, with one line and the status 2, and the harness does not start.
+  The front refuses a value that is no whole number from 0 to 99 with no leading zero, and a variable that is not set, with one line and the status 2, and the harness does not start.
   Codex refuses the setting `04`, and a number of any length is no bound.
 
 A maker changes `CODEX_MODEL`, `CODEX_REASONING_EFFORT`, `CODEX_CYBER_ACCESS_PROGRAM` or `CODEX_MAX_RETRIES` with `--env` of `sealab task run` or of `sealab realm new`.
-`sealab-codex` sets `CODEX_HOME`, except when the caller set it and not empty, and passes every other variable of its environment on to Codex, as `sealab-claude` does.
-`sealab-codex` reads those four variables and gives the model, the effort, the access program and the retries to Codex as `-m`, `-c` and `--cyber-access-program` arguments.
-Without a `CODEX_HOME` of the caller, the home is the program's own.
+The front sets `CODEX_HOME`, except when the caller set it and not empty, and passes every other variable of its environment on to Codex, as the front of `claude` does.
+It reads those four variables and gives the model, the effort, the access program and the retries to Codex as `-m`, `-c` and `--cyber-access-program` arguments.
+Without a `CODEX_HOME` of the caller, the home is the front's own.
 Two variables of the parent act on the home.
-With the program's own home, setting `TMPDIR=/var/tmp` puts the home below the temporary directory, where Codex refuses to make its helper programs.
+With the front's own home, setting `TMPDIR=/var/tmp` puts the home below the temporary directory, where Codex refuses to make its helper programs.
 `CODEX_SQLITE_HOME` moves the state database of Codex out of the home, to a directory that the program does not make.
 The image sets `TMPDIR` to `/tmp` and leaves `CODEX_SQLITE_HOME` unset.
 In a run of each with the real Codex CLI and a stand-in for the realm, the tool call still passed and Codex ended with 0; with `TMPDIR=/var/tmp` it printed a warning that it does not make its helper programs below the temporary directory.
-The home stays when the harness ends, because the program replaced itself with the harness.
-The program's own home goes with the task's container.
+The home stays when the harness ends, because the front replaced itself with the harness.
+The front's own home goes with the task's container.
 A caller's home in a writable volume stays there after the task ends.
 
 A maker keeps each Codex session record in a volume by setting `--env CODEX_HOME=DIR` on `sealab realm new` or `sealab task run`, where `DIR` is a directory the agent can write in that volume.
-When the variable is set and not empty, the program keeps its value, makes the directory with `mkdir -p`, and gives the harness every flag and setting but `--ephemeral`.
-If `mkdir` fails, it writes its diagnostic to standard error and the program exits with status 1.
+When the variable is set and not empty, the front keeps its value, makes the directory and its parents, and gives the harness every flag and setting but `--ephemeral`.
+If it cannot make the directory, it says why on standard error and ends with status 1.
 The record of a session is `sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl` below the directory, for Codex 0.172.0.
 A record holds the prompt, the whole system prompt, and each tool result.
 The inference service supplies its credential on the host, so the harness does not receive it.
@@ -507,15 +499,13 @@ A normal end removes the snapshot, and a stop can leave it in the volume.
 By default, tasks that use the same `CODEX_HOME` share its databases.
 A task can set `CODEX_SQLITE_HOME` to put its state database elsewhere.
 Each task of the realm has the same volume and can read the records there that its user has permission to read.
-`TestAHomeOfTheCallerIsKeptAndMadeAndTheSessionStays`, `TestAHomeThatHoldsARecordIsReusedAndItsRecordStays`, `TestAnEmptyHomeIsTheHomeOfToday` and `TestAHomeThatCannotBeMadeEndsTheTask` check the arguments, the home passed to the harness and the refusal when the directory cannot be made.
-`TestTheProgramLeavesAVariableNamedEphemeralAsTheCallerSetIt` checks that the caller's variables `ephemeral`, `task` and `private` pass.
-`TestTheProgramStartsTheHarnessWithTheFlagsAndTheSettingsOfAHeadlessRun` runs the program with a stand-in `codex` and no image.
-`TestTheBuiltTagRunsCodexWithItsHostProgram` checks the entry point of the built tag codex and its programs `sealab-proxy`, `sealab-agent` and `sealab-codex`, runs `codex --version` and `agy --version` in it, and skips when the image is not there.
+`TestTheCodexFrontKeepsAHomeOfTheCallerAndItsSession` and `TestAHomeThatTheCodexFrontCannotMakeEndsTheTask` check the arguments, the home passed to the harness and the refusal when the directory cannot be made.
+`TestTheCodexFrontStartsTheHarnessWithTheFlagsAndTheSettingsOfAHeadlessRun`, `TestTheCodexFrontGivesTheEffortAndTheAccessProgramOnlyWhenSet` and `TestTheCodexFrontGivesCodexTheAddressOfItsKind` check the flags, the settings and the variables.
 
 What an operator must know:
 
 - The default model needs two programs: `codex` and `codex-code-mode-host`, which `codex` finds beside itself.
-  So the image holds the release package of the Codex CLI at `/opt/codex`, without `codex-resources/voice`, and `/usr/local/bin/codex` is a link into it.
+  So the image holds the release package of the Codex CLI at `/opt/codex`, without `codex-resources/voice`, and `/usr/local/libexec/sealab/codex` is a link into it.
   The package without `codex-resources/voice` is about 450 MB.
 - The provider has the id `sealab` and never `openai`.
   The built-in provider `openai` first tries a WebSocket, with seven failed `GET` requests, and then falls back to `POST`.
@@ -543,8 +533,8 @@ What an operator must know:
 - Nobody has seen the provider take this model's form of a request with an API key.
   The earlier runs of Codex 0.172.0 were against a stand-in on the loopback of a host, not against the provider.
 - The service of the protocol `openai.com/responses/v1` is `sealab-svc-openai` (see `docs/reference/inference.md`, "The OpenAI service").
-  With an account login, a Codex agent of the tag codex in a realm called the real backend (see `docs/reference/inference.md`, "An account login").
-  Without the name, a task of the tag codex ends with 1 before Codex starts, with the line that says what to bind.
+  With an account login, a Codex agent of an earlier image of Codex in a realm called the real backend (see `docs/reference/inference.md`, "An account login").
+  Without the name, the front of `codex` ends with 1 before Codex starts, with the line that names the service.
 - A host built an earlier image of Codex from a build file of its own, and the real Codex CLI ran in it with a stand-in for the realm: in the built image, with no network, Codex got a tool call through the proxy, ran `sealab skill`, and sent the output in its second request.
   A host ran a Codex agent of that build as a task in a realm, through `sealab-proxy` and the OpenAI service with an account login, against the provider's account backend: three calls, each answered 200 (see `docs/reference/inference.md`, "An account login").
   Nobody has built the agent image, with this stage of Codex, for arm64.
@@ -555,29 +545,27 @@ For this manual try, run a server on `127.0.0.1:11811` that answers `POST /v1/re
 The container shares the loopback of the host, and its root is read-only as a task's is:
 
 ```
-podman run --rm --network=none --entrypoint codex localhost/sealab-codex:dev --version
+podman run --rm --network=none localhost/sealab-agent:dev codex --version
 podman run --rm --network=host --read-only --tmpfs /tmp --tmpfs /var/tmp \
-  --entrypoint /usr/local/bin/sealab-codex localhost/sealab-codex:dev 'Say hello.'
+  --entrypoint /usr/local/bin/codex localhost/sealab-agent:dev 'Say hello.'
 ```
 
 The first command prints the version of Codex.
-The second runs the program without the proxy, with Codex's address on the host's loopback.
+The second runs the front without the proxy, with Codex's address on the host's loopback.
 With a realm that holds the name `openai`, bound to `SOURCE`, a service of the host of the protocol `openai.com/responses/v1`, the proxy stands in front:
 
 ```
-bin/sealab realm new try-codex --bind openai=SOURCE --image codex
-bin/sealab task run --realm try-codex codex -- 'Say hello.'
+bin/sealab realm new try-codex --bind openai=SOURCE --image agent
+bin/sealab task run --realm try-codex agent -- codex 'Say hello.'
 ```
 
-## The Antigravity CLI
+### The Antigravity CLI
 
-The program `sealab-agy` takes exactly one argument, and prints one line of usage and ends with 2 for any other count.
-It refuses an empty task, and an `AGY_CLI_MODEL_API_MAX_RETRIES` that is no whole number from 0 to 99 with no leading zero, each with one line and the status 2.
-Like `sealab-claude`, it stays the proxy's child, and runs the harness and a filter.
-`agy` writes below `$HOME/.gemini` and no variable moves that, so the program makes the home.
+The front of `agy` refuses an `AGY_CLI_MODEL_API_MAX_RETRIES` that is no whole number from 0 to 99 with no leading zero.
+`agy` writes below `$HOME/.gemini` and no variable moves that, so the front makes the home.
 The home is `AGY_HOME` when that is set and not empty, and the record of the session stays there.
-Otherwise it is a new directory of mode 0700 below `/var/tmp`, which the program removes at its end.
-The program writes these files in the home:
+Otherwise it is a new directory of mode 0700 below `/var/tmp`, which the front removes at its end.
+The front writes these files in the home:
 
 - The login, `.gemini/antigravity-cli/antigravity-oauth-token-unified`, with a token that is no key and an expiry in 2099, and the member `"unified":true`.
   An empty file `antigravity-oauth-token-unified-session` of mode 0600 is beside it.
@@ -587,24 +575,23 @@ The program writes these files in the home:
   Real tasks ran with it (see `docs/reference/inference.md`, "Tasks of a real run").
 - The agent `sealab`, `.gemini/config/agents/sealab.md`.
   It gives the model five tools, `read_file`, `edit_file`, `write_file`, `run_command` and `manage_task`, and no web search.
-  Its text is the system prompt of `sealab-claude` without an inbox, word for word, in the place of the prompt of `agy`.
+  Its text is the prompt of "The fronts", word for word, in the place of the prompt of `agy`.
 
-It starts `agy` in the background, with standard input from `/dev/null`, standard output to a FIFO, and these flags:
+It starts `agy` with these flags:
 
 - The agent: `--agent sealab`.
 - No slash command: `--disable-slash-commands`, so a task that starts with a slash is a task.
 - One JSON object for each event: `--output-format stream-json`.
 - The permissions off, with `--dangerously-skip-permissions`, because the bound is the realm.
 - The model, `--model`, when `AGY_MODEL` is set and not empty, and the effort, `--effort`, when `AGY_EFFORT` is.
-  Otherwise the program gives no such flag.
+  Otherwise the front gives no such flag.
 - The task last, as the value of `--print` with one space before it, `--print=" TASK"`: without the space, `agy` takes a task such as `--model=foo` for a flag and ends with 2.
 
-The filter, `jq`, writes one line to standard error for each tool call and for each whole text of the agent, as it comes, and the final message alone to standard output with one newline.
+The front writes one line to standard error for each tool call and for each whole text of the agent, as it comes, and the final message alone to standard output with one newline.
 A text comes in parts with one step index, and the part with the state `DONE` is the last.
 A tool call is logged at its start.
 An error in the result event is the final message too, because the response is empty then.
-Each line of standard error has the bound of the filter of `sealab-claude`.
-The exit status is that of `agy`, and a signal for the program reaches `agy`.
+A signal for the front reaches `agy`, and the front removes its home after `agy`.
 
 The `ENV` lines of the image give the harness its variables:
 
@@ -624,12 +611,12 @@ With both variables, a real task showed the spans `invoke_agent antigravity`, `l
 The telemetry service puts them in the task's trace, with a link to the trace that each came from (`telemetry.md`, "The intake"), so the view of the task's trace shows them.
 No real task of `agy` has run with this rule.
 The realm needs the name `antigravity`, bound to a service of the protocol `google.com/antigravity/v1`, whose login a person makes with `sealab-agy-login` (see `docs/reference/inference.md`, "The Antigravity service").
-`TestTheProgramStartsAgyWithTheFlagsOfAHeadlessRun` and its neighbors in `agy_test.go` run the program with a stand-in `agy` and no image.
-No test runs the real `agy` in this image.
-On a host, with no network, made-up tokens and a stand-in of the provider, `agy` 1.5.32 ran whole turns with a tool call in an earlier image, by `sealab-agent`, the proxy and the service.
+`TestTheAgyFrontStartsAgyWithTheFlagsOfAHeadlessRun` and its neighbors in `agy_test.go` of `internal/front` run the front with a stand-in `agy` and no image.
+`TestTheBuiltImageRunsACommandAndEachAgent` runs the real `agy` in the built image, with a stand-in realm.
+On a host, with no network, made-up tokens and a stand-in of the provider, `agy` 1.5.32 ran whole turns with a tool call in an earlier image, with the proxy and the service.
 The model got the five tools and no other, and the task arrived as it was given, also `--model=foo` and `/help me`.
-On a host, five tasks ran `agy` 1.5.32 in an earlier image against the real provider, by `agent -- agy`, and each ended with status 0 and a right answer (see `docs/reference/inference.md`, "Tasks of a real run").
-`agy` 1.6.1 ran a whole turn with two tool calls against the real provider in the image of today.
+On a host, five tasks ran `agy` 1.5.32 in an earlier image against the real provider, and each ended with status 0 and a right answer (see `docs/reference/inference.md`, "Tasks of a real run").
+`agy` 1.6.1 ran a whole turn with two tool calls against the real provider in an earlier form of the agent image.
 Nobody has seen which models a plan offers, the header `X-Aicode-Account-Track` at the real provider, or a build for arm64.
 
 ## The image for the work
@@ -868,8 +855,9 @@ A kind whose client sends no warm-up has none.
    When it ends before the command starts, its own status comes first: 1 for an error, 2 for a misuse, 126 for a command that is found and cannot be started, 127 for a command that is not found, and 128 and the signal's number for a stop.
    A file with no execute bit, a directory, and a script whose interpreter is missing give 126.
    The proxy looks up the command before it reads the realm, so a command with a wrong name ends with 127 and says nothing of a missing kind.
+   A path that the system cannot look up, such as one below a directory that the user cannot read, is a command that is not found.
    For a command that is not found, the line says that the first argument is no program of the image, and that the first argument of a task names the program that it runs.
-   The command may be the text of a task, so the line holds at most its first 40 characters.
+   The command may be the text of a task, so each line of 126 or 127 holds at most its first 40 characters.
    While the command runs, the proxy, as the container's first process, reaps every process that the command leaves, and it ends when the command ends.
    A stop of `sleep 600` therefore ends the task at once: the kernel sends the first process of a container only the signals that it handles, so a command must not replace the proxy.
 
@@ -951,9 +939,10 @@ The agents of the three harnesses read the guide, so each sentence of it that is
 `TestTheGuideGivesTheExampleOfAHelperForEachHarness` holds the examples, the `--env` example among them.
 `TestTheGuideSaysThatGitAndJjNeedAnImageForTheWork` and `TestTheGuideSaysWhichImageRunsACommandAndWhichAnAgent` hold the sentences on the images.
 The guide also says which variable each harness reads to keep a session record, and where Claude Code and Codex put the file.
-`TestTheGuideNamesTheVariablesThatKeepAnAgentsRecordInAVolume` checks the variable names against the programs of the three harnesses, and checks the realm example and the file paths.
+`TestTheGuideNamesTheVariablesThatKeepAnAgentsRecordInAVolume` checks the variable names against the fronts of the three harnesses, and checks the realm example and the file paths.
 `TestTheGuideSaysWhatTheLinesOfASuccessLeaveOut` checks the guide's sentences about realm limits, pending stops and removals, ownership of a new realm, and retention of an ended task.
-`TestTheGuideNamesTheToolsThatTheClaudeImageRefuses` holds the tools to the program `sealab-claude`.
+`TestTheGuideNamesTheToolsThatTheClaudeImageRefuses` holds the tools to the front of `claude`.
+`TestNoTextNamesAHarnessInThePlaceOfTheImage` holds that no help and no text of the guide gives a harness in the place of the image.
 
 By default, Claude Code looks for a user's skill at `~/.claude/skills/NAME/SKILL.md`, as its documents say (`https://code.claude.com/docs/en/skills`).
 With a nonempty `CLAUDE_CONFIG_DIR`, it looks under `skills` in that directory.
