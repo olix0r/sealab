@@ -53,7 +53,7 @@ In a task, such a path starts at the task's own realm.
 A task in `daftpunk` calls `/anthropic/Messages`, and the Linker passes the call on to `main.anthropic` as `/main.anthropic/Messages`, so the service sees its own name.
 The task cannot call `/main.anthropic/Messages`: it holds no such service name, and the Linker answers `not_found`.
 A realm below it, `daftpunk/helper`, binds a service name of `daftpunk`, such as `--bind anthropic`, and reaches `main.anthropic` too, through both service names.
-The Linker resolves each service name when it binds it, and again for a realm below when the realm above changes and when a restart restores the realm, so a call costs one lookup at any depth.
+The Linker checks each service name when it binds it, and again for a realm below when the realm above changes and when a restart restores the realm, and it resolves the service name at each call, one step for each realm on the way up.
 
 A source that the maker does not hold gets `not_found`, the same answer as a service name that does not exist; the command line names the source and what the maker holds.
 To supply a missing source in `PARENT/NAME`, bind that service name in `PARENT` from a service name that its maker holds.

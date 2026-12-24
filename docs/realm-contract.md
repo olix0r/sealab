@@ -1085,9 +1085,9 @@ No service of the host has a service name that starts with `sealab`, in any case
 Rules 1 to 4 do not depend on which services exist.
 The Linker decides rule 5 from the realm's own service names and does no other work, so a service that is not bound and a service that does not exist get the same status, the same headers of the Linker's, and the same body.
 
-The Linker resolves a realm's service names when it makes the realm, when a `Bind` changes the realm or a realm above it, and when a start of the Linker restores the realm.
-Each time, each of the realm's service names leads to a service name of its source, that service name to a service name of the source's source, and so on up to a service of the host.
-A call then costs one lookup of the host's service by its service name.
+The Linker checks a realm's service names when it makes the realm, when a `Bind` changes the realm or a realm above it, and when a start of the Linker restores the realm.
+At each call, the Linker resolves the service name: it leads to a service name of the realm's source, that service name to a service name of the source's source, and so on up to a service of the host, or to a name that a realm on the way serves or holds inward.
+A call to a service of the host then costs one step for each realm on the way up, and one lookup of the host's service by its service name.
 
 When it forwards:
 
