@@ -282,11 +282,12 @@ The module names each program of the host in the directory `services.sealab.host
 On NixOS, set it to `/run/current-system/sw/bin`.
 
 A switch of home-manager places files and does no work of its own.
-It puts the command `sealab` in your profile, and it places the Quadlet units of the Linker and the Runner and one unit of your user, `sealab-apply`, which does the work in this order:
+It puts the command `sealab` in your profile, and it places the Quadlet units of the Linker, the Runner and the telemetry service, and one unit of your user, `sealab-apply`, which does the work in this order:
 
 - It loads the images `localhost/sealab:dev` and `localhost/sealab-base:dev` in your podman. A load that fails ends the unit, and a Linker and a Runner that run stay as they are.
 - It starts the Linker and the Runner, or starts them again when their image or the text of a unit file is new. Nothing else starts the two: the module writes their unit files with no target that wants them, so that neither starts before its image is there.
 - It gives the root the word `base`, and makes what the description states ("A description of the root").
+- It loads the image `localhost/sealab-svc-telemetry:dev` and starts the telemetry service, or starts it again when its image or its unit file is new. The unit file is the one that `sealab host unit` prints (`docs/reference/telemetry.md`, "The image and the unit"), without its target and with `mkdir` at the path of the host. This step is last: the description needs the service for nothing, so a failure of it ends the unit with an error after all else is made. The unit also ends with an error when the read service does not answer within 30 seconds.
 
 Nix builds both images, and the base image holds the tools of nixpkgs, not of Debian (`docs/reference/building.md`, "A build with Nix").
 home-manager starts the unit when a switch changed its script, and waits for it, and your user manager starts it at a boot.
@@ -306,6 +307,11 @@ systemd.services."user@1000" = {
 ```
 
 `sealab realm new first --image base` and `sealab task run --realm first base -- echo hello` then work.
+`sealab top` shows the realms and the tasks, and it reads the tokens of model calls from the telemetry service.
+The service counts the tokens of a call to a server whose realm holds the attribute `sealab.telemetry/facts`, as do the realms of a fragment ("A fragment"); for a service that you state yourself, give its realm and each realm above it the attribute with `attrs`.
+`services.sealab.telemetry.enable = false` leaves the service out, and `services.sealab.telemetry.image` names another build of its image.
+On a host that runs a telemetry service that you installed by hand, turn the option off: the module's unit has the same name.
+A realm sends telemetry of its own with the service `/sealab.telemetry.write` in its `bind`, and the variables of the harness in its `env` (`docs/reference/telemetry.md`).
 
 ### For an account of NixOS
 
@@ -362,7 +368,7 @@ A service is a daemon in a realm, and the options state one with the members of 
 | `services."/NAME"` | A service of the root, with the local name `./REALM/NAME` that leads down to its daemon |
 | `realms.NAME` | A realm below the root |
 
-A realm has `bind`, `images`, `networks`, `devices`, `volumes`, `env`, `workdir`, `memory`, `processes` and `cpus`, the `directories` that it owns, the `services` that it takes from below itself, its `daemons`, and the `realms` below it.
+A realm has `bind`, `attrs`, `images`, `networks`, `devices`, `volumes`, `env`, `workdir`, `memory`, `processes` and `cpus`, the `directories` that it owns, the `services` that it takes from below itself, its `daemons`, and the `realms` below it.
 A daemon has `image`, `network`, `devices`, `serve`, `args`, `env`, `workdir` and `cron`.
 
 A service is written as a path: `/NAME` is a name that a realm is given, and `./REALM/NAME` is a name below the realm.
@@ -383,6 +389,7 @@ For an agent with a model, place the key as in "An agent with a model", in a dir
 ```
 
 A switch then makes the realm `svc/anthropic` with a daemon that serves `anthropic`, gives the root the service `/anthropic`, and gives the root the words `agent`, `ant` and `inet`.
+The two realms hold the attribute `sealab.telemetry/facts`, so the telemetry service counts the tokens of each call (`docs/reference/telemetry.md`, "The Linker's spans").
 `sealab realm new reef --bind anthropic --image agent` and `sealab task run --realm reef agent -- claude 'What can you reach from here?'` then work.
 The image `agent` of Nix holds one harness, Claude Code, the build that `images/agent/Containerfile` names.
 Its entry point is the proxy, and `claude` in it is the front (see `docs/reference/agents.md`, "The fronts").
@@ -447,7 +454,7 @@ It tries a call again when the Linker says that a name is not there yet, so the 
 - A call that still waits after ten seconds with no other call done ends the unit with an error, and its journal holds the Linker's refusal of each call that is left. A service with a path that leads nowhere ends so.
 
 - A realm, a daemon or a volume that is there stays as it is. A narrower description narrows nothing: a mount that goes to `ro`, a lower limit and a bind that is no longer stated all stay.
-- A realm that the module made gets each stated word and each stated service that it lacks. So a switch gives back a word or a service that you took from such a realm by hand. It gets no new mount and no new limit, and the journal names a stated mount that it lacks.
+- A realm that the module made gets each stated word, each stated attribute and each stated service that it lacks. So a switch gives back a word or a service that you took from such a realm by hand. It gets no new mount and no new limit, and the journal names a stated mount that it lacks.
 - The journal of the unit names a difference in four places, and the thing stays: the source of a word of the root, of a word of a realm directly below the root, of a volume of a directory, and of a service that a realm takes from below. It compares nothing else.
 - A realm of a stated name that the module did not make ends the unit with an error. The module keeps the id of each realm that it made in the directory `sealab-nix` of your state directory, by default `~/.local/state`.
 - An image of a stated name is replaced.
@@ -460,11 +467,13 @@ The module cannot use it, because the host has no text for its root.
 An update is `nix flake update sealab` and a switch.
 
 - A switch that changed the image of the two units, or the text of a unit file, starts the Linker and the Runner again after the new image is loaded, as in "Update an install". A switch that changed neither starts neither again.
+- The telemetry service starts again when its image or its unit file changed. Its store is on the disk, in the state directory, and stays.
+- A switch that turns `telemetry.enable` off stops the service that the module started, and its unit file goes. The store stays. This is the one thing that a switch stops. The root lists the two names of the service, which do not answer, until the next boot or until you remove their two directories (`docs/reference/telemetry.md`, "The image and the unit").
 - A step back to an older generation is such a switch: it gives the two units the image of that generation. It removes no realm that a newer description made.
 - The switch stops and starts no daemon, so the task of a daemon that runs keeps the image that it started with, unless the Linker replaces the task at its restart ("Update an install").
 - A new image takes the name of the old one, and the old one stays in podman with no name until `podman image prune` removes it.
 - If the flake sets `inputs.sealab.inputs.nixpkgs.follows`, that nixpkgs must hold the version of Go that `go.mod` names.
-- The module removes no image. Nobody has tried a removal of the module: stop `sealab-apply`, the Linker and the Runner first, as in "Stop and uninstall", and then remove the module and switch, because the unit files are the module's. On NixOS the two links in `~/.config/containers/systemd` of the account stay, also after another name in `services.sealab.user`: remove them by hand.
+- The module removes no image. Nobody has tried a removal of the module: stop `sealab-apply`, the telemetry service, the Linker and the Runner first, as in "Stop and uninstall", and then remove the module and switch, because the unit files are the module's. On NixOS the links in `~/.config/containers/systemd` of the account stay, also after another name in `services.sealab.user`: remove them by hand.
 
 ## Update an install
 

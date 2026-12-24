@@ -69,6 +69,7 @@ The first switch builds sealab and its images, and the unit `sealab-apply` loads
 A switch ends with the status 0 also when that unit failed.
 It then prints `sealab-apply.service failed`, and `journalctl --user -u sealab-apply` holds the cause.
 The last command starts an agent in the realm, with the model and with no network.
+`sealab top` shows the realm and its tasks, with the tokens of their model calls.
 
 ## 4. Prompt your agent
 

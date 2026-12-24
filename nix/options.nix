@@ -56,6 +56,14 @@ let
       networks = listOfStr "Words of networks, each as `WORD` or `WORD=SOURCE`.";
       devices = listOfStr "Words of devices, each as `WORD` or `WORD=SOURCE`.";
       volumes = listOfStr "Volumes, each as `SOURCE:NAME` or `SOURCE:NAME:ro`.";
+      attrs = mkOption {
+        type = types.attrsOf types.str;
+        default = { };
+        example = {
+          "sealab.telemetry/facts" = "enabled";
+        };
+        description = "Attributes that the realm holds, each a key with its value. The realm above holds each of them too, or the root.";
+      };
       env = variables;
       workdir = strOrNone "The directory where a task of the realm starts.";
       memory = strOrNone "The memory limit of the realm, such as `2G`.";
@@ -106,6 +114,29 @@ in
       description = ''
         The image of the Linker and the Runner, as a program that writes the
         image to its standard output. The units name it `localhost/sealab:dev`.
+      '';
+    };
+
+    telemetry.enable = mkOption {
+      type = types.bool;
+      default = true;
+      description = ''
+        Whether the host runs the telemetry service, as a third unit beside
+        the Linker and the Runner. It takes the Linker's span of each call,
+        and `sealab top` reads the tokens of the model calls from it. A
+        daemon cannot be this service, because its two names are the
+        system's.
+      '';
+    };
+
+    telemetry.image = mkOption {
+      type = types.package;
+      default = packages.svc-telemetry-image;
+      defaultText = lib.literalExpression "sealab.packages.\${system}.svc-telemetry-image";
+      description = ''
+        The image of the telemetry service, as a program that writes the
+        image to its standard output. Its unit names it
+        `localhost/sealab-svc-telemetry:dev`.
       '';
     };
 

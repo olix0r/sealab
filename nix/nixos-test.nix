@@ -5,8 +5,11 @@
 #
 # - a boot makes the description, and the log of a task comes back from the
 #   journal;
+# - the telemetry service answers with a span of the Linker;
 # - a switch to a configuration with one more realm makes the realm and
-#   starts neither the Linker nor the Runner again;
+#   starts neither the Linker nor the Runner nor the telemetry service
+#   again, and gives a stated attribute to the new realm and to one that
+#   was there;
 # - a switch to a configuration with another text of a unit file starts the
 #   Runner again from that text;
 # - a switch to a configuration with another image for the two units starts
@@ -47,7 +50,11 @@ let
   # another spelling of their directory, and another build of the image of
   # the two units.
   next = {
-    realm.realms.second.images = [ "base" ];
+    realm.realms.second = {
+      images = [ "base" ];
+      attrs."sealab.telemetry/facts" = "enabled";
+    };
+    realm.realms.first.attrs."sealab.telemetry/facts" = "enabled";
     text.hostPrograms = pkgs.lib.mkForce "/run/current-system/sw/bin/.";
     image.image = packages.sealab-image.override (old: {
       config = (old.config or { }) // {
@@ -156,12 +163,21 @@ pkgs.testers.runNixOSTest {
         def container():
             return machine.succeed(user("podman container inspect --format {{.Id}} systemd-sealab-runner systemd-sealab-linker")).split()
 
+        def telemetry():
+            return machine.succeed(user("podman container inspect --format {{.Id}} sealab-svc-sealab.telemetry.write")).strip()
+
         def ids():
             return machine.succeed(user("sealab realm show first --json | jq -r .id; sealab daemon show --realm first tick --json | jq -r .id")).split()
 
         def spelling(there):
             until(("" if there else "! ") + "podman container inspect --format {{.Config.Cmd}} systemd-sealab-runner | grep -q bin/./podman")
             made()
+
+        # The newest export that the telemetry service holds has a span.
+        follow = 'sealab service call sealab.telemetry.read/Follow "{\\"once\\":true,\\"last\\":1}" | grep -q traceId'
+
+        # When the telemetry service took the oldest export that it holds.
+        oldest = 'sealab service call sealab.telemetry.read/Follow "{\\"once\\":true}" | head -n 1 | jq -r .at'
 
         def switch(configuration):
             machine.succeed(f"/run/booted-system{configuration}/bin/switch-to-configuration test >&2")
@@ -185,6 +201,13 @@ pkgs.testers.runNixOSTest {
             before = ids()
             assert len(before) == 2, before
 
+        with subtest(f"{account}: the telemetry service takes the span of a call"):
+            # The root holds the two names of the service, and the read
+            # service answers with what the Linker sent of the calls above.
+            until("sealab service list | grep -q sealab.telemetry.write")
+            until("sealab service list | grep -q sealab.telemetry.read")
+            until(follow)
+
         if paused:
             # The unit stops at its start, as a unit does that still loads
             # an image, and a switch to another configuration comes then.
@@ -199,16 +222,26 @@ pkgs.testers.runNixOSTest {
 
         with subtest(f"{account}: one more realm starts no unit again"):
             started = container()
+            served = telemetry()
             switch("/specialisation/realm")
             until("sealab realm show second >/dev/null 2>&1")
             made()
             assert container() == started, "the Linker or the Runner started again"
+            assert telemetry() == served, "the telemetry service started again"
+            # The new realm has the stated attribute, and so has the realm
+            # that was there.
+            for realm in ["second", "first"]:
+                until('sealab realm show {} --json | jq -e ".attrs[\\"sealab.telemetry/facts\\"] == \\"enabled\\"" >/dev/null'.format(realm))
             assert image() == first
 
         with subtest(f"{account}: another text of a unit file starts the Runner again from it"):
+            served = telemetry()
             switch("/specialisation/text")
             spelling(True)
             assert image() == first
+            # The unit file of the telemetry service names the same
+            # directory, so the service starts again too.
+            assert telemetry() != served, "the telemetry service did not start again"
             switch("")
             spelling(False)
             assert ids() == before
@@ -226,6 +259,8 @@ pkgs.testers.runNixOSTest {
             assert "back" in machine.succeed(user("sealab task run --realm first base -- echo back"))
 
         with subtest(f"{account}: the realm and the daemon are the same after a reboot"):
+            kept = machine.succeed(user(oldest)).strip()
+            assert kept != "", "the telemetry service holds no export"
             machine.shutdown()
             machine.start()
             made()
@@ -235,6 +270,10 @@ pkgs.testers.runNixOSTest {
             for unit in ["sealab-runner", "sealab-linker"]:
                 assert machine.succeed(user(f"journalctl --user --boot --unit {unit}.service --output cat | grep -c ^Started")).strip() == "1", unit
             assert "again" in machine.succeed(user("sealab task run --realm first base -- echo again"))
+            # The store of the telemetry is on the disk: the oldest export
+            # is the one from before the boot.
+            until(follow)
+            assert machine.succeed(user(oldest)).strip() == kept
 
     start_all()
     walk(user, "alice", False)

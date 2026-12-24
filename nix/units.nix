@@ -1,6 +1,7 @@
 # What the two modules place for one user, from the options of
-# `nix/options.nix`: the unit files of the Linker and the Runner for Quadlet,
-# and the script of the unit `sealab-apply.service`, which does the work.
+# `nix/options.nix`: the unit files of the Linker, the Runner and the
+# telemetry service for Quadlet, and the script of the unit
+# `sealab-apply.service`, which does the work.
 #
 # A module does no work at a switch. It places these files, and the unit
 # does the work when the user manager starts it: at a boot, and when a
@@ -11,6 +12,8 @@
 #   unit, and the Linker and the Runner that run stay.
 # - It starts the Linker and the Runner, or starts them again when their
 #   image or the text of a unit file is new. Nothing else starts the two.
+# - It starts the telemetry service by the same rule, with its own image
+#   and its own unit file.
 # - It gives the root its words, and makes what the description states. It
 #   does not bring a realm, a daemon or a volume that is there to the
 #   description, and it removes nothing. A realm of a stated name that it
@@ -37,6 +40,7 @@ let
   args = lib.concatMapStringsSep " " esc;
   fullName = image: "${image.imageName}:${image.imageTag}";
   rootImages = [ cfg.image ] ++ lib.attrValues cfg.images;
+  packages = self.packages.${pkgs.stdenv.hostPlatform.system};
   hostProgram = program: "${cfg.hostPrograms}/${program}";
 
   # A service is written as the design of the service paths writes it: `/NAME`
@@ -107,6 +111,7 @@ let
             ++ map (v: "--device=${v}") realm.devices
             ++ map (v: "--volume=${v}") realm.volumes
           )
+          ++ lib.mapAttrsToList (key: value: "--attr=${key}=${value}") realm.attrs
           ++ lib.mapAttrsToList (key: value: "--env=${key}=${value}") realm.env
           ++ lib.optional (realm.workdir != null) "--workdir=${realm.workdir}"
           ++ lib.optional (realm.memory != null) "--memory=${realm.memory}"
@@ -152,7 +157,9 @@ let
   # again, so a load that fails changes nothing that runs.
   calls =
     lib.unique (map (image: "load ${esc (fullName image)} ${image}") rootImages)
-    ++ lib.optional place ''place "''${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd" sealab-linker.container ${linker} sealab-runner.container ${runner}''
+    ++ lib.optional place ''place ${quadlet} sealab-linker.container ${linker} sealab-runner.container ${runner}${
+      lib.optionalString cfg.telemetry.enable " ${telemetryUnit}.container ${telemetry}"
+    }''
     ++ [ "units ${esc (fullName cfg.image)} ${unitsKey}" ]
     ++ lib.mapAttrsToList (word: image: "word image ${esc word} ${esc (fullName image)}") cfg.images
     ++ lib.mapAttrsToList (word: source: "word network ${esc word} ${esc source}") cfg.networks
@@ -165,7 +172,23 @@ let
     ) cfg.services
     ++ lib.concatMap lend stated
     ++ lib.concatMap daemons stated
-    ++ [ "settle" ];
+    ++ [ "settle" ]
+    # The telemetry service comes last. The description needs it for
+    # nothing, so a load or a start of it that fails ends the unit with an
+    # error after all else is made.
+    ++ (
+      if cfg.telemetry.enable then
+        [
+          "load ${esc (fullName telemetryImage)} ${telemetryImage}"
+          "host_service ${telemetryUnit} ${esc (fullName telemetryImage)} ${telemetry} sealab.telemetry.read"
+        ]
+      else
+        [ "no_host_service ${telemetryUnit}${lib.optionalString place " ${quadlet}"}" ]
+    );
+
+  # The directory of the user where Quadlet reads unit files, as the script
+  # of the unit writes it.
+  quadlet = ''"''${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd"'';
 
   directories =
     lib.attrValues cfg.directories ++ lib.concatMap (r: lib.attrValues r.realm.directories) stated;
@@ -215,6 +238,35 @@ let
   unitsKey = builtins.hashString "sha256" (linkerText + runnerText);
   linker = pkgs.writeText "sealab-linker.container" linkerText;
   runner = pkgs.writeText "sealab-runner.container" runnerText;
+
+  # The telemetry service is a service of the host, with a unit of its own:
+  # its two names are the system's, which no daemon serves. `sealab host
+  # unit` of the package prints the unit, as for a host that an operator
+  # installs by hand (`docs/reference/telemetry.md`, "The image and the
+  # unit"). As for the two units above, no target wants it, and it names
+  # `mkdir` at the path of the host.
+  telemetryImage = cfg.telemetry.image;
+  hostImages = lib.optional cfg.telemetry.enable telemetryImage;
+  telemetryUnit = "sealab-svc-sealab.telemetry.write";
+  telemetry = pkgs.runCommand "${telemetryUnit}.container" { } ''
+    refuse() {
+      echo "sealab: the unit that sealab host unit prints $1" >&2
+      exit 1
+    }
+    ${cfg.package}/bin/sealab host unit sealab.telemetry.write --also sealab.telemetry.read \
+      --image ${fullName telemetryImage} --state -- --read-name sealab.telemetry.read > unit
+    [ "$(sed -n '/^\[Install\]$/,$p' unit)" = "$(printf '[Install]\nWantedBy=default.target')" ] \
+      || refuse "does not end with the one target that this module takes away"
+    {
+      echo "# The module services.sealab of Nix placed this unit, without its target:"
+      echo "# the unit sealab-apply.service alone starts it, after it loaded the image."
+      sed -e '/^\[Install\]$/,$d' -e 's|^ExecStartPre=/usr/bin/mkdir |ExecStartPre=${hostProgram "mkdir"} |' unit
+    } > $out
+    # Each program that the unit names is at the path of the host.
+    if grep '^Exec[A-Za-z]*=' $out | grep -v '^Exec=' | grep -qv '^ExecStartPre=${hostProgram "mkdir"} '; then
+      refuse "names a program that this module does not know"
+    fi
+  '';
 in
 rec {
   assertions = [
@@ -248,13 +300,30 @@ rec {
     {
       # Two packages under one name would each replace the other at a switch.
       assertion =
-        lib.length (lib.unique (map fullName rootImages))
-        == lib.length (lib.unique (map toString rootImages));
+        lib.length (lib.unique (map fullName (rootImages ++ hostImages)))
+        == lib.length (lib.unique (map toString (rootImages ++ hostImages)));
       message = "services.sealab: two images of the description have one name.";
+    }
+    {
+      # The unit of the telemetry service names this image.
+      assertion = !cfg.telemetry.enable || fullName telemetryImage == "localhost/sealab-svc-telemetry:dev";
+      message = "services.sealab.telemetry.image: the unit runs the image `localhost/sealab-svc-telemetry:dev`, and this package has another name.";
+    }
+    {
+      # A maker lends an attribute that it holds, and the root holds each.
+      assertion = lib.all (
+        { path, realm }:
+        let
+          above = lib.concatStringsSep "/" (lib.init (lib.splitString "/" path));
+          held = (lib.findFirst (r: r.path == above) { realm.attrs = realm.attrs; } stated).realm.attrs;
+        in
+        lib.all (key: (held.${key} or null) == realm.attrs.${key}) (lib.attrNames realm.attrs)
+      ) stated;
+      message = "services.sealab.realms: a realm states an attribute that the stated realm above it lacks.";
     }
   ];
 
-  inherit linker runner;
+  inherit linker runner telemetry telemetryUnit;
 
   # At its start the script writes its own path in the runtime directory.
   # The module of NixOS reads it to know which script ran last: another path

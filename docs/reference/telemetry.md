@@ -11,6 +11,7 @@ A realm's maker binds each name apart, so a realm that sends does not read unles
 `views.md` says what a person at a terminal sees of what the service holds, in `sealab top` and `sealab view`.
 
 The operator installs it by hand: "The image and the unit" gives the commands.
+An install with Nix has it by default, from the same unit (`docs/reference/install.md`, "Install with Nix").
 A program in a task reaches the intake through the proxy, which serves the address of OTLP over HTTP in a realm that holds the service (see `docs/reference/agents.md`, "The proxy").
 A test of the Linker sends a task's export to it through a realm's socket, and reads through the Linker as the root and as a task (`internal/linker/telemetry_test.go`).
 `TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker` in `internal/runner` holds the whole path with a real session of Claude Code: the harness, the proxy, the realm's socket, the Linker, the intake, and then `Usage`, `Follow` and `Trace` as the root, and the view `sealab top`.
@@ -108,7 +109,7 @@ So the operator gives `--also` a name that no other unit has, as its first name 
 - To remove the service, stop the unit, remove its file, and remove the directory of each of the two names.
 
 The image ran by hand as a container with the flags that Quadlet makes of the unit, on directories of a test: it took exports of Claude Code and answered `Usage` and `Trace`, and its store was whole after a stop.
-No test starts the unit itself.
+The test of NixOS starts the unit, as the modules of Nix place it (`nix/nixos-test.nix`); no other test starts the unit itself.
 `TestTheImageHoldsTheOneBinary` in `cmd/sealab-svc-telemetry` reads the built image, and `TestAUnitOfAProgramThatServesASecondName` and `TestQuadletReadsTheSecondName` in `internal/host` hold the unit.
 
 ## The intake

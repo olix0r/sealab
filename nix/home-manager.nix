@@ -116,6 +116,9 @@ in
 
     xdg.configFile."containers/systemd/sealab-linker.container".source = units.linker;
     xdg.configFile."containers/systemd/sealab-runner.container".source = units.runner;
+    xdg.configFile."containers/systemd/${units.telemetryUnit}.container" = lib.mkIf cfg.telemetry.enable {
+      source = units.telemetry;
+    };
 
     systemd.user.services.sealab-apply = {
       Unit = {

@@ -140,6 +140,54 @@ sealab_units() {
   sealab_read realm show >/dev/null
 }
 
+# sealab_host_service UNIT IMAGE FILE NAME: a service of the host runs IMAGE
+# from the unit file FILE, in the container UNIT of the unit UNIT.service,
+# and answers under NAME. Nothing else starts it, as for the two units
+# above. It starts when it does not run, and it restarts when its container
+# runs another image or when FILE has another content than at the last
+# restart. systemd reads a new file of Quadlet at a reload only, so a new
+# content reloads first. systemd counts the unit as started when its
+# container starts, so a program that ends at once is seen only by a call:
+# the function ends with an error when NAME does not answer.
+sealab_host_service() {
+  local unit=$1 image=$2 file=$3 name=$4 want runs key tries=0
+  want=$("$sealabPodman" image inspect --format '{{.Id}}' "$image")
+  key=$(sha256sum < "$file")
+  runs=$("$sealabPodman" container inspect --format '{{.Image}}' "$unit" 2>/dev/null || true)
+  "$sealabSystemctl" --user reset-failed "$unit.service" 2>/dev/null || true
+  if [ "$(cat "$(sealab_mark "service-$unit")" 2>/dev/null)" = "$key" ] && { [ -z "$runs" ] || [ "$runs" = "$want" ]; }; then
+    "$sealabSystemctl" --user start "$unit.service"
+  else
+    rm -f "$(sealab_mark "service-$unit")"
+    "$sealabSystemctl" --user daemon-reload
+    "$sealabSystemctl" --user restart "$unit.service"
+    sealab_note "service-$unit" "$key"
+  fi
+  until "$sealab" service describe "$name" >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 30 ]; then
+      echo "sealab: the service $name does not answer: journalctl --user -u $unit.service holds the cause" >&2
+      return 1
+    fi
+    sleep 1
+  done
+}
+
+# sealab_no_host_service UNIT [DIR]: the description states no such service.
+# One that this module started stops, and with DIR, where `sealab_place`
+# put its unit file, the link goes. A unit of this name that an operator
+# placed has no mark here, and it stays as it is.
+sealab_no_host_service() {
+  local unit=$1 dir=${2:-}
+  [ -e "$(sealab_mark "service-$unit")" ] || return 0
+  "$sealabSystemctl" --user stop "$unit.service" 2>/dev/null || true
+  if [ -n "$dir" ] && [ -L "$dir/$unit.container" ]; then
+    rm -f "$dir/$unit.container"
+  fi
+  rm -f "$(sealab_mark "service-$unit")"
+  "$sealabSystemctl" --user daemon-reload
+}
+
 # sealab_word KIND WORD SOURCE: a word of the root for an image, a network or
 # a device.
 sealab_word() {
@@ -172,8 +220,9 @@ sealab_directory() {
 # which sealab_bind adds. The mark holds the id of a realm that this function
 # made. A realm that is there with another id is not this module's, and the
 # unit ends with an error: to add a word or a volume to it would give its tasks more than
-# its maker gave. A realm of this module gets each stated word that it lacks,
-# which the Linker takes while tasks run, and nothing else of it changes.
+# its maker gave. A realm of this module gets each stated word and each
+# stated attribute that it lacks, which the Linker takes while tasks run, and
+# nothing else of it changes.
 # The Linker says which word of the maker a word is from only for a realm
 # directly below the root, so the source of a word is compared there alone.
 sealab_realm() {
@@ -209,6 +258,17 @@ sealab_realm() {
           "$sealab" realm bind "$flag" "$path" >/dev/null
         elif [ "$held" != "?" ] && [ "$held" != "$source" ]; then
           echo "sealab: the realm $path holds the $kind $word from $held, and the description states $source; it stays" >&2
+        fi
+        ;;
+      --attr=*)
+        word=${flag#--attr=}
+        source=${word#*=}
+        word=${word%%=*}
+        held=$("$sealabJq" -r --arg k "$word" '.attrs[$k] // empty' <<<"$json")
+        if [ -z "$held" ]; then
+          "$sealab" realm bind "$flag" "$path" >/dev/null
+        elif [ "$held" != "$source" ]; then
+          echo "sealab: the realm $path holds the attribute $word with $held, and the description states $source; it stays" >&2
         fi
         ;;
       --volume=*)

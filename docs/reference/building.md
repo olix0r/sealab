@@ -83,7 +83,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `demo/place-key.sh`: places a key file for the inference service, and never shows the key.
 - `gomod/fill.sh`: fills a Go module proxy for a realm, on the host, with the network (see `docs/reference/agents.md`, "Go modules for a realm"), and `gomod/fill_test.go`, its tests.
 - `units/`: the Quadlet units of the Runner and the Linker, two examples of a volume (see `docs/reference/volumes.md`, "Volumes"), and the unit and the timer that renew the login of `agy` (see `docs/reference/inference.md`, "The Antigravity service"). `sealab host unit` prints the unit of each service of the host.
-- `flake.nix` and `flake.lock`: the packages for Nix, which are the binary `sealab` with the link `git-remote-sealab`, and four images (see "A build with Nix").
+- `flake.nix` and `flake.lock`: the packages for Nix, which are the binary `sealab` with the link `git-remote-sealab`, and five images (see "A build with Nix").
 - `nix/packages.nix`: the packages of the flake.
 - `nix/home-manager.nix`: the module of home-manager that installs sealab for one user, and places the skill of an agent of the host.
 - `nix/nixos.nix`: the module of NixOS that installs sealab for one account of the system.
@@ -155,7 +155,7 @@ nix run . -- help
 `nix run git+https://tangled.org/olix0r.net/sealab -- help` builds and runs the command with no clone.
 The package holds the binary and the link `git-remote-sealab`.
 
-The packages `sealab-image`, `base-image`, `agent-image` and `svc-anthropic-image` are the images `localhost/sealab:dev`, `localhost/sealab-base:dev`, `localhost/sealab-agent:dev` and `localhost/sealab-svc-anthropic:dev`.
+The packages `sealab-image`, `base-image`, `agent-image`, `svc-anthropic-image` and `svc-telemetry-image` are the images `localhost/sealab:dev`, `localhost/sealab-base:dev`, `localhost/sealab-agent:dev`, `localhost/sealab-svc-anthropic:dev` and `localhost/sealab-svc-telemetry:dev`.
 Each is a program that writes its image to standard output, so no copy of the image is in the store:
 
 ```
@@ -168,11 +168,13 @@ The image `claude` stands on the same tools, with the scripts and the entry poin
 The version of Claude Code and its two sums stand in `images/agent/Containerfile` alone, in the lines `ARG CLAUDE_VERSION`, `ARG CLAUDE_SHA256_AMD64` and `ARG CLAUDE_SHA256_ARM64`.
 `nix/packages.nix` reads them from there, so a change of those lines changes both images.
 The image of the service holds the certificate authorities of nixpkgs at the revision of `flake.lock`, and not those of the host.
+The binary of the telemetry service is built with cgo, as in "The build" of `docs/reference/telemetry.md`, but not static: its image holds the C library of nixpkgs that it links, and no certificate authorities.
 `nix/packages.nix` holds the packages, and the function behind `lib.shellImage` of the flake, which makes the image of the agent with the tools of one shell.
 `nix/home-manager.nix` and `nix/nixos.nix` are the two modules `services.sealab` (see `docs/reference/install.md`, "Install with Nix").
-Both read the options of `nix/options.nix` and place the files of `nix/units.nix`: the two unit files, and the script of the unit `sealab-apply`, which calls the functions of `nix/switch.sh`.
+Both read the options of `nix/options.nix` and place the files of `nix/units.nix`: the unit files of the Linker, the Runner and the telemetry service, and the script of the unit `sealab-apply`, which calls the functions of `nix/switch.sh`.
 
 `nix/nixos-test.nix` is a test that boots two machines of NixOS, one for each module, with no program in `/usr/bin`: a boot makes a description, one more realm starts no unit again, another text of a unit file or another image starts the Linker and the Runner again, a step back gives them the first image, and the realm and the daemon are the same after a reboot.
+On each machine the telemetry service answers with a span of the Linker, one more realm does not start it again, another text of its unit file does, and after the reboot its oldest export is the one from before.
 It is the check `nixos` of the flake, for `x86_64-linux` alone.
 
 ```

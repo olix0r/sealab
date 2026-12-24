@@ -298,5 +298,31 @@ in
 
     # The image of the inference service for Anthropic.
     svc-anthropic-image = serviceImage "anthropic";
+
+    # The image of the telemetry service. Its store is SQLite, which is C,
+    # so this one binary is built with cgo, and the image holds the C
+    # library that it links. The service has no network, so the image holds
+    # no certificate authorities.
+    svc-telemetry-image =
+      let
+        program = binary "sealab-svc-telemetry" {
+          # The tests of the store run with the build, as it needs cgo too.
+          subPackages = [
+            "cmd/sealab-svc-telemetry"
+            "internal/telemetry"
+          ];
+          env.CGO_ENABLED = 1;
+          tags = [
+            "sqlite_omit_load_extension"
+            "netgo"
+            "osusergo"
+          ];
+        };
+      in
+      pkgs.dockerTools.streamLayeredImage {
+        name = "localhost/sealab-svc-telemetry";
+        tag = "dev";
+        config.Entrypoint = [ "${program}/bin/sealab-svc-telemetry" ];
+      };
   };
 }
