@@ -90,11 +90,15 @@ func TestTheHelpsAndTheGuideSayWhatANetworkIs(t *testing.T) {
 		{"realm new", realmNewHelp, "--network WORD[=SOURCE]"},
 		{"realm new", realmNewHelp, "Two realms on one podman network reach each other"},
 		{"realm new", realmNewHelp, "sealab realm new team --network inet --device gpu"},
+		{"realm new", realmNewHelp, "pasta:-u,PORT opens UDP port PORT of the host"},
+		{"realm new", realmNewHelp, "pasta:-U,PORT gives the task UDP port PORT of the host's loopback"},
 		{"realm show", realmShowHelp, "images, networks, "},
 		{"realm show", realmShowHelp, "images, its networks, "},
 		{"realm bind", realmBindHelp, "--network WORD[=SOURCE]"},
 		{"realm bind", realmBindHelp, "sealab realm bind --network inet=pasta:--map-guest-addr,none"},
 		{"realm bind", realmBindHelp, "For the root, SOURCE is pasta, or pasta:OPTION,OPTION"},
+		{"realm bind", realmBindHelp, "-u,PORT, which opens UDP port PORT of the host to the task"},
+		{"realm bind", realmBindHelp, "-U,PORT, which gives the task UDP port PORT of the host's loopback"},
 		{"realm bind", realmBindHelp, "A change that adds names, images, networks"},
 		{"task run", taskRunHelp, "no network unless --network names one"},
 		{"task run", taskRunHelp, "  --network WORD "},
@@ -110,6 +114,17 @@ func TestTheHelpsAndTheGuideSayWhatANetworkIs(t *testing.T) {
 	} {
 		if !strings.Contains(unbroken(c.text), unbroken(c.want)) {
 			t.Errorf("%s does not say %q", c.name, c.want)
+		}
+	}
+}
+
+// The help of realm bind names each option that opens a UDP port once: a list
+// of the options and a second list of what some of them do would differ with
+// time.
+func TestTheHelpOfRealmBindNamesEachUDPOptionOnce(t *testing.T) {
+	for _, option := range []string{"-u,PORT", "-U,PORT"} {
+		if n := strings.Count(unbroken(realmBindHelp), option); n != 1 {
+			t.Errorf("the help of realm bind names %s %d times, want once", option, n)
 		}
 	}
 }

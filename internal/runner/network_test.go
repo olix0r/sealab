@@ -15,12 +15,15 @@ import (
 
 // The host's source of a network is pasta with an option of a closed list, or
 // the name of a podman network. Each word that podman's --network reads as a
-// mode is refused, and so is each option of pasta that writes a file, opens a
-// port of the container on the host, or is spelled in another way.
+// mode is refused, and so is each option of pasta that the list lacks, such as
+// one that writes a file or opens a TCP port of the container on the host, and
+// each option that is spelled in another way.
 func TestOnlyPastaWithAKnownOptionAndTheNameOfANetworkAreSources(t *testing.T) {
 	for _, s := range []string{
 		"pasta", "pasta:--map-guest-addr,none", "pasta:--no-map-gw", "pasta:-4", "pasta:-T,22", "pasta:-T,65535",
 		"pasta:--map-guest-addr,none,--no-map-gw,-4,-T,22,-T,8080",
+		"pasta:-u,53", "pasta:-u,1", "pasta:-u,65535", "pasta:-U,53", "pasta:-U,65535",
+		"pasta:-u,47842,-4,-u,53,-U,47843,-T,22,-U,53",
 		"backend", "podman", "my_net.1-a", "Net", "pasta2", "hostile",
 	} {
 		if !ValidNetwork(s) {
@@ -31,8 +34,9 @@ func TestOnlyPastaWithAKnownOptionAndTheNameOfANetworkAreSources(t *testing.T) {
 		"", "host", "none", "private", "default", "pod", "bridge", "bridge:ip=10.88.0.9", "slirp4netns", "slirp4netns:allow_host_loopback=true",
 		"container:abc", "container", "ns:/proc/1/ns/net", "ns",
 		"pasta:", "pasta:,", "pasta:-4,", "pasta:--pcap,/tmp/x", "pasta:--log-file,/tmp/x", "pasta:--map-guest-addr", "pasta:--map-guest-addr,10.0.0.1",
-		"pasta:--map-guest-addr=none", "pasta:-t,80", "pasta:-u,53", "pasta:-T", "pasta:-T,auto", "pasta:-T,all", "pasta:-T,0", "pasta:-T,022", "pasta:-T,65536", "pasta:-T,1-65535", "pasta:-T,+22",
-		"pasta:-T22", "pasta:-4 --pcap", "pasta:-4\n", "pasta -4", "PASTA:-4",
+		"pasta:--map-guest-addr=none", "pasta:-t,80", "pasta:-t,5", "pasta:--udp-ports,5", "pasta:--udp-ns,5", "pasta:-T", "pasta:-T,auto", "pasta:-T,all", "pasta:-T,0", "pasta:-T,022", "pasta:-T,65536", "pasta:-T,1-65535", "pasta:-T,+22",
+		"pasta:-T22", "pasta:-u", "pasta:-u,0", "pasta:-u,053", "pasta:-u,65536", "pasta:-u,1-2", "pasta:-u,127.0.0.1/5", "pasta:-u,5:6", "pasta:-u,all", "pasta:-u,auto", "pasta:-u53",
+		"pasta:-U", "pasta:-U,0", "pasta:-U,65536", "pasta:-U,1-2", "pasta:-U,127.0.0.1/5", "pasta:-U,5:6", "pasta:-U,auto", "pasta:-4 --pcap", "pasta:-4\n", "pasta -4", "PASTA:-4",
 		"backend:ip=10.0.0.9", "a,b", "a b", "--privileged", "-a", ".a", "a/b", "a=b", "backend\n", "nét",
 	} {
 		if ValidNetwork(s) {

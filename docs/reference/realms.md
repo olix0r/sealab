@@ -186,10 +186,14 @@ bin/sealab task run --realm dev --network inet base -- python3 -c 'import socket
 For the root, the source is one of these:
 
 - `pasta` gives each task a network of its own.
-  It takes options after a colon, joined by commas: `--map-guest-addr,none`, `--no-map-gw`, `-4` and `-T,PORT`.
+  It takes options after a colon, joined by commas: `--map-guest-addr,none`, `--no-map-gw`, `-4`, `-T,PORT`, `-u,PORT` and `-U,PORT`.
   `--map-guest-addr,none` closes the address 169.254.1.2 of the host.
-  `-T,PORT` lets the task reach that one port of the host's loopback, as `pasta:-T,22` does for port 22.
-  Give no port at which the proxy of a task listens (`docs/reference/agents.md`, "The proxy"): `pasta` and the proxy would both take that port in the task's container.
+  `-T,PORT` lets the task reach that one TCP port of the host's loopback, as `pasta:-T,22` does for port 22.
+  Give `-T,PORT` no port at which the proxy of a task listens (`docs/reference/agents.md`, "The proxy"): `pasta` and the proxy would both take that TCP port in the task's container.
+  `-U,PORT` lets the task reach one UDP port of the host's loopback.
+  `-u,PORT` opens UDP port PORT of the host, on each of its addresses, to the task: every machine that reaches the host on that port reaches the task.
+  Two tasks that start with one source that has `-u,PORT` both run, and which of them gets a datagram is not defined.
+  A task that holds the word can so take the traffic of another task that has it: lend such a word to a realm that runs one task with it.
 - The name of a podman network of the host, which the operator makes with `podman network create`.
   Every task on it reaches every other, whichever realms they are in.
   A task reaches nothing outside a network that podman made with `--internal`.

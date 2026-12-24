@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -637,6 +638,217 @@ func TestARunSeesItsRealmDirectoryReadOnlyAndHasNoNetwork(t *testing.T) {
 	}
 	e.stop(t, id)
 	e.assertNothingLeft(t, id, container{})
+}
+
+// The scripts below run in testImage and use the built-in functions of perl
+// alone, with no module. 2 is AF_INET. The socket types 2 and 1 are a datagram
+// socket and a stream socket, and the protocols 17 and 6 are UDP and TCP.
+
+// udpServe listens at the UDP port $ARGV[0], at the UDP port $ARGV[1] and at
+// the TCP port $ARGV[0], and prints "ready" once it does. It answers each
+// datagram at either UDP port with "answer to " and the datagram, until the
+// task stops.
+const udpServe = `$| = 1;
+sub at { pack("S n a4 x8", 2, $_[0], "\0\0\0\0") }
+my @udp;
+for my $port (@ARGV[0, 1]) {
+	socket(my $s, 2, 2, 17) or die "UDP socket: $!";
+	bind($s, at($port)) or die "bind UDP $port: $!";
+	push @udp, $s;
+}
+socket(my $tcp, 2, 1, 6) or die "TCP socket: $!";
+bind($tcp, at($ARGV[0])) or die "bind TCP $ARGV[0]: $!";
+listen($tcp, 8) or die "listen TCP $ARGV[0]: $!";
+print "ready\n";
+my $all = "";
+vec($all, fileno($_), 1) = 1 for @udp;
+while (1) {
+	select(my $r = $all, undef, undef, undef);
+	for my $s (@udp) {
+		next unless vec($r, fileno($s), 1);
+		my $from = recv($s, my $m, 100, 0);
+		send($s, "answer to $m", 0, $from) if defined $from;
+	}
+}`
+
+// udpProbe asks the ports of its own loopback: the UDP port $ARGV[0], the UDP
+// port $ARGV[1] and the TCP port $ARGV[0]. It prints one line for each. It asks
+// the first port up to 20 times, so that a network that is not yet up does not
+// count as closed.
+const udpProbe = `$| = 1;
+sub at { pack("S n a4 x8", 2, $_[0], pack("C4", 127, 0, 0, 1)) }
+sub udp {
+	my ($port, $tries) = @_;
+	socket(my $s, 2, 2, 17) or die "UDP socket: $!";
+	connect($s, at($port)) or die "UDP connect: $!";
+	for (1 .. $tries) {
+		send($s, "ping", 0);
+		my ($m, $r) = ("", "");
+		vec($r, fileno($s), 1) = 1;
+		if (select($r, undef, undef, 1) > 0) {
+			return "answered" if defined recv($s, $m, 100, 0) and $m eq "answer to ping";
+			sleep 1;
+		}
+	}
+	return "no answer";
+}
+print "UDP port: ", udp($ARGV[0], 20), "\n";
+print "UDP neighbor: ", udp($ARGV[1], 3), "\n";
+socket(my $tcp, 2, 1, 6) or die "TCP socket: $!";
+print "TCP port: ", (connect($tcp, at($ARGV[0])) ? "connected" : $! == 111 ? "refused" : "error: $!"), "\n";`
+
+// holdPorts listens on ip at a UDP port, at the UDP port after it and at the
+// TCP port of the same number, all three free. The listeners close at the end
+// of the test.
+func holdPorts(t *testing.T, ip string) (udp, neighbor net.PacketConn, tcp net.Listener) {
+	t.Helper()
+	var err error
+	for range 20 {
+		if udp, err = net.ListenPacket("udp4", net.JoinHostPort(ip, "0")); err != nil {
+			t.Fatal(err)
+		}
+		port := udp.LocalAddr().(*net.UDPAddr).Port
+		if neighbor, err = net.ListenPacket("udp4", net.JoinHostPort(ip, strconv.Itoa(port+1))); err == nil {
+			if tcp, err = net.Listen("tcp4", net.JoinHostPort(ip, strconv.Itoa(port))); err == nil {
+				t.Cleanup(func() {
+					udp.Close()
+					neighbor.Close()
+					tcp.Close()
+				})
+				return udp, neighbor, tcp
+			}
+			neighbor.Close()
+		}
+		udp.Close()
+	}
+	t.Fatalf("no free ports on %s: %v", ip, err)
+	return nil, nil, nil
+}
+
+// udpAnswers sends ping to the UDP address addr, up to tries times with one
+// second for each, and reports whether the answer of an echo came.
+func udpAnswers(t *testing.T, addr string, tries int) bool {
+	t.Helper()
+	c, err := net.Dial("udp4", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	buf := make([]byte, 100)
+	for range tries {
+		next := time.Now().Add(time.Second)
+		c.SetReadDeadline(next)
+		c.Write([]byte("ping"))
+		if n, err := c.Read(buf); err == nil && string(buf[:n]) == "answer to ping" {
+			return true
+		}
+		// A refusal comes at once.
+		time.Sleep(time.Until(next))
+	}
+	return false
+}
+
+// mainAddress is the IPv4 address of the host that its default route uses.
+func mainAddress(t *testing.T) string {
+	t.Helper()
+	// A connect of a UDP socket sends nothing: it only picks the source.
+	c, err := net.Dial("udp4", "192.0.2.1:9")
+	if err != nil {
+		t.Fatalf("the host has no IPv4 route out: %v", err)
+	}
+	defer c.Close()
+	return c.LocalAddr().(*net.UDPAddr).IP.String()
+}
+
+// -u,PORT lets UDP port PORT of the host, at its main address and at its
+// loopback, reach the task, and neither the port after it nor TCP port PORT. A
+// datagram also crosses from a task with -U,PORT through the host's loopback to
+// that task, and its answer crosses back.
+func TestADatagramAndItsAnswerCrossBetweenTwoTasksThroughAUDPPortOfTheHost(t *testing.T) {
+	t.Parallel()
+	e := testPodman(t)
+	udp, neighbor, tcp := holdPorts(t, "0.0.0.0")
+	number := udp.LocalAddr().(*net.UDPAddr).Port
+	port, next := strconv.Itoa(number), strconv.Itoa(number+1)
+	udp.Close()
+	neighbor.Close()
+	tcp.Close()
+	in := "pasta:--map-guest-addr,none,-u," + port
+	server, client := e.newRun(t), e.newRun(t)
+	e.start(t, StartInput{ID: server, Image: testImage, Network: in, Args: []string{"perl", "-e", udpServe, port, next}})
+	deadline := time.Now().Add(30 * time.Second)
+	e.waitState(t, server, "running", 30*time.Second)
+	for string(e.outputOf(t, server)) != "ready\n" {
+		if time.Now().After(deadline) {
+			t.Fatalf("the server does not listen; its errors: %s", e.streamOf(t, server, StreamStderr))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	for _, ip := range []string{"127.0.0.1", mainAddress(t)} {
+		if !udpAnswers(t, net.JoinHostPort(ip, port), 20) {
+			t.Errorf("-u,%s: UDP %s:%s gets no answer from the task, want an answer", port, ip, port)
+		}
+		if udpAnswers(t, net.JoinHostPort(ip, next), 3) {
+			t.Errorf("-u,%s: UDP %s:%s is answered, want no answer: the port is not named", port, ip, next)
+		}
+		c, err := net.DialTimeout("tcp4", net.JoinHostPort(ip, port), 5*time.Second)
+		if err == nil {
+			c.Close()
+		}
+		if !errors.Is(err, syscall.ECONNREFUSED) {
+			t.Errorf("-u,%s: a TCP connection to %s:%s gives the error %v, want connection refused", port, ip, port, err)
+		}
+	}
+	e.start(t, StartInput{ID: client, Image: testImage, Network: "pasta:--map-guest-addr,none,-U," + port, Args: []string{"perl", "-e", udpProbe, port, next}})
+	e.waitState(t, client, "exited", time.Minute)
+	if got := string(e.outputOf(t, client)); !strings.HasPrefix(got, "UDP port: answered\n") {
+		t.Errorf("-U,%s to the task with -u,%s: the client printed %q, want the first line %q; its errors: %s", port, port, got, "UDP port: answered", e.streamOf(t, client, StreamStderr))
+	}
+	e.stop(t, client)
+	e.stop(t, server)
+}
+
+// -U,PORT lets the task reach UDP port PORT of the host's loopback, and neither
+// the port after it nor TCP port PORT. A listener of the host is at each of the
+// three, and the host reaches each, so that no answer means that the network
+// stopped it.
+func TestATaskWithAUDPPortOfTheHostsLoopbackReachesThatPortAndNoOther(t *testing.T) {
+	t.Parallel()
+	e := testPodman(t)
+	udp, neighbor, tcp := holdPorts(t, "127.0.0.1")
+	number := udp.LocalAddr().(*net.UDPAddr).Port
+	port, next := strconv.Itoa(number), strconv.Itoa(number+1)
+	for _, c := range []net.PacketConn{udp, neighbor} {
+		go func() {
+			buf := make([]byte, 100)
+			for {
+				n, from, err := c.ReadFrom(buf)
+				if err != nil {
+					return
+				}
+				c.WriteTo(append([]byte("answer to "), buf[:n]...), from)
+			}
+		}()
+		if !udpAnswers(t, c.LocalAddr().String(), 3) {
+			t.Fatalf("the listener of the host at UDP %s does not answer the host", c.LocalAddr())
+		}
+	}
+	// The kernel completes a connection to a listener that accepts none.
+	conn, err := net.DialTimeout("tcp4", tcp.Addr().String(), 5*time.Second)
+	if err != nil {
+		t.Fatalf("the listener of the host at TCP %s does not take a connection of the host: %v", tcp.Addr(), err)
+	}
+	conn.Close()
+	id := e.newRun(t)
+	e.start(t, StartInput{ID: id, Image: testImage, Network: "pasta:--map-guest-addr,none,-U," + port, Args: []string{"perl", "-e", udpProbe, port, next}})
+	e.waitState(t, id, "exited", time.Minute)
+	got := strings.Split(string(e.outputOf(t, id)), "\n")
+	for i, want := range []string{"UDP port: answered", "UDP neighbor: no answer", "TCP port: refused"} {
+		if i >= len(got) || got[i] != want {
+			t.Errorf("-U,%s with the neighbor %s: the task printed %q, want the line %q; its errors: %s", port, next, got, want, e.streamOf(t, id, StreamStderr))
+		}
+	}
+	e.stop(t, id)
 }
 
 // A kill of the unit from outside the Runner reaches the container. The run

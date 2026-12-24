@@ -83,8 +83,11 @@ REALM, under the name REALM/NAME. The SOURCE of an image, a network or a device
 is a word of the realm above. For a top-level realm it is a word of the root,
 which "sealab realm bind" with no NAME gives on the host. A task of the realm
 runs only the realm's images, each by its word. No network is a wall against the
-host, and its traffic does not pass through sealab. Two realms on one podman
-network reach each other. No limit bounds the memory of a device.
+host, and its traffic does not pass through sealab. The root's source
+pasta:-u,PORT opens UDP port PORT of the host, on each of its addresses, to the
+task, and pasta:-U,PORT gives the task UDP port PORT of the host's loopback.
+Two realms on one podman network reach each other. No limit bounds the memory
+of a device.
 
 Examples:
   sealab realm new team --bind anthropic=team.anthropic
@@ -293,9 +296,12 @@ Options:
                                     SOURCE by the word WORD, as for realm new.
                                     For the root, SOURCE is pasta, or
                                     pasta:OPTION,OPTION of
-                                    --map-guest-addr,none, --no-map-gw, -4 and
-                                    -T,PORT, or the name of a podman network of
-                                    the host
+                                    --map-guest-addr,none, --no-map-gw, -4,
+                                    -T,PORT, -u,PORT, which opens UDP port PORT
+                                    of the host to the task, and -U,PORT, which
+                                    gives the task UDP port PORT of the host's
+                                    loopback, or the name of a podman network
+                                    of the host
   --device WORD[=SOURCE]            a task of the realm can take the device
                                     SOURCE by the word WORD, as for realm new.
                                     For the root, SOURCE is a CDI name,

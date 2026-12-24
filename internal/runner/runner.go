@@ -360,7 +360,7 @@ type StartInput struct {
 	CPUMax       uint64            `json:"cpu_max,omitempty" jsonschema:"A bound on CPU for this task, in thousandths of one core: 1000 is one core. The task's container gets podman's --cpus with this bound, so that a program in the task reads it in its own cpu.max. The least value is 10, a hundredth of one core. When absent, the task's container gets no such argument."`
 	Workdir      string            `json:"workdir,omitempty" jsonschema:"The working directory in which the task starts: an absolute, clean path of at most 1024 bytes, not below /tmp, /var/tmp, /run or /dev. One in a volume of the task must be a directory there, or Start answers invalid_argument and starts nothing; one on the image's root that is missing fails the task at its start. When absent, the task starts in its image's own."`
 	Volumes      []Volume          `json:"volumes,omitempty" jsonschema:"The volumes of the task, each at its path: one that the host offers, by a name that Volumes gives, a volume that a realm on the task's path owns, by the realm's id and the volume's name. With a part, the task has that directory of the volume alone. When a volume is not on the host now, Start answers unavailable, and podman makes no empty one. When absent, the task has no volume."`
-	Network      string            `json:"network,omitempty" jsonschema:"The network of the task: pasta, alone or with options after a colon, or the name of a podman network of the host. The options of pasta are --map-guest-addr,none, --no-map-gw, -4 and -T,PORT, joined by commas, and no other. The traffic does not pass through the caller. The task is starting until the host has a default route. When absent, the task has no network."`
+	Network      string            `json:"network,omitempty" jsonschema:"The network of the task: pasta, alone or with options after a colon, or the name of a podman network of the host. The options of pasta are --map-guest-addr,none, --no-map-gw, -4, -T,PORT, -u,PORT and -U,PORT, joined by commas, and no other. -u,PORT opens UDP port PORT of the host, on each of its addresses, to the task. -U,PORT gives the task UDP port PORT of the host's loopback. The traffic does not pass through the caller. The task is starting until the host has a default route. When absent, the task has no network."`
 	Devices      []string          `json:"devices,omitempty" jsonschema:"The devices of the task, each the CDI name of a device of the host, VENDOR/CLASS=NAME, such as nvidia.com/gpu=0. A path is refused. The root file system of a task with a device is not read-only. When absent, the task has no device."`
 	Serve        bool              `json:"serve,omitempty" jsonschema:"When true, the task has the directory serve of its own realm directory at /run/sealab/serve, read-write, so that it can bind a unix socket there that the host can reach. The directory serve must exist, and be no link, in the realm directory of the task; if it is not a directory, Start answers invalid_argument and starts nothing. When absent or false, the task has no such mount."`
 }
@@ -1683,7 +1683,7 @@ var pastaRE = regexp.MustCompile(`^pasta(?::` + pastaOption + `(?:,` + pastaOpti
 
 // pastaOption is an option of pasta that a source may give, as podman takes it:
 // with its value after a comma.
-const pastaOption = `(?:--map-guest-addr,none|--no-map-gw|-4|-T,` + portForm + `)`
+const pastaOption = `(?:--map-guest-addr,none|--no-map-gw|-4|-[TuU],` + portForm + `)`
 
 // portForm is a port, 1 to 65535, with no zero before it.
 const portForm = `(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])`
@@ -1699,8 +1699,15 @@ var networkModes = []string{"bridge", "container", "default", "host", "none", "n
 //
 // The source reaches podman's command line. An option of pasta can write a
 // file of the host, open a port of the container on the host, or give the
-// container every port of the host's loopback, so a new option needs a reason
-// of its own. The name of a network has no colon, so it carries no option of
+// container every port of the host's loopback. An open port of the host is not
+// one container's alone: two containers with -u,PORT for one port both run,
+// which of them gets a datagram is not defined, and so one can take the traffic
+// of the other. The list is therefore closed, and a new option needs a reason
+// of its own. -u,PORT opens one UDP port of the host to the container, because
+// a program that another host dials over UDP, such as an endpoint of QUIC,
+// needs one. -U,PORT gives the container one UDP port of the host's loopback,
+// because a second program on the same host reaches such a port only there.
+// The name of a network has no colon, so it carries no option of
 // podman's, and no mode that joins the network of the host or of another
 // container.
 func ValidNetwork(source string) bool {
@@ -1721,7 +1728,7 @@ func waitForRoute(argv []string) []string {
 }
 
 // NetworkRule says what ValidNetwork takes, for a refusal.
-const NetworkRule = "pasta, alone or with a colon and options among --map-guest-addr,none, --no-map-gw, -4 and -T,PORT, joined by commas, or the name of a podman network"
+const NetworkRule = "pasta, alone or with a colon and options among --map-guest-addr,none, --no-map-gw, -4, -T,PORT, -u,PORT and -U,PORT, joined by commas, or the name of a podman network"
 
 // deviceRE is the qualified name of a device in the Container Device Interface.
 var deviceRE = regexp.MustCompile(`^[a-zA-Z]([a-zA-Z0-9_.-]*[a-zA-Z0-9])?/[a-zA-Z]([a-zA-Z0-9_-]*[a-zA-Z0-9])?=[a-zA-Z0-9]([a-zA-Z0-9_.:-]*[a-zA-Z0-9])?$`)

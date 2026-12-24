@@ -347,7 +347,8 @@ A maker lends a realm's networks in the member `networks` of `sealab.realm/New` 
 A word has the form of an image's word, and the rules on a missing word, on the same word from another source and on the bound of 16 are those of "A realm's images".
 
 - The root takes a source of the host: `pasta`, `pasta:` with options joined by commas, or the name of a podman network of the host.
-  The options are `--map-guest-addr,none`, `--no-map-gw`, `-4` and `-T,PORT`, where PORT is a number.
+  The options are `--map-guest-addr,none`, `--no-map-gw`, `-4`, `-T,PORT`, `-u,PORT` and `-U,PORT`, where PORT is a number.
+  Each may stand more than once, with other options, in any order.
   Another source gets `invalid_argument`: `host`, `container:`, `ns:`, `none`, `private`, `slirp4netns`, `bridge` and each other mode of podman, and any other option of pasta.
   The Runner checks the source again at each start.
   The Linker does not ask whether the host has the podman network. If it is missing when podman starts the task, the task fails.
@@ -364,10 +365,18 @@ A word has the form of an image's word, and the rules on a missing word, on the 
 - The traffic does not pass through the Linker: the Linker routes, bounds and logs none of it.
 - No network is a wall against the host.
   With `pasta`, a task reaches the internet, and addresses of the host such as that of a VPN interface or of a podman bridge; no option closes them.
-  It does not reach the host's main address or the host's loopback, except that `-T,PORT` gives it that one port of the loopback.
+  It does not reach the host's main address or the host's loopback, except for the ports that `-T,PORT` and `-U,PORT` give it.
+  `-T,PORT` gives the task one TCP port of the host's loopback: the task's own loopback, at PORT, leads to it.
+  `-U,PORT` opens UDP port PORT of the host's loopback to each task that starts with this source, and opens no other port of the loopback and no TCP port.
+  The task's own loopback, at PORT, leads to it.
   `--map-guest-addr,none` closes 169.254.1.2, an address of the host, and no other. podman still writes the name `host.containers.internal` for one of the host's addresses in the task's `/etc/hosts`.
   With a podman bridge, a task reaches the internet, 169.254.1.2 and `host.containers.internal`. With a bridge that podman made with `--internal`, it reaches nothing outside the bridge.
   Whether a task reaches the other machines of the host's local network is not known.
+- `-u,PORT` opens UDP port PORT of the task to each machine that reaches the host, and opens no other port and no TCP port.
+  UDP port PORT of the host, on each of its addresses, leads to it.
+  This traffic does not pass through the Linker either.
+  Two tasks that start with one source that has `-u,PORT` both run, and which of them gets a datagram is not defined.
+  A task that holds the word can so take the traffic of another task that has it: lend such a word to a realm that runs one task with it.
 - A podman bridge joins every task on it: two realms that hold the same bridge reach each other, outside the Linker.
   With `pasta`, each task has a network of its own.
 - A network adds no mount and no variable. The host's certificate authorities are not in the container: a program that checks a certificate finds them in its image or in a volume.

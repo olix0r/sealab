@@ -100,6 +100,33 @@ func TestTheHostRefusesANetworkThatIsNoSourceOrNoWord(t *testing.T) {
 	wantMessage(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"networks":{"x":"host"}}`), `"host" is not a network of the host: `+runner.NetworkRule)
 }
 
+// A source with a UDP port in or out is a source of the root, and a task of a
+// realm that New makes with its word starts with the source. A form beside the
+// two is refused by Bind, with a rule that names them, and by New.
+func TestAUDPPortOfPastaIsASourceOfTheRoot(t *testing.T) {
+	fr := newFakeRunner()
+	l, _ := newTestLinker(t, fr, nil)
+	root := rootCaller(l)
+	const source = "pasta:-u,47842,-4,-U,53,-u,53"
+	giveRoot(t, root, `"networks":{"quic":"`+source+`"}`)
+	newNamed(t, root, `{"name":"top","bind":`+spawning+`,"networks":{"quic":"quic"}}`)
+	spawnIn(t, root, `{"realm":"top","image":"img","network":"quic"}`)
+	if got := fr.started()[0].Network; got != source {
+		t.Fatalf("the Runner started the network %q, want %q", got, source)
+	}
+	for _, s := range []string{"pasta:-u", "pasta:-u,0", "pasta:-u,65536", "pasta:-u,1-2", "pasta:-u,127.0.0.1/5", "pasta:-u,5:6", "pasta:-t,5", "pasta:--udp-ports,5"} {
+		a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"networks":{"x":"`+s+`"}}`)
+		wantCodeOf(t, a, http.StatusBadRequest, service.InvalidArgument)
+		wantMessage(t, a, `"`+s+`" is not a network of the host: `+runner.NetworkRule)
+		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"low","networks":{"x":"`+s+`"}}`), http.StatusBadRequest, service.InvalidArgument)
+	}
+	for _, option := range []string{"-u,PORT", "-U,PORT"} {
+		if !strings.Contains(runner.NetworkRule, option) {
+			t.Errorf("the rule %q does not name %s", runner.NetworkRule, option)
+		}
+	}
+}
+
 func TestARealmHoldsAtMostSomeNetworks(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
