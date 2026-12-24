@@ -51,6 +51,9 @@ With any other arguments, the front starts the program of the vendor with them u
 `sealab.lib.shellImage` makes one image, with the same entry point.
 The image of the agents keeps the skill.
 
+**The word.** A realm has one word for the image of the agents, `agent`, and the words `claude` and `codex` go.
+A word that named the harness would say it twice: `sealab task run claude -- claude 'its task'`.
+
 **The texts.** The guide of `sealab skill`, the documents and the scripts of a team give the new form: `sealab task run agent -- claude 'its task'`.
 
 ## What it does not change
@@ -66,9 +69,6 @@ The image of the agents keeps the skill.
 2. The image: the links, the programs of the vendors off the path, the proxy as the entry point; the launcher and the three scripts go. The build of Nix follows.
 3. The guide, the documents, and each script and test that starts an agent.
 
-The three land as one change, because a tree with the old entry point and the new guide starts no agent.
-
-## Open
-
-- Does a realm keep the words `claude` and `codex` for the image? `sealab task run claude -- claude 'its task'` says the name twice. One word `agent` for the image says it once, and each realm that holds `claude` today changes its word.
-- A caller that gives a flag and a task, such as `claude --model NAME 'its task'`, gets the vendor's program with no default of sealab. Is that the rule, or does the front take a few flags of its own?
+Part 1 lands alone: nothing calls the three names until an image links them.
+Parts 2 and 3 land as one change, because a tree with the old entry point and the new guide starts no agent.
+At the install of that change, each realm that holds the word `claude` or `codex` takes the word `agent`, and each caller gives the new form.
