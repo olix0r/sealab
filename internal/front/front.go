@@ -38,6 +38,9 @@ type Config struct {
 	// Kinds is a test's own table, with addresses of its own: nil gives
 	// proxy.Kinds.
 	Kinds []proxy.Kind
+	// atInbox is a test's own step, which runs after the front made the
+	// sockets of its inbox, "served", and before it removes them, "ending".
+	atInbox func(step string)
 }
 
 // libexec is not on the path, so that a harness's name on the path is its front.
@@ -112,20 +115,25 @@ func Run(c Config) int {
 		return fail(1, fmt.Errorf("the proxy serves no address of the kind %s: the realm needs the service %s", s.kind.Name, s.kind.DefaultService))
 	}
 	conn.Close()
+	// From here a signal waits for the harness, so that what the front makes,
+	// the sockets of the inbox among it, is removed after the harness. The
+	// front takes the signals before it makes anything, and stops after it
+	// removed everything. An exec resets the signals.
+	signals := make(chan os.Signal, 4)
+	if h.filter != nil {
+		signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGQUIT)
+		defer signal.Stop(signals)
+	}
 	if h.inbox {
 		end, err := s.serveInbox()
 		if err != nil {
 			return fail(1, err)
 		}
 		defer end()
-	}
-
-	// From here a signal waits for the harness, so that what the front made
-	// is removed after the harness. An exec resets the signals.
-	signals := make(chan os.Signal, 4)
-	if h.filter != nil {
-		signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGQUIT)
-		defer signal.Stop(signals)
+		if c.atInbox != nil {
+			c.atInbox("served")
+			defer c.atInbox("ending")
+		}
 	}
 	args, env, cleanup, err := h.start(s)
 	if err != nil {
@@ -165,8 +173,8 @@ func Run(c Config) int {
 }
 
 // serveInbox serves the inbox of the task, unless its local address is there
-// already: a second server would replace the sockets of the first and remove
-// them at its end. It notes whether the task then has an inbox.
+// already, as when the harness of an agent starts another: a second server
+// would replace the sockets of the first and remove them at its end. It notes whether the task then has an inbox.
 func (s *session) serveInbox() (end func(), err error) {
 	local := filepath.Join(s.Dir, "inbox.sock")
 	there := func() bool {

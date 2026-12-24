@@ -81,8 +81,8 @@ func withHooks(t *testing.T, args []string, timeout float64) {
 	}
 }
 
-// With the local address there, as under a proxy that has --inbox, the harness
-// gets the hooks, and the front serves no inbox and replaces no socket.
+// With the local address there, as when the harness of an agent starts another,
+// the harness gets the hooks, and the front serves no inbox and replaces no socket.
 func TestWithTheLocalAddressThereTheClaudeFrontServesNoInbox(t *testing.T) {
 	for idle, timeout := range map[string]float64{"": 60, "0": 60, "90": 150, "3600": 3660} {
 		f := standIn(t, recorder)
@@ -205,6 +205,38 @@ func TestTheFrontsOfCodexAndAgyServeNoInbox(t *testing.T) {
 		}
 		if slices.Contains(f.args(t), "--settings") || strings.Contains(strings.Join(f.args(t), " "), "messages") {
 			t.Errorf("%s: arguments %q", name, f.args(t))
+		}
+	}
+}
+
+// A signal at any time after the sockets of the inbox are made removes them.
+// One that comes before the harness waits for it and reaches it. One that comes
+// after the harness waits for the end of the inbox.
+func TestASignalAtAnyTimeRemovesTheSocketsOfTheInboxOfTheClaudeFront(t *testing.T) {
+	for word, sig := range signals {
+		for step, c := range map[string]struct {
+			script string
+			status int
+		}{
+			"served": {"exec sleep 5", 128 + int(sig)},
+			"ending": {"exit 3", 3},
+		} {
+			f := standIn(t, c.script)
+			if err := os.Mkdir(f.serve, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			cmd := f.command(t, "claude", []string{"FRONT_AT=" + step, "FRONT_SIGNAL=" + word}, "task")
+			stop := defaultSignals()
+			r := finish(t, cmd)
+			stop()
+			if r.status != c.status {
+				t.Errorf("%s, %s: status %d, want %d", word, step, r.status, c.status)
+			}
+			for _, sock := range []string{filepath.Join(f.serve, "inbox.sock"), filepath.Join(f.dir, "inbox.sock")} {
+				if _, err := os.Lstat(sock); err == nil {
+					t.Errorf("%s, %s: the front left %s", word, step, sock)
+				}
+			}
 		}
 	}
 }

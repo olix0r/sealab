@@ -38,6 +38,9 @@ case "$#:${1-}" in
 	exit 2
 	;;
 esac
+# The image's agy. The name agy on the path is the front of sealab, to which
+# "login" would be a task.
+agy=/usr/local/libexec/sealab/agy
 umask 077
 # The image sets CLOUD_CODE_URL for a task. The login speaks to Google, and no
 # proxy listens for it.
@@ -102,7 +105,7 @@ put() {
 }
 mkdir -p -- "$home/$dir" || finish 1
 if [ -z "$renew" ]; then
-	start agy login --no-browser
+	start "$agy" login --no-browser
 	if [ "$status" -ne 0 ]; then
 		finish "$status"
 	fi
@@ -122,7 +125,7 @@ cp -- "$login" "$home/$rel" && cp -- "$login" "$home/before" || finish 1
 if [ "$rel" = "$dir/$unified" ]; then
 	: >"$home/$rel-session" || finish 1
 fi
-start timeout 60 agy models
+start timeout 60 "$agy" models
 if [ "$(epoch "$home/$rel")" -gt "$old" ]; then
 	# A login of a person, or none, stays as it is.
 	if cmp -s "$login" "$home/before"; then

@@ -278,6 +278,46 @@ The fronts of `codex` and `agy` serve no inbox.
 
 The tests of `internal/front` run each front with a stand-in harness, and hold the command of a hook to the output of the script.
 
+### The inbox
+
+The inbox of a task is where a caller sends text to the task.
+The front of `claude` serves it, and the command of the front's two hooks reads it (see "Claude Code").
+The inbox is no kind of provider, and the proxy knows nothing of it.
+
+The front serves the inbox when the task has the directory `/run/sealab/serve`, `ServeDir` in `service`, and the local address is not there yet.
+When the directory is not there, there is no inbox, the front says nothing of it, and the harness runs.
+The name is the value of `SEALAB_INBOX`, or `inbox` when the variable is not set or is empty.
+A value that is no name that a daemon may serve ends the front with status 1 before the harness starts, with one line that names the variable, also when the directory is not there.
+Such a name is a service name of at most 84 bytes that does not start with `sealab` in any case.
+The front serves two sockets, and both are ready before the harness starts:
+
+- The served name, `/run/sealab/serve/NAME.sock`, with the mode 0666, as `ServeNamed` serves a name.
+- The local address, `/tmp/sealab-proxy/inbox.sock`, which the processes of the task reach.
+
+The front replaces a socket that is at the path of the served name, also one that another program serves.
+A socket at the local address says that the task has an inbox already, as when the harness of an agent starts another: the front then serves none and replaces no socket.
+When the front cannot make one of the two sockets, as when a file that is no socket is at its path, it ends with status 1 before the harness starts, with one line.
+
+The served name states the protocol `sealab.olix0r.net/inbox/v1`, and checks each request as each service does, the header `Sealab-Realm` included.
+It has one endpoint, `Send`, which takes `{"text": "..."}` and answers `{}` when the message is in the queue.
+It does not wait for a reader.
+The text is a string that is not empty, of at most 65,536 bytes, and any other body gets `invalid_argument`.
+The queue is in memory and holds at most 64 messages, and a `Send` into a full queue gets `unavailable`.
+Each message holds the text, the caller's path, and the time of its arrival in UTC.
+
+The local address has one call, `POST /Take`, with `{}` or `{"wait": SECONDS}`, where SECONDS is a whole number from 0 to 3600.
+It answers `{"messages": [{"from": "/a/b", "text": "...", "at": "2026-01-02T03:04:05Z"}]}`, in the order of arrival, and removes those messages from the queue.
+With no message and a wait, it answers when a message comes or when the wait ends, then with an empty list.
+Each message goes to one `Take`, and a `Take` whose caller goes away during the wait takes no message.
+An answer that cannot be written loses its messages, and the front says how many in one line on standard error.
+Any other request gets an error in sealab's own form, `{"code", "message"}`.
+
+A text is content of a task: the inbox writes no text of a message on standard error, in a log or in a span.
+The front ends the inbox after the harness, and no open `Take` or `Send` holds it.
+When messages wait then, it says in one line on standard error how many were not read.
+The front takes the signals TERM, INT, HUP and QUIT before it makes the sockets, and stops after it removed them, so a signal at any time leaves no socket.
+`TestASignalAtAnyTimeRemovesTheSocketsOfTheInboxOfTheClaudeFront` holds this, and the tests of `internal/inbox` hold the queue and its two addresses.
+
 ## Claude Code
 
 The program `sealab-claude` takes exactly one argument, and prints one line of usage for any other count.
@@ -732,7 +772,7 @@ What a volume of modules does not do:
 
 ## The proxy
 
-`sealab-proxy [--require KIND]... [--inbox] [--] COMMAND [ARG]...` is a second name of the binary `sealab`, as `git-remote-sealab` is.
+`sealab-proxy [--require KIND]... [--] COMMAND [ARG]...` is a second name of the binary `sealab`, as `git-remote-sealab` is.
 It is no command of `sealab`, and neither `sealab --help` nor the guide of `sealab skill` names it.
 `sealab-proxy --help` prints its own help.
 It is a wrapper for the entry point of a container, for the programs that need the address of a provider: its code knows no program, and names no flag, variable or path of a harness.
@@ -764,7 +804,7 @@ The Codex CLI speaks to no unix socket, so the address of `openai` is a fixed po
 The address of `antigravity` is a fixed port of the loopback for the same reason as that of `openai`: `agy` dials an origin.
 The service of the protocol `thinkingmachines.dev/tinker/v1` is `sealab-svc-tinker` (see `docs/reference/inference.md`, "The Tinker service").
 The entry of the kind `tinker` takes its endpoints from the provider of that service, and its address is a fixed port of the loopback, because the SDK takes one base address.
-The kind `tinker` is no harness: `sealab-agent` has no harness for it, and a program runs under the proxy with `sealab-proxy --require tinker -- COMMAND`.
+The kind `tinker` is no harness: no front calls it, and a program runs under the proxy with `sealab-proxy --require tinker -- COMMAND`.
 The loopback of a task is its own, so no other task reaches the port.
 Any user of the task can connect to it, as any can call the realm socket.
 A kind whose client sends no warm-up has none.
@@ -883,45 +923,6 @@ Every other request gets 404 from the proxy, and does not reach the realm.
 No variable names the service, and `--require` does not know it: no command needs telemetry to start.
 A realm that holds no such service has no such address, and the proxy says nothing of it.
 When another program of the container holds the address, the proxy leaves it and says nothing; any other failed listen is one line on standard error, and the command runs.
-
-### The inbox
-
-With the flag `--inbox`, the proxy also serves the inbox of its task, by which a caller sends text to the task.
-The inbox is no kind of provider.
-Without the flag the proxy binds no socket of an inbox and reads no variable of it: the base image starts with the proxy, and its daemons and tasks serve names of their own.
-The entry point of the base image does not give the flag.
-The launcher `sealab-agent` gives it for Claude Code alone, and `sealab-claude-inbox` reads the inbox (see "Claude Code").
-
-The proxy serves the inbox when the task has the directory `/run/sealab/serve`, `ServeDir` in `service`.
-When the directory is not there, there is no inbox, the proxy says nothing of it, and the command runs.
-The name is the value of `SEALAB_INBOX`, or `inbox` when the variable is not set or is empty.
-A value that is no name that a daemon may serve ends the proxy with status 1 before the command starts, with one line that names the variable, also when the directory is not there.
-Such a name is a service name of at most 84 bytes that does not start with `sealab` in any case.
-The proxy serves two sockets, and both are ready before the command starts:
-
-- The served name, `/run/sealab/serve/NAME.sock`, with the mode 0666, as `ServeNamed` serves a name.
-- The local address, `/tmp/sealab-proxy/inbox.sock`, which the processes of the task reach.
-
-The proxy replaces a socket that is at either path, also one that another program serves.
-When the proxy cannot make one of the two sockets, as when a file that is no socket is at its path, it ends with status 1 before the command starts, with one line.
-
-The served name states the protocol `sealab.olix0r.net/inbox/v1`, and checks each request as each service does, the header `Sealab-Realm` included.
-It has one endpoint, `Send`, which takes `{"text": "..."}` and answers `{}` when the message is in the queue.
-It does not wait for a reader.
-The text is a string that is not empty, of at most 65,536 bytes, and any other body gets `invalid_argument`.
-The queue is in memory and holds at most 64 messages, and a `Send` into a full queue gets `unavailable`.
-Each message holds the text, the caller's path, and the time of its arrival in UTC.
-
-The local address has one call, `POST /Take`, with `{}` or `{"wait": SECONDS}`, where SECONDS is a whole number from 0 to 3600.
-It answers `{"messages": [{"from": "/a/b", "text": "...", "at": "2026-01-02T03:04:05Z"}]}`, in the order of arrival, and removes those messages from the queue.
-With no message and a wait, it answers when a message comes or when the wait ends, then with an empty list.
-Each message goes to one `Take`, and a `Take` whose caller goes away during the wait takes no message.
-An answer that cannot be written loses its messages, and the proxy says how many in one line on standard error.
-Any other request gets an error in sealab's own form, `{"code", "message"}`.
-
-A text is content of a task: the proxy writes no text of a message on standard error, in a log or in a span.
-The proxy ends when the command ends, and no open `Take` or `Send` holds it.
-When messages wait then, it says in one line on standard error how many were not read.
 
 ## The guide and the skill
 

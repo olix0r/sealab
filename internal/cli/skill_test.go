@@ -521,17 +521,17 @@ func TestTheGuideSaysWhichImageRunsACommandAndWhichAnAgent(t *testing.T) {
 	}
 }
 
-// The guide names the tools that the harness lacks in the image of the agents, as the
-// program that starts the harness gives them.
+// The guide names the tools that the harness lacks in the image of the agents, as
+// its front gives them.
 func TestTheGuideNamesTheToolsThatTheClaudeImageRefuses(t *testing.T) {
 	guide := wholeGuide()
-	script, err := os.ReadFile("../../images/agent/sealab-claude")
+	front, err := os.ReadFile("../front/harness.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`--disallowedTools (\S+)`).FindSubmatch(script)
+	m := regexp.MustCompile(`"--disallowedTools", "([^"]+)"`).FindSubmatch(front)
 	if m == nil {
-		t.Fatal("sealab-claude gives no --disallowedTools")
+		t.Fatal("the front of claude gives no --disallowedTools")
 	}
 	if tools := strings.ReplaceAll(string(m[1]), ",", ", "); !strings.Contains(guide, "without the tools "+tools+".") {
 		t.Errorf("the guide does not say that the image starts the harness without the tools %s", tools)
@@ -636,24 +636,19 @@ func TestTheGuideSaysHowATaskGivesItsResultAndHowItsParentReadsIt(t *testing.T) 
 }
 
 // The guide names the three variables that keep an agent's record in a volume,
-// and each entry script of an image reads the variable that the guide names for
-// it.
+// and the front of each harness reads the variable that the guide names for it.
 func TestTheGuideNamesTheVariablesThatKeepAnAgentsRecordInAVolume(t *testing.T) {
 	guide := wholeGuide()
-	for variable, path := range map[string]string{
-		"CLAUDE_CONFIG_DIR": "../../images/agent/sealab-claude",
-		"CODEX_HOME":        "../../images/agent/sealab-codex",
-		"AGY_HOME":          "../../images/agent/sealab-agy",
-	} {
+	front, err := os.ReadFile("../front/harness.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, variable := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "AGY_HOME"} {
 		if !strings.Contains(guide, variable) {
 			t.Errorf("the guide does not name %s", variable)
 		}
-		script, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(script), "${"+variable+"-}") {
-			t.Errorf("%s does not read %s", path, variable)
+		if !strings.Contains(string(front), `s.value("`+variable+`")`) {
+			t.Errorf("no front reads %s", variable)
 		}
 	}
 	for _, want := range []string{

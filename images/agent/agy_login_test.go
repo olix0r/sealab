@@ -1,6 +1,9 @@
+// Package agent holds the tests of the files of the image of the agents. It has
+// no code.
 package agent
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"os/exec"
@@ -24,6 +27,80 @@ func unifiedLogin(access string, expiry time.Time) string {
 	l := login(access, expiry)
 	return strings.TrimSuffix(l, "}\n") + `,"unified":true,"tier_display_name":"Free"}` + "\n"
 }
+
+type result struct {
+	status         int
+	stdout, stderr string
+}
+
+// agyPath is the path by which the login names agy: under the name on the path,
+// its arguments would be a task.
+const agyPath = "/usr/local/libexec/sealab/agy"
+
+// standIn writes an agy that runs script, and returns the directory of the
+// record and a directory for PATH that holds no agy. The stand-in is below it,
+// where only the copy of loginScript finds it.
+func standIn(t *testing.T, script string) (rec, bin string) {
+	t.Helper()
+	rec, bin = t.TempDir(), t.TempDir()
+	dir := filepath.Join(bin, "libexec")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "agy"), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return rec, bin
+}
+
+// loginScript is a copy of sealab-agy-login that runs the stand-in of bin in
+// the place of the image's agy.
+func loginScript(t *testing.T, bin string) string {
+	t.Helper()
+	data, err := os.ReadFile("sealab-agy-login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), agyPath) {
+		t.Fatalf("sealab-agy-login does not name %s", agyPath)
+	}
+	script := filepath.Join(bin, "sealab-agy-login")
+	if err := os.WriteFile(script, []byte(strings.ReplaceAll(string(data), agyPath, filepath.Join(bin, "libexec", "agy"))), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return script
+}
+
+// run runs sealab-agy-login with args under a made-up environment, with a
+// standard input that holds a line.
+func run(t *testing.T, bin, rec string, env []string, args ...string) result {
+	t.Helper()
+	cmd := exec.Command("/bin/sh", append([]string{loginScript(t, bin)}, args...)...)
+	cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "REC=" + rec}, env...)
+	cmd.Stdin = strings.NewReader("a line\n")
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	err := cmd.Run()
+	r := result{stdout: out.String(), stderr: errb.String()}
+	var xe *exec.ExitError
+	if errors.As(err, &xe) {
+		r.status = xe.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func readFile(t *testing.T, dir, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func lines(s string) []string { return strings.Split(strings.TrimSuffix(s, "\n"), "\n") }
 
 // A stand-in agy for sealab-agy-login. "agy login --no-browser" prints an
 // address, reads a code from standard input, and writes $REC/new as the login.
@@ -100,7 +177,7 @@ func (e *loginEnv) write(path, text string) {
 
 func (e *loginEnv) run(args ...string) result {
 	e.t.Helper()
-	return run(e.t, e.bin, e.rec, e.env, "sealab-agy-login", args...)
+	return run(e.t, e.bin, e.rec, e.env, args...)
 }
 
 // held checks that the secret's directory holds the login with the text, in
@@ -376,11 +453,7 @@ while :; do sleep 0.05; done
 `)
 		old := login("access-old", now.Add(time.Minute))
 		e.write(filepath.Join(e.secret, loginName), old)
-		script, err := filepath.Abs("sealab-agy-login")
-		if err != nil {
-			t.Fatal(err)
-		}
-		cmd := exec.Command("/bin/sh", append([]string{script}, args...)...)
+		cmd := exec.Command("/bin/sh", append([]string{loginScript(t, e.bin)}, args...)...)
 		cmd.Env = append([]string{"PATH=" + e.bin + ":/usr/bin:/bin", "REC=" + e.rec}, e.env...)
 		cmd.Stdin = strings.NewReader("")
 		if err := cmd.Start(); err != nil {
@@ -423,11 +496,7 @@ exec sleep 6
 `)
 	old := login("access-old", now.Add(time.Minute))
 	e.write(filepath.Join(e.secret, loginName), old)
-	script, err := filepath.Abs("sealab-agy-login")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("/bin/sh", script)
+	cmd := exec.Command("/bin/sh", loginScript(t, e.bin))
 	cmd.Env = append([]string{"PATH=" + e.bin + ":/usr/bin:/bin", "REC=" + e.rec}, e.env...)
 	cmd.Stdin = strings.NewReader("")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -468,8 +537,8 @@ func TestTheLoginUnsetsCloudCodeURLBeforeItRunsAgy(t *testing.T) {
 			args = append(args, "--renew")
 		}
 		// The stand-in's case arms exit; the env line must come first.
-		e.write(filepath.Join(e.bin, "agy"), "#!/bin/sh\nenv > \"$REC/env\"\n"+loginAgy)
-		if err := os.Chmod(filepath.Join(e.bin, "agy"), 0o755); err != nil {
+		e.write(filepath.Join(e.bin, "libexec", "agy"), "#!/bin/sh\nenv > \"$REC/env\"\n"+loginAgy)
+		if err := os.Chmod(filepath.Join(e.bin, "libexec", "agy"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if r := e.run(args...); r.status != 0 {

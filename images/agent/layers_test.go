@@ -110,10 +110,6 @@ func TestTheBinaryIsAboveThePackagesAndToolsOfEachTaskImage(t *testing.T) {
 		if base := args["BASE"]; dir != "base" && base != lower {
 			t.Errorf("%s: the default of ARG BASE is %q, not %s", name, base, lower)
 		}
-		// The image agent has tags after it: its stage is the one to follow.
-		if a := stages["agent"]; dir == "agent" && a != nil {
-			cur = a
-		}
 		// Follow the last stage through the stages of this file to the image
 		// that the first of them stands on. A stage name leaves the map when
 		// it is followed, so the walk ends.

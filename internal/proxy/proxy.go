@@ -8,9 +8,7 @@
 // holds the facts of one provider, with the provider's own handler of its
 // wire, and the general parts take every word of the provider's from the
 // kind. A further kind is one entry of Kinds. It needs a handler of its own only
-// when its wire is no call of a method and a path that a Call states. When it
-// is asked, the proxy also serves the inbox of the task, which is no kind: see
-// the package internal/inbox.
+// when its wire is no call of a method and a path that a Call states.
 package proxy
 
 import (
@@ -861,10 +859,6 @@ type Config struct {
 	Dir string
 	// Require names the kinds that must be served.
 	Require []string
-	// Inbox asks the proxy for the inbox of the task: see inbox.Serve.
-	Inbox bool
-	// ServeDir is the directory of the served names; service.ServeDir when "".
-	ServeDir string
 	// Path is the command's program, and Args its argument list, Args[0]
 	// included.
 	Path string
@@ -896,7 +890,7 @@ type Config struct {
 }
 
 // Run reads what the realm holds, serves the address of each kind that the realm
-// holds, serves the inbox when c.Inbox asks for it, starts the command, passes
+// holds, starts the command, passes
 // each signal on to it, and returns its exit status: the status of an exit, or
 // 128 and the number of the signal that ended it. The error is the proxy's
 // own, before the command ran, and the status is then 1, or 126 for a command
@@ -932,14 +926,6 @@ func Run(ctx context.Context, c Config) (int, error) {
 			return 1, err
 		}
 		chosenFor[i] = chosen{name, named}
-	}
-	var inboxAt string
-	if c.Inbox {
-		name, err := inbox.Name(variable(c.Environ, inbox.Var))
-		if err != nil {
-			return 1, err
-		}
-		inboxAt = name
 	}
 	held, sig, err := discover(ctx, c)
 	if sig != nil {
@@ -1013,13 +999,6 @@ func Run(ctx context.Context, c Config) (int, error) {
 		default:
 			fmt.Fprintf(c.Stderr, "%s: the telemetry of this realm's name %s is not served: %v\n", Name, name, err)
 		}
-	}
-	if c.Inbox {
-		end, err := inbox.Serve(inbox.Config{ServeDir: c.ServeDir, Dir: dir, Name: inboxAt, Prefix: Name, Stderr: c.Stderr})
-		if err != nil {
-			return 1, err
-		}
-		defer end()
 	}
 	env := c.Environ
 	if env == nil {

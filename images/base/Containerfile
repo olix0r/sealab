@@ -2,7 +2,7 @@
 # git-remote-sealab, a shell, curl, jq, python3 with the module sealab, and sleep.
 # Its entry point is the proxy, so a task of this image runs the arguments after -- as a command, always
 # (docs/reference/agents.md, "The proxy"). The image of the agents, images/agent,
-# holds the files of this one, with an entry point of its own.
+# holds the files of this one, with the harnesses, and has its entry point.
 #
 # Each task image copies sealab above its packages and tools. Only the image
 # of the agents adds a layer above it, for the skill. The layers below the

@@ -12,14 +12,12 @@ import (
 	"strings"
 	"syscall"
 
-	"tangled.org/olix0r.net/sealab/internal/inbox"
 	"tangled.org/olix0r.net/sealab/internal/proxy"
-	"tangled.org/olix0r.net/sealab/service"
 )
 
 // proxyUsage is the help of sealab-proxy. The binary answers to that name as
 // it does to git-remote-sealab, and the command line of sealab names neither.
-var proxyUsage = `usage: ` + proxy.Name + ` [--require KIND]... [--inbox] [--] COMMAND [ARG]...
+var proxyUsage = `usage: ` + proxy.Name + ` [--require KIND]... [--] COMMAND [ARG]...
 
 Runs COMMAND in a task, with the addresses of the providers that the realm
 holds. This is the entry point of an image that runs a program which needs
@@ -60,33 +58,14 @@ nothing. For each kind:
                line, except when the realm holds no default name, and COMMAND
                runs either way.
 
-The entry point of the agent image, sealab-agent, requires the kind of its
-harness, always: anthropic for claude, openai for codex and antigravity for agy.
+The entry point of the agent image requires no kind: the program that it runs
+checks for the address that it needs.
 When the realm socket gives no answer and no kind is required, no kind is
 served, and COMMAND runs. An address that another proxy of the container serves
 already, for the same kind and the same name of the realm, is left as it is:
 that proxy serves it, and this proxy removes nothing of it. An address that a program holds that is no such proxy, or a proxy
 of another name, is a failed listen: an error for a required kind, and a line
 on standard error for any other.
-
-With --inbox, and when the task has the directory ` + service.ServeDir + `, the proxy also
-serves the inbox of the task before COMMAND starts: a served name, so that a
-caller sends text to the task. Without that directory there is no inbox, and the
-proxy says nothing of it. The name is the value of SEALAB_INBOX, or inbox when
-the variable is not set or is empty. A value that is no name that a daemon may
-serve ends the proxy before COMMAND starts, with one line. When the proxy
-cannot make a socket of the inbox, it ends in the same way. The name speaks
-` + inbox.Protocol + `. Its one endpoint, Send, takes
-{"text": "..."} with 1 to 65536 bytes of text. The queue is in memory and holds
-at most 64 messages.
-
-The processes of the task read the queue at
-  ` + proxy.DefaultDir + `/inbox.sock
-with POST /Take, which takes {} or {"wait": SECONDS}, from 0 to 3600, and
-removes the messages that it gives:
-  {"messages": [{"from": "/a/b", "text": "...", "at": "2026-01-02T03:04:05Z"}]}
-The proxy says on standard error, in one line each, how many messages it lost
-in an answer that it could not write, and how many nobody read when it ends.
 
 Exit status: that of COMMAND, or 128 and the number of the signal that ended
 it. When the proxy ends before COMMAND starts, its own status comes first: 1
@@ -97,7 +76,6 @@ came before COMMAND started.
 Options:
   --require KIND   a kind that must be served: when it is not, the proxy ends
                    with the same line, before COMMAND starts
-  --inbox          serve the inbox of the task
   --               what follows is COMMAND
 `
 
@@ -136,7 +114,6 @@ func proxyAddress(k proxy.Kind) string {
 // that is not found, and 1 for an error of the proxy's own.
 func ProxyMain(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv Getenv) int {
 	var require []string
-	var inbox bool
 	rest := args
 parse:
 	for len(rest) > 0 {
@@ -148,9 +125,6 @@ parse:
 		case a == "--":
 			rest = rest[1:]
 			break parse
-		case a == "--inbox":
-			inbox = true
-			rest = rest[1:]
 		case a == "--require":
 			if len(rest) < 2 {
 				return proxyUsageError(stderr, "--require needs a kind")
@@ -209,7 +183,6 @@ parse:
 	status, err := proxy.Run(context.Background(), proxy.Config{
 		Socket:  sock,
 		Require: require,
-		Inbox:   inbox,
 		Path:    path,
 		Args:    rest,
 		Environ: os.Environ(),

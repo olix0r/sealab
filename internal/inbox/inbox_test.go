@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -13,28 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/inbox"
 	"tangled.org/olix0r.net/sealab/service"
-	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
-
-// inboxScript is holdScript, and says which sockets of the inbox were there when
-// the command started.
-const inboxScript = `if [ -S "$DIR/serve/inbox.sock" ]; then : > "$DIR/name-up"; fi
-if [ -S "$DIR/addr/inbox.sock" ]; then : > "$DIR/local-up"; fi
-` + holdScript
-
-// inboxRun is a run that asks for the inbox, with a directory of the test as
-// the directory of the served names.
-func inboxRun(t *testing.T) *run {
-	t.Helper()
-	r := newRun(t, servicetest.Listen(t, emptyRealm), inboxScript)
-	r.c.Inbox = true
-	r.c.ServeDir = r.path("serve")
-	if err := os.Mkdir(r.c.ServeDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return r
-}
 
 // served is a client of the served name, as the Linker calls it.
 func (r *run) served(name string) *http.Client {
@@ -117,46 +100,6 @@ func errorCode(t *testing.T, answer string) string {
 	return code
 }
 
-// ended fails the test unless the run ends with the status of holdScript.
-func ended(t *testing.T, status int, err error) {
-	t.Helper()
-	if status != 3 || err != nil {
-		t.Fatalf("status %d, %v", status, err)
-	}
-}
-
-// A bad name ends the proxy also in a task with no directory of served names:
-// the maker's mistake shows before the maker asks for that directory.
-func TestABadNameOfTheInboxEndsTheProxyWithNoDirectoryToo(t *testing.T) {
-	r := inboxRun(t)
-	os.Remove(r.c.ServeDir)
-	r.c.Environ = append(r.c.Environ, "SEALAB_INBOX=no name")
-	if status, err := r.runBounded(t); status != 1 || err == nil || r.ran() {
-		t.Errorf("status %d, %v, ran %v", status, err, r.ran())
-	}
-}
-
-// Without the flag the proxy binds nothing, and reads no variable of the inbox:
-// a value that is no name costs nothing.
-func TestWithoutTheFlagTheProxyBindsNoSocketOfAnInbox(t *testing.T) {
-	for _, value := range []string{"mine", "no name"} {
-		r := inboxRun(t)
-		r.c.Inbox = false
-		r.c.Environ = append(r.c.Environ, "SEALAB_INBOX="+value)
-		status, err := r.during(t, func() {
-			if entries, err := os.ReadDir(r.c.ServeDir); err != nil || len(entries) != 0 {
-				t.Errorf("the directory of servers holds %v, %v", entries, err)
-			}
-			if _, err := os.Lstat(filepath.Join(r.c.Dir, "inbox.sock")); err == nil {
-				t.Error("the local address is there")
-			}
-		})
-		ended(t, status, err)
-	}
-}
-
-// With the flag and no directory of served names, there is no inbox, the proxy
-// says nothing, and the command runs.
 func TestWithNoDirectoryOfServedNamesThereIsNoInbox(t *testing.T) {
 	for _, file := range []bool{false, true} {
 		r := inboxRun(t)
@@ -164,21 +107,20 @@ func TestWithNoDirectoryOfServedNamesThereIsNoInbox(t *testing.T) {
 		if file {
 			os.WriteFile(r.c.ServeDir, nil, 0o600)
 		}
-		status, err := r.during(t, func() {
+		r.during(t, func() {
 			if _, err := os.Lstat(filepath.Join(r.c.Dir, "inbox.sock")); err == nil {
 				t.Error("the local address is there")
 			}
 		})
-		ended(t, status, err)
-		if !r.ran() || r.errput() != "" {
-			t.Errorf("ran %v, stderr %q", r.ran(), r.errput())
+		if r.errput() != "" {
+			t.Errorf("stderr %q", r.errput())
 		}
 	}
 }
 
-// Both sockets are there when the command starts, the served one with the mode
-// that the system dials, and neither is there after the end.
-func TestTheInboxIsServedBeforeTheCommandStarts(t *testing.T) {
+// Both sockets are there when Serve returns, the served one with the mode that
+// the system dials, and neither is there after the end.
+func TestTheInboxIsReadyWhenServeReturns(t *testing.T) {
 	r := inboxRun(t)
 	name := filepath.Join(r.c.ServeDir, "inbox.sock")
 	// A socket that an earlier run left is replaced.
@@ -188,17 +130,17 @@ func TestTheInboxIsServedBeforeTheCommandStarts(t *testing.T) {
 	}
 	stale.(*net.UnixListener).SetUnlinkOnClose(false)
 	stale.Close()
-	status, err := r.during(t, func() {
-		for _, up := range []string{"name-up", "local-up"} {
-			if _, err := os.Stat(r.path(up)); err != nil {
-				t.Errorf("%s: the socket was not there at the start", up)
-			}
+	r.during(t, func() {
+		if got, answer := r.send(t, "/a", "one"); got != http.StatusOK {
+			t.Errorf("Send: %d %s", got, answer)
+		}
+		if got := texts(r.take(t, "{}")); !slices.Equal(got, []string{"one"}) {
+			t.Errorf("Take: %v", got)
 		}
 		if info, err := os.Stat(name); err != nil || info.Mode().Perm() != 0o666 {
 			t.Errorf("the served socket: %v, %v", info, err)
 		}
 	})
-	ended(t, status, err)
 	for _, path := range []string{name, filepath.Join(r.c.Dir, "inbox.sock")} {
 		if _, err := os.Lstat(path); err == nil {
 			t.Errorf("%s is there after the end", path)
@@ -206,9 +148,9 @@ func TestTheInboxIsServedBeforeTheCommandStarts(t *testing.T) {
 	}
 }
 
-// A socket of the inbox that cannot be made ends the proxy: the command would
-// run with no inbox, or with one that nothing reads.
-func TestASocketOfTheInboxThatCannotBeMadeEndsTheProxy(t *testing.T) {
+// A socket of the inbox that cannot be made is an error: the harness would run
+// with no inbox, or with one that nothing reads.
+func TestASocketOfTheInboxThatCannotBeMadeIsAnError(t *testing.T) {
 	for _, local := range []bool{false, true} {
 		r := inboxRun(t)
 		dir := r.c.ServeDir
@@ -222,9 +164,8 @@ func TestASocketOfTheInboxThatCannotBeMadeEndsTheProxy(t *testing.T) {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		status, err := r.runBounded(t)
-		if status != 1 || err == nil || !strings.Contains(err.Error(), path) || strings.Contains(err.Error(), "\n") || r.ran() {
-			t.Errorf("%s: status %d, %v, ran %v", path, status, err, r.ran())
+		if _, err := r.serve(); err == nil || !strings.Contains(err.Error(), path) || strings.Contains(err.Error(), "\n") {
+			t.Errorf("%s: %v", path, err)
 		}
 	}
 }
@@ -235,27 +176,50 @@ func TestTheVariableNamesTheInbox(t *testing.T) {
 		r := inboxRun(t)
 		// A shorter directory, so that the path of the longest name fits.
 		r.c.ServeDir = shortDir(t)
-		r.c.Environ = append(r.c.Environ, "SEALAB_INBOX="+value)
-		status, err := r.during(t, func() {
+		r.value = value
+		r.during(t, func() {
 			if got, answer := request(t, r.served(name), "GET", "/"+name, "/a", ""); got != http.StatusOK {
 				t.Errorf("GET /%s: %d %s", name, got, answer)
 			}
 		})
-		ended(t, status, err)
 	}
 	for _, value := range []string{"no name", "a/b", "a\nb", "sealab", "SeaLab.inbox", strings.Repeat("a", 85)} {
-		r := inboxRun(t)
-		r.c.Environ = append(r.c.Environ, "SEALAB_INBOX="+value)
-		status, err := r.runBounded(t)
-		if status != 1 || err == nil || !strings.Contains(err.Error(), "SEALAB_INBOX") || strings.Contains(err.Error(), "\n") || r.ran() {
-			t.Errorf("%q: status %d, %v, ran %v", value, status, err, r.ran())
+		if _, err := inbox.Name(value); err == nil || !strings.Contains(err.Error(), "SEALAB_INBOX") || strings.Contains(err.Error(), "\n") {
+			t.Errorf("%q: %v", value, err)
 		}
+	}
+}
+
+// A text is content of a task: it is in no line and no log of the inbox's.
+func TestNoTextOfAMessageIsInWhatTheInboxWrites(t *testing.T) {
+	var logged syncBuffer
+	oldLog, oldSlog := log.Writer(), slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	log.SetOutput(&logged)
+	t.Cleanup(func() { slog.SetDefault(oldSlog); log.SetOutput(oldLog) })
+
+	const secret = "aVerySecretText"
+	r := inboxRun(t)
+	r.during(t, func() {
+		r.send(t, "/a", secret)
+		r.take(t, "{}")
+		for range 65 {
+			r.send(t, "/a", secret)
+		}
+	})
+	for where, got := range map[string]string{"stderr": r.errput(), "the log": logged.String()} {
+		if strings.Contains(got, secret) {
+			t.Errorf("%s holds the text: %.200q", where, got)
+		}
+	}
+	if !strings.Contains(r.errput(), "not read: 64") {
+		t.Errorf("the run left no messages: %q", r.errput())
 	}
 }
 
 func TestTheInboxDescribesItself(t *testing.T) {
 	r := inboxRun(t)
-	status, err := r.during(t, func() {
+	r.during(t, func() {
 		got, answer := request(t, r.served("inbox"), "GET", "/inbox", "/a", "")
 		var d struct {
 			Service, Protocol, Description string
@@ -279,14 +243,13 @@ func TestTheInboxDescribesItself(t *testing.T) {
 			}
 		}
 	})
-	ended(t, status, err)
 }
 
 // The bound of a text is in bytes: "é" has two.
 func TestSendTakesATextOfAtMost65536Bytes(t *testing.T) {
 	r := inboxRun(t)
 	edge := strings.Repeat("é", 32768)
-	status, err := r.during(t, func() {
+	r.during(t, func() {
 		for _, text := range []string{"x", edge} {
 			if got, answer := r.send(t, "/a", text); got != http.StatusOK || answer != "{}" {
 				t.Errorf("Send of %d bytes: %d %.100s", len(text), got, answer)
@@ -303,12 +266,11 @@ func TestSendTakesATextOfAtMost65536Bytes(t *testing.T) {
 			t.Errorf("the queue holds %d messages", len(got))
 		}
 	})
-	ended(t, status, err)
 }
 
 func TestTheQueueHoldsAtMost64MessagesWithTheirCallerAndTime(t *testing.T) {
 	r := inboxRun(t)
-	status, err := r.during(t, func() {
+	r.during(t, func() {
 		before := time.Now().UTC().Truncate(time.Second)
 		for i := range 64 {
 			if got, answer := r.send(t, "/a/b", string(rune('0'+i))); got != http.StatusOK {
@@ -337,12 +299,11 @@ func TestTheQueueHoldsAtMost64MessagesWithTheirCallerAndTime(t *testing.T) {
 			t.Errorf("the second Take: %+v", got)
 		}
 	})
-	ended(t, status, err)
 }
 
 func TestTakeWaitsForAMessageOrForTheEndOfTheWait(t *testing.T) {
 	r := inboxRun(t)
-	status, err := r.during(t, func() {
+	r.during(t, func() {
 		start := time.Now()
 		if got := r.take(t, `{"wait":0}`); len(got) != 0 {
 			t.Errorf("Take of an empty queue: %+v", got)
@@ -361,12 +322,11 @@ func TestTakeWaitsForAMessageOrForTheEndOfTheWait(t *testing.T) {
 		}
 		<-sent
 	})
-	ended(t, status, err)
 }
 
 func TestEachMessageGoesToOneOfTwoTakesAtOnce(t *testing.T) {
 	r := inboxRun(t)
-	status, err := r.during(t, func() {
+	r.during(t, func() {
 		got := make(chan []taken, 2)
 		for range 2 {
 			go func() { got <- r.take(t, `{"wait":1}`) }()
@@ -378,12 +338,11 @@ func TestEachMessageGoesToOneOfTwoTakesAtOnce(t *testing.T) {
 			t.Errorf("the two Takes gave %v", all)
 		}
 	})
-	ended(t, status, err)
 }
 
 func TestATakeWhoseCallerGoesAwayTakesNoMessage(t *testing.T) {
 	r := inboxRun(t)
-	status, err := r.during(t, func() {
+	r.during(t, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 		defer cancel()
 		req, _ := http.NewRequestWithContext(ctx, "POST", "http://sealab/Take", strings.NewReader(`{"wait":3600}`))
@@ -401,14 +360,13 @@ func TestATakeWhoseCallerGoesAwayTakesNoMessage(t *testing.T) {
 			t.Errorf("stderr %q", got)
 		}
 	})
-	ended(t, status, err)
 }
 
 // A caller that reads nothing and closes leaves an answer that cannot be
 // written. The answer is larger than what the socket holds.
 func TestAnAnswerThatCannotBeWrittenIsSaidInOneLine(t *testing.T) {
 	r := inboxRun(t)
-	status, err := r.during(t, func() {
+	r.during(t, func() {
 		for range 64 {
 			r.send(t, "/a", strings.Repeat("s", 65536))
 		}
@@ -433,15 +391,14 @@ func TestAnAnswerThatCannotBeWrittenIsSaidInOneLine(t *testing.T) {
 			t.Errorf("%d messages are still there", len(got))
 		}
 	})
-	ended(t, status, err)
-	if got, want := r.errput(), "sealab-proxy: the answer to a Take cannot be written, and its messages are lost: 64\n"; got != want {
+	if got, want := r.errput(), "claude: the answer to a Take cannot be written, and its messages are lost: 64\n"; got != want {
 		t.Errorf("stderr %q, want %q", got, want)
 	}
 }
 
 func TestAnyOtherRequestOfTheLocalAddressGetsAnErrorOfSealabsForm(t *testing.T) {
 	r := inboxRun(t)
-	status, err := r.during(t, func() {
+	r.during(t, func() {
 		r.send(t, "/a", "kept")
 		for _, c := range []struct{ method, path, body, code string }{
 			{"GET", "/", "", "not_found"},
@@ -483,12 +440,11 @@ func TestAnyOtherRequestOfTheLocalAddressGetsAnErrorOfSealabsForm(t *testing.T) 
 			t.Errorf("the queue holds %v", got)
 		}
 	})
-	ended(t, status, err)
 }
 
-// An open Take, an open Send and their sockets do not hold the end. The proxy
+// An open Take, an open Send and their sockets do not hold the end. The inbox
 // says how many messages nobody read.
-func TestTheProxyEndsWithItsCommandAndSaysHowManyMessagesWereNotRead(t *testing.T) {
+func TestTheEndOfTheInboxSaysHowManyMessagesWereNotRead(t *testing.T) {
 	r := inboxRun(t)
 	var open []net.Conn
 	dial := func(path, head string) {
@@ -499,25 +455,23 @@ func TestTheProxyEndsWithItsCommandAndSaysHowManyMessagesWereNotRead(t *testing.
 		open = append(open, conn)
 		io.WriteString(conn, head)
 	}
-	status, err := r.during(t, func() {
+	r.during(t, func() {
 		// A Send whose body never ends.
 		dial(filepath.Join(r.c.ServeDir, "inbox.sock"), "POST /inbox/Send HTTP/1.1\r\nHost: sealab\r\nSealab-Realm: /a\r\nContent-Length: 100\r\n\r\n{")
 		r.send(t, "/a", "one")
 		r.send(t, "/a", "two")
 		time.Sleep(100 * time.Millisecond)
 	})
-	ended(t, status, err)
-	if got, want := r.errput(), "sealab-proxy: the inbox ends with messages that were not read: 2\n"; got != want {
+	if got, want := r.errput(), "claude: the inbox ends with messages that were not read: 2\n"; got != want {
 		t.Errorf("stderr %q, want %q", got, want)
 	}
 
 	// An open Take holds nothing either, and an empty queue is no line.
 	r = inboxRun(t)
-	status, err = r.during(t, func() {
+	r.during(t, func() {
 		dial(filepath.Join(r.c.Dir, "inbox.sock"), "POST /Take HTTP/1.1\r\nHost: sealab\r\nContent-Length: 13\r\n\r\n{\"wait\":3600}")
 		time.Sleep(100 * time.Millisecond)
 	})
-	ended(t, status, err)
 	if r.errput() != "" {
 		t.Errorf("stderr %q", r.errput())
 	}

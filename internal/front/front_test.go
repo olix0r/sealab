@@ -3,9 +3,11 @@ package front
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -21,7 +23,8 @@ import (
 
 // TestMain is the front when the test binary runs under the name of a harness.
 // The name alone decides it, so a child never runs the suite. The variables
-// FRONT_* give the paths of a test.
+// FRONT_* give the paths of a test, and the signal FRONT_SIGNAL that the front
+// sends to itself at the step FRONT_AT of its inbox.
 func TestMain(m *testing.M) {
 	switch name := filepath.Base(os.Args[0]); name {
 	case "claude", "codex", "agy":
@@ -32,6 +35,12 @@ func TestMain(m *testing.M) {
 			}
 		}
 		os.Exit(Run(Config{Name: name, Args: os.Args[1:], Environ: os.Environ(), Kinds: kinds,
+			atInbox: func(step string) {
+				if step == os.Getenv("FRONT_AT") {
+					syscall.Kill(os.Getpid(), signals[os.Getenv("FRONT_SIGNAL")])
+					time.Sleep(200 * time.Millisecond)
+				}
+			},
 			Libexec: os.Getenv("FRONT_LIBEXEC"), Dir: os.Getenv("FRONT_DIR"), ServeDir: os.Getenv("FRONT_SERVE")}))
 	}
 	os.Exit(m.Run())
@@ -208,11 +217,23 @@ func (f *fixture) waitFor(t *testing.T, cmd *exec.Cmd, name string) {
 	t.Fatalf("the harness did not write %s", name)
 }
 
+// defaultSignals sets the signals to their default for a process that the test
+// then starts, until stop. The test's process may ignore one, as under nohup,
+// and the front of codex hands that on to its harness.
+func defaultSignals() (stop func()) {
+	ch := make(chan os.Signal, 1)
+	for _, sig := range signals {
+		signal.Notify(ch, sig)
+	}
+	return func() { signal.Stop(ch) }
+}
+
 // signalled starts the front of name, sends it sig once the stand-in is up,
 // and returns the status.
 func (f *fixture) signalled(t *testing.T, name string, sig syscall.Signal, env ...string) result {
 	t.Helper()
 	cmd := f.command(t, name, env, "task")
+	defer defaultSignals()()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -392,9 +413,8 @@ func TestTheFrontExitsWithTheStatusOfTheHarness(t *testing.T) {
 	}
 }
 
-// The prompt is short and names the guide, and it is that of the script while
-// the script is there.
-func TestThePromptIsShortAndIsThatOfTheScript(t *testing.T) {
+// The prompt is short and names the guide.
+func TestThePromptIsShortAndNamesTheGuide(t *testing.T) {
 	if prompt != systemPrompt {
 		t.Errorf("the prompt is %q", prompt)
 	}
@@ -409,13 +429,29 @@ func TestThePromptIsShortAndIsThatOfTheScript(t *testing.T) {
 	if n := len(strings.Fields(prompt)); n > 50 {
 		t.Errorf("the prompt has %d words, more than 50", n)
 	}
-	script, err := os.ReadFile("../../images/agent/sealab-claude")
+}
+
+// The image holds the front of each harness under its name, and the command of
+// the hooks, as links to the binary, and the program of each vendor where the
+// front starts it, which is not on the path.
+func TestTheImageLinksEachFrontAndHoldsEachProgramBelowLibexec(t *testing.T) {
+	data, err := os.ReadFile("../../images/agent/Containerfile")
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`(?m)^prompt='([^']*)'$`).FindSubmatch(script)
-	if m == nil || string(m[1]) != prompt {
-		t.Errorf("sealab-claude holds another prompt: %q", m)
+	text := string(data)
+	for _, name := range append(slices.Collect(maps.Keys(harnesses)), HookName) {
+		if !regexp.MustCompile(`ln -s sealab /usr/local/bin/` + name + `\b`).MatchString(text) {
+			t.Errorf("images/agent/Containerfile makes no link %s to the binary", name)
+		}
+	}
+	for name := range harnesses {
+		if !regexp.MustCompile(`/out` + libexec + "/" + name + `\b`).MatchString(text) {
+			t.Errorf("images/agent/Containerfile puts no program at %s/%s", libexec, name)
+		}
+	}
+	if strings.Contains(text, "/out/usr/local/bin") {
+		t.Error("images/agent/Containerfile puts a program of a vendor on the path")
 	}
 }
 

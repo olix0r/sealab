@@ -1,22 +1,102 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"tangled.org/olix0r.net/sealab/internal/proxy"
 )
 
-// image is the tag that the target codex of images/agent/Containerfile builds.
-const image = "localhost/sealab-codex:dev"
+// image is the image of the agents, which images/agent/Containerfile builds.
+const image = "localhost/sealab-agent:dev"
 
-// TestTheBuiltTagRunsCodexWithItsHostProgram runs the image's own programs.
-// The default model runs each tool call through codex-code-mode-host, which
-// the release ships beside codex, so codex must be the file of that layout.
-// It skips when podman or the image is missing, as the tests of the other
-// images do: docs/reference/install.md, "Install", builds the image.
-func TestTheBuiltTagRunsCodexWithItsHostProgram(t *testing.T) {
+// standInRealm serves a realm socket in a new directory, for a realm that holds
+// the service of each harness. It answers each model call with an error, and
+// records the paths and the bodies of the calls.
+func standInRealm(t *testing.T) (dir string, calls func() map[string]string) {
+	t.Helper()
+	var services []map[string]any
+	for _, k := range proxy.Kinds {
+		services = append(services, map[string]any{"service": k.DefaultService, "protocol": k.Protocol, "description": "x", "endpoints": []any{}})
+	}
+	var mu sync.Mutex
+	got := map[string]string{}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/":
+			json.NewEncoder(w).Encode(map[string]any{"about": "a realm", "realm": map[string]any{"name": "r", "task": "t1"}, "services": services})
+		case r.Method == http.MethodGet:
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, `{"code":"not_found","message":"not found"}`)
+		default:
+			mu.Lock()
+			got[r.URL.Path] += string(body)
+			mu.Unlock()
+			// agy asks for facts of its account before its first model call.
+			if strings.HasPrefix(r.URL.Path, "/antigravity/") && !strings.HasSuffix(r.URL.Path, "/StreamGenerateContent") {
+				if strings.HasSuffix(r.URL.Path, "/LoadCodeAssist") {
+					io.WriteString(w, `{"currentTier":{"id":"free-tier"},"cloudaicompanionProject":"p"}`)
+				} else if strings.HasSuffix(r.URL.Path, "/FetchAvailableModels") {
+					io.WriteString(w, `{"defaultAgentModelId":"m","agentModelSorts":[{"displayName":"Recommended","groups":[{"modelIds":["m"]}]}],"models":{"m":{"displayName":"M","model":"MODEL_PLACEHOLDER_M7","maxTokens":100000,"maxOutputTokens":1000}}}`)
+				} else {
+					io.WriteString(w, `{}`)
+				}
+				return
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","code":400,"status":"INVALID_ARGUMENT","message":"a stand-in"}}`)
+		}
+	})
+	// A unix socket's path holds 107 bytes, and the image's user is another
+	// than the test's, so the directory and the socket are open.
+	dir, err := os.MkdirTemp("", "rm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "sealab.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, mode := range map[string]os.FileMode{dir: 0o755, sock: 0o666} {
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := &http.Server{Handler: handler}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	return dir, func() map[string]string {
+		mu.Lock()
+		defer mu.Unlock()
+		out := map[string]string{}
+		for k, v := range got {
+			out[k] = v
+		}
+		return out
+	}
+}
+
+// TestTheBuiltImageRunsACommandAndEachAgent runs the image's own programs, each
+// with the arguments that a task gives after "--", under the image's entry
+// point, on a read-only root and with no network. It skips when podman or the
+// image is missing, as the tests of the other images do:
+// docs/reference/install.md, "Install", builds the image.
+func TestTheBuiltImageRunsACommandAndEachAgent(t *testing.T) {
 	podman, err := exec.LookPath("podman")
 	if err != nil {
 		t.Skip("podman is missing")
@@ -24,35 +104,72 @@ func TestTheBuiltTagRunsCodexWithItsHostProgram(t *testing.T) {
 	if err := exec.Command(podman, "image", "exists", image).Run(); err != nil {
 		t.Skipf("the image %s is missing", image)
 	}
-	run := func(argv ...string) string {
-		t.Helper()
-		out, err := exec.Command(podman, append([]string{"run", "--rm", "--network=none", "--entrypoint", argv[0], image}, argv[1:]...)...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("%v in the image: %v\n%s", argv, err, out)
-		}
-		return string(out)
-	}
-	// An image of another build can hold codex and no launcher, or another entry
-	// point.
 	out, err := exec.Command(podman, "image", "inspect", "--format", "{{json .Config.Entrypoint}}", image).Output()
 	if err != nil {
 		t.Fatalf("podman image inspect: %v", err)
 	}
 	var entry []string
-	if err := json.Unmarshal(out, &entry); err != nil || !slices.Equal(entry, []string{"/usr/local/bin/sealab-agent", "codex"}) {
+	if err := json.Unmarshal(out, &entry); err != nil || !slices.Equal(entry, []string{"/usr/local/bin/sealab-proxy", "--"}) {
 		t.Errorf("the entry point of the image: %s", out)
 	}
-	for _, program := range []string{"sealab-proxy", "sealab-agent", "sealab-codex"} {
-		run("test", "-x", "/usr/local/bin/"+program)
+	// run runs a task of the image with options of podman and the arguments
+	// after the image, and returns its standard output and what it wrote.
+	run := func(options []string, args ...string) (stdout, both string, err error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		argv := append([]string{"run", "--rm", "--network=none", "--read-only", "--tmpfs", "/tmp", "--tmpfs", "/var/tmp"}, options...)
+		cmd := exec.CommandContext(ctx, podman, append(append(argv, image), args...)...)
+		var o, e strings.Builder
+		cmd.Stdout, cmd.Stderr = &o, &e
+		err = cmd.Run()
+		return o.String(), o.String() + e.String(), err
 	}
-	if got := run("codex", "--version"); !strings.HasPrefix(got, "codex-cli ") {
+	must := func(args ...string) string {
+		t.Helper()
+		stdout, both, err := run(nil, args...)
+		if err != nil {
+			t.Fatalf("%q in the image: %v\n%s", args, err, both)
+		}
+		return stdout
+	}
+
+	// A plain command.
+	if got := must("sh", "-c", "echo plain"); got != "plain\n" {
+		t.Errorf("a plain command printed %q", got)
+	}
+	// Each name is the binary sealab, and each vendor's program is off the path.
+	for _, name := range []string{"claude", "codex", "agy", "sealab-claude-inbox"} {
+		if got := must("sh", "-c", `readlink -f "$(command -v "$1")"`, "sh", name); got != "/usr/local/bin/sealab\n" {
+			t.Errorf("%s on the path is %q", name, got)
+		}
+	}
+	// With arguments that are no task, a name is the vendor's program.
+	if got := must("claude", "--version"); !strings.Contains(got, "(Claude Code)") {
+		t.Errorf("claude --version: %q", got)
+	}
+	if got := must("codex", "--version"); !strings.HasPrefix(got, "codex-cli ") {
 		t.Errorf("codex --version: %q", got)
 	}
-	dir := strings.TrimSpace(run("sh", "-c", `dirname "$(readlink -f "$(command -v codex)")"`))
-	if got := run("sh", "-c", `test -x "$1/codex-code-mode-host" && echo beside`, "sh", dir); strings.TrimSpace(got) != "beside" {
-		t.Errorf("codex-code-mode-host is not beside codex in %s: %q", dir, got)
-	}
-	if got := run("agy", "--version"); strings.TrimSpace(got) == "" {
+	if got := must("agy", "--version"); strings.TrimSpace(got) == "" {
 		t.Error("agy --version printed nothing")
+	}
+	// The default model of Codex runs each tool call through
+	// codex-code-mode-host, which codex finds beside itself.
+	must("sh", "-c", `test -x "$(dirname "$(readlink -f /usr/local/libexec/sealab/codex)")/codex-code-mode-host"`)
+
+	// Each agent starts with the task, and its harness calls its model.
+	const task = "Say the word sealabtask."
+	for name, kind := range map[string]string{"claude": "anthropic", "codex": "openai", "agy": "antigravity"} {
+		dir, calls := standInRealm(t)
+		_, both, err := run([]string{"--security-opt", "label=disable", "-v", dir + ":/run/sealab",
+			"-e", "CLAUDE_CODE_MAX_RETRIES=0", "-e", "CODEX_MAX_RETRIES=0", "-e", "AGY_CLI_MODEL_API_MAX_RETRIES=0"}, name, task)
+		found := false
+		for path, body := range calls() {
+			found = found || strings.HasPrefix(path, "/"+kind+"/") && strings.Contains(body, "sealabtask")
+		}
+		if !found {
+			t.Errorf("%s: no call of the kind %s holds the task; the task ended with %v:\n%s", name, kind, err, both)
+		}
 	}
 }

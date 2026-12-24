@@ -3,6 +3,7 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -46,41 +47,38 @@ func stageNamed(t *testing.T, stages []*stage, name string) *stage {
 	return nil
 }
 
-// The tags are the last targets: each stands on the image agent and changes
-// its entry point alone. The last stage of the file is the image agent again,
-// so that a build with no --target makes it.
-func TestTheTagsStandOnTheImageAndChangeTheEntryPointAlone(t *testing.T) {
+// The image has one entry point, that of the base image, and no tag: a task
+// names the program that it runs. BASE gives the image that it stands on, which
+// is that of the base image or that of the image for the work.
+func TestTheImageStartsTheProxyAloneAndHasNoTag(t *testing.T) {
+	const entry = `ENTRYPOINT ["/usr/local/bin/sealab-proxy", "--"]`
 	stages := stagesOf(t, "Containerfile")
-	agent := stageNamed(t, stages, "agent")
-	if want := `ENTRYPOINT ["/usr/local/bin/sealab-agent"]`; !contains(agent.body, want) {
-		t.Errorf("the stage agent lacks %s", want)
-	}
-	for _, h := range []string{"claude", "codex", "agy"} {
-		s := stageNamed(t, stages, h)
-		want := `ENTRYPOINT ["/usr/local/bin/sealab-agent", "` + h + `"]`
-		if s.from != "agent" || len(s.body) != 1 || s.body[0] != want {
-			t.Errorf("the stage %s is FROM %s with %q, want FROM agent with %s alone", h, s.from, s.body, want)
+	var got []string
+	for _, s := range stages {
+		if slices.Contains([]string{"claude", "codex", "agy"}, s.name) {
+			t.Errorf("the Containerfile has the stage %s", s.name)
+		}
+		for _, in := range s.body {
+			if strings.HasPrefix(in, "ENTRYPOINT ") || strings.HasPrefix(in, "CMD ") {
+				got = append(got, in)
+			}
 		}
 	}
-	if last := stages[len(stages)-1]; last.from != "agent" || len(last.body) != 0 {
-		t.Errorf("the last stage is FROM %s with %q, want FROM agent alone", last.from, last.body)
+	last := stages[len(stages)-1]
+	if !slices.Equal(got, []string{entry}) || !slices.Contains(last.body, entry) {
+		t.Errorf("the entry points and commands are %q, want %s in the last stage alone", got, entry)
 	}
-}
-
-func contains(list []string, s string) bool {
-	for _, e := range list {
-		if e == s {
-			return true
-		}
+	if last.from != "${BASE}" {
+		t.Errorf("the last stage is FROM %s, want ${BASE}", last.from)
 	}
-	return false
 }
 
 // Each harness is in a stage that fetches it and in a COPY of its own, so that
-// a new release changes one layer. The programs come after the harnesses.
+// a new release changes one layer. The program of this directory comes after
+// the harnesses.
 func TestEachHarnessIsInAStageAndALayerOfItsOwn(t *testing.T) {
 	stages := stagesOf(t, "Containerfile")
-	agent := stageNamed(t, stages, "agent")
+	agent := stages[len(stages)-1]
 	for _, c := range []string{
 		"claude-release", "codex-release", "agy-release",
 	} {
@@ -92,10 +90,10 @@ func TestEachHarnessIsInAStageAndALayerOfItsOwn(t *testing.T) {
 			}
 		}
 		if n != 1 {
-			t.Errorf("the stage agent has %d COPY of %s, want 1", n, c)
+			t.Errorf("the last stage has %d COPY of %s, want 1", n, c)
 		}
 	}
-	programs := "COPY --chmod=0755 sealab-agent sealab-claude sealab-claude-inbox sealab-codex sealab-agy sealab-agy-login /usr/local/bin/"
+	programs := "COPY --chmod=0755 sealab-agy-login /usr/local/bin/"
 	at, last := -1, -1
 	for i, in := range agent.body {
 		if in == programs {
@@ -128,7 +126,7 @@ func TestTheImagePinsTheReleaseOfAgyAndGivesCodexNoSum(t *testing.T) {
 		"ARG AGY_SHA512_AMD64=30b9f46b8d3574f6b264ea4599d98ef026e32b46e0bcb1605221d8e2796968adf7ab5e5fafefde73719bca5fc3cc481fdc2716061d0463c76961533e3ebcf2c0",
 		"ARG AGY_SHA512_ARM64=285b61051acd1d6ff45caf837e7ec8c967fd19ebaae3f9f497f1e1518d90c7eed0cff59a5d210d59f52488655868e405f4fef4cd3d9c9908cd7288edf75cd474",
 		"sha512sum -c -",
-		"/usr/local/bin/agy",
+		"/usr/local/libexec/sealab/agy",
 		"ARG CODEX_SHA256_AMD64\n",
 		"ARG CODEX_SHA256_ARM64\n",
 		"codex-package-$target.tar.zst",
@@ -168,7 +166,7 @@ func envOf(t *testing.T, path string) map[string]string {
 
 // The image sets the three harnesses by name and value, and no other
 // variable. The addresses are those of the kinds, which the proxy serves in
-// every task; the harness of Codex gets its address from sealab-codex.
+// every task; the harness of Codex gets its address from its front.
 func TestTheImageSetsTheHarnessesByNameAndValue(t *testing.T) {
 	anthropic, _ := proxy.Lookup("anthropic")
 	antigravity, _ := proxy.Lookup("antigravity")
@@ -212,39 +210,6 @@ func TestTheImageSetsTheHarnessesByNameAndValue(t *testing.T) {
 	}
 	if v, ok := got["ANTIGRAVITY_OTEL_ENABLED"]; ok {
 		t.Errorf("ENV ANTIGRAVITY_OTEL_ENABLED is %q: a realm or a task turns it on", v)
-	}
-	codex, err := os.ReadFile("sealab-codex")
-	if err != nil {
-		t.Fatal(err)
-	}
-	openai, _ := proxy.Lookup("openai")
-	if !strings.Contains(string(codex), `"http://`+openai.Address+`/v1"`) {
-		t.Errorf("sealab-codex does not give the harness the address %s of the kind", openai.Address)
-	}
-}
-
-// The image claude of Nix takes its programs from a list of its own, in
-// agentScripts. It lacks none that Claude Code runs: the launcher, and each
-// program of this directory for Claude Code.
-func TestTheNixImageHoldsEachProgramOfClaudeCode(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "nix", "packages.nix"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, list, ok := strings.Cut(string(data), "  agentScripts = ")
-	list, _, end := strings.Cut(list, "\n  '';\n")
-	if !ok || !end {
-		t.Fatal("nix/packages.nix has no agentScripts")
-	}
-	programs, err := filepath.Glob("sealab-claude*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range append(programs, "sealab-agent") {
-		want := "install -D -m 0755 ${../images/agent/" + p + "} $out/bin/" + p + "\n"
-		if !strings.Contains(list+"\n", want) {
-			t.Errorf("agentScripts lacks: %s", want)
-		}
 	}
 }
 

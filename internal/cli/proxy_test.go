@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"tangled.org/olix0r.net/sealab/internal/inbox"
 	"tangled.org/olix0r.net/sealab/internal/proxy"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -37,7 +36,7 @@ func proxyRun(t *testing.T, args ...string) (status int, stdout, stderr string) 
 
 func TestProxyHelpIsItsOwn(t *testing.T) {
 	status, out, _ := proxyRun(t, "--help")
-	if status != 0 || !strings.HasPrefix(out, "usage: sealab-proxy [--require KIND]... [--inbox] [--] COMMAND [ARG]...") {
+	if status != 0 || !strings.HasPrefix(out, "usage: sealab-proxy [--require KIND]... [--] COMMAND [ARG]...") {
 		t.Fatalf("status %d, %q", status, out)
 	}
 	for _, k := range proxy.Kinds {
@@ -49,32 +48,23 @@ func TestProxyHelpIsItsOwn(t *testing.T) {
 		}
 	}
 	words := strings.Join(strings.Fields(out), " ")
-	for _, s := range []string{"unix " + proxy.DefaultDir + "/anthropic.sock", "tcp 127.0.0.1:11811", "tcp 127.0.0.1:11812", "call /v1internal:streamGenerateContent, endpoint StreamGenerateContent", "call GET /api/v1/get_server_capabilities, endpoint GetServerCapabilities", "call GET /api/v1/samplers/ID, endpoint Samplers with the query id=ID", "A variable that is empty is not set", "requires the kind of its harness, always: anthropic for claude, openai for codex and antigravity for agy", "for the same kind and the same name of the realm, is left as it is", "or a proxy of another name, is a failed listen", "126", "127"} {
+	for _, s := range []string{"unix " + proxy.DefaultDir + "/anthropic.sock", "tcp 127.0.0.1:11811", "tcp 127.0.0.1:11812", "call /v1internal:streamGenerateContent, endpoint StreamGenerateContent", "call GET /api/v1/get_server_capabilities, endpoint GetServerCapabilities", "call GET /api/v1/samplers/ID, endpoint Samplers with the query id=ID", "A variable that is empty is not set", "The entry point of the agent image requires no kind", "for the same kind and the same name of the realm, is left as it is", "or a proxy of another name, is a failed listen", "126", "127"} {
 		if !strings.Contains(words, s) {
 			t.Errorf("the help lacks %q", s)
 		}
 	}
 }
 
-// The flag --inbox reaches the proxy: only with it does a bad name of the inbox
-// end the proxy before the command.
-func TestTheFlagInboxAsksForTheInbox(t *testing.T) {
-	t.Setenv("SEALAB_INBOX", "no name")
-	if status, _, errOut := proxyRun(t, "--inbox", "true"); status != 1 || !strings.Contains(errOut, "SEALAB_INBOX") {
-		t.Errorf("with the flag: status %d, %q", status, errOut)
+// The proxy knows nothing of an inbox: the front of a harness serves it.
+func TestTheProxyHasNoInbox(t *testing.T) {
+	status, _, errOut := proxyRun(t, "--inbox", "true")
+	if status != 2 || errOut != "sealab-proxy: unknown option --inbox\n" {
+		t.Errorf("status %d, %q", status, errOut)
 	}
-	if status, _, errOut := proxyRun(t, "true"); status != 0 || strings.Contains(errOut, "SEALAB_INBOX") {
-		t.Errorf("without the flag: status %d, %q", status, errOut)
-	}
-}
-
-// The help says what the inbox takes and gives.
-func TestProxyHelpSaysWhatTheInboxIs(t *testing.T) {
-	_, out, _ := proxyRun(t, "--help")
-	words := strings.Join(strings.Fields(out), " ")
-	for _, s := range []string{"--inbox", service.ServeDir, "SEALAB_INBOX, or inbox when", inbox.Protocol, "1 to 65536 bytes", "at most 64 messages", proxy.DefaultDir + "/inbox.sock", "from 0 to 3600"} {
-		if !strings.Contains(words, s) {
-			t.Errorf("the help lacks %q", s)
+	_, help, _ := proxyRun(t, "--help")
+	for _, s := range []string{"inbox", "SEALAB_INBOX", service.ServeDir} {
+		if strings.Contains(help, s) {
+			t.Errorf("the help says %q", s)
 		}
 	}
 }

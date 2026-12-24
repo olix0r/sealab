@@ -3,6 +3,7 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -46,7 +47,7 @@ func TestTheLoginUnitRunsTheRenewalOnceInAClosedContainer(t *testing.T) {
 		"Pull=never",
 		"Type=oneshot",
 	} {
-		if !contains(lines, want) {
+		if !slices.Contains(lines, want) {
 			t.Errorf("sealab-agy-login.container lacks %q", want)
 		}
 	}
@@ -65,7 +66,7 @@ func TestTheLoginUnitRunsTheRenewalOnceInAClosedContainer(t *testing.T) {
 // verifies.
 func TestTheLoginUnitMountsTheHostsBundleOfCertificateAuthorities(t *testing.T) {
 	want := "Volume=" + host.CAFile + ":" + host.CAFile + ":ro"
-	if lines := unitLines(t, "sealab-agy-login.container"); !contains(lines, want) {
+	if lines := unitLines(t, "sealab-agy-login.container"); !slices.Contains(lines, want) {
 		t.Errorf("sealab-agy-login.container lacks %q", want)
 	}
 }
@@ -75,7 +76,7 @@ func TestTheLoginUnitMountsTheHostsBundleOfCertificateAuthorities(t *testing.T) 
 func TestTheLoginTimerStartsTheUnitEveryTwoMinutes(t *testing.T) {
 	lines := unitLines(t, "sealab-agy-login.timer")
 	for _, want := range []string{"OnBootSec=2min", "OnUnitActiveSec=2min", "AccuracySec=1s", "WantedBy=timers.target"} {
-		if !contains(lines, want) {
+		if !slices.Contains(lines, want) {
 			t.Errorf("sealab-agy-login.timer lacks %q", want)
 		}
 	}

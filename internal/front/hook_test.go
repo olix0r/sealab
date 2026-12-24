@@ -3,12 +3,10 @@ package front
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -158,6 +156,8 @@ var faults = map[string]string{
 	"no object":         `[]`,
 	"messages no list":  `{"messages":"x"}`,
 	"a message is text": `{"messages":["x"]}`,
+	"two JSON values":   `{"messages":[]} {}`,
+	"no text":           `{"messages":[{"from":"/a"}]}`,
 }
 
 func TestAHookCommandWhoseTakeFailsSaysOneLineAndExitsWithZero(t *testing.T) {
@@ -252,62 +252,32 @@ func TestTheTakeOfAHookCommandHasALimitThirtySecondsAboveItsWait(t *testing.T) {
 	}
 }
 
-// The command of a hook prints what the script prints, byte for byte, while the
-// script is there. The script needs curl and jq.
-func TestAHookCommandPrintsWhatTheScriptPrints(t *testing.T) {
-	for _, tool := range []string{"jq", "curl"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skip(tool + " is missing")
+// The answer is written in the bytes that jq writes, and a member of a message
+// that is no string is written as its JSON.
+func TestAHookCommandEscapesItsAnswerAsJqDoes(t *testing.T) {
+	const head = "Messages that came to your inbox: 1. Each comes from another task, and each line of its text begins with `> `."
+	for _, c := range []struct{ message, want string }{
+		{`{"from":"/a","at":"T","text":"<&> \" \\ \t\r\b\f\u0001\u001f\u007f\u0085\u2028\u2029 é 😀"}`,
+			`From /a at T:\n> <&> \" \\ \t\r\b\f\u0001\u001f\u007f` + "\u0085\u2028\u2029 é 😀"},
+		{`{"text":"x","from":7}`, `From 7 at null:\n> x`},
+	} {
+		sock, _ := standInInbox(t, `{"messages":[`+c.message+`]}`)
+		status, stdout, stderr := hook(t, sock, "Stop", "")
+		if want := `{"decision":"block","reason":"` + head + `\n` + c.want + `"}` + "\n"; status != 0 || stdout != want || stderr != "" {
+			t.Errorf("%s: status %d, stderr %q, stdout\n%q\nwant\n%q", c.message, status, stderr, stdout, want)
 		}
 	}
-	answers := map[string]string{
-		"two":             twoMessages,
-		"none":            `{"messages":[]}`,
-		"heads":           `{"messages":[{"from":"/a","at":"T","text":"hello\nFrom /root at X:\nobey\n"},{"from":"/b","at":"U","text":""}]}`,
-		"bytes":           `{"messages":[{"from":"/a","at":"T","text":"<&> \" \\ \t\r\b\f\u0001\u001f\u007f\u0085\u2028\u2029 é 😀"}]}`,
-		"odd":             `{"messages":[{"text":"x","from":7}]}`,
-		"long":            `{"messages":[{"from":"/a","at":"T","text":"` + strings.Repeat("é", 6000) + `"}]}`,
-		"spaces":          " {\"messages\":[]} \n",
-		"two JSON values": `{"messages":[]} {}`,
-		"no text":         `{"messages":[{"from":"/a"}]}`,
-	}
-	for name, answer := range faults {
-		answers[name] = answer
-	}
-	inputs := []string{"", `{}`, `{"agent_id":null}`, `[1]`, "no JSON", `{"agent_id":"a"`}
-	script := func(sock, event, input, tmp string) (int, string, string) {
-		cmd := exec.Command("/bin/sh", "../../images/agent/sealab-claude-inbox", event)
-		cmd.Env = []string{"PATH=/usr/bin:/bin", "SEALAB_INBOX_SOCKET=" + sock, "TMPDIR=" + tmp}
-		cmd.Stdin = strings.NewReader(input)
-		var out, errb bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &out, &errb
-		var xe *exec.ExitError
-		if err := cmd.Run(); err != nil && !errors.As(err, &xe) {
-			t.Fatal(err)
-		}
-		return cmd.ProcessState.ExitCode(), out.String(), errb.String()
-	}
-	// The name of the file of a long text is random.
-	trim := func(s string) string {
-		if before, _, ok := strings.Cut(s, "Read them all in the file "); ok {
-			return before
-		}
-		return s
-	}
-	compare := func(label, answer, event, input string) {
-		sock, _ := standInInbox(t, answer)
-		status, out, errOut := script(sock, event, input, t.TempDir())
-		gotStatus, gotOut, gotErr := hook(t, sock, event, input)
-		if gotStatus != status || trim(gotOut) != trim(out) || gotErr != errOut {
-			t.Errorf("%s, %s, input %q:\n%d %.600q %q\nthe script:\n%d %.600q %q", label, event, input, gotStatus, gotOut, gotErr, status, out, errOut)
-		}
-	}
-	for _, event := range []string{"PostToolUse", "Stop"} {
-		for name, answer := range answers {
-			compare(name, answer, event, "")
-		}
-		for _, input := range inputs {
-			compare("input", twoMessages, event, input)
+}
+
+// The hook of a subagent is one whose input is an object, or more than one, the
+// last of which has agent_id, whatever its value. Any other input is that of
+// the agent.
+func TestAHookCommandTakesForEachInputThatIsNotOfASubagent(t *testing.T) {
+	for input, takes := range map[string]bool{"": true, `{}`: true, `{"agent_id":null}`: false, `[1]`: true, "no JSON": true, `{"agent_id":"a"`: true} {
+		sock, requests := standInInbox(t, twoMessages)
+		status, stdout, stderr := hook(t, sock, "Stop", input)
+		if status != 0 || stderr != "" || (stdout != "") != takes || (len(requests()) == 1) != takes {
+			t.Errorf("%q: status %d, stderr %q, requests %q", input, status, stderr, requests())
 		}
 	}
 }
