@@ -270,6 +270,15 @@ func (k Kind) bound() int {
 // at it, and removes nothing of it.
 var ErrServed = errors.New("the address is served already")
 
+// LocalAddress is the address at which the kind is served: for "unix", the
+// file Address in dir, the directory of the addresses, and else Address.
+func (k Kind) LocalAddress(dir string) string {
+	if k.Network == "unix" {
+		return filepath.Join(dir, k.Address)
+	}
+	return k.Address
+}
+
 // Listen makes the kind's address for the realm's name service. For a unix
 // address, it makes dir with the mode 0700 when it is not there, and refuses a
 // dir that is a link or that another user owns. A socket at the path that
@@ -281,12 +290,11 @@ var ErrServed = errors.New("the address is served already")
 // The address is ready once Listen returns, so that a program that starts later
 // finds it.
 func (k Kind) Listen(dir, service string) (net.Listener, error) {
-	addr := k.Address
+	addr := k.LocalAddress(dir)
 	if k.Network == "unix" {
 		if err := inbox.MakeDir(dir); err != nil {
 			return nil, err
 		}
-		addr = filepath.Join(dir, k.Address)
 		// The kernel limits the path of a unix socket to 107 bytes.
 		if len(addr) > 107 {
 			return nil, fmt.Errorf("the path of the address %s is longer than 107 bytes", addr)

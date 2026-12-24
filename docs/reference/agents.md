@@ -257,6 +257,27 @@ On a host, a task of each harness ran a whole turn with two tool calls against i
 `agy` ran offline, and then as a task against the real provider (see "The Antigravity CLI").
 Nobody has built the image for arm64.
 
+## The fronts
+
+The binary `sealab` has the names `claude`, `codex` and `agy`, under which it is the front of that harness, and the name `sealab-claude-inbox`, under which it is the command of a hook.
+No image links the four names yet: the images start the harnesses by the scripts.
+A front starts the vendor's program `/usr/local/libexec/sealab/NAME`, and ends with 126 when that program cannot start.
+`NAME TASK`, where TASK does not start with `-`, and `NAME -- TASK` give it a task.
+With any other arguments the front replaces itself with the vendor's program, and adds nothing.
+
+With a task, a front does what the script of its harness does, as the harness's section says.
+Its own errors and the lines about its inbox start with its name, and the lines of the log for the steps of the harness do not.
+It reads the events of the harness itself, with no FIFO and no `jq`.
+Before it starts the harness, it connects to the local address of the harness's kind, and ends with 1 when nothing answers.
+The command of a hook calls `Take` itself, with no `curl` and no `jq`.
+
+The front of `claude` serves the inbox of its task when no proxy does, as the proxy does with `--inbox` (see "The inbox").
+A proxy does when the local address `/tmp/sealab-proxy/inbox.sock` is a socket already.
+The front ends its inbox after the harness, and gives the harness the two hooks when the task has an inbox either way.
+The fronts of `codex` and `agy` serve no inbox.
+
+The tests of `internal/front` run each front with a stand-in harness, and hold the command of a hook to the output of the script.
+
 ## Claude Code
 
 The program `sealab-claude` takes exactly one argument, and prints one line of usage for any other count.

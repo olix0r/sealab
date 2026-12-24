@@ -1,6 +1,7 @@
 // Package inbox is the inbox of a task: the queue of the messages that other
 // tasks send it, under a served name and a local address. The proxy serves it
-// when its flag asks. The inbox is no kind of provider.
+// when its flag asks, and the front of a harness that reads messages serves it
+// when no proxy does. The inbox is no kind of provider.
 package inbox
 
 import (

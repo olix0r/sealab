@@ -5,7 +5,7 @@
 The module is `tangled.org/olix0r.net/sealab`.
 Another module can import `service` and `service/servicetest` alone (see `docs/reference/services.md`, "A service in Go").
 
-- `cmd/sealab`: the binary `sealab`. It is the Runner, the Linker and the command line. Under the name `git-remote-sealab` it is git's helper (see `docs/reference/git.md`, "The git service"), and under the name `sealab-proxy` it is the entry wrapper of a task's container (see `docs/reference/agents.md`, "The proxy").
+- `cmd/sealab`: the binary `sealab`. It is the Runner, the Linker and the command line. Under the name `git-remote-sealab` it is git's helper (see `docs/reference/git.md`, "The git service"), under the name `sealab-proxy` it is the entry wrapper of a task's container (see `docs/reference/agents.md`, "The proxy"), and under `claude`, `codex`, `agy` and `sealab-claude-inbox` it is the front of a harness or the command of its hooks (see `docs/reference/agents.md`, "The fronts").
 - `cmd/sealab-svc-anthropic`: the binary of the inference service for one provider, Anthropic (see `docs/reference/inference.md`, "The inference service").
 - `cmd/sealab-svc-openai`: the binary of the inference service for another provider, OpenAI (see `docs/reference/inference.md`, "The OpenAI service").
 - `cmd/sealab-svc-antigravity`: the binary of the inference service for the Antigravity CLI, which holds the login of an account (see `docs/reference/inference.md`, "The Antigravity service").
@@ -42,7 +42,8 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `internal/gitservice`: the git service and git's helper for a remote `sealab::NAME`, and the bodies and the bundles that the two share.
 - `internal/hop`: the headers of one hop of HTTP/1.1, which the Linker and the inference service remove, and the record of the head of an answer that finds the headers a `Connection` header names.
 - `internal/proxy`: the proxy, `sealab-proxy`, which serves a local address for each kind of provider that the realm holds, passes its calls to the realm's name, serves the inbox of a task when it is asked, and runs one command (see `docs/reference/agents.md`, "The proxy").
-- `internal/inbox`: the inbox of a task, a queue of messages under a served name and a local address, which the proxy serves (see `docs/reference/agents.md`, "The inbox").
+- `internal/inbox`: the inbox of a task, a queue of messages under a served name and a local address, which the proxy or the front of `claude` serves (see `docs/reference/agents.md`, "The inbox").
+- `internal/front`: the fronts of the harnesses, one entry of a table for each, and the command of the hooks of Claude Code (see `docs/reference/agents.md`, "The fronts").
 - `internal/telemetry`: the telemetry service: the three endpoints that take OTLP as JSON and as protobuf, the stamp of where an export came from, the store that keeps the exports, the model calls and the spans, the pass to a next receiver, and the read service with `Usage`, `Trace` and `Follow`.
   It needs cgo, for SQLite.
 - `internal/telemetry/otlp`: the name of the protocol of OTLP over HTTP and its three signals, for a package that names them and holds no store, as the proxy does.

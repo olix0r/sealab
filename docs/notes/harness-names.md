@@ -1,7 +1,7 @@
 # A harness is a name of the binary
 
 This note proposes one form for a task in the image of the agents: a task names the program that it runs, and `claude`, `codex` and `agy` are names of the binary `sealab`.
-Nothing of it is built.
+Part 1 of "Parts", the front in the binary, is built.
 
 ## Outcomes
 

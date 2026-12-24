@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/front"
 	"tangled.org/olix0r.net/sealab/internal/gitservice"
 	"tangled.org/olix0r.net/sealab/internal/proxy"
 )
@@ -22,7 +23,7 @@ import (
 // sh.
 func TestMain(m *testing.M) {
 	switch filepath.Base(os.Args[0]) {
-	case gitservice.HelperName, proxy.Name:
+	case gitservice.HelperName, proxy.Name, "claude", "codex", "agy", front.HookName:
 		main()
 	}
 	os.Exit(m.Run())
@@ -48,6 +49,42 @@ func TestUnderTheHelpersNameTheBinaryIsTheHelper(t *testing.T) {
 	out, _ := cmd.CombinedOutput()
 	if cmd.ProcessState.ExitCode() != 2 || !strings.Contains(string(out), "GIT_DIR is not set") {
 		t.Fatalf("the helper without GIT_DIR: exit %d, %q", cmd.ProcessState.ExitCode(), out)
+	}
+}
+
+// With arguments that are no task a front is the vendor's program, which is not
+// in a test's container, so the front names its path.
+func TestUnderAHarnessesNameTheBinaryIsItsFront(t *testing.T) {
+	for _, name := range []string{"claude", "codex", "agy"} {
+		program := "/usr/local/libexec/sealab/" + name
+		if _, err := os.Stat(program); err == nil {
+			t.Skip(program + " is there")
+		}
+		cmd := exec.Command(linked(t, name), "--version")
+		cmd.Env = []string{}
+		out, _ := cmd.CombinedOutput()
+		if cmd.ProcessState.ExitCode() != 126 || !strings.HasPrefix(string(out), name+": cannot start "+program+": ") {
+			t.Errorf("%s: exit %d, %q", name, cmd.ProcessState.ExitCode(), out)
+		}
+	}
+}
+
+// The hook of a subagent takes nothing, so this test reaches no inbox.
+func TestUnderTheHooksNameTheBinaryIsTheCommandOfAHook(t *testing.T) {
+	for _, c := range []struct {
+		event, input, output string
+		status               int
+	}{
+		{"Other", "", "usage: sealab-claude-inbox PostToolUse|Stop\n", 2},
+		{"PostToolUse", `{"agent_id":"a"}`, "", 0},
+	} {
+		cmd := exec.Command(linked(t, front.HookName), c.event)
+		cmd.Env = []string{}
+		cmd.Stdin = strings.NewReader(c.input)
+		out, _ := cmd.CombinedOutput()
+		if cmd.ProcessState.ExitCode() != c.status || string(out) != c.output {
+			t.Errorf("%s: exit %d, %q", c.event, cmd.ProcessState.ExitCode(), out)
+		}
 	}
 }
 
