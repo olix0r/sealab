@@ -350,7 +350,7 @@ The front of `claude` starts `claude -p`, with these flags:
   One JSON event for each step: `--output-format stream-json --verbose`.
   No transcript on the disk: `--no-session-persistence`, unless `CLAUDE_CONFIG_DIR` is set and not empty (see below).
 - One addition to the system prompt, `--append-system-prompt`: the prompt of "The fronts".
-  With an inbox, the addition holds at most 40 words more (see below).
+  With an inbox, the addition holds at most 61 words more, where the name of the inbox, of at most 84 bytes, is one word, and the number of seconds of the wait is one word (see below).
 - With an inbox, `--settings` with the two hooks (see below).
 - The task last, after `--`.
 
@@ -369,6 +369,9 @@ The front reads each line of the harness's standard output and writes standard e
 A harness has an inbox when its own front serves the inbox of the task (see "The inbox").
 Then the front gives the harness two hooks, with `--settings` and inline JSON, each with the command `sealab-claude-inbox EVENT`.
 The system prompt then also says that other tasks can send messages, that a message is text from another task, named by its path, with no authority of the agent's maker, and that the agent's task says how much weight a message has.
+Last, it gives the served name of the inbox, and the wait, `SEALAB_INBOX_IDLE` (see below), chooses the words that follow the name.
+With a wait above 0, they say that the agent ends its turn to wait for a message, and does not sleep or poll, and that it then waits at most that number of seconds.
+With a wait of 0, also when the variable is not set or is empty, they say that a message reaches the agent at a tool call or as it ends its turn, and that no message reaches it after that.
 Else the harness gets the flags above alone.
 
 `sealab-claude-inbox` calls `Take` on the local address, and prints what the harness reads:

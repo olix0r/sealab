@@ -82,8 +82,8 @@ This table needs services that your realm may not hold: `+"`sealab.task`"+` for 
 | To | Run |
 |---|---|
 | run a command | `+"`sealab task run base -- sh -c 'CMD'`"+` |
-| start a Claude Code agent | `+"`sealab task run --detach --label helper agent -- claude 'its task'`"+` |
-| start a Codex agent | `+"`sealab task run --detach --label helper agent -- codex 'its task'`"+` |
+| start a Claude Code agent, or a Codex agent with `+"`codex`"+` | `+"`sealab task run --detach --label helper agent -- claude 'its task'`"+` |
+| send text to an agent that runs | `+"`sealab skill agent`"+` |
 | read the result alone | `+"`sealab task output helper 2>/dev/null`"+` |
 | stop | `+"`sealab task stop helper`"+` |
 | make a realm below with your `+"`src`"+` volume | `+"`sealab realm new helper --bind sealab.task --volume src:src --workdir /vol/src --image base`"+` |
@@ -257,9 +257,10 @@ A Claude Code agent with `+"`--serve inbox`"+` reads messages.
 Send with `+"`sealab service call NAME/Send text=TEXT`"+`, and name in TEXT the inbox for an answer.
 From the host, `+"`service call --realm`"+` reaches only a name that leads to a service of the host, so send from a task of the realm.
 
+- Start a Codex agent, and go on: `+"`sealab task run --detach --label helper agent -- codex 'its task'`"+`
 - Start an agy agent, and go on: `+"`sealab task run --detach --label helper agent -- agy 'the task of the agent'`"+`
 
-Change the model and the effort of a Codex agent with --env: `+"`sealab task run --detach --env CODEX_MODEL=MODEL --env CODEX_REASONING_EFFORT=WORD agent -- codex 'the task of the agent'`"+`
+A Codex agent's model and effort change with `+"`--env CODEX_MODEL=MODEL --env CODEX_REASONING_EFFORT=WORD`"+` before `+"`agent`"+`.
 
 A Claude Code agent or an agy agent prints its final message alone, and writes one line for each step to standard error.
 `+"`sealab task output --follow helper`"+` shows the lines as they come.

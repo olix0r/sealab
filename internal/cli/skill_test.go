@@ -360,8 +360,8 @@ func TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers(t *testing.T) {
 	_, core, _ := run("skill")
 	for _, s := range []string{
 		"| run a command | `sealab task run base -- sh -c 'CMD'` |",
-		"| start a Claude Code agent | `sealab task run --detach --label helper agent -- claude 'its task'` |",
-		"| start a Codex agent | `sealab task run --detach --label helper agent -- codex 'its task'` |",
+		"| start a Claude Code agent, or a Codex agent with `codex` | `sealab task run --detach --label helper agent -- claude 'its task'` |",
+		"| send text to an agent that runs | `sealab skill agent` |",
 		"| read the result alone | `sealab task output helper 2>/dev/null` |",
 		"| stop | `sealab task stop helper` |",
 		"| make a realm below with your `src` volume | `sealab realm new helper --bind sealab.task --volume src:src --workdir /vol/src --image base` |",
@@ -580,8 +580,9 @@ func TestTheGuideSaysHowATaskSendsToAnInbox(t *testing.T) {
 func TestTheGuideGivesTheExampleOfAHelperForEachHarness(t *testing.T) {
 	guide := wholeGuide()
 	for _, s := range []string{
+		"Start a Codex agent, and go on: `sealab task run --detach --label helper agent -- codex 'its task'`",
 		"Start an agy agent, and go on: `sealab task run --detach --label helper agent -- agy 'the task of the agent'`",
-		"Change the model and the effort of a Codex agent with --env: `sealab task run --detach --env CODEX_MODEL=MODEL --env CODEX_REASONING_EFFORT=WORD agent -- codex 'the task of the agent'`",
+		"A Codex agent's model and effort change with `--env CODEX_MODEL=MODEL --env CODEX_REASONING_EFFORT=WORD` before `agent`.",
 	} {
 		if !strings.Contains(guide, s) {
 			t.Errorf("the guide does not say %q", s)

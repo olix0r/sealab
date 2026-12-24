@@ -66,9 +66,9 @@ type session struct {
 	Config
 	task string
 	kind proxy.Kind
-	// inbox says that this front serves the inbox of the task, which its
-	// harness then reads.
-	inbox bool
+	// inbox is the served name of the inbox of the task when this front serves
+	// it, and its harness then reads it. Else it is empty.
+	inbox string
 }
 
 // Run is the front of c.Name. With a task as its arguments it starts the
@@ -177,7 +177,7 @@ func Run(c Config) int {
 // already, as when the harness of an agent starts another. That inbox is of the
 // front that serves it: a second server would replace its sockets and remove
 // them at its end, and a harness with its hooks would take its messages. It
-// notes whether this front serves the inbox.
+// notes the name of the inbox that this front serves.
 func (s *session) serveInbox() (end func(), err error) {
 	local := filepath.Join(s.Dir, "inbox.sock")
 	there := func() bool {
@@ -196,7 +196,9 @@ func (s *session) serveInbox() (end func(), err error) {
 		return nil, err
 	}
 	// Serve makes no address when the directory of the served names is not there.
-	s.inbox = there()
+	if there() {
+		s.inbox = name
+	}
 	return end, nil
 }
 

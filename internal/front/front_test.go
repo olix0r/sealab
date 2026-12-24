@@ -429,6 +429,11 @@ func TestThePromptIsShortAndNamesTheGuide(t *testing.T) {
 	if n := len(strings.Fields(prompt)); n > 50 {
 		t.Errorf("the prompt has %d words, more than 50", n)
 	}
+	// docs/reference/agents.md, "Claude Code", gives this bound. A name and a
+	// number of seconds are one word each.
+	if n := len(strings.Fields(inboxSentences("NAME", "N"))); n > 61 {
+		t.Errorf("the inbox adds %d words to the prompt, more than 61", n)
+	}
 }
 
 // The image holds the front of each harness under its name, and the command of

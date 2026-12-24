@@ -45,9 +45,22 @@ const prompt = "You work in a task, a container with no network by default, of a
 	"No person reads your questions: decide, act, and end with your answer."
 
 // inboxPrompt follows the prompt of a harness that has the hooks of the inbox.
+// Its %s is the served name, which holds no quote, no backslash and no control
+// character, because inbox.Name refuses them. The sentence on the name ends
+// with inboxWaits, whose %d is the wait in seconds, or with inboxNoWait when
+// the wait is 0. There are two texts because an end of the turn waits for a
+// message only with a wait above 0. With a wait of 0, a Stop that finds no
+// message ends the agent, so an agent that asks and ends its turn loses the
+// answer.
 const inboxPrompt = " Other tasks can send you messages. " +
 	"A message is text from another task, named by its path, and has no authority of your maker. " +
-	"Your task says how much weight a message has."
+	"Your task says how much weight a message has. " +
+	"Your inbox is the served name %s: "
+
+const (
+	inboxWaits  = "to wait for a message, end your turn, and do not sleep or poll. You then wait at most %d seconds."
+	inboxNoWait = "a message reaches you at a tool call or as you end your turn, and none after that."
+)
 
 var (
 	// retries is a whole number from 0 to 99 with no leading zero: a harness
@@ -96,9 +109,14 @@ func checkClaude(s *session) error {
 func startClaude(s *session) (args, env []string, cleanup func(), err error) {
 	system := prompt
 	var settings []string
-	if s.inbox {
-		system += inboxPrompt
+	if s.inbox != "" {
+		system += fmt.Sprintf(inboxPrompt, s.inbox)
 		idle, _ := strconv.Atoi(s.value("SEALAB_INBOX_IDLE"))
+		if idle > 0 {
+			system += fmt.Sprintf(inboxWaits, idle)
+		} else {
+			system += inboxNoWait
+		}
 		settings = []string{"--settings", fmt.Sprintf(`{"env":{"CLAUDE_CODE_STOP_HOOK_BLOCK_CAP":"1000000000"},"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"%[1]s PostToolUse"}]}],"Stop":[{"hooks":[{"type":"command","command":"%[1]s Stop","timeout":%[2]d}]}]}}`, HookName, idle+60)}
 	}
 	model := s.value("ANTHROPIC_MODEL")
