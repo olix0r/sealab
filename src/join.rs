@@ -70,7 +70,9 @@ pub fn join(task: TcpStream, far: TcpStream) -> Joined {
     }
     let broken = AtomicBool::new(false);
     let (up, down) = std::thread::scope(|scope| {
-        let up = std::thread::Builder::new().stack_size(64 * 1024).spawn_scoped(scope, || pump(&task, &far, &broken));
+        let up = std::thread::Builder::new()
+            .stack_size(64 * 1024)
+            .spawn_scoped(scope, || pump(&task, &far, &broken));
         let Ok(up) = up else {
             broken.store(true, Ordering::SeqCst);
             return (0, 0);
@@ -83,7 +85,11 @@ pub fn join(task: TcpStream, far: TcpStream) -> Joined {
         reset(task);
         reset(far);
     }
-    Joined { up, down, reset: was_reset }
+    Joined {
+        up,
+        down,
+        reset: was_reset,
+    }
 }
 
 #[cfg(test)]
@@ -110,7 +116,11 @@ pub mod tests {
         for s in [&inner_task, &inner_far] {
             s.set_read_timeout(None).unwrap();
         }
-        (task, far, thread::spawn(move || join(inner_task, inner_far)))
+        (
+            task,
+            far,
+            thread::spawn(move || join(inner_task, inner_far)),
+        )
     }
 
     fn read_all(mut from: &TcpStream) -> Vec<u8> {
@@ -132,7 +142,14 @@ pub mod tests {
         drop(task);
         assert_eq!(read_all(&far), b"");
         drop(far);
-        assert_eq!(handle.join().unwrap(), Joined { up: 4, down: 4, reset: false });
+        assert_eq!(
+            handle.join().unwrap(),
+            Joined {
+                up: 4,
+                down: 4,
+                reset: false
+            }
+        );
     }
 
     #[test]
@@ -146,7 +163,14 @@ pub mod tests {
         far.write_all(&big).unwrap();
         far.shutdown(Shutdown::Write).unwrap();
         assert_eq!(read_all(&task), big);
-        assert_eq!(handle.join().unwrap(), Joined { up: 7, down: 1 << 20, reset: false });
+        assert_eq!(
+            handle.join().unwrap(),
+            Joined {
+                up: 7,
+                down: 1 << 20,
+                reset: false
+            }
+        );
     }
 
     #[test]
@@ -163,7 +187,14 @@ pub mod tests {
         });
         assert_eq!(read_all(&far).len(), 1 << 20);
         let _task = writer.join().unwrap();
-        assert_eq!(handle.join().unwrap(), Joined { up: 1 << 20, down: 6, reset: false });
+        assert_eq!(
+            handle.join().unwrap(),
+            Joined {
+                up: 1 << 20,
+                down: 6,
+                reset: false
+            }
+        );
     }
 
     #[test]
@@ -173,7 +204,10 @@ pub mod tests {
         let mut buf = [0u8; 1];
         far.read_exact(&mut buf).unwrap();
         reset(task);
-        assert_eq!(far.read(&mut buf).unwrap_err().kind(), ErrorKind::ConnectionReset);
+        assert_eq!(
+            far.read(&mut buf).unwrap_err().kind(),
+            ErrorKind::ConnectionReset
+        );
         assert!(handle.join().unwrap().reset);
     }
 
@@ -184,7 +218,10 @@ pub mod tests {
         let mut buf = [0u8; 1];
         task.read_exact(&mut buf).unwrap();
         reset(far);
-        assert_eq!(task.read(&mut buf).unwrap_err().kind(), ErrorKind::ConnectionReset);
+        assert_eq!(
+            task.read(&mut buf).unwrap_err().kind(),
+            ErrorKind::ConnectionReset
+        );
         assert!(handle.join().unwrap().reset);
     }
 

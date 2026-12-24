@@ -1,0 +1,872 @@
+//! The opener: it holds the set, decides each opening, and holds each socket
+//! of the host. It moves the bytes of a connection and inspects none.
+
+#![forbid(unsafe_code)]
+
+use crate::allow::{is_public, Set};
+use crate::decide::{
+    decide, needs_name, plain, records_name, Hello, Opening, Transport, Verdict, Why, World,
+};
+use crate::dns;
+use crate::facts::Facts;
+use crate::join::{join, reset};
+use crate::name::Name;
+use crate::sys;
+use crate::wire::{Chan, Down, Up};
+use serde_json::Value;
+use std::collections::{HashMap, VecDeque};
+use std::io::{self, Write};
+use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::os::fd::OwnedFd;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// How long the gate has for the hello, and then for the socket.
+const HELLO_WAIT: Duration = Duration::from_secs(15);
+const SOCKET_WAIT: Duration = Duration::from_secs(5);
+/// How long a host of the outside has to accept a connection.
+const CONNECT_WAIT: Duration = Duration::from_secs(10);
+
+/// The most connections between their record and their end, and the most
+/// questions at one time. A gate that asks for more gets refusals.
+const MAX_CONNECTIONS: usize = 4096;
+const MAX_QUESTIONS: usize = 256;
+
+/// The record of names: what the resolver gave for each name that an allowance
+/// states, for the life of the task. It keeps the last addresses of a name.
+#[derive(Default)]
+struct Names {
+    by_name: HashMap<Name, VecDeque<IpAddr>>,
+    order: VecDeque<Name>,
+}
+
+impl Names {
+    const MAX_NAMES: usize = 4096;
+    const MAX_ADDRS: usize = 64;
+
+    fn add(&mut self, name: &Name, addrs: &[IpAddr]) {
+        if !self.by_name.contains_key(name) {
+            if self.order.len() == Names::MAX_NAMES {
+                if let Some(oldest) = self.order.pop_front() {
+                    self.by_name.remove(&oldest);
+                }
+            }
+            self.order.push_back(name.clone());
+        }
+        let known = self.by_name.entry(name.clone()).or_default();
+        for addr in addrs {
+            if !known.contains(addr) {
+                if known.len() == Names::MAX_ADDRS {
+                    known.pop_front();
+                }
+                known.push_back(*addr);
+            }
+        }
+    }
+}
+
+/// What the gate sends for one connection after its first record.
+enum Later {
+    Hello(Hello),
+    Sock(OwnedFd),
+}
+
+pub struct Opener {
+    set: Set,
+    gate: Chan,
+    resolver: Mutex<Chan>,
+    facts: Facts,
+    names: Mutex<Names>,
+    connections: Mutex<HashMap<u32, Sender<Later>>>,
+    questions: AtomicUsize,
+    next_question: AtomicU32,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The world of the decision, as the opener sees it at this moment.
+struct Live<'a>(&'a Opener);
+
+impl World for Live<'_> {
+    /// An error of the kernel's list counts as "the host holds it".
+    fn host_holds(&self, addr: IpAddr) -> bool {
+        sys::host_addresses().map_or(true, |held| held.iter().any(|a| plain(*a) == addr))
+    }
+
+    fn names_of(&self, addr: IpAddr) -> Vec<Name> {
+        let names = lock(&self.0.names);
+        names
+            .by_name
+            .iter()
+            .filter(|(_, addrs)| addrs.contains(&addr))
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    fn recorded(&self, name: &Name) -> Vec<IpAddr> {
+        lock(&self.0.names)
+            .by_name
+            .get(name)
+            .map(|addrs| addrs.iter().copied().collect())
+            .unwrap_or_default()
+    }
+
+    fn resolve(&self, name: &Name, v6: bool) -> Vec<IpAddr> {
+        self.0.lookup(name, if v6 { dns::AAAA } else { dns::A }).2
+    }
+}
+
+impl Opener {
+    pub fn new(set: Set, gate: Chan, resolver: Chan, facts: Facts) -> Opener {
+        Opener {
+            set,
+            gate,
+            resolver: Mutex::new(resolver),
+            facts,
+            names: Mutex::default(),
+            connections: Mutex::default(),
+            questions: AtomicUsize::new(0),
+            next_question: AtomicU32::new(1),
+        }
+    }
+
+    fn rule(&self, at: usize) -> Value {
+        self.set
+            .0
+            .get(at)
+            .map_or(Value::Null, |allowance| allowance.to_string().into())
+    }
+
+    /// Asks the resolver, drops each address that is not public, and records the rest.
+    /// It gives the code of the answer, its life, and the addresses.
+    fn lookup(&self, name: &Name, qtype: u16) -> (u8, u32, Vec<IpAddr>) {
+        let id = self.next_question.fetch_add(1, Ordering::Relaxed);
+        let answer = {
+            // One question at a time: the answer to this one is the next record.
+            let resolver = lock(&self.resolver);
+            let sent = resolver.send(
+                &Up::Ask {
+                    id,
+                    qtype,
+                    name: name.clone(),
+                }
+                .encode(),
+            );
+            let mut answer = None;
+            while sent.is_ok() && answer.is_none() {
+                match resolver.recv() {
+                    Ok(Some((bytes, _))) => match Down::decode(&bytes) {
+                        Ok(Down::Answer {
+                            id: of,
+                            rcode,
+                            ttl,
+                            addrs,
+                        }) if of == id => answer = Some((rcode, ttl, addrs)),
+                        _ => {}
+                    },
+                    _ => break,
+                }
+            }
+            answer
+        };
+        let Some((rcode, ttl, given)) = answer else {
+            return (dns::SERVFAIL, 0, Vec::new());
+        };
+        let v6 = qtype == dns::AAAA;
+        let addrs: Vec<IpAddr> = given
+            .iter()
+            .copied()
+            .filter(|a| a.is_ipv6() == v6 && is_public(*a))
+            .collect();
+        if records_name(&self.set, name) && !addrs.is_empty() {
+            lock(&self.names).add(name, &addrs);
+        }
+        let mut fields: Vec<(&str, Value)> = vec![
+            ("name", name.as_str().into()),
+            ("type", if v6 { "AAAA" } else { "A" }.into()),
+            (
+                "addrs",
+                addrs
+                    .iter()
+                    .map(IpAddr::to_string)
+                    .collect::<Vec<_>>()
+                    .into(),
+            ),
+        ];
+        if given.len() != addrs.len() {
+            fields.push(("dropped", (given.len() - addrs.len()).into()));
+        }
+        if rcode != dns::NOERROR {
+            fields.push(("rcode", rcode.into()));
+        }
+        if let Some(rule) = needs_name(&self.set, name) {
+            fields.push(("rule", self.rule(rule)));
+        }
+        self.facts.write("resolve", &fields);
+        (rcode, ttl, addrs)
+    }
+
+    /// Answers one DNS question of the task.
+    fn question(&self, id: u32, qtype: u16, name: Name) {
+        let answer = |rcode, ttl, addrs| {
+            Down::Answer {
+                id,
+                rcode,
+                ttl,
+                addrs,
+            }
+            .encode()
+        };
+        let reply = if needs_name(&self.set, &name).is_none() {
+            self.facts.write(
+                "refuse-name",
+                &[
+                    ("name", name.as_str().into()),
+                    ("why", Why::NoAllowance.text().into()),
+                ],
+            );
+            answer(dns::NXDOMAIN, 0, Vec::new())
+        } else if qtype != dns::A && qtype != dns::AAAA {
+            // HTTPS, SVCB and each other type: the name stands, and it has no such record.
+            answer(dns::NOERROR, 0, Vec::new())
+        } else {
+            let (rcode, ttl, addrs) = self.lookup(&name, qtype);
+            answer(rcode, ttl, addrs)
+        };
+        let _ = self.gate.send(&reply);
+    }
+
+    /// Decides one connection, opens it, and moves its bytes to its end.
+    fn connection(&self, id: u32, addr: IpAddr, port: u16, later: Receiver<Later>) {
+        let opening = Opening {
+            transport: Transport::Tcp,
+            addr,
+            port,
+        };
+        let world = Live(self);
+        let mut hello = None;
+        let mut verdict = decide(&self.set, &opening, None, &world);
+        if verdict == Verdict::NeedHello {
+            let _ = self.gate.send(&Down::NeedHello { id }.encode());
+            verdict = match later.recv_timeout(HELLO_WAIT) {
+                Ok(Later::Hello(found)) => {
+                    let second = decide(&self.set, &opening, Some(&found), &world);
+                    hello = Some(found);
+                    second
+                }
+                _ => Verdict::Refuse(Why::NoHello),
+            };
+        }
+        let asked = plain(addr);
+        let mut fields: Vec<(&str, Value)> = vec![("dir", "out".into())];
+        let to = match verdict {
+            Verdict::Open {
+                to,
+                rule,
+                tls,
+                name,
+            } => {
+                fields.push(("proto", if tls { "tls" } else { "tcp" }.into()));
+                fields.push(("addr", to.to_string().into()));
+                fields.push(("port", port.into()));
+                if let Some(name) = &name {
+                    fields.push(("name", name.as_str().into()));
+                }
+                if to != asked {
+                    fields.push(("asked", asked.to_string().into()));
+                }
+                fields.push(("rule", self.rule(rule)));
+                to
+            }
+            refused => {
+                let why = match refused {
+                    Verdict::Refuse(why) => why,
+                    _ => Why::NoHello,
+                };
+                let said = match &hello {
+                    Some(Hello::Name(name)) => Some(name),
+                    _ => None,
+                };
+                let is_tls = matches!(hello, Some(Hello::Name(_) | Hello::NoName));
+                fields.push(("proto", if is_tls { "tls" } else { "tcp" }.into()));
+                fields.push(("addr", asked.to_string().into()));
+                fields.push(("port", port.into()));
+                if let Some(name) = said {
+                    fields.push(("name", name.as_str().into()));
+                }
+                fields.push(("why", why.text().into()));
+                self.facts.write("refuse", &fields);
+                let _ = self.gate.send(
+                    &Down::Refuse {
+                        id,
+                        alert: why == Why::NameMismatch,
+                    }
+                    .encode(),
+                );
+                return;
+            }
+        };
+        self.facts.write("open", &fields);
+        fields.retain(|(key, _)| *key != "rule" && *key != "asked");
+        let started = Instant::now();
+        let mut close = |extra: Vec<(&'static str, Value)>| {
+            fields.extend(extra);
+            fields.push(("ms", (started.elapsed().as_millis() as u64).into()));
+            self.facts.write("close", &fields);
+        };
+        let _ = self.gate.send(&Down::Go { id }.encode());
+        let Ok(Later::Sock(fd)) = later.recv_timeout(SOCKET_WAIT) else {
+            return close(vec![
+                ("up", 0.into()),
+                ("down", 0.into()),
+                ("error", "the gate passed no socket".into()),
+            ]);
+        };
+        let task = TcpStream::from(fd);
+        match TcpStream::connect_timeout(&SocketAddr::new(to, port), CONNECT_WAIT) {
+            Ok(far) => {
+                let joined = join(task, far);
+                let mut extra: Vec<(&'static str, Value)> =
+                    vec![("up", joined.up.into()), ("down", joined.down.into())];
+                if joined.reset {
+                    extra.push(("reset", true.into()));
+                }
+                close(extra);
+            }
+            Err(error) => {
+                // A far host that is down looks like one that refuses: a reset.
+                reset(task);
+                close(vec![
+                    ("up", 0.into()),
+                    ("down", 0.into()),
+                    ("error", error.kind().to_string().into()),
+                ]);
+            }
+        }
+    }
+
+    /// Reads the gate's records until the gate is gone.
+    pub fn serve(self: &Arc<Self>) -> io::Result<()> {
+        while let Some((bytes, passed)) = self.gate.recv()? {
+            // A record that does not decode comes from a gate that is wrong. A
+            // descriptor that came with it closes here.
+            let Ok(record) = Up::decode(&bytes) else {
+                continue;
+            };
+            match record {
+                Up::Tcp { id, addr, port } => {
+                    let (sender, later) = mpsc::channel();
+                    let full = {
+                        let mut connections = lock(&self.connections);
+                        let full = connections.len() >= MAX_CONNECTIONS;
+                        if !full {
+                            connections.insert(id, sender);
+                        }
+                        full
+                    };
+                    let me = Arc::clone(self);
+                    let started = !full
+                        && thread::Builder::new()
+                            .stack_size(256 * 1024)
+                            .spawn(move || {
+                                me.connection(id, addr, port, later);
+                                lock(&me.connections).remove(&id);
+                            })
+                            .is_ok();
+                    if !started {
+                        lock(&self.connections).remove(&id);
+                        let _ = self.gate.send(&Down::Refuse { id, alert: false }.encode());
+                    }
+                }
+                Up::Hello { id, hello } => {
+                    if let Some(sender) = lock(&self.connections).get(&id) {
+                        let _ = sender.send(Later::Hello(hello));
+                    }
+                }
+                Up::Sock { id } => {
+                    if let (Some(sender), Some(fd)) = (lock(&self.connections).get(&id), passed) {
+                        let _ = sender.send(Later::Sock(fd));
+                    }
+                }
+                Up::Ask { id, qtype, name } => {
+                    let me = Arc::clone(self);
+                    let busy = self.questions.fetch_add(1, Ordering::SeqCst) >= MAX_QUESTIONS;
+                    let started = !busy
+                        && thread::Builder::new()
+                            .stack_size(256 * 1024)
+                            .spawn(move || {
+                                me.question(id, qtype, name);
+                                me.questions.fetch_sub(1, Ordering::SeqCst);
+                            })
+                            .is_ok();
+                    if !started {
+                        self.questions.fetch_sub(1, Ordering::SeqCst);
+                        let _ = self.gate.send(
+                            &Down::Answer {
+                                id,
+                                rcode: dns::SERVFAIL,
+                                ttl: 0,
+                                addrs: Vec::new(),
+                            }
+                            .encode(),
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What the opener may do after its setup. Slice 4 fills this in: an empty
+/// root, seccomp, Landlock by the ports of the set, a uid of its own.
+fn confine(_set: &Set) -> io::Result<()> {
+    Ok(())
+}
+
+/// The piece: `rasta opener SET GATE RESOLVER READY FACTS`.
+pub fn main(args: &[String]) -> Result<(), String> {
+    let set =
+        Set::parse(args.first().ok_or("the opener takes a set")?).map_err(|e| e.to_string())?;
+    let fd = |at: usize| -> Result<_, String> {
+        let number = args
+            .get(at)
+            .and_then(|text| text.parse().ok())
+            .ok_or("the opener takes four descriptors")?;
+        sys::inherited(number).map_err(|e| format!("descriptor {number}: {e}"))
+    };
+    let (gate, resolver) = (Chan::from_fd(fd(1)?), Chan::from_fd(fd(2)?));
+    let mut ready = std::fs::File::from(fd(3)?);
+    let facts = Facts::new(std::fs::File::from(fd(4)?));
+    sys::die_with_parent().map_err(|e| e.to_string())?;
+    confine(&set).map_err(|e| e.to_string())?;
+    ready.write_all(b"o").map_err(|e| e.to_string())?;
+    drop(ready);
+    Arc::new(Opener::new(set, gate, resolver, facts))
+        .serve()
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::decide::HOST_V4;
+    use crate::join::tests::pair;
+    use crate::resolver;
+    use std::io::Read;
+    use std::net::TcpListener;
+    use std::os::fd::AsFd;
+
+    /// An opener and a resolver in threads, with a scripted nameserver behind.
+    /// The test holds the gate's end, and reads the facts from a file.
+    pub struct Bench {
+        /// The gate's end of the socket to the opener, until a gate takes it.
+        pub gate: Option<Chan>,
+        facts: std::path::PathBuf,
+    }
+
+    pub fn bench(set: &str, tag: &str) -> Bench {
+        let facts =
+            std::env::temp_dir().join(format!("rasta-test-{}-{tag}.facts", std::process::id()));
+        let file = std::fs::File::create(&facts).unwrap();
+        let (gate, opener_side) = Chan::pair().unwrap();
+        let (to_resolver, resolver_side) = Chan::pair().unwrap();
+        let servers = resolver::connect(&[resolver::tests::nameserver(resolver::tests::script)]);
+        thread::spawn(move || resolver::serve(&resolver_side, &servers));
+        let opener = Arc::new(Opener::new(
+            Set::parse(set).unwrap(),
+            opener_side,
+            to_resolver,
+            Facts::new(file),
+        ));
+        thread::spawn(move || opener.serve());
+        Bench {
+            gate: Some(gate),
+            facts,
+        }
+    }
+
+    impl Bench {
+        fn chan(&self) -> &Chan {
+            self.gate.as_ref().unwrap()
+        }
+
+        pub fn send(&self, up: Up) {
+            self.chan().send(&up.encode()).unwrap();
+        }
+
+        /// Sends the record `Sock` with the socket, as the gate does after a `Go`.
+        pub fn pass(&self, id: u32, socket: TcpStream) {
+            self.chan()
+                .send_with(&Up::Sock { id }.encode(), socket.as_fd())
+                .unwrap();
+        }
+
+        pub fn recv(&self) -> Down {
+            Down::decode(&self.chan().recv().unwrap().unwrap().0).unwrap()
+        }
+
+        /// The facts so far, once one with this `ev` is among them.
+        pub fn facts(&self, ev: &str) -> Vec<Value> {
+            for _ in 0..400 {
+                let text = std::fs::read_to_string(&self.facts).unwrap();
+                let facts: Vec<Value> = text
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect();
+                if facts.iter().any(|fact| fact["ev"] == ev) {
+                    return facts;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            panic!("no fact {ev}");
+        }
+    }
+
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.facts);
+        }
+    }
+
+    fn name(text: &str) -> Name {
+        Name::parse(text).unwrap()
+    }
+
+    #[test]
+    fn a_connection_to_the_host_by_its_allowance() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let bench = bench(&format!("out tcp to host:{port}"), "host");
+        bench.send(Up::Tcp {
+            id: 1,
+            addr: HOST_V4.into(),
+            port,
+        });
+        assert_eq!(bench.recv(), Down::Go { id: 1 });
+        let (mut task, accepted) = pair();
+        bench.pass(1, accepted);
+        let (mut far, _) = listener.accept().unwrap();
+        task.write_all(b"hello").unwrap();
+        let mut buf = [0u8; 5];
+        far.read_exact(&mut buf).unwrap();
+        far.write_all(b"world!").unwrap();
+        drop(far);
+        let mut rest = Vec::new();
+        task.read_to_end(&mut rest).unwrap();
+        assert_eq!((&buf[..], &rest[..]), (&b"hello"[..], &b"world!"[..]));
+        drop(task);
+        let facts = bench.facts("close");
+        let rule = format!("out tcp to host:{port}");
+        assert_eq!(facts[0]["ev"], "open");
+        assert_eq!(
+            (&facts[0]["addr"], &facts[0]["asked"], &facts[0]["rule"]),
+            (
+                &"127.0.0.1".into(),
+                &"10.255.255.1".into(),
+                &rule.as_str().into()
+            )
+        );
+        assert_eq!(
+            (&facts[0]["dir"], &facts[0]["proto"], &facts[0]["port"]),
+            (&"out".into(), &"tcp".into(), &port.into())
+        );
+        assert_eq!(
+            (&facts[1]["ev"], &facts[1]["up"], &facts[1]["down"]),
+            (&"close".into(), &5.into(), &6.into())
+        );
+        // Another port of the host has no allowance.
+        bench.send(Up::Tcp {
+            id: 2,
+            addr: HOST_V4.into(),
+            port: 1,
+        });
+        assert_eq!(
+            bench.recv(),
+            Down::Refuse {
+                id: 2,
+                alert: false
+            }
+        );
+        let refused = bench.facts("refuse").pop().unwrap();
+        assert_eq!(
+            (&refused["why"], &refused["addr"]),
+            (&"host-address".into(), &"10.255.255.1".into())
+        );
+    }
+
+    #[test]
+    fn loopback_is_refused_whatever_the_record_says() {
+        let bench = bench(
+            "out tcp to 0.0.0.0/0:*; out https; out tcp to host:*",
+            "loopback",
+        );
+        for (id, addr) in [
+            "127.0.0.1",
+            "127.0.0.53",
+            "0.0.0.0",
+            "::1",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::ffff:127.0.0.1",
+        ]
+        .iter()
+        .enumerate()
+        {
+            bench.send(Up::Tcp {
+                id: id as u32,
+                addr: addr.parse().unwrap(),
+                port: 15001,
+            });
+            assert_eq!(
+                bench.recv(),
+                Down::Refuse {
+                    id: id as u32,
+                    alert: false
+                },
+                "{addr}"
+            );
+        }
+        assert!(bench
+            .facts("refuse")
+            .iter()
+            .all(|fact| fact["why"] == "never-address"));
+    }
+
+    #[test]
+    fn tls_needs_the_hello() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let bench = bench(
+            &format!("out tls to host:{port}; out https to ok.test"),
+            "tls",
+        );
+        // Bytes that are no ClientHello: refused, with no alert.
+        bench.send(Up::Tcp {
+            id: 1,
+            addr: HOST_V4.into(),
+            port,
+        });
+        assert_eq!(bench.recv(), Down::NeedHello { id: 1 });
+        bench.send(Up::Hello {
+            id: 1,
+            hello: Hello::Absent,
+        });
+        assert_eq!(
+            bench.recv(),
+            Down::Refuse {
+                id: 1,
+                alert: false
+            }
+        );
+        // A ClientHello: open, and the fact holds its name.
+        bench.send(Up::Tcp {
+            id: 2,
+            addr: HOST_V4.into(),
+            port,
+        });
+        assert_eq!(bench.recv(), Down::NeedHello { id: 2 });
+        bench.send(Up::Hello {
+            id: 2,
+            hello: Hello::Name(name("any.test")),
+        });
+        assert_eq!(bench.recv(), Down::Go { id: 2 });
+        let (task, accepted) = pair();
+        bench.pass(2, accepted);
+        let (far, _) = listener.accept().unwrap();
+        reset(far);
+        let mut task = task;
+        assert_eq!(
+            task.read(&mut [0u8; 1]).unwrap_err().kind(),
+            io::ErrorKind::ConnectionReset
+        );
+        let facts = bench.facts("close");
+        let open = facts.iter().find(|fact| fact["ev"] == "open").unwrap();
+        assert_eq!(
+            (&open["proto"], &open["name"]),
+            (&"tls".into(), &"any.test".into())
+        );
+        assert_eq!(facts.last().unwrap()["reset"], true);
+        // A name that no allowance names: refused, with the alert.
+        bench.send(Up::Tcp {
+            id: 3,
+            addr: "93.184.216.34".parse().unwrap(),
+            port: 443,
+        });
+        assert_eq!(bench.recv(), Down::NeedHello { id: 3 });
+        bench.send(Up::Hello {
+            id: 3,
+            hello: Hello::Name(name("other.test")),
+        });
+        assert_eq!(bench.recv(), Down::Refuse { id: 3, alert: true });
+        let refused = bench.facts("refuse").pop().unwrap();
+        assert_eq!(
+            (&refused["why"], &refused["name"], &refused["proto"]),
+            (&"name-mismatch".into(), &"other.test".into(), &"tls".into())
+        );
+        // A port that no allowance names needs no hello.
+        bench.send(Up::Tcp {
+            id: 4,
+            addr: "93.184.216.34".parse().unwrap(),
+            port: 22,
+        });
+        assert_eq!(
+            bench.recv(),
+            Down::Refuse {
+                id: 4,
+                alert: false
+            }
+        );
+    }
+
+    #[test]
+    fn names_pass_by_the_set() {
+        let bench = bench("out https to ok.test; out tcp to www.test:22", "names");
+        let ask = |id, qtype, text: &str| {
+            bench.send(Up::Ask {
+                id,
+                qtype,
+                name: name(text),
+            });
+            bench.recv()
+        };
+        // A name that no allowance needs.
+        assert_eq!(
+            ask(1, dns::A, "other.test"),
+            Down::Answer {
+                id: 1,
+                rcode: dns::NXDOMAIN,
+                ttl: 0,
+                addrs: vec![]
+            }
+        );
+        // The nameserver gives one public address and one private. The private one is dropped.
+        assert_eq!(
+            ask(2, dns::A, "ok.test"),
+            Down::Answer {
+                id: 2,
+                rcode: 0,
+                ttl: 60,
+                addrs: vec!["93.184.216.34".parse().unwrap()]
+            }
+        );
+        assert_eq!(
+            ask(3, dns::AAAA, "ok.test"),
+            Down::Answer {
+                id: 3,
+                rcode: 0,
+                ttl: 0,
+                addrs: vec![]
+            }
+        );
+        // Type HTTPS: an empty answer and no error, with no question to the nameserver.
+        assert_eq!(
+            ask(4, 65, "ok.test"),
+            Down::Answer {
+                id: 4,
+                rcode: 0,
+                ttl: 0,
+                addrs: vec![]
+            }
+        );
+        let facts = bench.facts("resolve");
+        assert_eq!(
+            (&facts[0]["ev"], &facts[0]["name"]),
+            (&"refuse-name".into(), &"other.test".into())
+        );
+        assert_eq!(
+            (&facts[1]["ev"], &facts[1]["name"], &facts[1]["dropped"]),
+            (&"resolve".into(), &"ok.test".into(), &1.into())
+        );
+        assert_eq!(facts[1]["addrs"], Value::from(vec!["93.184.216.34"]));
+        assert_eq!(facts[1]["rule"], "out https to ok.test");
+        assert_eq!(
+            facts.iter().filter(|fact| fact["ev"] == "resolve").count(),
+            2
+        );
+        // `tcp` to a name: the address passes only after the record holds it.
+        bench.send(Up::Tcp {
+            id: 5,
+            addr: "93.184.216.35".parse().unwrap(),
+            port: 22,
+        });
+        assert_eq!(
+            bench.recv(),
+            Down::Refuse {
+                id: 5,
+                alert: false
+            }
+        );
+        assert!(
+            matches!(ask(6, dns::A, "www.test"), Down::Answer { rcode: 0, addrs, .. } if addrs.len() == 1)
+        );
+        bench.send(Up::Tcp {
+            id: 7,
+            addr: "93.184.216.35".parse().unwrap(),
+            port: 22,
+        });
+        assert_eq!(bench.recv(), Down::Go { id: 7 });
+        let opened = bench.facts("open").pop().unwrap();
+        assert_eq!(
+            (&opened["name"], &opened["addr"]),
+            (&"www.test".into(), &"93.184.216.35".into())
+        );
+    }
+
+    #[test]
+    fn a_wrong_gate_gets_nothing() {
+        let bench = bench("out tcp to host:1", "wrong");
+        bench.chan().send(b"\xff\xff\xff").unwrap();
+        bench.send(Up::Sock { id: 77 });
+        bench.send(Up::Hello {
+            id: 78,
+            hello: Hello::NoName,
+        });
+        // A `go` with no socket after it ends in a `close`, and the opener lives on.
+        bench.send(Up::Tcp {
+            id: 1,
+            addr: HOST_V4.into(),
+            port: 1,
+        });
+        assert_eq!(bench.recv(), Down::Go { id: 1 });
+        bench.send(Up::Tcp {
+            id: 2,
+            addr: HOST_V4.into(),
+            port: 2,
+        });
+        assert_eq!(
+            bench.recv(),
+            Down::Refuse {
+                id: 2,
+                alert: false
+            }
+        );
+    }
+
+    #[test]
+    fn the_record_of_names_is_bounded() {
+        let mut names = Names::default();
+        let addr = |i: u32| IpAddr::from(i.to_be_bytes());
+        for i in 0..(Names::MAX_NAMES as u32 + 10) {
+            names.add(&name(&format!("n{i}.test")), &[addr(i)]);
+        }
+        assert_eq!(
+            (names.by_name.len(), names.order.len()),
+            (Names::MAX_NAMES, Names::MAX_NAMES)
+        );
+        assert!(!names.by_name.contains_key(&name("n9.test")));
+        let many: Vec<IpAddr> = (0..100).map(addr).collect();
+        names.add(&name("n10.test"), &many);
+        names.add(&name("n10.test"), &many);
+        let known = &names.by_name[&name("n10.test")];
+        assert_eq!(known.len(), Names::MAX_ADDRS);
+        assert!(known.contains(&addr(99)) && !known.contains(&addr(10)));
+    }
+}

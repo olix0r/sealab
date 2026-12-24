@@ -16,11 +16,16 @@ fn date(days: u64) -> (u64, u64, u64) {
     let z = days + 719_468;
     let era = z / 146_097;
     let day_of_era = z % 146_097;
-    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let month_from_march = (5 * day_of_year + 2) / 153;
     let day = day_of_year - (153 * month_from_march + 2) / 5 + 1;
-    let month = if month_from_march < 10 { month_from_march + 3 } else { month_from_march - 9 };
+    let month = if month_from_march < 10 {
+        month_from_march + 3
+    } else {
+        month_from_march - 9
+    };
     (year_of_era + era * 400 + (month <= 2) as u64, month, day)
 }
 
@@ -55,9 +60,14 @@ impl Facts {
 
     /// Writes one fact with one call, so two facts never mix.
     pub fn write(&self, ev: &str, fields: &[(&str, Value)]) {
-        let millis = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        let millis = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
         let line = line(&stamp(millis), ev, fields);
-        let mut file = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut file = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         // A reader of facts that is gone does not end the task's network.
         let _ = file.write_all(line.as_bytes());
     }
@@ -81,7 +91,12 @@ mod tests {
         let text = line(
             "2026-12-24T10:00:00.123Z",
             "open",
-            &[("dir", "out".into()), ("port", 443.into()), ("name", "a\"b\n".into()), ("addrs", vec!["1.1.1.1"].into())],
+            &[
+                ("dir", "out".into()),
+                ("port", 443.into()),
+                ("name", "a\"b\n".into()),
+                ("addrs", vec!["1.1.1.1"].into()),
+            ],
         );
         assert_eq!(text, "{\"t\":\"2026-12-24T10:00:00.123Z\",\"ev\":\"open\",\"dir\":\"out\",\"port\":443,\"name\":\"a\\\"b\\n\",\"addrs\":[\"1.1.1.1\"]}\n");
         let value: Value = serde_json::from_str(&text).unwrap();

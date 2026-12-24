@@ -52,7 +52,8 @@ fn u16_at(buf: &[u8], at: usize) -> Option<u16> {
 
 /// Reads a question with one name and no compression.
 pub fn parse_question(buf: &[u8]) -> Result<Question, NoQuestion> {
-    let (Some(id), Some(flags), Some(count)) = (u16_at(buf, 0), u16_at(buf, 2), u16_at(buf, 4)) else {
+    let (Some(id), Some(flags), Some(count)) = (u16_at(buf, 0), u16_at(buf, 2), u16_at(buf, 4))
+    else {
         return Err(NoQuestion::Drop);
     };
     if buf.len() < 12 || flags & 0x8000 != 0 {
@@ -90,8 +91,18 @@ pub fn parse_question(buf: &[u8]) -> Result<Question, NoQuestion> {
     let (Some(qtype), Some(class)) = (u16_at(buf, at), u16_at(buf, at + 2)) else {
         return bad;
     };
-    let name = if plain && class == IN { Name::from_bytes(&text) } else { None };
-    Ok(Question { id, rd: flags & 0x0100 != 0, qtype, name, raw: buf[12..at + 4].to_vec() })
+    let name = if plain && class == IN {
+        Name::from_bytes(&text)
+    } else {
+        None
+    };
+    Ok(Question {
+        id,
+        rd: flags & 0x0100 != 0,
+        qtype,
+        name,
+        raw: buf[12..at + 4].to_vec(),
+    })
 }
 
 fn header(id: u16, flags: u16, questions: u16, answers: u16, additional: u16) -> Vec<u8> {
@@ -245,7 +256,8 @@ pub fn parse_answer(buf: &[u8], id: u16, name: &Name, qtype: u16) -> Result<Answ
         let (owner, next) = read_name(buf, at).ok_or(bad)?;
         let kind = u16_at(buf, next).ok_or(bad)?;
         let class = u16_at(buf, next + 2).ok_or(bad)?;
-        let ttl = (u16_at(buf, next + 4).ok_or(bad)? as u32) << 16 | u16_at(buf, next + 6).ok_or(bad)? as u32;
+        let ttl = (u16_at(buf, next + 4).ok_or(bad)? as u32) << 16
+            | u16_at(buf, next + 6).ok_or(bad)? as u32;
         let len = u16_at(buf, next + 8).ok_or(bad)? as usize;
         let data = next + 10;
         if data + len > buf.len() {
@@ -281,7 +293,11 @@ pub fn parse_answer(buf: &[u8], id: u16, name: &Name, qtype: u16) -> Result<Answ
             addrs.push(addr);
         }
     }
-    Ok(Answer { rcode, ttl: if addrs.is_empty() { 0 } else { ttl }, addrs })
+    Ok(Answer {
+        rcode,
+        ttl: if addrs.is_empty() { 0 } else { ttl },
+        addrs,
+    })
 }
 
 #[cfg(test)]
@@ -337,11 +353,30 @@ pub mod tests {
         assert_eq!((q.id, q.rd, q.qtype), (0x1234, true, A));
         assert_eq!(q.name, Some(name("www.example.com")));
         // The answer repeats the question as written, and points at it.
-        let reply = encode_reply(&q, NOERROR, 60, &["1.2.3.4".parse().unwrap(), "::1".parse().unwrap(), "5.6.7.8".parse().unwrap()]);
-        assert_eq!(&reply[..12], &[0x12, 0x34, 0x81, 0x80, 0, 1, 0, 2, 0, 0, 0, 0]);
+        let reply = encode_reply(
+            &q,
+            NOERROR,
+            60,
+            &[
+                "1.2.3.4".parse().unwrap(),
+                "::1".parse().unwrap(),
+                "5.6.7.8".parse().unwrap(),
+            ],
+        );
+        assert_eq!(
+            &reply[..12],
+            &[0x12, 0x34, 0x81, 0x80, 0, 1, 0, 2, 0, 0, 0, 0]
+        );
         assert_eq!(&reply[12..raw.len()], &raw[12..]);
         let parsed = parse_answer(&reply, 0x1234, &name("www.example.com"), A).unwrap();
-        assert_eq!(parsed, Answer { rcode: 0, ttl: 60, addrs: vec!["1.2.3.4".parse().unwrap(), "5.6.7.8".parse().unwrap()] });
+        assert_eq!(
+            parsed,
+            Answer {
+                rcode: 0,
+                ttl: 60,
+                addrs: vec!["1.2.3.4".parse().unwrap(), "5.6.7.8".parse().unwrap()]
+            }
+        );
         // An error carries no record.
         let refused = encode_reply(&q, NXDOMAIN, 60, &["1.2.3.4".parse().unwrap()]);
         assert_eq!(refused.len(), raw.len());
@@ -350,15 +385,28 @@ pub mod tests {
         let long: Vec<&[u8]> = vec![&[b'a'; 63], &[b'b'; 63], &[b'c'; 63], &[b'd'; 61]];
         let q = parse_question(&question(1, &long, AAAA)).unwrap();
         assert_eq!(q.name.as_ref().unwrap().as_str().len(), 253);
-        let many: Vec<IpAddr> = (0..40u16).map(|i| IpAddr::from([0x2606, 0, 0, 0, 0, 0, 0, i])).collect();
+        let many: Vec<IpAddr> = (0..40u16)
+            .map(|i| IpAddr::from([0x2606, 0, 0, 0, 0, 0, 0, i]))
+            .collect();
         let reply = encode_reply(&q, NOERROR, 1, &many);
         assert!(reply.len() <= 512, "{}", reply.len());
-        assert_eq!(parse_answer(&reply, 1, q.name.as_ref().unwrap(), AAAA).unwrap().addrs.len(), MAX_ADDRS);
+        assert_eq!(
+            parse_answer(&reply, 1, q.name.as_ref().unwrap(), AAAA)
+                .unwrap()
+                .addrs
+                .len(),
+            MAX_ADDRS
+        );
     }
 
     #[test]
     fn questions_with_no_canonical_name() {
-        for labels in [&[&b"a.b"[..], b"example"][..], &[b"b\xc3\xbccher", b"example"], &[b"a b", b"c"], &[]] {
+        for labels in [
+            &[&b"a.b"[..], b"example"][..],
+            &[b"b\xc3\xbccher", b"example"],
+            &[b"a b", b"c"],
+            &[],
+        ] {
             let q = parse_question(&question(7, labels, A)).unwrap();
             assert_eq!(q.name, None, "{labels:?}");
             assert_eq!(encode_reply(&q, NXDOMAIN, 0, &[])[3] & 15, NXDOMAIN);
@@ -374,7 +422,11 @@ pub mod tests {
         let good = question(9, &[b"a", b"example"], A);
         assert!(parse_question(&good).is_ok());
         for cut in 0..good.len() {
-            let want = if cut < 12 { NoQuestion::Drop } else { NoQuestion::Format(9) };
+            let want = if cut < 12 {
+                NoQuestion::Drop
+            } else {
+                NoQuestion::Format(9)
+            };
             assert_eq!(parse_question(&good[..cut]), Err(want), "{cut}");
         }
         // Bytes after the question, such as an OPT record, are not read.
@@ -402,12 +454,17 @@ pub mod tests {
         lie[12] = 63;
         assert_eq!(parse_question(&lie), Err(NoQuestion::Format(9)));
         let labels: Vec<&[u8]> = vec![&[b'a'; 63]; 5];
-        assert_eq!(parse_question(&question(9, &labels, A)), Err(NoQuestion::Format(9)));
+        assert_eq!(
+            parse_question(&question(9, &labels, A)),
+            Err(NoQuestion::Format(9))
+        );
         let mut noise = 0x9e3779b97f4a7c15u64;
         for len in 0..600 {
             let bytes: Vec<u8> = (0..len)
                 .map(|_| {
-                    noise = noise.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    noise = noise
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
                     (noise >> 56) as u8
                 })
                 .collect();
@@ -422,14 +479,38 @@ pub mod tests {
         let query = encode_query(0xbeef, &n, A);
         // A nameserver reads the query as a question.
         let q = parse_question(&query).unwrap();
-        assert_eq!((q.id, q.rd, q.qtype, q.name), (0xbeef, true, A, Some(n.clone())));
+        assert_eq!(
+            (q.id, q.rd, q.qtype, q.name),
+            (0xbeef, true, A, Some(n.clone()))
+        );
         let own = &[0xc0, 12][..];
-        let a = answer(&query, 0, &[record(own, A, 300, &[93, 184, 216, 34]), record(own, A, 200, &[93, 184, 216, 35]), record(own, A, 400, &[93, 184, 216, 34])]);
+        let a = answer(
+            &query,
+            0,
+            &[
+                record(own, A, 300, &[93, 184, 216, 34]),
+                record(own, A, 200, &[93, 184, 216, 35]),
+                record(own, A, 400, &[93, 184, 216, 34]),
+            ],
+        );
         let parsed = parse_answer(&a, 0xbeef, &n, A).unwrap();
-        assert_eq!(parsed, Answer { rcode: 0, ttl: 200, addrs: vec!["93.184.216.34".parse().unwrap(), "93.184.216.35".parse().unwrap()] });
+        assert_eq!(
+            parsed,
+            Answer {
+                rcode: 0,
+                ttl: 200,
+                addrs: vec![
+                    "93.184.216.34".parse().unwrap(),
+                    "93.184.216.35".parse().unwrap()
+                ]
+            }
+        );
         // Another id, another name, another type, a question: not ours.
         assert_eq!(parse_answer(&a, 0xbeee, &n, A), Err(BadAnswer::NotOurs));
-        assert_eq!(parse_answer(&a, 0xbeef, &name("www.example.org"), A), Err(BadAnswer::NotOurs));
+        assert_eq!(
+            parse_answer(&a, 0xbeef, &name("www.example.org"), A),
+            Err(BadAnswer::NotOurs)
+        );
         assert_eq!(parse_answer(&a, 0xbeef, &n, AAAA), Err(BadAnswer::NotOurs));
         assert_eq!(parse_answer(&query, 0xbeef, &n, A), Err(BadAnswer::NotOurs));
         // The nameserver's case of the name does not matter.
@@ -440,7 +521,14 @@ pub mod tests {
         cut[2] |= 2;
         assert_eq!(parse_answer(&cut, 0xbeef, &n, A), Err(BadAnswer::Truncated));
         let gone = answer(&query, NXDOMAIN, &[]);
-        assert_eq!(parse_answer(&gone, 0xbeef, &n, A), Ok(Answer { rcode: NXDOMAIN, ttl: 0, addrs: vec![] }));
+        assert_eq!(
+            parse_answer(&gone, 0xbeef, &n, A),
+            Ok(Answer {
+                rcode: NXDOMAIN,
+                ttl: 0,
+                addrs: vec![]
+            })
+        );
     }
 
     #[test]
@@ -451,7 +539,10 @@ pub mod tests {
         // www.example.com -> edge.cdn.test -> a.edge.cdn.test, records out of order.
         let edge = b"\x04edge\x03cdn\x04test\x00";
         let a_edge = b"\x01a\x04EDGE\x03cdn\x04test\x00";
-        let v6 = "2606:2800:220:1::1".parse::<std::net::Ipv6Addr>().unwrap().octets();
+        let v6 = "2606:2800:220:1::1"
+            .parse::<std::net::Ipv6Addr>()
+            .unwrap()
+            .octets();
         let records = [
             record(a_edge, AAAA, 30, &v6),
             record(edge, CNAME, 20, a_edge),
@@ -461,12 +552,25 @@ pub mod tests {
             record(a_edge, A, 1, &[1, 2, 3, 4]),
         ];
         let parsed = parse_answer(&answer(&query, 0, &records), 5, &n, AAAA).unwrap();
-        assert_eq!(parsed, Answer { rcode: 0, ttl: 20, addrs: vec![IpAddr::from(v6)] });
+        assert_eq!(
+            parsed,
+            Answer {
+                rcode: 0,
+                ttl: 20,
+                addrs: vec![IpAddr::from(v6)]
+            }
+        );
         // A chain with no address at its end, and a loop of two names.
         let dangling = parse_answer(&answer(&query, 0, &records[1..3]), 5, &n, AAAA).unwrap();
         assert!(dangling.addrs.is_empty());
-        let round = [record(own, CNAME, 5, edge), record(edge, CNAME, 5, b"\x03www\x07example\x03com\x00")];
-        assert!(parse_answer(&answer(&query, 0, &round), 5, &n, AAAA).unwrap().addrs.is_empty());
+        let round = [
+            record(own, CNAME, 5, edge),
+            record(edge, CNAME, 5, b"\x03www\x07example\x03com\x00"),
+        ];
+        assert!(parse_answer(&answer(&query, 0, &round), 5, &n, AAAA)
+            .unwrap()
+            .addrs
+            .is_empty());
     }
 
     #[test]
@@ -497,12 +601,20 @@ pub mod tests {
         for owner in [[0xc0, at as u8], [0xc0, 0xff], [0x80, 12], [0x40, 12]] {
             let mut bad = good.clone();
             bad[at..at + 2].copy_from_slice(&owner);
-            assert_eq!(parse_answer(&bad, 5, &n, A), Err(BadAnswer::Malformed), "{owner:?}");
+            assert_eq!(
+                parse_answer(&bad, 5, &n, A),
+                Err(BadAnswer::Malformed),
+                "{owner:?}"
+            );
         }
         // A CNAME whose data is longer than its name, and one that points at itself.
         let junk = answer(&query, 0, &[record(own, CNAME, 9, b"\x01b\x00\x00")]);
         assert_eq!(parse_answer(&junk, 5, &n, A), Err(BadAnswer::Malformed));
-        let ring = answer(&query, 0, &[record(own, CNAME, 9, own), record(own, CNAME, 9, own)]);
+        let ring = answer(
+            &query,
+            0,
+            &[record(own, CNAME, 9, own), record(own, CNAME, 9, own)],
+        );
         assert!(parse_answer(&ring, 5, &n, A).unwrap().addrs.is_empty());
         // A name of labels that never ends, by a chain of pointers that go back.
         let mut deep = good[..query.len() - 11].to_vec();

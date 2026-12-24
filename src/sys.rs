@@ -33,7 +33,10 @@ fn check(ret: c_int) -> io::Result<c_int> {
 
 /// Sends one record, and with it one descriptor when `pass` is set.
 pub fn send(sock: BorrowedFd<'_>, bytes: &[u8], pass: Option<BorrowedFd<'_>>) -> io::Result<()> {
-    let mut iov = libc::iovec { iov_base: bytes.as_ptr() as *mut c_void, iov_len: bytes.len() };
+    let mut iov = libc::iovec {
+        iov_base: bytes.as_ptr() as *mut c_void,
+        iov_len: bytes.len(),
+    };
     let mut control = Control([0; 128]);
     // SAFETY: `msghdr` is plain data, and all zero is a valid value of it.
     let mut msg: libc::msghdr = unsafe { mem::zeroed() };
@@ -86,11 +89,19 @@ fn v4(addr: &libc::sockaddr_in) -> SocketAddr {
 
 fn v6(addr: &libc::sockaddr_in6) -> SocketAddr {
     let ip = Ipv6Addr::from(addr.sin6_addr.s6_addr);
-    SocketAddr::V6(SocketAddrV6::new(ip, u16::from_be(addr.sin6_port), 0, addr.sin6_scope_id))
+    SocketAddr::V6(SocketAddrV6::new(
+        ip,
+        u16::from_be(addr.sin6_port),
+        0,
+        addr.sin6_scope_id,
+    ))
 }
 
 fn receive(sock: BorrowedFd<'_>, buf: &mut [u8]) -> io::Result<Received> {
-    let mut iov = libc::iovec { iov_base: buf.as_mut_ptr().cast(), iov_len: buf.len() };
+    let mut iov = libc::iovec {
+        iov_base: buf.as_mut_ptr().cast(),
+        iov_len: buf.len(),
+    };
     let mut control = Control([0; 128]);
     // SAFETY: both are plain data, and all zero is a valid value of each.
     let mut name: libc::sockaddr_storage = unsafe { mem::zeroed() };
@@ -113,14 +124,24 @@ fn receive(sock: BorrowedFd<'_>, buf: &mut [u8]) -> io::Result<Received> {
             return Err(error);
         }
     };
-    let mut got = Received { len, flags: msg.msg_flags, from: None, dst: None, passed: None };
+    let mut got = Received {
+        len,
+        flags: msg.msg_flags,
+        from: None,
+        dst: None,
+        passed: None,
+    };
     // SAFETY: the kernel wrote `msg_namelen` bytes of an address into `name`, and
     // `sockaddr_storage` is as large and as aligned as each address type.
     unsafe {
         let family = name.ss_family as c_int;
-        if family == libc::AF_INET && msg.msg_namelen as usize >= mem::size_of::<libc::sockaddr_in>() {
+        if family == libc::AF_INET
+            && msg.msg_namelen as usize >= mem::size_of::<libc::sockaddr_in>()
+        {
             got.from = Some(v4(&*ptr::addr_of!(name).cast::<libc::sockaddr_in>()));
-        } else if family == libc::AF_INET6 && msg.msg_namelen as usize >= mem::size_of::<libc::sockaddr_in6>() {
+        } else if family == libc::AF_INET6
+            && msg.msg_namelen as usize >= mem::size_of::<libc::sockaddr_in6>()
+        {
             got.from = Some(v6(&*ptr::addr_of!(name).cast::<libc::sockaddr_in6>()));
         }
     }
@@ -140,9 +161,15 @@ fn receive(sock: BorrowedFd<'_>, buf: &mut [u8]) -> io::Result<Received> {
                     let fd = OwnedFd::from_raw_fd(ptr::read_unaligned(data.cast::<c_int>().add(i)));
                     got.passed = got.passed.or(Some(fd));
                 }
-            } else if level == SOL_IP && kind == IP_RECVORIGDSTADDR && size >= mem::size_of::<libc::sockaddr_in>() {
+            } else if level == SOL_IP
+                && kind == IP_RECVORIGDSTADDR
+                && size >= mem::size_of::<libc::sockaddr_in>()
+            {
                 got.dst = Some(v4(&ptr::read_unaligned(data.cast::<libc::sockaddr_in>())));
-            } else if level == SOL_IPV6 && kind == IPV6_RECVORIGDSTADDR && size >= mem::size_of::<libc::sockaddr_in6>() {
+            } else if level == SOL_IPV6
+                && kind == IPV6_RECVORIGDSTADDR
+                && size >= mem::size_of::<libc::sockaddr_in6>()
+            {
                 got.dst = Some(v6(&ptr::read_unaligned(data.cast::<libc::sockaddr_in6>())));
             }
             header = libc::CMSG_NXTHDR(&msg, header);
@@ -155,14 +182,20 @@ fn receive(sock: BorrowedFd<'_>, buf: &mut [u8]) -> io::Result<Received> {
 pub fn recv(sock: BorrowedFd<'_>, buf: &mut [u8]) -> io::Result<(usize, Option<OwnedFd>)> {
     let got = receive(sock, buf)?;
     if got.flags & libc::MSG_TRUNC != 0 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "a record is longer than any record"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a record is longer than any record",
+        ));
     }
     Ok((got.len, got.passed))
 }
 
 /// Receives one datagram with its source, and with the destination that the task
 /// wrote when the socket has the option `IP_RECVORIGDSTADDR` of its family.
-pub fn recv_with_dst(sock: BorrowedFd<'_>, buf: &mut [u8]) -> io::Result<(usize, Option<SocketAddr>, Option<SocketAddr>)> {
+pub fn recv_with_dst(
+    sock: BorrowedFd<'_>,
+    buf: &mut [u8],
+) -> io::Result<(usize, Option<SocketAddr>, Option<SocketAddr>)> {
     let got = receive(sock, buf)?;
     Ok((got.len, got.from, got.dst))
 }
@@ -171,7 +204,13 @@ pub fn recv_with_dst(sock: BorrowedFd<'_>, buf: &mut [u8]) -> io::Result<(usize,
 pub fn set_int(sock: BorrowedFd<'_>, level: c_int, name: c_int, value: c_int) -> io::Result<()> {
     // SAFETY: the value is one `c_int` on this stack, and the length says so.
     check(unsafe {
-        libc::setsockopt(sock.as_raw_fd(), level, name, ptr::addr_of!(value).cast(), mem::size_of::<c_int>() as libc::socklen_t)
+        libc::setsockopt(
+            sock.as_raw_fd(),
+            level,
+            name,
+            ptr::addr_of!(value).cast(),
+            mem::size_of::<c_int>() as libc::socklen_t,
+        )
     })?;
     Ok(())
 }
@@ -208,8 +247,12 @@ pub fn host_addresses() -> io::Result<Vec<IpAddr>> {
             let addr = (*at).ifa_addr;
             if !addr.is_null() {
                 match (*addr).sa_family as c_int {
-                    libc::AF_INET => out.push(v4(&ptr::read_unaligned(addr.cast::<libc::sockaddr_in>())).ip()),
-                    libc::AF_INET6 => out.push(v6(&ptr::read_unaligned(addr.cast::<libc::sockaddr_in6>())).ip()),
+                    libc::AF_INET => {
+                        out.push(v4(&ptr::read_unaligned(addr.cast::<libc::sockaddr_in>())).ip())
+                    }
+                    libc::AF_INET6 => {
+                        out.push(v6(&ptr::read_unaligned(addr.cast::<libc::sockaddr_in6>())).ip())
+                    }
                     _ => {}
                 }
             }
@@ -293,7 +336,10 @@ impl Pass {
 /// this once for each number of its command line, before it opens anything.
 pub fn inherited(number: RawFd) -> io::Result<OwnedFd> {
     if number < 3 {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "no passed descriptor has a standard number"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "no passed descriptor has a standard number",
+        ));
     }
     // SAFETY: the call takes integers alone. It fails when the number is not open.
     check(unsafe { libc::fcntl(number, libc::F_SETFD, libc::FD_CLOEXEC) })?;
@@ -369,7 +415,13 @@ mod tests {
         let pass = Pass::new(&[writer.as_fd()]).unwrap();
         let number = pass.numbers()[0];
         assert!(number >= 64);
-        let mut child = pass.spawn(Command::new("sh").arg("-c").arg(format!("echo passed >/dev/fd/{number}"))).unwrap();
+        let mut child = pass
+            .spawn(
+                Command::new("sh")
+                    .arg("-c")
+                    .arg(format!("echo passed >/dev/fd/{number}")),
+            )
+            .unwrap();
         drop(writer);
         let mut text = String::new();
         reader.read_to_string(&mut text).unwrap();
@@ -377,6 +429,11 @@ mod tests {
         assert!(child.wait().unwrap().success());
         assert!(inherited(1).is_err());
         assert!(inherited(1_000_000).is_err());
-        assert_ne!(random_u16().unwrap() as u32 + random_u16().unwrap() as u32 + random_u16().unwrap() as u32, 0);
+        assert_ne!(
+            random_u16().unwrap() as u32
+                + random_u16().unwrap() as u32
+                + random_u16().unwrap() as u32,
+            0
+        );
     }
 }

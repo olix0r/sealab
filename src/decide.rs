@@ -13,6 +13,9 @@ pub const HOST_V6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0x7261, 0, 0, 0, 0, 0, 1);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transport {
     Tcp,
+    /// No piece asks for UDP in this slice. The decision holds it, so that
+    /// `within` has one meaning for the whole grammar.
+    #[allow(dead_code)]
     Udp,
 }
 
@@ -27,9 +30,12 @@ pub struct Opening {
 /// What the gate found in the first bytes of a connection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Hello {
+    /// A ClientHello with this server name.
     Name(Name),
+    /// A ClientHello with no server name.
     NoName,
-    NotHello,
+    /// The first bytes are no ClientHello.
+    Absent,
 }
 
 /// Why an opening is refused. A later reason says more than an earlier one.
@@ -65,7 +71,12 @@ pub enum Verdict {
     /// An allowance can pass this opening, and it needs the ClientHello first.
     NeedHello,
     /// Connect to `to`. `rule` is the place of the allowance in the set.
-    Open { to: IpAddr, rule: usize, tls: bool, name: Option<Name> },
+    Open {
+        to: IpAddr,
+        rule: usize,
+        tls: bool,
+        name: Option<Name>,
+    },
     Refuse(Why),
 }
 
@@ -89,7 +100,9 @@ pub fn plain(addr: IpAddr) -> IpAddr {
 /// Loopback, unspecified, multicast and broadcast: no allowance reaches these.
 fn never(addr: IpAddr) -> bool {
     match addr {
-        IpAddr::V4(a) => a.is_loopback() || a.octets()[0] == 0 || a.is_multicast() || a.is_broadcast(),
+        IpAddr::V4(a) => {
+            a.is_loopback() || a.octets()[0] == 0 || a.is_multicast() || a.is_broadcast()
+        }
         IpAddr::V6(a) => a.is_loopback() || a.is_unspecified() || a.is_multicast(),
     }
 }
@@ -110,9 +123,15 @@ pub fn decide(set: &Set, opening: &Opening, hello: Option<&Hello>, world: &dyn W
     let addr = plain(opening.addr);
     let good = |a: &IpAddr| is_public(*a) && !never(*a) && !world.host_holds(*a);
     let (class, mut why) = if addr == IpAddr::V4(HOST_V4) {
-        (Class::Host(IpAddr::V4(Ipv4Addr::LOCALHOST)), Why::HostAddress)
+        (
+            Class::Host(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            Why::HostAddress,
+        )
     } else if addr == IpAddr::V6(HOST_V6) {
-        (Class::Host(IpAddr::V6(Ipv6Addr::LOCALHOST)), Why::HostAddress)
+        (
+            Class::Host(IpAddr::V6(Ipv6Addr::LOCALHOST)),
+            Why::HostAddress,
+        )
     } else if never(addr) {
         return Verdict::Refuse(Why::NeverAddress);
     } else if world.host_holds(addr) {
@@ -148,12 +167,22 @@ pub fn decide(set: &Set, opening: &Opening, hello: Option<&Hello>, world: &dyn W
             };
             if out.proto != Proto::Tls {
                 if let Some(to) = to {
-                    return Verdict::Open { to, rule, tls: false, name: None };
+                    return Verdict::Open {
+                        to,
+                        rule,
+                        tls: false,
+                        name: None,
+                    };
                 }
                 if good(&addr) {
                     let names = names_of_addr.get_or_insert_with(|| world.names_of(addr));
                     if let Some(name) = names.iter().find(|name| out.dest.names(name)) {
-                        return Verdict::Open { to: addr, rule, tls: false, name: Some(name.clone()) };
+                        return Verdict::Open {
+                            to: addr,
+                            rule,
+                            tls: false,
+                            name: Some(name.clone()),
+                        };
                     }
                 }
                 continue;
@@ -163,7 +192,7 @@ pub fn decide(set: &Set, opening: &Opening, hello: Option<&Hello>, world: &dyn W
                     need_hello = true;
                     continue;
                 }
-                Some(Hello::NotHello) => {
+                Some(Hello::Absent) => {
                     why = why.max(Why::NoHello);
                     continue;
                 }
@@ -171,7 +200,12 @@ pub fn decide(set: &Set, opening: &Opening, hello: Option<&Hello>, world: &dyn W
                 Some(Hello::Name(name)) => Some(name),
             };
             if let Some(to) = to {
-                return Verdict::Open { to, rule, tls: true, name: found.cloned() };
+                return Verdict::Open {
+                    to,
+                    rule,
+                    tls: true,
+                    name: found.cloned(),
+                };
             }
             let Some(name) = found else {
                 why = why.max(Why::NoName);
@@ -182,7 +216,12 @@ pub fn decide(set: &Set, opening: &Opening, hello: Option<&Hello>, world: &dyn W
                 continue;
             }
             if good(&addr) && world.recorded(name).contains(&addr) {
-                return Verdict::Open { to: addr, rule, tls: true, name: Some(name.clone()) };
+                return Verdict::Open {
+                    to: addr,
+                    rule,
+                    tls: true,
+                    name: Some(name.clone()),
+                };
             }
             by_name = by_name.or(Some((rule, name)));
         }
@@ -192,10 +231,23 @@ pub fn decide(set: &Set, opening: &Opening, hello: Option<&Hello>, world: &dyn W
     }
     if let Some((rule, name)) = by_name {
         let same_family = |a: &IpAddr| a.is_ipv6() == addr.is_ipv6();
-        let known = world.recorded(name).into_iter().find(|a| same_family(a) && good(a));
-        let fresh = || world.resolve(name, addr.is_ipv6()).into_iter().find(|a| same_family(a) && good(a));
+        let known = world
+            .recorded(name)
+            .into_iter()
+            .find(|a| same_family(a) && good(a));
+        let fresh = || {
+            world
+                .resolve(name, addr.is_ipv6())
+                .into_iter()
+                .find(|a| same_family(a) && good(a))
+        };
         return match known.or_else(fresh) {
-            Some(to) => Verdict::Open { to, rule, tls: true, name: Some(name.clone()) },
+            Some(to) => Verdict::Open {
+                to,
+                rule,
+                tls: true,
+                name: Some(name.clone()),
+            },
             None => Verdict::Refuse(Why::NoAddress),
         };
     }
@@ -205,20 +257,32 @@ pub fn decide(set: &Set, opening: &Opening, hello: Option<&Hello>, world: &dyn W
 /// The place of the first allowance that needs this name from DNS.
 pub fn needs_name(set: &Set, name: &Name) -> Option<usize> {
     set.0.iter().position(|allowance| {
-        allowance.outs().iter().any(|out| out.dest == Dest::Public || out.dest.names(name))
+        allowance
+            .outs()
+            .iter()
+            .any(|out| out.dest == Dest::Public || out.dest.names(name))
     })
 }
 
 /// True when an allowance states a destination by name, so the record of names has a reader.
 pub fn records_name(set: &Set, name: &Name) -> bool {
-    set.0.iter().any(|allowance| allowance.outs().iter().any(|out| out.dest.names(name)))
+    set.0
+        .iter()
+        .any(|allowance| allowance.outs().iter().any(|out| out.dest.names(name)))
 }
 
 /// The place of the `in` allowance that admits this peer at this port of the host.
+/// No piece accepts in this slice: the tests of `within` call this.
+#[allow(dead_code)]
 pub fn admit(set: &Set, transport: Transport, host_port: u16, peer: IpAddr) -> Option<usize> {
     let peer = plain(peer);
     set.0.iter().position(|allowance| match allowance {
-        Allowance::In { proto, port, at, from } => {
+        Allowance::In {
+            proto,
+            port,
+            at,
+            from,
+        } => {
             let proto_fits = match transport {
                 Transport::Tcp => *proto == Proto::Tcp,
                 Transport::Udp => *proto == Proto::Udp,
@@ -264,13 +328,24 @@ pub mod tests {
             HELD.iter().any(|held| ip(held) == addr)
         }
         fn names_of(&self, addr: IpAddr) -> Vec<Name> {
-            NAMES.iter().filter(|(_, addrs)| addrs.iter().any(|a| ip(a) == addr)).map(|(n, _)| name(n)).collect()
+            NAMES
+                .iter()
+                .filter(|(_, addrs)| addrs.iter().any(|a| ip(a) == addr))
+                .map(|(n, _)| name(n))
+                .collect()
         }
         fn recorded(&self, wanted: &Name) -> Vec<IpAddr> {
-            NAMES.iter().filter(|(n, _)| name(n) == *wanted).flat_map(|(_, addrs)| addrs.iter().map(|a| ip(a))).collect()
+            NAMES
+                .iter()
+                .filter(|(n, _)| name(n) == *wanted)
+                .flat_map(|(_, addrs)| addrs.iter().map(|a| ip(a)))
+                .collect()
         }
         fn resolve(&self, wanted: &Name, v6: bool) -> Vec<IpAddr> {
-            self.recorded(wanted).into_iter().filter(|a| a.is_ipv6() == v6).collect()
+            self.recorded(wanted)
+                .into_iter()
+                .filter(|a| a.is_ipv6() == v6)
+                .collect()
         }
     }
 
@@ -287,7 +362,11 @@ pub mod tests {
     }
 
     fn tcp(addr: &str, port: u16) -> Opening {
-        Opening { transport: Transport::Tcp, addr: ip(addr), port }
+        Opening {
+            transport: Transport::Tcp,
+            addr: ip(addr),
+            port,
+        }
     }
 
     fn run(set: &str, opening: Opening, hello: Hello) -> Result<(IpAddr, Option<String>), Why> {
@@ -304,7 +383,13 @@ pub mod tests {
 
     #[test]
     fn no_allowance_opens_nothing() {
-        for addr in ["1.1.1.1", "10.255.255.1", "127.0.0.1", "192.168.1.10", "10.0.0.5"] {
+        for addr in [
+            "1.1.1.1",
+            "10.255.255.1",
+            "127.0.0.1",
+            "192.168.1.10",
+            "10.0.0.5",
+        ] {
             assert!(run("", tcp(addr, 443), sni("a.example")).is_err());
             assert!(run("in tcp 443", tcp(addr, 443), sni("a.example")).is_err());
         }
@@ -313,107 +398,301 @@ pub mod tests {
     #[test]
     fn https_to_public() {
         let set = "out https";
-        assert_eq!(run(set, tcp("1.1.1.1", 443), sni("x.test")), Ok((ip("1.1.1.1"), Some("x.test".into()))));
-        assert_eq!(run(set, tcp("1.1.1.1", 443), Hello::NoName), Ok((ip("1.1.1.1"), None)));
-        assert_eq!(run(set, tcp("1.1.1.1", 443), Hello::NotHello), Err(Why::NoHello));
-        assert_eq!(run(set, tcp("1.1.1.1", 22), sni("x.test")), Err(Why::NoAllowance));
-        assert_eq!(run(set, tcp("10.0.0.5", 443), sni("x.test")), Err(Why::NotPublic));
-        assert_eq!(run(set, tcp("10.255.255.1", 443), sni("x.test")), Err(Why::HostAddress));
-        assert_eq!(run(set, tcp("fd00:7261::1", 443), sni("x.test")), Err(Why::HostAddress));
-        assert_eq!(run(set, tcp("192.168.1.10", 443), sni("x.test")), Err(Why::HostAddress));
-        assert_eq!(run(set, tcp("198.41.0.4", 443), sni("x.test")), Err(Why::HostAddress));
-        assert_eq!(run(set, tcp("127.0.0.1", 443), sni("x.test")), Err(Why::NeverAddress));
-        assert_eq!(run(set, tcp("::ffff:127.0.0.1", 443), sni("x.test")), Err(Why::NeverAddress));
-        assert_eq!(run(set, tcp("::ffff:1.1.1.1", 443), sni("x.test")), Ok((ip("1.1.1.1"), Some("x.test".into()))));
-        let udp = Opening { transport: Transport::Udp, addr: ip("1.1.1.1"), port: 443 };
+        assert_eq!(
+            run(set, tcp("1.1.1.1", 443), sni("x.test")),
+            Ok((ip("1.1.1.1"), Some("x.test".into())))
+        );
+        assert_eq!(
+            run(set, tcp("1.1.1.1", 443), Hello::NoName),
+            Ok((ip("1.1.1.1"), None))
+        );
+        assert_eq!(
+            run(set, tcp("1.1.1.1", 443), Hello::Absent),
+            Err(Why::NoHello)
+        );
+        assert_eq!(
+            run(set, tcp("1.1.1.1", 22), sni("x.test")),
+            Err(Why::NoAllowance)
+        );
+        assert_eq!(
+            run(set, tcp("10.0.0.5", 443), sni("x.test")),
+            Err(Why::NotPublic)
+        );
+        assert_eq!(
+            run(set, tcp("10.255.255.1", 443), sni("x.test")),
+            Err(Why::HostAddress)
+        );
+        assert_eq!(
+            run(set, tcp("fd00:7261::1", 443), sni("x.test")),
+            Err(Why::HostAddress)
+        );
+        assert_eq!(
+            run(set, tcp("192.168.1.10", 443), sni("x.test")),
+            Err(Why::HostAddress)
+        );
+        assert_eq!(
+            run(set, tcp("198.41.0.4", 443), sni("x.test")),
+            Err(Why::HostAddress)
+        );
+        assert_eq!(
+            run(set, tcp("127.0.0.1", 443), sni("x.test")),
+            Err(Why::NeverAddress)
+        );
+        assert_eq!(
+            run(set, tcp("::ffff:127.0.0.1", 443), sni("x.test")),
+            Err(Why::NeverAddress)
+        );
+        assert_eq!(
+            run(set, tcp("::ffff:1.1.1.1", 443), sni("x.test")),
+            Ok((ip("1.1.1.1"), Some("x.test".into())))
+        );
+        let udp = Opening {
+            transport: Transport::Udp,
+            addr: ip("1.1.1.1"),
+            port: 443,
+        };
         assert_eq!(run(set, udp, Hello::NoName), Err(Why::NoAllowance));
     }
 
     #[test]
     fn never_addresses_pass_no_allowance() {
         let set = "out tcp to 0.0.0.0/0:*; out tcp to ::/0:*; out tcp to host:*; out tcp to host@127.0.0.1:*";
-        for addr in ["127.0.0.1", "127.9.9.9", "0.0.0.0", "0.1.2.3", "224.0.0.1", "255.255.255.255", "::1", "::", "ff02::1"] {
-            assert_eq!(run(set, tcp(addr, 80), Hello::NotHello), Err(Why::NeverAddress), "{addr}");
+        for addr in [
+            "127.0.0.1",
+            "127.9.9.9",
+            "0.0.0.0",
+            "0.1.2.3",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::1",
+            "::",
+            "ff02::1",
+        ] {
+            assert_eq!(
+                run(set, tcp(addr, 80), Hello::Absent),
+                Err(Why::NeverAddress),
+                "{addr}"
+            );
         }
-        assert_eq!(run(set, tcp("10.0.0.5", 80), Hello::NotHello), Ok((ip("10.0.0.5"), None)));
+        assert_eq!(
+            run(set, tcp("10.0.0.5", 80), Hello::Absent),
+            Ok((ip("10.0.0.5"), None))
+        );
     }
 
     #[test]
     fn only_host_leads_to_the_host() {
-        assert_eq!(run("out tcp to host:22", tcp("10.255.255.1", 22), Hello::NotHello), Ok((ip("127.0.0.1"), None)));
-        assert_eq!(run("out tcp to host:22", tcp("fd00:7261::1", 22), Hello::NotHello), Ok((ip("::1"), None)));
-        assert_eq!(run("out tcp to host:22", tcp("10.255.255.1", 23), Hello::NotHello), Err(Why::HostAddress));
-        assert_eq!(run("out tcp to host:22", tcp("192.168.1.10", 22), Hello::NotHello), Err(Why::HostAddress));
-        assert_eq!(run("out tls to host:443", tcp("10.255.255.1", 443), Hello::NotHello), Err(Why::NoHello));
-        assert_eq!(run("out tls to host:443", tcp("10.255.255.1", 443), Hello::NoName), Ok((ip("127.0.0.1"), None)));
-        for set in ["out tcp to 10.0.0.0/8:22", "out tcp to 0.0.0.0/0:22", "out tcp to public:22", "out tcp to host@192.168.1.10:22"] {
-            assert_eq!(run(set, tcp("10.255.255.1", 22), Hello::NotHello), Err(Why::HostAddress), "{set}");
+        assert_eq!(
+            run("out tcp to host:22", tcp("10.255.255.1", 22), Hello::Absent),
+            Ok((ip("127.0.0.1"), None))
+        );
+        assert_eq!(
+            run("out tcp to host:22", tcp("fd00:7261::1", 22), Hello::Absent),
+            Ok((ip("::1"), None))
+        );
+        assert_eq!(
+            run("out tcp to host:22", tcp("10.255.255.1", 23), Hello::Absent),
+            Err(Why::HostAddress)
+        );
+        assert_eq!(
+            run("out tcp to host:22", tcp("192.168.1.10", 22), Hello::Absent),
+            Err(Why::HostAddress)
+        );
+        assert_eq!(
+            run(
+                "out tls to host:443",
+                tcp("10.255.255.1", 443),
+                Hello::Absent
+            ),
+            Err(Why::NoHello)
+        );
+        assert_eq!(
+            run(
+                "out tls to host:443",
+                tcp("10.255.255.1", 443),
+                Hello::NoName
+            ),
+            Ok((ip("127.0.0.1"), None))
+        );
+        for set in [
+            "out tcp to 10.0.0.0/8:22",
+            "out tcp to 0.0.0.0/0:22",
+            "out tcp to public:22",
+            "out tcp to host@192.168.1.10:22",
+        ] {
+            assert_eq!(
+                run(set, tcp("10.255.255.1", 22), Hello::Absent),
+                Err(Why::HostAddress),
+                "{set}"
+            );
         }
         let held = "out tcp to host@192.168.1.10:22";
-        assert_eq!(run(held, tcp("192.168.1.10", 22), Hello::NotHello), Ok((ip("192.168.1.10"), None)));
-        for set in ["out tcp to 192.168.0.0/16:22", "out tcp to host:22", "out tcp to host@192.168.1.11:22"] {
-            assert_eq!(run(set, tcp("192.168.1.10", 22), Hello::NotHello), Err(Why::HostAddress), "{set}");
+        assert_eq!(
+            run(held, tcp("192.168.1.10", 22), Hello::Absent),
+            Ok((ip("192.168.1.10"), None))
+        );
+        for set in [
+            "out tcp to 192.168.0.0/16:22",
+            "out tcp to host:22",
+            "out tcp to host@192.168.1.11:22",
+        ] {
+            assert_eq!(
+                run(set, tcp("192.168.1.10", 22), Hello::Absent),
+                Err(Why::HostAddress),
+                "{set}"
+            );
         }
         // An address that the host does not hold is no address of the host.
-        assert!(run("out tcp to host@192.168.1.11:22", tcp("192.168.1.11", 22), Hello::NotHello).is_err());
+        assert!(run(
+            "out tcp to host@192.168.1.11:22",
+            tcp("192.168.1.11", 22),
+            Hello::Absent
+        )
+        .is_err());
     }
 
     #[test]
     fn tls_by_name() {
         let set = "out https to a.example";
         let open = |addr: &str| Ok((ip(addr), Some("a.example".to_string())));
-        assert_eq!(run(set, tcp("1.1.1.1", 443), sni("a.example")), open("1.1.1.1"));
+        assert_eq!(
+            run(set, tcp("1.1.1.1", 443), sni("a.example")),
+            open("1.1.1.1")
+        );
         // The task's address is not one of the name: the connection goes to the name.
-        assert_eq!(run(set, tcp("9.9.9.9", 443), sni("a.example")), open("1.1.1.1"));
-        assert_eq!(run(set, tcp("10.0.0.5", 443), sni("a.example")), open("1.1.1.1"));
-        assert_eq!(run(set, tcp("2606:4700::7", 443), sni("a.example")), open("2606:4700::1111"));
-        assert_eq!(run(set, tcp("1.1.1.1", 443), sni("c.test")), Err(Why::NameMismatch));
-        assert_eq!(run(set, tcp("1.1.1.1", 443), sni("b.a.example")), Err(Why::NameMismatch));
-        assert_eq!(run(set, tcp("1.1.1.1", 443), Hello::NoName), Err(Why::NoName));
-        assert_eq!(run(set, tcp("1.1.1.1", 443), Hello::NotHello), Err(Why::NoHello));
-        assert_eq!(run(set, tcp("10.255.255.1", 443), sni("a.example")), Err(Why::HostAddress));
-        assert_eq!(run(set, tcp("127.0.0.1", 443), sni("a.example")), Err(Why::NeverAddress));
+        assert_eq!(
+            run(set, tcp("9.9.9.9", 443), sni("a.example")),
+            open("1.1.1.1")
+        );
+        assert_eq!(
+            run(set, tcp("10.0.0.5", 443), sni("a.example")),
+            open("1.1.1.1")
+        );
+        assert_eq!(
+            run(set, tcp("2606:4700::7", 443), sni("a.example")),
+            open("2606:4700::1111")
+        );
+        assert_eq!(
+            run(set, tcp("1.1.1.1", 443), sni("c.test")),
+            Err(Why::NameMismatch)
+        );
+        assert_eq!(
+            run(set, tcp("1.1.1.1", 443), sni("b.a.example")),
+            Err(Why::NameMismatch)
+        );
+        assert_eq!(
+            run(set, tcp("1.1.1.1", 443), Hello::NoName),
+            Err(Why::NoName)
+        );
+        assert_eq!(
+            run(set, tcp("1.1.1.1", 443), Hello::Absent),
+            Err(Why::NoHello)
+        );
+        assert_eq!(
+            run(set, tcp("10.255.255.1", 443), sni("a.example")),
+            Err(Why::HostAddress)
+        );
+        assert_eq!(
+            run(set, tcp("127.0.0.1", 443), sni("a.example")),
+            Err(Why::NeverAddress)
+        );
         // The record holds an address of the host and a private one. Neither opens.
         let wild = "out tls to *.a.example:443";
-        assert_eq!(run(wild, tcp("198.41.0.4", 443), sni("b.a.example")), Err(Why::HostAddress));
-        assert_eq!(run(wild, tcp("10.0.0.5", 443), sni("b.a.example")), Ok((ip("8.8.8.8"), Some("b.a.example".into()))));
-        assert_eq!(run(wild, tcp("8.8.8.8", 443), sni("a.example")), Err(Why::NameMismatch));
-        assert_eq!(run(wild, tcp("2606:4700::7", 443), sni("b.a.example")), Err(Why::NoAddress));
+        assert_eq!(
+            run(wild, tcp("198.41.0.4", 443), sni("b.a.example")),
+            Err(Why::HostAddress)
+        );
+        assert_eq!(
+            run(wild, tcp("10.0.0.5", 443), sni("b.a.example")),
+            Ok((ip("8.8.8.8"), Some("b.a.example".into())))
+        );
+        assert_eq!(
+            run(wild, tcp("8.8.8.8", 443), sni("a.example")),
+            Err(Why::NameMismatch)
+        );
+        assert_eq!(
+            run(wild, tcp("2606:4700::7", 443), sni("b.a.example")),
+            Err(Why::NoAddress)
+        );
         // An allowance for the task's own address comes before one by name.
         let both = "out https to a.example; out tls to 9.9.9.9:443";
-        assert_eq!(run(both, tcp("9.9.9.9", 443), sni("a.example")), open("9.9.9.9"));
+        assert_eq!(
+            run(both, tcp("9.9.9.9", 443), sni("a.example")),
+            open("9.9.9.9")
+        );
     }
 
     #[test]
     fn tcp_by_name_needs_the_record() {
         let set = "out tcp to a.example:22; out tcp to *.a.example:22";
-        assert_eq!(run(set, tcp("1.1.1.1", 22), Hello::NotHello), Ok((ip("1.1.1.1"), Some("a.example".into()))));
-        assert_eq!(run(set, tcp("8.8.8.8", 22), Hello::NotHello), Ok((ip("8.8.8.8"), Some("b.a.example".into()))));
-        assert_eq!(run(set, tcp("9.9.9.9", 22), Hello::NotHello), Err(Why::NoAllowance));
-        assert_eq!(run(set, tcp("10.0.0.5", 22), Hello::NotHello), Err(Why::NoAllowance));
-        assert_eq!(run(set, tcp("198.41.0.4", 22), Hello::NotHello), Err(Why::HostAddress));
+        assert_eq!(
+            run(set, tcp("1.1.1.1", 22), Hello::Absent),
+            Ok((ip("1.1.1.1"), Some("a.example".into())))
+        );
+        assert_eq!(
+            run(set, tcp("8.8.8.8", 22), Hello::Absent),
+            Ok((ip("8.8.8.8"), Some("b.a.example".into())))
+        );
+        assert_eq!(
+            run(set, tcp("9.9.9.9", 22), Hello::Absent),
+            Err(Why::NoAllowance)
+        );
+        assert_eq!(
+            run(set, tcp("10.0.0.5", 22), Hello::Absent),
+            Err(Why::NoAllowance)
+        );
+        assert_eq!(
+            run(set, tcp("198.41.0.4", 22), Hello::Absent),
+            Err(Why::HostAddress)
+        );
     }
 
     #[test]
     fn names_that_the_set_needs() {
         let set = |t| Set::parse(t).unwrap();
         assert_eq!(needs_name(&set(""), &name("a.example")), None);
-        assert_eq!(needs_name(&set("in tcp 80; out tcp to 1.1.1.1:80; out tcp to host:80"), &name("a.example")), None);
-        assert_eq!(needs_name(&set("in tcp 80; out https"), &name("a.example")), Some(1));
-        assert_eq!(needs_name(&set("out https to a.example"), &name("a.example")), Some(0));
-        assert_eq!(needs_name(&set("out https to a.example"), &name("b.a.example")), None);
-        assert_eq!(needs_name(&set("out tcp to *.a.example:22"), &name("b.a.example")), Some(0));
+        assert_eq!(
+            needs_name(
+                &set("in tcp 80; out tcp to 1.1.1.1:80; out tcp to host:80"),
+                &name("a.example")
+            ),
+            None
+        );
+        assert_eq!(
+            needs_name(&set("in tcp 80; out https"), &name("a.example")),
+            Some(1)
+        );
+        assert_eq!(
+            needs_name(&set("out https to a.example"), &name("a.example")),
+            Some(0)
+        );
+        assert_eq!(
+            needs_name(&set("out https to a.example"), &name("b.a.example")),
+            None
+        );
+        assert_eq!(
+            needs_name(&set("out tcp to *.a.example:22"), &name("b.a.example")),
+            Some(0)
+        );
         assert!(!records_name(&set("out https"), &name("a.example")));
-        assert!(records_name(&set("out https to a.example"), &name("a.example")));
+        assert!(records_name(
+            &set("out https to a.example"),
+            &name("a.example")
+        ));
     }
 
     #[test]
     fn ingress() {
-        let set = Set::parse("in tcp 8080 at 80 from 192.0.2.0/24; in udp 4433; in tcp 22 from host").unwrap();
+        let set =
+            Set::parse("in tcp 8080 at 80 from 192.0.2.0/24; in udp 4433; in tcp 22 from host")
+                .unwrap();
         assert_eq!(admit(&set, Transport::Tcp, 80, ip("192.0.2.9")), Some(0));
         assert_eq!(admit(&set, Transport::Tcp, 8080, ip("192.0.2.9")), None);
         assert_eq!(admit(&set, Transport::Tcp, 80, ip("192.0.3.9")), None);
-        assert_eq!(admit(&set, Transport::Udp, 4433, ip("2606:4700::1")), Some(1));
+        assert_eq!(
+            admit(&set, Transport::Udp, 4433, ip("2606:4700::1")),
+            Some(1)
+        );
         assert_eq!(admit(&set, Transport::Tcp, 4433, ip("2606:4700::1")), None);
         assert_eq!(admit(&set, Transport::Tcp, 22, ip("127.0.0.1")), Some(2));
         assert_eq!(admit(&set, Transport::Tcp, 22, ip("192.0.2.9")), None);
@@ -461,11 +740,29 @@ pub mod tests {
             "in udp 443 from 10.0.0.0/8",
         ];
         const ADDRS: &[&str] = &[
-            "1.1.1.1", "8.8.8.8", "9.9.9.9", "10.0.0.5", "192.168.1.10", "198.41.0.4", "10.255.255.1",
-            "fd00:7261::1", "127.0.0.1", "2606:4700::1111", "2606:4700::99", "2001:db8::7", "::1",
+            "1.1.1.1",
+            "8.8.8.8",
+            "9.9.9.9",
+            "10.0.0.5",
+            "192.168.1.10",
+            "198.41.0.4",
+            "10.255.255.1",
+            "fd00:7261::1",
+            "127.0.0.1",
+            "2606:4700::1111",
+            "2606:4700::99",
+            "2001:db8::7",
+            "::1",
         ];
         const PORTS: &[u16] = &[22, 23, 443, 444];
-        let hellos = [sni("a.example"), sni("b.a.example"), sni("c.test"), sni("x.test"), Hello::NoName, Hello::NotHello];
+        let hellos = [
+            sni("a.example"),
+            sni("b.a.example"),
+            sni("c.test"),
+            sni("x.test"),
+            Hello::NoName,
+            Hello::Absent,
+        ];
         let pool: Vec<Set> = POOL.iter().map(|text| Set::parse(text).unwrap()).collect();
         let mut sets = pool.clone();
         for (i, a) in pool.iter().enumerate() {
@@ -482,9 +779,14 @@ pub mod tests {
             for transport in [Transport::Tcp, Transport::Udp] {
                 for addr in ADDRS {
                     for port in PORTS {
-                        let opening = Opening { transport, addr: ip(addr), port: *port };
+                        let opening = Opening {
+                            transport,
+                            addr: ip(addr),
+                            port: *port,
+                        };
                         assert!(
-                            admit(a, transport, *port, ip(addr)).is_none() || admit(b, transport, *port, ip(addr)).is_some(),
+                            admit(a, transport, *port, ip(addr)).is_none()
+                                || admit(b, transport, *port, ip(addr)).is_some(),
                             "{a:?} admits {opening:?}, and {b:?} does not"
                         );
                         for hello in &hellos {
@@ -493,8 +795,12 @@ pub mod tests {
                                 continue;
                             };
                             opened += 1;
-                            let host = opening.addr == IpAddr::V4(HOST_V4) || opening.addr == IpAddr::V6(HOST_V6);
-                            let again = Opening { addr: if host { opening.addr } else { to }, ..opening };
+                            let host = opening.addr == IpAddr::V4(HOST_V4)
+                                || opening.addr == IpAddr::V6(HOST_V6);
+                            let again = Opening {
+                                addr: if host { opening.addr } else { to },
+                                ..opening
+                            };
                             match verdict(b, &again, hello) {
                                 Verdict::Open { to: also, .. } if also == to => {}
                                 other => panic!("{a:?} opens {opening:?} {hello:?} to {to}; {b:?} gives {other:?}"),

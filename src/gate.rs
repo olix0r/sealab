@@ -1,0 +1,481 @@
+//! The gate: the piece in the island. It takes what the kernel hands over,
+//! reads the first bytes of a connection and the task's DNS questions, and
+//! asks the opener. It holds no socket of the host and no allowance.
+
+#![forbid(unsafe_code)]
+
+use crate::allow::Set;
+use crate::decide::Hello;
+use crate::dns::{self, NoQuestion, Question};
+use crate::hello::{self, Found};
+use crate::island::{self, Listeners};
+use crate::join::reset;
+use crate::sys;
+use crate::wire::{Chan, Down, Up};
+use socket2::{Domain, Socket, Type};
+use std::collections::HashMap;
+use std::io::{self, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::os::fd::AsFd;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// How long a task has to send its ClientHello.
+const HELLO_WAIT: Duration = Duration::from_secs(10);
+
+/// The most connections, and the most questions, that wait for the opener.
+/// A task that opens more gets a reset, or no answer.
+const MAX_WAITING: usize = 4096;
+
+/// The TLS alert `unrecognized_name`, fatal, in one record (RFC 6066, section 3).
+const ALERT: [u8; 7] = [21, 3, 3, 0, 2, 2, 112];
+
+/// A question of the task that waits for the opener's answer.
+struct Asked {
+    question: Question,
+    from: SocketAddr,
+    to: SocketAddr,
+}
+
+pub struct Gate {
+    opener: Chan,
+    /// The port whose datagrams are DNS questions.
+    dns_port: u16,
+    /// False only in a test, which has no capability for a transparent socket.
+    transparent: bool,
+    next: AtomicU32,
+    connections: Mutex<HashMap<u32, TcpStream>>,
+    questions: Mutex<HashMap<u32, Asked>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Looks at the first bytes of a connection without consuming them.
+pub fn read_hello(stream: &TcpStream) -> Hello {
+    let deadline = Instant::now() + HELLO_WAIT;
+    let mut buf = vec![0u8; hello::MAX];
+    let mut seen = 0;
+    let mut nap = Duration::from_millis(1);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
+            return Hello::Absent;
+        }
+        let len = match stream.peek(&mut buf) {
+            Ok(len) if len > 0 => len,
+            _ => return Hello::Absent,
+        };
+        match hello::find(&buf[..len]) {
+            Found::Name(name) => return Hello::Name(name),
+            Found::NoName => return Hello::NoName,
+            Found::NotHello => return Hello::Absent,
+            Found::More if len == buf.len() => return Hello::Absent,
+            Found::More => {}
+        }
+        // A peek returns at once while the same bytes wait, so the gate naps
+        // until more arrive. A hello comes in one or two segments.
+        if len == seen {
+            thread::sleep(nap);
+            nap = (nap * 2).min(Duration::from_millis(50));
+        } else {
+            nap = Duration::from_millis(1);
+        }
+        seen = len;
+    }
+}
+
+impl Gate {
+    pub fn new(opener: Chan) -> Gate {
+        Gate {
+            opener,
+            dns_port: 53,
+            transparent: true,
+            next: AtomicU32::new(1),
+            connections: Mutex::default(),
+            questions: Mutex::default(),
+        }
+    }
+
+    fn send(&self, up: Up) -> io::Result<()> {
+        self.opener.send(&up.encode())
+    }
+
+    /// Accepts each connection that the kernel hands over. The accepted socket's
+    /// own address is the destination that the task wrote.
+    fn accept(&self, listener: &TcpListener) {
+        loop {
+            let stream = match listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(_) => {
+                    // No descriptor is free. One frees when a connection passes on.
+                    thread::sleep(Duration::from_millis(50));
+                    continue;
+                }
+            };
+            let Ok(dst) = stream.local_addr() else {
+                continue;
+            };
+            let id = self.next.fetch_add(1, Ordering::Relaxed);
+            {
+                let mut connections = lock(&self.connections);
+                if connections.len() >= MAX_WAITING {
+                    drop(connections);
+                    reset(stream);
+                    continue;
+                }
+                connections.insert(id, stream);
+            }
+            if self
+                .send(Up::Tcp {
+                    id,
+                    addr: dst.ip(),
+                    port: dst.port(),
+                })
+                .is_err()
+            {
+                return;
+            }
+        }
+    }
+
+    /// Answers a question from a transparent socket bound to the address that
+    /// the task asked, so the task's connected socket takes the answer.
+    fn answer(&self, from: SocketAddr, to: SocketAddr, bytes: &[u8]) -> io::Result<()> {
+        let socket = Socket::new(Domain::for_address(from), Type::DGRAM, None)?;
+        socket.set_reuse_address(true)?;
+        if self.transparent {
+            let (level, option) = if from.is_ipv6() {
+                (sys::SOL_IPV6, sys::IPV6_TRANSPARENT)
+            } else {
+                (sys::SOL_IP, sys::IP_TRANSPARENT)
+            };
+            sys::set_int(socket.as_fd(), level, option, 1)?;
+        }
+        socket.bind(&from.into())?;
+        socket.send_to(bytes, &to.into())?;
+        Ok(())
+    }
+
+    /// Reads each datagram that the kernel hands over. One to the DNS port is a
+    /// question, whatever its address. This slice drops each other datagram.
+    fn datagrams(&self, socket: &Socket) {
+        let mut buf = [0u8; 2048];
+        loop {
+            let Ok((len, Some(from), Some(to))) = sys::recv_with_dst(socket.as_fd(), &mut buf)
+            else {
+                thread::sleep(Duration::from_millis(1));
+                continue;
+            };
+            if to.port() != self.dns_port {
+                continue;
+            }
+            let question = match dns::parse_question(&buf[..len]) {
+                Ok(question) => question,
+                Err(NoQuestion::Drop) => continue,
+                Err(NoQuestion::Format(id)) => {
+                    let _ = self.answer(to, from, &dns::encode_format_error(id));
+                    continue;
+                }
+            };
+            // A name with no canonical form is a name that no allowance needs.
+            let Some(name) = question.name.clone() else {
+                let _ = self.answer(
+                    to,
+                    from,
+                    &dns::encode_reply(&question, dns::NXDOMAIN, 0, &[]),
+                );
+                continue;
+            };
+            let id = self.next.fetch_add(1, Ordering::Relaxed);
+            let qtype = question.qtype;
+            {
+                let mut questions = lock(&self.questions);
+                if questions.len() >= MAX_WAITING {
+                    continue;
+                }
+                questions.insert(id, Asked { question, from, to });
+            }
+            if self.send(Up::Ask { id, qtype, name }).is_err() {
+                return;
+            }
+        }
+    }
+
+    /// Does what one record of the opener says.
+    fn obey(self: &Arc<Self>, record: Down) -> io::Result<()> {
+        match record {
+            Down::NeedHello { id } => {
+                let Some(stream) = lock(&self.connections).remove(&id) else {
+                    return Ok(());
+                };
+                let me = Arc::clone(self);
+                // The thread owns the socket while it looks, and gives it back
+                // before the record goes, so the opener's answer finds it.
+                let looker = thread::Builder::new()
+                    .stack_size(128 * 1024)
+                    .spawn(move || {
+                        let found = read_hello(&stream);
+                        lock(&me.connections).insert(id, stream);
+                        let _ = me.send(Up::Hello { id, hello: found });
+                    });
+                if looker.is_err() {
+                    self.send(Up::Hello {
+                        id,
+                        hello: Hello::Absent,
+                    })?;
+                }
+            }
+            Down::Go { id } => {
+                // The socket passes to the opener, and this copy closes.
+                if let Some(stream) = lock(&self.connections).remove(&id) {
+                    self.opener
+                        .send_with(&Up::Sock { id }.encode(), stream.as_fd())?;
+                }
+            }
+            Down::Refuse { id, alert } => {
+                if let Some(mut stream) = lock(&self.connections).remove(&id) {
+                    if alert {
+                        let _ = stream.set_nodelay(true);
+                        let _ = stream.write_all(&ALERT);
+                    }
+                    reset(stream);
+                }
+            }
+            Down::Answer {
+                id,
+                rcode,
+                ttl,
+                addrs,
+            } => {
+                if let Some(asked) = lock(&self.questions).remove(&id) {
+                    let reply = dns::encode_reply(&asked.question, rcode, ttl, &addrs);
+                    let _ = self.answer(asked.to, asked.from, &reply);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Serves the island until the opener is gone.
+    pub fn serve(self: &Arc<Self>, listeners: Listeners) -> io::Result<()> {
+        for listener in listeners.tcp {
+            let me = Arc::clone(self);
+            thread::Builder::new().spawn(move || me.accept(&listener))?;
+        }
+        for socket in listeners.udp {
+            let me = Arc::clone(self);
+            thread::Builder::new().spawn(move || me.datagrams(&socket))?;
+        }
+        while let Some((bytes, _)) = self.opener.recv()? {
+            if let Ok(record) = Down::decode(&bytes) {
+                self.obey(record)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What the gate may do after its setup. Slice 4 fills this in: `CAP_NET_ADMIN`
+/// alone, an empty root, seccomp, a uid of its own.
+fn confine() -> io::Result<()> {
+    Ok(())
+}
+
+/// Moves this process into the island: a new network namespace, in a user
+/// namespace of this task alone, where uid and gid 0 map to the caller's own.
+fn enter_island() -> io::Result<()> {
+    let (uid, gid) = (sys::euid(), sys::egid());
+    sys::unshare_user_net()?;
+    // A process with no capability over its parent namespace may map its own
+    // ids alone, and its gid only after it gives up `setgroups`.
+    std::fs::write("/proc/self/setgroups", "deny")?;
+    std::fs::write("/proc/self/uid_map", format!("0 {uid} 1"))?;
+    std::fs::write("/proc/self/gid_map", format!("0 {gid} 1"))
+}
+
+/// The piece: `rasta gate SET OPENER READY`.
+pub fn main(args: &[String]) -> Result<(), String> {
+    let set = Set::parse(args.first().ok_or("the gate takes a set")?).map_err(|e| e.to_string())?;
+    let fd = |at: usize| -> Result<_, String> {
+        let number = args
+            .get(at)
+            .and_then(|text| text.parse().ok())
+            .ok_or("the gate takes two descriptors")?;
+        sys::inherited(number).map_err(|e| format!("descriptor {number}: {e}"))
+    };
+    let opener = Chan::from_fd(fd(1)?);
+    let mut ready = std::fs::File::from(fd(2)?);
+    sys::die_with_parent().map_err(|e| e.to_string())?;
+    enter_island().map_err(|e| format!("the island's namespaces: {e}"))?;
+    island::make(&set).map_err(|e| format!("the island: {e}"))?;
+    let listeners = island::listeners().map_err(|e| format!("the island's sockets: {e}"))?;
+    confine().map_err(|e| e.to_string())?;
+    ready.write_all(b"g").map_err(|e| e.to_string())?;
+    drop(ready);
+    Arc::new(Gate::new(opener))
+        .serve(listeners)
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hello::tests::hello;
+    use crate::name::Name;
+    use crate::opener::tests::bench;
+    use std::io::Read;
+    use std::net::UdpSocket;
+
+    fn pair() -> (TcpStream, TcpStream) {
+        crate::join::tests::pair()
+    }
+
+    #[test]
+    fn the_hello_arrives_in_pieces_and_stays_in_the_socket() {
+        let (mut task, accepted) = pair();
+        let bytes = hello("api.example.com");
+        let (first, second) = bytes.split_at(20);
+        let (first, second) = (first.to_vec(), second.to_vec());
+        let writer = thread::spawn(move || {
+            task.write_all(&first).unwrap();
+            thread::sleep(Duration::from_millis(60));
+            task.write_all(&second).unwrap();
+            task
+        });
+        assert_eq!(
+            read_hello(&accepted),
+            Hello::Name(Name::parse("api.example.com").unwrap())
+        );
+        let _task = writer.join().unwrap();
+        // The look consumed nothing: whoever holds the socket next reads every byte.
+        let mut again = vec![0u8; bytes.len()];
+        (&accepted).read_exact(&mut again).unwrap();
+        assert_eq!(again, bytes);
+    }
+
+    #[test]
+    fn bytes_that_are_no_hello() {
+        let (mut task, accepted) = pair();
+        task.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+        assert_eq!(read_hello(&accepted), Hello::Absent);
+        // An end before any byte, and an end inside the hello.
+        let (task, accepted) = pair();
+        drop(task);
+        assert_eq!(read_hello(&accepted), Hello::Absent);
+        // More than the limit, with no end of a hello in it.
+        let (mut task, accepted) = pair();
+        let mut flood = vec![22u8, 3, 1, 0x40, 0, 1, 0, 0x3f, 0xfc];
+        flood.resize(hello::MAX + 100, 0);
+        let writer = thread::spawn(move || {
+            let _ = task.write_all(&flood);
+            task
+        });
+        assert_eq!(read_hello(&accepted), Hello::Absent);
+        drop(writer.join().unwrap());
+    }
+
+    /// A gate over plain sockets of loopback, with a true opener and resolver behind.
+    fn gate(set: &str, tag: &str) -> (crate::opener::tests::Bench, SocketAddr, SocketAddr) {
+        let mut bench = bench(set, tag);
+        let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+        let udp = Socket::new(Domain::IPV4, Type::DGRAM, None).unwrap();
+        udp.set_reuse_address(true).unwrap();
+        sys::set_int(udp.as_fd(), sys::SOL_IP, sys::IP_RECVORIGDSTADDR, 1).unwrap();
+        udp.bind(&"127.0.0.1:0".parse::<SocketAddr>().unwrap().into())
+            .unwrap();
+        let (tcp_at, udp_at) = (
+            tcp.local_addr().unwrap(),
+            udp.local_addr().unwrap().as_socket().unwrap(),
+        );
+        let mut gate = Gate::new(bench.gate.take().unwrap());
+        gate.dns_port = udp_at.port();
+        gate.transparent = false;
+        let gate = Arc::new(gate);
+        thread::spawn(move || {
+            gate.serve(Listeners {
+                tcp: vec![tcp],
+                udp: vec![udp],
+            })
+        });
+        (bench, tcp_at, udp_at)
+    }
+
+    #[test]
+    fn a_connection_to_loopback_gets_a_reset() {
+        // The listener's own address is loopback here, as it is for a task that
+        // connects to the gate's port. The opener refuses it under any set.
+        let (bench, tcp, _) = gate("out tcp to 0.0.0.0/0:*; out tcp to host:*", "gate-reset");
+        let mut task = TcpStream::connect(tcp).unwrap();
+        task.set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        assert_eq!(
+            task.read(&mut [0u8; 1]).unwrap_err().kind(),
+            io::ErrorKind::ConnectionReset
+        );
+        let refused = bench.facts("refuse").pop().unwrap();
+        assert_eq!(
+            (&refused["why"], &refused["port"]),
+            (&"never-address".into(), &tcp.port().into())
+        );
+    }
+
+    #[test]
+    fn questions_get_answers_from_the_address_that_the_task_asked() {
+        let (bench, _, udp) = gate("out https to ok.test", "gate-dns");
+        let task = UdpSocket::bind("127.0.0.1:0").unwrap();
+        task.set_read_timeout(Some(Duration::from_millis(250)))
+            .unwrap();
+        // A connected socket takes an answer only from the address that it asked.
+        task.connect(udp).unwrap();
+        // Without a transparent socket, the answering socket shares the gate's
+        // port for a moment and can take the next question. In the island the
+        // kernel hands each question to the gate's socket, so only this test asks again.
+        let exchange = |query: &[u8]| {
+            for _ in 0..80 {
+                task.send(query).unwrap();
+                let mut buf = [0u8; 512];
+                if let Ok(len) = task.recv(&mut buf) {
+                    return buf[..len].to_vec();
+                }
+            }
+            panic!("no answer");
+        };
+        let ask = |id: u16, labels: &[&[u8]], qtype: u16| {
+            exchange(&dns::tests::question(id, labels, qtype))
+        };
+        let ok = Name::parse("ok.test").unwrap();
+        let reply = ask(0x1111, &[b"OK", b"test"], dns::A);
+        assert_eq!(&reply[12..20], b"\x02OK\x04test");
+        let parsed = dns::parse_answer(&reply, 0x1111, &ok, dns::A).unwrap();
+        assert_eq!(
+            parsed.addrs,
+            vec!["93.184.216.34".parse::<std::net::IpAddr>().unwrap()]
+        );
+        // Another name, a name with no canonical form, another type, and noise.
+        assert_eq!(
+            ask(0x2222, &[b"other", b"test"], dns::A)[3] & 15,
+            dns::NXDOMAIN
+        );
+        assert_eq!(
+            ask(0x3333, &[b"o k", b"test"], dns::A)[3] & 15,
+            dns::NXDOMAIN
+        );
+        let https = ask(0x4444, &[b"ok", b"test"], 65);
+        assert_eq!((https[3] & 15, &https[6..8]), (dns::NOERROR, &[0u8, 0][..]));
+        let noise = exchange(&[0x55, 0x55, 1, 0, 0, 9, 0, 0, 0, 0, 0, 0, 3]);
+        assert_eq!(noise, dns::encode_format_error(0x5555));
+        let facts = bench.facts("refuse-name");
+        assert!(facts
+            .iter()
+            .any(|fact| fact["ev"] == "resolve" && fact["name"] == "ok.test"));
+        assert!(facts
+            .iter()
+            .any(|fact| fact["ev"] == "refuse-name" && fact["name"] == "other.test"));
+    }
+}

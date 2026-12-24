@@ -65,7 +65,9 @@ pub fn find(bytes: &[u8]) -> Found {
         }
         // The next record: type handshake, version 3.x, and a length.
         let head = &rest[..rest.len().min(5)];
-        if head.first().is_some_and(|kind| *kind != 22) || head.get(1).is_some_and(|major| *major != 3) {
+        if head.first().is_some_and(|kind| *kind != 22)
+            || head.get(1).is_some_and(|major| *major != 3)
+        {
             return Found::NotHello;
         }
         let [_, _, _, hi, lo] = head else {
@@ -201,7 +203,10 @@ pub mod tests {
         assert_eq!(find(&hello("api.example.com")), name("api.example.com"));
         assert_eq!(find(&hello("API.Example.COM")), name("api.example.com"));
         // Bytes after the hello are not the walker's.
-        assert_eq!(find(&[hello("a.example"), vec![23, 3, 3, 0, 1, 0]].concat()), name("a.example"));
+        assert_eq!(
+            find(&[hello("a.example"), vec![23, 3, 3, 0, 1, 0]].concat()),
+            name("a.example")
+        );
     }
 
     #[test]
@@ -209,7 +214,10 @@ pub mod tests {
         assert_eq!(find(&record(&handshake(&body(None)))), Found::NoName);
         assert_eq!(find(&record(&handshake(&body(Some(&[]))))), Found::NoName);
         let other = [&[0u8, 43][..], &len16(&[2, 3, 4])].concat();
-        assert_eq!(find(&record(&handshake(&body(Some(&other))))), Found::NoName);
+        assert_eq!(
+            find(&record(&handshake(&body(Some(&other))))),
+            Found::NoName
+        );
     }
 
     #[test]
@@ -250,7 +258,10 @@ pub mod tests {
             b"\x16\x03\x03\x00\x04\x01\xff\xff\xff",
         ] {
             let found = find(bytes);
-            assert!(found == Found::NotHello || (bytes.len() == 1 && found == Found::More), "{bytes:?}: {found:?}");
+            assert!(
+                found == Found::NotHello || (bytes.len() == 1 && found == Found::More),
+                "{bytes:?}: {found:?}"
+            );
         }
         assert_eq!(find(b"\x16"), Found::More);
         assert_eq!(find(b"G"), Found::NotHello);
@@ -264,7 +275,11 @@ pub mod tests {
             for delta in [1i8, -1] {
                 let mut bad = good.clone();
                 bad[at] = bad[at].wrapping_add_signed(delta);
-                assert_eq!(find(&record(&handshake(&body(Some(&bad))))), Found::NotHello, "{at} {delta}");
+                assert_eq!(
+                    find(&record(&handshake(&body(Some(&bad))))),
+                    Found::NotHello,
+                    "{at} {delta}"
+                );
             }
         }
         // The block of extensions is shorter or longer than its length says.
@@ -276,19 +291,46 @@ pub mod tests {
         assert_eq!(find(&record(&handshake(&b))), Found::NotHello);
         // Two name extensions, two names, a bad name, an empty list.
         let twice = [good.clone(), good.clone()].concat();
-        assert_eq!(find(&record(&handshake(&body(Some(&twice))))), Found::NotHello);
+        assert_eq!(
+            find(&record(&handshake(&body(Some(&twice))))),
+            Found::NotHello
+        );
         let entry = [&[0u8][..], &len16(b"a.example")].concat();
-        let two_names = [&[0u8, 0][..], &len16(&len16(&[entry.clone(), entry].concat()))].concat();
-        assert_eq!(find(&record(&handshake(&body(Some(&two_names))))), Found::NotHello);
-        for bad in [&b"a..example"[..], b"", b"1.2.3.4", b"a.example\0", b"b\xc3\xbccher.example"] {
-            assert_eq!(find(&record(&handshake(&body(Some(&sni_extension(bad)))))), Found::NotHello, "{bad:?}");
+        let two_names = [
+            &[0u8, 0][..],
+            &len16(&len16(&[entry.clone(), entry].concat())),
+        ]
+        .concat();
+        assert_eq!(
+            find(&record(&handshake(&body(Some(&two_names))))),
+            Found::NotHello
+        );
+        for bad in [
+            &b"a..example"[..],
+            b"",
+            b"1.2.3.4",
+            b"a.example\0",
+            b"b\xc3\xbccher.example",
+        ] {
+            assert_eq!(
+                find(&record(&handshake(&body(Some(&sni_extension(bad)))))),
+                Found::NotHello,
+                "{bad:?}"
+            );
         }
         let empty = [&[0u8, 0][..], &len16(&len16(&[]))].concat();
-        assert_eq!(find(&record(&handshake(&body(Some(&empty))))), Found::NotHello);
+        assert_eq!(
+            find(&record(&handshake(&body(Some(&empty))))),
+            Found::NotHello
+        );
         // The body ends inside each fixed part.
         let whole = body(Some(&good));
         for cut in 0..whole.len() - good.len() - 2 {
-            assert_eq!(find(&record(&handshake(&whole[..cut]))), Found::NotHello, "{cut}");
+            assert_eq!(
+                find(&record(&handshake(&whole[..cut]))),
+                Found::NotHello,
+                "{cut}"
+            );
         }
         // Bytes after the extensions, inside the handshake.
         let trailing = [whole.clone(), vec![0]].concat();
@@ -346,7 +388,13 @@ pub mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let child = Command::new("openssl")
-            .args(["s_client", "-connect", &format!("127.0.0.1:{port}"), "-servername", "OpenSSL.Example.com"])
+            .args([
+                "s_client",
+                "-connect",
+                &format!("127.0.0.1:{port}"),
+                "-servername",
+                "OpenSSL.Example.com",
+            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -356,7 +404,9 @@ pub mod tests {
             return;
         };
         let (mut stream, _) = listener.accept().unwrap();
-        stream.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .unwrap();
         let mut bytes = Vec::new();
         let mut buf = [0u8; 4096];
         let found = loop {

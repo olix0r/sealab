@@ -34,11 +34,23 @@ pub enum Up {
 /// A record toward the task: from the opener to the gate, and from the resolver to the opener.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Down {
-    NeedHello { id: u32 },
-    Go { id: u32 },
+    NeedHello {
+        id: u32,
+    },
+    Go {
+        id: u32,
+    },
     /// Reset connection `id`, after the alert `unrecognized_name` when `alert` is set.
-    Refuse { id: u32, alert: bool },
-    Answer { id: u32, rcode: u8, ttl: u32, addrs: Vec<IpAddr> },
+    Refuse {
+        id: u32,
+        alert: bool,
+    },
+    Answer {
+        id: u32,
+        rcode: u8,
+        ttl: u32,
+        addrs: Vec<IpAddr>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,8 +84,12 @@ impl<'a> Reader<'a> {
 
     fn addr(&mut self) -> Result<IpAddr, BadRecord> {
         match self.u8()? {
-            4 => <[u8; 4]>::try_from(self.take(4)?).map(IpAddr::from).map_err(|_| BadRecord),
-            6 => <[u8; 16]>::try_from(self.take(16)?).map(IpAddr::from).map_err(|_| BadRecord),
+            4 => <[u8; 4]>::try_from(self.take(4)?)
+                .map(IpAddr::from)
+                .map_err(|_| BadRecord),
+            6 => <[u8; 16]>::try_from(self.take(16)?)
+                .map(IpAddr::from)
+                .map_err(|_| BadRecord),
             _ => Err(BadRecord),
         }
     }
@@ -82,7 +98,9 @@ impl<'a> Reader<'a> {
     fn name(&mut self) -> Result<Name, BadRecord> {
         let len = self.u8()? as usize;
         let bytes = self.take(len)?;
-        Name::from_bytes(bytes).filter(|name| name.as_str().as_bytes() == bytes).ok_or(BadRecord)
+        Name::from_bytes(bytes)
+            .filter(|name| name.as_str().as_bytes() == bytes)
+            .ok_or(BadRecord)
     }
 
     fn end<T>(&self, record: T) -> Result<T, BadRecord> {
@@ -132,7 +150,7 @@ impl Up {
                         put_name(&mut out, name);
                     }
                     Hello::NoName => out.push(1),
-                    Hello::NotHello => out.push(2),
+                    Hello::Absent => out.push(2),
                 }
             }
             Up::Sock { id } => {
@@ -154,18 +172,26 @@ impl Up {
         let kind = r.u8()?;
         let id = r.u32()?;
         let record = match kind {
-            1 => Up::Tcp { id, addr: r.addr()?, port: r.u16()? },
+            1 => Up::Tcp {
+                id,
+                addr: r.addr()?,
+                port: r.u16()?,
+            },
             2 => Up::Hello {
                 id,
                 hello: match r.u8()? {
                     0 => Hello::Name(r.name()?),
                     1 => Hello::NoName,
-                    2 => Hello::NotHello,
+                    2 => Hello::Absent,
                     _ => return Err(BadRecord),
                 },
             },
             3 => Up::Sock { id },
-            4 => Up::Ask { id, qtype: r.u16()?, name: r.name()? },
+            4 => Up::Ask {
+                id,
+                qtype: r.u16()?,
+                name: r.name()?,
+            },
             _ => return Err(BadRecord),
         };
         r.end(record)
@@ -190,7 +216,12 @@ impl Down {
                 out.extend_from_slice(&id.to_be_bytes());
                 out.push(*alert as u8);
             }
-            Down::Answer { id, rcode, ttl, addrs } => {
+            Down::Answer {
+                id,
+                rcode,
+                ttl,
+                addrs,
+            } => {
                 out.push(4);
                 out.extend_from_slice(&id.to_be_bytes());
                 out.push(*rcode);
@@ -231,7 +262,12 @@ impl Down {
                 for _ in 0..count {
                     addrs.push(r.addr()?);
                 }
-                Down::Answer { id, rcode, ttl, addrs }
+                Down::Answer {
+                    id,
+                    rcode,
+                    ttl,
+                    addrs,
+                }
             }
             _ => return Err(BadRecord),
         };
@@ -251,6 +287,10 @@ impl Chan {
 
     pub fn from_fd(fd: OwnedFd) -> Chan {
         Chan(fd)
+    }
+
+    pub fn into_fd(self) -> OwnedFd {
+        self.0
     }
 
     pub fn send(&self, record: &[u8]) -> io::Result<()> {
@@ -289,14 +329,38 @@ mod tests {
 
     fn ups() -> Vec<Up> {
         vec![
-            Up::Tcp { id: 1, addr: "203.0.113.9".parse().unwrap(), port: 443 },
-            Up::Tcp { id: u32::MAX, addr: "2001:db8::7".parse().unwrap(), port: 65535 },
-            Up::Hello { id: 2, hello: Hello::Name(name("api.example.com")) },
-            Up::Hello { id: 2, hello: Hello::Name(name(&["a".repeat(63).as_str(); 4].join(".")[..253])) },
-            Up::Hello { id: 3, hello: Hello::NoName },
-            Up::Hello { id: 4, hello: Hello::NotHello },
+            Up::Tcp {
+                id: 1,
+                addr: "203.0.113.9".parse().unwrap(),
+                port: 443,
+            },
+            Up::Tcp {
+                id: u32::MAX,
+                addr: "2001:db8::7".parse().unwrap(),
+                port: 65535,
+            },
+            Up::Hello {
+                id: 2,
+                hello: Hello::Name(name("api.example.com")),
+            },
+            Up::Hello {
+                id: 2,
+                hello: Hello::Name(name(&["a".repeat(63).as_str(); 4].join(".")[..253])),
+            },
+            Up::Hello {
+                id: 3,
+                hello: Hello::NoName,
+            },
+            Up::Hello {
+                id: 4,
+                hello: Hello::Absent,
+            },
             Up::Sock { id: 5 },
-            Up::Ask { id: 6, qtype: 28, name: name("example.com") },
+            Up::Ask {
+                id: 6,
+                qtype: 28,
+                name: name("example.com"),
+            },
         ]
     }
 
@@ -304,11 +368,29 @@ mod tests {
         vec![
             Down::NeedHello { id: 1 },
             Down::Go { id: 2 },
-            Down::Refuse { id: 3, alert: false },
+            Down::Refuse {
+                id: 3,
+                alert: false,
+            },
             Down::Refuse { id: 3, alert: true },
-            Down::Answer { id: 4, rcode: 3, ttl: 0, addrs: vec![] },
-            Down::Answer { id: 5, rcode: 0, ttl: 300, addrs: vec!["1.2.3.4".parse().unwrap(), "2606:4700::1".parse().unwrap()] },
-            Down::Answer { id: 6, rcode: 0, ttl: u32::MAX, addrs: vec!["2606:4700::1".parse().unwrap(); MAX_ADDRS] },
+            Down::Answer {
+                id: 4,
+                rcode: 3,
+                ttl: 0,
+                addrs: vec![],
+            },
+            Down::Answer {
+                id: 5,
+                rcode: 0,
+                ttl: 300,
+                addrs: vec!["1.2.3.4".parse().unwrap(), "2606:4700::1".parse().unwrap()],
+            },
+            Down::Answer {
+                id: 6,
+                rcode: 0,
+                ttl: u32::MAX,
+                addrs: vec!["2606:4700::1".parse().unwrap(); MAX_ADDRS],
+            },
         ]
     }
 
@@ -325,9 +407,25 @@ mod tests {
             assert_eq!(Down::decode(&bytes), Ok(down));
         }
         // A record without a name is at most 64 bytes, as RFC 0002 states.
-        assert!(Up::Tcp { id: 1, addr: "2001:db8::7".parse().unwrap(), port: 1 }.encode().len() <= 64);
-        let many = Down::Answer { id: 1, rcode: 0, ttl: 1, addrs: vec!["1.2.3.4".parse().unwrap(); 100] };
-        assert!(matches!(Down::decode(&many.encode()), Ok(Down::Answer { addrs, .. }) if addrs.len() == MAX_ADDRS));
+        assert!(
+            Up::Tcp {
+                id: 1,
+                addr: "2001:db8::7".parse().unwrap(),
+                port: 1
+            }
+            .encode()
+            .len()
+                <= 64
+        );
+        let many = Down::Answer {
+            id: 1,
+            rcode: 0,
+            ttl: 1,
+            addrs: vec!["1.2.3.4".parse().unwrap(); 100],
+        };
+        assert!(
+            matches!(Down::decode(&many.encode()), Ok(Down::Answer { addrs, .. }) if addrs.len() == MAX_ADDRS)
+        );
     }
 
     #[test]
@@ -336,13 +434,23 @@ mod tests {
             for cut in 0..bytes.len() {
                 assert_eq!(Up::decode(&bytes[..cut]), Err(BadRecord), "{bytes:?} {cut}");
             }
-            assert_eq!(Up::decode(&[bytes.clone(), vec![0]].concat()), Err(BadRecord));
+            assert_eq!(
+                Up::decode(&[bytes.clone(), vec![0]].concat()),
+                Err(BadRecord)
+            );
         }
         for bytes in downs().iter().map(Down::encode) {
             for cut in 0..bytes.len() {
-                assert_eq!(Down::decode(&bytes[..cut]), Err(BadRecord), "{bytes:?} {cut}");
+                assert_eq!(
+                    Down::decode(&bytes[..cut]),
+                    Err(BadRecord),
+                    "{bytes:?} {cut}"
+                );
             }
-            assert_eq!(Down::decode(&[bytes.clone(), vec![0]].concat()), Err(BadRecord));
+            assert_eq!(
+                Down::decode(&[bytes.clone(), vec![0]].concat()),
+                Err(BadRecord)
+            );
         }
     }
 
@@ -351,26 +459,51 @@ mod tests {
         let ask = |text: &[u8]| [&[4u8, 0, 0, 0, 1, 0, 1, text.len() as u8][..], text].concat();
         assert!(Up::decode(&ask(b"a.example")).is_ok());
         // A name that is not in canonical form, a length that lies, a family that is none.
-        for text in [&b"A.example"[..], b"a.example.", b"a..example", b"", b"1.2.3.4", b"a b", b"\xff"] {
+        for text in [
+            &b"A.example"[..],
+            b"a.example.",
+            b"a..example",
+            b"",
+            b"1.2.3.4",
+            b"a b",
+            b"\xff",
+        ] {
             assert_eq!(Up::decode(&ask(text)), Err(BadRecord), "{text:?}");
         }
         let mut lie = ask(b"a.example");
         lie[7] = 200;
         assert_eq!(Up::decode(&lie), Err(BadRecord));
-        assert_eq!(Up::decode(&[1, 0, 0, 0, 1, 5, 1, 2, 3, 4, 0, 80]), Err(BadRecord));
-        assert_eq!(Up::decode(&[1, 0, 0, 0, 1, 6, 1, 2, 3, 4, 0, 80]), Err(BadRecord));
+        assert_eq!(
+            Up::decode(&[1, 0, 0, 0, 1, 5, 1, 2, 3, 4, 0, 80]),
+            Err(BadRecord)
+        );
+        assert_eq!(
+            Up::decode(&[1, 0, 0, 0, 1, 6, 1, 2, 3, 4, 0, 80]),
+            Err(BadRecord)
+        );
         assert_eq!(Up::decode(&[2, 0, 0, 0, 1, 3]), Err(BadRecord));
         assert_eq!(Up::decode(&[9, 0, 0, 0, 1]), Err(BadRecord));
         assert_eq!(Down::decode(&[3, 0, 0, 0, 1, 2]), Err(BadRecord));
-        assert_eq!(Down::decode(&[4, 0, 0, 0, 1, 16, 0, 0, 0, 0, 0]), Err(BadRecord));
-        assert_eq!(Down::decode(&[4, 0, 0, 0, 1, 0, 0, 0, 0, 0, 33]), Err(BadRecord));
-        assert_eq!(Down::decode(&[4, 0, 0, 0, 1, 0, 0, 0, 0, 0, 2, 4, 1, 2, 3, 4]), Err(BadRecord));
+        assert_eq!(
+            Down::decode(&[4, 0, 0, 0, 1, 16, 0, 0, 0, 0, 0]),
+            Err(BadRecord)
+        );
+        assert_eq!(
+            Down::decode(&[4, 0, 0, 0, 1, 0, 0, 0, 0, 0, 33]),
+            Err(BadRecord)
+        );
+        assert_eq!(
+            Down::decode(&[4, 0, 0, 0, 1, 0, 0, 0, 0, 0, 2, 4, 1, 2, 3, 4]),
+            Err(BadRecord)
+        );
         assert_eq!(Down::decode(&[0, 0, 0, 0, 1]), Err(BadRecord));
         let mut noise = 1u64;
         for len in 0..400 {
             let bytes: Vec<u8> = (0..len)
                 .map(|_| {
-                    noise = noise.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    noise = noise
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
                     (noise >> 59) as u8
                 })
                 .collect();
@@ -386,13 +519,17 @@ mod tests {
         for up in ups() {
             a.send(&up.encode()).unwrap();
         }
-        a.send_with(&Up::Sock { id: 9 }.encode(), c.as_fd()).unwrap();
+        a.send_with(&Up::Sock { id: 9 }.encode(), c.as_fd())
+            .unwrap();
         for up in ups() {
             let (bytes, fd) = b.recv().unwrap().unwrap();
             assert_eq!((Up::decode(&bytes), fd.is_none()), (Ok(up), true));
         }
         let (bytes, fd) = b.recv().unwrap().unwrap();
-        assert_eq!((Up::decode(&bytes), fd.is_some()), (Ok(Up::Sock { id: 9 }), true));
+        assert_eq!(
+            (Up::decode(&bytes), fd.is_some()),
+            (Ok(Up::Sock { id: 9 }), true)
+        );
         drop(a);
         assert!(b.recv().unwrap().is_none());
     }

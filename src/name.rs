@@ -75,9 +75,15 @@ mod tests {
 
     #[test]
     fn canonical_form() {
-        assert_eq!(Name::parse("API.Example.COM.").unwrap().as_str(), "api.example.com");
+        assert_eq!(
+            Name::parse("API.Example.COM.").unwrap().as_str(),
+            "api.example.com"
+        );
         assert_eq!(Name::parse("localhost").unwrap().as_str(), "localhost");
-        assert_eq!(Name::parse("_dmarc.a-b.example").unwrap().as_str(), "_dmarc.a-b.example");
+        assert_eq!(
+            Name::parse("_dmarc.a-b.example").unwrap().as_str(),
+            "_dmarc.a-b.example"
+        );
     }
 
     #[test]
@@ -86,8 +92,20 @@ mod tests {
         let long_name = ["a".repeat(63).as_str(); 4].join(".");
         assert_eq!(long_name.len(), 255);
         for text in [
-            "", ".", "..", "a..b", ".a", "a.b..", "exa mple.com", "bücher.example", "a.b/c",
-            "1.2.3.4", "example.123", "*.example.com", "a\0b.example", long_label.as_str(),
+            "",
+            ".",
+            "..",
+            "a..b",
+            ".a",
+            "a.b..",
+            "exa mple.com",
+            "bücher.example",
+            "a.b/c",
+            "1.2.3.4",
+            "example.123",
+            "*.example.com",
+            "a\0b.example",
+            long_label.as_str(),
             long_name.as_str(),
         ] {
             assert!(Name::parse(text).is_none(), "{text:?}");

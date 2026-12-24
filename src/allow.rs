@@ -23,7 +23,11 @@ fn bits_of(addr: IpAddr) -> (u128, bool) {
 
 impl Prefix {
     const fn v4(a: u8, b: u8, c: u8, d: u8, len: u8) -> Prefix {
-        Prefix { bits: u32::from_be_bytes([a, b, c, d]) as u128, len, v6: false }
+        Prefix {
+            bits: u32::from_be_bytes([a, b, c, d]) as u128,
+            len,
+            v6: false,
+        }
     }
 
     const fn v6(first: u16, second: u16, third: u16, len: u8) -> Prefix {
@@ -35,7 +39,11 @@ impl Prefix {
     }
 
     fn width(&self) -> u8 {
-        if self.v6 { 128 } else { 32 }
+        if self.v6 {
+            128
+        } else {
+            32
+        }
     }
 
     /// The count of bits below the prefix.
@@ -49,7 +57,11 @@ impl Prefix {
 
     pub fn of(addr: IpAddr) -> Prefix {
         let (bits, v6) = bits_of(addr);
-        Prefix { bits, len: if v6 { 128 } else { 32 }, v6 }
+        Prefix {
+            bits,
+            len: if v6 { 128 } else { 32 },
+            v6,
+        }
     }
 
     pub fn parse(text: &str) -> Result<Prefix, &'static str> {
@@ -69,7 +81,12 @@ impl Prefix {
             }
             prefix.len = len;
             let free = prefix.free();
-            if prefix.head(prefix.bits, free).checked_shl(free).unwrap_or(0) != prefix.bits {
+            if prefix
+                .head(prefix.bits, free)
+                .checked_shl(free)
+                .unwrap_or(0)
+                != prefix.bits
+            {
                 return Err("the address has bits beyond the length");
             }
         }
@@ -357,13 +374,22 @@ pub enum Allowance {
     Https(Vec<Name>),
     Out(Out),
     /// `port` is the task's port. `at` is the port of the host when it differs.
-    In { proto: Proto, port: u16, at: Option<u16>, from: Source },
+    In {
+        proto: Proto,
+        port: u16,
+        at: Option<u16>,
+        from: Source,
+    },
 }
 
 impl Allowance {
     /// The plain `out` allowances that this allowance stands for.
     pub fn outs(&self) -> Vec<Out> {
-        let https = |dest| Out { proto: Proto::Tls, dest, ports: Ports::one(443) };
+        let https = |dest| Out {
+            proto: Proto::Tls,
+            dest,
+            ports: Ports::one(443),
+        };
         match self {
             Allowance::Https(names) if names.is_empty() => vec![https(Dest::Public)],
             Allowance::Https(names) => names.iter().cloned().map(Dest::Name).map(https).collect(),
@@ -374,9 +400,22 @@ impl Allowance {
 
     fn within(&self, of: &Set) -> bool {
         match self {
-            Allowance::In { proto, port, at, from } => of.0.iter().any(|b| match b {
-                Allowance::In { proto: p, port: q, at: a, from: f } => {
-                    proto == p && port == q && at.unwrap_or(*port) == a.unwrap_or(*q) && from.within(f)
+            Allowance::In {
+                proto,
+                port,
+                at,
+                from,
+            } => of.0.iter().any(|b| match b {
+                Allowance::In {
+                    proto: p,
+                    port: q,
+                    at: a,
+                    from: f,
+                } => {
+                    proto == p
+                        && port == q
+                        && at.unwrap_or(*port) == a.unwrap_or(*q)
+                        && from.within(f)
                 }
                 _ => false,
             }),
@@ -401,7 +440,12 @@ impl fmt::Display for Allowance {
             Allowance::Out(out) => {
                 write!(f, "out {} to {}:{}", out.proto.text(), out.dest, out.ports)
             }
-            Allowance::In { proto, port, at, from } => {
+            Allowance::In {
+                proto,
+                port,
+                at,
+                from,
+            } => {
                 write!(f, "in {} {port}", proto.text())?;
                 if let Some(at) = at {
                     write!(f, " at {at}")?;
@@ -431,8 +475,17 @@ pub struct ParseError {
 
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let text: String = self.text.chars().take(80).flat_map(char::escape_default).collect();
-        write!(f, "allowance {}, word {} \"{}\": {}", self.allowance, self.word, text, self.why)
+        let text: String = self
+            .text
+            .chars()
+            .take(80)
+            .flat_map(char::escape_default)
+            .collect();
+        write!(
+            f,
+            "allowance {}, word {} \"{}\": {}",
+            self.allowance, self.word, text, self.why
+        )
     }
 }
 
@@ -478,11 +531,20 @@ fn allowance(w: &mut Words<'_>) -> Result<Allowance, Fail> {
                         return Ok(Allowance::Https(Vec::new()));
                     }
                     w.take("")?;
-                    w.last(|word| if word == "to" { Ok(()) } else { Err("\"to\" follows \"https\"") })?;
+                    w.last(|word| {
+                        if word == "to" {
+                            Ok(())
+                        } else {
+                            Err("\"to\" follows \"https\"")
+                        }
+                    })?;
                     w.take("one or more names follow \"to\"")?;
                     let names = w.last(|list| {
                         list.split(',')
-                            .map(|name| Name::parse(name).ok_or("\"out https to\" takes names with \",\" between them"))
+                            .map(|name| {
+                                Name::parse(name)
+                                    .ok_or("\"out https to\" takes names with \",\" between them")
+                            })
                             .collect::<Result<Vec<Name>, _>>()
                     })?;
                     w.end()?;
@@ -494,11 +556,19 @@ fn allowance(w: &mut Words<'_>) -> Result<Allowance, Fail> {
                 _ => return w.last(|_| Err("a protocol follows \"out\": https, tcp, udp or tls")),
             };
             w.take("\"to\" follows the protocol")?;
-            w.last(|word| if word == "to" { Ok(()) } else { Err("\"to\" follows the protocol") })?;
+            w.last(|word| {
+                if word == "to" {
+                    Ok(())
+                } else {
+                    Err("\"to\" follows the protocol")
+                }
+            })?;
             w.take("a destination and its ports follow \"to\"")?;
             let (dest, ports) = w.last(|word| {
                 // The ports follow the last colon, so an IPv6 address needs no brackets.
-                let (dest, ports) = word.rsplit_once(':').ok_or("the ports follow the destination after \":\"")?;
+                let (dest, ports) = word
+                    .rsplit_once(':')
+                    .ok_or("the ports follow the destination after \":\"")?;
                 Ok((Dest::parse(dest)?, Ports::parse(ports)?))
             })?;
             w.end()?;
@@ -529,7 +599,12 @@ fn allowance(w: &mut Words<'_>) -> Result<Allowance, Fail> {
                 })?;
             }
             w.end()?;
-            Ok(Allowance::In { proto, port: task_port, at, from })
+            Ok(Allowance::In {
+                proto,
+                port: task_port,
+                at,
+                from,
+            })
         }
         _ => w.last(|_| Err("an allowance starts with \"out\" or \"in\"")),
     }
@@ -546,7 +621,10 @@ impl Set {
     /// Adds the allowances of `text`: union is one text after the other.
     pub fn add(&mut self, text: &str) -> Result<(), ParseError> {
         for part in text.split([';', '\n']) {
-            let mut words = Words { words: part.split_whitespace().collect(), next: 0 };
+            let mut words = Words {
+                words: part.split_whitespace().collect(),
+                next: 0,
+            };
             if words.words.is_empty() {
                 continue;
             }
@@ -587,7 +665,9 @@ mod tests {
     use super::*;
 
     fn canon(text: &str) -> String {
-        Set::parse(text).unwrap_or_else(|e| panic!("{text:?}: {e}")).to_string()
+        Set::parse(text)
+            .unwrap_or_else(|e| panic!("{text:?}: {e}"))
+            .to_string()
     }
 
     fn within(a: &str, b: &str) -> bool {
@@ -626,20 +706,53 @@ mod tests {
     fn print_of_parse_is_a_fixed_point() {
         for (text, want) in [
             ("  OUT https", None),
-            ("out https to A.example.COM.,b.example", Some("out https to a.example.com,b.example\n")),
-            ("out tls to *.Example.com:443", Some("out tls to *.example.com:443\n")),
+            (
+                "out https to A.example.COM.,b.example",
+                Some("out https to a.example.com,b.example\n"),
+            ),
+            (
+                "out tls to *.Example.com:443",
+                Some("out tls to *.example.com:443\n"),
+            ),
             ("out tcp to public:*", Some("out tcp to public:*\n")),
             ("out tcp to public:1-65535", Some("out tcp to public:*\n")),
-            ("out tcp to 10.0.0.0/8:8000-8100", Some("out tcp to 10.0.0.0/8:8000-8100\n")),
-            ("out tcp to 192.0.2.7/32:22-22", Some("out tcp to 192.0.2.7:22\n")),
-            ("out udp to 2001:DB8::/32:53", Some("out udp to 2001:db8::/32:53\n")),
-            ("out tcp to 2001:db8::1:22", Some("out tcp to 2001:db8::1:22\n")),
-            ("out tcp to host@192.168.1.10:5432", Some("out tcp to host@192.168.1.10:5432\n")),
-            ("out tcp to host@fe80::1:22", Some("out tcp to host@fe80::1:22\n")),
+            (
+                "out tcp to 10.0.0.0/8:8000-8100",
+                Some("out tcp to 10.0.0.0/8:8000-8100\n"),
+            ),
+            (
+                "out tcp to 192.0.2.7/32:22-22",
+                Some("out tcp to 192.0.2.7:22\n"),
+            ),
+            (
+                "out udp to 2001:DB8::/32:53",
+                Some("out udp to 2001:db8::/32:53\n"),
+            ),
+            (
+                "out tcp to 2001:db8::1:22",
+                Some("out tcp to 2001:db8::1:22\n"),
+            ),
+            (
+                "out tcp to host@192.168.1.10:5432",
+                Some("out tcp to host@192.168.1.10:5432\n"),
+            ),
+            (
+                "out tcp to host@fe80::1:22",
+                Some("out tcp to host@fe80::1:22\n"),
+            ),
             ("in tcp 8080 at 8080 from any", Some("in tcp 8080\n")),
-            ("in tcp 8080 at 80 from host", Some("in tcp 8080 at 80 from host\n")),
-            ("in udp 4433 from 2001:db8::/32", Some("in udp 4433 from 2001:db8::/32\n")),
-            ("out https;;\n out   https\tto a.example ;", Some("out https\nout https to a.example\n")),
+            (
+                "in tcp 8080 at 80 from host",
+                Some("in tcp 8080 at 80 from host\n"),
+            ),
+            (
+                "in udp 4433 from 2001:db8::/32",
+                Some("in udp 4433 from 2001:db8::/32\n"),
+            ),
+            (
+                "out https;;\n out   https\tto a.example ;",
+                Some("out https\nout https to a.example\n"),
+            ),
             ("", Some("")),
             (" ;\n; ", Some("")),
         ] {
@@ -729,16 +842,49 @@ mod tests {
     #[test]
     fn the_table_of_public() {
         let a = |t: &str| t.parse::<IpAddr>().unwrap();
-        for public in ["1.1.1.1", "8.8.8.8", "93.184.216.34", "100.63.255.255", "2606:4700::1111", "2a00:1450::5"] {
+        for public in [
+            "1.1.1.1",
+            "8.8.8.8",
+            "93.184.216.34",
+            "100.63.255.255",
+            "2606:4700::1111",
+            "2a00:1450::5",
+        ] {
             assert!(is_public(a(public)), "{public}");
         }
         for not in [
-            "0.1.2.3", "10.255.255.1", "100.64.0.1", "127.0.0.1", "169.254.169.254", "172.31.0.1",
-            "192.0.0.8", "192.0.2.7", "192.88.99.1", "192.168.1.1", "198.19.0.1", "198.51.100.1",
-            "203.0.113.9", "224.0.0.251", "255.255.255.255", "::", "::1", "::ffff:1.1.1.1",
-            "::1.1.1.1", "64:ff9b::101:101", "64:ff9b:1::1", "100::1", "2001::1", "2001:db8::7",
-            "2002:101:101::1", "3fff::1", "5f00::1", "fc00::1", "fd00:7261::1", "fe80::1",
-            "fec0::1", "ff02::1",
+            "0.1.2.3",
+            "10.255.255.1",
+            "100.64.0.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "172.31.0.1",
+            "192.0.0.8",
+            "192.0.2.7",
+            "192.88.99.1",
+            "192.168.1.1",
+            "198.19.0.1",
+            "198.51.100.1",
+            "203.0.113.9",
+            "224.0.0.251",
+            "255.255.255.255",
+            "::",
+            "::1",
+            "::ffff:1.1.1.1",
+            "::1.1.1.1",
+            "64:ff9b::101:101",
+            "64:ff9b:1::1",
+            "100::1",
+            "2001::1",
+            "2001:db8::7",
+            "2002:101:101::1",
+            "3fff::1",
+            "5f00::1",
+            "fc00::1",
+            "fd00:7261::1",
+            "fe80::1",
+            "fec0::1",
+            "ff02::1",
         ] {
             assert!(!is_public(a(not)), "{not}");
         }
@@ -756,47 +902,104 @@ mod tests {
         assert!(!within("out tcp to public:443", "out https"));
         assert!(!within("out https", "out udp to public:443"));
         // A range of ports within a range.
-        assert!(within("out tcp to public:80-90", "out tcp to public:1-1024"));
-        assert!(!within("out tcp to public:80-2000", "out tcp to public:1-1024"));
+        assert!(within(
+            "out tcp to public:80-90",
+            "out tcp to public:1-1024"
+        ));
+        assert!(!within(
+            "out tcp to public:80-2000",
+            "out tcp to public:1-1024"
+        ));
         // It refuses a range that only two ranges of B cover together.
-        assert!(!within("out tcp to public:80-90", "out tcp to public:80-85; out tcp to public:86-90"));
+        assert!(!within(
+            "out tcp to public:80-90",
+            "out tcp to public:80-85; out tcp to public:86-90"
+        ));
         // A prefix within a prefix, or within public when it meets no range of the table.
-        assert!(within("out tcp to 10.1.0.0/16:22", "out tcp to 10.0.0.0/8:22"));
-        assert!(!within("out tcp to 10.0.0.0/8:22", "out tcp to 10.1.0.0/16:22"));
+        assert!(within(
+            "out tcp to 10.1.0.0/16:22",
+            "out tcp to 10.0.0.0/8:22"
+        ));
+        assert!(!within(
+            "out tcp to 10.0.0.0/8:22",
+            "out tcp to 10.1.0.0/16:22"
+        ));
         assert!(within("out tcp to 1.1.1.1:443", "out tcp to public:443"));
         assert!(!within("out tcp to 192.0.2.7:22", "out tcp to public:22"));
         assert!(!within("out tcp to 0.0.0.0/0:22", "out tcp to public:22"));
         assert!(!within("out tcp to 2000::/3:22", "out tcp to public:22"));
-        assert!(within("out tcp to 2606:4700::/32:22", "out tcp to public:22"));
+        assert!(within(
+            "out tcp to 2606:4700::/32:22",
+            "out tcp to public:22"
+        ));
         assert!(!within("out tcp to public:22", "out tcp to 0.0.0.0/0:22"));
         // A name within itself, within a "*." name above it, or within public.
-        assert!(within("out tls to a.example.com:443", "out tls to a.example.com:443"));
-        assert!(within("out tls to a.example.com:443", "out tls to *.example.com:443"));
-        assert!(within("out tls to *.a.example.com:443", "out tls to *.example.com:443"));
-        assert!(!within("out tls to example.com:443", "out tls to *.example.com:443"));
-        assert!(!within("out tls to *.example.com:443", "out tls to example.com:443"));
-        assert!(within("out tcp to *.example.com:22", "out tcp to public:22"));
-        assert!(!within("out tcp to example.com:22", "out tcp to 0.0.0.0/0:22"));
+        assert!(within(
+            "out tls to a.example.com:443",
+            "out tls to a.example.com:443"
+        ));
+        assert!(within(
+            "out tls to a.example.com:443",
+            "out tls to *.example.com:443"
+        ));
+        assert!(within(
+            "out tls to *.a.example.com:443",
+            "out tls to *.example.com:443"
+        ));
+        assert!(!within(
+            "out tls to example.com:443",
+            "out tls to *.example.com:443"
+        ));
+        assert!(!within(
+            "out tls to *.example.com:443",
+            "out tls to example.com:443"
+        ));
+        assert!(within(
+            "out tcp to *.example.com:22",
+            "out tcp to public:22"
+        ));
+        assert!(!within(
+            "out tcp to example.com:22",
+            "out tcp to 0.0.0.0/0:22"
+        ));
         // host within the same host.
         assert!(within("out tcp to host:22", "out tcp to host:1-1024"));
         assert!(!within("out tcp to host:22", "out tcp to public:22"));
         assert!(!within("out tcp to host:22", "out tcp to 127.0.0.0/8:22"));
-        assert!(!within("out tcp to host@192.168.1.10:22", "out tcp to host:22"));
-        assert!(within("out tcp to host@192.168.1.10:22", "out tcp to host@192.168.1.10:22"));
+        assert!(!within(
+            "out tcp to host@192.168.1.10:22",
+            "out tcp to host:22"
+        ));
+        assert!(within(
+            "out tcp to host@192.168.1.10:22",
+            "out tcp to host@192.168.1.10:22"
+        ));
         // The same direction.
         assert!(!within("in tcp 443", "out tcp to public:443"));
-        assert!(within("in tcp 8080 from 192.0.2.0/25", "in tcp 8080 from 192.0.2.0/24"));
+        assert!(within(
+            "in tcp 8080 from 192.0.2.0/25",
+            "in tcp 8080 from 192.0.2.0/24"
+        ));
         assert!(within("in tcp 8080 from host", "in tcp 8080"));
         assert!(!within("in tcp 8080", "in tcp 8080 from host"));
         assert!(!within("in tcp 8080", "in udp 8080"));
         assert!(!within("in tcp 8080 at 80", "in tcp 8080"));
         assert!(within("in tcp 8080 at 8080", "in tcp 8080"));
         // Each allowance of A, and a list of names one by one.
-        assert!(within("out https to a.example,b.example", "out https to b.example; out https to a.example"));
-        assert!(!within("out https to a.example,c.example", "out https to b.example; out https to a.example"));
+        assert!(within(
+            "out https to a.example,b.example",
+            "out https to b.example; out https to a.example"
+        ));
+        assert!(!within(
+            "out https to a.example,c.example",
+            "out https to b.example; out https to a.example"
+        ));
         assert!(within("", "out https"));
         assert!(within("", ""));
         assert!(!within("out https", ""));
-        assert!(within("out https; in udp 4433", "in udp 4433; out tcp to public:*"));
+        assert!(within(
+            "out https; in udp 4433",
+            "in udp 4433; out tcp to public:*"
+        ));
     }
 }
