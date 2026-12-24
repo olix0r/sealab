@@ -419,7 +419,7 @@ pkgs.testers.runNixOSTest {
         system.succeed("su - sealab -c 'install -d -m 700 secrets secrets/git git-state && ssh-keygen -q -t ed25519 -N \"\" -f secrets/git/key && ssh-keyscan -t ed25519 localhost > secrets/git/known_hosts'")
         system.succeed("install -o git -m 600 /var/lib/sealab/secrets/git/key.pub /home/git/.ssh/authorized_keys")
         system.succeed("/run/booted-system/specialisation/git/bin/switch-to-configuration test >&2")
-        system.wait_until_succeeds(sealab + "sealab service list | grep -q ^git'", timeout=300)
+        system.wait_until_succeeds(sealab + "sealab service list | grep -Eq \"^/?git \"'", timeout=300)
         system.wait_until_succeeds(sealab + "sealab realm show code >/dev/null 2>&1'", timeout=300)
         # A task commits with the identity of the image, as git and as jj.
         task = sealab + "sealab task run --realm code work -- sh -c \"cd /tmp && git clone -q sealab::git r && cd r && git commit -q --allow-empty -m second && "
@@ -438,7 +438,7 @@ pkgs.testers.runNixOSTest {
         system.succeed("su - sealab -c 'install -d -m 700 secrets/openai && echo sk-made-up-for-the-test > secrets/openai/key && chmod 600 secrets/openai/key'")
         system.succeed("/run/booted-system/specialisation/codex/bin/switch-to-configuration test >&2")
         system.wait_for_unit("standin.service")
-        system.wait_until_succeeds(sealab + "sealab service list | grep -q ^openai'", timeout=300)
+        system.wait_until_succeeds(sealab + "sealab service list | grep -Eq \"^/?openai \"'", timeout=300)
         system.wait_until_succeeds(sealab + "sealab realm show pair >/dev/null 2>&1'", timeout=300)
         # The image of the agents holds the harness of the fragment, the
         # release that the Containerfile names, with the programs that Codex
