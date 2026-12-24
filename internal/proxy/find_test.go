@@ -21,7 +21,8 @@ func TestTheProxyFindsItsServicesByTheirPathsFirst(t *testing.T) {
 	}{
 		{says: "paths", layout: findtest.Paths, model: "/model/anthropic", telemetry: "/telemetry/write"},
 		{says: "names", layout: findtest.Names, model: "/anthropic", telemetry: "/sealab.telemetry.write"},
-		{says: "another protocol", layout: findtest.Other, telemetry: "/sealab.telemetry.write", fail: "this realm's name /model/anthropic is held by a service of another protocol"},
+		{says: "another protocol", layout: findtest.Other, telemetry: "/sealab.telemetry.write", fail: "this realm's name /model/anthropic is held by a service of another protocol (the protocol example.com/other/v1), and the kind anthropic speaks anthropic.com/messages/v1: " +
+			"the maker of this realm binds a service of the protocol anthropic.com/messages/v1 under another name of the set, with sealab realm bind REALM --bind /model/OTHER=SOURCE, and sets SEALAB_PROXY_ANTHROPIC_SERVICE to OTHER"},
 	} {
 		t.Run(c.says, func(t *testing.T) {
 			s := &findtest.Stand{Layout: c.layout, Refuse: c.layout == findtest.Paths}
@@ -75,6 +76,28 @@ func TestAKindThatTheSetLacksIsNamedByItsPath(t *testing.T) {
 		if status != 1 || err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("status %d, %v, want %q", status, err, want)
 		}
+	}
+}
+
+// An answer to GET /model that is an error other than not_found serves no kind,
+// and the proxy does not search GET /.
+func TestAnErrorOfTheReadOfTheSetServesNoKind(t *testing.T) {
+	s := &findtest.Stand{Layout: findtest.Names}
+	down := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/model" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			io.WriteString(w, `{"code":"unavailable","message":"down"}`)
+			return
+		}
+		s.ServeHTTP(w, r)
+	})
+	r := newRun(t, servicetest.Listen(t, down), `: > "$DIR/ran"`)
+	status, err := r.runBounded(t)
+	if status != 0 || err != nil || !r.ran() {
+		t.Fatalf("status %d, %v: %s", status, err, r.errput())
+	}
+	if !strings.Contains(r.errput(), "no kind is served") || s.Count("GET /") != 0 {
+		t.Errorf("saw %v: %s", s.Seen(), r.errput())
 	}
 }
 

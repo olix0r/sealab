@@ -2,6 +2,8 @@ package top
 
 import (
 	"context"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,5 +59,22 @@ func TestTheViewCallsShowByThePath(t *testing.T) {
 	c.factsOf(ctx, &snapshot{}, "rrrr0001", "name")
 	if s.Count("POST /sys/realm/Show") < 3 || s.Count("POST /sys/task/Show") == 0 {
 		t.Errorf("saw %v", s.Seen())
+	}
+}
+
+// A read of the path of the read service that fails costs the view its usage,
+// and the message names the service by that path.
+func TestTheViewNamesTheReadServiceByThePathThatItCouldNotRead(t *testing.T) {
+	s := &findtest.Stand{Layout: findtest.Paths}
+	down := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/telemetry/read" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		s.ServeHTTP(w, r)
+	})
+	snap, err := newClient(servicetest.Listen(t, down)).read(context.Background(), time.Now())
+	if err != nil || !strings.HasPrefix(snap.noUsage, "no usage: no service /telemetry/read of the protocol ") {
+		t.Errorf("%v: %q; saw %v", err, snap.noUsage, s.Seen())
 	}
 }

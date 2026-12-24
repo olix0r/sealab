@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // readOnly serves a socket in front of the socket of the task id, and returns
@@ -631,5 +633,41 @@ func TestTheReferenceGivesTheBoundOfAText(t *testing.T) {
 	t.Parallel()
 	if want := fmt.Sprintf("A text over %d MiB is refused", maxText>>20); !strings.Contains(referenceOfText(t), want) {
 		t.Errorf("the reference does not say: %s", want)
+	}
+}
+
+// The line of a part that is left out names the realm service in the form that
+// apply found, which is its path when the path describes the protocol.
+func TestApplyPrintNamesTheRealmServiceByItsPath(t *testing.T) {
+	t.Parallel()
+	h, id := applyHost(t)
+	today := readOnly(t, h, id, func(answer map[string]any) {
+		if answer["name"] != "search" {
+			return
+		}
+		for _, e := range answer["images"].([]any) {
+			delete(e.(map[string]any), "given")
+		}
+	})
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.Out.URL.Scheme, r.Out.URL.Host = "http", "sealab"
+			r.Out.URL.Path = strings.Replace(r.Out.URL.Path, "/sys/realm/", "/sealab.realm/", 1)
+		},
+		Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", today)
+		}},
+	}
+	socket := servicetest.Listen(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sys/realm" {
+			io.WriteString(w, `{"service":"/sys/realm","protocol":"sealab.olix0r.net/realm/v1","description":"A stand-in.","endpoints":[]}`)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	code, _, errb := applyAt(socket, "", "--print")
+	want := "sealab: image runs of realm search is left out: /sys/realm/Show gives no word for it\n"
+	if code != 1 || errb != want {
+		t.Errorf("exit %d, stderr:\n%s\nwant:\n%s", code, errb, want)
 	}
 }

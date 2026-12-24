@@ -1,6 +1,8 @@
 package base
 
 import (
+	"io"
+	"net/http"
 	"testing"
 
 	"tangled.org/olix0r.net/sealab/internal/find/findtest"
@@ -61,5 +63,29 @@ func TestServeGivesAPathBelowAnEndpointWithItsRest(t *testing.T) {
 	}
 	if status, _, body := s.do(t, "GET", "/graph/Rest/a", ""); status != 400 {
 		t.Errorf("GET below the name: %d %s", status, body)
+	}
+}
+
+// An answer to GET of the path that is an error other than not_found is the
+// error of the call, which then does not go to today's name.
+func TestThePythonClientRaisesAnErrorOfTheReadOfAPath(t *testing.T) {
+	s := &findtest.Stand{Layout: findtest.Names}
+	got := run(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sys/task" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			io.WriteString(w, `{"code":"unavailable","message":"down"}`)
+			return
+		}
+		s.ServeHTTP(w, r)
+	}, "", `
+import json, sealab
+try:
+    sealab.call("sealab.task", "List", {})
+    print(json.dumps({"code": None}))
+except sealab.Error as e:
+    print(json.dumps({"code": e.code}))
+`)
+	if got["code"] != "unavailable" || len(s.Seen()) != 0 {
+		t.Errorf("got %v and saw %v, want unavailable and no call", got, s.Seen())
 	}
 }

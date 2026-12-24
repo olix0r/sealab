@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -132,5 +134,22 @@ func TestAServiceAtItsPathIsASystemService(t *testing.T) {
 	var b strings.Builder
 	if err := renderEndpoint(&b, "/sys/task", &endpoint{Name: "List"}, "helper", 80); err != nil || strings.Contains(b.String(), "--realm") {
 		t.Errorf("%v: %s", err, b.String())
+	}
+}
+
+// The last part of a path can be a service's own: a parent that is a set has no
+// member endpoints, and so the path names the service whole.
+func TestAPathBelowASetIsDescribedWhole(t *testing.T) {
+	s := &findtest.Stand{Layout: findtest.Paths}
+	set := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/telemetry" {
+			io.WriteString(w, `{"entries":[]}`)
+			return
+		}
+		s.ServeHTTP(w, r)
+	})
+	code, out, errb := runAt(servicetest.Listen(t, set), "service", "describe", "/telemetry/read")
+	if code != 0 || !strings.HasPrefix(out, "/telemetry/read\n") {
+		t.Errorf("exit %d, %q %q; saw %v", code, out, errb, s.Seen())
 	}
 }

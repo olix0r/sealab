@@ -45,7 +45,7 @@ const TelemetryWriteName = "sealab.telemetry.write"
 
 // TelemetryReadName is the name of the read half of the telemetry service. It
 // is a name of the system's, as TelemetryWriteName is, and the Linker sends it
-// nothing: a view finds the service by this name.
+// nothing: a view finds the service by its path, or else by this name.
 const TelemetryReadName = "sealab.telemetry.read"
 
 // ValidName reports whether name can be the name of a service of the host: a

@@ -25,6 +25,8 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `internal/paths`: the rule that resolves a path in a tree of realms, as a function of plain data. No other package uses it yet.
 - `internal/cron`: the cron expression of a daemon, which `internal/linker` reads.
 - `internal/host`: what sealab knows of the host's services: the rule of a service's name, the directory where the Linker finds each service by its socket, and the Quadlet unit that `sealab host unit` prints.
+- `internal/find`: finds a service of the system for the command line, `sealab top` and the proxy: by its path when the path describes the client's protocol, and else by its name.
+- `internal/find/findtest`: a stand-in for the Linker for tests, which serves the paths, the names, or the names with another protocol at each path.
 - `internal/runner`: starts and lists tasks as transient user units, over D-Bus, and learns of their ends from systemd's signals.
   It makes the slice of a realm with no task, a slice with no unit.
   It keeps the first bytes of each task's standard output in a file, and starts a logger for each task, a second unit that copies the task's standard error to the journal, where `Output` reads the end of the log.

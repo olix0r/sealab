@@ -260,7 +260,7 @@ A realm's variable `TRACEPARENT` that is a trace context is the trace of every t
 `sealab` and the module `sealab` for Python send the `TRACEPARENT` of their environment as `traceparent` on each call, when it is a trace context of version 00 in lower case, with ids that are not all zero; they send no other value.
 So a command that a traced program runs makes its calls in that program's trace, and on the host a shell's `TRACEPARENT` puts the operator's calls in that trace, with the word `client`.
 In a task, such a call is below the span of the task's life, also when a maker named the variable, and a call in the task's own trace keeps the task's word, `maker` or another.
-These send no trace context: `git-remote-sealab`, the proxy's own `GET /` of the realm socket, and the view `sealab top`.
+These send no trace context: `git-remote-sealab`, the proxy's own reads of the realm socket, which are `GET /model`, `GET /telemetry/write` and `GET /`, and the view `sealab top`.
 Neither `sealab` nor the module sends `tracestate`.
 podman sets `container` and `HOSTNAME`, and a variable of the realm's, as one of the task's `--env`, passes over them.
 

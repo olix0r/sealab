@@ -843,7 +843,13 @@ func (k Kind) judge(h realmHolds, service string) (absent bool, err error) {
 		if s.Protocol != "" {
 			now = "the protocol " + s.Protocol
 		}
-		return false, fmt.Errorf("this realm's name %[1]s is held by a service of another protocol (%[2]s), and the kind %[3]s speaks %[4]s: the maker of this realm binds a service of the protocol %[4]s under another name, with sealab realm bind REALM --bind OTHER=SOURCE, and sets %[5]s to that name", service, now, k.Name, k.Protocol, k.ServiceVar())
+		// The variable of a kind holds a name, and with a set the proxy
+		// looks for it in the set.
+		under, bind, value := "another name", "OTHER", "that name"
+		if h.Set {
+			under, bind, value = "another name of the set", modelSet+"/OTHER", "OTHER"
+		}
+		return false, fmt.Errorf("this realm's name %[1]s is held by a service of another protocol (%[2]s), and the kind %[3]s speaks %[4]s: the maker of this realm binds a service of the protocol %[4]s under %[6]s, with sealab realm bind REALM --bind %[7]s=SOURCE, and sets %[5]s to %[8]s", service, now, k.Name, k.Protocol, k.ServiceVar(), under, bind, value)
 	}
 	return true, fmt.Errorf("this realm holds no name %s, which the proxy calls for the kind %s: %s", service, k.Name, bindLine(service, k.Protocol, h.Name))
 }

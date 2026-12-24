@@ -1244,7 +1244,7 @@ These rules bind every service, whatever its format.
 - It refuses a call whose stated realm does not exist, when it can know which realms exist.
 - It answers `GET /<service>` with its description, as "Descriptions" defines it.
 - It answers `POST /<service>/<endpoint>`.
-- It matches the path byte for byte and never normalizes it. It refuses every other path, and the wrong method on a path that it serves.
+- It matches the service name and the endpoint of a path byte for byte and never normalizes the path. It may take a path below an endpoint, `/<service>/<endpoint>/<rest>`, as a call of that endpoint, which reads the rest. It refuses every other path, and the wrong method on a path that it serves.
 - It never lets the host, the query, a header or the body choose another service or endpoint, and it never redirects.
 - It never answers with a `101`, and it never treats a connection as a tunnel.
 - It reads no more of a body once its answer has begun.
