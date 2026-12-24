@@ -112,9 +112,6 @@ func TestTheViewCallsItsServicesByThePath(t *testing.T) {
 // The message of an answer with too many parts names the read service by the
 // form that the view found.
 func TestTheMessageOfTooManyPartsNamesTheFormThatWasFound(t *testing.T) {
-	old := maxParts
-	maxParts = 1
-	t.Cleanup(func() { maxParts = old })
 	for reader, form := range map[string]string{
 		"/telemetry/read":       "/telemetry/read",
 		"sealab.telemetry.read": "/sealab.telemetry.read",
@@ -126,12 +123,12 @@ func TestTheMessageOfTooManyPartsNamesTheFormThatWasFound(t *testing.T) {
 		c := newClient(servicetest.Listen(t, s))
 		ctx := context.Background()
 		_, _, err := c.usage(ctx, reader, readapi.UsageInput{})
-		if want := form + "/Usage has more than 1 parts"; err == nil || err.Error() != want {
+		if want := form + "/Usage has more than 20 parts"; err == nil || err.Error() != want {
 			t.Errorf("usage: %v, want %q", err, want)
 		}
 		d := newTraceData(ctx, tview.NewApplication(), c, "0123456789abcdef0123456789abcdef")
 		_, _, err = d.readTrace(reader, d.id, "", 1)
-		if want := form + "/Trace has more than 1 parts"; err == nil || err.Error() != want {
+		if want := form + "/Trace has more than 20 parts"; err == nil || err.Error() != want {
 			t.Errorf("readTrace: %v, want %q", err, want)
 		}
 	}
