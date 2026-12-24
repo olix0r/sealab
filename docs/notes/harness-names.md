@@ -10,6 +10,7 @@ Nothing of it is built.
 - An image that adds the tools of a project to the image of the agents serves both uses, with no second image and no second word.
 - One binary is the front of each harness. A further harness is one entry of a table and one link, and Go tests hold its front.
 - An agent that gives the wrong form reads an error that names the form that works.
+- A task of the old form, `sealab task run claude -- 'its task'`, reads an error that names the new form.
 
 ## What is so today
 
@@ -44,6 +45,13 @@ The front does what the three scripts do:
 - It reads the events of the harness itself, writes one line for each step to standard error, and writes the final message alone to standard output. It needs no FIFO and no `jq`.
 - It ends with the status of the harness.
 
+**The inbox.** The front of a harness that can read a message during its work serves the inbox of the task, and today that is `claude` alone.
+With a task as its one argument, and with the directory of servers in its task, the front serves the name of the inbox and the local address of `Take` before it starts the harness, and it gives the harness the two hooks.
+The command of a hook is a name of the binary, in place of a script.
+At its end the front waits for the end of the inbox, so that the line about unread messages is written.
+The fronts of `codex` and `agy` serve no inbox: a queue that nobody reads takes a message and loses it.
+The proxy then knows nothing of an inbox, and its flag `--inbox` goes with the launcher that gives it.
+
 **The arguments.** With one argument that is no flag, the argument is the task, and the front gives the defaults of sealab.
 With any other arguments, the front starts the program of the vendor with them unchanged, and adds nothing: `claude --version` is the vendor's.
 
@@ -54,11 +62,15 @@ The image of the agents keeps the skill.
 **The word.** A realm has one word for the image of the agents, `agent`, and the words `claude` and `codex` go.
 A word that named the harness would say it twice: `sealab task run claude -- claude 'its task'`.
 
+**The old form.** After the change, a task of the old form gives the proxy a task where a program stands.
+The proxy says that its first argument is no program of the image, and that the first argument of a task names the program that it runs.
+The message names no harness, so the proxy still knows none.
+
 **The texts.** The guide of `sealab skill`, the documents and the scripts of a team give the new form: `sealab task run agent -- claude 'its task'`.
 
 ## What it does not change
 
-- The proxy knows no program. The fronts are a package of their own, and the proxy imports nothing of it.
+- The proxy knows no program, and after part 2 no inbox. The fronts are a package of their own, and the proxy imports nothing of it.
 - What a harness reaches is its realm's service, through the address of its kind.
 - The variables of a harness, the directory of its sessions and the system prompt keep their meaning.
 - `sealab-agy-login` stays a script: it is a part of the service, not a front of a task.
@@ -70,5 +82,7 @@ A word that named the harness would say it twice: `sealab task run claude -- cla
 3. The guide, the documents, and each script and test that starts an agent.
 
 Part 1 lands alone: nothing calls the three names until an image links them.
+In part 1 the code of the inbox moves to a package of its own, which the proxy and the front both use, and the proxy keeps its flag.
+In part 2 the flag goes with the launcher.
 Parts 2 and 3 land as one change, because a tree with the old entry point and the new guide starts no agent.
 At the install of that change, each realm that holds the word `claude` or `codex` takes the word `agent`, and each caller gives the new form.
