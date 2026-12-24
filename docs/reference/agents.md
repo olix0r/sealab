@@ -302,8 +302,8 @@ The front serves the inbox when the task has the directory `/run/sealab/serve`, 
 When the directory is not there, there is no inbox, the front says nothing of it, and the harness runs.
 The name is the value of `SEALAB_INBOX`, or `inbox` when the variable is not set or is empty.
 A value that is no name that a daemon may serve ends the front with status 1 before the harness starts, with one line that names the variable, also when the directory is not there.
-A front that finds a socket at the local address does not read the variable.
 Such a name is a service name of at most 84 bytes that does not start with `sealab` in any case.
+A front that finds a socket at the local address does not read the variable.
 The front serves two sockets, and both are ready before the harness starts:
 
 - The served name, `/run/sealab/serve/NAME.sock`, with the mode 0666, as `ServeNamed` serves a name.
