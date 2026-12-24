@@ -59,7 +59,7 @@ No failure opens a path, because the island has no way out.
 1. A program calls `connect`.
 2. The island's table resets at once a connection to a port, or to a class of address, that no allowance can match (tried). It logs the packet's headers to the gate, which sends them to the opener for a fact (tried).
 3. The kernel hands every other outward connection to the gate's listener by `tproxy`, with no address translation. The accepted socket's own address is the destination (tried).
-4. The gate sends the opener the request `tcp ADDRESS PORT`. Where an allowance needs it, the gate first looks at the ClientHello without consuming it, and adds the server name. It reads at most 16 KiB in 10 seconds. It refuses a hello with two server names.
+4. The gate sends the opener the request `tcp ADDRESS PORT`. Where only a `tls` allowance can permit the opening, the gate first looks at the first bytes without consuming them, and adds whether they are a ClientHello, and its server name. It reads at most 16 KiB in 10 seconds. It refuses a hello with two server names.
 5. The opener decides. It refuses loopback and each address of the host, whatever the request says, unless an allowance says `host`. It asks the kernel which addresses are the host's at that moment.
 6. On a yes, the gate passes the accepted socket to the opener (tried: to look, and then to pass). The opener connects a socket of the host, and passes both to the mover.
 7. The mover copies bytes each way with plain reads and writes. An end or a reset of one side becomes the same on the other. It stops reading one side while the other is full.
@@ -84,10 +84,10 @@ A further connection is reset.
 - The opener permits a lookup by the rule of RFC 0003, "Lookups". It keeps an address that is public, and an address that a prefix of the set holds, and drops every other address.
 - The task gets the true addresses. The opener adds them to the name map.
 - Types A and AAAA pass. Every other type gets an empty answer. That takes from an honest client the configuration of Encrypted Client Hello and the hint of HTTP/3 that DNS gives.
-- `https` to a name: the server name of the ClientHello must match the allowance. The opener connects to an address that it resolved itself for that name, never to an address that only the task chose.
+- `tls` to a name: the server name of the ClientHello must match the allowance. The opener connects to an address that it resolved itself for that name, never to an address that only the task chose.
 - `tcp` or `udp` to a name: the task's address must be in the name map for a matching name.
 - A hello that has an allowed server name and an extension of Encrypted Client Hello passes. The gate does not look at a second hello after a HelloRetryRequest. Both still end at an address of the allowed name.
-- **What an allowance by name holds:** the connection ends at a public address that the host's nameserver gave for that name, on that port, and for `https` its ClientHello names it.
+- **What an allowance by name holds:** the connection ends at a public address that the host's nameserver gave for that name, on that port, and for `tls` its ClientHello names it.
 - **What it does not hold:** which site behind a shared address answers. A request inside TLS can name another site of the same provider. Only opened TLS closes that, and RFC 0001 excludes it.
 
 ## UDP
@@ -99,8 +99,8 @@ A further connection is reset.
 
 - The task sees each peer's true address and port.
 - A flow ends after 30 seconds with no datagram, or after 300 when both sides have sent. When the task is at its bound of openings, a new flow replaces the oldest idle one.
-- `https` means TCP. UDP to port 443 is refused at once unless a `udp` allowance gives it, and a client falls back.
-- No allowance reads a packet to find a protocol. An iroh endpoint gets `https` to its relay's name; a direct path needs `udp` to a stated peer; a path to peers that are not known before needs `udp` to every public address.
+- `tls` is TCP. UDP to port 443 is refused at once unless a `udp` allowance gives it, and a client of HTTP/3 falls back.
+- No allowance reads a packet to find a protocol. An iroh endpoint gets `tls` to port 443 of its relay's name; a direct path needs `udp` to a stated peer; a path to peers that are not known before needs `udp` to every public address.
 
 ## Ingress
 
@@ -124,7 +124,7 @@ A further connection is reset.
 The opener writes one line of JSON for each decision, on a descriptor that it got at its start (R13).
 
 ```
-{"t":"…","ev":"open","dir":"out","proto":"https","addr":"203.0.113.9","port":443,"name":"api.example.com","allowance":"out https to api.example.com"}
+{"t":"…","ev":"open","dir":"out","proto":"tls","addr":"203.0.113.9","port":443,"name":"api.example.com","allowance":"out tls to api.example.com:443"}
 ```
 
 `ev` is `open`, `refuse`, `close`, `resolve` or `refuse-name`.
@@ -134,7 +134,7 @@ A `refuse` adds why, and a refusal that the island's table made says so.
 ## The wall behind
 
 - **The island** is the wall around the task, and the kernel holds it. In the trial, no packet came to leave by another interface than `lo`. One that did would meet the drop of the last chain, and then the dummy interface, which discards it.
-- **A captured gate** asks the opener for openings, and gets what the allowances give. One thing is the gate's word alone: the server name of a ClientHello. A captured gate turns an allowance by name for `https` into an allowance for every name at that name's addresses.
+- **A captured gate** asks the opener for openings, and gets what the allowances give. One thing is the gate's word alone: the server name of a ClientHello. A captured gate turns an allowance by name for `tls` into an allowance for every name at that name's addresses.
 - **A captured resolver** turns an allowance by name into an allowance for any public address on that port. The opener still refuses the host and every address that is not public. It can also carry data out in questions to the host's nameserver.
 - **A captured mover** holds connected sockets of this task's own openings, and can make or redirect none.
 - **The opener is the wall** that R9 asks for: it reads no traffic. Its inputs are a request of at most 64 bytes with a name of at most 253 more, and a list of addresses from the resolver.
@@ -145,7 +145,7 @@ A `refuse` adds why, and a refusal that the island's table made says so.
 
 - `ping`, `traceroute`, and every protocol but TCP and UDP.
 - The difference between a host that refuses and a host that is down: both give a reset after the connection. So a client that tries the next address when `connect` fails does not, and a probe of a port such as `nc -z` reports it open.
-- HTTP/3 under `https`; Encrypted Client Hello by DNS; a resolver that recurses from the root; `dig @SERVER`, which gets the host's nameserver's answer; DNS record types other than A and AAAA.
+- HTTP/3 under `tls`; Encrypted Client Hello by DNS; a resolver that recurses from the root; `dig @SERVER`, which gets the host's nameserver's answer; DNS record types other than A and AAAA.
 - A name whose addresses are private, without an allowance for their prefix.
 - Multicast and broadcast.
 - A program's own TCP options, keep-alive, `TCP_INFO` and ECN end at the island's kernel. ICMP errors for UDP do not come back.
@@ -162,7 +162,7 @@ The host must hold `ip` and `nft`.
 
 | Slice | Holds | Step of "Done" in RFC 0001 |
 |---|---|---|
-| 1 | the island, the gate, the opener and the resolver, unconfined; the language and `within`; `tcp` and `https`, by address and by name; DNS; facts of the opener | 1, 2, 3, 6 |
+| 1 | the island, the gate, the opener and the resolver, unconfined; the language and `within`; `tcp` and `tls`, by address and by name; DNS; facts of the opener | 1, 2, 3, 6 |
 | 2 | facts of the table's refusals; the bounds; DNS over TCP | 7 |
 | 3 | the mover as its own process; confinement of each process; a build that misbehaves on purpose | 8 |
 | 4 | UDP | 4 |

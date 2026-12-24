@@ -11,9 +11,9 @@ The empty set is no network.
 Each allowance adds, and none removes.
 
 ```
-out https to api.example.com
-out https to *.example.org
-out https to public
+out tls to api.example.com:443
+out tls to *.example.org:443
+out tls to public:443
 out tcp to 192.0.2.7:22
 out tcp to host:3000
 out udp to 203.0.113.7:4433
@@ -21,7 +21,7 @@ in tcp 8080 from 192.168.1.0/24
 in udp 4433 from public
 ```
 
-- There are three forms, and no part of a form is optional.
+- There are two forms, one for each direction, and no part of a form is optional.
 - Each form reads as a sentence: the direction, the protocol, and the other end.
 - A wide allowance looks wide. No short text means "everything".
 - One meaning has one text. `rasta` prints that text in facts and in errors, so each can be pasted back as a request.
@@ -30,8 +30,7 @@ in udp 4433 from public
 
 ```
 set    = [ allow *( newline allow ) ]
-allow  = "out" "https" "to" ( name / "public" )
-       / "out" ( "tcp" / "udp" ) "to" ( name / place ) ":" ports
+allow  = "out" ( "tcp" / "udp" / "tls" ) "to" ( name / place ) ":" ports
        / "in"  ( "tcp" / "udp" ) port "from" place
 name   = [ "*." ] label 1*( "." label )
 place  = "public" / "host" / prefix
@@ -48,14 +47,17 @@ ports  = port [ "-" port ]
 
 **`out`: the task opens.** The answers return. **`in`: a peer opens**, and the task answers that peer for as long as the flow lives. The direction says who opens, not which way data flows.
 
-**`https`** is TCP to port 443 whose first bytes are a TLS ClientHello.
-With a name, the ClientHello must state that name.
-Nothing checks HTTP, and nothing checks the server's certificate: the program in the task does that.
-
 **`tcp` and `udp`** are the protocols, with the ports that the task may reach.
+Nothing looks at what they carry.
+
+**`tls`** is TCP whose first bytes are a TLS ClientHello.
+To a name, the ClientHello must state that name.
+- A connection that starts with anything else is refused: plain HTTP, SSH, a protocol of the task's own.
+- rasta checks the ClientHello and no more. It does not check the server's certificate; the program in the task does that. It does not check what follows the hello, so a program and a server that work together can pretend. `tls` stops a plain protocol and a wrong name; it does not stop a program that means to deceive.
+- The language has no word for a protocol above TLS. "HTTPS" is `tls` to port 443.
 
 **A name** is that name alone, and `*.example.org` is each name below `example.org` at any depth, and not `example.org` itself.
-- An allowance to a name holds this: the connection ends at an address that the host's nameserver gave for that name. For `https`, the ClientHello also states the name.
+- An allowance to a name holds this: the connection ends at an address that the host's nameserver gave for that name. For `tls`, the ClientHello also states the name.
 - It does not hold which site behind a shared address answers. RFC 0002, "Names", says why.
 - An allowance by name trusts the owner of the name's zone, who can point the name at any public address.
 - The stated name counts. A name on its chain of CNAMEs needs no allowance and gets none. A redirect to another name needs an allowance of its own.
@@ -104,7 +106,7 @@ A change of the list is a change of the language, and comes with a new version o
 One allowance is within another when each of these holds:
 
 1. The direction is the same.
-2. The protocol is the same. Or the first is `https` and the second is `tcp` with port 443 in its ports.
+2. The protocol is the same. Or the first is `tls` and the second is `tcp`.
 3. The ports of the first are within the ports of the second. For `in`, the port is the same.
 4. The other end of the first is within the other end of the second:
    - a name within itself, within a `*.` name above it, and within `public`;
@@ -126,50 +128,30 @@ One allowance is within another when each of these holds:
 | a symbolic place, such as "lan" | a prefix states it |
 | a rate, a count, a time | the task's life is the time; counts do not add up |
 | QUIC or HTTP/3 by name | `udp` to a name checks the address alone |
-| TLS by name on another port | `tcp` to the name, with no check of the server name; a form for it can come |
 | an address of the host other than its loopback | no case yet; a form for it can come |
 | a port of the task that differs from the claimed port | two such allowances would need an order |
 
 ## Where the texts stand
 
-- **A command:** `rasta run --allow 'out https to api.example.com' --allow 'in tcp 8080 from host' -- …`. One option holds one allowance.
+- **A command:** `rasta run --allow 'out tls to api.example.com:443' --allow 'in tcp 8080 from host' -- …`. One option holds one allowance.
 - **JSON:** a set is an array of strings, one allowance in each.
 - **A fact:** the member `allowance` holds the text of the allowance that permitted the opening.
 - **An error** names the place of the fault, and the text that works when `rasta` knows it:
 
 ```
-rasta: allowance 2: "out http to example.com:80": no protocol "http". Write: out tcp to example.com:80
+rasta: allowance 2: "out https to example.com": no protocol "https". Write: out tls to example.com:443
 rasta: allowance 1: "out tcp to localhost:5432": "localhost" is the task itself. For the host, write: out tcp to host:5432
-rasta: "out tcp to 192.0.2.7:22" is not within the lent set: "out https to public"
+rasta: "out tcp to 192.0.2.7:22" is not within the lent set: "out tls to public:443"
 ```
 
-- **A supervisor** gives a set a name, lends the name, and lends a narrower set of a name that it holds. A bundle such as "iroh behind its relay" is such a name. The language holds no names of sets.
+- **A supervisor** gives a set a name, lends the name, and lends a narrower set of a name that it holds. "Outbound HTTPS" and "iroh behind its relay" are such names. The language holds no names of sets.
 
-## The other form
+## A form that is not taken
 
-A second form writes each allowance as a URL, with no space:
-
-| This RFC | As a URL |
-|---|---|
-| `out https to api.example.com` | `https://api.example.com` |
-| `out https to public` | `https://*` |
-| `out tcp to 192.168.1.20:22` | `tcp://192.168.1.20:22` |
-| `out tcp to host:3000` | `tcp://localhost:3000` |
-| `out udp to public:1-65535` | `udp://*:*` |
-| `in tcp 8080 from 192.168.1.0/24` | `tcp://:8080?from=192.168.1.0/24` |
-
-- For it: an agent knows the shape; a text has no space, so it stands unquoted in more places.
-- Against it:
-  - it reads as a URL and is none, and a path is refused;
-  - a fact reads as the URL that a task fetched;
-  - `*` reads as "all" and means "public";
-  - `localhost` reads as the task and means the host;
-  - ingress has no natural shape;
-  - a prefix inside it needs a parser of our own in any case.
-- This RFC takes the form of words. The meaning is the same in both, and the parser is one module.
+A form of URLs, such as `https://api.example.com` and `tcp://:8080?from=192.168.1.0/24`, has no space and a familiar shape.
+It promises a protocol that nothing enforces, it has no natural shape for `in`, and a fact in it reads as the URL that a task fetched.
 
 ## Open questions
 
-- **Words, or URLs?** See "The other form".
-- **`public` for all lookups.** Should a set be able to say "HTTPS to any public address, but lookups of these zones only"? Today `public` opens each lookup, and a lookup carries data out.
-- **The first forms to add**, on a real case: `host` with an address; TLS by name on another port.
+- **`public` for all lookups.** Should a set be able to say "TLS to any public address, but lookups of these zones only"? Today `public` opens each lookup, and a lookup carries data out.
+- **The first form to add**, on a real case: `host` with an address.

@@ -70,8 +70,8 @@ RFC 0003 gives the language. These examples show what it says.
 
 | Allowance | Meaning |
 |---|---|
-| `out https to public` | TCP port 443 to any public address, with a TLS ClientHello; the names it needs from DNS |
-| `out https to api.example.com` | the same, to that name alone |
+| `out tls to public:443` | TCP port 443 to any public address, with a TLS ClientHello; the names it needs from DNS |
+| `out tls to api.example.com:443` | the same, to that name alone |
 | `out tcp to 192.0.2.7:22` | one address and one port |
 | `out tcp to host:22` | port 22 of the host itself |
 | `out udp to 192.0.2.7:4433` | UDP to one address and one port |
@@ -144,9 +144,9 @@ RFC 0002 gives the mechanism, and RFC 0003 the language of allowances.
 A demonstration on one host holds each line.
 
 1. A task with no allowance resolves no name and opens no connection.
-2. A task with `out https to public` fetches a page over HTTPS, and fails at once on port 22, on plain HTTP and on the host's loopback.
-3. A task with `out https to` one name reaches that name, and fails when its ClientHello names another name at the same address. What the provider serves behind the allowed name is outside the wall.
-4. A task with `out https to public` and a UDP allowance does both; a task with the UDP allowance alone reaches its peer and fetches no page.
+2. A task with `out tls to public:443` fetches a page over HTTPS, and fails at once on port 22, on plain HTTP and on the host's loopback.
+3. A task with `out tls to` one name reaches that name, and fails when its ClientHello names another name at the same address. What the provider serves behind the allowed name is outside the wall.
+4. A task with `out tls to public:443` and a UDP allowance does both; a task with the UDP allowance alone reaches its peer and fetches no page.
 5. A task with an ingress allowance accepts a connection from the stated source and from no other, and a second task that claims the same port of the host does not start.
 6. A set that is not within its source is refused before any task starts.
 7. The supervisor shows each opened and each refused connection of a task.
