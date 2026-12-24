@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -159,5 +162,67 @@ func TestProxyTakesTwoRequireFlags(t *testing.T) {
 	}
 	if status, _, _ := proxyRun(t, "--require", "anthropic", "--require=nonesuch", "--", "true"); status != 2 {
 		t.Errorf("an unknown second kind: status %d", status)
+	}
+}
+
+// A task whose first argument is no program, as a task with no program before it
+// is, gets one line that says what the first argument of a task is. The line
+// holds at most 40 characters of the argument, which is the text of a task. A
+// text with a slash is a path to the system, which answers for a long part or
+// for a part below a file with another error than for a missing file.
+func TestProxySaysThatTheFirstArgumentOfATaskNamesItsProgram(t *testing.T) {
+	long := strings.Repeat("é", 40) + " and the rest of the task"
+	// The system refuses to look below a directory that the user cannot
+	// read, such as /root in a task of another user.
+	closed := filepath.Join(t.TempDir(), "closed")
+	if err := os.Mkdir(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ argument, shown string }{
+		{"the task", `"the task"`},
+		{long, `"` + strings.Repeat("é", 40) + `"`},
+		{"read docs/" + strings.Repeat("x", 300), `"read docs/` + strings.Repeat("x", 30) + `"`},
+		{"/etc/passwd/is/no/directory", `"/etc/passwd/is/no/directory"`},
+		{"two\nlines", `"two\nlines"`},
+	}
+	// Root reads every directory.
+	below := closed + "/notes holds the token: say what is in it"
+	if _, err := os.Stat(below); errors.Is(err, fs.ErrPermission) {
+		cases = append(cases, struct{ argument, shown string }{below, fmt.Sprintf("%.40q", below)})
+	}
+	for _, c := range cases {
+		status, _, errs := proxyRun(t, "--", c.argument)
+		want := "sealab-proxy: the first argument, " + c.shown + ", is no program of the image: the first argument of a task names the program that it runs\n"
+		if status != 127 || errs != want {
+			t.Errorf("%.60q: status %d, stderr %q, want %q", c.argument, status, errs, want)
+		}
+	}
+}
+
+// A first argument that is found and cannot be started may be the text of a
+// task too, so its line holds its start once, and the reason does not repeat it.
+func TestProxyHoldsTheStartAloneOfACommandThatCannotStart(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), strings.Repeat("d", 60))
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(dir, "plain")
+	script := filepath.Join(dir, "script")
+	for path, mode := range map[string]os.FileMode{plain: 0o644, script: 0o755} {
+		if err := os.WriteFile(path, []byte("#!/no/such/interpreter\n"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct{ argument, line string }{
+		{plain, "cannot run %.40q: permission denied"},
+		{dir, "cannot run %.40q: is a directory"},
+		{script, "cannot start %.40q: no such file or directory"},
+	} {
+		status, _, errs := proxyRun(t, "--", c.argument)
+		want := "sealab-proxy: " + fmt.Sprintf(c.line, c.argument) + "\n"
+		// The proxy says first that it serves no kind, when it gets so far.
+		if status != 126 || !strings.HasSuffix(errs, want) || strings.Contains(errs, strings.Repeat("d", 41)) {
+			t.Errorf("%s: status %d, stderr %q, want %q", filepath.Base(c.argument), status, errs, want)
+		}
 	}
 }

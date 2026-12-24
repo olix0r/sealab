@@ -1035,7 +1035,9 @@ func Run(ctx context.Context, c Config) (int, error) {
 	status, err := supervise(cmd, c.Signals, c.KillAfter)
 	if err != nil {
 		// The program was found, and the system cannot start it.
-		return 126, fmt.Errorf("cannot start %q: %w", c.Args[0], err)
+		// The argument may be the text of a task, so the line holds its
+		// start alone, and the error without the path.
+		return 126, fmt.Errorf("cannot start %.40q: %w", c.Args[0], cmp.Or(errors.Unwrap(err), err))
 	}
 	if status != 0 {
 		notes.write(c.Stderr)

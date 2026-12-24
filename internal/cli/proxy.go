@@ -183,12 +183,20 @@ parse:
 	in, _ := stdin.(*os.File)
 	path, err := exec.LookPath(rest[0])
 	if err != nil {
-		fmt.Fprintf(stderr, "%s: cannot run %q: %v\n", proxy.Name, rest[0], err)
 		// A command that is not found gives 127. One that is found and
 		// is no executable (a file without the mode, a directory) gives 126.
-		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+		// The text of a task with a slash is a path to the system, so a
+		// stat that fails on it finds no command: a part that is too long,
+		// below a file, or below a directory that the user cannot read.
+		// The error of a stat is a PathError. A directory and a missing
+		// mode give a bare errno. The command may be the text of a task,
+		// so each line holds its start alone, and the error without it.
+		var statFailed *fs.PathError
+		if errors.Is(err, exec.ErrNotFound) || errors.As(err, &statFailed) {
+			fmt.Fprintf(stderr, "%s: the first argument, %.40q, is no program of the image: the first argument of a task names the program that it runs\n", proxy.Name, rest[0])
 			return 127
 		}
+		fmt.Fprintf(stderr, "%s: cannot run %.40q: %v\n", proxy.Name, rest[0], errors.Unwrap(err))
 		return 126
 	}
 	sock, err := socketPath(getenv)

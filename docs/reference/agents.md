@@ -828,6 +828,8 @@ A kind whose client sends no warm-up has none.
    When it ends before the command starts, its own status comes first: 1 for an error, 2 for a misuse, 126 for a command that is found and cannot be started, 127 for a command that is not found, and 128 and the signal's number for a stop.
    A file with no execute bit, a directory, and a script whose interpreter is missing give 126.
    The proxy looks up the command before it reads the realm, so a command with a wrong name ends with 127 and says nothing of a missing kind.
+   For a command that is not found, the line says that the first argument is no program of the image, and that the first argument of a task names the program that it runs.
+   The command may be the text of a task, so the line holds at most its first 40 characters.
    While the command runs, the proxy, as the container's first process, reaps every process that the command leaves, and it ends when the command ends.
    A stop of `sleep 600` therefore ends the task at once: the kernel sends the first process of a container only the signals that it handles, so a command must not replace the proxy.
 
