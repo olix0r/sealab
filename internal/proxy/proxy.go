@@ -13,6 +13,7 @@ package proxy
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,6 +35,7 @@ import (
 	"syscall"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/inference/anthropic"
 	"tangled.org/olix0r.net/sealab/internal/inference/antigravity"
@@ -54,7 +56,7 @@ const (
 	// which every task can write: a tmpfs of the task, so that the path is
 	// the same in every task and no task shares it with another.
 	DefaultDir = "/tmp/sealab-proxy"
-	// ReadTimeout bounds the read of GET / of the realm socket. The Linker
+	// ReadTimeout bounds each read of the realm socket. To GET /, the Linker
 	// answers after at most its own bound, so the read waits for that bound
 	// and a margin: a read that gives up first reads nothing from a healthy
 	// realm that holds one slow service.
@@ -365,7 +367,7 @@ func relayHandler(k Kind, socket, name string, notes *Notes) http.Handler {
 			// The realm socket takes a call with POST alone, and the service
 			// makes the call of the provider's own method.
 			out.Method = http.MethodPost
-			out.URL = &url.URL{Path: "/" + name + "/" + endpoint, RawQuery: query}
+			out.URL = &url.URL{Path: find.URL(name, endpoint), RawQuery: query}
 			// The Linker sets the one scope; a stated one goes nowhere.
 			out.Header.Del(service.ScopeHeader)
 			tr := &translator{ResponseWriter: w, kind: k, service: name, endpoint: endpoint}
@@ -591,11 +593,15 @@ func (k Kind) explain(service, endpoint, code, message string) string {
 // the service. The command line holds REALM and never the realm's name: the
 // root names a realm by its own id, and a maker that is a task of the realm
 // above knows its child by the last part of it. The realm named realm is said
-// in words, when it is known.
+// in words, when it is known, and "of the root" of a name with parts alone.
 func bindLine(service, protocol, realm string) string {
 	of := "this realm"
-	if realm != "" {
+	switch {
+	case strings.Contains(realm, "/"):
 		of = "this realm, the realm " + realm + " of the root,"
+	case realm != "":
+		// A name of one part can be the last part of a longer name.
+		of = "this realm, the realm " + realm + ","
 	}
 	return fmt.Sprintf("the maker of %[3]s binds %[1]s to a service of the protocol %[2]s that the maker holds: sealab realm bind REALM --bind %[1]s=SOURCE, with REALM the name that the maker gives the realm; `sealab realm show` shows what this realm holds.", service, protocol, of)
 }
@@ -641,7 +647,7 @@ func (n *Notes) write(w io.Writer) {
 	}
 }
 
-// entry is what the proxy reads of an entry of GET /.
+// entry is what the proxy reads of an entry of GET / or of a set.
 type entry struct {
 	Service  string `json:"service"`
 	Protocol string `json:"protocol"`
@@ -652,22 +658,39 @@ type entry struct {
 	} `json:"error"`
 }
 
-// realmHolds is what GET / of the realm socket says.
+// realmHolds is what the realm socket says of the realm.
 type realmHolds struct {
-	// Name is the name of the realm, which is "" when GET / gives none.
-	Name    string
+	// Name is the name of the realm, which is "" when GET / gives none or is
+	// not read.
+	Name string
+	// Entries are those of the set /model when Set, and else those of GET /.
 	Entries []entry
+	Set     bool
+	// Telemetry is the name by which the proxy calls the intake of telemetry,
+	// or "" when it serves none.
+	Telemetry string
 }
 
-// holds reads GET / of the realm socket, and waits at most timeout for
-// the answer. An entry with an error is a service that the realm holds and
-// that is down.
-func holds(ctx context.Context, socket string, timeout time.Duration) (realmHolds, error) {
+// modelSet is the path of the set of the models.
+const modelSet = "/model"
+
+// form is the name by which the realm holds the model named name.
+func (h realmHolds) form(name string) string {
+	if h.Set {
+		return modelSet + "/" + name
+	}
+	return name
+}
+
+// get sends GET of path to the realm socket, and waits at most timeout for
+// the answer. An answer that is an error of sealab's own is a *service.Error
+// within the error.
+func get(ctx context.Context, socket, path string, timeout time.Duration) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://sealab/", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://sealab"+path, nil)
 	if err != nil {
-		return realmHolds{}, err
+		return nil, err
 	}
 	client := &http.Client{
 		Transport: &http.Transport{
@@ -680,24 +703,95 @@ func holds(ctx context.Context, socket string, timeout time.Duration) (realmHold
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return realmHolds{}, fmt.Errorf("cannot reach the realm socket %s: %w", socket, err)
+		return nil, fmt.Errorf("cannot reach the realm socket %s: %w", socket, err)
 	}
 	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return nil, fmt.Errorf("cannot reach the realm socket %s: %w", socket, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		if code, message, ok := sealabError(body); ok {
+			return nil, fmt.Errorf("the realm socket %s answered GET %s with status %d: %w", socket, path, resp.StatusCode, &service.Error{Code: code, Message: message})
+		}
+		return nil, fmt.Errorf("the realm socket %s answered GET %s with status %d", socket, path, resp.StatusCode)
+	}
+	return body, nil
+}
+
+// isNotFound says that err of get is an error with the code not_found.
+func isNotFound(err error) bool {
+	var e *service.Error
+	return errors.As(err, &e) && e.Code == service.NotFound
+}
+
+// listing reads GET / of the realm socket. An entry with an error is a service
+// that the realm holds and that is down.
+func listing(ctx context.Context, socket string, timeout time.Duration) (realmHolds, error) {
+	body, err := get(ctx, socket, "/", timeout)
+	if err != nil {
+		return realmHolds{}, err
+	}
 	var root struct {
 		Realm *struct {
 			Name string `json:"name"`
 		} `json:"realm"`
 		Services []entry `json:"services"`
 	}
-	if resp.StatusCode != http.StatusOK {
-		return realmHolds{}, fmt.Errorf("the realm socket %s answered GET / with status %d", socket, resp.StatusCode)
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&root); err != nil {
+	if err := json.Unmarshal(body, &root); err != nil {
 		return realmHolds{}, fmt.Errorf("the realm socket %s answered GET / with no JSON: %w", socket, err)
 	}
 	h := realmHolds{Entries: root.Services}
 	if root.Realm != nil {
 		h.Name = root.Realm.Name
+	}
+	return h, nil
+}
+
+// holds reads what the proxy serves: the set of the models, or GET / when
+// there is no set, and the intake of telemetry. Each request waits at most
+// timeout.
+func holds(ctx context.Context, socket string, timeout time.Duration) (realmHolds, error) {
+	var set struct {
+		Entries []entry `json:"entries"`
+	}
+	body, err := get(ctx, socket, modelSet, timeout)
+	switch {
+	case err == nil:
+		if err := json.Unmarshal(body, &set); err != nil {
+			return realmHolds{}, fmt.Errorf("the realm socket %s answered GET %s with no JSON: %w", socket, modelSet, err)
+		}
+	case !isNotFound(err):
+		return realmHolds{}, err
+	}
+	// A description of a service with the name model has no member entries.
+	h := realmHolds{Entries: set.Entries, Set: set.Entries != nil}
+	var root *realmHolds
+	if !h.Set {
+		r, err := listing(ctx, socket, timeout)
+		if err != nil {
+			return realmHolds{}, err
+		}
+		h, root = r, &r
+	}
+	// An intake that does not answer costs the command nothing.
+	intake := find.TelemetryWrite
+	name, err := new(find.Cache).Find(intake, func(url string) ([]byte, error) {
+		return get(ctx, socket, url, timeout)
+	}, isNotFound)
+	switch {
+	case err != nil:
+	case name == intake.Path:
+		h.Telemetry = name
+	default:
+		if root == nil {
+			r, err := listing(ctx, socket, timeout)
+			if err != nil {
+				break
+			}
+			root = &r
+		}
+		h.Telemetry, _ = telemetryService(*root)
 	}
 	return h, nil
 }
@@ -776,7 +870,7 @@ type Config struct {
 	Stdin, Stdout, Stderr *os.File
 	// Signals are the signals that the proxy passes on to the command.
 	Signals <-chan os.Signal
-	// ReadTimeout bounds the read of GET / of the realm socket; the package
+	// ReadTimeout bounds each read of the realm socket; the package
 	// constant ReadTimeout when 0.
 	ReadTimeout time.Duration
 	// KillAfter is the wait after a signal before the command is killed;
@@ -792,7 +886,7 @@ type Config struct {
 	otlpAddress string
 }
 
-// Run reads the realm's names, serves the address of each kind that the realm
+// Run reads what the realm holds, serves the address of each kind that the realm
 // holds, starts the command, passes each signal on to it, and returns its
 // exit status: the status of an exit, or 128 and the number of the signal
 // that ended it. The error is the proxy's own, before the command ran, and the
@@ -846,7 +940,16 @@ func Run(ctx context.Context, c Config) (int, error) {
 		if readErr != nil {
 			problem = fmt.Errorf("the kind %s is not served: %w", k.Name, readErr)
 		} else {
+			service = held.form(service)
 			absent, problem = k.judge(held, service)
+			if absent && need && held.Set {
+				// The line for a person gives the realm's name, which GET /
+				// alone says.
+				if root, err := listing(ctx, c.Socket, cmp.Or(c.ReadTimeout, ReadTimeout)); err == nil {
+					held.Name = root.Name
+					_, problem = k.judge(held, service)
+				}
+			}
 		}
 		if problem != nil {
 			if need {
@@ -875,7 +978,7 @@ func Run(ctx context.Context, c Config) (int, error) {
 	}
 	if readErr != nil {
 		fmt.Fprintf(c.Stderr, "%s: no kind is served: %v\n", Name, readErr)
-	} else if name, ok := telemetryService(held); ok {
+	} else if name := held.Telemetry; name != "" {
 		addr := c.otlpAddress
 		if addr == "" {
 			addr = OTLPAddress
@@ -956,7 +1059,7 @@ func otlpHandler(socket, name string) http.Handler {
 			return
 		}
 		out := r.Clone(r.Context())
-		out.URL = &url.URL{Path: "/" + name + "/" + endpoint}
+		out.URL = &url.URL{Path: find.URL(name, endpoint)}
 		// The Linker sets the one scope; a stated one goes nowhere.
 		out.Header.Del(service.ScopeHeader)
 		relay.ServeHTTP(w, out)
@@ -969,8 +1072,8 @@ func otlpFailure(_ int, code, message string) any {
 	return map[string]string{"code": code, "message": message}
 }
 
-// discover reads the realm's names, as holds does, and ends at once when a
-// signal arrives first: it then returns the signal. The read waits at most
+// discover reads what the realm holds, as holds does, and ends at once when a
+// signal arrives first: it then returns the signal. Each request waits at most
 // ReadTimeout, and a stop of the task must not wait for it, because the
 // Runner kills the container 10 seconds after its stop. A read that failed
 // gives the error and no names.

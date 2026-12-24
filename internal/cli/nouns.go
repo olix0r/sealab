@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"tangled.org/olix0r.net/sealab/internal/find"
 )
 
 // verb is a command of a noun.
@@ -173,7 +175,7 @@ func runNoun(noun string, rest []string, stdin io.Reader, stdout, stderr io.Writ
 	signal.Ignore(syscall.SIGPIPE)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	c := &client{ctx: withTraceParent(ctx, getenv), cmd: &v.command, verb: v.name(), json: a.json, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv}
+	c := &client{ctx: find.With(withTraceParent(ctx, getenv)), cmd: &v.command, verb: v.name(), json: a.json, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv}
 	return report(v.run(c, a), a.json, usageOf(v.help), stdout, stderr)
 }
 

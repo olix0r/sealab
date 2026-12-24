@@ -109,7 +109,7 @@ func (a *applier) ended(at string, err error) error {
 // does not hold and the text does not make, and a service of the system. With
 // replace, apply may replace a stated daemon that is not stopped, when it
 // differs or its realm needs a Bind. daemons holds what Show gave.
-func lacked(here *rootInfo, text, live *realmText, daemons map[string]map[string]daemonOut, replace bool) []string {
+func (c *client) lacked(here *rootInfo, text, live *realmText, daemons map[string]map[string]daemonOut, replace bool) []string {
 	set := func(list []string) map[string]bool {
 		out := map[string]bool{}
 		for _, name := range list {
@@ -136,8 +136,8 @@ func lacked(here *rootInfo, text, live *realmText, daemons map[string]map[string
 
 	var out []string
 	for i, v := range text.Volumes {
-		if !slices.Contains(live.Volumes, v) && !here.holds(volumeService) {
-			out = append(out, fmt.Sprintf("%s: %s, to make the volume %s", at1("volumes", i), volumeService, v))
+		if !slices.Contains(live.Volumes, v) && !c.holds(here, volumeService) {
+			out = append(out, fmt.Sprintf("%s: %s, to make the volume %s", at1("volumes", i), c.named(volumeService), v))
 		}
 	}
 	for _, realm := range sortedNames(text.Realms) {
@@ -171,7 +171,7 @@ func lacked(here *rootInfo, text, live *realmText, daemons map[string]map[string
 				out = append(out, fmt.Sprintf("%s: the volume %s", at1(below(place, "volumes"), i), source))
 			}
 		}
-		if here.holds(taskService) {
+		if c.holds(here, taskService) {
 			continue
 		}
 		now, exists := live.Realms[realm]
@@ -187,7 +187,7 @@ func lacked(here *rootInfo, text, live *realmText, daemons map[string]map[string
 			default:
 				continue
 			}
-			out = append(out, fmt.Sprintf("%s: %s, to %s the daemon", below(below(place, "daemons"), name), taskService, to))
+			out = append(out, fmt.Sprintf("%s: %s, to %s the daemon", below(below(place, "daemons"), name), c.named(taskService), to))
 		}
 	}
 	return out
@@ -546,7 +546,7 @@ func (c *client) applyText(text *realmText, replace bool) error {
 	if err != nil {
 		return err
 	}
-	if missing := lacked(here, text, live, daemons, replace); len(missing) > 0 {
+	if missing := c.lacked(here, text, live, daemons, replace); len(missing) > 0 {
 		return failf("not_found", "apply changed nothing, because the realm lacks what the text needs: %s", strings.Join(missing, "; "))
 	}
 	a := &applier{c: c, replace: replace, done: []difference{}}

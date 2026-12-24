@@ -96,6 +96,12 @@ func (rl *realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"about": "a realm", "realm": map[string]any{"name": "daftpunk", "task": "t1"}, "services": entries})
 		return
 	}
+	// As today's Linker, the stand-in has no path of a set or of the system.
+	if r.Method == http.MethodGet && (r.URL.Path == "/model" || r.URL.Path == "/telemetry/write") {
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, `{"code":"not_found","message":"not found"}`)
+		return
+	}
 	if rl.through != nil {
 		rl.through.ServeHTTP(w, r)
 		return

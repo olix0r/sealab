@@ -226,11 +226,15 @@ On HTTP/1.1 it closes the connection, and on HTTP/2 it resets the stream.
 It also closes a connection on which no byte moves for 15 minutes.
 The same 15 minutes close a kept connection that sends no request.
 
+`service.Handler` gives a `GET` of `/<service>` the description.
+It gives a request below the name to the endpoint of its first part, and `service.Rest` gives the handler what follows that part: `a/b` for `/<service>/<endpoint>/a/b`, and nothing for the endpoint's own path.
+A path with an empty part, `.` or `..` after the endpoint gets `not_found`.
+
 A service in Go offers an endpoint in another format with `service.Stream`.
 The endpoint has a name and a description and no schema.
 Its handler learns the caller with `service.Scope`, as every handler does, and reads the body and writes the answer itself.
 It reads the body before it writes the answer: once the handler has written the status, a read of the body fails.
-The framework keeps the rules of `docs/realm-contract.md`, "What a service does", for it: the `Sealab-Realm` check, the path matched byte for byte, `POST` alone, no redirect and no `101`.
+The framework keeps the rules of `docs/realm-contract.md`, "What a service does", for it: the `Sealab-Realm` check, the path never normalized, `POST` alone, no redirect and no `101`.
 A `3xx` or a `101` that the handler writes becomes `internal`, and the handler cannot take the connection.
 The handler must hold at most 1 MiB of a body or of an answer in memory.
 A handler whose answer has no end of its own ends it when `service.Stopping` of the request's context closes.

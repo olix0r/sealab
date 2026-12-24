@@ -99,7 +99,7 @@ It keeps nothing between two runs, and it stops no task.
 It shows no content that a realm did not send: whether a realm sends prompts and tool output is its maker's choice, by the realm's environment.
 It shows no count of a model call that the inference service does not count, such as a call that was cut or refused.
 It has no command mode, no editing and no plugins.
-It reads the service `sealab.telemetry.read`, and no other service of its protocol.
+It reads the service at `/telemetry/read`, or else `sealab.telemetry.read`, and no other service of its protocol.
 Enter, `o` and a double click on the line of a task, of a realm and of `/` open the view of that line: the view of a task, the view of a realm, and for `/` the view of the root, which is a view of a realm too.
 A modifier on the key or on the double click chooses the place of the pane (see "The view of a task").
 `t` on the line of a task opens the trace of the task, whole, by the `trace_id` that the lists give, and on the line of a daemon the trace of the task that Enter opens there.

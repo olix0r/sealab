@@ -15,6 +15,7 @@ import (
 
 	"github.com/rivo/tview"
 
+	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/rex"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 	"tangled.org/olix0r.net/sealab/service"
@@ -282,7 +283,7 @@ func (d *traceData) readTrace(reader, id, path string, room int) (spans []readap
 	in := readapi.TraceInput{TraceID: id, Path: path}
 	for part := 0; ; part++ {
 		var out readapi.TraceOutput
-		if err = d.c.call(d.ctx, "POST", "/"+reader+"/Trace", in, &out); err != nil {
+		if err = d.c.call(d.ctx, "POST", find.URL(reader, "Trace"), in, &out); err != nil {
 			return nil, false, err
 		}
 		spans = append(spans, out.Spans...)

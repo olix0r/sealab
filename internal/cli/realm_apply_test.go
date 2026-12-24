@@ -54,7 +54,7 @@ func inFront(t *testing.T, h *testHost, id string, edit func(map[string]any), fi
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	socket := filepath.Join(dir, "ro.sock")
-	stop := serveFor(t, socket, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	stop := serveFor(t, socket, todays(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if first != nil && first(w, r, proxy) {
 			return
 		}
@@ -65,7 +65,7 @@ func inFront(t *testing.T, h *testHost, id string, edit func(map[string]any), fi
 			t.Errorf("apply made the call %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusInternalServerError)
 		}
-	}))
+	})))
 	t.Cleanup(stop)
 	return socket
 }

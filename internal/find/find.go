@@ -1,0 +1,103 @@
+// Package find finds a service of the system for a client of a realm's
+// socket: by its path, when the path describes the protocol that the client
+// speaks, and by today's name otherwise.
+package find
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+
+	"tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
+	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
+)
+
+// Service is a service of the system: its path, today's name, and the
+// protocol that a client of it speaks.
+type Service struct{ Path, Name, Protocol string }
+
+// The services of the system.
+var (
+	Realm          = Service{"/sys/realm", "sealab.realm", linker.RealmProtocol}
+	Task           = Service{"/sys/task", "sealab.task", linker.TaskProtocol}
+	Volume         = Service{"/sys/volume", "sealab.volume", linker.VolumeProtocol}
+	TelemetryWrite = Service{"/telemetry/write", host.TelemetryWriteName, otlp.Protocol}
+	TelemetryRead  = Service{"/telemetry/read", host.TelemetryReadName, readapi.Protocol}
+)
+
+// Today returns today's name of the service of the system at the path name,
+// and name itself when it is no such path.
+func Today(name string) string {
+	for _, s := range []Service{Realm, Task, Volume, TelemetryWrite, TelemetryRead} {
+		if s.Path == name {
+			return s.Name
+		}
+	}
+	return name
+}
+
+// URL is the path of a request for name, which is a name or a path, and for
+// the parts below it.
+func URL(name string, below ...string) string {
+	return "/" + strings.Join(append([]string{strings.TrimPrefix(name, "/")}, below...), "/")
+}
+
+// Cache holds the decision for each service in one run of a command.
+type Cache struct {
+	mu    sync.Mutex
+	names map[string]string
+}
+
+// Find returns the name by which to call s: its path when get of the path
+// gives a description with the protocol of s, and else today's name. A
+// caller that finds today's name by a search does so when Find returns it.
+// get sends GET of a path of the socket, and notFound says that its error has
+// the code not_found. Any other error is Find's own, and is no decision: the
+// next call asks again.
+func (c *Cache) Find(s Service, get func(url string) ([]byte, error), notFound func(error) bool) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if name, ok := c.names[s.Path]; ok {
+		return name, nil
+	}
+	name := s.Name
+	answer, err := get(s.Path)
+	switch {
+	case err == nil:
+		var d struct {
+			Protocol string `json:"protocol"`
+		}
+		if err := json.Unmarshal(answer, &d); err != nil {
+			return "", fmt.Errorf("the answer to GET %s is no description: %w", s.Path, err)
+		}
+		if d.Protocol == s.Protocol {
+			name = s.Path
+		}
+	case !notFound(err):
+		return "", err
+	}
+	if c.names == nil {
+		c.names = map[string]string{}
+	}
+	c.names[s.Path] = name
+	return name, nil
+}
+
+type key struct{}
+
+// With gives ctx a cache, which each client of one run of a command shares.
+func With(ctx context.Context) context.Context {
+	return context.WithValue(ctx, key{}, &Cache{})
+}
+
+// From returns the cache of ctx, or fallback when ctx has none.
+func From(ctx context.Context, fallback *Cache) *Cache {
+	if c, ok := ctx.Value(key{}).(*Cache); ok {
+		return c
+	}
+	return fallback
+}

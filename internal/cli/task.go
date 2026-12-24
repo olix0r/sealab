@@ -18,6 +18,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -384,7 +385,15 @@ func (c *client) run(in any) error {
 	// end of the request's context frees it.
 	ctx, cancel := context.WithCancel(c.ctx)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://sealab/"+taskService+"/Run", body)
+	interrupted := &cliError{code: "canceled", exit: 130, msg: "the call was interrupted before the answer gave the task's id"}
+	tasks, err := c.system(taskService)
+	if err != nil {
+		if c.ctx.Err() != nil {
+			return interrupted
+		}
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://sealab"+find.URL(tasks, "Run"), body)
 	if err != nil {
 		return err
 	}
@@ -394,7 +403,7 @@ func (c *client) run(in any) error {
 	resp, err := newRunClient(sock).Do(req)
 	if err != nil {
 		if c.ctx.Err() != nil {
-			return &cliError{code: "canceled", exit: 130, msg: "the call was interrupted before the answer gave the task's id"}
+			return interrupted
 		}
 		return unreachable(sock, err)
 	}
@@ -409,10 +418,10 @@ func (c *client) run(in any) error {
 		answer, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorPeek))
 		e := error(errorOf(answer))
 		if e == nil {
-			e = failf("internal", "%s/Run answered status %d", taskService, resp.StatusCode)
+			e = failf("internal", "%s/Run answered status %d", tasks, resp.StatusCode)
 		}
 		if isCode(e, "not_found") {
-			if lack := c.lacks(taskService); lack != nil {
+			if lack := c.lacks(tasks); lack != nil {
 				return lack
 			}
 		}
@@ -719,7 +728,10 @@ func (c *client) outputOf(ref string, body map[string]string, note, follow bool,
 		}
 		in, _ := json.Marshal(ask)
 		src := &bodySource{r: bytes.NewReader(in), length: int64(len(in)), what: "the task"}
-		err := callStreamHead(c.ctx, sock, "/"+taskService+"/Output", src, cw, head)
+		tasks, err := c.system(taskService)
+		if err == nil {
+			err = callStreamHead(c.ctx, sock, find.URL(tasks, "Output"), src, cw, head)
+		}
 		var answered *apiError
 		var failed *cliError
 		switch {
@@ -736,7 +748,7 @@ func (c *client) outputOf(ref string, body map[string]string, note, follow bool,
 			}
 			return &cliError{code: "canceled", exit: 130, msg: fmt.Sprintf("interrupted; the output of task %s is cut", taskIn(body))}
 		case !follow && isCode(err, "not_found"):
-			if lack := c.lacks(taskService); lack != nil {
+			if lack := c.lacks(tasks); lack != nil {
 				return lack
 			}
 			return c.noTask(err, body)
@@ -928,7 +940,11 @@ func (c *client) lastLineOf(id string) (string, error) {
 		return "", err
 	}
 	body, _ := json.Marshal(map[string]any{"task": id, "stream": "stderr", "lines": 1})
-	log, err := doContext(c.ctx, 0, sock, http.MethodPost, "/"+taskService+"/Output", body)
+	tasks, err := c.system(taskService)
+	if err != nil {
+		return "", err
+	}
+	log, err := doContext(c.ctx, 0, sock, http.MethodPost, find.URL(tasks, "Output"), body)
 	if err != nil {
 		return "", err
 	}

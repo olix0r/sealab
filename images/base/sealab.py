@@ -3,6 +3,10 @@
 call(NAME, ENDPOINT, BODY) makes one call and gives the decoded answer.
 stream(NAME, ENDPOINT, BODY) makes one call whose answer is NDJSON and gives
 each line as a decoded object, as it comes.
+A service of the system is found by its path, such as /sys/task, when the path
+describes its protocol, and by its name, such as sealab.task, otherwise: NAME
+can be either. Any other NAME is a name or a path that the module calls as it
+is.
 names() gives what GET / gives: about, realm, services, images, networks, devices
 and volumes.
 span(NAME) is a span of the task's trace, sent at its end.
@@ -10,6 +14,7 @@ s.set(KEY, VALUE) states a fact of the span s as an attribute.
 serve(NAME, DESCRIPTION, ENDPOINTS) serves the name NAME, as a daemon of
 `--serve NAME` does, with an Endpoint(FN, DESCRIPTION) for each endpoint.
 caller() is the realm path of the caller, in a function that serve calls.
+rest() is what follows the endpoint in the path of the call.
 An error is a sealab.Error with code, message and status.
 The module imports the standard library alone.
 """
@@ -24,6 +29,7 @@ import re
 import socket
 import socketserver
 import sys
+import threading
 import time
 import traceback
 
@@ -62,6 +68,22 @@ _current = contextvars.ContextVar("sealab_span", default=None)
 
 # The realm path of the caller of the call that serve answers, or None.
 _caller = contextvars.ContextVar("sealab_caller", default=None)
+
+# What follows the endpoint in the path of the call that serve answers, or None.
+_rest = contextvars.ContextVar("sealab_rest", default=None)
+
+# The services of the system: the path, today's name and the protocol of each.
+_SYSTEM = (
+    ("/sys/realm", "sealab.realm", "sealab.olix0r.net/realm/v1"),
+    ("/sys/task", "sealab.task", "sealab.olix0r.net/task/v1"),
+    ("/sys/volume", "sealab.volume", "sealab.olix0r.net/volume/v1"),
+    ("/telemetry/write", "sealab.telemetry.write", "opentelemetry.io/otlp/v1"),
+    ("/telemetry/read", "sealab.telemetry.read", "sealab.olix0r.net/telemetry/v1"),
+)
+
+# The name found for each service of the system, by its socket and its path.
+_found = {}
+_found_lock = threading.Lock()
 
 # The codes of docs/realm-contract.md, "Errors", with their statuses. A client
 # reads any other code as internal.
@@ -198,9 +220,40 @@ def _error(status, answer):
     return Error("internal", answer.decode("utf-8", errors="replace"), status)
 
 
+def _find(name):
+    """The name by which to call NAME.
+
+    For a service of the system, by today's name or by its path, it is the
+    path when GET of the path gives a description with the protocol, and
+    today's name when it gives another protocol or not_found. The module asks
+    once in a process for each socket. Any other error is raised.
+    """
+    for path, today, protocol in _SYSTEM:
+        if name == path or name == today:
+            break
+    else:
+        return name
+    key = (_socket(), path)
+    with _found_lock:
+        if key not in _found:
+            try:
+                d = _request("GET", path)
+            except Error as e:
+                if e.code != "not_found":
+                    raise
+                d = None
+            _found[key] = path if isinstance(d, dict) and d.get("protocol") == protocol else today
+        return _found[key]
+
+
+def _path(name, endpoint):
+    """The path of a call of NAME's ENDPOINT."""
+    return "/%s/%s" % (_find(name).lstrip("/"), endpoint)
+
+
 def call(name, endpoint, body):
     """Call NAME's ENDPOINT with BODY as JSON, and give the decoded answer."""
-    return _request("POST", "/%s/%s" % (name, endpoint), json.dumps(body).encode())
+    return _request("POST", _path(name, endpoint), json.dumps(body).encode())
 
 
 # The most bytes of a line of a stream, without its newline. It is the bound
@@ -230,7 +283,7 @@ def stream(name, endpoint, body):
     the caller leaves the loop by an exception. A program that keeps the
     generator and leaves the loop with break closes it with .close().
     """
-    path = "/%s/%s" % (name, endpoint)
+    path = _path(name, endpoint)
     payload = json.dumps(body).encode()
     conn = _connect()
     try:
@@ -602,12 +655,24 @@ def caller():
     return _caller.get()
 
 
+def rest():
+    """Give what follows the endpoint in the path, in a function that serve calls.
+
+    It is "a/b" for a POST of /NAME/ENDPOINT/a/b, and "" for a POST of
+    /NAME/ENDPOINT. It is None outside a call, and in a thread that the
+    function starts.
+    """
+    return _rest.get()
+
+
 def serve(name, description, endpoints, *, directory="/run/sealab/serve", protocol=None):
     """Serve the name NAME until the process ends, and give nothing.
 
     ENDPOINTS maps each endpoint name to an Endpoint. The socket is
     DIRECTORY/NAME.sock with mode 0666, which the Linker needs for a name that
-    a daemon serves. Each call runs in its own thread, in a span named for the
+    a daemon serves. GET of /NAME gives the description. A path below the name
+    goes to the endpoint of its first part, and rest() gives what follows that
+    part. Each call runs in its own thread, in a span named for the
     endpoint, a child of the trace context of the header traceparent.
 
     A function that raises Error answers that error, but the code unknown and
@@ -665,8 +730,8 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
         def do_POST(self):
             if not self._realm_ok():
                 return
-            ep = self._endpoint()
-            if ep is None:
+            found = self._endpoint()
+            if found is None:
                 if self.path == "/" + name:
                     self._error("invalid_argument", "POST takes an endpoint")
                 else:
@@ -682,7 +747,7 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
             if not isinstance(body, dict):
                 self._error("invalid_argument", "the body is not a JSON object")
                 return
-            self._call(self.path.rpartition("/")[2], ep, body)
+            self._call(*found, body)
 
         def __getattr__(self, attr):
             # Any other method.
@@ -699,8 +764,20 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
                 self._error("not_found", "no such path")
 
         def _endpoint(self):
-            head, _, last = self.path.rpartition("/")
-            return endpoints.get(last) if head == "/" + name else None
+            """(name, Endpoint, rest) of the endpoint of the path, or None.
+
+            A rest with an empty part, "." or ".." is no path. A query after
+            the rest is no part of it.
+            """
+            prefix = "/" + name + "/"
+            if not self.path.startswith(prefix):
+                return None
+            key, slash, below = self.path[len(prefix):].partition("/")
+            below = below.partition("?")[0]
+            if slash and any(p in ("", ".", "..") for p in below.split("/")):
+                return None
+            ep = endpoints.get(key)
+            return None if ep is None else (key, ep, below)
 
         def _body(self):
             """The body of the request, at most _MAX_BODY bytes; empty is {}."""
@@ -728,10 +805,11 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
                 raise Error("invalid_argument", "the body is above 1 MiB")
             return self.rfile.read(size) or b"{}"
 
-        def _call(self, endpoint, ep, body):
+        def _call(self, endpoint, ep, below, body):
             s = span(endpoint)
             s._remote = _parse_trace(self.headers.get("traceparent", ""))
             _caller.set(self.headers["Sealab-Realm"])
+            _rest.set(below)
             try:
                 with s:
                     out = ep.fn(body)

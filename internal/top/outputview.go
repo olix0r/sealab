@@ -18,6 +18,7 @@ import (
 	"github.com/rivo/tview"
 	"github.com/rivo/uniseg"
 
+	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/rex"
 )
 
@@ -124,7 +125,7 @@ func (ov *outputView) queue(f func()) { queueOf(ov.ctx, ov.app.QueueUpdateDraw, 
 func (ov *outputView) poll() {
 	for first := true; ; first = false {
 		var t taskShow
-		err := ov.c.call(ov.ctx, "POST", "/sealab.task/Show", map[string]any{"task": ov.id}, &t)
+		err := ov.c.sys(ov.ctx, find.Task, "Show", map[string]any{"task": ov.id}, &t)
 		if ov.ctx.Err() != nil {
 			return
 		}
@@ -256,7 +257,11 @@ func (ov *outputView) copy(p *printed, follow bool) (bool, error) {
 	if p == ov.out {
 		in["from"] = at
 	}
-	resp, err := ov.c.send(ov.ctx, ov.c.stream, http.MethodPost, "/sealab.task/Output", in)
+	var resp *http.Response
+	tasks, err := ov.c.system(ov.ctx, find.Task)
+	if err == nil {
+		resp, err = ov.c.send(ov.ctx, ov.c.stream, http.MethodPost, find.URL(tasks, "Output"), in)
+	}
 	if err != nil {
 		return false, err
 	}

@@ -488,7 +488,7 @@ func TestAMethodOrAPathThatIsNotTheEndpointIsRefused(t *testing.T) {
 	if w := servicetest.Serve(h, "/", "GET", "/main.openai/Responses", ""); w.Code != 400 {
 		t.Errorf("a GET of the endpoint gets %d", w.Code)
 	}
-	for _, p := range []string{"/main.openai/responses", "/main.openai/Messages", "/main.openai/Responses/x"} {
+	for _, p := range []string{"/main.openai/responses", "/main.openai/Messages", "/main.openai/Responses//x"} {
 		if w := servicetest.Serve(h, "/", "POST", p, ""); w.Code != 404 {
 			t.Errorf("a POST of %s gets %d", p, w.Code)
 		}

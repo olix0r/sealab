@@ -754,6 +754,8 @@ present. An endpoint without schemas shows a command that sends a file. With
 selects a realm that "sealab realm list" lists. In a task, --realm refuses a
 name that a server serves: describe it in a task of the realm.
 
+SERVICE is a name, or a path with "/" between its parts, which starts with "/".
+
 Examples:
   sealab service describe anthropic
   sealab service describe sealab.task/List
@@ -778,6 +780,9 @@ what the name leads to in that realm at the moment of the call, and calls that
 as the caller. It refuses a name of the realm that leads to no service of the
 host: call it in a task of the realm. Call "sealab.realm", "sealab.task" and
 "sealab.volume" without --realm.
+
+SERVICE is a name, or a path with "/" between its parts, which starts with "/".
+The last part of a path is the endpoint.
 
 Examples:
   sealab service call sealab.task/List realm=helper

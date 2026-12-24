@@ -15,10 +15,9 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
-	system "tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/internal/rex"
-	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
 
 // serviceFacts is what the lists and Show of the realm say of a name.
@@ -50,7 +49,7 @@ func (c *client) factsOf(ctx context.Context, snap *snapshot, realm, name string
 		return f, false, nil
 	}
 	var rs realmShow
-	switch err := c.call(ctx, "POST", "/sealab.realm/Show", map[string]any{"realm": realm}, &rs); {
+	switch err := c.sys(ctx, find.Realm, "Show", map[string]any{"realm": realm}, &rs); {
 	case isCode(err, "not_found"):
 		return f, true, nil
 	case err != nil:
@@ -101,7 +100,7 @@ func (c *client) factsOf(ctx context.Context, snap *snapshot, realm, name string
 				return
 			}
 			var below realmShow
-			if err := c.call(ctx, "POST", "/sealab.realm/Show", map[string]any{"realm": in}, &below); err != nil {
+			if err := c.sys(ctx, find.Realm, "Show", map[string]any{"realm": in}, &below); err != nil {
 				return
 			}
 			i := slices.IndexFunc(below.Services, func(s holdService) bool { return s.Name == name })
@@ -132,7 +131,7 @@ func (c *client) endpointsOf(ctx context.Context, service string) ([]string, err
 			Name string `json:"name"`
 		} `json:"endpoints"`
 	}
-	if err := c.call(ctx, "GET", "/"+service, nil, &d); err != nil {
+	if err := c.call(ctx, "GET", find.URL(service), nil, &d); err != nil {
 		return nil, err
 	}
 	var names []string
@@ -575,7 +574,7 @@ func ReadService(ctx context.Context, socket string, v rex.View, last int) (*Ser
 		return nil, failed(err)
 	}
 	if snap.reader == "" {
-		return nil, &Error{"unavailable", "no service " + system.TelemetryReadName + " of the protocol " + readapi.Protocol + " answers at the socket"}
+		return nil, &Error{"unavailable", snap.noReader("the socket")}
 	}
 	f, gone, err := c.factsOf(ctx, snap, v.Realm, v.ID)
 	switch {

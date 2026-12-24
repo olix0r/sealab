@@ -83,6 +83,9 @@ bin/sealab task run --realm try claude -- 'List what this realm holds.'
 `images/base/sealab.py` is one file that imports the standard library alone.
 The base image holds it where Debian's `python3` finds it, so `import sealab` works in a task.
 `sealab.call(NAME, ENDPOINT, BODY)` sends `POST /NAME/ENDPOINT` with `json.dumps(BODY)` as the body, and gives the decoded answer of a status 200.
+`NAME` is a name, or a path such as `/model/anthropic`.
+For a service of the system, by its name such as `sealab.task` or by its path such as `/sys/task`, `call` and `stream` use the form that the module finds (see `command-line.md`).
+The module finds it at the first such call of a process, for each socket.
 `sealab.names()` sends `GET /` and gives the whole object: `about`, `realm`, `services`, `images`, `networks`, `devices` and `volumes`.
 Each call opens one connection, reads the whole answer and closes it.
 The module takes the socket from a nonempty `SEALAB_SOCKET`, which it reads at each call, and else `/run/sealab/sealab.sock`, which it does not check.
@@ -189,7 +192,9 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
   The function gives a `dict`, which the module sends as JSON with status 200.
 - The module checks that the body is a JSON object of at most 1 MiB, and checks no schema.
   A body that is no object, or is above 1 MiB, gets `invalid_argument`.
-- An endpoint that the service lacks and any other path get `not_found`.
+- A path below the name goes to the endpoint of its first part, and `sealab.rest()` gives the function what follows that part: `a/b` for `/NAME/ENDPOINT/a/b`, `""` for `/NAME/ENDPOINT`, and `None` outside a call and in a thread that the function starts.
+  A query is no part of it.
+- An endpoint that the service lacks, a path with an empty part, `.` or `..` after the endpoint, and any other path get `not_found`.
   A method other than `POST` on an endpoint, other than `GET` on the name, and `POST` on the name get `invalid_argument`.
   This holds for any method, but only on the name and on an endpoint that the service has.
 - A function that raises `sealab.Error(code, message)` answers that code and message with the status of "Errors", except that `unknown` answers `internal`, because the contract gives `unknown` only to an endpoint that states it.
@@ -706,8 +711,10 @@ The loopback of a task is its own, so no other task reaches the port.
 Any user of the task can connect to it, as any can call the realm socket.
 A kind whose client sends no warm-up has none.
 
-1. It reads `GET /` of the realm socket once, at its start, and waits at most 7 seconds for the answer: the Linker's own bound for it, 5 seconds, `DescribeTimeout` in `internal/linker`, and a margin of 2 seconds.
+1. It reads the realm socket once, at its start: `GET /model`, whose member `entries` lists the models, and `GET /` when `/model` answers `not_found` or has no such member.
+   It waits at most 7 seconds for each answer: the Linker's own bound for `GET /`, 5 seconds, `DescribeTimeout` in `internal/linker`, and a margin of 2 seconds.
    The Linker answers `GET /` after at most its bound even when a service of the realm does not describe itself, and the proxy waits for that answer.
+   With a set `/model`, the realm's name of a kind is `/model/` and the name that step 2 chooses, and the entries of the set alone say what the realm holds.
    A stop that arrives while it reads, or after the read and before the start, ends the proxy at once, with 128 and the signal's number, and the command does not start.
 2. It chooses the realm's name of each kind: the value of the variable `SEALAB_PROXY_KIND_SERVICE`, with the kind's name in capitals, such as `SEALAB_PROXY_ANTHROPIC_SERVICE`, or the default name when the variable is not set or is empty.
    The proxy finds each kind by its name, and a protocol grants it nothing.
@@ -718,12 +725,12 @@ A kind whose client sends no warm-up has none.
      For an absent name, the line gives `sealab realm bind REALM --bind NAME=SOURCE`.
      A bind of a held name to another source is refused while a task runs, and the proxy runs in a task of the realm, so for a name that a service of another protocol holds, the line says that the name is held by a service of another protocol, and says that the maker binds a service of the kind's protocol under another name and sets the variable to it.
      When the service of the name does not answer, its entry has no protocol, and the line says that it is unavailable now, with the Linker's reason, and gives no bind.
-     A command line holds `REALM`, never the realm's name: `GET /` gives the name from the host's root, and a maker that is a task of the realm above knows its child by the last part.
-     The line says the realm in words.
+     A command line holds `REALM`, never the realm's name: `GET /` gives the name from the host's root or its last part, and a maker that is a task of the realm above knows its child by the last part.
+     The line says the realm in words, and says "of the root" of a name with a `/` alone.
    - The variable holds a value that is no valid name of a service (`ValidServiceName` in `service`): the proxy ends with status 1 before it reads the realm, and the line does not put the value into a command line.
    - The variable is not set and the default name is absent: the kind is not served, and the proxy prints nothing.
    - The variable is not set and the default name has another protocol: the kind is not served, and one line on standard error says so.
-   - The realm socket is absent, or does not answer `GET /` with a 200 within 7 seconds, as when four other reads of `GET /` run in the realm at once: no kind is served, and one line on standard error says so.
+   - The realm socket is absent, or does not answer a read of step 1 within 7 seconds, as when four other reads of `GET /` run in the realm at once, or answers it with an error other than `not_found` for `/model`: no kind is served, and one line on standard error says so.
      The command runs, unless the variable is set or the kind is required: that is the error above.
    - `--require KIND` makes a kind that is not served an error before the command starts, with the same line.
 3. It serves each address before it starts the command, so that a program that starts later finds it.
@@ -806,8 +813,10 @@ For a 404, the harness may still name the model in its own text: Claude Code 2.1
 The proxy's line is then what tells a person the truth.
 
 The proxy also serves OTLP over HTTP, beside the kinds and not as one of them.
-In a realm that holds the service `sealab.telemetry.write`, when that service answers and states the protocol `opentelemetry.io/otlp/v1`, it serves `127.0.0.1:4318`, the constant `OTLPAddress`, before it starts the command.
-A POST of `/v1/traces`, `/v1/metrics` or `/v1/logs` becomes a POST of `/NAME/Traces`, `/NAME/Metrics` or `/NAME/Logs` on the realm socket, where `NAME` is `sealab.telemetry.write`, and no other service with that protocol takes its place (see `docs/reference/telemetry.md`, "The telemetry service").
+The proxy asks `GET /telemetry/write`, and takes that path when its description states the protocol `opentelemetry.io/otlp/v1`.
+On another protocol or on `not_found`, it takes the realm's name `sealab.telemetry.write` from `GET /`.
+In a realm where that service answers and states the protocol, it serves `127.0.0.1:4318`, the constant `OTLPAddress`, before it starts the command.
+A POST of `/v1/traces`, `/v1/metrics` or `/v1/logs` becomes a POST of `/NAME/Traces`, `/NAME/Metrics` or `/NAME/Logs` on the realm socket, where `NAME` is `/telemetry/write` or `sealab.telemetry.write`, and no other service with that protocol takes its place (see `docs/reference/telemetry.md`, "The telemetry service").
 The answer passes as it is.
 Every other request gets 404 from the proxy, and does not reach the realm.
 No variable names the service, and `--require` does not know it: no command needs telemetry to start.

@@ -134,7 +134,7 @@ func (c *client) printText(live *realmText, daemons map[string]map[string]daemon
 		r := live.Realms[realm]
 		leave := func(what, why string) {
 			left = true
-			fmt.Fprintf(c.stderr, "sealab: %s of realm %s is left out: %s/Show gives no word for %s\n", what, realm, realmService, why)
+			fmt.Fprintf(c.stderr, "sealab: %s of realm %s is left out: %s/Show gives no word for %s\n", what, realm, c.named(realmService), why)
 		}
 		for _, k := range []struct {
 			one   string

@@ -3,7 +3,7 @@
 The telemetry service is a service of the host that takes the Linker's span of each call and the telemetry of a realm's tasks, and answers a reader from what it took.
 One process hosts two services, each with its own name and its own socket: the intake, which takes, and the read service, which answers.
 The intake has the name `sealab.telemetry.write`, which is the system's: the Linker finds it by that name, and sends its spans to that name alone.
-The read service has the name `sealab.telemetry.read`, which is the system's too: the Linker sends it nothing, and a view finds it by that name, and checks its protocol after the name.
+The read service has the name `sealab.telemetry.read`, which is the system's too: the Linker sends it nothing, and a view finds it by the path `/telemetry/read` or else by that name, and checks its protocol (see `command-line.md`).
 No other service of the host has a name that starts with `sealab`.
 A realm that holds the attribute `sealab.telemetry/facts` states facts of the calls that its daemons serve ("The Linker's spans").
 A realm's maker binds each name apart, so a realm that sends does not read unless it also holds the read service's name.

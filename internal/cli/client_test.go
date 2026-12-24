@@ -105,10 +105,24 @@ func unixListen(t *testing.T, h http.Handler) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := linker.NewServer(h, slog.New(slog.DiscardHandler))
+	srv := linker.NewServer(todays(h), slog.New(slog.DiscardHandler))
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	return sock
+}
+
+// todays is h as today's Linker: it answers GET of a path of the system with
+// not_found, so that a stand-in sees the calls alone.
+func todays(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && (strings.HasPrefix(r.URL.Path, "/sys/") || strings.HasPrefix(r.URL.Path, "/telemetry/")) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, `{"code":"not_found","message":"not found"}`)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 func echoDescription() string {

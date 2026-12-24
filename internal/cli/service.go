@@ -2,10 +2,14 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
+
+	"tangled.org/olix0r.net/sealab/internal/find"
 )
 
 // The verbs of service are the generic layer: they know no service, and
@@ -20,8 +24,20 @@ func serviceVerbs() []*verb {
 	}
 }
 
-// splitTarget splits SERVICE or SERVICE/ENDPOINT.
+// splitTarget splits SERVICE or SERVICE/ENDPOINT. SERVICE is a name, or a
+// path, which starts with "/". The last part of a path of two or more parts is
+// given as the endpoint: a path alone can name a service too, which
+// serviceDescribe tells apart.
 func splitTarget(arg string) (service, endpoint string, hasEndpoint bool, err error) {
+	if below, isPath := strings.CutPrefix(arg, "/"); isPath {
+		if slices.Contains(strings.Split(below, "/"), "") {
+			return "", "", false, usagef("%q is not SERVICE or SERVICE/ENDPOINT", arg)
+		}
+		if i := strings.LastIndex(arg, "/"); i > 0 {
+			return arg[:i], arg[i+1:], true, nil
+		}
+		return arg, "", false, nil
+	}
 	service, endpoint, hasEndpoint = strings.Cut(arg, "/")
 	if service == "" || (hasEndpoint && endpoint == "") || strings.Contains(endpoint, "/") {
 		return "", "", false, usagef("%q is not SERVICE or SERVICE/ENDPOINT", arg)
@@ -80,7 +96,7 @@ func (c *client) heldBy(realm string) ([]*description, error) {
 
 // describe reads GET /SERVICE.
 func (c *client) describe(svc string) (*description, error) {
-	b, err := c.get("/" + svc)
+	b, err := c.get(find.URL(svc))
 	if err != nil {
 		return nil, err
 	}
@@ -233,6 +249,12 @@ func serviceDescribe(c *client, a *args) error {
 		return err
 	}
 	d, err := c.serviceOf(svc, a.realm)
+	// A path whose parent is no server, or nothing, names a service whole. A
+	// set has no member endpoints.
+	if hasEndpoint && strings.HasPrefix(svc, "/") && (isNotFound(err) || err == nil && d.Endpoints == nil) {
+		svc, hasEndpoint = a.pos[0], false
+		d, err = c.serviceOf(svc, a.realm)
+	}
 	if err != nil {
 		return err
 	}
@@ -257,11 +279,18 @@ func serviceDescribe(c *client, a *args) error {
 	return c.write(renderEndpoint(c.stdout, d.Service, ep, a.realm, width))
 }
 
+// isNotFound reports whether err has the code not_found, from the socket or
+// from the command itself.
+func isNotFound(err error) bool {
+	var ce *cliError
+	return isCode(err, "not_found") || errors.As(err, &ce) && ce.code == "not_found"
+}
+
 // mayCallAs refuses a call with --realm of one of the system's services:
 // their answers are about the caller, so the answer would not be about the
 // realm.
 func mayCallAs(svc, realm string) error {
-	if realm == "" || allows[svc] == "" {
+	if realm == "" || allows[find.Today(svc)] == "" {
 		return nil
 	}
 	return usagef(
@@ -334,7 +363,7 @@ func serviceCall(c *client, a *args) error {
 	if err != nil {
 		return err
 	}
-	path := "/" + target + "/" + name
+	path := find.URL(target, name)
 	if !ep.hasSchemas() {
 		if len(in.rest) > in.bodyArgs {
 			return usagef("%s/%s has no schemas; give its body whole, as '{...}', @FILE or -", svc, name)

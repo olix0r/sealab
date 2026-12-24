@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"unicode/utf8"
+
+	"tangled.org/olix0r.net/sealab/internal/find"
 )
 
 var spaces = regexp.MustCompile(`\s+`)
@@ -98,7 +100,7 @@ func renderService(w io.Writer, d *description, realm string, width int) error {
 // An example call includes the realm only when the service accepts it.
 func renderEndpoint(w io.Writer, svc string, ep *endpoint, realm string, width int) error {
 	asked := realm
-	if allows[svc] != "" {
+	if allows[find.Today(svc)] != "" {
 		realm = ""
 	}
 	var b strings.Builder

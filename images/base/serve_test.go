@@ -72,6 +72,9 @@ def nodict(body):
 
 if "CONN_TIMEOUT" in os.environ: sealab._CONN_TIMEOUT = float(os.environ["CONN_TIMEOUT"])
 
+def rest(body):
+    return {"rest": sealab.rest()}
+
 gate = threading.Event()
 
 def block(body):
@@ -93,6 +96,7 @@ sealab.serve(os.environ.get("NAME", "graph"), "Answers questions about the follo
     "Unknown": sealab.Endpoint(unknown, "Raises unknown."),
     "NoDict": sealab.Endpoint(nodict, "Gives a list."),
     "Who": sealab.Endpoint(who, "Says the caller."),
+    "Rest": sealab.Endpoint(rest, "Says the rest of the path."),
     "Block": sealab.Endpoint(block, "Waits."),
     "Release": sealab.Endpoint(release, "Releases."),
 }, directory=os.environ["SERVE_DIR"], %s)
@@ -235,7 +239,7 @@ func TestServeDescribesTheName(t *testing.T) {
 		t.Errorf("description %v", got)
 	}
 	eps := got["endpoints"].([]any)
-	if len(eps) != 11 {
+	if len(eps) != 12 {
 		t.Fatalf("%d endpoints: %v", len(eps), eps)
 	}
 	byName := map[string]map[string]any{}
@@ -341,7 +345,7 @@ func TestServeErrors(t *testing.T) {
 		{"other name", "POST", "/other/Cluster", `{}`, 404, "not_found"},
 		{"root", "GET", "/", "", 404, "not_found"},
 		{"trailing slash", "GET", "/graph/", "", 404, "not_found"},
-		{"deep path", "POST", "/graph/Cluster/x", `{}`, 404, "not_found"},
+		{"empty part below an endpoint", "POST", "/graph/Cluster//x", `{}`, 404, "not_found"},
 		{"not JSON", "POST", "/graph/Cluster", `{`, 400, "invalid_argument"},
 		{"array", "POST", "/graph/Cluster", `[]`, 400, "invalid_argument"},
 		{"null", "POST", "/graph/Cluster", `null`, 400, "invalid_argument"},

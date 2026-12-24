@@ -701,10 +701,15 @@ func viewTrace(c *client, a *args) error {
 	return showView(c, v, p)
 }
 
-// readerOf returns the read service at the socket: the system's name
-// host.TelemetryReadName, when the service answers and states the protocol.
-// No other name leads to it, as a server can state the protocol too.
+// readerOf returns the read service at the socket: its path, or else the
+// system's name host.TelemetryReadName, when the service answers and states
+// the protocol. No other name leads to it, as a server can state the protocol
+// too.
 func readerOf(c *client) (string, error) {
+	name, err := c.system(host.TelemetryReadName)
+	if err != nil || name != host.TelemetryReadName {
+		return name, err
+	}
 	root, err := c.here()
 	if err != nil {
 		return "", err

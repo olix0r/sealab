@@ -11,6 +11,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"golang.org/x/term"
 
+	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/rex"
 )
 
@@ -131,7 +132,7 @@ func runTop(rest []string, stdin io.Reader, stdout, stderr io.Writer, getenv Get
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	c := &client{ctx: ctx, cmd: &topCommand, verb: topCommand.name(), json: a.json, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv}
+	c := &client{ctx: find.With(ctx), cmd: &topCommand, verb: topCommand.name(), json: a.json, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv}
 	return report(showTop(c, a), a.json, usageOf(topViewHelp), stdout, stderr)
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
+	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/rex"
 )
 
@@ -126,7 +127,7 @@ func (s *taskSubject) first() headText {
 func (s *taskSubject) read(ctx context.Context, c *client) reading {
 	var r reading
 	var t taskShow
-	err := c.call(ctx, "POST", "/sealab.task/Show", map[string]any{"task": s.id, "usage": true}, &t)
+	err := c.sys(ctx, find.Task, "Show", map[string]any{"task": s.id, "usage": true}, &t)
 	switch {
 	case isCode(err, "not_found"):
 		r.gone, r.done = true, true
@@ -228,7 +229,7 @@ func (s *realmSubject) first() headText {
 func (s *realmSubject) read(ctx context.Context, c *client) reading {
 	var r reading
 	var rs realmShow
-	err := c.call(ctx, "POST", "/sealab.realm/Show", map[string]any{"realm": s.id, "usage": true}, &rs)
+	err := c.sys(ctx, find.Realm, "Show", map[string]any{"realm": s.id, "usage": true}, &rs)
 	switch {
 	case isCode(err, "not_found"):
 		r.gone, r.done = true, true
@@ -307,7 +308,7 @@ func (rootSubject) first() headText {
 func (rootSubject) read(ctx context.Context, c *client) reading {
 	var r reading
 	var rs realmShow
-	r.err = c.call(ctx, "POST", "/sealab.realm/Show", map[string]any{}, &rs)
+	r.err = c.sys(ctx, find.Realm, "Show", map[string]any{}, &rs)
 	if r.err == nil {
 		r.holds = slices.DeleteFunc(rs.holds(), func(s holdSection) bool {
 			// The root can hold no variable and no daemon.

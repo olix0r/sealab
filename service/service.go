@@ -165,7 +165,8 @@ type Call struct {
 // tooling that speaks it. docs/realm-contract.md, "Descriptions", gives the
 // rule.
 //
-// h serves each call: a POST of the endpoint's exact path, in a request
+// h serves each call: a POST of the endpoint's path, or of a path below it,
+// which Rest gives, in a request
 // that carries one valid ScopeHeader. Handler checks all of that before h
 // runs, and h learns the caller with Scope(r.Context()), as every endpoint
 // does; the header itself does not reach h. h reads the body itself and
@@ -513,7 +514,12 @@ const maxBody = 1 << 20
 
 // Handler serves the given services on the paths of the contract. The Linker
 // forwards only paths of the form /<service> and /<service>/<endpoint>; this
-// handler matches a path exactly and never normalizes one.
+// handler never normalizes a path.
+//
+// GET of /<service> gives the description. A path below the name goes to the
+// endpoint of its first part, and Rest gives the endpoint what follows that
+// part. A path with an empty part, "." or ".." after the endpoint is not
+// found.
 //
 // Every request must carry exactly one ScopeHeader whose value is a realm
 // path, also a request for a description and a request for a path that no
@@ -522,7 +528,7 @@ const maxBody = 1 << 20
 // reads the path with Scope.
 //
 // An endpoint that Stream or Duplex makes is matched the same way, and its handler runs
-// only for a POST of its exact path in a valid scope.
+// only for a POST of its path, or of a path below it, in a valid scope.
 //
 // Handler panics on an endpoint without a Call, on an example that is not
 // JSON, and on an endpoint that Stream makes with examples.
@@ -560,6 +566,10 @@ func Handler(services ...Service) http.Handler {
 			w.Header().Set("Content-Type", "application/json")
 			w.Write(body)
 			return
+		}
+		if endpoint, rest, ok := splitRest(path); ok {
+			path = endpoint
+			r = r.WithContext(context.WithValue(r.Context(), restKey{}, rest))
 		}
 		call, ok := calls[path]
 		stream, isStream := streams[path]
@@ -608,6 +618,16 @@ func Handler(services ...Service) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(append(encoded, '\n'))
 	})
+}
+
+// splitRest splits /<service>/<endpoint>/<rest>, and reports false for any
+// other path, and for a rest with an empty part, "." or "..".
+func splitRest(path string) (endpoint, rest string, ok bool) {
+	parts := strings.Split(path, "/")
+	if len(parts) < 4 || slices.ContainsFunc(parts[3:], func(p string) bool { return p == "" || p == "." || p == ".." }) {
+		return "", "", false
+	}
+	return strings.Join(parts[:3], "/"), strings.Join(parts[3:], "/"), true
 }
 
 // serveStream runs the handler of an endpoint in another format in scope.

@@ -32,8 +32,10 @@ calls that failed go to standard error. Each such line is for one code of
 sealab's own that the realm socket answered, and it comes once for each kind
 and code.
 
-At its start the proxy reads GET / of the realm socket once, and serves a local
-address for each kind of provider that the realm holds. A call of one of the
+At its start the proxy reads once what the realm holds: the set of models at
+GET /model, or GET / when there is no set. It serves a local address for each
+kind of provider that the realm holds. With the set, the realm's name of a kind
+is the path /model/ and the name below. A call of one of the
 provider's paths on that address becomes a call of the realm's name on the
 realm socket. The kinds are:
 

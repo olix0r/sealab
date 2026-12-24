@@ -96,6 +96,9 @@ echo '{"realm":"daftpunk"}' | bin/sealab service call sealab.realm/Show -
 
 `KEY=VALUE` pairs are typed by the endpoint's input schema: `KEY=a KEY=b` for a list, and `KEY.NAME=VALUE` for an object of strings, such as `bind.anthropic=main.anthropic`.
 An argument that starts with `{` or `@`, or is a lone `-`, is a whole JSON body, and a body cannot be mixed with pairs.
+`SERVICE` is a name, or a path with `/` between its parts, which starts with `/`, such as `/sys/task`.
+The last part of `/sys/task/List` is the endpoint.
+`describe` takes a path for the service whole when its parent is no service.
 `call` reads the service's description first, to learn the endpoint's input.
 When `sealab service call` checks `KEY=VALUE` pairs, it names an unknown member, a missing required member, or a member whose value has the wrong type, and prints the command's usage in text mode.
 `sealab service describe SERVICE/ENDPOINT` gives the endpoint's input.
@@ -107,6 +110,13 @@ A name that a daemon serves or that is inward leads to no service of the host: `
 A name that leads to a name that the root binds is called as one that leads to a service of the host.
 A call with `--realm` of `sealab.realm`, `sealab.task` or `sealab.volume` is refused: each answers about its caller.
 Call `sealab.realm`, `sealab.task` and `sealab.volume` without `--realm` and give the input that the endpoint describes, with the member `realm` where it has one.
+
+The command line, `sealab top`, `sealab-proxy` and the module `sealab.py` find a service of the system by its path first: `/sys/realm`, `/sys/task`, `/sys/volume`, `/telemetry/write` and `/telemetry/read`.
+A `GET` of the path that gives a description with the protocol that the client speaks makes the client use the path.
+A `GET` that gives another protocol, or `not_found`, makes it use the name: `sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry.write` or `sealab.telemetry.read`.
+Any other answer is an error.
+A client asks once for each service in a run, and names in its messages the form that it found.
+`service describe` and `service call` call the name or the path that the command line gives.
 
 An endpoint without schemas carries another format, which its description names.
 `service describe SERVICE/ENDPOINT` shows it with its description.
