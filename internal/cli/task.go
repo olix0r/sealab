@@ -32,7 +32,7 @@ func taskVerbs() []*verb {
 	waitHint := "\"sealab task run\" waits for its task, and --detach starts the task and returns"
 	return []*verb{
 		{command{noun: "task", verb: "run",
-			flags: map[string]kind{"detach": boolFlag, "label": valueFlag, "network": valueFlag, "device": multiFlag, "env": multiFlag, "workdir": valueFlag},
+			flags: map[string]kind{"detach": boolFlag, "label": valueFlag, "network": valueFlag, "device": multiFlag, "env": multiFlag, "workdir": valueFlag, "serve": multiFlag},
 			hints: map[string]string{
 				"image": "IMAGE is an argument", "args": argsHint, "arg": argsHint,
 				"services": bindHint, "service": bindHint, "bind": bindHint,
@@ -71,10 +71,11 @@ type taskOut struct {
 	OutputDropped int64     `json:"output_dropped"`
 	MemoryBytes   *uint64   `json:"memory_bytes"`
 	CPUUsec       *uint64   `json:"cpu_usec"`
-	// Only Show gives the next three.
+	// Only Show gives the next four.
 	Args    []string          `json:"args"`
 	Env     map[string]string `json:"env"`
 	Workdir string            `json:"workdir"`
+	Serve   []string          `json:"serve"`
 	// isDaemon says that the row is a daemon's, which treeOf puts in a tree of
 	// tasks, and note is what the daemon's row has in the place of a log line.
 	isDaemon bool
@@ -315,6 +316,9 @@ func taskRun(c *client, a *args) error {
 	if !detach && c.json {
 		return usagef("--json goes with --detach: without it the task's standard output is the answer")
 	}
+	if len(a.multi["serve"]) > 0 && a.realm == "" {
+		return usagef("--serve goes with --realm: only the maker of a realm starts a task there that serves names")
+	}
 	if a.realm == "" {
 		r, err := c.here()
 		if err != nil {
@@ -333,7 +337,8 @@ func taskRun(c *client, a *args) error {
 		Devices []string          `json:"devices,omitempty"`
 		Env     map[string]string `json:"env,omitempty"`
 		Workdir string            `json:"workdir,omitempty"`
-	}{a.realm, a.vals["label"], image, a.rest, a.vals["network"], a.multi["device"], env, a.vals["workdir"]}
+		Serve   []string          `json:"serve,omitempty"`
+	}{a.realm, a.vals["label"], image, a.rest, a.vals["network"], a.multi["device"], env, a.vals["workdir"], a.multi["serve"]}
 	if !detach {
 		return c.run(in)
 	}
@@ -1162,6 +1167,9 @@ func taskShow(c *client, a *args) error {
 		}
 		if t.Workdir != "" {
 			fmt.Fprintf(&b, "workdir %s\n", envValue(t.Workdir))
+		}
+		if len(t.Serve) > 0 {
+			fmt.Fprintf(&b, "serve   %s\n", strings.Join(t.Serve, ", "))
 		}
 		for _, k := range slices.Sorted(maps.Keys(t.Env)) {
 			fmt.Fprintf(&b, "env     %s=%s\n", k, envValue(t.Env[k]))

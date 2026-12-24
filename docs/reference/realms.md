@@ -9,8 +9,8 @@ A limit is shared: it binds all the tasks of a realm and all the realms below it
 
 ## A realm's services
 
-A realm reaches a service only through a name that it holds, which its maker bound, a daemon of the realm serves, or its maker or a task of the realm bound inward.
-A daemon is a standing order to run a task (see `docs/reference/tasks.md`, "A daemon"), and an inward name leads to a name of a realm below.
+A realm reaches a service only through a name that it holds, which its maker bound, a daemon or a task of the realm serves, or its maker or a task of the realm bound inward.
+A daemon is a standing order to run a task (see `docs/reference/tasks.md`, "A daemon"), a task serves a name while it runs ("A task that serves a name"), and an inward name leads to a name of a realm below.
 The maker binds each service name of the new realm to a service name that the maker holds:
 
 ```
@@ -26,7 +26,7 @@ bin/sealab realm show daftpunk
 `realm bind` sets service names in a realm that the caller made: it binds a service name that the realm holds to the new source, and adds a service name that it does not hold.
 A task that runs in a realm reaches a new service at its next call.
 `realm bind` with no realm named acts on the caller's own realm, and takes only `--bind NAME=REALM/.../NAME2` and `--exact`.
-`REALM/.../NAME2` is a path: one or more names of realms, each directly below the one before and the first directly below the caller's realm, and then a name that a daemon of the last realm serves, or that the last realm holds inward (see `docs/realm-contract.md`, "A change of a realm").
+`REALM/.../NAME2` is a path: one or more names of realms, each directly below the one before and the first directly below the caller's realm, and then a name that a daemon or a task of the last realm serves, or that the last realm holds inward (see `docs/realm-contract.md`, "A change of a realm").
 `realm bind OUTER --bind NAME=REALM/.../NAME2` gives the realm `OUTER` such a name, with the path read in `OUTER`, and with no task in `OUTER`.
 So one command takes a name from any depth:
 
@@ -43,7 +43,7 @@ Without `--exact`, nothing takes a service name away (see "A change of a realm")
 `realm show` gives each service name, its protocol or `-` when it states none, and the maker's own service name that it leads to, as `SOURCE`, and marks a service name whose service does not answer.
 `realm show NAME` also prints `-` for the name of a server that did not answer.
 `realm show NAME...` prints several realms one after another, with an empty line between them.
-For a name that leads to no service of the host, `SOURCE` says `daemon NAME`, a path or `nothing serves it now`, and the protocol is the one that the server states.
+For a name that leads to no service of the host, `SOURCE` says `daemon NAME`, `task ID`, a path or `nothing serves it now`, and the protocol is the one that the server states.
 A path with no leading `/`, as `REALM/.../NAME`, starts at the realm that the command shows: it is an inward name of that realm.
 A path with a leading `/`, as `/REALM/.../NAME`, starts at the root: a realm above holds the name and lends it down.
 In a task, such a path starts at the task's own realm.
@@ -65,7 +65,7 @@ A realm holds at most 68 service names, which is room for the 64 services of the
 No realm reaches a service of the Runner.
 
 A realm also holds *attributes*, grants that no task calls, each a key with a value.
-The one attribute is `sealab.telemetry/facts` with the value `enabled`, which puts the facts that the realm's daemons state on the spans of their calls (see `docs/reference/telemetry.md`, "The Linker's spans").
+The one attribute is `sealab.telemetry/facts` with the value `enabled`, which puts the facts that the realm's daemons and tasks state on the spans of their calls (see `docs/reference/telemetry.md`, "The Linker's spans").
 `realm new` and `realm bind` lend it with `--attr KEY=VALUE`, from a maker that holds it, and the root holds it (see `docs/realm-contract.md`, "A realm's attributes").
 
 The description that a realm reads has `service` set to the service name that the realm holds, in `GET /` and in `GET /<service>` alike.
@@ -385,9 +385,10 @@ These are in the text of that realm, which a task of that realm prints.
 It writes what the maker gave (see `docs/realm-contract.md`, "What the maker gave").
 It writes the `bind` of a stated realm as a list of names, sorted, when each name is lent under itself, and as an object when any is not.
 It writes a mount of mode `rw` as `SOURCE:NAME`, and one of mode `ro` as `SOURCE:NAME:ro`.
-An inward name with the empty target that no live daemon of the realm serves is no part of the text (see `docs/realm-contract.md`, "A daemon").
+An inward name with the empty target that no live daemon or task of the realm serves is no part of the text (see `docs/realm-contract.md`, "A daemon").
 `--print` names it on standard error, and the exit status stays 0.
 A name that only a stopped daemon of the realm serves, and that is no inward name, is no part of the text either, and `--print` does not name it.
+A name that a task serves is no part of the text, and `--print` does not name it either.
 An image, a network or a device for which `Show` gives no word, and a daemon with no word for its image, are left out and named on standard error, and the exit status is 1.
 A daemon that is stopped is in the text and is named on standard error.
 The text holds the value of each variable.
@@ -443,7 +444,7 @@ So plain apply never makes a source that needs that daemon.
 
 A stated realm is exact: a service name, an attribute, a word, a volume, a variable, the working directory or a limit that the text omits goes.
 The `Bind` then has `exact`, and gives back each inward name of that realm with its path.
-An inward name with the empty target cannot be given back, and it goes when no daemon of the realm serves it and no realm directly below holds it.
+An inward name with the empty target cannot be given back, and it goes when no daemon or task of the realm serves it and no realm directly below holds it.
 A `Bind` that takes nothing away has no `exact`.
 The inward names of the realm that the text does not state stay.
 No call removes a realm, a volume or an inward name with a target, or stops or starts a task or a daemon by itself.

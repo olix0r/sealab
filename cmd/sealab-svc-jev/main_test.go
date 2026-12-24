@@ -31,7 +31,7 @@ func TestTheInstanceRefusesToStartWithAKeyFileThatOthersCanRead(t *testing.T) {
 	}
 }
 
-// Without --socket the program serves as a task of a daemon that serves a name,
+// Without --socket the program serves as a task that serves a name,
 // and an empty --socket is a fault of a unit.
 func TestTheInstanceNeedsASocketOrAServeDirectory(t *testing.T) {
 	if _, err := os.Stat(service.ServeDir); err == nil {

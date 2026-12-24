@@ -478,7 +478,7 @@ func (m *Realm) fetchDescription(ctx context.Context, target string) (f fetched)
 
 var tooLarge = fmt.Sprintf("the service's description is larger than %d bytes", maxDescription)
 
-// goneServer is the message for a served or an inward name that no live daemon serves.
+// goneServer is the message for a served or an inward name that no live daemon and no live task serves.
 const goneServer = "no task serves this name now"
 
 // gone is the message for a name that the realm holds and that no service of

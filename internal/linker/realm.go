@@ -460,10 +460,10 @@ func (b *countedBody) count() int64 {
 // the asked name reaches (see hostName), when the last rules read one, sets
 // server when the name reaches a server, and sets states when the span takes
 // the facts of the answer: a service of the host states them, and a server does
-// when the realm of its daemon holds FactsAttr, as anyone who can make a
-// daemon could else state a count of tokens that no one spent. It sets them
-// before it answers, so that a caller whose service aborts the handler still
-// learns the name. Only GET / and the last rules read what the realm
+// when the realm of its daemon or task holds FactsAttr, as anyone who can make a
+// daemon, or run a task that serves, could else state a count of tokens that no
+// one spent. It sets them before it answers, so that a caller whose service
+// aborts the handler still learns the name. Only GET / and the last rules read what the realm
 // holds, so the answer of every other rule does not depend on which services
 // exist.
 func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path, service, endpoint string, wellFormed bool, trace callTrace, reached *string, server, states *bool) {
@@ -506,7 +506,7 @@ func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path, service, end
 			writeError(w, http.StatusNotFound, "not_found", "not found")
 		case h == nil:
 			// The realm holds the name, and nothing serves it now: no
-			// service of the host has it, or no live daemon serves the
+			// service of the host has it, or no daemon and no task serves the
 			// name. Either may come back.
 			msg := gone
 			if isToken(target) {

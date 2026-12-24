@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -527,25 +528,20 @@ func TestStartForegroundEndsWhenTheTaskEndsWhileTheBodyIsOpen(t *testing.T) {
 	}
 }
 
-// A task of StartForeground has no serve directory: the call refuses serve.
-// The call comes from a parent with a serve directory, and the task has one,
-// so that only startForeground refuses it.
-func TestStartForegroundRefusesServe(t *testing.T) {
+// A task of StartForeground with serve has the mount of its serve directory,
+// as a task of Start has.
+func TestStartForegroundMountsServe(t *testing.T) {
 	r, m, sock := foregroundRunner(t)
-	if err := os.Mkdir(filepath.Join(r.Realms, "p"), 0o700); err != nil {
+	if err := os.Mkdir(filepath.Join(r.Realms, "a", "serve"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"p", "a"} {
-		if err := os.Mkdir(filepath.Join(r.Realms, id, "serve"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	resp := servicetest.Post(t, sock, "/p", startForegroundPath, strings.NewReader(`{"id":"a","image":"localhost/client:dev","serve":true}`))
+	resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(`{"id":"a","image":"localhost/client:dev","serve":true}`))
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("status %d, want %d", resp.StatusCode, http.StatusBadRequest)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d, want %d", resp.StatusCode, http.StatusOK)
 	}
-	if len(m.started) != 0 {
-		t.Errorf("a unit started: %v", m.started)
+	want := "--volume=" + filepath.Join(r.Realms, "a", "serve") + ":/run/sealab/serve:rw"
+	if argv := m.started["sealab-realm-a.service"].Argv; !slices.Contains(argv, want) {
+		t.Errorf("command %q has no %q", argv, want)
 	}
 }

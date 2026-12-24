@@ -564,7 +564,7 @@ func TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm(t *testing.T) {
 // image's Claude Code reads one.
 func TestTheGuideSaysHowATaskSendsToAnInbox(t *testing.T) {
 	_, agent, _ := run("skill", "agent")
-	want := "A Claude Code agent of a daemon with `--serve inbox` reads messages. " +
+	want := "A Claude Code agent with `--serve inbox` reads messages. " +
 		"`sealab realm show` lists its inbox with the protocol `" + inbox.Protocol + "`. " +
 		"Send with `sealab service call NAME/Send text=TEXT`, and name in TEXT the inbox for an answer."
 	if !strings.Contains(strings.ReplaceAll(agent, "\n", " "), want) {
@@ -1220,7 +1220,7 @@ func TestTheHelpOfSkillNamesTheViewTopic(t *testing.T) {
 // protocol by no word of the Linker's own.
 func TestTheGuideSaysHowACommandPrintsAServedName(t *testing.T) {
 	g := wholeGuide()
-	if !strings.Contains(g, "`sealab realm show REALM` prints its protocol as it prints any other name's, and its source `daemon DAEMON`; in a task, `sealab service list --realm REALM` prints `not read` in place of its protocol, with its source.") {
+	if !strings.Contains(g, "`sealab realm show REALM` prints its protocol as it prints any other name's, and its source `daemon DAEMON` or `task ID`; in a task, `sealab service list --realm REALM` prints `not read` in place of its protocol, with its source.") {
 		t.Error("the guide does not say how the commands print a served name")
 	}
 	if strings.Contains(g, "claimed") {
@@ -1246,10 +1246,10 @@ func TestTheRealmTopicSaysWhereAServiceNameComesFromAndWhenItChanges(t *testing.
 		}
 	}
 	for _, s := range []string{
-		"A realm holds service names that its maker bound, that its daemons serve, and that were bound inward from below.",
+		"A realm holds service names that its maker bound, that its daemons and tasks serve, and that were bound inward from below.",
 		"With `sealab.realm`, a task adds the last kind with `sealab realm bind --bind SERVICE=REALM/.../SERVED`, each REALM directly below the one before.",
 		"`sealab.task`, `sealab.realm`, `sealab.volume`, `sealab.telemetry.write` and `sealab.telemetry.read` bind only under their own names, `sealab.volume` only with `sealab.realm`, and no other name that starts with `sealab` binds.",
-		"A daemon's facts need `--attr sealab.telemetry/facts=enabled` on its realm.",
+		"A server's facts need `--attr sealab.telemetry/facts=enabled` on its realm.",
 		"`sealab realm show` prints `-` for no protocol and `does not answer` for a failed description; `realm show REALM` prints `-` for a server that has not answered.",
 		"`sealab realm bind REALM` adds service names, attributes and words, or keeps a word's source, at any time; any other change needs no running or starting task and no unstopped daemon in REALM or below; `--exact` replaces; without REALM, on the host too: `--bind SERVICE=REALM/.../SERVED`, which adds, or `--exact`.",
 	} {

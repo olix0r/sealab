@@ -94,9 +94,9 @@ const RealmSocket = "/run/sealab/sealab.sock"
 
 // CheckSocketFlag checks the flag --socket of a service's program after the
 // parse of fs. With the flag, the program is a service of the host, and the
-// path must be absolute: an empty one is a fault of a unit, and not a daemon's
-// task. Without it, the program serves name as a task of a daemon that serves
-// the name. ServeAt then takes the flag's value.
+// path must be absolute: an empty one is a fault of a unit, and not a task that
+// serves. Without it, the program serves name as a task that serves the name,
+// its own or its daemon's. ServeAt then takes the flag's value.
 func CheckSocketFlag(fs *flag.FlagSet, name, socket string) error {
 	given := false
 	fs.Visit(func(f *flag.Flag) { given = given || f.Name == "socket" })
@@ -110,7 +110,7 @@ func CheckSocketFlag(fs *flag.FlagSet, name, socket string) error {
 		return fmt.Errorf("--name is %q, which is not a service name", name)
 	}
 	if _, err := os.Stat(ServeDir); err != nil {
-		return fmt.Errorf("without --socket it serves as a task of a daemon that serves a name: %w", err)
+		return fmt.Errorf("without --socket it serves as a task that serves a name: %w", err)
 	}
 	return nil
 }

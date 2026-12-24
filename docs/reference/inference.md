@@ -5,7 +5,7 @@ This chapter describes the Anthropic service, `sealab-svc-anthropic`, whose call
 "The OpenAI service", "The Antigravity service", "The Jev service" and "The Tinker service" give where the others differ, and "The llama service" gives the service that holds no key.
 The program reaches the provider's API unless `--insecure-upstream` names another origin; the demo (`docs/reference/demo.md`) uses it for its stand-in for the provider.
 `--insecure-upstream` sends the credential of the service to the origin that it names, and the service logs a warning at its start.
-Without `--socket`, each service of this document that has a flag `--key` serves as a task of a daemon that serves the name (see "The Jev service", which gives the commands).
+Without `--socket`, each service of this document that has a flag `--key` serves as a task that serves the name (see "The Jev service", which gives the commands).
 The image of each holds the certificate authorities that such a task needs.
 The command is `sealab-svc-anthropic --name SERVICE [--socket PATH] --key FILE [--kind auto|key|token] [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
 It is the entry point of the image `localhost/sealab-svc-anthropic:dev`, which holds that binary and the certificate authorities, and the binary `sealab` holds no inference service.
@@ -151,7 +151,7 @@ A count is a whole number from 0 that fits in an `int64`, and each kind is state
 A model name that the facts of a service refuse is left out, and the counts stand.
 An answer that the provider or the caller cuts has no trailer.
 The Linker reads the trailer and puts its facts on its span of the call, and passes no trailer to the caller.
-When a daemon serves the service, the Linker reads the trailer only when the daemon's realm holds the attribute `sealab.telemetry/facts` (see `docs/reference/telemetry.md`, "The Linker's spans").
+When a daemon or a task serves the service, the Linker reads the trailer only when its realm holds the attribute `sealab.telemetry/facts` (see `docs/reference/telemetry.md`, "The Linker's spans").
 Nobody checked that Anthropic and OpenAI state the model as `model` at these places: only llama.cpp's form was read.
 
 A call that states no count has `no_count` on its line, with one fixed text for the cause:

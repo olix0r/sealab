@@ -174,10 +174,10 @@ error what the Linker refuses. A stated realm is exact: an omitted member goes.
 a change, with its tasks and output, and makes it again. --print writes the
 inside as a JSON text. What has no form that "sealab realm new" takes is left
 out and named on standard error, with status 1. A stopped daemon is written and
-named there. An inward name with the empty target that no live daemon serves is
-left out and named, with no status 1. A name that only a stopped daemon serves,
-and that is no inward name, is left out and not named. --check writes each
-difference on a line: missing, differs or not stated, with no value of a
+named there. An inward name with the empty target that nothing serves is left
+out and named, with no status 1. A name that only a stopped daemon or a task
+serves, and that is no inward name, is left out and not named. --check writes
+each difference on a line: missing, differs or not stated, with no value of a
 variable. It and --print change nothing. "apply FILE" and --check exit 0 with no
 difference, 3 with one, 2 for a misuse and 1 on an error. The root has no text.
 
@@ -211,11 +211,11 @@ the caller's own names. It also prints the realm's limits, memory, processor
 time, the volumes that it owns, its working directory, images, networks,
 devices, volumes and environment, its attributes and the realms below it. It
 counts its own tasks, and lists each daemon and the tasks that have not ended.
-For a name that leads to no service of the host, SOURCE is "daemon NAME" for a
-served name, REALM/.../NAME for an inward name, a path that starts at the realm,
-/REALM/.../NAME for a name from above, a path that starts at the root, or in a
-task at the task's own realm, and "nothing serves it now" for a name that no
-live daemon of it serves. Several realms print one after another.
+For a name that leads to no service of the host, SOURCE is "daemon NAME" or
+"task ID" for a served name, REALM/.../NAME for an inward name, a path that
+starts at the realm, /REALM/.../NAME from above, a path that starts at the root,
+or in a task at the task's own realm, and "nothing serves it now" for a name
+that no live daemon or task serves. Several realms print one after another.
 
 Inside a realm, with neither NAME nor --realm: the caller's realm, with its
 name, the caller's task, its limits, its services and protocols, its images, its
@@ -383,6 +383,11 @@ Options:
                     which is on the host's disk and under no limit
   --env KEY=VALUE   an environment variable of the task; not for a secret
   --workdir PATH    the directory where the task starts, in place of its realm's
+  --serve NAME      serve NAME while the task runs: NAME is then a name of the
+                    realm, and its calls reach the socket that the task binds at
+                    /run/sealab/serve/NAME.sock with mode 0666; may be given
+                    more than once. Only the maker of the realm may use it, with
+                    --realm.
   --json            with --detach, print {"id":"..."}; not without it
   -h, --help        print this help
 
@@ -429,8 +434,8 @@ Options:
                     carries in Sealab-Realm the path of its caller, by ids, from
                     the lowest realm that holds the caller and the daemon.
                     A NAME is a service name that does not start with sealab;
-                    the realm's maker did not bind it, and no other daemon of
-                    the realm serves it.
+                    the realm's maker did not bind it, and no other daemon or
+                    task of the realm serves it.
   --network WORD    the network of each task, a word of the realm's networks
   --device WORD     a device of each task, a word of the realm's devices; may be
                     given more than once
@@ -596,9 +601,10 @@ WORD=FULL NAME when the record holds a word and as the full name alone
 otherwise. For a running task it prints the line usage: the memory that the
 task uses now and the processor time that it has used, when the host gives
 them.
-It prints the command, the working directory and the variables that the start
-gave, each when the start gave it. It cuts an argument of the command to its
-first 200 bytes and says how many bytes it cut; --json gives the whole.
+It prints the command, the working directory, the variables and the served names
+that the start gave, each when the start gave it. It cuts an argument of the
+command to its first 200 bytes and says how many bytes it cut; --json gives the
+whole.
 
 Examples:
   sealab task show helper

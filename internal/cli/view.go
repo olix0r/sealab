@@ -120,13 +120,13 @@ Options:
 const viewServiceHelp = `Watch the calls into one service, in a terminal.
 
 The command fills the terminal with the service's name, protocol and source, for
-a name that a daemon serves or that leads inward the daemon or the
-REALM/.../NAME behind it, and the endpoints of its description, and one line for
-each call into the name from the realm's path and below, the newest last, at
-most 200: the time, the caller (the label of its task, else its id), the
-endpoint, the status, the duration and the bytes each way. Enter on a call opens
-its trace at the call's span, o the task that called, and d, on a name that a
-daemon serves, the daemon's running task; Alt opens to the right, Ctrl in a tab.
+a name that a daemon or a task serves or that leads inward the daemon, the task
+or the REALM/.../NAME behind it, and the endpoints of its description, and one
+line for each call into the name from the realm's path and below, the newest
+last, at most 200: the time, the caller (the label of its task, else its id),
+the endpoint, the status, the duration and the bytes each way. Enter on a call
+opens its trace at the call's span, o the task that called, and d the task that
+serves the name, for a daemon its running task; Alt opens right, Ctrl in a tab.
 NAME is a name that the realm holds. With --realm, it shows the calls of that
 realm and below; with no --realm, on the host's socket, those into the host's
 service NAME, or into the name NAME that the root binds, from every realm, at

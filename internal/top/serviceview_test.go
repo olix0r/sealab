@@ -176,7 +176,7 @@ func TestEnterOAndDOpenTheTraceTheCallerAndTheDaemon(t *testing.T) {
 	}
 	// This name leads to a service of the host: no daemon serves it.
 	rune_(sim, 'd')
-	wait(t, sim, "no daemon of this realm serves bsky.read")
+	wait(t, sim, "no daemon and no task of this realm serves bsky.read")
 	if n := len(s.Calls()); n != 3 {
 		t.Errorf("d opened a view: %d calls of rex", n)
 	}
@@ -282,7 +282,7 @@ func TestTheViewOfAServiceOfTheHostReadsThePathSlash(t *testing.T) {
 		t.Errorf("Follow was called for %q", got)
 	}
 	rune_(sim, 'd')
-	wait(t, sim, "d opens the daemon of a name that a realm holds")
+	wait(t, sim, "d opens the task that serves a name that a realm holds")
 	rune_(sim, 'o')
 	waitFor(t, "the call", func() bool { return len(s.Calls()) == 1 })
 	if got, want := s.Calls()[0], open(socket, "below", ownBlock, "tttt0003"); !reflect.DeepEqual(got, want) {
@@ -442,4 +442,35 @@ func TestTheViewOfAServiceWithNoSpansSaysWhyItShowsNoCall(t *testing.T) {
 	other := serviceScreen(t, serviceHost(), rex.View{Kind: rex.Service, ID: "a.server"})
 	wait(t, other, "protocol  ")
 	screenLacks(t, other, "no span")
+}
+
+// d opens the task that serves a name: of this realm, and of a realm below that
+// an inward name leads to.
+func TestDOpensTheTaskThatServesTheName(t *testing.T) {
+	for what, show := range map[string]func(id string) (int, string){
+		"of this realm": func(id string) (int, string) {
+			return 200, `{"id":"` + id + `","name":"team","services":[{"name":"deep","source":"task tttt0008"}]}`
+		},
+		"below": func(id string) (int, string) {
+			if id == "team/below" {
+				return 200, `{"id":"` + id + `","name":"team/below","services":[{"name":"api","source":"task tttt0008"}]}`
+			}
+			return 200, `{"id":"` + id + `","name":"team","services":[{"name":"deep","source":"below/api"}]}`
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			h := serviceHost()
+			h.realmShow = show
+			s := rextest.New(t, "")
+			socket := serveHost(t, h)
+			deep := rex.View{Kind: rex.Service, ID: "deep", Realm: "rrrr0001"}
+			sim, _ := sizedView(t, socket, deep, 140, 30, WithRex(stubRex(t, s, socket)))
+			wait(t, sim, "source    ")
+			rune_(sim, 'd')
+			waitFor(t, "the call", func() bool { return len(s.Calls()) == 1 })
+			if got, want := s.Calls()[0], open(socket, "below", ownBlock, "tttt0008"); !reflect.DeepEqual(got, want) {
+				t.Errorf("rex got\n%q\nwant\n%q", got, want)
+			}
+		})
+	}
 }

@@ -106,7 +106,7 @@ When `sealab service call` checks `KEY=VALUE` pairs, it names an unknown member,
 It refuses a body or an answer above 16 MiB.
 With `--json`, `list`, `describe` and `call` print the socket's answer as it came, for `jq`.
 On the host, `--realm NAME` answers for a realm that the caller made: `service list --realm` lists the realm's names, `describe --realm` shows what a name leads to, and `call --realm` finds what the name leads to in that realm at the moment of the call, and calls that as the caller.
-A name that a daemon serves or that is inward leads to no service of the host: `list --realm` and `describe --realm` read its description from the server, and `call --realm` refuses it, and says to run the command in a task of the realm.
+A name that a daemon or a task serves or that is inward leads to no service of the host: `list --realm` and `describe --realm` read its description from the server, and `call --realm` refuses it, and says to run the command in a task of the realm.
 A name that leads to a name that the root binds is called as one that leads to a service of the host.
 A call with `--realm` of `sealab.realm`, `sealab.task` or `sealab.volume` is refused: each answers about its caller.
 Call `sealab.realm`, `sealab.task` and `sealab.volume` without `--realm` and give the input that the endpoint describes, with the member `realm` where it has one.
@@ -150,7 +150,7 @@ An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Er
   `task list` reads the last line of the log of each row, for at most 64 rows, the rows that run first, and writes on standard error how many rows it left without a line and how many reads failed.
   `task list --follow` with `--json` is a misuse.
   `task list` and `realm show` draw each daemon as a row before its tasks, and `daemon list` gives the daemons alone, with the names that each serves in the column `SERVE`.
-  On the host, `realm show NAME` gives a name that leads to no service of the host a `SOURCE` of `daemon NAME`, `REALM/.../NAME` from that realm, `/REALM/.../NAME` from the root, or `nothing serves it now`, and the protocol that its server states, as for any name.
+  On the host, `realm show NAME` gives a name that leads to no service of the host a `SOURCE` of `daemon NAME`, `task ID`, `REALM/.../NAME` from that realm, `/REALM/.../NAME` from the root, or `nothing serves it now`, and the protocol that its server states, as for any name.
   `PROTOCOL` of `realm show` and `service list`, and the line `protocol PROTOCOL` of `service describe`, give the protocol that a description states for a name that a server serves, as for any other name.
   On the host, `service list --realm` and `service describe --realm` read the description of such a name.
   `service call --realm` refuses it, and says to run the command in a task of the realm.

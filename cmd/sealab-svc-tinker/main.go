@@ -1,5 +1,5 @@
 // Command sealab-svc-tinker runs the inference service for Thinking Machines'
-// Tinker, as a service of the host or as a task of a daemon: it serves one service name on one unix
+// Tinker, as a service of the host or as a task that serves: it serves one service name on one unix
 // socket, and passes each call to the Tinker API with the key in one key file.
 // docs/reference/inference.md, "The Tinker service", says what it does.
 package main

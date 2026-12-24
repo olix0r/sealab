@@ -155,10 +155,10 @@ In a task, the limits that `+"`sealab realm show`"+` prints are the least of you
 `+"`sealab realm show`"+` prints `+"`-`"+` for no protocol and `+"`does not answer`"+` for a failed description; `+"`realm show REALM`"+` prints `+"`-`"+` for a server that has not answered.
 A realm name is unique among the realms directly below the same parent.
 Each part is 1 to 63 lower-case ASCII letters, digits or hyphens, and starts with a letter.
-A realm holds service names that its maker bound, that its daemons serve, and that were bound inward from below.
+A realm holds service names that its maker bound, that its daemons and tasks serve, and that were bound inward from below.
 With `+"`sealab.realm`"+`, a task adds the last kind with `+"`sealab realm bind --bind SERVICE=REALM/.../SERVED`"+`, each REALM directly below the one before.
 `+"`sealab.task`"+`, `+"`sealab.realm`"+`, `+"`sealab.volume`"+`, `+"`sealab.telemetry.write`"+` and `+"`sealab.telemetry.read`"+` bind only under their own names, `+"`sealab.volume`"+` only with `+"`sealab.realm`"+`, and no other name that starts with `+"`sealab`"+` binds.
-A daemon's facts need `+"`--attr sealab.telemetry/facts=enabled`"+` on its realm.
+A server's facts need `+"`--attr sealab.telemetry/facts=enabled`"+` on its realm.
 `+"`sealab volume new SOURCE`"+` makes one, which no task mounts; `+"`--volume SOURCE:NAME`"+` lends it to a realm below, whose tasks have it at `+"`/vol/NAME`"+`.
 `+"`--volume SOURCE/PATH:NAME`"+` lends the directory `+"`PATH`"+` alone; it must exist; a task of a realm that holds the volume makes it. A task with a link on the path does not start. At most %[2]d parts.
 In `+"`sealab volume list`"+`, `+"`-`"+` under `+"`OWNER`"+` is your realm.
@@ -208,17 +208,17 @@ A Codex reviewer sets CODEX_MODEL, uses the image codex, and its realm binds ope
 - Make the realm of a reviewer: ` + "`sealab realm new review --bind anthropic --volume src:src --volume traces/review:traces --image claude --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env ANTHROPIC_MODEL=MODEL --workdir /vol/src/DIR --processes 256`" + `
 - Start the reviewer: ` + "`sealab task run --realm review --detach --label reviewer claude -- 'the task of the reviewer'`" + `
 
-A daemon runs a task again when the last has ended. ` + "`sealab daemon new DAEMON --realm REALM IMAGE -- ARG...`" + ` makes one in a realm below yours.
+A daemon runs a task again when the last has ended. ` + "`sealab daemon new DAEMON --realm REALM IMAGE -- ARG...`" + ` makes one below yours.
 
-- A daemon with ` + "`--serve SERVED`" + ` is a server, whose realm holds SERVED: letters, digits, ` + "`_`" + ` and dots, with no ` + "`sealab`" + ` first.
-- A task of a server calls ` + "`sealab.serve(SERVED, DESCRIPTION, {\"ENDPOINT\": sealab.Endpoint(fn, DESCRIPTION)})`" + ` in Python, which binds ` + "`/run/sealab/serve/SERVED.sock`" + `.
+- A daemon or ` + "`task run --realm`" + ` with ` + "`--serve SERVED`" + ` is a server, whose realm holds SERVED: letters, digits, ` + "`_`" + ` and dots, with no ` + "`sealab`" + ` first.
+- A server calls ` + "`sealab.serve(SERVED, DESCRIPTION, {\"ENDPOINT\": sealab.Endpoint(fn, DESCRIPTION)})`" + ` in Python, which binds ` + "`/run/sealab/serve/SERVED.sock`" + `.
 - ` + "`Sealab-Realm`" + ` is the caller's path from the lowest shared realm. SERVED takes at most 256 open calls, and 64 from each calling realm.
 - With ` + "`sealab.realm`" + `, a task binds SERVED of a realm below: ` + "`sealab realm bind --bind SERVICE=REALM/.../SERVED`" + `. ` + "`--bind`" + ` in ` + "`realm new`" + ` and ` + "`realm bind REALM`" + ` then lends SERVICE below.
-- ` + "`sealab realm show REALM`" + ` prints its protocol as it prints any other name's, and its source ` + "`daemon DAEMON`" + `; in a task, ` + "`sealab service list --realm REALM`" + ` prints ` + "`not read`" + ` in place of its protocol, with its source. ` + "`service call --realm`" + ` refuses SERVED, and so does ` + "`service describe --realm`" + ` in a task: run them in a task of REALM.
+- ` + "`sealab realm show REALM`" + ` prints its protocol as it prints any other name's, and its source ` + "`daemon DAEMON`" + ` or ` + "`task ID`" + `; in a task, ` + "`sealab service list --realm REALM`" + ` prints ` + "`not read`" + ` in place of its protocol, with its source. ` + "`service call --realm`" + ` refuses SERVED, and so does ` + "`service describe --realm`" + ` in a task: run them in a task of REALM.
 
 A label stays taken after its task ends, and ` + "`sealab task remove --realm work worker`" + ` frees it.
 
-A review begins with PASS or REPAIR. Review a repair again. The rule of the project sets how many rounds there are.
+A review begins with PASS or REPAIR. Review a repair again. The project's rule sets how many rounds there are.
 
 ` + "`sealab task list --follow`" + ` shows the team. A task's result is its report: ` + "`sealab task output --realm work worker 2>/dev/null`" + `
 `, true
@@ -253,7 +253,7 @@ For a Claude Code agent, the realm must hold the name %[1]s with the protocol %[
 For a Codex agent, the realm must hold the name %[4]s with the protocol %[5]s, or another name with %[6]s set to it.
 For an agy agent, the realm must hold the name %[7]s with the protocol %[8]s, or another name with %[9]s set to it.
 
-A Claude Code agent of a daemon with `+"`--serve inbox`"+` reads messages.
+A Claude Code agent with `+"`--serve inbox`"+` reads messages.
 `+"`sealab realm show`"+` lists its inbox with the protocol `+"`%[10]s`"+`.
 Send with `+"`sealab service call NAME/Send text=TEXT`"+`, and name in TEXT the inbox for an answer.
 

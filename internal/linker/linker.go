@@ -485,16 +485,16 @@ type child struct {
 	// run is a daemon's own state, which the Linker does not record. It is nil
 	// for a realm and a task.
 	run *daemonRun
-	// heldServe are the names that the daemons of a realm serve and that a
-	// restore held with their records: no child stands for such a daemon, and
+	// heldServe are the names that the daemons and tasks of a realm serve and
+	// that a restore held with their records: no child stands for such a one, and
 	// the realm keeps its names. It is nil for anything but a realm, and
 	// guarded by Linker.mu.
 	heldServe []string
 	// heldHolds are the names that the realms directly below a realm hold and
 	// that a restore held with their records: no child stands for such a
-	// realm, and a daemon of the realm that serves one of the names keeps it
-	// when the daemon goes. It is nil for anything but a realm, and guarded by
-	// Linker.mu.
+	// realm, and a daemon or a task of the realm that serves one of the names
+	// keeps it when the daemon or the task goes. It is nil for anything but a
+	// realm, and guarded by Linker.mu.
 	heldHolds []string
 
 	stopOnce  sync.Once
@@ -1143,8 +1143,8 @@ func (l *Linker) hold(c *child, run runner.Task) {
 	if l.realms[c.id] == c {
 		delete(l.realms, c.id)
 	}
-	if c.isDaemon() && c.parent.isRealm() && len(rec.Serve) > 0 {
-		// A daemon that is held keeps its names in its realm, as after a
+	if !c.isRealm() && !c.ended && c.parent.isRealm() && len(rec.Serve) > 0 {
+		// A daemon or a task that is held keeps its names in its realm, as after a
 		// restore.
 		c.parent.heldServe = append(c.parent.heldServe, rec.Serve...)
 		l.refreshHeldLocked(c.parent)

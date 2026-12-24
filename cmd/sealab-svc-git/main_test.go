@@ -27,7 +27,7 @@ func TestTheServiceNeedsItsFlags(t *testing.T) {
 		&[]string{"--name", "git.sealab", "--socket", "/s", "--state", "d", "--remote", "/r"}: "absolute --state",
 	} {
 		if _, err := os.Stat(service.ServeDir); err == nil && want == "without --socket" {
-			continue // This is a task of a daemon that serves.
+			continue // This is a task that serves.
 		}
 		var stderr strings.Builder
 		if code := run(*args, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), want) {

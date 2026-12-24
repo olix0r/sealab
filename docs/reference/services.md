@@ -93,7 +93,7 @@ It has no watch, no timer and no record of the directory, so what it finds is th
   A `realm bind` of the root reads the listing, and answers `unavailable` too.
 
 The host's own socket holds every service of the directory, `sealab.realm`, `sealab.task` and `sealab.volume`, and each name that the root binds (see "A name that the root binds").
-A realm below it holds the names that it reaches a service by: those that its maker bound into it, those that a daemon of the realm serves, and those that its maker or a task of the realm bound inward (see `docs/reference/realms.md`, "A realm's services").
+A realm below it holds the names that it reaches a service by: those that its maker bound into it, those that a daemon or a task of the realm serves, and those that its maker or a task of the realm bound inward (see `docs/reference/realms.md`, "A realm's services").
 A service that starts is in the next listing of the host's socket, and no realm below it holds it.
 A service that stops keeps its directory: the host's socket lists it with an error, and a call answers `unavailable`.
 A realm whose name leads to it gets the same, and keeps the name: when the program serves again, the next call reaches it.
@@ -106,7 +106,7 @@ A record that names it, which no Linker writes, is held at a restore.
 
 ### A name that the root binds
 
-A daemon in a realm at any depth below the root can serve a name of the host in place of a program in the directory:
+A daemon, or a task that serves, in a realm at any depth below the root can serve a name of the host in place of a program in the directory:
 
 ```
 bin/sealab realm bind --bind bsky.read=atrt/read
@@ -115,16 +115,17 @@ bin/sealab realm new daftpunk --bind bsky.read
 ```
 
 `atrt` is an example of a realm directly below the root, and `read` of a name that a daemon in it serves.
+A task that serves (`docs/reference/tasks.md`, "A task that serves a name") loses the name when it ends, and a daemon keeps it.
 The root lends `bsky.read` as it lends a service of the directory, and `service list`, `describe` and `call` on the host take it as any other name.
 The Linker keeps these names in `root-realm.json` in its state directory, and they stay after a restart.
 To bind a name at the root is to trust its server to take the calls of that name.
 It grants no facts: the Linker puts the facts that a server states, such as a count of tokens, on the span of a call only when the server's realm holds the attribute `sealab.telemetry/facts` (see `docs/reference/telemetry.md`, "The Linker's spans").
-Whoever can make a daemon in that realm can serve the name in its place, and a task in a realm above it on the path can make one when it holds `sealab.realm` and `sealab.task`, so give no realm of the path a `sealab.realm` or a `sealab.task` that it does not need.
+Whoever can make a daemon or run a task that serves in that realm can serve the name in its place, and a task in a realm above it on the path can do so when it holds `sealab.realm` and `sealab.task`, so give no realm of the path a `sealab.realm` or a `sealab.task` that it does not need.
 
 To move a service into a realm, stop its program, remove its directory, and bind its name at the root: while the directory holds the name, the bind is refused with `already_exists`.
 Each realm that holds the name reaches the server at its next call, with no change of the realm and no restart of its tasks.
 Between the two steps, a call of the name answers `unavailable`.
-To keep the facts of the service, lend the realm of its daemon `sealab.telemetry/facts`, and each realm above it first: `sealab realm bind REALM --attr sealab.telemetry/facts=enabled`.
+To keep the facts of the service, lend the realm of its server `sealab.telemetry/facts`, and each realm above it first: `sealab realm bind REALM --attr sealab.telemetry/facts=enabled`.
 To move it back, start the program again and take the name from the root.
 While the root binds a name, a service of the directory with that name is not reached, and the Linker logs once "a service of the host has a name that the root binds, and nothing reaches it while the root binds the name".
 

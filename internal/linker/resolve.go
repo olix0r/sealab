@@ -270,15 +270,16 @@ func downTree(b paths.Bind, offered []string) *paths.Realm {
 	return root
 }
 
-// daemonLocked returns the live daemon that the name leads to, which the
-// realm x, or the root for a nil x, serves or holds inward, with the realm of
-// the daemon and the name that it serves there. The daemon is nil when
-// nothing serves the name now. The caller holds l.mu.
+// daemonLocked returns the server that the name leads to, a live daemon or
+// task, which the realm x, or the root for a nil x, serves or holds inward, with
+// the realm of the server and the name that it serves there. The server is nil
+// when nothing serves the name now. The caller holds l.mu.
 //
 // The package says where the right side of a name's bind ends. A local path of
-// the package ends at a daemon, so each name that the last realm serves or
-// holds inward is a daemon of the tree. A right side that ends at an inward
-// name leads on from there, so this asks the package again, from that realm.
+// the package ends at a daemon, so each name that a daemon or a task of the last
+// realm serves, or that the realm holds inward, is a daemon of the tree. A right
+// side that ends at an inward name leads on from there, so this asks the package
+// again, from that realm.
 // Each turn goes down at least one realm.
 func (l *Linker) daemonLocked(x *child, name string) (realm *child, served string, daemon *child) {
 	for {
@@ -294,8 +295,8 @@ func (l *Linker) daemonLocked(x *child, name string) (realm *child, served strin
 		}
 		var serving []string
 		for _, d := range l.allLocked() {
-			if d.isDaemon() && d.parent == last && !d.closing && !d.rec.Stopped {
-				serving = append(serving, d.rec.Serve...)
+			if d.parent == last {
+				serving = append(serving, d.serves()...)
 			}
 		}
 		a := l.resolve(downTree(b, offered(serving, l.ownLocked(last))), nil, b.Left)
@@ -312,9 +313,10 @@ func (l *Linker) daemonLocked(x *child, name string) (realm *child, served strin
 	}
 }
 
-// offered returns served, the names that the daemons of a realm serve, with
-// each name of own that the realm holds inward. A name of own with the empty
-// target is a name of those daemons, and is not inward.
+// offered returns served, the names that the daemons and tasks of a realm serve,
+// with each name of own that the realm holds inward. A name of own with the
+// empty target is not inward: it is a name that the realm serves or that
+// nothing serves.
 func offered(served []string, own map[string]string) []string {
 	for name, target := range own {
 		if target != "" {

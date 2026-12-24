@@ -164,7 +164,7 @@ The module sends no span of its own for a call, and no span outside a `span`, bu
 
 ### Serving a name
 
-`sealab.serve(NAME, DESCRIPTION, ENDPOINTS)` serves the name NAME as a daemon does that `sealab daemon new --serve NAME` makes (`docs/realm-contract.md`, "A daemon" and "A call into a served name").
+`sealab.serve(NAME, DESCRIPTION, ENDPOINTS)` serves the name NAME from a task that `sealab task run --serve NAME` starts, or a daemon that `sealab daemon new --serve NAME` makes (`docs/realm-contract.md`, "A task that serves", "A daemon" and "A call into a served name").
 It blocks until the process ends, and returns nothing.
 
 ```python
@@ -886,7 +886,7 @@ When another program of the container holds the address, the proxy leaves it and
 
 With the flag `--inbox`, the proxy also serves the inbox of its task, by which a caller sends text to the task.
 The inbox is no kind of provider.
-Without the flag the proxy binds no socket of an inbox and reads no variable of it: the base image starts with the proxy, and its daemons serve names of their own.
+Without the flag the proxy binds no socket of an inbox and reads no variable of it: the base image starts with the proxy, and its daemons and tasks serve names of their own.
 The entry point of the base image does not give the flag.
 The launcher `sealab-agent` gives it for Claude Code alone, and `sealab-claude-inbox` reads the inbox (see "Claude Code").
 

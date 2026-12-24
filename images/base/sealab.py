@@ -11,8 +11,8 @@ names() gives what GET / gives: about, realm, services, images, networks, device
 and volumes.
 span(NAME) is a span of the task's trace, sent at its end.
 s.set(KEY, VALUE) states a fact of the span s as an attribute.
-serve(NAME, DESCRIPTION, ENDPOINTS) serves the name NAME, as a daemon of
-`--serve NAME` does, with an Endpoint(FN, DESCRIPTION) for each endpoint.
+serve(NAME, DESCRIPTION, ENDPOINTS) serves the name NAME, in a task of
+`--serve NAME` or of a daemon of it, with an Endpoint(FN, DESCRIPTION) for each endpoint.
 caller() is the realm path of the caller, in a function that serve calls.
 rest() is what follows the endpoint in the path of the call.
 An error is a sealab.Error with code, message and status.
@@ -673,7 +673,7 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
 
     ENDPOINTS maps each endpoint name to an Endpoint. The socket is
     DIRECTORY/NAME.sock with mode 0666, which the Linker needs for a name that
-    a daemon serves. GET of /NAME gives the description. A path below the name
+    a task serves. GET of /NAME gives the description. A path below the name
     goes to the endpoint of its first part, and rest() gives what follows that
     part. Each call runs in its own thread, in a span named for the
     endpoint, a child of the trace context of the header traceparent.
@@ -690,7 +690,7 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
         or _SERVICE_NAME.fullmatch(name) is None
         or name.lower().startswith("sealab")
     ):
-        raise ValueError("%r is not a name that a daemon serves" % (name,))
+        raise ValueError("%r is not a name that a daemon or a task serves" % (name,))
     if protocol is not None and (
         not isinstance(protocol, str) or len(protocol) > _MAX_PROTOCOL or _PROTOCOL.fullmatch(protocol) is None
     ):

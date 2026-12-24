@@ -306,7 +306,7 @@ func (l *Linker) bindOwn(caller *child, in bindInput) error {
 // planOwn returns the inward names of the realm x, or of the root for a nil x,
 // after the Bind in of its own names, or the refusal. rec is the record of x, and
 // others are the names that x holds and that its maker did not bind: what its
-// daemons serve or are starting to serve, or for the root the names of the host.
+// daemons and tasks serve or are starting to serve, or for the root the names of the host.
 //
 // With exact, a name that the call gives as x holds it stays, whether or not its
 // target is there now, and an inward name with the empty target stays:
@@ -363,7 +363,7 @@ func (l *Linker) addInward(x *child, own map[string]string, rec record, give bou
 				}
 				return service.Errorf(service.NotFound, "%s has no realm %s below it", holder, realms[found])
 			case !l.offers(below, to, false):
-				return service.Errorf(service.NotFound, "the realm %s holds no served name %s: only a name that a daemon of the realm serves, or that the realm has from a realm below it, is a source", strings.Join(realms, "/"), last)
+				return service.Errorf(service.NotFound, "the realm %s holds no served name %s: only a name that a daemon or a task of the realm serves, or that the realm has from a realm below it, is a source", strings.Join(realms, "/"), last)
 			}
 		}
 		own[name] = to
@@ -673,11 +673,13 @@ func subsetOf[M ~map[string]string](a, b M) bool {
 	return true
 }
 
-// servedIn returns the names that the daemons of the realm x serve, sorted:
-// those of each daemon that is in l.realms, and those of each daemon that a
-// restore held. A daemon that is starting serves nothing yet: a start that
-// fails must leave no name in a held set, so each held set reads this. The
-// caller holds l.mu.
+// servedIn returns the names that the daemons and tasks of the realm x serve,
+// sorted: those of each daemon that is in l.realms, of each task that is there
+// or is starting and has not ended, and of each that a restore held. A task
+// serves from the accept of its start, and a start that fails takes its names
+// away, but for a name that a realm directly below holds. A daemon that is
+// starting serves nothing yet: a start that fails must leave no name in a held
+// set, so each held set reads this. The caller holds l.mu.
 func (l *Linker) servedIn(x *child) []string {
 	return l.servedWith(x, false)
 }
@@ -688,20 +690,18 @@ func (l *Linker) servedIn(x *child) []string {
 // serves, and an exact Bind must not drop a name that the start gives back. The
 // caller holds l.mu.
 func (l *Linker) servedWith(x *child, starting bool) []string {
-	daemons := []record{{IsDaemon: true, Serve: x.heldServe}}
+	servers := []record{{Serve: x.heldServe}}
 	for _, d := range l.realms {
-		if d.isDaemon() && d.parent == x && !d.closing {
-			daemons = append(daemons, d.rec)
+		if !d.isRealm() && d.parent == x && !d.closing {
+			servers = append(servers, d.rec)
 		}
 	}
-	if starting {
-		for d := range l.launching {
-			if d.isDaemon() && d.parent == x && !d.closing {
-				daemons = append(daemons, d.rec)
-			}
+	for d := range l.launching {
+		if (d.isTask() || d.isDaemon() && starting) && d.parent == x && !d.closing {
+			servers = append(servers, d.rec)
 		}
 	}
-	return serveNames(daemons)
+	return serveNames(servers)
 }
 
 // heldBelow reports whether a realm directly below x holds the name of x,
@@ -721,7 +721,7 @@ func (l *Linker) heldBelow(x *child, name string) bool {
 // keptOwn returns the inward names of x that an exact Bind keeps: a name whose
 // path leads to a name that its last realm serves, is starting to serve or
 // holds inward, a name
-// with the empty target that a daemon of x serves or is starting to serve, and
+// with the empty target that a daemon or a task of x serves or is starting to serve, and
 // a name that a realm directly below x holds.
 // The caller holds l.mu.
 func (l *Linker) keptOwn(x *child) map[string]string {

@@ -1,5 +1,5 @@
 // Command sealab-svc-llama runs the inference service for a llama.cpp server,
-// as a service of the host or as a task of a daemon: it serves one service name on one unix socket, and
+// as a service of the host or as a task that serves: it serves one service name on one unix socket, and
 // passes each call to POST /v1/messages of the server on another unix socket.
 // With --server it runs the server as its child, and ends with it; without,
 // the server is the host's own. It holds no key.
@@ -55,7 +55,7 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
 	svc := fs.String("name", "", "the service name that it serves, such as main.llama")
-	socket := fs.String("socket", "", "the unix socket to serve as a service of the host, in a directory that no task mounts; without it, the program serves as a task of a daemon that serves the name, in "+service.ServeDir)
+	socket := fs.String("socket", "", "the unix socket to serve as a service of the host, in a directory that no task mounts; without it, the program serves as a task that serves the name, in "+service.ServeDir)
 	upstream := fs.String("upstream", "", "the unix socket of the llama.cpp server; the default is upstream.sock in the directory of --socket, or in the directory for temporary files without it")
 	server := fs.String("server", "", "the absolute path of the llama.cpp server, which the service runs as its child with the arguments after --, then --host and the upstream path; the service serves at once, so a call before the server listens gets 502; the service ends when the server ends")
 	maxCalls := fs.Int("max-calls", inference.DefaultMaxCalls, "the most calls at once of this service; a call above it gets 429")

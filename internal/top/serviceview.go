@@ -31,8 +31,8 @@ type serviceFacts struct {
 	// realm is the whole name of the realm, and path the path of its calls: the
 	// path of the realm, or "/" for the host.
 	realm, path string
-	// daemon is the id of the running task of the daemon that serves the name,
-	// and daemonWhy says why there is none.
+	// daemon is the id of the task that serves the name, or of the running task
+	// of the daemon that serves it, and daemonWhy says why there is none.
 	daemon, daemonWhy string
 }
 
@@ -40,7 +40,7 @@ type serviceFacts struct {
 // realm that is removed is gone. With no realm the facts are those of the host.
 func (c *client) factsOf(ctx context.Context, snap *snapshot, realm, name string) (f serviceFacts, gone bool, err error) {
 	if realm == "" {
-		f.path, f.daemonWhy = "/", "d opens the daemon of a name that a realm holds"
+		f.path, f.daemonWhy = "/", "d opens the task that serves a name that a realm holds"
 		for _, s := range snap.services {
 			if s.name == name {
 				f.held, f.protocol = true, s.protocol
@@ -65,7 +65,12 @@ func (c *client) factsOf(ctx context.Context, snap *snapshot, realm, name string
 			f.held, f.protocol, f.to, f.source = true, s.Protocol, s.To, cmp.Or(s.Source, s.To)
 		}
 	}
-	f.daemonWhy = "no daemon of this realm serves " + name
+	f.daemonWhy = "no daemon and no task of this realm serves " + name
+	// A task that serves the name is its server.
+	if id, ok := strings.CutPrefix(f.source, "task "); ok {
+		f.daemon, f.daemonWhy = id, ""
+		return f, false, nil
+	}
 	// A daemon serves the name in the realm itself, or the source is a path: from
 	// this realm, or with a leading "/" from the root, which at a task's socket
 	// is the task's realm, with the empty name.
@@ -105,6 +110,10 @@ func (c *client) factsOf(ctx context.Context, snap *snapshot, realm, name string
 			}
 			i := slices.IndexFunc(below.Services, func(s holdService) bool { return s.Name == name })
 			if i < 0 || below.Services[i].To != "" {
+				return
+			}
+			if id, ok := strings.CutPrefix(below.Services[i].Source, "task "); ok {
+				f.daemon, f.daemonWhy = id, ""
 				return
 			}
 			part, next, ok := strings.Cut(below.Services[i].Source, "/")
@@ -466,7 +475,7 @@ func (sv *serviceView) fail(text string) {
 }
 
 // key acts on the keys of the view: q ends it, Esc goes back, o opens the task
-// that called, and d the running task of the daemon that serves the name.
+// that called, and d the task that serves the name, or the running task of its daemon.
 // Enter opens the trace of the call, by the table.
 func (sv *serviceView) key(ev *tcell.EventKey) *tcell.EventKey {
 	switch {
@@ -525,8 +534,8 @@ func (sv *serviceView) openTask() {
 	sv.nav.open(rex.View{Kind: rex.Task, ID: who.id}, sv)
 }
 
-// openDaemon opens the view of the running task of the daemon that serves the
-// name, or says why there is none.
+// openDaemon opens the view of the task that serves the name, or of the running
+// task of its daemon, or says why there is none.
 func (sv *serviceView) openDaemon() {
 	if sv.facts.daemon == "" {
 		sv.say(cmp.Or(sv.facts.daemonWhy, "the view has not read the daemons yet"))

@@ -308,7 +308,7 @@ func (l *Linker) startDaemonTask(d *child) {
 	defer cancel()
 	begin := l.runner.Start
 	if len(d.rec.Serve) > 0 {
-		begin = l.startServing
+		begin = l.serving(begin)
 	}
 	_, err := l.runIn(ctx, d, in, begin)
 	l.mu.Lock()
@@ -432,7 +432,7 @@ type daemonNewInput struct {
 	Args    []string          `json:"args,omitempty" jsonschema:"What the image runs: the command and its arguments, as for Spawn and Run. When absent, the image's own command runs."`
 	Env     map[string]string `json:"env,omitempty" jsonschema:"Environment variables of each task of the daemon, by name, as for Spawn and Run."`
 	Workdir string            `json:"workdir,omitempty" jsonschema:"The working directory in which each task of the daemon starts, in place of its realm's, as for Spawn and Run."`
-	Serve   []string          `json:"serve,omitempty" jsonschema:"The service names that the daemon serves. Each is a service name, as a realm's names are, of at most 84 bytes, and does not start with sealab in any case. A name appears once, and is not one that the maker bound in the daemon's realm, an inward name of the realm that leads to a realm below, or a name that another daemon of the realm serves. Each name becomes a name of the realm that the daemon is in, which the realm may lend to the realms below it. Each task of the daemon binds a unix socket at /run/sealab/serve/NAME.sock for each name, with mode 0666, and the system calls that socket. serve and cron together are refused. Absent: the daemon serves no name."`
+	Serve   []string          `json:"serve,omitempty" jsonschema:"The service names that the daemon serves. Each is a service name, as a realm's names are, of at most 84 bytes, and does not start with sealab in any case. A name appears once, and is not one that the maker bound in the daemon's realm, an inward name of the realm that leads to a realm below, or a name that another daemon or a task of the realm serves. Each name becomes a name of the realm that the daemon is in, which the realm may lend to the realms below it. Each task of the daemon binds a unix socket at /run/sealab/serve/NAME.sock for each name, with mode 0666, and the system calls that socket. serve and cron together are refused. Absent: the daemon serves no name."`
 	Cron    string            `json:"cron,omitempty" jsonschema:"A schedule in UTC, as cron has it: five fields separated by spaces, minute (0 to 59), hour (0 to 23), day of the month (1 to 31), month (1 to 12) and day of the week (0 to 6, 0 is Sunday), such as 0 3 1 * * for 03:00 UTC on the first of each month. A field is a number, *, a list with commas, a range with -, or a step with / after * or a range. There are no names, no @ forms and no sixth field. When both day fields do not begin with *, a time matches when either day field matches. With cron, the daemon starts no task at once, and starts one at each time that the expression matches. Absent: the daemon starts a task at once, and each time that its task has ended."`
 }
 
@@ -821,10 +821,10 @@ func (l *Linker) removeDaemon(ctx context.Context, caller *child, in daemonInput
 // ".sock".
 const maxServeName = 107 - len(service.ServeDir) - len("/") - len(".sock")
 
-// checkServe refuses the names that a daemon serves when they or cron break a
-// rule that reads nothing of the realm: serve with cron, a name twice, a name
-// that is no service name, a name of more than maxServeName bytes, and a name
-// that starts with sealab in any case.
+// checkServe refuses the names that a daemon or a task serves when they or cron,
+// which a daemon alone has, break a rule that reads nothing of the realm: serve
+// with cron, a name twice, a name that is no service name, a name of more than
+// maxServeName bytes, and a name that starts with sealab in any case.
 // beginStart makes the checks that read the realm.
 func checkServe(serve []string, cron string) error {
 	if len(serve) > 0 && cron != "" {
@@ -836,7 +836,7 @@ func checkServe(serve []string, cron string) error {
 		case !validService(name):
 			return service.Errorf(service.InvalidArgument, "serve gives %.256q, which is not a service name: one or more parts joined by dots, each a letter and then letters, digits and underscores", name)
 		case reservedName(name):
-			return service.Errorf(service.InvalidArgument, "serve gives %s, which starts with sealab: a daemon does not serve such a name", name)
+			return service.Errorf(service.InvalidArgument, "serve gives %s, which starts with sealab: no daemon or task serves such a name", name)
 		case len(name) > maxServeName:
 			return service.Errorf(service.InvalidArgument, "serve gives a name of %d bytes: a served name has at most %d bytes, so that its socket path in the task fits the 107 bytes of a unix socket's path", len(name), maxServeName)
 		case seen[name]:
@@ -847,11 +847,11 @@ func checkServe(serve []string, cron string) error {
 	return nil
 }
 
-// checkServeLocked refuses the names that the new daemon c serves when its
-// realm holds one already: a name that the maker bound, an inward name that
-// leads to a realm below, and a name that another daemon of the realm serves.
-// An inward name with the empty target is a name that nothing serves, and the
-// daemon may serve it. The three kinds of names count together toward the bound.
+// checkServeLocked refuses the names that the new daemon or task c serves when
+// its realm holds one already: a name that the maker bound, an inward name that
+// leads to a realm below, and a name that another daemon or task of the realm
+// serves. An inward name with the empty target is a name that nothing serves,
+// and c may serve it. The three kinds of names count together toward the bound.
 // The caller holds l.mu.
 func (l *Linker) checkServeLocked(c *child) error {
 	if len(c.rec.Serve) == 0 {
@@ -868,18 +868,20 @@ func (l *Linker) checkServeLocked(c *child) error {
 	return x.rec.Services.checkCount(ownedCount(x.rec.Own, append(slices.Clone(served), c.rec.Serve...)))
 }
 
-// keepServedLocked writes, for each name that the daemon d serves and that a
-// realm directly below its realm holds, the empty target in the inward names
-// of the realm: the name stays when d goes, as a name that nothing serves. It
-// writes the realm's record before the caller removes the record of d. A name
-// that no realm below holds goes with d, and so does an empty target that an
-// earlier removal kept. It runs under the lock of beginCloseWith, so that a
-// Bind of a realm below cannot add the name between the keep and the close.
+// keepServedLocked writes, for each name that the daemon or the task d serves
+// and that a realm directly below its realm holds, the empty target in the
+// inward names of the realm: the name stays when d goes or ends, as a name that
+// nothing serves. It writes the realm's record before the caller removes the
+// record of d or records its end. A name that no realm below holds goes with d,
+// and so does an empty target that an earlier removal kept. It runs under the
+// lock that ends or closes d, so that a Bind of a realm below cannot add the
+// name between the keep and the close.
 // It returns the function that puts the realm's old record back, for a close
-// that fails after the keep, or nil. The caller holds l.mu.
+// that fails after the keep, or nil. It does nothing for a realm that is being
+// removed, whose record holds the intent. The caller holds l.mu.
 func (l *Linker) keepServedLocked(d *child) (func(), error) {
 	x := d.parent
-	if len(d.rec.Serve) == 0 {
+	if len(d.rec.Serve) == 0 || l.realms[x.id] != x || x.closing {
 		return nil, nil
 	}
 	own := maps.Clone(x.rec.Own)
@@ -901,7 +903,7 @@ func (l *Linker) keepServedLocked(d *child) (func(), error) {
 	rec := x.rec
 	rec.Own = own
 	if err := l.writeRecord(rec); err != nil {
-		l.log.Error("the names of a daemon cannot be kept in its realm", slog.String("realm", x.id), slog.Any("error", err))
+		l.log.Error("the served names cannot be kept in their realm", slog.String("realm", x.id), slog.Any("error", err))
 		return nil, errNotRecorded
 	}
 	x.rec.Own = own
@@ -914,14 +916,14 @@ func (l *Linker) keepServedLocked(d *child) (func(), error) {
 }
 
 // refreshHeldLocked sets the held set of the realm x from its record and the
-// names that its daemons serve now, so that a name that a daemon began to serve
-// or stopped to serve changes what each task of the realm holds. The caller
+// names that its daemons and tasks serve now, so that a name that one began to
+// serve or stopped to serve changes what each task of the realm holds. The caller
 // holds l.mu.
 func (l *Linker) refreshHeldLocked(x *child) {
 	h := x.held.load()
 	bound, err := realmHeldNames(x.id, x.rec, l.servedIn(x), heldOf(x.parent))
 	if err != nil {
-		l.log.Error("the names of a realm cannot be resolved after a change of its daemons", slog.String("realm", x.id), slog.Any("error", err))
+		l.log.Error("the names of a realm cannot be resolved after a change of what serves them", slog.String("realm", x.id), slog.Any("error", err))
 		return
 	}
 	x.held.store(bound, h.heldWords, h.volumes...)
@@ -1026,13 +1028,15 @@ func openDirAt(parent int, name string) (int, error) {
 	return unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 }
 
-// startServing is the Runner's Start for a task of a daemon that serves names:
+// serving returns begin, a start of the Runner, for a task that serves names:
 // it makes the directory serve in the task's own directory, which launch made,
 // and asks for the mount of it.
-func (l *Linker) startServing(ctx context.Context, scope service.RealmPath, in runner.StartInput) error {
-	if err := makeServeDir(filepath.Join(l.dir, in.ID)); err != nil {
-		return err
+func (l *Linker) serving(begin func(context.Context, service.RealmPath, runner.StartInput) error) func(context.Context, service.RealmPath, runner.StartInput) error {
+	return func(ctx context.Context, scope service.RealmPath, in runner.StartInput) error {
+		if err := makeServeDir(filepath.Join(l.dir, in.ID)); err != nil {
+			return err
+		}
+		in.Serve = true
+		return begin(ctx, scope, in)
 	}
-	in.Serve = true
-	return l.runner.Start(ctx, scope, in)
 }

@@ -106,7 +106,7 @@ bin/sealab realm new top --bind git=git.sealab --volume main.src:src --workdir /
 
 ### As a daemon of a realm
 
-Without `--socket`, the service serves as the task of a daemon, in a realm that holds the key, the state and a network that reaches the remote:
+Without `--socket`, the service serves as a task that serves the name, in a realm that holds the key, the state and a network that reaches the remote; here a daemon runs that task:
 
 ```
 mkdir -p -m 0700 ~/.local/state/sealab/services/git.sealab

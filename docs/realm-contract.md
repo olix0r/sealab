@@ -53,9 +53,9 @@ The format of a body, the format of an answer and a service's errors are that se
 - A task's container mounts its directory, read-only, at `/run/sealab`. The socket is then at `/run/sealab/sealab.sock`.
   A task that its caller starts with `serve` also has the directory `serve` of its own directory, read-write, at `/run/sealab/serve`, and no other task has it.
   The directory `serve` must be a directory, and no link, in the task's own directory; the Runner refuses a start otherwise.
-- The Linker makes `serve`, with mode 0777, so that a task of any user binds there, in the directory of each task of a daemon that serves names, before it asks the Runner for the task, and it asks with `serve`.
-  The task binds `/run/sealab/serve/NAME.sock`, with mode 0666, for each name that its daemon serves.
-  A daemon that serves no name starts its tasks with no `serve`.
+- The Linker makes `serve`, with mode 0777, so that a task of any user binds there, in the directory of each task that serves names, its own or those of its daemon, before it asks the Runner for the task, and it asks with `serve`.
+  The task binds `/run/sealab/serve/NAME.sock`, with mode 0666, for each name that it serves.
+  A task that serves no name starts with no `serve`.
 - The directory of a task goes when the task ends, when a stop of it is accepted, or when it is removed, with everything that the task left in `serve`, so that nothing stays from one run of a daemon to the next.
   A task that outlives a restart of the Linker keeps its directory and its socket.
 - A daemon's own directory holds a directory `serve` when a Linker mounted that one directory in each task of the daemon.
@@ -167,7 +167,7 @@ A maker lends them by a call of `sealab.realm/New` or `sealab.realm/Bind`, which
 
 ## A realm's services
 
-A realm reaches a service only through a name that it holds, which its maker bound, a daemon of the realm serves, or its maker or a task of the realm bound inward.
+A realm reaches a service only through a name that it holds, which its maker bound, a daemon or a task of the realm serves, or its maker or a task of the realm bound inward.
 The member `bind` of `sealab.realm/New` and of `sealab.realm/Bind` gives the service names:
 
 - An object from the service name that the realm uses to a service name of its source, such as `{"anthropic":"team.anthropic"}`.
@@ -180,7 +180,7 @@ Each service name on the left is bound to the service name of the source on the 
 A realm holds at most 68 service names, which is room for the 64 services that a listing of the host's directory reads and for the system's three.
 A `bind` that gives more service names than the bound is refused with `invalid_argument` before the checks below.
 A `Bind` without `exact` counts the service names that the realm holds with the new ones after the checks below.
-The names that the maker bound, the realm's inward names and the names that its daemons serve count together toward the bound, at a `Bind` and at a restore.
+The names that the maker bound, the realm's inward names and the names that its daemons and tasks serve count together toward the bound, at a `Bind` and at a restore.
 A realm whose record holds more is held.
 
 The Linker checks the service names in this order, and the first check that fails gives the answer:
@@ -199,26 +199,26 @@ An earlier Linker holds a realm that binds a name of the system's that it does n
 For a realm whose source is the root, the restore does not check the service names on the right: the root holds what the host's directory holds and what the root binds at each call, so a service name whose service is gone restores, and answers `unavailable` until a program serves again under that service name (`docs/reference/services.md`, "What the Linker finds").
 A service name of the host is looked up at each call, so a service name whose service the operator stops or removes answers `unavailable`, and reaches the service again when a program serves again under the same service name.
 
-A realm holds two other kinds of service name, which its maker did not bind: an inward name, and a name that one of its daemons serves.
-A realm's record holds an inward name as a path, `REALM/.../NAME`: one or more names of realms, each directly below the one before and the first directly below the realm, and then a name that a daemon of the last realm serves or an inward name of that realm.
+A realm holds two other kinds of service name, which its maker did not bind: an inward name, and a name that one of its daemons or tasks serves.
+A realm's record holds an inward name as a path, `REALM/.../NAME`: one or more names of realms, each directly below the one before and the first directly below the realm, and then a name that a daemon or a task of the last realm serves or an inward name of that realm.
 A path has at most 15 realms, the most that can lie one below another.
 It also holds an inward name with the empty target: a served name that nothing serves now ("A daemon").
 A restore checks the form of a target alone: it refuses one that is neither empty nor of the form `REALM/.../NAME`, with one to 15 realm names and a service name, and holds the realm.
 A daemon's record holds the names that it serves, and each belongs to the realm that the daemon is in.
 A maker lends such a name to a realm below with `bind`, as it lends any name that it holds.
 A name of either kind leads to no service of the host.
-It leads to a server: the socket that a task of a daemon binds ("What the Linker does", "A call into a served name").
-In `Show` of a realm that the caller made, it has no `to`, and it has the member `source`, which says what the name is: `daemon NAME` for a name that the daemon NAME of the realm serves, `REALM/.../NAME` for an inward name, and `nothing serves it now` for a name of the realm that no live daemon of the realm serves.
-An inward name gives its target whether or not a daemon serves it now.
+It leads to a server: the socket that a task binds ("What the Linker does", "A call into a served name").
+In `Show` of a realm that the caller made, it has no `to`, and it has the member `source`, which says what the name is: `daemon NAME` for a name that the daemon NAME of the realm serves, `task ID` for a name that the task ID of the realm serves, `REALM/.../NAME` for an inward name, and `nothing serves it now` for a name of the realm that no live daemon or task of the realm serves.
+An inward name gives its target whether or not a daemon or a task serves it now.
 A realm below that holds the name from above has no `to`, and its source is an absolute path, `/REALM/.../NAME`: the realms from the root down to the realm that serves or takes the name, and then the name that this realm serves or the target of its inward name.
 For a task, `/` is the task's own realm, so the path names nothing above it.
 A path with no leading `/` starts at the realm that `Show` describes.
-In `Show` with no `realm`, only an inward name has a `source`: its target, or `nothing serves it now` for one with the empty target that no live daemon of the realm serves.
+In `Show` with no `realm`, only an inward name has a `source`: its target, or `nothing serves it now` for one with the empty target that no live daemon or task of the realm serves.
 When the caller's base holds the name from above, the entry has no `source` and no `to`, and nothing above the base is named.
 An entry of `realms`, in `List` and in `Show`, has no `source`.
 `Show` reads the description of such a name from its server, as `GET /` does, and gives the `protocol` that the description states, when it is a reference.
 A server that does not answer, or whose description fails the check, gives no `protocol`.
-`Show` keeps the description of a server while the daemon's live task is the same task, and reads it again when the task changes.
+`Show` keeps the description of a server while the task that serves the name is the same task, and reads it again when the task changes.
 After a read that failed, `Show` reads again at most once each 30 seconds.
 While `Show` holds no description of a server, it answers at once with no `protocol` for that name when a read of it is under way, and it starts no second read.
 The first `Show` of a server waits for its read, for at most the time that `GET /` waits.
@@ -258,7 +258,7 @@ In each answer but `List`, it has the member `protocol` when the service states 
 An attribute is a grant that no task calls: a key with a value, both strings.
 The key is the dotted name of its owner, a `/` and one word.
 The Linker reads attributes, and no service does.
-The one attribute is `sealab.telemetry/facts`, with the one value `enabled`: a daemon of a realm that holds it states facts of the calls that it serves ("A call into a served name").
+The one attribute is `sealab.telemetry/facts`, with the one value `enabled`: a daemon or a task of a realm that holds it states facts of the calls that it serves ("A call into a served name").
 
 The member `attrs` of `sealab.realm/New` and of `sealab.realm/Bind` is an object from each key to its value.
 A key of another form, a key that the Linker does not know and a value that it does not know get `invalid_argument`.
@@ -552,37 +552,37 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
 - Each name of such a `Bind` has the form `NAME=REALM/.../NAME2`.
   The first `REALM` is the name of a realm directly below the caller's realm, and each next one is the name of a realm directly below the one before.
   The path has at most 15 realms, and it has no leading `/`, no `..` and no empty part.
-  `NAME2` is a name that a daemon of the last realm serves now, by the daemon's record, or an inward name of that realm that has a target.
+  `NAME2` is a name that a daemon or a task of the last realm serves now, by its record, or an inward name of that realm that has a target.
   So an inward name may lead to another one: a chain, which goes down at each step and cannot make a circle.
   A name that the realm below holds from above is no source.
   A realm of the path that is not there, or a last realm that holds no such `NAME2`, answers `not_found`, and the message says which.
   A source that is not of the form `REALM/.../NAME2`, or a `NAME` that is no service name for a realm to own, answers `invalid_argument`.
 - Such a `Bind` without `exact` only adds.
-  A `NAME` that the realm holds in any kind answers `already_exists`: a name that its maker bound, a name that its daemon serves, an inward name, and a kept name.
+  A `NAME` that the realm holds in any kind answers `already_exists`: a name that its maker bound, a name that its daemon or task serves, an inward name, and a kept name.
   For the root, a `NAME` that a service of the host's directory has, up or down, answers `already_exists` too.
   The names count toward the 68 of the realm, and a call that passes them answers `invalid_argument`.
   The root counts the services of the host's directory and the system's three with them, and a `Bind` of the root that cannot list the directory answers `unavailable`, and nothing changes.
 - With `exact`, such a `Bind` gives the realm the inward names of the call alone, and takes away no name of another kind.
   On the host it gives the root the words of the call alone too, so a call that gives only `bind` and `exact` takes each word away, and is refused while a realm holds one.
-  A name that the call gives as the realm holds it stays, whether or not a daemon serves its target now, and one that it gives with another target is bound to that target, which is checked as for a new name.
+  A name that the call gives as the realm holds it stays, whether or not a daemon or a task serves its target now, and one that it gives with another target is bound to that target, which is checked as for a new name.
   An inward name with the empty target stays.
   In a realm, a call that would take away a name that a realm directly below holds answers `invalid_argument`, and nothing changes.
   A name of the root goes also when a realm holds it: that realm keeps the name, which then leads to the service of the host of that name, or answers `unavailable` while the host has none.
-- Such a `Bind` checks each source and writes `own` of the realm's record under one lock, as a maker's `Bind` writes its record, so a removal of the realm below or of its daemon comes wholly before or wholly after it.
+- Such a `Bind` checks each source and writes `own` of the realm's record under one lock, as a maker's `Bind` writes its record, so a removal of the realm below or of its daemon, or the end of its task, comes wholly before or wholly after it.
   Each task of the realm holds the name at once, and a realm below holds it only when its maker lends it.
-  The name stays when a realm of its path or the daemon is removed: the path holds by its names.
-  The name answers `unavailable` until realms of those names are there again and a daemon of the last one serves `NAME2`.
+  The name stays when a realm of its path or the daemon is removed, or the task ends: the path holds by its names.
+  The name answers `unavailable` until realms of those names are there again and a daemon or a task of the last one serves `NAME2`.
   A restore keeps it.
 - A `Bind` that names a realm takes a name in the form `NAME=REALM/.../NAME2` too, with the path read in the realm that it names.
   It gives that realm the inward name that a task of the realm would give it with no `realm`, under the same checks, and in the same step as the rest of the call.
   The realm needs no `sealab.realm` for it.
   `New` takes no such name, because a new realm has no realm below it.
   A maker lends a plain name alone: a source with a `/` is a path of the realm that takes the name, and never of the realm above.
-- A `Bind` that names a realm never replaces a name that a daemon of the realm serves, with `exact` or without, and replaces an inward name only with `exact` and another `REALM/.../NAME2`.
+- A `Bind` that names a realm never replaces a name that a daemon or a task of the realm serves, with `exact` or without, and replaces an inward name only with `exact` and another `REALM/.../NAME2`.
   Any other name on its left that is one of them gets `already_exists`, and nothing changes.
   A call with `exact` may give an inward name as the realm holds it, whether or not its target is there now.
 - A `Bind` that names a realm, with `exact`, drops an inward name that it does not give only when its path leads to no name that its last realm serves now or holds inward, and no realm directly below holds the name.
-  An inward name with the empty target is dropped only when no daemon of the realm serves the name and no realm directly below holds it.
+  An inward name with the empty target is dropped only when no daemon or task of the realm serves the name and no realm directly below holds it.
   Otherwise the inward name stays, so an `exact` that changes only a limit keeps each inward name that a realm below holds.
 - A call that changes a limit sets it on the realm's slice, through the Runner's `Limit`, before the Linker writes the record. The Linker then checks the change again, from the record as it is then.
   When the Runner refuses, when the second check refuses or finds other limits, or when the record cannot be written, the Linker sets the limits of the record on the slice again, and answers the Runner's error, the refusal, `unavailable` when the second check finds other limits, or `internal`.
@@ -615,7 +615,7 @@ What the Linker itself writes names no id above the caller's realm, and no servi
 - The Linker's log. Its line "call" has `host_service`, and no realm can read the log.
 
 From the Linker, a server learns of a caller only the served name in the path, the caller's path in `Sealab-Realm`, and in `traceparent` the trace of the call, which is the same for every call of one task that brings no `traceparent`.
-So a call into a served name, and a read of its description, disclose to the server the id of each realm, daemon and task on the caller's path below the lowest realm that holds both the caller and the daemon ("A call into a served name").
+So a call into a served name, and a read of its description, disclose to the server the id of each realm, daemon and task on the caller's path below the lowest realm that holds both the caller and the server ("A call into a served name").
 They disclose no name of a realm, and nothing of that lowest realm or of a realm above it.
 
 Everything else of a service passes through the Linker unchanged: the prose and the schemas of its description, the end-to-end headers of its answers, and the bodies of its answers and of its errors.
@@ -656,6 +656,29 @@ Each task has a scope of its own on the Runner's tree, directly below the realm 
 - Every task in the caller's scope can be read: its own tasks, the tasks in the realms that it made, and every task below them.
   Two tasks directly in one realm see neither each other nor each other's tasks; when they hold `sealab.realm`, they share the realms below that realm and the tasks in those.
 - The tasks that a task ran with no realm named end with it: see "A task's end".
+
+### A task that serves
+
+A task that starts with `serve` serves names, as a task of a daemon does.
+
+- `Run` and `Spawn` take `serve`, a list of names, with the rules of `serve` of `NewDaemon` ("A daemon").
+- Only a call that names a realm takes `serve`, so the caller is the maker of that realm.
+  A call with `serve` and no `realm` gets `invalid_argument`, so no task puts a server under a name that the tasks beside it call.
+  A task that a daemon starts serves the daemon's names, and has none of its own.
+- A start is refused with `already_exists`, and starts nothing, when the realm holds a name of the list: a name that its maker bound, an inward name that leads to a realm below, a name that a daemon of the realm serves, or a name that another task of the realm serves.
+  `NewDaemon` is refused in the same way for a name that a task of the realm serves.
+  Two live tasks never serve one name, also when two starts come at once.
+- The names count toward the 68 names of the realm ("A realm's services").
+- Each name is a name of the task's realm from the moment that the start is accepted until the task has ended or a stop of it is accepted.
+  Every task of the realm can call it, and the realm lends it to a realm below.
+  A call of it reaches the task's socket ("The socket", "A call into a served name"), and answers `unavailable` before the task binds it.
+  A start that fails takes the name away.
+  A name that a realm directly below holds stays: the Linker writes the empty target for it into the realm's record, as after the task has ended.
+- When the task has ended, or when a stop of it is accepted, the name goes, but for a name that a realm directly below holds: the Linker writes the empty target for it into the realm's record, as for `RemoveDaemon`.
+  A later task or daemon that serves the name serves it again.
+  An ended task serves no name, though its record stays.
+- A task that serves and outlives a restart of the Linker keeps its names.
+  A task that is held keeps its names in its realm, as a held daemon does.
 
 ### A task's states
 
@@ -703,6 +726,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - `Show` gives `args`, `env` and `workdir` as the task's `Run` or `Spawn` gave them, without the realm's `env` and `workdir`.
   `List` and `Wait` do not give them.
   `Show` omits each one that the start did not give, and each one of a task that an earlier Linker recorded.
+- `Show` gives in `serve` the names that the task's `Run` or `Spawn` gave, also for a task that ended ("A task that serves").
 - After removal, `Show`, `Wait` and `Output` answer `not_found` for the task, and `List` omits it.
 - A task has two streams, and the Runner keeps each apart: no order between them is kept.
   `Output` takes the member `stream`, `stdout` or `stderr`, and `stdout` when it is absent.
@@ -805,6 +829,7 @@ A task ends once and nothing starts it again.
 A daemon starts a task, and when that task has ended, it starts the next.
 It is in a realm that the caller made, and it holds what that realm holds, by the same names: the realm's services, volumes, images, networks, devices, environment, working directory and limits.
 It has no names and no limits of its own.
+A daemon differs from a task in one thing: the Linker starts it again, and so it keeps its names between its tasks.
 A daemon is no service: a realm cannot call it.
 A daemon that serves names, a server, gives its realm those names, and each task of it binds a socket for each ("The socket").
 Such a name is a service name of the realm, which a call reaches by the socket of the daemon's task, and the daemon is still no service.
@@ -848,14 +873,14 @@ Such a name is a service name of the realm, which a call reaches by the socket o
   Each is a service name that does not start with `sealab` in any case.
   `serve` with `cron` is refused with `invalid_argument`, as is a name twice in `serve`, a name that is no service name, a name of more than 84 bytes, and a name that starts with `sealab`.
   84 is 107, the most bytes of a unix socket's path, less the 18 bytes of `/run/sealab/serve/` and the 5 of `.sock`.
-  A name that the maker bound in the daemon's realm, an inward name of the realm that leads to a realm below, and a name that another daemon of the realm serves are refused with `already_exists`.
+  A name that the maker bound in the daemon's realm, an inward name of the realm that leads to a realm below, and a name that another daemon or a task of the realm serves are refused with `already_exists`.
   The names that the maker bound, the inward names and the served names count together toward the 68 names of a realm ("A realm's services").
   An inward name with the empty target and the served name of the same spelling are one name, and count once.
   The daemon's record holds the names, `ShowDaemon` and `ListDaemons` give them in `serve`, and the realm holds them from the end of `NewDaemon`.
 - A restore counts the names of every daemon record of a realm, also those of a daemon that is held, so a daemon that is held keeps its names in its realm.
 - `RemoveDaemon` stops the daemon's task and removes the daemon with its ended tasks and what they printed, as `sealab.realm/Remove` removes a realm.
   For each name that the daemon served and that a realm directly below its realm holds, the Linker writes the empty target for the name into the realm's record before it removes the daemon's record.
-  The name stays, and a call of it answers `unavailable` until a daemon serves it again.
+  The name stays, and a call of it answers `unavailable` until a daemon or a task serves it again.
   Any other name that the daemon served goes with it.
   A removal of the realm removes the daemons in it and in the realms below it.
 - A realm holds at most 64 ended tasks of each daemon, apart from every other daemon and from the tasks that ran directly in the realm.
@@ -986,7 +1011,7 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
   The Linker passes on the protocol of a service when it is a reference, and refuses a description whose protocol is not one: it holds no service to a value.
   A protocol says what a service speaks, so that a client can find it.
   The protocol of a service of the host is the operator's word or the system's, and the protocol of a server is the word of its task.
-  The right to call a name comes from a name that the realm holds (a maker's binding, a name that a daemon of the realm serves, or an inward name), and no protocol grants it.
+  The right to call a name comes from a name that the realm holds (a maker's binding, a name that a daemon or a task of the realm serves, or an inward name), and no protocol grants it.
   The entry of a name that leads to a server has the member `server`, `true`: a task serves the name ("A realm's services").
   This holds by what a service name can reach, and no check holds it.
   The system's services state `sealab.olix0r.net/realm/v1` (`sealab.realm`), `sealab.olix0r.net/task/v1` (`sealab.task`) and `sealab.olix0r.net/volume/v1` (`sealab.volume`), and their service names stay fixed (see "A realm's services", rule 3).
@@ -1004,7 +1029,7 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
 On the host's socket alone, `GET /@REALM:NAME` gives the entry of a name that the realm with the id REALM holds, when the name leads to a server ("A realm's services").
 The entry is the one that `GET /` gives the name in that realm, and its fetch counts under the bounds of "A call into a served name", as a call of the host.
 Any other request with such a path gets `not_found`, so the host calls no endpoint that way.
-Of the names that a daemon serves, the host calls only those that the root binds.
+Of the names that a daemon or a task serves, the host calls only those that the root binds.
 When the description cannot be read or fails the check, it gets `unavailable` with the reason that the entry of `GET /` gives.
 One realm builds at most 4 answers that read descriptions at once, and `GET /<service>` is one of them.
   A fifth that finds no place within 5 seconds gets `unavailable`.
@@ -1194,31 +1219,31 @@ A path that a service would normalize, such as `/team.read/../team.write/Start`,
 
 A served name and an inward name lead to a server, and rule 7 forwards a call of either to a server and not to a service of the host.
 The Linker resolves the name at each call, by names alone, under its lock.
-For a served name of a realm, it takes the daemon of that realm whose record serves the name now, when the daemon is not stopped.
-For an inward name `REALM/.../NAME`, it takes each realm of the path by its name, one realm down at each step, and then the last realm's daemon that serves `NAME`.
-When `NAME` is an inward name of that realm, the Linker goes on from there in the same way, until a daemon serves the name.
-A step that finds no realm, no daemon and no inward name answers `unavailable`.
+For a served name of a realm, it takes the daemon or the task of that realm whose record serves the name now: a daemon that is not stopped, or a task that has not ended and of which no stop is accepted.
+For an inward name `REALM/.../NAME`, it takes each realm of the path by its name, one realm down at each step, and then the last realm's daemon or task that serves `NAME`.
+When `NAME` is an inward name of that realm, the Linker goes on from there in the same way, until a daemon or a task serves the name.
+A step that finds no realm, no server and no inward name answers `unavailable`.
 Each step is taken at the call, so a change below is followed by the next call.
 An inward name of the root is resolved the same way, for the host and for each realm that holds it.
-It then connects to the socket `NAME.sock` in the directory `serve` of the daemon's live task.
-That task is, of the tasks that the daemon runs itself and that the Runner may hold as running, the one that the Linker accepted last.
+It then connects to the socket `NAME.sock` in the directory `serve` of the task that serves the name, or of the daemon's live task.
+A daemon's live task is, of the tasks that the daemon runs itself and that the Runner may hold as running, the one that the Linker accepted last.
 The Linker opens each part of the path without following a link, and checks that the file is a socket of mode 0666 exactly.
-No daemon, a daemon that is stopped or has no live task, no file, a file that is not a socket of mode 0666, a link and a failed connect each give `unavailable` at once.
+No server, a daemon that is stopped or has no live task, no file, a file that is not a socket of mode 0666, a link and a failed connect each give `unavailable` at once.
 
 The call carries the served name in its path in place of the name that the realm holds.
-Its `Sealab-Realm` is the caller's path from the lowest realm that holds both the caller and the daemon: the ids below that realm, down to the calling task.
+Its `Sealab-Realm` is the caller's path from the lowest realm that holds both the caller and the server: the ids below that realm, down to the calling task.
 The value depends on where the two are, and not on the realms through which the name came, inward or down.
-For a daemon in a realm directly below the root and a caller below another such realm, it is the whole path, as a service of the host receives it.
-A task in the daemon's own realm and a task in a realm above it each start at the first id below that realm: `/TASK` for a task of the realm, `/DAEMON/TASK` for a task of a daemon, and `/TASK/TASK2` for a task that a task ran; the path does not say which of the two realms the task is in.
+For a server in a realm directly below the root and a caller below another such realm, it is the whole path, as a service of the host receives it.
+A task in the server's own realm and a task in a realm above it each start at the first id below that realm: `/TASK` for a task of the realm, `/DAEMON/TASK` for a task of a daemon, and `/TASK/TASK2` for a task that a task ran; the path does not say which of the two realms the task is in.
 The value `/` is that lowest realm itself, and no task: today it is the host, which reads a description or calls a name that the root binds.
-The Linker reads the `Sealab-Facts` of a server's answer when the realm of the daemon that serves the call holds the attribute `sealab.telemetry/facts` at the call, and else it reads none.
+The Linker reads the `Sealab-Facts` of a server's answer when the realm of the daemon or the task that serves the call holds the attribute `sealab.telemetry/facts` at the call, and else it reads none.
 That realm is the one at the end of a chain or a path of inward names.
 The caller's realm, a realm on the way and the realm that holds the name of the service do not count.
 A name of the root, a lent name, an inward name and a path lead to the same facts of the same server.
 When the realm lacks the attribute, the call passes as any other, and its span has no fact and no `sealab.facts_dropped`.
 A realm below a realm that holds the attribute holds it only when it is lent.
-Whoever can make a daemon in a realm that holds the attribute can state facts, such as a count of tokens that no one spent.
-The operator trusts a server by binding its name at the root, and with it whoever can make a daemon in the server's realm: such a caller can serve the name in its place.
+Whoever can make a daemon, or run a task that serves, in a realm that holds the attribute can state facts, such as a count of tokens that no one spent.
+The operator trusts a server by binding its name at the root, and with it whoever can make a daemon, or run a task that serves, in the server's realm: such a caller can serve the name in its place.
 The binding gives no facts: those are the grant of the attribute `sealab.telemetry/facts`.
 It trusts no `protocol` of a server's description.
 The span of the call has no `sealab.host_service`, but for a name that the root binds, where it is the root's name.
@@ -1264,7 +1289,7 @@ These rules bind every service, whatever its format.
   The trailer needs an answer with no `Content-Length`: an answer that has one loses its facts.
   A fact names no person and holds no content of the call or of the answer: the telemetry service keeps it, and gives it to the caller's realm and to a realm above it.
   The Linker checks the form of a fact, and not what it says.
-  The facts of a server count only when the realm of its daemon holds the attribute `sealab.telemetry/facts` ("A call into a served name").
+  The facts of a server count only when the realm of its daemon or task holds the attribute `sealab.telemetry/facts` ("A call into a served name").
 
 ## The convention of sealab's own services
 
@@ -1343,7 +1368,7 @@ A service may hold a call open until something changes or a time passes, and the
 
 These endpoints wait:
 
-- `sealab.task/Wait` takes a task and `timeout_seconds`, at most 60, and answers as `Show` does, without `args`, `env` and `workdir`: at once when the task has ended, and else when the time passes. A state of `starting` or `running` in the answer says that the time passed first.
+- `sealab.task/Wait` takes a task and `timeout_seconds`, at most 60, and answers as `Show` does, without `args`, `env`, `workdir` and `serve`: at once when the task has ended, and else when the time passes. A state of `starting` or `running` in the answer says that the time passed first.
 - The Runner's `Wait`, which the Linker alone calls, takes a cursor, which the client copies from the last answer, and answers with the events after it and the next cursor. A cursor is opaque to the client. The answer counts the events that the Runner dropped since the cursor, when its log was too short; a client that sees a number above zero reads the full state again.
 
 ## A stream

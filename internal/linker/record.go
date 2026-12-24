@@ -86,13 +86,13 @@ type record struct {
 	Attrs map[string]string `json:"attrs,omitempty"`
 	// Own are a realm's inward names: each a name of the realm, bound to
 	// REALM/.../NAME: the names of realms, each directly below the one before,
-	// and a name that a daemon of the last realm serves or an inward name of
+	// and a name that a daemon or a task of the last realm serves or an inward name of
 	// that realm. The realm holds the name apart from Services: a source of its maker
 	// from above never replaces it, and an exact Bind may give it another target.
 	// A record of an earlier Linker has none. The record of the root holds
 	// these names, its Images, Networks and Devices, and its ID alone.
 	Own map[string]string `json:"own,omitempty"`
-	// Serve are the names that a daemon serves, each a name of the realm that
+	// Serve are the names that a daemon or a task serves, each a name of the realm that
 	// the daemon is in. The realm holds them apart from Services. A record of
 	// an earlier Linker has none.
 	Serve []string `json:"serve,omitempty"`
@@ -505,7 +505,6 @@ func (l *Linker) restore() error {
 	}
 	decided := map[string]bool{}
 	held := false
-	var heldRealms []record
 	var (
 		below func(id string) []string
 		end   func(r record, reason string)
@@ -549,8 +548,15 @@ func (l *Linker) restore() error {
 		var walk func(id string)
 		walk = func(id string) {
 			decided[id] = true
+			// A realm that is held holds its names still, as a daemon that is
+			// held serves its names. A task that ends later in the restore
+			// reads them.
 			if k := recs[id]; k.IsRealm && !k.Closing {
-				heldRealms = append(heldRealms, k)
+				l.mu.Lock()
+				if p := l.realms[k.Parent]; p.isRealm() {
+					p.heldHolds = append(p.heldHolds, slices.Collect(maps.Values(k.Services))...)
+				}
+				l.mu.Unlock()
 			}
 			removeDir(filepath.Join(l.dir, id))
 			for _, k := range children[id] {
@@ -656,8 +662,14 @@ func (l *Linker) restore() error {
 		}
 		decided[r.ID] = true
 		l.afterRestore(r.ID)
-		for _, k := range children[r.ID] {
-			queue = append(queue, item{k, c})
+		// The realms below come before the tasks: a task that ended keeps
+		// the names that they hold.
+		for _, realms := range []bool{true, false} {
+			for _, k := range children[r.ID] {
+				if k.IsRealm == realms {
+					queue = append(queue, item{k, c})
+				}
+			}
 		}
 	}
 	// What is left has a parent with no record, or parents that lead to
@@ -673,19 +685,19 @@ func (l *Linker) restore() error {
 		}
 		hold(r, reason)
 	}
-	// A daemon that is held keeps its names in its realm: no child stands
-	// for it, and servedIn reads the names from here.
+	// A daemon or a task that is held keeps its names in its realm: no child
+	// stands for it, and servedIn reads the names from here.
 	l.mu.Lock()
 	for _, r := range recs {
-		if p := l.realms[r.Parent]; r.IsDaemon && !r.Closing && l.realms[r.ID] == nil && p.isRealm() {
+		if p := l.realms[r.Parent]; !r.IsRealm && !r.Closing && !r.Ended && l.realms[r.ID] == nil && p.isRealm() {
 			p.heldServe = append(p.heldServe, r.Serve...)
 		}
 	}
-	// A realm that is held holds its names still, as a daemon that is held
-	// serves its names.
-	for _, r := range heldRealms {
-		if p := l.realms[r.Parent]; p.isRealm() && l.realms[r.ID] == nil {
-			p.heldHolds = append(p.heldHolds, slices.Collect(maps.Values(r.Services))...)
+	// A realm was restored with the names of a task that ended while no Linker
+	// ran. Its names go now, when everything that serves in the realm is here.
+	for _, c := range l.realms {
+		if c.isTask() && c.ended && len(c.rec.Serve) > 0 {
+			l.refreshHeldLocked(c.parent)
 		}
 	}
 	l.mu.Unlock()
@@ -800,7 +812,8 @@ func (l *Linker) afterRestore(id string) {
 // nil and the reason that the realm is not restored, or an error of I/O, which
 // fails the start.
 //
-// served are the names that the daemons of the realm serve, from their records.
+// served are the names that the daemons and tasks of the realm serve, from
+// their records.
 //
 // With again, the Runner does not list the realm, as after a reboot of the
 // host, and restoreRealm makes it again in the Runner, after the checks of its
@@ -1034,6 +1047,8 @@ func (l *Linker) restoreTask(r record, parent *child, run runner.Task) (*child, 
 				end = &run
 			}
 			lives = append(lives, lifeOf(c, c.rec, c.rec.EndedAt, end))
+			// A keep that fails is logged, and the task has ended anyway.
+			l.keepServedLocked(c)
 			// Under the lock, for the reason that endTask gives. A
 			// failed write is only logged: the next restore reads the
 			// end from the Runner or from the parent again.

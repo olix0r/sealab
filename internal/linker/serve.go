@@ -20,8 +20,8 @@ const (
 	maxServeCallsFrom = 64
 )
 
-// serveKey names a served name: the id of the realm whose daemon serves it,
-// and the name.
+// serveKey names a served name: the id of the realm whose daemon or task
+// serves it, and the name.
 type serveKey struct{ realm, name string }
 
 // serveOpen counts the open calls into one served name.
@@ -72,9 +72,9 @@ func (l *Linker) takeServeCall(key serveKey, caller string) (release func(), ok 
 	}, true
 }
 
-// serverCall is the handler of a call into a served name: the live task of the
-// daemon that serves the name now, and the name as the server knows it. The
-// Linker's token goes no further than this handler.
+// serverCall is the handler of a call into a served name: the task that serves
+// the name now, or the live task of the daemon that does, and the name as the
+// server knows it. The Linker's token goes no further than this handler.
 type serverCall struct {
 	l *Linker
 	// token is what the realm holds, which is in the path of the request that
@@ -84,13 +84,13 @@ type serverCall struct {
 	// counts.
 	caller string
 	key    serveKey
-	// task is the task whose socket the call dials, or "" when the daemon has
+	// task is the task whose socket the call dials, or "" when a daemon has
 	// no live task: the dial then fails.
 	task string
-	// realm is the path of the daemon's realm, from which the server learns
+	// realm is the path of the server's realm, from which the server learns
 	// the path of its caller.
 	realm sealabservice.RealmPath
-	// facts says that the daemon's realm held FactsAttr when the call was
+	// facts says that the server's realm held FactsAttr when the call was
 	// resolved. It is the one realm that decides: not the caller's, not a
 	// realm on the way, and not the one that holds the name of the server.
 	facts bool
@@ -98,8 +98,8 @@ type serverCall struct {
 
 // serverCall resolves token now, by names alone, and returns the handler of
 // the call, or nil when nothing serves the name: the realm is gone, the name
-// is no served name and no inward name, the realm below or its live daemon
-// that serves the name is absent, or the target of an inward name is empty.
+// is no served name and no inward name, the realm below or the daemon or task
+// of it that serves the name is absent, or the target of an inward name is empty.
 // See daemonLocked.
 func (l *Linker) serverCall(token string, from *child) http.Handler {
 	id, name, ok := strings.Cut(strings.TrimPrefix(token, "@"), ":")
@@ -166,12 +166,22 @@ func (l *Linker) walkLocked(x *child, realms []string) (*child, int) {
 	return x, len(realms)
 }
 
-// servingLocked returns the live daemon of the realm x that serves name, the
-// one of least id when two do, or nil. The caller holds l.mu.
+// serves returns the names that c serves now: those of a daemon that is not
+// stopped or of a task that has not ended, and none for one that is being
+// removed. The caller holds l.mu.
+func (c *child) serves() []string {
+	if c.isRealm() || c.closing || c.ended || c.rec.Stopped {
+		return nil
+	}
+	return c.rec.Serve
+}
+
+// servingLocked returns the daemon or the task of the realm x that serves name
+// now, the one of least id when two do, or nil. The caller holds l.mu.
 func (l *Linker) servingLocked(x *child, name string) *child {
 	var daemon *child
 	for _, d := range l.allLocked() {
-		if d.isDaemon() && d.parent == x && !d.closing && !d.rec.Stopped && slices.Contains(d.rec.Serve, name) && (daemon == nil || d.id < daemon.id) {
+		if d.parent == x && slices.Contains(d.serves(), name) && (daemon == nil || d.id < daemon.id) {
 			daemon = d
 		}
 	}
@@ -217,13 +227,16 @@ func (s *serverCall) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}).ServeHTTP(w, r)
 }
 
-// servingTaskLocked returns the id of the live task of the daemon d, or "" when
-// d has none. Of the tasks that the daemon runs itself, and not of the tasks
-// that those tasks run, it is the task that the Linker accepted last, with the
-// greater id on a tie: while an old task stops and a new one starts, the answer
-// does not move back and forth, and each move would be one more fetch of the
-// description. The caller holds l.mu.
+// servingTaskLocked returns d's id when d is a task, and else the id of the
+// live task of the daemon d, or "" when d has none. Of the tasks that the
+// daemon runs itself, and not of the tasks that those tasks run, it is the task
+// that the Linker accepted last, with the greater id on a tie: while an old task
+// stops and a new one starts, the answer does not move back and forth, and each
+// move would be one more fetch of the description. The caller holds l.mu.
 func (l *Linker) servingTaskLocked(d *child) string {
+	if d.isTask() {
+		return d.id
+	}
 	live := slices.DeleteFunc(l.liveTasksLocked(d), func(c *child) bool { return c.parent != d })
 	if len(live) == 0 {
 		return ""
@@ -234,8 +247,8 @@ func (l *Linker) servingTaskLocked(d *child) string {
 }
 
 // servingTask returns the name that the token leads to at the end of its chain,
-// and the task that a call of it dials now, or "" when no daemon serves it or
-// the daemon has no live task.
+// and the task that a call of it dials now, or "" when nothing serves it or
+// its daemon has no live task.
 func (l *Linker) servingTask(token string) (task string, key serveKey) {
 	call, ok := l.serverCall(token, nil).(*serverCall)
 	if !ok {

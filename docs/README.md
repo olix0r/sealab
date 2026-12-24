@@ -32,7 +32,7 @@ These words have a meaning of their own in the documents.
 | task | A program that runs in a realm, in a container. | [tasks.md](reference/tasks.md) |
 | daemon | A standing order to run a task, which the Linker starts again. | [tasks.md](reference/tasks.md) |
 | service | An API that a realm calls by a name that it holds. | [services.md](reference/services.md) |
-| server | A daemon that serves names. | [realm-contract.md](realm-contract.md) |
+| server | A daemon or a task that serves names. | [realm-contract.md](realm-contract.md) |
 | name | What a realm calls a service that it holds. | [realms.md](reference/realms.md) |
 | bind | To give a realm a name, or a word, for a source. | [realms.md](reference/realms.md) |
 | word | What a realm calls an image, a network or a device. | [realms.md](reference/realms.md) |

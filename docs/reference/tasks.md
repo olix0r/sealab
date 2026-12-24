@@ -126,7 +126,7 @@ bin/sealab task remove "$id"
 `task wait` waits until the task has ended, and without `--output` prints one line on standard output: `task ID STATE, exit N`, or `task ID STATE` for a task with no exit status.
 `task show` calls `sealab.task/Show` and gives the label and the reason for the end.
 `task wait` calls `sealab.task/Wait`, which the Linker holds for at most 60 seconds at a time, and calls again until the end; `--for` bounds the wait: the command asks again only until the time has passed, and takes an end that the last call returns.
-`--json` prints the last answer of `Wait`, the task in the form of `sealab.task/Show` without `args`, `env` and `workdir`.
+`--json` prints the last answer of `Wait`, the task in the form of `sealab.task/Show` without `args`, `env`, `workdir` and `serve`.
 `task output` prints what the task printed, its standard output to standard output exactly as the task printed it, and the end of its standard error to standard error, as lines from the journal.
 For a text result, `x=$(sealab task output TASK 2>/dev/null)` captures the retained standard output with trailing newlines removed.
 The Runner keeps 1 MiB of standard output by default, the first bytes, and gives the last lines of standard error that fit in 1 MiB.
@@ -146,7 +146,7 @@ When the call is cut, it asks again by itself; when it gets no answer or gets `u
 Any other error that the Linker or the Runner answers ends it.
 An interrupt ends the follow and not the task.
 Its exit status is the command's, and `task wait` gives the task's.
-`task show` gives the task's image, the command, the working directory and the variables that its start gave, its state, its exit status, why it ended, and how many bytes of standard output the Runner keeps and how many it dropped.
+`task show` gives the task's image, the command, the working directory, the variables and the served names that its start gave, its state, its exit status, why it ended, and how many bytes of standard output the Runner keeps and how many it dropped.
 It prints the line `realm` for a task in another realm than the caller's.
 For a running task it prints the line `usage`, with the resident memory of the task now and the processor time that it has used, when the host gives them; `--json` gives both as `memory_bytes` and `cpu_usec` (`docs/realm-contract.md`), and `task list` prints neither.
 `task show` asks for them with `usage`, and the Runner then asks systemd for the cgroup and the processor time of each running task, with every call sent before it waits for a reply, and reads the memory from `memory.stat` of that cgroup.
@@ -202,6 +202,25 @@ The outer task writes the inner task's hello on standard output and the line of 
 
 The Runner's own events are the Linker's alone: `sealab.runner.Read/Wait` holds a call until a task in the caller's scope changes, and the Linker holds it in the root's scope to learn each end.
 No realm holds the Runner's services, and `GET /` of no socket lists them.
+
+## A task that serves a name
+
+`--serve NAME` of `task run` makes a task a server while it runs, and may be given more than once.
+
+```
+bin/sealab task run --detach --realm team --serve inbox base -- python3 -m app.inbox
+```
+
+- Only the maker of the realm uses it, with `--realm`.
+  A task that a task runs with no realm named serves no name, so no task takes a name that the tasks beside it call.
+- Each `NAME` is a name of the realm from the start until the task has ended or a stop of it is accepted, and the realm can lend it to the realms below it.
+- The task binds `/run/sealab/serve/NAME.sock`, as a task of a daemon does (see "A daemon").
+  A call before it binds answers `unavailable`.
+- The start is refused with `already_exists` when the realm holds `NAME` already, as for `daemon new`.
+- When the task has ended, or when a stop of it is accepted, the name goes, but for a name that a realm directly below holds: that name stays, as one that nothing serves.
+- `realm show` gives the source of the name as `task ID`, and `task show` gives the names in the line `serve`.
+  `task list` has no column for them: the table is wide already, and `realm show` says which task serves each name.
+- A daemon differs from such a task in one thing: the Linker starts it again, and so it keeps its names between its tasks.
 
 ## A daemon
 
@@ -262,7 +281,7 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   Each `NAME` becomes a name of the daemon's realm, which the realm can lend to the realms below it.
   Each task of the daemon binds a unix socket at `/run/sealab/serve/NAME.sock`, with mode 0666, for each name.
   A `NAME` is a service name that does not start with `sealab`, and appears once.
-  `daemon new` refuses, with `already_exists`, a name that the maker of the realm bound, an inward name of the realm that leads to a realm below, and a name that another daemon of the realm serves.
+  `daemon new` refuses, with `already_exists`, a name that the maker of the realm bound, an inward name of the realm that leads to a realm below, and a name that another daemon or a task of the realm serves.
   `--serve` with `--cron` is refused, by the command line and by the Linker.
   The names count toward the 68 names of the realm, with the names that its maker bound.
   The directory `/run/sealab/serve` is the task's own: the Linker makes it empty before the start, and it goes when the task ends.
@@ -270,7 +289,7 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   `daemon show` gives the names in `serve`, `daemon list` gives them in the column `SERVE`, and `sealab top` gives them in the key `i`.
   A terminal can cut the column (see `command-line.md`, "What a command prints").
   `daemon remove` keeps a name that a realm directly below the daemon's realm holds, as a name that nothing serves, and a call of it answers `unavailable`; any other name goes with the daemon.
-  A `daemon new` of the same name then serves it again.
+  A `daemon new` of the same name then serves it again, and so does a `task run --serve`.
 - The state of a daemon is `running`, `waiting` with the time of its next start, or `stopped`.
   A daemon with `--cron` gives its expression in `cron` of the JSON, and `daemon show`, `daemon list` and `sealab top` show it.
   While the daemon waits, `next_at` is its next matching time, or the time of the next try after a start that failed, or the present time when a time was missed or a start is due now.

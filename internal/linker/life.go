@@ -40,6 +40,13 @@ func (l *Linker) launch(ctx context.Context, c *child, h http.Handler, begin fun
 		if counted {
 			l.mu.Lock()
 			delete(l.launching, c)
+			// The names of a task whose start failed go, but for a name that a
+			// realm directly below holds.
+			if c.isTask() && len(c.rec.Serve) > 0 {
+				// A keep that fails is logged: the start failed anyway.
+				l.keepServedLocked(c)
+				l.refreshHeldLocked(c.parent)
+			}
 			// The daemon above c waits while c counts as a start, with no
 			// timer. A removal of c that landed before this has woken it too
 			// early.
@@ -161,6 +168,11 @@ func (l *Linker) beginStart(c *child) error {
 		return service.Errorf(service.Unavailable, "the Linker's cap of %s is reached; remove a realm or stop a task", plural(l.maxRealms, "live realm or task", "live realms and tasks"))
 	}
 	l.launching[c] = true
+	// A task's names are names of its realm from here. A daemon's are once
+	// the Runner made it: see newDaemon.
+	if c.isTask() && len(c.rec.Serve) > 0 {
+		l.refreshHeldLocked(c.parent)
+	}
 	return nil
 }
 
@@ -421,6 +433,13 @@ func (l *Linker) endTaskAs(c *child, reason string, run *runner.Task, stop bool,
 	now := l.clock.Now()
 	ended := c.rec
 	ended.Ended, ended.EndedAt = true, now
+	// The names that a realm below holds are kept before the end is recorded:
+	// a restart between the two finds them in the realm.
+	undo, err := l.keepServedLocked(c)
+	if err != nil && stop {
+		l.mu.Unlock()
+		return nil, err
+	}
 	// The record is written under the lock: a removal of c sets closing
 	// under the same lock, then writes its intent, and drops the record
 	// after its stop. Outside the lock, this write could land after either,
@@ -428,12 +447,18 @@ func (l *Linker) endTaskAs(c *child, reason string, run *runner.Task, stop bool,
 	// is gone.
 	if err := l.writeRecord(ended); err != nil {
 		if stop {
+			if undo != nil {
+				undo()
+			}
 			l.mu.Unlock()
 			return nil, errNotRecorded
 		}
 		l.log.Error("the end of a task cannot be written", slog.String("realm", c.id), slog.Any("error", err))
 	}
 	c.rec.Ended, c.rec.EndedAt, c.ended, c.endedAt = true, now, true, now
+	if len(c.rec.Serve) > 0 {
+		l.refreshHeldLocked(c.parent)
+	}
 	if c.parent.isDaemon() {
 		l.noteRunEndLocked(c.parent, c, end, now, false)
 	}
@@ -735,9 +760,10 @@ func (l *Linker) beginCloseAs(c *child, reason string, ended *runner.Task, mustR
 // the write of c's intent fails, or nil. The step is nil for none.
 //
 // A daemon that serves names keeps them in its realm in the same step, whether
-// or not mustRecord: a name that a realm below holds stays as a name that
-// nothing serves. The held set of its realm is refreshed under the same lock,
-// so that no Bind of a realm below sees the name after the daemon is closing.
+// or not mustRecord, and so does a task that has not ended: a name that a realm
+// below holds stays as a name that nothing serves. The held set of its realm is
+// refreshed under the same lock, so that no Bind of a realm below sees the name
+// after the daemon or the task is closing.
 func (l *Linker) beginCloseWith(c *child, reason string, ended *runner.Task, mustRecord bool, end *runner.Task, step func() (func(), error)) (*closeJob, error) {
 	l.mu.Lock()
 	if c.closing {
@@ -747,14 +773,15 @@ func (l *Linker) beginCloseWith(c *child, reason string, ended *runner.Task, mus
 		c.close()
 		return nil, nil
 	}
-	if step == nil && c.isDaemon() && len(c.rec.Serve) > 0 && !mustRecord && l.realms[c.parent.id] == c.parent && !c.parent.closing {
+	serves := !c.isRealm() && len(c.rec.Serve) > 0
+	if step == nil && serves && (c.isTask() && !c.ended || c.isDaemon() && !mustRecord) {
 		step = func() (func(), error) {
 			undo, err := l.keepServedLocked(c)
-			if err != nil {
+			if err != nil && !mustRecord {
 				// The removal goes on: the name is only not kept.
 				return nil, nil
 			}
-			return undo, nil
+			return undo, err
 		}
 	}
 	var undo func()
@@ -836,7 +863,7 @@ func (l *Linker) beginCloseWith(c *child, reason string, ended *runner.Task, mus
 		job.below = append(job.below, d.id)
 	}
 	l.closing += job.counted
-	if c.isDaemon() && len(c.rec.Serve) > 0 {
+	if serves {
 		l.refreshHeldLocked(c.parent)
 	}
 	l.mu.Unlock()

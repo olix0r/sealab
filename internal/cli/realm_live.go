@@ -10,7 +10,7 @@ import (
 
 // liveInside reads the inside of the caller's realm in the form of a text, what
 // Show gives of the daemons of each realm, and the inward names of the caller's
-// realm with the empty target that no live daemon serves, which are no part of
+// realm with the empty target that no live daemon and no live task serves, which are no part of
 // the text. It calls List and Show of sealab.realm alone. A word of an image, a
 // network or a device that Show gives no source word for has the source "",
 // and so has the image of a daemon with no word.
@@ -47,8 +47,8 @@ func (c *client) liveInside() (*realmText, map[string]map[string]daemonOut, []st
 
 // inwardNames returns the inward names in the answer of Show about the caller's
 // own realm, each with its path, and those with the empty target that no live
-// daemon serves. Of the names of that realm, the inward names alone have a
-// source.
+// daemon and no live task serves. Of the names of that realm, the inward names
+// alone have a source.
 func inwardNames(own *realmOut) (map[string]string, []string) {
 	bind := map[string]string{}
 	var unserved []string

@@ -43,7 +43,7 @@ var errNamesForm = errors.New("bind is a list of names or an object of names")
 // of its own, in a body of 1 MiB, and every answer that lists them would grow
 // with them. A Bind counts the names that the realm holds with the new ones.
 // The names that the maker bound, the inward names and the names that the
-// realm's daemons serve count together.
+// realm's daemons and tasks serve count together.
 const maxNames = host.MaxEntries + 4
 
 // checkCount refuses more than maxNames names, b and others together: others
@@ -205,7 +205,7 @@ func (b boundNames) checkVolumeService() error {
 }
 
 // token is what a held name leads to when the realm id holds the name as an
-// inward name or as a name that its daemons serve. It is the Linker's own
+// inward name or as a name that its daemons or tasks serve. It is the Linker's own
 // word and no name of the host: the host has no service of this name, and the
 // token never leaves the Linker. realmTable.lookup resolves it at each call to
 // a server, or to nothing, which answers unavailable.
@@ -230,12 +230,13 @@ func hostName(target string) string {
 	return target
 }
 
-// serveNames returns the names that the daemons among the records serve,
-// sorted. A daemon that is being removed serves none.
+// serveNames returns the names that the daemons and tasks among the records
+// serve, sorted. One that is being removed serves none, and neither does a task
+// that ended.
 func serveNames(records []record) []string {
 	var out []string
 	for _, r := range records {
-		if r.IsDaemon && !r.Closing {
+		if !r.IsRealm && !r.Closing && !r.Ended {
 			out = append(out, r.Serve...)
 		}
 	}
@@ -246,7 +247,8 @@ func serveNames(records []record) []string {
 // realmHeldNames returns the names that the realm id holds, each with its
 // bind: the names that its maker bound, which source must hold, where source
 // is nil when it is the root and for the root itself; and each inward name of
-// rec and each name in served, which is what the realm's daemons serve.
+// rec and each name in served, which is what the realm's daemons and tasks
+// serve.
 // Every held set of a realm is built here, so that no change of the realm
 // loses an inward or a served name.
 func realmHeldNames(id string, rec record, served []string, source *held) (map[string]paths.Bind, error) {
@@ -284,8 +286,8 @@ func realmHeldNames(id string, rec record, served []string, source *held) (map[s
 
 // ownedCount returns the number of names that a realm holds apart from the
 // names that its maker bound: its inward names and the names that its daemons
-// serve. An inward name with the empty target and the served name that it
-// stands for are one name.
+// and tasks serve. An inward name with the empty target and the served name that
+// it stands for are one name.
 func ownedCount(own map[string]string, served []string) int {
 	n := len(own)
 	for _, name := range served {
@@ -304,7 +306,7 @@ const maxPathRealms = runner.MaxDepth - 1
 // splitTarget returns the realms and the name of the target of an inward name:
 // REALM/.../NAME, with one to maxPathRealms realm names, each the name of a
 // realm directly below the one before, and then a service name. The empty
-// target says that no daemon serves the name now, and has no parts; it is a
+// target says that no daemon and no task serves the name now, and has no parts; it is a
 // form of its own, so ok is true for it.
 func splitTarget(target string) (realms []string, name string, ok bool) {
 	if target == "" {
