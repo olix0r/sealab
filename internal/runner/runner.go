@@ -50,12 +50,6 @@ const (
 	// output, which holds what the task's own processes printed.
 	stopIdentifier = "sealab-stop"
 
-	// catPath and journalctlPath are the absolute paths of cat and of
-	// journalctl on the host. The task's logger runs the first, and the
-	// Runner reads the journal with the second, each as a unit of systemd.
-	catPath        = "/usr/bin/cat"
-	journalctlPath = "/usr/bin/journalctl"
-
 	// MaxDepth is the greatest depth of a realm. The root is at depth 0.
 	// At depth 16 the cgroup path of a container stays far from systemd's
 	// limit of 4096 bytes, where systemd fails without an error; see
@@ -238,13 +232,13 @@ type Manager interface {
 	// end of ctx during the wait, leaves the stops that systemd took to go
 	// on.
 	StopServices(ctx context.Context, stem string) error
-	// StartLogger starts a transient service in slice that copies input,
-	// the read end of a pipe, to the journal, one entry for each line, with
-	// identifier as the entries' identifier. The manager takes a copy of
+	// StartLogger starts a transient service in slice that runs cat, the
+	// path of cat on the host, to copy input, the read end of a pipe, to the
+	// journal, one entry for each line, with identifier as the entries' identifier. The manager takes a copy of
 	// input, so the caller may close it after StartLogger returns. The unit
 	// ends by itself when every end of writing of the pipe is closed. It
 	// returns ErrExists when the name is in use.
-	StartLogger(ctx context.Context, unit, slice, identifier string, input *os.File) error
+	StartLogger(ctx context.Context, unit, slice, identifier, cat string, input *os.File) error
 	// Ask runs argv in the transient service unit, and returns what argv
 	// wrote on its standard output once it has ended. Its standard error
 	// goes to the journal.
@@ -302,6 +296,10 @@ type Runner struct {
 	// journal and not into the task's output. When it is empty, the stop
 	// commands print into the task's output.
 	SystemdCat string
+	// Cat and Journalctl are the absolute paths of cat and of journalctl on
+	// the host. A task's logger runs the first, and the Runner reads the
+	// journal with the second, each as a unit of systemd.
+	Cat, Journalctl string
 
 	// names are the names of the Runner's slices, units and containers.
 	// The zero value is the installed Runner's. The tests give each Runner
@@ -1177,7 +1175,7 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 	// stop is needed for it.
 	logR, logW, err := os.Pipe()
 	if err == nil {
-		err = r.Manager.StartLogger(ctx, r.names.logger(in.ID), r.names.top(), in.ID, logR)
+		err = r.Manager.StartLogger(ctx, r.names.logger(in.ID), r.names.top(), in.ID, r.Cat, logR)
 		logR.Close()
 	}
 	if err == nil {

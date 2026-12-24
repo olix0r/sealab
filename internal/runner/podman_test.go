@@ -57,7 +57,7 @@ func testPodman(t *testing.T) *podmanEnv {
 	n := hostNames(t, m)
 	// The output is on a tmpfs here, where it counts against a task's
 	// memory. No test here gives a task a memory limit and much output.
-	r := &Runner{Manager: m, Podman: podman, Realms: t.TempDir(), Watcher: m, Output: t.TempDir(), names: n}
+	r := &Runner{Manager: m, Podman: podman, Realms: t.TempDir(), Watcher: m, Output: t.TempDir(), Cat: "/usr/bin/cat", Journalctl: "/usr/bin/journalctl", names: n}
 	if cat, err := exec.LookPath("systemd-cat"); err == nil {
 		r.SystemdCat = cat
 	}

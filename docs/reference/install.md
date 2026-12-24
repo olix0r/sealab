@@ -4,6 +4,7 @@
 
 - Linux with systemd, a user manager of systemd for your user, and rootless podman with Quadlet.
 - `/usr/bin/podman`, `/usr/bin/journalctl`, `/usr/bin/systemd-cat`, `/usr/bin/cat` and `/bin/sh`, at those paths.
+  Each of the first four is the default of a flag of `sealab runner` (`--podman`, `--journalctl`, `--systemd-cat`, `--cat`), and `/bin/sh` is fixed.
 - Go 1.27, the version that `go.mod` names, or a later one, and `git` for the repository.
 - The network at each build: Go fetches the modules of `go.mod`, and podman fetches a Debian image and Debian's packages.
 - A file system for `$XDG_STATE_HOME`, by default `~/.local/state`, on a disk that can free a range of a file (`FALLOC_FL_PUNCH_HOLE`).

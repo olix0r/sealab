@@ -302,11 +302,11 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 // of input, so the caller may close it after StartLogger returns. The unit
 // ends by itself when every end of writing of the pipe is closed, and
 // CollectMode then unloads it, also after a failure.
-func (s *Systemd) StartLogger(ctx context.Context, unit, slice, identifier string, input *os.File) error {
+func (s *Systemd) StartLogger(ctx context.Context, unit, slice, identifier, cat string, input *os.File) error {
 	props := []property{
 		{"Description", dbus.MakeVariant("sealab logs a task")},
 		{"Slice", dbus.MakeVariant(slice)},
-		{"ExecStartEx", dbus.MakeVariant(newExecCommand([]string{catPath}, false))},
+		{"ExecStartEx", dbus.MakeVariant(newExecCommand([]string{cat}, false))},
 		{"Type", dbus.MakeVariant("exec")},
 		{"CollectMode", dbus.MakeVariant("inactive-or-failed")},
 		{"StandardInputFileDescriptor", dbus.MakeVariant(dbus.UnixFD(input.Fd()))},

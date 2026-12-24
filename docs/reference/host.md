@@ -22,7 +22,8 @@ podman's log driver `passthrough` hands it to the container, so the stream reach
 ## The log and the journal
 
 The task's standard error is a pipe, and the Runner starts the task's logger before the task: a second transient unit, `sealab-log-ID.service`, in the top slice.
-The Runner runs `/usr/bin/journalctl` and the logger runs `/usr/bin/cat`, each at a fixed path; only `--podman` and `--systemd-cat` change a path of the Runner.
+The Runner runs `journalctl` and the logger runs `cat`, by default `/usr/bin/journalctl` and `/usr/bin/cat`.
+`sealab runner --journalctl PATH` and `--cat PATH` name other paths, as `--podman` and `--systemd-cat` do for their programs.
 The logger runs `cat` with the pipe as its standard input and the journal as its standard output, with the task's id as its identifier and the priority `info`, and it takes no priority from a line.
 It ends by itself when the pipe has no writer left, also when the task's unit failed to start.
 An operator reads the log with `journalctl --user -t ID`, with the task's id.

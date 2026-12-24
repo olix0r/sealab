@@ -82,6 +82,8 @@ func serveHelper(v string) error {
 		Log:        slog.New(slog.NewTextHandler(os.Stderr, nil)),
 		Output:     c.Output,
 		SystemdCat: c.SystemdCat,
+		Cat:        "/usr/bin/cat",
+		Journalctl: "/usr/bin/journalctl",
 		names:      names{base: c.Base},
 	}
 	ctx, cancel := context.WithCancel(context.Background())

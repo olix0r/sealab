@@ -108,7 +108,7 @@ func logRunner(t *testing.T, limit int64, j *fakeJournal) (*Runner, *endable, st
 	m := &endable{fakeManager: newFake()}
 	m.readAnswer = j.read
 	out := t.TempDir()
-	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: limit}
+	r := &Runner{Manager: m, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: out, OutputLimit: limit, Journalctl: "/usr/bin/journalctl"}
 	m.add("/a", "sealab task", "active")
 	printed(t, out, "a", nil)
 	return r, m, servicetest.Listen(t, service.Handler(r.Services()...))
@@ -411,4 +411,33 @@ func TestTheFollowersOfBothStreamsOfATaskShareOneCheckOfItsEnd(t *testing.T) {
 		}
 		return false
 	})
+}
+
+// The task's logger runs the cat that the Runner is given.
+func TestTheLoggerRunsTheCatOfTheRunner(t *testing.T) {
+	f := newFake()
+	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Cat: "/nix/bin/cat"}
+	if err := os.Mkdir(filepath.Join(r.Realms, "ab12"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h := service.Handler(r.Services()...)
+	call(t, h, "/sealab.runner.Write/Start", `{"id":"ab12","image":"localhost/i"}`, &struct{}{})
+	if got := f.loggers["sealab-log-ab12.service"].cat; got != "/nix/bin/cat" {
+		t.Fatalf("the logger runs %q, want /nix/bin/cat", got)
+	}
+}
+
+// The Runner reads the journal with the journalctl that it is given.
+func TestTheJournalIsReadWithTheJournalctlOfTheRunner(t *testing.T) {
+	j := newFakeJournal()
+	r, _, sock := logRunner(t, 0, j)
+	r.Journalctl = "/nix/bin/journalctl"
+	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","stream":"stderr"}`))
+	defer resp.Body.Close()
+	if _, err := io.ReadAll(resp.Body); err != nil {
+		t.Fatal(err)
+	}
+	if got := j.argvOf(0)[0]; got != "/nix/bin/journalctl" {
+		t.Fatalf("the Runner read the journal with %q, want /nix/bin/journalctl", got)
+	}
 }

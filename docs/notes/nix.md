@@ -77,8 +77,8 @@ The channel changes no rule of sealab, and each later part rests on it.
 - Ubuntu 26.04 packages Nix 2.34.3. The group `nix-users` guards the daemon's socket, and the daemon does not trust a member of it.
 - A build of the daemon has the loopback interface alone, a build user, and a root of seven entries.
 - nixpkgs holds Go 1.27.4, and `go.mod` wants 1.27.
-- sealab names programs of the host at fixed paths (`docs/reference/install.md`, "What the host needs"), and the units call `/usr/bin/mkdir`. Of them, NixOS holds only `/bin/sh` at its path.
-  The paths of podman and of `systemd-cat` are flags of the Runner, and those of `cat` and of `journalctl` are constants.
+- sealab names programs of the host at paths below `/usr/bin` and `/bin` (`docs/reference/install.md`, "What the host needs"), and the units call `/usr/bin/mkdir`. Of them, NixOS holds only `/bin/sh` at its path.
+  The paths of podman, `systemd-cat`, `cat` and `journalctl` are flags of the Runner.
 - With those paths, NixOS runs the prototype with no other change. A machine of NixOS with podman 6.2 and systemd 262, with a user that lingers and six links in `/usr/bin` (`podman`, `journalctl`, `systemd-cat`, `cat`, `mkdir`, `systemctl`), takes the same module by home-manager's own activation. Quadlet makes the two units, the README's first realm runs, and after a reboot of the machine the units are back and a new task runs.
   The module of home-manager for NixOS, which activates at boot as a unit of the system, is not tried, and nor is a task with a model, because the machine has no network.
 - A unit of Quadlet waits for the network of the system, by podman's own unit. On a machine with no network, each start of the two units waits about 85 seconds and then goes on.

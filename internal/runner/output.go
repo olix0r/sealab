@@ -834,7 +834,7 @@ func (r *Runner) logUnit() string {
 // journald sets, exactly: "-u" would match a field that any process of the user
 // can set.
 func (r *Runner) journalArgv(id string, options ...string) []string {
-	argv := append([]string{journalctlPath, "--user", "--output=json", "--all", "--quiet"}, options...)
+	argv := append([]string{r.Journalctl, "--user", "--output=json", "--all", "--quiet"}, options...)
 	return append(argv, "_SYSTEMD_USER_UNIT="+r.names.logger(id))
 }
 

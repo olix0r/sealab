@@ -142,7 +142,7 @@ func (m *tinyManager) Ask(context.Context, string, []string) ([]byte, error) {
 	return []byte("[]"), nil
 }
 
-func (m *tinyManager) StartLogger(context.Context, string, string, string, *os.File) error {
+func (m *tinyManager) StartLogger(context.Context, string, string, string, string, *os.File) error {
 	return nil
 }
 

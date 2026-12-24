@@ -52,3 +52,26 @@ func TestTheLinkerHasTheFlagOfTheBoundOnConnections(t *testing.T) {
 		t.Fatalf("exit %d, stderr %q", code, errb)
 	}
 }
+
+// The paths of the Runner's programs are flags, each with its default.
+func TestTheRunnerHasTheFlagsOfCatAndJournalctl(t *testing.T) {
+	code, out, _ := run("runner", "--help")
+	if code != 0 || !strings.Contains(out, `(default "/usr/bin/cat")`) || !strings.Contains(out, `(default "/usr/bin/journalctl")`) {
+		t.Fatalf("exit %d, help %s", code, out)
+	}
+}
+
+// The Runner hands a path of a program to systemd on the host, so it takes an
+// absolute one alone.
+func TestTheRunnerRefusesARelativePathOfAProgram(t *testing.T) {
+	output := t.TempDir()
+	if err := os.Chmod(output, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"--podman", "--systemd-cat", "--cat", "--journalctl"} {
+		code, _, errb := run("runner", "--socket", "/x.sock", "--output", output, "--realms", t.TempDir(), name, "bin/x")
+		if want := name + ` "bin/x" is not an absolute path`; code != 1 || !strings.Contains(errb, want) {
+			t.Errorf("%s: exit %d, stderr %q, want %q", name, code, errb, want)
+		}
+	}
+}

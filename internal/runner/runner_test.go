@@ -140,11 +140,11 @@ func (f *fakeManager) Start(_ context.Context, unit, slice, description string, 
 
 // loggerCall is what a logger was started with.
 type loggerCall struct {
-	slice, identifier string
-	input             *os.File
+	slice, identifier, cat string
+	input                  *os.File
 }
 
-func (f *fakeManager) StartLogger(_ context.Context, unit, slice, identifier string, input *os.File) error {
+func (f *fakeManager) StartLogger(_ context.Context, unit, slice, identifier, cat string, input *os.File) error {
 	if f.loggerErr != nil {
 		return f.loggerErr
 	}
@@ -155,7 +155,7 @@ func (f *fakeManager) StartLogger(_ context.Context, unit, slice, identifier str
 	if err != nil {
 		return err
 	}
-	f.loggers[unit] = loggerCall{slice: slice, identifier: identifier, input: cp}
+	f.loggers[unit] = loggerCall{slice: slice, identifier: identifier, cat: cat, input: cp}
 	f.order = append(f.order, unit)
 	return nil
 }

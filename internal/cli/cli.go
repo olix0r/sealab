@@ -107,6 +107,8 @@ func runRunner(args []string, stdout, stderr io.Writer) error {
 	output := fs.String("output", "", "the directory of the files that hold what each task printed on standard output, at the same path here and on the host; on a disk, not on a tmpfs")
 	limit := fs.Int64("output-limit", runner.DefaultOutputLimit, "the number of bytes of a task's standard output that the Runner keeps, the first ones, and the bound of an answer with the end of its log")
 	systemdCat := fs.String("systemd-cat", "/usr/bin/systemd-cat", "the path of systemd-cat on the host, under which a task's stop commands print to the journal and not into the task's output")
+	cat := fs.String("cat", "/usr/bin/cat", "the path of cat on the host, with which a task's logger copies the task's standard error to the journal")
+	journalctl := fs.String("journalctl", "/usr/bin/journalctl", "the path of journalctl on the host, with which the Runner reads a task's log from the journal")
 	cgroup := fs.String("cgroup", runner.DefaultCgroup, "the directory of the host's cgroup tree, where the Runner reads the memory of a task and of a realm; without the tree, it gives no memory")
 	if err := parse(fs, args, stdout); err != nil {
 		return err
@@ -126,8 +128,17 @@ func runRunner(args []string, stdout, stderr io.Writer) error {
 	if !filepath.IsAbs(*cgroup) {
 		return fmt.Errorf("--cgroup %q is not an absolute path", *cgroup)
 	}
+	if !filepath.IsAbs(*podman) {
+		return fmt.Errorf("--podman %q is not an absolute path", *podman)
+	}
 	if !filepath.IsAbs(*systemdCat) {
 		return fmt.Errorf("--systemd-cat %q is not an absolute path", *systemdCat)
+	}
+	if !filepath.IsAbs(*cat) {
+		return fmt.Errorf("--cat %q is not an absolute path", *cat)
+	}
+	if !filepath.IsAbs(*journalctl) {
+		return fmt.Errorf("--journalctl %q is not an absolute path", *journalctl)
 	}
 	if !runner.ValidRealms(*realms) {
 		return fmt.Errorf("the realms directory %q is not a clean absolute path without a colon and a comma", *realms)
@@ -153,6 +164,8 @@ func runRunner(args []string, stdout, stderr io.Writer) error {
 		Output:      *output,
 		OutputLimit: *limit,
 		SystemdCat:  *systemdCat,
+		Cat:         *cat,
+		Journalctl:  *journalctl,
 	}
 	ctx, stop := signalContext()
 	defer stop()
