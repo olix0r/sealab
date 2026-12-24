@@ -253,9 +253,11 @@ For a Codex agent, the realm must hold the name %[4]s with the protocol %[5]s, o
 For an agy agent, the realm must hold the name %[7]s with the protocol %[8]s, or another name with %[9]s set to it.
 
 A Claude Code agent with `+"`--serve inbox`"+` reads messages.
+It ends when its work ends.
+`+"`--env SEALAB_INBOX_IDLE=SECONDS`"+` (0 to 3600) before `+"`agent`"+` makes it wait that long for a message each time.
 `+"`sealab realm show`"+` lists its inbox with the protocol `+"`%[10]s`"+`.
 Send with `+"`sealab service call NAME/Send text=TEXT`"+`, and name in TEXT the inbox for an answer.
-From the host, `+"`service call --realm`"+` reaches only a name that leads to a service of the host, so send from a task of the realm.
+From the host, send from a task of the realm.
 
 - Start a Codex agent, and go on: `+"`sealab task run --detach --label helper agent -- codex 'its task'`"+`
 - Start an agy agent, and go on: `+"`sealab task run --detach --label helper agent -- agy 'the task of the agent'`"+`
@@ -269,7 +271,7 @@ On success, Codex writes its final message to standard output and its transcript
 `+"`sealab task output helper 2>/dev/null`"+` discards the transcript, and shows the final message only as far as the Runner keeps it.
 
 An agent's record of its session stays in a volume when its realm or its task sets CLAUDE_CONFIG_DIR (Claude Code), CODEX_HOME (Codex) or AGY_HOME (agy) to a directory the agent can write there.
-This example uses your `+"`traces`"+` volume, for a Claude Code and a Codex agent: for one harness, give its variable only.
+This example uses your `+"`traces`"+` volume: for one harness, give its variable only.
 
 Make the directory: `+"`mkdir /vol/traces/helper`"+`
 - Make a realm that keeps the records: `+"`sealab realm new helper --bind sealab.task --volume traces/helper:traces --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env CODEX_HOME=/vol/traces/codex --image agent`"+`

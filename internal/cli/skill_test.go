@@ -560,14 +560,17 @@ func TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm(t *testing.T) {
 }
 
 // A task finds an agent's inbox by its protocol, and sends to it. Only the
-// image's Claude Code reads one.
+// image's Claude Code reads one. Without SEALAB_INBOX_IDLE the agent ends with
+// its work, so a task that starts it must learn the variable here.
 func TestTheGuideSaysHowATaskSendsToAnInbox(t *testing.T) {
 	_, agent, _ := run("skill", "agent")
-	want := "A Claude Code agent with `--serve inbox` reads messages. " +
-		"`sealab realm show` lists its inbox with the protocol `" + inbox.Protocol + "`. " +
-		"Send with `sealab service call NAME/Send text=TEXT`, and name in TEXT the inbox for an answer. " +
-		"From the host, `service call --realm` reaches only a name that leads to a service of the host, so send from a task of the realm."
-	if !strings.Contains(strings.ReplaceAll(agent, "\n", " "), want) {
+	want := "\nA Claude Code agent with `--serve inbox` reads messages.\n" +
+		"It ends when its work ends.\n" +
+		"`--env SEALAB_INBOX_IDLE=SECONDS` (0 to 3600) before `agent` makes it wait that long for a message each time.\n" +
+		"`sealab realm show` lists its inbox with the protocol `" + inbox.Protocol + "`.\n" +
+		"Send with `sealab service call NAME/Send text=TEXT`, and name in TEXT the inbox for an answer.\n" +
+		"From the host, send from a task of the realm.\n"
+	if !strings.Contains(agent, want) {
 		t.Errorf("the agent topic does not say %q:\n%s", want, agent)
 	}
 }
