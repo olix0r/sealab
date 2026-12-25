@@ -1372,4 +1372,31 @@ mod tests {
         .unwrap_err();
         assert!(error.contains("seccomp=unconfined"), "{error}");
     }
+
+    #[test]
+    fn podman_gets_the_profile_before_the_words_of_the_caller() {
+        let dir =
+            std::env::temp_dir().join(format!("rasta-test-{}-run-profile", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let command = args(&["podman", "run", "--rm", "image", "sh"]);
+        let profile = crate::profile::File::write(&dir, &command).unwrap();
+        let got = podman_args(
+            Path::new("/island"),
+            Path::new("/container"),
+            &profile.command(&command),
+        );
+        let option = format!(
+            "--security-opt=seccomp={}/seccomp-{}.json",
+            dir.display(),
+            std::process::id()
+        );
+        let at = got
+            .iter()
+            .position(|word| *word == *option)
+            .expect("no profile");
+        assert_eq!(got[at + 1..], args(&["--rm", "image", "sh"]));
+        assert_eq!(got[0], "run");
+        drop(profile);
+        std::fs::remove_dir(&dir).unwrap();
+    }
 }

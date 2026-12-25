@@ -1,6 +1,8 @@
 //! The gate: the process in the island. It takes what the kernel hands over,
 //! reads the first bytes of a connection and the task's DNS questions, and
-//! asks the opener. It holds no socket of the host and no allowance.
+//! asks the opener. It reads the log of the island's table, and tells the
+//! opener each packet that the table refused. It holds no socket of the host
+//! and no allowance.
 
 #![forbid(unsafe_code)]
 
