@@ -162,6 +162,10 @@ type memPlan struct {
 	exit *int
 	// echo says that a task of StartForeground gives its input back as output.
 	echo bool
+	// drain says that a task of StartForeground reads its input and drops
+	// it, and that its answer ends when the task ends, with its input open or
+	// not.
+	drain bool
 }
 
 type memTask struct {
@@ -262,6 +266,8 @@ func (s *memRunner) StartForeground(ctx context.Context, scope service.RealmPath
 	defer s.mu.Unlock()
 	p := s.plan[in.Image]
 	m := &memStream{s: s, id: in.ID, done: make(chan struct{})}
+	// The answer of the Runner ends with its request.
+	context.AfterFunc(ctx, func() { m.Close() })
 	if p.out != "" {
 		service.WriteFrame(&m.pending, service.FrameOutput, []byte(p.out))
 	}
@@ -270,6 +276,9 @@ func (s *memRunner) StartForeground(ctx context.Context, scope service.RealmPath
 	}
 	if p.echo {
 		m.input = input
+	}
+	if p.drain {
+		go io.Copy(io.Discard, input)
 	}
 	return m, nil
 }

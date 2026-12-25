@@ -790,7 +790,7 @@ A kind whose client sends no warm-up has none.
    The proxy passes the query as it is, and the service decides which query an endpoint takes.
    The body and the answer pass as they arrive, through the Linker's own relay, which holds at most 32 KiB of either.
    The end-to-end headers pass both ways.
-   The hop-by-hop headers pass neither way, and a `Sealab-Realm` header of the request does not pass.
+   The hop-by-hop headers pass neither way, and no header of the request whose name starts with `Sealab-`, in any case of letters, passes.
    The address of `anthropic` answers `HEAD /api/hello`, exactly, with 200.
    Every other request gets a 404 in the provider's error format, `OPTIONS *` among them, and goes nowhere near the socket.
    The addresses of `openai`, `antigravity` and `tinker` have no warm-up, so `HEAD /api/hello` gets the 404 too.

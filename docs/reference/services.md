@@ -114,6 +114,18 @@ To bind a name at the root is to trust its server to take the calls of that name
 It grants no facts: the Linker puts the facts that a server states, such as a count of tokens, on the span of a call only when the server's realm holds the attribute `sealab.telemetry/facts` (see `docs/reference/telemetry.md`, "The Linker's spans").
 Whoever can make a daemon or run a task that serves in that realm can serve the name in its place, and a task in a realm above it on the path can do so when it holds `/sys/realm` and `/sys/task`, so give no realm of the path a `/sys/realm` or a `/sys/task` that it does not need.
 
+A bind can go on below a server, so that a realm gets a part of what the server serves:
+
+```
+bin/sealab realm new daftpunk --bind /cider=/peers/apple/cider
+```
+
+A call of `/cider/Press` there reaches the server of `/peers/apple` as a call of `cider/Press` below its name.
+A bind below a server limits a caller to the paths below it.
+It limits no query string, header or body, which pass as the caller wrote them.
+What those paths can do is the server's matter: lend one when you know that server.
+Through a bridge the far Linker resolves the path part by part, so the limit there is the far realm's bind.
+
 To move a service into a realm, stop its program, remove its directory, and bind its name at the root: while the directory holds the name, the bind is refused with `already_exists`.
 Each realm that holds the name reaches the server at its next call, with no change of the realm and no restart of its tasks.
 Between the two steps, a call of the name answers `unavailable`.
@@ -217,6 +229,8 @@ Its handler learns the caller with `service.Scope`, as every handler does, and r
 It reads the body before it writes the answer: once the handler has written the status, a read of the body fails.
 The framework keeps the rules of `docs/realm-contract.md`, "What a service does", for it: the `Sealab-Realm` check, the path never normalized, `POST` alone, no redirect and no `101`.
 A `3xx` or a `101` that the handler writes becomes `internal`, and the handler cannot take the connection.
+A handler of `service.Stream` or of `service.Duplex` gets a request with no header whose name starts with `Sealab-`, in any case of letters.
+A server that hands a request on through these handlers hands on no `Sealab-Duplex`, so an attached `Run` through a server in the middle needs a server that passes bytes, as `sealab-bridge` does.
 The handler must hold at most 1 MiB of a body or of an answer in memory.
 A handler whose answer has no end of its own ends it when `service.Stopping` of the request's context closes.
 `service.ServeUnix` closes that channel when the service begins to stop, and then waits at most 8 seconds for the calls in progress.

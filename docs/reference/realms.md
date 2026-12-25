@@ -36,6 +36,7 @@ A name with no `/` first is taken too: `a=b` is `/a=/b`, `a` is `/a`, and `a=r/s
 So `--bind /bsky=./svc/bsky` lends each name below `svc/bsky`, now and later, and `--bind /bsky/read=./svc/bsky/read` lends one.
 Of the binds of a realm, the longest left side that matches a path wins.
 Only a set takes a longer bind below it.
+A right side can go on below a server: `--bind /cider=/peers/apple/cider` gives `/cider` the paths of the server of `/peers/apple` below `cider` (see `docs/reference/services.md`, "A name that the root binds").
 A realm's own bind is not above or below another bind of the realm: a call that would give such a pair gets `already_exists`.
 `realm bind` sets binds in a realm that the caller made: it binds a left side that the realm holds to the new right side, and adds one that it does not hold.
 A task that runs in a realm reaches a new service at its next call.
@@ -59,6 +60,7 @@ Without `--exact`, nothing takes a bind away (see "A change of a realm").
 It marks a service that does not answer.
 A bind that leads to a set, such as `/telemetry`, has `-` as its `SOURCE`; `--json` gives its right side in `given`.
 `realm show NAME` also prints `-` for the name of a server that did not answer.
+For a bind that goes on below a server, when the right side is a path that the caller can read, `PROTOCOL` says `no description of PATH` when the server gives neither a description nor a set there.
 `realm show NAME...` prints several realms one after another, with an empty line between them.
 For a path that leads to no service of the host, `SOURCE` says `daemon NAME`, `task ID`, a path or `nothing serves it now`, and the protocol is the one that the server states.
 A local path, as `./REALM/.../NAME`, starts at the realm that the command shows: it is an inward bind of that realm.

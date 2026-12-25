@@ -231,7 +231,10 @@ Such a name on the left is a service name.
 A local path leads down by the names of realms, one realm at each part.
 `./NAME` in a realm is a name that a daemon or a task of that realm serves, or the realm `NAME` directly below, and `./KID/REST` is `./REST` of the realm `KID`.
 A local path reaches a served name whether the realm binds the name or not.
-Before the last part of a local path, a part names a realm alone; from the last part on, a served name comes before a realm directly below of the same name.
+A local path goes down through the names of realms to a served name, and the parts after that name go to its server.
+Before the last part that the local path writes, a realm comes before a served name of the same name; from that part on, the served name comes first.
+Before that part, a served name is taken when no realm directly below has its name.
+When the realm of a part is gone, a daemon or a task that serves that name takes the path, and the parts after it are the rest.
 The server takes each path below its name.
 A local path reads no bind: a bind of a realm, its own or its maker's, is never a step or an end of one.
 A set that is a realm holds what its daemons and tasks serve and the realms below it, and no bind of that realm.
@@ -241,14 +244,27 @@ The right side can be read through that bind, with the parts that follow the bin
 When it then leads to a server or a realm that a local path names from the realm that the right side is read from, the message names that local path too.
 A right side with a leading `/` is a path of the source, and leads where the source's binds lead.
 
-A source lends a path of its own that it holds by a bind of the path, by a bind of a path above it that leads to a set, or by one bind or more below it.
+A right side can go on below a server.
+The parts below the server are put before the rest of each call: with `/cider=/peers/apple/cider`, a call of `/cider/Press` reaches the server of `/peers/apple` with `cider/Press` after its name.
+Such a part has the form of a part of a path, and no other rule holds for it.
+The check of the form of an endpoint is for a part that the caller writes directly below the server's name.
+The Linker asks no server when a bind is made, so a bind of a server that is away is made, and a call of it answers `unavailable`.
+A right side below `/sys/realm`, `/sys/task`, `/sys/volume`, `/telemetry/write` or `/telemetry/read` gets `invalid_argument`, under whatever path leads there, because a bind names a whole service of the system.
+The same spelling below a server, such as `/peers/apple/sys/task`, is a bind below that server.
+
+A source lends a path that it holds by a bind of the path, by a bind of a path above it, whether that leads to a set or to a server, or by one bind or more below it.
+A source lends a path below a set or a server that it holds whether something is there or not, because a set can gain a member and a server answers for its own paths.
+So a bind with a wrong spelling is made, and a call answers `unavailable` below a set and the server's own answer below a server.
+When the right side leads nowhere above the maker's own realm, `/sys/realm/Explain` of the path says that it leads to nothing or that the server gives no description of it, and `realm show` marks the name.
+When the right side leads above the maker, `Explain` ends at `above`, and `realm show` gives no reason: `--json` gives the right side in `given`.
 A path that it holds in none of these ways gets `not_found` at the bind.
 A local path on the right is read from the maker in `New`, and in a `Bind` that names a realm whose maker bound the left side to a local path.
 Any other `Bind` reads it from the realm that takes the bind ("A change of a realm").
 
 Of the binds of a realm, the longest left side that matches a path wins.
 No two binds of a realm have one left side.
-Only a set takes a longer bind below it: a bind below a bind that leads to a server gets `invalid_argument`.
+Only a set takes a longer bind below it: a bind below a bind that leads to a server, or that goes on below one, gets `invalid_argument`.
+The message names the server of a bind that goes on below one.
 A service of the host is such a server at the root, so the root takes no bind below its name.
 A set is a path that has binds below it, or that leads to a realm.
 A set can gain a server with no change of a bind, as when a daemon or a task that serves a name starts below its source.
@@ -263,7 +279,7 @@ The Linker refuses a set of binds that breaks one of these rules:
 
 1. The source must hold each right side. One that it does not hold gets `not_found`, the same answer as a path that does not exist.
 2. Each left side is a path, and each right side that has a `/` is a path.
-3. A bind below a bind that leads to a server is refused with `invalid_argument`.
+3. A bind below a bind that leads to a server, or that goes on below one, is refused with `invalid_argument`.
 4. A set of binds that leads to the volume service of the root and not to the realm service of the root is refused with `invalid_argument`, by whatever paths it leads there ("The system's paths").
    A `Bind` does not refuse a realm that a `Bind` of a realm above left so, unless the `Bind` itself makes it so.
 
@@ -289,12 +305,13 @@ A daemon that is stopped keeps its name in its set, and answers `unavailable` th
 A daemon or a task that starts to serve below the source of a set is reached with no new bind.
 
 An inward bind is a path of the realm bound to a local path that is read from the realm itself, `./NAME` or `./REALM/.../NAME`: the names of at most 15 realms, each directly below the one before and the first directly below the realm, and then a name that a daemon or a task of the last realm serves, or a realm directly below it, which is a set.
+The path can go on below a served name.
 With no `REALM`, the last realm is the realm itself.
 A local path reads no bind, so a bind whose local path lands on a bind, where no daemon, task or realm of that name is, leads to nothing.
 The bind stays as it is written, a call of it answers `unavailable`, the listing gives its entry an `error`, and each restore logs one line with the realm, the left side and the bind that the path met.
 A record can hold an inward bind written `REALM/.../NAME`, and it restores as `./REALM/.../NAME`.
 A record also holds an inward bind with the empty target: a served name that nothing serves now ("A daemon").
-A restore checks the form of a target alone: it refuses one that is neither empty nor of this form, and holds the realm.
+A restore checks the form of a target alone: it refuses one that is neither empty nor a path, and holds the realm.
 The record of a daemon or a task holds the names that it serves and the member `local`, and each name belongs to the realm that the daemon or the task is in.
 The Linker derives the bind of a served name from that record, so the bind goes when the daemon is removed or the task ends.
 A maker lends an own bind to a realm below with `bind`, as it lends any path that it holds.
@@ -313,6 +330,7 @@ A server that does not answer, or whose description fails the check, gives no `p
 `Show` can give no `protocol` for a server whose description it has not read yet, and reads again at most once each 30 seconds after a read that failed.
 `GET /` lists it with the description that the server gives, and the entry has `"server": true`, which says that a task serves it.
 A server can answer with a set in place of a description ("A set from a server").
+For a path that goes on below a server, `Show` reads the description of that path, and never gives the protocol of the server above.
 A server's description, its protocol included, is what its task states, as a host service's description is what its operator states.
 Neither grants anything: the right to call a path comes from the bind that the realm holds.
 The entry has the `protocol` that the description states, when it is a reference, as for any service.
@@ -356,6 +374,7 @@ A path with a part below the endpoint that has not the form of a part of a path 
 
 - `server`: a daemon, a task or a service of the host. The answer gives the `name` that it serves, the `rest` of the path, and the `realm`, `daemon` or `task` of a server in a realm.
   It has a `reason` when a call answers `unavailable` now.
+  For a bind that goes on below a server, `rest` starts with the parts below the server, and a `reason` says when the server gives no description of the right side.
 - `set`: the path holds more paths below it.
 - `not_found`: a call of the path answers `not_found`.
 - `unavailable`: a call of the path answers `unavailable`, and `reason` says why.
@@ -363,6 +382,7 @@ A path with a part below the endpoint that has not the form of a part of a path 
   The step has `from` alone, and the answer says nothing more.
 
 When a local path meets a bind and ends at `unavailable` or `not_found`, `reason` names that bind and says that a local path reads no bind.
+When the right side of the first bind leads to nothing, `reason` names that right side.
 
 ## A realm's attributes
 
@@ -665,7 +685,7 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   `NAME=REALM/.../NAME2` is read as `/NAME=./REALM/.../NAME2`.
   With no `REALM`, as in `./NAME2`, the last realm is the caller's own.
   The first `REALM` is the name of a realm directly below the caller's realm, and each next one is the name of a realm directly below the one before.
-  The path has at most 15 realms, no `..` and no empty part.
+  The path has at most 15 realms, no `..` and no empty part, and it can go on below `NAME2`.
   `NAME2` is a name that a task of the last realm serves now or that a daemon of it serves, also a daemon that is stopped, or the name of a realm directly below it, which is a set.
   A bind of a realm, its own or its maker's, is no source: a path whose way lands on one answers `invalid_argument` ("A realm's services").
   A realm of the path that is not there, or a last realm that serves no `NAME2` and has no realm `NAME2`, answers `not_found`, and the message says which.
@@ -736,6 +756,8 @@ What the Linker itself writes names no id above the caller's realm, and no servi
 A set that a maker lends shows the realm each name below it, now and later: the name of each realm on the way down to a daemon or to a task that serves, and each name that a daemon or a task serves.
 
 A server learns the ids of the caller's path below the lowest realm that holds both, and no name ("A call into a served name").
+A server also gets the parts of a right side that goes on below it, and can say them in an answer.
+The Linker itself gives them to a maker alone: a task's `Explain` stops at its maker's bind with `above`.
 
 Everything else of a service passes through the Linker unchanged: the prose and the schemas of its description, the end-to-end headers of its answers, and the bodies of its answers and of its errors.
 A service of the host that names itself there tells the task that name, and the Linker cannot stop it.
@@ -902,8 +924,11 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - `/sys/task/Run` runs the same task as `Spawn`: `List`, `Show` and the bounds on ended tasks treat it as they treat a task of `Spawn`.
   The call carries the whole life of the task: its input, its output, its log and its status.
   It is the one call whose body and answer overlap ("A stream").
-- The call takes HTTP/2 by prior knowledge alone.
-  A call on HTTP/1.1 gets `invalid_argument`, before the Linker reads the body, and the message says that `Run` takes HTTP/2 alone, and names `Spawn`.
+- The call takes HTTP/2 by prior knowledge.
+  It also takes HTTP/1.1 with the header `Sealab-Duplex`, which a Linker sets on a call of HTTP/2 that it forwards to a server ("What the Linker does").
+  So a caller runs a task on a second Linker behind a server.
+  Any caller may set `Sealab-Duplex`, and it acts on that caller's own call alone.
+  Any other call on HTTP/1.1 gets `invalid_argument`, before the Linker reads the body, and the message says that `Run` takes HTTP/2 alone, and names `Spawn`.
 - The body is the object that `Spawn` takes on its first line, up to the first newline or the end of the body, and then the task's standard input.
   The bound on the first line is the bound on the body of `Spawn`.
   The bytes after it have no bound.
@@ -1183,7 +1208,11 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
 - `services`: a list with one entry for each server that the realm reaches, under the path that reaches it, sorted by path, byte for byte.
   A server that takes each path below its name is one entry.
   A bind that leads to nothing gives an entry with an `error`.
-  So do a longer bind that is below a server, and a bind whose path goes on below a server, and `Show` gives no `protocol` for such a path.
+  So does a longer bind that is below a server, and `Show` gives no `protocol` for such a path.
+  For a bind that goes on below a server, the Linker asks the server for `GET` of the path that the bind leads to.
+  A description gives the entry, with its `protocol`.
+  A set gives an entry with `set`, and its entries come from the server alone.
+  Any other answer, and no answer, gives an entry with an `error`, which says that the name leads below a server that gives no description of that path.
   The list has at most 256 entries, and the answer then has the member `cut`, `true`: `GET` of a set lists what is below it.
   An entry is the description of the service that the path reaches, as "Descriptions" defines it. The Linker gets it from the service, by the service's own service name.
   The Linker checks the form of a description before it passes it on, by the rules of "Descriptions": the answer has status 200, the `service` member of a service of the host is the service's own name, and no member is present that "Descriptions" does not list, repeats, or spells in another case.
@@ -1216,12 +1245,12 @@ For a server that answers with a set, it gets the entries of the set, and the en
 `GET /<path>` of a set gets `{"entries":[...]}`, with one entry for each part directly below the path.
 Each entry has `service`, the path, and either `protocol`, for a server that states one, or `set`, `true`, for a set.
 A server that cannot be described has `error` instead.
-So has a bind that goes on below a server, which has an entry in the set as it has in `GET /`.
+A bind that goes on below a server has an entry in the set as it has in `GET /`.
 A client tells the two answers apart by their members: a description has `endpoints`, and a set has `entries`.
 On the host's socket alone, `GET /@REALM:PATH` reads the path PATH of the realm with the id REALM ("A realm's services").
 For a path that is a set, the answer is the set's `entries`.
 For a path that leads to a server, the answer is what `GET /<path>` gives in that realm.
-A path that leads to a service of the host, or below a server, gets `not_found`.
+A path that leads to a service of the host, or that has parts below a name that leads to a server, gets `not_found`.
 A path below a server that answers `GET` of its name with a set is the exception: the host reads it, so that it can follow that set.
 The answer is then what the server answers there ("A set from a server").
 Each fetch of a description counts under the bounds of "A call into a served name", as a call of the host.
@@ -1324,7 +1353,7 @@ The Linker decides in this order, and the first rule that applies gives the answ
    The first of them is the endpoint, and it is an endpoint name as "Names" defines it, or the request gets `not_found`.
    Rule 5 reads the parts up to the first that has not the form of a part of a path.
    That part must be below the endpoint, or the request gets `not_found`.
-   When the path reaches no server now, the Linker cannot know the endpoint, and the part must be at least the second after those that the bind of the caller's realm names.
+   When the path reaches no server now, the Linker cannot know the endpoint, and the part must be at least the second after those that binds name: the parts of the left side of the caller's bind, and the parts that a bind of a lender takes after them through a lent set.
    `GET` of a path with no rest gets the server's answer, checked ("Requests").
    So does `GET` of a path below a server, whose errors of at most 256 KiB pass as the server's own ("A set from a server").
    `GET` of a set gets its entries ("Requests").
@@ -1349,7 +1378,9 @@ When it forwards:
 - It checks each request on a connection by these rules, also when a client sends several on one connection.
 - It opens one connection to the service for each request.
 - It keeps the method, the path, the query, the body and the end-to-end headers. It sets the `Host` header to a fixed value.
-- It replaces the part of the path that reaches the server with the server's own name, and keeps the rest. A realm that binds `/anthropic=/team.anthropic` calls `/anthropic/Messages`, and the service receives `/team.anthropic/Messages`. A service therefore sees its own service name in every path, whatever path the realm holds it at.
+- It replaces the part of the path that reaches the server with the server's own name, and keeps the rest. A realm that binds `/anthropic=/team.anthropic` calls `/anthropic/Messages`, and the service receives `/team.anthropic/Messages`.
+  The parts of a right side below a server come after the name and before the rest.
+  A service therefore sees its own service name in every path, whatever path the realm holds it at.
 - It relays a request body as it arrives, and it never holds a whole body. It sets no limit on the size of a body.
 - It frames each hop anew. It removes the hop-by-hop headers, and every header that `Connection` names, in both directions, before it sets `Sealab-Realm` and `traceparent`. The Linker passes no trailer to either side, and it reads the trailer `Sealab-Facts` of the service's answer for its span: always for a service of the host, and for a server only as "A call into a served name" says.
 - It removes every header `Sealab-Speaker` of the client's request, and sets none.
@@ -1368,6 +1399,8 @@ When it forwards:
 - It passes an answer that a service gives before the body has ended, and it then stops reading the body.
   An answer that leaves the body unread, the service's or the Linker's own, closes the connection after it.
   This holds for HTTP/1.1: on HTTP/2 the answer ends the stream, and the connection goes on.
+- A call of HTTP/2 to a server is the exception: its body passes while the answer arrives, unless the status of the answer is 400 or more.
+  The hop to the server is HTTP/1.1, so the Linker sets the header `Sealab-Duplex` there, and a Linker behind the server treats such a call in the same way.
 - It cuts a call on which no byte of its body and none of its answer moves for the stillness, which is 15 minutes. On HTTP/1.1 it closes the connection, and on HTTP/2 it resets the stream, so that the other calls of the connection go on. A `PING` and another call do not count as a move.
 - On HTTP/2, Go's server refuses some requests itself, before these rules, in the protocol's own form, and the Linker writes no log line for them.
   A request with a header `Connection`, `Keep-Alive`, `Proxy-Connection`, `Transfer-Encoding` or `Upgrade`, or with a `TE` header other than `trailers`, gets Go's 400 in `text/plain`.
@@ -1457,6 +1490,7 @@ The Linker opens each part of the path without following a link, and checks that
 No server, a daemon that is stopped or has no live task, no file, a file that is not a socket of mode 0666, a link and a failed connect each give `unavailable` at once.
 
 The call carries the served name in its path in place of the path that the realm holds, and then the rest.
+The parts of a right side below the server are at the start of the rest.
 Its `Sealab-Realm` is the caller's path from the lowest realm that holds both the caller and the server: the ids below that realm, down to the calling task.
 The value depends on where the two are, and not on the realms through which the name came, inward or down.
 For a server in a realm directly below the root and a caller below another such realm, it is the whole path, as a service of the host receives it.
@@ -1603,6 +1637,7 @@ A body or an answer may be a stream: bytes that each part passes on as they arri
 - A stream goes one way at a time: a call is a body and then an answer.
   A connection that carries bytes both ways at once is a tunnel, and rule 1 refuses it.
   One call is the exception, `/sys/task/Run` on HTTP/2, whose body and answer overlap ("The call that carries a task").
+  A call of HTTP/2 to a server is the other ("What the Linker does").
 - The answer of `/sys/task/Run` is a stream in a format of this contract, in frames:
 
   - A frame is one byte for the kind, four bytes for the length of the payload, high byte first, and the payload.

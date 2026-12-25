@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +12,7 @@ import (
 
 	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/printable"
+	"tangled.org/olix0r.net/sealab/service"
 )
 
 // The verbs of service are the generic layer: they know no service, and
@@ -74,15 +76,22 @@ func (c *client) heldBy(realm string) (out []*description, paths string, err err
 	}
 	out = []*description{}
 	for _, n := range shown.Services {
-		path := n.To
-		if n.To == "" {
-			if r.Realm != nil {
-				out = append(out, &description{Service: n.Name, Source: n.Source, notRead: true})
-				continue
-			}
-			path = paths + strings.TrimPrefix(n.Name, "/")
+		if n.To == "" && r.Realm != nil {
+			out = append(out, &description{Service: n.Name, Source: n.Source, notRead: true})
+			continue
 		}
-		d, err := c.describe(path)
+		// own is the realm's own path of the name, which the host alone reads.
+		own := ""
+		if paths != "" {
+			own = paths + strings.TrimPrefix(n.Name, "/")
+		}
+		var d *description
+		var err error
+		if n.To == "" {
+			d, err = c.describe(own)
+		} else {
+			d, err = c.describeRight(realm, n.Name, n.To, own)
+		}
 		if err != nil {
 			e := &apiError{Code: "unavailable", Message: err.Error()}
 			if ae, ok := err.(*apiError); ok {
@@ -94,6 +103,50 @@ func (c *client) heldBy(realm string) (out []*description, paths string, err err
 		out = append(out, d)
 	}
 	return out, paths, nil
+}
+
+// describeRight reads GET of to, the right side of name of the realm. own is
+// the realm's own path of name, for the host, and "" for any other caller.
+//
+// A right side that goes on below a server can hold a part that is no endpoint
+// name, and a caller that writes such a part as a path gets not_found. The host
+// then reads own, whose parts below the server are the right side's. A task
+// that made the realm reads no path of it, so its description is not read: the
+// not_found is the Linker's, and says nothing of the server (see unwritable).
+func (c *client) describeRight(realm, name, to, own string) (*description, error) {
+	d, err := c.describe(to)
+	if !isCode(err, "not_found") {
+		return d, err
+	}
+	if own == "" {
+		if realm != "" && c.unwritable(to) {
+			return &description{notRead: true}, nil
+		}
+		return d, err
+	}
+	var way explainOut
+	_, xerr := c.call(realmService, "Explain", map[string]string{"realm": realm, "path": name}, &way)
+	if xerr != nil || cmp.Or(way.Daemon, way.Task) == "" || way.Rest == "" {
+		return d, err
+	}
+	return c.describe(own)
+}
+
+// unwritable reports whether to goes on below a server with a part that no
+// caller can write there: the longest path above to that answers is a server's
+// description, and the part of to after it is no endpoint name. A right side
+// that leads above the maker shows its server in no other way, as Explain ends
+// there.
+func (c *client) unwritable(to string) bool {
+	parts := strings.Split(strings.TrimPrefix(to, "/"), "/")
+	for i := len(parts) - 1; i > 0; i-- {
+		d, err := c.describe("/" + strings.Join(parts[:i], "/"))
+		if isCode(err, "not_found") {
+			continue
+		}
+		return err == nil && d.Endpoints != nil && !service.ValidNamePart(parts[i])
+	}
+	return false
 }
 
 // describe reads GET /SERVICE.
@@ -205,10 +258,23 @@ func (c *client) serviceOf(svc, realm string) (*description, error) {
 				return nil, err
 			}
 			// A set lists a path that the host reads no description of: a
-			// service of the host that a realm holds from above.
+			// service of the host that a realm holds from above, or a path
+			// that the server of the set does not have.
 			if i := strings.LastIndex(path, "/"); i > 0 {
-				set, err := c.describe(paths + path[1:i])
-				if err == nil && slices.ContainsFunc(set.Entries, func(e *description) bool { return e.Service == path }) {
+				set, serr := c.describe(paths + path[1:i])
+				if serr == nil && slices.ContainsFunc(set.Entries, func(e *description) bool { return e.Service == path }) {
+					var way explainOut
+					if _, xerr := c.call(realmService, "Explain", map[string]string{"realm": realm, "path": path}, &way); xerr == nil {
+						if by := cmp.Or(way.Daemon, way.Task); by != "" {
+							kind := "daemon"
+							if way.Task != "" {
+								kind = "task"
+							}
+							var e *apiError
+							errors.As(err, &e)
+							return nil, failf("not_found", "%s of the realm %s leads to the server of the %s %s, which answers not_found: %s", path, realm, kind, by, e.Message)
+						}
+					}
 					return nil, usagef("%s of the realm %s leads to a service of the host that --realm does not read: run the command in a task of the realm", path, realm)
 				}
 			}
@@ -219,6 +285,20 @@ func (c *client) serviceOf(svc, realm string) (*description, error) {
 	if isCode(err, "not_found") {
 		if lack := c.lacks(svc); lack != nil {
 			return nil, lack
+		}
+		// A path below a set is the set's to lack. A name that the set lists
+		// has the answer of its server.
+		if i := strings.LastIndex(svc, "/"); i > 0 {
+			if set, serr := c.describe(svc[:i]); serr == nil && set.Entries != nil {
+				var names []string
+				for _, e := range set.Entries {
+					if samePath(e.Service, svc) {
+						return nil, err
+					}
+					names = append(names, e.Service)
+				}
+				return nil, failf("not_found", "the set %s holds no %s; it holds %s", svc[:i], svc[i+1:], orNothing(names))
+			}
 		}
 		if r, rerr := c.here(); rerr == nil {
 			who := "the caller's realm holds"

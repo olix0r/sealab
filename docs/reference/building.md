@@ -16,7 +16,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `internal/find`: finds a service of the system for a client. `findtest` below it is a stand-in for the Linker.
 - `internal/inference`: what the inference services share. A package below it holds what is of one provider.
 - `internal/gitservice`: the git service and git's helper.
-- `internal/hop`: the headers of one hop of HTTP/1.1.
+- `internal/hop`: the headers of one hop of HTTP/1.1, and the headers of sealab's own, which start with `Sealab-`.
 - `internal/printable`: takes from a text what would command a terminal.
 - `internal/proxy`, `internal/inbox` and `internal/front`: the proxy of a task, its inbox and the fronts (`docs/reference/agents.md`).
 - `internal/telemetry`: the telemetry service, which needs cgo. `otlp` and `readapi` below it hold the names for a package that holds no store.

@@ -82,14 +82,22 @@ func TestApplyTakesAPathBelowASet(t *testing.T) {
 	}
 }
 
-// A path below a server is no path of a set, and apply still changes nothing.
-func TestApplyLacksAPathBelowAServer(t *testing.T) {
+// apply lends a path below a server that the caller holds, and a refusal names
+// no source below one.
+func TestApplyLendsAPathBelowAServer(t *testing.T) {
 	h := newTestHost(t)
 	h.serve(t, "team.posts", "example.org/posts/v1")
 	h.must(t, "realm", "new", "team", "--bind", "sealab.realm", "--bind", "sealab.task", "--bind", "/posts=team.posts", "--image", "runs")
-	code, out, errb := h.inWith(userText(`"/r":"/posts/x"`), h.task(t, "team"), "realm", "apply", "-")
-	if code != 1 || out != "" || !strings.Contains(errb, "apply changed nothing") || !strings.Contains(errb, "the name /posts/x") {
-		t.Errorf("apply: exit %d, stdout %q, stderr %q", code, out, errb)
+	id := h.task(t, "team")
+	code, out, errb := h.in(id, "realm", "new", "y", "--bind", "/a=/posts/x", "--bind", "/b=/nosuch")
+	if code != 1 || !strings.Contains(errb, "the caller holds no name /nosuch to bind;") {
+		t.Errorf("realm new: exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+	if code, out, errb := h.inWith(userText(`"/r":"/posts/x"`), id, "realm", "apply", "-"); code != 0 {
+		t.Fatalf("apply: exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+	if show := h.must(t, "realm", "show", "team/user"); !strings.Contains(show, "/team.posts/x") {
+		t.Errorf("user lacks /r=/posts/x:\n%s", show)
 	}
 }
 
@@ -175,24 +183,6 @@ func TestServiceWithRealmOnTheHostReadsASet(t *testing.T) {
 	code, out, errb = h.sealab("service", "describe", "--realm", "d", "/none")
 	if code == 0 || !strings.Contains(errb, "the realm d holds no name /none") {
 		t.Errorf("describe of no path: exit %d, %q%q", code, out, errb)
-	}
-}
-
-// A refusal of a bind names the source that the holder may not hold, when the
-// source lies below a name that it does hold.
-func TestARefusalNamesASourceBelowAServer(t *testing.T) {
-	h := newTestHost(t)
-	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
-	h.must(t, "realm", "new", "team", "--bind", "team.anthropic", "--image", "runs")
-	for _, args := range [][]string{
-		{"realm", "new", "e", "--bind", "/x=/team.anthropic/x"},
-		{"realm", "new", "team/e", "--bind", "/x=/team.anthropic/x"},
-		{"realm", "bind", "team", "--bind", "/x=/team.anthropic/x"},
-	} {
-		code, out, errb := h.sealab(args...)
-		if code != 1 || !strings.Contains(errb, "the source holds no such name to bind: /team.anthropic/x") {
-			t.Errorf("%v: exit %d, %q%q", args, code, out, errb)
-		}
 	}
 }
 

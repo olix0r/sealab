@@ -134,7 +134,7 @@ func (c *client) lacked(held reach, here *rootInfo, text, live *realmText, daemo
 	// The text makes its inward names and its volumes. The Linker says what
 	// is below an inward name that the text makes.
 	made := sortedNames(text.Bind)
-	names := reach{append(slices.Clone(held.names), made...), append(slices.Clone(held.sets), made...)}
+	names := append(slices.Clone(held), made...)
 	volumes = append(append(volumes, here.Realm.Owned...), text.Volumes...)
 
 	var out []string
@@ -480,7 +480,7 @@ func (a *applier) writeText(held reach, text, live *realmText) error {
 		}
 	}
 	// The Linker says what is below a name that the calls made.
-	now := reach{madeNames, madeNames}
+	now := reach(madeNames)
 	for _, realm := range sortedNames(text.Realms) {
 		add := map[string]string{}
 		for name, source := range text.Realms[realm].Bind {

@@ -103,8 +103,19 @@ sealab realm bind --bind /peers=./peers
 
 `ADDRESS-OF-APPLE` is an IP address: the bridge resolves no name.
 With `--local`, the realm `peers` gets no bind of `apple`, so only the path `/peers/apple` of the root leads to the bridge.
-The root lends `/peers`, or the path of one peer, `/peers/apple`, to a realm as it lends any path, and not a path below a peer: `--bind /peers/apple/cider` gets `not_found`.
-So a realm of `us` holds all that `apple` lends to `us`, or none of it, and `apple` makes the cut, in the realm that it lends from.
+The root lends `/peers`, the path of one peer, `/peers/apple`, or a path below a peer, to a realm as it lends any path.
+
+The borrowing host binds a short name for a path that it borrows:
+
+```
+sealab realm bind --bind /cider=./peers/apple/cider
+```
+
+It also lends one borrowed service to a realm without the others:
+
+```
+sealab realm new press --bind /cider=/peers/apple/cider --image base
+```
 
 ### The first call
 
@@ -116,15 +127,38 @@ sealab service call /peers/apple/cider/Press '{"apples": 3}'
 
 The call reaches the daemon `apple`, crosses the link, and arrives at the Linker of `apple` as a call of `/apple/cider/Press` by the task of the daemon `bridge`.
 
-A harness reaches a model that a peer lends by its path below the peer, because no bind names the model alone.
+A harness reaches a model that a peer lends by a bind of the model, or by its path below the peer.
 The variable of the proxy names the path (`docs/reference/agents.md`, "The proxy"), in the `--env` of the realm or of the task:
 
 ```
-sealab realm new borrow --bind /peers/apple --image agent --env SEALAB_PROXY_ANTHROPIC_SERVICE=/peers/apple/model
+sealab realm new borrow --bind /model/anthropic=/peers/apple/model --image agent --env SEALAB_PROXY_ANTHROPIC_SERVICE=/model/anthropic
 sealab task run --realm borrow agent -- claude -p 'TASK'
 ```
 
 Here `apple` lends a service of the protocol `anthropic.com/messages/v1` as `/apple/model`.
+
+### Run work on another host
+
+Here the two hosts join as in "Join two hosts", and the bridge of the borrowing host serves the name `far` in the place of `apple`.
+The lending realm binds `/far/sys/realm=/sys/realm` and `/far/sys/task=/sys/task`:
+
+```
+sealab realm bind us --bind /far/sys/realm=/sys/realm --bind /far/sys/task=/sys/task
+```
+
+The borrowing realm binds `/sys/realm` and `/sys/task` below the peer:
+
+```
+sealab realm new work --bind /sys/realm=/peers/far/sys/realm --bind /sys/task=/peers/far/sys/task --image base
+```
+
+The command line then works there: a task of `work` runs `sealab realm new` and `sealab task run`, and they act on the lending host.
+
+Whoever holds the key of the peer then runs programs on this host, within that realm.
+Give that realm the images, networks, volumes and limits that the other host may use, and no more.
+
+When the link drops, an attached `sealab task run` ends with `unavailable`, and the lending Linker stops its task.
+A detached task runs on.
 
 ## The image of a bridge
 

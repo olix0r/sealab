@@ -678,10 +678,10 @@ pkgs.testers.runNixOSTest {
         system.succeed(lender + "sealab task run --realm lend/taster base -- sealab service call /system/perry/Press \"{}\"' | grep -q pressed")
         refused = user.fail(call + "perry/Press \"{}\" 2>&1'")
         assert "not_found" in refused, refused
-        # A realm of the borrowing machine takes a peer whole: a bind does
-        # not go on below the name that the bridge serves.
-        below = user.fail(borrower + "sealab realm new below --bind /cider=/peers/system/cider --image base 2>&1'")
-        assert "not_found: the source holds no such name to bind" in below, below
+        # A realm of the borrowing machine takes one service of a peer: a bind
+        # goes on below the name that the bridge serves.
+        user.succeed(borrower + "sealab realm new below --bind /cider=/peers/system/cider --image base'")
+        user.succeed(borrower + "sealab task run --realm below base -- sealab service call /cider/Press \"{}\"' | grep -q pressed")
         user.succeed(borrower + "sealab realm new whole --bind /system=/peers/system --image base'")
         user.succeed(borrower + "sealab task run --realm whole base -- sealab service call /system/cider/Press \"{}\"' | grep -q pressed")
   '';

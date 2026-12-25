@@ -96,34 +96,26 @@ func (r *rootInfo) names() []string {
 // that one part, and today's name of a service of the system is its path.
 func samePath(a, b string) bool { return find.Path(a) == find.Path(b) }
 
-// reach is what the caller's realm can lend: the paths that it holds, and
-// those of them that are sets.
-type reach struct{ names, sets []string }
+// reach is what the caller's realm can lend: the paths that it holds.
+type reach []string
 
-// holds reports whether r can lend the path source: it holds the path or a
-// path below it, or the path is below one of its sets.
+// holds reports whether r can lend the path source: it holds the path, a path
+// below it, or a path above it.
 func (r reach) holds(source string) bool {
-	return slices.ContainsFunc(r.names, func(name string) bool {
-		return samePath(name, source) || isBelow(name, source)
-	}) || slices.ContainsFunc(r.sets, func(set string) bool { return isBelow(source, set) })
+	return slices.ContainsFunc(r, func(name string) bool {
+		return samePath(name, source) || isBelow(name, source) || isBelow(source, name)
+	})
 }
 
 // isBelow reports whether the path of a is below the path of b.
 func isBelow(a, b string) bool { return strings.HasPrefix(find.Path(a), find.Path(b)+"/") }
 
 // reachOf returns what the caller's realm, which GET / describes as here, can
-// lend of the paths sources. It asks only for a source that no server of here
-// is at or below: a bind with no server yet is no entry of GET /, and a path
-// below a set is in no listing.
+// lend of the paths sources. It asks Show only when GET / holds nothing for a
+// source: a bind with no server yet is no entry of GET /.
 func (c *client) reachOf(here *rootInfo, sources []string) (reach, error) {
-	out := reach{names: here.names()}
-	var ask []string
-	for _, source := range sources {
-		if !isLocal(source) && !out.holds(source) {
-			ask = append(ask, source)
-		}
-	}
-	if len(ask) == 0 {
+	out := reach(here.names())
+	if !slices.ContainsFunc(sources, func(source string) bool { return !isLocal(source) && !out.holds(source) }) {
 		return out, nil
 	}
 	var own realmOut
@@ -131,18 +123,7 @@ func (c *client) reachOf(here *rootInfo, sources []string) (reach, error) {
 		return out, err
 	}
 	for _, s := range own.Services {
-		out.names = append(out.names, s.Name)
-		if !slices.ContainsFunc(ask, func(source string) bool { return isBelow(source, s.Name) }) {
-			continue
-		}
-		// A server, and a path that does not answer, is no set. No bind goes
-		// below a server, one that answers with a set neither.
-		if e := here.entry(s.Name); e != nil && e.Server {
-			continue
-		}
-		if d, err := c.describe(s.Name); err == nil && d.Entries != nil {
-			out.sets = append(out.sets, s.Name)
-		}
+		out = append(out, s.Name)
 	}
 	return out, nil
 }

@@ -479,7 +479,7 @@ func (c *client) whyNotFound(err error, name string, bound map[string]string) er
 	// A source at, below or above a path of the holder can be one that it
 	// holds. A bind with no server yet is in no GET /, so Show gives the
 	// caller's own binds.
-	may := reach{held, held}
+	may := reach(held)
 	var missing []string
 	for _, n := range sortedKeys(bound) {
 		// The Linker says what a local path lacks.
@@ -491,7 +491,7 @@ func (c *client) whyNotFound(err error, name string, bound map[string]string) er
 		var own realmOut
 		if _, oerr := c.call(realmService, "Show", struct{}{}, &own); oerr == nil {
 			for _, n := range own.Services {
-				may.names, may.sets = append(may.names, n.Name), append(may.sets, n.Name)
+				may = append(may, n.Name)
 			}
 			missing = slices.DeleteFunc(missing, may.holds)
 		}
@@ -515,15 +515,14 @@ func (c *client) whyNotFound(err error, name string, bound map[string]string) er
 }
 
 // namesSources adds to the Linker's refusal of a source that is not held each
-// source of bound that the holder of held may lack: one that is no held name
-// and above none. A held name may be a set, so no one of them is surely the
-// source. The Linker names no source: see its errNotHeld.
+// source of bound that the holder of held lacks: one that is at, below and
+// above no held name. The Linker names no source: see its errNotHeld.
 func namesSources(err error, held []string, bound map[string]string) error {
 	var e *apiError
 	if !errors.As(err, &e) || e.Message != "the source holds no such name to bind" {
 		return err
 	}
-	may := reach{names: held}
+	may := reach(held)
 	var sources []string
 	for _, n := range sortedKeys(bound) {
 		if !strings.HasPrefix(bound[n], "./") && !may.holds(bound[n]) {
@@ -550,7 +549,7 @@ func sortedKeys(m map[string]string) []string {
 // tasks. own says that it is the realm that the caller is in: for the host, which
 // has no task, that is the root, which has no limits. down marks the names whose
 // service does not answer.
-func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error {
+func printRealm(w io.Writer, r *realmOut, own bool, down map[string]string) error {
 	var b strings.Builder
 	columns := columnsOf(w)
 	root := own && r.Task == ""
@@ -616,9 +615,7 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]bool) error 
 	var rows [][]string
 	for _, n := range r.Services {
 		protocol := dash(n.Protocol)
-		if down[n.Name] {
-			protocol = "does not answer"
-		}
+		protocol = cmp.Or(down[n.Name], protocol)
 		row := []string{n.Name, protocol}
 		if sourced {
 			row = append(row, dash(cmp.Or(n.Source, n.To)))
@@ -829,6 +826,9 @@ func realmShow(c *client, a *args) error {
 	return c.print(answer, render)
 }
 
+// notAnswering is the cell of show for a name whose description cannot be read.
+const notAnswering = "does not answer"
+
 // showRealm is the realmCall of show.
 func (c *client) showRealm(name string) ([]byte, func(io.Writer) error, error) {
 	var out realmOut
@@ -839,12 +839,30 @@ func (c *client) showRealm(name string) ([]byte, func(io.Writer) error, error) {
 	return answer, func(w io.Writer) error {
 		// A name whose service does not answer: the caller's own name that it
 		// leads to has an error in the caller's GET /, or is gone from it.
-		down := map[string]bool{}
+		down := map[string]string{}
 		if r, err := c.here(); err == nil {
 			for _, n := range out.Services {
 				// A name that leads to no service of the host was not tried.
-				if e := r.entry(n.To); n.To != "" && (e == nil || e.Error != nil) {
-					down[n.Name] = true
+				if n.To == "" {
+					continue
+				}
+				switch e := r.entry(n.To); {
+				case e != nil && e.Error != nil:
+					down[n.Name] = notAnswering
+				case e != nil || n.Protocol != "":
+				case slices.ContainsFunc(r.names(), func(name string) bool { return isBelow(n.To, name) }):
+					// A path below a set or a server is in no GET /. A path
+					// that is wrongly spelled gives no description, and the
+					// cell names it.
+					own := ""
+					if r.Realm == nil {
+						own = "@" + out.ID + ":" + strings.TrimPrefix(n.Name, "/")
+					}
+					if d, err := c.describeRight(name, n.Name, n.To, own); err != nil || d.Entries == nil && d.Endpoints == nil {
+						down[n.Name] = "no description of " + find.URL(n.To)
+					}
+				default:
+					down[n.Name] = notAnswering
 				}
 			}
 		}
@@ -866,9 +884,11 @@ func (c *client) showOwn() error {
 	if err != nil {
 		return err
 	}
-	down := map[string]bool{}
+	down := map[string]string{}
 	for _, s := range r.Services {
-		down[s.Service] = s.Error != nil
+		if s.Error != nil {
+			down[s.Service] = notAnswering
+		}
 	}
 	if r.Realm == nil {
 		var out realmOut

@@ -40,7 +40,8 @@ What the service changes in a call:
   - `token`: a long-lived OAuth token of Claude Code, such as `claude setup-token` makes. The service sets `Authorization: Bearer <token>` and no `x-api-key`. It adds `oauth-2025-04-20` and `extended-cache-ttl-2025-04-11` to `anthropic-beta`, after every value that the caller sent, in the caller's order, and it adds no value that the caller sent already. The header then holds one line, with the values separated by commas.
   - `key` and `token` say the kind outright, for a credential of a prefix that `auto` does not know. With them, the service does not read the prefix.
   - The service refuses to start with another setting.
-- It removes `Sealab-Realm`, the hop-by-hop headers and every header that `Connection` names, in both directions, and it drops the provider's trailers.
+- It removes the hop-by-hop headers and every header that `Connection` names, in both directions, and it drops the provider's trailers.
+- It removes from the call each header whose name starts with `Sealab-`, in any case of letters, and `Sealab-Realm` from the answer.
 - It sets `Accept-Encoding: identity` on the call to the provider, in place of the caller's header, and also when the caller sent none.
   Without it a provider may compress the answer, because a call with no `Accept-Encoding` accepts any encoding.
   An answer with no compression is valid for every caller.

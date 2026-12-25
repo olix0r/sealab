@@ -104,7 +104,8 @@ Options:
   --bind PATH[=SOURCE]              the new realm holds SOURCE, and all below
                                     it, at PATH; SOURCE is a path, or
                                     ./REALM/.../NAME down to a served name or a
-                                    set; a local path reads no bind; --bind
+                                    set, or below a served name; a local path
+                                    reads no bind; --bind
                                     PATH is short for --bind PATH=PATH
   --attr KEY=VALUE                  the new realm holds the attribute KEY with
                                     VALUE, as the realm above does, or the root
@@ -776,8 +777,9 @@ Each service has its protocol and its endpoints. On the host, --realm NAME
 selects a realm that "sealab realm list" lists, and the host reads the
 description of a name of that realm that a server serves. In a task, --realm
 shows such a name of a realm below as "not read" in place of a protocol, with
-its source. A terminal can cut a line: "sealab service describe NAME" gives
-each endpoint.
+its source. It shows the same for a name whose right side goes on below a
+server with a part that only the host can read, such as "my-app". A terminal
+can cut a line: "sealab service describe NAME" gives each endpoint.
 
 Examples:
   sealab service list

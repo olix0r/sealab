@@ -5,7 +5,9 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // farSet answers below the served name inbox as the Linker of another host
@@ -82,12 +84,12 @@ func TestDescribeAsksForTheWholePathFirst(t *testing.T) {
 	wantLines(t, "describe", out, `/inbox/git`)
 }
 
-// A bind cannot go below a server, so realm apply refuses a source below a
-// server that answers with a set before it makes anything.
-func TestApplyLendsNoPathBelowTheSetOfAServer(t *testing.T) {
+// realm apply lends a path below a server, also one that the server's set
+// lists.
+func TestApplyLendsAPathBelowTheSetOfAServer(t *testing.T) {
 	h, kid := servedHostWith(t, farSet, "sealab.realm")
 	code, out, errb := h.inWith(`{"protocol":"sealab.olix0r.net/realm/v1","realms":{"x":{"bind":{"/g":"/inbox/git"}}}}`, kid, "realm", "apply", "-")
-	if code == 0 || !strings.Contains(errb, "the name /inbox/git") {
+	if code != 0 {
 		t.Errorf("realm apply: exit %d, stdout %q, stderr %q", code, out, errb)
 	}
 }
@@ -154,4 +156,158 @@ func TestTheListOfARealmPrintsAnErrorOfAServerClean(t *testing.T) {
 		t.Fatalf("service list: exit %d: %s", code, errb)
 	}
 	wantLines(t, "service list", out, `/g +does not answer: no \?\[2J\? +-`)
+}
+
+// With --realm, a path that a server's set lists and that the server then does
+// not have is said to be the server's, and no service of the host.
+func TestDescribeWithRealmOfAnEntryThatTheServerDoesNotHave(t *testing.T) {
+	h, _ := servedHostWith(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/inbox" {
+			io.WriteString(w, `{"entries":[{"service":"/apple/gone"}]}`)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, `{"code":"not_found","message":"no gone here"}`)
+	})
+	code, _, errb := h.sealab("service", "describe", "/inbox/gone", "--realm", "team/kid")
+	if code != 1 || !strings.Contains(errb, "the daemon inbox") || !strings.Contains(errb, "no gone here") || strings.Contains(errb, "service of the host") {
+		t.Errorf("describe: exit %d, %q", code, errb)
+	}
+}
+
+// A list ends within the bound that the Linker gives a server that never
+// answers, and names that server.
+func TestServiceListEndsWhenAServerNeverAnswers(t *testing.T) {
+	never := make(chan struct{})
+	var silent atomic.Bool
+	h, kid := servedHostWith(t, func(w http.ResponseWriter, r *http.Request) {
+		if silent.Load() {
+			<-never
+		}
+		farSet(w, r)
+	})
+	// The cleanups run last first: this one frees the handler before the
+	// server closes.
+	t.Cleanup(func() { close(never) })
+	silent.Store(true)
+	began := time.Now()
+	code, out, errb := h.in(kid, "service", "list")
+	if took := time.Since(began); code != 0 || took > 8*time.Second {
+		t.Fatalf("service list: exit %d after %s, %q%q", code, took, out, errb)
+	}
+	wantLines(t, "service list", out, `/inbox +does not answer: .*`)
+}
+
+// realm show says that a path below a server has no description only when the
+// path gives neither a description nor a set. A description that states no
+// protocol is a description.
+func TestShowMarksAPathWithNoDescription(t *testing.T) {
+	h, _ := servedHostWith(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/inbox", "/inbox/set":
+			io.WriteString(w, `{"entries":[{"service":"leaf"}]}`)
+		case "/inbox/plain":
+			io.WriteString(w, `{"service":"plain","description":"d","endpoints":[]}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, `{"code":"not_found","message":"no such path"}`)
+		}
+	})
+	h.must(t, "realm", "bind", "--bind", "/team=./team")
+	h.must(t, "realm", "new", "p", "--bind", "/plain=/team/inbox/plain", "--bind", "/set=/team/inbox/set", "--bind", "/none=/team/inbox/none")
+	out := h.must(t, "realm", "show", "p")
+	wantLines(t, "realm show p", out, `/none +no description of /team/inbox/none +\S+`)
+	for _, part := range []string{"of /team/inbox/plain", "of /team/inbox/set"} {
+		wantAbsent(t, "realm show p", out, part)
+	}
+}
+
+// A name that a set does not list is the set's to lack, and no service that
+// the caller or the host holds.
+func TestDescribeOfANameThatTheSetOfAServerLacks(t *testing.T) {
+	h, kid := servedHostWith(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/inbox" {
+			io.WriteString(w, `{"entries":[{"service":"/apple/git"}]}`)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, `{"code":"not_found","message":"no such path of apple"}`)
+	})
+	code, _, errb := h.in(kid, "service", "describe", "/inbox/nosuch")
+	if want := "sealab: not_found: the set /inbox holds no nosuch; it holds /inbox/git\n"; code != 1 || errb != want {
+		t.Errorf("describe: exit %d, stderr %q, want %q", code, errb, want)
+	}
+	// A name that the set lists, and that the server then lacks, gets the
+	// server's answer.
+	code, _, errb = h.in(kid, "service", "describe", "/inbox/git")
+	if want := "sealab: not_found: no such path of apple\n"; code != 1 || errb != want {
+		t.Errorf("describe: exit %d, stderr %q, want %q", code, errb, want)
+	}
+}
+
+// A right side that goes on below a server can hold a part that is no endpoint
+// name, which the host cannot write as a path. service list, service describe
+// and realm show read the realm's own path for it.
+func TestTheHostReadsARightSideBelowAServerWithAHyphen(t *testing.T) {
+	h, _ := servedHostWith(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/inbox/my-app":
+			io.WriteString(w, `{"service":"my-app","protocol":"x.example/p/v1","description":"d","endpoints":[{"name":"Go","description":"g"}]}`)
+		case "/inbox/my-plain":
+			io.WriteString(w, `{"service":"plain","description":"d","endpoints":[{"name":"Go","description":"g"}]}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, `{"code":"not_found","message":"no such path"}`)
+		}
+	})
+	h.must(t, "realm", "bind", "--bind", "/team=./team")
+	h.must(t, "realm", "new", "c", "--bind", "/s/v=/team/inbox/my-app", "--bind", "/s/p=/team/inbox/my-plain", "--bind", "/s/n=/team/inbox/my-none")
+	out := h.must(t, "service", "list", "--realm", "c")
+	wantLines(t, "service list", out, `/s/v +x\.example/p/v1 +Go`, `/s/p +- +Go`, `/s/n +does not answer: .*`)
+	if out := h.must(t, "service", "describe", "/s/v/Go", "--realm", "c"); !strings.Contains(out, "Go") {
+		t.Errorf("describe: %q", out)
+	}
+	out = h.must(t, "realm", "show", "c")
+	wantLines(t, "realm show c", out, `/s/n +no description of /team/inbox/my-none +\S+`)
+	for _, part := range []string{"of /team/inbox/my-app", "of /team/inbox/my-plain"} {
+		wantAbsent(t, "realm show c", out, part)
+	}
+	// Through a lent set the set of c lists the name, and the server may not,
+	// so the message says only what the server answers.
+	h.must(t, "realm", "new", "c/d", "--bind", "/t=/s")
+	code, _, errb := h.sealab("service", "describe", "/t/n", "--realm", "c/d")
+	if want := "sealab: not_found: /t/n of the realm c/d leads to the server of the daemon inbox, which answers not_found: no such path\n"; code != 1 || errb != want {
+		t.Errorf("describe: exit %d, stderr %q, want %q", code, errb, want)
+	}
+}
+
+// A task reads no path of a realm below, and no caller can write a part with a
+// hyphen directly below a server's name. service list then says that it did not
+// read such a name, and not that the name does not answer.
+func TestATaskDoesNotReadARightSideBelowAServerWithAHyphen(t *testing.T) {
+	h, _ := servedHostWith(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/inbox" {
+			io.WriteString(w, `{"service":"inbox","description":"d","endpoints":[{"name":"Go","description":"g"}]}`)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, `{"code":"not_found","message":"no such path"}`)
+	})
+	h.must(t, "realm", "bind", "--bind", "/team=./team")
+	h.must(t, "realm", "new", "m", "--image", "runs", "--bind", "/sys/realm", "--bind", "/team")
+	task := h.task(t, "m")
+	if code, out, errb := h.in(task, "realm", "new", "c", "--bind", "/s/v=/team/inbox/my-app", "--bind", "/s/n=/team/inbox/none"); code != 0 {
+		t.Fatalf("realm new: exit %d\n%s%s", code, out, errb)
+	}
+	code, out, errb := h.in(task, "service", "list", "--realm", "c")
+	if code != 0 {
+		t.Fatalf("service list: exit %d\n%s%s", code, out, errb)
+	}
+	// A part that the task can write is the server's to answer for.
+	wantLines(t, "service list", out, `/s/v +not read +-`, `/s/n +does not answer: .*`)
 }
