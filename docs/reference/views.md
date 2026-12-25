@@ -20,7 +20,7 @@ A pane too narrow for every column drops DEV first, then NET, IMAGE, ID, MODEL, 
 `/` filters the tree by a part of an id, a name, a label or a state, or by the word `daemon`, or `cron` for one with a schedule; a daemon whose task starts or runs is found also by the id of that task.
 A text with a mark finds a name as the tree writes it, as `svc/`, `&bot` or `jev&`.
 The state is at most 6 cells: `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), red after a run that failed, or `never` with no next time; a daemon whose task runs shows `run`, and one whose task starts shows `star`.
-NET is the word of the network of a task or a daemon, as `inet`, in at most 12 cells, and `-` says that its start named none, also for a task in an island.
+NET is the word of the network of a task or a daemon, as `inet`, in at most 12 cells, and `-` says that its start named none, also for a task that has tethers.
 DEV has the words of the devices of a task or a daemon, as `gpu`, in the same way.
 IMAGE is the word of the image of a task or a daemon, as its realm calls it, such as `agent`, in at most 16 cells.
 On the line of a realm IMAGE is blank, NET is `⇄` when the realm holds a network, and DEV is `▣` when it holds a device; the key `i` names them.
@@ -248,7 +248,7 @@ REALM is a name or an id, as `sealab realm show` takes it, and a realm that does
 The upper part is the realm's name, id, limits, memory and processor time, as `Show` of `/sys/realm` with `usage` gives them.
 After the id, the line `below` names each realm below it, by its name within the realm, such as `review, work`; a realm with none has no such line.
 Below those lines, the part `holds` shows what `Show` of `/sys/realm` gives of the realm, in nine sections: `reaches`, `serves`, `volumes`, `images`, `networks`, `devices`, `attributes`, `variables` and `daemons`.
-It does not show the realm's island, which `sealab realm show` gives.
+It does not show the realm's tethers, which `sealab realm show` gives.
 `reaches` holds what the realm reaches: the member `services` of `Show`.
 `serves` holds one line for each name that a daemon or a task of the realm serves, a local name too.
 A stopped daemon serves none.

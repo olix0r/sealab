@@ -85,7 +85,7 @@ When `SEALAB_TEST_BRIDGE` names the built binary, the tests of `internal/linker`
 SEALAB_TEST_BRIDGE=$PWD/bridge/target/x86_64-unknown-linux-gnu/release/sealab-bridge go test -run Bridge ./internal/linker/
 ```
 
-When `SEALAB_TEST_RASTA` names the program `rasta`, by an absolute path, the tests of `internal/runner` start real tasks in islands (`island_podman_test.go`).
+When `SEALAB_TEST_RASTA` names the program `rasta`, by an absolute path, the tests of `internal/runner` start real tasks with tethers (`tether_podman_test.go`).
 Without it, they skip.
 One of them reaches `example.com` and `example.org`.
 
@@ -103,7 +103,7 @@ nix run . -- help
 
 `nix run git+https://tangled.org/olix0r.net/sealab -- help` builds and runs the command with no clone.
 The package holds the binary and the link `git-remote-sealab`.
-The package `rasta` holds the program that makes a task's island, with the `nft` and the `ip` that it runs (`docs/reference/install.md`, "Islands").
+The package `rasta` holds the program that makes the network of a task with tethers, with the `nft` and the `ip` that it runs (`docs/reference/install.md`, "Tethers").
 
 The packages `sealab-image`, `base-image`, `agent-image`, `svc-anthropic-image` and `svc-telemetry-image` are the images `localhost/sealab:dev`, `localhost/sealab-base:dev`, `localhost/sealab-agent:dev`, `localhost/sealab-svc-anthropic:dev` and `localhost/sealab-svc-telemetry:dev`.
 The packages `svc-openai-image` and `svc-antigravity-image` are `localhost/sealab-svc-openai:dev` and `localhost/sealab-svc-antigravity:dev`.

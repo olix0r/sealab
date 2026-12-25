@@ -223,13 +223,14 @@ The examples of the other documents take these words, as in `sealab realm new de
 The words stay after a restart and a reboot, and a build of an image under the same name needs no new command.
 `docs/reference/realms.md`, "The words of the root", says how a word gets a new source and how it goes.
 
-## Islands
+## Tethers
 
-The Runner can start a task in an *island*: a network that reaches only what its allowances give (`docs/reference/realms.md`, "A realm's island").
-The program `rasta` makes each island.
-A task runs in one when its start names no network and its realm holds an island.
-A host without `rasta` runs each task of a realm with no island, and each task that names a network.
-There, a task that needs an island does not start, and a `realm bind` of the root that adds or changes an allowance is refused.
+The Runner can start a task with *tethers*: its network then reaches only what they lead to (`docs/reference/realms.md`, "A realm's tethers").
+The program `rasta` makes that network.
+`rasta` calls the text of a tether an allowance, and the network that it makes an island.
+A task has tethers when its start names no network and its realm holds them.
+A host without `rasta` runs each task of a realm with no tether, and each task that names a network.
+There, a task that needs a tether does not start, and a `realm bind` of the root that adds or changes a tether is refused.
 
 Without Nix, the host needs `nft` and `ip`, and a build of `rasta`, which is in Rust:
 
@@ -346,7 +347,7 @@ in
 ```
 
 `sealab.homeModules.default` is the module of home-manager, `sealab.packages` holds the packages, and `sealab.lib` holds `fragments` and `shellImage`.
-`sealab.packages` holds no `rasta`: give `services.sealab.rasta` a package of your own, with `bin/rasta`, which finds `nft` and `ip` ("Islands").
+`sealab.packages` holds no `rasta`: give `services.sealab.rasta` a package of your own, with `bin/rasta`, which finds `nft` and `ip` ("Tethers").
 `pkgs` is a nixpkgs with the Go that `go.mod` names: today the unstable channel alone holds it, and `flake.lock` names a revision that builds.
 
 ### A description of the root

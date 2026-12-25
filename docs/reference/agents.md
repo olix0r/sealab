@@ -68,7 +68,7 @@ The base image holds it where Debian's `python3` finds it, so `import sealab` wo
 `NAME` is a name, or a path such as `/model/anthropic`.
 For a service of the system, by its name such as `sealab.task` or by its path such as `/sys/task`, `call` and `stream` use the form that the module finds (see `docs/reference/command-line.md`, "A call of an endpoint").
 The module finds it at the first such call of a process, for each socket.
-`sealab.names()` sends `GET /` and gives the whole object: `about`, `realm`, `services`, `images`, `networks`, `devices`, `island` and `volumes`.
+`sealab.names()` sends `GET /` and gives the whole object: `about`, `realm`, `services`, `images`, `networks`, `devices`, `tethers` and `volumes`.
 Each call opens one connection, reads the whole answer and closes it.
 The module takes the socket from a nonempty `SEALAB_SOCKET`, which it reads at each call, and else `/run/sealab/sealab.sock`, which it does not check.
 It does not take the host's socket below `XDG_RUNTIME_DIR`, as the command line does.
@@ -213,7 +213,7 @@ A program of the image that starts a vendor's program with arguments of its own 
 The sha256 of the Codex package is a build argument with no default.
 The release of `agy` is 1.6.1, by the sha512 of each archive in the Containerfile.
 The same image serves the renewal of the login of `agy` (see `docs/reference/inference.md`, "The Antigravity service").
-The image holds the certificates of the public authorities, of the day that the base was built, so a program of a task with a network or an island can check a TLS server.
+The image holds the certificates of the public authorities, of the day that the base was built, so a program of a task with a network or with tethers can check a TLS server.
 A container of the host that speaks to a server by TLS itself, as the login does, mounts the host's bundle read-only, which follows the host's updates.
 
 ## The fronts

@@ -9,7 +9,7 @@
   inputs.home-manager.url = "github:nix-community/home-manager";
   inputs.home-manager.inputs.nixpkgs.follows = "nixpkgs";
 
-  # The program that makes a task's island (`services.sealab.rasta`).
+  # The program that makes the network of a task with tethers (`services.sealab.rasta`).
   inputs.rasta.url = "git+https://tangled.org/olix0r.net/rasta";
   inputs.rasta.inputs.nixpkgs.follows = "nixpkgs";
 

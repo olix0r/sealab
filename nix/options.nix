@@ -151,9 +151,9 @@ in
       default = null;
       example = lib.literalExpression "sealab.packages.\${system}.rasta";
       description = ''
-        The package of `rasta`, with `bin/rasta`, which makes a task's island.
+        The package of `rasta`, with `bin/rasta`, which makes the network of a task with tethers.
         The package holds the `nft` and the `ip` that `rasta` runs. With null,
-        the Runner starts no task in an island.
+        the Runner starts no task with tethers.
       '';
     };
 

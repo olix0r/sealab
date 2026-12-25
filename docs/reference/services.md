@@ -133,7 +133,7 @@ To keep the facts of the service, lend the realm of its server `sealab.telemetry
 To move it back, start the program again and take the name from the root.
 While the root binds a name, a service of the directory with that name is not reached, and the Linker logs once "a service of the host has a name that the root binds, and nothing reaches it while the root binds the name".
 
-`sealab realm bind --exact` with no realm named gives the root the names, the words and the island of its options alone, so to take one name away, give the other names, each word of an image, a network and a device, and each path of the island (see `docs/reference/realms.md`, "The words of the root"):
+`sealab realm bind --exact` with no realm named gives the root the names, the words and the tethers of its options alone, so to take one name away, give the other names, each word of an image, a network and a device, and each path of the tethers (see `docs/reference/realms.md`, "The words of the root"):
 
 ```
 bin/sealab realm show
@@ -141,8 +141,8 @@ bin/sealab realm bind --exact --bind /bsky/write=./atrt/write --image base=local
 bin/sealab realm bind --exact --image base=localhost/sealab-base:dev
 ```
 
-The first command gives each name and each word of the root, with its source, and each allowance, and the last takes all of the names away.
-The second and the third command are each refused when a realm holds a word that they do not give, or when a bind of a realm's island would give nothing.
+The first command gives each name and each word of the root, with its source, and each tether, and the last takes all of the names away.
+The second and the third command are each refused when a realm holds a word that they do not give, or when a bind of a realm's tethers would give nothing.
 A name goes also while a realm holds it, and a call of it in that realm then answers `unavailable`.
 
 A service of the host's directory has the path `/NAME` alone at the root.

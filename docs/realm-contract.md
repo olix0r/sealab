@@ -11,16 +11,16 @@ It combines eight things:
 | **Images** | the one that its start chooses | those that its maker lends |
 | **Networks** | none, or the one that its start names | those that its maker lends |
 | **Devices** | none, or those that its start names | those that its maker lends |
-| **Island** | all that its allowances give, when its start names no network | the allowances that its maker lends |
+| **Tethers** | all that they lead to, when its start names no network | those that its maker lends |
 | **Volumes** | each one, at `/vol/NAME` | those that its maker lends, whole or one directory, read-write or read-only |
 | **Attributes** | none: the Linker reads them | those that its maker lends |
 | **Limits** on memory, processes and CPU | a share, with everything else in the realm | a share, and a lower limit if its maker sets one |
 
 Services, images, networks, devices and volumes are *lent by name*.
-An allowance of an island is lent by its path, or by a prefix of it ("A realm's island").
+A tether is lent by its path, or by a prefix of it ("A realm's tethers").
 An attribute is lent by its key ("A realm's attributes").
 A maker lends only what the realm above has, and chooses the name that the new realm uses.
-At the top, the host lends: its services, its volumes, each attribute that the Linker knows, the words of images, networks and devices that it gave the root, and the allowances of the root's island.
+At the top, the host lends: its services, its volumes, each attribute that the Linker knows, the words of images, networks and devices that it gave the root, and the tethers of the root.
 
 Limits are *shared*.
 A realm's limit binds all its tasks and all the realms below it together.
@@ -36,7 +36,7 @@ The traffic of a network does not pass through the Linker ("A realm's networks")
 - The environment and the working directory are settings for the tasks of the realm.
   They are not lent: a realm below starts with none ("A realm's environment", "A realm's working directory").
 - A realm has no process of its own.
-  A task is a program that runs in a realm, in a container whose network is the one that its start names, or else the realm's island, and holds the realm's services under the same paths ("A task").
+  A task is a program that runs in a realm, in a container whose network is the one that its start names, or else reaches what the realm's tethers lead to, and holds the realm's services under the same paths ("A task").
 - The root realm, the host's own socket, is the one exception: it holds every service of the host, each under its own service name, and the system's three services at `/sys/realm`, `/sys/task` and `/sys/volume` ("The system's paths"), and its list follows the directory where the host's services serve (`docs/reference/services.md`, "The host's services").
   It also holds each attribute that the Linker knows ("A realm's attributes").
 - The Linker serves each task that runs on a socket of its own.
@@ -179,27 +179,27 @@ The format of a body, the format of an answer and a service's errors are that se
 
 ## Lending by name
 
-A realm holds services, images, networks, devices, volumes, attributes and an island.
-A maker lends them by a call of `/sys/realm/New` or `/sys/realm/Bind`, which binds them in the members `bind`, `images`, `networks`, `devices`, `island`, `volumes` and `attrs`.
+A realm holds services, images, networks, devices, volumes, attributes and tethers.
+A maker lends them by a call of `/sys/realm/New` or `/sys/realm/Bind`, which binds them in the members `bind`, `images`, `networks`, `devices`, `tethers`, `volumes` and `attrs`.
 
 - The source of a realm is the realm that it is directly below: the host for a realm that the host makes, the realm that the caller is in for a realm that a task makes, and the realm `PARENT` for a realm `PARENT/NAME`.
 - A maker lends only what its source holds, or, for a volume, owns.
   What the source lacks gets `not_found`.
 - The root holds words of images, networks and devices as any realm does, and a realm directly below it takes them.
   The host gives the root each word with a source of the host, by a `Bind` with no `realm` ("The words of the root").
-- The root holds an island too, each path with the text of its allowance, and each realm takes a path of its source ("A realm's island").
+- The root holds tethers too, each path with its text, and each realm takes a path of its source ("A realm's tethers").
 - A `Bind` adds what it names, and binds what the realm holds under that name already to the new source.
   A bind that the realm made for itself is the exception: a maker does not replace a served name, and replaces an inward bind only by another one, with `exact` ("A change of a realm").
   Without `exact`, it takes nothing away. With `exact`, what the call does not name goes, but for some inward names ("A change of a realm").
-  A longer bind of an island can take an allowance from a shorter one also without `exact` ("A realm's island").
+  Among tethers, a longer bind can take a tether from a shorter one also without `exact` ("A realm's tethers").
 - A realm below follows a change of its source, and gains nothing that a `Bind` adds above: its own maker lends ("A change of a realm").
-  A prefix of an island is the exception: a realm below that takes a prefix gains each allowance that a `Bind` adds below it ("A realm's island").
+  A prefix of the tethers is the exception: a realm below that takes a prefix gains each tether that a `Bind` adds below it ("A realm's tethers").
 - A `Bind` that names no realm is the one bind that a realm's own task makes: it gives the caller's own realm an inward bind, a path of the realm that leads to a name that the realm or a realm below serves, or to a realm below, which is a set ("A change of a realm").
   The host makes it for the root, and gives the root its words with it.
 - The realm's record holds each bind, attribute, image, network, device and volume as its maker gave it, and a restart of the Linker restores the realm from there.
-  It holds each bind of the island in the same way.
-  For a realm whose source is a realm, a restore resolves each bind, image, network, device, island and volume again against what the source restored, checks each attribute against it, and a realm for which one fails is held.
-  For a realm whose source is the root, a restore resolves each word of an image, a network and a device against the words of the root, and each bind of its island against the island of the root, and does not ask the host whether it holds a service, an image, a network, a device or a volume ("A realm's services", "The words of the root", "A realm's volumes").
+  It holds each bind of the tethers in the same way.
+  For a realm whose source is a realm, a restore resolves each bind, image, network, device, tether and volume again against what the source restored, checks each attribute against it, and a realm for which one fails is held.
+  For a realm whose source is the root, a restore resolves each word of an image, a network and a device against the words of the root, and each bind of its tethers against the tethers of the root, and does not ask the host whether it holds a service, an image, a network, a device or a volume ("A realm's services", "The words of the root", "A realm's volumes").
 - A realm whose record names a task as its parent is held: no realm is below a task.
   A realm or a task whose record and the Runner differ on its parent, at a restore or at a later check of the Runner's list, is held.
 - A realm or a task that is held is served no more; the Linker stops no task of it and removes nothing of it in the Runner, its directory and its socket go, its record stays, and it logs `held` with the reason.
@@ -351,10 +351,10 @@ A server that gives no description and no set in time, or one that fails the che
 No answer, description, span or log line holds the Linker's own form of the path, which holds a realm's id.
 
 The root holds inward binds too, beside the services of the host's directory.
-Its record is the file `root-realm.json` in the Linker's state directory, and holds these binds, the words of the root and its island ("The words of the root", "A realm's island").
+Its record is the file `root-realm.json` in the Linker's state directory, and holds these binds, the words of the root and its tethers ("The words of the root", "A realm's tethers").
 A start reads it before it serves a task, so a path of the root answers `unavailable`, and never `not_found`, until the restore reaches its server.
-A record of the root that does not parse, or that holds a path, a target, a word, a source or an allowance that a restore refuses, or an empty target, is held: the root binds no path and holds no word and no allowance, the record stays, and a `Bind` of the root answers `internal`.
-A realm that takes a word or an allowance of the root is then held too, with its record.
+A record of the root that does not parse, or that holds a path, a target, a word, a source or a tether that a restore refuses, or an empty target, is held: the root binds no path and holds no word and no tether, the record stays, and a `Bind` of the root answers `internal`.
+A realm that takes a word or a tether of the root is then held too, with its record.
 
 - The root lends such a path as it lends a service of the host, and the record of the realm that takes it is the same.
 - The Linker decides at each call whether a path of the host is one that the root binds.
@@ -427,7 +427,7 @@ A maker whose realm holds the attribute holds the name, and `Show` gives the att
 
 The root holds words of images, networks and devices, each with a source of the host: the full name of an image, a network of the host or a CDI name.
 The host gives them in the members `images`, `networks` and `devices` of a `Bind` with no `realm`, and a realm directly below the root takes them by word, as any realm takes the words of the realm above.
-The same `Bind` gives the root its island, in the member `island`, and the rules of an allowance are in "A realm's island".
+The same `Bind` gives the root its tethers, in the member `tethers`, and the rules of a tether are in "A realm's tethers".
 
 - The rules of a word and the bounds of 64 images, 16 networks and 16 devices hold for the root.
 - `New` and `Bind` of a realm directly below the root refuse with `invalid_argument` a source that is no word, such as a full image name, and with `not_found` a word that the root does not hold.
@@ -436,7 +436,7 @@ The same `Bind` gives the root its island, in the member `island`, and the rules
 - A `Bind` that gives a word another source changes what each realm that holds the word has, at any depth, and each task that starts after it has the new source.
   It is refused with `invalid_argument` when a task runs or starts, or a daemon is not stopped, in a realm that holds what the word leads to through this word.
   The message names one such task or daemon and its realm. A task of another realm does not hinder the call.
-- With `exact`, each word of the root that the call does not give goes, of every kind, and so does each path of its island and each inward name that it does not give.
+- With `exact`, each word of the root that the call does not give goes, of every kind, and so does each path of its tethers and each inward name that it does not give.
   A call that would take a word that a realm holds is refused with `invalid_argument`, the message names the realm, and nothing changes.
 - A `Bind` of the root is taken whole or not at all.
 - A record of a realm directly below the root from before the root held words names the sources of the host itself.
@@ -494,7 +494,7 @@ A word has the form of an image's word, and the rules on a missing word, on the 
 - A realm takes a word held by its immediate parent, and holds no network that its maker does not lend.
 - `Run`, `Spawn` and `NewDaemon` take one word as the member `network`.
   A word that the realm lacks gets `not_found`, and the message lists the realm's networks.
-  A task whose start gives no word runs in the realm's island, and has no network when the realm has no island ("A realm's island").
+  A task whose start gives no word has the realm's tethers, and has no network when the realm holds none ("A realm's tethers").
   A `Run` or a `Spawn` gets `unavailable`, and starts no task, when a `Bind` changes a network or a device of the call before the task starts.
 - The start of a task with a network waits until the host has a default route, IPv4 or IPv6, because podman makes the network from the host's routes of that moment.
   The task is `starting` until then, and fails when systemd's limit on the time of a start passes first.
@@ -537,74 +537,76 @@ The rules of a word, of a missing word, of a realm below and of the bound of 16 
 - `Show` and `List` of `/sys/realm` and `GET /` give a realm's devices in the member `devices`, sorted by word, each with `device`, the word, and `source`, the CDI name.
   `Show`, `List` and `Wait` of `/sys/task`, and `ShowDaemon` and `ListDaemons`, give the words in `devices`, absent for none.
 
-## A realm's island
+## A realm's tethers
 
-A realm holds an *island*: a set of allowances for the network, each a text under a path.
-A task of the realm whose start names no network runs in the island: it reaches what the allowances of the realm give, and nothing else.
+A realm holds *tethers* for the network, each a text under a path.
+A tether is one line to one place, and not the whole connection of the host.
+A task of the realm whose start names no network has the realm's tethers, and reaches what they lead to and nothing else.
+`rasta` calls the text of a tether an allowance, and the network that it makes an island.
 
-| The realm's island | The start names a network | The task has |
+| The realm's tethers | The start names a network | The task has |
 |---|---|---|
-| empty | no | no network |
-| empty | yes | that network |
-| holds an allowance | no | the island |
-| holds an allowance | yes | that network, and not the island |
+| none | no | no network |
+| none | yes | that network |
+| one or more | no | the realm's tethers |
+| one or more | yes | that network, and not the tethers |
 
 - One rule holds for `Run`, `Spawn`, a task of a daemon, a start of a task in its own realm and a foreground start.
-- No call of a start takes an allowance, a path of an island or a switch for one: the texts come from what the realm holds.
-  A start gives the Runner the texts of the island, sorted, each one once.
-- The island of a task is the one of its start.
-  A changed or a removed allowance is refused while a task runs.
-  An added allowance reaches the next task, and not one that runs.
-- On a host with no `rasta`, the start of a task in an island gets the Runner's `unavailable`, and starts nothing.
+- No call of a start takes a tether, a path of a tether or a switch for one: the texts come from what the realm holds.
+  A start gives the Runner the texts of the tethers, sorted, each one once.
+- The tethers of a task are those of its start.
+  A changed or a removed tether is refused while a task runs.
+  An added tether reaches the next task, and not one that runs.
+- On a host with no `rasta`, the start of a task that has tethers gets the Runner's `unavailable`, and starts nothing.
   A daemon waits and tries again, as after any start that fails.
 - A realm that holds a prefix only to lend it on runs its own tasks in all of it.
-- A realm that holds a network word too has a way beside its island: each start in it can name the word.
-  An operator who wants the island as the only way out lends the realm no network word.
-- An `in` allowance claims a port of the host for one task.
+- A realm that holds a network word too has a way beside its tethers: each start in it can name the word.
+  An operator who wants the tethers as the only way out lends the realm no network word.
+- An `in` tether claims a port of the host for one task.
   A second task of the realm that starts while the first runs fails, and its log names the port.
-  Such an allowance belongs in a realm of one daemon.
+  Such a tether belongs in a realm of one daemon.
 
-A maker lends a realm's island in the member `island` of `/sys/realm/New` and of `/sys/realm/Bind`, an object from each path of the realm to a path of its source.
+A maker lends a realm's tethers in the member `tethers` of `/sys/realm/New` and of `/sys/realm/Bind`, an object from each path of the realm to a path of its source.
 
 - A path is a `/` and one part or more, joined by `/`, as a path of a service is.
-- The root takes the text of one allowance as the source of a path, such as `out tls to api.example.com:443`, in a `Bind` with no `realm`.
-  Each of these gets `invalid_argument`: a name that is no path, a source that starts with `/`, a text that does not start with `in ` or `out `, a text with a byte outside printable ASCII or with a comma, a text of more than 1024 bytes, a path with another path of the root below it, and more than 64 paths.
-  One path holds one allowance.
-  A text that starts with `in ` ends in ` from host`, and any other gets `invalid_argument`: `an "in" allowance takes "from host" alone for now`.
+- The root takes the text of one tether as the source of a path, such as `out tls to api.example.com:443`, in a `Bind` with no `realm`.
+  Each of these gets `invalid_argument`: a name that is no path, a source that starts with `/`, a text that does not start with `in ` or `out `, a text with a byte outside printable ASCII or with a comma, a text of more than 1024 bytes, a path with another path of the root below it, and more than 64 tethers.
+  One path holds one tether.
+  A text that starts with `in ` ends in ` from host`, and any other gets `invalid_argument`: `an "in" tether takes "from host" alone for now`.
 - The Linker does not judge the language of a text.
-  A `Bind` of the root that adds an allowance, or changes a text, has the Runner check each new text before it writes a record.
-  A text that `rasta` refuses gets `invalid_argument`, with the path of the allowance and the reason of `rasta`.
+  A `Bind` of the root that adds a tether, or changes a text, has the Runner check each new text before it writes a record.
+  A text that `rasta` refuses gets `invalid_argument`, with the path of the tether and the reason of `rasta`.
   On a host with no `rasta`, such a `Bind` gets the Runner's `unavailable`.
-  A `Bind` that only removes allowances, or that touches none, asks nothing, so an operator can clear an island on such a host.
+  A `Bind` that only removes tethers, or that touches none, asks nothing, so an operator can clear the tethers on such a host.
   A restore asks nothing, so the Linker starts on such a host, and holds what it held.
 - A realm below the root takes a path of the realm above as the source.
   A bind `LEFT=SOURCE` gives each path above that is `SOURCE` or is below it, with `LEFT` in place of `SOURCE`.
-  So a prefix takes each allowance below it, also one that is added later, and a realm can rename a path or a prefix.
+  So a prefix takes each tether below it, also one that is added later, and a realm can rename a path or a prefix.
 - When two left sides are at or above one path of the realm, the longest one alone takes that path, also when it has nothing there.
-  A bind below another bind of the realm is taken also when the shorter one gives a single allowance.
+  A bind below another bind of the realm is taken also when the shorter one gives a single tether.
   A prefix then gives both.
 - A side of a bind that is no path gets `invalid_argument`.
-  A bind that gives no path gets `not_found`: the realm above holds no allowance at the source or below it, or a longer bind takes each one.
-- A realm holds at most 64 paths, counted after the prefixes are read.
+  A bind that gives no path gets `not_found`: the realm above holds no tether at the source or below it, or a longer bind takes each one.
+- A realm holds at most 64 tethers, counted after the prefixes are read.
   A call that gives more gets `invalid_argument`.
 
-A change of an island takes the rule of a word of the root, so a realm below never holds what its maker does not hold.
+A change of a realm's tethers takes the rule of a word of the root, so a realm below never holds what its maker does not hold.
 
-- An added allowance is taken at any time, and each realm below that takes a prefix above it gains it.
-  One case differs: while a task still runs in a realm whose removal has not landed, and the realm's island does not resolve, each change of the root's island is refused.
+- An added tether is taken at any time, and each realm below that takes a prefix above it gains it.
+  One case differs: while a task still runs in a realm whose removal has not landed, and the realm's tethers do not resolve, each change of the root's tethers is refused.
 - A changed text, and a path that goes, is refused with `invalid_argument` while a task runs or starts, or a daemon is not stopped, in a realm, at any depth, that holds the path.
-  A `Bind` that names a realm follows "A change of a realm": it changes the island of that realm only while no task runs or starts in the realm or below it, and no daemon there is not stopped, unless it only adds.
-- A change after which a bind of a realm below gives no path, or a realm below holds more than 64 paths, is refused, and the message names that realm.
-  A removal below a prefix that keeps another allowance is taken, and each realm below then holds less.
-- A restore resolves each island again, and holds a realm with a bind that gives no path.
-  A record of the root with a text that fails a check of its form, an `in` allowance not `from host` among them, is held, and so is each realm that takes a word or an allowance of the root.
+  A `Bind` that names a realm follows "A change of a realm": it changes the tethers of that realm only while no task runs or starts in the realm or below it, and no daemon there is not stopped, unless it only adds.
+- A change after which a bind of a realm below gives no path, or a realm below holds more than 64 tethers, is refused, and the message names that realm.
+  A removal below a prefix that keeps another tether is taken, and each realm below then holds less.
+- A restore resolves the tethers of each realm again, and holds a realm with a bind that gives no path.
+  A record of the root with a text that fails a check of its form, an `in` tether not `from host` among them, is held, and so is each realm that takes a word or a tether of the root.
 
-`Show` of `/sys/realm` and `GET /` give a realm's island in the member `island`, a list sorted by `name` and absent when it is empty.
-Each entry has `name`, the path in the realm, and `allowance`, the text.
+`Show` of `/sys/realm` and `GET /` give a realm's tethers in the member `tethers`, a list sorted by `name` and absent when it is empty.
+Each entry has `name`, the path in the realm, and `text`, the text.
 `Show` of a realm directly below the caller's realm gives in `given` the bind that gives the path, whole, as `/llm=/providers` ("What the maker gave").
-`List` does not give the island.
+`List` does not give the tethers.
 
-`Show` of `/sys/task` gives in `island` each allowance that the task started with, sorted by `name`, each with `name` and `allowance`, and absent for a task in no island.
+`Show` of `/sys/task` gives in `tethers` each tether that the task started with, sorted by `name`, each with `name` and `text`, and absent for a task with no tether.
 `List` and `Wait` do not give it.
 The record of the task holds it, as each path with its text, before the Runner gets the start, and a restore reads it from the record alone.
 
@@ -716,13 +718,13 @@ A `Bind` that gives a volume under a volume name that the realm owns gets `alrea
 
 ## What the maker gave
 
-`Show` of a realm directly below the caller's realm gives, in the member `given` of each entry of `services`, `images`, `networks`, `devices`, `island` and `volumes`, what the maker of the realm gave for it, in a form that `New` and `Bind` take again.
+`Show` of a realm directly below the caller's realm gives, in the member `given` of each entry of `services`, `images`, `networks`, `devices`, `tethers` and `volumes`, what the maker of the realm gave for it, in a form that `New` and `Bind` take again.
 For the host, the caller's realm is the root.
 `New` and `Bind` of such a realm answer as `Show` does.
 
 - For a service name, an image, a network and a device, `given` is the maker's word for the source.
   A realm's record holds a word of the root as `@root:WORD`, and its `given` is `WORD`.
-- For an entry of `island`, it is the maker's bind `LEFT=SOURCE` that gives the path, whole. Each entry that one bind gives has the same `given`.
+- For an entry of `tethers`, it is the maker's bind `LEFT=SOURCE` that gives the path, whole. Each entry that one bind gives has the same `given`.
 - For a volume, it is `SOURCE:NAME:MODE`, with the mode that the maker gave, and `SOURCE/PATH` for a part.
   `mode` is the mode in effect, which is `ro` when the realm above holds the volume read-only.
 
@@ -740,14 +742,14 @@ These have no `given`:
 ## A change of a realm
 
 `/sys/realm/Bind` changes a realm in place.
-It takes the members of `New` that say what a realm holds and how its tasks run: `bind`, `images`, `networks`, `devices`, `island`, `volumes`, `env`, `workdir`, `memory_max`, `processes_max` and `cpu_max`, and `attrs`, and the member `exact`.
+It takes the members of `New` that say what a realm holds and how its tasks run: `bind`, `images`, `networks`, `devices`, `tethers`, `volumes`, `env`, `workdir`, `memory_max`, `processes_max` and `cpu_max`, and `attrs`, and the member `exact`.
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.
 
-- A call whose result differs from the realm only in added binds, added attributes, added words of images, networks and devices and added paths of an island is taken at any time, and reaches a running task as before, but for a bind that the next point names.
+- A call whose result differs from the realm only in added binds, added attributes, added words of images, networks and devices and added tethers is taken at any time, and reaches a running task as before, but for a bind that the next point names.
   A path is added when each path that the realm held keeps its text.
-  A longer bind of the island that takes a path from a shorter one adds no path, unless the text is the same.
+  A longer bind that takes a path from a shorter one adds no path, unless the text is the same.
   So is a call that gives a word another source that leads to the same image, network or device of the host: it changes nothing for the realm, for a realm below it or for a task.
-  So is a call that gives a path of the island another source with the same text.
+  So is a call that gives a path of a tether another source with the same text.
   A call that changes nothing is no error.
 - A bind whose left side is above or below another left side of the realm changes where a path leads.
   A call that adds one is refused while a task runs or starts, or a daemon is not stopped, in the realm, or in a realm below that reaches the path.
@@ -758,16 +760,16 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   A task runs when it has not ended, or when it has ended in the Linker and the Runner's stop has not landed. A task starts while its `Run` or `Spawn` is in flight.
   The message names one such task by its id, by its label when it has one, and its realm as the caller writes it, or the daemon that is not stopped by its name. Nothing changes.
   A daemon that is stopped does not hold the call, and a call that is taken reaches the next task of a daemon that starts after it.
-- A realm below follows. The Linker resolves the binds, the images, the networks, the devices, the island and the volumes of the realm, and then of each realm below it, parents first, against the set of its source after the change.
-  A realm below that would hold a bind, an image, a network, a device or a volume that leads nowhere, a bind of an island that gives no path or more than 64 paths of an island, or an attribute that its source does not hold, or more parts than a realm holds, refuses the call with `invalid_argument`. The message names the realm below, as the caller writes it, and the reason. Nothing changes.
-  The record of a realm below holds its binds, the words of images, networks and devices, the paths of the island and the volume names of its source, and is not written.
+- A realm below follows. The Linker resolves the binds, the images, the networks, the devices, the tethers and the volumes of the realm, and then of each realm below it, parents first, against the set of its source after the change.
+  A realm below that would hold a bind, an image, a network, a device or a volume that leads nowhere, a bind of tethers that gives no path or more than 64 tethers, or an attribute that its source does not hold, or more parts than a realm holds, refuses the call with `invalid_argument`. The message names the realm below, as the caller writes it, and the reason. Nothing changes.
+  The record of a realm below holds its binds, the words of images, networks and devices, the paths of the tethers and the volume names of its source, and is not written.
   A change that makes a server of a set, above a path that a realm below holds, is refused in the same way, also a `Bind` with no `realm` that only replaces a bind.
   A set that gained a server with no change of a bind refuses no change.
   A change that moves a bind, or takes one away, is refused too when a path that a realm below holds leads to a server or a set before it, and to neither after it.
   A source can lend a path below a set that leads to neither: such a path refuses no change.
   A realm below that a `New` is making follows too.
   A New whose realm above changed after New read it, and before the new realm began, is refused with `unavailable`, and makes nothing.
-- A `Bind` with no `realm` acts on the caller's own realm, or on the host on the root, and takes only `bind` and `exact`, and on the host `images`, `networks`, `devices` and `island` too ("The words of the root", "A realm's island").
+- A `Bind` with no `realm` acts on the caller's own realm, or on the host on the root, and takes only `bind` and `exact`, and on the host `images`, `networks`, `devices` and `tethers` too ("The words of the root", "A realm's tethers").
   A call from a task that does not hold `/sys/realm` answers `not_found`.
   A call that gives another member answers `invalid_argument`, and the message names the member.
 - Each bind of such a `Bind` has the form `/PATH=./REALM/.../NAME2`.
@@ -786,7 +788,7 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
   The binds count toward the 128 of the realm, and a call that passes them answers `invalid_argument`.
   The root counts the services of the host's directory and the system's three with them, and a `Bind` of the root that cannot list the directory answers `unavailable`, and nothing changes.
 - With `exact`, such a `Bind` gives the realm the inward names of the call alone, and takes away no name of another kind.
-  On the host it gives the root the words and the island of the call alone too, so a call that gives only `bind` and `exact` takes each word and each allowance away, and is refused while a realm holds a word or a bind of an island would give nothing.
+  On the host it gives the root the words and the tethers of the call alone too, so a call that gives only `bind` and `exact` takes each word and each tether away, and is refused while a realm holds a word or a bind of tethers would give nothing.
   A name that the call gives as the realm holds it stays, whether or not a daemon or a task serves its target now, and one that it gives with another target is bound to that target, which is checked as for a new name.
   An inward name with the empty target stays.
   In a realm, a call that would take away a name that a realm directly below holds, or the last bind below a path that such a realm holds, answers `invalid_argument`, and nothing changes.
@@ -869,7 +871,7 @@ A service of the host is trusted not to name itself where that matters, as "What
 
 A task is a program in a container with a read-only root and `/tmp` to write in, and with no device but those that its start names ("A realm's devices").
 It has the network that its start names ("A realm's networks").
-A task whose start names none runs in the realm's island, and has no network when the realm has no island ("A realm's island").
+A task whose start names none has the realm's tethers, and has no network when the realm holds none ("A realm's tethers").
 The root of a task with a device is not read-only.
 It runs in a realm and holds the realm's services, under the same paths. A task cannot narrow or rename them: a task that must hold less runs in a realm that holds less.
 Each task has a scope of its own on the Runner's tree, directly below the realm or the task that it runs under. The task's socket is the socket of that scope.
@@ -963,12 +965,12 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
 - `Show` gives in `serve` the names that the task's `Run` or `Spawn` gave, and `local` when they are local, also for a task that ended ("A task that serves").
 - After removal, `Show`, `Wait` and `Output` answer `not_found` for the task, and `List` omits it.
 - A task has two streams, and the Runner keeps each apart: no order between them is kept.
-  `Output` takes the member `stream`, `stdout`, `stderr` or `island`, and `stdout` when it is absent.
+  `Output` takes the member `stream`, `stdout`, `stderr` or `tether`, and `stdout` when it is absent.
   Any other value is `invalid_argument`, an empty string and `null` too.
-  The stream `island` is not one that the task writes: it holds the facts of the task's island, one line for each opening and each refusal.
-  `Output` of `island` takes `lines` and `follow` as `stderr` does, takes no `from`, has no header `Output-Dropped`, and has the same readers.
-  It is empty for a task that ran in no island.
-- `Show` gives in `island` what the task started with ("A realm's island").
+  The stream `tether` is not one that the task writes: it holds the facts of the task's tethers, one line for each opening and each refusal.
+  `Output` of `tether` takes `lines` and `follow` as `stderr` does, takes no `from`, has no header `Output-Dropped`, and has the same readers.
+  It is empty for a task that had no tether.
+- `Show` gives in `tethers` what the task started with ("A realm's tethers").
 - The Runner keeps at most 1 MiB of `stdout` by default, and an answer of `stderr` without `follow` holds at most as much; the host can set another limit with `sealab runner --output-limit BYTES`.
   `stdout` is the task's result: the Runner keeps its first bytes, and drops and counts the bytes after them, so that a result is whole or known to be cut.
   `stderr` is the task's log: it goes to the host's journal, and `Output` of `stderr` gives its end, the last lines that fit in the limit.
@@ -987,7 +989,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   The kernel counts both for the task alone, without the tasks below it, and two reads of `cpu_usec` make a rate.
   `List` of `/sys/realm`, and `Show` of it with `realm`, take `usage` too, and give each realm that the caller made the same two members, read from the realm's slice: the realm with every task and realm below it, together, with `cpu_usec` counted from the time the realm was made.
   A realm's `cpu_usec` keeps the processor time of its tasks that ended, and its `memory_bytes` is that of the processes that run now, so it is near 0 for a realm with no running task.
-  The program that makes a task's island runs in a unit of its own, so the task's two members leave it out, and a realm's count it.
+  The program that makes the network of a task with tethers runs in a unit of its own, so the task's two members leave it out, and a realm's count it.
   `Show` of `/sys/realm` gives its tasks neither, and without `realm` it ignores `usage`.
   Each is absent for a task that does not run, and when the host does not give it, with no error: a host whose user manager has no memory controller gives no `memory_bytes`.
   A running task can lack either in any one answer, as when a read is late or the task's unit failed between the list and the read, so a reader that makes a rate expects a gap.
@@ -1011,7 +1013,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   A client that resumes a cut follow of `stderr` asks again with no `from`, and the answer holds the end of the log again.
 - `Output` of `stderr` takes `lines`, a count of lines, 0 when absent: a `lines` above 0 bounds the answer to the last `lines` lines of the log that fit in the limit, and a `lines` of 0 sets no bound on lines.
   A long line comes whole, unless the limit cuts it.
-  A `lines` below 0 is an error `invalid_argument`, and so is a `lines` above 0 for `stdout`, whose message says that `lines` counts the lines of `stderr` and of `island` alone.
+  A `lines` below 0 is an error `invalid_argument`, and so is a `lines` above 0 for `stdout`, whose message says that `lines` counts the lines of `stderr` and of `tether` alone.
 - An exact output is promised for a task that only appends to its output: a follow that sees the file shrink is cut, and a task that truncates and writes again between two looks of the follow is not seen.
 - `Output` with `follow` true of a task that the host lost gives the empty answer of `Output`, with a length of 0, and ends at once.
 
@@ -1155,7 +1157,7 @@ The Linker binds `/NAME=./NAME` in the daemon's realm for each, and with `local`
 ## A reboot
 
 - A realm's record is on the disk, and it is what is true.
-  After a reboot of the host, each realm whose record restores comes back with its id, its name, its services, its attributes, its limits, its images, its networks, its devices, its island, its volumes, the volumes that it owns, its environment and its working directory.
+  After a reboot of the host, each realm whose record restores comes back with its id, its name, its services, its attributes, its limits, its images, its networks, its devices, its tethers, its volumes, the volumes that it owns, its environment and its working directory.
   No task of it runs: each task comes back ended, as the last item says.
   A loss of power soon after the write of a record that did not sync can bring back the record before it, and the realm is then as that record says (`docs/reference/tasks.md`, "A reboot").
 - A realm ends by `/sys/realm/Remove`, or with the realm above it.
@@ -1250,8 +1252,8 @@ Five service names are read as the five paths:
   A realm that holds `/sys/task` lets its tasks run tasks and see them.
 - Every endpoint of the task service needs a path of the caller that leads to it, and so does every endpoint of the realm service ("The system's paths"). A call of a service that the caller does not hold answers `not_found`, as for any service name that the caller does not hold.
 - A task asks about itself in `GET /`, whatever it holds: the member `realm` of the answer gives the name of the realm that it is in, from the host down, its own id, the limits that bind it, the names of the volumes that its realm owns and its realm's attributes.
-  Show with no realm gives a task its realm name, task id, effective limits, service names, attributes, volumes, the names of the volumes that its realm owns, images, networks, devices and island.
-  On the host, Show with no realm gives the root: its service names, its attributes, its words of images, networks and devices with their sources, its island, and the volumes that the host offers. `sealab realm show` with no NAME prints it.
+  Show with no realm gives a task its realm name, task id, effective limits, service names, attributes, volumes, the names of the volumes that its realm owns, images, networks, devices and tethers.
+  On the host, Show with no realm gives the root: its service names, its attributes, its words of images, networks and devices with their sources, its tethers, and the volumes that the host offers. `sealab realm show` with no NAME prints it.
 - `/sys/volume/New` makes a volume under the volume name, and answers as `Show` does.
   With `realm`, a realm that the caller made owns it.
   Without `realm`, on the host the volume is one that the host offers, and from a task the realm that the task is in owns it.
@@ -1333,7 +1335,7 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
 - `images`: the realm's images, sorted by word, each with `image`, the realm's word, and `source`, the full name that it leads to; absent when it has none. On the host's socket, the images of the root ("The words of the root").
 - `networks`: the realm's networks, sorted by word, each with `network`, the realm's word, and `source`, the host's source that it leads to; absent when it has none. On the host's socket, the networks of the root ("The words of the root").
 - `devices`: the realm's devices, sorted by word, each with `device`, the realm's word, and `source`, the CDI name that it leads to; absent when it has none. On the host's socket, the devices of the root ("The words of the root").
-- `island`: the realm's island, sorted by `name`, each with `name`, the realm's path, and `allowance`, the text; absent when it has none. On the host's socket, the island of the root ("A realm's island"). A task of the realm whose start names no network runs in it.
+- `tethers`: the realm's tethers, sorted by `name`, each with `name`, the realm's path, and `text`, the text; absent when it has none. On the host's socket, the tethers of the root ("A realm's tethers"). A task of the realm whose start names no network has them.
 - `volumes`: the realm's volumes, sorted by name, each with `name`, `path` (`/vol/NAME`), `mode` (`rw` or `ro`); absent when it has none. On the host's socket, each `source` that the host offers ("A realm's volumes").
 
 `GET /<path>` of a server gets the same entry that `GET /` gives that path, from the same check.
@@ -1731,7 +1733,7 @@ A service may hold a call open until something changes or a time passes, and the
 
 These endpoints wait:
 
-- `/sys/task/Wait` takes a task and `timeout_seconds`, at most 60, and answers as `Show` does, without `args`, `env`, `workdir`, `serve`, `local` and `island`: at once when the task has ended, and else when the time passes. A state of `starting` or `running` in the answer says that the time passed first.
+- `/sys/task/Wait` takes a task and `timeout_seconds`, at most 60, and answers as `Show` does, without `args`, `env`, `workdir`, `serve`, `local` and `tethers`: at once when the task has ended, and else when the time passes. A state of `starting` or `running` in the answer says that the time passed first.
 - The Runner's `Wait`, which the Linker alone calls, takes a cursor, which the client copies from the last answer, and answers with the events after it and the next cursor. A cursor is opaque to the client. The answer counts the events that the Runner dropped since the cursor, when its log was too short; a client that sees a number above zero reads the full state again.
 
 ## A stream

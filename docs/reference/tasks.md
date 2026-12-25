@@ -4,11 +4,11 @@
 
 A realm has a name, which its maker gives, and which is how a person acts on it.
 A name is unique among the realms directly below one realm, or directly below the host, and a realm below another is a path: `daftpunk/helper`.
-A realm holds services, images, networks, devices, volumes, attributes, an island, an environment, a working directory and limits, and has no process of its own.
+A realm holds services, images, networks, devices, volumes, attributes, tethers, an environment, a working directory and limits, and has no process of its own.
 A task is a program that runs in a realm, in a container with a read-only root.
 It writes in `/tmp` and in the realm's volumes, holds the realm's services under the same paths, and has no device unless its start names it.
 Its network is the one of the realm's that its start names (see `docs/reference/realms.md`, "A realm's networks").
-A task whose start names none runs in the realm's island, and has no network when the realm has no island (`docs/reference/realms.md`, "A realm's island").
+A task whose start names none has the realm's tethers, and has no network when the realm holds none (`docs/reference/realms.md`, "A realm's tethers").
 The root of a task with a device is not read-only (see `docs/reference/realms.md`, "A realm's devices").
 
 ```
@@ -117,10 +117,10 @@ bin/sealab task remove "$id"
 `task wait` waits until the task has ended, and without `--output` prints one line on standard output: `task ID STATE, exit N`, or `task ID STATE` for a task with no exit status.
 `task show` calls `/sys/task/Show` and gives the label and the reason for the end.
 `task wait` calls `/sys/task/Wait`, which the Linker holds for at most 60 seconds at a time, and calls again until the end; `--for` bounds the wait: the command asks again only until the time has passed, and takes an end that the last call returns.
-`--json` prints the last answer of `Wait`, the task in the form of `/sys/task/Show` without `args`, `env`, `workdir`, `serve`, `local` and `island`.
+`--json` prints the last answer of `Wait`, the task in the form of `/sys/task/Show` without `args`, `env`, `workdir`, `serve`, `local` and `tethers`.
 `task output` prints what the task printed, its standard output to standard output exactly as the task printed it, and the end of its standard error to standard error, as lines from the journal.
-`task output --island` prints the facts of the task's island alone, and prints nothing for a task with no island.
-For a task in an island, `task show` prints under `ISLAND` the allowances that the task started with.
+`task output --tether` prints the facts of the task's tethers alone, and prints nothing for a task with no tether.
+For a task with tethers, `task show` prints under `TETHER` the tethers that the task started with.
 For a text result, `x=$(sealab task output TASK 2>/dev/null)` captures the retained standard output with trailing newlines removed.
 The Runner keeps 1 MiB of standard output by default, the first bytes, and gives the last lines of standard error that fit in 1 MiB.
 A follow of standard error that is cut is asked again with no `from`, and the command prints the line `sealab: task REF: the follow of standard error was cut, and the end of the log comes again` before the new answer.
@@ -233,7 +233,7 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
 
 - A daemon is in a realm, which is always named, and holds what that realm holds: its services, volumes, images, networks, devices, environment, working directory and limits.
   `--network WORD` of `daemon new` gives each task of the daemon that network, and each `--device WORD` a device.
-  Without `--network`, each task of the daemon runs in the island that the realm holds at its start.
+  Without `--network`, each task of the daemon has the tethers that the realm holds at its start.
   It has no services and no limits of its own.
   `--env` and `--workdir` of `daemon new` are those of `task run`, and they win over the realm's.
   A name is unique among the daemons of one realm, and has the form of a realm's name.
@@ -357,12 +357,12 @@ A daemon persists with its realm, and a task does not.
   To retire a held realm, the operator stops the Linker, removes the record of the realm and of everything below it by the records, `ID.json` in the state directory, and starts the Linker.
   A start that then holds nothing removes in the Runner each realm that no record names, and the volumes that those realms own.
   A held realm whose slice is gone, as after a reboot, leaves each volume that it owns, `sealab-rvol-ID-NAME` with each `.` of NAME written as `-`, which the operator removes with `podman volume rm`.
-- **The record of a task in an island** holds in `island` each path that the task started with, with its text, and `Show` of `/sys/task` gives it.
-- **The record of the root,** `root-realm.json`, holds the names that the root binds (see `docs/reference/services.md`, "A name that the root binds"), its words of images, networks and devices, and its island (see `docs/reference/realms.md`, "The words of the root" and "A realm's island").
-  One that does not parse or does not pass the checks is held: the root binds no name and holds no word and no allowance, and a `realm bind` of the root answers `internal`.
-  Each realm that takes a word or an allowance of the root is held then, with what is below it, and every other realm restores.
+- **The record of a task with tethers** holds in `tethers` each path that the task started with, with its text, and `Show` of `/sys/task` gives it.
+- **The record of the root,** `root-realm.json`, holds the names that the root binds (see `docs/reference/services.md`, "A name that the root binds"), its words of images, networks and devices, and its tethers (see `docs/reference/realms.md`, "The words of the root" and "A realm's tethers").
+  One that does not parse or does not pass the checks is held: the root binds no name and holds no word and no tether, and a `realm bind` of the root answers `internal`.
+  Each realm that takes a word or a tether of the root is held then, with what is below it, and every other realm restores.
   To retire it, the operator stops the Linker, removes the file or writes it right, and starts the Linker.
-  A realm that takes a word or an allowance of the root restores only from a start at which the root holds it.
+  A realm that takes a word or a tether of the root restores only from a start at which the root holds it.
 - **An error of I/O at a start,** as of a record that cannot be read or of a realm directory that cannot be made again, fails the start and removes nothing, and systemd starts the Linker again.
 - **A sync of the state directory that fails** after the write of a record fails no call: the Linker logs "a record is written and the state directory did not sync; a crash of the host can bring back the record before it", with the realm's id, and goes on, and the removal of a record logs "a realm record cannot be removed".
   When the host then loses power before a later sync of the directory, the next start can find the record before it, and acts as that record says: this is a known limit.
