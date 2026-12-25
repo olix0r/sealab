@@ -18,9 +18,6 @@ pub const HOST_NAME: &str = "host.rasta.internal";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transport {
     Tcp,
-    /// No process asks for UDP in this slice. The decision holds it, so that
-    /// `within` has one meaning for the whole language.
-    #[allow(dead_code)]
     Udp,
 }
 
@@ -89,8 +86,10 @@ pub enum Verdict {
 
 /// What the decision knows beyond the set.
 pub trait World {
-    /// True when the host holds this address at this moment.
-    fn host_holds(&self, addr: IpAddr) -> bool;
+    /// True when the host holds this address at this moment. `towards` is
+    /// the transport and the port of the opening in question: the host may
+    /// route the packets of one port apart.
+    fn host_holds(&self, addr: IpAddr, towards: Option<(Transport, u16)>) -> bool;
     /// The names for which the name map holds this address.
     fn names_of(&self, addr: IpAddr) -> Vec<Name>;
     /// The addresses that the name map holds for this name.
@@ -137,7 +136,8 @@ pub fn decide(set: &Set, opening: &Opening, hello: Option<&Hello>, world: &dyn W
         return Verdict::Refuse(Why::DnsPort);
     }
     let addr = plain(opening.addr);
-    let good = |a: &IpAddr| is_public(*a) && !never(*a) && !world.host_holds(*a);
+    let towards = Some((opening.transport, opening.port));
+    let good = |a: &IpAddr| is_public(*a) && !never(*a) && !world.host_holds(*a, towards);
     let (class, mut why) = if addr == IpAddr::V4(HOST_V4) {
         (
             Class::Host(IpAddr::V4(Ipv4Addr::LOCALHOST)),
@@ -150,7 +150,7 @@ pub fn decide(set: &Set, opening: &Opening, hello: Option<&Hello>, world: &dyn W
         )
     } else if never(addr) {
         return Verdict::Refuse(Why::NeverAddress);
-    } else if world.host_holds(addr) {
+    } else if world.host_holds(addr, towards) {
         (Class::Held, Why::HostAddress)
     } else {
         (Class::Other, Why::NoAllowance)
@@ -318,9 +318,36 @@ pub fn maps_name(set: &Set, name: &Name) -> bool {
     set.outs().any(|(_, out)| out.to.names(name))
 }
 
+/// The address under which the task sees an admitted peer. A peer on the
+/// host shows as the address that stands for the host, never as loopback and
+/// never as an address of the host. `None` is a peer that the island cannot
+/// show: the island's own address, the address that stands for the host
+/// when the peer is not on the host, and an address that is no source.
+pub fn shown_peer(peer: IpAddr, on_host: bool) -> Option<IpAddr> {
+    let peer = plain(peer);
+    if on_host {
+        return Some(match peer {
+            IpAddr::V4(_) => HOST_V4.into(),
+            IpAddr::V6(_) => HOST_V6.into(),
+        });
+    }
+    let own: [IpAddr; 4] = [
+        HOST_V4.into(),
+        HOST_V6.into(),
+        IpAddr::V4(OWN_V4),
+        IpAddr::V6(OWN_V6),
+    ];
+    if never(peer) || own.contains(&peer) {
+        return None;
+    }
+    Some(peer)
+}
+
+/// The island's own addresses, which the task holds.
+pub const OWN_V4: Ipv4Addr = Ipv4Addr::new(10, 255, 255, 2);
+pub const OWN_V6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0x7261, 0, 0, 0, 0, 0, 2);
+
 /// The place of the `in` allowance that admits this peer at this port of the host.
-/// No process accepts in this slice: the tests of `within` call this.
-#[allow(dead_code)]
 pub fn admit(
     set: &Set,
     transport: Transport,
@@ -329,7 +356,7 @@ pub fn admit(
     world: &dyn World,
 ) -> Option<usize> {
     let peer = plain(peer);
-    let on_host = || peer.is_loopback() || world.host_holds(peer);
+    let on_host = || peer.is_loopback() || world.host_holds(peer, None);
     set.0.iter().position(|allowance| match allowance {
         Allowance::In {
             proto,
@@ -388,7 +415,7 @@ pub mod tests {
     const HELD: &[&str] = &["192.168.1.10", "198.41.0.4", "2606:4700::99"];
 
     impl World for Model {
-        fn host_holds(&self, addr: IpAddr) -> bool {
+        fn host_holds(&self, addr: IpAddr, _towards: Option<(Transport, u16)>) -> bool {
             HELD.iter().any(|held| ip(held) == addr)
         }
         fn names_of(&self, addr: IpAddr) -> Vec<Name> {

@@ -8,10 +8,11 @@ use std::io::Write;
 use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-/// The rate of the facts of refusals: this many at once, and this many more
-/// in each second. A task makes a refusal with one packet, so without a rate
-/// it fills the disk of the host. An opening costs the task a connection, and
-/// its facts have no rate.
+/// The rate of the facts of refusals and of lookups: this many at once, and
+/// this many more in each second. A task makes a refusal with one packet and
+/// a lookup with one datagram, so without a rate it fills the disk of the
+/// host. An opening costs the task a connection, and the facts of an opening
+/// and of its close have no rate.
 const BURST: f64 = 50.0;
 const EACH_SECOND: f64 = 10.0;
 
@@ -19,10 +20,10 @@ pub struct Facts(Mutex<State>);
 
 struct State {
     to: File,
-    /// The refusals that the rate still permits, and the moment of that count.
+    /// The facts with a rate that the rate still permits, and the moment of that count.
     permitted: f64,
     counted: Instant,
-    /// The refusals that the rate left out since the last fact that counted them.
+    /// The facts that the rate left out since the last fact that counted them.
     left_out: u64,
 }
 
@@ -108,15 +109,15 @@ impl Facts {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Writes the fact of an opening, of a close or of an answer.
+    /// Writes the fact of an opening or of a close.
     pub fn write(&self, ev: &str, fields: &[(&str, Value)]) {
         self.state().write(ev, fields);
     }
 
-    /// Writes the fact of a refusal, when the rate permits one. A refusal
-    /// that the rate leaves out is counted, and a later fact holds the count:
-    /// `"ev":"refuse","why":"left-out","count":N`.
-    pub fn refusal(&self, ev: &str, fields: &[(&str, Value)]) {
+    /// Writes the fact of a refusal or of a lookup, when the rate permits
+    /// one. A fact that the rate leaves out is counted, and a later fact
+    /// holds the count: `"ev":"refuse","why":"left-out","count":N`.
+    pub fn limited(&self, ev: &str, fields: &[(&str, Value)]) {
         let mut state = self.state();
         let now = Instant::now();
         let gained = now.duration_since(state.counted).as_secs_f64() * EACH_SECOND;
@@ -193,14 +194,14 @@ mod tests {
         let started = Instant::now();
         const REFUSALS: u64 = 20_000;
         for port in 0..REFUSALS {
-            facts.refusal(
+            facts.limited(
                 "refuse",
                 &[("port", port.into()), ("why", "no-allowance".into())],
             );
         }
         // An opening has no rate, and the count stands before it.
         facts.write("open", &[("port", 443.into())]);
-        facts.refusal("refuse-name", &[("name", "x.test".into())]);
+        facts.limited("refuse-name", &[("name", "x.test".into())]);
         facts.end();
         let most = BURST + EACH_SECOND * started.elapsed().as_secs_f64() + 1.0;
         let lines = read(&path);
@@ -232,7 +233,7 @@ mod tests {
     fn a_few_refusals_are_each_a_fact() {
         let (facts, path) = facts_in_a_file("few");
         for port in 0..BURST as u64 {
-            facts.refusal("refuse", &[("port", port.into())]);
+            facts.limited("refuse", &[("port", port.into())]);
         }
         facts.end();
         let lines = read(&path);

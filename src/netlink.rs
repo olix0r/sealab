@@ -24,8 +24,10 @@ const RTM_GETROUTE: u16 = 26;
 const NLMSG_ERROR: u16 = 2;
 /// `NLM_F_REQUEST`.
 const REQUEST: u16 = 1;
-/// `RTA_DST` of `linux/rtnetlink.h`.
+/// `RTA_DST`, `RTA_IP_PROTO` and `RTA_DPORT` of `linux/rtnetlink.h`.
 const RTA_DST: u16 = 1;
+const RTA_IP_PROTO: u16 = 27;
+const RTA_DPORT: u16 = 29;
 /// The types of a route with which the kernel takes a packet for itself, or
 /// for more than one host: `RTN_LOCAL`, `RTN_BROADCAST`, `RTN_ANYCAST` and
 /// `RTN_MULTICAST`.
@@ -64,13 +66,19 @@ fn aligned(len: usize) -> usize {
     (len + 3) & !3
 }
 
-/// The request for the route to one address.
-fn request(seq: u32, addr: IpAddr) -> Vec<u8> {
+/// The request for the route to one address. With `towards`, a protocol of
+/// IP and a port, the kernel answers for a packet of that protocol to that
+/// port: a rule of the host may send such a packet to a route of its own,
+/// as `ip rule add dport 22 lookup local` does.
+fn request(seq: u32, addr: IpAddr, towards: Option<(u8, u16)>) -> Vec<u8> {
     let (family, octets): (u8, Vec<u8>) = match addr {
         IpAddr::V4(a) => (libc::AF_INET as u8, a.octets().to_vec()),
         IpAddr::V6(a) => (libc::AF_INET6 as u8, a.octets().to_vec()),
     };
-    let len = HEADER + RTMSG + ATTR + octets.len();
+    // Each of the two attributes has four bytes of header and four of
+    // value: one byte or two, and zeros up to the alignment.
+    let more = if towards.is_some() { 2 * (ATTR + 4) } else { 0 };
+    let len = HEADER + RTMSG + ATTR + octets.len() + more;
     let mut out = Vec::with_capacity(len);
     out.extend_from_slice(&(len as u32).to_ne_bytes());
     out.extend_from_slice(&RTM_GETROUTE.to_ne_bytes());
@@ -83,6 +91,16 @@ fn request(seq: u32, addr: IpAddr) -> Vec<u8> {
     out.extend_from_slice(&((ATTR + octets.len()) as u16).to_ne_bytes());
     out.extend_from_slice(&RTA_DST.to_ne_bytes());
     out.extend_from_slice(&octets);
+    if let Some((protocol, port)) = towards {
+        out.extend_from_slice(&((ATTR + 1) as u16).to_ne_bytes());
+        out.extend_from_slice(&RTA_IP_PROTO.to_ne_bytes());
+        out.extend_from_slice(&[protocol, 0, 0, 0]);
+        out.extend_from_slice(&((ATTR + 2) as u16).to_ne_bytes());
+        out.extend_from_slice(&RTA_DPORT.to_ne_bytes());
+        // The port is in the order of the network.
+        out.extend_from_slice(&port.to_be_bytes());
+        out.extend_from_slice(&[0, 0]);
+    }
     out
 }
 
@@ -122,20 +140,26 @@ fn read(packet: &[u8], seq: u32) -> io::Result<Option<bool>> {
 }
 
 impl Routes {
-    /// Makes the socket. The kernel gives it an address at the first question.
+    /// Makes the socket and binds it. The kernel lists a netlink socket in
+    /// `/proc/net/netlink` once it is bound, and binds an unbound one at its
+    /// first send alone. With the bind here, the list names each netlink
+    /// socket of the opener from its start, before any question.
     pub fn open() -> io::Result<Routes> {
-        let socket = Socket::new(
+        let socket: OwnedFd = Socket::new(
             Domain::from(libc::AF_NETLINK),
             Type::RAW,
             Some(Protocol::from(libc::NETLINK_ROUTE)),
-        )?;
-        Ok(Routes(Mutex::new((socket.into(), 0))))
+        )?
+        .into();
+        sys::bind_netlink(socket.as_fd())?;
+        Ok(Routes(Mutex::new((socket, 0))))
     }
 
     /// True when the kernel of this network namespace takes a packet for
     /// `addr` itself at this moment: its route has the type local, anycast,
     /// broadcast or multicast. An address with no route is not the host's.
-    pub fn host_holds(&self, addr: IpAddr) -> io::Result<bool> {
+    /// `towards` is the protocol of IP and the port of the packet in question.
+    pub fn host_holds(&self, addr: IpAddr, towards: Option<(u8, u16)>) -> io::Result<bool> {
         // One question at a time: the answer is the next packet of the socket.
         let mut guard = self
             .0
@@ -143,7 +167,7 @@ impl Routes {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         guard.1 = guard.1.wrapping_add(1);
         let (socket, seq) = (guard.0.as_fd(), guard.1);
-        sys::send(socket, &request(seq, addr.to_canonical()), &[])?;
+        sys::send(socket, &request(seq, addr.to_canonical(), towards), &[])?;
         let mut buf = vec![0u8; BUF];
         // An answer to a question that an error cut short may still wait.
         for _ in 0..MAX_SKIPPED {
@@ -174,26 +198,69 @@ mod tests {
         // A list of interface addresses names 127.0.0.1 alone.
         for held in ["127.0.0.1", "127.0.0.2", "127.200.1.1", "::ffff:127.0.0.2"] {
             for _ in 0..3 {
-                assert!(routes.host_holds(ip(held)).unwrap(), "{held}");
+                assert!(routes.host_holds(ip(held), None).unwrap(), "{held}");
+            }
+            // The kernel takes the question for a packet of TCP and of UDP
+            // to a port, and answers it as it routes such a packet.
+            for towards in [(6, 22), (17, 4433), (6, 65535)] {
+                assert!(
+                    routes.host_holds(ip(held), Some(towards)).unwrap(),
+                    "{held} {towards:?}"
+                );
             }
         }
-        // Broadcast and multicast are no address of one far host.
-        for held in ["255.255.255.255", "127.255.255.255", "224.0.0.1"] {
-            assert!(routes.host_holds(ip(held)).unwrap(), "{held}");
+        // Broadcast is no address of one far host.
+        assert!(routes.host_holds(ip("127.255.255.255"), None).unwrap());
+        // The limited broadcast and multicast leave by an interface. A host
+        // with loopback alone has no route for them, as for each far address.
+        let own = std::net::UdpSocket::bind("0.0.0.0:0")
+            .and_then(|socket| socket.connect("192.0.2.1:9").and(socket.local_addr()));
+        if own.is_ok() {
+            for held in ["255.255.255.255", "224.0.0.1"] {
+                assert!(routes.host_holds(ip(held), None).unwrap(), "{held}");
+            }
+        } else {
+            eprintln!("skip: no route leaves this host, so none is of broadcast or multicast");
         }
         // An address of the outside: a route that leaves, or no route at all.
         for far in ["192.0.2.1", "1.1.1.1", "2001:db8::7"] {
-            assert!(!routes.host_holds(ip(far)).unwrap(), "{far}");
+            assert!(!routes.host_holds(ip(far), None).unwrap(), "{far}");
+            assert!(
+                !routes.host_holds(ip(far), Some((6, 443))).unwrap(),
+                "{far}"
+            );
+            assert!(
+                !routes.host_holds(ip(far), Some((17, 443))).unwrap(),
+                "{far}"
+            );
         }
         // An address of an interface, when the host routes IPv4.
-        let own = std::net::UdpSocket::bind("0.0.0.0:0")
-            .and_then(|socket| socket.connect("192.0.2.1:9").and(socket.local_addr()));
         if let Ok(own) = own {
-            assert!(routes.host_holds(own.ip()).unwrap(), "{own}");
+            assert!(routes.host_holds(own.ip(), Some((6, 22))).unwrap(), "{own}");
         }
         if std::net::UdpSocket::bind("[::1]:0").is_ok() {
-            assert!(routes.host_holds(ip("::1")).unwrap());
+            assert!(routes.host_holds(ip("::1"), None).unwrap());
+            assert!(routes.host_holds(ip("::1"), Some((6, 22))).unwrap());
         }
+    }
+
+    #[test]
+    fn the_kernel_lists_the_new_socket() {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::MetadataExt;
+        let routes = Routes::open().unwrap();
+        let number = routes.0.lock().unwrap().0.as_raw_fd();
+        let inode = std::fs::metadata(format!("/proc/self/fd/{number}"))
+            .unwrap()
+            .ino();
+        // The table has a head line, and the inode is the last word of a line.
+        let table = std::fs::read_to_string("/proc/net/netlink").unwrap();
+        let listed = table
+            .lines()
+            .skip(1)
+            .filter_map(|line| line.split_whitespace().last()?.parse::<u64>().ok())
+            .any(|listed| listed == inode);
+        assert!(listed, "inode {inode} is not in:\n{table}");
     }
 
     fn message(kind: u16, seq: u32, body: &[u8]) -> Vec<u8> {
@@ -244,7 +311,7 @@ mod tests {
 
     #[test]
     fn the_request_has_the_form_of_the_kernel() {
-        let v4 = request(9, ip("203.0.113.9"));
+        let v4 = request(9, ip("203.0.113.9"), None);
         assert_eq!(v4.len(), 36);
         assert_eq!(u32_at(&v4, 0), Some(36));
         assert_eq!((u16_at(&v4, 4), u16_at(&v4, 6)), (Some(26), Some(1)));
@@ -252,8 +319,23 @@ mod tests {
         assert_eq!(&v4[16..18], &[2, 32]);
         assert_eq!((u16_at(&v4, 28), u16_at(&v4, 30)), (Some(8), Some(1)));
         assert_eq!(&v4[32..], &[203, 0, 113, 9]);
-        let v6 = request(9, ip("2001:db8::7"));
+        let v6 = request(9, ip("2001:db8::7"), None);
         assert_eq!((v6.len(), &v6[16..18]), (48, &[10u8, 128][..]));
+        // The protocol and the port follow the address, each in an
+        // attribute of its own: `RTA_IP_PROTO` and `RTA_DPORT`.
+        let tcp = request(9, ip("203.0.113.9"), Some((6, 22)));
+        assert_eq!((tcp.len(), u32_at(&tcp, 0)), (52, Some(52)));
+        assert_eq!(&tcp[..4], &52u32.to_ne_bytes());
+        assert_eq!(&tcp[4..36], &v4[4..]);
+        assert_eq!((u16_at(&tcp, 36), u16_at(&tcp, 38)), (Some(5), Some(27)));
+        assert_eq!(&tcp[40..44], &[6, 0, 0, 0]);
+        assert_eq!((u16_at(&tcp, 44), u16_at(&tcp, 46)), (Some(6), Some(29)));
+        assert_eq!(&tcp[48..], &[0, 22, 0, 0]);
+        let udp = request(9, ip("2001:db8::7"), Some((17, 4433)));
+        assert_eq!(
+            (udp.len(), udp[52], &udp[60..62]),
+            (64, 17, &[0x11u8, 0x51][..])
+        );
     }
 
     #[test]

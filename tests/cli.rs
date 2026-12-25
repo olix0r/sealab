@@ -47,19 +47,42 @@ fn check_prints_the_normal_text() {
         "out tcp to [2001:0db8::7]/128:1-65535",
     ]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-    assert_eq!(
-        stdout(&out),
-        "out tls to api.example.com:443\nin udp 4433 from 203.0.113.0/24\nout tcp to 192.0.2.7:22\nout tcp to [2001:db8::7]:1-65535\n"
-    );
-    // The printed text is a request with the same print.
-    let lines: Vec<String> = stdout(&out).lines().map(str::to_string).collect();
-    let mut again = vec!["check"];
-    for line in &lines {
-        again.extend(["--allow", line]);
+    // One line, with `, ` between two allowances.
+    let line = "out tls to api.example.com:443, in udp 4433 from 203.0.113.0/24, out tcp to 192.0.2.7:22, out tcp to [2001:db8::7]:1-65535\n";
+    assert_eq!(stdout(&out), line);
+    // The printed line is a set, and a request with the same print.
+    assert_eq!(stdout(&rasta(&["check", "--allow", line.trim_end()])), line);
+    assert_eq!(stdout(&rasta(&["check", "--allow", line])), line);
+    // One option holds a set, with a comma or a newline between two
+    // allowances, and several options add up.
+    let out = rasta(&[
+        "check",
+        "--allow",
+        "out tls to api.example.com:443,in udp 4433 from 203.0.113.0/24",
+        "--allow",
+        "",
+        "--allow",
+        "out tcp to 192.0.2.7:22\nout tcp to [2001:db8::7]:1-65535\n",
+    ]);
+    assert_eq!(stdout(&out), line);
+    // The empty set prints nothing.
+    for empty in [rasta(&["check"]), rasta(&["check", "--allow", ""])] {
+        assert_eq!((empty.status.code(), empty.stdout.len()), (Some(0), 0));
     }
-    assert_eq!(stdout(&rasta(&again)), stdout(&out));
-    let empty = rasta(&["check"]);
-    assert_eq!((empty.status.code(), empty.stdout.len()), (Some(0), 0));
+    // A fault names the place of its allowance in the whole.
+    let out = rasta(&[
+        "check",
+        "--allow",
+        "out tls to public:443, out tcp to host:22",
+        "--allow",
+        "out tcp to host:23, out ftp to host:21",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).starts_with("rasta: allowance 4: \"out ftp to host:21\": "),
+        "{}",
+        stderr(&out)
+    );
 }
 
 #[test]
@@ -81,9 +104,10 @@ fn check_refuses_a_second_text_for_one_meaning() {
         "out tcp to host@192.168.1.5:22",
         "out tls to a.example,b.example:443",
         "out tls to a.example:443; out tls to b.example:443",
-        "out tls to a.example:443\nout tls to b.example:443",
+        ",out tls to a.example:443",
+        "\nout tls to b.example:443",
         "out tcp to 127.0.0.1:5432",
-        "",
+        " ",
     ] {
         let out = rasta(&["check", "--allow", text]);
         assert_eq!(out.status.code(), Some(2), "{text:?}");
@@ -178,7 +202,20 @@ fn within_says_yes_no_or_that_it_cannot_read() {
             2,
         ),
         (&["out tcp to host:3000"], &["out tcp to 127.0.0.1:3000"], 2),
-        (&[""], &lent[..], 2),
+        (&[" "], &lent[..], 2),
+        // A set in one option, on either side.
+        (
+            &["out tls to a.example:443, in udp 4433 from public"],
+            &["in udp 4433 from public\nout tls to public:443"],
+            0,
+        ),
+        (
+            &["out tls to a.example:443, out tcp to host:22"],
+            &["out tls to public:443, in udp 4433 from public"],
+            1,
+        ),
+        (&[""], &lent[..], 0),
+        (&["out tls to a.example:443,"], &lent[..], 2),
     ] {
         let out = within(set, of);
         assert_eq!(
@@ -294,37 +331,11 @@ fn run_refuses_before_it_starts_anything() {
         ),
         (
             &["run", "--", "podman", "run", "--pid=host", "image"],
-            "rasta: the command shows the container each process of the host: \"--pid=host\"",
+            "rasta: the command gives the container a pid namespace that is not its own: \"--pid=host\"",
         ),
         (
             &["run", "--", "podman", "run", "--userns=keep-id", "image"],
             "rasta: the command changes the user namespace of the container: \"--userns=keep-id\"",
-        ),
-        (
-            &[
-                "run",
-                "--allow",
-                "out udp to 192.0.2.7:4433",
-                "--",
-                "podman",
-                "run",
-                "image",
-            ],
-            "rasta: this slice does not enforce \"out udp to 192.0.2.7:4433\": it enforces out tcp and out tls",
-        ),
-        (
-            &[
-                "run",
-                "--allow",
-                "out tls to public:443",
-                "--allow",
-                "in tcp 8080 from host",
-                "--",
-                "podman",
-                "run",
-                "image",
-            ],
-            "rasta: this slice does not enforce \"in tcp 8080 from host\": it enforces out tcp and out tls",
         ),
         (
             &[
@@ -356,6 +367,28 @@ fn run_refuses_before_it_starts_anything() {
         let out = rasta(args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert_eq!(stderr(&out), format!("{why}\n"), "{args:?}");
+    }
+}
+
+#[test]
+fn run_refuses_a_task_with_no_seccomp_filter() {
+    for (words, line) in [
+        (
+            &["--security-opt", "seccomp=unconfined", "image"][..],
+            "rasta: the command takes the seccomp filter from the container, and a socket of another family than IP passes beside the island: \"seccomp=unconfined\"\n",
+        ),
+        (
+            &["--security-opt=seccomp:unconfined", "image"],
+            "rasta: the command takes the seccomp filter from the container, and a socket of another family than IP passes beside the island: \"seccomp=unconfined\"\n",
+        ),
+        (
+            &["--seccomp-policy=image", "image"],
+            "rasta: the command lets the image name the seccomp profile: \"--seccomp-policy image\"\n",
+        ),
+    ] {
+        let out = rasta(&[&["run", "--", "podman", "run"][..], words].concat());
+        assert_eq!(out.status.code(), Some(2), "{words:?}");
+        assert_eq!(stderr(&out), line);
     }
 }
 

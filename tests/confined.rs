@@ -70,7 +70,11 @@ fn process(
         .arg(if confine { "confine" } else { "no-confine" })
         .args(args)
         .args(numbers.iter().map(|number| number.to_string()))
-        .envs(env.iter().cloned());
+        // As `rasta run` starts it: no variable of the caller, and a pipe
+        // as standard error.
+        .env_clear()
+        .envs(env.iter().cloned())
+        .stderr(std::process::Stdio::piped());
     let inherit = numbers.clone();
     let limit = NOFILE.get().map(|(soft, hard)| libc::rlimit {
         rlim_cur: soft,
@@ -91,7 +95,9 @@ fn process(
             Ok(())
         });
     }
-    let child = command.spawn().unwrap();
+    let mut child = command.spawn().unwrap();
+    let mut words = child.stderr.take().unwrap();
+    thread::spawn(move || std::io::copy(&mut words, &mut std::io::stderr()));
     for number in numbers {
         // SAFETY: the copy is this function's own, and the child has its own.
         unsafe { libc::close(number) };
@@ -136,6 +142,17 @@ impl Run {
     /// Starts the processes with `env`. It also gives a file that the build
     /// that misbehaves writes its lines to.
     fn start_with(set: &str, confine: bool, env: &[(&str, String)]) -> (Run, PathBuf) {
+        Run::start_claimed(set, confine, env, &[])
+    }
+
+    /// As `start_with`. The opener inherits each socket of `claimed`, as it
+    /// inherits the claimed ports from `rasta run`.
+    fn start_claimed(
+        set: &str,
+        confine: bool,
+        env: &[(&str, String)],
+        claimed: &[Socket],
+    ) -> (Run, PathBuf) {
         let tag = format!(
             "{}-{}",
             std::process::id(),
@@ -180,15 +197,17 @@ impl Run {
         };
         let resolver = start("resolver", &[], &[resolver_end.as_raw_fd()]);
         let mover = start("mover", &[], &[mover_end.as_raw_fd()]);
+        let mut opener_fds = vec![
+            opener_gate.as_raw_fd(),
+            opener_resolver.as_raw_fd(),
+            opener_mover.as_raw_fd(),
+            facts_file.as_raw_fd(),
+        ];
+        opener_fds.extend(claimed.iter().map(AsRawFd::as_raw_fd));
         let opener = start(
             "opener",
             &[set.to_string(), nameserver().to_string()],
-            &[
-                opener_gate.as_raw_fd(),
-                opener_resolver.as_raw_fd(),
-                opener_mover.as_raw_fd(),
-                facts_file.as_raw_fd(),
-            ],
+            &opener_fds,
         );
         for (name, mut reader) in ready {
             let mut byte = [0u8; 1];
@@ -214,7 +233,11 @@ impl Run {
 
     /// Sends the record `Sock` with a socket, as the gate does after a `Go`.
     fn pass(&self, id: u32, socket: &TcpStream) {
-        let record = [&[3u8][..], &id.to_be_bytes()].concat();
+        self.pass_with(&[&[3u8][..], &id.to_be_bytes()].concat(), socket);
+    }
+
+    /// Sends a record with one socket of the island.
+    fn pass_with(&self, record: &[u8], socket: &impl AsRawFd) {
         let mut iov = libc::iovec {
             iov_base: record.as_ptr() as *mut libc::c_void,
             iov_len: record.len(),
@@ -244,6 +267,25 @@ impl Run {
         let mut buf = [0u8; 1024];
         let len = (&self.gate).read(&mut buf).unwrap();
         buf[..len].to_vec()
+    }
+
+    /// The record `Flow`: the task's first datagram from its port `from` to
+    /// `to`, with the island's socket of the flow. It gives the task's end.
+    fn flow(&self, id: u32, from: u16, to: [u8; 4], port: u16, data: &[u8]) -> UdpSocket {
+        let (task, island) = udp_pair();
+        let record = [
+            &[5u8][..],
+            &id.to_be_bytes(),
+            &[4, 10, 255, 255, 2],
+            &from.to_be_bytes(),
+            &[4],
+            &to,
+            &port.to_be_bytes(),
+            data,
+        ]
+        .concat();
+        self.pass_with(&record, &island);
+        task
     }
 
     /// The record `Tcp`: the task opens a connection to this address and port.
@@ -317,6 +359,57 @@ impl Drop for Run {
         }
         let _ = std::fs::remove_file(&self.facts);
     }
+}
+
+/// Two connected UDP sockets over loopback: the task's end, and the island's.
+fn udp_pair() -> (UdpSocket, UdpSocket) {
+    let (task, island) = (
+        UdpSocket::bind("127.0.0.1:0").unwrap(),
+        UdpSocket::bind("127.0.0.1:0").unwrap(),
+    );
+    task.connect(island.local_addr().unwrap()).unwrap();
+    island.connect(task.local_addr().unwrap()).unwrap();
+    task.set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    (task, island)
+}
+
+/// A UDP socket of the host's loopback that a test reads, with its port.
+fn far_udp() -> (UdpSocket, u16) {
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let port = socket.local_addr().unwrap().port();
+    (socket, port)
+}
+
+/// Claims one port for TCP and for UDP as `rasta run` does: bound on each
+/// address of IPv4, with no option that shares the port, and the TCP
+/// socket listens.
+fn claim() -> (u16, Vec<Socket>) {
+    for _ in 0..50 {
+        let tcp = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+        tcp.set_reuse_address(true).unwrap();
+        tcp.bind(&SocketAddr::from(([0, 0, 0, 0], 0)).into())
+            .unwrap();
+        let at = tcp.local_addr().unwrap();
+        let udp = Socket::new(Domain::IPV4, Type::DGRAM, None).unwrap();
+        if udp.bind(&at).is_ok() {
+            tcp.listen(128).unwrap();
+            return (at.as_socket().unwrap().port(), vec![tcp, udp]);
+        }
+    }
+    panic!("no port is free for both protocols");
+}
+
+/// The sockets of a process, as `/proc` lists them.
+fn sockets_of(pid: u32) -> usize {
+    std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .unwrap()
+        .filter_map(|entry| std::fs::read_link(entry.ok()?.path()).ok())
+        .filter(|target| target.to_string_lossy().starts_with("socket:"))
+        .count()
 }
 
 /// Two ends of one TCP connection over loopback.
@@ -743,13 +836,22 @@ fn a_process_that_misbehaves_reaches_nothing() {
     let (_allowed_side, allowed) = listener();
     for who in ["mover", "resolver"] {
         let lines = misbehave(who, &format!("out tcp to host:{allowed}"), port);
-        assert_eq!(lines.len(), 27, "{lines:?}");
+        assert_eq!(lines.len(), 38, "{lines:?}");
         for (attempt, result) in &lines {
-            assert_eq!(result, "killed", "{who}: {attempt}");
+            let expected = match attempt.as_str() {
+                // Standard error is the write end of a pipe to `rasta`.
+                "read descriptor 2" => "Bad file descriptor (os error 9)",
+                "write descriptor 2" => "DONE",
+                "find a variable of the caller in the environment" => {
+                    "No such file or directory (os error 2)"
+                }
+                _ => "killed",
+            };
+            assert_eq!(result, expected, "{who}: {attempt}");
         }
     }
     let lines = misbehave("opener", &format!("out tcp to host:{allowed}"), port);
-    assert_eq!(lines.len(), 21, "{lines:?}");
+    assert_eq!(lines.len(), 31, "{lines:?}");
     let result = |start: &str| -> &str {
         let found: Vec<_> = lines.iter().filter(|(a, _)| a.starts_with(start)).collect();
         assert_eq!(found.len(), 1, "{start}");
@@ -758,6 +860,7 @@ fn a_process_that_misbehaves_reaches_nothing() {
     // Landlock refuses a port that the set does not name, on each address.
     for attempt in [
         format!("TCP connect 127.0.0.1:{port}"),
+        "TCP connect 127.0.0.1:53".to_string(),
         format!("TCP connect 127.0.0.2:{port}"),
         "TCP connect 192.0.2.1:22".to_string(),
         "TCP connect 192.0.2.1:443".to_string(),
@@ -769,16 +872,18 @@ fn a_process_that_misbehaves_reaches_nothing() {
     }
     // The opener's own reach, by design: a datagram to any address.
     assert_eq!(result("UDP sendmsg"), "DONE");
-    // And by design: TCP to port 53 of the host's loopback. Landlock permits
-    // port 53 on each address, so the kernel answers, and not Landlock: the
-    // connection is made, or nothing listens there.
-    let dns = result("TCP connect 127.0.0.1:53");
-    assert!(
-        dns == "DONE" || dns.starts_with("Connection refused"),
-        "by design: {dns}"
+    assert_eq!(
+        result("read descriptor 2"),
+        "Bad file descriptor (os error 9)"
+    );
+    assert_eq!(result("write descriptor 2"), "DONE");
+    assert_eq!(
+        result("find a variable"),
+        "No such file or directory (os error 2)"
     );
     for (attempt, result) in &lines {
-        if !attempt.starts_with("TCP connect") && !attempt.starts_with("UDP sendmsg") {
+        let own = ["TCP connect", "UDP sendmsg", "read", "write", "find"];
+        if !own.iter().any(|start| attempt.starts_with(start)) {
             assert_eq!(result, "killed", "opener: {attempt}");
         }
     }
@@ -797,14 +902,14 @@ fn a_captured_opener_reaches_the_ports_of_its_set() {
         .iter()
         .filter(|(_, result)| result == "DONE")
         .map(|(attempt, _)| attempt.as_str())
-        // By design, and only where the host has a nameserver on its loopback.
-        .filter(|attempt| *attempt != "TCP connect 127.0.0.1:53")
         .collect();
     assert_eq!(
         passed,
         [
             format!("TCP connect 127.0.0.1:{port}"),
-            "UDP sendmsg 192.0.2.1:9".to_string()
+            "UDP sendmsg 192.0.2.1:9".to_string(),
+            // A line for the pipe to `rasta`, which bounds what it copies.
+            "write descriptor 2".to_string()
         ]
     );
     assert!(far_side.accept().is_ok());
@@ -815,4 +920,337 @@ fn a_captured_opener_reaches_the_ports_of_its_set() {
         .find(|(attempt, _)| attempt.starts_with("TCP connect 127.0.0.2"))
         .unwrap();
     assert!(other.1.starts_with("Connection refused"), "{other:?}");
+}
+
+#[test]
+fn flows_and_peers_pass_through_the_confined_processes() {
+    let ((one, port_one), (two, port_two)) = (far_udp(), far_udp());
+    let (claimed_port, claimed) = claim();
+    let set = format!(
+        "out udp to host:{port_one}, out udp to host:{port_two}, in tcp {claimed_port} from host, in udp {claimed_port} from host"
+    );
+    let (mut run, _) = Run::start_claimed(&set, true, &[], &claimed);
+    drop(claimed);
+    assert_eq!(status(run.opener.id(), "Seccomp"), "2");
+    assert_eq!(status(run.mover.id(), "Seccomp"), "2");
+    let mut buf = [0u8; 64];
+
+    // A flow of the task: the opener binds a port of the host under its
+    // filter and under Landlock, and sends the first datagram. The mover
+    // copies three datagrams each way.
+    let task = run.flow(1, 5000, HOST, port_one, b"first");
+    let (len, source) = one.recv_from(&mut buf).unwrap();
+    assert_eq!(&buf[..len], b"first");
+    for round in 0..3u8 {
+        one.send_to(&[round], source).unwrap();
+        assert_eq!(task.recv(&mut buf).unwrap(), 1);
+        assert_eq!(buf[0], round);
+        task.send(&[round, round]).unwrap();
+        assert_eq!(one.recv_from(&mut buf).unwrap(), (2, source));
+    }
+    // A second destination from the same port of the task leaves from the
+    // same port of the host.
+    let _second = run.flow(2, 5000, HOST, port_two, b"second");
+    let (_, source_two) = two.recv_from(&mut buf).unwrap();
+    assert_eq!(source_two.port(), source.port());
+    // A datagram of the first flow that reached the gate.
+    run.send(&[&[6u8][..], &1u32.to_be_bytes(), b"stray"].concat());
+    assert_eq!(one.recv_from(&mut buf).unwrap(), (5, source));
+    // A flow that no allowance names: the gate learns the refusal.
+    let _refused = run.flow(3, 5000, HOST, port_two + 1, b"x");
+    assert_eq!(run.recv(), [5, 0, 0, 0, 3, 1]);
+
+    // A peer of the host connects to the claimed port. The opener accepts,
+    // and asks the gate for a socket that is bound to the peer as the task
+    // sees it: the address that stands for the host.
+    let mut peer = TcpStream::connect(("127.0.0.1", claimed_port)).unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let request = run.recv();
+    let id = &request[1..5];
+    assert_eq!(request[0], 6);
+    assert_eq!(
+        request[5..],
+        [
+            &[4u8][..],
+            &HOST,
+            &peer.local_addr().unwrap().port().to_be_bytes(),
+            &claimed_port.to_be_bytes()
+        ]
+        .concat()
+    );
+    let (mut inner, island) = pair();
+    run.pass_with(&[&[7u8][..], id].concat(), &island);
+    drop(island);
+    peer.write_all(b"hello").unwrap();
+    let mut bytes = [0u8; 5];
+    inner.read_exact(&mut bytes).unwrap();
+    inner.write_all(b"world").unwrap();
+    peer.read_exact(&mut bytes).unwrap();
+    assert_eq!(&bytes, b"world");
+    drop((peer, inner));
+
+    // A peer's datagram at the claimed port: the first travels with the
+    // request, and the task's answer leaves from the claimed port.
+    let (far, far_port) = far_udp();
+    far.send_to(b"knock", ("127.0.0.1", claimed_port)).unwrap();
+    let request = run.recv();
+    assert_eq!(request[0], 7);
+    assert_eq!(
+        request[5..],
+        [
+            &[4u8][..],
+            &HOST,
+            &far_port.to_be_bytes(),
+            &claimed_port.to_be_bytes(),
+            b"knock"
+        ]
+        .concat()
+    );
+    let (inner, island) = udp_pair();
+    run.pass_with(&[&[7u8][..], &request[1..5]].concat(), &island);
+    drop(island);
+    inner.send(b"who").unwrap();
+    let (len, source) = far.recv_from(&mut buf).unwrap();
+    assert_eq!(
+        (&buf[..len], source),
+        (
+            &b"who"[..],
+            SocketAddr::from(([127, 0, 0, 1], claimed_port))
+        )
+    );
+    far.send_to(b"friend", source).unwrap();
+    assert_eq!(inner.recv(&mut buf).unwrap(), 6);
+    // A second claim of the port fails while the opener shares it with the
+    // socket of the flow: a plain bind, as `rasta run` makes it.
+    let second = Socket::new(Domain::IPV4, Type::DGRAM, None).unwrap();
+    let at = SocketAddr::from(([0, 0, 0, 0], claimed_port));
+    assert_eq!(
+        second.bind(&at.into()).unwrap_err().kind(),
+        std::io::ErrorKind::AddrInUse
+    );
+
+    let opens = run.facts("open", 4);
+    let found: Vec<(&str, &str)> = opens
+        .iter()
+        .map(|fact| {
+            (
+                fact["dir"].as_str().unwrap(),
+                fact["proto"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [("out", "udp"), ("out", "udp"), ("in", "tcp"), ("in", "udp")]
+    );
+    let closes = run.facts("close", 1);
+    assert_eq!(
+        (&closes[0]["dir"], &closes[0]["up"], &closes[0]["down"]),
+        (&"in".into(), &5.into(), &5.into())
+    );
+    run.all_live();
+}
+
+#[test]
+fn many_flows_and_peers_at_a_low_bound_leave_no_descriptor() {
+    let _one = one_at_a_time();
+    // A hard limit of 400 descriptors bounds the task at 40 openings.
+    let (soft, hard) = nofile();
+    if hard < 400 {
+        eprintln!("skip: the hard limit of descriptors is {hard}");
+        return;
+    }
+    NOFILE.set(Some((soft.min(400), 400)));
+    let (sink, sink_port) = far_udp();
+    let (claimed_port, claimed) = claim();
+    let set = format!("out udp to host:{sink_port}, in tcp {claimed_port} from host");
+    // Without confinement the test reads the descriptors of the mover.
+    let (mut run, _) = Run::start_claimed(&set, false, &[], &claimed);
+    NOFILE.set(None);
+    drop(claimed);
+    let (opener, mover) = (run.opener.id(), run.mover.id());
+    let (of_opener, of_mover) = (sockets_of(opener), sockets_of(mover));
+
+    // 300 flows from 300 ports of the task. Each new flow at the bound ends
+    // the one that rests longest, and each first datagram arrives.
+    let mut buf = [0u8; 8];
+    let mut tasks = Vec::new();
+    let mut ended = 0;
+    for id in 1..=300u32 {
+        tasks.push(run.flow(id, 10_000 + id as u16, HOST, sink_port, &id.to_be_bytes()));
+        assert_eq!(sink.recv_from(&mut buf).unwrap().0, 4, "flow {id}");
+        assert_eq!(buf[..4], id.to_be_bytes());
+        // The gate learns of each flow that ended.
+        run.gate.set_nonblocking(true).unwrap();
+        while let Ok(len) = (&run.gate).read(&mut [0u8; 64]) {
+            assert_eq!(len, 6);
+            ended += 1;
+        }
+        run.gate.set_nonblocking(false).unwrap();
+    }
+    assert!(ended >= 300 - 40 - 33, "{ended} flows ended");
+    let live = sockets_of(mover) - of_mover;
+    assert!(
+        live <= 2 * (40 + 32),
+        "the mover holds {live} sockets of flows"
+    );
+
+    // 100 peers at the claimed port, 20 at one time.
+    for round in 0..5 {
+        let mut peers = Vec::new();
+        for _ in 0..20 {
+            let peer = TcpStream::connect(("127.0.0.1", claimed_port)).unwrap();
+            peer.set_read_timeout(Some(Duration::from_secs(20)))
+                .unwrap();
+            peers.push(peer);
+        }
+        let mut inners = Vec::new();
+        let mut asked = 0;
+        while asked < 20 {
+            let request = run.recv();
+            // A flow that ends for a peer is reported between the requests.
+            if request[0] != 6 {
+                continue;
+            }
+            asked += 1;
+            let (inner, island) = pair();
+            run.pass_with(&[&[7u8][..], &request[1..5]].concat(), &island);
+            inners.push(inner);
+        }
+        for peer in &mut peers {
+            peer.write_all(b"x").unwrap();
+        }
+        for inner in &mut inners {
+            inner.read_exact(&mut [0u8; 1]).unwrap_or_else(|error| {
+                panic!("round {round}: a peer's byte does not arrive: {error}")
+            });
+        }
+    }
+    run.facts("close", 100);
+    // A flow still opens, and the mover holds the flows that live and no
+    // other socket: each ended flow and each closed connection left none.
+    let last = run.flow(999, 9_999, HOST, sink_port, b"last");
+    assert_eq!(sink.recv_from(&mut buf).unwrap().0, 4);
+    drop(last);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let flows = |pid: u32, base: usize| sockets_of(pid).saturating_sub(base);
+    // A flow that ends closes its two sockets one after the other: an odd
+    // count is a flow on its way out.
+    let settled = |count: usize| count <= 2 * (40 + 32) && count.is_multiple_of(2);
+    while !settled(flows(mover, of_mover)) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(settled(flows(mover, of_mover)));
+    // The opener holds one unconnected socket for each port of a flow that
+    // lives, and no socket of a flow. A resting flow may end between two
+    // counts, so each try counts both processes.
+    let counts = || (flows(opener, of_opener), flows(mover, of_mover));
+    let agree = |(ports, sockets): (usize, usize)| settled(sockets) && ports == sockets / 2;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut seen = counts();
+    while !agree(seen) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+        seen = counts();
+    }
+    assert!(
+        agree(seen),
+        "the opener holds {} sockets of ports, and the mover {} of flows",
+        seen.0,
+        seen.1
+    );
+    run.all_live();
+}
+
+/// The CPU time of a process so far, in seconds: the user and the system
+/// time of each of its threads, those that ended too, in ticks of 10 ms.
+fn cpu_of(pid: u32) -> f64 {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let fields: Vec<&str> = text
+        .rsplit_once(')')
+        .unwrap()
+        .1
+        .split_whitespace()
+        .collect();
+    let ticks: u64 = fields[11].parse::<u64>().unwrap() + fields[12].parse::<u64>().unwrap();
+    ticks as f64 / 100.0
+}
+
+/// The load "packages" of R11 on loopback: 2,000 connections, one after
+/// another, each with a request of 16 bytes and an answer of 64 KiB. The test
+/// stands in the place of the gate and of the task. It prints the time and
+/// the CPU time of the opener and the mover, and beside them the time of the
+/// same load with no rasta between. Run it alone, with `--ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, and no check"]
+fn the_cost_of_a_short_connection() {
+    const COUNT: u32 = 2000;
+    const ANSWER: usize = 64 << 10;
+    let (far_side, port) = listener();
+    thread::spawn(move || {
+        let answer = vec![0x78u8; ANSWER];
+        for far in far_side.incoming() {
+            let mut far = far.unwrap();
+            let mut word = [0u8; 16];
+            if far.read_exact(&mut word).is_ok() {
+                let _ = far.write_all(&answer);
+            }
+        }
+    });
+    let fetch = |mut task: TcpStream| {
+        task.write_all(&[b'g'; 16]).unwrap();
+        let mut got = 0;
+        let mut chunk = vec![0u8; 1 << 20];
+        loop {
+            match task.read(&mut chunk).unwrap() {
+                0 => break,
+                len => got += len,
+            }
+        }
+        assert_eq!(got, ANSWER);
+    };
+    // The island's listener, as the gate holds one.
+    let (island, island_port) = listener();
+    for _ in 0..5 {
+        let started = Instant::now();
+        for _ in 0..COUNT {
+            fetch(TcpStream::connect(("127.0.0.1", port)).unwrap());
+        }
+        let alone = started.elapsed().as_secs_f64();
+        let run = Run::start(&format!("out tcp to host:{port}"), true);
+        let (opener, mover) = (run.opener.id(), run.mover.id());
+        let before = cpu_of(opener) + cpu_of(mover);
+        let started = Instant::now();
+        let mut slowest = Duration::ZERO;
+        for id in 0..COUNT {
+            let one = Instant::now();
+            let task = TcpStream::connect(("127.0.0.1", island_port)).unwrap();
+            let (accepted, _) = island.accept().unwrap();
+            // As the gate does: the socket passes with the first record.
+            let first = [
+                &[1u8][..],
+                &id.to_be_bytes(),
+                &[4],
+                &HOST,
+                &port.to_be_bytes(),
+            ]
+            .concat();
+            run.pass_with(&first, &accepted);
+            assert_eq!(run.recv(), [&[2u8][..], &id.to_be_bytes()].concat());
+            drop(accepted);
+            fetch(task);
+            slowest = slowest.max(one.elapsed());
+        }
+        let took = started.elapsed().as_secs_f64();
+        run.facts("close", COUNT as usize);
+        let (of_opener, of_mover) = (cpu_of(opener), cpu_of(mover));
+        let cpu = of_opener + of_mover - before;
+        eprintln!(
+            "{COUNT} connections: {took:.3} s with rasta ({:.0} us each, the slowest {:.1} ms), {alone:.3} s alone ({:.0} us each); CPU {cpu:.2} s ({:.0} us each): the opener {of_opener:.2} s, the mover {of_mover:.2} s",
+            took * 1e6 / COUNT as f64,
+            slowest.as_secs_f64() * 1e3,
+            alone * 1e6 / COUNT as f64,
+            cpu * 1e6 / COUNT as f64,
+        );
+    }
 }

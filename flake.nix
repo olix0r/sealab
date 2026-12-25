@@ -31,21 +31,6 @@
             ];
           };
           cargoLock.lockFile = ./Cargo.lock;
-          # The build's sandbox has no capability to drop from the bounding
-          # set and no routing table with local routes. So the check leaves
-          # out the tests that confine a process (`tests/confined.rs` and one
-          # unit test) and the one that asks for a route. `cargo test` outside
-          # the sandbox runs them all.
-          cargoTestFlags = [
-            "--bin"
-            "rasta"
-            "--test"
-            "cli"
-          ];
-          checkFlags = [
-            "--skip=confine::tests::landlock_holds_files_signals_and_tcp_ports"
-            "--skip=netlink::tests::the_kernel_holds_an_address_by_a_route_alone"
-          ];
           nativeBuildInputs = [ pkgs.makeWrapper ];
           # rasta makes the island with `ip` and `nft`. The wrapper puts these
           # two first on PATH, so a host needs neither. podman stays the

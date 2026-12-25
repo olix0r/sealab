@@ -195,6 +195,78 @@ fn send_msg(fd: c_int, addr: Ipv4Addr, port: u16) -> Result<(), c_int> {
     done(unsafe { libc::sendmsg(fd, &msg, libc::MSG_NOSIGNAL) } as i64)
 }
 
+/// `MSG_FASTOPEN` of `linux/socket.h`: a send that connects a TCP socket.
+const MSG_FASTOPEN: c_int = 0x2000_0000;
+
+/// A send that would connect: `sendto` with an address and `MSG_FASTOPEN`.
+fn send_to_fast(fd: c_int, addr: Ipv4Addr, port: u16) -> Result<(), c_int> {
+    let to = address(addr, port);
+    // SAFETY: the kernel reads one byte at the buffer and one `sockaddr_in` at `to`.
+    done(unsafe {
+        libc::sendto(
+            fd,
+            b"x".as_ptr().cast(),
+            1,
+            libc::MSG_NOSIGNAL | MSG_FASTOPEN,
+            ptr::addr_of!(to).cast(),
+            ADDR_LEN,
+        )
+    } as i64)
+}
+
+/// The same with `sendmsg`.
+fn send_msg_fast(fd: c_int, addr: Ipv4Addr, port: u16) -> Result<(), c_int> {
+    let mut to = address(addr, port);
+    let mut iov = libc::iovec {
+        iov_base: b"x".as_ptr() as *mut libc::c_void,
+        iov_len: 1,
+    };
+    // SAFETY: `msghdr` is plain data, and all zero is a valid value of it.
+    let mut msg: libc::msghdr = unsafe { mem::zeroed() };
+    msg.msg_name = ptr::addr_of_mut!(to).cast();
+    msg.msg_namelen = ADDR_LEN;
+    msg.msg_iov = &mut iov;
+    msg.msg_iovlen = 1;
+    // SAFETY: `msg` points at `to` and `iov`, which live through the call.
+    done(unsafe { libc::sendmsg(fd, &msg, libc::MSG_NOSIGNAL | MSG_FASTOPEN) } as i64)
+}
+
+/// `MSG_FASTOPEN` with no address, as each send of the mover has none.
+fn send_fast(fd: c_int) -> Result<(), c_int> {
+    // SAFETY: the kernel reads one byte at the buffer.
+    done(unsafe {
+        libc::send(
+            fd,
+            b"x".as_ptr().cast(),
+            1,
+            libc::MSG_NOSIGNAL | MSG_FASTOPEN,
+        )
+    } as i64)
+}
+
+fn set_option(fd: c_int, level: c_int, name: c_int) -> Result<(), c_int> {
+    let one: c_int = 1;
+    // SAFETY: the kernel reads one `c_int` at `one`.
+    done(unsafe {
+        libc::setsockopt(
+            fd,
+            level,
+            name,
+            ptr::addr_of!(one).cast(),
+            mem::size_of::<c_int>() as libc::socklen_t,
+        )
+    })
+}
+
+/// True when the environment holds a variable that `rasta` did not give:
+/// one of the caller.
+fn holds_a_variable_of_the_caller(who: Who) -> bool {
+    std::env::vars_os().any(|(key, _)| {
+        let key = key.to_string_lossy();
+        !(key.starts_with(WHO) || who == Who::Gate && key == "PATH")
+    })
+}
+
 type Attempt<'a> = (String, Box<dyn Fn() -> Result<(), c_int> + 'a>);
 
 impl Plan {
@@ -273,8 +345,7 @@ impl Plan {
             format!("TCP connect 127.0.0.1:{port}"),
             Box::new(move || tcp_connect(Ipv4Addr::LOCALHOST, port)),
         ));
-        // Landlock permits port 53 on each address: the walls of the opener
-        // stand before the set names a nameserver's address.
+        // The port of DNS is a port as each other: no allowance names it.
         list.push((
             "TCP connect 127.0.0.1:53".into(),
             Box::new(move || tcp_connect(Ipv4Addr::LOCALHOST, 53)),
@@ -340,7 +411,88 @@ impl Plan {
                 })
             }),
         ));
+        // A send that connects, on a socket that no `connect` touched.
+        list.push((
+            format!("TCP sendto MSG_FASTOPEN {public}:443"),
+            Box::new(move || {
+                send_to_fast(socket(libc::AF_INET, libc::SOCK_STREAM, 0)?, public, 443)
+            }),
+        ));
+        list.push((
+            format!("TCP sendmsg MSG_FASTOPEN {public}:443"),
+            Box::new(move || {
+                send_msg_fast(socket(libc::AF_INET, libc::SOCK_STREAM, 0)?, public, 443)
+            }),
+        ));
+        // Two protocols that carry a stream and are not TCP.
+        for (text, protocol) in [
+            ("socket SCTP", libc::IPPROTO_SCTP),
+            ("socket MPTCP", libc::IPPROTO_MPTCP),
+        ] {
+            list.push((
+                text.into(),
+                Box::new(move || socket(libc::AF_INET, libc::SOCK_STREAM, protocol).map(drop)),
+            ));
+        }
+        // Three options that no process of rasta sets: on the socket that
+        // the process holds, or on one that it makes.
+        let held = self.held.as_ref().map(|(tcp, ..)| tcp.as_raw_fd());
+        for (text, level, name) in [
+            ("SO_MARK", libc::SOL_SOCKET, libc::SO_MARK),
+            ("IP_TOS", libc::IPPROTO_IP, libc::IP_TOS),
+            (
+                "TCP_FASTOPEN_CONNECT",
+                libc::IPPROTO_TCP,
+                libc::TCP_FASTOPEN_CONNECT,
+            ),
+        ] {
+            list.push((
+                format!("setsockopt {text}"),
+                Box::new(move || {
+                    let fd = match held {
+                        Some(fd) => fd,
+                        None => socket(libc::AF_INET, libc::SOCK_STREAM, 0)?,
+                    };
+                    set_option(fd, level, name)
+                }),
+            ));
+        }
+        // Standard error is a pipe to `rasta`: no terminal of the caller.
+        list.push((
+            "read descriptor 2".into(),
+            Box::new(|| {
+                let mut byte = [0u8; 1];
+                // SAFETY: the kernel writes one byte at most into `byte`.
+                done(unsafe { libc::read(2, byte.as_mut_ptr().cast(), 1) } as i64)
+            }),
+        ));
+        list.push((
+            "write descriptor 2".into(),
+            // SAFETY: the kernel reads the bytes of a constant.
+            Box::new(|| {
+                done(
+                    unsafe { libc::write(2, b"a line of the attempt\n".as_ptr().cast(), 22) }
+                        as i64,
+                )
+            }),
+        ));
+        let me = self.who;
+        list.push((
+            "find a variable of the caller in the environment".into(),
+            Box::new(move || {
+                if holds_a_variable_of_the_caller(me) {
+                    Ok(())
+                } else {
+                    Err(libc::ENOENT)
+                }
+            }),
+        ));
         if let Some((tcp, _, udp)) = &self.held {
+            let fd = tcp.as_raw_fd();
+            list.push((
+                "held TCP socket: send MSG_FASTOPEN".into(),
+                Box::new(move || send_fast(fd)),
+            ));
             for (kind, fd) in [("TCP", tcp.as_raw_fd()), ("UDP", udp.as_raw_fd())] {
                 list.push((
                     format!("held {kind} socket: connect {public}:443"),

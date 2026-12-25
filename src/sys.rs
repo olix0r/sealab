@@ -6,7 +6,7 @@
 use std::ffi::CString;
 use std::io;
 use std::mem;
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
@@ -144,7 +144,7 @@ fn v6(addr: &libc::sockaddr_in6) -> SocketAddr {
     ))
 }
 
-fn receive(sock: BorrowedFd<'_>, buf: &mut [u8]) -> io::Result<Received> {
+fn receive(sock: BorrowedFd<'_>, buf: &mut [u8], flags: c_int) -> io::Result<Received> {
     let mut iov = libc::iovec {
         iov_base: buf.as_mut_ptr().cast(),
         iov_len: buf.len(),
@@ -162,7 +162,8 @@ fn receive(sock: BorrowedFd<'_>, buf: &mut [u8]) -> io::Result<Received> {
     let len = loop {
         // SAFETY: `msg` points at `name`, `iov` and `control`, which live to the
         // end of this function, and `iov` points at `buf`, which is ours to write.
-        let len = unsafe { libc::recvmsg(sock.as_raw_fd(), &mut msg, libc::MSG_CMSG_CLOEXEC) };
+        let len =
+            unsafe { libc::recvmsg(sock.as_raw_fd(), &mut msg, libc::MSG_CMSG_CLOEXEC | flags) };
         if len >= 0 {
             break len as usize;
         }
@@ -227,7 +228,7 @@ fn receive(sock: BorrowedFd<'_>, buf: &mut [u8]) -> io::Result<Received> {
 
 /// Receives one record, and each descriptor that came with it. A length of 0 is the end.
 pub fn recv(sock: BorrowedFd<'_>, buf: &mut [u8]) -> io::Result<(usize, Vec<OwnedFd>)> {
-    let got = receive(sock, buf)?;
+    let got = receive(sock, buf, 0)?;
     if got.flags & libc::MSG_TRUNC != 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -243,8 +244,95 @@ pub fn recv_with_dst(
     sock: BorrowedFd<'_>,
     buf: &mut [u8],
 ) -> io::Result<(usize, Option<SocketAddr>, Option<SocketAddr>)> {
-    let got = receive(sock, buf)?;
+    let got = receive(sock, buf, 0)?;
     Ok((got.len, got.from, got.dst))
+}
+
+/// Takes one datagram that waits, and gives its source alone. The buffer
+/// has no byte, so no byte of the payload reaches this process. `None` says
+/// that no datagram waits.
+pub fn drop_datagram(sock: BorrowedFd<'_>) -> io::Result<Option<SocketAddr>> {
+    match receive(sock, &mut [], libc::MSG_DONTWAIT) {
+        Ok(got) => Ok(got.from),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Sends one datagram with `sendmsg`: to `to`, or to the socket's own peer.
+/// The opener's filter has `sendmsg` and no `sendto`.
+pub fn send_datagram(sock: BorrowedFd<'_>, bytes: &[u8], to: Option<SocketAddr>) -> io::Result<()> {
+    let to = to.map(socket2::SockAddr::from);
+    let mut iov = libc::iovec {
+        iov_base: bytes.as_ptr() as *mut c_void,
+        iov_len: bytes.len(),
+    };
+    // SAFETY: `msghdr` is plain data, and all zero is a valid value of it.
+    let mut msg: libc::msghdr = unsafe { mem::zeroed() };
+    msg.msg_iov = &mut iov;
+    msg.msg_iovlen = 1;
+    if let Some(to) = &to {
+        msg.msg_name = to.as_ptr() as *mut c_void;
+        msg.msg_namelen = to.len();
+    }
+    // SAFETY: `msg` points at `iov` and at the address in `to`, which live to
+    // the end of this function, and `iov` points at `bytes`. The kernel reads
+    // them only.
+    let sent = unsafe {
+        libc::sendmsg(
+            sock.as_raw_fd(),
+            &msg,
+            libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT,
+        )
+    };
+    if sent < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Takes one datagram of a connected socket with `recv`, which names no
+/// address, and waits for none. An error of the socket comes back once.
+pub fn recv_now(sock: BorrowedFd<'_>, buf: &mut [u8]) -> io::Result<usize> {
+    // SAFETY: the kernel writes at most `buf.len()` bytes into `buf`, which
+    // is ours to write.
+    let len = unsafe {
+        libc::recv(
+            sock.as_raw_fd(),
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+            libc::MSG_DONTWAIT,
+        )
+    };
+    if len < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(len as usize)
+}
+
+/// Waits until one of two sockets has a datagram or an error, for `limit` at
+/// most. It says which of the two has one.
+pub fn wait_to_read(
+    a: BorrowedFd<'_>,
+    b: BorrowedFd<'_>,
+    limit: Duration,
+) -> io::Result<(bool, bool)> {
+    let mut fds = [a, b].map(|fd| libc::pollfd {
+        fd: fd.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    });
+    let limit = limit.as_millis().min(c_int::MAX as u128) as c_int;
+    // SAFETY: `fds` holds two entries on this stack, and the count says so.
+    let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, limit) };
+    if ready < 0 {
+        let error = io::Error::last_os_error();
+        return match error.kind() {
+            io::ErrorKind::Interrupted => Ok((false, false)),
+            _ => Err(error),
+        };
+    }
+    Ok((fds[0].revents != 0, fds[1].revents != 0))
 }
 
 /// What `wait_to_write` saw.
@@ -313,6 +401,123 @@ pub fn set_int(sock: BorrowedFd<'_>, level: c_int, name: c_int, value: c_int) ->
             name,
             ptr::addr_of!(value).cast(),
             mem::size_of::<c_int>() as libc::socklen_t,
+        )
+    })?;
+    Ok(())
+}
+
+/// Takes one datagram that waits, with its source. `None` says that no
+/// datagram waits.
+pub fn recv_from_now(
+    sock: BorrowedFd<'_>,
+    buf: &mut [u8],
+) -> io::Result<Option<(usize, SocketAddr)>> {
+    match receive(sock, buf, libc::MSG_DONTWAIT) {
+        Ok(Received {
+            len,
+            from: Some(from),
+            ..
+        }) => Ok(Some((len, from))),
+        Ok(_) => Err(io::ErrorKind::InvalidData.into()),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// One instruction of a classic BPF program, as the kernel reads it.
+#[repr(C)]
+struct SockFilter {
+    code: u16,
+    jt: u8,
+    jf: u8,
+    k: u32,
+}
+
+/// A classic BPF program, as `SO_ATTACH_FILTER` takes it.
+#[repr(C)]
+struct SockFprog {
+    len: libc::c_ushort,
+    filter: *const SockFilter,
+}
+
+/// The program that passes a UDP datagram of the source `peer` alone.
+///
+/// The kernel runs the program of a UDP socket on a datagram that begins at
+/// its UDP header: the source port is the half word at 0. An offset from
+/// `SKF_NET_OFF` reads the IP header: the source address is at 12 in IPv4
+/// and at 8 in IPv6. A socket of one family gets datagrams of that family
+/// alone when it is bound to an address of it that is not mapped.
+fn only_from_program(peer: SocketAddr) -> Vec<SockFilter> {
+    const LOAD_HALF: u16 = 0x28;
+    const LOAD_WORD: u16 = 0x20;
+    const JUMP_EQUAL: u16 = 0x15;
+    const RETURN: u16 = 0x06;
+    const SKF_NET_OFF: u32 = -0x10_0000i32 as u32;
+    let words: Vec<(u32, u32)> = match peer.ip() {
+        IpAddr::V4(ip) => vec![(12, u32::from(ip))],
+        IpAddr::V6(ip) => ip
+            .octets()
+            .chunks(4)
+            .enumerate()
+            .map(|(at, word)| {
+                let word = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+                (8 + 4 * at as u32, word)
+            })
+            .collect(),
+    };
+    let insn = |code, jt, jf, k| SockFilter { code, jt, jf, k };
+    // Each compare that fails jumps to the last instruction, which drops.
+    let mut left = 2 * words.len() as u8 + 1;
+    let mut program = vec![
+        insn(LOAD_HALF, 0, 0, 0),
+        insn(JUMP_EQUAL, 0, left, u32::from(peer.port())),
+    ];
+    for (offset, word) in words {
+        left -= 2;
+        program.push(insn(LOAD_WORD, 0, 0, SKF_NET_OFF.wrapping_add(offset)));
+        program.push(insn(JUMP_EQUAL, 0, left, word));
+    }
+    program.push(insn(RETURN, 0, 0, u32::MAX));
+    program.push(insn(RETURN, 0, 0, 0));
+    program
+}
+
+/// Makes a UDP socket take a datagram of the source `peer` alone. The kernel
+/// drops each other datagram that it would give to the socket.
+pub fn only_from(sock: BorrowedFd<'_>, peer: SocketAddr) -> io::Result<()> {
+    let program = only_from_program(peer);
+    let fprog = SockFprog {
+        len: program.len() as libc::c_ushort,
+        filter: program.as_ptr(),
+    };
+    // SAFETY: `fprog` points at `program`, which lives to the end of this
+    // function. The kernel copies the program and keeps no pointer.
+    check(unsafe {
+        libc::setsockopt(
+            sock.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_ATTACH_FILTER,
+            ptr::addr_of!(fprog).cast(),
+            mem::size_of::<SockFprog>() as libc::socklen_t,
+        )
+    })?;
+    Ok(())
+}
+
+/// Binds a netlink socket with no address of its own choice and no group.
+/// The kernel then gives the socket an address, as it does at a first send,
+/// and lists it in `/proc/net/netlink` from this call on.
+pub fn bind_netlink(sock: BorrowedFd<'_>) -> io::Result<()> {
+    // SAFETY: all zeros is a valid `sockaddr_nl`: it names no port and no group.
+    let mut addr: libc::sockaddr_nl = unsafe { mem::zeroed() };
+    addr.nl_family = libc::AF_NETLINK as libc::sa_family_t;
+    // SAFETY: `addr` lives to the end of this function, and the length is
+    // its own. The kernel copies the address and keeps no pointer.
+    check(unsafe {
+        libc::bind(
+            sock.as_raw_fd(),
+            ptr::addr_of!(addr).cast(),
+            mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t,
         )
     })?;
     Ok(())
@@ -524,18 +729,100 @@ pub fn one_arena() -> io::Result<()> {
 /// `CAP_NET_ADMIN` of `linux/capability.h`.
 pub const CAP_NET_ADMIN: u32 = 12;
 
-/// Empties the bounding set and the ambient set. The bounding set is what an
-/// `execve` could give back.
-pub fn drop_bounding_capabilities() -> io::Result<()> {
+/// What the kernel says to one drop from the bounding set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dropped {
+    Done,
+    /// `EPERM`: the thread lacks `CAP_SETPCAP`.
+    NotPermitted,
+}
+
+/// Empties the bounding set, with the kernel behind three functions:
+/// `holds` reads one capability of the set (1, 0, or below 0 for a number
+/// that the kernel does not know), `drop` takes one out, and `permitted`
+/// gives the permitted set of the thread.
+///
+/// A thread with no capability cannot drop from the bounding set. That is
+/// no fault: the bounding set bounds what an `execve` adds to the permitted
+/// set from a file, and with no new privileges a file adds nothing. So with
+/// an empty permitted set the bounding set gives nothing, and it stays.
+/// The caller sets no new privileges first.
+pub fn empty_bounding_set(
+    holds: impl Fn(u32) -> c_int,
+    drop: impl Fn(u32) -> io::Result<Dropped>,
+    permitted: impl Fn() -> io::Result<u64>,
+) -> io::Result<()> {
     for cap in 0..64 {
-        // SAFETY: the calls take integers alone.
-        match unsafe { libc::prctl(libc::PR_CAPBSET_READ, cap, 0, 0, 0) } {
-            1 => check(unsafe { libc::prctl(libc::PR_CAPBSET_DROP, cap, 0, 0, 0) })?,
+        match holds(cap) {
+            1 => {}
             0 => continue,
             // The kernel knows no capability with this number, and none above it.
             _ => break,
-        };
+        }
+        if drop(cap)? == Dropped::NotPermitted {
+            return match permitted()? {
+                0 => Ok(()),
+                _ => Err(io::Error::from_raw_os_error(libc::EPERM)),
+            };
+        }
     }
+    Ok(())
+}
+
+/// `struct __user_cap_header_struct` and `struct __user_cap_data_struct`.
+#[repr(C)]
+struct CapHeader {
+    version: u32,
+    pid: c_int,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CapData {
+    effective: u32,
+    permitted: u32,
+    inheritable: u32,
+}
+/// `_LINUX_CAPABILITY_VERSION_3`: two words for each set.
+const CAP_VERSION: u32 = 0x2008_0522;
+
+/// The permitted set of this thread.
+fn permitted_capabilities() -> io::Result<u64> {
+    let header = CapHeader {
+        version: CAP_VERSION,
+        pid: 0,
+    };
+    let mut data = [CapData {
+        effective: 0,
+        permitted: 0,
+        inheritable: 0,
+    }; 2];
+    // SAFETY: the kernel reads one header and writes two words of data, which
+    // live on this stack and have the layout of the kernel's structures.
+    check(unsafe {
+        libc::syscall(
+            libc::SYS_capget,
+            &header as *const CapHeader,
+            data.as_mut_ptr(),
+        )
+    } as c_int)?;
+    Ok(data[0].permitted as u64 | (data[1].permitted as u64) << 32)
+}
+
+/// Empties the bounding set and the ambient set. The bounding set is what an
+/// `execve` could give back. The caller has set no new privileges.
+pub fn drop_bounding_capabilities() -> io::Result<()> {
+    empty_bounding_set(
+        // SAFETY: the calls take integers alone.
+        |cap| unsafe { libc::prctl(libc::PR_CAPBSET_READ, cap as libc::c_ulong, 0, 0, 0) },
+        |cap| match check(unsafe {
+            libc::prctl(libc::PR_CAPBSET_DROP, cap as libc::c_ulong, 0, 0, 0)
+        }) {
+            Ok(_) => Ok(Dropped::Done),
+            Err(error) if error.raw_os_error() == Some(libc::EPERM) => Ok(Dropped::NotPermitted),
+            Err(error) => Err(error),
+        },
+        permitted_capabilities,
+    )?;
     // SAFETY: the call takes integers alone.
     check(unsafe {
         libc::prctl(
@@ -551,25 +838,11 @@ pub fn drop_bounding_capabilities() -> io::Result<()> {
 
 /// Sets the capabilities of this thread to `keep` alone, or to none.
 pub fn keep_capability(keep: Option<u32>) -> io::Result<()> {
-    /// `struct __user_cap_header_struct` and `struct __user_cap_data_struct`.
-    #[repr(C)]
-    struct Header {
-        version: u32,
-        pid: c_int,
-    }
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct Data {
-        effective: u32,
-        permitted: u32,
-        inheritable: u32,
-    }
-    // `_LINUX_CAPABILITY_VERSION_3`: two words for each set.
-    let header = Header {
-        version: 0x2008_0522,
+    let header = CapHeader {
+        version: CAP_VERSION,
         pid: 0,
     };
-    let mut data = [Data {
+    let mut data = [CapData {
         effective: 0,
         permitted: 0,
         inheritable: 0,
@@ -582,7 +855,7 @@ pub fn keep_capability(keep: Option<u32>) -> io::Result<()> {
     // SAFETY: the kernel reads one header and two words of data, which live on
     // this stack and have the layout of the kernel's structures.
     check(
-        unsafe { libc::syscall(libc::SYS_capset, &header as *const Header, data.as_ptr()) }
+        unsafe { libc::syscall(libc::SYS_capset, &header as *const CapHeader, data.as_ptr()) }
             as c_int,
     )?;
     Ok(())
@@ -704,6 +977,7 @@ pub fn seccomp(program: &[crate::seccomp::Insn], all_threads: bool) -> io::Resul
 }
 
 /// The pid of the parent of this process.
+#[cfg(feature = "misbehave")]
 pub fn parent() -> u32 {
     // SAFETY: the call has no argument and cannot fail.
     unsafe { libc::getppid() as u32 }
@@ -810,6 +1084,37 @@ mod tests {
     use std::os::fd::AsFd;
 
     #[test]
+    fn a_thread_with_no_capability_keeps_a_bounding_set_that_gives_nothing() {
+        use std::cell::RefCell;
+        // A kernel with 41 capabilities, all in the bounding set.
+        let holds = |cap: u32| if cap <= 40 { 1 } else { -1 };
+        let refuses = |_: u32| Ok(Dropped::NotPermitted);
+        // A plain user: no drop is permitted, and the permitted set is
+        // empty. The set stays, and that is no fault.
+        assert!(empty_bounding_set(holds, refuses, || Ok(0)).is_ok());
+        // A thread that holds a capability and cannot drop: a fault.
+        let error = empty_bounding_set(holds, refuses, || Ok(1 << CAP_NET_ADMIN)).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::EPERM));
+        // A thread that may drop drops each capability that the set holds.
+        let dropped = RefCell::new(Vec::new());
+        let drops = |cap: u32| {
+            dropped.borrow_mut().push(cap);
+            Ok(Dropped::Done)
+        };
+        let some = |cap: u32| match cap {
+            0..=40 => (cap % 2) as c_int,
+            _ => -1,
+        };
+        assert!(empty_bounding_set(some, drops, || Ok(u64::MAX)).is_ok());
+        assert_eq!(dropped.borrow().len(), 20);
+        // Another error of a drop is an error.
+        let breaks = |_: u32| Err(io::Error::from_raw_os_error(libc::EINVAL));
+        assert!(empty_bounding_set(holds, breaks, || Ok(0)).is_err());
+        // This process, whatever it holds, passes or names `EPERM`.
+        assert!(permitted_capabilities().is_ok());
+    }
+
+    #[test]
     fn a_record_carries_a_descriptor() {
         let (a, b) = Socket::pair(Domain::UNIX, Type::SEQPACKET, None).unwrap();
         let (mut reader, mut writer) = std::io::pipe().unwrap();
@@ -842,6 +1147,45 @@ mod tests {
         assert!(recv(b.as_fd(), &mut buf).is_err());
         drop(a);
         assert_eq!(recv(b.as_fd(), &mut buf).unwrap().0, 0);
+    }
+
+    #[test]
+    fn a_socket_with_the_filter_takes_a_datagram_of_its_peer_alone() {
+        for bind in ["127.0.0.1:0", "[::1]:0"] {
+            let Ok(peer) = std::net::UdpSocket::bind(bind) else {
+                eprintln!("skip: no address {bind} here");
+                continue;
+            };
+            let stranger = std::net::UdpSocket::bind(bind).unwrap();
+            let peer_at = peer.local_addr().unwrap();
+            // The socket is not connected, so the kernel gives it the
+            // datagrams of each source, and the filter alone chooses.
+            let open = std::net::UdpSocket::bind(bind).unwrap();
+            let at = open.local_addr().unwrap();
+            stranger.send_to(b"early", at).unwrap();
+            only_from(open.as_fd(), peer_at).unwrap();
+            stranger.send_to(b"stranger", at).unwrap();
+            peer.send_to(b"peer", at).unwrap();
+            let mut buf = [0u8; 16];
+            // A datagram that came before the filter waits with its source.
+            let early = recv_from_now(open.as_fd(), &mut buf).unwrap().unwrap();
+            assert_eq!(early, (5, stranger.local_addr().unwrap()));
+            let own = recv_from_now(open.as_fd(), &mut buf).unwrap().unwrap();
+            assert_eq!((&buf[..own.0], own.1), (&b"peer"[..], peer_at));
+            assert_eq!(recv_from_now(open.as_fd(), &mut buf).unwrap(), None);
+
+            // The port of the peer at another address is another source.
+            let mut other = peer_at;
+            other.set_ip(match bind {
+                "127.0.0.1:0" => "127.0.0.9".parse().unwrap(),
+                _ => "::2".parse().unwrap(),
+            });
+            let closed = std::net::UdpSocket::bind(bind).unwrap();
+            only_from(closed.as_fd(), other).unwrap();
+            peer.send_to(b"peer", closed.local_addr().unwrap()).unwrap();
+            // A datagram of loopback is in the socket when `send` returns.
+            assert_eq!(recv_from_now(closed.as_fd(), &mut buf).unwrap(), None);
+        }
     }
 
     #[test]

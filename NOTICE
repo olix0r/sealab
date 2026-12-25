@@ -1,0 +1,19 @@
+rasta
+A default-deny network for a rootless container.
+
+This program holds one file that is derived from another work.
+
+src/task-seccomp.json
+  It is derived from the file pkg/seccomp/seccomp.json of containers/common
+  (https://github.com/containers/common), by the authors of containers/common.
+  That file has the Apache License, Version 2.0. LICENSE-APACHE holds the
+  text of the license.
+
+  The file is changed. It is the origin as podman resolves it for a
+  container with no capability, for x86_64 and aarch64, and then:
+  - socket and socketpair succeed for AF_UNIX, AF_INET, AF_INET6 and
+    AF_NETLINK alone, and each other family gets EAFNOSUPPORT;
+  - socketcall is out, and the profile names one 64-bit architecture;
+  - unshare and clone with CLONE_NEWUSER get EPERM, and clone3 is out;
+  - setns stands in one rule, which allows it.
+  The head of src/profile.rs gives the reason of each change.

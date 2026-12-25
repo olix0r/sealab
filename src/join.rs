@@ -2,12 +2,14 @@
 
 #![forbid(unsafe_code)]
 
+use crate::pool::Job;
 use crate::sys::{self, Waited};
 use socket2::SockRef;
 use std::io::{ErrorKind, Read};
 use std::net::{Shutdown, TcpStream};
 use std::os::fd::AsFd;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 /// How a joined pair ended.
@@ -61,11 +63,24 @@ fn write_all(from: &TcpStream, to: &TcpStream, mut bytes: &[u8], broken: &Atomic
 
 /// Copies from `from` to `to` until `from` ends. An end becomes an end of that
 /// direction on `to`. An error marks the pair as broken and wakes the other thread.
-fn pump(mut from: &TcpStream, to: &TcpStream, broken: &AtomicBool) -> u64 {
-    let mut buf = vec![0u8; 64 * 1024];
+fn pump(from: &TcpStream, to: &TcpStream, broken: &AtomicBool) -> u64 {
+    // A thread of a pool pumps one pair after the other with one buffer.
+    BUFFER.with_borrow_mut(|buf| {
+        if buf.is_empty() {
+            buf.resize(64 * 1024, 0);
+        }
+        pump_with(from, to, broken, buf)
+    })
+}
+
+thread_local! {
+    static BUFFER: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn pump_with(mut from: &TcpStream, to: &TcpStream, broken: &AtomicBool, buf: &mut [u8]) -> u64 {
     let mut total = 0u64;
     loop {
-        let failed = match from.read(&mut buf) {
+        let failed = match from.read(buf) {
             Ok(0) => {
                 // A read that `shutdown` woke also gives 0. That is no end of the peer.
                 if !broken.load(Ordering::SeqCst) {
@@ -108,24 +123,46 @@ pub fn prepare(stream: &TcpStream) {
 /// Joins the task's socket and the far socket, and returns when both directions
 /// have ended. It reads and writes bytes and inspects none. Both sockets are
 /// prepared.
+#[cfg(test)]
 pub fn join(task: TcpStream, far: TcpStream) -> Joined {
-    let broken = AtomicBool::new(false);
-    let (up, down) = std::thread::scope(|scope| {
-        let up = std::thread::Builder::new()
+    join_on(task, far, |job| {
+        std::thread::Builder::new()
             .stack_size(64 * 1024)
-            .spawn_scoped(scope, || pump(&task, &far, &broken));
-        let Ok(up) = up else {
-            broken.store(true, Ordering::SeqCst);
-            return (0, 0);
-        };
+            .spawn(job)
+            .is_ok()
+    })
+}
+
+/// As `join`. `start` runs the job of one direction on another thread, and
+/// says whether it did. This thread does the other direction.
+pub fn join_on(task: TcpStream, far: TcpStream, start: impl FnOnce(Job) -> bool) -> Joined {
+    let (task, far) = (Arc::new(task), Arc::new(far));
+    let broken = Arc::new(AtomicBool::new(false));
+    let (done, up) = mpsc::channel();
+    let other = (Arc::clone(&task), Arc::clone(&far), Arc::clone(&broken));
+    let started = start(Box::new(move || {
+        let (task, far, broken) = other;
+        let moved = pump(&task, &far, &broken);
+        // This thread lets go of the sockets before it reports, so the
+        // thread that joins holds them alone, and closes them.
+        drop((task, far, broken));
+        let _ = done.send(moved);
+    }));
+    let (up, down) = if started {
         let down = pump(&far, &task, &broken);
-        (up.join().unwrap_or(0), down)
-    });
+        (up.recv().unwrap_or(0), down)
+    } else {
+        broken.store(true, Ordering::SeqCst);
+        (0, 0)
+    };
     let was_reset = broken.load(Ordering::SeqCst);
     if was_reset {
-        reset(task);
-        reset(far);
+        for stream in [&task, &far] {
+            let _ = SockRef::from(&**stream).set_linger(Some(Duration::ZERO));
+        }
     }
+    // The sockets close here, with a reset when the pair broke.
+    drop((task, far));
     Joined {
         up,
         down,

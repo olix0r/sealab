@@ -2,7 +2,8 @@
 
 #![forbid(unsafe_code)]
 
-use crate::allow::{Allowance, Proto, Set};
+use crate::allow::Set;
+use crate::claim::{self, Claims};
 use crate::decide::{HOST_NAME, HOST_V4};
 use crate::island::Families;
 use crate::resolver;
@@ -13,11 +14,10 @@ use std::io::{self, Read};
 use std::net::{IpAddr, SocketAddr};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -28,11 +28,18 @@ pub const FAILED: i32 = 3;
 
 /// How long the processes have to report.
 const START_WAIT: Duration = Duration::from_secs(10);
-/// How long the container has to end after `SIGTERM`. After it, `rasta`
-/// removes the container, whatever its first process does with signals.
-const END_WAIT: Duration = Duration::from_secs(10);
-/// How long the copies to standard error have to end after the run.
-const RELAY_WAIT: Duration = Duration::from_secs(1);
+/// The seconds that `podman rm` gives the container's first process after
+/// its signal to stop. A first process that ignores the signal lives this
+/// long after `rasta` begins to end.
+const STOP_SECONDS: &str = "2";
+/// How long the podman client has to end by itself once its container is
+/// gone. A client that ends by itself restores the caller's terminal.
+const CLIENT_WAIT: Duration = Duration::from_secs(1);
+/// How often the outer `rasta` looks for the number of the inner one while
+/// a signal waits for it, and how long before the signal goes to
+/// `podman unshare` instead.
+const INNER_LOOK: Duration = Duration::from_millis(50);
+const INNER_WAIT: Duration = Duration::from_secs(2);
 /// How long the opener has to end by itself after the gate.
 const OPENER_WAIT: Duration = Duration::from_millis(500);
 /// How long `podman rm` has to remove the container.
@@ -42,8 +49,47 @@ const REMOVE_WAIT: Duration = Duration::from_secs(30);
 pub const CONFINE: &str = "confine";
 pub const NO_CONFINE: &str = "no-confine";
 
-/// The variable that marks the second execution, under `podman unshare`.
+/// The variable that marks the second execution, under `podman unshare`. Its
+/// value is the process number of the first execution.
 const UNSHARED: &str = "RASTA_UNSHARED";
+
+/// The process number of the outer `rasta`, in the inner one.
+fn outer() -> Option<u32> {
+    std::env::var(UNSHARED).ok()?.parse().ok()
+}
+
+/// The file in which the inner `rasta` writes its process number for the
+/// outer one, whose number is `outer`.
+fn inner_file(dir: &Path, outer: u32) -> PathBuf {
+    dir.join(format!("run-{outer}"))
+}
+
+/// The parent and the start time of a process, from the text of its
+/// `/proc/PID/stat`. The name of the program stands in brackets and may
+/// hold any byte, so the fields count from the last bracket.
+fn parent_and_start(stat: &str) -> Option<(u32, u64)> {
+    let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+    Some((fields.get(1)?.parse().ok()?, fields.get(19)?.parse().ok()?))
+}
+
+fn stat_of(pid: u32) -> Option<(u32, u64)> {
+    parent_and_start(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+/// The process number in `file`, when that process descends from this one.
+/// A number that the kernel gave to another process since is no such number.
+fn inner_of(file: &Path) -> Option<u32> {
+    let inner: u32 = std::fs::read_to_string(file).ok()?.trim().parse().ok()?;
+    let (own, mut at) = (std::process::id(), inner);
+    // `podman unshare` stands between the two, as one process or as two.
+    for _ in 0..16 {
+        at = stat_of(at)?.0;
+        if at == own {
+            return Some(inner);
+        }
+    }
+    None
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Run {
@@ -91,8 +137,8 @@ pub fn parse(args: &[OsString]) -> Result<Run, String> {
             "--facts" => run.facts = Some(PathBuf::from(value)),
             "--allow" => {
                 let text = value.to_str().ok_or("an allowance is text in UTF-8")?;
-                // One option holds one allowance.
-                run.set.add(text).map_err(|e| e.to_string())?;
+                // One option holds a set, and several options add up.
+                run.set.extend(text).map_err(|e| e.to_string())?;
             }
             _ => {
                 let addr = value.to_str().and_then(|text| text.parse().ok());
@@ -118,17 +164,6 @@ pub fn parse(args: &[OsString]) -> Result<Run, String> {
     if let Some(refusal) = refusal(&words) {
         return Err(refusal);
     }
-    for allowance in &run.set.0 {
-        let enforced = match allowance {
-            Allowance::Out(out) => out.proto != Proto::Udp,
-            Allowance::In { .. } => false,
-        };
-        if !enforced {
-            return Err(format!(
-                "this slice does not enforce \"{allowance}\": it enforces out tcp and out tls"
-            ));
-        }
-    }
     Ok(run)
 }
 
@@ -137,6 +172,46 @@ pub fn parse(args: &[OsString]) -> Result<Run, String> {
 /// `NET_ADMIN` changes the island's table, `NET_RAW` forges a source, and
 /// `SYS_ADMIN` enters a namespace.
 const CAPABILITIES: [&str; 4] = ["NET_ADMIN", "NET_RAW", "SYS_ADMIN", "ALL"];
+
+/// The capabilities that `--cap-add` may name: those of podman's default
+/// set. A container has them unless the host's configuration drops them, so
+/// they give a task nothing that a plain `podman run` lacks.
+const MAY_ADD: [&str; 11] = [
+    "CHOWN",
+    "DAC_OVERRIDE",
+    "FOWNER",
+    "FSETID",
+    "KILL",
+    "NET_BIND_SERVICE",
+    "SETFCAP",
+    "SETGID",
+    "SETPCAP",
+    "SETUID",
+    "SYS_CHROOT",
+];
+
+/// The most open descriptors that a task gets, whatever the host permits.
+const TASK_NOFILE: u64 = 65_536;
+
+/// The limit of open descriptors that a task gets, soft and hard, where
+/// `hard` is the hard limit of `rasta` itself.
+///
+/// The kernel counts the descriptors that wait in unix sockets for each
+/// user, and refuses a pass when the count is above the sender's own limit.
+/// A task holds descriptors in flight up to its limit, and each process of
+/// rasta has the uid of the task. With a quarter of their limit, one task
+/// stops no pass of rasta, and neither do three.
+fn task_nofile(hard: u64) -> u64 {
+    TASK_NOFILE.min(hard / 4)
+}
+
+/// True when this text of a `uid_map` is the identity map of the whole
+/// range: the process is in the first user namespace of the host.
+fn whole_range(map: &str) -> bool {
+    let mut lines = map.lines();
+    let fields: Vec<&str> = lines.next().unwrap_or("").split_whitespace().collect();
+    fields == ["0", "0", "4294967295"] && lines.next().is_none()
+}
 
 /// The value of `option` at place `at` of the command, in both spellings
 /// that podman takes: `--option=VALUE`, and `--option VALUE`.
@@ -173,6 +248,10 @@ fn detaches(word: &str) -> bool {
 /// podman: a word of the task's own command that reads as a refused option is
 /// refused too.
 fn refusal(words: &[String]) -> Option<String> {
+    // A task with no seccomp filter opens a socket beside the island.
+    if let Some(refusal) = crate::profile::refusal(words) {
+        return Some(refusal);
+    }
     for (at, word) in words.iter().enumerate() {
         let is = |option: &str| value(words, at, option).is_some();
         // The option as the caller wrote it, with its value.
@@ -193,16 +272,42 @@ fn refusal(words: &[String]) -> Option<String> {
             ));
         }
         if let Some(list) = value(words, at, "--cap-add") {
-            for capability in list.split(',') {
-                let upper = capability.trim().to_ascii_uppercase();
-                let name = upper.strip_prefix("CAP_").unwrap_or(&upper);
-                if CAPABILITIES.contains(&name) {
-                    return Some(format!(
-                        "the command adds the capability {name}, which reaches the island: \"{}\"",
-                        shown("--cap-add")
-                    ));
-                }
+            let names: Vec<String> = list
+                .split(',')
+                .map(|capability| {
+                    let upper = capability.trim().to_ascii_uppercase();
+                    upper.strip_prefix("CAP_").unwrap_or(&upper).to_string()
+                })
+                .collect();
+            if let Some(name) = names
+                .iter()
+                .find(|name| CAPABILITIES.contains(&name.as_str()))
+            {
+                return Some(format!(
+                    "the command adds the capability {name}, which reaches the island: \"{}\"",
+                    shown("--cap-add")
+                ));
             }
+            // `rasta` knows what each capability of its list gives a task,
+            // and of no other: `SYS_PTRACE` reads the processes of rasta
+            // where the pid namespace shows them.
+            if let Some(name) = names.iter().find(|name| !MAY_ADD.contains(&name.as_str())) {
+                return Some(format!(
+                    "the command adds the capability \"{name}\", and rasta permits these alone: {}: \"{}\"",
+                    MAY_ADD.join(", "),
+                    shown("--cap-add")
+                ));
+            }
+        }
+        // The task's limit is rasta's own choice: see `task_nofile`.
+        if matches!(value(words, at, "--ulimit"), Some(limit) if {
+            let limit = limit.to_ascii_lowercase();
+            limit == "host" || limit.starts_with("nofile")
+        }) {
+            return Some(format!(
+                "rasta sets the limit of open descriptors of the container: \"{}\"",
+                shown("--ulimit")
+            ));
         }
         // A container that outlives `rasta` has no supervisor, and a later
         // start of it would join a network that `rasta` no longer holds.
@@ -222,9 +327,12 @@ fn refusal(words: &[String]) -> Option<String> {
         if matches!(value(words, at, "--rm"), Some(keep) if word != "--rm" && keep != "true") {
             return Some(format!("the container would outlive rasta: \"{word}\""));
         }
-        if value(words, at, "--pid") == Some("host") {
+        // In the pid namespace of the host or of another container, the
+        // container's root sees processes of the host's user, has their
+        // uid, and signals them.
+        if matches!(value(words, at, "--pid"), Some(kind) if kind != "private") {
             return Some(format!(
-                "the command shows the container each process of the host: \"{}\"",
+                "the command gives the container a pid namespace that is not its own: \"{}\"",
                 shown("--pid")
             ));
         }
@@ -260,8 +368,10 @@ fn refusal(words: &[String]) -> Option<String> {
 /// nameserver, and the name of the address that stands for the host. The
 /// container is removed at its end, it writes its id where `rasta` reads it,
 /// and it lacks each capability that reaches the island, also where the
-/// host's configuration gives one to each container.
-fn podman_args(island: &Path, cidfile: &Path, command: &[OsString]) -> Vec<OsString> {
+/// host's configuration gives one to each container. It has a pid namespace
+/// of its own, also where the host's configuration says otherwise, and
+/// `nofile` as its limit of open descriptors.
+fn podman_args(island: &Path, cidfile: &Path, nofile: u64, command: &[OsString]) -> Vec<OsString> {
     let mut network = OsString::from("--network=ns:");
     network.push(island);
     let mut id = OsString::from("--cidfile=");
@@ -275,6 +385,8 @@ fn podman_args(island: &Path, cidfile: &Path, command: &[OsString]) -> Vec<OsStr
         "--rm".into(),
         id,
         "--cap-drop=NET_ADMIN,NET_RAW,SYS_ADMIN".into(),
+        "--pid=private".into(),
+        format!("--ulimit=nofile={nofile}:{nofile}").into(),
     ];
     args.extend(command[2..].iter().cloned());
     args
@@ -305,6 +417,8 @@ struct Files {
     island: PathBuf,
     cidfile: PathBuf,
     bound: bool,
+    /// The file with the number of this process, for the outer `rasta`.
+    inner: Option<PathBuf>,
 }
 
 impl Files {
@@ -314,7 +428,16 @@ impl Files {
             island: dir.join(format!("island-{pid}")),
             cidfile: dir.join(format!("container-{pid}")),
             bound: false,
+            inner: None,
         }
+    }
+
+    /// Writes the number of this process where the outer `rasta` reads it.
+    fn name_inner(&mut self, dir: &Path, outer: u32) -> io::Result<()> {
+        let file = inner_file(dir, outer);
+        std::fs::write(&file, format!("{}\n", std::process::id()))?;
+        self.inner = Some(file);
+        Ok(())
     }
 
     /// Binds the network namespace of the gate to the island's file.
@@ -341,6 +464,9 @@ impl Drop for Files {
         }
         let _ = std::fs::remove_file(&self.island);
         let _ = std::fs::remove_file(&self.cidfile);
+        if let Some(inner) = &self.inner {
+            let _ = std::fs::remove_file(inner);
+        }
     }
 }
 
@@ -352,16 +478,15 @@ fn container_id(cidfile: &Path) -> Option<String> {
     whole.then(|| id.to_string())
 }
 
-/// Removes the container itself, running or not. The podman client is not
-/// the container: a container whose client is gone runs on. `--time 0` ends
-/// a first process that ignores `SIGTERM`.
-fn remove_container(podman: &OsStr, cidfile: &Path) {
-    let Some(id) = container_id(cidfile) else {
-        return;
-    };
+/// Removes the container itself, running or not, and gives its id. The
+/// podman client is not the container: a container whose client is gone
+/// runs on. Podman signals the first process to stop, and kills it after
+/// `STOP_SECONDS` when it ignores the signal.
+fn remove_container(podman: &OsStr, cidfile: &Path) -> Option<String> {
+    let id = container_id(cidfile)?;
     let mut removal = Command::new(podman);
     removal
-        .args(["rm", "--force", "--ignore", "--time", "0"])
+        .args(["rm", "--force", "--ignore", "--time", STOP_SECONDS])
         .arg(&id)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -385,129 +510,7 @@ fn remove_container(podman: &OsStr, cidfile: &Path) {
     if !matches!(removed, Ok(true)) {
         eprintln!("rasta: podman does not remove the container {id}");
     }
-}
-
-/// What `rasta` writes to its own standard error for the container and for
-/// the opener, when no file takes the facts.
-///
-/// The container never holds the descriptor of the facts: podman's standard
-/// error is a pipe of its own, and so is the opener's descriptor for facts.
-/// `rasta` copies both to its standard error, and keeps one rule: a line that
-/// starts with `{` is a fact of the opener. A line of the container that
-/// starts so gets one space before it, and a fact starts a new line when the
-/// container's last line has no end yet. So a task writes no false fact, and
-/// hides no true one.
-struct Errors<W: io::Write> {
-    to: W,
-    /// True when the last byte of the container was no end of a line.
-    mid_line: bool,
-}
-
-impl<W: io::Write> Errors<W> {
-    /// Copies bytes of the container's standard error.
-    fn container(&mut self, bytes: &[u8]) {
-        let mut out = Vec::with_capacity(bytes.len() + 8);
-        for byte in bytes {
-            if !self.mid_line && *byte == b'{' {
-                out.push(b' ');
-            }
-            out.push(*byte);
-            self.mid_line = *byte != b'\n';
-        }
-        // A reader that is gone ends neither the container nor the copy.
-        let _ = self.to.write_all(&out);
-    }
-
-    /// Copies whole lines of facts.
-    fn facts(&mut self, lines: &[u8]) {
-        if lines.is_empty() {
-            return;
-        }
-        let mut out = Vec::with_capacity(lines.len() + 1);
-        if self.mid_line {
-            out.push(b'\n');
-        }
-        out.extend_from_slice(lines);
-        self.mid_line = false;
-        let _ = self.to.write_all(&out);
-    }
-}
-
-/// The two threads that copy to the standard error of `rasta`.
-struct Relay {
-    errors: Arc<Mutex<Errors<std::fs::File>>>,
-    done: Sender<()>,
-    finished: Receiver<()>,
-    threads: usize,
-}
-
-impl Relay {
-    fn new() -> io::Result<Relay> {
-        let to = std::fs::File::from(io::stderr().as_fd().try_clone_to_owned()?);
-        let (done, finished) = mpsc::channel();
-        Ok(Relay {
-            errors: Arc::new(Mutex::new(Errors {
-                to,
-                mid_line: false,
-            })),
-            done,
-            finished,
-            threads: 0,
-        })
-    }
-
-    /// Copies from `reader` until its end. With `facts`, it copies whole
-    /// lines alone: the opener writes each fact with one call, and a read may
-    /// still end inside a later one.
-    fn copy(&mut self, mut reader: impl Read + Send + 'static, facts: bool) {
-        let (errors, done) = (Arc::clone(&self.errors), self.done.clone());
-        self.threads += 1;
-        thread::spawn(move || {
-            let mut buf = vec![0u8; 64 * 1024];
-            let mut held = 0;
-            loop {
-                let len = match reader.read(&mut buf[held..]) {
-                    Ok(0) => break,
-                    Ok(len) => len,
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(_) => break,
-                };
-                let filled = held + len;
-                let mut errors = errors
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                if !facts {
-                    errors.container(&buf[..filled]);
-                    continue;
-                }
-                // No fact is as long as the buffer. Bytes that fill it with
-                // no end of a line are no fact, and are dropped.
-                let whole = match buf[..filled].iter().rposition(|byte| *byte == b'\n') {
-                    Some(end) => end + 1,
-                    None if filled == buf.len() => filled,
-                    None => 0,
-                };
-                if buf[..whole].ends_with(b"\n") {
-                    errors.facts(&buf[..whole]);
-                }
-                buf.copy_within(whole..filled, 0);
-                held = filled - whole;
-            }
-            let _ = done.send(());
-        });
-    }
-
-    /// Waits until both copies have ended, for `limit` at most. A process
-    /// that podman left behind may hold the container's standard error open.
-    fn finish(self, limit: Duration) {
-        let deadline = Instant::now() + limit;
-        for _ in 0..self.threads {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if self.finished.recv_timeout(left).is_err() {
-                return;
-            }
-        }
-    }
+    Some(id)
 }
 
 /// The five processes of a run, in the order of their start.
@@ -523,6 +526,8 @@ const WHO: [&str; 5] = [
     "the gate",
     "podman",
 ];
+/// The name of each process, as its command line and its lines have it.
+const NAMES: [&str; 5] = ["resolver", "mover", "opener", "gate", "podman"];
 /// The processes of rasta: each but podman.
 const OURS: [usize; 4] = [RESOLVER, MOVER, OPENER, GATE];
 
@@ -543,6 +548,8 @@ struct Running {
     children: [Option<Child>; 5],
     events: Sender<Event>,
     inbox: Receiver<Event>,
+    /// The threads that copy the standard error of the processes of rasta.
+    relays: Vec<thread::JoinHandle<()>>,
 }
 
 fn failed(status: Option<ExitStatus>) -> bool {
@@ -556,13 +563,21 @@ impl Running {
             children: [None, None, None, None, None],
             events,
             inbox,
+            relays: Vec::new(),
         }
     }
 
     /// Watches one child from a thread of its own. The thread sees the end
     /// and leaves the status: `reap` takes it.
-    fn watch(&mut self, who: usize, child: Child) {
+    fn watch(&mut self, who: usize, mut child: Child) {
         let pid = child.id();
+        // A process of rasta has a pipe as standard error, and podman has
+        // the caller's own.
+        if let Some(said) = child.stderr.take() {
+            let copy = thread::Builder::new().spawn(move || relay(NAMES[who], said, io::stderr()));
+            // With no thread, the pipe closed, and the process writes to nothing.
+            self.relays.extend(copy.ok());
+        }
         self.children[who] = Some(child);
         let events = self.events.clone();
         thread::spawn(move || {
@@ -595,6 +610,11 @@ impl Running {
             self.signal(who, sys::SIGKILL);
             self.reap(who);
         }
+        // Each process is gone, and so is each writer of each pipe: the
+        // copies end with the last words of each.
+        for copy in self.relays.drain(..) {
+            let _ = copy.join();
+        }
     }
 
     /// Names the process to blame for an end. When one process fails, its
@@ -619,7 +639,8 @@ impl Running {
     }
 
     /// Waits until the process has ended, for `limit` at most. A second
-    /// signal ends the wait.
+    /// signal changes nothing: the end is under way, and each wait of it
+    /// has a bound.
     fn wait_gone(&mut self, who: usize, limit: Duration) {
         let deadline = Instant::now() + limit;
         while self.children[who].is_some() {
@@ -630,8 +651,8 @@ impl Running {
                 Ok(Event::Gone(other)) => {
                     self.reap(other);
                 }
-                Ok(Event::Ready(_)) => {}
-                Ok(Event::Signal(_) | Event::Orphan) | Err(_) => return,
+                Ok(Event::Ready(_) | Event::Signal(_) | Event::Orphan) => {}
+                Err(_) => return,
             }
         }
     }
@@ -640,41 +661,142 @@ impl Running {
 /// Starts one process with its descriptors. The numbers follow `args` on its
 /// command line, after the word that says whether it confines itself.
 fn process(name: &str, confine: bool, args: &[String], fds: &[&OwnedFd]) -> io::Result<Child> {
+    process_of(&std::env::current_exe()?, name, confine, args, fds)
+}
+
+/// Starts `program` as one process of rasta.
+fn process_of(
+    program: &Path,
+    name: &str,
+    confine: bool,
+    args: &[String],
+    fds: &[&OwnedFd],
+) -> io::Result<Child> {
     let borrowed: Vec<_> = fds.iter().map(|fd| fd.as_fd()).collect();
     let pass = Pass::new(&borrowed)?;
-    let mut command = Command::new(std::env::current_exe()?);
+    let mut command = Command::new(program);
     // A process of rasta reads no standard input and writes no standard
-    // output. It keeps standard error for its last words.
+    // output. Its standard error is a pipe to `rasta`, for its last words:
+    // the caller's own standard error is often a terminal, and a captured
+    // process would read it and write to it.
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
+        .stderr(Stdio::piped())
         .arg(name)
         .arg(if confine { CONFINE } else { NO_CONFINE })
         .args(args)
         .args(pass.numbers().iter().map(|n| n.to_string()));
+    // The caller's environment holds its secrets, and no process of rasta
+    // reads a variable. The gate alone runs programs, `ip` and `nft`, and
+    // gets the path to them.
+    command.env_clear();
+    if name == "gate" {
+        if let Some(path) = std::env::var_os("PATH") {
+            command.env("PATH", path);
+        }
+    }
     #[cfg(feature = "misbehave")]
-    if std::env::var(crate::misbehave::WHO).is_ok_and(|who| who == name) {
-        return misbehaving(command, pass);
+    {
+        // The build that misbehaves keeps the variables that steer it.
+        command.envs(
+            std::env::vars_os()
+                .filter(|(key, _)| key.to_string_lossy().starts_with(crate::misbehave::WHO)),
+        );
+        if std::env::var(crate::misbehave::WHO).is_ok_and(|who| who == name) {
+            return misbehaving(command, pass);
+        }
     }
     pass.spawn(&mut command)
 }
 
-/// Starts the process that misbehaves, with one more descriptor: the file
-/// for its lines, or standard error.
+/// Starts the process that misbehaves. With a file for its lines, it gets
+/// one more descriptor. Without, its lines go to its standard error.
 #[cfg(feature = "misbehave")]
 fn misbehaving(mut command: Command, pass: Pass) -> io::Result<Child> {
     use crate::misbehave::{FD, OUT};
-    let out: OwnedFd = match std::env::var_os(OUT) {
-        Some(path) => std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)?
-            .into(),
-        None => io::stderr().as_fd().try_clone_to_owned()?,
+    let Some(path) = std::env::var_os(OUT) else {
+        return pass.spawn(&mut command);
     };
+    let out: OwnedFd = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?
+        .into();
     let extra = Pass::new(&[out.as_fd()])?;
     command.env(FD, extra.numbers()[0].to_string());
     pass.spawn_with(extra, &mut command)
+}
+
+/// The most bytes of one line, and the most lines, that `rasta` copies from
+/// the standard error of one of its processes.
+const LINE_MOST: usize = 512;
+const LINES_MOST: usize = 100;
+
+/// Copies the standard error of the process `name` to `to`, line by line,
+/// until the process closes it. Each line starts with `rasta NAME: `: the
+/// copy writes that before a line that lacks it. So no line of a process
+/// starts as a fact does.
+/// A byte that is no printable ASCII is written as `\xNN`: a terminal acts
+/// on no byte of a process. The copy reads on beyond its bounds, so a
+/// process never waits for it, and its last line counts what it left out.
+fn relay(name: &str, mut from: impl Read, mut to: impl io::Write) {
+    let mut lines = 0usize;
+    let mut left_out = 0u64;
+    // The start of the line that is being read, and the bytes of it beyond the bound.
+    let mut line: Vec<u8> = Vec::with_capacity(LINE_MOST);
+    let mut beyond = 0u64;
+    let mut end_line = |line: &mut Vec<u8>, beyond: &mut u64| {
+        if line.is_empty() && *beyond == 0 {
+            return;
+        }
+        if lines == LINES_MOST {
+            left_out += 1;
+        } else {
+            lines += 1;
+            let named = format!("rasta {name}: ");
+            let mut text = match line.starts_with(named.as_bytes()) {
+                true => String::new(),
+                false => named,
+            };
+            for byte in line.iter() {
+                match byte {
+                    b' '..=b'~' => text.push(*byte as char),
+                    _ => text.push_str(&format!("\\x{byte:02x}")),
+                }
+            }
+            if *beyond > 0 {
+                text.push_str(&format!(" ({beyond} bytes more are left out)"));
+            }
+            text.push('\n');
+            let _ = to.write_all(text.as_bytes());
+        }
+        line.clear();
+        *beyond = 0;
+    };
+    let mut buf = [0u8; 4096];
+    loop {
+        let len = match from.read(&mut buf) {
+            Ok(0) => break,
+            Ok(len) => len,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        for byte in &buf[..len] {
+            if *byte == b'\n' {
+                end_line(&mut line, &mut beyond);
+            } else if line.len() < LINE_MOST {
+                line.push(*byte);
+            } else {
+                beyond += 1;
+            }
+        }
+    }
+    end_line(&mut line, &mut beyond);
+    if left_out > 0 {
+        let text = format!("rasta {name}: {left_out} lines more are left out\n");
+        let _ = to.write_all(text.as_bytes());
+    }
 }
 
 fn status_code(status: Option<ExitStatus>) -> i32 {
@@ -687,9 +809,27 @@ fn status_code(status: Option<ExitStatus>) -> i32 {
     }
 }
 
+/// The descriptor on which the opener writes the facts: the file of
+/// `--facts`, open for append. With no file, the facts go nowhere: the
+/// standard error of `rasta` is the container's, and a task writes there.
+fn facts_to(file: Option<&Path>) -> Result<OwnedFd, String> {
+    match file {
+        Some(path) => std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map(OwnedFd::from)
+            .map_err(|e| format!("{}: {e}", path.display())),
+        None => std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/null")
+            .map(OwnedFd::from)
+            .map_err(|e| format!("/dev/null: {e}")),
+    }
+}
+
 /// Starts the four processes of rasta, and waits until each has reported.
-/// With no file for the facts, `relay` copies them to standard error.
-fn start(run: &Run, running: &mut Running, relay: Option<&mut Relay>) -> Result<(), String> {
+fn start(run: &Run, running: &mut Running, claims: &Claims) -> Result<(), String> {
     let nameservers: Vec<IpAddr> = if run.nameservers.is_empty() {
         let text = std::fs::read_to_string("/etc/resolv.conf")
             .map_err(|e| format!("/etc/resolv.conf: {e}"))?;
@@ -701,21 +841,7 @@ fn start(run: &Run, running: &mut Running, relay: Option<&mut Relay>) -> Result<
         return Err("the host names no nameserver: give one with --nameserver".to_string());
     }
     let os = |e: io::Error| e.to_string();
-    let facts: OwnedFd = match (&run.facts, relay) {
-        (Some(path), _) => std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .map_err(|e| format!("{}: {e}", path.display()))?
-            .into(),
-        (None, Some(relay)) => {
-            let (reader, writer) = io::pipe().map_err(os)?;
-            relay.copy(reader, true);
-            writer.into()
-        }
-        // With no file and no copy, the facts go nowhere.
-        (None, None) => std::fs::File::open("/dev/null").map_err(os)?.into(),
-    };
+    let facts = facts_to(run.facts.as_deref())?;
     // Each socket and each pipe exists before the first process starts.
     let pair = || -> Result<(OwnedFd, OwnedFd), String> {
         let (a, b) = Chan::pair().map_err(os)?;
@@ -736,6 +862,23 @@ fn start(run: &Run, running: &mut Running, relay: Option<&mut Relay>) -> Result<
         .iter()
         .map(|addr| SocketAddr::new(*addr, 53).to_string())
         .collect();
+
+    // The opener inherits each claimed socket, after its five descriptors.
+    // It reads from each socket what it is.
+    let claimed: Vec<OwnedFd> = claims
+        .0
+        .iter()
+        .map(|socket| socket.as_fd().try_clone_to_owned())
+        .collect::<io::Result<_>>()
+        .map_err(os)?;
+    let mut opener_fds = vec![
+        &opener_gate_end,
+        &opener_resolver_end,
+        &opener_mover_end,
+        &ready_writers[OPENER],
+        &facts,
+    ];
+    opener_fds.extend(&claimed);
 
     // This thread starts each process, and lives as long as each: a process
     // asks the kernel to kill it when the thread that made it ends.
@@ -764,13 +907,7 @@ fn start(run: &Run, running: &mut Running, relay: Option<&mut Relay>) -> Result<
                 "opener",
                 run.confine,
                 &[std::slice::from_ref(&set), &servers].concat(),
-                &[
-                    &opener_gate_end,
-                    &opener_resolver_end,
-                    &opener_mover_end,
-                    &ready_writers[OPENER],
-                    &facts,
-                ],
+                &opener_fds,
             )?,
         );
         running.watch(
@@ -795,6 +932,7 @@ fn start(run: &Run, running: &mut Running, relay: Option<&mut Relay>) -> Result<
         mover_end,
         ready_writers,
         facts,
+        claimed,
     ));
     started.map_err(|error| format!("a process does not start: {error}"))?;
     for (who, mut reader) in ready_readers.into_iter().enumerate() {
@@ -834,31 +972,17 @@ fn start(run: &Run, running: &mut Running, relay: Option<&mut Relay>) -> Result<
 
 /// Runs podman until the container ends, or until `rasta` must end it: when
 /// a process of rasta ends, when a signal asks, or when the caller is gone.
-/// In each case the container is gone when this returns. `grace` is the time
-/// that the container has after `SIGTERM`.
-fn tend(
-    running: &mut Running,
-    command: &[OsString],
-    files: &Files,
-    grace: Duration,
-    relay: Option<&mut Relay>,
-) -> i32 {
+/// In each case the container is gone when this returns.
+fn tend(running: &mut Running, command: &[OsString], files: &Files) -> i32 {
     let mut podman = Command::new(&command[0]);
-    podman.args(podman_args(&files.island, &files.cidfile, command));
+    // An error of the question leaves the lowest limit that a host has.
+    let nofile = task_nofile(sys::nofile().map_or(1024, |(_, hard)| hard));
+    podman.args(podman_args(&files.island, &files.cidfile, nofile, command));
     // `rasta` holds its signals back, and podman must take them.
     sys::no_signal_held(&mut podman);
-    // The facts go to the standard error of `rasta`, so the container gets
-    // a pipe in its place.
-    if relay.is_some() {
-        podman.stderr(Stdio::piped());
-    }
+    // The container's output is the caller's, untouched.
     match podman.spawn() {
-        Ok(mut child) => {
-            if let (Some(relay), Some(stderr)) = (relay, child.stderr.take()) {
-                relay.copy(stderr, false);
-            }
-            running.watch(PODMAN, child)
-        }
+        Ok(child) => running.watch(PODMAN, child),
         Err(error) => {
             eprintln!("rasta: podman does not start: {error}");
             return FAILED;
@@ -892,18 +1016,113 @@ fn tend(
             Err(_) => break (FAILED, false),
         }
     };
+    let mut removed = None;
     if !ended {
-        // Podman passes the signal to the container's first process.
+        // The client lives. Podman removes the container by its id, and
+        // the client then ends by itself and restores the caller's
+        // terminal. A client that does not is killed.
         running.signal(PODMAN, sys::SIGTERM);
-        running.wait_gone(PODMAN, grace);
+        removed = remove_container(&command[0], &files.cidfile);
+        running.wait_gone(PODMAN, CLIENT_WAIT);
+        running.signal(PODMAN, sys::SIGKILL);
+        running.reap(PODMAN);
     }
-    // The client may be gone while the container runs on: after a detach by
-    // its keys, or after a kill of the client. The container is removed by
-    // its id in each case.
-    remove_container(&command[0], &files.cidfile);
-    running.signal(PODMAN, sys::SIGKILL);
-    running.reap(PODMAN);
+    // The client is gone now, and writes no id any more. The container may
+    // run on: after a detach by the client's keys, after a kill of the
+    // client, or when the client wrote its id after the removal above. So
+    // the removal by id follows the end of the client in each case.
+    if container_id(&files.cidfile) != removed {
+        remove_container(&command[0], &files.cidfile);
+    }
     code
+}
+
+/// What the outer `rasta` waits for.
+enum Outer {
+    Signal(i32),
+    /// `podman unshare` has ended, and the inner `rasta` with it.
+    Gone,
+}
+
+/// Passes each signal to the inner `rasta`, whose number is in `file`, and
+/// waits for the end of `child`, which is `podman unshare`. Podman passes
+/// no signal on, so a signal to it would leave the inner `rasta`, the
+/// container, the claimed ports and the island behind for a time.
+///
+/// The inner `rasta` ends when the container is removed, its processes are
+/// gone and the island's file is unbound. So the caller of `rasta` finds
+/// none of them when this returns.
+fn pass_signals(mut child: Child, file: &Path, inbox: &Receiver<Outer>) -> i32 {
+    let mut waiting: Vec<i32> = Vec::new();
+    let mut since = Instant::now();
+    loop {
+        let limit = match waiting.is_empty() {
+            true => Duration::from_secs(3600),
+            false => INNER_LOOK,
+        };
+        match inbox.recv_timeout(limit) {
+            Ok(Outer::Signal(signal)) => {
+                if waiting.is_empty() {
+                    since = Instant::now();
+                }
+                waiting.push(signal);
+            }
+            Ok(Outer::Gone) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if waiting.is_empty() {
+            continue;
+        }
+        // The inner `rasta` writes its number when it starts. Before that,
+        // the signal waits; with no number in time, podman gets it.
+        let to = inner_of(file).or((since.elapsed() >= INNER_WAIT).then(|| child.id()));
+        if let Some(to) = to {
+            for signal in waiting.drain(..) {
+                sys::kill(to, signal);
+            }
+        }
+    }
+    let status = child.wait().ok();
+    let _ = std::fs::remove_file(file);
+    status_code(status)
+}
+
+/// The first execution, as a plain user: it starts `rasta run` again under
+/// `podman unshare`, as root of podman's user namespace, and stays as its
+/// parent. It gives the exit status of the whole.
+fn run_unshared(podman: &OsStr, args: &[OsString]) -> Result<i32, String> {
+    let file = inner_file(&runtime_dir()?, std::process::id());
+    // A run that the kernel killed left its file, and this run has its number.
+    let _ = std::fs::remove_file(&file);
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let (events, inbox) = mpsc::channel();
+    // This thread holds the signals back before it makes any other, so one
+    // thread alone takes them.
+    sys::block_signals(&END_SIGNALS).map_err(|e| format!("the signals: {e}"))?;
+    let mut command = Command::new(podman);
+    command
+        .arg("unshare")
+        .arg(exe)
+        .arg("run")
+        .args(args)
+        .env(UNSHARED, std::process::id().to_string());
+    sys::no_signal_held(&mut command);
+    let child = command
+        .spawn()
+        .map_err(|e| format!("\"podman unshare\" does not start: {e}"))?;
+    let (signals, pid) = (events.clone(), child.id());
+    thread::spawn(move || {
+        while let Ok(signal) = sys::wait_signal(&END_SIGNALS) {
+            if signals.send(Outer::Signal(signal)).is_err() {
+                return;
+            }
+        }
+    });
+    thread::spawn(move || {
+        sys::wait_exit(pid);
+        let _ = events.send(Outer::Gone);
+    });
+    Ok(pass_signals(child, &file, &inbox))
 }
 
 /// The signals that end a run in good order.
@@ -911,7 +1130,12 @@ const END_SIGNALS: [i32; 2] = [sys::SIGTERM, sys::SIGINT];
 
 /// Runs the processes of rasta and podman. It gives the exit status of the whole.
 fn supervise(run: &Run) -> Result<i32, String> {
-    let mut files = Files::new(&runtime_dir()?);
+    let dir = runtime_dir()?;
+    // The task's seccomp profile is a file of this run, unless the command
+    // names a profile. A machine with no profile ends the start here.
+    let profile = crate::profile::File::write(&dir, &run.command)?;
+    let command = profile.command(&run.command);
+    let mut files = Files::new(&dir);
     let mut running = Running::new();
     // This thread holds the signals back before it makes any other, so one
     // thread alone takes them. Each child starts with no signal held back.
@@ -924,32 +1148,35 @@ fn supervise(run: &Run) -> Result<i32, String> {
             }
         }
     });
-    // Under `podman unshare`, the parent is podman's own process, and it
-    // passes no signal on. Its end is the end of the caller's hold on this run.
-    if std::env::var_os(UNSHARED).is_some() {
-        let (events, parent) = (running.events.clone(), sys::parent());
+    // Under `podman unshare`, the outer `rasta` passes each signal on, and
+    // needs the number of this process for it. A signal that kills the outer
+    // one passes nothing: its end is the end of the caller's hold on this
+    // run. The start time tells the outer process from a later one that
+    // got its number.
+    if let Some(outer) = outer() {
+        files
+            .name_inner(&dir, outer)
+            .map_err(|e| format!("{}: {e}", inner_file(&dir, outer).display()))?;
+        let (events, born) = (running.events.clone(), stat_of(outer));
         thread::spawn(move || {
-            while sys::parent() == parent {
+            while born.is_some() && stat_of(outer) == born {
                 thread::sleep(Duration::from_millis(250));
             }
             let _ = events.send(Event::Orphan);
         });
     }
-    let mut relay = match run.facts {
-        Some(_) => None,
-        None => Some(Relay::new().map_err(|e| format!("standard error: {e}"))?),
-    };
-    let started = start(run, &mut running, relay.as_mut()).and_then(|()| {
+    // The claim comes before any process: a port in use ends the start.
+    let claims = claim::claim(&run.set)?;
+    let started = start(run, &mut running, &claims).and_then(|()| {
         let gate = running.children[GATE].as_ref().map_or(0, Child::id);
         files
             .bind(gate)
             .map_err(|e| format!("{}: {e}", files.island.display()))
     });
-    let code = started.map(|()| tend(&mut running, &run.command, &files, END_WAIT, relay.as_mut()));
+    // The opener holds the claimed sockets now.
+    drop(claims);
+    let code = started.map(|()| tend(&mut running, &command, &files));
     running.end_processes();
-    if let Some(relay) = relay {
-        relay.finish(RELAY_WAIT);
-    }
     code
 }
 
@@ -962,24 +1189,26 @@ pub fn main(args: &[OsString]) -> i32 {
             return USAGE;
         }
     };
+    // As root of the host, the gate's capability is the host's own, and so
+    // is the root of the container. A map that does not read counts as that.
+    let map = std::fs::read_to_string("/proc/self/uid_map");
+    if map.map_or(true, |map| whole_range(&map)) && sys::euid() == 0 {
+        eprintln!("rasta: rasta runs no container as root of the host: run it as a plain user, with rootless podman");
+        return USAGE;
+    }
     // Root of podman's user namespace owns the island, and podman joins it.
     if sys::euid() != 0 {
         if std::env::var_os(UNSHARED).is_some() {
             eprintln!("rasta: \"podman unshare\" does not make this process root of podman's user namespace");
             return FAILED;
         }
-        let error = match std::env::current_exe() {
-            Ok(exe) => Command::new(&run.command[0])
-                .arg("unshare")
-                .arg(exe)
-                .arg("run")
-                .args(args)
-                .env(UNSHARED, "1")
-                .exec(),
-            Err(error) => error,
+        return match run_unshared(&run.command[0], args) {
+            Ok(code) => code,
+            Err(error) => {
+                eprintln!("rasta: {error}");
+                FAILED
+            }
         };
-        eprintln!("rasta: \"podman unshare\" does not start: {error}");
-        return FAILED;
     }
     match supervise(&run) {
         Ok(code) => code,
@@ -1029,7 +1258,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             run.set.to_string(),
-            "out tls to a.example:443\nout tcp to host:22\nout tls to public:8443"
+            "out tls to a.example:443, out tcp to host:22, out tls to public:8443"
         );
         assert_eq!(run.facts, Some(PathBuf::from("f.jsonl")));
         assert_eq!(run.nameservers.len(), 2);
@@ -1111,17 +1340,6 @@ mod tests {
             (
                 &[
                     "--allow",
-                    "out tls to public:443\nout tcp to host:22",
-                    "--",
-                    "podman",
-                    "run",
-                    "image",
-                ],
-                "one text holds one allowance. Write each alone: \"out tls to public:443\", \"out tcp to host:22\"",
-            ),
-            (
-                &[
-                    "--allow",
                     "out https to example.com",
                     "--",
                     "podman",
@@ -1129,30 +1347,6 @@ mod tests {
                     "image",
                 ],
                 "allowance 1: \"out https to example.com\": no protocol \"https\". Write: out tls to example.com:443",
-            ),
-            (
-                &[
-                    "--allow",
-                    "out tls to public:443",
-                    "--allow",
-                    "out udp to public:53",
-                    "--",
-                    "podman",
-                    "run",
-                    "image",
-                ],
-                "does not enforce \"out udp to public:53\"",
-            ),
-            (
-                &[
-                    "--allow",
-                    "in tcp 8080 from host",
-                    "--",
-                    "podman",
-                    "run",
-                    "image",
-                ],
-                "does not enforce \"in tcp 8080 from host\"",
             ),
             (
                 &[
@@ -1187,6 +1381,7 @@ mod tests {
         let got = podman_args(
             Path::new("/run/user/1000/rasta/island-42"),
             Path::new("/run/user/1000/rasta/container-42"),
+            16_384,
             &args(&["podman", "run", "--rm", "image", "sh"]),
         );
         assert_eq!(
@@ -1200,6 +1395,8 @@ mod tests {
                 "--rm",
                 "--cidfile=/run/user/1000/rasta/container-42",
                 "--cap-drop=NET_ADMIN,NET_RAW,SYS_ADMIN",
+                "--pid=private",
+                "--ulimit=nofile=16384:16384",
                 "--rm",
                 "image",
                 "sh"
@@ -1234,7 +1431,7 @@ mod tests {
             &["--cap-add", "ALL", "image"],
             &["--cap-add=CHOWN,NET_ADMIN", "image"],
             &["--cap-add", "chown,cap_net_raw,kill", "image"],
-            &["--cap-add=SYS_PTRACE", "--cap-add=sys_admin", "image"],
+            &["--cap-add=CHOWN", "--cap-add=sys_admin", "image"],
             &["--rm", "-it", "--cap-add=NET_RAW", "image", "sh"],
         ] {
             let error = refused(words).unwrap_or_else(|| panic!("{words:?} passes"));
@@ -1247,15 +1444,98 @@ mod tests {
             refused(&["--cap-add", "chown,cap_net_raw", "image"]).unwrap(),
             "the command adds the capability NET_RAW, which reaches the island: \"--cap-add chown,cap_net_raw\""
         );
-        // A capability that reaches no island passes, and so does a drop.
+        // A capability of the short list passes, and so does a drop.
         for words in [
             &["--cap-add=CHOWN", "image"][..],
-            &["--cap-add", "sys_ptrace,net_bind_service", "image"],
+            &["--cap-add", "kill,net_bind_service", "image"],
+            &["--cap-add=CAP_SETUID,Cap_SetGid, setpcap", "image"],
+            &[
+                "--cap-add=DAC_OVERRIDE,FOWNER,FSETID,SETFCAP,SYS_CHROOT",
+                "image",
+            ],
             &["--cap-drop=all", "image"],
             &["--cap-drop", "NET_ADMIN", "image"],
-            &["--cap-add=NET_ADMINISTRATOR", "image"],
         ] {
             assert_eq!(refused(words), None, "{words:?}");
+        }
+        // Each other capability is refused: `SYS_PTRACE` reads a process of
+        // the host's user under a foreign pid namespace, and a name that
+        // podman does not know is none of the list.
+        for words in [
+            &["--cap-add=SYS_PTRACE", "image"][..],
+            &["--cap-add", "chown,sys_ptrace", "image"],
+            &["--cap-add=CAP_SYS_MODULE", "image"],
+            &["--cap-add=BPF", "image"],
+            &["--cap-add=MKNOD", "image"],
+            &["--cap-add=NET_ADMINISTRATOR", "image"],
+            &["--cap-add=", "image"],
+        ] {
+            let error = refused(words).unwrap_or_else(|| panic!("{words:?} passes"));
+            assert!(
+                error.contains("capability") && error.contains("CHOWN, DAC_OVERRIDE"),
+                "{words:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_each_pid_namespace_but_a_private_one() {
+        for words in [
+            &["--pid=host", "image"][..],
+            &["--pid", "host", "image"],
+            &["--pid=ns:/proc/1/ns/pid", "image"],
+            &["--pid", "container:other", "image"],
+            &["--pid=HOST", "image"],
+            &["--pid=", "image"],
+            &["--pid"],
+        ] {
+            let error = refused(words).unwrap_or_else(|| panic!("{words:?} passes"));
+            assert!(error.contains("pid namespace"), "{words:?}: {error}");
+        }
+        assert_eq!(refused(&["--pid=private", "image"]), None);
+        assert_eq!(refused(&["--pid", "private", "image"]), None);
+        assert_eq!(refused(&["--pids-limit=100", "image"]), None);
+    }
+
+    #[test]
+    fn the_limit_of_descriptors_of_a_task_is_rasta_s_own_choice() {
+        // A quarter of the hard limit of rasta, and 65,536 at most.
+        assert_eq!(task_nofile(524_288), 65_536);
+        assert_eq!(task_nofile(1_048_576), 65_536);
+        assert_eq!(task_nofile(262_144), 65_536);
+        assert_eq!(task_nofile(65_536), 16_384);
+        assert_eq!(task_nofile(4096), 1024);
+        assert_eq!(task_nofile(1024), 256);
+        assert_eq!(task_nofile(u64::MAX), 65_536);
+        for words in [
+            &["--ulimit", "nofile=1048576:1048576", "image"][..],
+            &["--ulimit=nofile=1024", "image"],
+            &["--ulimit=NOFILE=1024:2048", "image"],
+            &["--ulimit", "host", "image"],
+            &["--ulimit=host", "image"],
+        ] {
+            let error = refused(words).unwrap_or_else(|| panic!("{words:?} passes"));
+            assert!(error.contains("limit of open descriptors"), "{error}");
+        }
+        assert_eq!(refused(&["--ulimit", "nproc=100:100", "image"]), None);
+        assert_eq!(refused(&["--ulimit=core=0", "image"]), None);
+    }
+
+    #[test]
+    fn the_root_of_the_host_is_the_identity_map_of_the_whole_range() {
+        assert!(whole_range("         0          0 4294967295\n"));
+        assert!(whole_range("0 0 4294967295"));
+        // Root of a user namespace: of podman's, of a container, of a part.
+        for map in [
+            "         0       1000          1\n         1     100000      65536\n",
+            "         0       1007          1\n",
+            "         0          0      65536\n",
+            "         0          0 4294967295\n         0          0          1\n",
+            "         1          1 4294967294\n",
+            "",
+            "not a map",
+        ] {
+            assert!(!whole_range(map), "{map:?}");
         }
     }
 
@@ -1279,10 +1559,6 @@ mod tests {
         ] {
             let error = refused(words).unwrap_or_else(|| panic!("{words:?} passes"));
             assert!(error.contains("outlive rasta"), "{words:?}: {error}");
-        }
-        for words in [&["--pid=host", "image"][..], &["--pid", "host", "image"]] {
-            let error = refused(words).unwrap_or_else(|| panic!("{words:?} passes"));
-            assert!(error.contains("each process of the host"), "{error}");
         }
         for words in [
             &["--userns=keep-id", "image"][..],
@@ -1333,7 +1609,7 @@ mod tests {
             std::env::temp_dir().join(format!("rasta-test-{}-podman-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let script = "#!/bin/sh\ndir=$(dirname \"$0\")\ncase \"$1\" in\nrun)\n  for arg in \"$@\"; do\n    case \"$arg\" in --cidfile=*) echo 0123456789abcdef >\"${arg#--cidfile=}\" ;; esac\n  done\n  echo \"$*\" >>\"$dir/log\"\n  . \"$dir/does\"\n  ;;\n*) echo \"$*\" >>\"$dir/log\" ;;\nesac\n";
+        let script = "#!/bin/sh\ndir=$(dirname \"$0\")\ncase \"$1\" in\nrun)\n  for arg in \"$@\"; do\n    case \"$arg\" in --cidfile=*) cid=\"${arg#--cidfile=}\"; echo 0123456789abcdef >\"$cid\" ;; esac\n  done\n  echo \"$*\" >>\"$dir/log\"\n  . \"$dir/does\"\n  ;;\n*) echo \"$*\" >>\"$dir/log\" ;;\nesac\n";
         std::fs::write(dir.join("does"), does).unwrap();
         let podman = dir.join("podman");
         std::fs::OpenOptions::new()
@@ -1344,11 +1620,16 @@ mod tests {
             .open(&podman)
             .and_then(|mut file| io::Write::write_all(&mut file, script.as_bytes()))
             .unwrap();
+        // Another test forks at this moment, and its child holds the new
+        // file open until it runs its own program: the kernel refuses to
+        // run a file that is open for a write.
+        thread::sleep(Duration::from_millis(30));
         let command = vec![podman.into_os_string(), "run".into(), "image".into()];
         let files = Files {
             island: dir.join("island"),
             cidfile: dir.join("container"),
             bound: false,
+            inner: None,
         };
         (dir, command, files)
     }
@@ -1366,13 +1647,13 @@ mod tests {
         std::fs::read_to_string(dir.join("log")).unwrap_or_default()
     }
 
-    const REMOVAL: &str = "rm --force --ignore --time 0 0123456789abcdef\n";
+    const REMOVAL: &str = "rm --force --ignore --time 2 0123456789abcdef\n";
 
     #[test]
     fn the_container_is_removed_by_its_id_when_podman_ends() {
         let (dir, command, files) = fake_podman("ends", "exit 7");
         let mut running = sleepers();
-        assert_eq!(tend(&mut running, &command, &files, END_WAIT, None), 7);
+        assert_eq!(tend(&mut running, &command, &files), 7);
         let log = log(&dir);
         assert!(log.starts_with("run --network=ns:"), "{log}");
         assert!(log.ends_with(REMOVAL), "{log}");
@@ -1395,23 +1676,43 @@ mod tests {
             sys::kill(mover, sys::SIGKILL);
         });
         let started = Instant::now();
-        let code = tend(
-            &mut running,
-            &command,
-            &files,
-            Duration::from_millis(500),
-            None,
-        );
+        let code = tend(&mut running, &command, &files);
         killer.join().unwrap();
         assert_eq!(code, FAILED);
         let took = started.elapsed();
+        // The removal by id comes at once, and the client has a moment
+        // to end by itself before its kill.
         assert!(
-            took >= Duration::from_millis(800) && took < Duration::from_secs(10),
+            took >= Duration::from_millis(300) + CLIENT_WAIT && took < Duration::from_secs(10),
             "{took:?}"
         );
-        assert!(log(&dir).ends_with(REMOVAL), "{}", log(&dir));
+        assert_eq!(log(&dir).matches(REMOVAL).count(), 1, "{}", log(&dir));
         // The client is killed and waited for, and so is the mover.
         assert!(running.children[PODMAN].is_none() && running.children[MOVER].is_none());
+        running.end_processes();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_container_whose_id_comes_late_is_removed_after_the_client_is_gone() {
+        // The client has written no id when the signal comes, and writes
+        // one before it ends: it made the container in between.
+        let (dir, command, files) = fake_podman(
+            "late",
+            "rm -f \"$cid\"\ntrap 'sleep 0.2; echo 0123456789abcdef >\"$cid\"' TERM\nsleep 20 &\nwait\nsleep 20",
+        );
+        let mut running = sleepers();
+        let events = running.events.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            let _ = events.send(Event::Signal(sys::SIGTERM));
+        });
+        let code = tend(&mut running, &command, &files);
+        assert_eq!(code, 128 + sys::SIGTERM);
+        // No removal before the id, and one after the end of the client.
+        assert_eq!(log(&dir).matches(REMOVAL).count(), 1, "{}", log(&dir));
+        assert!(log(&dir).ends_with(REMOVAL));
+        assert!(running.children[PODMAN].is_none());
         running.end_processes();
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1426,70 +1727,213 @@ mod tests {
             let _ = events.send(Event::Signal(sys::SIGTERM));
         });
         let started = Instant::now();
-        let code = tend(&mut running, &command, &files, END_WAIT, None);
+        let code = tend(&mut running, &command, &files);
         assert_eq!(code, 128 + sys::SIGTERM);
-        // The client ends at the signal, so no time of grace passes.
+        // The client ends at the signal, and the container is removed once.
         assert!(started.elapsed() < Duration::from_secs(5));
-        assert!(log(&dir).ends_with(REMOVAL), "{}", log(&dir));
+        assert_eq!(log(&dir).matches(REMOVAL).count(), 1, "{}", log(&dir));
         running.end_processes();
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
-    fn the_container_writes_no_fact_on_the_standard_error_of_rasta() {
-        let mut errors = Errors {
-            to: Vec::new(),
-            mid_line: false,
+    fn without_a_file_the_facts_go_nowhere() {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        // The opener writes each fact with success, and no reader gets one.
+        let nowhere = std::fs::File::from(facts_to(None).unwrap());
+        io::Write::write_all(&mut &nowhere, b"{\"ev\":\"open\"}\n").unwrap();
+        let (found, null) = (
+            nowhere.metadata().unwrap(),
+            std::fs::metadata("/dev/null").unwrap(),
+        );
+        assert!(found.file_type().is_char_device());
+        assert_eq!(found.rdev(), null.rdev());
+        // With a file, the facts add to it.
+        let path = std::env::temp_dir().join(format!("rasta-test-{}-facts-to", std::process::id()));
+        std::fs::write(&path, "kept\n").unwrap();
+        let file = std::fs::File::from(facts_to(Some(&path)).unwrap());
+        io::Write::write_all(&mut &file, b"fact\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept\nfact\n");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn the_container_keeps_the_standard_error_of_rasta() {
+        // Podman inherits the standard error of `rasta`: a line that looks
+        // like a fact passes as the container wrote it, and through no pipe.
+        let (dir, command, files) = fake_podman(
+            "stderr",
+            "readlink /proc/self/fd/2 >\"$dir/stderr\"\nexit 0",
+        );
+        let mut running = sleepers();
+        assert_eq!(tend(&mut running, &command, &files), 0);
+        let theirs = std::fs::read_to_string(dir.join("stderr")).unwrap();
+        let ours = std::fs::read_link("/proc/self/fd/2").unwrap();
+        assert_eq!(theirs.trim_end(), ours.to_string_lossy());
+        running.end_processes();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A program in the place of a process of rasta. It writes each variable
+    /// that it exports to the file `env.NAME` beside it, and one line to its
+    /// standard error. It uses no program but the shell.
+    fn fake_process(tag: &str) -> (PathBuf, PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("rasta-test-{}-process-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script =
+            "#!/bin/sh\nexport -p >\"${0%/*}/env.$1\"\necho \"the last words of $1\" >&2\n";
+        let program = dir.join("rasta");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o700)
+            .open(&program)
+            .and_then(|mut file| io::Write::write_all(&mut file, script.as_bytes()))
+            .unwrap();
+        (dir, program)
+    }
+
+    #[test]
+    fn a_process_gets_a_pipe_as_standard_error_and_an_empty_environment() {
+        let (dir, program) = fake_process("walls");
+        // The test has a variable of the caller, as each caller of rasta has.
+        assert!(std::env::var_os("PATH").is_some());
+        for name in ["gate", "mover"] {
+            // Another test forks at this moment, and its child holds the
+            // new file open for a moment: the kernel then refuses to run it.
+            let mut child = loop {
+                match process_of(&program, name, true, &[], &[]) {
+                    Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    started => break started.unwrap(),
+                }
+            };
+            // Standard error is a pipe of rasta, and not that of the caller.
+            let mut said = String::new();
+            child
+                .stderr
+                .take()
+                .expect("standard error is no pipe")
+                .read_to_string(&mut said)
+                .unwrap();
+            assert_eq!(said, format!("the last words of {name}\n"));
+            assert!(child.wait().unwrap().success());
+            let exported = std::fs::read_to_string(dir.join(format!("env.{name}"))).unwrap();
+            // A shell exports what it makes itself, and nothing of the caller.
+            for line in exported.lines() {
+                let made = ["PWD", "OLDPWD", "SHLVL", "_"]
+                    .iter()
+                    .any(|own| line.contains(&format!(" {own}=")) || line.ends_with(own));
+                let path = name == "gate" && line.contains(" PATH=");
+                assert!(made || path, "{name} holds: {line}");
+            }
+            // The gate runs `ip` and `nft`, and gets the path for them.
+            assert_eq!(exported.contains(" PATH="), name == "gate", "{exported}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_last_words_of_a_process_have_its_name_and_two_bounds() {
+        let copied = |said: &[u8]| {
+            let mut out = Vec::new();
+            relay("gate", said, &mut out);
+            String::from_utf8(out).unwrap()
         };
-        let fact = b"{\"t\":\"2026-12-25T00:00:00.000Z\",\"ev\":\"refuse\"}\n";
-        let forged = b"{\"t\":\"2026-12-25T00:00:00.000Z\",\"ev\":\"open\"}\n";
-        errors.container(b"warning: x\n");
-        errors.container(forged);
-        errors.facts(fact);
-        // A line with no end, a fact, and then a forged line in two parts.
-        errors.container(b"progress 50%");
-        errors.facts(fact);
-        errors.container(b"\n{\"t\":");
-        errors.container(b"\"x\"}\n\n{}");
-        errors.facts(fact);
-        errors.facts(b"");
-        let text = String::from_utf8(errors.to).unwrap();
-        let facts: Vec<&str> = text.lines().filter(|line| line.starts_with('{')).collect();
-        assert_eq!(facts, [std::str::from_utf8(fact).unwrap().trim_end(); 3]);
         assert_eq!(
-            text,
+            copied(b"the island: no nft\nrasta gate: second\n\nno end"),
+            "rasta gate: the island: no nft\nrasta gate: second\nrasta gate: no end\n"
+        );
+        assert_eq!(copied(b""), "");
+        // No line starts as a fact does, and a terminal gets no byte to act
+        // on: no escape, no carriage return, and no byte above ASCII.
+        assert_eq!(
+            copied(b"{\"ev\":\"open\"}\nx\r{\"ev\":\"open\"}\n\x1b[2J\xff\n"),
+            "rasta gate: {\"ev\":\"open\"}\nrasta gate: x\\x0d{\"ev\":\"open\"}\nrasta gate: \\x1b[2J\\xff\n"
+        );
+        // 512 bytes of a line, and the count of the others.
+        let long = [vec![b'a'; 600], b"\nnext\n".to_vec()].concat();
+        assert_eq!(
+            copied(&long),
             format!(
-                "warning: x\n {forged}{fact}progress 50%\n{fact}\n {{\"t\":\"x\"}}\n\n {{}}\n{fact}",
-                forged = std::str::from_utf8(forged).unwrap(),
-                fact = std::str::from_utf8(fact).unwrap()
+                "rasta gate: {} (88 bytes more are left out)\nrasta gate: next\n",
+                "a".repeat(512)
             )
+        );
+        // 100 lines of a process, and the count of the others.
+        let many = "line\n".repeat(250);
+        let out = copied(many.as_bytes());
+        assert_eq!(out.lines().count(), 101);
+        assert_eq!(
+            out.lines().last(),
+            Some("rasta gate: 150 lines more are left out")
+        );
+        // A line with no end and no bound costs no memory: its bytes are counted.
+        let endless = vec![b'z'; 3 << 20];
+        let out = copied(&endless);
+        assert!(
+            out.ends_with(&format!(" ({} bytes more are left out)\n", (3 << 20) - 512)),
+            "{}",
+            &out[out.len() - 60..]
         );
     }
 
     #[test]
-    fn the_copies_end_with_their_pipes() {
-        let mut relay = Relay::new().unwrap();
-        let (to, kept) = io::pipe().unwrap();
-        // The test reads what the relay writes in place of standard error.
-        relay.errors.lock().unwrap().to = std::fs::File::from(OwnedFd::from(kept));
-        let (facts_reader, mut facts) = io::pipe().unwrap();
-        let (container_reader, mut container) = io::pipe().unwrap();
-        relay.copy(facts_reader, true);
-        relay.copy(container_reader, false);
-        io::Write::write_all(&mut container, b"{\"ev\":\"open\"}").unwrap();
-        thread::sleep(Duration::from_millis(100));
-        // Two facts in one write, and the start of a third that never ends.
-        io::Write::write_all(&mut facts, b"{\"ev\":\"a\"}\n{\"ev\":\"b\"}\n{\"ev").unwrap();
-        thread::sleep(Duration::from_millis(100));
-        drop((facts, container));
-        relay.errors.lock().unwrap().mid_line = false;
+    fn the_outer_rasta_passes_a_signal_to_the_inner_one_and_waits_for_it() {
+        let dir = std::env::temp_dir().join(format!("rasta-test-{}-outer", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = inner_file(&dir, std::process::id());
+        // In the place of `podman unshare`: a shell that passes no signal on. In the place of the inner `rasta`: its child,
+        // which writes its number late, and at the signal takes a moment for
+        // its end, as the removal of a container does.
+        let inner = format!(
+            "sleep 0.3; echo $$ >{file}; trap 'sleep 0.3; rm {file}; exit 42' TERM; sleep 30 & wait",
+            file = file.display()
+        );
+        let child = Command::new("sh")
+            .arg("-c")
+            .arg("trap : TERM; sh -c \"$0\"; exit $?")
+            .arg(inner)
+            .spawn()
+            .unwrap();
+        let (events, inbox) = mpsc::channel();
+        let pid = child.id();
+        let ends = events.clone();
+        thread::spawn(move || {
+            sys::wait_exit(pid);
+            let _ = ends.send(Outer::Gone);
+        });
+        // The signal comes before the inner one has written its number.
+        events.send(Outer::Signal(sys::SIGTERM)).unwrap();
         let started = Instant::now();
-        relay.finish(Duration::from_secs(10));
-        assert!(started.elapsed() < Duration::from_secs(5));
-        let mut text = String::new();
-        let mut to = to;
-        to.read_to_string(&mut text).unwrap_or_default();
-        assert_eq!(text, " {\"ev\":\"open\"}\n{\"ev\":\"a\"}\n{\"ev\":\"b\"}\n");
+        assert_eq!(pass_signals(child, &file, &inbox), 42);
+        let took = started.elapsed();
+        assert!(
+            took >= Duration::from_millis(600) && took < Duration::from_secs(5),
+            "{took:?}"
+        );
+        assert!(!file.exists());
+        // A number of a process that does not descend from this one is no
+        // number of an inner `rasta`, and neither is a text that is none.
+        for text in ["1\n", "0", "", "x", "4194305"] {
+            std::fs::write(&file, text).unwrap();
+            assert_eq!(inner_of(&file), None, "{text:?}");
+        }
+        let mut own = Command::new("sleep").arg("30").spawn().unwrap();
+        std::fs::write(&file, own.id().to_string()).unwrap();
+        assert_eq!(inner_of(&file), Some(own.id()));
+        let _ = own.kill();
+        let _ = own.wait();
+        // The fields of a process whose name holds brackets and spaces.
+        let stat = "77 (a b) c)) S 5 77 77 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 123456 9 9 9";
+        assert_eq!(parent_and_start(stat), Some((5, 123_456)));
+        assert_eq!(parent_and_start("77 (sh"), None);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1538,5 +1982,55 @@ mod tests {
         assert_eq!(status_code(Some(ExitStatus::from_raw(0))), 0);
         assert_eq!(status_code(Some(ExitStatus::from_raw(9))), 137);
         assert_eq!(status_code(None), FAILED);
+    }
+
+    #[test]
+    fn refuses_a_command_that_takes_the_seccomp_filter_away() {
+        assert!(refused(&["--security-opt", "seccomp=unconfined", "image"])
+            .is_some_and(|refusal| refusal.contains("seccomp=unconfined")));
+        assert!(refused(&["--seccomp-policy=image", "image"]).is_some());
+        assert_eq!(
+            refused(&["--security-opt", "seccomp=/p.json", "image"]),
+            None
+        );
+        assert_eq!(refused(&["--security-opt=label=disable", "image"]), None);
+        // The whole command line, with exit 2 for the caller.
+        let error = parse(&args(&[
+            "--",
+            "podman",
+            "run",
+            "--security-opt=seccomp=unconfined",
+            "image",
+        ]))
+        .unwrap_err();
+        assert!(error.contains("seccomp=unconfined"), "{error}");
+    }
+
+    #[test]
+    fn podman_gets_the_profile_before_the_words_of_the_caller() {
+        let dir =
+            std::env::temp_dir().join(format!("rasta-test-{}-run-profile", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let command = args(&["podman", "run", "--rm", "image", "sh"]);
+        let profile = crate::profile::File::write(&dir, &command).unwrap();
+        let got = podman_args(
+            Path::new("/island"),
+            Path::new("/container"),
+            1024,
+            &profile.command(&command),
+        );
+        let option = format!(
+            "--security-opt=seccomp={}/seccomp-{}.json",
+            dir.display(),
+            std::process::id()
+        );
+        let at = got
+            .iter()
+            .position(|word| *word == *option)
+            .expect("no profile");
+        assert_eq!(got[at + 1..], args(&["--rm", "image", "sh"]));
+        assert_eq!(got[0], "run");
+        drop(profile);
+        std::fs::remove_dir(&dir).unwrap();
     }
 }

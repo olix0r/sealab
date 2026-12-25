@@ -11,10 +11,12 @@
 #![deny(unsafe_code)]
 
 mod allow;
+mod claim;
 mod confine;
 mod decide;
 mod dns;
 mod facts;
+mod flow;
 mod gate;
 mod hello;
 mod island;
@@ -25,6 +27,9 @@ mod mover;
 mod name;
 mod netlink;
 mod opener;
+mod pool;
+mod profile;
+mod refused;
 mod resolver;
 mod run;
 mod seccomp;
@@ -48,18 +53,19 @@ fn fail(message: &str) -> ! {
 }
 
 /// Reads pairs of an option and its value into one set for each option. One
-/// option holds one allowance, and an option that is absent gives the empty set.
+/// option holds a set, several options add up, and an option that is absent
+/// gives the empty set.
 fn sets<const N: usize>(command: &str, options: [&str; N], args: &[OsString]) -> [Set; N] {
     let mut sets: [Set; N] = std::array::from_fn(|_| Set::default());
     for pair in args.chunks(2) {
         let at = options.iter().position(|option| pair[0] == *option);
         let (Some(at), Some(text)) = (at, pair.get(1).and_then(|text| text.to_str())) else {
             fail(&format!(
-                "\"rasta {command}\" takes {} with one allowance after each",
+                "\"rasta {command}\" takes {} with a set after each",
                 options.join(" and ")
             ));
         };
-        if let Err(error) = sets[at].add(text) {
+        if let Err(error) = sets[at].extend(text) {
             // With one option, the place in the set says enough.
             match N {
                 1 => fail(&error.to_string()),

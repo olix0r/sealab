@@ -14,8 +14,8 @@ A default-deny network for a rootless container, with allowances that add up.
 
 ## What is built
 
-Slices 1 and 3 of RFC 0002, "The order of building": the island, and four processes that confine themselves.
-It enforces `out tcp` and `out tls`, to a name and to a place, and answers DNS.
+Slices 1 to 5 of RFC 0002, "The order of building", and the profile of slice 6: the island, the facts of its table's refusals, four processes that confine themselves, UDP out, the claim of a port, and the task's seccomp profile.
+It enforces each form of the language: `out tcp`, `out tls` and `out udp`, to a name and to a place, and `in tcp` and `in udp`. It answers DNS.
 It reads and compares the whole language.
 
 ```
@@ -25,27 +25,79 @@ rasta ranges
 rasta run [--allow A]... [--facts FILE] [--nameserver ADDR]... [--no-confine] -- podman run ARG...
 ```
 
-- One option holds one allowance. A text outside the two forms gives one line on standard error and exit 2. The line names the allowance, and the text that works when `rasta` knows it.
-- `check` prints the normal text of each allowance, one on each line.
+- One option holds a set: allowances with a comma or a newline between them. An empty text is the empty set. A text outside the two forms gives one line on standard error and exit 2. The line names the allowance, and the text that works when `rasta` knows it.
+- `check` prints the normal text of the set on one line, with `, ` between the allowances.
 - `within` exits 0 when set A is within set B. It exits 1 when not, and names the first allowance of A that is within none of B.
 - `ranges` prints the list of ranges that `public` leaves out.
-- `run` runs one container in an island, and exits with podman's status. It exits 2 for a command or a set that it refuses, and 3 when the start fails or a process of rasta ends.
+- `run` runs one container in an island, and exits with podman's status. It exits 2 for a command or a set that it refuses, and 3 when the start fails, when a port of an `in` allowance is in use, or when a process of rasta ends.
 
 ## What `run` does with the command
 
-- It refuses a command that names a network. It refuses `--privileged`, and `--cap-add` of `NET_ADMIN`, `NET_RAW`, `SYS_ADMIN` or `ALL`: each reaches the island. It refuses `-d`, `--detach`, `--restart`, `--pod`, `--pid=host`, `--cidfile`, and `--userns` and the id maps in a form that changes who owns what.
+- It refuses to run as root of the host: when `/proc/self/uid_map` is the identity map of the whole range. Run it as a plain user, with rootless podman.
+- It refuses a command that names a network. It refuses `--privileged`. It refuses `-d`, `--detach`, `--restart`, `--pod`, `--cidfile`, and `--userns` and the id maps in a form that changes who owns what.
+- It refuses each `--pid` but `private`: in a foreign pid namespace, the container's root signals processes of the host's user.
+- `--cap-add` takes the capabilities of podman's default set, and no other: `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `FSETID`, `KILL`, `NET_BIND_SERVICE`, `SETFCAP`, `SETGID`, `SETPCAP`, `SETUID`, `SYS_CHROOT`. `NET_ADMIN`, `NET_RAW`, `SYS_ADMIN` and `ALL` reach the island.
+- It refuses `--ulimit nofile` and `--ulimit host`: the task's limit of open descriptors is rasta's own choice.
 - It reads each word after `podman run`, since it cannot tell where podman's options end. A word of the task's own command that equals one of these is refused too: write such a command inside `sh -c`.
-- It adds `--network`, `--dns`, `--add-host`, `--rm`, `--cidfile` and `--cap-drop=NET_ADMIN,NET_RAW,SYS_ADMIN`.
+- It adds `--network`, `--dns`, `--add-host`, `--rm`, `--cidfile`, `--cap-drop=NET_ADMIN,NET_RAW,SYS_ADMIN`, `--pid=private` and `--ulimit nofile=N:N`.
+- N is the lower of 65,536 and a quarter of rasta's own hard limit of open descriptors. The kernel counts the descriptors that wait in unix sockets for each user, and refuses a pass of a socket above the sender's limit. With N, one task alone stops no pass between the processes of rasta. Tasks of one user add up: when the descriptors that they hold in flight pass rasta's own limit, no opening and no lookup of that user's tasks passes. Only a uid for each task closes that.
+- What rasta holds: a task that runs keeps its openings and lookups while another task of the same user holds descriptors in flight up to N. Each process of rasta passes its sockets under rasta's own limit, which is at least four times N.
+- What rasta does not hold: the start of a container beside such a task. The runtime passes a descriptor to the new container under that container's limit of open descriptors. Each task has the limit N, and the host's user already holds N in flight, so the start fails: `crun: sendmsg: Too many references`. This is a property of rootless podman with one user, with or without rasta, and rasta does not repair it. A task that runs before the other fills is not touched.
+- It adds `--security-opt=seccomp=FILE` with the task's seccomp profile, unless the command names a profile. It refuses `--security-opt seccomp=unconfined`, and `--seccomp-policy` with another value than `default`: see "The task's seccomp profile".
 - It needs `XDG_RUNTIME_DIR`, as rootless podman does. It binds the island to a file below `$XDG_RUNTIME_DIR/rasta/`, passes that path to podman, and removes the file at the end.
-- The container ends with `rasta`. On `SIGTERM` or `SIGINT`, when podman ends, and when a process of rasta ends, it removes the container by its id with `podman rm --force`. It then exits with 128 plus the number of the signal, with podman's status, or with 3.
+- The container ends with `rasta`. On `SIGTERM` or `SIGINT`, when podman ends, and when a process of rasta ends, it removes the container by its id with `podman rm --force --time 2`. A first process that ignores `SIGTERM` lives 2 seconds more, and is then killed. `rasta` then exits with 128 plus the number of the signal, with podman's status, or with 3.
+- `rasta run` is two processes: the one that the caller starts, and the same program again under `podman unshare`, as root of podman's user namespace. The first passes `SIGTERM` and `SIGINT` to the second and waits for it. It exits when the container, the claimed ports and the island's file are gone. A `SIGKILL` of the first passes nothing: the second then ends the run by itself, within a second, and the first no longer waits for it.
 - TCP and UDP to port 53 open under no allowance. The gate answers DNS over UDP. DNS over TCP is not built.
-- A task has at most 4,096 openings at one time. Each process raises its soft limit of open descriptors to the hard limit. A hard limit below 8,512 lowers the bound, and the opener says so at its start.
+- A task has at most 4,096 openings at one time: connections out, connections in, and UDP flows. Each process raises its soft limit of open descriptors to the hard limit. A hard limit below 8,512 lowers the bound, and the opener says so at its start.
+- At the bound, a connection is reset, and a new flow replaces the flow that rests longest. A connection also replaces a resting flow when one exists.
+- The mover has two threads for each connection and one for each flow, each with a stack of 64 KiB. 4,096 connections need 8,192 threads of the mover, and 4,096 flows need 4,096. The opener has one thread for an opening while it starts, and none after. A thread of the opener or the mover stays 2 seconds for the next connection, and then ends. The host's user needs room for these threads (`ulimit -u`, and `TasksMax` of its slice).
+- The gate's listener holds 4,096 connections that wait for the gate's `accept`. The accepted socket passes to the opener with the gate's first record of the connection. The opener reads no byte of it, and closes it with a refusal. The gate keeps its own descriptor of the socket for the look at a ClientHello and for the alert of a refusal, and closes it at the opener's word.
+
+## The task's seccomp profile
+
+The island holds IP traffic alone. A socket of another family passes beside it: two containers with no network exchange bytes over `AF_VSOCK` under podman's default profile.
+
+- `rasta run` writes a profile to `$XDG_RUNTIME_DIR/rasta/seccomp-PID.json`, with the architecture of the host, gives it to podman, and removes the file at the end. It has a profile for x86_64 and for aarch64. On another machine the start ends with one line and exit 3.
+- Under the profile, `socket` and `socketpair` succeed for `AF_UNIX`, `AF_INET`, `AF_INET6` and `AF_NETLINK`, and fail with `EAFNOSUPPORT` for each other family. `unshare` and `clone` with `CLONE_NEWUSER` fail with `EPERM`. `clone3`, `socketcall` and the three calls of `io_uring` fail with `ENOSYS`. A thread that makes a 32-bit call ends.
+- The profile is podman's default for a container with no capability, with those changes. A call that the default permits under a capability fails with `EPERM`, also when the command adds the capability: `chroot` fails, though podman gives `CAP_SYS_CHROOT` to each container.
+- A command that names a profile, with `--security-opt seccomp=FILE`, keeps it, and `rasta` adds none. Such a profile must hold what the island does not:
+  - each `socket` and each `socketpair` of another family than the four fails, also a family above the highest that the profile names;
+  - `socketcall` fails, and the profile permits no 32-bit architecture, where a filter cannot read the family of a socket;
+  - `io_uring_setup`, `io_uring_enter` and `io_uring_register` fail: a ring makes a socket with no check of seccomp;
+  - `unshare` and `clone` with `CLONE_NEWUSER` fail, and `clone3` fails, since a filter cannot read its flags.
+- `rasta` does not read a profile of the command. It refuses `seccomp=unconfined`, which is no filter. It refuses `--seccomp-policy=image`, under which the image names the profile, and the task made the image.
+- `src/task-seccomp.json` is derived from `seccomp.json` of containers/common, which has the Apache License 2.0. `NOTICE` states the origin and the changes, and `LICENSE-APACHE` holds the license.
+
+## UDP
+
+- A flow is the datagrams between one port of the task and one address and port outside. The opener decides a flow at its first datagram, as it decides a connection: `out udp` to a name, to `public`, to `host` or to a prefix.
+- All flows of one port of the task leave from one port of the host. The port is free again when its last flow ends.
+- A flow ends 30 seconds after its last datagram, or 300 seconds when both sides have sent.
+- The island lets a UDP port pass when an `out udp` allowance names it, and rejects each other port at once. UDP to port 443 needs an `out udp` allowance of its own: `out tls` gives none.
+- A datagram has at most 65,535 bytes. The gate keeps no datagram of a refused flow, and asks the opener again after 5 seconds.
+- The island's socket of a flow takes the datagrams of its one peer: the gate connects it, and attaches a filter of the kernel that passes the peer's source address and port alone. Before the connect ends, the kernel may give the socket a datagram of another source. The gate reads out what the new socket holds, at most 1,024 datagrams: one of another source starts a flow of its own, and one of the peer follows the first datagram of the flow.
+- No wall behind holds UDP: Landlock says nothing of it. A captured opener sends a datagram anywhere.
+
+## Ingress
+
+- `rasta run` binds each port of an `in` allowance before it starts anything else: on `0.0.0.0` and on `[::]`, for TCP or for UDP. A port in use ends the run with exit 3 and a line that names the port. A second task that claims the port does not start.
+- The opener accepts each peer and checks its address against the set. It resets a stranger at once. For an admitted peer, the gate connects to the task at the same port, from the peer's own address and port: the task sees who calls.
+- A peer on the host shows as `10.255.255.1` or `fd00:7261::1`. Only `from host` admits it: a prefix that holds an address of the host admits no peer of the host.
+- The task listens on `0.0.0.0`, or on `[::]` for peers with an IPv6 address. A task that does not listen resets the peer.
+- For `in udp`, each peer is a flow, with the limits of a flow. Answers leave the host from the claimed port. A datagram of the task's own from the claimed port, to a peer that `out udp` permits, leaves from the claimed port too.
+- The claimed UDP socket and the sockets of its flows share the port by `SO_REUSEPORT`, which the opener sets after the bind. A program of the same user of the host that sets the option can bind the port too. A second `rasta run` does not set it, and fails.
 
 ## The facts
 
 - With `--facts FILE`, the facts go to the file, one line of JSON each, and the container's standard error passes as it is.
-- Without it, the facts go to the standard error of `rasta`, and the container's standard error passes through a pipe of `rasta`. A line of the container that starts with `{` gets one space before it, so no line of the container starts as a fact starts.
-- Refusals have a rate: 50 at once, then 10 each second. A fact `"ev":"refuse","why":"left-out","count":N` counts those that the rate left out. Openings and closes have no rate.
+- Without it, `rasta` writes no fact. The container's standard error is its own in each case.
+- An `open`, a `close` and a `refuse` have `dir` (`out`, `in`) and `proto` (`tcp`, `tls`, `udp`). An `open` names the allowance that permits it. A `close` counts the bytes each way.
+- A packet that the island's table refuses gives a `refuse` with `"by":"table"`: `{"t":…,"ev":"refuse","dir":"out","proto":"tcp","addr":"1.1.1.1","port":22,"why":"no-allowance","by":"table"}`. Its `proto` is `tcp`, `udp` or `other`. A fact with `other` has no `port`: a ping, another protocol, or a packet whose port stands behind its first 64 bytes. A packet of the kernel's own gives no fact.
+- The island gives a ping socket to a process of group 0, as podman's default does in a container's own network. The table refuses the echo request, so a ping fails with "operation not permitted" and leaves a fact.
+- The table logs 200 refused packets at once, and 100 more in each second. It rejects each packet over that, and counts none. The rate of refusals below holds for what the table logs.
+- A `refuse` has a `why`. Beside those of a decision: `full` (the bound), `peer-address` (a peer whose address the island cannot take), `no-socket` (no socket for the flow or for the peer), `no-flow` (a datagram at a port of the task's flows from a stranger).
+- A fact has `ev`: `open`, `close`, `refuse`, `resolve` (a lookup that the opener answered) or `refuse-name` (a lookup that it refused).
+- Refusals and lookups have one rate together: 50 at once, then 10 each second. A fact `"ev":"refuse","why":"left-out","count":N` counts those that the rate left out. A task makes each of them with one packet. Openings and closes have no rate: each costs the task a real connection or a flow.
 
 ## The processes
 
@@ -53,9 +105,9 @@ rasta run [--allow A]... [--facts FILE] [--nameserver ADDR]... [--no-confine] --
 
 | Process | Does | Holds after its confinement |
 |---|---|---|
-| gate | takes what the island's kernel hands over; reads a ClientHello and DNS questions | `CAP_NET_ADMIN` in the island; sockets of the island alone |
-| opener | decides each opening and connects it; writes the facts | TCP to the ports of the set and to port 53; no socket of an opening |
-| mover | copies the bytes of each opening | the pairs of sockets that the opener passes; it makes no socket and names no address |
+| gate | takes what the island's kernel hands over; reads a ClientHello, DNS questions, and the headers of each packet that the table refused | `CAP_NET_ADMIN` in the island; sockets of the island alone; the socket of the table's log |
+| opener | decides each opening and connects it; accepts the peers of a claimed port; writes the facts | TCP to the ports of the set, and no TCP bind; the claimed sockets; no socket of an opening that moves |
+| mover | copies the bytes of each connection and the datagrams of each flow | the pairs of sockets that the opener passes; it makes no socket and names no address |
 | resolver | asks the host's nameservers | for each question, one socket to a nameserver, which the opener made |
 
 Each process confines itself after its setup and before it reads its first input:
@@ -64,6 +116,39 @@ Each process confines itself after its setup and before it reads its first input
 - Landlock, ABI 6 or later: no file opens, no signal and no abstract unix socket leaves the process, and TCP connects to the stated ports alone;
 - a seccomp allow list. Each other call kills the process, and the kernel logs the kill: look for `type=SECCOMP` in the audit log, or for `audit:` in `dmesg`, with the number of the call.
 
+Each process starts with an empty environment. The gate alone gets `PATH`, for `ip` and `nft`.
+Standard input and standard output of each process are `/dev/null`, and standard error is a pipe to `rasta`.
+`rasta` copies each line of that pipe to its own standard error, with `rasta NAME: ` before it and each byte outside printable ASCII as `\xNN`. It copies at most 512 bytes of a line and 100 lines of a process, and writes how many it left out.
+No process holds a descriptor of the caller but the file of `--facts` and the claimed sockets, which the opener holds.
+
+The descriptors that a process holds after its confinement, by kind:
+
+| Process | Kinds | What they are |
+|---|---|---|
+| gate | `null`, `pipe`, `unix`, `netlink`, `tcp`, `udp` | the socket of records to the opener; the socket of the table's log; the island's two TCP listeners and two UDP sockets; the accepted socket of a connection, until the opener's word; the socket of a flow or of a peer, until it passes |
+| opener | `null`, `pipe`, `unix`, `netlink`, `file`, `tcp`, `udp` | the sockets of records to the gate, the mover and the resolver; the netlink socket of routes; the file of `--facts`; the claimed sockets; one UDP socket for each port of the task's flows; the sockets of an opening, until they pass to the mover |
+| mover | `null`, `pipe`, `unix`, `tcp`, `udp` | the socket of records to the opener; the two sockets of each connection and of each flow |
+| resolver | `null`, `pipe`, `unix`, `udp` | the socket of records to the opener; the socket of a question, until its answer |
+
+`null` is `/dev/null`: descriptors 0 and 1, and the opener's place for facts without `--facts`. `pipe` is descriptor 2 alone. `tests/host/slice3.sh` lists each descriptor of each process, and fails on a kind that this table does not name.
+
+The filter of a process permits `socket` for TCP and UDP of IPv4 and IPv6 alone, in the gate and the opener; the mover and the resolver make no socket.
+It permits `setsockopt` for these options alone:
+
+| Process | Options |
+|---|---|
+| gate | `SO_REUSEADDR`, `IP_TRANSPARENT`, `IPV6_TRANSPARENT`, `SO_ATTACH_FILTER`, `SO_RCVTIMEO`, `SO_SNDTIMEO`, `TCP_NODELAY`, `SO_LINGER` |
+| opener | `SO_REUSEPORT`, `IPV6_V6ONLY`, `SO_SNDTIMEO`, `SO_RCVTIMEO`, `SO_OOBINLINE`, `TCP_NODELAY`, `TCP_USER_TIMEOUT`, `SO_LINGER` |
+| mover | `SO_LINGER` |
+| resolver | `SO_RCVTIMEO` |
+
+It permits a send with the flags that the process uses, and with no other: `MSG_NOSIGNAL`, with `MSG_DONTWAIT` in the opener and the mover, and no flag in the gate's `sendto`. So no send connects a socket with `MSG_FASTOPEN`.
+The gate's filter has one `fcntl`: a second descriptor of an accepted socket, which passes to the opener.
+
+The gate reads the log of the island's table from a socket of `NETLINK_NETFILTER`, which it opens before its confinement. Its seccomp list permits no socket of netlink after that.
+A captured gate can write to the held socket. It holds `CAP_NET_ADMIN` in the island, so it can change the island's table: it can end the refusals, the hand-over, and the last chain's drop, and it reaches the kernel's code for netfilter over netlink.
+The island has no interface to the outside, so no packet leaves by that. A captured gate could already drop or answer each packet of the task.
+
 A step that fails ends the process and the run, with the step and the kernel's error.
 A kernel with no Landlock, or with an ABI below 6, runs no task.
 `--no-confine` skips the confinement, for debugging alone.
@@ -71,7 +156,9 @@ A kernel with no Landlock, or with an ABI below 6, runs no task.
 The feature `misbehave` builds a binary whose processes attempt, on purpose, what a captured process would: see `src/misbehave.rs`.
 No release build has the feature.
 
-A task reaches the host's loopback under `out tcp to host:PORT`. It dials `host.rasta.internal`, `10.255.255.1` or `[fd00:7261::1]`.
+The opener asks the host's kernel for its route to each address, with the protocol and the port of the opening, over one netlink socket that it holds from its start. It asks for routes alone. The kernel also lists the host's links, addresses, neighbours and rules on such a socket, and a captured opener reads them.
+
+A task reaches the host's loopback under `out tcp to host:PORT` or `out udp to host:PORT`. It dials `host.rasta.internal`, `10.255.255.1` or `[fd00:7261::1]`.
 
 The host must hold `podman`, `ip` and `nft`.
 
@@ -79,5 +166,23 @@ The host must hold `podman`, `ip` and `nft`.
 
 - `cargo test` runs everything that needs no island. It starts the opener, the mover and the resolver as confined processes, and runs the gate's code under the gate's filter. It needs a kernel with seccomp and Landlock ABI 6.
 - `cargo test --features misbehave` adds the attempts of a captured opener, mover and resolver.
+- `cargo test --release --test confined the_cost -- --ignored --nocapture` measures 2,000 short connections through the confined opener and mover.
 - `tests/host/slice1.sh RASTA IMAGE` runs on a host with podman. It holds steps 1, 2 and 3 of "Done" in RFC 0001.
-- `tests/host/slice3.sh RASTA RASTA_MISBEHAVE IMAGE` runs `slice1.sh`, and holds step 8: the mover, the confinement of each process, and the build that misbehaves. `RASTA_MISBEHAVE` is a binary of `cargo build --release --features misbehave`, from a target directory of its own.
+- `tests/host/slice3.sh RASTA RASTA_MISBEHAVE IMAGE` runs `slice1.sh`, and holds step 8: the mover, the confinement and the descriptors of each process, and the build that misbehaves. `RASTA_MISBEHAVE` is a binary of `cargo build --release --features misbehave`, from a target directory of its own.
+- `tests/host/slice26.sh RASTA IMAGE` runs alone, and holds step 7 and the profile: one fact for a refused TCP port, a refused UDP port and a ping; the rate of the facts under 1,000 refused connections; and, in a task, the socket families, `unshare(CLONE_NEWUSER)`, `io_uring_setup` and a fetch.
+- `tests/host/slice45.sh RASTA IMAGE [RASTA_MISBEHAVE]` runs `slice1.sh`, or `slice3.sh` with the third argument, and holds steps 4 and 5: UDP out, the claim of a port, peers from the host, and 500 flows beside 200 inbound connections. It also makes 2,000 connections one after the other, starts a task that then fetches a page and resolves a name beside one that holds descriptors in flight up to its limit, notes whether a third container starts beside the full one, and ends a run whose first process ignores `SIGTERM`.
+
+## The walk
+
+`demo/walk.sh RASTA IMAGE [STEP...]` walks lines 1 to 8 of "Done" in RFC 0001 on a host with rootless podman.
+IMAGE holds `sh`, `curl` and `python3`.
+The script shows each command before it runs it, and says after it whether the outcome is the one that the line states.
+Step 8 needs `RASTA_MISBEHAVE`, a build with the feature `misbehave`.
+
+## Authorship and license
+
+Claude models wrote the code and the texts of this repository.
+Ver directed the work and made its decisions.
+The software is in the public domain, by the [Unlicense](UNLICENSE).
+`src/task-seccomp.json` keeps the Apache License 2.0 of its origin: see `NOTICE`.
+The crates that `Cargo.toml` names keep their own licenses.

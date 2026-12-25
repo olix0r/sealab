@@ -929,13 +929,8 @@ fn diagnose(text: &str, strict_why: String) -> Fault {
     let repair = match normal.as_slice() {
         [] => None,
         [one] => Some(format!("{}: {one}", lead.unwrap_or("Write"))),
-        many => Some(format!(
-            "Write each alone: {}",
-            many.iter()
-                .map(|text| format!("\"{text}\""))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
+        // A set on one line: the text works as it stands.
+        many => Some(format!("Write: {}", many.join(", "))),
     };
     Fault {
         why: why.unwrap_or(strict_why),
@@ -983,20 +978,60 @@ impl fmt::Display for ParseError {
 }
 
 impl Set {
-    /// Reads a set: one allowance on each line. The empty text is the empty
-    /// set. One newline may end the text, as it ends a file.
+    /// Reads a set: a comma or a newline separates two allowances. The
+    /// empty text is the empty set. One newline may end the text, as it ends
+    /// a file.
     pub fn parse(text: &str) -> Result<Set, ParseError> {
-        let text = text.strip_suffix('\n').unwrap_or(text);
         let mut set = Set::default();
-        if !text.is_empty() {
-            for line in text.split('\n') {
-                set.add(line)?;
-            }
-        }
+        set.extend(text)?;
         Ok(set)
     }
 
-    /// Adds one allowance: union is one set after the other.
+    /// Adds the allowances of a text that holds a set: union is one set
+    /// after the other. A fault names the place of its allowance in the
+    /// whole, and a text with a fault adds nothing.
+    pub fn extend(&mut self, text: &str) -> Result<(), ParseError> {
+        let text = text.strip_suffix('\n').unwrap_or(text);
+        if text.is_empty() {
+            return Ok(());
+        }
+        let mut added = Vec::new();
+        for line in text.split('\n') {
+            let on_one_line = line.contains(',');
+            for part in line.split(',') {
+                // Spaces may stand beside a comma, as `rasta` prints one.
+                let part = match on_one_line {
+                    true => part.trim_matches(' '),
+                    false => part,
+                };
+                match Allowance::parse(part) {
+                    Ok(allowance) => added.push(allowance),
+                    Err(fault) => {
+                        // A comma inside one allowance is a list of the
+                        // older grammar. The fault of the whole line then
+                        // knows the text that works, and the part does not.
+                        let whole = Allowance::parse(line)
+                            .err()
+                            .filter(|whole| on_one_line && whole.repair.is_some());
+                        let (text, fault) = match whole {
+                            Some(whole) => (line, whole),
+                            None => (part, fault),
+                        };
+                        return Err(ParseError {
+                            allowance: self.0.len() + added.len() + 1,
+                            text: text.to_string(),
+                            fault,
+                        });
+                    }
+                }
+            }
+        }
+        self.0.extend(added);
+        Ok(())
+    }
+
+    /// Adds one allowance.
+    #[cfg(test)]
     pub fn add(&mut self, text: &str) -> Result<(), ParseError> {
         match Allowance::parse(text) {
             Ok(allowance) => {
@@ -1034,11 +1069,12 @@ impl Set {
     }
 }
 
-/// The text of a set: one allowance on each line, each in its normal text.
+/// The text of a set: one line, each allowance in its normal text, and
+/// `, ` between two.
 impl fmt::Display for Set {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (at, allowance) in self.0.iter().enumerate() {
-            write!(f, "{}{allowance}", if at == 0 { "" } else { "\n" })?;
+            write!(f, "{}{allowance}", if at == 0 { "" } else { ", " })?;
         }
         Ok(())
     }
@@ -1125,6 +1161,63 @@ mod tests {
     ];
 
     #[test]
+    fn a_comma_or_a_newline_separates_two_allowances() {
+        let two = set(&[
+            "out tls to relay.example.net:443",
+            "in udp 4433 from public",
+        ]);
+        // The example of RFC 0003, "Where the texts stand".
+        for text in [
+            "out tls to relay.example.net:443, in udp 4433 from public",
+            "out tls to relay.example.net:443,in udp 4433 from public",
+            "out tls to relay.example.net:443 , in udp 4433 from public",
+            "out tls to relay.example.net:443\nin udp 4433 from public",
+            "out tls to relay.example.net:443\nin udp 4433 from public\n",
+            "out tls to relay.example.net:443, in udp 4433 from public\n",
+        ] {
+            assert_eq!(Set::parse(text).as_ref(), Ok(&two), "{text:?}");
+        }
+        // A set prints on one line, and its print is a text of the same set.
+        assert_eq!(
+            two.to_string(),
+            "out tls to relay.example.net:443, in udp 4433 from public"
+        );
+        let three =
+            Set::parse("out tcp to host:22, out tcp to host:23\nout tcp to host:24").unwrap();
+        assert_eq!(three.0.len(), 3);
+        assert_eq!(Set::parse(&three.to_string()), Ok(three));
+        // No allowance is empty, and no line is skipped.
+        for (text, allowance) in [
+            ("out tcp to host:22,", 2),
+            (",out tcp to host:22", 1),
+            ("out tcp to host:22,,out tcp to host:23", 2),
+            ("out tcp to host:22, \nout tcp to host:23", 2),
+            ("out tcp to host:22\n,", 2),
+            (
+                "out tcp to host:22, out tcp to host:23\nout ftp to host:24",
+                3,
+            ),
+            (" out tcp to host:22", 1),
+            ("out tcp to host:22;out tcp to host:23", 1),
+        ] {
+            let error = Set::parse(text).expect_err(text);
+            assert_eq!(error.allowance, allowance, "{text:?}: {error}");
+        }
+        // Union: a second text adds to the first, and its faults count on.
+        let mut union = Set::parse("out tcp to host:22").unwrap();
+        union
+            .extend("out tcp to host:23, out tcp to host:24")
+            .unwrap();
+        assert_eq!(union.0.len(), 3);
+        let error = union
+            .extend("out tcp to host:25, out ftp to host:21")
+            .unwrap_err();
+        assert_eq!((error.allowance, union.0.len()), (5, 3));
+        union.extend("").unwrap();
+        assert_eq!(union.0.len(), 3);
+    }
+
+    #[test]
     fn one_newline_may_end_a_set() {
         let one = Set::parse("out tcp to 1.1.1.1:80").unwrap();
         assert_eq!(Set::parse("out tcp to 1.1.1.1:80\n").unwrap(), one);
@@ -1152,7 +1245,7 @@ mod tests {
             assert_eq!(normal(text), *text);
         }
         let all = set(OF_THE_RFC);
-        assert_eq!(all.to_string(), OF_THE_RFC.join("\n"));
+        assert_eq!(all.to_string(), OF_THE_RFC.join(", "));
         assert_eq!(Set::parse(&all.to_string()).unwrap(), all);
         assert_eq!(Set::parse("").unwrap(), Set::default());
         assert_eq!(Set::default().to_string(), "");
@@ -1313,7 +1406,7 @@ mod tests {
             ),
             (
                 "out https to index.crates.io,static.crates.io",
-                "no protocol \"https\". Write each alone: \"out tls to index.crates.io:443\", \"out tls to static.crates.io:443\"",
+                "no protocol \"https\". Write: out tls to index.crates.io:443, out tls to static.crates.io:443",
             ),
             (
                 "out http to example.com",
@@ -1411,19 +1504,19 @@ mod tests {
             // A list with commas, and `;`.
             (
                 "out tcp to a.example,b.example:443",
-                "one allowance holds one end and one range of ports. Write each alone: \"out tcp to a.example:443\", \"out tcp to b.example:443\"",
+                "one allowance holds one end and one range of ports. Write: out tcp to a.example:443, out tcp to b.example:443",
             ),
             (
                 "out tcp to example.com:80,443",
-                "one allowance holds one end and one range of ports. Write each alone: \"out tcp to example.com:80\", \"out tcp to example.com:443\"",
+                "one allowance holds one end and one range of ports. Write: out tcp to example.com:80, out tcp to example.com:443",
             ),
             (
                 "out https to relay.example.net; out udp to public:*",
-                "one text holds one allowance. Write each alone: \"out tls to relay.example.net:443\", \"out udp to public:1-65535\"",
+                "one text holds one allowance. Write: out tls to relay.example.net:443, out udp to public:1-65535",
             ),
             (
                 "out tls to a.example:443\nout tcp to host:22",
-                "one text holds one allowance. Write each alone: \"out tls to a.example:443\", \"out tcp to host:22\"",
+                "one text holds one allowance. Write: out tls to a.example:443, out tcp to host:22",
             ),
             // A missing `from`, and `at`.
             (

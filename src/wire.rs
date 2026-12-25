@@ -10,13 +10,28 @@ use crate::name::Name;
 use crate::sys;
 use socket2::{Domain, Socket, Type};
 use std::io;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
-/// The longest record: an answer with `MAX_ADDRS` addresses.
+/// The longest record with no datagram: an answer with `MAX_ADDRS` addresses.
 pub const MAX: usize = 10 + 1 + 17 * MAX_ADDRS;
+/// The longest datagram: what one UDP datagram of IPv4 holds at most.
+pub const MAX_DATAGRAM: usize = 65_535;
+/// The longest record: the fields of a flow, and its first datagram.
+pub const BIG: usize = 64 + MAX_DATAGRAM;
 /// The most addresses in one answer between two processes.
 pub const MAX_ADDRS: usize = 32;
+
+/// What the gate keeps of a packet that the island's table refused, beside
+/// its destination address: the protocol, and the destination port when the
+/// protocol has one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Packet {
+    Tcp(u16),
+    Udp(u16),
+    /// Another protocol, or a packet whose port the gate did not read.
+    Other,
+}
 
 /// A record toward the host: from the gate to the opener, and from the opener to the resolver.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +44,25 @@ pub enum Up {
     Sock { id: u32 },
     /// A question for the addresses of a name.
     Ask { id: u32, qtype: u16, name: Name },
+    /// The task sends its first datagram from `from` to `to`. The island's
+    /// socket of the flow comes with this record, and `data` is the datagram.
+    Flow {
+        id: u32,
+        from: SocketAddr,
+        to: SocketAddr,
+        data: Vec<u8>,
+    },
+    /// One more datagram of flow `id`, which reached the gate and not the
+    /// socket of the flow.
+    Datagram { id: u32, data: Vec<u8> },
+    /// The island's socket for the opener's request `id` comes with this record.
+    InSock { id: u32 },
+    /// The gate has no socket for the opener's request `id`: the task does
+    /// not listen, or the island binds no such peer.
+    InNone { id: u32 },
+    /// The island's table refused a packet of the task to `addr`. The record
+    /// belongs to no request, and the place of its number holds 0.
+    Refused { addr: IpAddr, packet: Packet },
 }
 
 /// A record toward the task: from the opener to the gate, and from the resolver to the opener.
@@ -51,6 +85,33 @@ pub enum Down {
         ttl: u32,
         addrs: Vec<IpAddr>,
     },
+    /// Flow `id` of the gate is over: the opener refused it, or it ended.
+    FlowEnd {
+        id: u32,
+        refused: bool,
+    },
+    /// A peer connected to the claimed TCP port `port`. The gate connects to
+    /// the task at that port from `peer`, and passes the socket.
+    InTcp {
+        id: u32,
+        peer: SocketAddr,
+        port: u16,
+    },
+    /// A peer sent `data` to the claimed UDP port `port`. The gate makes the
+    /// island's socket of the flow, sends the datagram from it, and passes it.
+    InUdp {
+        id: u32,
+        peer: SocketAddr,
+        port: u16,
+        data: Vec<u8>,
+    },
+    /// One datagram for the task, from `from` to `to`, of a flow whose
+    /// socket the gate holds no more.
+    Say {
+        from: SocketAddr,
+        to: SocketAddr,
+        data: Vec<u8>,
+    },
 }
 
 /// A record from the opener to the mover. The two sockets of opening `id`
@@ -58,6 +119,48 @@ pub enum Down {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Move {
     pub id: u64,
+}
+
+/// Each record from the opener to the mover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToMover {
+    /// The two TCP sockets of an opening.
+    Pair(Move),
+    /// The two connected UDP sockets of flow `id` come with this record: the
+    /// island's first, the host's second. The first datagram of the flow
+    /// moved before this record: the task sent it, or else a peer.
+    Flow { id: u64, by_task: bool },
+    /// The task is at its bound of openings: end the flow that has moved no
+    /// datagram for the longest time.
+    Evict,
+}
+
+impl ToMover {
+    pub fn encode(&self) -> Vec<u8> {
+        match self {
+            ToMover::Pair(pair) => pair.encode(),
+            ToMover::Flow { id, by_task } => {
+                let mut out = vec![if *by_task { 3 } else { 5 }];
+                out.extend_from_slice(&id.to_be_bytes());
+                out
+            }
+            ToMover::Evict => vec![4],
+        }
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<ToMover, BadRecord> {
+        let mut r = Reader(bytes);
+        let record = match r.u8()? {
+            1 => ToMover::Pair(Move { id: r.u64()? }),
+            kind @ (3 | 5) => ToMover::Flow {
+                id: r.u64()?,
+                by_task: kind == 3,
+            },
+            4 => ToMover::Evict,
+            _ => return Err(BadRecord),
+        };
+        r.end(record)
+    }
 }
 
 /// A record from the mover to the opener: opening `id` is closed.
@@ -119,6 +222,18 @@ impl<'a> Reader<'a> {
         }
     }
 
+    fn sock(&mut self) -> Result<SocketAddr, BadRecord> {
+        Ok(SocketAddr::new(self.addr()?, self.u16()?))
+    }
+
+    /// Each byte that is left: a datagram, of any content.
+    fn data(&mut self) -> Result<Vec<u8>, BadRecord> {
+        if self.0.len() > MAX_DATAGRAM {
+            return Err(BadRecord);
+        }
+        Ok(std::mem::take(&mut self.0).to_vec())
+    }
+
     /// A name in canonical form. Another form of the same name is no record.
     fn name(&mut self) -> Result<Name, BadRecord> {
         let len = self.u8()? as usize;
@@ -148,6 +263,11 @@ fn put_addr(out: &mut Vec<u8>, addr: &IpAddr) {
             out.extend_from_slice(&a.octets());
         }
     }
+}
+
+fn put_sock(out: &mut Vec<u8>, addr: &SocketAddr) {
+    put_addr(out, &addr.ip());
+    out.extend_from_slice(&addr.port().to_be_bytes());
 }
 
 fn put_name(out: &mut Vec<u8>, name: &Name) {
@@ -188,6 +308,40 @@ impl Up {
                 out.extend_from_slice(&qtype.to_be_bytes());
                 put_name(&mut out, name);
             }
+            Up::Flow { id, from, to, data } => {
+                out.push(5);
+                out.extend_from_slice(&id.to_be_bytes());
+                put_sock(&mut out, from);
+                put_sock(&mut out, to);
+                out.extend_from_slice(data);
+            }
+            Up::Datagram { id, data } => {
+                out.push(6);
+                out.extend_from_slice(&id.to_be_bytes());
+                out.extend_from_slice(data);
+            }
+            Up::InSock { id } => {
+                out.push(7);
+                out.extend_from_slice(&id.to_be_bytes());
+            }
+            Up::InNone { id } => {
+                out.push(8);
+                out.extend_from_slice(&id.to_be_bytes());
+            }
+            Up::Refused { addr, packet } => {
+                out.push(9);
+                out.extend_from_slice(&0u32.to_be_bytes());
+                let (kind, port) = match packet {
+                    Packet::Other => (0, None),
+                    Packet::Tcp(port) => (1, Some(port)),
+                    Packet::Udp(port) => (2, Some(port)),
+                };
+                out.push(kind);
+                put_addr(&mut out, addr);
+                if let Some(port) = port {
+                    out.extend_from_slice(&port.to_be_bytes());
+                }
+            }
         }
         out
     }
@@ -217,6 +371,29 @@ impl Up {
                 qtype: r.u16()?,
                 name: r.name()?,
             },
+            5 => Up::Flow {
+                id,
+                from: r.sock()?,
+                to: r.sock()?,
+                data: r.data()?,
+            },
+            6 => Up::Datagram {
+                id,
+                data: r.data()?,
+            },
+            7 => Up::InSock { id },
+            8 => Up::InNone { id },
+            9 if id == 0 => {
+                let kind = r.u8()?;
+                let addr = r.addr()?;
+                let packet = match kind {
+                    0 => Packet::Other,
+                    1 => Packet::Tcp(r.u16()?),
+                    2 => Packet::Udp(r.u16()?),
+                    _ => return Err(BadRecord),
+                };
+                Up::Refused { addr, packet }
+            }
             _ => return Err(BadRecord),
         };
         r.end(record)
@@ -257,6 +434,37 @@ impl Down {
                     put_addr(&mut out, addr);
                 }
             }
+            Down::FlowEnd { id, refused } => {
+                out.push(5);
+                out.extend_from_slice(&id.to_be_bytes());
+                out.push(*refused as u8);
+            }
+            Down::InTcp { id, peer, port } => {
+                out.push(6);
+                out.extend_from_slice(&id.to_be_bytes());
+                put_sock(&mut out, peer);
+                out.extend_from_slice(&port.to_be_bytes());
+            }
+            Down::InUdp {
+                id,
+                peer,
+                port,
+                data,
+            } => {
+                out.push(7);
+                out.extend_from_slice(&id.to_be_bytes());
+                put_sock(&mut out, peer);
+                out.extend_from_slice(&port.to_be_bytes());
+                out.extend_from_slice(data);
+            }
+            Down::Say { from, to, data } => {
+                out.push(8);
+                // A datagram of no request: the place of the number holds 0.
+                out.extend_from_slice(&0u32.to_be_bytes());
+                put_sock(&mut out, from);
+                put_sock(&mut out, to);
+                out.extend_from_slice(data);
+            }
         }
         out
     }
@@ -294,6 +502,30 @@ impl Down {
                     addrs,
                 }
             }
+            5 => Down::FlowEnd {
+                id,
+                refused: match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(BadRecord),
+                },
+            },
+            6 => Down::InTcp {
+                id,
+                peer: r.sock()?,
+                port: r.u16()?,
+            },
+            7 => Down::InUdp {
+                id,
+                peer: r.sock()?,
+                port: r.u16()?,
+                data: r.data()?,
+            },
+            8 if id == 0 => Down::Say {
+                from: r.sock()?,
+                to: r.sock()?,
+                data: r.data()?,
+            },
             _ => return Err(BadRecord),
         };
         r.end(record)
@@ -307,6 +539,7 @@ impl Move {
         out
     }
 
+    #[cfg(test)]
     pub fn decode(bytes: &[u8]) -> Result<Move, BadRecord> {
         let mut r = Reader(bytes);
         if r.u8()? != 1 {
@@ -380,15 +613,39 @@ impl Chan {
         sys::send_plain(self.0.as_fd(), record)
     }
 
+    /// Reads one record into `buf`. A peer that closed while a record waited
+    /// for it is a peer that is gone: the kernel reports "connection reset"
+    /// once for it, before the records that the peer sent, and then the end.
+    /// So that report is no error, and the read goes on.
+    fn read(&self, buf: &mut [u8]) -> io::Result<(usize, Vec<OwnedFd>)> {
+        match sys::recv(self.0.as_fd(), buf) {
+            Err(error) if error.kind() == io::ErrorKind::ConnectionReset => {
+                sys::recv(self.0.as_fd(), buf)
+            }
+            other => other,
+        }
+    }
+
     /// The next record, and each descriptor that came with it. `None` is the
     /// end: the peer is gone.
     pub fn recv(&self) -> io::Result<Option<(Vec<u8>, Vec<OwnedFd>)>> {
         let mut buf = [0u8; MAX];
-        let (len, fds) = sys::recv(self.0.as_fd(), &mut buf)?;
+        let (len, fds) = self.read(&mut buf)?;
         if len == 0 {
             return Ok(None);
         }
         Ok(Some((buf[..len].to_vec(), fds)))
+    }
+
+    /// The next record of a socket whose records carry datagrams. `buf` is
+    /// the reader's own, and `BIG` bytes hold each record.
+    pub fn recv_big(&self, buf: &mut Vec<u8>) -> io::Result<Option<(usize, Vec<OwnedFd>)>> {
+        buf.resize(BIG, 0);
+        let (len, fds) = self.read(buf)?;
+        if len == 0 {
+            return Ok(None);
+        }
+        Ok(Some((len, fds)))
     }
 }
 
@@ -401,6 +658,27 @@ impl AsFd for Chan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_peer_that_ends_with_a_record_unread_is_an_end() {
+        // The kernel reports "connection reset" to a reader whose peer
+        // closed while a record waited for that peer.
+        let (a, b) = Chan::pair().unwrap();
+        a.send(b"unread").unwrap();
+        b.send(b"last").unwrap();
+        drop(b);
+        // The record that the peer sent before its end still arrives.
+        assert_eq!(a.recv().unwrap().unwrap().0, b"last");
+        assert!(matches!(a.recv(), Ok(None)));
+        let (a, b) = Chan::pair().unwrap();
+        a.send(b"unread").unwrap();
+        drop(b);
+        assert!(matches!(a.recv_big(&mut Vec::new()), Ok(None)));
+        // A record that is too long stays an error.
+        let (a, b) = Chan::pair().unwrap();
+        b.send(&vec![0u8; MAX + 1]).unwrap();
+        assert!(a.recv().is_err());
+    }
 
     fn name(text: &str) -> Name {
         Name::parse(text).unwrap()
@@ -440,7 +718,43 @@ mod tests {
                 qtype: 28,
                 name: name("example.com"),
             },
+            Up::InSock { id: 7 },
+            Up::InNone { id: 8 },
+            Up::Refused {
+                addr: "1.1.1.1".parse().unwrap(),
+                packet: Packet::Tcp(22),
+            },
+            Up::Refused {
+                addr: "2001:db8::7".parse().unwrap(),
+                packet: Packet::Udp(65535),
+            },
+            Up::Refused {
+                addr: "9.9.9.9".parse().unwrap(),
+                packet: Packet::Other,
+            },
         ]
+    }
+
+    #[test]
+    fn a_refused_packet_has_a_port_when_its_protocol_has_one() {
+        let refused = |rest: &[u8]| Up::decode(&[&[9u8, 0, 0, 0, 0][..], rest].concat());
+        assert_eq!(
+            refused(&[1, 4, 1, 1, 1, 1, 0, 22]),
+            Ok(Up::Refused {
+                addr: "1.1.1.1".parse().unwrap(),
+                packet: Packet::Tcp(22)
+            })
+        );
+        assert!(refused(&[0, 4, 1, 1, 1, 1]).is_ok());
+        // A port with no protocol for it, a protocol that is none, and a
+        // number of a request, which a refusal lacks.
+        assert_eq!(refused(&[0, 4, 1, 1, 1, 1, 0, 22]), Err(BadRecord));
+        assert_eq!(refused(&[3, 4, 1, 1, 1, 1, 0, 22]), Err(BadRecord));
+        assert_eq!(refused(&[1, 4, 1, 1, 1, 1]), Err(BadRecord));
+        assert_eq!(
+            Up::decode(&[9, 0, 0, 0, 1, 1, 4, 1, 1, 1, 1, 0, 22]),
+            Err(BadRecord)
+        );
     }
 
     fn downs() -> Vec<Down> {
@@ -470,7 +784,143 @@ mod tests {
                 ttl: u32::MAX,
                 addrs: vec!["2606:4700::1".parse().unwrap(); MAX_ADDRS],
             },
+            Down::FlowEnd {
+                id: 7,
+                refused: true,
+            },
+            Down::FlowEnd {
+                id: 7,
+                refused: false,
+            },
+            Down::InTcp {
+                id: 8,
+                peer: "10.255.255.1:40000".parse().unwrap(),
+                port: 8080,
+            },
+            Down::InTcp {
+                id: 8,
+                peer: "[2001:db8::99]:40000".parse().unwrap(),
+                port: 65535,
+            },
         ]
+    }
+
+    fn sock(text: &str) -> SocketAddr {
+        text.parse().unwrap()
+    }
+
+    /// The records that carry a datagram: the last field is each byte that is left.
+    fn with_data(data: Vec<u8>) -> (Vec<Up>, Vec<Down>) {
+        (
+            vec![
+                Up::Flow {
+                    id: 7,
+                    from: sock("10.255.255.2:40000"),
+                    to: sock("[2001:db8::7]:4433"),
+                    data: data.clone(),
+                },
+                Up::Datagram {
+                    id: 8,
+                    data: data.clone(),
+                },
+            ],
+            vec![
+                Down::InUdp {
+                    id: 9,
+                    peer: sock("[fd00:7261::1]:5000"),
+                    port: 4433,
+                    data: data.clone(),
+                },
+                Down::Say {
+                    from: sock("203.0.113.7:4433"),
+                    to: sock("10.255.255.2:4433"),
+                    data,
+                },
+            ],
+        )
+    }
+
+    #[test]
+    fn a_record_carries_a_datagram_of_any_content_and_length() {
+        for data in [
+            Vec::new(),
+            vec![0],
+            b"\x05\x00\x00\x00\x01".to_vec(),
+            vec![0xa5; MAX_DATAGRAM],
+        ] {
+            let (ups, downs) = with_data(data);
+            for up in ups {
+                let bytes = up.encode();
+                assert!(bytes.len() <= BIG);
+                assert_eq!(Up::decode(&bytes), Ok(up));
+            }
+            for down in downs {
+                let bytes = down.encode();
+                assert!(bytes.len() <= BIG);
+                assert_eq!(Down::decode(&bytes), Ok(down));
+            }
+        }
+        // A datagram that is longer than any datagram is no record, and a
+        // record that is cut inside its fields is none.
+        let (ups, downs) = with_data(vec![1; MAX_DATAGRAM + 1]);
+        assert!(ups.iter().all(|up| Up::decode(&up.encode()).is_err()));
+        assert!(downs
+            .iter()
+            .all(|down| Down::decode(&down.encode()).is_err()));
+        let (ups, downs) = with_data(Vec::new());
+        for bytes in ups.iter().map(Up::encode) {
+            for cut in 0..bytes.len() {
+                assert_eq!(Up::decode(&bytes[..cut]), Err(BadRecord));
+            }
+        }
+        for bytes in downs.iter().map(Down::encode) {
+            for cut in 0..bytes.len() {
+                assert_eq!(Down::decode(&bytes[..cut]), Err(BadRecord));
+            }
+        }
+        // A datagram of no request has the number 0.
+        let mut say = downs[1].encode();
+        say[4] = 1;
+        assert_eq!(Down::decode(&say), Err(BadRecord));
+        // The longest record crosses the socket whole.
+        let (a, b) = Chan::pair().unwrap();
+        let (ups, _) = with_data(vec![0x5a; MAX_DATAGRAM]);
+        a.send(&ups[0].encode()).unwrap();
+        let mut buf = Vec::new();
+        let (len, fds) = b.recv_big(&mut buf).unwrap().unwrap();
+        assert_eq!(
+            (Up::decode(&buf[..len]).as_ref(), fds.len()),
+            (Ok(&ups[0]), 0)
+        );
+        drop(a);
+        assert!(b.recv_big(&mut buf).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_mover_reads_a_pair_a_flow_and_an_order_to_end_one() {
+        for record in [
+            ToMover::Pair(Move { id: 1 << 40 }),
+            ToMover::Flow {
+                id: 9,
+                by_task: true,
+            },
+            ToMover::Flow {
+                id: 9,
+                by_task: false,
+            },
+            ToMover::Evict,
+        ] {
+            let bytes = record.encode();
+            assert_eq!(ToMover::decode(&bytes), Ok(record));
+            for cut in 0..bytes.len() {
+                assert_eq!(ToMover::decode(&bytes[..cut]), Err(BadRecord));
+            }
+            assert_eq!(ToMover::decode(&[bytes, vec![0]].concat()), Err(BadRecord));
+        }
+        assert_eq!(
+            ToMover::decode(&[2, 0, 0, 0, 0, 0, 0, 0, 1]),
+            Err(BadRecord)
+        );
     }
 
     #[test]
@@ -587,6 +1037,7 @@ mod tests {
         );
         assert_eq!(Up::decode(&[2, 0, 0, 0, 1, 3]), Err(BadRecord));
         assert_eq!(Up::decode(&[9, 0, 0, 0, 1]), Err(BadRecord));
+        assert_eq!(Down::decode(&[5, 0, 0, 0, 1, 2]), Err(BadRecord));
         assert_eq!(Down::decode(&[3, 0, 0, 0, 1, 2]), Err(BadRecord));
         assert_eq!(
             Down::decode(&[4, 0, 0, 0, 1, 16, 0, 0, 0, 0, 0]),
