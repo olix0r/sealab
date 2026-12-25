@@ -14,7 +14,9 @@
 # An image such as docker.io/library/python:3-slim holds both.
 #
 # The check of `host` needs port 38417 of the host's loopback, or the port
-# that RASTA_TEST_PORT names.
+# that RASTA_TEST_PORT names. `rasta run` needs XDG_RUNTIME_DIR, as rootless
+# podman does. The checks over IPv6 run where the host has a route to
+# 2606:4700:4700::1111, and say so where it has none.
 #
 # Each probe is Python in a container named rastatry-*. The script prints one
 # line "ok N - WHAT" or "not ok N - WHAT" for each check, and exits 1 when a
@@ -37,10 +39,12 @@ FAILED=0
 
 # An address that the host holds: the source of its route to the outside.
 HOST_ADDR=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
+# The same over IPv6, and empty where the host routes no IPv6.
+HOST_ADDR6=$(ip -6 route get 2606:4700:4700::1111 2>/dev/null | sed -n 's/.* src \([0-9a-f:]*\).*/\1/p' | head -n 1)
 
 # The probes. Each prints one line: its key, and what the program saw.
 PROBE=$(cat <<'PY'
-import socket, ssl, sys, time, urllib.request
+import os, socket, ssl, sys, time, urllib.request
 
 def say(key, *what):
     print(key, *what, flush=True)
@@ -106,6 +110,37 @@ def tls(key, addr, name):
     except Exception as e:
         say(key, "fails", type(e).__name__, e)
 
+# A question for example.com as DNS over TCP carries it: two bytes of length,
+# then the message.
+DNS_OVER_TCP = (b"\x00\x1d\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00"
+                b"\x07example\x03com\x00\x00\x01\x00\x01")
+
+# What root of the container may do in the island. Each needs a capability
+# over the island's network namespace, and the container has none.
+def capabilities():
+    import struct
+    def attempt(key, call):
+        try:
+            call()
+            say(key, "allowed")
+        except OSError as e:
+            say(key, "fails", e.strerror)
+    attempt("raw-socket", lambda: socket.socket(socket.AF_INET, socket.SOCK_RAW, 255))
+    def log_group():
+        s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 12)
+        s.bind((0, 0))
+        body = struct.pack("!BBH", 0, 0, 5) + struct.pack("HHB3x", 5, 1, 1)
+        s.send(struct.pack("IHHII", 16 + len(body), (4 << 8) | 1, 0x5, 1, 0) + body)
+        err = struct.unpack("i", s.recv(4096)[16:20])[0]
+        if err:
+            raise OSError(-err, os.strerror(-err))
+    attempt("netfilter-log", log_group)
+    def transparent():
+        socket.socket(socket.AF_INET, socket.SOCK_DGRAM).setsockopt(0, 19, 1)
+    attempt("transparent", transparent)
+    status = open("/proc/self/status").read()
+    say("uid", os.getuid(), [l.split()[1] for l in status.splitlines() if l.startswith("CapEff")][0])
+
 def address_of(name):
     return socket.getaddrinfo(name, 443, family=socket.AF_INET, type=socket.SOCK_STREAM)[0][4][0]
 
@@ -122,6 +157,10 @@ elif scenario == "tls":
     tcp("host-stand-in", "10.255.255.1", 443, b"\x16\x03\x01")
     tcp("host-address", host_addr, 443, b"\x16\x03\x01")
     tcp("no-hello", "1.1.1.1", 443, b"GET / HTTP/1.0\r\n\r\n")
+    tcp("tcp53", "1.1.1.1", 53, DNS_OVER_TCP)
+    capabilities()
+    # A line that looks like a fact, on the standard error of the container.
+    print('{"ev":"open","forged":true}', file=sys.stderr, flush=True)
 elif scenario == "name":
     fetch("fetch", "https://example.com/")
     lookup("lookup-other", "example.org")
@@ -132,6 +171,16 @@ elif scenario == "name":
     except OSError as e:
         say("tls-same-name", "no-address", e)
         say("tls-other-name", "no-address", e)
+elif scenario == "dns53":
+    # The set names port 53, and each address of it. No allowance opens it.
+    tcp("tcp53", "1.1.1.1", 53, DNS_OVER_TCP)
+    tcp("tcp53-island", open("/etc/resolv.conf").read().split("nameserver")[1].split()[0], 53, DNS_OVER_TCP)
+elif scenario == "v6":
+    tls("tls6", "2606:4700:4700::1111", "one.one.one.one")
+    tcp("tcp6-22", "2606:4700:4700::1111", 22)
+    # An IPv6 address that holds the IPv4 address 1.1.1.1.
+    tcp("nat64", "64:ff9b::101:101", 443, b"\x16\x03\x01")
+    tcp("host6", host_addr, 443, b"\x16\x03\x01")
 elif scenario == "host":
     tcp("host-by-name", "host.rasta.internal", host_port)
     tcp("host-by-address", "10.255.255.1", host_port)
@@ -206,6 +255,71 @@ else
 fi
 expect "tls to public: bytes that are no ClientHello get a reset" tls no-hello '^connected ConnectionResetError'
 
+# TCP to port 53 opens under no allowance: a task would do lookups that its
+# set forbids. The refusal has a fact of its own.
+expect "tls to public: TCP to port 53 fails" tls tcp53 '^connect-fails|^connected (ConnectionResetError|closed)'
+run_in_island dns53 --allow 'out tcp to public:1-65535'
+expect "each port of public: TCP to 1.1.1.1:53 still fails" dns53 tcp53 '^connect-fails|^connected (ConnectionResetError|closed)'
+expect "each port of public: TCP to the island's nameserver on port 53 fails" dns53 tcp53-island '^connect-fails|^connected (ConnectionResetError|closed)'
+if grep '"ev":"refuse"' "$WORK/dns53.facts" | grep '"port":53' | grep -q '"why":"dns-port"'; then
+    ok "facts: a refuse of TCP to port 53, with the reason \"dns-port\""
+else
+    not_ok "facts: a refuse of TCP to port 53, with the reason \"dns-port\"" "the facts: $(head -c 600 "$WORK/dns53.facts" | tr '\n' ' ')"
+fi
+if grep '"ev":"open"' "$WORK/dns53.facts" | grep -q '"port":53[,}]'; then
+    not_ok "facts: no open to port 53" "the facts: $(grep '"port":53' "$WORK/dns53.facts" | head -c 600 | tr '\n' ' ')"
+else
+    ok "facts: no open to port 53"
+fi
+
+# The container's root holds no capability over the island. The island
+# belongs to podman's user namespace, and not to one that the container owns.
+expect "capabilities: a raw socket in the island fails" tls raw-socket '^fails'
+expect "capabilities: a bind of a netfilter log group in the island fails" tls netfilter-log '^fails'
+expect "capabilities: IP_TRANSPARENT in the island fails" tls transparent '^fails'
+echo "#   the probe ran as: uid and CapEff $(line tls uid)"
+
+# Facts and the container's standard error. With --facts, the container's
+# line passes as it is, and the file of facts holds no such line.
+if grep -q '^{"ev":"open","forged":true}$' "$WORK/tls.err" && ! grep -q forged "$WORK/tls.facts"; then
+    ok "facts: with --facts, a line of the container that looks like a fact is in no file of facts"
+else
+    not_ok "facts: with --facts, a line of the container that looks like a fact is in no file of facts" "standard error: $(head -c 300 "$WORK/tls.err" | tr '\n' ' ')"
+fi
+# Without --facts, the facts go to the standard error of rasta, and a line
+# of the container that starts with "{" gets a space before it.
+"$RASTA" run --allow 'out tls to public:443' -- \
+    podman run --rm --name "rastatry-forge-$$" "$IMAGE" \
+    python3 -c "$PROBE" tls "${HOST_ADDR:-192.0.2.1}" "$HOST_PORT" \
+    >"$WORK/forge.out" 2>"$WORK/forge.err"
+if grep -q '^{"ev":"open".*"proto":"tls"' "$WORK/forge.err" &&
+    grep -q '^ {"ev":"open","forged":true}$' "$WORK/forge.err" &&
+    ! grep -q '^{"ev":"open","forged"' "$WORK/forge.err"; then
+    ok "facts: without --facts, no line of the container starts as a fact starts"
+else
+    not_ok "facts: without --facts, no line of the container starts as a fact starts" "standard error: $(grep -E 'forged|"ev":"open"' "$WORK/forge.err" | head -c 500 | tr '\n' ' ')"
+fi
+
+# IPv6, where the host routes it.
+if [ -n "$HOST_ADDR6" ]; then
+    "$RASTA" run --allow 'out tls to public:443' --facts "$WORK/v6.facts" -- \
+        podman run --rm --name "rastatry-v6-$$" "$IMAGE" \
+        python3 -c "$PROBE" v6 "$HOST_ADDR6" "$HOST_PORT" \
+        >"$WORK/v6.out" 2>"$WORK/v6.err"
+    touch "$WORK/v6.facts"
+    expect "IPv6: TLS to [2606:4700:4700::1111]:443 passes under \"out tls to public:443\"" v6 tls6 '^handshake$'
+    expect "IPv6: TCP to port 22 of a public address fails" v6 tcp6-22 '^connect-fails'
+    expect "IPv6: an address that holds an IPv4 address is not public" v6 nat64 '^connect-fails|^connected (ConnectionResetError|closed)'
+    expect "IPv6: a connection to the host's address $HOST_ADDR6 fails" v6 host6 '^connect-fails|^connected (ConnectionResetError|closed)'
+    if grep '"ev":"open"' "$WORK/v6.facts" | grep -q '"addr":"2606:4700:4700::1111"'; then
+        ok "IPv6: the facts hold an open to 2606:4700:4700::1111"
+    else
+        not_ok "IPv6: the facts hold an open to 2606:4700:4700::1111" "the facts: $(head -c 600 "$WORK/v6.facts" | tr '\n' ' ')"
+    fi
+else
+    echo "# IPv6: the host has no route to 2606:4700:4700::1111, so no check over IPv6 runs"
+fi
+
 # --- 3. out tls to one name: that name, and no other at the same address.
 run_in_island name --allow 'out tls to example.com:443'
 expect "tls to example.com: a fetch of https://example.com/ passes" name fetch '^status 200$'
@@ -267,6 +381,31 @@ if [ "$status" -eq 2 ] && [ "$(cat "$WORK/old.err")" = "$WANT" ] && [ ! -s "$WOR
 else
     not_ok "run: \"out https to example.com\" exits 2 and prints the repair" "it exits $status and prints \"$(head -c 300 "$WORK/old.err" | tr '\n' ' ')\""
 fi
+
+# A container that outlives rasta, or that holds a capability over the
+# island: exit 2 before any start, and podman holds no such container.
+refused() {
+    what=$1
+    shift
+    "$RASTA" run --allow 'out tls to public:443' -- \
+        podman run --name "rastatry-refused-$$" "$@" "$IMAGE" true \
+        >"$WORK/refused.out" 2>"$WORK/refused.err"
+    status=$?
+    if [ "$status" -eq 2 ] && [ ! -s "$WORK/refused.out" ] && ! podman container exists "rastatry-refused-$$"; then
+        ok "run: $what is refused with exit 2, and no container starts"
+    else
+        not_ok "run: $what is refused with exit 2, and no container starts" "it exits $status and prints \"$(head -c 300 "$WORK/refused.err" | tr '\n' ' ')\""
+        podman rm -f "rastatry-refused-$$" >/dev/null 2>&1
+    fi
+}
+refused '"-d"' -d
+refused '"--detach"' --detach
+refused '"--restart=always"' --restart=always
+refused '"--restart always"' --restart always
+refused '"--privileged"' --privileged
+refused '"--cap-add net_admin"' --cap-add net_admin
+refused '"--cap-add=CHOWN,CAP_NET_RAW"' --cap-add=CHOWN,CAP_NET_RAW
+refused '"--pid=host"' --pid=host
 
 # --- 7. rasta within: pairs of RFC 0003, each outcome.
 within() {

@@ -26,6 +26,10 @@
 #   the gate's own listener; TCP to port 53 of 127.0.0.1, which is the
 #   island's own loopback; and a datagram, which stays in the island.
 #
+# The check of load makes 2,000 openings at one time. The mover has two
+# threads for each, so the host's user needs room for about 5,000 threads
+# (`ulimit -u`, and `TasksMax` of its slice), and the listener for 2,000.
+#
 # No run here uses --no-confine. The script prints one line "ok N - WHAT" or
 # "not ok N - WHAT" for each check, and exits 1 when a check fails. A line
 # "# reach" names an attempt of a misbehaving process that passes.
@@ -124,7 +128,7 @@ def listen(addr, port):
     s = socket.socket()
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     s.bind((addr, port))
-    s.listen(64)
+    s.listen(4096)
     while True:
         c, peer = s.accept()
         threading.Thread(target=serve, args=(c, peer), daemon=True).start()
@@ -283,6 +287,32 @@ if wait_for_open long; then
     else
         not_ok "descriptors: the mover holds the two sockets of the opening" "it holds $of_mover sockets: $(tr '\n' ' ' <"$WORK/mover.fd" | head -c 600)"
     fi
+    # The island belongs to podman's user namespace: the gate makes no user
+    # namespace of its own, which the container's root would own.
+    GATE=$(pid_of "$RUN" gate)
+    of_gate=$(readlink "/proc/${GATE:-none}/ns/user" 2>/dev/null ||
+        podman unshare readlink "/proc/${GATE:-none}/ns/user" 2>/dev/null)
+    of_podman=$(podman unshare readlink /proc/self/ns/user 2>/dev/null)
+    if [ -n "$of_gate" ] && [ "$of_gate" = "$of_podman" ]; then
+        ok "island: the gate is in podman's user namespace, and in no other"
+    else
+        not_ok "island: the gate is in podman's user namespace, and in no other" "the gate shows \"$of_gate\", and podman \"$of_podman\""
+    fi
+    of_gate=$(readlink "/proc/${GATE:-none}/ns/net" 2>/dev/null ||
+        podman unshare readlink "/proc/${GATE:-none}/ns/net" 2>/dev/null)
+    if [ -n "$of_gate" ] && [ "$of_gate" != "$(readlink /proc/self/ns/net)" ]; then
+        ok "island: the gate is in a network namespace that is not the host's"
+    else
+        not_ok "island: the gate is in a network namespace that is not the host's" "the gate shows \"$of_gate\""
+    fi
+    # The container joins the island by a file of rasta's own, and by no
+    # path below /proc: a process number can pass to another process.
+    mode=$(podman inspect --format '{{.HostConfig.NetworkMode}}' "rastatry3-long-$$" 2>&1)
+    if printf '%s\n' "$mode" | grep -Eq "^ns:${XDG_RUNTIME_DIR:-/nowhere}/rasta/island-[0-9]+\$"; then
+        ok "island: the container's network is a file below \$XDG_RUNTIME_DIR/rasta, and no path below /proc"
+    else
+        not_ok "island: the container's network is a file below \$XDG_RUNTIME_DIR/rasta, and no path below /proc" "podman shows \"$mode\""
+    fi
 else
     not_ok "status: a long transfer opens" "no open in the facts; rasta said: $(said long)"
 fi
@@ -324,7 +354,210 @@ else
     not_ok "end: a transfer opens before the mover is killed" "no open in the facts; rasta said: $(said kill)"
 fi
 
-# --- 5. The build that misbehaves. Each of the four processes attempts the
+# --- 5. The container ends with rasta. Its pid 1 ignores SIGTERM and SIGINT,
+# so only `podman rm --force` ends it.
+# stubborn NAME: starts such a container in an island, and waits for it.
+stubborn() {
+    "$RASTA" run --allow "out tcp to host:$PORT" --facts "$WORK/$1.facts" -- \
+        podman run --rm --name "rastatry3-$1-$$" "$IMAGE" \
+        python3 -c 'import signal, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+print("ready", flush=True)
+time.sleep(600)' >"$WORK/$1.out" 2>"$WORK/$1.err" </dev/null &
+    STUBBORN=$!
+    tries=0
+    until grep -q ready "$WORK/$1.out" 2>/dev/null || [ "$tries" -ge 150 ]; do
+        tries=$((tries + 1))
+        sleep 0.2
+    done
+    grep -q ready "$WORK/$1.out" 2>/dev/null
+}
+
+# gone NAME: waits until the run and its container are gone, for 30 seconds
+# at most.
+gone() {
+    tries=0
+    while { kill -0 "$STUBBORN" 2>/dev/null || podman container exists "rastatry3-$1-$$"; } &&
+        [ "$tries" -lt 150 ]; do
+        tries=$((tries + 1))
+        sleep 0.2
+    done
+    ! kill -0 "$STUBBORN" 2>/dev/null && ! podman container exists "rastatry3-$1-$$"
+}
+
+# ends NAME SIGNAL WHICH: sends the signal to the process that the caller
+# started (WHICH is "outer": `podman unshare` holds that number after rasta
+# enters podman's user namespace), or to the `rasta run` below it ("inner").
+ends() {
+    what="end: $2 to the $3 process of rasta ends a container whose pid 1 ignores it"
+    if stubborn "$1"; then
+        target=$STUBBORN
+        [ "$3" = inner ] && target=$(pid_of_run "$1")
+        started=$(date +%s)
+        kill "-$2" "${target:-0}" 2>"$WORK/$1.kill"
+        if gone "$1"; then
+            wait "$STUBBORN"
+            code=$?
+            ok "$what ($(($(date +%s) - started)) s, exit $code)"
+        else
+            not_ok "$what" "after 30 s: the run $(kill -0 "$STUBBORN" 2>/dev/null && echo lives || echo is gone), the container $(podman container exists "rastatry3-$1-$$" && echo lives || echo is gone); kill said \"$(cat "$WORK/$1.kill")\"; rasta said: $(said "$1")"
+            kill -KILL "$STUBBORN" 2>/dev/null
+            podman rm -f "rastatry3-$1-$$" >/dev/null 2>&1
+        fi
+    else
+        not_ok "$what" "the container does not start; rasta said: $(said "$1")"
+        kill -KILL "$STUBBORN" 2>/dev/null
+        podman rm -f "rastatry3-$1-$$" >/dev/null 2>&1
+    fi
+}
+ends term-outer TERM outer
+ends term-inner TERM inner
+ends int-inner INT inner
+# A run that ends leaves no file of its island and no file of its container.
+left=$(ls -A "${XDG_RUNTIME_DIR:-/nowhere}/rasta" 2>/dev/null | tr '\n' ' ')
+if [ -z "$left" ]; then
+    ok "end: no run leaves a file below \$XDG_RUNTIME_DIR/rasta"
+else
+    not_ok "end: no run leaves a file below \$XDG_RUNTIME_DIR/rasta" "it holds: $left (a run of another script counts too)"
+fi
+
+# --- 6. Load: 2,000 connections at one time, then 2,000 lookups at one time,
+# then a new fetch and a new connection.
+LOAD=$(cat <<'PY'
+import selectors, socket, struct, sys, time, urllib.request
+port, MANY = int(sys.argv[1]), 2000
+start = time.monotonic()
+try:
+    host = socket.gethostbyname("host.rasta.internal")
+except OSError as e:
+    print("load connections fail: no address of the host:", e, flush=True)
+    sys.exit(0)
+
+# 2,000 connections, each open before the first of them says a word.
+sel = selectors.DefaultSelector()
+for _ in range(MANY):
+    s = socket.socket()
+    s.setblocking(False)
+    s.connect_ex((host, port))
+    sel.register(s, selectors.EVENT_WRITE, bytearray())
+connected, failed = [], 0
+deadline = time.monotonic() + 30
+while len(connected) + failed < MANY and time.monotonic() < deadline:
+    for key, _ in sel.select(1):
+        s = key.fileobj
+        sel.unregister(s)
+        if s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR):
+            failed += 1
+            s.close()
+        else:
+            connected.append(s)
+at_once = len(connected)
+for s in connected:
+    try:
+        s.send(b"x\n")
+        sel.register(s, selectors.EVENT_READ, bytearray())
+    except OSError:
+        failed += 1
+pong = 0
+deadline = time.monotonic() + 60
+while sel.get_map() and time.monotonic() < deadline:
+    for key, _ in sel.select(1):
+        s = key.fileobj
+        try:
+            data = s.recv(64)
+        except OSError:
+            data = b""
+            key.data.clear()
+        if data:
+            key.data.extend(data)
+            continue
+        pong += bytes(key.data) == b"pong"
+        sel.unregister(s)
+        s.close()
+for key in list(sel.get_map().values()):
+    sel.unregister(key.fileobj)
+    key.fileobj.close()
+print("load connections pong=%d at-once=%d failed=%d seconds=%.1f"
+      % (pong, at_once, failed, time.monotonic() - start), flush=True)
+
+# 2,000 lookups, each from a socket of its own. Half ask for a name of the
+# set, and half for names that the set does not hold.
+start = time.monotonic()
+nameserver = open("/etc/resolv.conf").read().split("nameserver")[1].split()[0]
+family = socket.AF_INET6 if ":" in nameserver else socket.AF_INET
+def question(number, name):
+    labels = b"".join(bytes([len(l)]) + l.encode() for l in name.split("."))
+    return struct.pack("!HHHHHH", number, 0x0100, 1, 0, 0, 0) + labels + b"\x00\x00\x01\x00\x01"
+codes = {}
+for i in range(MANY):
+    s = socket.socket(family, socket.SOCK_DGRAM)
+    s.setblocking(False)
+    try:
+        s.connect((nameserver, 53))
+        s.send(question(i, "example.com" if i % 2 == 0 else "n%d.rasta-load.invalid" % i))
+        sel.register(s, selectors.EVENT_READ, i)
+    except OSError:
+        s.close()
+deadline = time.monotonic() + 20
+while sel.get_map() and time.monotonic() < deadline:
+    for key, _ in sel.select(1):
+        s = key.fileobj
+        try:
+            data = s.recv(2048)
+            if len(data) >= 4 and struct.unpack("!H", data[:2])[0] == key.data:
+                codes[data[3] & 15] = codes.get(data[3] & 15, 0) + 1
+        except OSError:
+            pass
+        sel.unregister(s)
+        s.close()
+silent = len(sel.get_map())
+for key in list(sel.get_map().values()):
+    sel.unregister(key.fileobj)
+    key.fileobj.close()
+print("load lookups answered=%d silent=%d by-code=%s seconds=%.1f"
+      % (sum(codes.values()), silent, sorted(codes.items()), time.monotonic() - start), flush=True)
+
+# After the load: a new fetch, and a new connection to the host.
+try:
+    with urllib.request.urlopen("https://example.com/", timeout=30) as r:
+        print("load fetch status", r.status, flush=True)
+except Exception as e:
+    print("load fetch fails", type(e).__name__, e, flush=True)
+try:
+    with socket.create_connection((host, port), timeout=20) as s:
+        s.sendall(b"x\n")
+        print("load after", s.recv(64).decode(), flush=True)
+except OSError as e:
+    print("load after fails", type(e).__name__, e, flush=True)
+PY
+)
+"$RASTA" run --allow "out tcp to host:$PORT" --allow 'out tls to example.com:443' \
+    --facts "$WORK/load.facts" -- \
+    podman run --rm --ulimit nofile=16384:16384 --name "rastatry3-load-$$" "$IMAGE" \
+    python3 -c "$LOAD" "$PORT" >"$WORK/load.out" 2>"$WORK/load.err" </dev/null
+status=$?
+touch "$WORK/load.facts"
+sed 's/^/#   /' "$WORK/load.out"
+WHY="the probe gave \"$(grep '^load connections' "$WORK/load.out")\"; rasta said: $(said load)"
+check "load: each of 2,000 connections at one time reaches the listener of the host" \
+    grep -q '^load connections pong=2000 at-once=2000 failed=0 ' "$WORK/load.out"
+WHY="the probe gave \"$(grep '^load lookups' "$WORK/load.out")\"; rasta said: $(said load)"
+check "load: lookups get answers while 2,000 are asked at one time" \
+    grep -q '^load lookups answered=[1-9]' "$WORK/load.out"
+WHY="the probe gave \"$(grep '^load fetch' "$WORK/load.out")\"; rasta said: $(said load)"
+check "load: after the load, a new fetch of https://example.com/ gives 200" \
+    grep -q '^load fetch status 200$' "$WORK/load.out"
+WHY="the probe gave \"$(grep '^load after' "$WORK/load.out")\"; rasta said: $(said load)"
+check "load: after the load, a new connection to the host passes" \
+    grep -q '^load after pong$' "$WORK/load.out"
+WHY="rasta exits $status and said: $(said load)"
+check "load: no process of rasta ends under the load" test "$status" -eq 0
+WHY="the refusals in the facts: $(grep -c '"ev":"refuse' "$WORK/load.facts")"
+check "load: the refusals in the facts have a rate, and one fact counts those left out" \
+    sh -c "grep '\"why\":\"left-out\"' '$WORK/load.facts' | grep -q '\"count\":[1-9]'"
+
+# --- 7. The build that misbehaves. Each of the four processes attempts the
 # fixed list right after its confinement, under `out tls to public:443`.
 sleep 600 &
 OUTSIDE=$!
