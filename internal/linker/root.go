@@ -42,7 +42,7 @@ const about = `This socket serves one realm: a list of services, which its maker
 	`"images", apart from the services, holds the realm's images, sorted by "image": each a word that a task of the realm gives to Run or Spawn, with the "source" that it leads to. ` +
 	`"networks" holds the realm's networks in the same form, sorted by "network": a task of the realm has a network only when its start gives such a word. ` +
 	`"devices" holds the realm's devices in the same form, sorted by "device". On the host's socket, the three hold the words of the root. ` +
-	`"island" holds the allowances of the realm for the network, sorted by "name": each a path of the realm, with the text of the allowance as "allowance". On the host's socket, it holds the island of the root. No task runs in an island yet: a task whose start names no network has none.`
+	`"island" holds the allowances of the realm for the network, sorted by "name": each a path of the realm, with the text of the allowance as "allowance". On the host's socket, it holds the island of the root. A task of the realm whose start gives no network runs in the island: it reaches what these allowances give, and nothing else. A task whose start gives a network has that network, and not the island.`
 
 const (
 	// maxDescription bounds a description that GET / accepts from a

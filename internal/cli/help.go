@@ -126,9 +126,9 @@ Options:
                                     gives. SOURCE of --island is a path of the
                                     realm above, and a prefix gives each
                                     allowance below it, also one that is added
-                                    later. No task runs in an island yet.
-                                    --island NAME is short for --island
-                                    NAME=NAME
+                                    later. A task of the realm whose start gives
+                                    no network runs in the island. --island NAME
+                                    is short for --island NAME=NAME
   --volume SOURCE[/PATH]:NAME[:ro]  each task of the realm has the volume SOURCE
                                     at /vol/NAME, read-only with :ro; with
                                     /PATH, the directory PATH of the volume
@@ -328,8 +328,9 @@ Options:
                                     such as 'out tls to HOST:443'. An added
                                     allowance is taken at any time. A changed
                                     text, or a path that goes, waits as a change
-                                    of a word does. No task runs in an island
-                                    yet.
+                                    of a word does. A task of the
+                                    realm whose start gives no network runs in
+                                    the island.
   --volume SOURCE[/PATH]:NAME[:ro]  each task of the realm has the volume SOURCE
                                     at /vol/NAME, as for realm new
   --env KEY=VALUE                   an environment variable of each task of the
@@ -406,16 +407,18 @@ The guide to work in a realm: sealab skill
 	taskRunHelp = `Start a task in a realm.
 
 The task runs IMAGE, a word of the target realm's images, in a container with no
-network unless --network names one, and a read-only root unless --device names a
-device. "sealab realm show NAME" lists the words for --realm NAME, and "sealab
-realm show" lists those of the caller's realm. Without --detach, the task ends
-with the command: standard input goes to the task, its output and log come to
-standard output and standard error as the task writes them, and the command
-exits with the task's status. When the task did not exit 0, its end line comes
-last on standard error. An interrupt of the command ends the task. With
---detach, the task outlives the command and has no input, and the command prints
-its id; --json goes with --detach alone. ARG... is what the image runs: in
-sealab's images, a program and its arguments, such as a harness and its task.
+network unless --network names one or its realm holds an island, and a read-only
+root unless --device names a device. With no --network, a task of a realm with
+an island reaches what the island's allowances give, and nothing else.
+"sealab realm show NAME" lists the words for --realm NAME, and
+"sealab realm show" lists those of the caller's realm. Without --detach, the
+task ends with the command: standard input goes to the task, its output and log
+come to standard output and standard error as the task writes them, and the
+command exits with the task's status. When the task did not exit 0, its end
+line comes last on standard error. An interrupt of the command ends the task.
+With --detach, the task outlives the command and has no input, and the command
+prints its id; --json goes with --detach alone. ARG... is what the image runs:
+in sealab's images, a program and its arguments, such as a harness and its task.
 
 Examples:
   sealab task run base -- sh -c 'echo hello'
@@ -432,8 +435,9 @@ Options:
                     command and has no input
   -l, --label NAME  a handle for the task; it stays taken until the task is
                     removed
-  --network WORD    the network of the task, a word of its realm's networks; the
-                    task waits until the host has a default route
+  --network WORD    the network of the task, a word of its realm's networks, in
+                    place of the realm's island; the task waits until the host
+                    has a default route
   --device WORD     a device of the task, a word of its realm's devices; may be
                     given more than once. The task can then write on its root,
                     which is on the host's disk and under no limit

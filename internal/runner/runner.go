@@ -14,7 +14,8 @@
 //
 // A task that starts with an island has a second unit beside its own, in its
 // slice, which runs rasta and holds the task's network. The end of either
-// unit ends the other. No start of the Linker asks for an island yet.
+// unit ends the other. A start of the Linker asks for one when it names no
+// network and its realm holds an island.
 package runner
 
 import (

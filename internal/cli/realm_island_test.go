@@ -147,21 +147,24 @@ func TestApplyRefusesAnEmptySourceOfAnIsland(t *testing.T) {
 }
 
 // The helps of realm new and realm bind give --island and say what SOURCE is,
-// and that no task runs in an island yet.
+// and which task runs in one.
 func TestTheHelpsSayWhatAnIslandIs(t *testing.T) {
 	for _, c := range []struct{ name, text, want string }{
 		{"realm new", realmNewHelp, "--island NAME[=SOURCE]"},
 		{"realm new", realmNewHelp, "SOURCE of --island is a path of the realm above, and a prefix gives each allowance below it"},
 		{"realm new", realmNewHelp, "sealab realm new team --island /llm=/providers/anthropic"},
-		{"realm new", realmNewHelp, "No task runs in an island yet."},
+		{"realm new", realmNewHelp, "A task of the realm whose start gives no network runs in the island."},
 		{"realm bind", realmBindHelp, "--island NAME[=SOURCE]"},
 		{"realm bind", realmBindHelp, "For the root, SOURCE is the text of one allowance"},
 		{"realm bind", realmBindHelp, "sealab realm bind --island /llm='out tls to api.anthropic.com:443'"},
-		{"realm bind", realmBindHelp, "No task runs in an island yet."},
+		{"realm bind", realmBindHelp, "A task of the realm whose start gives no network runs in the island."},
 		{"realm bind", realmBindHelp, "devices, attributes and allowances is taken at any time"},
 		{"realm show", realmShowHelp, "environment, its island"},
 		{"realm show", realmShowHelp, "its attributes and its island"},
 		{"realm show", realmShowHelp, "with its words and their sources, its island,"},
+		{"task run", taskRunHelp, "no network unless --network names one or its realm holds an island"},
+		{"task run", taskRunHelp, "reaches what the island's allowances give, and nothing else"},
+		{"task run", taskRunHelp, "in place of the realm's island"},
 	} {
 		if !strings.Contains(unbroken(c.text), unbroken(c.want)) {
 			t.Errorf("%s does not say %q", c.name, c.want)

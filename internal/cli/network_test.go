@@ -100,7 +100,7 @@ func TestTheHelpsAndTheGuideSayWhatANetworkIs(t *testing.T) {
 		{"realm bind", realmBindHelp, "-u,PORT, which opens UDP port PORT of the host to the task"},
 		{"realm bind", realmBindHelp, "-U,PORT, which gives the task UDP port PORT of the host's loopback"},
 		{"realm bind", realmBindHelp, "A change that adds names, images, networks"},
-		{"task run", taskRunHelp, "no network unless --network names one"},
+		{"task run", taskRunHelp, "no network unless --network names one or"},
 		{"task run", taskRunHelp, "  --network WORD "},
 		{"task show", taskShowHelp, "realm, image, network, "},
 		{"daemon new", daemonNewHelp, "  --network WORD "},

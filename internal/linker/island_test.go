@@ -446,8 +446,8 @@ func TestARecordOfTheRootWithABadAllowanceIsHeld(t *testing.T) {
 	wantCodeOf(t, mustCall(t, rootCaller(l), "POST", realmSvc+"/Bind", `{"island":{"/a":"out a"}}`), http.StatusInternalServerError, service.Internal)
 }
 
-// The descriptions of New and Bind give the bound of the paths, and say that no
-// task runs in an island yet.
+// The descriptions of New and Bind give the bound of the paths, and the
+// descriptions of the two services say which task runs in an island.
 func TestTheDescriptionsSayTheIsland(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	var d struct {
@@ -470,16 +470,32 @@ func TestTheDescriptionsSayTheIsland(t *testing.T) {
 			text[e.Name+" "+name] = p.Description
 		}
 	}
+	d.Endpoints = nil
+	if err := json.Unmarshal(mustCall(t, rootCaller(l), "GET", "/"+TaskService, "").body, &d); err != nil {
+		t.Fatal(err)
+	}
+	text["the task service"] = d.Description
+	for _, e := range d.Endpoints {
+		text["task "+e.Name] = e.Description
+		for name, p := range e.InputSchema.Properties {
+			text["task "+e.Name+" "+name] = p.Description
+		}
+	}
 	for where, want := range map[string]string{
-		"the service": "No task runs in an island yet",
-		"about":       "No task runs in an island yet",
-		"New island":  fmt.Sprintf("At most %d paths.", maxIslandPaths),
-		"New":         "A prefix also gives what is added below it later.",
-		"Show":        "its island",
-		"Bind":        fmt.Sprintf("After Bind, the realm may hold at most %d paths of its island.", maxIslandPaths),
-		"Bind island": "A prefix also gives what is added below it later.",
-		"Bind realm":  "and on the host images, networks, devices and island too",
-		"Bind exact":  "each word and each allowance of the root that it does not give goes too",
+		"the service":            "A task of the realm whose start gives no network runs in the island",
+		"about":                  "A task of the realm whose start gives no network runs in the island",
+		"the task service":       "A start that gives none starts it in the realm's island",
+		"task Spawn network":     "When absent, the task runs in its realm's island",
+		"task NewDaemon network": "each task runs in the island that the realm holds at its start",
+		"task Spawn":             "the host has no rasta",
+		"New networks":           "a task that gives none runs in the realm's island",
+		"New island":             fmt.Sprintf("At most %d paths.", maxIslandPaths),
+		"New":                    "A prefix also gives what is added below it later.",
+		"Show":                   "its island",
+		"Bind":                   fmt.Sprintf("After Bind, the realm may hold at most %d paths of its island.", maxIslandPaths),
+		"Bind island":            "A prefix also gives what is added below it later.",
+		"Bind realm":             "and on the host images, networks, devices and island too",
+		"Bind exact":             "each word and each allowance of the root that it does not give goes too",
 	} {
 		if !strings.Contains(text[where], want) {
 			t.Errorf("%s does not say %q", where, want)
