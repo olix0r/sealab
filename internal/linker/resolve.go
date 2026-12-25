@@ -210,6 +210,35 @@ func (t upTree) lent(line paths.Line, name string, base int, memo map[string]map
 	return to
 }
 
+// kept counts the parts at the end of the asked path that no bind of the route
+// takes. Each is a part that the caller wrote, and no part of a right side. The
+// parts before them are the caller's too, down to the end of the longest left
+// side that a bind of the route takes of them, through each lent set.
+func (r route) kept() int { return keptThrough(r.steps, r.parts) }
+
+// keptThrough counts the parts at the end of a path of n parts that none of
+// steps takes.
+func keptThrough(steps []paths.Step, n int) int {
+	kept := n
+	for _, s := range steps {
+		kept = min(kept, n-len(s.Bind.Left.Parts()))
+		n = len(s.Path.Parts())
+	}
+	return kept
+}
+
+// deepest returns the index of the last step that takes a part that the caller
+// wrote. Where a right side of the route goes on below a server, it is the
+// right side of that step that the caller's parts lead to.
+func (r route) deepest() (at int) {
+	for i := range r.steps {
+		if keptThrough(r.steps[:i+1], r.parts) < keptThrough(r.steps[:at+1], r.parts) {
+			at = i
+		}
+	}
+	return at
+}
+
 // step returns the step that took the bind of the realm at depth, and false
 // when the route has none there.
 func (r route) step(depth int) (paths.Step, bool) {
@@ -272,9 +301,10 @@ func (r route) target() string {
 		}
 		return out
 	}
-	// The binds name no more parts than the server at the root has.
+	// The binds name no more parts than a service of the system has: see
+	// findNames.
 	if r.answer.Kind == paths.Outside {
-		if name, n := outside(r.answer.Rest); n > 0 && r.named <= n {
+		if name, n := outside(r.answer.Rest); n > 0 && (r.named <= n || todayKey(name) == name) {
 			return strings.Join(append([]string{name}, r.answer.Rest[n:]...), "/")
 		}
 	}
@@ -329,15 +359,16 @@ type lead struct {
 	served string
 	daemon *child
 	rest   []string
-	// stopped says that a daemon serves the path and is stopped, and set that
-	// the path ends at a realm and at no server. realm is that realm.
+	// stopped says that a daemon serves the path and is stopped, and rest is
+	// then what follows its name. set says that the path ends at a realm and at
+	// no server. realm is that realm.
 	stopped, set bool
 }
 
-// whole reports whether the path ends where a bind of it can lead: at a server,
-// with no rest, or at a set.
+// whole reports whether the path ends where a bind of it can lead: at a server
+// or below one, or at a set.
 func (a lead) whole() bool {
-	return a.kind == paths.Server && len(a.rest) == 0 || a.stopped || a.set
+	return a.kind == paths.Server || a.stopped || a.set
 }
 
 // below returns the realm directly below x, or below the root for a nil x,
@@ -412,20 +443,10 @@ func (l *Linker) leadLocked(x *child, parts []string, spelled, named int, starti
 	}
 	a := l.resolve(l.downTree(all, x, parts, spelled, starting), nil, query)
 	if a.Kind != paths.Server {
-		out := lead{kind: a.Kind}
+		out := lead{kind: a.Kind, stopped: a.Stopped, rest: a.Rest}
 		last, found := l.walkLocked(x, parts)
-		switch {
-		case found == len(parts) && a.Kind == paths.NotFound:
+		if found == len(parts) && a.Kind == paths.NotFound {
 			out.set, out.realm = true, last
-		case found >= len(parts)-1 && a.Kind == paths.Unavailable:
-			// A stopped daemon at the last part comes before a realm of
-			// its name.
-			at := last
-			if found == len(parts) {
-				at = last.parent
-			}
-			d := servers(all, l.launching, at, parts[len(parts)-1], starting)
-			out.stopped = len(d) > 0 && d[0].Stopped
 		}
 		// A set holds or lacks only what is below it.
 		if found < named && a.Kind == paths.NotFound {
@@ -440,7 +461,7 @@ func (l *Linker) leadLocked(x *child, parts []string, spelled, named int, starti
 	daemon := l.servingLocked(realm, a.Daemon)
 	if daemon == nil {
 		stopped := starting && len(servers(all, l.launching, realm, a.Daemon, true)) > 0
-		return lead{kind: paths.Unavailable, stopped: stopped}
+		return lead{kind: paths.Unavailable, stopped: stopped, rest: a.Rest}
 	}
 	return lead{kind: paths.Server, realm: realm, served: a.Daemon, daemon: daemon, rest: a.Rest}
 }

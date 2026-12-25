@@ -32,6 +32,9 @@ type Answer struct {
 	Realm  []string
 	Daemon string
 	Rest   []string
+	// Stopped says that Kind is Unavailable because the path reaches a stopped
+	// daemon. Rest is then what follows its name in the path.
+	Stopped bool
 	// Reason says why there is no server. It is for a log: it may name what is
 	// above the realm that asked, which that realm does not see.
 	Reason string
@@ -39,6 +42,10 @@ type Answer struct {
 	// stopped, or a server that is no daemon.
 	server bool
 }
+
+// InSet reports whether the path, of an Outside answer, is below a set of the
+// realm that the answer names, where no server serves it.
+func (a Answer) InSet() bool { return a.Kind == Outside && !a.server }
 
 // Step is one bind that the resolution took. Its slices, and those of an
 // Answer, share memory with the tree and with the realm that was asked, and
@@ -184,14 +191,15 @@ func walk(l Line, p Path, refuseBelowServer bool, step func(Step) bool) Answer {
 	}
 	r, where := chain[at], slices.Clone(realm[:at])
 	for i, name := range parts {
-		// Before the last spelled part, a part names a realm alone: ./KID/REST
-		// is ./REST of KID, and a daemon of the name KID does not take the
-		// place of a realm that is gone. From that part on, a daemon comes
-		// before a realm of the same name, and takes the path, with the rest.
-		if d, ok := r.daemon(name); ok && i >= spelled-1 {
+		// Before the last spelled part, a realm comes before a daemon of the
+		// same name: ./KID/REST is ./REST of KID. From that part on, the daemon
+		// comes first. A daemon takes the path, with the rest, also before the
+		// last spelled part when no realm has its name: a local path can go on
+		// below a server.
+		if d, ok := r.daemon(name); ok && (i >= spelled-1 || r.Realms[name] == nil) {
 			if d.Stopped {
 				a := unavailable("the daemon %s of the realm %q is stopped", name, strings.Join(where, "/"))
-				a.server = true
+				a.server, a.Stopped, a.Rest = true, true, slices.Clone(parts[i+1:])
 				return a
 			}
 			return Answer{Kind: Server, Realm: where, Daemon: name, Rest: slices.Clone(parts[i+1:]), server: true}

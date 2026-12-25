@@ -9,7 +9,7 @@ import (
 
 // GET of a set lists each bind below it, in the realm that binds and in a realm
 // below that holds the set, and GET / lists each: a bind that goes on below a
-// server has an entry with an error.
+// server has the description that the server gives of its path.
 func TestGETOfASetListsABindThatGoesOnBelowAServer(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
@@ -21,10 +21,15 @@ func TestGETOfASetListsABindThatGoesOnBelowAServer(t *testing.T) {
 	k, j := f.taskIn(t, "o/k"), f.taskIn(t, "o/k/j")
 	// The daemon makes /b a server of o.
 	f.daemonIn(t, "o", "r", "r")
-	entryHasError(t, k, "/", "services", "/w/v")
-	entryHasError(t, k, "/w", "entries", "/w/v")
-	entryHasError(t, j, "/z", "entries", "/z/v")
-	entryHasError(t, j, "/", "services", "/z/v")
+	for _, x := range []struct {
+		c          caller
+		from, path string
+	}{{k, "/", "/w/v"}, {k, "/w", "/w/v"}, {j, "/z", "/z/v"}, {j, "/", "/z/v"}} {
+		a := mustCall(t, x.c, "GET", x.from, "")
+		if !strings.Contains(string(a.body), `"service":"`+x.path+`"`) || !strings.Contains(string(a.body), `"protocol":"x.example/r/v1"`) {
+			t.Errorf("GET %s gives no description of %s: %s", x.from, x.path, a.body)
+		}
+	}
 }
 
 // moveFixture has o, whose tasks call the realm service, over o/r, which serves

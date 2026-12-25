@@ -227,12 +227,15 @@ func TestPoint3ABindLendsEverythingBelowIt(t *testing.T) {
 	newNamed(t, root, `{"name":"one/a","bind":{"/y":"/bsky"}}`)
 	reaches(t, f.taskIn(t, "set/a"), "/x/mods/Call", "svc/bsky/label /mods/Call")
 	reaches(t, f.taskIn(t, "one/a"), "/y/read/Call", "svc/bsky /read/Call")
+	// A path below a server is lent too, and the server takes it.
+	newNamed(t, root, `{"name":"set/c","bind":{"/x":"/bsky/read/Call"}}`)
+	newNamed(t, root, `{"name":"c","bind":{"/x":"./svc/bsky/read/Call"}}`)
+	reaches(t, f.taskIn(t, "set/c"), "/x", "svc/bsky /read/Call")
+	reaches(t, f.taskIn(t, "c"), "/x", "svc/bsky /read/Call")
 	for _, body := range []string{
 		`{"name":"set/b","bind":{"/x":"/other"}}`,
-		`{"name":"set/b","bind":{"/x":"/bsky/read/Call"}}`,
 		`{"name":"one/b","bind":{"/x":"/bsky/write"}}`,
 		`{"name":"b","bind":{"/x":"./svc/none"}}`,
-		`{"name":"b","bind":{"/x":"./svc/bsky/read/Call"}}`,
 		`{"name":"b","bind":{"/x":"/model/none"}}`,
 	} {
 		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", body), http.StatusNotFound, "not_found")

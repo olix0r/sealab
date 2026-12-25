@@ -111,7 +111,13 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 	for name, s := range lent {
 		// check refuses a side that is no path. A bind that the call gives
 		// as the realm holds it is checked already.
-		if !noPath(s) && had[name] != s && !l.holds(x.parent, s) {
+		if had[name] == s {
+			continue
+		}
+		if belowSystem(l.heldSetOf(x.parent), s) {
+			return realmOutput{}, errBelowSystem(name, s)
+		}
+		if !noPath(s) && !l.holds(x.parent, s) {
 			return realmOutput{}, l.notHeld(x.parent, s)
 		}
 	}
@@ -415,11 +421,11 @@ func (l *Linker) addInward(x *child, own map[string]string, rec record, give bou
 	// noSource refuses the source to, when its realm is not there or does not
 	// offer it.
 	noSource := func(to string) error {
-		realms, last, _ := splitTarget(to)
-		below, found := l.walkLocked(x, realms)
-		if found == len(realms) && l.offers(below, to, false) {
+		if l.offers(x, to, false) {
 			return nil
 		}
+		realms, last, _ := splitTarget(to)
+		_, found := l.walkLocked(x, realms)
 		if err := l.meetsBindLocked(x, strings.Split(to, "/")); err != nil {
 			return err
 		}
@@ -447,14 +453,14 @@ func (l *Linker) addInward(x *child, own map[string]string, rec record, give bou
 	return nil
 }
 
-// offers reports whether the target REALM/.../NAME of an inward name, whose
-// last realm is x, is a source: x serves NAME, or NAME is a realm, which is a
-// set. A name that nothing serves now is no source. A stopped daemon counts,
-// and with starting a daemon that is starting. The caller holds l.mu.
+// offers reports whether the target of an inward name of the realm x, or of the
+// root for a nil x, is a source: its path leads to a served name, or below one,
+// or to a realm, which is a set. A name that nothing serves now is no source. A
+// stopped daemon counts, and with starting a daemon that is starting. The caller
+// holds l.mu.
 func (l *Linker) offers(x *child, target string, starting bool) bool {
-	name := target[strings.LastIndexByte(target, '/')+1:]
-	at := l.leadLocked(x, []string{name}, 1, 1, starting)
-	return at.kind == paths.Server || at.stopped || at.set
+	parts := strings.Split(target, "/")
+	return l.leadLocked(x, parts, len(parts), len(parts), starting).whole()
 }
 
 // planRoot sets in rec, a copy of the record of the root, the words that the Bind
@@ -962,6 +968,9 @@ func (l *Linker) checkSetsBelowLocked(x, b *child, next map[string]paths.Bind) (
 			if above, made := l.makesServerAboveLocked(now, source, to); made {
 				return "", wouldLose(d, b, fmt.Errorf("its name /%s is bound to /%s, which is below /%s, which leads to a server", name, to, above))
 			}
+			if belowSystem(source, to) && !belowSystem(now, to) {
+				return "", wouldLose(d, b, fmt.Errorf("its name /%s is bound to /%s, which is below a service of the system", name, to))
+			}
 			if x != nil && l.leadsLocked(now, to) && !l.leadsLocked(source, to) {
 				if s, ok := now.tree().route(to).step(x.path.Depth()); ok {
 					took = strings.Join(s.Bind.Left.Parts(), "/")
@@ -1013,14 +1022,12 @@ func errNotHeldBySource(name, to string) error {
 func (l *Linker) keptOwn(x *child) map[string]string {
 	var kept map[string]string
 	for name, target := range x.rec.Own {
-		realms, _, _ := splitTarget(target)
 		keep := l.heldBelow(x, name)
 		if target == "" {
 			keep = keep || slices.Contains(l.servedWith(x, true), name)
 		}
 		if target != "" {
-			below, found := l.walkLocked(x, realms)
-			keep = keep || found == len(realms) && l.offers(below, target, true)
+			keep = keep || l.offers(x, target, true)
 		}
 		if keep {
 			if kept == nil {

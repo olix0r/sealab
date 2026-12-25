@@ -61,7 +61,14 @@ func UpstreamDial(dial func(context.Context) (net.Conn, error)) http.Handler {
 type upstream struct {
 	// dial opens the one connection of a request.
 	dial func(context.Context) (net.Conn, error)
+	// duplex says that the body passes while the answer arrives.
+	duplex bool
 }
+
+// duplexHeader on a request says that its body and its answer overlap. A call
+// of a server that holds it passes its body while the answer arrives, and Run
+// takes it on HTTP/1.1.
+const duplexHeader = "Sealab-Duplex"
 
 // max1xx bounds the 1xx answers that the Linker reads and drops before the
 // final answer, as http.Transport bounds them.
@@ -70,6 +77,12 @@ const max1xx = 5
 func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	out, body := u.outbound(r)
 	rc := http.NewResponseController(w)
+	if u.duplex {
+		// An HTTP/1.1 server closes the body at the first part of an answer
+		// otherwise. HTTP/2 has no such rule, and a writer of no connection
+		// has no body to close.
+		rc.EnableFullDuplex()
+	}
 	// The server leaves the body to this handler, which stops reading it
 	// when the answer comes first; see requestBody and answersEarly.
 	// fail answers with the Linker's own unavailable. On HTTP/1.1, every
@@ -205,7 +218,10 @@ func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if resp.ContentLength >= 0 && bodyAllowed(resp.StatusCode) {
 		header.Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
 	}
-	if body != nil && body.stop() && r.ProtoMajor == 1 {
+	// A call whose body and answer overlap still reads the body, unless the
+	// answer refuses it.
+	overlaps := u.duplex && resp.StatusCode < http.StatusBadRequest
+	if body != nil && !overlaps && body.stop() && r.ProtoMajor == 1 {
 		// The service answered before the body ended. The Linker reads no
 		// more of the body, so an HTTP/1.1 connection cannot carry another
 		// request. On HTTP/2 the answer ends the stream, and the header

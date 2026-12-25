@@ -58,18 +58,40 @@ func cutRest(path string) (names string, rest []string) {
 	return "/" + strings.Join(parts[:n], "/"), parts[n:]
 }
 
-// explain answers Explain for caller. It names no realm above the base of the
+// explanation is what explainNames finds of a path.
+type explanation struct {
+	explainOutput
+	// passes says that a call of the path, with more parts after it, passes
+	// the check of an endpoint: the server gets a first part below its name
+	// that has the form of one, or one of a right side. With the end above,
+	// the answer does not say it, but a call of the path shows it.
+	passes bool
+	// afterBind says that each part of the path is one that binds name, so that
+	// a part that follows the path stands directly after them.
+	afterBind bool
+	// below is what to ask for the description of a right side that goes on
+	// below a server, when the path reaches it. It is empty otherwise.
+	below belowAsk
+}
+
+// belowAsk is a right side that goes on below a server, and the target that
+// gives its description.
+type belowAsk struct{ right, target string }
+
+// explain answers Explain for caller, and returns as below what to ask for the
+// description of a right side: see explanation. It names no realm above the base of the
 // caller. As find does for a call, it follows the parts that have the form of a
 // name, and takes what follows them as a part of the rest, below the endpoint.
-func (l *Linker) explain(caller *child, in explainInput) (explainOutput, error) {
+func (l *Linker) explain(caller *child, in explainInput) (out explainOutput, below belowAsk, err error) {
 	names, rest := cutRest(in.Path)
 	p, err := paths.Parse(names)
 	if err != nil {
-		return explainOutput{}, service.Errorf(service.InvalidArgument, "%v", err)
+		return explainOutput{}, belowAsk{}, service.Errorf(service.InvalidArgument, "%v", err)
 	}
-	out, passes, err := l.explainNames(caller, in, p)
+	found, err := l.explainNames(caller, in, p)
+	out, below = found.explainOutput, found.below
 	if err != nil || len(rest) == 0 {
-		return out, err
+		return out, below, err
 	}
 	_, noPath := paths.Parse(in.Path)
 	refused := service.Errorf(service.InvalidArgument, "%v", noPath)
@@ -79,42 +101,38 @@ func (l *Linker) explain(caller *child, in explainInput) (explainOutput, error) 
 			out.Steps[i].Path += "/" + strings.Join(rest, "/")
 		}
 	}
-	// Whether the first cut part stands directly after the realm's bind.
-	afterBind := len(out.Steps) > 0 && len(p.Parts()) <= strings.Count(out.Steps[0].From, "/")
 	switch out.End {
 	case endServer:
-		if endpoint, _, _ := strings.Cut(out.Rest, "/"); !validPart(endpoint) {
-			return explainOutput{}, refused
+		if !found.passes {
+			return explainOutput{}, belowAsk{}, refused
 		}
-		out.Rest += "/" + strings.Join(rest, "/")
+		out.Rest = strings.TrimPrefix(out.Rest+"/"+strings.Join(rest, "/"), "/")
 	case endSet:
 		// A set has no path with a part that is no name.
 		out.End, out.Reason = endNotFound, "no bind holds "+in.Path
 	case endAbove:
-		if afterBind && !passes {
-			return explainOutput{}, refused
+		if found.afterBind && !found.passes {
+			return explainOutput{}, belowAsk{}, refused
 		}
 	case endUnavailable:
-		if afterBind {
-			return explainOutput{}, refused
+		if found.afterBind {
+			return explainOutput{}, belowAsk{}, refused
 		}
 	}
-	return out, nil
+	return out, below, nil
 }
 
 // explainNames answers Explain for the path p, which is in.Path up to its first
-// part that has no form of a name. With the end endAbove, passes reports
-// whether a right side goes on below a server, and so holds the endpoint of a
-// call of p. The answer does not say it, but a call of the path shows it.
-func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out explainOutput, passes bool, err error) {
+// part that has no form of a name.
+func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out explanation, err error) {
 	b, _ := base(caller)
 	x := b
 	if in.Realm != "" {
 		if x, err = l.realmNamed(caller, in.Realm); err != nil {
-			return explainOutput{}, false, err
+			return explanation{}, err
 		}
 	}
-	out = explainOutput{Steps: []explainStep{}}
+	out.Steps = []explainStep{}
 	parts := p.Parts()
 	// A name of today in the first part is read as its path, as a request is.
 	if !p.Local() {
@@ -138,12 +156,29 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	out.afterBind = len(r.steps) > 0 && r.kept() == 0
 	if p.Local() {
-		l.explainLead(&out, b, l.leadLocked(x, parts, len(parts), len(parts), false), in.Path)
-		l.explainMet(&out, x, parts)
-		return out, false, nil
+		at := l.leadLocked(x, parts, len(parts), len(parts), false)
+		l.explainLead(&out.explainOutput, b, at, in.Path)
+		l.explainMet(&out.explainOutput, x, parts)
+		out.passes = passesBelow(at.rest)
+		return out, nil
 	}
 	id, hid, above, hidden := l.hiddenLocked(r)
+	// A right side that goes on below a server holds the endpoint.
+	var bound route
+	below := false
+	if h != nil {
+		bound, below = l.boundBelowLocked(h.tree(), strings.Join(parts, "/"))
+	}
+	out.passes = below
+	// A right side that leads to nothing is named, so that a wrong spelling is
+	// read at once.
+	defer func() {
+		if to := rightSide(out.Steps); (out.End == endUnavailable || out.End == endNotFound) && to != "" && !strings.Contains(out.Reason, to) && l.leadsNowhereLocked(r) {
+			out.Reason = to + " leads to nothing: " + out.Reason
+		}
+	}()
 	at := x
 	for _, s := range r.steps {
 		for at != nil && at.path.Depth() > len(s.Realm) {
@@ -159,9 +194,9 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out
 			out.End = endAbove
 			if s, ok := r.local(); ok && !hidden {
 				at := l.leadStepLocked(r, s)
-				passes = at.kind == paths.Server && len(at.rest) > 0 && validPart(at.rest[0])
+				out.passes = out.passes || at.kind == paths.Server && passesBelow(at.rest)
 			}
-			return out, passes, nil
+			return out, nil
 		}
 		step.To, step.Path = s.Bind.Right.String(), s.Path.String()
 		out.Steps = append(out.Steps, step)
@@ -169,21 +204,33 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out
 		// side: the realm tells the step.
 		if hidden && r.sets[len(s.Realm)].id == id {
 			out.End, out.Reason = endUnavailable, "the bind of /"+hid+" is below /"+above+", which leads to a server and is no set"
-			return out, false, nil
+			return out, nil
 		}
 	}
+	// The server is asked for the description of a right side below it, unless
+	// the path already has a reason.
+	defer func() {
+		if below && out.End == endServer && out.Reason == "" {
+			out.below = belowAsk{out.Steps[r.deepest()].To, bound.target()}
+		}
+	}()
 	if s, ok := r.local(); ok {
-		l.explainLead(&out, b, l.leadStepLocked(r, s), s.Path.String())
+		at := l.leadStepLocked(r, s)
+		out.passes = out.passes || passesBelow(at.rest)
+		l.explainLead(&out.explainOutput, b, at, s.Path.String())
 		// A realm that is gone has no bind to meet.
 		id := r.sets[len(s.Realm)].id
 		if from := l.realms[id]; from != nil || id == RootRealm {
-			l.explainMet(&out, from, s.Path.Parts())
+			l.explainMet(&out.explainOutput, from, s.Path.Parts())
 		}
-		return out, false, nil
+		return out, nil
 	}
 	outside := r.answer.Kind == paths.Outside
 	switch {
+	case served && named < len(r.answer.Rest) && todayKey(strings.Join(r.answer.Rest[:named], "/")) != strings.Join(r.answer.Rest[:named], "/") && r.named > named:
+		out.End, out.Reason = endUnavailable, "a bind leads to nothing"
 	case served:
+		out.passes = out.passes || passesBelow(r.answer.Rest[named:])
 		out.End, out.Name, out.Rest = endServer, strings.Join(r.answer.Rest[:named], "/"), strings.Join(r.answer.Rest[named:], "/")
 	case l.listLocked(h, parts).set:
 		out.End = endSet
@@ -192,7 +239,52 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out
 	default:
 		out.End, out.Reason = endNotFound, "no bind holds "+in.Path
 	}
-	return out, false, nil
+	return out, nil
+}
+
+// leadsNowhereLocked reports whether the right side of the first bind of r
+// leads to nothing: to no server that is there and to no set. It reads the
+// right side alone, and no part that follows it. The caller holds l.mu.
+func (l *Linker) leadsNowhereLocked(r route) bool {
+	first := r.steps[0]
+	// A local right side is a way of the realm of the bind, whose left side
+	// takes it. A given one is a path of the realm above.
+	at, key := len(first.Realm), strings.Join(first.Bind.Left.Parts(), "/")
+	if !first.Bind.Right.Local() {
+		at, key = at-1, strings.Join(first.Bind.Right.Parts(), "/")
+	}
+	h := r.sets[at]
+	way := h.tree().route(key)
+	// The bind of the realm itself can be below a server, which says nothing
+	// of its right side.
+	if !first.Bind.Right.Local() {
+		if _, _, _, hidden := l.hiddenLocked(way); hidden {
+			return true
+		}
+	}
+	if s, ok := way.local(); ok {
+		lead := l.leadStepLocked(way, s)
+		return lead.kind != paths.Server && !lead.set
+	}
+	if way.answer.Kind == paths.Outside {
+		if name, n := outside(way.answer.Rest); n > 0 && l.root.t.lookup(name) != nil {
+			return false
+		}
+	}
+	return !l.listLocked(h, strings.Split(key, "/")).set
+}
+
+// passesBelow reports whether rest, the parts below a server's name, begins
+// with a part that has the form of an endpoint.
+func passesBelow(rest []string) bool { return len(rest) > 0 && validPart(rest[0]) }
+
+// rightSide returns the right side of the first step, and "" with no step or
+// none that says it.
+func rightSide(steps []explainStep) string {
+	if len(steps) == 0 {
+		return ""
+	}
+	return steps[0].To
 }
 
 // explainLead sets the end of out from at, where the local path to leads. The

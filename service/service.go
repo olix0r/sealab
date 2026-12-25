@@ -32,6 +32,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/jsonschema-go/jsonschema"
+
+	"tangled.org/olix0r.net/sealab/internal/hop"
 )
 
 // The error codes of docs/realm-contract.md, "Errors". They are Connect's
@@ -643,16 +645,13 @@ func splitRest(path string) (endpoint, rest string, ok bool) {
 }
 
 // serveStream runs the handler of an endpoint in another format in scope.
-// The handler learns the scope from Scope alone, so the request that it gets
-// carries no ScopeHeader. A pass-through that copies the request's headers
-// onward then cannot pass the caller's realm path on either.
+// The handler learns the scope from Scope alone, and the request that it gets
+// carries no header whose name starts with "Sealab-". A pass-through that
+// copies the request's headers onward then cannot pass the caller's realm path
+// on, or any other header of sealab's.
 func serveStream(c Call, w http.ResponseWriter, r *http.Request, scope RealmPath, facts *Facts) {
 	r = r.Clone(withFacts(withScope(r.Context(), scope), facts))
-	for name := range r.Header {
-		if strings.EqualFold(name, ScopeHeader) {
-			delete(r.Header, name)
-		}
-	}
+	r = r.WithContext(hop.WithOwn(r.Context(), hop.RemoveOwn(r.Header)))
 	sw := &streamWriter{w: w}
 	var out http.ResponseWriter = sw
 	if c.duplex {

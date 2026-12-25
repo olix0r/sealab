@@ -383,7 +383,7 @@ func (b boundNames) checkInward(what string) error {
 	for _, name := range b.names() {
 		target, local := strings.CutPrefix(b[name], localPrefix)
 		if _, _, ok := splitTarget(target); !ok || !local {
-			return service.Errorf(service.InvalidArgument, "bind gives %s=%s, and %s takes NAME=REALM/.../NAME2, with at most %d realms", name, target, what, maxPathRealms)
+			return service.Errorf(service.InvalidArgument, "bind gives %s=%s, and %s takes NAME=REALM/.../NAME2, a path of at most %d parts", name, target, what, maxPathParts)
 		}
 		if !validKey(name) {
 			return errNoPath(strings.TrimPrefix(name, noKey))
@@ -479,7 +479,7 @@ func realmHeldNames(id string, rec record, served []string, source *held) (map[s
 	}
 	for name, target := range rec.Own {
 		if _, _, ok := splitTarget(target); !ok {
-			return nil, fmt.Errorf("the realm holds the inward name %q with the target %q, which is neither empty nor REALM/.../NAME of at most %d realms", name, target, maxPathRealms)
+			return nil, fmt.Errorf("the realm holds the inward name %q with the target %q, which is neither empty nor a path of at most %d parts", name, target, maxPathParts)
 		}
 		if target != "" && slices.Contains(served, name) {
 			return nil, fmt.Errorf("the realm holds the name %s twice", name)
@@ -516,21 +516,20 @@ func ownedCount(own map[string]string, served []string) int {
 // so no realm is at the greatest depth.
 const maxPathRealms = runner.MaxDepth - 1
 
-// splitTarget returns the realms and the last part of the target of an inward
-// name: REALM/.../NAME, with at most maxPathRealms realm names, each the name
-// of a realm directly below the one before, and then a service name or the
-// name of a realm, which is a set. The empty target says that no daemon and
-// no task serves the name now, and has no parts; it is a form of its own, so ok
-// is true for it.
+// splitTarget returns the parts before the last and the last part of the target
+// of an inward name, which has the form of a path: REALM/.../NAME, the names of
+// realms, each directly below the one before, and then a served name or the
+// name of a realm, which is a set; a target that goes on below a served name
+// has the parts below it after NAME. The form alone does not tell where the
+// served name is. The empty target says that no daemon and no task serves the
+// name now, and has no parts; it is a form of its own, so ok is true for it.
 func splitTarget(target string) (realms []string, name string, ok bool) {
 	if target == "" {
 		return nil, "", true
 	}
 	parts := strings.Split(target, "/")
 	realms, name = parts[:len(parts)-1], parts[len(parts)-1]
-	ok = len(realms) <= maxPathRealms && (validService(name) || validNamePart(name)) &&
-		!slices.ContainsFunc(realms, func(r string) bool { return !validNamePart(r) })
-	return realms, name, ok
+	return realms, name, validKey(target)
 }
 
 // meeting returns a key of keys that is name, is above it or is below it.

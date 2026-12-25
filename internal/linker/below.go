@@ -10,8 +10,8 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// This file holds the rule that only a set takes a longer bind below it, and
-// what a source holds.
+// This file holds the rule that only a set takes a longer bind below it, what
+// a source holds, and what a bind below a server is.
 
 // serverAtLocked reports whether the path key of the realm of h leads to a
 // server: a daemon, stopped or not, a task that serves, or a service of the
@@ -106,10 +106,78 @@ func (l *Linker) checkBelowLocked(id string, up *heldSet, bound, old map[string]
 			ok = !was
 		}
 		if ok {
-			return service.Errorf(service.InvalidArgument, "the bind of /%s is below /%s, which leads to a server: only a set takes a longer bind below it", key, above)
+			what := "leads to a server"
+			if server := l.serverNamedLocked(h, above); server != "" {
+				what = "goes on below the server at " + server
+			}
+			return service.Errorf(service.InvalidArgument, "the bind of /%s is below /%s, which %s: only a set takes a longer bind below it", key, above, what)
 		}
 	}
 	return nil
+}
+
+// serverNamedLocked returns the part of the right side of the bind of key, in
+// the realm of h, that names the server below which the right side goes on. It
+// is empty when the bind goes on below none, and when the right side does not
+// spell the server. The caller holds l.mu.
+func (l *Linker) serverNamedLocked(h *heldSet, key string) string {
+	b, ok := h.load().bound[key]
+	if !ok {
+		return ""
+	}
+	r := h.tree().route(key)
+	rest := l.restLocked(r)
+	// A bind of a lender can take parts of the right side that are below the
+	// server. The right side then does not spell the server.
+	if len(r.steps) > 0 && len(rest) > keptThrough(r.steps[1:], len(b.Right.Parts())) {
+		return ""
+	}
+	n := len(b.Right.Parts()) - len(rest)
+	if n <= 0 || n == len(b.Right.Parts()) {
+		return ""
+	}
+	server := strings.Join(b.Right.Parts()[:n], "/")
+	if b.Right.Local() {
+		return localPrefix + server
+	}
+	return "/" + server
+}
+
+// restLocked returns the parts of the path of r that follow the name of its
+// server: a daemon, serving or stopped, a task that serves, or a service of the
+// host or of the system. The caller holds l.mu.
+func (l *Linker) restLocked(r route) []string {
+	if s, ok := r.local(); ok {
+		return l.leadStepLocked(r, s).rest
+	}
+	if r.answer.Kind == paths.Outside && len(r.answer.Rest) > 0 {
+		if _, n := outside(r.answer.Rest); n > 0 {
+			return r.answer.Rest[n:]
+		}
+	}
+	return nil
+}
+
+// belowSystem reports whether the right side to, which the realm of h lends,
+// leads below a service of the system of this Linker. A bind names a whole
+// service of the system. It reads where the path leads, and not how it is
+// spelled: the same spelling below a server is a path of that server. It takes
+// no lock.
+func belowSystem(h *heldSet, to string) bool {
+	if isLocal(to) || noPath(to) {
+		return false
+	}
+	r := h.tree().route(to)
+	if r.answer.Kind != paths.Outside || len(r.answer.Rest) == 0 {
+		return false
+	}
+	name, n := outside(r.answer.Rest)
+	return n > 0 && len(r.answer.Rest) > n && todayKey(name) != name
+}
+
+// errBelowSystem refuses the bind of name to the right side to.
+func errBelowSystem(name, to string) error {
+	return service.Errorf(service.InvalidArgument, "the bind of /%s is to /%s, which is below a service of the system: a bind names a whole service of the system", name, to)
 }
 
 // proposedSet returns a held set of the binds bound for the realm id below up,
@@ -160,15 +228,14 @@ func (l *Linker) hiddenLocked(r route) (id, key, above string, hidden bool) {
 }
 
 // missesLocked reports whether the route of a name of a realm reaches no server
-// of that name: a bind that it took is below a server, or its local path goes on
+// of that name: a bind that it took is below a server, or its path goes on
 // below one. The description of the server on the way is no description of the
 // name. The caller holds l.mu.
 func (l *Linker) missesLocked(r route) bool {
 	if _, _, _, hidden := l.hiddenLocked(r); hidden {
 		return true
 	}
-	s, ok := r.local()
-	return ok && len(l.leadStepLocked(r, s).rest) > 0
+	return len(l.restLocked(r)) > 0
 }
 
 // holdsLocal reports whether the local path of the right side to leads from
@@ -182,8 +249,10 @@ func (l *Linker) holdsLocal(c *child, to string) bool {
 
 // holds reports whether the source c, or the root for a nil c, holds the right
 // side to of a bind: a local path that leads from it, or a given path that it
-// holds by a bind of the path, by a bind of a path above it that leads to a
-// set, or by one bind or more below it. The root holds each name of the host.
+// holds by a bind of the path, by a bind of a path above it, whether that leads
+// to a set or to a server, or by one bind or more below it. The source holds
+// each path below a path that it holds, whether something is there or not. The
+// root holds each name of the host, and each path below one.
 func (l *Linker) holds(c *child, to string) bool {
 	if to == OldFactsName {
 		return lendsAttrs(heldOf(c), map[string]string{FactsAttr: enabled})
@@ -211,34 +280,39 @@ func (l *Linker) holds(c *child, to string) bool {
 	if left != "" {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		if _, server := l.serverAboveLocked(h, bound, to); server {
-			return false
-		}
-		r := h.tree().route(left)
-		// A bind that is below a server leads nowhere, and so to no set.
-		if _, _, _, hidden := l.hiddenLocked(r); hidden {
-			return false
-		}
-		s, local := r.local()
-		if !local {
-			return r.answer.Kind == paths.Outside || l.listLocked(h, strings.Split(left, "/")).set
-		}
-		x := l.realms[r.sets[len(s.Realm)].id]
-		at := l.leadLocked(x, s.Path.Parts(), len(s.Bind.Right.Parts()), r.named, false)
-		return at.kind == paths.Server || at.stopped || at.set
+		// A bind that is below a server leads nowhere, and so lends nothing.
+		_, _, _, hidden := l.hiddenLocked(h.tree().route(left))
+		return !hidden
 	}
 	return c == nil && l.rootHolds(to)
 }
 
 // rootHolds reports whether the root holds the given path to with no bind: a
-// service of the host that is there now, a service of the system, or a set of
-// the system's that holds one.
+// path at or below a service of the host that is there now, or a service of the
+// system, or a set of the system's that holds one.
 func (l *Linker) rootHolds(to string) bool {
 	parts := strings.Split(to, "/")
-	if _, n := outside(parts); n == len(parts) {
-		return l.root.holdsName(to)
+	if _, n := outside(parts); n > 0 {
+		return l.root.holdsName(strings.Join(parts[:n], "/"))
 	}
 	return len(parts) == 1 && slices.ContainsFunc(systemPaths, func(s struct{ key, name string }) bool {
 		return under(s.key, to) && l.root.holdsName(s.key)
 	})
+}
+
+// boundBelowLocked returns the route of the parts of name, a path of tree, that
+// binds name (see route.kept), and reports whether a right side on the way goes
+// on below a server, and not below a bind that is below a server: see
+// hiddenLocked. The caller holds l.mu.
+func (l *Linker) boundBelowLocked(tree upTree, name string) (route, bool) {
+	r := tree.route(name)
+	if len(r.steps) == 0 {
+		return route{}, false
+	}
+	parts := strings.Split(name, "/")
+	whole := tree.route(strings.Join(parts[:len(parts)-r.kept()], "/"))
+	if _, _, _, hidden := l.hiddenLocked(whole); hidden {
+		return route{}, false
+	}
+	return whole, l.missesLocked(whole)
 }

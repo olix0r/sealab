@@ -554,10 +554,11 @@ func TestAHeldDaemonKeepsItsNamesInItsRealm(t *testing.T) {
 	wantCodeOf(t, mustCall(t, root, "POST", taskSvc+"/NewDaemon", `{"name":"other","realm":"a/b","image":"img","serve":["y"]}`), http.StatusConflict, "already_exists")
 }
 
-// A restore refuses an inward name whose target is neither empty nor
-// REALM/.../NAME, and holds the realm.
+// A restore refuses an inward name whose target is neither empty nor a path,
+// and holds the realm. The form does not tell where the served name is, so a
+// part before the last can be a served name with any part of a path.
 func TestARestoreRefusesAnInwardTargetOfAnotherForm(t *testing.T) {
-	for target, ok := range map[string]bool{"": true, "b/inbox": true, "nonsense": false, "B/inbox": false, "b/": false, "/inbox": false, "b/in/box": true, "b//box": false, "b/In/box": false} {
+	for target, ok := range map[string]bool{"": true, "b/inbox": true, "nonsense": false, "B/inbox": true, "b/": false, "/inbox": false, "b/in/box": true, "b//box": false, "b/In/box": true, "b/..": false} {
 		f := newServeFixture(t)
 		f.restart(t, map[string]map[string]any{f.a: {"own": map[string]string{"bot": target}}})
 		a := mustCall(t, rootCaller(f.l), "POST", realmSvc+"/Show", `{"realm":"a"}`)

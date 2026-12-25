@@ -353,9 +353,10 @@ func TestANameThatABindOfTheRealmIsBelowIsNotServed(t *testing.T) {
 	wantCodeOf(t, a, http.StatusConflict, "already_exists")
 }
 
-// Before the last part of a local path, a part names a realm alone. A removal of
-// a realm on the way gives its place to no daemon of its name.
-func TestAPathThroughARemovedRealmReachesNoDaemonOfItsName(t *testing.T) {
+// A local path goes down by names at each call. After the removal of a realm on
+// the way, a daemon of its name takes the path, with the parts that follow as
+// the rest, as it takes a local path that goes on below its name.
+func TestAPathThroughARemovedRealmReachesADaemonOfItsName(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
 	f.realms(t, "o", "o/r")
@@ -373,28 +374,28 @@ func TestAPathThroughARemovedRealmReachesNoDaemonOfItsName(t *testing.T) {
 	}
 	callOK(t, root, realmSvc+"/Remove", `{"realm":"o/r"}`)
 	for _, h := range holders {
-		reaches(t, h.c, h.path+"/Call", "unavailable")
-		reaches(t, h.c, h.path, "unavailable")
-		wantCodeOf(t, mustCall(t, h.c, "GET", h.path, ""), http.StatusServiceUnavailable, "unavailable")
+		reaches(t, h.c, h.path+"/Call", "o /r/q/Call")
+		reaches(t, h.c, h.path, "o /r/q")
 	}
 }
 
-// A restored path whose way names a realm that the records do not hold leads to
-// nothing, whatever daemon has the name of that realm.
-func TestARestoredPathThroughNoRealmReachesNoDaemonOfItsName(t *testing.T) {
+// A restored path whose way names a realm that the records do not hold reaches
+// the daemon of that name, with the parts that follow as the rest.
+func TestARestoredPathThroughNoRealmReachesTheDaemonOfItsName(t *testing.T) {
 	f := newServeFixture(t)
 	f.realms(t, "o")
 	f.daemonIn(t, "o", "q", "q")
 	o := realmIDOf(t, f.l, "o")
 	f.restart(t, map[string]map[string]any{o: {"own": map[string]string{"b": "q/q/q", "a": "q/t"}}})
 	task := f.taskIn(t, "o")
-	reaches(t, task, "/b/Call", "unavailable")
-	reaches(t, task, "/a/Call", "unavailable")
+	reaches(t, task, "/b/Call", "o /q/q/q/Call")
+	reaches(t, task, "/a/Call", "o /q/t/Call")
 	reaches(t, task, "/q/Call", "o /q/Call")
 }
 
-// A bind below a server, and a bind whose path goes on below a server, have an
-// entry with an error in GET / and in GET of a set, and no protocol in Show.
+// A bind below a server has an entry with an error in GET / and in GET of a
+// set, and no protocol in Show. A bind whose path goes on below a server has
+// the description that the server gives of that path.
 func TestAPathThatReachesNoServerHasNoDescription(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
@@ -441,8 +442,10 @@ func TestAPathThatReachesNoServerHasNoDescription(t *testing.T) {
 	// The daemon makes /b a server of o.
 	f.daemonIn(t, "o", "r", "r")
 	for _, s := range shows {
-		if p := shown(s.c, s.realm, s.path); p != "" {
-			t.Errorf("Show %q gives the protocol %s of %s", s.realm, p, s.path)
+		// /v goes on below the server, which describes that path. Each other
+		// bind is below the server.
+		if p := shown(s.c, s.realm, s.path); (p != "") != (s.path == "/v") {
+			t.Errorf("Show %q gives the protocol %q of %s", s.realm, p, s.path)
 		}
 	}
 	for _, x := range []struct {
@@ -456,7 +459,9 @@ func TestAPathThatReachesNoServerHasNoDescription(t *testing.T) {
 		{j, "/b/z", "unavailable"},
 	} {
 		reaches(t, x.c, x.path+"/Read", x.call)
-		entryHasError(t, x.c, "/", "services", x.path)
+		if x.path != "/v" {
+			entryHasError(t, x.c, "/", "services", x.path)
+		}
 	}
 	// /b/a is a bind below the server /b: it is no set, though it leads to a
 	// realm.

@@ -35,6 +35,7 @@ import (
 	"sync"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/hop"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -278,7 +279,7 @@ func (s *Service) take(sig signal) http.Handler {
 		// The Linker states its own export with service.SpeakerHeader, and
 		// removes that header from every call that it forwards. The path
 		// of such an export is the path that it is about.
-		switch stated := r.Header.Values(service.SpeakerHeader); {
+		switch stated := hop.Own(r.Context()).Values(service.SpeakerHeader); {
 		case len(stated) == 0:
 		case len(stated) == 1 && stated[0] == service.SpeakerSystem:
 			speaker = speakerSystem

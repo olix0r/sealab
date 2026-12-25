@@ -231,9 +231,14 @@ func (s *serverCall) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.URL.Path = "/" + s.key.name + strings.TrimPrefix(r.URL.Path, "/"+s.token)
 	r.URL.RawPath = r.URL.Path
 	r.Header.Set(sealabservice.ScopeHeader, from.From(s.realm).String())
-	UpstreamDial(func(ctx context.Context) (net.Conn, error) {
+	// A body and an answer on HTTP/2 overlap, and the server gets HTTP/1.1.
+	// The header says so, to the server and to each Linker behind it.
+	if r.ProtoMajor == 2 {
+		r.Header.Set(duplexHeader, "1")
+	}
+	(&upstream{dial: func(ctx context.Context) (net.Conn, error) {
 		return host.DialBelow(ctx, s.l.dir, s.task, serveName, s.key.name+".sock")
-	}).ServeHTTP(w, r)
+	}, duplex: r.Header.Get(duplexHeader) != ""}).ServeHTTP(w, r)
 }
 
 // servingTaskLocked returns d's id when d is a task, and else the id of the

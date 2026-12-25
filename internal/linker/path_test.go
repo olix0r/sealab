@@ -127,15 +127,17 @@ func TestTheRecordHoldsAPathAndARestoreKeepsIt(t *testing.T) {
 
 // A restore checks the form of a path alone: a path to realms that are not
 // there restores, and a call of its name answers unavailable. A path of more
-// realms than lie below one another holds the realm.
+// parts than a path has holds the realm.
 func TestARestoreChecksTheFormOfAPathAlone(t *testing.T) {
 	long := strings.Repeat("x/", runner.MaxDepth-1)
 	for target, restores := range map[string]bool{
 		"gone/further/inbox": true,
 		long + "inbox":       true,
-		"x/" + long + "s":    false,
-		"gone//inbox":        false,
-		"gone/../inbox":      false,
+		// The parts below a served name count against the bound of a path.
+		"x/" + long + "s":                        true,
+		strings.Repeat("x/", maxPathParts) + "s": false,
+		"gone//inbox":                            false,
+		"gone/../inbox":                          false,
 	} {
 		f := newChainFixture(t)
 		id := newNamed(t, f.root, `{"name":"solo",`+holdsSystem+`}`)
@@ -187,7 +189,7 @@ func TestAPathHoldsByNamesWhenARealmOnItIsMadeAgain(t *testing.T) {
 
 // A Bind checks each realm of a path and the name that the last one offers, and
 // the message names what is missing. A path has no empty part, no "..", and no
-// more realms than lie below one another.
+// more parts than a path has.
 func TestABindSaysWhichPartOfAPathIsMissing(t *testing.T) {
 	f := newChainFixture(t)
 	f.hold(t, "svc")
@@ -211,10 +213,10 @@ func TestABindSaysWhichPartOfAPathIsMissing(t *testing.T) {
 	}
 	long := strings.Repeat("x/", runner.MaxDepth-1)
 	wantCodeOf(t, bindOwn(t, svc, `{"bind":{"x":"`+long+`inbox"}}`), http.StatusNotFound, "not_found")
-	for _, source := range []string{"x/" + long + "inbox", "bsky//inbox", "/bsky/mods/inbox", "bsky/../inbox", "bsky/mods/"} {
+	for _, source := range []string{strings.Repeat("x/", maxPathParts) + "inbox", "bsky//inbox", "/bsky/mods/inbox", "bsky/../inbox", "bsky/mods/"} {
 		a := bindOwn(t, svc, `{"bind":{"x":"`+source+`"}}`)
 		wantCodeOf(t, a, http.StatusBadRequest, "invalid_argument")
-		if m, want := messageOf(a), "NAME=REALM/.../NAME2, with at most 15 realms"; !strings.Contains(m, want) {
+		if m, want := messageOf(a), "NAME=REALM/.../NAME2, a path of at most 32 parts"; !strings.Contains(m, want) {
 			t.Errorf("%s: the message is %q, want %q", source, m, want)
 		}
 	}
