@@ -1,6 +1,16 @@
 {
 	"defaultAction": "SCMP_ACT_ERRNO",
 	"defaultErrnoRet": 38,
+	"archMap": [
+		{
+			"architecture": "SCMP_ARCH_X86_64",
+			"subArchitectures": []
+		},
+		{
+			"architecture": "SCMP_ARCH_AARCH64",
+			"subArchitectures": []
+		}
+	],
 	"syscalls": [
 		{
 			"names": [

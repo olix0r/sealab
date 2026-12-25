@@ -531,7 +531,11 @@ fn hosts_by_program(hosts: &[IpAddr], v6: bool, by: u32) -> Vec<SockFilter> {
         ]);
     }
     let loopback = v6.then_some(IpAddr::V6(Ipv6Addr::LOCALHOST));
-    for host in hosts.iter().filter(|host| host.is_ipv6() == v6).chain(&loopback) {
+    for host in hosts
+        .iter()
+        .filter(|host| host.is_ipv6() == v6)
+        .chain(&loopback)
+    {
         let words = source_words(*host);
         // A word that differs jumps over the rest of this address.
         let mut left = 2 * words.len() as u8 - 1;

@@ -164,5 +164,5 @@ rasta: allowance 1: "out https to example.com": no protocol "https". Write: out 
 Claude models wrote the code and the texts of this repository.
 Ver directed the work and made its decisions.
 The software is in the public domain, by the [Unlicense](UNLICENSE).
-`src/task-seccomp.json` keeps the Apache License 2.0 of its origin: see `NOTICE`.
+`examples/podman/seccomp.json` keeps the Apache License 2.0 of its origin: see `NOTICE`.
 The crates that `Cargo.toml` names keep their own licenses.

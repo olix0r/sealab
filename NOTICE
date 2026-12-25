@@ -1,9 +1,9 @@
 rasta
 A default-deny network for a rootless container.
 
-This program holds one file that is derived from another work.
+This repository holds one file that is derived from another work.
 
-src/task-seccomp.json
+examples/podman/seccomp.json
   It is derived from the file pkg/seccomp/seccomp.json of containers/common
   (https://github.com/containers/common), by the authors of containers/common.
   That file has the Apache License, Version 2.0. LICENSE-APACHE holds the
@@ -15,8 +15,9 @@ src/task-seccomp.json
     AF_NETLINK alone, and each other family gets EAFNOSUPPORT;
   - an AF_INET or AF_INET6 socket has protocol 0, 1, 6, 17 or 58, and each
     other protocol gets EPROTONOSUPPORT;
-  - socketcall is out, and the profile names one 64-bit architecture;
+  - socketcall is out, and archMap has x86_64 and aarch64 with no 32-bit
+    architecture below them;
   - unshare and clone with CLONE_NEWUSER get EPERM, and clone3 is out;
   - setns stands in one rule, which allows it;
   - keyctl gets EPERM.
-  The head of src/profile.rs gives the reason of each change.
+  The head of tests/profile.rs gives the reason of each change.

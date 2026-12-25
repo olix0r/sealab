@@ -73,7 +73,7 @@ A supervisor starts it, gives `PATH` to a container as its network namespace, an
 
 The island holds IP traffic alone. A socket of another family passes beside it: two containers with no network exchange bytes over `AF_VSOCK` under podman's default profile.
 
-- `rasta run` writes a profile to `$XDG_RUNTIME_DIR/rasta/seccomp-PID.json`, with the architecture of the host, gives it to podman, and removes the file at the end. It has a profile for x86_64 and for aarch64. On another machine the start ends with one line and exit 3.
+- `rasta run` writes a profile to `$XDG_RUNTIME_DIR/rasta/seccomp-PID.json`, gives it to podman, and removes the file at the end. The profile serves x86_64 and aarch64, and podman takes the architecture of its host alone from it. On another machine the start ends with one line and exit 3.
 - Under the profile, `socket` and `socketpair` succeed for `AF_UNIX`, `AF_INET`, `AF_INET6` and `AF_NETLINK`, and fail with `EAFNOSUPPORT` for each other family. A socket of `AF_INET` or `AF_INET6` has protocol 0, 1 (ICMP), 6 (TCP), 17 (UDP) or 58 (ICMPv6): each other protocol, such as SCTP or MPTCP, fails with `EPROTONOSUPPORT`. `unshare` and `clone` with `CLONE_NEWUSER` fail with `EPERM`. `keyctl` fails with `EPERM`: the containers of one user of the host share that user's keyring, and exchange bytes through it. `add_key` and `request_key` fail with `ENOSYS`. `clone3`, `socketcall` and the three calls of `io_uring` fail with `ENOSYS`. A thread that makes a 32-bit call ends.
 - The profile is podman's default for a container with no capability, with those changes. A call that the default permits under a capability fails with `EPERM`, also when the command adds the capability: `chroot` fails, though podman gives `CAP_SYS_CHROOT` to each container.
 - `rasta`'s option stands first among podman's options in each run. Of two profiles among its options, podman takes the last. So a command that names a profile among podman's options, with `--security-opt seccomp=FILE`, gets its own profile, and nothing reports it.
@@ -86,7 +86,7 @@ The island holds IP traffic alone. A socket of another family passes beside it: 
 - A program that asks for MPTCP first falls back to TCP under `EPROTONOSUPPORT`: Go 1.27 does (tried).
 - crun keeps each filter that it compiles, below `$XDG_RUNTIME_DIR/crun`, and the key of that cache leaves out the errno of a rule (crun 1.21, tried). A profile that differs from an earlier one in an errno alone fails its calls with the earlier errno. The calls that fail are the same.
 - `rasta` does not read a profile of the command. It refuses `seccomp=unconfined`, which is no filter, and a profile with an empty name. It reads each word after `podman run` for these two, also a word behind the image. It refuses `--seccomp-policy=image`, under which the image names the profile, and the task made the image.
-- `src/task-seccomp.json` is derived from `seccomp.json` of containers/common, which has the Apache License 2.0. `NOTICE` states the origin and the changes, and `LICENSE-APACHE` holds the license.
+- `examples/podman/seccomp.json` is derived from `seccomp.json` of containers/common, which has the Apache License 2.0. `NOTICE` states the origin and the changes, and `LICENSE-APACHE` holds the license.
 
 ## UDP
 
