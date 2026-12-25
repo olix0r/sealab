@@ -125,6 +125,25 @@ Each line rests on a reading of the program's source or on a trial on one host: 
 - A direct path is UDP to one address and one port, and one port in for the side that accepts.
 - So an iroh endpoint needs general allowances and no rule of its own.
 
+### How rules read
+
+Each line states one rule: TCP out to port 443 of one address.
+The wording follows each tool's own documents, and no rule here was run.
+
+| Tool | The rule | When no rule matches | When two rules match |
+|---|---|---|---|
+| pf | `pass out proto tcp from any to 203.0.113.9 port 443` | pass | the last one decides, unless one says `quick` |
+| ufw | `ufw allow out proto tcp to 203.0.113.9 port 443` | the default policy: at installation, deny in and allow out | the first one decides |
+| nftables | `ip daddr 203.0.113.9 tcp dport 443 accept`, in a chain with `hook output` | the policy of the chain, which is accept unless it is stated | the first verdict ends the chain |
+| Kubernetes NetworkPolicy | `egress:`, `to:` an `ipBlock` of `203.0.113.9/32`, `ports:` TCP 443 | allow, until a policy selects the pod for that direction; then deny | they add up |
+| Deno | `--allow-net=203.0.113.9:443` | deny | they add up, and a `--deny-net` overrides |
+| rasta | `out tcp to 203.0.113.9:443` | deny | they add up |
+
+- **A direction and an end are two things.** pf, ufw and NetworkPolicy state both: `out` or `egress` says who opens, and `to` or `from` says which end the rule names. rasta reads the same way.
+- **Order carries meaning in the firewalls.** A reader of pf, ufw or nftables must read the rules around one rule. NetworkPolicy has no order and no deny, and its documents call the policies additive. rasta takes that property.
+- **A name is not the same thing in each.** pf and nftables take a host name in the place of an address, and nftables documents that the system's resolver turns it into one. NetworkPolicy selects pods, namespaces and address blocks. Deno takes a host name and `*.` below one, as rasta does, and holds it inside its own runtime.
+- **None of these rules states TLS.** Each names a transport or none. `tls` is a word of rasta alone in this list.
+
 ## Assessment
 
 **No existing program meets the requirements, and a replacement of `pasta` in kind is the wrong program to write.**
