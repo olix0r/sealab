@@ -23,8 +23,10 @@ type description struct {
 	Description string      `json:"description"`
 	Endpoints   []*endpoint `json:"endpoints"`
 	Error       *apiError   `json:"error"`
-	// Entries are what is directly below a path that is a set, and Set says
-	// that one of them is a set.
+	// Entries are what is directly below a path that is a set: a bind goes
+	// below it, or its server answers with a set. Set says that the path of
+	// this description is a set, as in an entry of Entries, and in the entry of
+	// GET / of a server that answers with a set.
 	Entries []*description `json:"entries,omitzero"`
 	Set     bool           `json:"set,omitempty"`
 

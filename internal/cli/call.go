@@ -135,7 +135,11 @@ func (c *client) reachOf(here *rootInfo, sources []string) (reach, error) {
 		if !slices.ContainsFunc(ask, func(source string) bool { return isBelow(source, s.Name) }) {
 			continue
 		}
-		// A server, and a path that does not answer, is no set.
+		// A server, and a path that does not answer, is no set. No bind goes
+		// below a server, one that answers with a set neither.
+		if e := here.entry(s.Name); e != nil && e.Server {
+			continue
+		}
 		if d, err := c.describe(s.Name); err == nil && d.Entries != nil {
 			out.sets = append(out.sets, s.Name)
 		}

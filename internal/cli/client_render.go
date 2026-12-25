@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"tangled.org/olix0r.net/sealab/internal/find"
+	"tangled.org/olix0r.net/sealab/internal/printable"
 )
 
 var spaces = regexp.MustCompile(`\s+`)
@@ -88,7 +89,7 @@ func renderService(w io.Writer, d *description, realm string, width int) error {
 		b.WriteString("\n")
 	}
 	fmt.Fprintf(&b, "\nFor one endpoint: sealab service describe %s%s/ENDPOINT\n", realmFlag(realm), d.Service)
-	_, err := io.WriteString(w, b.String())
+	_, err := io.WriteString(w, printable.Text(b.String()))
 	return err
 }
 
@@ -131,7 +132,7 @@ func renderEndpoint(w io.Writer, svc string, ep *endpoint, realm string, width i
 	if !ep.hasSchemas() {
 		fmt.Fprintf(&b, "\n%s\n", wrap("This endpoint has no schemas. It carries another format, which its description names. Call it with tooling that speaks that format, or send a body as it is and copy the answer as it arrives:", width))
 		fmt.Fprintf(&b, "  $ sealab service call %s%s/%s @FILE\n", realmFlag(realm), svc, ep.Name)
-		_, err := io.WriteString(w, b.String())
+		_, err := io.WriteString(w, printable.Text(b.String()))
 		return err
 	}
 	in := ep.InputSchema
@@ -153,7 +154,7 @@ func renderEndpoint(w io.Writer, svc string, ep *endpoint, realm string, width i
 		fmt.Fprintf(&b, "%s\n", indent(prettyRaw(json.RawMessage(ex.Output))))
 	}
 	fmt.Fprintf(&b, "\nFor the schemas whole: sealab service describe --json %s%s/%s\n", realmFlag(asked), svc, ep.Name)
-	_, err := io.WriteString(w, b.String())
+	_, err := io.WriteString(w, printable.Text(b.String()))
 	return err
 }
 

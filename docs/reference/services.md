@@ -109,6 +109,7 @@ bin/sealab realm new daftpunk --bind /bsky/read
 A task that serves (`docs/reference/tasks.md`, "A task that serves a name") loses the name when it ends, and a daemon keeps it.
 The root lends `/bsky/read` as it lends a service of the directory, and `service list`, `describe` and `call` on the host take it as any other name.
 The Linker keeps these names in `root-realm.json` in its state directory, and they stay after a restart.
+Lend a set, such as `/model`, only to a realm that may have all that ever comes into it: a bind that the root adds below the set later reaches that realm with no further bind, so a realm that may use two models gets `/model/KIND` for each.
 To bind a name at the root is to trust its server to take the calls of that name.
 It grants no facts: the Linker puts the facts that a server states, such as a count of tokens, on the span of a call only when the server's realm holds the attribute `sealab.telemetry/facts` (see `docs/reference/telemetry.md`, "The Linker's spans").
 Whoever can make a daemon or run a task that serves in that realm can serve the name in its place, and a task in a realm above it on the path can do so when it holds `/sys/realm` and `/sys/task`, so give no realm of the path a `/sys/realm` or a `/sys/task` that it does not need.

@@ -141,8 +141,6 @@ This note holds the points of the design that are not settled, each as a questio
 
 `docs/reference/bridge.md` describes a bridge.
 
-- **The name of a bridge in a list.** `GET` of the name gives the listing of a set, and the near Linker takes it for a description that breaks the contract, so `sealab service list` shows an error.
-  A served name could state that it is a tree, and the Linker could hand its listing on.
 - **The first part of a path.** The lending host binds each service under the name that the bridge has on the other host.
   Does the bridge cut that part instead?
 - **The interface of iroh.** `bridge/src/udp.rs` uses an interface that iroh calls unstable, so `bridge/Cargo.toml` names one exact version.

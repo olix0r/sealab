@@ -163,11 +163,13 @@ The calls count against the limits of the realm `us`, and against the Linker's b
 
 ## What `sealab service list` shows
 
-`sealab service list` shows an error for the name of a bridge: `does not answer: the service's description does not follow the contract`.
-`sealab service describe` of a path below the name fails with the same error.
-The Linker of `us` reads the description of a served name with `GET /apple`.
-The Linker of `apple` answers that with the listing of a set, because `/apple` is the set of the names that it lends, and a listing is no description.
-A call of a path below the name works, and `GET` of `/peers/apple/cider` on the socket of a task gives the description of `cider`.
+`sealab service list` shows the name of a bridge as `a set`, and `sealab service describe` of the name lists what the other host lends.
+`sealab service describe` of a path below the name gives that path's description, or its set.
+The Linker of `us` asks the bridge with `GET /apple`, and `apple` answers with the listing of a set, because `/apple` is the set of the names that it lends.
+The Linker of `us` states the `service` of each entry of that listing as the caller's own path ("A set from a server" in `docs/realm-contract.md`).
+
+A name that `apple` lends directly below `/apple`, and that is no endpoint name, such as one with a `-` or a `.`, is in no listing of `us`: a call of its path answers `not_found`.
+The listing states what the other host says that it holds, and nothing about trust.
 
 ## What the holder of the peer key can do
 

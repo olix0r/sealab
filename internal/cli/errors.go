@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"tangled.org/olix0r.net/sealab/internal/printable"
 )
 
 // An error of the command line is one line, "sealab: CODE: MESSAGE". After a
@@ -104,7 +106,8 @@ func report(err error, asJSON bool, usage string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stdout, "%s\n", b)
 		return e.exit
 	}
-	e.msg = oneLine(e.msg)
+	// The code and the message can be the text of a server.
+	e.code, e.msg = printable.Line(e.code), printable.Line(oneLine(e.msg))
 	fmt.Fprintf(stderr, "sealab: %s: %s\n", e.code, e.msg)
 	if e.exit == 2 && usage != "" {
 		fmt.Fprint(stderr, "\nUsage:\n"+usage)

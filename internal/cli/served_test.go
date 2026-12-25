@@ -18,8 +18,26 @@ import (
 // of a task in team/kid.
 func servedHost(t *testing.T) (h *testHost, kid string) {
 	t.Helper()
+	return servedHostWith(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			io.WriteString(w, `{"service":"inbox","protocol":"x.example/inbox/v1","description":"A server of the tests.","endpoints":[{"name":"Say","description":"Says it.","inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"examples":[]}]}`)
+			return
+		}
+		io.WriteString(w, `{"said":true}`)
+	})
+}
+
+// servedHostWith is servedHost with the server that answers as serve does.
+// The realm team/kid holds inbox and each name of more, which team holds too.
+func servedHostWith(t *testing.T, serve http.HandlerFunc, more ...string) (h *testHost, kid string) {
+	t.Helper()
 	h = newTestHost(t)
-	h.must(t, "realm", "new", "team", "--image", "runs")
+	team := []string{"realm", "new", "team", "--image", "runs"}
+	for _, name := range more {
+		team = append(team, "--bind", name)
+	}
+	h.must(t, team...)
 	out := h.must(t, "daemon", "new", "inbox", "--realm", "team", "--serve", "inbox", "runs", "--", "python3", "-m", "app.inbox")
 	daemon := regexp.MustCompile(`id      ([a-z0-9]{8})`).FindStringSubmatch(out)
 	if daemon == nil {
@@ -37,19 +55,16 @@ func servedHost(t *testing.T) (h *testHost, kid string) {
 	if err := os.Chmod(path, 0o666); err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.Method == http.MethodGet {
-			io.WriteString(w, `{"service":"inbox","protocol":"x.example/inbox/v1","description":"A server of the tests.","endpoints":[{"name":"Say","description":"Says it.","inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"examples":[]}]}`)
-			return
-		}
-		io.WriteString(w, `{"said":true}`)
-	})}
+	srv := &http.Server{Handler: serve}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	// The answer of a change reads the description, and a read that fails is not
 	// repeated at once, so the socket is bound first.
-	h.must(t, "realm", "new", "team/kid", "--bind", "inbox", "--image", "runs=runs")
+	args := []string{"realm", "new", "team/kid", "--bind", "inbox", "--image", "runs=runs"}
+	for _, name := range more {
+		args = append(args, "--bind", name)
+	}
+	h.must(t, args...)
 	return h, h.task(t, "team/kid")
 }
 

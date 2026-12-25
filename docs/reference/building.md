@@ -17,6 +17,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `internal/inference`: what the inference services share. A package below it holds what is of one provider.
 - `internal/gitservice`: the git service and git's helper.
 - `internal/hop`: the headers of one hop of HTTP/1.1.
+- `internal/printable`: takes from a text what would command a terminal.
 - `internal/proxy`, `internal/inbox` and `internal/front`: the proxy of a task, its inbox and the fronts (`docs/reference/agents.md`).
 - `internal/telemetry`: the telemetry service, which needs cgo. `otlp` and `readapi` below it hold the names for a package that holds no store.
 - `internal/top`: `sealab top` and the views (`docs/reference/views.md`).

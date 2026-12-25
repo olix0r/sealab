@@ -83,7 +83,7 @@ echo '{"realm":"daftpunk"}' | bin/sealab service call /sys/realm/Show -
 An argument that starts with `{` or `@`, or is a lone `-`, is a whole JSON body, and a body cannot be mixed with pairs.
 `SERVICE` is a path with `/` between its parts, which starts with `/`, such as `/sys/task` or `/anthropic`, or a name, which is the path of that one part.
 The last part of `/sys/task/List` is the endpoint.
-`describe` takes a path for the service whole when its parent is no service.
+`describe` takes a path for the service whole when `GET` of the path gives a description or a set, or when its parent is no service.
 `call` reads the service's description first, to learn the endpoint's input.
 When `sealab service call` checks `KEY=VALUE` pairs, it names an unknown member, a missing required member, or a member whose value has the wrong type, and prints the command's usage in text mode.
 `sealab service describe SERVICE/ENDPOINT` gives the endpoint's input.
@@ -149,6 +149,7 @@ An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Er
   `realm remove` with several NAMEs first checks each with `Show`, and removes nothing when a check fails.
   One removal takes a realm and each realm below it that the command names.
 - In text mode, the CLI writes `sealab: CODE: MESSAGE` to standard error.
+  It puts `?` in the place of each control character, format character and separator of lines in `CODE` and `MESSAGE`.
   In text mode, a misuse (status 2) prints the error line, an empty line, `Usage:`, and the usage from the command's help.
   A misuse of `sealab skill` prints only the error line.
   The CLI names the fault and the thing, and can add a clause that gives the correction.

@@ -312,10 +312,11 @@ An entry of `realms`, in `List` and in `Show`, has no `source`.
 A server that does not answer, or whose description fails the check, gives no `protocol`.
 `Show` can give no `protocol` for a server whose description it has not read yet, and reads again at most once each 30 seconds after a read that failed.
 `GET /` lists it with the description that the server gives, and the entry has `"server": true`, which says that a task serves it.
+A server can answer with a set in place of a description ("A set from a server").
 A server's description, its protocol included, is what its task states, as a host service's description is what its operator states.
 Neither grants anything: the right to call a path comes from the bind that the realm holds.
 The entry has the `protocol` that the description states, when it is a reference, as for any service.
-A server that gives no description in time, or one that names another service, gets an entry with an error, as any service does.
+A server that gives no description and no set in time, or one that fails the check, gets an entry with an error, as any service does.
 No answer, description, span or log line holds the Linker's own form of the path, which holds a realm's id.
 
 The root holds inward binds too, beside the services of the host's directory.
@@ -332,7 +333,7 @@ A realm that takes a word of the root is then held too, with its record.
 - For the host, `Show` gives a realm's path that leads to such a name both `to`, the root's path, and `source`, the root's local path as `/REALM/.../NAME`.
   For a task, the entry is that of a service of the host.
 - The host does not call a path that leads to a server in a realm below the root, unless the root binds that server's name.
-  It reads the sets of that realm and the descriptions of its servers alone, with `GET /@REALM:PATH` ("Requests").
+  With `GET /@REALM:PATH` it reads the sets of that realm, the descriptions of its servers, and, for a server that answers with a set, that set and what the server answers to `GET` below it, and nothing else ("Requests").
 
 No realm reaches a service of the Runner: no realm holds one, so no maker can bind one.
 
@@ -725,7 +726,7 @@ What the Linker itself writes names no id above the caller's realm, and no servi
 
 - The member `name` of `realm` in `GET /`, which gives a task the name of its realm from the host down: it learns the name of each realm above its own.
 - The path on the hop. The Linker writes the service's own name into the path that it sends to the service, and the path that the realm holds stays in what the task sent (see "What the Linker does").
-- The member `service` of each description that `GET /` and `GET /<path>` give. The Linker sets it to the path that the task holds.
+- The member `service` of each description, and of each entry of a set, that `GET /` and `GET /<path>` give. The Linker sets it to the path that the task holds.
 - The answers of `/sys/realm` and `/sys/task`, and the Linker's own errors.
   `/sys/realm/Explain` follows a path as far as the caller's own names go.
   It stops at a bind of the caller's maker with `above`, and gives the left side alone, which the caller holds.
@@ -1167,7 +1168,7 @@ Five service names are read as the five paths:
 | Request | Meaning | Answered by |
 | --- | --- | --- |
 | `GET /` | Everything that this realm holds, with how to call it | The Linker |
-| `GET /<path>` of a server | The description of one service | The service, through the Linker's check |
+| `GET /<path>` of a server | The description of one service, or the entries of its set | The service, through the Linker's check |
 | `GET /<path>` of a set | The paths directly below | The Linker |
 | `/<path>/<endpoint>`, and a rest | A call | The service |
 | Any other path | | The Linker, with `not_found` |
@@ -1185,7 +1186,8 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
   So do a longer bind that is below a server, and a bind whose path goes on below a server, and `Show` gives no `protocol` for such a path.
   The list has at most 256 entries, and the answer then has the member `cut`, `true`: `GET` of a set lists what is below it.
   An entry is the description of the service that the path reaches, as "Descriptions" defines it. The Linker gets it from the service, by the service's own service name.
-  The Linker checks the form of a description before it passes it on, by the rules of "Descriptions": the answer has status 200, the `service` member is the service's own name, and no member is present that "Descriptions" does not list, repeats, or spells in another case.
+  The Linker checks the form of a description before it passes it on, by the rules of "Descriptions": the answer has status 200, the `service` member of a service of the host is the service's own name, and no member is present that "Descriptions" does not list, repeats, or spells in another case.
+  A server's description can also hold the member `server`, and the Linker reads neither that member nor `service` from a server: it states both.
   Then it sets `service` to the path that reaches the server, with its `/`, so this member gives a realm its own path and not the service name of the host's service.
   The rest of the description passes as the service wrote it ("What a realm can learn about names").
   A service therefore cannot put another service's service name, or content of its own choosing, at the top of a realm's answer.
@@ -1209,6 +1211,7 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
 - `volumes`: the realm's volumes, sorted by name, each with `name`, `path` (`/vol/NAME`), `mode` (`rw` or `ro`); absent when it has none. On the host's socket, each `source` that the host offers ("A realm's volumes").
 
 `GET /<path>` of a server gets the same entry that `GET /` gives that path, from the same check.
+For a server that answers with a set, it gets the entries of the set, and the entry of `GET /` has `service`, `server` and `set`, `true`, alone ("A set from a server").
 
 `GET /<path>` of a set gets `{"entries":[...]}`, with one entry for each part directly below the path.
 Each entry has `service`, the path, and either `protocol`, for a server that states one, or `set`, `true`, for a set.
@@ -1217,8 +1220,10 @@ So has a bind that goes on below a server, which has an entry in the set as it h
 A client tells the two answers apart by their members: a description has `endpoints`, and a set has `entries`.
 On the host's socket alone, `GET /@REALM:PATH` reads the path PATH of the realm with the id REALM ("A realm's services").
 For a path that is a set, the answer is the set's `entries`.
-For a path that leads to a server, the answer is the server's entry, as `GET /` of that realm gives it.
+For a path that leads to a server, the answer is what `GET /<path>` gives in that realm.
 A path that leads to a service of the host, or below a server, gets `not_found`.
+A path below a server that answers `GET` of its name with a set is the exception: the host reads it, so that it can follow that set.
+The answer is then what the server answers there ("A set from a server").
 Each fetch of a description counts under the bounds of "A call into a served name", as a call of the host.
 Any other request with such a path gets `not_found`, so the host calls no endpoint that way.
 Of the names that a daemon or a task serves, the host calls only those that the root binds.
@@ -1248,6 +1253,30 @@ $ curl --unix-socket /run/sealab/sealab.sock -d '{}' http://sealab/sys/task/List
 $ curl --unix-socket /run/sealab/sealab.sock -d '{}' http://sealab/sealab.runner.Write/Stop
 {"code":"not_found","message":"not found"}
 ```
+
+### A set from a server
+
+A server can be the socket of another realm, such as that of another host.
+`GET` of such a server, or of a path below it, answers with a set, or with a description of a server there.
+The Linker takes both forms from a server, and tells them apart by the members `entries` and `endpoints`.
+An answer with both, or with neither, fails the check.
+A description from a server passes the check of "Requests", and `service` is the caller's path to it.
+
+A set from a server is a JSON object with the member `entries` alone, a list of at most 256 entries, in an answer of at most 256 KiB.
+An entry has `service`, and can have `protocol`, `set`, `error` and `server`, with no other member.
+`service` is a name, or a path with one part more than the path that the server was asked: the server's own name, and each part below it.
+The name, or the last part of the path, has the form of a part of a path, and two entries never have one name.
+The Linker hands on each entry with the caller's path to the set and the name, so no `service` of an entry is a path of the server's side.
+The `message` of an `error` is the server's own text, and it can name a path of the server's side.
+It does not read `server`, it takes a `protocol` only when it is a reference, and it puts `?` in the place of each control character, format character and separator of lines in the `error`.
+An entry directly below a server's name, with a name that is no endpoint name, is left out: a call of its path gets `not_found`.
+
+`GET /` gives such a server one entry, and asks the server nothing below it.
+A set that a server gives states nothing about trust: it is what that server says that it holds.
+`GET` of a path below a server asks the server under the bounds of a fetch of a description.
+The Linker makes that request itself, so the query and the headers of the caller's request do not reach the server.
+An answer with a status of 400 or more, and a body of at most 256 KiB, is the answer of the request, as for any path below a server.
+An answer with a larger body, or with another status that is not 200, gets `unavailable`.
 
 ## The caller and its scope
 
@@ -1296,7 +1325,8 @@ The Linker decides in this order, and the first rule that applies gives the answ
    Rule 5 reads the parts up to the first that has not the form of a part of a path.
    That part must be below the endpoint, or the request gets `not_found`.
    When the path reaches no server now, the Linker cannot know the endpoint, and the part must be at least the second after those that the bind of the caller's realm names.
-   `GET` of a path with no rest gets the entry that `GET /` gives the server.
+   `GET` of a path with no rest gets the server's answer, checked ("Requests").
+   So does `GET` of a path below a server, whose errors of at most 256 KiB pass as the server's own ("A set from a server").
    `GET` of a set gets its entries ("Requests").
 7. Otherwise the Linker forwards the request, with the rest, to the server that the path reaches.
    Whether an endpoint takes a path below its own is the server's to say ("What a service does").
@@ -1462,6 +1492,7 @@ These rules bind every service, whatever its format.
 - It refuses a request that has no `Sealab-Realm` header, more than one, or a value that is not a realm path. It never takes a missing header to mean the root.
 - It refuses a call whose stated realm does not exist, when it can know which realms exist.
 - It answers `GET /<service>` with its description, as "Descriptions" defines it.
+  A server can answer with a set in its place ("A set from a server").
 - It answers `POST /<service>/<endpoint>`.
 - It matches the service name and the endpoint of a path byte for byte and never normalizes the path. It may take a path below an endpoint, `/<service>/<endpoint>/<rest>`, as a call of that endpoint, which reads the rest. An endpoint of package `service` and of `sealab.py` says whether it takes a rest, and one that does not say so answers `not_found` below its path. It refuses every other path, and the wrong method on a path that it serves.
 - It never lets the host, the query, a header or the body choose another service or endpoint, and it never redirects.
@@ -1500,7 +1531,7 @@ sealab's own services, such as `/sys/realm` and `/sys/task`, share one format. A
 A description is a JSON object with three required members, and a fourth, `protocol`, that a service may state:
 
 - `service`: the service name.
-  A service gives its own service name.
+  A service of the host gives its own service name, and the Linker does not read that of a server.
   A realm reads the service name that it holds the service under, because the Linker sets the member after its check (see "Requests").
 - `description`: prose that says what the service is for.
 - `endpoints`: a list, which is `[]` when the service has none.

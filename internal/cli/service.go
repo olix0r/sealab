@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"tangled.org/olix0r.net/sealab/internal/find"
+	"tangled.org/olix0r.net/sealab/internal/printable"
 )
 
 // The verbs of service are the generic layer: they know no service, and
@@ -141,9 +142,9 @@ func serviceList(c *client, a *args) error {
 			rows = append(rows, []string{s.Service, text, "-"})
 			continue
 		case s.Error != nil:
-			rows = append(rows, []string{s.Service, "does not answer: " + oneLine(s.Error.Message), "-"})
+			rows = append(rows, []string{s.Service, "does not answer: " + printable.Line(oneLine(s.Error.Message)), "-"})
 			continue
-		case s.Entries != nil:
+		case s.Entries != nil || s.Set:
 			rows = append(rows, []string{s.Service, "a set", "-"})
 			continue
 		}
@@ -279,6 +280,15 @@ func serviceDescribe(c *client, a *args) error {
 	svc, name, hasEndpoint, err := splitTarget(a.pos[0])
 	if err != nil {
 		return err
+	}
+	// GET of the whole path comes first: an answer that lists endpoints or
+	// entries says that the path names a service whole, whatever its parent
+	// answers. With --realm, serviceOf reads the names of the realm, and the
+	// parent comes first.
+	if hasEndpoint && strings.HasPrefix(svc, "/") && a.realm == "" {
+		if whole, err := c.describe(a.pos[0]); err == nil && (whole.Endpoints != nil || whole.Entries != nil) {
+			svc, hasEndpoint = a.pos[0], false
+		}
 	}
 	d, err := c.serviceOf(svc, a.realm)
 	// A path whose parent is no server, or nothing, names a service whole. A
