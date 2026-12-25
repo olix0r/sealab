@@ -32,9 +32,11 @@ import (
 type fakeRunner struct {
 	mu sync.Mutex
 	// calls lists each call as "<endpoint> <scope> <id>", in turn.
-	calls  []string
-	starts []runner.StartInput
-	stops  []string
+	calls      []string
+	starts     []runner.StartInput
+	stops      []string
+	checks     [][]string
+	checkFault func(text string) error
 	// makes holds what Make was given, and makeErr, when set, is its
 	// answer.
 	makes   []runner.MakeInput
@@ -242,6 +244,23 @@ func (f *fakeRunner) pipe(t *testing.T, id string) *io.PipeWriter {
 
 // Make makes a realm with no run, which List gives as open, as the Runner
 // does.
+// CheckAllowances records the texts, and checkFault, when set, gives its
+// answer for each, with no lock held.
+func (f *fakeRunner) CheckAllowances(_ context.Context, texts []string) error {
+	f.mu.Lock()
+	f.checks = append(f.checks, slices.Clone(texts))
+	fault := f.checkFault
+	f.mu.Unlock()
+	for _, text := range texts {
+		if fault != nil {
+			if err := fault(text); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (f *fakeRunner) Make(_ context.Context, scope service.RealmPath, in runner.MakeInput) error {
 	f.mu.Lock()
 	onMake := f.onMake

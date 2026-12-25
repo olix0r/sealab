@@ -144,6 +144,9 @@ func newRunnerStandIn(t *testing.T) *runnerStandIn {
 		}},
 		service.Service{Name: runner.WriteService, Endpoints: []service.Endpoint{
 			{Name: "Start", Call: service.Typed(func(context.Context, runner.StartInput) (struct{}, error) { return start() })},
+			{Name: "CheckAllowances", Call: service.Typed(func(context.Context, checkBody) (struct{}, error) {
+				return none("/" + runner.WriteService + "/CheckAllowances")()
+			})},
 			{Name: "Stop", Call: service.Typed(func(context.Context, id) (stopOut, error) { return stop() })},
 			{Name: "Remove", Call: service.Typed(func(context.Context, id) (struct{}, error) { return remove() })},
 			{Name: "MakeVolume", Call: service.Typed(func(context.Context, struct {
@@ -224,6 +227,28 @@ func TestRunnerClientStartSendsTheInput(t *testing.T) {
 	if !reflect.DeepEqual(sent, in) {
 		t.Fatalf("Start received %+v, want %+v", sent, in)
 	}
+}
+
+// CheckAllowances sends the texts in the root's scope, and gives the Runner's
+// refusal as it is.
+func TestRunnerClientChecksAllowancesInTheRootsScope(t *testing.T) {
+	s := newRunnerStandIn(t)
+	c := NewRunnerClient(s.socket, nil)
+	if err := c.CheckAllowances(context.Background(), []string{"out a"}); err != nil {
+		t.Fatal(err)
+	}
+	path := "/" + runner.WriteService + "/CheckAllowances"
+	if got := s.received(path); len(got) != 1 || string(got[0]) != `{"allowances":["out a"]}` {
+		t.Fatalf("CheckAllowances received %q", got)
+	}
+	s.mu.Lock()
+	scopes := s.scopes[path]
+	s.mu.Unlock()
+	if len(scopes) != 1 || !slices.Equal(scopes[0], []string{service.RootPath().String()}) {
+		t.Errorf("CheckAllowances came in the scope %q", scopes)
+	}
+	s.answer(path, func() (any, error) { return nil, service.Errorf(service.InvalidArgument, "no allowance") })
+	wantServiceError(t, c.CheckAllowances(context.Background(), []string{"out a"}), service.InvalidArgument, "no allowance")
 }
 
 // The client's Stop is the Runner's Stop of the id, and its Remove the

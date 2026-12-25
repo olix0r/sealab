@@ -366,6 +366,8 @@ func (s *memRunner) end(id string, code int, out string) {
 	s.endLocked(t, code, "self")
 }
 
+func (s *memRunner) CheckAllowances(context.Context, []string) error { return nil }
+
 func (s *memRunner) Make(_ context.Context, scope service.RealmPath, in runner.MakeInput) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

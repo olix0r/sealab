@@ -330,7 +330,10 @@ Options:
                                     text, or a path that goes, waits as a change
                                     of a word does. A task of the
                                     realm whose start gives no network runs in
-                                    the island.
+                                    the island. rasta checks each new or changed
+                                    text, so a host with no rasta refuses it. A
+                                    text that starts with "in " ends in
+                                    " from host" for now.
   --volume SOURCE[/PATH]:NAME[:ro]  each task of the realm has the volume SOURCE
                                     at /vol/NAME, as for realm new
   --env KEY=VALUE                   an environment variable of each task of the

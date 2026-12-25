@@ -4,6 +4,7 @@ package linker
 // docs/realm-contract.md, "The system's paths", that it holds.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -215,7 +216,7 @@ func TestAPathOfTheRealmServiceToAnotherServiceActsOnNoRealm(t *testing.T) {
 func TestTheRefusalOfACallerWithNoRealmServiceNamesThePath(t *testing.T) {
 	f := newServeFixture(t)
 	newNamed(t, rootCaller(f.l), `{"name":"one","bind":["/sys/task"]}`)
-	err := f.l.bindOwn(f.l.realms[spawnIn(t, rootCaller(f.l), `{"realm":"one","image":"img"}`)], bindInput{})
+	err := f.l.bindOwn(context.Background(), f.l.realms[spawnIn(t, rootCaller(f.l), `{"realm":"one","image":"img"}`)], bindInput{})
 	if err == nil || !strings.Contains(err.Error(), "/sys/realm") || strings.Contains(err.Error(), "sealab.realm") {
 		t.Errorf("the refusal is %v, want one that names /sys/realm", err)
 	}

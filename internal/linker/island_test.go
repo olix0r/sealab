@@ -164,7 +164,7 @@ func TestTheRootRefusesAMalformedIsland(t *testing.T) {
 		many[fmt.Sprintf("/w%d", i)] = "out w"
 	}
 	long := "out " + strings.Repeat("a", maxAllowance-4)
-	giveIsland(t, root, map[string]string{"/long": long, "/in": "in x", "/eq": "out a=b"})
+	giveIsland(t, root, map[string]string{"/long": long, "/in": "in x from host", "/eq": "out a=b"})
 	for _, c := range []struct{ island, want string }{
 		{`{"a":"out a"}`, `"a" is no path of an island`},
 		{`{"/":"out a"}`, `"/" is no path of an island`},
@@ -185,7 +185,7 @@ func TestTheRootRefusesAMalformedIsland(t *testing.T) {
 			t.Errorf("%s: the message is %q, want %q", c.island, m, c.want)
 		}
 	}
-	wantIsland(t, root, "", "/eq=out a=b", "/in=in x", "/kept=out kept", "/long="+long)
+	wantIsland(t, root, "", "/eq=out a=b", "/in=in x from host", "/kept=out kept", "/long="+long)
 	// The bound is of the paths of the root, the call's and those it keeps.
 	a := mustCall(t, root, "POST", realmSvc+"/Bind", `{"exact":true,"images":{"img":"localhost/img"},"island":`+jsonOf(many)+`}`)
 	if a.status != http.StatusOK {
@@ -480,6 +480,9 @@ func TestTheDescriptionsSayTheIsland(t *testing.T) {
 		for name, p := range e.InputSchema.Properties {
 			text["task "+e.Name+" "+name] = p.Description
 		}
+	}
+	if !strings.Contains(text["Bind"], "when a call adds or changes an allowance on a host with no rasta") {
+		t.Errorf("Bind does not say what a host with no rasta refuses")
 	}
 	for where, want := range map[string]string{
 		"the service":            "A task of the realm whose start gives no network runs in the island",

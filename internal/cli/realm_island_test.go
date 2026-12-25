@@ -156,6 +156,8 @@ func TestTheHelpsSayWhatAnIslandIs(t *testing.T) {
 		{"realm new", realmNewHelp, "A task of the realm whose start gives no network runs in the island."},
 		{"realm bind", realmBindHelp, "--island NAME[=SOURCE]"},
 		{"realm bind", realmBindHelp, "For the root, SOURCE is the text of one allowance"},
+		{"realm bind", realmBindHelp, "rasta checks each new or changed text, so a host with no rasta refuses it."},
+		{"realm bind", realmBindHelp, `A text that starts with "in " ends in " from host" for now.`},
 		{"realm bind", realmBindHelp, "sealab realm bind --island /llm='out tls to api.anthropic.com:443'"},
 		{"realm bind", realmBindHelp, "A task of the realm whose start gives no network runs in the island."},
 		{"realm bind", realmBindHelp, "devices, attributes and allowances is taken at any time"},
@@ -185,5 +187,25 @@ func TestTaskShowPrintsTheIsland(t *testing.T) {
 	h.must(t, "realm", "new", "plain", "--image", "runs")
 	if out := h.must(t, "task", "show", h.task(t, "plain")); strings.Contains(out, "ISLAND") {
 		t.Errorf("task show of a task in no island prints\n%s", out)
+	}
+}
+
+// --check judges no source of an island: a text of an allowance in place of a
+// path is a difference, and nothing more. An apply names it and writes nothing.
+func TestCheckTellsATextOfAnAllowanceAsADifference(t *testing.T) {
+	h := islandHost(t)
+	w := front(t, h, h.task(t, "team"), "")
+	text := `{` + protocolOf + `,"realms":{"low":{"island":{"/a":"tls to x"}}}}`
+	w.writes()
+	code, out, errb := applyAt(w.socket, text, "--check", "-")
+	if code != differsStatus || errb != "" || strings.Contains(out, "allowance") {
+		t.Errorf("check: exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+	code, _, errb = w.apply(text)
+	if code != 1 || !strings.Contains(errb, `island["/a"]: the allowance tls to x`) {
+		t.Errorf("apply: exit %d, %q", code, errb)
+	}
+	if got := w.writes(); len(got) != 0 {
+		t.Errorf("apply wrote: %v", got)
 	}
 }

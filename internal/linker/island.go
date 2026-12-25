@@ -1,6 +1,8 @@
 package linker
 
 import (
+	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -14,7 +16,8 @@ import (
 // text of its allowance. In a record and in a call of a realm below the root it
 // maps each path that the maker gave to a path of the realm above. In the
 // record of the root and in a call of it, it maps each path to its text. The
-// Linker runs no program for a text and does not judge its language.
+// Linker does not judge the language of a text: a Bind of the root has the
+// Runner check each text that it adds or changes (checkNew).
 
 // maxIslandPaths bounds the paths of an island, and maxAllowance the bytes of
 // the text of one allowance.
@@ -67,10 +70,14 @@ func checkAllowances(in map[string]string) error {
 		if strings.HasPrefix(text, "/") {
 			why = "is a path: the root takes the text of an allowance, such as `out tls to api.example.com:443`"
 		}
-		if why == "" {
-			continue
+		if why != "" {
+			return service.Errorf(service.InvalidArgument, "the source of %s, %.256q, %s", path, text, why)
 		}
-		return service.Errorf(service.InvalidArgument, "the source of %s, %.256q, %s", path, text, why)
+		// Traffic from another machine to an island has no test. Drop this
+		// rule once rasta's tests from a second machine have run.
+		if strings.HasPrefix(text, "in ") && !strings.HasSuffix(text, " from host") {
+			return service.Errorf(service.InvalidArgument, `the source of %s, %.256q: an "in" allowance takes "from host" alone for now`, path, text)
+		}
 	}
 	for _, path := range paths {
 		for _, other := range paths {
@@ -80,6 +87,51 @@ func checkAllowances(in map[string]string) error {
 		}
 	}
 	return nil
+}
+
+// newAllowances returns the paths of island whose text old does not hold at
+// that path, sorted.
+func newAllowances(old, island map[string]string) []string {
+	var out []string
+	for _, path := range slices.Sorted(maps.Keys(island)) {
+		if text, ok := old[path]; !ok || text != island[path] {
+			out = append(out, path)
+		}
+	}
+	return out
+}
+
+// checkNew asks the Runner whether each text that the island of a Bind of the
+// root adds or changes is an allowance, and returns the paths that it asked
+// about. It asks one text in each call, so that a refusal names its path. A
+// Bind that adds and changes nothing asks nothing, so it passes on a host with
+// no rasta. The caller holds no lock of the Linker: the Runner starts a unit.
+func (l *Linker) checkNew(ctx context.Context, island map[string]string) ([]string, error) {
+	// The bounds of the Linker come first: they need no Runner, and they
+	// bound the calls.
+	if err := checkAllowances(island); err != nil {
+		return nil, err
+	}
+	paths := newAllowances(l.root.held.load().island, island)
+	asked := map[string]bool{}
+	for _, path := range paths {
+		text := island[path]
+		if asked[text] {
+			continue
+		}
+		asked[text] = true
+		callCtx, cancel := context.WithTimeout(ctx, l.callTimeout)
+		err := l.runner.CheckAllowances(callCtx, []string{text})
+		cancel()
+		var e *service.Error
+		if errors.As(err, &e) && e.Code == service.InvalidArgument {
+			return nil, service.Errorf(service.InvalidArgument, "the source of %s: %s", path, e.Message)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return paths, nil
 }
 
 // bindOf returns the left side of binds that takes path: the longest one at or

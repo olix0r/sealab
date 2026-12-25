@@ -80,7 +80,7 @@ func (l *Linker) setLimitsBack(ctx context.Context, x *child) {
 // slice then keeps the limits of the Bind whose record wins.
 func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in bindInput) (realmOutput, error) {
 	if in.Realm == "" {
-		if err := l.bindOwn(caller, in); err != nil {
+		if err := l.bindOwn(ctx, caller, in); err != nil {
 			return realmOutput{}, err
 		}
 		return l.showOwn(ctx, caller, callerRealm, true)
@@ -209,8 +209,9 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 // images, networks and devices too, each word with a source of the host, and an
 // island: see planRoot. It takes no other member. The check of each source and the write
 // of the record happen under one lock, so a removal of the realm below or of
-// its daemon comes before the check or after the write.
-func (l *Linker) bindOwn(caller *child, in bindInput) error {
+// its daemon comes before the check or after the write. The Runner checks the
+// new texts of the root's island before the lock (checkNew).
+func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error {
 	x, ok := base(caller)
 	if !ok {
 		return service.Errorf(service.NotFound, "no path of the caller leads to /%s of the root, and the caller has no realm to bind", RealmPath)
@@ -255,6 +256,12 @@ func (l *Linker) bindOwn(caller *child, in bindInput) error {
 			return service.Errorf(service.Unavailable, "%s", err.Error())
 		}
 	}
+	var checked []string
+	if x == nil {
+		if checked, err = l.checkNew(ctx, in.Island); err != nil {
+			return err
+		}
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	switch {
@@ -286,6 +293,13 @@ func (l *Linker) bindOwn(caller *child, in bindInput) error {
 	// words reaches.
 	var below map[*child]*held
 	if x == nil {
+		// Another Bind of the root can have changed its island since the
+		// check.
+		for _, path := range newAllowances(l.root.held.load().island, in.Island) {
+			if !slices.Contains(checked, path) {
+				return service.Errorf(service.Unavailable, "the root changed during the call: call again")
+			}
+		}
 		if below, err = l.planRoot(&rec, in); err != nil {
 			return err
 		}

@@ -72,6 +72,9 @@ type RunnerClient interface {
 	// for a realm goes out in that scope and names the realm.
 	MakeVolume(ctx context.Context, scope service.RealmPath, name string, directory *string) error
 	RemoveVolume(ctx context.Context, scope service.RealmPath, name string) error
+	// CheckAllowances answers nil when each text is an allowance for an
+	// island. The Runner takes it in the root's scope.
+	CheckAllowances(ctx context.Context, texts []string) error
 }
 
 // maxAnswer bounds the body of an answer from the Runner.
@@ -203,6 +206,14 @@ func (c *runnerClient) MakeVolume(ctx context.Context, scope service.RealmPath, 
 
 func (c *runnerClient) RemoveVolume(ctx context.Context, scope service.RealmPath, name string) error {
 	return c.call(ctx, scope, "/"+runner.WriteService+"/RemoveVolume", nameBody{name}, nil)
+}
+
+func (c *runnerClient) CheckAllowances(ctx context.Context, texts []string) error {
+	return c.call(ctx, service.RootPath(), "/"+runner.WriteService+"/CheckAllowances", checkBody{texts}, nil)
+}
+
+type checkBody struct {
+	Allowances []string `json:"allowances"`
 }
 
 type makeVolumeBody struct {

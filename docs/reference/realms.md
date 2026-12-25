@@ -439,6 +439,11 @@ Each entry has `kind` and `status`, and, where they apply, `name`, `realm`, `dae
 
 The exit status of `--check` is 0 when the text and the realm agree, 3 when anything differs, 2 for a misuse of the command line, and 1 on an error.
 
+`--check` judges no source of an island, because it calls no `Bind`.
+A text of an allowance where a path belongs, such as `tls to x`, is a difference and no refusal.
+An apply of that text names it as an allowance that the realm does not hold, and writes nothing.
+An apply acts in the realm of a task, so no `Bind` of it gives the root a text, and the Runner checks none.
+
 `sealab realm apply FILE` brings the live inside to the text of `FILE`, or of standard input for `-`.
 Before its first write, it checks that the realm holds each path of a right side, attribute, image, network, device, allowance and volume that the text gives to a stated realm, or that the text makes it, as a volume or an inward name at the top.
 It also checks that the realm holds `/sys/volume` to make a volume, and `/sys/task` to make a daemon or, with `--replace`, to replace one.
