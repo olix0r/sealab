@@ -295,7 +295,9 @@ func TestAFailedLoginChangesNothing(t *testing.T) {
 func TestARenewalOfAFreshLoginStartsNoAgy(t *testing.T) {
 	for _, left := range []time.Duration{240 * time.Second, 10 * time.Minute} {
 		e := newLoginEnv(t, loginAgy)
-		l := login("access-old", now.Add(left))
+		// The program reads the clock, and the package's now can be too old for
+		// a login that ends this near the margin.
+		l := login("access-old", time.Now().Add(left))
 		e.write(filepath.Join(e.secret, loginName), l)
 		r := e.run("--renew")
 		if r.status != 0 || r.stdout != "" || r.stderr != "" || e.ran() {
