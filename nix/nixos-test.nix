@@ -38,9 +38,14 @@
 # the program on the login, and a task of its realm can write the login's
 # directory.
 #
+# Last, the two machines join over a bridge, with the image of the bridge
+# and with no relay: the second machine lends a service, and a task of the
+# first machine calls it by a path.
+#
 # `nix build .#checks.x86_64-linux.nixos.driver` builds the program of the
 # test, and `result/bin/nixos-test-driver` runs it with KVM for a user that
-# may use it. A machine has no network, so no task runs with a model.
+# may use it. A machine reaches the other machine alone, so no task runs
+# with a model.
 {
   self,
   pkgs,
@@ -57,6 +62,7 @@ let
 
   description = {
     enable = true;
+    images.bridge-image = packages.bridge-image;
     realms.first = {
       images = [ "base" ];
       daemons.tick = {
@@ -142,6 +148,57 @@ let
     http.server.HTTPServer(("127.0.0.1", 18080), Handler).serve_forever()
   '';
 
+  # The two ends of a bridge between the machines, by commands of the form
+  # of `docs/reference/bridge.md`, "The image of a bridge". Each script
+  # makes its realms and prints the public key of its end, and with the key
+  # of the other end it starts its daemon.
+  #
+  # The machine `system` lends from a realm `lend`, so that the test holds a
+  # name there that the realm of the bridge lacks: `lend` holds `cider` and
+  # `perry`, and `lend/user`, the realm of the bridge, binds `cider` alone.
+  # `lend/taster` binds `perry`, which shows that the name is there. The
+  # service runs in `lend/orchard`, which holds no volume: the bridge alone
+  # mounts the volume of the key.
+  cider = pkgs.writeText "cider.py" ''
+    import sealab
+
+    def press(body):
+        return {"cider": "pressed %d apples" % body.get("apples", 0), "caller": sealab.caller()}
+
+    sealab.serve("cider", "presses apples", {"Press": sealab.Endpoint(press, "press apples")})
+  '';
+  lend = pkgs.writeShellScript "lend" ''
+    set -eu
+    if [ $# = 0 ]; then
+      sealab volume new bridge >/dev/null
+      sealab realm bind --network bridge=pasta:--map-guest-addr,none,-u,47842 >/dev/null
+      sealab realm new lend --image base --image bridge-image --network bridge --volume bridge:bridge >/dev/null
+      sealab realm new lend/orchard --image base >/dev/null
+      sealab daemon new cider --realm lend/orchard --serve cider base -- python3 -I -c "$(cat ${cider})" >/dev/null
+      sealab realm bind lend --bind /system/cider=./orchard/cider --bind /system/perry=./orchard/cider >/dev/null
+      sealab realm new lend/taster --bind /system/perry=/system/perry --image base >/dev/null
+      sealab realm new lend/user --bind /system/cider=/system/cider --image bridge-image --network bridge --volume bridge:bridge >/dev/null
+      sealab task run --realm lend/user bridge-image -- key --key /vol/bridge/system.key
+    else
+      sealab daemon new bridge --realm lend/user --network bridge bridge-image -- \
+        --key /vol/bridge/system.key --peer "$1" --connect /run/sealab/sealab.sock --port 47842 >/dev/null
+    fi
+  '';
+  borrow = pkgs.writeShellScript "borrow" ''
+    set -eu
+    if [ $# = 0 ]; then
+      sealab volume new bridge >/dev/null
+      sealab realm bind --network bridge=pasta:--map-guest-addr,none >/dev/null
+      sealab realm new peers --image bridge-image --network bridge --volume bridge:bridge >/dev/null
+      sealab task run --realm peers bridge-image -- key --key /vol/bridge/user.key
+    else
+      sealab daemon new system --realm peers --serve system --local --network bridge bridge-image -- \
+        --key /vol/bridge/user.key --peer "$1" --listen /run/sealab/serve/system.sock --peer-addr "$2:47842" >/dev/null
+      sealab realm bind --bind /peers=./peers >/dev/null
+      sealab realm new borrow --bind /peers=/peers --image base >/dev/null
+    fi
+  '';
+
   machine = {
     virtualisation.memorySize = 4096;
     virtualisation.diskSize = 8192;
@@ -151,6 +208,11 @@ let
     # A unit of Quadlet waits for this target, which nothing else of the
     # machine starts.
     systemd.targets.network-online.wantedBy = [ "multi-user.target" ];
+    # A task with a network waits until the host has a default route.
+    networking.defaultGateway = {
+      address = "192.168.1.254";
+      interface = "eth1";
+    };
   };
 in
 pkgs.testers.runNixOSTest {
@@ -210,11 +272,8 @@ pkgs.testers.runNixOSTest {
     services.openssh.enable = true;
     users.users.git.isNormalUser = true;
     environment.systemPackages = [ pkgs.git ];
-    # A task with a network waits until the host has a default route.
-    networking.defaultGateway = {
-      address = "192.168.1.254";
-      interface = "eth1";
-    };
+    # The port of the bridge that the other machine dials.
+    networking.firewall.allowedUDPPorts = [ 47842 ];
     specialisation.git.configuration = {
       imports = [
         (self.lib.fragments.git {
@@ -265,6 +324,7 @@ pkgs.testers.runNixOSTest {
 
   testScript = ''
     import datetime
+    import json
 
     def walk(machine, account, paused):
         uid = machine.succeed(f"id -u {account}").strip()
@@ -566,5 +626,30 @@ pkgs.testers.runNixOSTest {
         model = [call for call in calls.splitlines() if ":streamGenerateContent?alt=sse" in call]
         assert model and "sealabtask" in model[0], calls
         assert "Bearer ya29.made-up-for-the-test" in model[0], calls
+
+    with subtest("a task of one machine calls a service of the other machine over a bridge"):
+        lender = "su - sealab -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); "
+        borrower = "su - alice -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); "
+        address = system.succeed("ip -4 -o addr show dev eth1").split()[3].split("/")[0]
+        # Each end makes its key file in its volume, and gives its public key.
+        key_system = system.succeed(lender + "${lend}'").split()[-1]
+        key_user = user.succeed(borrower + "${borrow}'").split()[-1]
+        system.succeed(lender + f"${lend} {key_user}'")
+        user.succeed(borrower + f"${borrow} {key_system} {address}'")
+        # The link comes up some seconds after the two daemons start.
+        call = borrower + "sealab task run --realm borrow base -- sealab service call /peers/system/"
+        user.wait_until_succeeds(call + "cider/Press \"{\\\"apples\\\": 3}\"' | grep -q \"pressed 3 apples\"", timeout=180)
+        # The service saw one caller: the task of the daemon `bridge`, in the
+        # realm that its own machine made for the other machine.
+        answer = json.loads(user.succeed(call + "cider/Press \"{}\"'"))
+        realm = system.succeed(lender + "sealab realm show lend/user --json' | jq -r .id").strip()
+        daemons = json.loads(system.succeed(lender + "sealab task list --realm lend/user --json'")).get("daemons", [])
+        assert [daemon["name"] for daemon in daemons] == ["bridge"], daemons
+        assert answer["caller"] == f"/{realm}/{daemons[0]['id']}/{daemons[0]['task']}", answer
+        # The realm `lend` holds `perry` under the same prefix, and a task of
+        # `lend/taster` reaches it. The realm of the bridge does not bind it.
+        system.succeed(lender + "sealab task run --realm lend/taster base -- sealab service call /system/perry/Press \"{}\"' | grep -q pressed")
+        refused = user.fail(call + "perry/Press \"{}\" 2>&1'")
+        assert "not_found" in refused, refused
   '';
 }

@@ -85,7 +85,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `demo/place-key.sh`: places a key file for the inference service, and never shows the key.
 - `gomod/fill.sh`: fills a Go module proxy for a realm, on the host, with the network (see `docs/reference/agents.md`, "Go modules for a realm"), and `gomod/fill_test.go`, its tests.
 - `units/`: the Quadlet units of the Runner and the Linker, two examples of a volume (see `docs/reference/volumes.md`, "Volumes"), and the unit and the timer that renew the login of `agy` (see `docs/reference/inference.md`, "The Antigravity service"). `sealab host unit` prints the unit of each service of the host.
-- `flake.nix` and `flake.lock`: the packages for Nix, which are the binary `sealab` with the link `git-remote-sealab`, and ten images (see "A build with Nix").
+- `flake.nix` and `flake.lock`: the packages for Nix, which are the binary `sealab` with the link `git-remote-sealab`, the binary `sealab-bridge`, and eleven images (see "A build with Nix").
 - `nix/packages.nix`: the packages of the flake.
 - `nix/home-manager.nix`: the module of home-manager that installs sealab for one user, and places the skill of an agent of the host.
 - `nix/nixos.nix`: the module of NixOS that installs sealab for one account of the system.
@@ -176,6 +176,9 @@ The package holds the binary and the link `git-remote-sealab`.
 The packages `sealab-image`, `base-image`, `agent-image`, `svc-anthropic-image` and `svc-telemetry-image` are the images `localhost/sealab:dev`, `localhost/sealab-base:dev`, `localhost/sealab-agent:dev`, `localhost/sealab-svc-anthropic:dev` and `localhost/sealab-svc-telemetry:dev`.
 The packages `svc-openai-image` and `svc-antigravity-image` are `localhost/sealab-svc-openai:dev` and `localhost/sealab-svc-antigravity:dev`.
 The package `agy-login-image` is `localhost/sealab-agy-login:dev`, with `agy`, the program `sealab-agy-login` of `images/agent`, and what that program runs; it has no user and no entry point.
+The package `sealab-bridge` is the program of a bridge from `bridge/Cargo.lock`, and its build runs the tests of `bridge/`.
+It is a static binary that links musl, where the build of "The bridge" links the GNU C library.
+The package `bridge-image` is `localhost/sealab-bridge:dev`, as `images/bridge/Containerfile` builds it.
 The package `agent-image` holds one harness, Claude Code; the function behind it takes a list `harnesses`, of `claude`, `codex` and `agy`, and a description gives it the harnesses that it states (`docs/reference/install.md`, "A fragment").
 The Codex CLI is the release whose version `images/agent/Containerfile` names, and `nix/packages.nix` holds the two sums of its package, because that file holds none.
 `agy` is the release that the Containerfile names with its sums.
@@ -202,6 +205,7 @@ Both read the options of `nix/options.nix` and place the files of `nix/units.nix
 On the second machine, with a remote that the machine serves over SSH, a task of a realm clones through the git service with git and with jj, pushes a ref that the service allows with each, and is refused another with a message that names the patterns.
 On the second machine, with a stand-in for the provider on the machine's loopback, a switch to the fragments `openai` and `antigravity` gives the image of the agents the harnesses Codex and `agy` and not Claude Code; the front of `codex` in a task sends its task to the stand-in with the key of the service, and the front of `agy` with the token of the login; the image of the login holds what its program runs; and a task of the daemon of the renewal runs the program on a login within its margin, which says that the login did not renew, because no address of Google answers there.
 On each machine the telemetry service answers with a span of the Linker, one more realm does not start it again, another text of its unit file does, and after the reboot its oldest export is the one from before.
+Last, the two machines join over a bridge, with the image of the bridge and commands of the form of `docs/reference/bridge.md`, "The image of a bridge": a task of the first machine calls a service that the second machine lends, the service sees the task of the daemon of the bridge as its caller, and a name that the second machine holds and does not lend answers `not_found`.
 It is the check `nixos` of the flake, for `x86_64-linux` alone.
 
 ```

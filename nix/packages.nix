@@ -406,6 +406,26 @@ let
       withHarnesses = harnesses: agentImage (args // { inherit harnesses; });
     };
 
+  # The program of a bridge (`docs/reference/bridge.md`), from the lock
+  # file of `bridge/`. It is a static binary, so it runs in an image with
+  # no library. The static packages of nixpkgs link musl, where the build
+  # of `docs/reference/building.md`, "The bridge", links the GNU C library.
+  # The build runs the tests of the package: two ends over the loopback.
+  bridge = pkgs.pkgsStatic.rustPlatform.buildRustPackage {
+    pname = "sealab-bridge";
+    inherit version;
+    src = lib.fileset.toSource {
+      root = ../bridge;
+      fileset = lib.fileset.unions [
+        ../bridge/Cargo.toml
+        ../bridge/Cargo.lock
+        ../bridge/src
+      ];
+    };
+    cargoLock.lockFile = ../bridge/Cargo.lock;
+    meta.mainProgram = "sealab-bridge";
+  };
+
   # The tools of a shell of `mkShell`: the programs of the packages that it
   # names. `mkShell` puts the output `dev` in place of a package that has
   # one, and the programs are in `bin`, or in `out`. Another named output
@@ -450,6 +470,7 @@ in
 
   packages = {
     inherit sealab;
+    sealab-bridge = bridge;
     default = sealab;
 
     # The image of the Linker and the Runner, as `images/sealab/Containerfile` builds it.
@@ -463,6 +484,17 @@ in
     base-image = taskImage { name = "sealab-base"; };
 
     agent-image = agentImage { };
+
+    # The image of a bridge, as `images/bridge/Containerfile` builds it: the
+    # static binary and no other file, with the binary as its entry point,
+    # so the command of a daemon is the flags of the binary. It holds no
+    # key: the bridge makes its key file in a volume of its realm.
+    bridge-image = pkgs.dockerTools.streamLayeredImage {
+      name = "localhost/sealab-bridge";
+      tag = "dev";
+      extraCommands = "cp ${bridge}/bin/sealab-bridge sealab-bridge";
+      config.Entrypoint = [ "/sealab-bridge" ];
+    };
 
     # The image of the inference service for Anthropic.
     svc-anthropic-image = serviceImage "anthropic";

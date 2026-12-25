@@ -47,6 +47,13 @@ sealab realm bind --network bridge=pasta:--map-guest-addr,none
 ```
 
 Each word gives its task the internet too (`docs/reference/realms.md`, "A realm's networks").
+A firewall of `apple` must admit the UDP port 47842 from `us`.
+NixOS has a firewall by default, and this option opens the port:
+
+```
+networking.firewall.allowedUDPPorts = [ 47842 ];
+```
+
 Give a word with a port to one realm, which runs one task with it: two tasks with one port both start, and one of them gets the packets.
 
 ### The peer realms and the keys
@@ -107,6 +114,66 @@ sealab service call /peers/apple/cider/Press '{"apples": 3}'
 ```
 
 The call reaches the daemon `apple`, crosses the link, and arrives at the Linker of `apple` as a call of `/apple/cider/Press` by the task of the daemon `bridge`.
+
+## The image of a bridge
+
+The image `localhost/sealab-bridge:dev` holds one file, the static binary `/sealab-bridge`, which is its entry point.
+With that image under a word of the root, no task copies the binary into the volume, and the command of a task or of a daemon is the flags of the program.
+
+`images/bridge/Containerfile` builds the image from a directory that holds the binary, and the package `bridge-image` of the flake builds it too (`docs/reference/building.md`, "A build with Nix").
+The root gets a word for it:
+
+```
+sealab realm bind --image bridge-image=localhost/sealab-bridge:dev
+```
+
+An install with Nix states the word in its description, as it states any image (`docs/reference/install.md`, "Install with Nix"), and loads the image at the switch:
+
+```
+services.sealab.images.bridge-image = sealab.packages.${pkgs.stdenv.hostPlatform.system}.bridge-image;
+```
+
+No module starts a bridge, and none names a relay.
+
+The volume, the network words, the bind of `/peers` and the first call are those of "Join two hosts".
+The realms hold the image, and a task of the image makes the key file.
+On `apple`:
+
+```
+sealab realm new us --bind /apple/cider=/cider --image bridge-image --network bridge --volume bridge:bridge
+sealab task run --realm us bridge-image -- key --key /vol/bridge/apple.key
+```
+
+On `us`:
+
+```
+sealab realm new peers --image bridge-image --network bridge --volume bridge:bridge
+sealab task run --realm peers bridge-image -- key --key /vol/bridge/us.key
+```
+
+After each operator has the public key of the other, on `apple`:
+
+```
+sealab daemon new bridge --realm us --network bridge bridge-image -- \
+  --key /vol/bridge/apple.key --peer KEY-OF-US --connect /run/sealab/sealab.sock --port 47842
+```
+
+On `us`:
+
+```
+sealab daemon new apple --realm peers --serve apple --local --network bridge bridge-image -- \
+  --key /vol/bridge/us.key --peer KEY-OF-APPLE \
+  --listen /run/sealab/serve/apple.sock --peer-addr ADDRESS-OF-APPLE:47842
+```
+
+The image names no user, so the program is the root of its container, which is the user of the host that runs sealab, where a task of `base` is another user.
+Use a new volume with this image: a key file that a task of `base` made belongs to that other user.
+A new key file has a new public key, which the other operator needs.
+
+The package `sealab-bridge` of the flake links musl, where the build of `docs/reference/building.md`, "The bridge", links the GNU C library.
+No run used `--relay` or `--lookup` with the package of the flake.
+
+`nix/nixos-test.nix` joins its two machines by commands of this form: a task of one machine calls a service of the other.
 
 ## What the far side sees
 
