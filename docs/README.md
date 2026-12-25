@@ -9,7 +9,7 @@
 | What the host needs, install, an agent on your files, install with Nix, update and uninstall | [reference/install.md](reference/install.md) |
 | The first hour with Nix: from no sealab to an agent of yours that uses it | [reference/nix-first-hour.md](reference/nix-first-hour.md) |
 | What sealab keeps on a host, where, and with what bounds | [reference/host.md](reference/host.md) |
-| Realms: their names, images, networks, devices, attributes, environment, changes, limits and their inside as a text | [reference/realms.md](reference/realms.md) |
+| Realms: their names, images, networks, devices, islands, attributes, environment, changes, limits and their inside as a text | [reference/realms.md](reference/realms.md) |
 | Volumes | [reference/volumes.md](reference/volumes.md) |
 | Tasks: how they run, how they end, daemons, and a reboot | [reference/tasks.md](reference/tasks.md) |
 | The services of the host, and how to add one | [reference/services.md](reference/services.md) |

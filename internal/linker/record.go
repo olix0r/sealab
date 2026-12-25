@@ -124,13 +124,14 @@ type record struct {
 	// Devices are a realm's devices, as Networks, and DeviceWords are the words
 	// of them that a task's caller or a daemon's maker gave. A record of an
 	// earlier Linker has neither.
-	Devices map[string]string `json:"devices,omitempty"`
+	Devices     map[string]string `json:"devices,omitempty"`
+	DeviceWords []string          `json:"device_words,omitempty"`
 	// Island is a realm's island, as its maker gave it at New and at each
 	// Bind: each path with a path of the realm above, and for the root each
 	// path with its text. A restore resolves it again, as Images. A record of
-	// an earlier Linker has none, and an earlier Linker ignores it.
-	Island      map[string]string `json:"island,omitempty"`
-	DeviceWords []string          `json:"device_words,omitempty"`
+	// an earlier Linker has none. An earlier Linker ignores it, and drops it
+	// when it writes the record.
+	Island map[string]string `json:"island,omitempty"`
 	// Word is the word that a task's caller gave; a record of an earlier
 	// Linker can hold none. Image is the full name that it led to.
 	Word string `json:"word,omitempty"`

@@ -318,8 +318,8 @@ type Linker struct {
 	log   *slog.Logger
 	root  *Realm
 	// rootRec is the record of the root, which holds its inward names in Own,
-	// its words in Images, Networks and Devices, and nothing else. It is
-	// guarded by mu. All are in root.held too, each name with its token, where a
+	// its words in Images, Networks and Devices, its island in Island, and
+	// nothing else. It is guarded by mu. All are in root.held too, each name with its token, where a
 	// call reads them with no lock.
 	rootRec record
 	// rootHeld says that the record of the root did not restore: it stays, and
