@@ -41,6 +41,9 @@ RFC 0001 says "the piece" for the whole of this; here it is four processes and t
 - The gate's `CAP_NET_ADMIN` is in podman's user namespace. The gate holds no descriptor of another namespace and its seccomp filter refuses `setns`, so it acts on its own island alone.
 - `rasta` refuses a container with `--privileged`, or with the added capability `NET_ADMIN`, `NET_RAW` or `SYS_ADMIN`.
 - Each task has its own island and its own processes (R10). They run as one uid today, so each one's seccomp filter refuses the calls that signal or trace another process.
+- Each process starts with an empty environment and with no descriptor of the caller: its standard error is a pipe that `rasta` copies, line by line and with a bound.
+- `rasta` runs as a plain user of the host, never as the host's root: the walls above rest on podman's user namespace.
+- A task's limit of open descriptors is set below rasta's own. The kernel counts descriptors in flight for each uid, so a task that holds many in flight could otherwise stop the passing of sockets between the processes. Tasks of one user add up; only a uid for each task closes that.
 - Every process is Rust. The parsers of a ClientHello, of a DNS question, of a DNS answer and of a packet header hold no `unsafe` (R8).
 
 ## The start
@@ -136,7 +139,7 @@ A socket of another family passes beside it: two containers with no network exch
 
 The opener writes one line of JSON for each decision, on a descriptor that it got at its start (R13).
 The descriptor is never the container's own output, where a task could write a false fact.
-Refusals have a rate, and a fact counts those that it leaves out.
+Refusals and lookups have a rate, and a fact counts those that it leaves out. An opening has none: each costs a true connection.
 Without a descriptor for facts, rasta writes none.
 
 ```
@@ -154,7 +157,7 @@ A `refuse` adds why, and a refusal that the island's table made says so.
 - **A captured resolver** turns an allowance by name into an allowance for any public address on that port. The opener still refuses the host and every address that is not public. It can also carry data out in questions to the host's nameserver.
 - **A captured mover** holds connected sockets of this task's own openings, and can make or redirect none.
 - **The opener is the wall** that R9 asks for. It reads no stream; it carries the first datagram of a UDP flow from one socket to another without a look at it. Its inputs are a request of at most 64 bytes with a name of at most 253 more, and a list of addresses from the resolver.
-- **A captured opener** is bounded by its own confinement alone: seccomp limits it to TCP and UDP sockets of IPv4 and IPv6, Landlock limits its TCP connections to the ports of the allowances and to port 53, and no file opens. It holds the descriptor for facts and a netlink socket that lists the host's routes. It still reaches any address on those ports, and any UDP address. A set with every port takes the bound of Landlock away.
+- **A captured opener** is bounded by its own confinement alone: seccomp limits it to TCP and UDP sockets of IPv4 and IPv6, Landlock limits its TCP connections to the ports of the allowances, and no file opens. It holds the descriptor for facts, and a netlink socket that lists the host's routes, links and neighbours. It still reaches any address on those ports, and any UDP address. A set with every port takes the bound of Landlock away.
 - One step by root narrows that: a table of the host that matches the opener's own uid and rejects every address of the host, but the nameserver and what `host` allowances name. It needs a uid for the opener that no other process has. This RFC does not require it.
 
 ## What programs lose
