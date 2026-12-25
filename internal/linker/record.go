@@ -828,7 +828,7 @@ func (l *Linker) restoreRoot() error {
 		err = w.checkOffer()
 	}
 	if err != nil {
-		l.log.Error("held: the record of the root does not restore, so the root binds no name and holds no word; the record stays", slog.Any("error", err))
+		l.log.Error("held: the record of the root does not restore, so the root binds no name and holds no word and no allowance; the record stays", slog.Any("error", err))
 		l.rootHeld = true
 		return nil
 	}

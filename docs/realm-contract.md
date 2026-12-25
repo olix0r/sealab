@@ -354,7 +354,7 @@ The root holds inward binds too, beside the services of the host's directory.
 Its record is the file `root-realm.json` in the Linker's state directory, and holds these binds, the words of the root and its island ("The words of the root", "A realm's island").
 A start reads it before it serves a task, so a path of the root answers `unavailable`, and never `not_found`, until the restore reaches its server.
 A record of the root that does not parse, or that holds a path, a target, a word, a source or an allowance that a restore refuses, or an empty target, is held: the root binds no path and holds no word and no allowance, the record stays, and a `Bind` of the root answers `internal`.
-A realm that takes a word of the root is then held too, with its record.
+A realm that takes a word or an allowance of the root is then held too, with its record.
 
 - The root lends such a path as it lends a service of the host, and the record of the realm that takes it is the same.
 - The Linker decides at each call whether a path of the host is one that the root binds.

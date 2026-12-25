@@ -272,7 +272,7 @@ local path reads no bind. In a task it takes only --bind and --exact, and
 On the host, it also gives the root words, each with a SOURCE of the host, and
 allowances. A change of a word is refused while a task runs, or a daemon is not
 stopped, in a realm that holds it. --exact drops the rest. So --exact with only
---bind takes each word too, and is refused while a realm holds one.
+--bind takes each word and allowance, and is refused while a realm holds one.
 
 Examples:
   sealab realm bind team --cpus 12

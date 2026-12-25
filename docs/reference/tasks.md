@@ -352,10 +352,10 @@ A daemon persists with its realm, and a task does not.
   A start that then holds nothing removes in the Runner each realm that no record names, and the volumes that those realms own.
   A held realm whose slice is gone, as after a reboot, leaves each volume that it owns, `sealab-rvol-ID-NAME` with each `.` of NAME written as `-`, which the operator removes with `podman volume rm`.
 - **The record of the root,** `root-realm.json`, holds the names that the root binds (see `docs/reference/services.md`, "A name that the root binds"), its words of images, networks and devices, and its island (see `docs/reference/realms.md`, "The words of the root" and "A realm's island").
-  One that does not parse or does not pass the checks is held: the root binds no name and holds no word, and a `realm bind` of the root answers `internal`.
-  Each realm that takes a word of the root is held then, with what is below it, and every other realm restores.
+  One that does not parse or does not pass the checks is held: the root binds no name and holds no word and no allowance, and a `realm bind` of the root answers `internal`.
+  Each realm that takes a word or an allowance of the root is held then, with what is below it, and every other realm restores.
   To retire it, the operator stops the Linker, removes the file or writes it right, and starts the Linker.
-  A realm that takes a word restores only from a start at which the root holds the word.
+  A realm that takes a word or an allowance of the root restores only from a start at which the root holds it.
 - **An error of I/O at a start,** as of a record that cannot be read or of a realm directory that cannot be made again, fails the start and removes nothing, and systemd starts the Linker again.
 - **A sync of the state directory that fails** after the write of a record fails no call: the Linker logs "a record is written and the state directory did not sync; a crash of the host can bring back the record before it", with the realm's id, and goes on, and the removal of a record logs "a realm record cannot be removed".
   When the host then loses power before a later sync of the directory, the next start can find the record before it, and acts as that record says: this is a known limit.

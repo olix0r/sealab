@@ -394,6 +394,29 @@ func TestAnAddedAllowanceThatPassesTheBoundOfARealmIsRefused(t *testing.T) {
 	}
 }
 
+// A Bind of a realm between that adds an allowance can take a realm below over
+// its bound through a prefix, and is then refused.
+func TestAnAllowanceThatABindAddsPastTheBoundOfARealmBelowIsRefused(t *testing.T) {
+	island := map[string]string{"/more": "out more"}
+	for i := range 32 {
+		island[fmt.Sprintf("/many/w%02d", i)] = "out w"
+	}
+	_, root := newIslandLinker(t, newFakeRunner(), nil, island)
+	newIsland(t, root, "top", `{"/m":"/many"}`)
+	newIsland(t, root, "top/low", `{"/a":"/m","/b":"/m"}`)
+	held := func() []string {
+		return islandOf(t, mustCall(t, root, "POST", realmSvc+"/Show", `{"realm":"top/low"}`).body)
+	}
+	before := held()
+	m := refused(t, root, `{"realm":"top","island":{"/m/more":"/more"}}`)
+	if !strings.Contains(m, "the realm top/low below") || !strings.Contains(m, "at most 64 paths") {
+		t.Errorf("the refusal is %q", m)
+	}
+	if after := held(); len(after) != 64 || !slices.Equal(after, before) {
+		t.Errorf("the island of top/low is %q, and was %q", after, before)
+	}
+}
+
 // A record whose bind gives no path is held at a restore.
 func TestARecordWhoseIslandGivesNothingIsHeld(t *testing.T) {
 	fr := newFakeRunner()

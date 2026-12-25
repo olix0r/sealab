@@ -141,8 +141,8 @@ bin/sealab realm bind --exact --bind /bsky/write=./atrt/write --image base=local
 bin/sealab realm bind --exact --image base=localhost/sealab-base:dev
 ```
 
-The first command gives each name and each word of the root, with its source, and the last takes all of the names away.
-The second and the third command are each refused when a realm holds a word that they do not give.
+The first command gives each name and each word of the root, with its source, and each allowance, and the last takes all of the names away.
+The second and the third command are each refused when a realm holds a word that they do not give, or when a bind of a realm's island would give nothing.
 A name goes also while a realm holds it, and a call of it in that realm then answers `unavailable`.
 
 A service of the host's directory has the path `/NAME` alone at the root.

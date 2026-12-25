@@ -51,10 +51,10 @@ bin/sealab realm bind --bind /bsky/read=./svc/bsky/read/api
 
 Here a daemon in `svc/bsky/read` serves `api`.
 No realm between needs a bind, and `realm show` of such a realm does not give the bind.
-On the host it acts on the root (see `docs/reference/services.md`, "A name that the root binds"), and takes `--image`, `--network` and `--device` too (see "The words of the root").
+On the host it acts on the root (see `docs/reference/services.md`, "A name that the root binds"), and takes `--image`, `--network`, `--device` and `--island` too (see "The words of the root" and "A realm's island").
 With `--exact` and no realm named, each inward bind that such a command made and that this one does not give goes; in a realm, the command is refused when a realm below holds it, or holds a path above it that no other bind keeps.
 It is refused too when it moves a bind or takes one away, and a path that a realm at any depth below holds then leads to no server and no set, where it led to one before.
-On the host, each word of the root that the command does not give goes too.
+On the host, each word of the root and each path of its island that the command does not give goes too.
 Without `--exact`, nothing takes a bind away (see "A change of a realm").
 `realm show` gives each left side, its protocol or `-` when it states none, and as `SOURCE` the maker's own path that it leads to.
 It marks a service that does not answer.
