@@ -860,6 +860,7 @@ pub fn seccomp(program: &[crate::seccomp::Insn], all_threads: bool) -> io::Resul
 }
 
 /// The pid of the parent of this process.
+#[cfg(feature = "misbehave")]
 pub fn parent() -> u32 {
     // SAFETY: the call has no argument and cannot fail.
     unsafe { libc::getppid() as u32 }
