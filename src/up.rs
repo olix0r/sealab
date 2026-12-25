@@ -216,10 +216,11 @@ pub fn main(args: &[OsString]) -> i32 {
             return USAGE;
         }
     };
-    // Root of the container's user namespace owns the island. As root of the
-    // host, the gate's capability is the host's own.
-    if sys::euid() != 0 || processes::first_namespace() {
-        say!("rasta: \"rasta up\" runs as root of a user namespace that is not the host's: start it by \"podman unshare rasta up\", as a plain user");
+    // Root of the container's user namespace owns the island. Root that is
+    // root above too can be root of the host, and a process of rasta that is
+    // captured then has the host's uid 0.
+    if sys::euid() != 0 || processes::root_above() {
+        say!("rasta: \"rasta up\" runs as root of a user namespace whose root is a plain user above: start it by \"podman unshare rasta up\", as a plain user");
         return USAGE;
     }
     match supervise(&up) {

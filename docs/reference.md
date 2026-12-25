@@ -29,9 +29,10 @@ rasta up [--allow A]... [--facts FILE] --at PATH
 It starts no container and no container runtime.
 A supervisor starts it, gives `PATH` to a container as its network namespace, and ends the container when `rasta up` ends.
 
-- It runs as root of a user namespace that is not the host's first one: `podman unshare rasta up …` puts it there.
+- It runs as root of a user namespace whose root is a plain user of the namespace above: `podman unshare rasta up …` puts it there.
   In any other case it exits with 2 and one line that says so.
-  The identity map of the whole range in `/proc/self/uid_map` counts as the host's.
+  It reads `/proc/self/uid_map`, and refuses when user 0 is user 0 above.
+  That holds for the host's first namespace, and for one that the host's root makes with `unshare -Ur`.
 - `--allow` gives a set of allowances, and several add up.
   With none, the island opens nothing.
   `--facts FILE` names the file of the facts: see "The facts".

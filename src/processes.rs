@@ -64,18 +64,27 @@ impl Plan {
 pub const CONFINE: &str = "confine";
 pub const NO_CONFINE: &str = "no-confine";
 
-/// True when this text of a `uid_map` is the identity map of the whole
-/// range: the process is in the first user namespace of the host.
-fn whole_range(map: &str) -> bool {
-    let mut lines = map.lines();
-    let fields: Vec<&str> = lines.next().unwrap_or("").split_whitespace().collect();
-    fields == ["0", "0", "4294967295"] && lines.next().is_none()
+/// True unless this text of a `uid_map` maps user 0 to another user of the
+/// namespace above. A map that says nothing of user 0 counts as true.
+fn maps_root_to_root(map: &str) -> bool {
+    let above = map.lines().find_map(|line| {
+        let mut fields = line
+            .split_whitespace()
+            .map(|field| field.parse::<u32>().ok());
+        match [fields.next()??, fields.next()??, fields.next()??] {
+            [0, above, count] if count > 0 => Some(above),
+            _ => None,
+        }
+    });
+    matches!(above, None | Some(0))
 }
 
-/// True when this process is in the first user namespace of the host. A map
-/// that does not read counts as that.
-pub fn first_namespace() -> bool {
-    std::fs::read_to_string("/proc/self/uid_map").map_or(true, |map| whole_range(&map))
+/// True when user 0 of this process's user namespace is user 0 of the one
+/// above. So it is in the first namespace of the host, and in one that the
+/// host's root made for itself: there, root owns each file of the host's root.
+/// A map that does not read counts as that.
+pub fn root_above() -> bool {
+    std::fs::read_to_string("/proc/self/uid_map").map_or(true, |map| maps_root_to_root(&map))
 }
 
 /// The four processes of rasta, in the order of their start.
@@ -551,20 +560,33 @@ pub mod tests {
     }
 
     #[test]
-    fn the_root_of_the_host_is_the_identity_map_of_the_whole_range() {
-        assert!(whole_range("         0          0 4294967295\n"));
-        assert!(whole_range("0 0 4294967295"));
-        // Root of a user namespace: of podman's, of a container, of a part.
+    fn root_is_root_above_when_user_0_maps_to_user_0() {
+        for map in [
+            // The first namespace of the host.
+            "         0          0 4294967295\n",
+            "0 0 4294967295",
+            // `unshare -Ur` by the host's root, and other maps that keep it.
+            "         0          0          1\n",
+            "         0          0      65536\n",
+            "         1     100000      65536\n         0          0          1\n",
+            // A map that says nothing of user 0.
+            "         1          1 4294967294\n",
+            "         0          0          0\n",
+            "",
+            "not a map",
+            "0 x 1",
+        ] {
+            assert!(maps_root_to_root(map), "{map:?}");
+        }
+        // Root of podman's namespace, of `unshare -Ur` by a plain user, and
+        // of a container with a range of its own.
         for map in [
             "         0       1000          1\n         1     100000      65536\n",
             "         0       1007          1\n",
-            "         0          0      65536\n",
-            "         0          0 4294967295\n         0          0          1\n",
-            "         1          1 4294967294\n",
-            "",
-            "not a map",
+            "         0     100000      65536\n",
+            "         1     100000      65536\n         0       1000          1\n",
         ] {
-            assert!(!whole_range(map), "{map:?}");
+            assert!(!maps_root_to_root(map), "{map:?}");
         }
     }
 

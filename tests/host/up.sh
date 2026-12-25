@@ -205,6 +205,17 @@ WHY="it exits $STATUS and says: $(said plain)"
 check "start: a plain user gets exit 2 and one line that names podman unshare" \
     sh -c "[ $STATUS -eq 2 ] && [ \"\$(wc -l <'$WORK/plain.err')\" -eq 1 ] && grep -q 'podman unshare' '$WORK/plain.err' && [ ! -e '$DIR/plain' ]"
 
+# In podman's namespace, `unshare -Ur` makes one whose user 0 is user 0 above.
+if command -v unshare >/dev/null 2>&1; then
+    podman unshare unshare -Ur "$RASTA" up --at "$DIR/nested" >"$WORK/nested.out" 2>"$WORK/nested.err"
+    STATUS=$?
+    WHY="it exits $STATUS and says: $(said nested)"
+    check "start: root whose user 0 is user 0 above gets exit 2 and one line that names podman unshare" \
+        sh -c "[ $STATUS -eq 2 ] && [ \"\$(wc -l <'$WORK/nested.err')\" -eq 1 ] && grep -q 'podman unshare' '$WORK/nested.err' && [ ! -e '$DIR/nested' ]"
+else
+    echo "# note: the host has no program \"unshare\": the check of root above does not run"
+fi
+
 echo content >"$DIR/content"
 up content
 waits

@@ -387,10 +387,12 @@ fn up_runs_as_root_of_a_user_namespace_alone() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
-/// True when this test is root of a user namespace that is not the host's.
+/// True when this test is root of a user namespace whose root is a plain
+/// user above, as `rasta up` asks.
 fn root_below() -> bool {
     let map = std::fs::read_to_string("/proc/self/uid_map").unwrap();
-    own_status("Uid") == "0" && map.split_whitespace().nth(2) != Some("4294967295")
+    let first: Vec<&str> = map.split_whitespace().take(2).collect();
+    own_status("Uid") == "0" && first[0] == "0" && first[1] != "0"
 }
 
 #[test]
