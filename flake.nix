@@ -26,6 +26,7 @@
             fileset = lib.fileset.unions [
               ./Cargo.toml
               ./Cargo.lock
+              ./docs/reference.md
               ./examples/podman/seccomp.json
               ./src
               ./tests
