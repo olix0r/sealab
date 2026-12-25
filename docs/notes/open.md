@@ -2,7 +2,6 @@
 
 This note holds the points of the design that are not settled, each as a question or a proposal.
 `docs/reference` says what sealab does.
-`observability.md`, `spans-of-long-work.md` and `task-transport.md` hold the open points of their own subjects.
 
 ## The views of a terminal
 
@@ -17,7 +16,6 @@ This note holds the points of the design that are not settled, each as a questio
   Rex has an escape sequence by which a program says how to start it again.
   Does a view send it?
 - **More links from the view of a realm,** such as to the realms below it.
-  Use can show which ones.
 - **Many views at once.** Ten views are ten streams of `Follow`.
   No test measures them.
 - **A Rex server that does not answer.** A call of `rex` has 5 seconds.
@@ -33,18 +31,53 @@ This note holds the points of the design that are not settled, each as a questio
 
 - **A Codex task's last line.** Its log is a transcript.
   What does the row show?
-- **An outcome that is no first line.** A review shows PASS in its row only when its answer starts with it.
-  That is a rule of a brief, and sealab does not check it.
-- **A line that the journal dropped.** The journal has one rate limit for all tasks of the host's user.
-  A row then shows an older line, and nothing says so.
-- **What the line shows to whom.** It holds an agent's command, and every caller above the task reads it, as it reads the log.
 - **A watch that learns of a change at once.** `--follow` lists again at an interval.
-  The Runner keeps a log of each task's start and end, which `Wait` reads, and a watch that reads it needs a new endpoint.
-  It waits until the interval proves too slow.
+  The Runner keeps a log of each task's start and end, which `Wait` reads, and a watch that reads it needs a new endpoint, of `/sys/task` or of a service of its own.
+  Is the interval too slow?
+
+## The call of a task
+
+- **A caller that detaches in the middle of a call,** as `disown` does.
+- **A caller that chooses its channels.** The call takes all of them.
+  A member of the object that starts the task can name them.
+- **A second channel in** needs frames in the body.
+- **A cut follow of the log,** asked again, gives the end of the log again.
+  Does a follow resume at a cursor of the journal?
+
+## Telemetry
+
+- **What one sender makes the service keep.** The exports have one bound for the host, the rows have one, and the Linker's queue of spans is one for all callers.
+  So a loud realm pushes out what other paths sent.
+  Does each path get a bound of its own?
+- **What an answer says of other realms.** A cursor of `Usage` and of `Follow` counts the exports of the whole host, and `rows_after` is the time of an export of any path.
+  Does a reader below the root get a cursor and a time of its own paths?
+- **A wider read for a task.** A task reads its own telemetry alone, and not what its team sent.
+  The Linker knows which realms a task made, and the telemetry service does not.
+- **Usage as metrics of OTLP.** The usage of a slice is in `List` and `Show` alone.
+  The id of a task on each metric makes a series for each task, with no bound in a store.
+- **The spans of a view.** A view in a realm adds a span at each poll of `Usage`.
+  Does a service say in its answer that its call makes no span?
+- **A parent that is a claim.** A task can put a span below any span of its own trace, and the span does not say so.
+  Does a member of the span say it?
+- **Spans that link to a trace.** Does `Trace` give them?
+- **A task that ended just before a removal.** Its span says `removed` when the Linker had not seen the end.
+  A question to the Runner states the true end, and costs a call for each task.
+- **A model call that is cut or refused** is in no row of `Usage`, because it states no facts.
+- **A client that closes at the end of the stream,** as Codex does.
+  The count comes after the last event.
+  Does the client's close lose it?
+- **An export that a client sends twice.** The service keeps both, and `Usage` counts a span that comes twice as one call.
+- **The wait for the next receiver.** A call of a task waits for it, up to 5 seconds.
+  A queue in memory ends the wait, and is one more thing that can lose.
+- **A standard collector as the next receiver.** Nobody ran one.
+- **The bodies of model calls.** The inference service could keep them, the same for every harness.
+  One place would then hold every prompt of every realm.
+- **A memory limit of the service's unit.** The unit has none.
+- **Names that are not settled:** `open`, `sealab.parent_span_id`, `rows_after` and `--max-rows-bytes`.
 
 ## Volumes
 
-- **How sealab tells a declared volume from one that it made.** Each carries the same label (`makeScopeVolume` in `internal/runner/volume.go`), so `sealab volume remove` takes either.
+- **A declared volume and one that sealab made** carry the same label, so `sealab volume remove` takes either.
   Does the root go on lending a declared volume?
 - **A volume that tasks of two users write.** The images of sealab name one user, uid 1000.
   An image of another maker can name another, such as root, and a file that one task wrote can then refuse the other.
@@ -60,28 +93,20 @@ This note holds the points of the design that are not settled, each as a questio
   Other versions are not tried.
 - **More than seven parts.** The script of a start is `sh`, which numbers a descriptor with one digit.
   A program in its place has no such limit, and is a file on the host.
-- **A realm above that must not trust a holder of the whole.** That holder can point a part at another directory of the volume.
-  Proposed: the rule that stands, to give the whole for writing only to a realm that may reach every part.
 - **A part of a volume that the realm owns.** No task of the owner holds the volume, so none makes the directory.
   Proposed: the owner lends the whole once to a realm below that makes the directories.
-  The other ways are a Runner that makes a missing directory, which needs the user of the files before a task runs, and volumes that a realm above lends whole to the owner.
 
 ## The records and the volumes of a team
 
 - **A rule of age for the records.** The records of a track are one directory, and nothing ends them.
   A cache ends only with its volume, and a Go cache can reach many gigabytes (17 GB on one host).
-- **Old records.** The directories from before the layout of `docs/team/README.md` stay at the top of the records' volume, which no realm holds.
-  The operator moves or removes them.
+- **The wall in a volume of records.** Each task of a realm reads every other task's session record there.
 - **The source of a track as a directory of one volume.** It would end the volume for each track, and a team would still share it whole.
-- **One act that ends each kind of data.** The operator removes each realm and each volume by hand.
 
 ## A bound on CPU
 
 - **A weight, so that the mainline of work goes first.** Proposed: a weight on the realm's slice, beside the quota.
-  A weight shares the cores when others want them, and does nothing without contention: on one host, two slices of 16 busy loops with the weights 100 and 20 took 12.1 and 3.9 cores.
-- **The time of the tests under a bound.** Two runs say little about tests that wait for a time (`docs/reference/building.md`, "Build and test").
-- **A default for a realm directly below the root.** Memory has one, 2 GiB.
-  CPU has none, because a default would slow work that runs today.
+  A weight shares the cores when others want them, and does nothing without contention.
 - **What `nproc` says.** It gives every core under a quota.
   Does sealab set a variable such as `OMP_NUM_THREADS` for a task of a bounded realm?
 - **A service of the host.** Its unit is in no realm.
@@ -91,10 +116,6 @@ This note holds the points of the design that are not settled, each as a questio
 
 - **One limit taken away.** `realm bind` without `--exact` sets a limit and cannot clear one.
   Does a caller need to clear one alone?
-- **A task that is kept running.** A change that is refused while a task runs needs a stop first, and the refusal names the task or the daemon.
-  Does `bind` also say which unit of the host to stop, when a unit keeps the task running?
-- **A limit below what is in use.** No task runs at a change of a limit.
-  A rule that takes a limit while tasks run would meet this case.
 
 ## A team's start
 
@@ -119,8 +140,29 @@ This note holds the points of the design that are not settled, each as a questio
   Does the bridge cut that part instead?
 - **The interface of iroh.** `bridge/src/udp.rs` uses an interface that iroh calls unstable, so `bridge/Cargo.toml` names one exact version.
   Does iroh get a setting that stops its own IP transport from telling addresses and from probing?
-- **The memory that a sender with no key grows.** The limit of the realm is the one bound.
 - **Two first starts at once on one key file** can give two keys, and the file holds the last one.
-- **A network with rules for destinations.** The word of a bridge gives its task the internet too.
 - **What a bridge shows in `sealab top`:** the state of the link, and whether its path is direct.
 - **Two hosts on two networks.** Nobody has joined them.
+
+## Nix
+
+- **Software as store paths.** The Runner could give podman a path of the store as the root of a task, and copy nothing.
+  Does the task get the whole store, or one mount for each path that it needs?
+  Is such an image a lent thing, or data?
+- **A build as a lent service.** A realm that holds a name `nix` could give a derivation and get a store path.
+  The protocol of the Nix daemon is wide, and the address of a fetch can carry data out.
+  How narrow is the service, and is a fetch the network?
+- **A text for the root.** What a description drops stays on the host, and `nix/switch.sh` repeats the work of `sealab realm apply`.
+  With a text for the root, the unit `sealab-apply` is one call, and a step back is exact.
+- **Which build runs.** The name of an image ends in `:dev` and holds no hash of its package.
+- **The two units.** The Linker and the Runner are containers.
+  Do they run from the store as plain units with systemd's own walls?
+- **The wait for the network.** A unit of Quadlet waits for the network of the system (`docs/reference/install.md`, "What a switch does, and what it leaves").
+  The Linker and the Runner need no network.
+- **A binary cache.** With none, each user builds each image from source.
+- **The hash of the Go modules** changes with `go.mod`.
+  Only a host with Nix and the network finds the new value, and a team in a realm has neither.
+- **The test of NixOS.** It needs KVM, and nothing runs it on a schedule.
+  Does it hold the stable release of NixOS, the unstable channel, or both?
+- **aarch64.** The flake gives its packages for it, and no check runs there.
+- **nixpkgs.** A package there is a wider channel, and needs a review and a maintainer.

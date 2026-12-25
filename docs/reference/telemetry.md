@@ -8,7 +8,7 @@ The root holds the two at the paths `/telemetry/write` and `/telemetry/read`, an
 No other service of the host has a name that starts with `sealab`.
 A realm that holds the attribute `sealab.telemetry/facts` states facts of the calls that its daemons and tasks serve ("The Linker's spans").
 A realm's maker binds each name apart, so a realm that sends does not read unless it also holds the read service's name.
-`docs/notes/observability.md` gives the design that it is a part of.
+`docs/notes/observability.md` gives the reasons for its form.
 `views.md` says what a person at a terminal sees of what the service holds, in `sealab top` and `sealab view`.
 
 The operator installs it by hand: "The image and the unit" gives the commands.
@@ -227,7 +227,7 @@ Every realm that calls a service of the host now writes to the store, with no bi
 Their rows count against `--max-rows-bytes` for all paths together, as the rows of every sender do ("The store").
 Each export of the Linker's is also a row of the exports, which count against `--max-bytes` for all paths together: a realm that calls often makes the service remove the older exports of the other realms sooner.
 The queue of 256 is one for all callers too, so a task that calls faster than the telemetry service takes makes the spans of other realms drop.
-No bound holds what one path fills, and the host does not wait for one (`docs/notes/observability.md`, "Open").
+No bound limits what one path fills of the exports, of the rows or of the queue (`docs/notes/open.md`, "Telemetry").
 The Linker's span of a call holds the facts that the service states, and the line of the call does not.
 
 The Linker sends one more span for each task when the task ends: the span of the task's life.
@@ -258,7 +258,7 @@ The Linker sends one more span for each task when the task ends: the span of the
 - A span arrives when it ends, so while the task runs the store holds the record of its start in place of the span of its life: `Trace` gives it as an open span with no duration, and the spans below it have their parent.
   It is one span of the queue of every span of the Linker's: when the queue is full or the service does not take the export, it is lost, and the spans below it keep its id as their parent.
   The same holds at a receiver that never gets the Linker's exports, such as a receiver that a task sends its own spans to: the task's spans are below the span of its life, which that receiver never holds, and not below the maker's span of `TRACEPARENT`; the trace id still joins them to the maker's trace.
-- The Linker states the start of the task as one log record of OTLP, which it sends to the endpoint `Logs` when the task has started, and it does not send the span twice (`docs/notes/spans-of-long-work.md`).
+- The Linker states the start of the task as one log record of OTLP, which it sends to the endpoint `Logs` when the task has started, and it does not send the span twice (`docs/notes/observability.md`, "A span is work that has ended").
   The record is at the task's path, with the resource and the scope of the Linker's spans, the event name `sealab.task.started`, the time of the span's start, the trace and the id of the span of the task's life, and the attributes `sealab.task.label` for a task with a label, `sealab.realm.name` for a task in a realm, `sealab.trace_by`, and `sealab.parent_span_id` with the parent of the span of the life, which a log record has no member for.
   So a reader that holds the record and no span knows that the span started and has no stated end: the task can run, or the span was lost; whether the task runs is the answer of `List`.
   `Follow` gives the record, and the store makes a row of it, an open span, which `Trace` gives (see "The store").
@@ -295,7 +295,7 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
   The database is larger than the bound by its own overhead and by the second layer.
 - **The model calls.** A model call is one row: its path, its time, the model, the tokens by kind and the trace id.
   The row has no cost and no request id.
-  The service makes it of the Linker's span of a call, from the facts that the service of the call stated and the Linker wrote on its span (`docs/notes/observability.md`, "The facts of a call", "The vocabularies").
+  The service makes it of the Linker's span of a call, from the facts that the service of the call stated and the Linker wrote on its span (`docs/realm-contract.md`, "What a service does"; `docs/reference/inference.md`, "The count of tokens").
   A span of the speaker `system` that states `gen_ai.response.model` or one of the four keys `gen_ai.usage.input_tokens`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens` and `gen_ai.usage.output_tokens` is one call, when its row of `span` is new: a span that comes twice makes one call.
   The time of the call is the start of the span.
   A count is stated when its value is a whole number from 0 to 2^40, and else it is not stated, and its column holds NULL.
@@ -438,7 +438,7 @@ So a task that holds the name reads what it sent itself, and the root is the one
     A reader with no cursor has no such line for the exports that went before its first read.
     The line counts the exports of every signal of the path, whatever `signals` asks, so a reader of one signal can read a `gone` line when only exports of another signal went.
     The loss of another path's exports makes no such line.
-    The cursors themselves count the exports of the whole host (`docs/notes/observability.md`, "Open").
+    The cursors themselves count the exports of the whole host (`docs/notes/open.md`, "Telemetry").
   - An empty object says that the call lives. It comes each minute when nothing else does.
   - A line with `error` ends the answer.
 
@@ -456,7 +456,7 @@ A read that fails at the store has one line, `usage`, `trace` or `follow`, with 
 - It answers no question but the three of the read service: it has no query language.
 - It keeps both exports that a client sent twice, and counts a span that comes twice as one call.
 - It bounds no realm: it has no bound on calls at once, on the calls of one realm, or on what one realm fills of the exports.
-- It has no bound of the rows for each path: one bound holds the rows of all paths, so a loud sender pushes out the rows of every other path, and `Usage` then forgets their calls (`docs/notes/observability.md`, "Open").
+- It has no bound of the rows for each path: one bound holds the rows of all paths, so a loud sender pushes out the rows of every other path, and `Usage` then forgets their calls (`docs/notes/open.md`, "Telemetry").
   It keeps no sum of the calls whose rows went.
   A row has a bound: a fact's value has at most 128 bytes, and a span's name 256.
 - It does not shrink the database's file when exports go: it uses the room again.

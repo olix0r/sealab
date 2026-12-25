@@ -73,7 +73,8 @@ type callSpan struct {
 	// record of OTLP with the ids of the span of the task's life, and no
 	// span. The span is sent once, at the end: OTLP has no span that is
 	// still open, and two exports of one span id are two spans to one
-	// receiver and the first to another (docs/notes/spans-of-long-work.md).
+	// receiver and the first to another (docs/notes/observability.md, "A span is
+	// work that has ended").
 	start bool
 }
 

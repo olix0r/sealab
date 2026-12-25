@@ -562,6 +562,7 @@ Below, "a switch" is one run of that unit.
 It makes each realm before the realms below it, with the volumes that it owns.
 It then makes the services that a realm takes from below, the binds of the services that a maker lends, and the daemons.
 It tries a call again when the Linker says that a name is not there yet, so the description needs no order.
+On a machine with no network, each start of the Linker and the Runner waits about 85 seconds, because a unit of Quadlet waits for the network of the system.
 
 - A daemon that the switch makes waits until its realm has each stated service, because its first task reads the names of the realm at its start. So a stated realm can bind a service that the same description makes, and a new daemon of that realm has it.
 - Two realms can each serve a name that the other takes. Then one daemon starts with a name missing, and it has the name from its next task on.

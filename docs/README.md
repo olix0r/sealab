@@ -49,23 +49,12 @@ These words have a meaning of their own in the documents.
 
 ## The notes
 
-Three notes give reasons behind what is built, and hold points that are open:
+Two notes give reasons that a person who changes the code needs:
 
-- [notes/observability.md](notes/observability.md): the design of the telemetry, to read before a change of what sealab records or who reads it.
-- [notes/spans-of-long-work.md](notes/spans-of-long-work.md): how work that runs long shows in a trace, to read before a change of the spans.
-- [notes/task-transport.md](notes/task-transport.md): how one call carries a task to its caller, to read before a change of that call.
+- [notes/observability.md](notes/observability.md): why the telemetry has its form, to read before a change of what sealab records or who reads it.
+- [notes/task-transport.md](notes/task-transport.md): why one call carries a task in frames over HTTP/2, to read before a change of that call.
 
-One note proposes what is built in part:
-
-- [notes/nix.md](notes/nix.md): sealab for a person who uses Nix, to read before a change of `flake.nix` or `nix/`.
-  It cites `image-build.md` and `service-paths.md`, two proposals that this tree does not hold.
-  [notes/nix-nixos.md](notes/nix-nixos.md) proposes its second stage, sealab on NixOS, and says which parts of that stage are built.
-
-One note proposes what is not built:
-
-- [notes/harness-names.md](notes/harness-names.md): one form for a task in the image of the agents, where a task names the program that it runs and a harness is a name of the binary.
-
-[notes/open.md](notes/open.md) holds the open points of the other subjects.
+[notes/open.md](notes/open.md) holds the points that are not settled.
 
 ## The rules of work
 
@@ -87,5 +76,6 @@ Each epoch document holds its plan, its findings and its decisions.
 
 The epochs are the working record, and each one was true on its day.
 They cite records, such as `docs/queue.md` and the notes of single tries, that this tree does not hold.
+An epoch can also cite a section of a note that the note no longer has.
 `README.md`, the files of `docs/reference` and the contract are the reference.
 An epoch can cite a section of `README.md` that now stands in a file of `docs/reference`, under the same title.

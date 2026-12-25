@@ -10,7 +10,7 @@ import (
 
 // CountForm names the form in which a provider states the count of tokens in
 // its answer. The zero value is no form: the service states no count.
-// docs/notes/observability.md, "The count of a model call", gives the forms.
+// docs/reference/inference.md, "The count of tokens", gives the forms.
 type CountForm int
 
 const (

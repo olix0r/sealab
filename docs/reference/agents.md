@@ -120,7 +120,7 @@ The module has no function for each endpoint, no retry, no timeout and no bound 
 It does not quote NAME or ENDPOINT, and `json.dumps` raises its own error for a body that it cannot write, and sends `NaN` and `Infinity` as they are, though they are not JSON.
 
 A call sends the trace context of the enclosing span as `traceparent`, and else the `TRACEPARENT` of the environment, which the module drops when it is no trace context of version 00 in lower case (see `docs/reference/realms.md`, "A realm's environment").
-`with sealab.span(NAME) as s:` is a span of the program's own work, as `docs/notes/spans-of-long-work.md`, "The recommendation", says a program that loops states one.
+`with sealab.span(NAME) as s:` is a span of the program's own work: a program that loops states one for each unit of its work (`docs/notes/observability.md`, "The trace of a call").
 - The outermost span is a child of the span of `TRACEPARENT`, but for the span of a call that `serve` answers ("Serving a name"): it has that trace id, that span as its parent, and no link.
   So a program's work is in its task's trace.
   With no valid `TRACEPARENT` the outermost span is the root of a trace of its own.
