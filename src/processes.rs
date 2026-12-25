@@ -116,6 +116,8 @@ pub enum Event {
     Gone(usize),
     /// A signal asks `rasta` to end.
     Signal,
+    /// The caller has the word that the island stands, or an error says why not.
+    Told(Result<(), String>),
 }
 
 /// The processes that run. A process is here from its start until its one
@@ -263,7 +265,7 @@ impl Running {
                 Ok(Event::Gone(other)) => {
                     self.reap(other);
                 }
-                Ok(Event::Ready(_) | Event::Signal) => {}
+                Ok(Event::Ready(_) | Event::Signal | Event::Told(_)) => {}
                 Err(_) => return,
             }
         }
@@ -569,6 +571,8 @@ pub fn start(plan: &Plan, running: &mut Running, claims: &Claims) -> Result<(), 
                 )));
             }
             Ok(Event::Signal) => return Err(Stop::Signal),
+            // Nobody gets the word before the start is whole.
+            Ok(Event::Told(_)) => {}
             Err(_) => {
                 return Err(Stop::Fault("a process does not report in time".to_string()));
             }

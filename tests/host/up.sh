@@ -152,6 +152,15 @@ waits() {
     STATUS=$?
 }
 
+# full_pipe FILE: makes a FIFO that takes no byte more. This script holds it
+# open as descriptor 8, and reads nothing.
+full_pipe() {
+    mkfifo "$1"
+    exec 8<>"$1"
+    dd if=/dev/zero of="$1" bs=4096 oflag=nonblock 2>/dev/null
+    dd if=/dev/zero of="$1" bs=1 oflag=nonblock 2>/dev/null
+}
+
 said() {
     tail -n 3 "$WORK/$1.err" 2>/dev/null | tr '\n' ' '
 }
@@ -310,10 +319,7 @@ done
 
 # The same with a standard error that takes no byte more and has no reader:
 # the pipe of a caller that never reads.
-mkfifo "$WORK/full.err"
-exec 8<>"$WORK/full.err"
-dd if=/dev/zero of="$WORK/full.err" bs=4096 oflag=nonblock 2>/dev/null
-dd if=/dev/zero of="$WORK/full.err" bs=1 oflag=nonblock 2>/dev/null
+full_pipe "$WORK/full.err"
 starts full --allow "$CLAIMS"
 started=$?
 kill -KILL "$(pgrep -P "${PID:-0}" -f " mover confine ")" 2>/dev/null
@@ -325,6 +331,51 @@ waits
 nothing "a full standard error" full
 exec 8<&-
 rm -f "$WORK/full.err"
+
+# A standard output that takes no byte more and has no reader. PATH says that
+# the start came to the line "ready": it is bound just before.
+bound() {
+    [ "$(podman unshare stat -f -c %T "$DIR/$1" 2>/dev/null)" = nsfs ] || ended "$STARTED"
+}
+full_pipe "$WORK/mute.out"
+up mute --allow "$CLAIMS"
+until_true 200 bound mute
+sleep 0.5
+PID=$(cat "$WORK/mute.pid")
+FOUR=$(pgrep -P "${PID:-0}" | tr '\n' ' ')
+WHY="it is gone, and says: $(said mute); its processes were: $FOUR"
+check "a full standard output: rasta up holds the island with four processes" \
+    sh -c "kill -0 '$PID' 2>/dev/null && [ $(echo "$FOUR" | wc -w) -eq 4 ]"
+kill -TERM "$PID" 2>/dev/null
+until_true 50 ended "$PID"
+WHY="the process $PID runs 5 seconds after SIGTERM"
+check "a full standard output: SIGTERM ends rasta up" ended "$PID"
+waits
+WHY="it exits $STATUS and says: $(said mute)"
+check "a full standard output: rasta up exits 0" [ "$STATUS" -eq 0 ]
+nothing "a full standard output" mute
+exec 8<&-
+rm -f "$WORK/mute.out"
+
+# The same pipe with a reader that comes late.
+full_pipe "$WORK/late.out"
+up late --allow "$CLAIMS"
+until_true 200 bound late
+sleep 0.5
+PID=$(cat "$WORK/late.pid")
+FOUR=$(pgrep -P "${PID:-0}" | tr '\n' ' ')
+# This script holds the pipe open, so the reader finds no end of it.
+timeout 3 cat "$WORK/late.out" >"$WORK/late.got"
+WHY="the reader got \"$(tr -d '\000' <"$WORK/late.got")\", and rasta up says: $(said late)"
+check "a full standard output: a reader that comes late gets the line \"ready\", and rasta up lives" \
+    sh -c "[ \"\$(tr -d '\\000' <'$WORK/late.got')\" = ready ] && kill -0 '$PID' 2>/dev/null"
+kill -TERM "$PID" 2>/dev/null
+waits
+WHY="it exits $STATUS and says: $(said late)"
+check "a full standard output with a late reader: rasta up exits 0" [ "$STATUS" -eq 0 ]
+nothing "a full standard output with a late reader" late
+exec 8<&-
+rm -f "$WORK/late.out"
 
 # --- 4. A start that fails: a claimed port that another island holds.
 if starts first --allow "$CLAIMS"; then

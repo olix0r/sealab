@@ -12,12 +12,13 @@ use crate::sys;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Write};
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::net::{SocketAddr, UnixDatagram};
 use std::path::{Path, PathBuf};
+use std::thread;
 use std::time::Duration;
 
 const FORM: &str = "rasta up [--allow A]... [--facts FILE] --at PATH";
@@ -27,6 +28,9 @@ const LOCK: &str = ".lock";
 
 /// How long the reader of `NOTIFY_SOCKET` has to make room for one message.
 const NOTIFY_WAIT: Duration = Duration::from_secs(5);
+
+/// How long one wait for room in standard output lasts before the next look.
+const LOOK_EACH: Duration = Duration::from_secs(1);
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Up {
@@ -212,19 +216,53 @@ fn notify(socket: &OsStr) -> io::Result<()> {
 
 /// Tells the caller that the island stands. The line on standard output
 /// comes last, so it says that the message arrived too.
-fn ready() -> Result<(), String> {
-    if let Some(socket) = std::env::var_os("NOTIFY_SOCKET") {
+fn ready(socket: Option<OsString>, out: io::Result<OwnedFd>) -> Result<(), String> {
+    if let Some(socket) = socket {
         notify(&socket)
             .map_err(|e| format!("NOTIFY_SOCKET \"{}\": {e}", socket.to_string_lossy()))?;
     }
-    let mut out = io::stdout();
-    out.write_all(b"ready\n")
-        .and_then(|()| out.flush())
+    out.and_then(|out| write_line(File::from(out), b"ready\n"))
         .map_err(|e| format!("standard output: {e}"))
 }
 
+/// Writes the whole of `line`, however long the reader takes. The open file
+/// is the caller's too, and stays in the mode that the caller gave it: with
+/// `O_NONBLOCK`, a full pipe is an error of the write, and this waits for room.
+fn write_line(mut out: File, mut line: &[u8]) -> io::Result<()> {
+    while !line.is_empty() {
+        match out.write(line) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(len) => line = &line[len..],
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                sys::wait_to_write(out.as_fd(), None, LOOK_EACH)?;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+/// Runs `ready` on a thread of its own, and sends its outcome as an event. A
+/// caller that reads nothing blocks that thread alone. The thread that calls
+/// this one goes on to `hold`, where a signal ends the island. A write that
+/// still blocks then ends with this process.
+fn announce(
+    running: &Running,
+    socket: Option<OsString>,
+    out: io::Result<OwnedFd>,
+) -> Result<(), String> {
+    let events = running.events.clone();
+    thread::Builder::new()
+        .spawn(move || {
+            let _ = events.send(Event::Told(ready(socket, out)));
+        })
+        .map(drop)
+        .map_err(|e| format!("no thread says that the island stands: {e}"))
+}
+
 /// Waits for the end. A signal is a good end. The end of a process of rasta
-/// is an error, and the caller says it when the other processes are gone: a
+/// is an error, and so is a word that does not reach the caller, and the caller says it when the other processes are gone: a
 /// write to standard error can block.
 fn hold(running: &mut Running) -> Result<(), String> {
     loop {
@@ -237,7 +275,8 @@ fn hold(running: &mut Running) -> Result<(), String> {
                 let who = running.first_failure(who, status);
                 return Err(format!("{} ends; the island ends with it", WHO[who]));
             }
-            Ok(Event::Ready(_)) => {}
+            Ok(Event::Told(Err(error))) => return Err(error),
+            Ok(Event::Told(Ok(())) | Event::Ready(_)) => {}
             Err(_) => return Err("no thread watches the processes".to_string()),
         }
     }
@@ -271,7 +310,11 @@ fn supervise(up: &Up) -> Result<(), String> {
     let started = processes::start(&up.plan, &mut running, &claims).and_then(|()| {
         bind(running.pid(GATE), &up.at, &mut made)
             .map_err(|e| format!("{}: {e}", up.at.display()))?;
-        ready()?;
+        announce(
+            &running,
+            std::env::var_os("NOTIFY_SOCKET"),
+            io::stdout().as_fd().try_clone_to_owned(),
+        )?;
         Ok(())
     });
     // The opener holds the claimed sockets now.
@@ -321,7 +364,6 @@ mod tests {
     use crate::processes::{ALL, MOVER};
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::symlink;
-    use std::thread;
 
     fn args(text: &[&str]) -> Vec<OsString> {
         text.iter().map(OsString::from).collect()
@@ -553,6 +595,102 @@ mod tests {
         ] {
             assert!(notify(bad).is_err(), "{bad:?}");
         }
+    }
+
+    /// A pipe that takes no byte more, and what it holds.
+    fn full_pipe() -> (io::PipeReader, OwnedFd, usize) {
+        let (reader, writer) = io::pipe().unwrap();
+        // The mode belongs to the open pipe, so each copy has it.
+        socket_mode(&writer, true);
+        let mut held = 0;
+        for size in [4096, 1] {
+            while let Ok(len) = (&writer).write(&[b'.'; 4096][..size]) {
+                held += len;
+            }
+        }
+        socket_mode(&writer, false);
+        (reader, writer.into(), held)
+    }
+
+    fn socket_mode(file: &impl AsFd, nonblocking: bool) {
+        socket2::SockRef::from(file)
+            .set_nonblocking(nonblocking)
+            .unwrap();
+    }
+
+    /// What `rasta up` does after its start, on a thread: it says that it is
+    /// ready, and holds the island. The channel gives the end of both.
+    fn says_and_holds(
+        socket: Option<OsString>,
+        out: OwnedFd,
+    ) -> (
+        std::sync::mpsc::Sender<Event>,
+        std::sync::mpsc::Receiver<Result<(), String>>,
+    ) {
+        let (done, ended) = std::sync::mpsc::channel();
+        let mut running = Running::new();
+        let events = running.events.clone();
+        thread::spawn(move || {
+            let said = announce(&running, socket, Ok(out));
+            let _ = done.send(said.and_then(|()| hold(&mut running)));
+        });
+        (events, ended)
+    }
+
+    #[test]
+    fn a_signal_ends_the_island_while_nobody_reads_standard_output() {
+        let (_reader, out, _) = full_pipe();
+        let (events, ended) = says_and_holds(None, out);
+        thread::sleep(Duration::from_millis(100));
+        events.send(Event::Signal).unwrap();
+        assert_eq!(ended.recv_timeout(Duration::from_secs(2)), Ok(Ok(())));
+    }
+
+    #[test]
+    fn a_signal_ends_the_island_while_nobody_reads_the_message() {
+        let dir = dir("notify-full");
+        let path = dir.join("notify");
+        let _reader = UnixDatagram::bind(&path).unwrap();
+        let sender = UnixDatagram::unbound().unwrap();
+        sender.set_nonblocking(true).unwrap();
+        while sender.send_to(b"x", &path).is_ok() {}
+        let (_reader, out, _) = full_pipe();
+        let (events, ended) = says_and_holds(Some(path.clone().into()), out);
+        thread::sleep(Duration::from_millis(100));
+        events.send(Event::Signal).unwrap();
+        assert_eq!(ended.recv_timeout(Duration::from_secs(2)), Ok(Ok(())));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_reader_that_comes_late_gets_the_whole_line() {
+        use std::io::Read;
+        for nonblocking in [false, true] {
+            let (mut reader, out, held) = full_pipe();
+            // The caller may have set its end of the pipe to wait for nothing.
+            socket_mode(&out, nonblocking);
+            let (events, ended) = says_and_holds(None, out);
+            let wait = ended.recv_timeout(Duration::from_millis(300));
+            assert!(wait.is_err(), "the start ends: {wait:?}");
+            let mut got = vec![0u8; held + 6];
+            reader.read_exact(&mut got).unwrap();
+            assert_eq!(&got[held..], b"ready\n");
+            events.send(Event::Signal).unwrap();
+            assert_eq!(ended.recv_timeout(Duration::from_secs(2)), Ok(Ok(())));
+        }
+    }
+
+    #[test]
+    fn a_line_and_a_message_that_do_not_pass_end_the_start() {
+        let (reader, out) = io::pipe().unwrap();
+        drop(reader);
+        let (_events, ended) = says_and_holds(None, out.into());
+        let error = ended.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(error.unwrap_err().starts_with("standard output: "));
+        let (_reader, out) = io::pipe().unwrap();
+        let (_events, ended) = says_and_holds(Some("notify".into()), out.into());
+        let error = ended.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(error.unwrap_err().starts_with("NOTIFY_SOCKET \"notify\": "));
     }
 
     #[test]
