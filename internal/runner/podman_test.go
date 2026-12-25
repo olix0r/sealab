@@ -41,6 +41,9 @@ type podmanEnv struct {
 	podman string
 	realms string
 	output string
+	// r serves h, and stopWatch ends its Watch and waits for the end.
+	r         *Runner
+	stopWatch func()
 }
 
 func testPodman(t *testing.T) *podmanEnv {
@@ -69,11 +72,12 @@ func testPodman(t *testing.T) *podmanEnv {
 		defer close(done)
 		r.Watch(ctx)
 	}()
-	t.Cleanup(func() {
+	stopWatch := func() {
 		cancel()
 		<-done
-	})
-	return &podmanEnv{h: service.Handler(r.Services()...), m: m, names: n, podman: podman, realms: r.Realms, output: r.Output}
+	}
+	t.Cleanup(stopWatch)
+	return &podmanEnv{h: service.Handler(r.Services()...), m: m, names: n, podman: podman, realms: r.Realms, output: r.Output, r: r, stopWatch: stopWatch}
 }
 
 // cursor returns a cursor of the root from now, once the Runner watches.

@@ -1,0 +1,550 @@
+package runner
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"tangled.org/olix0r.net/sealab/service"
+	"tangled.org/olix0r.net/sealab/service/servicetest"
+)
+
+// These tests start tasks in islands, with real units, podman and rasta. The
+// variable rastaProgram names rasta on the host, and without it each test
+// skips.
+const rastaProgram = "SEALAB_TEST_RASTA"
+
+// An allowance that reaches nothing that a test asks for, and the start of the
+// line that says that the island ended its task.
+const (
+	quietAllowance = "out tcp to example.com:80"
+	islandEnded    = "sealab: the island of this task ended ("
+)
+
+// testIsland is testPodman with a Runner that has rasta.
+func testIsland(t *testing.T) *podmanEnv {
+	t.Helper()
+	rasta := os.Getenv(rastaProgram)
+	if rasta == "" {
+		t.Skipf("%s is not set", rastaProgram)
+	}
+	if !filepath.IsAbs(rasta) {
+		t.Fatalf("%s=%q is not an absolute path", rastaProgram, rasta)
+	}
+	e := testPodman(t)
+	e.r.Rasta = rasta
+	return e
+}
+
+// takes fails the test unless rasta takes each text, so that a text of a test
+// that is not of rasta's language reads as that, and not as a fault of a task.
+func (e *podmanEnv) takes(t *testing.T, texts ...string) {
+	t.Helper()
+	for _, text := range texts {
+		if out, err := exec.Command(e.podman, "unshare", e.r.Rasta, "check", "--allow", text).CombinedOutput(); err != nil {
+			t.Fatalf("rasta takes no allowance %q: %v: %s", text, err, out)
+		}
+	}
+}
+
+// assertIslandGone fails the test when anything of the task and of its island
+// remains: what assertNothingLeft looks for, the island's unit, the two
+// loggers, and the files of the island and of the output.
+func (e *podmanEnv) assertIslandGone(t *testing.T, id string, c container) {
+	t.Helper()
+	e.assertNothingLeft(t, id, c)
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		listed, err := e.m.listed(testContext(t), e.names.island(id), e.names.logger(id), e.names.islandLogger(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(listed) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Errorf("units of the island are still loaded: %+v", listed)
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	for _, f := range []string{e.r.islandPath(id), e.r.islandPath(id) + islandLock, filepath.Join(e.output, id)} {
+		if _, err := os.Lstat(f); !os.IsNotExist(err) {
+			t.Errorf("the file %s of a removed task: %v", f, err)
+		}
+	}
+}
+
+// remove removes a task that has ended.
+func (e *podmanEnv) remove(t *testing.T, id string) {
+	t.Helper()
+	call(t, e.h, "/"+WriteService+"/Remove", `{"id":"`+id+`"}`, &struct{}{})
+}
+
+// logAfterAWhile is the log of the task once the journal has had a second to
+// take each line, so that a line that must not be there has had its time.
+func (e *podmanEnv) logAfterAWhile(t *testing.T, id string) string {
+	t.Helper()
+	time.Sleep(time.Second)
+	return string(e.streamOf(t, id, StreamStderr))
+}
+
+func (e *podmanEnv) logWith(t *testing.T, id, part string) string {
+	t.Helper()
+	got := string(e.errorUntil(t, id, func(got string) bool { return strings.Contains(got, part) }))
+	if !strings.Contains(got, part) {
+		t.Errorf("the log lacks %q: %q", part, got)
+	}
+	return got
+}
+
+func wantStatus(t *testing.T, task Task, state string, status int) {
+	t.Helper()
+	if task.State != state || task.ExitCode == nil || *task.ExitCode != status {
+		t.Errorf("the task is %s, want %s with status %d", show(task), state, status)
+	}
+}
+
+// The rows of rasta's RFC 0002, "What the container must be", as the container
+// reads them.
+func TestTheContainerInAnIslandIsWhatRastaNeeds(t *testing.T) {
+	t.Parallel()
+	e := testIsland(t)
+	e.takes(t, quietAllowance)
+	id := e.newRun(t)
+	script := `
+		echo "net $(stat -Lc %i /proc/self/ns/net)"
+		echo "ipc $(readlink /proc/self/ns/ipc)"
+		echo "pid1 $(cat /proc/1/comm)"
+		echo "uidmap $(tr -s ' ' < /proc/self/uid_map | tr '\n' ';')"
+		echo "soft $(ulimit -Sn)"
+		echo "hard $(ulimit -Hn)"
+		sed 's/^/resolv /' /etc/resolv.conf
+		sed 's/^/hosts /' /etc/hosts
+		sleep 300`
+	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", script}, Island: []string{quietAllowance}})
+	e.waitState(t, id, StateRunning, 30*time.Second)
+	c := e.inspect(t, id)
+	rows := map[string][]string{}
+	deadline := time.Now().Add(10 * time.Second)
+	for len(rows["hosts"]) == 0 && time.Now().Before(deadline) {
+		time.Sleep(200 * time.Millisecond)
+		rows = map[string][]string{}
+		for line := range strings.Lines(string(e.outputOf(t, id))) {
+			name, rest, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
+			rows[name] = append(rows[name], rest)
+		}
+	}
+	one := func(t *testing.T, name string) string {
+		t.Helper()
+		if len(rows[name]) != 1 {
+			t.Fatalf("the task said %q of %s", rows[name], name)
+		}
+		return rows[name][0]
+	}
+	// The namespace is mounted in podman's mount namespace alone.
+	t.Run("the network is the island's", func(t *testing.T) {
+		if got, want := one(t, "net"), e.podmanOut(t, "unshare", "stat", "-Lc", "%i", e.r.islandPath(id)); got != want {
+			t.Errorf("the task's network namespace is %s, and the island's %s", got, want)
+		}
+	})
+	t.Run("the only resolver is rasta's, with no search", func(t *testing.T) {
+		var servers []string
+		for _, line := range rows["resolv"] {
+			f := strings.Fields(line)
+			switch {
+			case len(f) > 1 && f[0] == "nameserver":
+				servers = append(servers, f[1])
+			case len(f) > 1 && f[0] == "search" && f[1] != ".":
+				t.Errorf("resolv.conf has %q", line)
+			}
+		}
+		if !slices.Equal(servers, []string{islandHost}) {
+			t.Errorf("the task's resolvers are %q", servers)
+		}
+	})
+	t.Run("the hosts file is not the host's", func(t *testing.T) {
+		host, err := os.ReadFile("/etc/hosts")
+		if err != nil {
+			t.Fatal(err)
+		}
+		named := false
+		for _, line := range rows["hosts"] {
+			f := strings.Fields(line)
+			if len(f) < 2 {
+				continue
+			}
+			named = named || f[0] == islandHost && slices.Contains(f[1:], "host.rasta.internal")
+			if ip := net.ParseIP(f[0]); ip != nil && !ip.IsLoopback() && f[0] != islandHost && strings.Contains(string(host), f[0]) {
+				t.Errorf("the task's hosts has the host's line %q", line)
+			}
+		}
+		if !named {
+			t.Errorf("no line names host.rasta.internal: %q", rows["hosts"])
+		}
+	})
+	t.Run("the processes are the task's own", func(t *testing.T) {
+		if got := one(t, "pid1"); got != "sh" {
+			t.Errorf("pid 1 is %q", got)
+		}
+	})
+	t.Run("the IPC namespace is the task's own", func(t *testing.T) {
+		host, err := os.Readlink("/proc/self/ns/ipc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := one(t, "ipc"); got == host {
+			t.Errorf("the task has the host's IPC namespace %s", got)
+		}
+	})
+	t.Run("the user namespace is podman's", func(t *testing.T) {
+		var want []string
+		for line := range strings.Lines(e.podmanOut(t, "unshare", "cat", "/proc/self/uid_map")) {
+			want = append(want, strings.Join(strings.Fields(line), " "))
+		}
+		var got []string
+		for _, line := range strings.Split(one(t, "uidmap"), ";") {
+			if f := strings.Fields(line); len(f) > 0 {
+				got = append(got, strings.Join(f, " "))
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("the task's uid_map is %q, and podman's %q", got, want)
+		}
+	})
+	t.Run("the open descriptors are a quarter of rasta's", func(t *testing.T) {
+		want := strconv.Itoa(containerFiles)
+		if soft, hard := one(t, "soft"), one(t, "hard"); soft != want || hard != want {
+			t.Errorf("the limits are %s and %s, want %s", soft, hard, want)
+		}
+	})
+	e.stop(t, id)
+	e.assertIslandGone(t, id, c)
+}
+
+// An end of the task itself ends the island, and no line says that the island
+// ended the task.
+func TestATaskInAnIslandThatExitsLeavesNothing(t *testing.T) {
+	t.Parallel()
+	e := testIsland(t)
+	e.takes(t, quietAllowance)
+	for status, state := range map[int]string{0: StateExited, 7: StateFailed} {
+		id := e.newRun(t)
+		e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", fmt.Sprintf("echo said >&2; exit %d", status)}, Island: []string{quietAllowance}})
+		wantStatus(t, e.waitState(t, id, state, 30*time.Second), state, status)
+		e.logWith(t, id, "said\n")
+		if log := e.logAfterAWhile(t, id); strings.Contains(log, islandEnded) {
+			t.Errorf("status %d: the log is %q", status, log)
+		}
+		e.stop(t, id)
+		e.assertIslandGone(t, id, container{})
+	}
+}
+
+// A Stop of the task, and a Stop of the realm above it, end the task as they
+// end one with no island.
+func TestAStopOfATaskInAnIslandLeavesNothing(t *testing.T) {
+	t.Parallel()
+	e := testIsland(t)
+	e.takes(t, quietAllowance)
+	for _, ofRealm := range []bool{false, true} {
+		id, scope, stopped := e.newRun(t), "/", ""
+		stopped = id
+		if ofRealm {
+			stopped = e.newRun(t)
+			call(t, e.h, "/"+WriteService+"/Make", `{"id":"`+stopped+`"}`, &struct{}{})
+			scope = "/" + stopped
+		}
+		e.startIn(t, scope, StartInput{ID: id, Image: testImage, Args: []string{"sleep", "300"}, Island: []string{quietAllowance}})
+		e.waitState(t, id, StateRunning, 30*time.Second)
+		c := e.inspect(t, id)
+		if !stopTask(t, e.h, "/", stopped) {
+			t.Fatalf("the stop of %s is not done", stopped)
+		}
+		wantStatus(t, e.waitState(t, id, StateStopped, 30*time.Second), StateStopped, 137)
+		if log := e.logAfterAWhile(t, id); strings.Contains(log, islandEnded) {
+			t.Errorf("of the realm %v: the log is %q", ofRealm, log)
+		}
+		e.remove(t, stopped)
+		e.assertIslandGone(t, id, c)
+		if ofRealm {
+			e.assertNothingLeft(t, stopped, container{})
+		}
+	}
+}
+
+// A Remove of the realm above ends a task that runs in an island, and removes
+// its island.
+func TestARemoveOfARealmWithATaskInAnIslandLeavesNothing(t *testing.T) {
+	t.Parallel()
+	e := testIsland(t)
+	e.takes(t, quietAllowance)
+	h, id := e.newRun(t), e.newRun(t)
+	call(t, e.h, "/"+WriteService+"/Make", `{"id":"`+h+`"}`, &struct{}{})
+	e.startIn(t, "/"+h, StartInput{ID: id, Image: testImage, Args: []string{"sleep", "300"}, Island: []string{quietAllowance}})
+	e.waitState(t, id, StateRunning, 30*time.Second)
+	c := e.inspect(t, id)
+	e.remove(t, h)
+	e.assertIslandGone(t, id, c)
+	e.assertNothingLeft(t, h, container{})
+}
+
+// rasta killed while the task runs ends the task, and the log says so.
+func TestAKilledIslandEndsItsTaskAndTheLogSaysSo(t *testing.T) {
+	t.Parallel()
+	e := testIsland(t)
+	e.takes(t, quietAllowance)
+	id := e.newRun(t)
+	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sleep", "300"}, Island: []string{quietAllowance}})
+	e.waitState(t, id, StateRunning, 30*time.Second)
+	c := e.inspect(t, id)
+	killed := 0
+	procs, err := filepath.Glob("/proc/[0-9]*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range procs {
+		comm, _ := os.ReadFile(p + "/comm")
+		cgroup, _ := os.ReadFile(p + "/cgroup")
+		// A wrapper of a package may give the program a longer name.
+		if !strings.Contains(string(comm), "rasta") || !strings.Contains(string(cgroup), "/"+e.names.island(id)) {
+			continue
+		}
+		pid, err := strconv.Atoi(filepath.Base(p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		killed++
+	}
+	if killed == 0 {
+		t.Fatalf("no process rasta is in %s", e.names.island(id))
+	}
+	wantStatus(t, e.waitState(t, id, StateFailed, 30*time.Second), StateFailed, 137)
+	e.logWith(t, id, islandEnded)
+	e.stop(t, id)
+	e.assertIslandGone(t, id, c)
+}
+
+// portInUse holds a TCP port of the host, and returns the allowance that claims
+// it for a task and the line that says that it is in use.
+func portInUse(t *testing.T) (allowance, says string) {
+	t.Helper()
+	l, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	port := l.Addr().(*net.TCPAddr).Port
+	return fmt.Sprintf("in tcp %d from host", port), fmt.Sprintf("rasta: port %d of the host (tcp) is in use", port)
+}
+
+// An island that does not start gives a task that runs and fails, with the
+// reason of rasta in its log.
+func TestAnIslandThatDoesNotStartFailsItsTaskWithTheReason(t *testing.T) {
+	t.Parallel()
+	e := testIsland(t)
+	port, inUse := portInUse(t)
+	e.takes(t, port)
+	for name, c := range map[string]struct {
+		text, says string
+		// break, when set, makes the directory of the islands one in
+		// which rasta can make no file.
+		breaks bool
+	}{
+		"a port in use":          {text: port, says: inUse},
+		"a text of no allowance": {text: "out nonsense", says: "rasta"},
+		"a path that cannot be":  {text: quietAllowance, says: "rasta", breaks: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := testIsland(t)
+			if c.breaks {
+				if err := os.Symlink("/proc/sys/kernel", e.r.islandsDir()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			id := e.newRun(t)
+			e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"echo", "ran"}, Island: []string{c.text}})
+			task := e.waitState(t, id, StateFailed, 30*time.Second)
+			if task.ExitCode == nil || *task.ExitCode == 0 {
+				t.Errorf("the task is %s", show(task))
+			}
+			e.logWith(t, id, c.says)
+			if log := e.logAfterAWhile(t, id); strings.Contains(log, islandEnded) {
+				t.Errorf("the log is %q", log)
+			}
+			if out := e.outputOf(t, id); len(out) != 0 {
+				t.Errorf("the task ran: %q", out)
+			}
+			e.stop(t, id)
+			e.assertIslandGone(t, id, container{})
+		})
+	}
+}
+
+// StartForeground of a task whose island does not start gives the reason and
+// ends.
+func TestStartForegroundOfAnIslandThatDoesNotStartEnds(t *testing.T) {
+	t.Parallel()
+	e := testIsland(t)
+	port, inUse := portInUse(t)
+	e.takes(t, port)
+	id := e.newRun(t)
+	sock := servicetest.Listen(t, e.h)
+	resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(`{"id":"`+id+`","image":"`+testImage+`","island":["`+port+`"]}`))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("answer %d %s", resp.StatusCode, body)
+	}
+	// An answer that does not end is cut, so that the test ends.
+	late := time.AfterFunc(time.Minute, func() { resp.Body.Close() })
+	defer late.Stop()
+	var log strings.Builder
+	for {
+		kind, payload := frame(t, resp)
+		if kind == service.FrameLog {
+			if payload == "" {
+				break
+			}
+			log.WriteString(payload)
+		}
+	}
+	if !strings.Contains(log.String(), inUse) {
+		t.Errorf("the log lacks %q: %q", inUse, log.String())
+	}
+	e.stop(t, id)
+	e.assertIslandGone(t, id, container{})
+}
+
+// needName skips a test on a host that cannot reach name.
+func needName(t *testing.T, name string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := (&net.Dialer{}).DialContext(ctx, "tcp", name+":80")
+	if err != nil {
+		t.Skipf("the host has no route to %s: %v", name, err)
+	}
+	c.Close()
+}
+
+// reach asks the name $0 for its page, then the name $1, and says for each
+// whether an answer of HTTP came back.
+const reach = `for name in "$0" "$1"; do
+	if timeout 15 bash -c 'exec 3<>/dev/tcp/$0/80 && printf "HEAD / HTTP/1.0\r\nHost: %s\r\n\r\n" "$0" >&3 && head -n1 <&3 | grep -q ^HTTP/' "$name" 2>/dev/null
+	then echo "$name reached"
+	else echo "$name not reached"
+	fi
+done
+sleep 5`
+
+// Two tasks in two islands run at once, and each reaches the name that its
+// allowance gives and not the other's. Each has its own facts.
+func TestTwoTasksInTwoIslandsEachReachTheirOwnName(t *testing.T) {
+	t.Parallel()
+	e := testIsland(t)
+	names := []string{"example.com", "example.org"}
+	ids := []string{e.newRun(t), e.newRun(t)}
+	for _, name := range names {
+		needName(t, name)
+		e.takes(t, "out tcp to "+name+":80")
+	}
+	for i, id := range ids {
+		e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", reach, names[i], names[1-i]}, Island: []string{"out tcp to " + names[i] + ":80"}})
+	}
+	for i, id := range ids {
+		wantStatus(t, e.waitState(t, id, StateExited, time.Minute), StateExited, 0)
+		if got, want := string(e.outputOf(t, id)), names[i]+" reached\n"+names[1-i]+" not reached\n"; got != want {
+			t.Errorf("the task of %s said %q, want %q", names[i], got, want)
+		}
+		time.Sleep(time.Second)
+		facts := string(e.streamOf(t, id, StreamIsland))
+		if facts == "" || strings.HasPrefix(facts, "ready\n") {
+			t.Errorf("the facts of the task of %s are %q", names[i], facts)
+		}
+		e.stop(t, id)
+		e.assertIslandGone(t, id, container{})
+	}
+}
+
+// A Runner that starts while a task runs in an island leaves the task and its
+// island as they are, and sees the task's end.
+func TestARunnerThatStartsLeavesATaskInItsIslandAndSeesItsEnd(t *testing.T) {
+	t.Parallel()
+	e := testIsland(t)
+	e.takes(t, quietAllowance)
+	id := e.newRun(t)
+	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", "sleep 8; exit 7"}, Island: []string{quietAllowance}})
+	e.waitState(t, id, StateRunning, 30*time.Second)
+	c := e.inspect(t, id)
+	e.stopWatch()
+
+	old := e.r
+	r := &Runner{Manager: old.Manager, Podman: old.Podman, Rasta: old.Rasta, Realms: old.Realms, Watcher: old.Watcher, Output: old.Output,
+		SystemdCat: old.SystemdCat, Cat: old.Cat, Journalctl: old.Journalctl, names: old.names}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.Watch(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	e.h, e.r = service.Handler(r.Services()...), r
+	from := e.cursor(t)
+	if _, err := e.podmanOutput("unshare", "stat", e.r.islandPath(id)); err != nil {
+		t.Errorf("the file of the island is gone: %v", err)
+	}
+	ev, _ := e.waitEnd(t, from, id)
+	if ev.State != StateFailed || ev.ExitCode == nil || *ev.ExitCode != 7 {
+		t.Errorf("the end is %s, want failed with status 7", showEvents([]Event{ev}))
+	}
+	e.stop(t, id)
+	e.assertIslandGone(t, id, c)
+}
+
+func (e *podmanEnv) podmanOutput(args ...string) ([]byte, error) {
+	return exec.Command(e.podman, args...).Output()
+}
+
+// A task with a part of a volume runs podman run inside podman unshare, and
+// finds its island there.
+func TestATaskWithAPartOfAVolumeRunsInAnIsland(t *testing.T) {
+	if !unshared(t) {
+		return
+	}
+	e := testIsland(t)
+	e.takes(t, quietAllowance)
+	label, dir := partVolume(t, e)
+	if err := os.MkdirAll(filepath.Join(dir, "d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "d", "f"), []byte("here\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id := e.newRun(t)
+	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", "cat /vol/p/f; ls /sys/class/net | wc -l"},
+		Volumes: []Volume{{Name: label, Path: "/vol/p", Part: "d"}}, Island: []string{quietAllowance}})
+	wantStatus(t, e.waitState(t, id, StateExited, 30*time.Second), StateExited, 0)
+	if out := string(e.outputOf(t, id)); !strings.HasPrefix(out, "here\n") || out == "here\n1\n" {
+		t.Errorf("the task said %q, want the file and more than the loopback", out)
+	}
+	e.stop(t, id)
+	e.assertIslandGone(t, id, container{})
+}
