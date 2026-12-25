@@ -9,7 +9,7 @@
 # slice1.sh and slice3.sh. It runs slice1.sh first. With RASTA_MISBEHAVE, the
 # path of a binary that is built with the feature "misbehave", it runs
 # slice3.sh first, and slice3.sh runs slice1.sh. RASTA_TEST_ALONE=1 runs
-# neither.
+# neither. The script run.sh beside it starts each container in an island.
 #
 # The host holds podman, ip, ss and pgrep, and reaches example.com and
 # time.cloudflare.com.
@@ -41,7 +41,7 @@
 # while the first task is full, with or without rasta. That task reads a
 # directory of the host, which podman binds for it, and waits for a file.
 #
-# No run here uses --no-confine. The script prints one line "ok N - WHAT" or
+# The script prints one line "ok N - WHAT" or
 # "not ok N - WHAT" for each check, and exits 1 when a check fails. A line
 # "# note" states what the host shows where the script expects no one answer.
 
@@ -51,7 +51,7 @@ if [ $# -lt 2 ] || [ $# -gt 3 ]; then
     echo "usage: $0 RASTA IMAGE [RASTA_MISBEHAVE]" >&2
     exit 2
 fi
-RASTA=$1
+export RASTA="$1"
 IMAGE=$2
 MISBEHAVE=${3:-}
 HERE=$(dirname "$0")
@@ -171,7 +171,7 @@ heard() {
 
 # The probe of a task. Its first argument names what it does.
 PROBE=$(cat <<'PY'
-import array, errno, os, signal, socket, sys, threading, time, urllib.request
+import array, errno, os, socket, sys, threading, time, urllib.request
 HOST = "host.rasta.internal"
 mode, args = sys.argv[1], sys.argv[2:]
 
@@ -287,16 +287,6 @@ elif mode == "udpin":
             s.settimeout(None)
             print(word.decode(), flush=True)
         s.sendto(b"task:" + word, peer)
-elif mode == "deaf":
-    # A listener at the claimed port, in a first process that ignores SIGTERM.
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    s = socket.socket()
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.bind(("0.0.0.0", int(args[0])))
-    s.listen(8)
-    print("ready", flush=True)
-    while True:
-        time.sleep(60)
 elif mode == "serial":
     # Connections to a listener of the host, one after the other.
     to = (socket.gethostbyname(HOST), int(args[0]))
@@ -450,7 +440,7 @@ island() {
     set=$2
     shift 2
     # shellcheck disable=SC2086
-    "$RASTA" run --allow "$set" --facts "$WORK/$name.facts" -- \
+    sh "$HERE/run.sh" --allow "$set" --facts "$WORK/$name.facts" -- \
         podman run --rm $OPTIONS --name "rastatry45-$name-$$" "$IMAGE" \
         python3 -c "$PROBE" "$@" \
         >"$WORK/$name.out" 2>"$WORK/$name.err" </dev/null
@@ -499,9 +489,9 @@ holders() {
 }
 
 # ends: ends the task that `starts` started, and waits for the end of its
-# run: `rasta` exits, and then the container and each holder of the claimed
+# run: run.sh exits, and then the container and each holder of the claimed
 # port are gone. The next run claims the same port. `starts` holds the
-# number of a shell, and the run is the child of that shell.
+# number of a shell, and run.sh is the child of that shell.
 ends() {
     pkill -TERM -P "$STARTED" 2>/dev/null
     wait "$STARTED" 2>/dev/null
@@ -519,7 +509,7 @@ ends() {
 # claims_again NAME PROTO: a second run that claims the port of a run that
 # lives. It names what the run shows when it does not exit 3 with the port.
 claims_again() {
-    "$RASTA" run --allow "in $2 $CLAIM from host" -- \
+    sh "$HERE/run.sh" --allow "in $2 $CLAIM from host" -- \
         podman run --rm --name "rastatry45-$1-$$" "$IMAGE" true \
         >"$WORK/$1.out" 2>"$WORK/$1.err" </dev/null
     status=$?
@@ -527,12 +517,12 @@ claims_again() {
     [ "$status" -eq 3 ] && grep -q "port $CLAIM of the host ($2) is in use" "$WORK/$1.err"
 }
 
-# pid_of_run NAME: the pid of the `rasta run` that is root of podman's user
-# namespace, for the container NAME. It is the parent of the four processes.
+# pid_of_run NAME: the pid of the `rasta up` of a run. It is the parent of the
+# four processes, and the file of its facts tells it from another one.
 pid_of_run() {
     for pid in $(pgrep -f ' mover confine '); do
         parent=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
-        if { tr '\0' ' ' <"/proc/${parent:-0}/cmdline"; } 2>/dev/null | grep -q "rastatry45-$1-$$"; then
+        if { tr '\0' ' ' <"/proc/${parent:-0}/cmdline"; } 2>/dev/null | grep -qF "$WORK/$1.facts"; then
             echo "$parent"
             return
         fi
@@ -819,35 +809,12 @@ else
 fi
 ends
 
-# --- 10. The end of a run whose first process ignores SIGTERM. The
-# signal goes to the process that the caller started. It exits within 5
-# seconds, and then nothing of the run is left.
-if starts deaf "in tcp $CLAIM from host" deaf "$CLAIM"; then
-    started=$(date +%s)
-    pkill -TERM -P "$STARTED" 2>/dev/null
-    wait "$STARTED" 2>/dev/null
-    took=$(($(date +%s) - started))
-    WHY="it took $took s; rasta said: $(said deaf)"
-    check "end: rasta exits within 5 s of SIGTERM, with a first process that ignores the signal" [ "$took" -le 5 ]
-    WHY="podman still holds the container"
-    check "end: at the exit of rasta, the container is gone" \
-        sh -c "! podman container exists 'rastatry45-deaf-$$'"
-    WHY="it holds: $(ls -A "${XDG_RUNTIME_DIR:-/nowhere}/rasta" 2>/dev/null | tr '\n' ' ')"
-    check "end: at the exit of rasta, no file is below \$XDG_RUNTIME_DIR/rasta" \
-        sh -c "[ -z \"\$(ls -A '${XDG_RUNTIME_DIR:-/nowhere}/rasta' 2>/dev/null)\" ]"
-    WHY="ss shows: $(holders "$CLAIM" | tr '\n' ' ')"
-    check "end: at the exit of rasta, no socket of the host holds port $CLAIM" \
-        sh -c "[ -z \"\$(ss -Hltnu 'sport = :$CLAIM' 2>/dev/null)\" ]"
-else
-    not_ok "end: a task whose first process ignores SIGTERM starts and listens" "the task gave \"$(gave deaf)\"; rasta said: $(said deaf)"
-    ends
-fi
-
-left=$(ls -A "${XDG_RUNTIME_DIR:-/nowhere}/rasta" 2>/dev/null | tr '\n' ' ')
+# A run leaves no file of its island. A run of another script counts too.
+left=$(ls -d "${XDG_RUNTIME_DIR:-/nowhere}"/rasta-run.* 2>/dev/null | tr '\n' ' ')
 if [ -z "$left" ]; then
-    ok "end: no run leaves a file below \$XDG_RUNTIME_DIR/rasta"
+    ok "end: no run leaves a file of its island"
 else
-    not_ok "end: no run leaves a file below \$XDG_RUNTIME_DIR/rasta" "it holds: $left"
+    not_ok "end: no run leaves a file of its island" "there is: $left"
 fi
 
 exit "$FAILED"

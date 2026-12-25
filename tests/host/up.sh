@@ -1,0 +1,502 @@
+#!/bin/sh
+# The host test of `rasta up` itself: what it refuses, what it says when it is
+# ready, and what each end leaves. RFC 0002, "What `rasta up` does", states
+# the contract.
+#
+#   tests/host/up.sh RASTA IMAGE
+#
+# RASTA is the path of the built binary. IMAGE is an image that podman holds,
+# with python3. The host holds podman, ss and pgrep. No check reaches the
+# outside, and none needs it.
+#
+# The checks need two ports of the host, from 28710 or from the port that
+# RASTA_TEST_PORT_UP names. A listener in a container on the host's network
+# holds the first for TCP on 127.0.0.1. The islands claim the second, for TCP
+# and for UDP.
+#
+# The islands stand in a directory rasta-up.* below XDG_RUNTIME_DIR. The
+# script starts `rasta up` itself, since the checks need its number. The
+# container that outlives its `rasta up` starts without run.sh, which would
+# remove it.
+#
+# The script prints one line "ok N - WHAT" or "not ok N - WHAT" for each check,
+# and exits 1 when a check fails. A line "# note" states what the host lacks.
+
+set -u
+
+if [ $# -ne 2 ]; then
+    echo "usage: $0 RASTA IMAGE" >&2
+    exit 2
+fi
+export RASTA="$1"
+IMAGE=$2
+HERE=$(cd "$(dirname "$0")" && pwd)
+WORK=$(mktemp -d)
+DIR=$(mktemp -d "${XDG_RUNTIME_DIR:?names no directory}/rasta-up.XXXXXX") || exit 1
+PORT=${RASTA_TEST_PORT_UP:-28710}
+CLAIM=$((PORT + 1))
+CLAIMS="in tcp $CLAIM from host, in udp $CLAIM from host"
+LISTENER="rastatryup-host-listener-$$"
+READER="rastatryup-host-reader-$$"
+unset NOTIFY_SOCKET
+
+# is_up PID: true while the process is a `rasta up` of this script.
+is_up() {
+    { tr '\0' ' ' <"/proc/${1:-none}/cmdline"; } 2>/dev/null | grep -qF " up --at $DIR/"
+}
+
+cleanup() {
+    for file in "$WORK"/*.pid; do
+        pid=$(cat "$file" 2>/dev/null)
+        is_up "$pid" && kill -TERM "$pid" 2>/dev/null
+    done
+    podman ps -a --format '{{.Names}}' 2>/dev/null | grep "^rastatryup-.*-$$\$" |
+        while read -r name; do podman rm -f "$name" >/dev/null 2>&1; done
+    rm -rf "$WORK" "$DIR"
+}
+trap cleanup EXIT
+N=0
+FAILED=0
+
+ok() {
+    N=$((N + 1))
+    echo "ok $N - $1"
+}
+
+not_ok() {
+    N=$((N + 1))
+    FAILED=1
+    echo "not ok $N - $1"
+    echo "#   $2"
+}
+
+# check WHAT TEST...: one check from the status of a command.
+check() {
+    what=$1
+    shift
+    if "$@"; then
+        ok "$what"
+    else
+        not_ok "$what" "${WHY:-the check fails}"
+    fi
+    WHY=
+}
+
+# runs PID: true while the process runs. One that has ended keeps its number
+# until its parent waits for it, with the state Z.
+runs() {
+    stat=$(cat "/proc/${1:-none}/stat" 2>/dev/null) || return 1
+    case ${stat##*") "} in
+        Z* | X*) return 1 ;;
+    esac
+}
+
+# until_true TENTHS TEST...: waits until the test holds, with a bound.
+until_true() {
+    left=$1
+    shift
+    until "$@"; do
+        [ "$left" -gt 0 ] || return 1
+        left=$((left - 1))
+        sleep 0.1
+    done
+}
+
+ended() {
+    ! runs "$1"
+}
+
+# up NAME ARGS...: `rasta up` in the background, with the island NAME. LEAD is
+# a program that starts it, or nothing. The shell under `podman unshare`
+# writes its number, and becomes `rasta up`.
+LEAD=
+up() {
+    name=$1
+    shift
+    : >"$WORK/$name.pid"
+    # The words in single quotes are for the shell below.
+    # shellcheck disable=SC2016
+    $LEAD podman unshare sh -c 'echo "$$" >"$1"; shift; exec "$@"' sh "$WORK/$name.pid" \
+        "$RASTA" up --at "$DIR/$name" --facts "$WORK/$name.facts" "$@" \
+        >"$WORK/$name.out" 2>"$WORK/$name.err" </dev/null &
+    STARTED=$!
+}
+
+says_ready() {
+    grep -q '^ready$' "$WORK/$1.out" 2>/dev/null
+}
+
+ready_or_ended() {
+    says_ready "$1" || ended "$STARTED"
+}
+
+# starts NAME ARGS...: the same, until it is ready. FOUR holds the numbers of
+# its processes.
+starts() {
+    up "$@"
+    until_true 200 ready_or_ended "$1"
+    PID=$(cat "$WORK/$1.pid")
+    FOUR=$(pgrep -P "${PID:-0}" | tr '\n' ' ')
+    says_ready "$1"
+}
+
+# waits: the exit status of the last `up`, in STATUS.
+waits() {
+    if ! until_true 150 ended "$STARTED"; then
+        echo "# note: rasta up does not end in 15 seconds"
+        is_up "${PID:-}" && kill -KILL "$PID"
+        kill -KILL "$STARTED" 2>/dev/null
+    fi
+    wait "$STARTED" 2>/dev/null
+    STATUS=$?
+}
+
+said() {
+    tail -n 3 "$WORK/$1.err" 2>/dev/null | tr '\n' ' '
+}
+
+# holders PORT: the sockets of the host that hold the port, TCP and UDP.
+holders() {
+    ss -Hltnu "sport = :$1" 2>/dev/null
+}
+
+# there NAME: what stands at the island's path, as the host sees it, and as
+# podman's mount namespace sees it.
+there() {
+    ls -ld "$DIR/$1" 2>/dev/null
+    podman unshare ls -ld "$DIR/$1" 2>/dev/null
+    podman unshare grep -F "$DIR/$1 " /proc/self/mountinfo 2>/dev/null
+}
+
+four_ended() {
+    for pid in $FOUR; do
+        runs "$pid" && return 1
+    done
+    return 0
+}
+
+# nothing WHAT NAME: the checks after an end: no path, no port, no process.
+nothing() {
+    WHY="there is: $(there "$2" | tr '\n' ' ')"
+    check "$1: no PATH is left, on the host and in podman's mount namespace" [ -z "$(there "$2")" ]
+    WHY="ss shows: $(holders "$CLAIM" | tr '\n' ' ')"
+    check "$1: no socket of the host holds port $CLAIM" [ -z "$(holders "$CLAIM")" ]
+    WHY="the processes were: $FOUR"
+    check "$1: no process of rasta is left" four_ended
+}
+
+# join NAME ISLAND ARG...: a container in an island, with what the contract
+# asks for. ARG... holds options of podman, the image and its command.
+join() {
+    name=$1
+    island=$2
+    shift 2
+    podman run --rm --name "rastatryup-$name-$$" \
+        --network="ns:$DIR/$island" --dns=10.255.255.1 --userns=host --pid=private \
+        --cap-drop=NET_ADMIN,NET_RAW,SYS_ADMIN \
+        --security-opt="seccomp=$HERE/../../examples/podman/seccomp.json" \
+        --ulimit=nofile=1024:1024 "$@"
+}
+
+# --- 1. What `rasta up` refuses.
+"$RASTA" up --at "$DIR/plain" >"$WORK/plain.out" 2>"$WORK/plain.err"
+STATUS=$?
+WHY="it exits $STATUS and says: $(said plain)"
+check "start: a plain user gets exit 2 and one line that names podman unshare" \
+    sh -c "[ $STATUS -eq 2 ] && [ \"\$(wc -l <'$WORK/plain.err')\" -eq 1 ] && grep -q 'podman unshare' '$WORK/plain.err' && [ ! -e '$DIR/plain' ]"
+
+echo content >"$DIR/content"
+up content
+waits
+WHY="it exits $STATUS and says: $(said content); the file holds \"$(cat "$DIR/content")\""
+check "path: a file with content is refused with exit 3, and is unchanged" \
+    sh -c "[ $STATUS -eq 3 ] && [ ! -s '$WORK/content.out' ] && [ \"\$(cat '$DIR/content')\" = content ]"
+
+: >"$WORK/target"
+ln -s "$WORK/target" "$DIR/link"
+up link
+waits
+WHY="it exits $STATUS and says: $(said link); there is: $(there link | tr '\n' ' ')"
+check "path: a symbolic link to an empty file is refused with exit 3, and is unchanged" \
+    sh -c "[ $STATUS -eq 3 ] && [ \"\$(readlink '$DIR/link')\" = '$WORK/target' ] && [ -f '$WORK/target' ]"
+
+# --- 2. The end at each signal. A shell without job control gives a program
+# in the background SIGINT and SIGQUIT as ignored, and `rasta up` takes them.
+for signal in TERM INT QUIT HUP; do
+    # An empty file of the caller's own is no obstacle.
+    : >"$DIR/end-$signal"
+    if starts "end-$signal" --allow "$CLAIMS"; then
+        if [ "$signal" = TERM ]; then
+            WHY="it wrote \"$(cat "$WORK/end-TERM.out")\""
+            check "ready: standard output holds the line \"ready\" and no other" \
+                [ "$(cat "$WORK/end-TERM.out")" = ready ]
+            kind=$(podman unshare stat -f -c %T "$DIR/end-TERM" 2>&1)
+            WHY="it is of the kind \"$kind\""
+            check "ready: PATH is a namespace in podman's mount namespace" [ "$kind" = nsfs ]
+            WHY="its processes are: $FOUR"
+            check "ready: rasta up has four processes" [ "$(echo "$FOUR" | wc -w)" -eq 4 ]
+            # One for TCP and one for UDP, and the same for IPv6.
+            WHY="ss shows: $(holders "$CLAIM" | tr '\n' ' ')"
+            check "ready: the claimed port is held for TCP and for UDP" \
+                [ "$(holders "$CLAIM" | cut -d' ' -f1 | sort -u | wc -l)" -eq 2 ]
+        fi
+        kill "-$signal" "$PID"
+        waits
+        WHY="it exits $STATUS and says: $(said "end-$signal")"
+        check "SIG$signal: rasta up exits 0" [ "$STATUS" -eq 0 ]
+        nothing "SIG$signal" "end-$signal"
+    else
+        waits
+        not_ok "SIG$signal: rasta up is ready" "it exits $STATUS and says: $(said "end-$signal")"
+    fi
+done
+
+# A signal to the whole process group, as a terminal or a service manager
+# sends it. It ends `podman unshare` too, and the status is lost with that. A
+# failure would have a line that names a process.
+if command -v setsid >/dev/null 2>&1; then
+    LEAD=setsid
+    starts group --allow "$CLAIMS"
+    started=$?
+    LEAD=
+    if [ "$started" -eq 0 ]; then
+        kill -TERM "-$STARTED"
+        until_true 100 ended "$PID"
+        waits
+        WHY="it says: $(said group)"
+        check "a signal to the group: it is a good end, and no line names a process" \
+            sh -c "! grep -q ' ends' '$WORK/group.err'"
+        nothing "a signal to the group" group
+    else
+        waits
+        not_ok "a signal to the group: rasta up is ready" "it exits $STATUS and says: $(said group)"
+    fi
+else
+    echo "# note: the host has no program \"setsid\": the check of a signal to the group does not run"
+fi
+
+# --- 3. The end of one process ends the island.
+for who in gate opener mover resolver; do
+    if starts "kill-$who" --allow "$CLAIMS"; then
+        victim=$(pgrep -P "$PID" -f " $who confine ")
+        kill -KILL "${victim:-none}" 2>"$WORK/kill"
+        # Without a number the kill fails, and nothing ends by itself.
+        [ -n "$victim" ] || kill -TERM "$PID"
+        waits
+        WHY="the $who had the number \"$victim\"; it exits $STATUS and says: $(said "kill-$who")"
+        check "a killed $who: rasta up exits 3, and its line names the $who" \
+            sh -c "[ $STATUS -eq 3 ] && grep -q '^rasta: the $who ends' '$WORK/kill-$who.err'"
+        nothing "a killed $who" "kill-$who"
+    else
+        waits
+        not_ok "a killed $who: rasta up is ready" "it exits $STATUS and says: $(said "kill-$who")"
+    fi
+done
+
+# --- 4. A start that fails: a claimed port that another island holds.
+if starts first --allow "$CLAIMS"; then
+    first=$STARTED first_pid=$PID first_four=$FOUR
+    : >"$DIR/second"
+    up second --allow "in tcp $CLAIM from host"
+    waits
+    WHY="it exits $STATUS and says: $(said second); there is: $(there second | tr '\n' ' ')"
+    check "a port in use: the second rasta up exits 3, names the port, is not ready, and leaves no PATH" \
+        sh -c "[ $STATUS -eq 3 ] && grep -q 'port $CLAIM of the host (tcp) is in use' '$WORK/second.err' && [ ! -s '$WORK/second.out' ] && [ ! -e '$DIR/second' ]"
+    STARTED=$first PID=$first_pid FOUR=$first_four
+    WHY="the first is gone, and said: $(said first)"
+    check "a port in use: the first rasta up lives on" runs "$PID"
+    kill -TERM "$PID" 2>/dev/null
+    waits
+else
+    waits
+    not_ok "a port in use: the first rasta up is ready" "it exits $STATUS and says: $(said first)"
+fi
+
+# --- 5. NOTIFY_SOCKET: a path, and an abstract name. The reader is a container
+# on the host's network. It prints one line for each message.
+mkdir "$WORK/notify"
+podman run -d --rm --network=host --name "$READER" -v "$WORK/notify:/notify" "$IMAGE" python3 -c '
+import select, socket, sys
+held = {}
+for kind, name in (("path", "/notify/socket"), ("abstract", "\0" + sys.argv[1])):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    s.bind(name)
+    held[s] = kind
+print("bound", flush=True)
+while True:
+    for s in select.select(list(held), [], [])[0]:
+        print(held[s], "got", s.recv(4096), flush=True)
+' "rastatryup-$$" >/dev/null 2>"$WORK/reader.err"
+heard() {
+    podman logs "$READER" 2>/dev/null | grep -Fxq "$1"
+}
+if until_true 100 heard bound; then
+    for kind in path abstract; do
+        case $kind in
+            path) NOTIFY_SOCKET="$WORK/notify/socket" ;;
+            abstract) NOTIFY_SOCKET="@rastatryup-$$" ;;
+        esac
+        export NOTIFY_SOCKET
+        starts "notify-$kind"
+        started=$?
+        unset NOTIFY_SOCKET
+        until_true 20 heard "$kind got b'READY=1'"
+        WHY="ready is $started (0 is yes); it says: $(said "notify-$kind"); the reader has: $(podman logs "$READER" 2>&1 | tail -n 3 | tr '\n' ' ')"
+        check "notify: READY=1 arrives at a socket with a name of the kind \"$kind\", and \"ready\" on standard output" \
+            sh -c "[ $started -eq 0 ] && podman logs '$READER' 2>/dev/null | grep -Fxq \"$kind got b'READY=1'\""
+        kill -TERM "$PID" 2>/dev/null
+        waits
+    done
+else
+    not_ok "notify: the reader of the messages starts" "podman said: $(tail -n 3 "$WORK/reader.err" | tr '\n' ' ')"
+fi
+podman rm -f "$READER" >/dev/null 2>&1
+export NOTIFY_SOCKET="$WORK/notify/nobody"
+starts notify-none --allow "$CLAIMS"
+unset NOTIFY_SOCKET
+waits
+WHY="it exits $STATUS, wrote \"$(cat "$WORK/notify-none.out")\", and says: $(said notify-none)"
+check "notify: a message that nobody reads is a failed start: exit 3, and no line \"ready\"" \
+    sh -c "[ $STATUS -eq 3 ] && [ ! -s '$WORK/notify-none.out' ] && grep -q NOTIFY_SOCKET '$WORK/notify-none.err'"
+nothing "a failed start after the bind" notify-none
+
+# --- 6. The listener of the host. It answers each connection with "pong",
+# holds it, and prints one line for it.
+podman run -d --rm --network=host --name "$LISTENER" "$IMAGE" python3 -c '
+import socket, sys
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", int(sys.argv[1])))
+s.listen(64)
+print("ready", flush=True)
+held = []
+while True:
+    c, _ = s.accept()
+    print("accept", flush=True)
+    held.append(c)
+    try:
+        c.sendall(b"pong")
+    except OSError:
+        pass
+' "$PORT" >/dev/null 2>"$WORK/listener.err"
+listens() {
+    podman logs "$LISTENER" 2>/dev/null | grep -q '^ready$'
+}
+until_true 100 listens ||
+    not_ok "the listener of the host starts on port $PORT" "podman said: $(tail -n 3 "$WORK/listener.err" | tr '\n' ' ')"
+accepts() {
+    podman logs "$LISTENER" 2>/dev/null | grep -c '^accept'
+}
+
+# A container that starts right after "ready" has its network with its first
+# call, and tries nothing twice. Five islands give the race five chances.
+passed=0
+for round in 1 2 3 4 5; do
+    if starts "once-$round" --allow "out tcp to host:$PORT"; then
+        join "once-$round" "once-$round" "$IMAGE" python3 -c '
+import socket, sys
+s = socket.socket()
+s.settimeout(5)
+s.connect(("10.255.255.1", int(sys.argv[1])))
+print("first", s.recv(16).decode(), flush=True)
+' "$PORT" >"$WORK/once-$round.got" 2>&1
+        grep -q '^first pong$' "$WORK/once-$round.got" && passed=$((passed + 1))
+        kill -TERM "$PID" 2>/dev/null
+    fi
+    waits
+done
+WHY="$passed of 5 pass; the last gave: $(tail -n 2 "$WORK/once-5.got" 2>/dev/null | tr '\n' ' '); rasta said: $(said once-5)"
+check "ready: the first connection of a container that starts after \"ready\" passes, in 5 of 5 islands" \
+    [ "$passed" -eq 5 ]
+
+# --- 7. SIGKILL of `rasta up` under a container that lives on. The container
+# holds a connection to the host, waits for a file, and then tries each way
+# out that the set gave it.
+mkdir "$WORK/word"
+if starts killed --allow "out tcp to host:$PORT, out tcp to public:1-65535, out udp to public:1-65535, $CLAIMS"; then
+    join killed killed -v "$WORK/word:/word:ro" "$IMAGE" python3 -c '
+import os, socket, sys, time
+port = int(sys.argv[1])
+
+def tcp(name, addr, port):
+    s = socket.socket()
+    s.settimeout(3)
+    try:
+        s.connect((addr, port))
+        s.sendall(b"x")
+        data = s.recv(16)
+        print(name, "answers" if data else "closes", flush=True)
+    except OSError as e:
+        print(name, "fails", type(e).__name__, flush=True)
+    return s
+
+def udp(name, addr, port, data):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(3)
+    try:
+        s.sendto(data, (addr, port))
+        s.recv(512)
+        print(name, "answers", flush=True)
+    except OSError as e:
+        print(name, "fails", type(e).__name__, flush=True)
+
+held = tcp("before", "10.255.255.1", port)
+print("ready", flush=True)
+until = time.monotonic() + 60
+while not os.path.exists("/word/go") and time.monotonic() < until:
+    time.sleep(0.05)
+try:
+    held.sendall(b"x")
+    print("held", "answers" if held.recv(16) else "closes", flush=True)
+except OSError as e:
+    print("held fails", type(e).__name__, flush=True)
+tcp("host", "10.255.255.1", port)
+tcp("public", "1.1.1.1", 443)
+question = b"\x12\x34\x01\0\0\x01\0\0\0\0\0\0\x07example\x03com\0\0\x01\0\x01"
+udp("dns", "10.255.255.1", 53, question)
+udp("udp", "1.1.1.1", 53, question)
+udp("ntp", "162.159.200.1", 123, b"\x23" + bytes(47))
+print("done", flush=True)
+' "$PORT" >"$WORK/killed.got" 2>&1 &
+    container=$!
+    task_ready() {
+        grep -q '^ready$' "$WORK/killed.got" || ended "$container"
+    }
+    until_true 300 task_ready
+    before=$(accepts)
+    kill -KILL "$PID"
+    waits
+    until_true 20 four_ended
+    WHY="the processes were: $FOUR"
+    check "SIGKILL: the four processes end with rasta up" four_ended
+    WHY="ss shows: $(holders "$CLAIM" | tr '\n' ' ')"
+    check "SIGKILL: no socket of the host holds port $CLAIM" [ -z "$(holders "$CLAIM")" ]
+    WHY="the container is gone; it gave: $(tr '\n' ' ' <"$WORK/killed.got")"
+    check "SIGKILL: the container lives on" runs "$container"
+    touch "$WORK/word/go"
+    until_true 600 ended "$container" || podman rm -f "rastatryup-killed-$$" >/dev/null 2>&1
+    wait "$container" 2>/dev/null
+    WHY="the container gave: $(tr '\n' ' ' <"$WORK/killed.got")"
+    check "SIGKILL: the container had a way out before, and each of its six ways fails after" \
+        sh -c "grep -q '^before answers' '$WORK/killed.got' && grep -q '^done' '$WORK/killed.got' && [ \"\$(grep -c -E '^(held|host|public|dns|udp|ntp) (fails|closes)' '$WORK/killed.got')\" -eq 6 ]"
+    WHY="it saw $before before and $(accepts) after"
+    check "SIGKILL: the listener of the host sees no new connection" \
+        sh -c "[ $before -ge 1 ] && [ $(accepts) -eq $before ]"
+    WHY="there is: $(there killed | tr '\n' ' ')"
+    check "SIGKILL: the file PATH stays" [ -e "$DIR/killed" ]
+    # The next one takes the same path.
+    if starts killed --allow "$CLAIMS"; then
+        ok "SIGKILL: a later rasta up with the same PATH is ready"
+        kill -TERM "$PID"
+        waits
+        nothing "after a SIGKILL and a second rasta up" killed
+    else
+        waits
+        not_ok "SIGKILL: a later rasta up with the same PATH is ready" "it exits $STATUS and says: $(said killed)"
+    fi
+else
+    waits
+    not_ok "SIGKILL: rasta up is ready" "it exits $STATUS and says: $(said killed)"
+fi
+
+exit "$FAILED"

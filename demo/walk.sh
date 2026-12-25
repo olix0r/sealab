@@ -3,13 +3,14 @@
 #
 # usage: walk.sh RASTA IMAGE [STEP...]
 # RASTA is the program; IMAGE holds `sh`, `curl` and `python3`. With no STEP,
-# each step runs. The script shows each command before it runs it, and says
-# after it whether the outcome is the one that the line of "Done" states.
+# each step runs. tests/host/run.sh starts each container behind `rasta up`.
+# The script shows each command before it runs it, and says after it whether
+# the outcome is the one that the line of "Done" states.
 # Step 8 needs RASTA_MISBEHAVE, a build with the feature `misbehave`.
 # Line 9, the loads against pasta, is not in this script.
 
 set -u
-RASTA=$1; IMAGE=$2; shift 2
+export RASTA="$1"; IMAGE=$2; shift 2
 STEPS=${*:-1 2 3 4 5 6 7 8}
 PORT=${WALK_PORT:-38447}
 WORK=$(mktemp -d)
@@ -17,14 +18,15 @@ trap 'rm -r "$WORK"' EXIT
 FAILED=0
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+RUN=$HERE/../tests/host/run.sh
 title() { printf '\n== %s\n' "$1"; }
 # run ALLOWANCES COMMAND: a shell command in a task with these allowances.
 # `probe` in the task is probe.py of this directory.
 run() {
     set_=$1; shift
-    printf '\n$ rasta run --allow "%s" -- podman run IMAGE sh -c '"'"'%s'"'"'\n' "$set_" "$*"
+    printf '\n$ tests/host/run.sh --allow "%s" -- podman run IMAGE sh -c '"'"'%s'"'"'\n' "$set_" "$*"
     : > "$WORK/facts"
-    "$RASTA" run --allow "$set_" --facts "$WORK/facts" -- \
+    sh "$RUN" --allow "$set_" --facts "$WORK/facts" -- \
         podman run --rm -v "$HERE/probe.py:/probe.py:ro" --entrypoint sh "$IMAGE" -c "probe() { python3 /probe.py \"\$@\"; }; page() { curl -sS -m 8 -o /dev/null -w \"page \$1 gives status %{http_code}\n\" \"\$@\" 2>/dev/null; }; $*" 2>&1 | sed 's/^/  /' > "$WORK/out"
     cat "$WORK/out"
 }
@@ -61,15 +63,15 @@ for step in $STEPS; do case $step in
     ;;
 5)  title "5. An ingress allowance admits the stated source and no other; a second task with the same claim does not start."
     for from in host 192.0.2.0/24; do
-        printf '\n$ rasta run --allow "in tcp %s from %s" -- podman run IMAGE sh -c '"'"'probe serve %s'"'"' &\n' "$PORT" "$from" "$PORT"
-        "$RASTA" run --allow "in tcp $PORT from $from" --facts "$WORK/facts5" -- podman run --rm -v "$HERE/probe.py:/probe.py:ro" --entrypoint python3 "$IMAGE" /probe.py serve "$PORT" > "$WORK/serve" 2>&1 &
+        printf '\n$ tests/host/run.sh --allow "in tcp %s from %s" -- podman run IMAGE sh -c '"'"'probe serve %s'"'"' &\n' "$PORT" "$from" "$PORT"
+        sh "$RUN" --allow "in tcp $PORT from $from" --facts "$WORK/facts5" -- podman run --rm -v "$HERE/probe.py:/probe.py:ro" --entrypoint python3 "$IMAGE" /probe.py serve "$PORT" > "$WORK/serve" 2>&1 &
         SERVER=$!
         i=0; until grep -q listening "$WORK/serve" || [ $i -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
         python3 -I "$HERE/probe.py" knock "$PORT" | sed 's/^/  /' > "$WORK/out"; cat "$WORK/out"
         if [ "$from" = host ]; then
             expect "the stated source is admitted" "sees its peer as 10.255.255.1"
-            printf '\n$ rasta run --allow "in tcp %s from host" -- podman run IMAGE true     (a second task, while the first runs)\n' "$PORT"
-            "$RASTA" run --allow "in tcp $PORT from host" -- podman run --rm --entrypoint true "$IMAGE" > "$WORK/out" 2>&1
+            printf '\n$ tests/host/run.sh --allow "in tcp %s from host" -- podman run IMAGE true     (a second task, while the first runs)\n' "$PORT"
+            sh "$RUN" --allow "in tcp $PORT from host" -- podman run --rm --entrypoint true "$IMAGE" > "$WORK/out" 2>&1
             echo "  exit $?: $(cat "$WORK/out")" | tee -a "$WORK/out"
             expect "the second task does not start" "exit 3"
         else
@@ -96,8 +98,8 @@ for step in $STEPS; do case $step in
     echo "  - the opener reaches TCP on the ports of the set, and UDP, at any address: RFC 0002, \"The wall behind\";"
     echo "  - each process writes its last words to a pipe that rasta reads, with a bound."
     for who in gate opener mover resolver; do
-        printf '\n$ RASTA_MISBEHAVE=%s rasta run --allow "out tls to public:443" -- podman run IMAGE (one fetch)\n' "$who"
-        RASTA_MISBEHAVE=$who "$RASTA_MISBEHAVE" run --allow "out tls to public:443" -- podman run --rm --entrypoint sh "$IMAGE" -c "curl -sS -m 8 -o /dev/null https://example.com/; sleep 2" 2>&1 | grep '"process"' > "$WORK/tries"
+        printf '\n$ RASTA_MISBEHAVE=%s tests/host/run.sh --allow "out tls to public:443" -- podman run IMAGE (one fetch)\n' "$who"
+        RASTA=$RASTA_MISBEHAVE RASTA_MISBEHAVE=$who sh "$RUN" --allow "out tls to public:443" -- podman run --rm --entrypoint sh "$IMAGE" -c "curl -sS -m 8 -o /dev/null https://example.com/; sleep 2" 2>&1 | grep '"process"' > "$WORK/tries"
         echo "  $(grep -c . "$WORK/tries") attempts; the kernel kills $(grep -c '"result":"killed"' "$WORK/tries") of them. The others:"
         grep -v '"result":"killed"' "$WORK/tries" | sed 's/.*"result":"\([^"]*\)","try":"\([^"]*\)".*/    \2: \1/'
     done

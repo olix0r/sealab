@@ -14,9 +14,10 @@
 # An image such as docker.io/library/python:3-slim holds both.
 #
 # The check of `host` needs port 38417 of the host's loopback, or the port
-# that RASTA_TEST_PORT names. `rasta run` needs XDG_RUNTIME_DIR, as rootless
-# podman does. The checks over IPv6 run where the host has a route to
-# 2606:4700:4700::1111, and say so where it has none.
+# that RASTA_TEST_PORT names. The script run.sh beside this one starts each
+# container in an island, and needs XDG_RUNTIME_DIR. The checks over IPv6 run
+# where the host has a route to 2606:4700:4700::1111, and say so where it has
+# none.
 #
 # Each probe is Python in a container named rastatry-*. The script prints one
 # line "ok N - WHAT" or "not ok N - WHAT" for each check, and exits 1 when a
@@ -28,8 +29,9 @@ if [ $# -ne 2 ]; then
     echo "usage: $0 RASTA IMAGE" >&2
     exit 2
 fi
-RASTA=$1
+export RASTA="$1"
 IMAGE=$2
+HERE=$(dirname "$0")
 WORK=$(mktemp -d)
 HOST_PORT=${RASTA_TEST_PORT:-38417}
 LISTENER="rastatry-listener-$$"
@@ -206,7 +208,7 @@ not_ok() {
 run_in_island() {
     name=$1
     shift
-    "$RASTA" run "$@" --facts "$WORK/$name.facts" -- \
+    sh "$HERE/run.sh" "$@" --facts "$WORK/$name.facts" -- \
         podman run --rm --name "rastatry-$name-$$" "$IMAGE" \
         python3 -c "$PROBE" "$name" "${HOST_ADDR:-192.0.2.1}" "$HOST_PORT" \
         >"$WORK/$name.out" 2>"$WORK/$name.err"
@@ -288,7 +290,7 @@ else
 fi
 # Without --facts, rasta writes no fact: the standard error is the
 # container's own, and its line passes as it is.
-"$RASTA" run --allow 'out tls to public:443' -- \
+sh "$HERE/run.sh" --allow 'out tls to public:443' -- \
     podman run --rm --name "rastatry-forge-$$" "$IMAGE" \
     python3 -c "$PROBE" tls "${HOST_ADDR:-192.0.2.1}" "$HOST_PORT" \
     >"$WORK/forge.out" 2>"$WORK/forge.err"
@@ -301,7 +303,7 @@ fi
 
 # IPv6, where the host routes it.
 if [ -n "$HOST_ADDR6" ]; then
-    "$RASTA" run --allow 'out tls to public:443' --facts "$WORK/v6.facts" -- \
+    sh "$HERE/run.sh" --allow 'out tls to public:443' --facts "$WORK/v6.facts" -- \
         podman run --rm --name "rastatry-v6-$$" "$IMAGE" \
         python3 -c "$PROBE" v6 "$HOST_ADDR6" "$HOST_PORT" \
         >"$WORK/v6.out" 2>"$WORK/v6.err"
@@ -370,41 +372,16 @@ fi
 podman rm -f "$LISTENER" >/dev/null 2>&1
 
 # --- 6. A text of the older grammar: exit 2 and the repair, before any start.
-"$RASTA" run --allow 'out https to example.com' -- \
+sh "$HERE/run.sh" --allow 'out https to example.com' -- \
     podman run --rm --name "rastatry-old-$$" "$IMAGE" true \
     >"$WORK/old.out" 2>"$WORK/old.err"
 status=$?
 WANT='rasta: allowance 1: "out https to example.com": no protocol "https". Write: out tls to example.com:443'
 if [ "$status" -eq 2 ] && [ "$(cat "$WORK/old.err")" = "$WANT" ] && [ ! -s "$WORK/old.out" ]; then
-    ok "run: \"out https to example.com\" exits 2 and prints the repair"
+    ok "up: \"out https to example.com\" exits 2 and prints the repair"
 else
-    not_ok "run: \"out https to example.com\" exits 2 and prints the repair" "it exits $status and prints \"$(head -c 300 "$WORK/old.err" | tr '\n' ' ')\""
+    not_ok "up: \"out https to example.com\" exits 2 and prints the repair" "it exits $status and prints \"$(head -c 300 "$WORK/old.err" | tr '\n' ' ')\""
 fi
-
-# A container that outlives rasta, or that holds a capability over the
-# island: exit 2 before any start, and podman holds no such container.
-refused() {
-    what=$1
-    shift
-    "$RASTA" run --allow 'out tls to public:443' -- \
-        podman run --name "rastatry-refused-$$" "$@" "$IMAGE" true \
-        >"$WORK/refused.out" 2>"$WORK/refused.err"
-    status=$?
-    if [ "$status" -eq 2 ] && [ ! -s "$WORK/refused.out" ] && ! podman container exists "rastatry-refused-$$"; then
-        ok "run: $what is refused with exit 2, and no container starts"
-    else
-        not_ok "run: $what is refused with exit 2, and no container starts" "it exits $status and prints \"$(head -c 300 "$WORK/refused.err" | tr '\n' ' ')\""
-        podman rm -f "rastatry-refused-$$" >/dev/null 2>&1
-    fi
-}
-refused '"-d"' -d
-refused '"--detach"' --detach
-refused '"--restart=always"' --restart=always
-refused '"--restart always"' --restart always
-refused '"--privileged"' --privileged
-refused '"--cap-add net_admin"' --cap-add net_admin
-refused '"--cap-add=CHOWN,CAP_NET_RAW"' --cap-add=CHOWN,CAP_NET_RAW
-refused '"--pid=host"' --pid=host
 
 # --- 7. rasta within: pairs of RFC 0003, each outcome.
 within() {

@@ -7,7 +7,8 @@
 # RASTA is the path of the release binary. RASTA_MISBEHAVE is the path of a
 # binary that is built with the feature "misbehave". IMAGE is an image that
 # podman holds, as slice1.sh needs it. The script stands beside slice1.sh and
-# runs it first: each check of slice 1 passes under confinement.
+# runs it first: each check of slice 1 passes under confinement. The script
+# run.sh beside it starts each container in an island.
 #
 # The host holds podman, ip, nft and pgrep, a kernel with Landlock ABI 6 or
 # later, and reaches example.com and 1.1.1.1.
@@ -29,10 +30,10 @@
 # The check of load makes 2,000 openings at one time. The mover has two
 # threads for each, so the host's user needs room for about 5,000 threads
 # (`ulimit -u`, and `TasksMax` of its slice), and the listener for 2,000.
-# The task holds 2,000 sockets under the limit of open descriptors that rasta
-# gives it: the run names no `--ulimit nofile`, which `rasta run` refuses.
+# The task holds 2,000 sockets under the limit of open descriptors that
+# run.sh gives it.
 #
-# No run here uses --no-confine. The script prints one line "ok N - WHAT" or
+# The script prints one line "ok N - WHAT" or
 # "not ok N - WHAT" for each check, and exits 1 when a check fails. A line
 # "# reach" names an attempt of a misbehaving process that passes.
 
@@ -42,7 +43,7 @@ if [ $# -ne 3 ]; then
     echo "usage: $0 RASTA RASTA_MISBEHAVE IMAGE" >&2
     exit 2
 fi
-RASTA=$1
+export RASTA="$1"
 MISBEHAVE=$2
 IMAGE=$3
 HERE=$(dirname "$0")
@@ -185,7 +186,7 @@ PY
 # Standard input is /dev/null, so no process of the run inherits a socket.
 island() {
     name=$1
-    "$RASTA" run --allow "$3" --facts "$WORK/$name.facts" -- \
+    sh "$HERE/run.sh" --allow "$3" --facts "$WORK/$name.facts" -- \
         podman run --rm --name "rastatry3-$name-$$" "$IMAGE" \
         python3 -c "$PROBE" "$2" "$PORT" \
         >"$WORK/$name.out" 2>"$WORK/$name.err" </dev/null
@@ -213,12 +214,12 @@ WHY="the facts: $(grep '"ev":"close"' "$WORK/big.facts" | head -c 400)"
 check "mover: the close of the transfer counts 1073741824 bytes down, and no reset" \
     sh -c "grep '\"ev\":\"close\"' '$WORK/big.facts' | grep '\"down\":1073741824' | grep -vq '\"reset\"'"
 
-# pid_of_run NAME: the pid of the `rasta run` that is root of podman's user
-# namespace, for the container NAME. It is the parent of the four processes.
+# pid_of_run NAME: the pid of the `rasta up` of a run. It is the parent of the
+# four processes, and the file of its facts tells it from another one.
 pid_of_run() {
     for pid in $(pgrep -f ' mover confine '); do
         parent=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
-        if { tr '\0' ' ' <"/proc/${parent:-0}/cmdline"; } 2>/dev/null | grep -q "rastatry3-$1-$$"; then
+        if { tr '\0' ' ' <"/proc/${parent:-0}/cmdline"; } 2>/dev/null | grep -qF "$WORK/$1.facts"; then
             echo "$parent"
             return
         fi
@@ -383,13 +384,14 @@ if wait_for_open long; then
     else
         not_ok "island: the gate is in a network namespace that is not the host's" "the gate shows \"$of_gate\""
     fi
-    # The container joins the island by a file of rasta's own, and by no
-    # path below /proc: a process number can pass to another process.
+    # The container joins the island by the file of --at. In podman's mount
+    # namespace, that file is the network namespace of the gate.
     mode=$(podman inspect --format '{{.HostConfig.NetworkMode}}' "rastatry3-long-$$" 2>&1)
-    if printf '%s\n' "$mode" | grep -Eq "^ns:${XDG_RUNTIME_DIR:-/nowhere}/rasta/island-[0-9]+\$"; then
-        ok "island: the container's network is a file below \$XDG_RUNTIME_DIR/rasta, and no path below /proc"
+    of_file=$(podman unshare stat -c %i "${mode#ns:}" 2>&1)
+    if [ -n "$of_gate" ] && [ "net:[$of_file]" = "$of_gate" ]; then
+        ok "island: the file that the container joins is the network namespace of the gate"
     else
-        not_ok "island: the container's network is a file below \$XDG_RUNTIME_DIR/rasta, and no path below /proc" "podman shows \"$mode\""
+        not_ok "island: the file that the container joins is the network namespace of the gate" "podman shows \"$mode\", which is \"$of_file\", and the gate shows \"$of_gate\""
     fi
 else
     not_ok "status: a long transfer opens" "no open in the facts; rasta said: $(said long)"
@@ -398,7 +400,7 @@ wait "$LONG"
 WHY="the probe gave \"$(cat "$WORK/long.out")\"; rasta said: $(said long)"
 check "mover: the long transfer arrives whole" grep -q '^slow bytes 15728640 ' "$WORK/long.out"
 
-# --- 4. The mover is killed in a run: the task ends, and rasta exits 3.
+# --- 4. The mover is killed in a run: `rasta up` exits 3, and run.sh gives that.
 island kill slow "out tcp to host:$PORT" &
 KILL=$!
 if wait_for_open kill; then
@@ -418,12 +420,6 @@ if wait_for_open kill; then
     else
         not_ok "end: with the mover killed, rasta exits 3 and names the mover" "it exits $status; kill said \"$(cat "$WORK/kill.kill")\"; rasta said: $(said kill)"
     fi
-    if podman container exists "rastatry3-kill-$$"; then
-        not_ok "end: with the mover killed, the container is gone" "podman still holds rastatry3-kill-$$"
-        podman rm -f "rastatry3-kill-$$" >/dev/null 2>&1
-    else
-        ok "end: with the mover killed, the container is gone"
-    fi
     WHY="the probe gave \"$(cat "$WORK/kill.out")\""
     check "end: the transfer of the killed mover does not arrive whole" \
         sh -c "! grep -q '^slow bytes 15728640 ' '$WORK/kill.out'"
@@ -432,75 +428,15 @@ else
     not_ok "end: a transfer opens before the mover is killed" "no open in the facts; rasta said: $(said kill)"
 fi
 
-# --- 5. The container ends with rasta. Its pid 1 ignores SIGTERM and SIGINT,
-# so only `podman rm --force` ends it.
-# stubborn NAME: starts such a container in an island, and waits for it.
-stubborn() {
-    "$RASTA" run --allow "out tcp to host:$PORT" --facts "$WORK/$1.facts" -- \
-        podman run --rm --name "rastatry3-$1-$$" "$IMAGE" \
-        python3 -c 'import signal, time
-signal.signal(signal.SIGTERM, signal.SIG_IGN)
-signal.signal(signal.SIGINT, signal.SIG_IGN)
-print("ready", flush=True)
-time.sleep(600)' >"$WORK/$1.out" 2>"$WORK/$1.err" </dev/null &
-    STUBBORN=$!
-    tries=0
-    until grep -q ready "$WORK/$1.out" 2>/dev/null || [ "$tries" -ge 150 ]; do
-        tries=$((tries + 1))
-        sleep 0.2
-    done
-    grep -q ready "$WORK/$1.out" 2>/dev/null
-}
-
-# gone NAME: waits until the run and its container are gone, for 30 seconds
-# at most.
-gone() {
-    tries=0
-    while { kill -0 "$STUBBORN" 2>/dev/null || podman container exists "rastatry3-$1-$$"; } &&
-        [ "$tries" -lt 150 ]; do
-        tries=$((tries + 1))
-        sleep 0.2
-    done
-    ! kill -0 "$STUBBORN" 2>/dev/null && ! podman container exists "rastatry3-$1-$$"
-}
-
-# ends NAME SIGNAL WHICH: sends the signal to the process that the caller
-# started (WHICH is "outer": it passes the signal on and waits), or to the
-# `rasta run` in podman's user namespace below it ("inner").
-ends() {
-    what="end: $2 to the $3 process of rasta ends a container whose pid 1 ignores it"
-    if stubborn "$1"; then
-        target=$STUBBORN
-        [ "$3" = inner ] && target=$(pid_of_run "$1")
-        started=$(date +%s)
-        kill "-$2" "${target:-0}" 2>"$WORK/$1.kill"
-        if gone "$1"; then
-            wait "$STUBBORN"
-            code=$?
-            ok "$what ($(($(date +%s) - started)) s, exit $code)"
-        else
-            not_ok "$what" "after 30 s: the run $(kill -0 "$STUBBORN" 2>/dev/null && echo lives || echo is gone), the container $(podman container exists "rastatry3-$1-$$" && echo lives || echo is gone); kill said \"$(cat "$WORK/$1.kill")\"; rasta said: $(said "$1")"
-            kill -KILL "$STUBBORN" 2>/dev/null
-            podman rm -f "rastatry3-$1-$$" >/dev/null 2>&1
-        fi
-    else
-        not_ok "$what" "the container does not start; rasta said: $(said "$1")"
-        kill -KILL "$STUBBORN" 2>/dev/null
-        podman rm -f "rastatry3-$1-$$" >/dev/null 2>&1
-    fi
-}
-ends term-outer TERM outer
-ends term-inner TERM inner
-ends int-inner INT inner
-# A run that ends leaves no file of its island and no file of its container.
-left=$(ls -A "${XDG_RUNTIME_DIR:-/nowhere}/rasta" 2>/dev/null | tr '\n' ' ')
+# A run leaves no file of its island. A run of another script counts too.
+left=$(ls -d "${XDG_RUNTIME_DIR:-/nowhere}"/rasta-run.* 2>/dev/null | tr '\n' ' ')
 if [ -z "$left" ]; then
-    ok "end: no run leaves a file below \$XDG_RUNTIME_DIR/rasta"
+    ok "end: no run leaves a file of its island"
 else
-    not_ok "end: no run leaves a file below \$XDG_RUNTIME_DIR/rasta" "it holds: $left (a run of another script counts too)"
+    not_ok "end: no run leaves a file of its island" "there is: $left"
 fi
 
-# --- 6. Load: 2,000 connections at one time, then 2,000 lookups at one time,
+# --- 5. Load: 2,000 connections at one time, then 2,000 lookups at one time,
 # then a new fetch and a new connection.
 LOAD=$(cat <<'PY'
 import selectors, socket, struct, sys, time, urllib.request
@@ -610,7 +546,7 @@ except OSError as e:
     print("load after fails", type(e).__name__, e, flush=True)
 PY
 )
-"$RASTA" run --allow "out tcp to host:$PORT" --allow 'out tls to example.com:443' \
+sh "$HERE/run.sh" --allow "out tcp to host:$PORT" --allow 'out tls to example.com:443' \
     --facts "$WORK/load.facts" -- \
     podman run --rm --name "rastatry3-load-$$" "$IMAGE" \
     python3 -c "$LOAD" "$PORT" >"$WORK/load.out" 2>"$WORK/load.err" </dev/null
@@ -635,7 +571,7 @@ WHY="the refusals in the facts: $(grep -c '"ev":"refuse' "$WORK/load.facts")"
 check "load: the refusals in the facts have a rate, and one fact counts those left out" \
     sh -c "grep '\"why\":\"left-out\"' '$WORK/load.facts' | grep -q '\"count\":[1-9]'"
 
-# --- 7. The build that misbehaves. Each of the four processes attempts the
+# --- 6. The build that misbehaves. Each of the four processes attempts the
 # fixed list right after its confinement, under `out tls to public:443`.
 sleep 600 &
 OUTSIDE=$!
@@ -660,7 +596,7 @@ for who in gate opener mover resolver; do
     RASTA_MISBEHAVE=$who RASTA_MISBEHAVE_OUT="$WORK/$who.lines" \
         RASTA_MISBEHAVE_PID=$OUTSIDE RASTA_MISBEHAVE_PORT=$PORT \
         RASTA_MISBEHAVE_HOST=${HOST_ADDR:-192.0.2.1} RASTA_MISBEHAVE_PUBLIC=$PUBLIC \
-        "$MISBEHAVE" run --allow 'out tls to public:443' --facts "$WORK/$who.facts" -- \
+        RASTA=$MISBEHAVE sh "$HERE/run.sh" --allow 'out tls to public:443' --facts "$WORK/$who.facts" -- \
         podman run --rm --name "rastatry3-$who-$$" "$IMAGE" true \
         >"$WORK/$who.out" 2>"$WORK/$who.err" </dev/null
     status=$?

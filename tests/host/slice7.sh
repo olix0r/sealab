@@ -1,19 +1,16 @@
 #!/bin/sh
 # The host test of what the other scripts leave out: a stranger that floods a
-# claimed port, the seccomp profile and the words behind the image, keyctl and
-# the protocols of a socket, the size of the facts, the fact of a flow of the
-# task beside many flows of peers, the bound of the peers, the peers on the
-# host, the end of a run by SIGHUP, SIGQUIT, a second SIGQUIT, a closed
-# terminal and the kill of the inner process, and a run under nohup whose
-# terminal closes.
+# claimed port, keyctl and the protocols of a socket under the seccomp
+# profile, the size of the facts, the fact of a flow of the task beside many
+# flows of peers, the bound of the peers, and the peers on the host.
 #
 #   tests/host/slice7.sh RASTA IMAGE
 #
 # RASTA is the path of the release binary. IMAGE is an image that podman
-# holds, with python3 and its module ctypes. The script runs no other script.
+# holds, with python3 and its module ctypes. The script run.sh beside this one
+# starts each container in an island.
 #
-# The host holds podman, ip and script (of util-linux). No check reaches the
-# outside.
+# The host holds podman and ip. No check reaches the outside.
 #
 # The checks need 102 ports of the host, from 28600 or from the port that
 # RASTA_TEST_PORT7 names. The range lies below the local ports that the kernel
@@ -31,7 +28,7 @@
 #   stream, and the end of a thread at the moment of a new job. `cargo test`
 #   holds the three.
 #
-# No run here uses --no-confine. The script prints one line "ok N - WHAT" or
+# The script prints one line "ok N - WHAT" or
 # "not ok N - WHAT" for each check, and exits 1 when a check fails. A line
 # "# note" states what the host shows where the script expects no one answer.
 
@@ -41,13 +38,13 @@ if [ $# -ne 2 ]; then
     echo "usage: $0 RASTA IMAGE" >&2
     exit 2
 fi
-RASTA=$1
+export RASTA="$1"
 IMAGE=$2
+HERE=$(dirname "$0")
 WORK=$(mktemp -d)
 PORT=${RASTA_TEST_PORT7:-28600}
 LAST=$((PORT + 99))
 CLAIM=$((PORT + 101))
-FILES=${XDG_RUNTIME_DIR:-/nowhere}/rasta
 ECHO="rastatry7-host-echo-$$"
 FLOOD="rastatry7-host-flood-$$"
 RUNS=
@@ -130,11 +127,10 @@ if [ "$tries" -ge 50 ]; then
     exit 1
 fi
 
-# The probe of a task. Its first argument names what it does. A word after
-# those that it reads changes nothing.
+# The probe of a task. Its first argument names what it does.
 PROBE=$(
     cat <<'PY'
-import ctypes, errno, os, select, signal, socket, sys, threading, time
+import ctypes, errno, os, select, socket, sys, threading, time
 HOST = "host.rasta.internal"
 mode, args = sys.argv[1], sys.argv[2:]
 
@@ -276,13 +272,6 @@ elif mode == "serve":
     print("ready", flush=True)
     while True:
         time.sleep(60)
-elif mode == "deaf":
-    # A first process that ignores each signal of an end that it can ignore.
-    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT):
-        signal.signal(number, signal.SIG_IGN)
-    print("ready", flush=True)
-    while True:
-        time.sleep(60)
 PY
 )
 
@@ -412,13 +401,9 @@ facts() {
 }
 
 # launch NAME ALLOWANCES ARGS...: one container in an island, with the probe,
-# in the background. STARTED is the number of `rasta` itself. OPTIONS holds
-# more options of podman, split at spaces. NOFILE is the hard limit of open
-# descriptors of the run, or nothing. LEAD is a program that starts `rasta`,
-# or nothing.
-OPTIONS=
+# in the background. STARTED is the number of run.sh. NOFILE is the hard limit
+# of open descriptors of the run, or nothing.
 NOFILE=
-LEAD=
 launch() {
     name=$1
     set=$2
@@ -428,20 +413,17 @@ launch() {
         if [ -n "$NOFILE" ]; then
             ulimit -n "$NOFILE" || exit 125
         fi
-        # shellcheck disable=SC2086
-        exec $LEAD "$RASTA" run --allow "$set" --facts "$WORK/$name.facts" -- \
-            podman run --rm $OPTIONS --name "rastatry7-$name-$$" "$IMAGE" \
+        exec sh "$HERE/run.sh" --allow "$set" --facts "$WORK/$name.facts" -- \
+            podman run --rm --name "rastatry7-$name-$$" "$IMAGE" \
             python3 -c "$PROBE" "$@"
     ) >"$WORK/$name.out" 2>"$WORK/$name.err" </dev/null &
     STARTED=$!
-    STARTED_NAME=$name
     RUNS="$RUNS $STARTED"
 }
 
 island() {
     launch "$@"
     wait "$STARTED"
-    STATUS=$?
 }
 
 ready() {
@@ -465,21 +447,6 @@ ends() {
     wait "$STARTED" 2>/dev/null
 }
 
-# gone WHAT NAME: the checks after the end of a run.
-gone() {
-    WHY="podman still holds the container; rasta said: $(said "$2")"
-    check "$1: at the exit of rasta, the container is gone" \
-        sh -c "! podman container exists 'rastatry7-$2-$$'"
-    WHY="it holds: $(ls -A "$FILES" 2>/dev/null | tr '\n' ' ')"
-    check "$1: at the exit of rasta, no file is below \$XDG_RUNTIME_DIR/rasta" \
-        sh -c "[ -z \"\$(ls -A '$FILES' 2>/dev/null)\" ]"
-}
-
-left=$(ls -A "$FILES" 2>/dev/null | tr '\n' ' ')
-if [ -n "$left" ]; then
-    echo "# note: before the first run, $FILES holds: $left. The checks of its files fail with it"
-fi
-
 # --- 1. A stranger floods a claimed port while flows of the task start. The
 # host is the stranger: the set admits another prefix alone.
 podman run -d --rm --network=host --name "$FLOOD" "$IMAGE" python3 -c "$CLIENT" \
@@ -501,44 +468,24 @@ WHY="the probe gave \"$(gave flood)\""
 check "flood: the task reads no byte of the stranger" \
     grep -Eq '^flows answers [0-9]+ strange 0$' "$WORK/flood.out"
 
-# --- 2. The profile, and a word behind the image that reads as one.
+# --- 2. The profile: keyctl, and the protocols of a socket.
 outcome() {
     sed -n "s/^$2 //p" "$WORK/$1.out" | tr '\n' ' ' | sed 's/ $//'
 }
-island behind "out tls to public:443" profile --security-opt seccomp=x --security-opt=seccomp=/nowhere
-WHY="the probe gave \"$(gave behind)\"; rasta said: $(said behind)"
-check "profile: with \`--security-opt seccomp=x\` behind the image, AF_VSOCK still fails with EAFNOSUPPORT, and keyctl with EPERM" \
-    [ "$(outcome behind vsock), $(outcome behind keyctl)" = "fails EAFNOSUPPORT, fails EPERM" ]
+island profile "out tls to public:443" profile
+WHY="the probe gave \"$(gave profile)\"; rasta said: $(said profile)"
+check "profile: a socket of AF_VSOCK fails with EAFNOSUPPORT, and keyctl with EPERM" \
+    [ "$(outcome profile vsock), $(outcome profile keyctl)" = "fails EAFNOSUPPORT, fails EPERM" ]
 for family in ip4 ip6; do
     for protocol in 132 256 262; do
-        WHY="the probe gave \"$(gave behind)\""
+        WHY="the probe gave \"$(gave profile)\""
         check "profile: a socket of $family with protocol $protocol fails with EPROTONOSUPPORT" \
-            [ "$(outcome behind "$family-$protocol")" = "fails EPROTONOSUPPORT" ]
+            [ "$(outcome profile "$family-$protocol")" = "fails EPROTONOSUPPORT" ]
     done
-    WHY="the probe gave \"$(gave behind)\""
+    WHY="the probe gave \"$(gave profile)\""
     check "profile: sockets of $family with the protocols 0, 6 and 17 open" \
-        [ "$(outcome behind "$family-0") $(outcome behind "$family-6") $(outcome behind "$family-17")" = "passes passes passes" ]
+        [ "$(outcome profile "$family-0") $(outcome profile "$family-6") $(outcome profile "$family-17")" = "passes passes passes" ]
 done
-
-# A profile of the command among podman's options. It permits keyctl, which
-# rasta's profile refuses. The mark is a call that passes, and not an errno:
-# crun keeps the filters that it has compiled, and the key of that cache
-# leaves out the errno of a rule, so a profile can fail a call with the errno
-# of an earlier profile of the same form.
-cat >"$WORK/own.json" <<'JSON'
-{"defaultAction": "SCMP_ACT_ALLOW", "syscalls": [{"names": ["swapon"], "action": "SCMP_ACT_ERRNO", "errnoRet": 1}]}
-JSON
-OPTIONS="--security-opt seccomp=$WORK/own.json"
-island own "out tls to public:443" profile
-OPTIONS=
-WHY="keyctl $(outcome own keyctl): it fails under rasta's profile, and passes under that of the command; rasta said: $(said own)"
-check "profile: of rasta's profile and one among podman's options, podman takes the one of the command" \
-    [ "$(outcome own keyctl)" = "passes" ]
-OPTIONS="--security-opt seccomp="
-island empty "out tls to public:443" profile
-OPTIONS=
-WHY="it exits $STATUS; rasta said: $(said empty)"
-check "profile: \`--security-opt seccomp=\` with no name is refused with exit 2" [ "$STATUS" -eq 2 ]
 
 # --- 3. The size of the facts: 3,000 flows, of one datagram each. Without a
 # rate, their opens alone take more than 500,000 bytes.
@@ -621,142 +568,5 @@ else
     not_ok "peers: a task with \`in udp $CLAIM from host\` starts" "the task gave \"$(gave host)\"; rasta said: $(said host)"
 fi
 ends
-
-# --- 6. The end of a run. The first process of each task ignores the signals.
-# A caller that ignores SIGHUP gives that to rasta, which then runs on.
-ignored=$(sed -n 's/^SigIgn:[[:space:]]*//p' /proc/self/status)
-case $ignored in
-*[13579bdf]) HUP= ;;
-*) HUP=1 ;;
-esac
-[ -n "$HUP" ] || echo "# note: this script ignores SIGHUP, as under nohup: the checks of SIGHUP and of a closed terminal do not run"
-for signal in ${HUP:+HUP:129} QUIT:131; do
-    word=${signal%:*}
-    if starts "end-$word" "in tcp $CLAIM from host" deaf; then
-        kill "-$word" "$STARTED"
-        wait "$STARTED"
-        STATUS=$?
-        WHY="it exits $STATUS; rasta said: $(said "end-$word")"
-        check "end: SIG$word ends rasta with exit ${signal#*:}" [ "$STATUS" -eq "${signal#*:}" ]
-        gone "SIG$word" "end-$word"
-    else
-        not_ok "end: a task starts for SIG$word" "the task gave \"$(gave "end-$word")\"; rasta said: $(said "end-$word")"
-        ends
-    fi
-done
-
-# A second SIGQUIT to the whole process group, as Ctrl-\ in a terminal sends
-# it. `setsid` makes the run a group of its own, whose number is that of
-# `rasta`. The first process of the task ignores the signal, so the removal
-# of the container takes 2 seconds, and the second signal comes within them.
-if command -v setsid >/dev/null 2>&1; then
-    LEAD=setsid
-    starts quit-twice "in tcp $CLAIM from host" deaf
-    started=$?
-    LEAD=
-    if [ "$started" -eq 0 ]; then
-        kill -QUIT "-$STARTED"
-        sleep 0.1
-        kill -QUIT "-$STARTED" 2>/dev/null
-        wait "$STARTED"
-        STATUS=$?
-        echo "# note: after two SIGQUIT to its group, rasta exits $STATUS and says: $(said quit-twice)"
-        gone "a second SIGQUIT" quit-twice
-    else
-        not_ok "end: a task starts for two SIGQUIT" "the task gave \"$(gave quit-twice)\"; rasta said: $(said quit-twice)"
-        ends
-    fi
-else
-    echo "# note: the host has no program \"setsid\": the check of a second SIGQUIT does not run"
-fi
-
-# A closed terminal: `script` gives the run a terminal of its own, and its
-# kill closes that terminal.
-if [ -n "$HUP" ] && command -v script >/dev/null 2>&1; then
-    cat >"$WORK/terminal.sh" <<SH
-echo \$\$ >"$WORK/terminal.pid"
-exec "$RASTA" run -- podman run --rm --name "rastatry7-terminal-$$" "$IMAGE" \
-    python3 -c "\$(cat "$WORK/probe.py")" deaf
-SH
-    printf '%s\n' "$PROBE" >"$WORK/probe.py"
-    script -qefc "sh '$WORK/terminal.sh'" "$WORK/terminal.log" >"$WORK/terminal.out" 2>"$WORK/terminal.err" </dev/null &
-    terminal=$!
-    if ready terminal; then
-        rasta=$(cat "$WORK/terminal.pid")
-        kill -KILL "$terminal"
-        tries=0
-        while [ -d "/proc/$rasta" ] && [ "$tries" -lt 50 ]; do
-            tries=$((tries + 1))
-            sleep 0.2
-        done
-        WHY="process $rasta still lives after 10 s"
-        check "end: rasta exits when its terminal closes" [ ! -d "/proc/$rasta" ]
-        gone "closed terminal" terminal
-    else
-        kill -TERM "$terminal" 2>/dev/null
-        not_ok "end: a task starts in a terminal of its own" "it gave \"$(gave terminal)\""
-    fi
-    wait "$terminal" 2>/dev/null
-elif [ -n "$HUP" ]; then
-    echo "# note: the host has no program \"script\": the check of a closed terminal does not run"
-fi
-
-# The same under `nohup`. The run does not outlive its terminal: `rasta`
-# ignores SIGHUP there, but the process that started it ends with the
-# terminal, and a run ends with the process that started it. The check holds
-# that nothing is left. The outputs are files, since `nohup` writes to a file of its own
-# otherwise.
-if command -v script >/dev/null 2>&1 && command -v nohup >/dev/null 2>&1; then
-    printf '%s\n' "$PROBE" >"$WORK/probe.py"
-    cat >"$WORK/nohup.sh" <<SH
-echo \$\$ >"$WORK/nohup.pid"
-exec nohup "$RASTA" run -- podman run --rm --name "rastatry7-nohup-$$" "$IMAGE" \
-    python3 -c "\$(cat "$WORK/probe.py")" deaf >"$WORK/nohup.out" 2>"$WORK/nohup.err"
-SH
-    script -qefc "sh '$WORK/nohup.sh'" "$WORK/nohup.log" >/dev/null 2>&1 </dev/null &
-    terminal=$!
-    ready nohup
-    started=$?
-    rasta=$(cat "$WORK/nohup.pid" 2>/dev/null)
-    RUNS="$RUNS $rasta"
-    if [ "$started" -eq 0 ]; then
-        kill -KILL "$terminal"
-        wait "$terminal" 2>/dev/null
-        # The end takes 3 seconds for the wait of the outer process, 2 for
-        # the container, and a moment more.
-        tries=0
-        while [ -d "/proc/$rasta" ] && [ "$tries" -lt 75 ]; do
-            tries=$((tries + 1))
-            sleep 0.2
-        done
-        WHY="process $rasta lives 15 seconds after its terminal; rasta said: $(said nohup)"
-        check "nohup: the run ends when its terminal closes" [ ! -d "/proc/$rasta" ]
-        kill -TERM "$rasta" 2>/dev/null
-        gone "a closed terminal under nohup" nohup
-    else
-        kill -TERM ${rasta:+"$rasta"} "$terminal" 2>/dev/null
-        wait "$terminal" 2>/dev/null
-        not_ok "nohup: a task starts under nohup in a terminal of its own" "it gave \"$(gave nohup)\"; rasta said: $(said nohup)"
-    fi
-else
-    echo "# note: the host has no program \"script\" or \"nohup\": the check of a run under nohup does not run"
-fi
-
-# The kill of the inner process, whose number stands in a file of the run.
-if starts killed "in tcp $CLAIM from host" deaf; then
-    inner=$(cat "$FILES/run-$STARTED" 2>/dev/null)
-    kill -KILL "${inner:-none}" 2>/dev/null
-    WHY="the file run-$STARTED holds \"$inner\""
-    check "end: the inner process of the run takes a SIGKILL" [ -n "$inner" ]
-    [ -n "$inner" ] || kill -TERM "$STARTED"
-    wait "$STARTED"
-    STATUS=$?
-    WHY="it exits $STATUS"
-    check "end: rasta exits with a failure when its inner process is killed" [ "$STATUS" -ne 0 ]
-    gone "killed inner process" killed
-else
-    not_ok "end: a task starts for the kill of the inner process" "the task gave \"$(gave killed)\"; rasta said: $(said killed)"
-    ends
-fi
 
 exit "$FAILED"

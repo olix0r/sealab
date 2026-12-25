@@ -7,8 +7,8 @@
 #
 # RASTA is the path of the release binary. IMAGE is an image that podman
 # holds, with python3 and its module ctypes, and with the certificates of
-# the public authorities, as slice1.sh needs it. The script runs no other
-# script: slice45.sh holds the slices before these.
+# the public authorities, as slice1.sh needs it. The script run.sh beside this
+# one starts each container. slice45.sh holds the slices before these.
 #
 # The host holds podman and ip, and reaches example.com.
 #
@@ -19,7 +19,7 @@
 #   A line "# note" states the three numbers of the 1,000 connections.
 # - the work of a package manager under the profile. No check runs one.
 #
-# No run here uses --no-confine. The script prints one line "ok N - WHAT" or
+# The script prints one line "ok N - WHAT" or
 # "not ok N - WHAT" for each check, and exits 1 when a check fails. A line
 # "# note" states what the host shows where the script expects no one answer.
 
@@ -29,8 +29,9 @@ if [ $# -ne 2 ]; then
     echo "usage: $0 RASTA IMAGE" >&2
     exit 2
 fi
-RASTA=$1
+export RASTA="$1"
 IMAGE=$2
+HERE=$(dirname "$0")
 WORK=$(mktemp -d)
 cleanup() {
     podman ps -a --format '{{.Names}}' 2>/dev/null | grep "^rastatry26-.*-$$\$" |
@@ -172,17 +173,15 @@ time.sleep(1)
 PY
 )
 
-# island NAME ALLOWANCES OPTIONS ATTEMPT...: one container in an island, with
-# the probe. OPTIONS is one word of options for podman, or "". Standard
-# input is /dev/null, so no process of the run inherits a socket.
+# island NAME ALLOWANCES ATTEMPT...: one container in an island, with the
+# probe. Standard input is /dev/null, so no process of the run inherits a
+# socket.
 island() {
     name=$1
     set=$2
-    options=$3
-    shift 3
-    # shellcheck disable=SC2086
-    "$RASTA" run --allow "$set" --facts "$WORK/$name.facts" -- \
-        podman run --rm --name "rastatry26-$name-$$" $options "$IMAGE" \
+    shift 2
+    sh "$HERE/run.sh" --allow "$set" --facts "$WORK/$name.facts" -- \
+        podman run --rm --name "rastatry26-$name-$$" "$IMAGE" \
         python3 -c "$PROBE" "$@" \
         >"$WORK/$name.out" 2>"$WORK/$name.err" </dev/null
     echo "$?" >"$WORK/$name.status"
@@ -224,7 +223,7 @@ V6=$(ip -6 route get 2606:4700:4700::1111 2>/dev/null | grep -c ' src ')
 ATTEMPTS="tcp,1.1.1.1,22 udp,9.9.9.9,123 ping,8.8.8.8"
 [ "$V6" -gt 0 ] && ATTEMPTS="$ATTEMPTS tcp,2001:db8::7,25"
 # shellcheck disable=SC2086
-island refused "out tls to example.com:443" "" $ATTEMPTS
+island refused "out tls to example.com:443" $ATTEMPTS
 
 WHY="the probe gave \"$(gave refused)\"; rasta said: $(said refused)"
 check "refusals: a TCP port that no allowance names is refused at once" \
@@ -267,7 +266,7 @@ check "refusals: a few refusals leave no fact out" \
     [ "$(count refused '"left-out"')" -eq 0 ]
 
 # --- 2. Many refusals: the rate of the facts, and the count of the rest.
-island many "out tls to example.com:443" "" many,1.1.1.1,22,1000
+island many "out tls to example.com:443" many,1.1.1.1,22,1000
 TOOK=$(sed -n 's/^many refused [0-9]* of 1000 in \([0-9]*\)\..*/\1/p' "$WORK/many.out")
 WHY="the probe gave \"$(gave many)\"; rasta said: $(said many)"
 check "many: each of 1,000 connections to a refused port is refused" \
@@ -290,7 +289,7 @@ check "many: the facts and the count hold no more than 1,000 refusals" \
 echo "# note: of 1,000 refusals, $WRITTEN are facts, $COUNTS facts count $LEFT more, and the table's own rate left out $((1000 - WRITTEN - LEFT)) with no count"
 
 # --- 3. The task's seccomp profile.
-island walls "out tls to example.com:443" "" \
+island walls "out tls to example.com:443" \
     family,40 family,1 family,2 family,10 family,16 family,17 family,38 \
     userns uring fetch,https://example.com/
 WHY="the probe gave \"$(gave walls)\"; rasta said: $(said walls)"
@@ -312,26 +311,12 @@ WHY="the probe gave \"$(gave walls)\"; rasta said: $(said walls); the facts: $(f
 check "profile: the task fetches a page under the profile" \
     grep -q '^fetch gives 200 ' "$WORK/walls.out"
 
-# The command's own profile passes as it is. This one permits each call
-# and gives a socket of AF_VSOCK an errno that no other filter gives.
-cat >"$WORK/own.json" <<'JSON'
-{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"names":["socket"],"action":"SCMP_ACT_ERRNO","errnoRet":93,"args":[{"index":0,"value":40,"op":"SCMP_CMP_EQ"}]}]}
-JSON
-island own "out tls to example.com:443" "--security-opt=seccomp=$WORK/own.json" family,40 family,2
-WHY="the probe gave \"$(gave own)\"; rasta said: $(said own)"
-check "profile: a profile that the command names is the one in force" \
-    grep -q '^family 40 fails EPROTONOSUPPORT$' "$WORK/own.out"
-
-island none "out tls to example.com:443" "--security-opt=seccomp=unconfined" family,40
-WHY="it exits $(cat "$WORK/none.status"); the probe gave \"$(gave none)\"; rasta said: $(said none)"
-check "profile: \`seccomp=unconfined\` ends the run with exit 2, and no container starts" \
-    sh -c "[ \"\$(cat '$WORK/none.status')\" -eq 2 ] && [ ! -s '$WORK/none.out' ] && grep -q 'seccomp=unconfined' '$WORK/none.err'"
-
-left=$(ls -A "${XDG_RUNTIME_DIR:-/nowhere}/rasta" 2>/dev/null | tr '\n' ' ')
+# A run leaves no file of its island. A run of another script counts too.
+left=$(ls -d "${XDG_RUNTIME_DIR:-/nowhere}"/rasta-run.* 2>/dev/null | tr '\n' ' ')
 if [ -z "$left" ]; then
-    ok "end: no run leaves a file below \$XDG_RUNTIME_DIR/rasta, the profile's included"
+    ok "end: no run leaves a file of its island"
 else
-    not_ok "end: no run leaves a file below \$XDG_RUNTIME_DIR/rasta" "it holds: $left"
+    not_ok "end: no run leaves a file of its island" "there is: $left"
 fi
 
 exit "$FAILED"
