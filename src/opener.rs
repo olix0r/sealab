@@ -3539,6 +3539,44 @@ pub mod tests {
     }
 
     #[test]
+    fn many_peers_leave_the_facts_of_a_flow_of_the_task() {
+        let (_far, far_port) = far_side();
+        let (set, sockets, port, _) =
+            claimed(|port, _| format!("in udp {port} from host, out udp to host:{far_port}"));
+        // At a low bound each new peer replaces one, and few sockets are open.
+        let bench = bench_flows(&set, "in-many", Limits::default(), sockets, Some(20));
+        socket2::SockRef::from(bench.chan())
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        for _ in 0..300 {
+            let peer = far_side().0;
+            peer.send_to(b"knock", ("127.0.0.1", port)).unwrap();
+            // A slow machine may refuse a peer at the bound, and no record
+            // comes then: the next peer follows.
+            let mut buf = Vec::new();
+            while let Ok(Some((len, _))) = bench.chan().recv_big(&mut buf) {
+                if let Down::InUdp { id, .. } = Down::decode(&buf[..len]).unwrap() {
+                    let (_task, island) = crate::flow::tests::pair();
+                    bench.send_with(Up::InSock { id }, &island);
+                    break;
+                }
+            }
+        }
+        let _own = start_flow(&bench, 1, 5000, host_at(far_port), b"own");
+        for _ in 0..500 {
+            let opens = bench.facts_of("open", 1);
+            if opens
+                .iter()
+                .any(|open| open["dir"] == "out" && open["port"] == far_port)
+            {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("no fact names the flow of the task");
+    }
+
+    #[test]
     fn a_flow_of_the_task_replaces_no_peer() {
         let (far, far_port) = far_side();
         let (set, sockets, port, _) =

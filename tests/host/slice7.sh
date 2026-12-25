@@ -1,7 +1,8 @@
 #!/bin/sh
 # The host test of what the other scripts leave out: a stranger that floods a
 # claimed port, the seccomp profile and the words behind the image, keyctl and
-# the protocols of a socket, the size of the facts, the bound of the peers,
+# the protocols of a socket, the size of the facts, the fact of a flow of the
+# task beside many flows of peers, the bound of the peers,
 # the peers on the host, and the end of a run by SIGHUP, SIGQUIT, a closed
 # terminal and the kill of the inner process.
 #
@@ -232,13 +233,14 @@ elif mode == "hold":
 elif mode == "serve":
     # A socket at the claimed port that answers each peer with its word, and
     # a flow of the task's own. At the word "own" it answers with the port
-    # that the echo sees of that flow.
+    # that the echo sees of that flow. At the word "new" it starts one more
+    # flow, to the port of the echo after that.
     port, echo = int(args[0]), int(args[1])
     to = (socket.gethostbyname(HOST), echo)
     own = udp()
     own.settimeout(5)
 
-    def seen():
+    def seen(own=own, to=to):
         try:
             own.sendto(b"own", to)
             return own.recvfrom(512)[0].split()[0]
@@ -256,7 +258,13 @@ elif mode == "serve":
             word, peer = s.recvfrom(512)
             if not word.startswith(b"quiet"):
                 print("datagram from", peer[0], word.decode(), flush=True)
-                s.sendto(seen() if word == b"own" else b"task:" + word, peer)
+                if word == b"new":
+                    new = udp()
+                    new.settimeout(3)
+                    answer = seen(new, (to[0], echo + 1))
+                else:
+                    answer = seen() if word == b"own" else b"task:" + word
+                s.sendto(answer, peer)
 
     threading.Thread(target=serve, args=(socket.AF_INET, "0.0.0.0"), daemon=True).start()
     try:
@@ -322,6 +330,28 @@ elif mode == "peers":
         time.sleep(0.003)
     time.sleep(1)
     print("own-port", ask(udp(addr), "own"), flush=True)
+elif mode == "crowd":
+    # Many peers, one datagram each, and more of them while one more peer
+    # sends the word "new": the rate of the facts gets no rest before the
+    # task's new flow.
+    held, done = [], threading.Event()
+
+    def knock():
+        held.append(udp(addr))
+        held[-1].sendto(b"quiet", (addr, port))
+        time.sleep(0.003)
+
+    def more():
+        while not done.is_set() and len(held) < 900:
+            knock()
+
+    for i in range(int(sys.argv[4])):
+        knock()
+    thread = threading.Thread(target=more)
+    thread.start()
+    print("new-port", ask(udp(addr), "new"), flush=True)
+    done.set()
+    thread.join()
 elif mode == "twins":
     # Two peers of the host with one source port.
     a = udp("127.0.0.1")
@@ -517,7 +547,24 @@ check "facts: 3,000 flows of a task write less than 300,000 bytes" \
     sh -c "grep -q '^many sent [23]' '$WORK/many.out' && [ '$size' -gt 0 ] && [ '$size' -lt 300000 ]"
 WHY="the facts: $(facts many 'left-out')"
 check "facts: a fact counts the opens and closes of flows that the rate left out" \
-    grep -Eq '"ev":"left-out","proto":"udp","count":[1-9]' "$WORK/many.facts"
+    grep -Eq '"ev":"left-out","dir":"out","proto":"udp","count":[1-9]' "$WORK/many.facts"
+
+# The facts of the peers' flows have a rate of their own.
+if starts crowd "in udp $CLAIM from host, out udp to host:$PORT-$LAST" serve "$CLAIM" "$PORT"; then
+    client crowd-peers crowd 127.0.0.1 "$CLAIM" 300
+    WHY="the client gave \"$(gave crowd-peers)\"; rasta said: $(said crowd)"
+    check "facts: after 300 flows of peers, a new flow of the task starts and gets its answer" \
+        grep -Eq '^new-port [0-9]+$' "$WORK/crowd-peers.out"
+    WHY="the facts: $(facts crowd '"dir":"out"')"
+    check "facts: after 300 flows of peers, the \`open\` of the task's new flow is in the facts" \
+        grep -q "\"ev\":\"open\",\"dir\":\"out\",\"proto\":\"udp\".*\"port\":$((PORT + 1))," "$WORK/crowd.facts"
+else
+    not_ok "facts: a task with \`in udp $CLAIM from host\` starts" "the task gave \"$(gave crowd)\"; rasta said: $(said crowd)"
+fi
+ends
+WHY="the facts: $(facts crowd 'left-out')"
+check "facts: a fact with \`dir\` in counts the opens and closes of peers that the rate left out" \
+    grep -Eq '"ev":"left-out","dir":"in","proto":"udp","count":[1-9]' "$WORK/crowd.facts"
 
 # --- 4. The bound of the peers. A hard limit of 1,024 descriptors gives a
 # bound of 352 openings, and 176 of them to peers.

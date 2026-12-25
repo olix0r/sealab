@@ -15,8 +15,10 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 /// facts of that opening and of its close have no rate.
 const BURST: f64 = 50.0;
 const EACH_SECOND: f64 = 10.0;
-/// The rate of the facts of UDP flows, their opens and closes together. A
-/// flow costs one datagram, and a peer outside sends it under any source.
+/// The rate of the facts of UDP flows, their opens and closes together: one
+/// rate for each direction. A flow costs one datagram, and a peer outside
+/// sends it under any source. With a rate of its own, the task's flows stay
+/// in the facts beside any number of peers.
 const FLOW_BURST: f64 = 100.0;
 const FLOW_EACH_SECOND: f64 = 20.0;
 
@@ -62,8 +64,12 @@ impl Rate {
 struct State {
     to: File,
     refusals: Rate,
-    flows: Rate,
+    /// The rates of the flows, in the order of `DIRS`.
+    flows: [Rate; 2],
 }
+
+/// The directions of a flow, as its facts have them.
+const DIRS: [&str; 2] = ["out", "in"];
 
 /// The date of a day, counted from 1970-01-01, in the Gregorian calendar.
 fn date(days: u64) -> (u64, u64, u64) {
@@ -116,7 +122,7 @@ fn now() -> String {
 }
 
 impl State {
-    /// The facts that count what the two rates left out, when they left out
+    /// The facts that count what the rates left out, when they left out
     /// some. Each count starts anew.
     fn counts(&mut self) -> String {
         let mut text = String::new();
@@ -125,10 +131,16 @@ impl State {
             let count = [("why", "left-out".into()), ("count", refusals.into())];
             text.push_str(&line(&now(), "refuse", &count));
         }
-        let flows = std::mem::take(&mut self.flows.left_out);
-        if flows > 0 {
-            let count = [("proto", "udp".into()), ("count", flows.into())];
-            text.push_str(&line(&now(), "left-out", &count));
+        for (dir, rate) in DIRS.iter().zip(&mut self.flows) {
+            let flows = std::mem::take(&mut rate.left_out);
+            if flows > 0 {
+                let count = [
+                    ("dir", (*dir).into()),
+                    ("proto", "udp".into()),
+                    ("count", flows.into()),
+                ];
+                text.push_str(&line(&now(), "left-out", &count));
+            }
         }
         text
     }
@@ -148,7 +160,7 @@ impl Facts {
         Facts(Mutex::new(State {
             to,
             refusals: Rate::new(BURST, EACH_SECOND),
-            flows: Rate::new(FLOW_BURST, FLOW_EACH_SECOND),
+            flows: DIRS.map(|_| Rate::new(FLOW_BURST, FLOW_EACH_SECOND)),
         }))
     }
 
@@ -164,11 +176,13 @@ impl Facts {
     }
 
     /// Writes the fact of the open or of the close of a UDP flow, when the
-    /// rate of flows permits one. A later fact counts those that it leaves
-    /// out: `"ev":"left-out","proto":"udp","count":N`.
+    /// rate of its direction permits one. The field `dir` names the
+    /// direction. A later fact counts those that the rate leaves out:
+    /// `"ev":"left-out","dir":"in","proto":"udp","count":N`.
     pub fn flow(&self, ev: &str, fields: &[(&str, Value)]) {
+        let inward = fields.iter().any(|(key, dir)| *key == "dir" && dir == "in");
         let mut state = self.state();
-        if state.flows.permits() {
+        if state.flows[usize::from(inward)].permits() {
             state.write(ev, fields);
         }
     }
@@ -286,7 +300,14 @@ mod tests {
         const FLOWS: u64 = 20_000;
         for port in 0..FLOWS {
             let ev = if port % 2 == 0 { "open" } else { "close" };
-            facts.flow(ev, &[("proto", "udp".into()), ("port", port.into())]);
+            facts.flow(
+                ev,
+                &[
+                    ("dir", "out".into()),
+                    ("proto", "udp".into()),
+                    ("port", port.into()),
+                ],
+            );
         }
         let took = started.elapsed().as_secs_f64();
         // The flows take nothing from the rate of refusals, and a connection
@@ -315,6 +336,45 @@ mod tests {
             })
             .sum();
         assert_eq!(written + left_out, FLOWS);
+    }
+
+    #[test]
+    fn the_flows_of_peers_take_nothing_from_the_rate_of_the_flows_of_the_task() {
+        let flows_of = |dir: &str, count: u64, facts: &Facts| {
+            for port in 0..count {
+                facts.flow(
+                    "open",
+                    &[
+                        ("dir", dir.into()),
+                        ("proto", "udp".into()),
+                        ("port", port.into()),
+                    ],
+                );
+            }
+        };
+        for (many, few) in [("in", "out"), ("out", "in")] {
+            let (facts, path) = facts_in_a_file(&format!("sides-{many}"));
+            flows_of(many, 5_000, &facts);
+            flows_of(few, 50, &facts);
+            facts.end();
+            let lines = read(&path);
+            let _ = std::fs::remove_file(&path);
+            let opens = |dir: &str| {
+                let is = |fact: &&Value| fact["ev"] == "open" && fact["dir"] == dir;
+                lines.iter().filter(is).count() as u64
+            };
+            assert_eq!(opens(few), 50, "{few} beside {many}");
+            // The count names the direction of the flows that it counts.
+            let left_out: u64 = lines
+                .iter()
+                .filter(|fact| fact["ev"] == "left-out")
+                .map(|fact| {
+                    assert_eq!((&fact["dir"], &fact["proto"]), (&many.into(), &"udp".into()));
+                    fact["count"].as_u64().unwrap()
+                })
+                .sum();
+            assert_eq!(opens(many) + left_out, 5_000);
+        }
     }
 
     #[test]

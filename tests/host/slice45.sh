@@ -709,7 +709,7 @@ flow_facts() {
 # flows_counted NAME: the opens and closes of UDP flows of a run: those that
 # the facts state, and those that a fact counts as left out.
 flows_counted() {
-    left=$(sed -n 's/.*"ev":"left-out","proto":"udp","count":\([0-9]*\).*/\1/p' "$WORK/$1.facts" |
+    left=$(sed -n 's/.*"ev":"left-out","dir":"[a-z]*","proto":"udp","count":\([0-9]*\).*/\1/p' "$WORK/$1.facts" |
         awk '{ sum += $1 } END { print sum + 0 }')
     echo $(($(flow_facts "$1" open) + $(flow_facts "$1" close) + left))
 }
