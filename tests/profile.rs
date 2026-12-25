@@ -34,12 +34,17 @@
 //!   pointer, where no filter reads it.
 //! - `archMap` has x86_64 and aarch64, and no architecture below either.
 //!   Podman takes the entry of its host alone, so the filter ends a thread
-//!   that makes a 32-bit or an x32 call. The rules read arguments by their
-//!   place, and the places are checked for these two machines alone.
+//!   that makes a 32-bit or an x32 call.
 //! - `unshare` and `clone` with `CLONE_NEWUSER` get `EPERM`. The flags of
 //!   each are argument 0 on both architectures. `clone3` passes its flags
 //!   behind a pointer, so it is out and gets `ENOSYS`, at which a C library
 //!   takes `clone`.
+//! - The rule that permits `unshare` and `clone` has `includes.arches`, and
+//!   podman takes it on `amd64` and `arm64` alone. On s390x the flags of
+//!   `clone` are argument 1, and the rule would read a pointer. On each other
+//!   machine both calls fail. The rules for `personality`, `socket` and
+//!   `socketpair` read arguments too, and the places of those are the same on
+//!   each machine.
 //! - `setns` is allowed alone. The resolved default names it in a rule that
 //!   allows and in a rule that gives `EPERM`.
 //! - `io_uring_setup`, `io_uring_enter` and `io_uring_register` stay out, as
@@ -66,15 +71,32 @@ fn profile() -> Value {
     serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
 }
 
-/// What the profile does with one call: the action and the errno of
-/// each rule that holds, or of the default. Two rules that hold with
+/// The machines whose places of arguments are checked, by the names that
+/// podman gives them.
+const MACHINES: [&str; 2] = ["amd64", "arm64"];
+
+/// What the profile does with one call on each of `MACHINES`, which is one
+/// and the same.
+fn outcome(profile: &Value, name: &str, args: &[u64]) -> (String, u64) {
+    let [one, other] = MACHINES.map(|machine| outcome_on(profile, machine, name, args));
+    assert_eq!(one, other, "{name} {args:?}");
+    one
+}
+
+/// What the profile does with one call on `machine`: the action and the errno
+/// of each rule that holds, or of the default. Podman leaves out a rule whose
+/// `includes.arches` does not name the machine. Two rules that hold with
 /// two outcomes are a fault of the profile, since libseccomp gives no
 /// order to rules.
-fn outcome(profile: &Value, name: &str, args: &[u64]) -> (String, u64) {
+fn outcome_on(profile: &Value, machine: &str, name: &str, args: &[u64]) -> (String, u64) {
     let arg = |at: u64| args.get(at as usize).copied().unwrap_or(0);
     let mut found: Vec<(String, u64)> = Vec::new();
     for rule in profile["syscalls"].as_array().unwrap() {
         if !rule["names"].as_array().unwrap().iter().any(|n| n == name) {
+            continue;
+        }
+        let machines = rule["includes"]["arches"].as_array();
+        if machines.is_some_and(|arches| arches.iter().all(|arch| arch != machine)) {
             continue;
         }
         let holds = rule["args"].as_array().is_none_or(|conditions| {
@@ -210,6 +232,44 @@ fn no_call_makes_a_user_namespace_or_a_ring() {
 }
 
 #[test]
+fn on_a_machine_that_nobody_checked_no_call_makes_a_user_namespace() {
+    // On s390x the flags of `clone` are argument 1, and argument 0 is a
+    // pointer to a stack.
+    let profile = profile();
+    let stack = 0x3ff_8000_0000;
+    for machine in ["s390x", "ppc64le", "riscv64", "mips64", "arm", "x86"] {
+        for call in ["clone", "clone3", "unshare"] {
+            for args in [
+                &[0, CLONE_NEWUSER][..],
+                &[stack, CLONE_NEWUSER],
+                &[CLONE_NEWUSER, 0],
+                &[0, libc::SIGCHLD as u64],
+            ] {
+                let got = outcome_on(&profile, machine, call, args);
+                assert_eq!(got.0, "SCMP_ACT_ERRNO", "{machine} {call} {args:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_rule_that_permits_by_an_argument_knows_the_place_of_that_argument() {
+    // These calls have their arguments in one order on each machine of Linux.
+    let same = ["personality", "socket", "socketpair"];
+    let profile = profile();
+    for rule in profile["syscalls"].as_array().unwrap() {
+        let reads = rule["args"].as_array().is_some_and(|args| !args.is_empty());
+        if !reads || rule["action"] != "SCMP_ACT_ALLOW" {
+            continue;
+        }
+        let names = rule["names"].as_array().unwrap();
+        if names.iter().any(|name| !same.iter().any(|s| name == s)) {
+            assert_eq!(rule["includes"]["arches"], serde_json::json!(MACHINES));
+        }
+    }
+}
+
+#[test]
 fn each_call_has_one_outcome_and_plain_work_passes() {
     let profile = profile();
     let mut names: Vec<&str> = profile["syscalls"]
@@ -308,12 +368,15 @@ fn a_call_that_no_rule_names_fails_and_each_rule_holds_on_each_host() {
     assert_eq!(profile["defaultErrnoRet"], 38);
     let rules = profile["syscalls"].as_array().unwrap();
     assert_eq!(rules.len(), 65);
-    // With `includes` or `excludes`, a rule depends on the capabilities or
-    // the architecture, and `outcome` reads neither.
+    // `outcome_on` reads the machines of `includes`, and no capability of it
+    // and no `excludes`.
     for rule in rules {
+        if let Some(includes) = rule.get("includes") {
+            assert_eq!(*includes, serde_json::json!({ "arches": MACHINES }));
+        }
         for key in rule.as_object().unwrap().keys() {
             assert!(
-                ["names", "action", "errnoRet", "args"].contains(&key.as_str()),
+                ["names", "action", "errnoRet", "args", "includes"].contains(&key.as_str()),
                 "{key}"
             );
         }

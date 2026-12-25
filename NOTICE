@@ -18,6 +18,7 @@ examples/podman/seccomp.json
   - socketcall is out, and archMap has x86_64 and aarch64 with no 32-bit
     architecture below them;
   - unshare and clone with CLONE_NEWUSER get EPERM, and clone3 is out;
+  - the rule that permits unshare and clone holds on amd64 and arm64 alone;
   - setns stands in one rule, which allows it;
   - keyctl gets EPERM.
   The head of tests/profile.rs gives the reason of each change.
