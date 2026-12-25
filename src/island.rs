@@ -363,7 +363,12 @@ pub fn listeners() -> io::Result<Listeners> {
         tcp.set_out_of_band_inline(true)?;
         addr.set_port(TCP_PORT);
         tcp.bind(&addr.into())?;
-        tcp.listen(128)?;
+        // The kernel holds this many connections that the gate has not yet
+        // accepted, and drops the SYN of one more, which the task sends again
+        // after a second. A task that opens some hundreds at one time fills
+        // a short queue. The limit `net.core.somaxconn` of the namespace,
+        // 4,096 by default, caps the number.
+        tcp.listen(4096)?;
         sys::set_int(udp.as_fd(), level, with_dst, 1)?;
         addr.set_port(UDP_PORT);
         udp.bind(&addr.into())?;
