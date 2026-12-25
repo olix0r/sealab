@@ -11,7 +11,7 @@
 # slice3.sh first, and slice3.sh runs slice1.sh. RASTA_TEST_ALONE=1 runs
 # neither.
 #
-# The host holds podman, ip and pgrep, and reaches example.com and
+# The host holds podman, ip, ss and pgrep, and reaches example.com and
 # time.cloudflare.com.
 #
 # The checks need three ports of the host, from 38445 or from the port that
@@ -21,6 +21,8 @@
 #
 # The echo answers each datagram with the port that the datagram comes from,
 # a space, and the datagram. It answers no datagram that starts with "quiet".
+# It also listens for TCP at the first port of 127.0.0.1, and answers each
+# connection with "pong".
 #
 # What the script cannot check, and why:
 # - `in tcp PORT from HOST_ADDR/32` admits no peer. A peer with an address of
@@ -31,6 +33,10 @@
 #
 # The check of load makes 500 flows and 200 connections. The mover has one
 # thread for each flow and two for each connection.
+#
+# The check of two tasks holds descriptors in flight up to the limit of
+# descriptors of a task, which is 65,536 on most hosts. They cost the
+# host's user that much kernel memory for the time of the check.
 #
 # No run here uses --no-confine. The script prints one line "ok N - WHAT" or
 # "not ok N - WHAT" for each check, and exits 1 when a check fails. A line
@@ -50,7 +56,9 @@ WORK=$(mktemp -d)
 PORT=${RASTA_TEST_PORT45:-38445}
 PORT2=$((PORT + 1))
 CLAIM=$((PORT + 2))
-ECHO="rastatry45-echo-$$"
+# No run has the label "host-echo": a run NAME is the container
+# rastatry45-NAME-$$, and two containers share no name.
+ECHO="rastatry45-host-echo-$$"
 RUNS=
 cleanup() {
     for pid in $RUNS; do
@@ -125,10 +133,25 @@ def serve(addr, port):
         if not data.startswith(b"quiet"):
             s.sendto(str(peer[1]).encode() + b" " + data, peer)
 
+def pong(port):
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("127.0.0.1", port))
+    s.listen(128)
+    while True:
+        c, peer = s.accept()
+        try:
+            c.recv(64)
+            c.sendall(b"pong")
+        except OSError:
+            pass
+        c.close()
+
 ports = [int(sys.argv[1]), int(sys.argv[2])]
 for addr in sys.argv[3:]:
     for port in ports:
         threading.Thread(target=serve, args=(addr, port), daemon=True).start()
+threading.Thread(target=pong, args=(ports[0],), daemon=True).start()
 time.sleep(0.5)
 print("ready", flush=True)
 while True:
@@ -145,7 +168,7 @@ heard() {
 
 # The probe of a task. Its first argument names what it does.
 PROBE=$(cat <<'PY'
-import socket, sys, threading, time, urllib.request
+import array, errno, signal, socket, sys, threading, time, urllib.request
 HOST = "host.rasta.internal"
 mode, args = sys.argv[1], sys.argv[2:]
 
@@ -261,6 +284,54 @@ elif mode == "udpin":
             s.settimeout(None)
             print(word.decode(), flush=True)
         s.sendto(b"task:" + word, peer)
+elif mode == "deaf":
+    # A listener at the claimed port, in a first process that ignores SIGTERM.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("0.0.0.0", int(args[0])))
+    s.listen(8)
+    print("ready", flush=True)
+    while True:
+        time.sleep(60)
+elif mode == "serial":
+    # Connections to a listener of the host, one after the other.
+    to = (socket.gethostbyname(HOST), int(args[0]))
+    count, passed, slowest, total = int(args[1]), 0, 0.0, 0.0
+    for i in range(count):
+        started = time.monotonic()
+        try:
+            c = socket.create_connection(to, timeout=10)
+            c.sendall(b"ping")
+            passed += c.recv(64) == b"pong"
+            c.close()
+        except OSError as e:
+            print("serial fails", i, type(e).__name__, e, flush=True)
+        took = time.monotonic() - started
+        slowest = max(slowest, took)
+        total += took
+    print("serial passed %d of %d slowest-ms %d mean-us %d" % (passed, count, slowest * 1000, total / count * 1e6), flush=True)
+elif mode == "inflight":
+    # Descriptors in flight, up to the limit: the task sends its own
+    # descriptors over its own unix sockets, and reads none.
+    sent, why, pairs = 0, "no error", []
+    while why == "no error" and len(pairs) < 64:
+        a, b = socket.socketpair()
+        pairs.append((a, b))
+        rights = [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [a.fileno()] * 250))]
+        while True:
+            try:
+                a.sendmsg([b"x"], rights, socket.MSG_DONTWAIT)
+                sent += 250
+            except BlockingIOError:
+                break
+            except OSError as e:
+                why = errno.errorcode.get(e.errno, str(e.errno))
+                break
+    print("inflight", sent, "stopped by", why, flush=True)
+    print("ready", flush=True)
+    while True:
+        time.sleep(60)
 elif mode == "load":
     # A listener at the claimed port. The word "go" makes 500 flows that get
     # no answer, and the word "fetch" fetches a page.
@@ -391,6 +462,7 @@ facts() {
 starts() {
     island "$@" &
     STARTED=$!
+    STARTED_NAME=$1
     RUNS="$RUNS $STARTED"
     tries=0
     until grep -q '^ready' "$WORK/$1.out" 2>/dev/null || [ "$tries" -ge 150 ]; do
@@ -400,11 +472,27 @@ starts() {
     grep -q '^ready' "$WORK/$1.out" 2>/dev/null
 }
 
-# ends: ends the task that `starts` started. `starts` holds the number of a
-# shell, and the run is the child of that shell.
+# holders PORT: the sockets of the host that hold the port, TCP and UDP.
+holders() {
+    ss -Hltnu "sport = :$1" 2>/dev/null
+}
+
+# ends: ends the task that `starts` started, and waits for the end of its
+# run: `rasta` exits, and then the container and each holder of the claimed
+# port are gone. The next run claims the same port. `starts` holds the
+# number of a shell, and the run is the child of that shell.
 ends() {
     pkill -TERM -P "$STARTED" 2>/dev/null
     wait "$STARTED" 2>/dev/null
+    tries=0
+    while { podman container exists "rastatry45-$STARTED_NAME-$$" || [ -n "$(holders "$CLAIM")" ]; } &&
+        [ "$tries" -lt 100 ]; do
+        tries=$((tries + 1))
+        sleep 0.2
+    done
+    if [ "$tries" -ge 100 ]; then
+        echo "# note: 20 s after the end of the run $STARTED_NAME, its container or a holder of port $CLAIM is still there: $(holders "$CLAIM" | tr '\n' ' ')"
+    fi
 }
 
 # claims_again NAME PROTO: a second run that claims the port of a run that
@@ -452,11 +540,13 @@ WHY="the facts: $(facts echo '"ev"')"
 check "udp out: the 3 datagrams are one flow, and the fact of its open names the allowance" \
     sh -c "[ \"\$(grep -c '\"ev\":\"open\"' '$WORK/echo.facts')\" -eq 1 ] && grep -q '\"ev\":\"open\",\"dir\":\"out\",\"proto\":\"udp\".*\"port\":$PORT.*\"allowance\":\"out udp to host:$PORT\"' '$WORK/echo.facts'"
 
-# A port that no allowance names: the island rejects it at once.
+# A port that no allowance names: the island rejects it at once. The task
+# reads the rejection as `ConnectionRefusedError` or, on a host whose kernel
+# reports it at the send, as `PermissionError`.
 island other "out udp to host:$PORT" one host.rasta.internal "$PORT2" other-port
 WHY="the probe gave \"$(gave other)\"; the echo heard $(heard other-port)"
 check "udp out: a datagram to a port that no allowance names is refused at once, and does not arrive" \
-    sh -c "grep -Eq '^one fails ConnectionRefusedError after [01]\\.' '$WORK/other.out' && [ \"\$(podman logs '$ECHO' 2>/dev/null | grep -c 'other-port\$')\" -eq 0 ]"
+    sh -c "grep -Eq '^one fails (ConnectionRefusedError|PermissionError) after [01]\\.' '$WORK/other.out' && [ \"\$(podman logs '$ECHO' 2>/dev/null | grep -c 'other-port\$')\" -eq 0 ]"
 
 # An address of the host, under an allowance that names the address and not
 # `host`. The island lets the port pass, and the opener refuses.
@@ -487,7 +577,7 @@ check "udp out: with \`out tls to public:443\` beside it, the task gets the answ
 island quic 'out tls to public:443' one 1.1.1.1 443 quic
 WHY="the probe gave \"$(gave quic)\""
 check "udp out: with \`out tls to public:443\` alone, a datagram to port 443 is refused at once" \
-    grep -Eq '^one fails ConnectionRefusedError after [01]\.' "$WORK/quic.out"
+    grep -Eq '^one fails (ConnectionRefusedError|PermissionError) after [01]\.' "$WORK/quic.out"
 
 # --- 4. One port of the task is one port of the host.
 island pair "out udp to host:$PORT, out udp to host:$PORT2" pair "$PORT" "$PORT2"
@@ -600,6 +690,12 @@ if starts load "in tcp $CLAIM from host, out udp to host:$PORT, out tls to publi
     WHY="the client gave \"$(gave load-go)\"; the echo heard $(heard 'quiet-[0-9]*'); the facts hold $(grep -c '"ev":"open","dir":"out","proto":"udp"' "$WORK/load.facts") opens of flows; rasta said: $(said load)"
     check "load: the task sends 500 datagrams from 500 sockets, the echo hears 500, and the facts hold 500 opens" \
         sh -c "grep -q '^tcp answer sent 500\$' '$WORK/load-go.out' && [ \"\$(podman logs '$ECHO' 2>/dev/null | grep -c ' quiet-[0-9]*\$')\" -eq 500 ] && [ \"\$(grep -c '\"ev\":\"open\",\"dir\":\"out\",\"proto\":\"udp\"' '$WORK/load.facts')\" -eq 500 ]"
+    # Each flow has a socket of the island of its own, which takes the
+    # datagrams of its one source: no flow takes the datagram of another.
+    ports=$(podman logs "$ECHO" 2>/dev/null | sed -n 's/^datagram at .* from [0-9.]* \([0-9]*\) quiet-[0-9]*$/\1/p' | sort -u | wc -l)
+    WHY="the echo saw $ports different source ports; the facts hold $(grep -c '"ev":"open","dir":"out","proto":"udp"' "$WORK/load.facts") opens of flows"
+    check "load: the echo saw 500 different source ports, and the facts hold 500 opens" \
+        sh -c "[ '$ports' -eq 500 ] && [ \"\$(grep -c '\"ev\":\"open\",\"dir\":\"out\",\"proto\":\"udp\"' '$WORK/load.facts')\" -eq 500 ]"
     under_load=$(sockets_of "$MOVER")
     client load-many many 127.0.0.1 "$CLAIM" 200
     WHY="the client gave \"$(gave load-many)\"; the facts hold $(grep -c '"ev":"refuse"' "$WORK/load.facts") refusals; rasta said: $(said load)"
@@ -628,6 +724,55 @@ else
     not_ok "load: a task with three allowances starts and listens" "the task gave \"$(gave load)\"; rasta said: $(said load)"
 fi
 ends
+
+# --- 8. The cost of a connection: 2,000 to a listener of the host, one
+# after the other.
+island serial "out tcp to host:$PORT" serial "$PORT" 2000
+echo "#   $(gave serial)"
+WHY="the probe gave \"$(gave serial)\"; rasta said: $(said serial)"
+check "cost: 2,000 connections to a listener of the host pass, one after the other, and none takes 100 ms" \
+    sh -c "sed -n 's/^serial passed 2000 of 2000 slowest-ms \\([0-9]*\\) .*/\\1/p' '$WORK/serial.out' | { read -r ms && [ \"\$ms\" -lt 100 ]; }"
+
+# --- 9. Two tasks at one time. The first holds descriptors in flight up
+# to its limit. The kernel counts them for the host's user, who owns the
+# processes of each run. The second task still fetches a page.
+if starts inflight 'out tls to public:443' inflight; then
+    echo "#   the first task: $(grep '^inflight' "$WORK/inflight.out")"
+    WHY="the first task gave \"$(gave inflight)\""
+    check "two tasks: the first holds descriptors in flight until the kernel refuses one more" \
+        grep -Eq '^inflight [1-9][0-9]* stopped by ETOOMANYREFS$' "$WORK/inflight.out"
+    island second 'out tls to public:443' fetch
+    WHY="the second task gave \"$(gave second)\"; rasta said: $(said second)"
+    check "two tasks: beside the first, a second task fetches https://example.com/" \
+        grep -q '^fetch status 200 ' "$WORK/second.out"
+else
+    not_ok "two tasks: a task that holds descriptors in flight starts" "the task gave \"$(gave inflight)\"; rasta said: $(said inflight)"
+fi
+ends
+
+# --- 10. The end of a run whose first process ignores SIGTERM. The
+# signal goes to the process that the caller started. It exits within 5
+# seconds, and then nothing of the run is left.
+if starts deaf "in tcp $CLAIM from host" deaf "$CLAIM"; then
+    started=$(date +%s)
+    pkill -TERM -P "$STARTED" 2>/dev/null
+    wait "$STARTED" 2>/dev/null
+    took=$(($(date +%s) - started))
+    WHY="it took $took s; rasta said: $(said deaf)"
+    check "end: rasta exits within 5 s of SIGTERM, with a first process that ignores the signal" [ "$took" -le 5 ]
+    WHY="podman still holds the container"
+    check "end: at the exit of rasta, the container is gone" \
+        sh -c "! podman container exists 'rastatry45-deaf-$$'"
+    WHY="it holds: $(ls -A "${XDG_RUNTIME_DIR:-/nowhere}/rasta" 2>/dev/null | tr '\n' ' ')"
+    check "end: at the exit of rasta, no file is below \$XDG_RUNTIME_DIR/rasta" \
+        sh -c "[ -z \"\$(ls -A '${XDG_RUNTIME_DIR:-/nowhere}/rasta' 2>/dev/null)\" ]"
+    WHY="ss shows: $(holders "$CLAIM" | tr '\n' ' ')"
+    check "end: at the exit of rasta, no socket of the host holds port $CLAIM" \
+        sh -c "[ -z \"\$(ss -Hltnu 'sport = :$CLAIM' 2>/dev/null)\" ]"
+else
+    not_ok "end: a task whose first process ignores SIGTERM starts and listens" "the task gave \"$(gave deaf)\"; rasta said: $(said deaf)"
+    ends
+fi
 
 left=$(ls -A "${XDG_RUNTIME_DIR:-/nowhere}/rasta" 2>/dev/null | tr '\n' ' ')
 if [ -z "$left" ]; then
