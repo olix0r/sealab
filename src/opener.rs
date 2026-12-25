@@ -27,7 +27,7 @@ use crate::resolver;
 use crate::sys;
 use crate::wire::{Chan, Down, FromMover, Move, Packet, ToMover, Up, MAX_DATAGRAM};
 use serde_json::Value;
-use socket2::{Domain, Protocol, Socket, Type};
+use socket2::{Domain, Protocol, SockAddr, SockRef, Socket, Type};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
@@ -265,6 +265,24 @@ struct Flow {
     gate: Option<u32>,
     /// Set while a peer's flow waits for the island's socket.
     waiting: Option<Waiting>,
+}
+
+/// What the decision gave a new flow of the task: its far end, the allowance,
+/// the name, and its place under the bound.
+struct Decided {
+    far: SocketAddr,
+    allowance: usize,
+    name: Option<Name>,
+    slot: Slot,
+}
+
+/// What the check gave a new flow of a peer: the allowance, the peer as the
+/// task sees it, whether the peer is on the host, and the flow's place.
+struct Admitted {
+    allowance: usize,
+    shown: SocketAddr,
+    on_host: bool,
+    slot: Slot,
 }
 
 /// The flows, which one thread holds. Each map is ordered: a map with a
@@ -739,26 +757,14 @@ impl Opener {
             return close(fields, "the gate passed no socket".to_string());
         };
         let task = TcpStream::from(fd);
-        let far = match dial(SocketAddr::new(to, port)) {
+        let far = match dial(SocketAddr::new(to, port), &world) {
             Ok(far) => far,
             Err(error) => {
                 // A far host that is down looks like one that refuses: a reset.
                 reset(task);
-                let text = match error.get_ref() {
-                    Some(inner) if inner.to_string() == AT_THE_HOST => AT_THE_HOST.to_string(),
-                    _ => error.kind().to_string(),
-                };
-                return close(fields, text);
+                return close(fields, said_of(&error));
             }
         };
-        // The decision asked the kernel before the connect, and the connect
-        // took time. An address that became the host's since then is refused
-        // now: the kernel holds it by an interface or by a local route.
-        if !to.is_loopback() && world.host_holds(to, Some((Transport::Tcp, port))) {
-            reset(far);
-            reset(task);
-            return close(fields, AT_THE_HOST.to_string());
-        }
         prepare(&task);
         prepare(&far);
         let opening = self.next_opening.fetch_add(1, Ordering::Relaxed);
@@ -1168,6 +1174,17 @@ impl Opener {
         passed.is_ok()
     }
 
+    /// The fact of the close of a flow whose connected socket carries nothing.
+    fn no_flow(&self, mut fields: Fields, error: &io::Error) {
+        fields.extend([
+            ("up", 0.into()),
+            ("down", 0.into()),
+            ("error", said_of(error).into()),
+            ("ms", 0.into()),
+        ]);
+        self.facts.flow("close", &fields);
+    }
+
     /// Forgets a flow, and frees its port of the host with its last flow.
     fn forget(&self, flows: &mut Flows, opening: u64) -> Option<Flow> {
         let flow = flows.by_opening.remove(&opening)?;
@@ -1243,6 +1260,36 @@ impl Opener {
         let Some(slot) = self.room(Side::Out) else {
             return refuse("full");
         };
+        let decided = Decided {
+            far,
+            allowance,
+            name,
+            slot,
+        };
+        self.open_flow(flows, id, (from, to), data, island, decided);
+    }
+
+    /// Opens a flow of the task that the decision permits, from `from` to
+    /// `to` as the island names them, and sends its first datagram.
+    fn open_flow(
+        &self,
+        flows: &mut Flows,
+        id: u32,
+        (from, to): (SocketAddr, SocketAddr),
+        data: &[u8],
+        island: OwnedFd,
+        decided: Decided,
+    ) {
+        let Decided {
+            far,
+            allowance,
+            name,
+            slot,
+        } = decided;
+        let asked = plain(to.ip());
+        let end = |refused: bool| {
+            let _ = self.gate.send(&Down::FlowEnd { id, refused }.encode());
+        };
         // Each flow of one local port of the task leaves from one port of
         // the host: the claimed port of that number, or the port that the
         // first flow of the task's port got.
@@ -1251,11 +1298,9 @@ impl Opener {
             .and_then(|port| flow_socket(unspecified(far.is_ipv6(), port), far, None));
         let Ok(host) = host else {
             release(flows, key);
-            return refuse("no-socket");
+            self.refuse("out", "udp", asked, to.port(), "no-socket");
+            return end(true);
         };
-        // The first datagram, from the socket that carries the flow. The
-        // opener looks at no byte of it.
-        let _ = sys::send_datagram(host.as_fd(), data, None);
         let mut fields: Fields = vec![
             ("dir", "out".into()),
             ("proto", "udp".into()),
@@ -1271,6 +1316,16 @@ impl Opener {
         fields.push(("allowance", self.allowance(allowance)));
         self.facts.flow("open", &fields);
         fields.retain(|(key, _)| *key != "allowance" && *key != "asked");
+        // The host may have taken the far end since the decision. The gate
+        // then drops the next datagrams of the pair, as after a refusal.
+        if let Err(error) = off_the_host((&host).into(), Transport::Udp, far, &Live(self)) {
+            release(flows, key);
+            self.no_flow(fields, &error);
+            return end(true);
+        }
+        // The first datagram, from the socket that carries the flow. The
+        // opener looks at no byte of it.
+        let _ = sys::send_datagram(host.as_fd(), data, None);
         let number = self.next_opening.fetch_add(1, Ordering::Relaxed);
         if !self.move_flow(number, true, island, host, fields, slot) {
             release(flows, key);
@@ -1337,6 +1392,31 @@ impl Opener {
         let Some(slot) = self.room(Side::In) else {
             return refuse("full");
         };
+        let admitted = Admitted {
+            allowance,
+            shown,
+            on_host,
+            slot,
+        };
+        self.open_peer(flows, port, (peer, at), data, admitted);
+    }
+
+    /// Opens the flow of an admitted peer, which wrote to the address `at` of
+    /// the host, and asks the gate for the island's side.
+    fn open_peer(
+        &self,
+        flows: &mut Flows,
+        port: u16,
+        (peer, at): (SocketAddr, Option<SocketAddr>),
+        data: Vec<u8>,
+        admitted: Admitted,
+    ) {
+        let Admitted {
+            allowance,
+            shown,
+            on_host,
+            slot,
+        } = admitted;
         let v6 = peer.is_ipv6();
         let key = (port, v6);
         // The flow answers from the address of the host that the peer wrote.
@@ -1349,7 +1429,7 @@ impl Opener {
         let host = host_port(flows, &self.claimed, key).and_then(|_| flow_socket(local, peer, by));
         let Ok(host) = host else {
             release(flows, key);
-            return refuse("no-socket");
+            return self.refuse("in", "udp", peer.ip(), port, "no-socket");
         };
         let task = SocketAddr::new(
             match v6 {
@@ -1367,6 +1447,16 @@ impl Opener {
         ];
         self.facts.flow("open", &fields);
         fields.retain(|(key, _)| *key != "allowance");
+        // The host may have taken the peer's address since the check of the
+        // peer, and the task's answers would end at the host. A peer that
+        // `from host` admits is on the host.
+        if !on_host {
+            let checked = off_the_host((&host).into(), Transport::Udp, peer, &Live(self));
+            if let Err(error) = checked {
+                release(flows, key);
+                return self.no_flow(fields, &error);
+            }
+        }
         let number = self.next_opening.fetch_add(1, Ordering::Relaxed);
         let request = self.next_request.fetch_add(1, Ordering::Relaxed);
         if let Some(port) = flows.ports.get_mut(&key) {
@@ -1897,23 +1987,56 @@ const FAR_WAIT: Duration = Duration::from_secs(600);
 /// The error of a connection that ended at the host itself.
 const AT_THE_HOST: &str = "the connection ends at the host";
 
+/// The text of an error of a connected socket, for the fact of its close.
+fn said_of(error: &io::Error) -> String {
+    match error.get_ref() {
+        Some(inner) if inner.to_string() == AT_THE_HOST => AT_THE_HOST.to_string(),
+        _ => error.kind().to_string(),
+    }
+}
+
+/// The rule of each connected socket of an opening, before a byte moves: an
+/// error says that `socket`, which the opener connected to `to`, ends at the
+/// host itself.
+///
+/// The decision asks the kernel before the connect, and the host can take the
+/// address in between. Two things tell that. The two ends have one address:
+/// the kernel chose the destination as its own source. Or the kernel's route
+/// says that the host holds the address: with several addresses, the source
+/// can be another one of the host.
+///
+/// The host's loopback is no error: a `host` allowance alone gives it.
+fn off_the_host(
+    socket: SockRef<'_>,
+    transport: Transport,
+    to: SocketAddr,
+    world: &dyn World,
+) -> io::Result<()> {
+    if plain(to.ip()).is_loopback() {
+        return Ok(());
+    }
+    let ip = |addr: SockAddr| addr.as_socket().map(|addr| plain(addr.ip()));
+    let one_address = ip(socket.local_addr()?) == ip(socket.peer_addr()?);
+    if one_address || world.host_holds(to.ip(), Some((transport, to.port()))) {
+        return Err(io::Error::other(AT_THE_HOST));
+    }
+    Ok(())
+}
+
 /// Connects a TCP socket of the host. The connect blocks, and ends with an
 /// error after `CONNECT_WAIT`: the kernel bounds a blocking connect by the
 /// socket's limit of time for a send.
 ///
-/// A connection whose two ends have one address ended at the host: the kernel
-/// chose the destination as its own source. That is an error for each
-/// destination but the host's loopback, which a `host` allowance alone gives.
-fn dial(to: SocketAddr) -> io::Result<TcpStream> {
+/// A connection that ends at the host is an error: see `off_the_host`.
+fn dial(to: SocketAddr, world: &dyn World) -> io::Result<TcpStream> {
     let socket = Socket::new(Domain::for_address(to), Type::STREAM, Some(Protocol::TCP))?;
     socket.set_write_timeout(Some(CONNECT_WAIT))?;
     match socket.connect(&to.into()) {
         Ok(()) => {
             let stream: TcpStream = socket.into();
-            let (local, peer) = (stream.local_addr()?.ip(), stream.peer_addr()?.ip());
-            if !plain(to.ip()).is_loopback() && plain(local) == plain(peer) {
+            if let Err(error) = off_the_host((&stream).into(), Transport::Tcp, to, world) {
                 reset(stream);
-                return Err(io::Error::other(AT_THE_HOST));
+                return Err(error);
             }
             // The mover's filter permits no such option, so the opener sets it.
             let _ = socket2::SockRef::from(&stream).set_tcp_user_timeout(Some(FAR_WAIT));
@@ -2010,6 +2133,7 @@ pub fn main(args: &[String], confined: bool) -> Result<(), String> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::decide::tests::Model;
     use crate::flow::Limits;
     use crate::join::tests::pair;
     use std::io::Read;
@@ -2295,17 +2419,177 @@ pub mod tests {
         match own {
             Ok(own) => {
                 let listener = TcpListener::bind((own.ip(), 0)).unwrap();
-                let error = dial(listener.local_addr().unwrap()).unwrap_err();
+                let error = dial(listener.local_addr().unwrap(), &Model).unwrap_err();
                 assert_eq!(error.to_string(), AT_THE_HOST);
             }
             Err(_) => eprintln!("skip: this host routes no IPv4"),
         }
         // The host's loopback is the one address where both ends are the host's.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let far = dial(listener.local_addr().unwrap()).unwrap();
+        let far = dial(listener.local_addr().unwrap(), &Model).unwrap();
         assert_eq!(
             socket2::SockRef::from(&far).tcp_user_timeout().unwrap(),
             Some(FAR_WAIT)
+        );
+    }
+
+    #[test]
+    fn a_connected_socket_ends_at_the_host_by_its_own_address_or_by_the_kernels_word() {
+        /// A host that holds each address, or none.
+        struct Holds(bool);
+        impl World for Holds {
+            fn host_holds(&self, _: IpAddr, _: Option<(Transport, u16)>) -> bool {
+                self.0
+            }
+            fn names_of(&self, _: IpAddr) -> Vec<Name> {
+                Vec::new()
+            }
+            fn mapped(&self, _: &Name) -> Vec<IpAddr> {
+                Vec::new()
+            }
+            fn resolve(&self, _: &Name, _: bool) -> Vec<IpAddr> {
+                Vec::new()
+            }
+        }
+        // The kernel connects a socket for 0.0.0.0 to the host itself, so
+        // this address stands for one that became the host's.
+        let any = |port: u16| SocketAddr::from(([0, 0, 0, 0], port));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        for holds in [false, true] {
+            let error = dial(any(port), &Holds(holds)).unwrap_err();
+            assert_eq!(error.to_string(), AT_THE_HOST);
+            assert!(dial(listener.local_addr().unwrap(), &Holds(holds)).is_ok());
+        }
+        // The host may choose another of its addresses as the source. The
+        // two ends then differ, and the kernel's route tells.
+        let (_far, port) = far_side();
+        let ends = |local: &str, to: SocketAddr, holds: bool| {
+            let socket = UdpSocket::bind(local).unwrap();
+            socket.connect(("127.0.0.1", port)).unwrap();
+            let checked = off_the_host((&socket).into(), Transport::Udp, to, &Holds(holds));
+            checked.map_err(|error| error.to_string())
+        };
+        let refused = Err(AT_THE_HOST.to_string());
+        let public = SocketAddr::from(([198, 41, 0, 4], port));
+        assert_eq!(ends("127.0.0.1:0", public, false), refused);
+        assert_eq!(ends("127.0.0.2:0", public, false), Ok(()));
+        assert_eq!(ends("127.0.0.2:0", public, true), refused);
+        let loopback = SocketAddr::from(([127, 0, 0, 1], port));
+        assert_eq!(ends("127.0.0.1:0", loopback, true), Ok(()));
+    }
+
+    /// An opener with no thread, for a test that acts in the place of the
+    /// thread of the flows. It gives the gate's end and the mover's end.
+    fn still(set: &str, tag: &str) -> (Opener, Chan, Chan, std::path::PathBuf) {
+        let (gate, opener_side) = Chan::pair().unwrap();
+        let (to_resolver, _resolver) = Chan::pair().unwrap();
+        let (to_mover, mover) = Chan::pair().unwrap();
+        for chan in [&gate, &mover] {
+            socket2::SockRef::from(chan)
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+        }
+        let facts = std::env::temp_dir().join(format!("rasta-test-{}-{tag}", std::process::id()));
+        let opener = Opener::new(
+            Set::parse(set).unwrap(),
+            opener_side,
+            to_resolver,
+            vec!["127.0.0.1:53".parse().unwrap()],
+            to_mover,
+            Facts::new(std::fs::File::create(&facts).unwrap()),
+        );
+        (opener, gate, mover, facts)
+    }
+
+    #[test]
+    fn a_flow_that_ends_at_the_host_sends_no_datagram() {
+        let (opener, gate, mover, facts) = still("out udp to public:1-65535", "flow-at-host");
+        let (at_host, port) = far_side();
+        let mut flows = Flows::default();
+        // The decision gave a public address, and the kernel now connects
+        // the flow to the host itself, as it does for 0.0.0.0.
+        let to = SocketAddr::from(([198, 41, 0, 4], port));
+        let decided = Decided {
+            far: SocketAddr::from(([0, 0, 0, 0], port)),
+            allowance: 0,
+            name: None,
+            slot: opener.room(Side::Out).unwrap(),
+        };
+        let (_task, island) = crate::flow::tests::pair();
+        let pair = (task_at(5000), to);
+        opener.open_flow(&mut flows, 1, pair, b"first", island.into(), decided);
+        at_host
+            .set_read_timeout(Some(Duration::from_millis(300)))
+            .unwrap();
+        assert!(at_host.recv(&mut [0u8; 8]).is_err(), "the host got it");
+        // The gate drops the next datagrams of the pair, as after a refusal.
+        let word = Down::decode(&gate.recv().unwrap().unwrap().0).unwrap();
+        let refused = true;
+        assert_eq!(word, Down::FlowEnd { id: 1, refused });
+        // Nothing stays: no flow, no port, no place, no order to the mover.
+        assert!(flows.by_opening.is_empty() && flows.ports.is_empty());
+        assert_eq!(lock(&opener.counts).openings, [0, 0]);
+        socket2::SockRef::from(&mover)
+            .set_nonblocking(true)
+            .unwrap();
+        assert!(mover.recv().is_err());
+        // The facts are those of a TCP connection that ends at the host.
+        ends_at_the_host(facts);
+    }
+
+    #[test]
+    fn a_flow_of_a_peer_whose_address_the_host_took_reaches_no_task() {
+        let (opener, gate, _mover, facts) = still("in udp 9 from public", "peer-at-host");
+        let (_at_host, port) = far_side();
+        let claimed = claim::tests::free_port();
+        let mut flows = Flows::default();
+        // The peer had a public address at its check, and the kernel now
+        // connects the flow to the host itself.
+        let admitted = Admitted {
+            allowance: 0,
+            shown: SocketAddr::from(([198, 41, 0, 4], port)),
+            on_host: false,
+            slot: opener.room(Side::In).unwrap(),
+        };
+        let peer = SocketAddr::from(([0, 0, 0, 0], port));
+        opener.open_peer(
+            &mut flows,
+            claimed,
+            (peer, None),
+            b"first".to_vec(),
+            admitted,
+        );
+        socket2::SockRef::from(&gate).set_nonblocking(true).unwrap();
+        assert!(gate.recv().is_err(), "the gate gets the datagram");
+        assert!(flows.by_opening.is_empty() && flows.ports.is_empty());
+        assert_eq!(lock(&opener.counts).openings, [0, 0]);
+        ends_at_the_host(facts);
+    }
+
+    /// Holds that the file has the `open` and the `close` of one flow that
+    /// ended at the host, and removes it.
+    fn ends_at_the_host(facts: std::path::PathBuf) {
+        let text = std::fs::read_to_string(&facts).unwrap();
+        let _ = std::fs::remove_file(facts);
+        let said: Vec<Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(said.len(), 2, "{text}");
+        assert_eq!(
+            (&said[0]["ev"], &said[1]["ev"]),
+            (&"open".into(), &"close".into())
+        );
+        let close = &said[1];
+        assert_eq!(
+            (
+                &close["error"],
+                &close["up"],
+                &close["down"],
+                &close["proto"]
+            ),
+            (&AT_THE_HOST.into(), &0.into(), &0.into(), &"udp".into())
         );
     }
 
@@ -3528,7 +3812,10 @@ pub mod tests {
         // Two peers live, four ended, and the task's flow is none of them.
         let closes = bench.facts_of("close", 4);
         assert_eq!(closes.len(), 4);
-        assert!(closes.iter().all(|close| close["dir"] == "in"), "{closes:?}");
+        assert!(
+            closes.iter().all(|close| close["dir"] == "in"),
+            "{closes:?}"
+        );
         far.send_to(b"back", source).unwrap();
         assert_eq!(own.recv(&mut buf).unwrap(), 4);
         // The peers that came last are those that live.
@@ -3593,7 +3880,10 @@ pub mod tests {
             thread::sleep(Duration::from_millis(30));
         }
         let closes = bench.facts_of("close", 3);
-        assert!(closes.iter().all(|close| close["dir"] == "out"), "{closes:?}");
+        assert!(
+            closes.iter().all(|close| close["dir"] == "out"),
+            "{closes:?}"
+        );
         task.send(b"hello").unwrap();
         assert_eq!(peer.recv(&mut buf).unwrap(), 5);
     }
@@ -3672,7 +3962,9 @@ pub mod tests {
     fn a_passed_socket_of_another_type_moves_nothing() {
         let (far, far_port) = far_side();
         let (set, sockets, port, _) = claimed(|port, _| {
-            format!("in udp {port} from host, out udp to host:{far_port}, out tcp to host:{far_port}")
+            format!(
+                "in udp {port} from host, out udp to host:{far_port}, out tcp to host:{far_port}"
+            )
         });
         let bench = bench_flows(&set, "type", Limits::default(), sockets, None);
         // A closed stream reads as empty datagrams without end.
@@ -3792,7 +4084,9 @@ pub mod tests {
         assert_eq!(order(&mover), ToMover::End { id: 1 });
         mover.send(b"done").unwrap();
         assert_eq!(opener.mover.recv().unwrap().unwrap().0, b"done");
-        socket2::SockRef::from(&mover).set_nonblocking(true).unwrap();
+        socket2::SockRef::from(&mover)
+            .set_nonblocking(true)
+            .unwrap();
         assert!(mover.recv().is_err(), "a second order");
         let fields = &lock(&opener.moving)[&1].fields;
         assert!(fields.contains(&("error", AT_THE_HOST.into())));
@@ -3845,7 +4139,10 @@ pub mod tests {
                 match gate.recv_big(&mut buf) {
                     Ok(Some((len, _))) => {
                         let request = Down::decode(&buf[..len]).unwrap();
-                        let Down::InUdp { peer: shown, data, .. } = request else {
+                        let Down::InUdp {
+                            peer: shown, data, ..
+                        } = request
+                        else {
                             panic!("{request:?}");
                         };
                         assert!(passes, "{host} passes");
