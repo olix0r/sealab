@@ -167,6 +167,8 @@ podman run \
     --add-host=host.rasta.internal:10.255.255.1 \
     --userns=host \
     --pid=private \
+    --ipc=private \
+    --security-opt=no-new-privileges \
     --cap-drop=NET_ADMIN,NET_RAW,SYS_ADMIN \
     --security-opt="seccomp=$ROOT/examples/podman/seccomp.json" \
     --ulimit="nofile=$LIMIT:$LIMIT" \

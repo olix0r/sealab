@@ -80,8 +80,9 @@ The island is a wall only for a container that cannot change it, so the supervis
 - The island is its one network, and `10.255.255.1` is its nameserver.
 - It has no search domain and no hosts file of the host: they name the host's network.
 - It is not privileged. `podman run --privileged` takes the seccomp profile away and gives the devices of the host, also when each capability is dropped (tried).
-- It is in the user namespace of `rasta up`, and has a process namespace of its own.
-- It lacks `NET_ADMIN`, `NET_RAW` and `SYS_ADMIN`, and gains none of them.
+- It is in the user namespace of `rasta up`, and has a process namespace and an IPC namespace of its own.
+- It lacks `NET_ADMIN`, `NET_RAW` and `SYS_ADMIN`, and gains no capability (`no-new-privileges`).
+- It gets no socket, device or directory of the host but those that you mean to give: each passes beside the island.
 - It has a seccomp profile that does what "The seccomp profile of a container" says.
 - Its limit of open descriptors is N at most, where N is a quarter of the hard limit of `rasta up`.
   The kernel counts the descriptors that wait in unix sockets for each user, and refuses a pass of a socket above the sender's limit.

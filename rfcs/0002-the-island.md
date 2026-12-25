@@ -163,10 +163,12 @@ rasta cannot see the container, so the supervisor holds these, and a test of the
 | The container | Why |
 |---|---|
 | joins `PATH`, and has no other network | another interface is a way past the gate |
-| is in the user namespace of `rasta up` | an owner of a namespace of its own can hold capabilities over the island (tried) |
-| lacks `NET_ADMIN`, `NET_RAW` and `SYS_ADMIN`, holds no capability outside the runtime's default set, and gains none | the three change the table, forge a source, or enter a namespace; no other has a known use here, and none is needed |
+| is in the user namespace of `rasta up` | podman starts no container on `PATH` in another one (tried with `--userns=keep-id` and `nomap`). Here a capability counts against the island, so the next row holds the wall |
+| lacks `NET_ADMIN`, `NET_RAW` and `SYS_ADMIN`, holds no capability outside the runtime's default set, and gains none: `no-new-privileges` | the three change the table, forge a source, or enter a namespace; no other has a known use here, and none is needed |
 | is not privileged | `podman run --privileged` takes the seccomp profile away and gives the devices of the host, also when each capability is dropped (tried) |
 | ends when its `rasta up` ends, is removed, and never starts again | a container that starts again joins the island that then stands at `PATH`, which can have other allowances |
+| gets no socket, device or directory of the host but those that the supervisor means to give | each passes beside the island, and rasta sees nothing of it |
+| has an IPC namespace of its own, stated and not left to a default | shared memory and message queues reach the others in the namespace |
 | has a process namespace of its own, stated and not left to a default | its root has the uid of rasta's processes, and could signal them |
 | has a seccomp profile that does what "What the island does not hold" says | other socket families and the keyring pass beside the island |
 | has at most a quarter of rasta's hard limit of open descriptors | descriptors in flight count for each user, and a task could stop rasta's passing of sockets |
@@ -178,7 +180,7 @@ The name `host.rasta.internal` for the stand-in address of the host is the super
 ### For sealab
 
 - **One unit for the island, beside the task's unit.** It has `Type=notify` and `NotifyAccess=all`, since `rasta up` is a child of `podman unshare`, and stands in the realm's slice, so its CPU and memory count against the realm. The task's unit starts after it and is bound to it: systemd ends each one with the other, and sealab watches nothing.
-- **sealab holds most of the table today.** It drops each capability, permits no gain of one, gives a seccomp profile that refuses `keyctl`, and joins podman's user namespace. It must add the nameserver, the search domain, the hosts file, the limit of open descriptors, and the process namespace in words.
+- **sealab holds most of the table today.** It drops each capability, permits no gain of one, gives a seccomp profile that refuses `keyctl`, and joins podman's user namespace. It must add the nameserver, the search domain, the hosts file, the limit of open descriptors, and the namespaces of processes and IPC in words. What it mounts, such as the socket of a realm, is its own way out of a task, and stands under its own rules.
 - **The root states the allowances.** A realm passes them on by name, and a task runs in the sum of its realm's allowances. No caller gives a path.
 - **No opening is a call of sealab.** A restart of its services ends no connection.
 
