@@ -14,6 +14,8 @@ In a second terminal, start the container:
 podman run --rm \
     --network="ns:$XDG_RUNTIME_DIR/island" \
     --dns=10.255.255.1 \
+    --dns-search=. \
+    --hosts-file=none \
     --userns=host \
     --pid=private \
     --cap-drop=NET_ADMIN,NET_RAW,SYS_ADMIN \
@@ -30,8 +32,14 @@ When `rasta up` ends first, end the container.
 | `--rm` | A container that stays would start again on the same path, behind no island or behind another one. |
 | `--network` | The island is the one network of the container: another interface is a way past the gate. |
 | `--dns` | The gate answers DNS at this address. |
+| `--dns-search` | Without it, the container gets the search domains of the host. |
+| `--hosts-file` | Without it, the container gets a copy of the hosts file of the host. Podman still adds `host.containers.internal` with an address of the host, which rasta refuses. |
 | `--userns=host` | The container stays in podman's user namespace, which owns the island: the owner of a namespace of its own can hold capabilities over the island. |
 | `--pid=private` | The container's root has the uid of rasta's processes, and in their process namespace it could signal them. |
 | `--cap-drop` | These capabilities change the island's table, forge a source, or enter a namespace. |
 | `--security-opt` | The profile refuses the socket families and the keyring that pass beside the island. |
 | `--ulimit` | Open descriptors in flight count for each user: with more than a quarter of rasta's limit, the container can stop rasta's passing of sockets. |
+
+Do not add `--privileged`, `--cap-add`, `--restart`, `--pod` or `-d`.
+The first takes the seccomp profile away and gives the devices of the host.
+With the last three, a container can outlive its island and join another one.

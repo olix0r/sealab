@@ -50,7 +50,7 @@ These are the options of podman for that, for bash and from the root of this rep
 `examples/podman/README.md` gives the reason of each but `--add-host`, which names the host for the container.
 
 ```
-ISLAND="--network=ns:$XDG_RUNTIME_DIR/island --dns=10.255.255.1 --add-host=host.rasta.internal:10.255.255.1
+ISLAND="--network=ns:$XDG_RUNTIME_DIR/island --dns=10.255.255.1 --dns-search=. --hosts-file=none --add-host=host.rasta.internal:10.255.255.1
   --userns=host --pid=private --cap-drop=NET_ADMIN,NET_RAW,SYS_ADMIN
   --security-opt=seccomp=examples/podman/seccomp.json --ulimit=nofile=$(($(ulimit -Hn) / 4))"
 ```

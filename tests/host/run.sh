@@ -163,6 +163,7 @@ podman run \
     --network="ns:$DIR/island" \
     --dns=10.255.255.1 \
     --dns-search=. \
+    --hosts-file=none \
     --add-host=host.rasta.internal:10.255.255.1 \
     --userns=host \
     --pid=private \

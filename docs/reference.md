@@ -67,6 +67,8 @@ The island is a wall only for a container that cannot change it, so the supervis
 `examples/podman/README.md` gives it as options of podman, each with its reason.
 
 - The island is its one network, and `10.255.255.1` is its nameserver.
+- It has no search domain and no hosts file of the host: they name the host's network.
+- It is not privileged. `podman run --privileged` takes the seccomp profile away and gives the devices of the host, also when each capability is dropped (tried).
 - It is in the user namespace of `rasta up`, and has a process namespace of its own.
 - It lacks `NET_ADMIN`, `NET_RAW` and `SYS_ADMIN`, and gains none of them.
 - It has a seccomp profile that does what "The seccomp profile of a container" says.
@@ -84,6 +86,8 @@ The island is a wall only for a container that cannot change it, so the supervis
   A task that runs before the other fills is not touched.
 - The name `host.rasta.internal` for the stand-in address of the host is the supervisor's to give, in the container's hosts file.
 - It ends when `rasta up` ends: without `rasta up` it has no way out.
+  It is then removed, and never starts again: a container that starts again joins the island that then stands at `PATH`, which can have other allowances.
+  So it has no `--restart`, no `--pod` and no `-d` that nobody watches.
 
 ## Examples
 
