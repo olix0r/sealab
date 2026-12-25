@@ -734,10 +734,16 @@ output up to its limit, then waits for the task to end. It prints no byte of
 standard output that the Runner dropped before it began. Its exit status is the
 command's: "task wait" gives the task's.
 
+With --island, the command prints the facts of the task's island to standard
+output, and nothing that the task printed: one line for each opening and each
+refusal. They are read as the log is, and a task that ran in no island has
+none.
+
 Examples:
   sealab task output helper
   sealab task output --follow helper
   sealab task output helper 2>/dev/null
+  sealab task output --island helper
 
 Usage:
   sealab task output [options] TASK
@@ -745,6 +751,7 @@ Usage:
 Options:
   -r, --realm NAME  the ID or label must name a task run directly in NAME
   -f, --follow      print the bytes as the task prints them, until it ends
+  --island          print the facts of the task's island alone
   --json            copy each task stream to its own destination; if the final
                     Show fails, write the JSON error on standard output after
                     any bytes already copied

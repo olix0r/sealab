@@ -1071,7 +1071,7 @@ func TestTheDescriptionOfOutputSaysTheStreamsAndTheirCounts(t *testing.T) {
 			if e.Name != "Output" {
 				continue
 			}
-			for _, want := range []string{"the member stream, stdout or stderr, stdout when absent", "the first bytes, and drops and counts the bytes after them",
+			for _, want := range []string{"the member stream, stdout, stderr or island, stdout when absent", "the first bytes, and drops and counts the bytes after them",
 				"the last lines that fit in", "from the host's journal", `a blank line and a \r at a line's end do not come back`,
 				"can drop lines when the tasks of the host print fast", "then each later line until the task has ended",
 				"output_kept", "output_dropped", "the member lines, a count of lines of stderr", "lines is below 0 or above 0 for stdout"} {
@@ -1091,8 +1091,8 @@ func TestTheDescriptionOfOutputSaysTheStreamsAndTheirCounts(t *testing.T) {
 	}
 }
 
-// The member stream is stdout or stderr when it is there, and stdout when it is
-// not. Any other value is refused: an empty string and null too.
+// The member stream is stdout, stderr or island when it is there, and stdout
+// when it is not. Any other value is refused: an empty string and null too.
 func TestOutputRefusesAStreamThatIsNeitherStdoutNorStderr(t *testing.T) {
 	_, h, f, out := outputRunner(t, 0)
 	f.add("/a", "sealab task", "active")

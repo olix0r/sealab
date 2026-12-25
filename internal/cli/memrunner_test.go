@@ -179,6 +179,8 @@ type memTask struct {
 	dropped    int64
 	errOut     []byte
 	errDropped int64
+	// facts is what the task's island said, the island stream.
+	facts []byte
 }
 
 // sync sets the counts of the task from its standard output.
@@ -191,6 +193,9 @@ func (t *memTask) sync() {
 func (t *memTask) stream(stream string) ([]byte, int64) {
 	if stream == runner.StreamStderr {
 		return t.errOut, t.errDropped
+	}
+	if stream == runner.StreamIsland {
+		return t.facts, 0
 	}
 	return t.out, 0
 }
@@ -542,7 +547,7 @@ func (s *memRunner) read() http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
-		if in.Stream != runner.StreamStderr {
+		if in.Stream == runner.StreamStdout {
 			w.Header().Set(runner.OutputDroppedHeader, strconv.FormatInt(dropped, 10))
 		}
 		short := 0
@@ -566,18 +571,18 @@ func (s *memRunner) read() http.Handler {
 // its end of kept bytes on. Standard error takes no from above 0, and gives its
 // kept bytes, or the last lines of them when lines is above 0.
 func (t *memTask) from(stream string, from, lines int64) ([]byte, int64, error) {
-	if stream == runner.StreamStderr && from > 0 {
-		return nil, 0, service.Errorf(service.InvalidArgument, "from is %d, and it counts the bytes of stdout alone: a call for stderr takes no from", from)
+	if stream != runner.StreamStdout && from > 0 {
+		return nil, 0, service.Errorf(service.InvalidArgument, "from is %d, and it counts the bytes of stdout alone: a call for %s takes no from", from, stream)
 	}
 	kept, before := t.stream(stream)
 	size := int64(len(kept)) + before
-	if stream != runner.StreamStderr {
+	if stream == runner.StreamStdout {
 		size += t.dropped
 	}
 	if from > size {
 		return nil, 0, service.Errorf(service.InvalidArgument, "from is %d, and the output of the task is shorter: it has %d bytes", from, size)
 	}
-	if stream != runner.StreamStderr {
+	if stream == runner.StreamStdout {
 		if from >= int64(len(kept)) {
 			return nil, from, nil
 		}
@@ -615,6 +620,13 @@ func (s *memRunner) truncate(id string, n int64) {
 	t.sync()
 }
 
+// say appends out to the facts of the island of the task id.
+func (s *memRunner) say(id, out string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tasks[id].facts = append(s.tasks[id].facts, out...)
+}
+
 // print appends out to the standard output of the task id, which goes on
 // running.
 func (s *memRunner) print(id, out string) {
@@ -647,7 +659,7 @@ func (s *memRunner) follow(w http.ResponseWriter, r *http.Request, scope service
 	s.mu.Lock()
 	t, err := s.find(scope, id)
 	cuts := &s.cuts
-	if stream == runner.StreamStderr {
+	if stream != runner.StreamStdout {
 		cuts = &s.errCuts
 	} else {
 		s.follows++
@@ -672,7 +684,7 @@ func (s *memRunner) follow(w http.ResponseWriter, r *http.Request, scope service
 		panic(http.ErrAbortHandler)
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	if stream != runner.StreamStderr {
+	if stream == runner.StreamStdout {
 		w.Header().Set(runner.OutputDroppedHeader, strconv.FormatInt(start, 10))
 	}
 	w.WriteHeader(http.StatusOK)

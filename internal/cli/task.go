@@ -44,7 +44,7 @@ func taskVerbs() []*verb {
 		{command{noun: "task", verb: "list", flags: map[string]kind{"follow": boolFlag}}, taskListHelp, taskList},
 		{command{noun: "task", verb: "show"}, taskShowHelp, taskShow},
 		{command{noun: "task", verb: "wait", flags: map[string]kind{"for": valueFlag, "output": boolFlag}}, taskWaitHelp, taskWait},
-		{command{noun: "task", verb: "output", flags: map[string]kind{"follow": boolFlag}}, taskOutputHelp, taskOutput},
+		{command{noun: "task", verb: "output", flags: map[string]kind{"follow": boolFlag, "island": boolFlag}}, taskOutputHelp, taskOutput},
 		{command{noun: "task", verb: "stop"}, taskStopHelp, taskStop},
 		{command{noun: "task", verb: "remove"}, taskRemoveHelp, taskRemove},
 	}
@@ -673,11 +673,17 @@ func say(w io.Writer, format string, args ...any) {
 // command says on stderr how many.
 // The log has no position: a follow of standard error that is cut is asked
 // again with no from, the new answer holds the end of the log again, and the
-// command says so before its first byte.
+// command says so before its first byte. So it is with the facts of the island,
+// the stream island.
 func (c *client) outputOf(ref string, body map[string]string, note, follow bool, stream string, dst io.Writer) error {
-	what := "standard output"
-	if stream == "stderr" {
-		what = "standard error"
+	// again is what a follow that was cut gets once more, of a stream with no
+	// position.
+	what, again := "standard output", ""
+	switch stream {
+	case "stderr":
+		what, again = "standard error", "the log"
+	case "island":
+		what, again = "the island's facts", "the facts"
 	}
 	sock, err := c.socket()
 	if err != nil {
@@ -692,9 +698,9 @@ func (c *client) outputOf(ref string, body map[string]string, note, follow bool,
 	cw := &countingWriter{w: dst}
 	head := func(resp *http.Response) {
 		lost = time.Time{}
-		if stream == "stderr" {
+		if again != "" {
 			if cut {
-				say(c.stderr, "sealab: task %s: the follow of standard error was cut, and the end of the log comes again", ref)
+				say(c.stderr, "sealab: task %s: the follow of %s was cut, and the end of %s comes again", ref, what, again)
 				cut = false
 			}
 			headed = true
@@ -782,7 +788,7 @@ func (c *client) outputOf(ref string, body map[string]string, note, follow bool,
 		}
 		if follow {
 			try = 0
-			cut = cut || stream == "stderr" && headed
+			cut = cut || again != "" && headed
 		}
 		select {
 		case <-c.ctx.Done():
@@ -1273,6 +1279,11 @@ func taskOutput(c *client, a *args) error {
 	ref, body, err := taskRef(c.cmd, a)
 	if err != nil {
 		return err
+	}
+	// The facts of the island are no output of the task, so they come alone,
+	// and no count of standard output goes with them.
+	if a.bools["island"] {
+		return c.outputOf(ref, body, false, a.bools["follow"], "island", c.stdout)
 	}
 	if err := c.outputsOf(ref, body, !c.json, a.bools["follow"]); err != nil {
 		return err

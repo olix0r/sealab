@@ -92,6 +92,8 @@ func parseEntry(line []byte) (journalEntry, error) {
 // entryReader reads the entries that journalctl prints.
 type entryReader struct {
 	br *bufio.Reader
+	// drop, when it is set, is a line that next passes over.
+	drop string
 }
 
 func newEntryReader(r io.Reader) *entryReader {
@@ -117,7 +119,11 @@ func (e *entryReader) next() (journalEntry, error) {
 			break
 		}
 		if line = bytes.TrimSpace(line); len(line) > 0 {
-			return parseEntry(line)
+			entry, err := parseEntry(line)
+			if err == nil && e.drop != "" && !entry.part && string(entry.message) == e.drop {
+				continue
+			}
+			return entry, err
 		}
 	}
 }
@@ -136,7 +142,11 @@ func (e *entryReader) next() (journalEntry, error) {
 // follows in this order is the beginning of a line that tail took, so it
 // comes whole. A lines of 0 sets no bound on lines.
 func tail(r io.Reader, limit, lines int64) (data []byte, cursor string, err error) {
-	er := newEntryReader(r)
+	return tailOf(newEntryReader(r), limit, lines)
+}
+
+// tailOf is tail of the entries that er gives.
+func tailOf(er *entryReader, limit, lines int64) (data []byte, cursor string, err error) {
 	var parts [][]byte
 	total, taken := int64(0), int64(0)
 	for {

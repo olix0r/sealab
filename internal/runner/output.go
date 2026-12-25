@@ -34,7 +34,8 @@ import (
 // standard output. The task's standard error is no file: it goes through a pipe
 // to the task's logger, a second unit that copies it to the journal of
 // systemd, and the Runner reads the end of the log from there with journalctl;
-// see Runner.outputLog. No order between the two streams is kept.
+// see Runner.outputLog. No order between the two streams is kept. The facts of
+// a task's island go the same way, through a logger of their own.
 //
 // The limit binds <id>, the result: it keeps its first limit bytes. The Runner
 // frees whole blocks from the limit on with FALLOC_FL_PUNCH_HOLE, and counts
@@ -123,6 +124,7 @@ const (
 	// The values of the member stream of Output.
 	StreamStdout = "stdout"
 	StreamStderr = "stderr"
+	StreamIsland = "island"
 
 	// OutputDroppedHeader is the header of an answer of Output of stdout that
 	// gives the number of bytes that the task printed before the first byte of
@@ -146,6 +148,9 @@ const (
 type outputs struct {
 	dir   string
 	limit int64
+	// islands is the directory of the files of the tasks' islands, which go
+	// with their tasks' output.
+	islands string
 
 	// mu guards pending and ends.
 	mu sync.Mutex
@@ -178,7 +183,7 @@ func (r *Runner) outputs() *outputs {
 		if limit <= 0 {
 			limit = DefaultOutputLimit
 		}
-		r.out = &outputs{dir: r.Output, limit: limit, pending: map[string]struct{}{}, ends: map[endKey]*ending{}}
+		r.out = &outputs{dir: r.Output, islands: r.islandsDir(), limit: limit, pending: map[string]struct{}{}, ends: map[endKey]*ending{}}
 	})
 	return r.out
 }
@@ -214,12 +219,28 @@ func openFile(p string, flag int) (*os.File, error) {
 	return f, nil
 }
 
+// islandNames returns the paths of the files of the island of the task id.
+func (o *outputs) islandNames(id string) []string {
+	if o.islands == "" || !service.ValidID(id) {
+		return nil
+	}
+	p := filepath.Join(o.islands, id)
+	return []string{p, p + islandLock}
+}
+
 // create makes the empty file of a new task, mode 0600, on a fresh inode. It
 // returns errLeftOver when the id still has a file or a mark: Start has checked
 // that no unit has the id, so the file is of a task that was removed and whose
 // removal failed or has not yet happened, and the file must not be given to a
 // new task while an answer, a pass or a removal may still act on it.
 func (o *outputs) create(id string) (string, error) {
+	// A removal of the files of an island that failed is tried again, and
+	// must not reach the island of a later task.
+	for _, name := range o.islandNames(id) {
+		if _, err := os.Lstat(name); err == nil {
+			return "", errLeftOver
+		}
+	}
 	p, ok := o.path(id)
 	if !ok {
 		return "", nil
@@ -255,12 +276,12 @@ func (o *outputs) remove(id string) error {
 }
 
 func (o *outputs) removeNow(id string) error {
-	p, ok := o.path(id)
-	if !ok {
-		return nil
+	names := o.islandNames(id)
+	if p, ok := o.path(id); ok {
+		names = append(names, p, p+stoppedSuffix)
 	}
 	var errs []error
-	for _, name := range []string{p, p + stoppedSuffix} {
+	for _, name := range names {
 		if err := os.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
@@ -639,7 +660,8 @@ func (o *outputs) watch(ctx context.Context, wrote chan<- struct{}) error {
 // Watch calls it once, with its first listing that no reload overlapped.
 //
 // It removes each file of the output directory whose task has no unit, with
-// its mark, and each mark of a task that is live with no stop pending: a task
+// its mark, and each file of an island whose task has no unit, and each mark of
+// a task that is live with no stop pending: a task
 // that was removed while no Runner ran left its file, and a Runner that ended
 // between the mark of a stop and the stop left a mark on a task that goes on,
 // which a later end by itself must not read. A task whose stop systemd took
@@ -651,19 +673,19 @@ func (o *outputs) watch(ctx context.Context, wrote chan<- struct{}) error {
 // an inode that no Output can open and no pass can free.
 func (r *Runner) sweepOutputLocked(units []Unit) (int, error) {
 	o := r.outputs()
-	if o.dir == "" {
-		return 0, nil
-	}
 	// Every realm that systemd lists keeps its file, also a foreign one
 	// whose stop failed: its task may still write to it. No Start is in
 	// flight under mu, so no realm is starting.
 	byID := allRealmsIn(r.names, units, service.RootPath())
+	n, islandsErr := o.sweepIslands(byID)
+	if o.dir == "" {
+		return n, islandsErr
+	}
 	entries, err := os.ReadDir(o.dir)
 	if err != nil {
-		return 0, err
+		return n, errors.Join(islandsErr, err)
 	}
-	var errs []error
-	n := 0
+	errs := []error{islandsErr}
 	for _, e := range entries {
 		id, mark := strings.CutSuffix(e.Name(), stoppedSuffix)
 		if !service.ValidID(id) {
@@ -674,6 +696,36 @@ func (r *Runner) sweepOutputLocked(units []Unit) (int, error) {
 		}
 		p := filepath.Join(o.dir, e.Name())
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+			continue
+		}
+		n++
+	}
+	return n, errors.Join(errs...)
+}
+
+// sweepIslands removes the files of the islands of no task of byID, and
+// returns the number of files that it removed. A host that never had an island
+// has no directory of them.
+func (o *outputs) sweepIslands(byID map[string]*realm) (int, error) {
+	if o.islands == "" {
+		return 0, nil
+	}
+	entries, err := os.ReadDir(o.islands)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	var errs []error
+	n := 0
+	for _, e := range entries {
+		id := strings.TrimSuffix(e.Name(), islandLock)
+		if !service.ValidID(id) || byID[id] != nil {
+			continue
+		}
+		if err := os.Remove(filepath.Join(o.islands, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 			continue
 		}
@@ -698,16 +750,16 @@ type outputInput struct {
 }
 
 // ParseStream returns the stream that the member stream of Output names, from
-// its JSON text: stdout when the member is absent, and stdout or stderr when it
-// is present. A member that is present and holds any other value, an empty
-// string or null too, is invalid_argument.
+// its JSON text: stdout when the member is absent, and stdout, stderr or island
+// when it is present. A member that is present and holds any other value, an
+// empty string or null too, is invalid_argument.
 func ParseStream(raw json.RawMessage) (string, error) {
 	if len(raw) == 0 {
 		return StreamStdout, nil
 	}
 	var s string
-	if err := json.Unmarshal(raw, &s); err != nil || s != StreamStdout && s != StreamStderr {
-		return "", service.Errorf(service.InvalidArgument, "stream is %s, and it is %q or %q", raw, StreamStdout, StreamStderr)
+	if err := json.Unmarshal(raw, &s); err != nil || s != StreamStdout && s != StreamStderr && s != StreamIsland {
+		return "", service.Errorf(service.InvalidArgument, "stream is %s, and it is %q, %q or %q", raw, StreamStdout, StreamStderr, StreamIsland)
 	}
 	return s, nil
 }
@@ -717,7 +769,8 @@ func ParseStream(raw json.RawMessage) (string, error) {
 // the answer starts at that byte of the stream. With follow, it sends the
 // bytes and then each byte that the task prints, with no length, and ends when
 // the task has ended and the follow has read the stream to its limit. For
-// stderr, it serves the end of the log from the journal; see outputLog.
+// stderr and for island, it serves the end of a log from the journal; see
+// outputLog.
 func (r *Runner) output(w http.ResponseWriter, req *http.Request) {
 	scope, err := service.Scope(req.Context())
 	if err != nil {
@@ -759,8 +812,8 @@ func (r *Runner) output(w http.ResponseWriter, req *http.Request) {
 		service.WriteError(w, service.Errorf(service.InvalidArgument, "lines is %d, and it counts the lines of stderr alone: a call for stdout takes no lines", in.Lines))
 		return
 	}
-	if stream == StreamStderr && in.From > 0 {
-		service.WriteError(w, service.Errorf(service.InvalidArgument, "from is %d, and it counts the bytes of stdout alone: a call for stderr takes no from", in.From))
+	if stream != StreamStdout && in.From > 0 {
+		service.WriteError(w, service.Errorf(service.InvalidArgument, "from is %d, and it counts the bytes of stdout alone: a call for %s takes no from", in.From, stream))
 		return
 	}
 	// The file is opened before the listing, and the listing is checked
@@ -788,8 +841,8 @@ func (r *Runner) output(w http.ResponseWriter, req *http.Request) {
 		service.WriteError(w, service.Errorf(service.InvalidArgument, "from is %d, and the output of the task is shorter: it has %d bytes", in.From, a.end))
 		return
 	}
-	if stream == StreamStderr {
-		r.outputLog(w, req, a, byID[in.ID].path, in.Follow, in.Lines)
+	if stream != StreamStdout {
+		r.outputLog(w, req, a, r.logOf(in.ID, stream), byID[in.ID].path, in.Follow, in.Lines)
 		return
 	}
 	a.off = max(a.off, in.From)
@@ -828,17 +881,38 @@ func (r *Runner) logUnit() string {
 	return r.names.baseName() + "-journal-" + strings.ToLower(rand.Text()) + serviceSuffix
 }
 
+// journalLog is one log of a task in the journal: the unit of its logger, and a
+// line of it that is no part of the log, or "".
+type journalLog struct{ unit, drop string }
+
+// logOf returns the log of the task id that the stream names: the standard
+// error of its processes, or the facts of its island. rasta says the line
+// "ready" first, which is no fact.
+func (r *Runner) logOf(id, stream string) journalLog {
+	if stream == StreamIsland {
+		return journalLog{r.names.islandLogger(id), "ready"}
+	}
+	return journalLog{unit: r.names.logger(id)}
+}
+
+// entries returns a reader of the entries of l that journalctl prints on rd.
+func (l journalLog) entries(rd io.Reader) *entryReader {
+	er := newEntryReader(rd)
+	er.drop = l.drop
+	return er
+}
+
 // journalArgv returns the arguments of journalctl for the entries of the
-// logger of the task id, with the options given: the user's journal, as JSON,
+// logger unit, with the options given: the user's journal, as JSON,
 // whole, with no line of journalctl's own. It matches _SYSTEMD_USER_UNIT, which
 // journald sets, exactly: "-u" would match a field that any process of the user
 // can set.
-func (r *Runner) journalArgv(id string, options ...string) []string {
+func (r *Runner) journalArgv(unit string, options ...string) []string {
 	argv := append([]string{r.Journalctl, "--user", "--output=json", "--all", "--quiet"}, options...)
-	return append(argv, "_SYSTEMD_USER_UNIT="+r.names.logger(id))
+	return append(argv, "_SYSTEMD_USER_UNIT="+unit)
 }
 
-// outputLog serves Output of stderr: the end of the task's log, the last lines
+// outputLog serves Output of stderr and of island: the end of the log l, the last lines
 // of the journal that fit in the limit, or the last lines of the count lines
 // when that is above 0, from the logger's entries. a is the
 // open file <id>, which checks the scope as for stdout and keys the check of
@@ -848,10 +922,10 @@ func (r *Runner) journalArgv(id string, options ...string) []string {
 // tail's newest, with no length, until the task has ended and the read has
 // given the entries that the journal held then. A line that the logger has
 // written after that is missing from the follow, and not from the journal.
-func (r *Runner) outputLog(w http.ResponseWriter, req *http.Request, a *answer, path service.RealmPath, follow bool, lines int64) {
+func (r *Runner) outputLog(w http.ResponseWriter, req *http.Request, a *answer, l journalLog, path service.RealmPath, follow bool, lines int64) {
 	ctx, stop := r.ev().bind(req.Context())
 	defer stop()
-	data, cursor, err := r.readTail(ctx, a.id, lines)
+	data, cursor, err := r.readTail(ctx, l, lines)
 	if err != nil {
 		r.logFailure(w, a.id, err)
 		return
@@ -882,7 +956,7 @@ func (r *Runner) outputLog(w http.ResponseWriter, req *http.Request, a *answer, 
 	// stop of the read's unit makes the journalctl read what it holds and end.
 	readCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	rd, err := r.Manager.Read(readCtx, r.logUnit(), r.journalArgv(a.id, options...))
+	rd, err := r.Manager.Read(readCtx, r.logUnit(), r.journalArgv(l.unit, options...))
 	if err != nil {
 		r.logFailure(nil, a.id, err)
 		panic(http.ErrAbortHandler)
@@ -894,7 +968,7 @@ func (r *Runner) outputLog(w http.ResponseWriter, req *http.Request, a *answer, 
 	var copyErr error
 	go func() {
 		defer close(copied)
-		er := newEntryReader(rd)
+		er := l.entries(rd)
 		for {
 			e, err := er.next()
 			if err != nil {
@@ -940,18 +1014,18 @@ func (r *Runner) outputLog(w http.ResponseWriter, req *http.Request, a *answer, 
 	}
 }
 
-// readTail returns the end of the log of the task id, at most limit bytes, and
+// readTail returns the end of the log l, at most limit bytes, and
 // the cursor of its newest entry. When lines is above 0, the tail is at most
 // that many lines. It stops the read once the tail is whole.
-func (r *Runner) readTail(ctx context.Context, id string, lines int64) ([]byte, string, error) {
+func (r *Runner) readTail(ctx context.Context, l journalLog, lines int64) ([]byte, string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	rd, err := r.Manager.Read(ctx, r.logUnit(), r.journalArgv(id, "--reverse"))
+	rd, err := r.Manager.Read(ctx, r.logUnit(), r.journalArgv(l.unit, "--reverse"))
 	if err != nil {
 		return nil, "", err
 	}
 	defer rd.Close()
-	return tail(rd, r.outputs().limit, lines)
+	return tailOf(l.entries(rd), r.outputs().limit, lines)
 }
 
 // logFailure answers a call whose log cannot be read. A nil w says that the

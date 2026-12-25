@@ -346,6 +346,31 @@ func TestOutputPassesTheStreamToTheRunner(t *testing.T) {
 	}
 }
 
+// The stream of an island's facts goes to the Runner as the two streams of a
+// task do: in the scope of the task, for a task that the caller can see, and
+// for no other.
+func TestOutputPassesTheStreamOfTheIslandByTheRuleOfTheOthers(t *testing.T) {
+	l, dir := newTestLinker(t, newFakeRunner(), nil)
+	root := rootCaller(l)
+	inside := socketCaller(socketOf(dir, startTask(t, root, spawning)))
+	outside := socketCaller(socketOf(dir, startTask(t, root, spawning)))
+	newWordsBelow(t, inside, `{"name":"mine"}`, "img", "img2")
+	id := spawnIn(t, inside, `{"realm":"mine","image":"img","label":"o"}`)
+	sent := map[string]string{}
+	for _, stream := range []string{"stderr", "island"} {
+		a := mustCall(t, inside, "POST", taskSvc+"/Output", `{"realm":"mine","task":"o","stream":"`+stream+`","lines":2,"follow":true}`)
+		if want := ` {"id":"` + id + `","lines":2,"follow":true,"stream":"` + stream + `"}`; a.status != http.StatusOK || !strings.HasSuffix(string(a.body), want) {
+			t.Fatalf("Output answered %d %s, want the Runner to get %s", a.status, a.body, want)
+		}
+		// The path and the scope of the call of the Runner.
+		sent[stream], _, _ = strings.Cut(string(a.body), " {")
+		wantCodeOf(t, mustCall(t, outside, "POST", taskSvc+"/Output", `{"task":"`+id+`","stream":"`+stream+`"}`), http.StatusNotFound, service.NotFound)
+	}
+	if sent["island"] != sent["stderr"] {
+		t.Errorf("the facts are asked as %q, and the log as %q", sent["island"], sent["stderr"])
+	}
+}
+
 // The Runner gets lines, and gets none when the call gave none. A lines below
 // 0 is refused before the Runner: a lost task never reaches it.
 func TestOutputPassesTheLinesToTheRunner(t *testing.T) {
@@ -361,7 +386,7 @@ func TestOutputPassesTheLinesToTheRunner(t *testing.T) {
 	wantCodeOf(t, mustCall(t, inside, "POST", taskSvc+"/Output", `{"realm":"mine","task":"o","stream":"stderr","lines":-1}`), http.StatusBadRequest, service.InvalidArgument)
 }
 
-// A member stream that is present holds stdout or stderr, and nothing else: an
+// A member stream that is present holds stdout, stderr or island, and nothing else: an
 // empty string, null, a number, an array and a name that the Runner does not
 // know are refused, and a body with no member is stdout.
 func TestOutputRefusesAStreamThatIsNeitherStdoutNorStderr(t *testing.T) {

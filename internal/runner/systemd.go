@@ -286,11 +286,55 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 			property{"ExecStopPostEx", dbus.MakeVariant(newExecCommand(cmd.Stop, true))},
 		)
 	}
-	err := s.call(ctx, "StartTransientUnit", unit, "fail", props, []auxUnit{}).Err
+	aux := []auxUnit{}
+	if i := cmd.Island; i != nil {
+		// Wants and not BindsTo or Requires: with one of those, an island
+		// that does not start leaves a unit that never runs. systemd unloads
+		// that unit, and the Runner reads a slice with no unit as a task
+		// that exited with status 0.
+		props = append(props,
+			property{"Wants", dbus.MakeVariant([]string{i.Name})},
+			property{"After", dbus.MakeVariant([]string{i.Name})},
+		)
+		aux = append(aux, auxUnit{i.Name, islandProperties(slice, i)})
+	}
+	err := s.call(ctx, "StartTransientUnit", unit, "fail", props, aux).Err
 	if isDBusError(err, errUnitExists) {
 		return ErrExists
 	}
 	return err
+}
+
+// exitStatuses is the value of a property such as SuccessExitStatus (D-Bus
+// type (aiai)): the statuses and the signals.
+type exitStatuses struct {
+	Statuses, Signals []int32
+}
+
+// islandProperties are the properties of the unit of the island i in slice.
+func islandProperties(slice string, i *IslandUnit) []property {
+	return []property{
+		{"Description", dbus.MakeVariant("sealab holds the island of a task")},
+		{"Slice", dbus.MakeVariant(slice)},
+		{"ExecStartEx", dbus.MakeVariant(newExecCommand(i.Argv, false))},
+		{"Type", dbus.MakeVariant("notify")},
+		{"NotifyAccess", dbus.MakeVariant("all")},
+		// The island ends with its task: no unit but the task's wants it.
+		{"StopWhenUnneeded", dbus.MakeVariant(true)},
+		{"ExecStopPostEx", dbus.MakeVariant(newExecCommand(i.StopPost, true))},
+		// The unit unloads also when it fails: the task's unit holds how the
+		// task ended.
+		{"CollectMode", dbus.MakeVariant("inactive-or-failed")},
+		// "podman unshare" ends with status 1 at a stop.
+		{"SuccessExitStatus", dbus.MakeVariant(exitStatuses{[]int32{1}, []int32{}})},
+		{"LimitNOFILE", dbus.MakeVariant(uint64(islandFiles))},
+		{"LimitNOFILESoft", dbus.MakeVariant(uint64(islandFiles))},
+		// A stop of the slice ends the task and then the island, each within
+		// the bound that stopTimeout counts on.
+		{"TimeoutStopUSec", dbus.MakeVariant(uint64(stopStepTimeout / time.Microsecond))},
+		{"StandardOutputFileDescriptor", dbus.MakeVariant(dbus.UnixFD(i.Stdout.Fd()))},
+		{"StandardErrorFileDescriptor", dbus.MakeVariant(dbus.UnixFD(i.Stderr.Fd()))},
+	}
 }
 
 // StartLogger starts a transient service in slice that copies its input to the
