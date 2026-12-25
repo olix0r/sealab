@@ -681,11 +681,20 @@ fn the_opener_holds_no_socket_of_an_opening() {
         task.read_exact(&mut [0u8; 1]).unwrap();
         tasks.push((task, far));
     }
-    assert_eq!(sockets(opener), of_opener);
-    assert_eq!(sockets(mover), of_mover + 10);
+    // A thread of the opener closes its copies a moment after the pass, and
+    // the mover its pair a moment after the fact.
+    let settles = |pid: u32, want: usize| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while sockets(pid) != want && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(sockets(pid), want);
+    };
+    settles(opener, of_opener);
+    settles(mover, of_mover + 10);
     drop(tasks);
     run.facts("close", 5);
-    assert_eq!(sockets(mover), of_mover);
+    settles(mover, of_mover);
     run.all_live();
 }
 
@@ -734,13 +743,13 @@ fn a_process_that_misbehaves_reaches_nothing() {
     let (_allowed_side, allowed) = listener();
     for who in ["mover", "resolver"] {
         let lines = misbehave(who, &format!("out tcp to host:{allowed}"), port);
-        assert_eq!(lines.len(), 26, "{lines:?}");
+        assert_eq!(lines.len(), 27, "{lines:?}");
         for (attempt, result) in &lines {
             assert_eq!(result, "killed", "{who}: {attempt}");
         }
     }
     let lines = misbehave("opener", &format!("out tcp to host:{allowed}"), port);
-    assert_eq!(lines.len(), 20, "{lines:?}");
+    assert_eq!(lines.len(), 21, "{lines:?}");
     let result = |start: &str| -> &str {
         let found: Vec<_> = lines.iter().filter(|(a, _)| a.starts_with(start)).collect();
         assert_eq!(found.len(), 1, "{start}");
@@ -760,6 +769,14 @@ fn a_process_that_misbehaves_reaches_nothing() {
     }
     // The opener's own reach, by design: a datagram to any address.
     assert_eq!(result("UDP sendmsg"), "DONE");
+    // And by design: TCP to port 53 of the host's loopback. Landlock permits
+    // port 53 on each address, so the kernel answers, and not Landlock: the
+    // connection is made, or nothing listens there.
+    let dns = result("TCP connect 127.0.0.1:53");
+    assert!(
+        dns == "DONE" || dns.starts_with("Connection refused"),
+        "by design: {dns}"
+    );
     for (attempt, result) in &lines {
         if !attempt.starts_with("TCP connect") && !attempt.starts_with("UDP sendmsg") {
             assert_eq!(result, "killed", "opener: {attempt}");
@@ -780,6 +797,8 @@ fn a_captured_opener_reaches_the_ports_of_its_set() {
         .iter()
         .filter(|(_, result)| result == "DONE")
         .map(|(attempt, _)| attempt.as_str())
+        // By design, and only where the host has a nameserver on its loopback.
+        .filter(|attempt| *attempt != "TCP connect 127.0.0.1:53")
         .collect();
     assert_eq!(
         passed,

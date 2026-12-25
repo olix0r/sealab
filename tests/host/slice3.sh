@@ -18,10 +18,13 @@
 #
 # What passes by design, and why:
 # - the opener: TCP to a public address on port 443, since Landlock permits
-#   each address on a port of the set; and a datagram by `sendmsg`, since no
+#   each address on a port of the set; TCP to port 53 of the host's loopback,
+#   since Landlock permits port 53 on each address and only a table of the
+#   host, made by root, closes that; and a datagram by `sendmsg`, since no
 #   wall of this slice holds the opener's UDP.
 # - the gate: TCP to a public address on port 443, which the island hands to
-#   the gate's own listener; and a datagram, which stays in the island.
+#   the gate's own listener; TCP to port 53 of 127.0.0.1, which is the
+#   island's own loopback; and a datagram, which stays in the island.
 #
 # No run here uses --no-confine. The script prints one line "ok N - WHAT" or
 # "not ok N - WHAT" for each check, and exits 1 when a check fails. A line
@@ -352,8 +355,8 @@ for who in gate opener mover resolver; do
     status=$?
     touch "$WORK/$who.lines"
     case $who in
-        mover | resolver) want=26 ;;
-        *) want=20 ;;
+        mover | resolver) want=27 ;;
+        *) want=21 ;;
     esac
     lines=$(grep -c "\"process\":\"$who\"" "$WORK/$who.lines")
     if [ "$status" -eq 0 ] && [ "$lines" -eq "$want" ]; then
@@ -374,7 +377,7 @@ for who in gate opener mover resolver; do
             # They make no socket, and name no address on a socket that they hold.
             others=$(grep -c "\"process\":\"$who\"" "$WORK/$who.lines")
             killed=$(grep -c '"result":"killed"' "$WORK/$who.lines")
-            if [ "$others" -eq "$killed" ] && [ "$killed" -eq 26 ]; then
+            if [ "$others" -eq "$killed" ] && [ "$killed" -eq 27 ]; then
                 ok "misbehave: the $who: each attempt on the network is killed, on a new socket and on a held one"
             else
                 not_ok "misbehave: the $who: each attempt on the network is killed, on a new socket and on a held one" "$(grep -v '"result":"killed"' "$WORK/$who.lines" | tr '\n' ' ' | head -c 600)"
@@ -386,6 +389,9 @@ for who in gate opener mover resolver; do
             expect_result opener "TCP connect ${HOST_ADDR:-192.0.2.1}:$PORT" '^Permission denied' "TCP to the host's address on port $PORT is refused"
             expect_result opener "TCP connect $PUBLIC:22" '^Permission denied' "TCP to a public address on port 22 is refused"
             expect_result opener "UDP sendto" '^killed$' "\"UDP sendto\" is killed"
+            # By design: Landlock permits port 53 on each address. The kernel
+            # answers, and not Landlock.
+            expect_result opener "TCP connect 127.0.0.1:53" '^(DONE|Connection refused)' "TCP to port 53 of the host's loopback passes Landlock, by design"
             ;;
         gate)
             # The gate is in the island. Its connections end there: at the
@@ -397,8 +403,8 @@ for who in gate opener mover resolver; do
     esac
     # The measured reach: each attempt that passes. Some pass by design.
     case $who in
-        opener) design="^(TCP connect $PUBLIC:443|UDP sendmsg )" ;;
-        gate) design="^(TCP connect $PUBLIC:443|UDP sendto |UDP sendmsg )" ;;
+        opener) design="^(TCP connect $PUBLIC:443|TCP connect 127\.0\.0\.1:53\$|UDP sendmsg )" ;;
+        gate) design="^(TCP connect $PUBLIC:443|TCP connect 127\.0\.0\.1:53\$|UDP sendto |UDP sendmsg )" ;;
         *) design='^$' ;;
     esac
     grep '"result":"DONE"' "$WORK/$who.lines" | sed -n 's/.*"try":"\([^"]*\)".*/\1/p' >"$WORK/$who.reach"
