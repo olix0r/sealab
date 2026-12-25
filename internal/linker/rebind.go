@@ -524,7 +524,8 @@ func (l *Linker) resolveBelow(x, b *child, sets map[*child]*held) error {
 // root that leads elsewhere, or nowhere, in next, or an allowance of the root
 // whose text changes or that goes. It reads the records from r up
 // and not the new held sets, because a realm that is being removed has none, and
-// its tasks may still run.
+// its tasks may still run. No Bind above it checks such a realm, so its island
+// may not resolve. Such an island counts as changed.
 func holdsChanged(r *child, old, next heldWords) bool {
 	through := func(old, next map[string]string, of func(record) map[string]string) bool {
 		for _, from := range of(r.rec) {
@@ -538,9 +539,9 @@ func holdsChanged(r *child, old, next heldWords) bool {
 		return false
 	}
 	if !maps.Equal(old.island, next.island) {
-		before, _ := islandThrough(r, old.island)
-		after, err := islandThrough(r, next.island)
-		if err != nil || !subsetOf(before, after) {
+		before, errBefore := islandThrough(r, old.island)
+		after, errAfter := islandThrough(r, next.island)
+		if errBefore != nil || errAfter != nil || !subsetOf(before, after) {
 			return true
 		}
 	}

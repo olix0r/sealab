@@ -486,3 +486,35 @@ func TestTheDescriptionsSayTheIsland(t *testing.T) {
 		}
 	}
 }
+
+// A realm whose removal has not landed follows no change, so a Bind above it can
+// leave it with an island that no longer resolves. A change of the root's island
+// then counts as one that changes what its tasks hold.
+func TestAnIslandThatDoesNotResolveCountsAsChanged(t *testing.T) {
+	island := map[string]string{"/more": "out more"}
+	for i := range 32 {
+		island[fmt.Sprintf("/many/w%02d", i)] = "out w"
+	}
+	fr := newFakeRunner()
+	_, root := newIslandLinker(t, fr, quickRetries, island)
+	newIsland(t, root, "top", `{"/m":"/many"}`)
+	newIsland(t, root, "top/low", `{"/a":"/m","/b":"/m"}`)
+	spawnIn(t, root, `{"realm":"top/low","image":"img"}`)
+	fr.mu.Lock()
+	fr.removeErr = errDown
+	fr.mu.Unlock()
+	callOK(t, root, realmSvc+"/Remove", `{"realm":"top/low"}`)
+	// The realm is closing, so this Bind does not check it, and it would now
+	// hold 66 paths.
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"top","island":{"/m/more":"/more"}}`)
+	island["/many/w00"] = "out w2"
+	delete(island, "/many/w31")
+	before := islandOf(t, mustCall(t, root, "GET", "/", "").body)
+	m := refused(t, root, `{"exact":true,"images":{"img":"localhost/img"},"island":`+jsonOf(island)+`}`)
+	if !strings.Contains(m, "the realm top/low") || !strings.Contains(m, "allowance") {
+		t.Errorf("the refusal is %q", m)
+	}
+	if after := islandOf(t, mustCall(t, root, "GET", "/", "").body); !slices.Equal(after, before) {
+		t.Errorf("the island of the root is %q, and was %q", after, before)
+	}
+}
