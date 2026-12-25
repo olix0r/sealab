@@ -68,7 +68,7 @@ type rootInfo struct {
 	Images   []imageOut     `json:"images"`
 	Networks []networkOut   `json:"networks"`
 	Devices  []deviceOut    `json:"devices"`
-	Island   []islandOut    `json:"island"`
+	Tethers  []tetherOut    `json:"tethers"`
 
 	raw []byte
 }

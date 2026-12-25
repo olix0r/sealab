@@ -368,8 +368,8 @@ func TestRealmHelpSaysWhatShowWithoutNamePrints(t *testing.T) {
 	}
 	h := newTestHost(t)
 	h.runner.volumes = []string{"team.src"}
-	h.must(t, "realm", "bind", "--image", "agent=localhost/sealab-agent:dev", "--island", "/llm=out tls to api.anthropic.com:443")
-	h.must(t, "realm", "new", "dev", "--island", "/llm", "--volume", "team.src:src", "--workdir", "/vol/src", "--env", "K=V", "--attr", factsAttr, "--bind", "sealab.task", "--image", "agent", "--image", "runs")
+	h.must(t, "realm", "bind", "--image", "agent=localhost/sealab-agent:dev", "--tether", "/llm=out tls to api.anthropic.com:443")
+	h.must(t, "realm", "new", "dev", "--tether", "/llm", "--volume", "team.src:src", "--workdir", "/vol/src", "--env", "K=V", "--attr", factsAttr, "--bind", "sealab.task", "--image", "agent", "--image", "runs")
 	h.must(t, "volume", "new", "notes", "--realm", "dev")
 	code, show, errb := h.in(h.task(t, "dev"), "realm", "show")
 	if code != 0 {
@@ -381,7 +381,7 @@ func TestRealmHelpSaysWhatShowWithoutNamePrints(t *testing.T) {
 		"its limits":               `(?m)^limits `,
 		"its services":             `(?m)^SERVICE +PROTOCOL`,
 		"its images":               `(?m)^IMAGE +SOURCE`,
-		"its island":               `(?m)^ISLAND +ALLOWANCE`,
+		"its tethers":              `(?m)^TETHER +TEXT`,
 		"its volumes":              `(?m)^VOLUME `,
 		"the volumes that it owns": `(?m)^owns `,
 		"its working directory":    `(?m)^workdir `,

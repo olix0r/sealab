@@ -153,7 +153,7 @@ func TestRootExplainsTheRealmInOneRequest(t *testing.T) {
 	}
 	for _, s := range []string{"GET /", "GET /<service>", "POST /<service>/<endpoint>", `"code"`, `"message"`,
 		"invalid_argument", "not_found", "already_exists", "internal", "unavailable", "unknown",
-		"has one of them only when its start gives such a word", "whose start gives no network runs in the island"} {
+		"has one of them only when its start gives such a word", "whose start gives no network has the realm's tethers"} {
 		if !strings.Contains(r.About, s) {
 			t.Errorf("about does not say %q:\n%s", s, r.About)
 		}

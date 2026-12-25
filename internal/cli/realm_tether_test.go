@@ -1,0 +1,248 @@
+package cli
+
+import (
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const anthropicOut = "out tls to api.anthropic.com:443"
+
+// tetherHost gives the root two tethers and makes the realm team with them.
+func tetherHost(t *testing.T) *testHost {
+	t.Helper()
+	h := newTestHost(t)
+	h.must(t, "realm", "bind", "--tether", "/providers/anthropic="+anthropicOut, "--tether", "/providers/eq=out a=b")
+	h.must(t, "realm", "new", "team", "--image", "runs", "--bind", "sealab.realm", "--bind", "sealab.task", "--tether", "/providers")
+	return h
+}
+
+// A malformed --tether is a wrong use and makes no realm.
+func TestAMalformedTetherIsAWrongUse(t *testing.T) {
+	h := tetherHost(t)
+	for _, args := range [][]string{
+		{"realm", "new", "x", "--tether", "=/providers"},
+		{"realm", "bind", "team", "--tether", "/c="},
+		{"realm", "new", "x", "--tether", "/a=/providers", "--tether", "/a=/providers"},
+	} {
+		if code, _, errb := h.sealab(args...); code != 2 || !strings.Contains(errb, "--tether") {
+			t.Errorf("%q: exit %d, %q", args, code, errb)
+		}
+	}
+	if code, _, errb := h.sealab("realm", "show", "x"); code != 1 {
+		t.Errorf("show x: exit %d, %q", code, errb)
+	}
+	if code, _, errb := h.sealab("realm", "bind", "team"); code != 2 || !strings.Contains(errb, "--tether") {
+		t.Errorf("bind with no option: exit %d, %q", code, errb)
+	}
+}
+
+// realm show gives the tethers in a table: with GIVEN for a realm directly below
+// the caller's, and with no GIVEN for the caller's own realm and for the root.
+// A source is cut at the first "=" alone.
+func TestRealmShowPrintsTheTethers(t *testing.T) {
+	h := tetherHost(t)
+	wantLines(t, "the maker", h.must(t, "realm", "show", "team"), `TETHER +TEXT +GIVEN`,
+		`/providers/anthropic +`+anthropicOut+` +/providers=/providers`, `/providers/eq +out a=b +/providers=/providers`)
+	wantLines(t, "the host", h.must(t, "realm", "show"), `TETHER +TEXT`, `/providers/eq +out a=b`)
+	id := h.task(t, "team")
+	code, out, errb := h.in(id, "realm", "show")
+	if code != 0 {
+		t.Fatalf("show in a task: exit %d, %s", code, errb)
+	}
+	wantLines(t, "in a task", out, `TETHER +TEXT`, `/providers/anthropic +`+anthropicOut)
+	if strings.Contains(out, "GIVEN") {
+		t.Errorf("show in a task prints GIVEN:\n%s", out)
+	}
+	if code, out, errb = h.in(id, "realm", "show", "--json"); code != 0 || !strings.Contains(out, `"tethers":[{"name":"/providers/anthropic","text":"`+anthropicOut+`"}`) {
+		t.Errorf("show --json in a task: exit %d, %s%s", code, out, errb)
+	}
+	if out := h.must(t, "realm", "show", "--json", "team"); !strings.Contains(out, `"given":"/providers=/providers"`) {
+		t.Errorf("show --json of team: %s", out)
+	}
+}
+
+// printedTethers is what --print writes of a realm that holds a prefix: the bind
+// once, and not each path that it gives.
+const printedTethers = `{
+  "protocol": "sealab.olix0r.net/realm/v1",
+  "realms": {
+    "low": {
+      "images": {
+        "runs": "runs"
+      },
+      "tethers": {
+        "/p": "/providers"
+      }
+    }
+  }
+}
+`
+
+// apply --print writes the prefix of a tether, --check of that text finds no
+// difference, and apply of it writes nothing.
+func TestApplyWritesThePrefixOfATether(t *testing.T) {
+	h := tetherHost(t)
+	id := h.task(t, "team")
+	if code, _, errb := h.in(id, "realm", "new", "low", "--image", "runs", "--tether", "/p=/providers"); code != 0 {
+		t.Fatal(errb)
+	}
+	w := front(t, h, id, "")
+	code, out, errb := applyAt(w.socket, "", "--print")
+	if code != 0 || errb != "" || out != printedTethers {
+		t.Fatalf("--print: exit %d, %q, stdout:\n%s", code, errb, out)
+	}
+	if code, out, errb := applyAt(w.socket, printedTethers, "--check", "-"); code != 0 || out != "" || errb != "" {
+		t.Errorf("--check: exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+	w.writes()
+	w.wantApply(t, "the printed text", printedTethers, 0, "", "")
+	if got := w.writes(); len(got) != 0 {
+		t.Errorf("apply wrote: %v", got)
+	}
+	// Another source is a difference, and apply makes it.
+	other := strings.Replace(printedTethers, `"/p": "/providers"`, `"/p": "/providers/eq"`, 1)
+	const want = "tethers low /p: differs: text \"/providers/eq\", realm \"/providers\"\n"
+	if code, out, errb := applyAt(w.socket, other, "--check", "-"); code != 3 || out != want || errb != "" {
+		t.Errorf("--check of another source: exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+	w.wantApply(t, "another source", other, 0, "realm low: changed\n", "")
+	if out := h.must(t, "realm", "show", "team/low"); !strings.Contains(out, "out a=b") {
+		t.Errorf("low holds\n%s", out)
+	}
+}
+
+// apply names each source of a tether that the caller's realm does not hold
+// before the first call that writes: a path that the caller holds, or that has a
+// path of the caller below it, is held, and a path below a held one is not.
+func TestApplyNamesATetherThatTheCallerLacksBeforeItWrites(t *testing.T) {
+	h := tetherHost(t)
+	w := front(t, h, h.task(t, "team"), "")
+	code, out, errb := w.apply(`{` + protocolOf + `,"volumes":["code"],"realms":{"low":{"tethers":{"/a":"/providers","/b":"/providers/eq","/c":"/providers/eq/x","/d":"/none"}}}}`)
+	if code != 1 || out != "" {
+		t.Errorf("apply: exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+	for _, want := range []string{`realms.low.tethers["/c"]: the tether /providers/eq/x`, `realms.low.tethers["/d"]: the tether /none`} {
+		if !strings.Contains(errb, want) {
+			t.Errorf("apply does not name %q: %q", want, errb)
+		}
+	}
+	for _, no := range []string{`tethers["/a"]`, `tethers["/b"]`} {
+		if strings.Contains(errb, no) {
+			t.Errorf("apply names %q, which the caller holds: %q", no, errb)
+		}
+	}
+	if got := w.writes(); len(got) != 0 {
+		t.Errorf("apply wrote: %v", got)
+	}
+}
+
+// A text states no empty source of a tether.
+func TestApplyRefusesAnEmptySourceOfATether(t *testing.T) {
+	h := tetherHost(t)
+	w := front(t, h, h.task(t, "team"), "")
+	code, _, errb := w.apply(`{` + protocolOf + `,"realms":{"low":{"tethers":{"/a":""}}}}`)
+	if code != 1 || !strings.Contains(errb, `tethers["/a"]: the source is empty`) {
+		t.Errorf("apply: exit %d, %q", code, errb)
+	}
+}
+
+// The helps of realm new and realm bind give --tether and say what SOURCE is,
+// and which task runs in one.
+func TestTheHelpsSayWhatATetherIs(t *testing.T) {
+	for _, c := range []struct{ name, text, want string }{
+		{"realm new", realmNewHelp, "--tether NAME[=SOURCE]"},
+		{"realm new", realmNewHelp, "SOURCE of --tether is a path of the realm above, and a prefix gives each tether below it"},
+		{"realm new", realmNewHelp, "sealab realm new team --tether /llm=/providers/anthropic"},
+		{"realm new", realmNewHelp, "A task of the realm whose start gives no network has the realm's tethers."},
+		{"realm bind", realmBindHelp, "--tether NAME[=SOURCE]"},
+		{"realm bind", realmBindHelp, "For the root, SOURCE is the text of one tether"},
+		{"realm bind", realmBindHelp, "rasta checks each new or changed text, so a host with no rasta refuses it."},
+		{"realm bind", realmBindHelp, `A text that starts with "in " ends in " from host" for now.`},
+		{"realm bind", realmBindHelp, "sealab realm bind --tether /llm='out tls to api.anthropic.com:443'"},
+		{"realm bind", realmBindHelp, "A task of the realm whose start gives no network has the realm's tethers."},
+		{"realm bind", realmBindHelp, "devices, attributes and tethers is taken at any time"},
+		{"realm show", realmShowHelp, "environment, its tethers"},
+		{"realm show", realmShowHelp, "its attributes and its tethers"},
+		{"realm show", realmShowHelp, "with its words and their sources, its tethers,"},
+		{"task run", taskRunHelp, "no network unless --network names one or its realm holds a tether"},
+		{"task run", taskRunHelp, "reaches what the tethers lead to, and nothing else"},
+		{"task run", taskRunHelp, "in place of the realm's tethers"},
+	} {
+		if !strings.Contains(unbroken(c.text), unbroken(c.want)) {
+			t.Errorf("%s does not say %q", c.name, c.want)
+		}
+	}
+}
+
+// task show prints the tethers that the task started with under TETHER, as realm
+// show does, and nothing of a tether for a task with none.
+func TestTaskShowPrintsTheTethers(t *testing.T) {
+	h := tetherHost(t)
+	id := h.task(t, "team")
+	wantLines(t, "task show", h.must(t, "task", "show", id), `TETHER +TEXT`,
+		`/providers/anthropic +`+anthropicOut, `/providers/eq +out a=b`)
+	if out := h.must(t, "task", "show", "--json", id); !strings.Contains(out, `"tethers":[{"name":"/providers/anthropic","text":"`+anthropicOut+`"}`) {
+		t.Errorf("task show --json: %s", out)
+	}
+	h.must(t, "realm", "new", "plain", "--image", "runs")
+	if out := h.must(t, "task", "show", h.task(t, "plain")); strings.Contains(out, "TETHER") {
+		t.Errorf("task show of a task with no tether prints\n%s", out)
+	}
+}
+
+// --check judges no source of a tether: the text of a tether in place of a
+// path is a difference, and nothing more. An apply names it and writes nothing.
+func TestCheckTellsATextOfATetherAsADifference(t *testing.T) {
+	h := tetherHost(t)
+	w := front(t, h, h.task(t, "team"), "")
+	text := `{` + protocolOf + `,"realms":{"low":{"tethers":{"/a":"tls to x"}}}}`
+	w.writes()
+	code, out, errb := applyAt(w.socket, text, "--check", "-")
+	if code != differsStatus || errb != "" || strings.Contains(out, "tether ") {
+		t.Errorf("check: exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+	code, _, errb = w.apply(text)
+	if code != 1 || !strings.Contains(errb, `tethers["/a"]: the tether tls to x`) {
+		t.Errorf("apply: exit %d, %q", code, errb)
+	}
+	if got := w.writes(); len(got) != 0 {
+		t.Errorf("apply wrote: %v", got)
+	}
+}
+
+// Each command of the example of tethers in the reference runs, and its task
+// has the tethers that the example says. The stand-in for the Runner runs no
+// program of a task, so what the task reaches is not checked here.
+func TestTheExampleOfTethersRuns(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/reference/realms.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(doc), "### Tethers from the root to a task")
+	_, rest, fenced := strings.Cut(rest, "```\n")
+	block, _, closed := strings.Cut(rest, "```")
+	if !ok || !fenced || !closed {
+		t.Fatal("the reference has no example of tethers")
+	}
+	h := newTestHost(t)
+	exit := 0
+	h.runner.plan["localhost/sealab-base:dev"] = memPlan{exit: &exit}
+	shown := ""
+	for line := range strings.Lines(block) {
+		args := shellWords(t, strings.TrimSpace(line))
+		if len(args) == 0 || args[0] != "bin/sealab" {
+			t.Fatalf("the line %q is no command of sealab", line)
+		}
+		out := h.must(t, args[1:]...)
+		if args[1] == "task" && args[2] == "show" {
+			shown = out
+		}
+	}
+	wantLines(t, "task show", shown, `TETHER +TEXT`, `/web +out tcp to example.com:80`)
+	want := []string{"out tcp to example.com:80"}
+	if got := h.runner.starts; len(got) != 1 || !slices.Equal(got[0].Tethers, want) || got[0].Network != "" {
+		t.Errorf("the starts are %+v", got)
+	}
+}

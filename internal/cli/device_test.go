@@ -53,7 +53,7 @@ func TestTheHelpsAndTheGuideSayWhatADeviceIs(t *testing.T) {
 		{"realm bind", realmBindHelp, "--device WORD[=SOURCE]"},
 		{"realm bind", realmBindHelp, "sealab realm bind --device gpu=nvidia.com/gpu=0"},
 		{"realm bind", realmBindHelp, "For the root, SOURCE is a CDI name, VENDOR/CLASS=NAME, and no path"},
-		{"realm bind", realmBindHelp, "A change that adds names, images, networks, devices, attributes and allowances is taken at any time, but for a name above or below another one of the realm."},
+		{"realm bind", realmBindHelp, "A change that adds names, images, networks, devices, attributes and tethers is taken at any time, but for a name above or below another one of the realm."},
 		{"task run", taskRunHelp, "  --device WORD "},
 		{"task run", taskRunHelp, "a read-only root unless --device names a device"},
 		{"task show", taskShowHelp, "realm, image, network, devices, state"},
@@ -62,7 +62,7 @@ func TestTheHelpsAndTheGuideSayWhatADeviceIs(t *testing.T) {
 		{"top", topViewHelp, "the networks and the devices of a line"},
 		{"the guide", core, "Its root is read-only unless it names a device"},
 		{"the guide", core, "volumes, images, networks, devices, and each service"},
-		{"the task topic", task, "`--network WORD` gives a task one network of its realm, in place of its island, and each `--device WORD` a device."},
+		{"the task topic", task, "`--network WORD` gives a task one network of its realm, in place of its tethers, and each `--device WORD` a device."},
 		{"the realm topic", realm, "`--image WORD=SOURCE`, `--network WORD=SOURCE` and `--device WORD=SOURCE` give a realm below a word of its parent's."},
 	} {
 		if !strings.Contains(unbroken(c.text), unbroken(c.want)) {

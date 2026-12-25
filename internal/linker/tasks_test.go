@@ -346,10 +346,10 @@ func TestOutputPassesTheStreamToTheRunner(t *testing.T) {
 	}
 }
 
-// The stream of an island's facts goes to the Runner as the two streams of a
+// The stream of the facts of a task's tethers goes to the Runner as the two streams of a
 // task do: in the scope of the task, for a task that the caller can see, and
 // for no other.
-func TestOutputPassesTheStreamOfTheIslandByTheRuleOfTheOthers(t *testing.T) {
+func TestOutputPassesTheStreamOfTheTethersByTheRuleOfTheOthers(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
 	inside := socketCaller(socketOf(dir, startTask(t, root, spawning)))
@@ -386,7 +386,7 @@ func TestOutputPassesTheLinesToTheRunner(t *testing.T) {
 	wantCodeOf(t, mustCall(t, inside, "POST", taskSvc+"/Output", `{"realm":"mine","task":"o","stream":"stderr","lines":-1}`), http.StatusBadRequest, service.InvalidArgument)
 }
 
-// A member stream that is present holds stdout, stderr or island, and nothing else: an
+// A member stream that is present holds stdout, stderr or tether, and nothing else: an
 // empty string, null, a number, an array and a name that the Runner does not
 // know are refused, and a body with no member is stdout.
 func TestOutputRefusesAStreamThatIsNeitherStdoutNorStderr(t *testing.T) {

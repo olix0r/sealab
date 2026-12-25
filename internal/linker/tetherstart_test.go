@@ -13,56 +13,56 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// islandTexts are the allowances of the realm "isle" of islandStartTest, as a
+// tetherTexts are the texts of the tethers of the realm "isle" of tetherStartTest, as a
 // start gives them: sorted, each one once. The paths are not in the order of
 // their texts, and two paths hold one text.
-var islandTexts = []string{anthropicOut, openaiOut}
+var tetherTexts = []string{anthropicOut, openaiOut}
 
-const isleIsland = `{"/a":"/openai","/b":"/anthropic","/c":"/again"}`
+const isleTethers = `{"/a":"/openai","/b":"/anthropic","/c":"/again"}`
 
-// islandStartTest gives a Linker whose root holds allowances and the network
+// tetherStartTest gives a Linker whose root holds tethers and the network
 // inet, and the realm isle that holds them all and the realm service.
-func islandStartTest(t *testing.T) (*fakeRunner, *Linker, caller) {
+func tetherStartTest(t *testing.T) (*fakeRunner, *Linker, caller) {
 	t.Helper()
 	fr := newFakeRunner()
-	l, root := newIslandLinker(t, fr, nil, map[string]string{"/openai": openaiOut, "/anthropic": anthropicOut, "/again": openaiOut})
+	l, root := newTetherLinker(t, fr, nil, map[string]string{"/openai": openaiOut, "/anthropic": anthropicOut, "/again": openaiOut})
 	giveRoot(t, root, `"networks":{"inet":"`+inet+`"}`)
-	newWords(t, root, `{"name":"isle","bind":["/sys/task","/sys/realm"],"networks":{"inet":"inet"},"island":`+isleIsland+`}`, "img")
+	newWords(t, root, `{"name":"isle","bind":["/sys/task","/sys/realm"],"networks":{"inet":"inet"},"tethers":`+isleTethers+`}`, "img")
 	return fr, l, root
 }
 
-// wantStart compares the island and the network of the last start.
-func wantStart(t *testing.T, fr *fakeRunner, what, network string, island []string) {
+// wantStart compares the tethers and the network of the last start.
+func wantStart(t *testing.T, fr *fakeRunner, what, network string, tethers []string) {
 	t.Helper()
 	starts := fr.started()
 	got := starts[len(starts)-1]
-	if got.Network != network || !slices.Equal(got.Tethers, island) {
-		t.Errorf("%s: the Runner got the network %q and the island %q, want %q and %q", what, got.Network, got.Tethers, network, island)
+	if got.Network != network || !slices.Equal(got.Tethers, tethers) {
+		t.Errorf("%s: the Runner got the network %q and the tethers %q, want %q and %q", what, got.Network, got.Tethers, network, tethers)
 	}
 }
 
-// A start that names no network has the island of its realm, and a start that
+// A start that names no network has the tethers of its realm, and a start that
 // names one has the network alone.
-func TestAStartWithNoNetworkHasTheIslandOfItsRealm(t *testing.T) {
-	fr, _, root := islandStartTest(t)
+func TestAStartWithNoNetworkHasTheTethersOfItsRealm(t *testing.T) {
+	fr, _, root := tetherStartTest(t)
 	spawnIn(t, root, `{"realm":"isle","image":"img"}`)
-	wantStart(t, fr, "Spawn", "", islandTexts)
+	wantStart(t, fr, "Spawn", "", tetherTexts)
 	spawnIn(t, root, `{"realm":"isle","image":"img","network":"inet"}`)
 	wantStart(t, fr, "Spawn with a network", inet, nil)
 }
 
 // Run is a foreground start. A task starts another in its own realm, and in a
 // realm that it made, by Spawn and by Run.
-func TestEveryStartOfACallerHasTheIsland(t *testing.T) {
-	fr, l, root := islandStartTest(t)
+func TestEveryStartOfACallerHasTheTethers(t *testing.T) {
+	fr, l, root := tetherStartTest(t)
 	task := socketOf(l.dir, spawnIn(t, root, `{"realm":"isle","image":"img"}`))
 	own := socketCaller(task)
-	newWordsBelow(t, own, `{"name":"sub","island":{"/x":"/b"}}`, "img")
+	newWordsBelow(t, own, `{"name":"sub","tethers":{"/x":"/b"}}`, "img")
 	for _, c := range []struct {
 		body string
 		want []string
 	}{
-		{`{"image":"img"}`, islandTexts},
+		{`{"image":"img"}`, tetherTexts},
 		{`{"realm":"sub","image":"img"}`, []string{anthropicOut}},
 	} {
 		spawnIn(t, own, c.body)
@@ -75,20 +75,20 @@ func TestEveryStartOfACallerHasTheIsland(t *testing.T) {
 	}
 }
 
-// A task of a daemon has the island of its realm, as each other task.
-func TestTheTaskOfADaemonHasTheIsland(t *testing.T) {
+// A task of a daemon has the tethers of its realm, as each other task.
+func TestTheTaskOfADaemonHasTheTethers(t *testing.T) {
 	d := newDaemonTest(t)
-	giveRoot(t, d.root, `"island":{"/a":"`+anthropicOut+`"}`)
-	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","island":{"/a":"/a"}}`)
+	giveRoot(t, d.root, `"tethers":{"/a":"`+anthropicOut+`"}`)
+	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","tethers":{"/a":"/a"}}`)
 	d.make("live", "")
 	d.starts(1)
 	wantStart(t, d.fr, "a daemon", "", []string{anthropicOut})
 }
 
-// A realm with no island starts its tasks with a body that has no member
-// island, as before a start could name one.
-func TestAStartOfARealmWithNoIslandHasNoMemberIsland(t *testing.T) {
-	fr, _, root := islandStartTest(t)
+// A realm with no tether starts its tasks with a body that has no member
+// tethers.
+func TestAStartOfARealmWithNoTetherHasNoMemberTethers(t *testing.T) {
+	fr, _, root := tetherStartTest(t)
 	newWords(t, root, `{"name":"plain","networks":{"inet":"inet"}}`, "img")
 	for _, body := range []string{`{"realm":"plain","image":"img"}`, `{"realm":"plain","image":"img","network":"inet"}`} {
 		spawnIn(t, root, body)
@@ -97,18 +97,18 @@ func TestAStartOfARealmWithNoIslandHasNoMemberIsland(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(got), `"island"`) {
+		if strings.Contains(string(got), `"tethers"`) {
 			t.Errorf("%s: the Runner got %s", body, got)
 		}
 	}
 }
 
-// No call that starts a task takes an allowance, a path of an island or a
+// No call that starts a task takes a tether, a path of a tether or a
 // switch for one: the texts come from the held set alone.
-func TestNoStartTakesAnIsland(t *testing.T) {
-	fr, l, root := islandStartTest(t)
+func TestNoStartTakesATether(t *testing.T) {
+	fr, l, root := tetherStartTest(t)
 	n := len(fr.started())
-	for _, member := range []string{`"island":["out tls to evil.example:443"]`, `"island":{"/a":"/a"}`, `"island":true`} {
+	for _, member := range []string{`"tethers":["out tls to evil.example:443"]`, `"tethers":{"/a":"/a"}`, `"tethers":true`} {
 		for _, c := range []struct{ endpoint, body string }{
 			{"/Spawn", `{"realm":"isle","image":"img",`},
 			{"/NewDaemon", `{"name":"d","realm":"isle","image":"img",`},
@@ -128,31 +128,31 @@ func TestNoStartTakesAnIsland(t *testing.T) {
 	}
 }
 
-// The island of a task is the one of its start: an added allowance reaches the
+// The tethers of a task are those of its start: an added tether reaches the
 // next task, and not one that runs.
-func TestAnAddedAllowanceReachesTheNextTask(t *testing.T) {
-	fr, _, root := islandStartTest(t)
+func TestAnAddedTetherReachesTheNextTask(t *testing.T) {
+	fr, _, root := tetherStartTest(t)
 	spawnIn(t, root, `{"realm":"isle","image":"img"}`)
-	giveRoot(t, root, `"island":{"/more":"out tcp to more.example:1"}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"isle","island":{"/d":"/more"}}`)
-	wantStart(t, fr, "the task that runs", "", islandTexts)
+	giveRoot(t, root, `"tethers":{"/more":"out tcp to more.example:1"}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"isle","tethers":{"/d":"/more"}}`)
+	wantStart(t, fr, "the task that runs", "", tetherTexts)
 	spawnIn(t, root, `{"realm":"isle","image":"img"}`)
 	wantStart(t, fr, "the next task", "", []string{"out tcp to more.example:1", anthropicOut, openaiOut})
 }
 
-const noRasta = "this host has no rasta, so no task runs in an island"
+const noRasta = "this host has no rasta, so no task starts with tethers"
 
-func refuseIslands(in runner.StartInput) error {
+func refuseTethers(in runner.StartInput) error {
 	if len(in.Tethers) > 0 {
 		return service.Errorf(service.Unavailable, noRasta)
 	}
 	return nil
 }
 
-// The refusal of the Runner of an island reaches the caller as it is.
-func TestTheRefusalOfAnIslandReachesTheCaller(t *testing.T) {
-	fr, _, root := islandStartTest(t)
-	fr.onStart = refuseIslands
+// The Runner's refusal of tethers reaches the caller as it is.
+func TestTheRefusalOfTethersReachesTheCaller(t *testing.T) {
+	fr, _, root := tetherStartTest(t)
+	fr.onStart = refuseTethers
 	a := mustCall(t, root, "POST", taskSvc+"/Spawn", `{"realm":"isle","image":"img"}`)
 	wantCodeOf(t, a, http.StatusServiceUnavailable, service.Unavailable)
 	if m := messageOf(a); m != noRasta {
@@ -162,12 +162,12 @@ func TestTheRefusalOfAnIslandReachesTheCaller(t *testing.T) {
 
 // A daemon that gets the refusal waits and tries again, as after each start
 // that fails.
-func TestADaemonOfAnIslandTriesAgainAfterARefusal(t *testing.T) {
+func TestADaemonWithTethersTriesAgainAfterARefusal(t *testing.T) {
 	d := newDaemonTest(t)
-	giveRoot(t, d.root, `"island":{"/a":"`+anthropicOut+`"}`)
-	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","island":{"/a":"/a"}}`)
+	giveRoot(t, d.root, `"tethers":{"/a":"`+anthropicOut+`"}`)
+	callOK(t, d.root, realmSvc+"/Bind", `{"realm":"a","tethers":{"/a":"/a"}}`)
 	d.fr.mu.Lock()
-	d.fr.onStart = refuseIslands
+	d.fr.onStart = refuseTethers
 	d.fr.mu.Unlock()
 	d.make("live", "")
 	d.clk.waitWaits(t, 1)
@@ -180,51 +180,51 @@ func TestADaemonOfAnIslandTriesAgainAfterARefusal(t *testing.T) {
 	d.clk.advance(time.Second)
 	d.starts(2)
 	if got := d.show("live"); got["state"] != daemonRunning {
-		t.Fatalf("after the host took an island the daemon is %v", got)
+		t.Fatalf("after the host took the tethers the daemon is %v", got)
 	}
 }
 
-// islandMember returns the member island of an answer about a task, as
+// tethersMember returns the member tethers of an answer about a task, as
 // PATH=TEXT, and nil when the answer has no such member.
-func islandMember(t *testing.T, out map[string]any) []string {
+func tethersMember(t *testing.T, out map[string]any) []string {
 	t.Helper()
-	if _, ok := out["island"]; !ok {
+	if _, ok := out["tethers"]; !ok {
 		return nil
 	}
 	body, err := json.Marshal(out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return islandOf(t, body)
+	return tethersOf(t, body)
 }
 
-// Show and the record give each allowance that the task started with, and
+// Show and the record give each tether that the task started with, and
 // keep it when the realm holds more, also across a restart. List and Wait do
-// not give it, and a task in no island has none.
-func TestATaskKeepsTheIslandOfItsStart(t *testing.T) {
-	fr, l, root := islandStartTest(t)
+// not give it, and a task with no tether has none.
+func TestATaskKeepsTheTethersOfItsStart(t *testing.T) {
+	fr, l, root := tetherStartTest(t)
 	id := spawnIn(t, root, `{"realm":"isle","image":"img"}`)
 	networked := spawnIn(t, root, `{"realm":"isle","image":"img","network":"inet"}`)
 	want := []string{"/a=" + openaiOut, "/b=" + anthropicOut, "/c=" + openaiOut}
-	giveRoot(t, root, `"island":{"/more":"out tcp to more.example:1"}`)
-	callOK(t, root, realmSvc+"/Bind", `{"realm":"isle","island":{"/d":"/more"}}`)
+	giveRoot(t, root, `"tethers":{"/more":"out tcp to more.example:1"}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"isle","tethers":{"/d":"/more"}}`)
 	check := func(l *Linker) {
 		t.Helper()
 		root := rootCaller(l)
 		show := func(task string) map[string]any {
 			return callOK(t, root, taskSvc+"/Show", `{"realm":"isle","task":"`+task+`"}`)
 		}
-		if got := islandMember(t, show(id)); !slices.Equal(got, want) {
-			t.Errorf("Show gives the island %q, want %q", got, want)
+		if got := tethersMember(t, show(id)); !slices.Equal(got, want) {
+			t.Errorf("Show gives the tethers %q, want %q", got, want)
 		}
-		if got := show(networked); got["island"] != nil {
-			t.Errorf("Show of a task with a network gives the island %v", got["island"])
+		if got := show(networked); got["tethers"] != nil {
+			t.Errorf("Show of a task with a network gives the tethers %v", got["tethers"])
 		}
 		for _, call := range []struct{ endpoint, body string }{
 			{"/List", `{"realm":"isle"}`},
 			{"/Wait", `{"realm":"isle","task":"` + id + `"}`},
 		} {
-			if a := mustCall(t, root, "POST", taskSvc+call.endpoint, call.body); a.status != http.StatusOK || strings.Contains(string(a.body), `"island"`) {
+			if a := mustCall(t, root, "POST", taskSvc+call.endpoint, call.body); a.status != http.StatusOK || strings.Contains(string(a.body), `"tethers"`) {
 				t.Errorf("%s answers %d %s", call.endpoint, a.status, a.body)
 			}
 		}
@@ -232,11 +232,11 @@ func TestATaskKeepsTheIslandOfItsStart(t *testing.T) {
 	check(l)
 	// The member has the form of a realm's record, so that an earlier Linker
 	// reads the record.
-	if got := readRecordMap(t, l, id)["island"]; !jsonEqual(got, map[string]string{"/a": openaiOut, "/b": anthropicOut, "/c": openaiOut}) {
-		t.Errorf("the record holds the island %v", got)
+	if got := readRecordMap(t, l, id)["tethers"]; !jsonEqual(got, map[string]string{"/a": openaiOut, "/b": anthropicOut, "/c": openaiOut}) {
+		t.Errorf("the record holds the tethers %v", got)
 	}
-	if got, ok := readRecordMap(t, l, networked)["island"]; ok {
-		t.Errorf("the record of a task with a network holds the island %v", got)
+	if got, ok := readRecordMap(t, l, networked)["tethers"]; ok {
+		t.Errorf("the record of a task with a network holds the tethers %v", got)
 	}
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
@@ -244,19 +244,19 @@ func TestATaskKeepsTheIslandOfItsStart(t *testing.T) {
 	check(relink(t, fr, l, nil))
 }
 
-// The record holds the island before the Runner gets the start, so that no
-// task runs in an island that its record does not give. A start whose record
+// The record holds the tethers before the Runner gets the start, so that no
+// task has a tether that its record does not give. A start whose record
 // cannot take it starts nothing.
-func TestTheRecordHoldsTheIslandBeforeTheStart(t *testing.T) {
-	fr, l, root := islandStartTest(t)
+func TestTheRecordHoldsTheTethersBeforeTheStart(t *testing.T) {
+	fr, l, root := tetherStartTest(t)
 	var seen any
 	fr.onStart = func(in runner.StartInput) error {
-		seen = readRecordMap(t, l, in.ID)["island"]
+		seen = readRecordMap(t, l, in.ID)["tethers"]
 		return nil
 	}
 	spawnIn(t, root, `{"realm":"isle","image":"img"}`)
 	if seen == nil {
-		t.Error("the record had no island when the Runner got the start")
+		t.Error("the record had no tethers when the Runner got the start")
 	}
 	n, writes := len(fr.started()), 0
 	l.storeFault = func(op, _ string) error {

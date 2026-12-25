@@ -49,7 +49,7 @@ func optionRow(option, text string) string {
 // topHelp is the help of sealab itself: each verb of each noun with its line.
 func topHelp() string {
 	var b strings.Builder
-	b.WriteString("sealab runs tasks in realms: a realm reaches only what was bound into it,\nand a task runs in a container with the network that its start names, else\nits realm's island, else no network.\n\n")
+	b.WriteString("sealab runs tasks in realms: a realm reaches only what was bound into it,\nand a task runs in a container with the network that its start names, else\nits realm's tethers, else no network.\n\n")
 	b.WriteString("Usage:\n  sealab NOUN VERB [options] [ARGUMENT]...\n  sealab help [NOUN [VERB]]\n\nCommands:\n")
 	for _, n := range nounOrder {
 		for _, v := range nouns[n] {
@@ -93,7 +93,7 @@ Examples:
   sealab realm new team --bind /model/anthropic=/team.anthropic
   sealab realm new team --image agent --image tools=base
   sealab realm new team --network inet --device gpu
-  sealab realm new team --island /llm=/providers/anthropic
+  sealab realm new team --tether /llm=/providers/anthropic
   sealab realm new team/helper --bind /model/anthropic --memory 512M
 
 Usage:
@@ -121,14 +121,15 @@ Options:
                                     when its start gives the word WORD;
                                     --device WORD is short for --device
                                     WORD=WORD
-  --island NAME[=SOURCE]            the realm's island, its allowances for the
-                                    network, holds at the path NAME what SOURCE
-                                    gives. SOURCE of --island is a path of the
-                                    realm above, and a prefix gives each
-                                    allowance below it, also one that is added
-                                    later. A task of the realm whose start gives
-                                    no network runs in the island. --island NAME
-                                    is short for --island NAME=NAME
+  --tether NAME[=SOURCE]            the realm holds at the path NAME what SOURCE
+                                    gives. A tether is one line to one place,
+                                    and not the whole connection of the host.
+                                    SOURCE of --tether is a path of the realm
+                                    above, and a prefix gives each tether below
+                                    it, also one that is added later. A task of
+                                    the realm whose start gives no network has
+                                    the realm's tethers. --tether NAME is short
+                                    for --tether NAME=NAME
   --volume SOURCE[/PATH]:NAME[:ro]  each task of the realm has the volume SOURCE
                                     at /vol/NAME, read-only with :ro; with
                                     /PATH, the directory PATH of the volume
@@ -224,7 +225,7 @@ The guide to work in a realm: sealab skill
 It prints each name that the realm holds, its protocol, and where it leads among
 the caller's own names. It also prints the realm's limits, memory, processor
 time, the volumes that it owns, its working directory, images, networks,
-devices, volumes and environment, its island, its attributes and the realms
+devices, volumes and environment, its tethers, its attributes and the realms
 below it. It counts its own tasks, and lists each daemon and the tasks that have
 not ended. For a name that leads to no service of the host, SOURCE is "daemon
 NAME" or "task ID" for a served name, ./REALM/.../NAME for an inward name, a
@@ -235,8 +236,8 @@ that no live daemon or task serves. Several realms print one after another.
 Inside a realm, with neither NAME nor --realm: the caller's realm, with its
 name, the caller's task, its limits, its services and protocols, its images, its
 networks, its devices, its volumes, the volumes that it owns, its attributes and
-its island. On the host: the root, with its words and their sources, its island,
-names, attributes and offered volumes. A host name has the SOURCE "-".
+its tethers. On the host: the root, with its words and their sources, its
+tethers, names, attributes and offered volumes. A host name has the SOURCE "-".
 
 Examples:
   sealab realm show team
@@ -260,7 +261,7 @@ The guide to work in a realm: sealab skill
 The realm is one that "sealab realm list" lists. Several realms take the change
 in order: one keeps it when a later one fails. --exact takes one NAME. Each
 option sets what it names. A change that adds names, images, networks, devices,
-attributes and allowances is taken at any time, but for a name above or below
+attributes and tethers is taken at any time, but for a name above or below
 another one of the realm. So is one that leads a word to the same thing of the
 host. Any other is refused while a task runs or a daemon is not stopped, at or
 below the realm, or when a realm below loses what it holds. With no NAME, it
@@ -270,9 +271,9 @@ local path reads no bind. In a task it takes only --bind and --exact, and
 --exact takes only such names away. With NAME, the path starts below NAME.
 
 On the host, it also gives the root words, each with a SOURCE of the host, and
-allowances. A change of a word is refused while a task runs, or a daemon is not
+tethers. A change of a word is refused while a task runs, or a daemon is not
 stopped, in a realm that holds it. --exact drops the rest. So --exact with only
---bind takes each word and allowance, and is refused while a realm holds one.
+--bind takes each word and tether, and is refused while a realm holds one.
 
 Examples:
   sealab realm bind team --cpus 12
@@ -285,7 +286,7 @@ Examples:
   sealab realm bind --image base=localhost/sealab-base:dev
   sealab realm bind --network inet=pasta:--map-guest-addr,none
   sealab realm bind --device gpu=nvidia.com/gpu=0
-  sealab realm bind --island /llm='out tls to api.anthropic.com:443'
+  sealab realm bind --tether /llm='out tls to api.anthropic.com:443'
 
 Usage:
   sealab realm bind [options] [NAME]...
@@ -322,18 +323,20 @@ Options:
                                     SOURCE by the word WORD, as for realm new.
                                     For the root, SOURCE is a CDI name,
                                     VENDOR/CLASS=NAME, and no path
-  --island NAME[=SOURCE]            the realm holds at NAME what the realm above
+  --tether NAME[=SOURCE]            the realm holds at NAME what the realm above
                                     holds at SOURCE, as for realm new. For the
-                                    root, SOURCE is the text of one allowance,
+                                    root, SOURCE is the text of one tether,
                                     such as 'out tls to HOST:443'. An added
-                                    allowance is taken at any time. A changed
+                                    tether is taken at any time. A changed
                                     text, or a path that goes, waits as a change
                                     of a word does. A task of the realm
-                                    whose start gives no network runs in the
-                                    island. rasta checks each new or changed
+                                    whose start gives no network has the realm's
+                                    tethers. rasta checks each new or changed
                                     text, so a host with no rasta refuses it. A
                                     text that starts with "in " ends in
-                                    " from host" for now.
+                                    " from host" for now. A tether is one line
+                                    to one place, and not the whole connection
+                                    of the host.
   --volume SOURCE[/PATH]:NAME[:ro]  each task of the realm has the volume SOURCE
                                     at /vol/NAME, as for realm new
   --env KEY=VALUE                   an environment variable of each task of the
@@ -410,9 +413,9 @@ The guide to work in a realm: sealab skill
 	taskRunHelp = `Start a task in a realm.
 
 The task runs IMAGE, a word of the target realm's images, in a container with no
-network unless --network names one or its realm holds an island, and a read-only
+network unless --network names one or its realm holds a tether, and a read-only
 root unless --device names a device. With no --network, a task of a realm with
-an island reaches what the island's allowances give, and nothing else.
+tethers reaches what the tethers lead to, and nothing else.
 "sealab realm show NAME" lists the words for --realm NAME, and
 "sealab realm show" lists those of the caller's realm. Without --detach, the
 task ends with the command: standard input goes to the task, its output and log
@@ -439,7 +442,7 @@ Options:
   -l, --label NAME  a handle for the task; it stays taken until the task is
                     removed
   --network WORD    the network of the task, a word of its realm's networks, in
-                    place of the realm's island; the task waits until the host
+                    place of the realm's tethers; the task waits until the host
                     has a default route
   --device WORD     a device of the task, a word of its realm's devices; may be
                     given more than once. The task can then write on its root,
@@ -679,8 +682,8 @@ for ending, and byte counts for standard output. It prints the image as
 WORD=FULL NAME when the record holds a word and as the full name alone
 otherwise. For a running task it prints the line usage: the memory that the
 task uses now and the processor time that it has used, when the host gives
-them. For a task that started in an island, it prints the allowances of that
-start under ISLAND.
+them. For a task that started with tethers, it prints those tethers under
+TETHER.
 It prints the command, the working directory, the variables and the served names
 that the start gave, each when the start gave it. It cuts an argument of the
 command to its first 200 bytes and says how many bytes it cut; --json gives the
@@ -742,16 +745,16 @@ output up to its limit, then waits for the task to end. It prints no byte of
 standard output that the Runner dropped before it began. Its exit status is the
 command's: "task wait" gives the task's.
 
-With --island, the command prints the facts of the task's island to standard
+With --tether, the command prints the facts of the task's tethers to standard
 output, and nothing that the task printed: one line for each opening and each
-refusal. They are read as the log is, and a task that ran in no island has
+refusal. They are read as the log is, and a task that had no tether has
 none.
 
 Examples:
   sealab task output helper
   sealab task output --follow helper
   sealab task output helper 2>/dev/null
-  sealab task output --island helper
+  sealab task output --tether helper
 
 Usage:
   sealab task output [options] TASK
@@ -759,7 +762,7 @@ Usage:
 Options:
   -r, --realm NAME  the ID or label must name a task run directly in NAME
   -f, --follow      print the bytes as the task prints them, until it ends
-  --island          print the facts of the task's island alone
+  --tether          print the facts of the task's tethers alone
   --json            copy each task stream to its own destination; if the final
                     Show fails, write the JSON error on standard output after
                     any bytes already copied

@@ -17,12 +17,12 @@ func TestTheDescriptionOfAProtocolLeavesOutNoServer(t *testing.T) {
 }
 
 // A task whose start gave no network word can have a network: its realm's
-// island. So the description of the member does not read its absence as no
+// tether. So the description of the member does not read its absence as no
 // network.
-func TestTheDescriptionOfATasksNetworkLeavesRoomForAnIsland(t *testing.T) {
+func TestTheDescriptionOfATasksNetworkLeavesRoomForTethers(t *testing.T) {
 	f, _ := reflect.TypeFor[taskOutput]().FieldByName("Network")
 	d := f.Tag.Get("jsonschema")
-	if want := "Absent when the start gave none: the task then has the island that its realm held at its start, or no network when the realm held no allowance."; !strings.HasSuffix(d, want) {
+	if want := "Absent when the start gave none: the task then has the tethers that its realm held at its start, or no network when the realm held none."; !strings.HasSuffix(d, want) {
 		t.Errorf("the description of network does not end with %q: %s", want, d)
 	}
 }

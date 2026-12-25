@@ -290,25 +290,25 @@ The root has `rasta` check each text that a `Bind` adds or changes, so a `Bind` 
 A `Bind` that only removes allowances is taken there.
 An `in` allowance takes `from host` alone for now.
 
-### An island from the root to a task
+### Tethers from the root to a task
 
 This example runs on a host with `rasta` and the base image of `docs/reference/install.md`, "Install":
 
 ```
 bin/sealab realm bind --image base=localhost/sealab-base:dev
-bin/sealab realm bind --island /providers/example='out tcp to example.com:80'
-bin/sealab realm new models --image base --island /providers
-bin/sealab realm new models/web --image base --island /web=/providers/example
+bin/sealab realm bind --tether /providers/example='out tcp to example.com:80'
+bin/sealab realm new models --image base --tether /providers
+bin/sealab realm new models/web --image base --tether /web=/providers/example
 bin/sealab task run --detach --realm models/web --label reach base -- sh -c 'for n in example.com example.org; do curl -s -o /dev/null --max-time 15 http://$n/ && echo "$n reached" || echo "$n not reached"; done'
 bin/sealab task wait --output --realm models/web reach
-bin/sealab task output --island --realm models/web reach
+bin/sealab task output --tether --realm models/web reach
 bin/sealab task show --realm models/web reach
 bin/sealab realm remove models
 ```
 
 The task says `example.com reached` and `example.org not reached`.
-The output with `--island` lists both names, and `task show` prints `/web` under `ISLAND`.
-The allowance stays in the root: only `realm bind --exact` takes it away (see "The words of the root").
+The output with `--tether` lists both names, and `task show` prints `/web` under `TETHER`.
+The tether stays in the root: only `realm bind --exact` takes it away (see "The words of the root").
 
 ## A realm's environment
 

@@ -290,7 +290,7 @@ func TestTheServicesGiveTheirNumbers(t *testing.T) {
 		case "Wait":
 			want("timeout_seconds", e.InputSchema.Properties["timeout_seconds"].Description, fmt.Sprintf("from 0 to %d", runner.MaxWaitSeconds))
 		case "Output":
-			want("Output", e.Description, fmt.Sprintf("An answer holds at most %d bytes", runner.DefaultOutputLimit), runner.OutputDroppedHeader, "stream, stdout, stderr or island, stdout when absent", "the counts output_kept and output_dropped",
+			want("Output", e.Description, fmt.Sprintf("An answer holds at most %d bytes", runner.DefaultOutputLimit), runner.OutputDroppedHeader, "stream, stdout, stderr or tether, stdout when absent", "the counts output_kept and output_dropped",
 				"from the host's journal", `a blank line and a \r at a line's end do not come back`, "the journal can drop lines when the tasks of the host print fast",
 				"For stderr, the end of the log, then each later line until the task has ended",
 				"lines, a count of lines of stderr", "lines is below 0 or above 0 for stdout")

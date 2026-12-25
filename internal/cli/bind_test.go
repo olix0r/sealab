@@ -27,5 +27,5 @@ func TestBindTakesTheOptionsOfNewAndExact(t *testing.T) {
 	wantLines(t, "realm bind --exact", out, `/sys/realm +sealab\.olix0r\.net/realm/v1 +/sys/realm`, `limits  memory 2G, processes 512, cpus -`)
 	wantAbsent(t, "realm bind --exact", out, `sealab.task`, `runs=localhost/runs:dev`)
 	code, out, errb := h.sealab("realm", "bind", "dev")
-	wantRefusal(t, "no option", code, out, errb, 2, `invalid_argument: "sealab realm bind" needs at least one option: --bind, --attr, --image, --network, --device, --island, --volume, --env, --workdir, --memory, --processes, --cpus or --exact`, "  sealab realm bind [options] [NAME]...\n")
+	wantRefusal(t, "no option", code, out, errb, 2, `invalid_argument: "sealab realm bind" needs at least one option: --bind, --attr, --image, --network, --device, --tether, --volume, --env, --workdir, --memory, --processes, --cpus or --exact`, "  sealab realm bind [options] [NAME]...\n")
 }

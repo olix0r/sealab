@@ -166,12 +166,12 @@ func (c *client) lacked(held reach, here *rootInfo, text, live *realmText, daemo
 				}
 			}
 		}
-		// A source of an island is held at or above a path of the caller's
-		// island, and not below one: see the Linker's resolveIsland.
-		for _, name := range sortedNames(r.Island) {
-			source := r.Island[name]
-			if !slices.ContainsFunc(here.Island, func(i islandOut) bool { return i.Name == source || strings.HasPrefix(i.Name, source+"/") }) {
-				out = append(out, fmt.Sprintf("%s: the allowance %s", below(below(place, "island"), name), source))
+		// A source of a tether is held at or above a path of a tether of the
+		// caller, and not below one: see the Linker's resolveTethers.
+		for _, name := range sortedNames(r.Tethers) {
+			source := r.Tethers[name]
+			if !slices.ContainsFunc(here.Tethers, func(i tetherOut) bool { return i.Name == source || strings.HasPrefix(i.Name, source+"/") }) {
+				out = append(out, fmt.Sprintf("%s: the tether %s", below(below(place, "tethers"), name), source))
 			}
 		}
 		for _, key := range sortedNames(r.Attrs) {

@@ -367,8 +367,8 @@ func TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers(t *testing.T) {
 		"| make a realm below with your `src` volume | `sealab realm new helper --bind /sys/task --volume src:src --workdir /vol/src --image base` |",
 		"| make a volume to lend below | `sealab volume new data` |",
 		"| call an endpoint with an input schema | `sealab service describe SERVICE`, then `sealab service describe SERVICE/ENDPOINT`, then `sealab service call SERVICE/ENDPOINT KEY=VALUE` |",
-		"A task has the network that it names, else its realm's island, else none. Its root is read-only unless it names a device.",
-		"In an island it reaches what `sealab realm show` lists under ISLAND, and each other address or name is refused: `sealab task output --island TASK` lists them.",
+		"A task has the network that it names, else its realm's tethers, else none. Its root is read-only unless it names a device.",
+		"With tethers it reaches what `sealab realm show` lists under TETHER, and each other address or name is refused: `sealab task output --tether TASK` lists them.",
 		"When `/run/sealab/sealab.sock` exists, commands without `--realm` act in your realm.",
 		"A task writes in /tmp, /var/tmp, /dev/shm, its realm's writable volumes, and, for a server, /run/sealab/serve.",
 		"/tmp, /var/tmp and /dev/shm are memory: each byte counts against your realm's limit.",
@@ -407,7 +407,7 @@ func TestTheTopicsKeepTheirRulesOfOutputRetentionVolumesAndDirectories(t *testin
 	for _, s := range []string{
 		"Read what it printed, each stream to its own: `sealab task output helper`",
 		"Read until the task ends: `sealab task output --follow helper` asks again by itself.",
-		"`--network WORD` gives a task one network of its realm, in place of its island,",
+		"`--network WORD` gives a task one network of its realm, in place of its tethers,",
 		"The host holds 512 in all, and the one that ended first goes when one more ends.",
 	} {
 		if !strings.Contains(task, s) {

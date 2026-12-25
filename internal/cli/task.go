@@ -44,7 +44,7 @@ func taskVerbs() []*verb {
 		{command{noun: "task", verb: "list", flags: map[string]kind{"follow": boolFlag}}, taskListHelp, taskList},
 		{command{noun: "task", verb: "show"}, taskShowHelp, taskShow},
 		{command{noun: "task", verb: "wait", flags: map[string]kind{"for": valueFlag, "output": boolFlag}}, taskWaitHelp, taskWait},
-		{command{noun: "task", verb: "output", flags: map[string]kind{"follow": boolFlag, "island": boolFlag}}, taskOutputHelp, taskOutput},
+		{command{noun: "task", verb: "output", flags: map[string]kind{"follow": boolFlag, "tether": boolFlag}}, taskOutputHelp, taskOutput},
 		{command{noun: "task", verb: "stop"}, taskStopHelp, taskStop},
 		{command{noun: "task", verb: "remove"}, taskRemoveHelp, taskRemove},
 	}
@@ -77,7 +77,7 @@ type taskOut struct {
 	Workdir string            `json:"workdir"`
 	Serve   []string          `json:"serve"`
 	Local   bool              `json:"local"`
-	Island  []islandOut       `json:"island"`
+	Tethers []tetherOut       `json:"tethers"`
 	// isDaemon says that the row is a daemon's, which treeOf puts in a tree of
 	// tasks, and note is what the daemon's row has in the place of a log line.
 	isDaemon bool
@@ -674,7 +674,7 @@ func say(w io.Writer, format string, args ...any) {
 // command says on stderr how many.
 // The log has no position: a follow of standard error that is cut is asked
 // again with no from, the new answer holds the end of the log again, and the
-// command says so before its first byte. So it is with the facts of the island,
+// command says so before its first byte. So it is with the facts of the tethers,
 // the stream tether.
 func (c *client) outputOf(ref string, body map[string]string, note, follow bool, stream string, dst io.Writer) error {
 	// again is what a follow that was cut gets once more, of a stream with no
@@ -684,7 +684,7 @@ func (c *client) outputOf(ref string, body map[string]string, note, follow bool,
 	case "stderr":
 		what, again = "standard error", "the log"
 	case "tether":
-		what, again = "the island's facts", "the facts"
+		what, again = "the facts of the tethers", "the facts"
 	}
 	sock, err := c.socket()
 	if err != nil {
@@ -1202,7 +1202,7 @@ func taskShow(c *client, a *args) error {
 			fmt.Fprintf(&b, "usage   %s\n", line)
 		}
 		fmt.Fprintf(&b, "stdout  %d bytes, %d dropped\n", t.OutputKept, t.OutputDropped)
-		islandTable(&b, columnsOf(w), t.Island)
+		tetherTable(&b, columnsOf(w), t.Tethers)
 		_, err := io.WriteString(w, b.String())
 		return err
 	})
@@ -1282,9 +1282,9 @@ func taskOutput(c *client, a *args) error {
 	if err != nil {
 		return err
 	}
-	// The facts of the island are no output of the task, so they come alone,
+	// The facts of the tethers are no output of the task, so they come alone,
 	// and no count of standard output goes with them.
-	if a.bools["island"] {
+	if a.bools["tether"] {
 		return c.outputOf(ref, body, false, a.bools["follow"], "tether", c.stdout)
 	}
 	if err := c.outputsOf(ref, body, !c.json, a.bools["follow"]); err != nil {

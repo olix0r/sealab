@@ -66,7 +66,7 @@ func TestTheRunnerHasTheFlagOfRastaWithNoDefault(t *testing.T) {
 	}
 }
 
-// The Runner refuses every island when it does not have the path of --rasta.
+// The Runner refuses every task with tethers when it does not have the path of --rasta.
 func TestTheRunnerGetsThePathOfRasta(t *testing.T) {
 	output := t.TempDir()
 	if err := os.Chmod(output, 0o700); err != nil {

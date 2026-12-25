@@ -33,7 +33,7 @@ func realmVerbs() []*verb {
 		"processes_max": "the flag is --processes",
 	}
 	// New and Bind take the same members.
-	memberFlags := map[string]kind{"bind": multiFlag, "attr": multiFlag, "image": multiFlag, "network": multiFlag, "device": multiFlag, "island": multiFlag, "volume": multiFlag, "env": multiFlag, "workdir": valueFlag, "memory": valueFlag, "processes": valueFlag, "cpus": valueFlag}
+	memberFlags := map[string]kind{"bind": multiFlag, "attr": multiFlag, "image": multiFlag, "network": multiFlag, "device": multiFlag, "tether": multiFlag, "volume": multiFlag, "env": multiFlag, "workdir": valueFlag, "memory": valueFlag, "processes": valueFlag, "cpus": valueFlag}
 	bindFlags := maps.Clone(memberFlags)
 	bindFlags["exact"] = boolFlag
 	newHints := map[string]string{"name": nameHint, "label": nameHint, "services": bindHint, "service": bindHint, "binds": bindHint}
@@ -71,7 +71,7 @@ type realmOut struct {
 	Images       []imageOut        `json:"images,omitempty"`
 	Networks     []networkOut      `json:"networks,omitempty"`
 	Devices      []deviceOut       `json:"devices,omitempty"`
-	Island       []islandOut       `json:"island,omitempty"`
+	Tethers      []tetherOut       `json:"tethers,omitempty"`
 	Volumes      []volumeOut       `json:"volumes,omitempty"`
 	Owned        []string          `json:"owned,omitempty"`
 	Env          map[string]string `json:"env,omitempty"`
@@ -103,11 +103,11 @@ type deviceOut struct {
 	Given  string `json:"given,omitempty"`
 }
 
-// islandOut is an allowance of a realm or of the root: its path, and its text.
-type islandOut struct {
-	Name      string `json:"name"`
-	Allowance string `json:"allowance"`
-	Given     string `json:"given,omitempty"`
+// tetherOut is a tether of a realm or of the root: its path, and its text.
+type tetherOut struct {
+	Name  string `json:"name"`
+	Text  string `json:"text"`
+	Given string `json:"given,omitempty"`
 }
 
 // volumeOut is a volume of a realm, or on the host a source that it offers.
@@ -232,7 +232,7 @@ func (c *client) printRealms(names []string, sep string, call realmCall) error {
 	return lost
 }
 
-// binds reads the values of --bind or --island, which flag names: NAME=SOURCE,
+// binds reads the values of --bind or --tether, which flag names: NAME=SOURCE,
 // or NAME for NAME=NAME.
 func binds(flag string, values []string) (map[string]string, error) {
 	out := map[string]string{}
@@ -387,7 +387,7 @@ type members struct {
 	Images       map[string]string `json:"images,omitempty"`
 	Networks     map[string]string `json:"networks,omitempty"`
 	Devices      map[string]string `json:"devices,omitempty"`
-	Island       map[string]string `json:"island,omitempty"`
+	Tethers      map[string]string `json:"tethers,omitempty"`
 	Volumes      []string          `json:"volumes,omitempty"`
 	Env          map[string]string `json:"env,omitempty"`
 	Workdir      string            `json:"workdir,omitempty"`
@@ -398,7 +398,7 @@ type members struct {
 
 // empty reports whether no flag gave a member.
 func (m members) empty() bool {
-	return len(m.Bind) == 0 && len(m.Attrs) == 0 && len(m.Images) == 0 && len(m.Networks) == 0 && len(m.Devices) == 0 && len(m.Island) == 0 && len(m.Volumes) == 0 && len(m.Env) == 0 && m.Workdir == "" &&
+	return len(m.Bind) == 0 && len(m.Attrs) == 0 && len(m.Images) == 0 && len(m.Networks) == 0 && len(m.Devices) == 0 && len(m.Tethers) == 0 && len(m.Volumes) == 0 && len(m.Env) == 0 && m.Workdir == "" &&
 		m.MemoryMax == 0 && m.ProcessesMax == 0 && m.CPUMax == 0
 }
 
@@ -421,7 +421,7 @@ func parseMembers(a *args) (members, error) {
 	if m.Devices, err = words("device", a.multi["device"]); err != nil {
 		return m, err
 	}
-	if m.Island, err = binds("island", a.multi["island"]); err != nil {
+	if m.Tethers, err = binds("tether", a.multi["tether"]); err != nil {
 		return m, err
 	}
 	if m.Env, err = envs(a.multi["env"]); err != nil {
@@ -573,20 +573,20 @@ func sortedKeys(m map[string]string) []string {
 	return k
 }
 
-// islandTable writes to b a blank line and the allowances of island under
-// ISLAND, and nothing for no allowance.
-func islandTable(b *strings.Builder, columns int, island []islandOut) {
-	if len(island) == 0 {
+// tetherTable writes to b a blank line and the tethers under TETHER, and
+// nothing for no tether.
+func tetherTable(b *strings.Builder, columns int, tethers []tetherOut) {
+	if len(tethers) == 0 {
 		return
 	}
-	header := []string{"ISLAND", "ALLOWANCE"}
-	given := slices.ContainsFunc(island, func(i islandOut) bool { return i.Given != "" })
+	header := []string{"TETHER", "TEXT"}
+	given := slices.ContainsFunc(tethers, func(i tetherOut) bool { return i.Given != "" })
 	if given {
 		header = append(header, "GIVEN")
 	}
 	var rows [][]string
-	for _, i := range island {
-		row := []string{i.Name, i.Allowance}
+	for _, i := range tethers {
+		row := []string{i.Name, i.Text}
 		if given {
 			row = append(row, dash(i.Given))
 		}
@@ -597,7 +597,7 @@ func islandTable(b *strings.Builder, columns int, island []islandOut) {
 }
 
 // printRealm prints a realm: its name, its limits, each name that it holds,
-// its images, its networks, its devices, its island and, for a realm that Show
+// its images, its networks, its devices, its tethers and, for a realm that Show
 // gave, its tasks. own says that it is the realm that the caller is in: for the host, which
 // has no task, that is the root, which has no limits. down marks the names whose
 // service does not answer.
@@ -699,7 +699,7 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]string) erro
 		b.WriteString("\n")
 		table(&b, columns, []string{"DEVICE", "SOURCE"}, rows)
 	}
-	islandTable(&b, columns, r.Island)
+	tetherTable(&b, columns, r.Tethers)
 	if len(r.Volumes) > 0 {
 		header := []string{"VOLUME", "PATH", "MODE"}
 		if root {
@@ -951,7 +951,7 @@ func (c *client) showOwn() error {
 		}
 		return c.print(answer, func(w io.Writer) error { return printRealm(w, &out, true, down) })
 	}
-	out := realmOut{Name: r.Realm.Name, Task: r.Realm.Task, Attrs: r.Realm.Attrs, MemoryMax: r.Realm.MemoryMax, ProcessesMax: r.Realm.ProcessesMax, CPUMax: r.Realm.CPUMax, Services: []nameOut{}, Images: r.Images, Networks: r.Networks, Devices: r.Devices, Island: r.Island, Volumes: r.Volumes, Owned: r.Realm.Owned}
+	out := realmOut{Name: r.Realm.Name, Task: r.Realm.Task, Attrs: r.Realm.Attrs, MemoryMax: r.Realm.MemoryMax, ProcessesMax: r.Realm.ProcessesMax, CPUMax: r.Realm.CPUMax, Services: []nameOut{}, Images: r.Images, Networks: r.Networks, Devices: r.Devices, Tethers: r.Tethers, Volumes: r.Volumes, Owned: r.Realm.Owned}
 	for _, s := range r.Services {
 		out.Services = append(out.Services, nameOut{Name: s.Service, Protocol: s.Protocol, Server: s.Server})
 	}
@@ -976,7 +976,7 @@ func realmBind(c *client, a *args) error {
 		return err
 	}
 	if m.empty() && !exact {
-		return usagef("\"sealab realm bind\" needs at least one option: --bind, --attr, --image, --network, --device, --island, --volume, --env, --workdir, --memory, --processes, --cpus or --exact")
+		return usagef("\"sealab realm bind\" needs at least one option: --bind, --attr, --image, --network, --device, --tether, --volume, --env, --workdir, --memory, --processes, --cpus or --exact")
 	}
 	bind := func(name string) ([]byte, func(io.Writer) error, error) {
 		return c.bindRealm(name, m, exact)
