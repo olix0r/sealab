@@ -54,6 +54,10 @@ const IN_FLOW_WAIT: Duration = Duration::from_secs(5);
 const SWEEP_EACH: Duration = Duration::from_secs(2);
 /// The most datagrams of strangers that one sweep drops at one port.
 const MAX_DROPPED: usize = 64;
+/// More datagrams than a claimed socket holds when the opener gets it. The
+/// smallest one takes several hundred bytes of the socket's buffer, which is
+/// some hundred thousand bytes long.
+const MAX_EARLY: usize = 4096;
 /// The most events that wait for the thread of the flows. The reader of the
 /// gate's records never waits for that thread: with a full queue it drops
 /// the datagram.
@@ -319,6 +323,11 @@ pub struct Opener {
     listeners: Mutex<Vec<(u16, TcpListener)>>,
     /// The claimed UDP sockets, by port and family.
     claimed: HashMap<(u16, bool), Arc<Socket>>,
+    /// The addresses of the host at the start of the opener, for the filter
+    /// of a claimed UDP port that admits peers on the host.
+    hosts: Vec<IpAddr>,
+    /// The number of the interface by which a datagram of the host arrives.
+    lo: u32,
     /// The events for the thread of the flows, and the other end of that
     /// queue until `serve` starts the thread.
     events: SyncSender<Event>,
@@ -423,6 +432,8 @@ impl Opener {
             next_request: AtomicU32::new(1),
             listeners: Mutex::default(),
             claimed: HashMap::new(),
+            hosts: Vec::new(),
+            lo: sys::LOOPBACK,
             events,
             evented: Mutex::new(Some(evented)),
             closed: Mutex::default(),
@@ -781,7 +792,20 @@ impl Opener {
     /// flow of the port has a connected socket of the same port, and the
     /// kernel lets a socket share a port only when both have the option.
     /// The claim itself was bound without it, so no second task shares it.
+    ///
+    /// Another machine can write an address of the host as the source of a
+    /// datagram. So a port with `from host` gets a filter of the kernel that
+    /// drops a source of the host unless the datagram arrived by loopback.
     pub fn claim(&mut self, sockets: Vec<Socket>) -> io::Result<()> {
+        for v6 in [false, true] {
+            let of_family = |host: &IpAddr| host.is_ipv6() == v6;
+            self.hosts.extend(
+                sys::host_addresses()?
+                    .into_iter()
+                    .filter(of_family)
+                    .take(sys::MAX_HOSTS),
+            );
+        }
         for socket in sockets {
             let (proto, addr) = claim::read(&socket)?;
             if proto != Proto::Udp {
@@ -796,11 +820,29 @@ impl Opener {
             // Each datagram comes with the address of the host that it
             // reached: the flow's socket answers from that address.
             sys::set_int(socket.as_fd(), level, with_dst, 1)?;
+            if self.admits_the_host(addr.port()) {
+                sys::hosts_by(socket.as_fd(), &self.hosts, addr.is_ipv6(), self.lo)?;
+                // What came before the filter goes: its queue is shorter
+                // than this count.
+                for _ in 0..MAX_EARLY {
+                    if let Ok(None) = sys::drop_datagram(socket.as_fd()) {
+                        break;
+                    }
+                }
+            }
             socket.set_reuse_port(true)?;
             self.claimed
                 .insert((addr.port(), addr.is_ipv6()), Arc::new(socket));
         }
         Ok(())
+    }
+
+    /// True when an `in udp` allowance of this port names the host.
+    fn admits_the_host(&self, port: u16) -> bool {
+        self.set.0.iter().any(|allowance| {
+            matches!(allowance, Allowance::In { proto: Proto::Udp, port: claimed, from: Place::Host }
+                if *claimed == port)
+        })
     }
 
     /// The place of one more opening, when the bound has room for it. An
@@ -912,6 +954,13 @@ impl Opener {
                 ..
             })
         );
+        // The filter of the claimed socket holds the addresses of the start.
+        // Of a source that the host got later, nothing says that the
+        // datagram came by loopback.
+        let filtered = peer.is_loopback() || self.hosts.contains(&peer);
+        if on_host && transport == Transport::Udp && !filtered {
+            return Err("late-address");
+        }
         let shown = shown_peer(peer, on_host).ok_or("peer-address")?;
         Ok((allowance, shown, on_host))
     }
@@ -1199,7 +1248,7 @@ impl Opener {
         // first flow of the task's port got.
         let key = (from.port(), far.is_ipv6());
         let host = host_port(flows, &self.claimed, key)
-            .and_then(|port| flow_socket(unspecified(far.is_ipv6(), port), far));
+            .and_then(|port| flow_socket(unspecified(far.is_ipv6(), port), far, None));
         let Ok(host) = host else {
             release(flows, key);
             return refuse("no-socket");
@@ -1295,7 +1344,9 @@ impl Opener {
             .map(|at| SocketAddr::new(plain(at.ip()), port))
             .filter(|at| at.is_ipv6() == v6)
             .unwrap_or(unspecified(v6, port));
-        let host = host_port(flows, &self.claimed, key).and_then(|_| flow_socket(local, peer));
+        // The socket of a peer on the host takes what arrives by loopback.
+        let by = on_host.then_some(self.lo);
+        let host = host_port(flows, &self.claimed, key).and_then(|_| flow_socket(local, peer, by));
         let Ok(host) = host else {
             release(flows, key);
             return refuse("no-socket");
@@ -1823,13 +1874,14 @@ fn release(flows: &mut Flows, key: (u16, bool)) {
 /// mover reads the socket and checks no source. So the socket gets a filter
 /// of the kernel before its bind, which passes the far end alone. A
 /// datagram of another source that the kernel gives the socket in that
-/// moment is lost: no other socket of the port gets it.
-fn flow_socket(local: SocketAddr, far: SocketAddr) -> io::Result<Socket> {
+/// moment is lost: no other socket of the port gets it. With `by`, the
+/// filter also drops what did not arrive by this interface.
+fn flow_socket(local: SocketAddr, far: SocketAddr, by: Option<u32>) -> io::Result<Socket> {
     let socket = Socket::new(Domain::for_address(far), Type::DGRAM, Some(Protocol::UDP))?;
     if far.is_ipv6() {
         socket.set_only_v6(true)?;
     }
-    sys::only_from(socket.as_fd(), far)?;
+    sys::only_from(socket.as_fd(), far, by)?;
     socket.set_reuse_port(true)?;
     socket.bind(&local.into())?;
     socket.connect(&far.into())?;
@@ -3135,6 +3187,17 @@ pub mod tests {
         panic!("no port is free");
     }
 
+    /// How a connection to this port of the host fails. The reset may come
+    /// before the `connect` of this thread returns, and shows there then.
+    fn refused_at(port: u16) -> io::ErrorKind {
+        let connected = TcpStream::connect(("127.0.0.1", port));
+        let read = connected.and_then(|mut peer| {
+            peer.set_read_timeout(Some(Duration::from_secs(5)))?;
+            peer.read(&mut [0u8; 1])
+        });
+        read.expect_err("the peer reads").kind()
+    }
+
     #[test]
     fn a_peer_of_the_host_connects_and_a_stranger_is_reset() {
         let (set, sockets, port, other) = claimed(|port, other| {
@@ -3187,14 +3250,7 @@ pub mod tests {
         );
         // A stranger: the same peer at the port that admits another prefix
         // alone. A reset, a fact, and no request to the gate.
-        let mut stranger = TcpStream::connect(("127.0.0.1", other)).unwrap();
-        stranger
-            .set_read_timeout(Some(Duration::from_secs(20)))
-            .unwrap();
-        assert_eq!(
-            stranger.read(&mut buf).unwrap_err().kind(),
-            io::ErrorKind::ConnectionReset
-        );
+        assert_eq!(refused_at(other), io::ErrorKind::ConnectionReset);
         let refusal = &bench.facts_of("refuse", 1)[0];
         for (key, value) in [
             ("dir", Value::from("in")),
@@ -3433,14 +3489,7 @@ pub mod tests {
             idle.push(TcpStream::connect(("127.0.0.1", port)).unwrap());
             assert!(matches!(bench.recv_big(), Down::InTcp { .. }));
         }
-        let mut third = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        third
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .unwrap();
-        assert_eq!(
-            third.read(&mut [0u8; 1]).unwrap_err().kind(),
-            io::ErrorKind::ConnectionReset
-        );
+        assert_eq!(refused_at(port), io::ErrorKind::ConnectionReset);
         let refusal = &bench.facts_of("refuse", 1)[0];
         assert_eq!(
             (&refusal["dir"], &refusal["proto"], &refusal["why"]),
@@ -3714,6 +3763,64 @@ pub mod tests {
     }
 
     #[test]
+    fn from_host_admits_what_arrives_by_loopback_alone() {
+        // The host sends to an address of its own that is no loopback
+        // address, where it has one. The datagram arrives by `lo`.
+        let hosts = sys::host_addresses().unwrap();
+        let own: Vec<IpAddr> = hosts
+            .into_iter()
+            .filter(|host| UdpSocket::bind((*host, 0)).is_ok())
+            .collect();
+        for (lo, passes) in [(sys::LOOPBACK, true), (4_000_000, false)] {
+            // In the second round no interface is `lo` to the opener, so
+            // each datagram counts as one from another machine.
+            let (set, sockets, port, _) = claimed(|port, _| format!("in udp {port} from host"));
+            let (gate, opener_side) = Chan::pair().unwrap();
+            let (to_resolver, _resolver) = Chan::pair().unwrap();
+            let (to_mover, _mover) = Chan::pair().unwrap();
+            let mut opener = Opener::new(
+                Set::parse(&set).unwrap(),
+                opener_side,
+                to_resolver,
+                vec!["127.0.0.1:53".parse().unwrap()],
+                to_mover,
+                Facts::new(std::fs::File::create("/dev/null").unwrap()),
+            );
+            opener.lo = lo;
+            // A datagram that came before the filter goes.
+            let early = UdpSocket::bind("127.0.0.1:0").unwrap();
+            early.send_to(b"early", ("127.0.0.1", port)).unwrap();
+            opener.claim(sockets).unwrap();
+            let opener = Arc::new(opener);
+            let me = Arc::clone(&opener);
+            thread::spawn(move || me.serve());
+            socket2::SockRef::from(&gate)
+                .set_read_timeout(Some(Duration::from_millis(match passes {
+                    true => 20_000,
+                    false => 300,
+                })))
+                .unwrap();
+            let mut buf = Vec::new();
+            for host in &own {
+                let peer = UdpSocket::bind((*host, 0)).unwrap();
+                peer.send_to(b"knock", (*host, port)).unwrap();
+                match gate.recv_big(&mut buf) {
+                    Ok(Some((len, _))) => {
+                        let request = Down::decode(&buf[..len]).unwrap();
+                        let Down::InUdp { peer: shown, data, .. } = request else {
+                            panic!("{request:?}");
+                        };
+                        assert!(passes, "{host} passes");
+                        assert_eq!(shown.port(), peer.local_addr().unwrap().port());
+                        assert_eq!(data, b"knock");
+                    }
+                    _ => assert!(!passes, "{host} is refused"),
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_new_socket_of_a_flow_holds_no_datagram_of_a_stranger() {
         // The port of a task's flows, as `host_port` makes it, and a
         // stranger that sends to it without a rest.
@@ -3740,7 +3847,7 @@ pub mod tests {
         // of the port the datagrams of each source. None stays in it.
         let mut held = 0;
         for _ in 0..3000 {
-            let socket = flow_socket(unspecified(false, port), far).unwrap();
+            let socket = flow_socket(unspecified(false, port), far, None).unwrap();
             if let Ok(Some(_)) = sys::recv_from_now(socket.as_fd(), &mut [0u8; 8]) {
                 held += 1;
             }

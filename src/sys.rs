@@ -440,20 +440,37 @@ struct SockFprog {
     filter: *const SockFilter,
 }
 
-/// The program that passes a UDP datagram of the source `peer` alone.
+/// The number of `lo`. The kernel makes `lo` first in each network
+/// namespace, and gives it this number.
+pub const LOOPBACK: u32 = 1;
+
+/// The most addresses that `hosts_by` takes. The kernel takes 4,096
+/// instructions, and an IPv6 address costs nine.
+pub const MAX_HOSTS: usize = 256;
+
+const LOAD_HALF: u16 = 0x28;
+const LOAD_WORD: u16 = 0x20;
+const AND: u16 = 0x54;
+const JUMP_EQUAL: u16 = 0x15;
+const RETURN: u16 = 0x06;
+/// An offset from here reads the IP header: the source address is at 12 in
+/// IPv4 and at 8 in IPv6.
+const SKF_NET_OFF: u32 = -0x10_0000i32 as u32;
+/// `SKF_AD_OFF + SKF_AD_IFINDEX`: the number of the interface by which the
+/// datagram arrived.
 ///
-/// The kernel runs the program of a UDP socket on a datagram that begins at
-/// its UDP header: the source port is the half word at 0. An offset from
-/// `SKF_NET_OFF` reads the IP header: the source address is at 12 in IPv4
-/// and at 8 in IPv6. A socket of one family gets datagrams of that family
-/// alone when it is bound to an address of it that is not mapped.
-fn only_from_program(peer: SocketAddr) -> Vec<SockFilter> {
-    const LOAD_HALF: u16 = 0x28;
-    const LOAD_WORD: u16 = 0x20;
-    const JUMP_EQUAL: u16 = 0x15;
-    const RETURN: u16 = 0x06;
-    const SKF_NET_OFF: u32 = -0x10_0000i32 as u32;
-    let words: Vec<(u32, u32)> = match peer.ip() {
+/// `IP_PKTINFO` and `IPV6_RECVPKTINFO` do not say this. For a datagram that
+/// the host sends to an address of its own, they name the interface that
+/// holds the address, and the datagram arrives by `lo`.
+const ARRIVED_BY: u32 = (-0x1000i32 + 8) as u32;
+
+fn insn(code: u16, jt: u8, jf: u8, k: u32) -> SockFilter {
+    SockFilter { code, jt, jf, k }
+}
+
+/// Each word of an address in the IP header, with its offset.
+fn source_words(ip: IpAddr) -> Vec<(u32, u32)> {
+    match ip {
         IpAddr::V4(ip) => vec![(12, u32::from(ip))],
         IpAddr::V6(ip) => ip
             .octets()
@@ -464,28 +481,73 @@ fn only_from_program(peer: SocketAddr) -> Vec<SockFilter> {
                 (8 + 4 * at as u32, word)
             })
             .collect(),
-    };
-    let insn = |code, jt, jf, k| SockFilter { code, jt, jf, k };
+    }
+}
+
+/// The program that passes a UDP datagram of the source `peer` alone, and
+/// with `by` a datagram alone that arrived by this interface.
+///
+/// The kernel runs the program of a UDP socket on a datagram that begins at
+/// its UDP header: the source port is the half word at 0. A socket of one
+/// family gets datagrams of that family alone when it is bound to an
+/// address of it that is not mapped.
+fn only_from_program(peer: SocketAddr, by: Option<u32>) -> Vec<SockFilter> {
+    let mut wanted = vec![(LOAD_HALF, 0, u32::from(peer.port()))];
+    wanted.extend(by.map(|by| (LOAD_WORD, ARRIVED_BY, by)));
+    wanted.extend(
+        source_words(peer.ip())
+            .iter()
+            .map(|(offset, word)| (LOAD_WORD, SKF_NET_OFF.wrapping_add(*offset), *word)),
+    );
     // Each compare that fails jumps to the last instruction, which drops.
-    let mut left = 2 * words.len() as u8 + 1;
-    let mut program = vec![
-        insn(LOAD_HALF, 0, 0, 0),
-        insn(JUMP_EQUAL, 0, left, u32::from(peer.port())),
-    ];
-    for (offset, word) in words {
-        left -= 2;
-        program.push(insn(LOAD_WORD, 0, 0, SKF_NET_OFF.wrapping_add(offset)));
-        program.push(insn(JUMP_EQUAL, 0, left, word));
+    let mut left = 2 * wanted.len() as u8 - 1;
+    let mut program = Vec::new();
+    for (load, offset, value) in wanted {
+        program.push(insn(load, 0, 0, offset));
+        program.push(insn(JUMP_EQUAL, 0, left, value));
+        left = left.saturating_sub(2);
     }
     program.push(insn(RETURN, 0, 0, u32::MAX));
     program.push(insn(RETURN, 0, 0, 0));
     program
 }
 
-/// Makes a UDP socket take a datagram of the source `peer` alone. The kernel
-/// drops each other datagram that it would give to the socket.
-pub fn only_from(sock: BorrowedFd<'_>, peer: SocketAddr) -> io::Result<()> {
-    let program = only_from_program(peer);
+/// The program that drops a datagram with a source of the host that did not
+/// arrive by the interface `by`: another machine forged the source. A source
+/// of the host is an address of `hosts` or a loopback address. Each other
+/// datagram passes.
+fn hosts_by_program(hosts: &[IpAddr], v6: bool, by: u32) -> Vec<SockFilter> {
+    let mut program = vec![
+        insn(LOAD_WORD, 0, 0, ARRIVED_BY),
+        insn(JUMP_EQUAL, 0, 1, by),
+        insn(RETURN, 0, 0, u32::MAX),
+    ];
+    if !v6 {
+        program.extend([
+            insn(LOAD_WORD, 0, 0, SKF_NET_OFF + 12),
+            insn(AND, 0, 0, 0xff00_0000),
+            insn(JUMP_EQUAL, 0, 1, 0x7f00_0000),
+            insn(RETURN, 0, 0, 0),
+        ]);
+    }
+    let loopback = v6.then_some(IpAddr::V6(Ipv6Addr::LOCALHOST));
+    for host in hosts.iter().filter(|host| host.is_ipv6() == v6).chain(&loopback) {
+        let words = source_words(*host);
+        // A word that differs jumps over the rest of this address.
+        let mut left = 2 * words.len() as u8 - 1;
+        for (offset, word) in words {
+            program.push(insn(LOAD_WORD, 0, 0, SKF_NET_OFF.wrapping_add(offset)));
+            program.push(insn(JUMP_EQUAL, 0, left, word));
+            left = left.saturating_sub(2);
+        }
+        program.push(insn(RETURN, 0, 0, 0));
+    }
+    program.push(insn(RETURN, 0, 0, u32::MAX));
+    program
+}
+
+/// Gives a socket the filter that this program is.
+fn attach(sock: BorrowedFd<'_>, program: &[SockFilter]) -> io::Result<()> {
     let fprog = SockFprog {
         len: program.len() as libc::c_ushort,
         filter: program.as_ptr(),
@@ -502,6 +564,51 @@ pub fn only_from(sock: BorrowedFd<'_>, peer: SocketAddr) -> io::Result<()> {
         )
     })?;
     Ok(())
+}
+
+/// Makes a UDP socket take a datagram of the source `peer` alone, and with
+/// `by` a datagram alone that arrived by this interface. The kernel drops
+/// each other datagram that it would give to the socket.
+pub fn only_from(sock: BorrowedFd<'_>, peer: SocketAddr, by: Option<u32>) -> io::Result<()> {
+    attach(sock, &only_from_program(peer, by))
+}
+
+/// Makes a UDP socket of one family take a datagram with a source of the
+/// host only when it arrived by the interface `by`. `hosts` holds the
+/// addresses of the host, `MAX_HOSTS` of a family at most.
+pub fn hosts_by(sock: BorrowedFd<'_>, hosts: &[IpAddr], v6: bool, by: u32) -> io::Result<()> {
+    attach(sock, &hosts_by_program(hosts, v6, by))
+}
+
+/// The addresses that the interfaces of the host hold at this moment.
+pub fn host_addresses() -> io::Result<Vec<IpAddr>> {
+    let mut found = Vec::new();
+    let mut first: *mut libc::ifaddrs = ptr::null_mut();
+    // SAFETY: the call writes one pointer, to a list that this function
+    // frees once and does not use after that. Each entry and each address in
+    // it lives until then. An address of family `AF_INET` is a
+    // `sockaddr_in`, and one of `AF_INET6` a `sockaddr_in6`.
+    unsafe {
+        check(libc::getifaddrs(&mut first))?;
+        let mut entry = first;
+        while !entry.is_null() {
+            let addr = (*entry).ifa_addr;
+            if !addr.is_null() {
+                match (*addr).sa_family as c_int {
+                    libc::AF_INET => {
+                        found.push(v4(&ptr::read_unaligned(addr.cast::<libc::sockaddr_in>())).ip())
+                    }
+                    libc::AF_INET6 => {
+                        found.push(v6(&ptr::read_unaligned(addr.cast::<libc::sockaddr_in6>())).ip())
+                    }
+                    _ => {}
+                }
+            }
+            entry = (*entry).ifa_next;
+        }
+        libc::freeifaddrs(first);
+    }
+    Ok(found)
 }
 
 /// Binds a netlink socket with no address of its own choice and no group.
@@ -1176,7 +1283,7 @@ mod tests {
             let open = std::net::UdpSocket::bind(bind).unwrap();
             let at = open.local_addr().unwrap();
             stranger.send_to(b"early", at).unwrap();
-            only_from(open.as_fd(), peer_at).unwrap();
+            only_from(open.as_fd(), peer_at, None).unwrap();
             stranger.send_to(b"stranger", at).unwrap();
             peer.send_to(b"peer", at).unwrap();
             let mut buf = [0u8; 16];
@@ -1194,10 +1301,74 @@ mod tests {
                 _ => "::2".parse().unwrap(),
             });
             let closed = std::net::UdpSocket::bind(bind).unwrap();
-            only_from(closed.as_fd(), other).unwrap();
+            only_from(closed.as_fd(), other, None).unwrap();
             peer.send_to(b"peer", closed.local_addr().unwrap()).unwrap();
             // A datagram of loopback is in the socket when `send` returns.
             assert_eq!(recv_from_now(closed.as_fd(), &mut buf).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn a_source_of_the_host_passes_by_loopback_alone() {
+        let hosts = host_addresses().unwrap();
+        assert!(hosts.contains(&"127.0.0.1".parse().unwrap()), "{hosts:?}");
+        // The host sends to each address of its own, also to one of another
+        // interface. Each such datagram arrives by `lo`.
+        let mut outside = 0;
+        for host in &hosts {
+            let sender = match std::net::UdpSocket::bind((*host, 0)) {
+                Ok(sender) => sender,
+                // A link-local address needs a scope.
+                Err(_) => continue,
+            };
+            outside += !host.is_loopback() as usize;
+            let from = sender.local_addr().unwrap();
+            let v6 = host.is_ipv6();
+            let passes = |give: &dyn Fn(BorrowedFd<'_>)| {
+                let socket = std::net::UdpSocket::bind((*host, 0)).unwrap();
+                give(socket.as_fd());
+                sender
+                    .send_to(b"x", (*host, socket.local_addr().unwrap().port()))
+                    .unwrap();
+                recv_from_now(socket.as_fd(), &mut [0u8; 8])
+                    .unwrap()
+                    .is_some()
+            };
+            // The number of another interface stands for a datagram that
+            // arrived from outside with this source.
+            const OTHER: u32 = 4_000_000;
+            for (by, want) in [(LOOPBACK, true), (OTHER, false)] {
+                assert_eq!(
+                    passes(&|sock| hosts_by(sock, &hosts, v6, by).unwrap()),
+                    want,
+                    "{host} by {by}"
+                );
+                assert_eq!(
+                    passes(&|sock| only_from(sock, from, Some(by)).unwrap()),
+                    want,
+                    "{host} by {by}"
+                );
+            }
+            // A source that is no address of the host passes from outside,
+            // and a loopback address is one without a word in the list.
+            assert_eq!(
+                passes(&|sock| hosts_by(sock, &[], v6, OTHER).unwrap()),
+                !host.is_loopback(),
+                "{host}"
+            );
+            // The longest list is one that the kernel takes, and its last
+            // address counts.
+            let mut many: Vec<IpAddr> = (1..MAX_HOSTS as u32)
+                .map(|n| match v6 {
+                    true => Ipv6Addr::from(0xfd00_u128 << 112 | n as u128).into(),
+                    false => Ipv4Addr::from(0x0b00_0000 + n).into(),
+                })
+                .collect();
+            many.push(*host);
+            assert!(!passes(&|sock| hosts_by(sock, &many, v6, OTHER).unwrap()));
+        }
+        if outside == 0 {
+            eprintln!("no address but loopback here: the path to an outside address is not tried");
         }
     }
 

@@ -278,7 +278,7 @@ impl Gate {
     fn flow_socket(&self, own: SocketAddr, peer: SocketAddr) -> io::Result<(Socket, Vec<Early>)> {
         let socket = self.socket_as(Type::DGRAM, own)?;
         socket.connect(&peer.into())?;
-        sys::only_from(socket.as_fd(), peer)?;
+        sys::only_from(socket.as_fd(), peer, None)?;
         let mut early = Vec::new();
         let mut buf = vec![0u8; MAX_DATAGRAM];
         while early.len() < MAX_EARLY {
@@ -1550,7 +1550,7 @@ mod tests {
         // A second socket shares the address, and connects to the task.
         let flow = shared(at).and_then(|flow| {
             flow.connect(&task.local_addr()?.into())?;
-            sys::only_from(flow.as_fd(), task.local_addr()?)?;
+            sys::only_from(flow.as_fd(), task.local_addr()?, None)?;
             Ok(flow)
         });
         let Ok(flow) = flow else {

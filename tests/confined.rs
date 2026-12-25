@@ -1136,11 +1136,13 @@ fn many_flows_and_peers_at_a_low_bound_leave_no_descriptor() {
     );
 
     // The task holds the whole bound, and a peer ends no flow of the task.
-    let mut peer = TcpStream::connect(("127.0.0.1", claimed_port)).unwrap();
-    peer.set_read_timeout(Some(Duration::from_secs(20)))
-        .unwrap();
+    // The reset may come before the `connect` returns.
+    let read = TcpStream::connect(("127.0.0.1", claimed_port)).and_then(|mut peer| {
+        peer.set_read_timeout(Some(Duration::from_secs(20)))?;
+        peer.read(&mut [0u8; 1])
+    });
     assert_eq!(
-        peer.read(&mut [0u8; 1]).unwrap_err().kind(),
+        read.unwrap_err().kind(),
         std::io::ErrorKind::ConnectionReset
     );
     assert_eq!(run.facts("refuse", 1)[0]["why"], "full");
