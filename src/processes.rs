@@ -20,18 +20,6 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Writes one line to standard error. A closed terminal takes no line, and
-/// the end of the four goes on without it: `eprintln` would panic there.
-macro_rules! say {
-    ($($words:tt)*) => {{
-        let _ = std::io::Write::write_fmt(
-            &mut std::io::stderr(),
-            format_args!("{}\n", format_args!($($words)*)),
-        );
-    }};
-}
-pub(crate) use say;
-
 /// The exit status for a text or a command that `rasta` refuses.
 pub const USAGE: i32 = 2;
 /// The exit status when the start fails, or a process of rasta ends by itself.
@@ -42,6 +30,30 @@ const START_WAIT: Duration = Duration::from_secs(10);
 
 /// How long the opener has to end by itself after the gate.
 const OPENER_WAIT: Duration = Duration::from_millis(500);
+
+/// How long the last words of the processes have to reach the caller, and
+/// then the reason of the end. A caller that never reads its end of standard
+/// error blocks each write, and holds the end no longer than this.
+const WORDS_WAIT: Duration = Duration::from_secs(1);
+
+/// Writes `line` to `to`, and waits for `WORDS_WAIT` at most. The thread of a
+/// write that blocks ends with this process. A closed terminal takes no line,
+/// and that is no error here. `eprintln` panics there.
+fn write_last(line: String, mut to: impl io::Write + Send + 'static) {
+    let (done, written) = mpsc::channel::<()>();
+    let write = thread::Builder::new().spawn(move || {
+        let _ = to.write_all(line.as_bytes());
+        drop(done);
+    });
+    if write.is_ok() {
+        let _ = written.recv_timeout(WORDS_WAIT);
+    }
+}
+
+/// Says on standard error why `rasta up` ends, as its last act.
+pub fn say_last(reason: &str) {
+    write_last(format!("rasta: {reason}\n"), io::stderr());
+}
 
 /// What the caller asks of an island.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -113,8 +125,9 @@ pub struct Running {
     pub children: [Option<Child>; 4],
     pub events: Sender<Event>,
     pub inbox: Receiver<Event>,
-    /// The threads that copy the standard error of the processes of rasta.
-    relays: Vec<thread::JoinHandle<()>>,
+    /// For each thread that copies the standard error of a process of rasta,
+    /// a channel that closes when the thread ends.
+    relays: Vec<Receiver<()>>,
 }
 
 fn failed(status: Option<ExitStatus>) -> bool {
@@ -155,9 +168,7 @@ impl Running {
     pub fn watch(&mut self, who: usize, mut child: Child) {
         let pid = child.id();
         if let Some(said) = child.stderr.take() {
-            let copy = thread::Builder::new().spawn(move || relay(NAMES[who], said, io::stderr()));
-            // With no thread, the pipe closed, and the process writes to nothing.
-            self.relays.extend(copy.ok());
+            self.copy(NAMES[who], said, io::stderr());
         }
         self.children[who] = Some(child);
         let events = self.events.clone();
@@ -165,6 +176,25 @@ impl Running {
             sys::wait_exit(pid);
             let _ = events.send(Event::Gone(who));
         });
+    }
+
+    /// Copies the standard error of the process `name` to `to`, from a thread
+    /// of its own.
+    fn copy(
+        &mut self,
+        name: &'static str,
+        from: impl Read + Send + 'static,
+        to: impl io::Write + Send + 'static,
+    ) {
+        let (done, copied) = mpsc::channel::<()>();
+        let copy = thread::Builder::new().spawn(move || {
+            relay(name, from, to);
+            drop(done);
+        });
+        // With no thread, the pipe closed, and the process writes to nothing.
+        if copy.is_ok() {
+            self.relays.push(copied);
+        }
     }
 
     /// Waits for a process that has ended, and forgets it. `None` says that
@@ -191,10 +221,11 @@ impl Running {
             self.signal(who, sys::SIGKILL);
             self.reap(who);
         }
-        // Each process is gone, and so is each writer of each pipe: the
-        // copies end with the last words of each.
-        for copy in self.relays.drain(..) {
-            let _ = copy.join();
+        // Each process is gone, and the copies end with the last words of
+        // each, unless the caller reads none of them.
+        let deadline = Instant::now() + WORDS_WAIT;
+        for copied in self.relays.drain(..) {
+            let _ = copied.recv_timeout(deadline.saturating_duration_since(Instant::now()));
         }
     }
 
@@ -763,6 +794,65 @@ pub mod tests {
             "{}",
             &out[out.len() - 60..]
         );
+    }
+
+    /// A writer that blocks until the test ends, as a full pipe does.
+    struct Full(Receiver<()>);
+
+    impl io::Write for Full {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            let _ = self.0.recv();
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn an_end_waits_a_bounded_time_for_a_caller_that_reads_nothing() {
+        let mut running = sleepers();
+        let mut held = Vec::new();
+        for name in NAMES {
+            let (hold, full) = mpsc::channel();
+            held.push(hold);
+            running.copy(name, &b"last words\n"[..], Full(full));
+        }
+        let (hold, full) = mpsc::channel();
+        held.push(hold);
+        let (done, ended) = mpsc::channel();
+        thread::spawn(move || {
+            running.end_processes();
+            assert!(running.children.iter().all(Option::is_none));
+            write_last("the reason\n".to_string(), Full(full));
+            let _ = done.send(());
+        });
+        // One bound for all copies, one for the reason, and a slow machine.
+        assert_eq!(ended.recv_timeout(Duration::from_secs(10)), Ok(()));
+        drop(held);
+    }
+
+    #[test]
+    fn an_end_waits_for_the_last_words_of_each_process() {
+        #[derive(Clone)]
+        struct Slow(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl io::Write for Slow {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                thread::sleep(Duration::from_millis(100));
+                self.0.lock().unwrap().extend(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let slow = Slow(Default::default());
+        let mut running = Running::new();
+        running.copy("gate", &b"last words\n"[..], slow.clone());
+        running.end_processes();
+        write_last("the reason\n".to_string(), slow.clone());
+        let got = slow.0.lock().unwrap().clone();
+        assert_eq!(got, b"rasta gate: last words\nthe reason\n");
     }
 
     #[test]

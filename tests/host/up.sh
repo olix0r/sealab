@@ -304,6 +304,24 @@ for who in gate opener mover resolver; do
     fi
 done
 
+# The same with a standard error that takes no byte more and has no reader:
+# the pipe of a caller that never reads.
+mkfifo "$WORK/full.err"
+exec 8<>"$WORK/full.err"
+dd if=/dev/zero of="$WORK/full.err" bs=4096 oflag=nonblock 2>/dev/null
+dd if=/dev/zero of="$WORK/full.err" bs=1 oflag=nonblock 2>/dev/null
+starts full --allow "$CLAIMS"
+started=$?
+kill -KILL "$(pgrep -P "${PID:-0}" -f " mover confine ")" 2>/dev/null
+until_true 100 ended "$PID"
+WHY="ready was $started (0 is yes), and the process $PID runs"
+check "a full standard error: rasta up is ready, and ends after its mover" \
+    sh -c "[ $started -eq 0 ] && ! kill -0 '$PID' 2>/dev/null"
+waits
+nothing "a full standard error" full
+exec 8<&-
+rm -f "$WORK/full.err"
+
 # --- 4. A start that fails: a claimed port that another island holds.
 if starts first --allow "$CLAIMS"; then
     first=$STARTED first_pid=$PID first_four=$FOUR

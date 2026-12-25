@@ -7,7 +7,7 @@
 #![forbid(unsafe_code)]
 
 use crate::claim;
-use crate::processes::{self, say, Event, Plan, Running, Stop, FAILED, GATE, USAGE, WHO};
+use crate::processes::{self, Event, Plan, Running, Stop, FAILED, GATE, USAGE, WHO};
 use crate::sys;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
@@ -146,28 +146,29 @@ fn ready() -> Result<(), String> {
         .map_err(|e| format!("standard output: {e}"))
 }
 
-/// Waits for the end: a signal, or the end of a process of rasta. It gives
-/// the exit status.
-fn hold(running: &mut Running) -> i32 {
+/// Waits for the end. A signal is a good end. The end of a process of rasta
+/// is an error, and the caller says it when the other processes are gone: a
+/// write to standard error can block.
+fn hold(running: &mut Running) -> Result<(), String> {
     loop {
         match running.inbox.recv() {
-            Ok(Event::Signal) => return 0,
+            Ok(Event::Signal) => return Ok(()),
             Ok(Event::Gone(who)) => {
                 let Some(status) = running.reap(who) else {
                     continue;
                 };
                 let who = running.first_failure(who, status);
-                say!("rasta: {} ends; the island ends with it", WHO[who]);
-                return FAILED;
+                return Err(format!("{} ends; the island ends with it", WHO[who]));
             }
             Ok(Event::Ready(_)) => {}
-            Err(_) => return FAILED,
+            Err(_) => return Err("no thread watches the processes".to_string()),
         }
     }
 }
 
-/// Makes the island and holds it until the end. It gives the exit status.
-fn supervise(up: &Up) -> Result<i32, String> {
+/// Makes the island and holds it until the end. When it returns, no process,
+/// no claimed port and no `PATH` is left. An error is the reason of the end.
+fn supervise(up: &Up) -> Result<(), String> {
     // This thread holds the signals back before it makes any other, so one
     // thread alone takes them. A signal that the caller ignores, such as
     // `SIGINT` of a job in the background of a shell, ends the island too:
@@ -194,16 +195,16 @@ fn supervise(up: &Up) -> Result<i32, String> {
     });
     // The opener holds the claimed sockets now.
     drop(claims);
-    let code = match started {
-        Ok(()) => Ok(hold(&mut running)),
-        Err(Stop::Signal) => Ok(0),
+    let ended = match started {
+        Ok(()) => hold(&mut running),
+        Err(Stop::Signal) => Ok(()),
         Err(Stop::Fault(error)) => Err(error),
     };
     running.end_processes();
-    if made {
-        clear(&up.at).and(code)
-    } else {
-        code
+    let cleared = if made { clear(&up.at) } else { Ok(()) };
+    match (ended, cleared) {
+        (Err(reason), Err(error)) => Err(format!("{reason}; {error}")),
+        (ended, cleared) => ended.and(cleared),
     }
 }
 
@@ -212,7 +213,7 @@ pub fn main(args: &[OsString]) -> i32 {
     let up = match parse(args) {
         Ok(up) => up,
         Err(error) => {
-            say!("rasta: {error}");
+            processes::say_last(&error);
             return USAGE;
         }
     };
@@ -220,13 +221,13 @@ pub fn main(args: &[OsString]) -> i32 {
     // root above too can be root of the host, and a process of rasta that is
     // captured then has the host's uid 0.
     if sys::euid() != 0 || processes::root_above() {
-        say!("rasta: \"rasta up\" runs as root of a user namespace whose root is a plain user above: start it by \"podman unshare rasta up\", as a plain user");
+        processes::say_last("\"rasta up\" runs as root of a user namespace whose root is a plain user above: start it by \"podman unshare rasta up\", as a plain user");
         return USAGE;
     }
     match supervise(&up) {
-        Ok(code) => code,
+        Ok(()) => 0,
         Err(error) => {
-            say!("rasta: {error}");
+            processes::say_last(&error);
             FAILED
         }
     }
@@ -409,20 +410,21 @@ mod tests {
             thread::sleep(Duration::from_millis(100));
             let _ = events.send(Event::Signal);
         });
-        assert_eq!(hold(&mut running), 0);
+        assert_eq!(hold(&mut running), Ok(()));
         running.end_processes();
         assert!(running.children.iter().all(Option::is_none));
     }
 
     #[test]
-    fn a_process_that_ends_by_itself_ends_the_island_with_status_3() {
+    fn a_process_that_ends_by_itself_is_the_reason_of_the_end() {
         let mut running = sleepers();
         let mover = running.pid(MOVER);
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(100));
             sys::kill(mover, sys::SIGKILL);
         });
-        assert_eq!(hold(&mut running), FAILED);
+        let reason = hold(&mut running).unwrap_err();
+        assert_eq!(reason, "the mover ends; the island ends with it");
         assert!(running.children[MOVER].is_none());
         for who in ALL {
             assert!(who == MOVER || running.children[who].is_some());

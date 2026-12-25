@@ -56,6 +56,9 @@ A supervisor starts it, gives `PATH` to a container as its network namespace, an
   It ends its processes, frees the ports and removes `PATH`.
   A signal to its whole process group does the same: its four processes hold these signals back, and `rasta up` ends them.
 - When one of its processes ends by itself, it ends the others in the same way, and exits with 3 and a line that names the process.
+- It writes the reason of a failed end after its processes, its ports and `PATH` are gone.
+  It waits one second at most for the last words of its processes to pass, and one second for the reason.
+  So a caller that never reads standard error keeps nothing, and loses the lines.
 - It watches no parent.
   `podman unshare` passes no signal on, so a supervisor signals the process `rasta up` itself.
 - After a `SIGKILL` of `rasta up`, the kernel kills the four processes, and the claimed ports are free.

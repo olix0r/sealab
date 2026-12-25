@@ -1,5 +1,8 @@
 //! The commands of the binary, as a caller sees them: output and exit status.
 
+use std::io::Write;
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -493,6 +496,36 @@ fn a_fifo_with_no_reader_ends_the_start_with_one_line() {
     assert!(said.contains("no reader"), "{said}");
     assert_eq!(said.lines().count(), 1, "{said}");
     assert!(!path.exists() && out.stdout.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_start_that_fails_ends_when_nobody_reads_standard_error() {
+    if !root_below() || own_status("CapEff") != "0000000000000000" {
+        eprintln!("skip: this test needs root of a user namespace with no capability");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("rasta-test-{}-cli-full", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("island");
+    // A socket that takes no byte more, and whose reader never reads.
+    let (reader, mut full) = UnixStream::pair().unwrap();
+    full.set_nonblocking(true).unwrap();
+    while full.write(&[b'x'; 4096]).is_ok() {}
+    while full.write(b"x").is_ok() {}
+    full.set_nonblocking(false).unwrap();
+    // The gate makes no island without a capability: it says so and ends.
+    let up = Command::new(env!("CARGO_BIN_EXE_rasta"))
+        .args(["up", "--at", path.to_str().unwrap()])
+        .stdout(Stdio::piped())
+        .stderr(OwnedFd::from(full))
+        .spawn()
+        .unwrap();
+    let out = ends_within(up, 10);
+    assert_eq!(out.status.code(), Some(3));
+    assert!(!path.exists() && out.stdout.is_empty());
+    drop(reader);
     let _ = std::fs::remove_dir_all(dir);
 }
 
