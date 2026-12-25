@@ -49,7 +49,7 @@ func optionRow(option, text string) string {
 // topHelp is the help of sealab itself: each verb of each noun with its line.
 func topHelp() string {
 	var b strings.Builder
-	b.WriteString("sealab runs tasks in realms: a realm reaches only what was bound into it,\nand a task runs in a container with no network by default.\n\n")
+	b.WriteString("sealab runs tasks in realms: a realm reaches only what was bound into it,\nand a task runs in a container with the network that its start names, else\nits realm's island, else no network.\n\n")
 	b.WriteString("Usage:\n  sealab NOUN VERB [options] [ARGUMENT]...\n  sealab help [NOUN [VERB]]\n\nCommands:\n")
 	for _, n := range nounOrder {
 		for _, v := range nouns[n] {

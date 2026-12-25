@@ -86,7 +86,7 @@ func TestTheHelpsAndTheGuideSayWhatANetworkIs(t *testing.T) {
 	_, task, _ := run("skill", "task")
 	_, realm, _ := run("skill", "realm")
 	for _, c := range []struct{ name, text, want string }{
-		{"the top help", topHelp(), "a task runs in a container with no network by default"},
+		{"the top help", topHelp(), "a task runs in a container with the network that its start names, else its realm's island, else no network."},
 		{"realm new", realmNewHelp, "--network WORD[=SOURCE]"},
 		{"realm new", realmNewHelp, "Two realms on one podman network reach each other"},
 		{"realm new", realmNewHelp, "sealab realm new team --network inet --device gpu"},
