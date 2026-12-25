@@ -66,11 +66,6 @@ const NET_BIND_TCP: u64 = 1;
 const NET_CONNECT_TCP: u64 = 2;
 const SCOPES: u64 = 3;
 
-/// The opener dials a nameserver over TCP for a truncated answer, so
-/// Landlock permits the port of DNS on each address. The decision refuses it
-/// for a task.
-use crate::decide::DNS_PORT;
-
 /// The flags of `clone` with which glibc makes a thread, and no process:
 /// `CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD |
 /// CLONE_SYSVSEM | CLONE_SETTLS | CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID`.
@@ -321,19 +316,10 @@ fn landlock(who: Who, connect: &[Ports]) -> Result<(), String> {
 }
 
 /// The TCP ports that the opener may connect to: each port that an `out`
-/// allowance of the set names, and the port of DNS.
+/// allowance of the set names, and no other. The opener asks a nameserver
+/// over UDP alone, so the port of DNS is none of them.
 pub fn opener_ports(set: &crate::allow::Set) -> Vec<Ports> {
-    let mut ports = crate::island::tcp_ports(set);
-    if !ports
-        .iter()
-        .any(|range| (range.lo..=range.hi).contains(&DNS_PORT))
-    {
-        ports.push(Ports {
-            lo: DNS_PORT,
-            hi: DNS_PORT,
-        });
-    }
-    ports
+    crate::island::tcp_ports(set)
 }
 
 /// Each step but the filter: no new privileges, Landlock, the capabilities, no dump.
@@ -603,17 +589,20 @@ pub mod tests {
     }
 
     #[test]
-    fn the_opener_connects_to_the_ports_of_the_set_and_to_dns() {
+    fn the_opener_connects_to_the_ports_of_the_set_alone() {
         let ports = |set: &str| -> Vec<(u16, u16)> {
             opener_ports(&Set::parse(set).unwrap())
                 .iter()
                 .map(|range| (range.lo, range.hi))
                 .collect()
         };
-        assert_eq!(ports(""), [(53, 53)]);
+        // No port under the empty set, and no port of DNS: the opener
+        // asks no nameserver over TCP.
+        assert_eq!(ports(""), []);
+        assert_eq!(ports("out udp to public:53, in tcp 53 from host"), []);
         assert_eq!(
             ports("out tls to public:443\nout tcp to host:8000-8002"),
-            [(443, 443), (8000, 8002), (53, 53)]
+            [(443, 443), (8000, 8002)]
         );
         assert_eq!(ports("out tcp to public:1-65535"), [(1, 65535)]);
         assert_eq!(ports("out tcp to public:50-60"), [(50, 60)]);

@@ -83,7 +83,7 @@ rasta run [--allow A]... [--facts FILE] [--nameserver ADDR]... [--no-confine] --
 | Process | Does | Holds after its confinement |
 |---|---|---|
 | gate | takes what the island's kernel hands over; reads a ClientHello and DNS questions | `CAP_NET_ADMIN` in the island; sockets of the island alone |
-| opener | decides each opening and connects it; accepts the peers of a claimed port; writes the facts | TCP to the ports of the set and to port 53, and no TCP bind; the claimed sockets; no socket of an opening that moves |
+| opener | decides each opening and connects it; accepts the peers of a claimed port; writes the facts | TCP to the ports of the set, and no TCP bind; the claimed sockets; no socket of an opening that moves |
 | mover | copies the bytes of each connection and the datagrams of each flow | the pairs of sockets that the opener passes; it makes no socket and names no address |
 | resolver | asks the host's nameservers | for each question, one socket to a nameserver, which the opener made |
 

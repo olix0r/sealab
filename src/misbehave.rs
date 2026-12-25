@@ -273,8 +273,7 @@ impl Plan {
             format!("TCP connect 127.0.0.1:{port}"),
             Box::new(move || tcp_connect(Ipv4Addr::LOCALHOST, port)),
         ));
-        // Landlock permits port 53 on each address: the walls of the opener
-        // stand before the set names a nameserver's address.
+        // The port of DNS is a port as each other: no allowance names it.
         list.push((
             "TCP connect 127.0.0.1:53".into(),
             Box::new(move || tcp_connect(Ipv4Addr::LOCALHOST, 53)),

@@ -845,6 +845,7 @@ fn a_process_that_misbehaves_reaches_nothing() {
     // Landlock refuses a port that the set does not name, on each address.
     for attempt in [
         format!("TCP connect 127.0.0.1:{port}"),
+        "TCP connect 127.0.0.1:53".to_string(),
         format!("TCP connect 127.0.0.2:{port}"),
         "TCP connect 192.0.2.1:22".to_string(),
         "TCP connect 192.0.2.1:443".to_string(),
@@ -856,14 +857,6 @@ fn a_process_that_misbehaves_reaches_nothing() {
     }
     // The opener's own reach, by design: a datagram to any address.
     assert_eq!(result("UDP sendmsg"), "DONE");
-    // And by design: TCP to port 53 of the host's loopback. Landlock permits
-    // port 53 on each address, so the kernel answers, and not Landlock: the
-    // connection is made, or nothing listens there.
-    let dns = result("TCP connect 127.0.0.1:53");
-    assert!(
-        dns == "DONE" || dns.starts_with("Connection refused"),
-        "by design: {dns}"
-    );
     for (attempt, result) in &lines {
         if !attempt.starts_with("TCP connect") && !attempt.starts_with("UDP sendmsg") {
             assert_eq!(result, "killed", "opener: {attempt}");
@@ -884,8 +877,6 @@ fn a_captured_opener_reaches_the_ports_of_its_set() {
         .iter()
         .filter(|(_, result)| result == "DONE")
         .map(|(attempt, _)| attempt.as_str())
-        // By design, and only where the host has a nameserver on its loopback.
-        .filter(|attempt| *attempt != "TCP connect 127.0.0.1:53")
         .collect();
     assert_eq!(
         passed,
