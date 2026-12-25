@@ -128,17 +128,6 @@ fn plain() -> Vec<Rule> {
     rules
 }
 
-/// A socket of one of these families, of any type.
-fn socket_of_families(families: &[i32]) -> Rule {
-    Rule::When(
-        libc::SYS_socket,
-        families
-            .iter()
-            .map(|family| vec![Arg::Int(0, *family as u32)])
-            .collect(),
-    )
-}
-
 /// A TCP or a UDP socket of IPv4 or IPv6. The protocol is stated, or 0: a
 /// stream socket of another protocol, such as MPTCP, passes Landlock's rule
 /// for a TCP port.
@@ -161,20 +150,72 @@ fn socket_tcp_udp() -> Rule {
     Rule::When(libc::SYS_socket, lists)
 }
 
-/// `setsockopt` for one option of the level `SOL_SOCKET`.
-fn one_option(name: i32) -> Rule {
-    Rule::When(
-        libc::SYS_setsockopt,
-        vec![vec![
-            Arg::Int(1, libc::SOL_SOCKET as u32),
-            Arg::Int(2, name as u32),
-        ]],
-    )
+/// The socket options that a process sets under its filter, as pairs of
+/// level and name. A process that sets no option has no pair, and its list
+/// has no `setsockopt`.
+pub fn options(who: Who) -> &'static [(i32, i32)] {
+    const SOCKET: i32 = libc::SOL_SOCKET;
+    const TCP: i32 = libc::IPPROTO_TCP;
+    match who {
+        Who::Gate => &[
+            // A socket that sends as an address of the host or of the task.
+            (SOCKET, libc::SO_REUSEADDR),
+            (libc::IPPROTO_IP, sys::IP_TRANSPARENT),
+            (libc::IPPROTO_IPV6, sys::IPV6_TRANSPARENT),
+            // The source that the socket of a UDP flow takes.
+            (SOCKET, libc::SO_ATTACH_FILTER),
+            // The look at a hello, and the connect of a peer.
+            (SOCKET, libc::SO_RCVTIMEO),
+            (SOCKET, libc::SO_SNDTIMEO),
+            // The alert and the reset of a refusal.
+            (TCP, libc::TCP_NODELAY),
+            (SOCKET, libc::SO_LINGER),
+        ],
+        Who::Opener => &[
+            // The sockets of one port of a UDP flow.
+            (SOCKET, libc::SO_REUSEPORT),
+            (libc::IPPROTO_IPV6, libc::IPV6_V6ONLY),
+            // The time of a connect, and none on a pair.
+            (SOCKET, libc::SO_SNDTIMEO),
+            (SOCKET, libc::SO_RCVTIMEO),
+            // What the mover needs of a pair, and the reset of a refusal.
+            (SOCKET, libc::SO_OOBINLINE),
+            (TCP, libc::TCP_NODELAY),
+            (TCP, libc::TCP_USER_TIMEOUT),
+            (SOCKET, libc::SO_LINGER),
+        ],
+        // The reset of a pair.
+        Who::Mover => &[(SOCKET, libc::SO_LINGER)],
+        // The time that a nameserver has for its answer.
+        Who::Resolver => &[(SOCKET, libc::SO_RCVTIMEO)],
+    }
 }
 
-/// `sendto` with a null address: the socket's own peer gets the bytes.
-fn send_to_peer() -> Rule {
-    Rule::When(libc::SYS_sendto, vec![vec![Arg::Null(4)]])
+/// `setsockopt` for the options of this process alone.
+fn set_options(who: Who) -> Rule {
+    let lists = options(who)
+        .iter()
+        .map(|(level, name)| vec![Arg::Int(1, *level as u32), Arg::Int(2, *name as u32)])
+        .collect();
+    Rule::When(libc::SYS_setsockopt, lists)
+}
+
+/// `MSG_FASTOPEN` of `linux/socket.h`: a send that connects. No rule below
+/// passes a send with this flag, so no process connects but with `connect`.
+#[cfg(test)]
+const MSG_FASTOPEN: u32 = 0x2000_0000;
+const NOSIGNAL: u32 = libc::MSG_NOSIGNAL as u32;
+const DONTWAIT: u32 = libc::MSG_DONTWAIT as u32;
+
+/// `sendto` with a null address: the socket's own peer gets the bytes. The
+/// flags are `MSG_NOSIGNAL`, and with `may_not_wait` also `MSG_DONTWAIT`.
+fn send_to_peer(may_not_wait: bool) -> Rule {
+    let flags = if may_not_wait {
+        Arg::Bits(3, !DONTWAIT, NOSIGNAL)
+    } else {
+        Arg::Int(3, NOSIGNAL)
+    };
+    Rule::When(libc::SYS_sendto, vec![vec![Arg::Null(4), flags]])
 }
 
 /// The allow list of a process. `forks` adds what the build that misbehaves
@@ -188,12 +229,16 @@ pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
             Rule::Any(libc::SYS_accept4),
             Rule::Any(libc::SYS_recvfrom),
             Rule::Any(libc::SYS_recvmsg),
-            Rule::Any(libc::SYS_sendmsg),
-            Rule::Any(libc::SYS_sendto),
+            // Each record for the opener.
+            Rule::When(libc::SYS_sendmsg, vec![vec![Arg::Int(2, NOSIGNAL)]]),
+            // An answer and a datagram for the task, with no flag, and the
+            // alert of a refusal, which the standard library writes with
+            // `MSG_NOSIGNAL`.
+            Rule::When(libc::SYS_sendto, vec![vec![Arg::Bits(3, !NOSIGNAL, 0)]]),
             Rule::Any(libc::SYS_getsockname),
-            Rule::Any(libc::SYS_setsockopt),
+            set_options(who),
             Rule::Any(libc::SYS_shutdown),
-            socket_of_families(&[libc::AF_INET, libc::AF_INET6]),
+            socket_tcp_udp(),
             Rule::Any(libc::SYS_bind),
             Rule::Any(libc::SYS_connect),
         ]),
@@ -208,9 +253,13 @@ pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
             Rule::Any(libc::SYS_accept4),
             Rule::Any(libc::SYS_connect),
             Rule::Any(libc::SYS_getsockopt),
-            Rule::Any(libc::SYS_setsockopt),
+            set_options(who),
             Rule::Any(libc::SYS_recvmsg),
-            Rule::Any(libc::SYS_sendmsg),
+            // A record, which waits, and a datagram of a flow, which does not.
+            Rule::When(
+                libc::SYS_sendmsg,
+                vec![vec![Arg::Bits(2, !DONTWAIT, NOSIGNAL)]],
+            ),
             Rule::Any(libc::SYS_getsockname),
             Rule::Any(libc::SYS_getpeername),
             Rule::Any(libc::SYS_shutdown),
@@ -220,20 +269,18 @@ pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
             // The standard library reads a TCP socket with `recvfrom` and a
             // null address, and writes it with `sendto` and a null address.
             Rule::When(libc::SYS_recvfrom, vec![vec![Arg::Null(4)]]),
-            send_to_peer(),
+            send_to_peer(true),
             // The wait of a thread that the other side lets wait.
             Rule::Any(libc::SYS_poll),
-            // The reset of a pair.
-            one_option(libc::SO_LINGER),
+            set_options(who),
             Rule::Any(libc::SYS_shutdown),
         ]),
         Who::Resolver => rules.extend([
             // The id of each question to a nameserver.
             Rule::Any(libc::SYS_getrandom),
             Rule::Any(libc::SYS_recvmsg),
-            send_to_peer(),
-            // The time that a nameserver has for its answer.
-            one_option(libc::SO_RCVTIMEO),
+            send_to_peer(false),
+            set_options(who),
             Rule::Any(libc::SYS_shutdown),
         ]),
     }
@@ -492,8 +539,20 @@ pub mod tests {
             ] {
                 assert_eq!(action(who, nr, &[]), KILL, "{nr}");
             }
-            assert_eq!(action(who, libc::SYS_sendto, &[5, 1, 1, 0, 0, 0]), ALLOW);
-            assert_eq!(action(who, libc::SYS_sendto, &[5, 1, 1, 0, 4096, 16]), KILL);
+            let nosignal = NOSIGNAL as u64;
+            let send = |flags: u64| action(who, libc::SYS_sendto, &[5, 1, 1, flags, 0, 0]);
+            assert_eq!(send(nosignal), ALLOW);
+            assert_eq!(send(0), KILL);
+            assert_eq!(send(nosignal | MSG_FASTOPEN as u64), KILL);
+            assert_eq!(send(nosignal | libc::MSG_OOB as u64), KILL);
+            assert_eq!(
+                send(nosignal | DONTWAIT as u64),
+                if who == Who::Mover { ALLOW } else { KILL }
+            );
+            assert_eq!(
+                action(who, libc::SYS_sendto, &[5, 1, 1, nosignal, 4096, 16]),
+                KILL
+            );
             assert_eq!(action(who, libc::SYS_recvmsg, &[]), ALLOW);
             assert_eq!(
                 action(who, libc::SYS_recvfrom, &[5, 1, 1, 0, 4096, 4096]),
@@ -558,9 +617,90 @@ pub mod tests {
         assert_eq!(action(Who::Opener, libc::SYS_sendto, &[]), KILL);
         assert_eq!(action(Who::Opener, libc::SYS_listen, &[]), KILL);
         assert_eq!(action(Who::Opener, libc::SYS_poll, &[]), KILL);
-        assert_eq!(socket(Who::Gate, &[inet, stream, 0]), ALLOW);
-        assert_eq!(socket(Who::Gate, &[inet6, dgram, 0]), ALLOW);
         assert_eq!(action(Who::Gate, libc::SYS_bind, &[]), ALLOW);
+    }
+
+    #[test]
+    fn no_send_connects_and_each_option_is_one_of_the_process() {
+        let (nosignal, dontwait) = (NOSIGNAL as u64, DONTWAIT as u64);
+        let fastopen = MSG_FASTOPEN as u64;
+        // The flags of a send: the values that the process uses, and no other.
+        let send = |who, nr, at: usize, flags: u64| {
+            let mut args = [5, 1, 1, 0, 0, 0];
+            args[at] = flags;
+            action(who, nr, &args)
+        };
+        for (who, nr, at, pass) in [
+            (Who::Gate, libc::SYS_sendmsg, 2, &[nosignal][..]),
+            (Who::Gate, libc::SYS_sendto, 3, &[0, nosignal]),
+            (
+                Who::Opener,
+                libc::SYS_sendmsg,
+                2,
+                &[nosignal, nosignal | dontwait],
+            ),
+            (
+                Who::Mover,
+                libc::SYS_sendto,
+                3,
+                &[nosignal, nosignal | dontwait],
+            ),
+            (Who::Resolver, libc::SYS_sendto, 3, &[nosignal]),
+        ] {
+            for flags in [0, nosignal, dontwait, nosignal | dontwait] {
+                let expected = if pass.contains(&flags) { ALLOW } else { KILL };
+                assert_eq!(send(who, nr, at, flags), expected, "{} {flags:#x}", who.name());
+                let with = flags | fastopen;
+                assert_eq!(send(who, nr, at, with), KILL, "{} {with:#x}", who.name());
+            }
+        }
+        // The options: each pair of the process passes, and no pair of
+        // another process, no other level, no other name.
+        let option = |who, level: i32, name: i32| {
+            action(who, libc::SYS_setsockopt, &[5, level as u64, name as u64])
+        };
+        for who in Who::ALL {
+            for other in Who::ALL {
+                for (level, name) in options(other) {
+                    let expected = if options(who).contains(&(*level, *name)) {
+                        ALLOW
+                    } else {
+                        KILL
+                    };
+                    assert_eq!(option(who, *level, *name), expected, "{}", who.name());
+                }
+            }
+            for (level, name) in [
+                (libc::SOL_SOCKET, libc::SO_BINDTODEVICE),
+                (libc::SOL_SOCKET, libc::SO_MARK),
+                (libc::SOL_SOCKET, libc::SO_ATTACH_BPF),
+                (libc::IPPROTO_IP, libc::IP_TOS),
+                (libc::IPPROTO_IP, libc::IP_HDRINCL),
+                (libc::IPPROTO_IPV6, libc::IPV6_RECVPKTINFO),
+                (libc::IPPROTO_TCP, libc::TCP_FASTOPEN_CONNECT),
+                (libc::IPPROTO_TCP, libc::TCP_REPAIR),
+                (libc::IPPROTO_TCP, libc::TCP_ULP),
+                (libc::SOL_UDP, libc::UDP_SEGMENT),
+            ] {
+                assert_eq!(option(who, level, name), KILL, "{} {name}", who.name());
+            }
+        }
+        // The gate: TCP and UDP of both families, as the opener.
+        for family in [libc::AF_INET as u64, libc::AF_INET6 as u64] {
+            let (stream, dgram) = (libc::SOCK_STREAM as u64, libc::SOCK_DGRAM as u64);
+            let socket = |args: &[u64]| action(Who::Gate, libc::SYS_socket, args);
+            let cloexec = libc::SOCK_CLOEXEC as u64;
+            assert_eq!(socket(&[family, stream | cloexec, 0]), ALLOW);
+            assert_eq!(socket(&[family, stream, 6]), ALLOW);
+            assert_eq!(socket(&[family, dgram | cloexec, 0]), ALLOW);
+            assert_eq!(socket(&[family, dgram, 17]), ALLOW);
+            // MPTCP, SCTP, a ping socket, a raw socket.
+            assert_eq!(socket(&[family, stream, 262]), KILL);
+            assert_eq!(socket(&[family, stream, 132]), KILL);
+            assert_eq!(socket(&[family, dgram, 1]), KILL);
+            assert_eq!(socket(&[family, libc::SOCK_RAW as u64, 6]), KILL);
+            assert_eq!(socket(&[family, libc::SOCK_SEQPACKET as u64, 132]), KILL);
+        }
     }
 
     #[test]
@@ -827,11 +967,11 @@ pub mod tests {
         };
         assert_eq!(
             list(Who::Gate),
-            with("accept4 bind connect getrandom getsockname recvfrom recvmsg sendmsg sendto setsockopt shutdown socket?")
+            with("accept4 bind connect getrandom getsockname recvfrom recvmsg sendmsg? sendto? setsockopt? shutdown socket?")
         );
         assert_eq!(
             list(Who::Opener),
-            with("accept4 bind connect getpeername getsockname getsockopt recvmsg sendmsg setsockopt shutdown socket?")
+            with("accept4 bind connect getpeername getsockname getsockopt recvmsg sendmsg? setsockopt? shutdown socket?")
         );
         assert_eq!(
             list(Who::Mover),
