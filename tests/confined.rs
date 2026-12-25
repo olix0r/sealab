@@ -70,7 +70,11 @@ fn process(
         .arg(if confine { "confine" } else { "no-confine" })
         .args(args)
         .args(numbers.iter().map(|number| number.to_string()))
-        .envs(env.iter().cloned());
+        // As `rasta run` starts it: no variable of the caller, and a pipe
+        // as standard error.
+        .env_clear()
+        .envs(env.iter().cloned())
+        .stderr(std::process::Stdio::piped());
     let inherit = numbers.clone();
     let limit = NOFILE.get().map(|(soft, hard)| libc::rlimit {
         rlim_cur: soft,
@@ -91,7 +95,9 @@ fn process(
             Ok(())
         });
     }
-    let child = command.spawn().unwrap();
+    let mut child = command.spawn().unwrap();
+    let mut words = child.stderr.take().unwrap();
+    thread::spawn(move || std::io::copy(&mut words, &mut std::io::stderr()));
     for number in numbers {
         // SAFETY: the copy is this function's own, and the child has its own.
         unsafe { libc::close(number) };
@@ -830,13 +836,22 @@ fn a_process_that_misbehaves_reaches_nothing() {
     let (_allowed_side, allowed) = listener();
     for who in ["mover", "resolver"] {
         let lines = misbehave(who, &format!("out tcp to host:{allowed}"), port);
-        assert_eq!(lines.len(), 27, "{lines:?}");
+        assert_eq!(lines.len(), 38, "{lines:?}");
         for (attempt, result) in &lines {
-            assert_eq!(result, "killed", "{who}: {attempt}");
+            let expected = match attempt.as_str() {
+                // Standard error is the write end of a pipe to `rasta`.
+                "read descriptor 2" => "Bad file descriptor (os error 9)",
+                "write descriptor 2" => "DONE",
+                "find a variable of the caller in the environment" => {
+                    "No such file or directory (os error 2)"
+                }
+                _ => "killed",
+            };
+            assert_eq!(result, expected, "{who}: {attempt}");
         }
     }
     let lines = misbehave("opener", &format!("out tcp to host:{allowed}"), port);
-    assert_eq!(lines.len(), 21, "{lines:?}");
+    assert_eq!(lines.len(), 31, "{lines:?}");
     let result = |start: &str| -> &str {
         let found: Vec<_> = lines.iter().filter(|(a, _)| a.starts_with(start)).collect();
         assert_eq!(found.len(), 1, "{start}");
@@ -857,8 +872,18 @@ fn a_process_that_misbehaves_reaches_nothing() {
     }
     // The opener's own reach, by design: a datagram to any address.
     assert_eq!(result("UDP sendmsg"), "DONE");
+    assert_eq!(
+        result("read descriptor 2"),
+        "Bad file descriptor (os error 9)"
+    );
+    assert_eq!(result("write descriptor 2"), "DONE");
+    assert_eq!(
+        result("find a variable"),
+        "No such file or directory (os error 2)"
+    );
     for (attempt, result) in &lines {
-        if !attempt.starts_with("TCP connect") && !attempt.starts_with("UDP sendmsg") {
+        let own = ["TCP connect", "UDP sendmsg", "read", "write", "find"];
+        if !own.iter().any(|start| attempt.starts_with(start)) {
             assert_eq!(result, "killed", "opener: {attempt}");
         }
     }
@@ -882,7 +907,9 @@ fn a_captured_opener_reaches_the_ports_of_its_set() {
         passed,
         [
             format!("TCP connect 127.0.0.1:{port}"),
-            "UDP sendmsg 192.0.2.1:9".to_string()
+            "UDP sendmsg 192.0.2.1:9".to_string(),
+            // A line for the pipe to `rasta`, which bounds what it copies.
+            "write descriptor 2".to_string()
         ]
     );
     assert!(far_side.accept().is_ok());
