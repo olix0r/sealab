@@ -103,6 +103,13 @@ This note holds the points of the design that are not settled, each as a questio
 - **The wall in a volume of records.** Each task of a realm reads every other task's session record there.
 - **The source of a track as a directory of one volume.** It would end the volume for each track, and a team would still share it whole.
 
+## The kernel that tasks share
+
+- **Record locks on the device nodes.** Two tasks of two realms pass bytes by locks on `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random` and `/dev/urandom`.
+  A filter of system calls does not see which file a descriptor names, a refusal of every lock breaks programs such as SQLite, and a rootless container cannot make a device node of its own.
+  Is there a wall that costs normal programs nothing?
+- **`flock` on a volume that two realms hold for reading alone** can probably signal in the same way. Nobody tried it.
+
 ## A bound on CPU
 
 - **A weight, so that the mainline of work goes first.** Proposed: a weight on the realm's slice, beside the quota.

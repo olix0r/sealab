@@ -75,6 +75,9 @@ The format of a body, the format of an answer and a service's errors are that se
   For `AF_INET` and `AF_INET6`, a socket has the protocol 0, 1 (ICMP), 6 (TCP), 17 (UDP) or 58 (ICMPv6), and each other protocol, such as MPTCP or SCTP, gets `EPROTONOSUPPORT`.
   A task has no `io_uring`, which makes a socket past these rules.
 - A task has no keyring of the kernel: `keyctl`, `add_key` and `request_key` get `EPERM`, because tasks of one user share the user keyring, and the name of a key in it carries bytes from one realm to another.
+- Two tasks that work together can still signal through the kernel that they share, also with no service, network or volume in common.
+  Record locks on a device node such as `/dev/null` carry bytes, because each container has the host's node.
+  The walls hold what a task reaches, and not what two tasks that agree on it tell each other.
 - A task makes no user namespace, in which a process would hold each capability: `unshare -U` gets `EPERM`.
   A sandbox that needs one does not start in a task.
 - A task runs 64-bit programs of the host's architecture alone: the kernel ends a 32-bit program at its first system call.
