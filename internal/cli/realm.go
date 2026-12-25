@@ -858,7 +858,7 @@ func (c *client) showRealm(name string) ([]byte, func(io.Writer) error, error) {
 					if r.Realm == nil {
 						own = "@" + out.ID + ":" + strings.TrimPrefix(n.Name, "/")
 					}
-					if d, err := c.describeRight(name, n.Name, n.To, own); err != nil || d.Entries == nil && d.Endpoints == nil {
+					if d, err := c.describeRight(name, n.To, own); err != nil || d.Entries == nil && d.Endpoints == nil {
 						down[n.Name] = "no description of " + find.URL(n.To)
 					}
 				default:

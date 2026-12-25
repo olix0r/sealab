@@ -90,7 +90,7 @@ func (c *client) heldBy(realm string) (out []*description, paths string, err err
 		if n.To == "" {
 			d, err = c.describe(own)
 		} else {
-			d, err = c.describeRight(realm, n.Name, n.To, own)
+			d, err = c.describeRight(realm, n.To, own)
 		}
 		if err != nil {
 			e := &apiError{Code: "unavailable", Message: err.Error()}
@@ -105,38 +105,27 @@ func (c *client) heldBy(realm string) (out []*description, paths string, err err
 	return out, paths, nil
 }
 
-// describeRight reads GET of to, the right side of name of the realm. own is
-// the realm's own path of name, for the host, and "" for any other caller.
+// describeRight reads GET of to, the right side of a name of the realm. own is
+// the realm's own path of the name, for the host, and "" for any other caller.
 //
-// A right side that goes on below a server can hold a part that is no endpoint
-// name, and a caller that writes such a part as a path gets not_found. The host
-// then reads own, whose parts below the server are the right side's. A task
-// that made the realm reads no path of it, so its description is not read: the
-// not_found is the Linker's, and says nothing of the server (see unwritable).
-func (c *client) describeRight(realm, name, to, own string) (*description, error) {
+// A right side that goes on below a service of the host can hold a part that is
+// no endpoint name, and a caller that writes such a part as a path gets
+// not_found. No caller reads a path of the realm there either, so the
+// description is not read: the not_found is the Linker's, and says nothing of
+// the service (see unwritable).
+func (c *client) describeRight(realm, to, own string) (*description, error) {
 	d, err := c.describe(to)
-	if !isCode(err, "not_found") {
-		return d, err
+	if isCode(err, "not_found") && own == "" && realm != "" && c.unwritable(to) {
+		return &description{notRead: true}, nil
 	}
-	if own == "" {
-		if realm != "" && c.unwritable(to) {
-			return &description{notRead: true}, nil
-		}
-		return d, err
-	}
-	var way explainOut
-	_, xerr := c.call(realmService, "Explain", map[string]string{"realm": realm, "path": name}, &way)
-	if xerr != nil || cmp.Or(way.Daemon, way.Task) == "" || way.Rest == "" {
-		return d, err
-	}
-	return c.describe(own)
+	return d, err
 }
 
-// unwritable reports whether to goes on below a server with a part that no
-// caller can write there: the longest path above to that answers is a server's
-// description, and the part of to after it is no endpoint name. A right side
-// that leads above the maker shows its server in no other way, as Explain ends
-// there.
+// unwritable reports whether to goes on below a service of the host with a part
+// that no caller can write there: the longest path above to that answers is the
+// description of such a service, and the part of to after it is no endpoint
+// name. A right side that leads above the maker shows its service in no other
+// way, as Explain ends there.
 func (c *client) unwritable(to string) bool {
 	parts := strings.Split(strings.TrimPrefix(to, "/"), "/")
 	for i := len(parts) - 1; i > 0; i-- {
@@ -144,7 +133,7 @@ func (c *client) unwritable(to string) bool {
 		if isCode(err, "not_found") {
 			continue
 		}
-		return err == nil && d.Endpoints != nil && !service.ValidNamePart(parts[i])
+		return err == nil && d.Endpoints != nil && !d.Server && !service.ValidNamePart(parts[i])
 	}
 	return false
 }
@@ -300,7 +289,9 @@ func (c *client) serviceOf(svc, realm string) (*description, error) {
 				return nil, failf("not_found", "the set %s holds no %s; it holds %s", svc[:i], svc[i+1:], orNothing(names))
 			}
 		}
-		if r, rerr := c.here(); rerr == nil {
+		// The answer for a name that the realm holds is its own: its server
+		// lacks what the name leads to.
+		if r, rerr := c.here(); rerr == nil && !holdsPath(r.names(), svc) {
 			who := "the caller's realm holds"
 			if r.Realm == nil {
 				who = "the host holds"
@@ -309,6 +300,11 @@ func (c *client) serviceOf(svc, realm string) (*description, error) {
 		}
 	}
 	return d, err
+}
+
+// holdsPath reports whether one of names is the path svc.
+func holdsPath(names []string, svc string) bool {
+	return slices.ContainsFunc(names, func(name string) bool { return samePath(name, svc) })
 }
 
 // meets reports whether one of two names of a realm is below the other.
@@ -373,7 +369,8 @@ func serviceDescribe(c *client, a *args) error {
 	d, err := c.serviceOf(svc, a.realm)
 	// A path whose parent is no server, or nothing, names a service whole. A
 	// set has no member endpoints.
-	if hasEndpoint && strings.HasPrefix(svc, "/") && (isNotFound(err) || err == nil && d.Endpoints == nil) {
+	// The not_found of a name that is held is the answer for the path.
+	if hasEndpoint && strings.HasPrefix(svc, "/") && (isNotFound(err) && !c.holdsName(svc, a.realm) || err == nil && d.Endpoints == nil) {
 		svc, hasEndpoint = a.pos[0], false
 		d, err = c.serviceOf(svc, a.realm)
 	}
@@ -402,6 +399,20 @@ func serviceDescribe(c *client, a *args) error {
 		return c.write(printRaw(c.stdout, ep.raw))
 	}
 	return c.write(renderEndpoint(c.stdout, d.Service, ep, a.realm, width))
+}
+
+// holdsName reports whether the caller's realm, or with realm the realm, holds
+// the path svc. It reports false when the names cannot be read.
+func (c *client) holdsName(svc, realm string) bool {
+	if realm == "" {
+		r, err := c.here()
+		return err == nil && holdsPath(r.names(), svc)
+	}
+	var shown realmOut
+	if _, err := c.call(realmService, "Show", map[string]string{"realm": realm}, &shown); err != nil {
+		return false
+	}
+	return slices.ContainsFunc(shown.Services, func(n nameOut) bool { return samePath(n.Name, svc) })
 }
 
 // isNotFound reports whether err has the code not_found, from the socket or

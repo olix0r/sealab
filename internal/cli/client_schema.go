@@ -35,8 +35,8 @@ type description struct {
 	Source string `json:"-"`
 
 	// notRead says that heldBy gave no description: the name leads to no
-	// service of the host, or goes on below a server where the caller can
-	// write no path (see unwritable). Source is empty for a name that the
+	// service of the host, or goes on below a service of the host where the
+	// caller can write no path (see unwritable). Source is empty for a name that the
 	// caller's base holds from above.
 	notRead bool `json:"-"`
 

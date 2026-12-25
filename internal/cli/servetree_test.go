@@ -2,8 +2,10 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -248,9 +250,8 @@ func TestDescribeOfANameThatTheSetOfAServerLacks(t *testing.T) {
 	}
 }
 
-// A right side that goes on below a server can hold a part that is no endpoint
-// name, which the host cannot write as a path. service list, service describe
-// and realm show read the realm's own path for it.
+// A right side that goes on below a server can hold a part with a hyphen.
+// service list, service describe and realm show read it.
 func TestTheHostReadsARightSideBelowAServerWithAHyphen(t *testing.T) {
 	h, _ := servedHostWith(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -285,10 +286,91 @@ func TestTheHostReadsARightSideBelowAServerWithAHyphen(t *testing.T) {
 	}
 }
 
-// A task reads no path of a realm below, and no caller can write a part with a
-// hyphen directly below a server's name. service list then says that it did not
-// read such a name, and not that the name does not answer.
-func TestATaskDoesNotReadARightSideBelowAServerWithAHyphen(t *testing.T) {
+// The verbs of service show and call a part with a hyphen directly below a
+// server, from a set of the server, and from a right side that goes on there.
+func TestTheCommandsCallAPartWithAHyphenBelowAServer(t *testing.T) {
+	long := "a" + strings.Repeat("-b", 31)
+	parts := []string{"my-app", "v1", "a-b-c", long}
+	h, kid := servedHostWith(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		below, call := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/inbox/"), "/Go")
+		switch {
+		case r.URL.Path == "/inbox":
+			var entries []string
+			for _, p := range parts {
+				entries = append(entries, `{"service":"/apple/`+p+`"}`)
+			}
+			io.WriteString(w, `{"entries":[`+strings.Join(entries, ",")+`]}`)
+		case !slices.Contains(parts, below):
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, `{"code":"not_found","message":"no such path"}`)
+		case call:
+			io.WriteString(w, `{"from":"`+below+`"}`)
+		default:
+			io.WriteString(w, `{"service":"x","description":"d","endpoints":[{"name":"Go","description":"g","inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"examples":[]}]}`)
+		}
+	})
+	h.must(t, "realm", "bind", "--bind", "/team=./team")
+	args := []string{"realm", "new", "c"}
+	for i, p := range parts {
+		args = append(args, "--bind", fmt.Sprintf("/s/n%d=/team/inbox/%s", i, p))
+	}
+	h.must(t, args...)
+	out := h.must(t, "service", "list", "--realm", "c")
+	for i, p := range parts {
+		wantLines(t, "service list", out, fmt.Sprintf(`/s/n%d +- +Go`, i))
+		if out := h.must(t, "service", "call", fmt.Sprintf("/s/n%d/Go", i), "--realm", "c"); !strings.Contains(out, p) {
+			t.Errorf("call of n%d: %q", i, out)
+		}
+		code, out, errb := h.in(kid, "service", "describe", "/inbox")
+		if code != 0 || !strings.Contains(out, "/inbox/"+p) {
+			t.Errorf("describe /inbox: exit %d\n%s%s", code, out, errb)
+		}
+		code, out, errb = h.in(kid, "service", "call", "/inbox/"+p+"/Go")
+		if code != 0 || !strings.Contains(out, p) {
+			t.Errorf("call of %s: exit %d\n%s%s", p, code, out, errb)
+		}
+	}
+}
+
+// A right side that goes on below a server can lead where the server has
+// nothing. A call then gives the server's answer, and does not say that the
+// realm lacks the name, which it holds.
+func TestACallOfANameBelowAServerThatLacksItGivesTheServersAnswer(t *testing.T) {
+	h, _ := servedHostWith(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, `{"code":"not_found","message":"no such path of apple"}`)
+	})
+	h.must(t, "realm", "bind", "--bind", "/team=./team")
+	h.must(t, "realm", "bind", "--bind", "/typo=./team/inbox/nosuch")
+	h.must(t, "realm", "new", "c", "--bind", "/typo=/team/inbox/nosuch", "--bind", "/sys/realm", "--image", "runs")
+	task := h.task(t, "c")
+	const want = "sealab: not_found: no such path of apple\n"
+	for _, id := range []string{"", task} {
+		for _, verb := range []string{"call", "describe"} {
+			run := h.sealab
+			if id != "" {
+				run = func(args ...string) (int, string, string) { return h.in(id, args...) }
+			}
+			if code, _, errb := run("service", verb, "/typo/Press"); code != 1 || errb != want {
+				t.Errorf("service %s from %q: exit %d, stderr %q, want %q", verb, id, code, errb, want)
+			}
+		}
+	}
+	for _, verb := range []string{"call", "describe"} {
+		code, _, errb := h.sealab("service", verb, "/typo/Press", "--realm", "c")
+		if code != 1 || !strings.Contains(errb, "no such path of apple") {
+			t.Errorf("service %s --realm: exit %d, stderr %q", verb, code, errb)
+		}
+	}
+}
+
+// A task reads no path of a realm below. service list says that a name whose
+// server has nothing there does not answer. No caller can write a part with a
+// hyphen directly below a service of the host, so service list then says that it
+// did not read such a name.
+func TestATaskDoesNotReadARightSideBelowAServiceOfTheHostWithAHyphen(t *testing.T) {
 	h, _ := servedHostWith(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/inbox" {
@@ -298,16 +380,16 @@ func TestATaskDoesNotReadARightSideBelowAServerWithAHyphen(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 		io.WriteString(w, `{"code":"not_found","message":"no such path"}`)
 	})
+	h.serve(t, "demo.Echo", "x.example/echo/v1")
 	h.must(t, "realm", "bind", "--bind", "/team=./team")
-	h.must(t, "realm", "new", "m", "--image", "runs", "--bind", "/sys/realm", "--bind", "/team")
+	h.must(t, "realm", "new", "m", "--image", "runs", "--bind", "/sys/realm", "--bind", "/team", "--bind", "/demo.Echo")
 	task := h.task(t, "m")
-	if code, out, errb := h.in(task, "realm", "new", "c", "--bind", "/s/v=/team/inbox/my-app", "--bind", "/s/n=/team/inbox/none"); code != 0 {
+	if code, out, errb := h.in(task, "realm", "new", "c", "--bind", "/s/v=/demo.Echo/my-app", "--bind", "/s/s=/team/inbox/my-app", "--bind", "/s/n=/team/inbox/none"); code != 0 {
 		t.Fatalf("realm new: exit %d\n%s%s", code, out, errb)
 	}
 	code, out, errb := h.in(task, "service", "list", "--realm", "c")
 	if code != 0 {
 		t.Fatalf("service list: exit %d\n%s%s", code, out, errb)
 	}
-	// A part that the task can write is the server's to answer for.
-	wantLines(t, "service list", out, `/s/v +not read +-`, `/s/n +does not answer: .*`)
+	wantLines(t, "service list", out, `/s/v +not read +-`, `/s/s +does not answer: .*no such path.*`, `/s/n +does not answer: .*`)
 }

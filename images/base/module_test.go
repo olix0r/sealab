@@ -118,6 +118,19 @@ func TestCallSucceeds(t *testing.T) {
 	}
 }
 
+// A part of a path below a server can hold a hyphen, and the module calls it as
+// it is written.
+func TestCallOfAPartWithAHyphenBelowAServer(t *testing.T) {
+	var s seen
+	run(t, func(w http.ResponseWriter, r *http.Request) {
+		s = seen{method: r.Method, path: r.URL.Path}
+		io.WriteString(w, `{}`)
+	}, "", fmt.Sprintf(tryCall, `call("/peers/apple/apple-press", "Press", {})`))
+	if want := (seen{method: "POST", path: "/peers/apple/apple-press/Press"}); s != want {
+		t.Errorf("request %+v, want %+v", s, want)
+	}
+}
+
 func TestErrorsInSealabsForm(t *testing.T) {
 	got := run(t, answer(409, `{"code":"already_exists","message":"m"}`), "", fmt.Sprintf(tryCall, `call("a", "B", {})`))
 	if got["code"] != "already_exists" || got["message"] != "m" || got["status"] != 409.0 || got["str"] != "already_exists: m" {

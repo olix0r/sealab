@@ -202,7 +202,7 @@ The calls count against the limits of the realm `us`, and against the Linker's b
 The Linker of `us` asks the bridge with `GET /apple`, and `apple` answers with the listing of a set, because `/apple` is the set of the names that it lends.
 The Linker of `us` states the `service` of each entry of that listing as the caller's own path ("A set from a server" in `docs/realm-contract.md`).
 
-A name that `apple` lends directly below `/apple`, and that is no endpoint name, such as one with a `-` or a `.`, is in no listing of `us`: a call of its path answers `not_found`.
+A name that `apple` lends directly below `/apple` can be any part of a path, such as one with a `-`: the listing of `us` has it, and a call of its path reaches `apple`.
 The listing states what the other host says that it holds, and nothing about trust.
 
 ## What the holder of the peer key can do

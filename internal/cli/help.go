@@ -778,8 +778,9 @@ selects a realm that "sealab realm list" lists, and the host reads the
 description of a name of that realm that a server serves. In a task, --realm
 shows such a name of a realm below as "not read" in place of a protocol, with
 its source. It shows the same for a name whose right side goes on below a
-server with a part that only the host can read, such as "my-app". A terminal
-can cut a line: "sealab service describe NAME" gives each endpoint.
+service of the host with a part that is no endpoint name, such as "my-app".
+A terminal can cut a line: "sealab service describe NAME" gives each
+endpoint.
 
 Examples:
   sealab service list

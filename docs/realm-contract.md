@@ -247,7 +247,8 @@ A right side with a leading `/` is a path of the source, and leads where the sou
 A right side can go on below a server.
 The parts below the server are put before the rest of each call: with `/cider=/peers/apple/cider`, a call of `/cider/Press` reaches the server of `/peers/apple` with `cider/Press` after its name.
 Such a part has the form of a part of a path, and no other rule holds for it.
-The check of the form of an endpoint is for a part that the caller writes directly below the server's name.
+The check of the form of an endpoint is for a part that the caller writes directly below the name of a service of the host or of the system.
+A part that the caller writes directly below the name of a server has the form of a part of a path.
 The Linker asks no server when a bind is made, so a bind of a server that is away is made, and a call of it answers `unavailable`.
 A right side below `/sys/realm`, `/sys/task`, `/sys/volume`, `/telemetry/write` or `/telemetry/read` gets `invalid_argument`, under whatever path leads there, because a bind names a whole service of the system.
 The same spelling below a server, such as `/peers/apple/sys/task`, is a bind below that server.
@@ -1298,7 +1299,6 @@ The name, or the last part of the path, has the form of a part of a path, and tw
 The Linker hands on each entry with the caller's path to the set and the name, so no `service` of an entry is a path of the server's side.
 The `message` of an `error` is the server's own text, and it can name a path of the server's side.
 It does not read `server`, it takes a `protocol` only when it is a reference, and it puts `?` in the place of each control character, format character and separator of lines in the `error`.
-An entry directly below a server's name, with a name that is no endpoint name, is left out: a call of its path gets `not_found`.
 
 `GET /` gives such a server one entry, and asks the server nothing below it.
 A set that a server gives states nothing about trust: it is what that server says that it holds.
@@ -1350,7 +1350,9 @@ The Linker decides in this order, and the first rule that applies gives the answ
    A path that no bind matches, and a path below a set that the set does not hold, get `not_found`.
    A bind that leads to nothing gets `unavailable`: the realm keeps the bind, and what it named may come back.
 6. The parts of the path that follow the server are the rest.
-   The first of them is the endpoint, and it is an endpoint name as "Names" defines it, or the request gets `not_found`.
+   The first of them is the endpoint.
+   Below the name of a server it is a part of a path, and below a service of the host or of the system it is an endpoint name, both as "Names" defines them, or the request gets `not_found`.
+   The Linker does not ask whether a server answers with a set: a server refuses what it does not serve.
    Rule 5 reads the parts up to the first that has not the form of a part of a path.
    That part must be below the endpoint, or the request gets `not_found`.
    When the path reaches no server now, the Linker cannot know the endpoint, and the part must be at least the second after those that binds name: the parts of the left side of the caller's bind, and the parts that a bind of a lender takes after them through a lent set.
@@ -1455,7 +1457,7 @@ Every other call of the host's socket ends by itself, and has the grace of the s
 A call of a task's socket is cut when the Linker ends.
 
 It writes one log line for each request that reaches these rules: realm, service, endpoint and the final status.
-The service and the endpoint in that line are the path that reaches the server, with no `/` first, and the endpoint name that the client asked for. They do not say that such a service exists.
+The service and the endpoint in that line are the path that reaches the server, with no `/` first, and the endpoint that the client asked for. They do not say that such a service exists.
 For a path that leads to a service of the host, the line also has `host_service`: the service name of that service.
 For a path of the system's, `host_service` is the path at the root with no `/` first, such as `sys/task`.
 For a path that leads to a name that the root binds, `host_service` is that name of the root.
