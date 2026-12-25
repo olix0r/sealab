@@ -478,7 +478,9 @@ mod tests {
                 // The line of a verdict names no rate: a packet over the
                 // rate is rejected, and not logged.
                 let Some((matching, _)) = line.split_once(" counter reject") else {
-                    let next = lines.get(at + 1).is_some_and(|next| next.contains("reject"));
+                    let next = lines
+                        .get(at + 1)
+                        .is_some_and(|next| next.contains("reject"));
                     assert_eq!(line.contains("log group"), next, "{line}");
                     continue;
                 };

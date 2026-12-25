@@ -160,6 +160,10 @@ fn detaches(word: &str) -> bool {
 /// podman: a word of the task's own command that reads as a refused option is
 /// refused too.
 fn refusal(words: &[String]) -> Option<String> {
+    // A task with no seccomp filter opens a socket beside the island.
+    if let Some(refusal) = crate::profile::refusal(words) {
+        return Some(refusal);
+    }
     for (at, word) in words.iter().enumerate() {
         let is = |option: &str| value(words, at, option).is_some();
         // The option as the caller wrote it, with its value.
@@ -776,7 +780,12 @@ const END_SIGNALS: [i32; 2] = [sys::SIGTERM, sys::SIGINT];
 
 /// Runs the processes of rasta and podman. It gives the exit status of the whole.
 fn supervise(run: &Run) -> Result<i32, String> {
-    let mut files = Files::new(&runtime_dir()?);
+    let dir = runtime_dir()?;
+    // The task's seccomp profile is a file of this run, unless the command
+    // names a profile. A machine with no profile ends the start here.
+    let profile = crate::profile::File::write(&dir, &run.command)?;
+    let command = profile.command(&run.command);
+    let mut files = Files::new(&dir);
     let mut running = Running::new();
     // This thread holds the signals back before it makes any other, so one
     // thread alone takes them. Each child starts with no signal held back.
@@ -810,7 +819,7 @@ fn supervise(run: &Run) -> Result<i32, String> {
     });
     // The opener holds the claimed sockets now.
     drop(claims);
-    let code = started.map(|()| tend(&mut running, &run.command, &files, END_WAIT));
+    let code = started.map(|()| tend(&mut running, &command, &files, END_WAIT));
     running.end_processes();
     code
 }
@@ -1340,5 +1349,27 @@ mod tests {
         assert_eq!(status_code(Some(ExitStatus::from_raw(0))), 0);
         assert_eq!(status_code(Some(ExitStatus::from_raw(9))), 137);
         assert_eq!(status_code(None), FAILED);
+    }
+
+    #[test]
+    fn refuses_a_command_that_takes_the_seccomp_filter_away() {
+        assert!(refused(&["--security-opt", "seccomp=unconfined", "image"])
+            .is_some_and(|refusal| refusal.contains("seccomp=unconfined")));
+        assert!(refused(&["--seccomp-policy=image", "image"]).is_some());
+        assert_eq!(
+            refused(&["--security-opt", "seccomp=/p.json", "image"]),
+            None
+        );
+        assert_eq!(refused(&["--security-opt=label=disable", "image"]), None);
+        // The whole command line, with exit 2 for the caller.
+        let error = parse(&args(&[
+            "--",
+            "podman",
+            "run",
+            "--security-opt=seccomp=unconfined",
+            "image",
+        ]))
+        .unwrap_err();
+        assert!(error.contains("seccomp=unconfined"), "{error}");
     }
 }

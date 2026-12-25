@@ -27,6 +27,7 @@ mod mover;
 mod name;
 mod netlink;
 mod opener;
+mod profile;
 mod refused;
 mod resolver;
 mod run;

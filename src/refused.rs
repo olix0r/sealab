@@ -439,10 +439,7 @@ pub mod tests {
     fn options_and_extension_headers_stand_before_the_port() {
         // The longest IPv4 header: the ports are the last 4 of the 64 bytes.
         let long = v4(UDP, [9, 9, 9, 9], 40, 0, &ports(123));
-        assert_eq!(
-            one(INET, &long),
-            Some(("9.9.9.9".into(), Packet::Udp(123)))
-        );
+        assert_eq!(one(INET, &long), Some(("9.9.9.9".into(), Packet::Udp(123))));
         assert_eq!(
             one(INET, &v4(TCP, [1, 1, 1, 1], 8, 0, &ports(22))),
             Some(("1.1.1.1".into(), Packet::Tcp(22)))
@@ -580,7 +577,11 @@ pub mod tests {
             message(
                 INET6,
                 true,
-                &v6(0, far, &[&[UDP, 0, 0, 0, 0, 0, 0, 0][..], &ports(1)].concat()),
+                &v6(
+                    0,
+                    far,
+                    &[&[UDP, 0, 0, 0, 0, 0, 0, 0][..], &ports(1)].concat(),
+                ),
             ),
         ];
         let mut found = 0;
