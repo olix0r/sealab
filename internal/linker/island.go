@@ -1,11 +1,11 @@
 package linker
 
 import (
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
+	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -19,8 +19,8 @@ import (
 // maxIslandPaths bounds the paths of an island, and maxAllowance the bytes of
 // the text of one allowance.
 const (
-	maxIslandPaths = 64
-	maxAllowance   = 1024
+	maxIslandPaths = runner.MaxAllowances
+	maxAllowance   = runner.MaxAllowance
 )
 
 // islandEntry is an allowance in GET / and in Show.
@@ -63,19 +63,11 @@ func checkAllowances(in map[string]string) error {
 			return err
 		}
 		text := in[path]
-		var why string
-		switch {
-		case strings.HasPrefix(text, "/"):
+		why := runner.AllowanceFault(text)
+		if strings.HasPrefix(text, "/") {
 			why = "is a path: the root takes the text of an allowance, such as `out tls to api.example.com:443`"
-		case !strings.HasPrefix(text, "in ") && !strings.HasPrefix(text, "out "):
-			why = "is no allowance: its text starts with \"in \" or \"out \""
-		case strings.ContainsFunc(text, func(r rune) bool { return r < 0x20 || r > 0x7e }):
-			why = "is no allowance: its text holds printable ASCII alone"
-		case strings.Contains(text, ","):
-			why = "holds a comma, and one path holds one allowance"
-		case len(text) > maxAllowance:
-			why = fmt.Sprintf("is no allowance: its text has at most %d bytes", maxAllowance)
-		default:
+		}
+		if why == "" {
 			continue
 		}
 		return service.Errorf(service.InvalidArgument, "the source of %s, %.256q, %s", path, text, why)

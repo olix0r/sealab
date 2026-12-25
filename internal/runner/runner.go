@@ -268,6 +268,10 @@ type Runner struct {
 	Manager Manager
 	// Podman is the absolute path of podman on the host.
 	Podman string
+	// Rasta is the absolute path of rasta on the host, which makes a task's
+	// island. A host may have none: it is then empty, and no task runs in an
+	// island.
+	Rasta string
 	// Realms is the directory that holds each realm's directory, at
 	// Realms/<id>. It is an absolute path with no colon and no comma, and it
 	// is the same path on the host, where podman reads it, and here. A Runner
@@ -569,6 +573,15 @@ func (r *Runner) Services() []service.Service {
 						Output: `{}`,
 					}},
 					Call: service.Typed(r.removeScopeVolume),
+				},
+				{
+					Name:        "CheckAllowances",
+					Description: "Checks that each text is an allowance for an island: it answers nothing when each one is. It starts no task. Errors: invalid_argument when a text is no allowance, with the reason, and for more than " + strconv.Itoa(MaxAllowances) + " texts; unavailable when the host has no rasta; internal when the texts cannot be checked.",
+					Examples: []service.Example{{
+						Input:  `{"allowances":["out tls to api.example.com:443"]}`,
+						Output: `{}`,
+					}},
+					Call: service.Typed(r.checkAllowances),
 				},
 			},
 		},

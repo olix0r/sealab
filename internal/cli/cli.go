@@ -106,6 +106,7 @@ func runRunner(args []string, stdout, stderr io.Writer) error {
 	realms := fs.String("realms", "", "the directory that holds the realm directories, at the same path here and on the host; the Runner only reads it")
 	output := fs.String("output", "", "the directory of the files that hold what each task printed on standard output, and of the seccomp profile of the tasks, at the same path here and on the host; on a disk, not on a tmpfs")
 	limit := fs.Int64("output-limit", runner.DefaultOutputLimit, "the number of bytes of a task's standard output that the Runner keeps, the first ones, and the bound of an answer with the end of its log")
+	rasta := fs.String("rasta", "", "the absolute path of rasta on the host, which makes a task's island; without it, no task runs in an island")
 	systemdCat := fs.String("systemd-cat", "/usr/bin/systemd-cat", "the path of systemd-cat on the host, under which a task's stop commands print to the journal and not into the task's output")
 	cat := fs.String("cat", "/usr/bin/cat", "the path of cat on the host, with which a task's logger copies the task's standard error to the journal")
 	journalctl := fs.String("journalctl", "/usr/bin/journalctl", "the path of journalctl on the host, with which the Runner reads a task's log from the journal")
@@ -130,6 +131,9 @@ func runRunner(args []string, stdout, stderr io.Writer) error {
 	}
 	if !filepath.IsAbs(*podman) {
 		return fmt.Errorf("--podman %q is not an absolute path", *podman)
+	}
+	if *rasta != "" && !filepath.IsAbs(*rasta) {
+		return fmt.Errorf("--rasta %q is not an absolute path", *rasta)
 	}
 	if !filepath.IsAbs(*systemdCat) {
 		return fmt.Errorf("--systemd-cat %q is not an absolute path", *systemdCat)
@@ -158,6 +162,7 @@ func runRunner(args []string, stdout, stderr io.Writer) error {
 	r := &runner.Runner{
 		Manager:     m,
 		Podman:      *podman,
+		Rasta:       *rasta,
 		Realms:      *realms,
 		Watcher:     m,
 		Log:         log,

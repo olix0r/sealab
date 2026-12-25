@@ -53,6 +53,19 @@ func TestTheLinkerHasTheFlagOfTheBoundOnConnections(t *testing.T) {
 	}
 }
 
+// A host may have no rasta, so its flag has no default.
+func TestTheRunnerHasTheFlagOfRastaWithNoDefault(t *testing.T) {
+	code, out, _ := run("runner", "--help")
+	i := strings.Index(out, "-rasta")
+	if code != 0 || i < 0 {
+		t.Fatalf("exit %d, help %s", code, out)
+	}
+	// The help of one flag ends where the next starts.
+	if own, _, _ := strings.Cut(out[i+1:], "\n  -"); strings.Contains(own, "(default") {
+		t.Errorf("--rasta has a default: %s", own)
+	}
+}
+
 // The paths of the Runner's programs are flags, each with its default.
 func TestTheRunnerHasTheFlagsOfCatAndJournalctl(t *testing.T) {
 	code, out, _ := run("runner", "--help")
@@ -68,7 +81,7 @@ func TestTheRunnerRefusesARelativePathOfAProgram(t *testing.T) {
 	if err := os.Chmod(output, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"--podman", "--systemd-cat", "--cat", "--journalctl"} {
+	for _, name := range []string{"--podman", "--systemd-cat", "--cat", "--journalctl", "--rasta"} {
 		code, _, errb := run("runner", "--socket", "/x.sock", "--output", output, "--realms", t.TempDir(), name, "bin/x")
 		if want := name + ` "bin/x" is not an absolute path`; code != 1 || !strings.Contains(errb, want) {
 			t.Errorf("%s: exit %d, stderr %q, want %q", name, code, errb, want)
