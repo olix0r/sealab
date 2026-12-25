@@ -84,8 +84,7 @@ func TestTopStartsOneFollowForTheMark(t *testing.T) {
 	key(sim, tcell.KeyDown, 0)
 	selected(t, sim, "sub")
 	y := rowOf(t, sim, "tttt0001   lead")
-	sim.InjectMouse(4, y, tcell.Button1, tcell.ModNone)
-	sim.InjectMouse(4, y, tcell.ButtonNone, tcell.ModNone)
+	clickAt(sim, 4, y)
 	selected(t, sim, "tttt0001   lead")
 	time.Sleep(3 * pollEvery)
 	if f := h.follows(); !slices.Equal(f, []string{"/ traces"}) {

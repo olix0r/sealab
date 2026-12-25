@@ -212,20 +212,18 @@ func TestWithNoRexEscFromASpanGivesTheTreeBackAsItWas(t *testing.T) {
 // quick clicks on two lines selects its line and opens nothing.
 func TestADoubleClickOnALineOpensItsSpan(t *testing.T) {
 	sim, s, socket := traceWithRex(t, "")
-	clickOn(t, sim, "driver-earlyanswer")
-	clickOn(t, sim, "worker")
+	first, second := rowOf(t, sim, "driver-earlyanswer"), rowOf(t, sim, "worker")
+	tap(sim, 4, first, tcell.ModNone)
+	tap(sim, 4, second, tcell.ModNone)
 	time.Sleep(300 * time.Millisecond)
 	selected(t, sim, "worker")
 	if n := len(s.Calls()); n != 0 {
 		t.Fatalf("two clicks on two lines opened %d panes", n)
 	}
-	time.Sleep(600 * time.Millisecond)
-	clickOn(t, sim, "worker")
-	clickOn(t, sim, "worker")
+	doubleClickWith(t, sim, "worker", tcell.ModNone)
 	callsAre(t, s, openView(socket, "below", ownBlock, spanTarget(110)))
 	// A double click opens a line that was not the selected one too: its
 	// first click selects the line.
-	time.Sleep(600 * time.Millisecond)
 	doubleClickWith(t, sim, "driver-earlyanswer", tcell.ModNone)
 	// The new pane takes the place of the pane of the span before it.
 	waitFor(t, "the calls of a second span", func() bool { return len(s.Calls()) > 1 })

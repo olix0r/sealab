@@ -40,14 +40,14 @@ func pressWith(sim tcell.SimulationScreen, name string, mod tcell.ModMask, ctrlK
 	sim.InjectKey(tcell.KeyRune, r, mod)
 }
 
-// doubleClickWith selects the line that holds x and clicks twice on it with
-// mod.
+// doubleClickWith clicks twice on the line that holds x with mod, when no
+// click waits: the first click selects the line, and the second is the double
+// click.
 func doubleClickWith(t *testing.T, sim tcell.SimulationScreen, x string, mod tcell.ModMask) {
 	t.Helper()
 	y := rowOf(t, sim, x)
 	for range 2 {
-		sim.InjectMouse(4, y, tcell.Button1, mod)
-		sim.InjectMouse(4, y, tcell.ButtonNone, mod)
+		tap(sim, 4, y, mod)
 	}
 }
 
@@ -242,7 +242,6 @@ func TestAModifierChoosesThePlaceOfEachOpen(t *testing.T) {
 				if c.how == "double click" {
 					clickOn(t, sim, c.line)
 					selected(t, sim, c.line)
-					time.Sleep(600 * time.Millisecond)
 					doubleClickWith(t, sim, c.line, m.mod)
 				} else {
 					pressWith(sim, c.how, m.mod, m.ctrlK)

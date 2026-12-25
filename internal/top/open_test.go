@@ -72,12 +72,27 @@ func openView(socket, where, near string, v rex.View) []string {
 	return append([]string{"split", "-s", near, "-b", near, "--split=" + where, "--focus=false", "--json", "--label", label, "--env", "SEALAB_SOCKET=" + socket, "--", program}, command...)
 }
 
+// tap presses and releases the left button at x, y with mod. tview takes the
+// release as a click when no click waits for its second, and else as a double
+// click, wherever the two are. A double click leaves no click waiting, and
+// TestMain lets a click wait longer than any run.
+func tap(sim tcell.SimulationScreen, x, y int, mod tcell.ModMask) {
+	sim.InjectMouse(x, y, tcell.Button1, mod)
+	sim.InjectMouse(x, y, tcell.ButtonNone, mod)
+}
+
+// clickAt clicks once at x, y, when no click waits, and leaves none waiting:
+// the tap off the screen is the second of the click, and reaches no line.
+func clickAt(sim tcell.SimulationScreen, x, y int) {
+	tap(sim, x, y, tcell.ModNone)
+	tap(sim, -1, -1, tcell.ModNone)
+}
+
 // clickOn selects the line that holds x, as a click does, and returns its row.
 func clickOn(t *testing.T, sim tcell.SimulationScreen, x string) int {
 	t.Helper()
 	y := rowOf(t, sim, x)
-	sim.InjectMouse(4, y, tcell.Button1, tcell.ModNone)
-	sim.InjectMouse(4, y, tcell.ButtonNone, tcell.ModNone)
+	clickAt(sim, 4, y)
 	return y
 }
 
@@ -171,24 +186,22 @@ func TestADoubleClickOpensOnlyTheSelectedLine(t *testing.T) {
 	sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
 	wait(t, sim, "tttt0001   lead")
 	splitSub(t, sim)
-	clickOn(t, sim, "tttt0001   lead")
-	clickOn(t, sim, "tttt0003     worker")
+	lead, worker := rowOf(t, sim, "tttt0001   lead"), rowOf(t, sim, "tttt0003     worker")
+	tap(sim, 4, lead, tcell.ModNone)
+	tap(sim, 4, worker, tcell.ModNone)
 	selected(t, sim, "tttt0003     worker")
 	time.Sleep(300 * time.Millisecond)
 	if n := len(s.Calls()); n != 0 {
 		t.Fatalf("a double click on another line made %d calls of rex: %q", n, s.Calls())
 	}
 	// The next click is a click again; the one after it makes the double.
-	time.Sleep(600 * time.Millisecond)
-	clickOn(t, sim, "tttt0003     worker")
-	clickOn(t, sim, "tttt0003     worker")
+	doubleClickWith(t, sim, "tttt0003     worker", tcell.ModNone)
 	waitFor(t, "a call of rex", func() bool { return len(s.Calls()) == 1 })
 	if got, want := s.Calls()[0], open(socket, "below", ownBlock, "tttt0003"); !reflect.DeepEqual(got, want) {
 		t.Errorf("rex got\n%q\nwant\n%q", got, want)
 	}
 	// A double click opens a line that was not the selected one too: its
 	// first click selects the line.
-	time.Sleep(600 * time.Millisecond)
 	doubleClickWith(t, sim, "tttt0001   lead", tcell.ModNone)
 	waitFor(t, "a second call of rex", func() bool { return len(s.Calls()) == 2 })
 }
@@ -215,7 +228,7 @@ func TestTheLineRemovedHasNoStreamToOpen(t *testing.T) {
 		case "Enter":
 			key(sim, tcell.KeyEnter, 0)
 		default:
-			clickOn(t, sim, "removed")
+			doubleClickWith(t, sim, "removed", tcell.ModNone)
 		}
 		wait(t, sim, "this line has no spans")
 		if n := len(s.Calls()); n != 0 {
@@ -234,7 +247,6 @@ func TestEnterOAndADoubleClickOpenATaskARealmAndTotal(t *testing.T) {
 		sim, _ := screen(t, socket, WithRex(stubRex(t, s, socket)))
 		wait(t, sim, "tttt0001   lead")
 		for i, c := range []struct{ line string }{{"tttt0001   lead"}, {"team"}, {rootRow}} {
-			time.Sleep(600 * time.Millisecond)
 			clickOn(t, sim, c.line)
 			switch how {
 			case "o":
@@ -242,7 +254,7 @@ func TestEnterOAndADoubleClickOpenATaskARealmAndTotal(t *testing.T) {
 			case "Enter":
 				key(sim, tcell.KeyEnter, 0)
 			default:
-				clickOn(t, sim, c.line)
+				doubleClickWith(t, sim, c.line, tcell.ModNone)
 			}
 			waitFor(t, how+" on "+c.line, func() bool { return len(s.Calls()) == i+1 })
 		}

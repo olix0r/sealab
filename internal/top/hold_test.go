@@ -324,10 +324,7 @@ func TestAClickSelectsALineOfWhatTheRealmHolds(t *testing.T) {
 			// The line below the last one is the border of a large pane, and an
 			// empty line of a small one.
 			y := rowOf(t, sim, "daemons    1") + 1
-			// A click soon after another is a double click.
-			time.Sleep(600 * time.Millisecond)
-			sim.InjectMouse(4, y, tcell.Button1, tcell.ModNone)
-			sim.InjectMouse(4, y, tcell.ButtonNone, tcell.ModNone)
+			clickAt(sim, 4, y)
 			// The screen shows no change to wait for.
 			time.Sleep(200 * time.Millisecond)
 			if !isSelected(sim, "networks   1") {
@@ -364,17 +361,17 @@ func TestAClickOnTheBorderOfWhatTheRealmHoldsSelectsNothing(t *testing.T) {
 			for _, at := range []struct {
 				what   string
 				x, y   int
-				clicks int
+				double bool
 			}{
-				{"a click on the bottom border", 4, bottom, 1},
-				{"a double click on the bottom border", 4, bottom, 2},
-				{"a click on the side border", 0, side, 1},
+				{"a click on the bottom border", 4, bottom, false},
+				{"a double click on the bottom border", 4, bottom, true},
+				{"a click on the side border", 0, side, false},
 			} {
-				// A click soon after another is a double click.
-				time.Sleep(600 * time.Millisecond)
-				for range at.clicks {
-					sim.InjectMouse(at.x, at.y, tcell.Button1, tcell.ModNone)
-					sim.InjectMouse(at.x, at.y, tcell.ButtonNone, tcell.ModNone)
+				if at.double {
+					tap(sim, at.x, at.y, tcell.ModNone)
+					tap(sim, at.x, at.y, tcell.ModNone)
+				} else {
+					clickAt(sim, at.x, at.y)
 				}
 				// The screen shows no change to wait for.
 				time.Sleep(200 * time.Millisecond)
@@ -395,14 +392,13 @@ func TestADoubleClickOpensASectionOfWhatTheRealmHolds(t *testing.T) {
 			t.Parallel()
 			sim := holdScreen(t, holdRealm, 100, height)
 			wait(t, sim, "daemons    1")
-			clickOn(t, sim, "volumes    1")
-			clickOn(t, sim, "images     2")
+			volumes, images := rowOf(t, sim, "volumes    1"), rowOf(t, sim, "images     2")
+			tap(sim, 4, volumes, tcell.ModNone)
+			tap(sim, 4, images, tcell.ModNone)
 			selected(t, sim, "images     2")
 			time.Sleep(200 * time.Millisecond)
 			screenLacks(t, sim, "ghcr.io/x/claude")
 			screenLacks(t, sim, "/vol/data")
-			// The next click is not the second of the two.
-			time.Sleep(600 * time.Millisecond)
 			doubleClickWith(t, sim, "images     2", tcell.ModNone)
 			wait(t, sim, "  claude  ghcr.io/x/claude")
 		})

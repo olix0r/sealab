@@ -117,7 +117,7 @@ func TestTheOpenKeysOpenATaskOfTheDaemon(t *testing.T) {
 		{"t", func(sim tcell.SimulationScreen) { rune_(sim, 't') }, rex.View{Kind: rex.Trace, ID: strings.Repeat("b", 32)}},
 		{"p", func(sim tcell.SimulationScreen) { rune_(sim, 'p') }, rex.View{Kind: rex.Output, ID: "tttt0002"}},
 		{"u", func(sim tcell.SimulationScreen) { rune_(sim, 'u') }, rex.View{Kind: rex.UsageTask, ID: "tttt0002"}},
-		{"double click", func(sim tcell.SimulationScreen) { clickOn(t, sim, "dddd0001   &bot") }, rex.View{Kind: rex.Task, ID: "tttt0002"}},
+		{"double click", func(sim tcell.SimulationScreen) { doubleClickWith(t, sim, "dddd0001   &bot", tcell.ModNone) }, rex.View{Kind: rex.Task, ID: "tttt0002"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := rextest.New(t, "")

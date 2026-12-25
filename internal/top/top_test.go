@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,9 +15,20 @@ import (
 	"unicode/utf8"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
 
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
+
+// tview takes a click as a double click when the click before it is at most
+// tview.DoubleClickInterval of real time ago. TestMain sets a time that no run
+// reaches, so that the order of the clicks alone says which each one is, on a
+// fast machine and on a busy one. tap and clickAt give that order. It is set
+// once, before any test, because the views read it on their own goroutines.
+func TestMain(m *testing.M) {
+	tview.DoubleClickInterval = 24 * time.Hour
+	os.Exit(m.Run())
+}
 
 // host is a stand-in for the Linker's socket: the listing of services, the
 // lists of realms and of tasks, and a read service with Usage and Follow.

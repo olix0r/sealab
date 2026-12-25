@@ -47,10 +47,8 @@ func TestATableWithNoLineTakesEachKey(t *testing.T) {
 	t.Run("the spans with a click", func(t *testing.T) {
 		sim, done := viewScreen(t, serveHost(t, teamHost()), rex.View{Kind: rex.Host})
 		y := rowOf(t, sim, " spans ")
-		sim.InjectMouse(10, y+2, tcell.Button1, tcell.ModNone)
-		sim.InjectMouse(10, y+2, tcell.ButtonNone, tcell.ModNone)
-		sim.InjectMouse(10, y+1, tcell.Button1, tcell.ModNone)
-		sim.InjectMouse(10, y+1, tcell.ButtonNone, tcell.ModNone)
+		clickAt(sim, 10, y+2)
+		clickAt(sim, 10, y+1)
 		for _, m := range moves {
 			key(sim, m.k, m.r)
 		}
