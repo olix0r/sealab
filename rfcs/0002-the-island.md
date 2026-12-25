@@ -54,7 +54,7 @@ RFC 0001 says "the piece" for the whole of this; here it is four processes and t
 4. The table hands over what the task sends outward. It leaves traffic to the island's own addresses alone. Its last chain drops and counts each packet that would leave by another interface than `lo`.
 5. It makes the gate's sockets in the island: a transparent TCP listener for each family, a transparent UDP socket for each family, and a socket of the log group.
 6. It starts the resolver, the mover, the opener and the gate. Each confines itself and then reports.
-7. It starts podman with `--network=ns:PATH`, with the gate's address as the nameserver, and with a hosts file that names no address of the host. The path is a file that `rasta` binds the island to, and no path below `/proc`: a process number can pass to another process. Or it prints the path for a supervisor.
+7. It starts podman with `--network=ns:PATH`, with the gate's address as the nameserver, and with a hosts file that names no address of the host. The path is a file that `rasta` binds the island to, and no path below `/proc`: a process number can pass to another process.
 8. `rasta run` refuses a container that outlives it: `-d`, `--restart` and `--pod`. At its end it removes the container itself, and a first process that ignores the signal to end has two seconds.
 9. `rasta run` is two processes: one that the caller starts, and one inside podman's user namespace that does the steps above. The first passes a signal to end to the second and waits for it, so at the exit of `rasta` the container, the claim and the island's file are gone. The second ends the run when the first is gone, or the process that started the first: a supervisor that dies leaves no container. When the second does not end within 3 seconds, the first removes the container and the files itself, and the claimed ports go a moment later.
 
@@ -128,12 +128,68 @@ No process of rasta waits on another without a bound: a full queue drops a refus
 
 ## A supervisor
 
-- Alone: `rasta run --allow ALLOWANCE … -- podman run IMAGE`.
-- A supervisor that starts the container itself needs the island without the run: `rasta up` takes the set and a descriptor for the facts, and prints the island's path. It is not built.
+rasta makes an island and holds its walls.
+It starts no container and knows no container runtime: that is the work of the supervisor, such as sealab.
+`rasta up` is the whole of the interface.
+It is not built.
+`rasta run`, which starts podman itself, stands until the host tests pass through `rasta up`. Then it leaves the program, and the tests keep a script of their own that starts podman.
+
+```
+podman unshare rasta up --allow 'out tls to api.example.com:443' --facts FILE --at PATH
+podman run --network=ns:PATH --dns=10.255.255.1 … IMAGE
+```
+
+### What `rasta up` does
+
+1. **It runs in the user namespace that owns the container.** The supervisor puts it there, by `podman unshare` for rootless podman. As root of the host it refuses to start.
+2. **It takes** a set of allowances, a place for facts, and `PATH`, a file name that the supervisor chooses. It takes no option of a container.
+3. **It claims the ports, makes the island, starts its four processes, and binds the island to `PATH`.** A failure of any step is an exit with a status that is not 0 and one line on standard error, and `PATH` does not exist.
+4. **It says that it is ready** when each process is confined: one line on standard output, and `READY=1` to `NOTIFY_SOCKET` when that is set. The supervisor starts no container before that.
+5. **It stays in the foreground** for the life of the island. It makes no process that outlives it.
+6. **It ends** at `SIGTERM`, or when one of its processes ends. It then ends the others, frees the ports and removes `PATH`. A process that ends by itself gives a status that is not 0.
+7. **After a `SIGKILL`** the file `PATH` can stay. A later `rasta up` with the same `PATH` replaces it.
+
+### What each failure does
+
+| What ends | What follows |
+|---|---|
+| `rasta up` | the container has no way out: nothing leaves the island but through a process of rasta. The supervisor ends the task, and it counts as failed |
+| the container | the supervisor ends `rasta up` |
+| the supervisor | its own service manager ends both. rasta watches no parent |
+
+### What the container must be
+
+The island is a wall only for a container that cannot change it.
+rasta cannot see the container, so the supervisor holds these, and a test of the supervisor holds each.
+
+| The container | Why |
+|---|---|
+| joins `PATH`, and has no other network | another interface is a way past the gate |
+| is in the user namespace of `rasta up` | an owner of a namespace of its own can hold capabilities over the island (tried) |
+| lacks `NET_ADMIN`, `NET_RAW` and `SYS_ADMIN`, and gains none | they change the table, forge a source, or enter a namespace |
+| has a process namespace of its own, stated and not left to a default | its root has the uid of rasta's processes, and could signal them |
+| has a seccomp profile that does what "What the island does not hold" says | other socket families and the keyring pass beside the island |
+| has at most a quarter of rasta's hard limit of open descriptors | descriptors in flight count for each user, and a task could stop rasta's passing of sockets |
+| has `10.255.255.1` as its nameserver | the gate answers there |
+
+The name `host.rasta.internal` for the stand-in address of the host is the supervisor's to give, in the container's hosts file.
+
+### For sealab
+
+- **One unit for the island, beside the task's unit.** It has `Type=notify`, and stands in the realm's slice, so its CPU and memory count against the realm. The task's unit starts after it and is bound to it: systemd ends each one with the other, and sealab watches nothing.
+- **sealab holds most of the table today.** It drops each capability, permits no gain of one, gives a seccomp profile that refuses `keyctl`, and joins podman's user namespace. It must add the nameserver, the limit of open descriptors, and the process namespace in words.
+- **The root states the allowances.** A realm passes them on by name, and a task runs in the sum of its realm's allowances. No caller gives a path.
+- **No opening is a call of sealab.** A restart of its services ends no connection.
+
+### The other commands
+
+- `rasta check` reads an allowance and prints it in its one form, or says what is wrong.
 - `rasta within` compares two sets and exits 0 or 1, for a supervisor that lets one party narrow the set of another.
-- For sealab, the proposal is that the top realm states allowances by name, that a realm passes whole allowances on by name, and that a task runs in the sum of the allowances of its realm. sealab then makes the island and gives podman its path; no caller gives a path. Nothing of this is built.
-- No opening is a call of the supervisor. The traffic passes beside sealab's services, as it does today, and a restart of them ends no connection.
-- The processes run in the task's own unit, so their CPU counts against the task.
+- `rasta ranges` prints what `public` leaves out.
+
+### What is tried
+
+A network namespace that a process under `podman unshare` binds to a file below `$XDG_RUNTIME_DIR` serves a container that a plain `podman run` starts later, also when no process holds the namespace. The mount lives in podman's own mount namespace, and the host's does not show it.
 
 ## What the island does not hold
 
@@ -201,7 +257,8 @@ The host must hold `ip` and `nft`.
 | 4 | UDP | 4 |
 | 5 | ingress and the claim of a port | 5 |
 | 6 | the task's seccomp profile under `rasta run`; the loads of R11 | 8, 9 |
-| 7 | the source `rasta:` in sealab | |
+| 7 | `rasta up`; the host tests and the walk through it; `rasta run` leaves the program | each |
+| 8 | an island in sealab | |
 
 No task runs code that is not ours behind rasta before slice 3.
 
