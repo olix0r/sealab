@@ -64,7 +64,7 @@ const MAX_EARLY: usize = 4096;
 pub const MAX_EVENTS: usize = 1024;
 /// The most flows above the bound of openings, between the order that ends
 /// an old flow and the mover's report of its end.
-const OVER: usize = 32;
+pub const OVER: usize = 32;
 /// How long a new flow waits for the mover's report of such an end.
 const EVICT_WAIT: Duration = Duration::from_millis(200);
 
@@ -75,8 +75,8 @@ const MAX_LATER: usize = 2;
 
 /// The most openings between the gate's record and the mover's close, and the
 /// most questions at one time. A gate that asks for more gets refusals.
-const MAX_CONNECTIONS: usize = 4096;
-const MAX_QUESTIONS: usize = 256;
+pub const MAX_CONNECTIONS: usize = 4096;
+pub const MAX_QUESTIONS: usize = 256;
 /// The descriptors of a process beside those of its openings: its own
 /// sockets, and one socket for each question that waits.
 const SPARE: u64 = MAX_QUESTIONS as u64 + 64;

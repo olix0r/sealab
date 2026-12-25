@@ -860,6 +860,40 @@ pub mod tests {
     }
 
     #[test]
+    fn the_reference_states_the_most_threads_of_each_process() {
+        use crate::{gate, opener, resolver};
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/reference.md");
+        let text = std::fs::read_to_string(file).unwrap();
+        let openings = opener::MAX_CONNECTIONS;
+        // The threads that live as long as the process, and then the bound of
+        // each kind that comes and goes.
+        for (name, most) in [
+            // `obey`, the sends, the log, two `accept`, two `datagrams`, the
+            // strays and the sweep; a look and a connect for a peer.
+            ("gate", 9 + 2 * gate::MAX_WAITING),
+            // `serve`, `closes`, the sends, `answers` and `flows`; the pool,
+            // and the connections of peers.
+            (
+                "opener",
+                5 + openings + opener::MAX_QUESTIONS + openings.div_ceil(2),
+            ),
+            // `serve`; two for a connection, from a pool; one for a flow.
+            ("mover", 1 + 2 * openings + openings + opener::OVER),
+            ("resolver", 1 + resolver::MAX_QUESTIONS),
+            // The first thread and that of the signals; for each process the
+            // wait, the copy of its last words and the read of its report.
+            ("`rasta up`", 2 + 3 * ALL.len()),
+        ] {
+            let shown = match most {
+                0..=999 => most.to_string(),
+                _ => format!("{},{:03}", most / 1000, most % 1000),
+            };
+            let row = format!("| {name} | {shown}");
+            assert!(text.contains(&row), "the reference lacks: {row}");
+        }
+    }
+
+    #[test]
     fn a_signal_goes_to_no_process_that_is_waited_for() {
         let mut running = Running::new();
         running.watch(RESOLVER, Command::new("true").spawn().unwrap());

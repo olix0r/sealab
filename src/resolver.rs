@@ -21,7 +21,7 @@ pub const PATIENCE: Duration = Duration::from_secs(2);
 
 /// The most questions that wait for a nameserver at one time. The opener
 /// holds fewer. A question beyond this number gets no answer.
-const MAX_QUESTIONS: usize = 1024;
+pub const MAX_QUESTIONS: usize = 1024;
 
 const FAILED: Answer = Answer {
     rcode: dns::SERVFAIL,

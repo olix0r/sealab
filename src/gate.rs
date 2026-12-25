@@ -37,7 +37,7 @@ const LONGEST_NAP: Duration = Duration::from_millis(250);
 
 /// The most connections, and the most questions, that wait for the opener.
 /// A task that opens more gets a reset, or no answer.
-const MAX_WAITING: usize = 4096;
+pub const MAX_WAITING: usize = 4096;
 
 /// The most records that wait for the thread that sends to the opener. The
 /// reader of the opener's records never waits for a send: with a full queue,

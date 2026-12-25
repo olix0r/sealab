@@ -143,9 +143,27 @@ hello from the container
 - Peers hold at most half of that bound, over all `in` allowances: 2,048 connections and flows. The other half is for the task alone. The task may hold the whole bound, and each new peer is then refused.
 - At the bound, a new connection or flow of the task replaces the flow of the task that rests longest, and is refused when there is none. It never replaces a flow of a peer.
 - At the bound of peers, or at the whole bound, a new flow of a peer replaces the flow of a peer that rests longest, and is refused when there is none. It never replaces a flow of the task. A connection of a peer replaces nothing: it is reset. Each refusal is a fact with the `why` `full`. An idle connection of a peer has no limit of time, so admitted peers can keep other peers out.
-- The mover has two threads for each connection and one for each flow, each with a stack of 64 KiB. 4,096 connections need 8,192 threads of the mover, and 4,096 flows need 4,096. The opener has one thread for an opening while it starts, and none after. A thread of the opener or the mover stays 2 seconds for the next connection, and then ends. The host's user needs room for these threads (`ulimit -u`, and `TasksMax` of its slice).
+- The host's user needs room for the threads of an island: see "The threads of each process".
 - The gate's listener holds 4,096 connections that wait for the gate's `accept`. The accepted socket passes to the opener with the gate's first record of the connection. The opener reads no byte of it, and closes it with a refusal. The gate keeps its own descriptor of the socket for the look at a ClientHello and for the alert of a refusal, and closes it at the opener's word.
 - Under `out tls`, the first bytes of a connection are a whole ClientHello with one server name or none, or the connection is refused with the `why` `no-hello`. A server name that is no name refuses it too, such as an address, or a name with a final dot: RFC 6066 permits none, and a server can take it for another name. A client removes the dot itself, as `curl` does.
+
+### The threads of each process
+
+The most threads that each process has at one time, with the bound of 4,096 openings:
+
+| Process | Most threads | What they are |
+|---|---|---|
+| gate | 8,201 | 9 that stay: one reads the opener's records, one sends what waits, one reads the table's log, two accept and two read datagrams, one takes strayed datagrams, and one sweeps. One for each look at a ClientHello, for 10 seconds at most: 4,096. One for each connection to the task for a peer, for 10 seconds at most: 4,096 |
+| opener | 6,405, and one for each claimed socket | 5 that stay: one reads the gate's records and one the mover's, one sends what waits, one reads the resolver's answers, and one holds the flows. A claimed port has a socket for each family. A pool: one for each connection of the task while it starts, 4,096, and one for each question, 256. One for each connection of a peer while it starts: 2,048 |
+| mover | 12,321 | 1 that stays. A pool with two for each connection: 8,192. One for each flow: 4,096, and 32 more for flows that end while others take their places |
+| resolver | 1,025 | 1 that stays, and one for each question, for 2 seconds at most: 1,024 |
+| `rasta up` | 14 | 1 that starts the processes and ends them, and 1 that takes the signals. For each of the four processes, one that waits for its end, one that copies its last words, and one that waits for its report, which ends with the start. One more says `ready` after the start, and ends when the caller has the line |
+
+- A thread of a pool stays 2 seconds for the next job, and then ends. So the mover holds the threads of 4,096 connections that ended beside those of as many flows that begin: 4,096 openings that last need 8,193 threads of the mover at most. The opener's pool stays in the same way.
+- A thread that has done its work counts until the kernel has ended it, which is a moment more.
+- A bound of openings that is lower, by the limit of descriptors, lowers each number that comes from 4,096 or 2,048.
+- The five numbers add up to 27,966, beside the claimed sockets. The limits of the host's user hold for the sum of all islands: `ulimit -u`, and `TasksMax` of the slice. Without a thread for it, a connection is reset, a flow ends, and a question fails. The island lives on.
+- The stack of a thread of the mover has 64 KiB, that of a look, of a connection to the task and of a question of the resolver 128 KiB, and that of a start in the opener 256 KiB.
 
 ## The seccomp profile of a container
 
