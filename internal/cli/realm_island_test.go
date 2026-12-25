@@ -9,8 +9,8 @@ import (
 
 const anthropicOut = "out tls to api.anthropic.com:443"
 
-// islandHost gives the root two allowances and makes the realm team with them.
-func islandHost(t *testing.T) *testHost {
+// tetherHost gives the root two allowances and makes the realm team with them.
+func tetherHost(t *testing.T) *testHost {
 	t.Helper()
 	h := newTestHost(t)
 	h.must(t, "realm", "bind", "--island", "/providers/anthropic="+anthropicOut, "--island", "/providers/eq=out a=b")
@@ -20,7 +20,7 @@ func islandHost(t *testing.T) *testHost {
 
 // A malformed --island is a wrong use and makes no realm.
 func TestAMalformedIslandIsAWrongUse(t *testing.T) {
-	h := islandHost(t)
+	h := tetherHost(t)
 	for _, args := range [][]string{
 		{"realm", "new", "x", "--island", "=/providers"},
 		{"realm", "bind", "team", "--island", "/c="},
@@ -42,7 +42,7 @@ func TestAMalformedIslandIsAWrongUse(t *testing.T) {
 // the caller's, and with no GIVEN for the caller's own realm and for the root.
 // A source is cut at the first "=" alone.
 func TestRealmShowPrintsTheIsland(t *testing.T) {
-	h := islandHost(t)
+	h := tetherHost(t)
 	wantLines(t, "the maker", h.must(t, "realm", "show", "team"), `ISLAND +ALLOWANCE +GIVEN`,
 		`/providers/anthropic +`+anthropicOut+` +/providers=/providers`, `/providers/eq +out a=b +/providers=/providers`)
 	wantLines(t, "the host", h.must(t, "realm", "show"), `ISLAND +ALLOWANCE`, `/providers/eq +out a=b`)
@@ -83,7 +83,7 @@ const printedIsland = `{
 // apply --print writes the prefix of an island, --check of that text finds no
 // difference, and apply of it writes nothing.
 func TestApplyWritesThePrefixOfAnIsland(t *testing.T) {
-	h := islandHost(t)
+	h := tetherHost(t)
 	id := h.task(t, "team")
 	if code, _, errb := h.in(id, "realm", "new", "low", "--image", "runs", "--island", "/p=/providers"); code != 0 {
 		t.Fatal(errb)
@@ -117,7 +117,7 @@ func TestApplyWritesThePrefixOfAnIsland(t *testing.T) {
 // before the first call that writes: a path that the caller holds, or that has a
 // path of the caller below it, is held, and a path below a held one is not.
 func TestApplyNamesAnAllowanceThatTheCallerLacksBeforeItWrites(t *testing.T) {
-	h := islandHost(t)
+	h := tetherHost(t)
 	w := front(t, h, h.task(t, "team"), "")
 	code, out, errb := w.apply(`{` + protocolOf + `,"volumes":["code"],"realms":{"low":{"island":{"/a":"/providers","/b":"/providers/eq","/c":"/providers/eq/x","/d":"/none"}}}}`)
 	if code != 1 || out != "" {
@@ -140,7 +140,7 @@ func TestApplyNamesAnAllowanceThatTheCallerLacksBeforeItWrites(t *testing.T) {
 
 // A text states no empty source of an island.
 func TestApplyRefusesAnEmptySourceOfAnIsland(t *testing.T) {
-	h := islandHost(t)
+	h := tetherHost(t)
 	w := front(t, h, h.task(t, "team"), "")
 	code, _, errb := w.apply(`{` + protocolOf + `,"realms":{"low":{"island":{"/a":""}}}}`)
 	if code != 1 || !strings.Contains(errb, `island["/a"]: the source is empty`) {
@@ -179,7 +179,7 @@ func TestTheHelpsSayWhatAnIslandIs(t *testing.T) {
 // task show prints the island that the task started with under ISLAND, as realm
 // show does, and nothing of an island for a task with none.
 func TestTaskShowPrintsTheIsland(t *testing.T) {
-	h := islandHost(t)
+	h := tetherHost(t)
 	id := h.task(t, "team")
 	wantLines(t, "task show", h.must(t, "task", "show", id), `ISLAND +ALLOWANCE`,
 		`/providers/anthropic +`+anthropicOut, `/providers/eq +out a=b`)
@@ -195,7 +195,7 @@ func TestTaskShowPrintsTheIsland(t *testing.T) {
 // --check judges no source of an island: a text of an allowance in place of a
 // path is a difference, and nothing more. An apply names it and writes nothing.
 func TestCheckTellsATextOfAnAllowanceAsADifference(t *testing.T) {
-	h := islandHost(t)
+	h := tetherHost(t)
 	w := front(t, h, h.task(t, "team"), "")
 	text := `{` + protocolOf + `,"realms":{"low":{"island":{"/a":"tls to x"}}}}`
 	w.writes()
@@ -242,7 +242,7 @@ func TestTheExampleOfAnIslandRuns(t *testing.T) {
 	}
 	wantLines(t, "task show", shown, `ISLAND +ALLOWANCE`, `/web +out tcp to example.com:80`)
 	want := []string{"out tcp to example.com:80"}
-	if got := h.runner.starts; len(got) != 1 || !slices.Equal(got[0].Island, want) || got[0].Network != "" {
+	if got := h.runner.starts; len(got) != 1 || !slices.Equal(got[0].Tethers, want) || got[0].Network != "" {
 		t.Errorf("the starts are %+v", got)
 	}
 }

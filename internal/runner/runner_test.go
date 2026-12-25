@@ -828,7 +828,7 @@ func TestBothServicesDescribeThemselvesCompletely(t *testing.T) {
 	h, _, _ := newRunner(t)
 	for name, endpoints := range map[string][]string{
 		ReadService:  {"List", "Get", "Wait", "Output", "Volumes"},
-		WriteService: {"Start", "StartForeground", "Make", "Limit", "Stop", "Remove", "MakeVolume", "RemoveVolume", "CheckAllowances"},
+		WriteService: {"Start", "StartForeground", "Make", "Limit", "Stop", "Remove", "MakeVolume", "RemoveVolume", "CheckTethers"},
 	} {
 		d := servicetest.Check(t, h, name)
 		var got []string

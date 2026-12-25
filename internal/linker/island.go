@@ -22,8 +22,8 @@ import (
 // maxIslandPaths bounds the paths of an island, and maxAllowance the bytes of
 // the text of one allowance.
 const (
-	maxIslandPaths = runner.MaxAllowances
-	maxAllowance   = runner.MaxAllowance
+	maxIslandPaths = runner.MaxTethers
+	maxAllowance   = runner.MaxTetherText
 )
 
 // islandEntry is an allowance in GET / and in Show.
@@ -55,8 +55,8 @@ func checkIslandPath(path string) error {
 	return service.Errorf(service.InvalidArgument, "%.256q is no path of an island: a \"/\", then parts joined by \"/\", each a letter, then letters, digits, \".\", \"_\" or \"-\"", path)
 }
 
-// checkAllowances checks the island of the root.
-func checkAllowances(in map[string]string) error {
+// checkTethers checks the island of the root.
+func checkTethers(in map[string]string) error {
 	if len(in) > maxIslandPaths {
 		return service.Errorf(service.InvalidArgument, "the root holds at most %d paths of an island", maxIslandPaths)
 	}
@@ -66,7 +66,7 @@ func checkAllowances(in map[string]string) error {
 			return err
 		}
 		text := in[path]
-		why := runner.AllowanceFault(text)
+		why := runner.TetherFault(text)
 		if strings.HasPrefix(text, "/") {
 			why = "is a path: the root takes the text of an allowance, such as `out tls to api.example.com:443`"
 		}
@@ -109,7 +109,7 @@ func newAllowances(old, island map[string]string) []string {
 func (l *Linker) checkNew(ctx context.Context, island map[string]string) ([]string, error) {
 	// The bounds of the Linker come first: they need no Runner, and they
 	// bound the calls.
-	if err := checkAllowances(island); err != nil {
+	if err := checkTethers(island); err != nil {
 		return nil, err
 	}
 	paths := newAllowances(l.root.held.load().island, island)
@@ -121,7 +121,7 @@ func (l *Linker) checkNew(ctx context.Context, island map[string]string) ([]stri
 		}
 		asked[text] = true
 		callCtx, cancel := context.WithTimeout(ctx, l.callTimeout)
-		err := l.runner.CheckAllowances(callCtx, []string{text})
+		err := l.runner.CheckTethers(callCtx, []string{text})
 		cancel()
 		var e *service.Error
 		if errors.As(err, &e) && e.Code == service.InvalidArgument {

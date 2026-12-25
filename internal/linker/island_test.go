@@ -175,7 +175,7 @@ func TestTheRootRefusesAMalformedIsland(t *testing.T) {
 		{`{"/a":"out"}`, `starts with "in " or "out "`},
 		{`{"/a":"out a\n"}`, "printable ASCII"},
 		{`{"/a":"out é"}`, "printable ASCII"},
-		{`{"/a":"out a, out b"}`, "one path holds one allowance"},
+		{`{"/a":"out a, out b"}`, "one path holds one tether"},
 		{`{"/a":"` + long + `a"}`, "at most 1024 bytes"},
 		{`{"/a":"out a","/a/b/c":"out c"}`, "the root holds /a and /a/b/c below it"},
 		{`{"/kept/b":"out b"}`, "the root holds /kept and /kept/b below it"},

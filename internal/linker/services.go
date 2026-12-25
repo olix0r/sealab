@@ -1518,7 +1518,7 @@ func (l *Linker) runIn(ctx context.Context, holder *child, in runInput, begin fu
 				return errNotRecorded
 			}
 		}
-		start := runner.StartInput{ID: id, Image: in.Image, Network: network, Island: island, Devices: devices, Args: in.Args, Env: in.Env, Workdir: in.Workdir, Label: label, CPUMax: cpuMax, Volumes: held.volumes}
+		start := runner.StartInput{ID: id, Image: in.Image, Network: network, Tethers: island, Devices: devices, Args: in.Args, Env: in.Env, Workdir: in.Workdir, Label: label, CPUMax: cpuMax, Volumes: held.volumes}
 		err := begin(ctx, holder.realmPath(), start)
 		if isNotFound(err) {
 			// The Linker holds each realm and task on the path live, as

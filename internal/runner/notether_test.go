@@ -22,11 +22,11 @@ func (a askedOf) Ask(_ context.Context, _ string, argv []string) ([]byte, error)
 	return a.answer(argv), nil
 }
 
-// The whole call to systemd of a start that names no island: each property of
+// The whole call to systemd of a start that names no tether: each property of
 // the task's unit, its logger and its slices, and no auxiliary unit. The
-// expected text in testdata is what a Start with no member island makes, so a
-// change to it is a change of every task that runs in no island.
-func TestAStartWithNoIslandMakesTheUnitsOfATaskWithNone(t *testing.T) {
+// expected text in testdata is what a Start with no member tethers makes, so a
+// change to it is a change of every task that has no tether.
+func TestAStartWithNoTetherMakesTheUnitsOfATaskWithNone(t *testing.T) {
 	answer := func(argv []string) []byte {
 		switch {
 		case slices.Contains(argv, "--filter=label="+VolumeLabel):
@@ -68,7 +68,7 @@ func TestAStartWithNoIslandMakesTheUnitsOfATaskWithNone(t *testing.T) {
 			}
 			call(t, service.Handler(r.Services()...), "/"+WriteService+"/Start", string(body), &startOutput{})
 			got := bus.render(t, realms, "$REALMS", output, "$OUTPUT")
-			want, err := os.ReadFile(filepath.Join("testdata", "noisland-"+c.name+".txt"))
+			want, err := os.ReadFile(filepath.Join("testdata", "notether-"+c.name+".txt"))
 			if err != nil {
 				t.Fatal(err)
 			}

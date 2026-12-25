@@ -36,8 +36,8 @@ func wantStart(t *testing.T, fr *fakeRunner, what, network string, island []stri
 	t.Helper()
 	starts := fr.started()
 	got := starts[len(starts)-1]
-	if got.Network != network || !slices.Equal(got.Island, island) {
-		t.Errorf("%s: the Runner got the network %q and the island %q, want %q and %q", what, got.Network, got.Island, network, island)
+	if got.Network != network || !slices.Equal(got.Tethers, island) {
+		t.Errorf("%s: the Runner got the network %q and the island %q, want %q and %q", what, got.Network, got.Tethers, network, island)
 	}
 }
 
@@ -143,7 +143,7 @@ func TestAnAddedAllowanceReachesTheNextTask(t *testing.T) {
 const noRasta = "this host has no rasta, so no task runs in an island"
 
 func refuseIslands(in runner.StartInput) error {
-	if len(in.Island) > 0 {
+	if len(in.Tethers) > 0 {
 		return service.Errorf(service.Unavailable, noRasta)
 	}
 	return nil

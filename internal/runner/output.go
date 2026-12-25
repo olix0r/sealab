@@ -35,7 +35,7 @@ import (
 // to the task's logger, a second unit that copies it to the journal of
 // systemd, and the Runner reads the end of the log from there with journalctl;
 // see Runner.outputLog. No order between the two streams is kept. The facts of
-// a task's island go the same way, through a logger of their own.
+// a task's tethers go the same way, through a logger of their own.
 //
 // The limit binds <id>, the result: it keeps its first limit bytes. The Runner
 // frees whole blocks from the limit on with FALLOC_FL_PUNCH_HOLE, and counts
@@ -124,7 +124,7 @@ const (
 	// The values of the member stream of Output.
 	StreamStdout = "stdout"
 	StreamStderr = "stderr"
-	StreamIsland = "island"
+	StreamTether = "tether"
 
 	// OutputDroppedHeader is the header of an answer of Output of stdout that
 	// gives the number of bytes that the task printed before the first byte of
@@ -148,9 +148,9 @@ const (
 type outputs struct {
 	dir   string
 	limit int64
-	// islands is the directory of the files of the tasks' islands, which go
+	// tethers is the directory of the files of the tasks' tethers, which go
 	// with their tasks' output.
-	islands string
+	tethers string
 
 	// mu guards pending and ends.
 	mu sync.Mutex
@@ -183,7 +183,7 @@ func (r *Runner) outputs() *outputs {
 		if limit <= 0 {
 			limit = DefaultOutputLimit
 		}
-		r.out = &outputs{dir: r.Output, islands: r.islandsDir(), limit: limit, pending: map[string]struct{}{}, ends: map[endKey]*ending{}}
+		r.out = &outputs{dir: r.Output, tethers: r.tethersDir(), limit: limit, pending: map[string]struct{}{}, ends: map[endKey]*ending{}}
 	})
 	return r.out
 }
@@ -219,13 +219,13 @@ func openFile(p string, flag int) (*os.File, error) {
 	return f, nil
 }
 
-// islandNames returns the paths of the files of the island of the task id.
-func (o *outputs) islandNames(id string) []string {
-	if o.islands == "" || !service.ValidID(id) {
+// tetherNames returns the paths of the files of the tethers of the task id.
+func (o *outputs) tetherNames(id string) []string {
+	if o.tethers == "" || !service.ValidID(id) {
 		return nil
 	}
-	p := filepath.Join(o.islands, id)
-	return []string{p, p + islandLock}
+	p := filepath.Join(o.tethers, id)
+	return []string{p, p + tetherLock}
 }
 
 // create makes the empty file of a new task, mode 0600, on a fresh inode. It
@@ -234,9 +234,9 @@ func (o *outputs) islandNames(id string) []string {
 // removal failed or has not yet happened, and the file must not be given to a
 // new task while an answer, a pass or a removal may still act on it.
 func (o *outputs) create(id string) (string, error) {
-	// A removal of the files of an island that failed is tried again, and
-	// must not reach the island of a later task.
-	for _, name := range o.islandNames(id) {
+	// A removal of the files of a task's tethers that failed is tried again,
+	// and must not reach those of a later task.
+	for _, name := range o.tetherNames(id) {
 		if _, err := os.Lstat(name); err == nil {
 			return "", errLeftOver
 		}
@@ -276,7 +276,7 @@ func (o *outputs) remove(id string) error {
 }
 
 func (o *outputs) removeNow(id string) error {
-	names := o.islandNames(id)
+	names := o.tetherNames(id)
 	if p, ok := o.path(id); ok {
 		names = append(names, p, p+stoppedSuffix)
 	}
@@ -660,7 +660,7 @@ func (o *outputs) watch(ctx context.Context, wrote chan<- struct{}) error {
 // Watch calls it once, with its first listing that no reload overlapped.
 //
 // It removes each file of the output directory whose task has no unit, with
-// its mark, and each file of an island whose task has no unit, and each mark of
+// its mark, and each file of tethers whose task has no unit, and each mark of
 // a task that is live with no stop pending: a task
 // that was removed while no Runner ran left its file, and a Runner that ended
 // between the mark of a stop and the stop left a mark on a task that goes on,
@@ -677,15 +677,15 @@ func (r *Runner) sweepOutputLocked(units []Unit) (int, error) {
 	// whose stop failed: its task may still write to it. No Start is in
 	// flight under mu, so no realm is starting.
 	byID := allRealmsIn(r.names, units, service.RootPath())
-	n, islandsErr := o.sweepIslands(byID)
+	n, tethersErr := o.sweepTethers(byID)
 	if o.dir == "" {
-		return n, islandsErr
+		return n, tethersErr
 	}
 	entries, err := os.ReadDir(o.dir)
 	if err != nil {
-		return n, errors.Join(islandsErr, err)
+		return n, errors.Join(tethersErr, err)
 	}
-	errs := []error{islandsErr}
+	errs := []error{tethersErr}
 	for _, e := range entries {
 		id, mark := strings.CutSuffix(e.Name(), stoppedSuffix)
 		if !service.ValidID(id) {
@@ -704,14 +704,14 @@ func (r *Runner) sweepOutputLocked(units []Unit) (int, error) {
 	return n, errors.Join(errs...)
 }
 
-// sweepIslands removes the files of the islands of no task of byID, and
-// returns the number of files that it removed. A host that never had an island
+// sweepTethers removes the files of the tethers of no task of byID, and
+// returns the number of files that it removed. A host that never had a tether
 // has no directory of them.
-func (o *outputs) sweepIslands(byID map[string]*realm) (int, error) {
-	if o.islands == "" {
+func (o *outputs) sweepTethers(byID map[string]*realm) (int, error) {
+	if o.tethers == "" {
 		return 0, nil
 	}
-	entries, err := os.ReadDir(o.islands)
+	entries, err := os.ReadDir(o.tethers)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
 	}
@@ -721,11 +721,11 @@ func (o *outputs) sweepIslands(byID map[string]*realm) (int, error) {
 	var errs []error
 	n := 0
 	for _, e := range entries {
-		id := strings.TrimSuffix(e.Name(), islandLock)
+		id := strings.TrimSuffix(e.Name(), tetherLock)
 		if !service.ValidID(id) || byID[id] != nil {
 			continue
 		}
-		if err := os.Remove(filepath.Join(o.islands, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.Remove(filepath.Join(o.tethers, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 			continue
 		}
@@ -750,7 +750,7 @@ type outputInput struct {
 }
 
 // ParseStream returns the stream that the member stream of Output names, from
-// its JSON text: stdout when the member is absent, and stdout, stderr or island
+// its JSON text: stdout when the member is absent, and stdout, stderr or tether
 // when it is present. A member that is present and holds any other value, an
 // empty string or null too, is invalid_argument.
 func ParseStream(raw json.RawMessage) (string, error) {
@@ -758,8 +758,8 @@ func ParseStream(raw json.RawMessage) (string, error) {
 		return StreamStdout, nil
 	}
 	var s string
-	if err := json.Unmarshal(raw, &s); err != nil || s != StreamStdout && s != StreamStderr && s != StreamIsland {
-		return "", service.Errorf(service.InvalidArgument, "stream is %s, and it is %q, %q or %q", raw, StreamStdout, StreamStderr, StreamIsland)
+	if err := json.Unmarshal(raw, &s); err != nil || s != StreamStdout && s != StreamStderr && s != StreamTether {
+		return "", service.Errorf(service.InvalidArgument, "stream is %s, and it is %q, %q or %q", raw, StreamStdout, StreamStderr, StreamTether)
 	}
 	return s, nil
 }
@@ -769,7 +769,7 @@ func ParseStream(raw json.RawMessage) (string, error) {
 // the answer starts at that byte of the stream. With follow, it sends the
 // bytes and then each byte that the task prints, with no length, and ends when
 // the task has ended and the follow has read the stream to its limit. For
-// stderr and for island, it serves the end of a log from the journal; see
+// stderr and for tether, it serves the end of a log from the journal; see
 // outputLog.
 func (r *Runner) output(w http.ResponseWriter, req *http.Request) {
 	scope, err := service.Scope(req.Context())
@@ -809,7 +809,7 @@ func (r *Runner) output(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if stream == StreamStdout && in.Lines > 0 {
-		service.WriteError(w, service.Errorf(service.InvalidArgument, "lines is %d, and it counts the lines of stderr and of island alone: a call for stdout takes no lines", in.Lines))
+		service.WriteError(w, service.Errorf(service.InvalidArgument, "lines is %d, and it counts the lines of stderr and of tether alone: a call for stdout takes no lines", in.Lines))
 		return
 	}
 	if stream != StreamStdout && in.From > 0 {
@@ -886,11 +886,11 @@ func (r *Runner) logUnit() string {
 type journalLog struct{ unit, drop string }
 
 // logOf returns the log of the task id that the stream names: the standard
-// error of its processes, or the facts of its island. rasta says the line
+// error of its processes, or the facts of its tethers. rasta says the line
 // "ready" first, which is no fact.
 func (r *Runner) logOf(id, stream string) journalLog {
-	if stream == StreamIsland {
-		return journalLog{r.names.islandLogger(id), "ready"}
+	if stream == StreamTether {
+		return journalLog{r.names.tetherLogger(id), "ready"}
 	}
 	return journalLog{unit: r.names.logger(id)}
 }
@@ -912,7 +912,7 @@ func (r *Runner) journalArgv(unit string, options ...string) []string {
 	return append(argv, "_SYSTEMD_USER_UNIT="+unit)
 }
 
-// outputLog serves Output of stderr and of island: the end of the log l, the last lines
+// outputLog serves Output of stderr and of tether: the end of the log l, the last lines
 // of the journal that fit in the limit, or the last lines of the count lines
 // when that is above 0, from the logger's entries. a is the
 // open file <id>, which checks the scope as for stdout and keys the check of

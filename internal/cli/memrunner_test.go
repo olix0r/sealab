@@ -179,7 +179,7 @@ type memTask struct {
 	dropped    int64
 	errOut     []byte
 	errDropped int64
-	// facts is what the task's island said, the island stream.
+	// facts is what rasta said of the task's tethers, the stream tether.
 	facts []byte
 }
 
@@ -194,7 +194,7 @@ func (t *memTask) stream(stream string) ([]byte, int64) {
 	if stream == runner.StreamStderr {
 		return t.errOut, t.errDropped
 	}
-	if stream == runner.StreamIsland {
+	if stream == runner.StreamTether {
 		return t.facts, 0
 	}
 	return t.out, 0
@@ -366,7 +366,7 @@ func (s *memRunner) end(id string, code int, out string) {
 	s.endLocked(t, code, "self")
 }
 
-func (s *memRunner) CheckAllowances(context.Context, []string) error { return nil }
+func (s *memRunner) CheckTethers(context.Context, []string) error { return nil }
 
 func (s *memRunner) Make(_ context.Context, scope service.RealmPath, in runner.MakeInput) error {
 	s.mu.Lock()
@@ -622,7 +622,7 @@ func (s *memRunner) truncate(id string, n int64) {
 	t.sync()
 }
 
-// say appends out to the facts of the island of the task id.
+// say appends out to the facts of the tethers of the task id.
 func (s *memRunner) say(id, out string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

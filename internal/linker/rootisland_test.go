@@ -9,7 +9,7 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// asked returns the texts of each call of CheckAllowances since the last asked.
+// asked returns the texts of each call of CheckTethers since the last asked.
 func (f *fakeRunner) asked() [][]string {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -22,7 +22,7 @@ import (
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
-// checkRasta stands in for rasta check: it takes one allowance, and refuses
+// checkRasta stands in for rasta check: it takes one tether, and refuses
 // every other text with status 2 and a reason on standard error.
 const checkRasta = `#!/bin/sh
 [ "$#" = 3 ] && [ "$1 $2" = "check --allow" ] || { echo "rasta: not a check: $*" >&2; exit 64; }
@@ -34,7 +34,7 @@ printf 'rasta: no such allowance: %s\n' "$3" >&2
 exit 2
 `
 
-const noRastaMessage = `this host has no rasta, so no task runs in an island: see "Islands" in docs/reference/install.md`
+const noRastaMessage = `this host has no rasta, so no task starts with tethers: see "Tethers" in docs/reference/install.md`
 
 // rastaRunner returns a Runner with the rasta at path, whose asks run here as
 // the unit would run them on the host.
@@ -57,13 +57,13 @@ func stubRasta(t *testing.T) string {
 	return path
 }
 
-func checkAllowancesCall(t *testing.T, h http.Handler, texts ...string) *httptest.ResponseRecorder {
+func checkTethersCall(t *testing.T, h http.Handler, texts ...string) *httptest.ResponseRecorder {
 	t.Helper()
-	body, err := json.Marshal(map[string]any{"allowances": texts})
+	body, err := json.Marshal(map[string]any{"tethers": texts})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return call(t, h, "/"+WriteService+"/CheckAllowances", string(body), nil)
+	return call(t, h, "/"+WriteService+"/CheckTethers", string(body), nil)
 }
 
 func wantError(t *testing.T, w *httptest.ResponseRecorder, code string, says ...string) {
@@ -78,10 +78,10 @@ func wantError(t *testing.T, w *httptest.ResponseRecorder, code string, says ...
 	}
 }
 
-func TestCheckAllowancesTakesWhatRastaTakes(t *testing.T) {
+func TestCheckTethersTakesWhatRastaTakes(t *testing.T) {
 	rasta := stubRasta(t)
 	h, f := rastaRunner(t, rasta)
-	w := checkAllowancesCall(t, h, "out tls to api.example.com:443", "out tls to api.example.com:443")
+	w := checkTethersCall(t, h, "out tls to api.example.com:443", "out tls to api.example.com:443")
 	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "{}" {
 		t.Fatalf("answer %d %s", w.Code, w.Body)
 	}
@@ -90,18 +90,18 @@ func TestCheckAllowancesTakesWhatRastaTakes(t *testing.T) {
 	}
 }
 
-func TestCheckAllowancesGivesTheReasonOfRasta(t *testing.T) {
+func TestCheckTethersGivesTheReasonOfRasta(t *testing.T) {
 	h, _ := rastaRunner(t, stubRasta(t))
-	w := checkAllowancesCall(t, h, "out tls to api.example.com:443", "out nothing")
-	wantError(t, w, service.InvalidArgument, `"out nothing"`, "rasta: no such allowance: out nothing")
+	w := checkTethersCall(t, h, "out tls to api.example.com:443", "out nothing")
+	wantError(t, w, service.InvalidArgument, `"out nothing" is no tether`, "rasta: no such allowance: out nothing")
 }
 
 // A text is an argument of rasta, and no part of the shell's program.
-func TestCheckAllowancesRunsNoWordOfAText(t *testing.T) {
+func TestCheckTethersRunsNoWordOfAText(t *testing.T) {
 	h, f := rastaRunner(t, stubRasta(t))
 	mark := filepath.Join(t.TempDir(), "ran")
 	text := `out $(touch ` + mark + `) "; touch ` + mark + `; "`
-	wantError(t, checkAllowancesCall(t, h, text), service.InvalidArgument, "no such allowance: "+text)
+	wantError(t, checkTethersCall(t, h, text), service.InvalidArgument, "no such allowance: "+text)
 	if _, err := os.Lstat(mark); err == nil {
 		t.Fatal("a word of the text ran")
 	}
@@ -111,11 +111,11 @@ func TestCheckAllowancesRunsNoWordOfAText(t *testing.T) {
 	}
 }
 
-func TestCheckAllowancesOfAHostWithNoRasta(t *testing.T) {
+func TestCheckTethersOfAHostWithNoRasta(t *testing.T) {
 	for name, rasta := range map[string]string{"no option": "", "no program": filepath.Join(t.TempDir(), "rasta")} {
 		t.Run(name, func(t *testing.T) {
 			h, f := rastaRunner(t, rasta)
-			wantError(t, checkAllowancesCall(t, h, "out tls to api.example.com:443"), service.Unavailable, noRastaMessage)
+			wantError(t, checkTethersCall(t, h, "out tls to api.example.com:443"), service.Unavailable, noRastaMessage)
 			if rasta == "" && len(f.asks) != 0 {
 				t.Errorf("a unit ran with no rasta: %q", f.asks)
 			}
@@ -123,10 +123,10 @@ func TestCheckAllowancesOfAHostWithNoRasta(t *testing.T) {
 	}
 }
 
-// An empty list asks only whether the host can check an allowance.
-func TestCheckAllowancesOfAnEmptyList(t *testing.T) {
+// An empty list asks only whether the host can check a tether.
+func TestCheckTethersOfAnEmptyList(t *testing.T) {
 	h, f := rastaRunner(t, stubRasta(t))
-	w := call(t, h, "/"+WriteService+"/CheckAllowances", `{"allowances":[]}`, nil)
+	w := call(t, h, "/"+WriteService+"/CheckTethers", `{"tethers":[]}`, nil)
 	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "{}" {
 		t.Errorf("with rasta: answer %d %s", w.Code, w.Body)
 	}
@@ -136,46 +136,46 @@ func TestCheckAllowancesOfAnEmptyList(t *testing.T) {
 	for name, rasta := range map[string]string{"no option": "", "no program": filepath.Join(t.TempDir(), "rasta")} {
 		t.Run(name, func(t *testing.T) {
 			h, _ := rastaRunner(t, rasta)
-			w := call(t, h, "/"+WriteService+"/CheckAllowances", `{"allowances":[]}`, nil)
+			w := call(t, h, "/"+WriteService+"/CheckTethers", `{"tethers":[]}`, nil)
 			wantError(t, w, service.Unavailable, noRastaMessage)
 		})
 	}
 }
 
 // A status that is neither of rasta check's two says nothing of the text.
-func TestCheckAllowancesThatRastaDoesNotAnswer(t *testing.T) {
+func TestCheckTethersThatRastaDoesNotAnswer(t *testing.T) {
 	h, f := rastaRunner(t, stubRasta(t))
-	wantError(t, checkAllowancesCall(t, h, "out crash"), service.Internal)
+	wantError(t, checkTethersCall(t, h, "out crash"), service.Internal)
 	f.answer = func([]string) ([]byte, error) { return nil, context.DeadlineExceeded }
-	wantError(t, checkAllowancesCall(t, h, "out crash"), service.Internal)
+	wantError(t, checkTethersCall(t, h, "out crash"), service.Internal)
 	f.answer = func([]string) ([]byte, error) { return nil, nil }
-	wantError(t, checkAllowancesCall(t, h, "out crash"), service.Internal)
+	wantError(t, checkTethersCall(t, h, "out crash"), service.Internal)
 }
 
-// The bounds of a text are those of the root's island, so that a text that
+// The bounds of a text are those of the root's tethers, so that a text that
 // passes here is one that a start takes.
-func TestCheckAllowancesBoundsItsTextsBeforeItAsks(t *testing.T) {
+func TestCheckTethersBoundsItsTextsBeforeItAsks(t *testing.T) {
 	h, f := rastaRunner(t, stubRasta(t))
 	for _, c := range []struct {
 		texts []string
 		says  string
 	}{
-		{make([]string, MaxAllowances+1), "at most 64"},
-		{[]string{"tls to a:443"}, `starts with "in " or "out "`},
-		{[]string{"out tls\nto a:443"}, "printable ASCII"},
-		{[]string{"out tls to a:443,b:443"}, "comma"},
-		{[]string{"out " + strings.Repeat("a", 1021)}, "at most 1024 bytes"},
+		{make([]string, MaxTethers+1), "a task has at most 64 tethers"},
+		{[]string{"tls to a:443"}, `is no tether: its text starts with "in " or "out "`},
+		{[]string{"out tls\nto a:443"}, "is no tether: its text holds printable ASCII alone"},
+		{[]string{"out tls to a:443,b:443"}, "one path holds one tether"},
+		{[]string{"out " + strings.Repeat("a", 1021)}, "is no tether: its text has at most 1024 bytes"},
 	} {
-		wantError(t, checkAllowancesCall(t, h, c.texts...), service.InvalidArgument, c.says)
+		wantError(t, checkTethersCall(t, h, c.texts...), service.InvalidArgument, c.says)
 	}
 	if len(f.asks) != 0 {
 		t.Errorf("a unit ran: %q", f.asks)
 	}
 }
 
-// islandStart is a Runner on the real Systemd and a stand-in bus, with a task
-// that asks for an island and has a part of a volume.
-func islandStart(t *testing.T) (bus *wireBus, r *Runner) {
+// tetherStart is a Runner on the real Systemd and a stand-in bus, with a task
+// that has tethers and has a part of a volume.
+func tetherStart(t *testing.T) (bus *wireBus, r *Runner) {
 	t.Helper()
 	bus, m := newWireBus(t)
 	answer := func(argv []string) []byte {
@@ -195,7 +195,7 @@ func islandStart(t *testing.T) (bus *wireBus, r *Runner) {
 	return bus, r
 }
 
-func startWithIsland(t *testing.T, r *Runner, in StartInput) *httptest.ResponseRecorder {
+func startWithTethers(t *testing.T, r *Runner, in StartInput) *httptest.ResponseRecorder {
 	t.Helper()
 	body, err := json.Marshal(in)
 	if err != nil {
@@ -243,22 +243,23 @@ func fileOf(t *testing.T, props [][]any, name string) string {
 	return to
 }
 
-var islandInput = StartInput{
+var tetherInput = StartInput{
 	ID: "ab12", Image: "localhost/client:dev",
-	Island:  []string{"out tls to api.example.com:443", "in tcp 8080 from host"},
+	Tethers: []string{"out tls to api.example.com:443", "in tcp 8080 from host"},
 	Volumes: []Volume{{Name: "team.src", Path: "/vol/src", Part: "d"}},
 }
 
-// One call makes the task's unit and the island's unit, and the two are tied
-// so that an island that does not start still gives a task that runs and fails.
-func TestAStartWithAnIslandMakesTheIslandsUnitInTheSameCall(t *testing.T) {
-	bus, r := islandStart(t)
-	if w := startWithIsland(t, r, islandInput); w.Code != http.StatusOK {
+// One call makes the task's unit and the unit that holds its network, and the
+// two are tied so that a network that does not start still gives a task that
+// runs and fails.
+func TestAStartWithTethersMakesTheTethersUnitInTheSameCall(t *testing.T) {
+	bus, r := tetherStart(t)
+	if w := startWithTethers(t, r, tetherInput); w.Code != http.StatusOK {
 		t.Fatalf("Start answered %d %s", w.Code, w.Body)
 	}
 	task := bus.callOf(t, "sealab-realm-ab12.service")
 	for _, name := range []string{"Wants", "After"} {
-		if got := prop(task.props, name); !reflect.DeepEqual(got, []string{"sealab-island-ab12.service"}) {
+		if got := prop(task.props, name); !reflect.DeepEqual(got, []string{"sealab-tether-ab12.service"}) {
 			t.Errorf("the task's %s is %v", name, got)
 		}
 	}
@@ -267,7 +268,7 @@ func TestAStartWithAnIslandMakesTheIslandsUnitInTheSameCall(t *testing.T) {
 			t.Errorf("the task has %s %v", name, got)
 		}
 	}
-	at := filepath.Join(r.Output, "islands.d", "ab12")
+	at := filepath.Join(r.Output, "tethers.d", "ab12")
 	if info, err := os.Stat(filepath.Dir(at)); err != nil || info.Mode().Perm() != 0o700 {
 		t.Errorf("the directory of %s: %v, %v", at, info, err)
 	}
@@ -292,78 +293,78 @@ func TestAStartWithAnIslandMakesTheIslandsUnitInTheSameCall(t *testing.T) {
 		t.Errorf("the task has no network: %q", argv)
 	}
 
-	if len(task.aux) != 1 || task.aux[0][0] != "sealab-island-ab12.service" {
+	if len(task.aux) != 1 || task.aux[0][0] != "sealab-tether-ab12.service" {
 		t.Fatalf("the auxiliary units are %v", task.aux)
 	}
-	island := task.aux[0][1].([][]any)
+	tether := task.aux[0][1].([][]any)
 	for name, want := range map[string]any{
 		"Slice": "sealab-realm-ab12.slice", "Type": "notify", "NotifyAccess": "all",
 		"StopWhenUnneeded": true, "CollectMode": "inactive-or-failed",
 		"LimitNOFILE": uint64(524288), "LimitNOFILESoft": uint64(524288),
-		"TimeoutStopUSec":   uint64(islandStepTimeout / time.Microsecond),
+		"TimeoutStopUSec":   uint64(tetherStepTimeout / time.Microsecond),
 		"SuccessExitStatus": []any{[]int32{1}, []int32{}},
 	} {
-		if got := prop(island, name); !reflect.DeepEqual(got, want) {
-			t.Errorf("the island's %s is %#v, want %#v", name, got, want)
+		if got := prop(tether, name); !reflect.DeepEqual(got, want) {
+			t.Errorf("the network unit's %s is %#v, want %#v", name, got, want)
 		}
 	}
 	for _, name := range []string{"Wants", "BindsTo", "Requires", "After"} {
-		if got := prop(island, name); got != nil {
-			t.Errorf("the island has %s %v", name, got)
+		if got := prop(tether, name); got != nil {
+			t.Errorf("the network unit has %s %v", name, got)
 		}
 	}
-	run, flags := execOf(t, island, "ExecStartEx")
+	run, flags := execOf(t, tether, "ExecStartEx")
 	if want := []string{"/usr/bin/podman", "unshare", "/opt/rasta", "up",
 		"--allow", "out tls to api.example.com:443", "--allow", "in tcp 8080 from host",
 		"--facts", "/dev/stdout", "--at", at}; !slices.Equal(run, want) {
-		t.Errorf("the island runs %q, want %q", run, want)
+		t.Errorf("the network unit runs %q, want %q", run, want)
 	}
 	if !slices.Equal(flags, []string{"no-env-expand"}) {
-		t.Errorf("the island's command has the flags %q", flags)
+		t.Errorf("the network unit's command has the flags %q", flags)
 	}
-	post, flags := execOf(t, island, "ExecStopPostEx")
-	want := []string{"/bin/sh", "-c", `"$1" kill --signal=KILL "$2" >/dev/null 2>&1 && echo "sealab: the island of this task ended ($SERVICE_RESULT), so the task ends" >&2`, "sh", "/usr/bin/podman", "sealab-task-ab12"}
+	post, flags := execOf(t, tether, "ExecStopPostEx")
+	want := []string{"/bin/sh", "-c", `"$1" kill --signal=KILL "$2" >/dev/null 2>&1 && echo "sealab: the network of this task ended ($SERVICE_RESULT), so the task ends" >&2`, "sh", "/usr/bin/podman", "sealab-task-ab12"}
 	if !slices.Equal(post, want) || !slices.Equal(flags, []string{"no-env-expand", "ignore-failure"}) {
-		t.Errorf("after the island %q runs with %q", post, flags)
+		t.Errorf("after the network unit %q runs with %q", post, flags)
 	}
 
-	// The island's reason goes where the task's log goes, and its facts to a
+	// The network unit's reason goes where the task's log goes, and its facts to a
 	// logger of their own.
 	logger := bus.callOf(t, "sealab-log-ab12.service")
-	facts := bus.callOf(t, "sealab-islandlog-ab12.service")
+	facts := bus.callOf(t, "sealab-tetherlog-ab12.service")
 	log := fileOf(t, logger.props, "StandardInputFileDescriptor")
 	if got := fileOf(t, task.props, "StandardErrorFileDescriptor"); got != log {
 		t.Errorf("the task's standard error is %s, and its logger reads %s", got, log)
 	}
-	if got := fileOf(t, island, "StandardErrorFileDescriptor"); got != log {
-		t.Errorf("the island's standard error is %s, and the task's logger reads %s", got, log)
+	if got := fileOf(t, tether, "StandardErrorFileDescriptor"); got != log {
+		t.Errorf("the network unit's standard error is %s, and the task's logger reads %s", got, log)
 	}
-	out := fileOf(t, island, "StandardOutputFileDescriptor")
+	out := fileOf(t, tether, "StandardOutputFileDescriptor")
 	if got := fileOf(t, facts.props, "StandardInputFileDescriptor"); got != out || out == log {
-		t.Errorf("the island's standard output is %s, its logger reads %s, and the task's %s", out, got, log)
+		t.Errorf("the network unit's standard output is %s, its logger reads %s, and the task's %s", out, got, log)
 	}
-	if got := prop(facts.props, "SyslogIdentifier"); got != "island-ab12" {
+	if got := prop(facts.props, "SyslogIdentifier"); got != "tether-ab12" {
 		t.Errorf("the logger of the facts has the identifier %v", got)
 	}
 }
 
-func TestAStartThatAsksForAnIslandWronglyMakesNothing(t *testing.T) {
+func TestAStartThatAsksForTethersWronglyMakesNothing(t *testing.T) {
 	for name, c := range map[string]struct {
 		change func(*Runner, *StartInput)
 		code   string
 		says   string
 	}{
-		"a network too": {func(_ *Runner, in *StartInput) { in.Network = "pasta" }, service.InvalidArgument, "island"},
-		"too many":      {func(_ *Runner, in *StartInput) { in.Island = make([]string, MaxAllowances+1) }, service.InvalidArgument, "at most 64"},
-		"no allowance":  {func(_ *Runner, in *StartInput) { in.Island = []string{"out x", "--facts"} }, service.InvalidArgument, `"--facts"`},
-		"a comma":       {func(_ *Runner, in *StartInput) { in.Island = []string{"out a,b"} }, service.InvalidArgument, "comma"},
+		"a network too": {func(_ *Runner, in *StartInput) { in.Network = "pasta" }, service.InvalidArgument, "tethers"},
+		"too many":      {func(_ *Runner, in *StartInput) { in.Tethers = make([]string, MaxTethers+1) }, service.InvalidArgument, "at most 64"},
+		"no tether":     {func(_ *Runner, in *StartInput) { in.Tethers = []string{"out x", "--facts"} }, service.InvalidArgument, `"--facts"`},
+		"a comma":       {func(_ *Runner, in *StartInput) { in.Tethers = []string{"out a,b"} }, service.InvalidArgument, "comma"},
 		"no rasta":      {func(r *Runner, _ *StartInput) { r.Rasta = "" }, service.Unavailable, noRastaMessage},
 	} {
 		t.Run(name, func(t *testing.T) {
-			bus, r := islandStart(t)
-			in := islandInput
+			bus, r := tetherStart(t)
+			in := tetherInput
 			c.change(r, &in)
-			wantError(t, startWithIsland(t, r, in), c.code, c.says)
+			wantError(t, startWithTethers(t, r, in), c.code, c.says)
 			if len(bus.calls) != 0 {
 				t.Errorf("a unit was made: %v", bus.calls)
 			}
@@ -374,21 +375,21 @@ func TestAStartThatAsksForAnIslandWronglyMakesNothing(t *testing.T) {
 	}
 }
 
-// An empty list is no island, also on a host with no rasta.
-func TestAStartWithAnEmptyIslandHasNone(t *testing.T) {
+// An empty list is no tether, also on a host with no rasta.
+func TestAStartWithNoTetherInTheListHasNone(t *testing.T) {
 	h, f, _ := newRunner(t, "ab12")
-	call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i","island":[]}`, &struct{}{})
+	call(t, h, "/"+WriteService+"/Start", `{"id":"ab12","image":"localhost/i","tethers":[]}`, &struct{}{})
 	cmd := f.started["sealab-realm-ab12.service"]
-	if cmd.Island != nil || !slices.Contains(cmd.Argv, "--network=none") {
+	if cmd.Tethers != nil || !slices.Contains(cmd.Argv, "--network=none") {
 		t.Fatalf("the command is %+v", cmd)
 	}
 }
 
-// Neither name of an island's units is a realm's, so no listing of tasks, no
+// Neither name of the units of a task's tethers is a realm's, so no listing of tasks, no
 // watch and no stop of a stem takes one for a task.
-func TestTheNamesOfAnIslandsUnitsAreNoRealmsUnits(t *testing.T) {
+func TestTheNamesOfATethersUnitsAreNoRealmsUnits(t *testing.T) {
 	for _, n := range []names{{}, {base: "sealabother"}} {
-		for name, want := range map[string]string{n.island("ab12"): "-island-ab12.service", n.islandLogger("ab12"): "-islandlog-ab12.service"} {
+		for name, want := range map[string]string{n.tether("ab12"): "-tether-ab12.service", n.tetherLogger("ab12"): "-tetherlog-ab12.service"} {
 			if name != n.baseName()+want {
 				t.Errorf("the name is %q, want %q", name, n.baseName()+want)
 			}
@@ -407,10 +408,10 @@ func TestTheNamesOfAnIslandsUnitsAreNoRealmsUnits(t *testing.T) {
 	}
 }
 
-// islandsLeft makes the files that rasta leaves of the island of id.
-func islandsLeft(t *testing.T, output, id string) []string {
+// tethersLeft makes the files that rasta leaves of the network of the task id.
+func tethersLeft(t *testing.T, output, id string) []string {
 	t.Helper()
-	dir := filepath.Join(output, "islands.d")
+	dir := filepath.Join(output, "tethers.d")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -432,11 +433,11 @@ func wantThere(t *testing.T, there bool, files []string) {
 	}
 }
 
-func TestARemoveRemovesTheFilesOfTheTasksIsland(t *testing.T) {
+func TestARemoveRemovesTheFilesOfTheTasksTethers(t *testing.T) {
 	f := newFake()
 	r := &Runner{Manager: f, Podman: "/usr/bin/podman", Realms: t.TempDir(), Output: t.TempDir()}
 	f.add("/a", "sealab task", "failed")
-	gone, kept := islandsLeft(t, r.Output, "a"), islandsLeft(t, r.Output, "b")
+	gone, kept := tethersLeft(t, r.Output, "a"), tethersLeft(t, r.Output, "b")
 	call(t, service.Handler(r.Services()...), "/"+WriteService+"/Remove", `{"id":"a"}`, &struct{}{})
 	wantThere(t, false, gone)
 	wantThere(t, true, kept)
@@ -444,9 +445,9 @@ func TestARemoveRemovesTheFilesOfTheTasksIsland(t *testing.T) {
 
 // A sweep removes the files of no task, and keeps those of each task that
 // systemd holds.
-func TestTheSweepRemovesTheIslandsOfNoTask(t *testing.T) {
+func TestTheSweepRemovesTheTethersOfNoTask(t *testing.T) {
 	r := &Runner{Manager: newFake(), Realms: t.TempDir(), Output: t.TempDir()}
-	gone, kept := islandsLeft(t, r.Output, "gone"), islandsLeft(t, r.Output, "a")
+	gone, kept := tethersLeft(t, r.Output, "gone"), tethersLeft(t, r.Output, "a")
 	n, err := r.sweepOutputLocked([]Unit{{Name: "sealab-realm-a.slice", Description: "sealab task", Active: "active"}})
 	if err != nil || n != 2 {
 		t.Fatalf("the sweep removed %d files, %v; want 2", n, err)
@@ -457,28 +458,28 @@ func TestTheSweepRemovesTheIslandsOfNoTask(t *testing.T) {
 
 // The files of an earlier task of an id are not given to a new one, whose
 // removal would be tried again against them.
-func TestAStartRefusesAnIDWhoseIslandIsNotYetRemoved(t *testing.T) {
-	bus, r := islandStart(t)
-	files := islandsLeft(t, r.Output, "ab12")
-	wantError(t, startWithIsland(t, r, islandInput), service.AlreadyExists, "not yet removed")
+func TestAStartRefusesAnIDWhoseTethersAreNotYetRemoved(t *testing.T) {
+	bus, r := tetherStart(t)
+	files := tethersLeft(t, r.Output, "ab12")
+	wantError(t, startWithTethers(t, r, tetherInput), service.AlreadyExists, "not yet removed")
 	wantThere(t, true, files)
 	if len(bus.calls) != 0 {
 		t.Errorf("a unit was made: %v", bus.calls)
 	}
 }
 
-// The facts of a task are the lines that the logger of its island holds, but
+// The facts of a task are the lines that the logger of its tethers holds, but
 // for the line that rasta says when it is ready. They are read as the log is.
-func TestOutputOfTheIslandGivesTheFactsAsTheLogIsRead(t *testing.T) {
+func TestOutputOfTheTetherStreamGivesTheFactsAsTheLogIsRead(t *testing.T) {
 	j := newFakeJournal()
 	for _, line := range []string{"ready", "open a", "refuse b"} {
 		j.say(line)
 	}
 	_, _, sock := logRunner(t, 100, j)
 	for _, c := range []struct{ body, want string }{
-		{`{"id":"a","stream":"island"}`, "open a\nrefuse b\n"},
-		{`{"id":"a","stream":"island","lines":1}`, "refuse b\n"},
-		{`{"id":"a","stream":"island","lines":3}`, "open a\nrefuse b\n"},
+		{`{"id":"a","stream":"tether"}`, "open a\nrefuse b\n"},
+		{`{"id":"a","stream":"tether","lines":1}`, "refuse b\n"},
+		{`{"id":"a","stream":"tether","lines":3}`, "open a\nrefuse b\n"},
 		// The log keeps such a line.
 		{`{"id":"a","stream":"stderr"}`, "ready\nopen a\nrefuse b\n"},
 	} {
@@ -492,10 +493,10 @@ func TestOutputOfTheIslandGivesTheFactsAsTheLogIsRead(t *testing.T) {
 			t.Errorf("%s: the answer has the header %s", c.body, OutputDroppedHeader)
 		}
 	}
-	if got := j.argvOf(0); got[len(got)-1] != "_SYSTEMD_USER_UNIT=sealab-islandlog-a.service" {
+	if got := j.argvOf(0); got[len(got)-1] != "_SYSTEMD_USER_UNIT=sealab-tetherlog-a.service" {
 		t.Errorf("the facts are read with %q", got)
 	}
-	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","stream":"island","from":1}`))
+	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","stream":"tether","from":1}`))
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("from of the facts answered %d", resp.StatusCode)
@@ -504,10 +505,10 @@ func TestOutputOfTheIslandGivesTheFactsAsTheLogIsRead(t *testing.T) {
 
 // A follow gives each fact as it comes, and the line of rasta's readiness also
 // when it comes after the call.
-func TestAFollowOfTheIslandGivesEachFactAndEndsWithTheTask(t *testing.T) {
+func TestAFollowOfTheTetherStreamGivesEachFactAndEndsWithTheTask(t *testing.T) {
 	j := newFakeJournal()
 	_, m, sock := logRunner(t, 0, j)
-	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","stream":"island","follow":true}`))
+	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","stream":"tether","follow":true}`))
 	defer resp.Body.Close()
 	j.say("ready")
 	j.say("open a")
@@ -535,13 +536,13 @@ func TestTheFactsHaveTheReadersOfTheLog(t *testing.T) {
 	m.add("/other", "sealab task", "active")
 	printed(t, r.Output, "a", nil)
 	h := service.Handler(r.Services()...)
-	outside := servicetest.Serve(h, "/other", "POST", outputPath, `{"id":"a","stream":"island"}`)
-	absent := servicetest.Serve(h, "/other", "POST", outputPath, `{"id":"nobody","stream":"island"}`)
+	outside := servicetest.Serve(h, "/other", "POST", outputPath, `{"id":"a","stream":"tether"}`)
+	absent := servicetest.Serve(h, "/other", "POST", outputPath, `{"id":"nobody","stream":"tether"}`)
 	wantCode(t, outside, service.NotFound)
 	if outside.Body.String() != absent.Body.String() || len(j.argvs) != 0 {
 		t.Fatalf("outside: %s, absent: %s, reads: %q", outside.Body, absent.Body, j.argvs)
 	}
-	for _, stream := range []string{"stderr", "island"} {
+	for _, stream := range []string{"stderr", "tether"} {
 		w := servicetest.Serve(h, "/maker", "POST", outputPath, `{"id":"a","stream":"`+stream+`"}`)
 		if w.Code != http.StatusOK || w.Body.String() != "open secret\n" {
 			t.Errorf("the maker reads %s as %d %q", stream, w.Code, w.Body)
@@ -549,10 +550,10 @@ func TestTheFactsHaveTheReadersOfTheLog(t *testing.T) {
 	}
 }
 
-// A task that ran in no island has no logger of facts, and so no facts.
-func TestOutputOfTheIslandOfATaskWithNoneIsEmpty(t *testing.T) {
+// A task that had no tether has no logger of facts, and so no facts.
+func TestOutputOfTheTetherStreamOfATaskWithNoneIsEmpty(t *testing.T) {
 	_, _, sock := logRunner(t, 0, newFakeJournal())
-	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","stream":"island"}`))
+	resp := servicetest.Post(t, sock, "/", outputPath, strings.NewReader(`{"id":"a","stream":"tether"}`))
 	defer resp.Body.Close()
 	got, err := io.ReadAll(resp.Body)
 	if err != nil || resp.StatusCode != http.StatusOK || len(got) != 0 {
@@ -560,19 +561,19 @@ func TestOutputOfTheIslandOfATaskWithNoneIsEmpty(t *testing.T) {
 	}
 }
 
-// StartForeground with an island ends with the task, while the island's unit
+// StartForeground with tethers ends with the task, while the unit of its network
 // still holds the pipe of the log.
-func TestStartForegroundWithAnIslandEndsWithTheTask(t *testing.T) {
+func TestStartForegroundWithTethersEndsWithTheTask(t *testing.T) {
 	r, m, sock := foregroundRunner(t)
 	r.Rasta = "/opt/rasta"
-	resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(`{"id":"a","image":"localhost/i","island":["out x"]}`))
+	resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(`{"id":"a","image":"localhost/i","tethers":["out x"]}`))
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("answer %d", resp.StatusCode)
 	}
 	cmd := m.started["sealab-realm-a.service"]
-	if cmd.Island == nil {
-		t.Fatal("the start has no island")
+	if cmd.Tethers == nil {
+		t.Fatal("the start has no tethers")
 	}
 	log := m.unitLog()
 	defer log.Close()

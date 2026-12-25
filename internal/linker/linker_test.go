@@ -242,9 +242,9 @@ func (f *fakeRunner) pipe(t *testing.T, id string) *io.PipeWriter {
 	return w
 }
 
-// CheckAllowances records the texts, and checkFault, when set, gives its
+// CheckTethers records the texts, and checkFault, when set, gives its
 // answer for each, with no lock held.
-func (f *fakeRunner) CheckAllowances(_ context.Context, texts []string) error {
+func (f *fakeRunner) CheckTethers(_ context.Context, texts []string) error {
 	f.mu.Lock()
 	f.checks = append(f.checks, slices.Clone(texts))
 	fault := f.checkFault

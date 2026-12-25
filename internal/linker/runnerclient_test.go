@@ -144,8 +144,8 @@ func newRunnerStandIn(t *testing.T) *runnerStandIn {
 		}},
 		service.Service{Name: runner.WriteService, Endpoints: []service.Endpoint{
 			{Name: "Start", Call: service.Typed(func(context.Context, runner.StartInput) (struct{}, error) { return start() })},
-			{Name: "CheckAllowances", Call: service.Typed(func(context.Context, checkBody) (struct{}, error) {
-				return none("/" + runner.WriteService + "/CheckAllowances")()
+			{Name: "CheckTethers", Call: service.Typed(func(context.Context, checkBody) (struct{}, error) {
+				return none("/" + runner.WriteService + "/CheckTethers")()
 			})},
 			{Name: "Stop", Call: service.Typed(func(context.Context, id) (stopOut, error) { return stop() })},
 			{Name: "Remove", Call: service.Typed(func(context.Context, id) (struct{}, error) { return remove() })},
@@ -229,26 +229,26 @@ func TestRunnerClientStartSendsTheInput(t *testing.T) {
 	}
 }
 
-// CheckAllowances sends the texts in the root's scope, and gives the Runner's
+// CheckTethers sends the texts in the root's scope, and gives the Runner's
 // refusal as it is.
-func TestRunnerClientChecksAllowancesInTheRootsScope(t *testing.T) {
+func TestRunnerClientChecksTethersInTheRootsScope(t *testing.T) {
 	s := newRunnerStandIn(t)
 	c := NewRunnerClient(s.socket, nil)
-	if err := c.CheckAllowances(context.Background(), []string{"out a"}); err != nil {
+	if err := c.CheckTethers(context.Background(), []string{"out a"}); err != nil {
 		t.Fatal(err)
 	}
-	path := "/" + runner.WriteService + "/CheckAllowances"
-	if got := s.received(path); len(got) != 1 || string(got[0]) != `{"allowances":["out a"]}` {
-		t.Fatalf("CheckAllowances received %q", got)
+	path := "/" + runner.WriteService + "/CheckTethers"
+	if got := s.received(path); len(got) != 1 || string(got[0]) != `{"tethers":["out a"]}` {
+		t.Fatalf("CheckTethers received %q", got)
 	}
 	s.mu.Lock()
 	scopes := s.scopes[path]
 	s.mu.Unlock()
 	if len(scopes) != 1 || !slices.Equal(scopes[0], []string{service.RootPath().String()}) {
-		t.Errorf("CheckAllowances came in the scope %q", scopes)
+		t.Errorf("CheckTethers came in the scope %q", scopes)
 	}
-	s.answer(path, func() (any, error) { return nil, service.Errorf(service.InvalidArgument, "no allowance") })
-	wantServiceError(t, c.CheckAllowances(context.Background(), []string{"out a"}), service.InvalidArgument, "no allowance")
+	s.answer(path, func() (any, error) { return nil, service.Errorf(service.InvalidArgument, "no tether") })
+	wantServiceError(t, c.CheckTethers(context.Background(), []string{"out a"}), service.InvalidArgument, "no tether")
 }
 
 // The client's Stop is the Runner's Stop of the id, and its Remove the

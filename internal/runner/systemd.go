@@ -33,15 +33,15 @@ const (
 	// command that waits stopGrace before it kills ends on its own.
 	stopStepTimeout = stopGrace + 5*time.Second
 
-	// islandStepTimeout bounds each step of the stop of an island's unit,
+	// tetherStepTimeout bounds each step of the stop of a network's unit,
 	// which begins when the task's unit has ended: SIGTERM, SIGKILL, the
 	// command after the end, and SIGTERM and SIGKILL to what remains. rasta
 	// ends within two seconds of SIGTERM.
-	islandStepTimeout = 5 * time.Second
+	tetherStepTimeout = 5 * time.Second
 
 	// stopTimeout bounds the wait for the units of a slice to leave their
 	// active states and to unload. It is longer than the six steps that
-	// stopStepTimeout bounds and the five of islandStepTimeout, so that a unit ends before the wait does, even
+	// stopStepTimeout bounds and the five of tetherStepTimeout, so that a unit ends before the wait does, even
 	// when every step times out. The units below a slice stop at once, so
 	// the bound does not grow with their number.
 	stopTimeout = 2 * time.Minute
@@ -293,8 +293,8 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 		)
 	}
 	aux := []auxUnit{}
-	if i := cmd.Island; i != nil {
-		// Wants and not BindsTo or Requires: with one of those, an island
+	if i := cmd.Tethers; i != nil {
+		// Wants and not BindsTo or Requires: with one of those, a network
 		// that does not start leaves a unit that never runs. systemd unloads
 		// that unit, and the Runner reads a slice with no unit as a task
 		// that exited with status 0.
@@ -302,7 +302,7 @@ func (s *Systemd) Start(ctx context.Context, unit, slice, description string, cm
 			property{"Wants", dbus.MakeVariant([]string{i.Name})},
 			property{"After", dbus.MakeVariant([]string{i.Name})},
 		)
-		aux = append(aux, auxUnit{i.Name, islandProperties(slice, i)})
+		aux = append(aux, auxUnit{i.Name, tetherProperties(slice, i)})
 	}
 	err := s.call(ctx, "StartTransientUnit", unit, "fail", props, aux).Err
 	if isDBusError(err, errUnitExists) {
@@ -317,15 +317,15 @@ type exitStatuses struct {
 	Statuses, Signals []int32
 }
 
-// islandProperties are the properties of the unit of the island i in slice.
-func islandProperties(slice string, i *IslandUnit) []property {
+// tetherProperties are the properties of the unit of the network i in slice.
+func tetherProperties(slice string, i *TetherUnit) []property {
 	return []property{
-		{"Description", dbus.MakeVariant("sealab holds the island of a task")},
+		{"Description", dbus.MakeVariant("sealab holds the network of a task")},
 		{"Slice", dbus.MakeVariant(slice)},
 		{"ExecStartEx", dbus.MakeVariant(newExecCommand(i.Argv, false))},
 		{"Type", dbus.MakeVariant("notify")},
 		{"NotifyAccess", dbus.MakeVariant("all")},
-		// The island ends with its task: no unit but the task's wants it.
+		// The network ends with its task: no unit but the task's wants it.
 		{"StopWhenUnneeded", dbus.MakeVariant(true)},
 		{"ExecStopPostEx", dbus.MakeVariant(newExecCommand(i.StopPost, true))},
 		// The unit unloads also when it fails: the task's unit holds how the
@@ -333,11 +333,11 @@ func islandProperties(slice string, i *IslandUnit) []property {
 		{"CollectMode", dbus.MakeVariant("inactive-or-failed")},
 		// "podman unshare" ends with status 1 at a stop.
 		{"SuccessExitStatus", dbus.MakeVariant(exitStatuses{[]int32{1}, []int32{}})},
-		{"LimitNOFILE", dbus.MakeVariant(uint64(islandFiles))},
-		{"LimitNOFILESoft", dbus.MakeVariant(uint64(islandFiles))},
-		// A stop of the slice ends the task and then the island, both within
+		{"LimitNOFILE", dbus.MakeVariant(uint64(tetherFiles))},
+		{"LimitNOFILESoft", dbus.MakeVariant(uint64(tetherFiles))},
+		// A stop of the slice ends the task and then its network, both within
 		// stopTimeout.
-		{"TimeoutStopUSec", dbus.MakeVariant(uint64(islandStepTimeout / time.Microsecond))},
+		{"TimeoutStopUSec", dbus.MakeVariant(uint64(tetherStepTimeout / time.Microsecond))},
 		{"StandardOutputFileDescriptor", dbus.MakeVariant(dbus.UnixFD(i.Stdout.Fd()))},
 		{"StandardErrorFileDescriptor", dbus.MakeVariant(dbus.UnixFD(i.Stderr.Fd()))},
 	}

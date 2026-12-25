@@ -20,20 +20,20 @@ import (
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
-// These tests start tasks in islands, with real units, podman and rasta. The
+// These tests start tasks that have tethers, with real units, podman and rasta. The
 // variable rastaProgram names rasta on the host, and without it each test
 // skips.
 const rastaProgram = "SEALAB_TEST_RASTA"
 
-// An allowance that reaches nothing that a test asks for, and the start of the
-// line that says that the island ended its task.
+// A tether that leads to nothing that a test asks for, and the start of the
+// line that says that the end of the task's network ended the task.
 const (
-	quietAllowance = "out tcp to example.com:80"
-	islandEnded    = "sealab: the island of this task ended ("
+	quietTether = "out tcp to example.com:80"
+	tetherEnded = "sealab: the network of this task ended ("
 )
 
-// testIsland is testPodman with a Runner that has rasta.
-func testIsland(t *testing.T) *podmanEnv {
+// testTether is testPodman with a Runner that has rasta.
+func testTether(t *testing.T) *podmanEnv {
 	t.Helper()
 	rasta := os.Getenv(rastaProgram)
 	if rasta == "" {
@@ -53,20 +53,20 @@ func (e *podmanEnv) takes(t *testing.T, texts ...string) {
 	t.Helper()
 	for _, text := range texts {
 		if out, err := exec.Command(e.podman, "unshare", e.r.Rasta, "check", "--allow", text).CombinedOutput(); err != nil {
-			t.Fatalf("rasta takes no allowance %q: %v: %s", text, err, out)
+			t.Fatalf("rasta refuses the text %q: %v: %s", text, err, out)
 		}
 	}
 }
 
-// assertIslandGone fails the test when anything of the task and of its island
-// remains: what assertNothingLeft looks for, the island's unit, the two
-// loggers, and the files of the island and of the output.
-func (e *podmanEnv) assertIslandGone(t *testing.T, id string, c container) {
+// assertTetherGone fails the test when anything of the task and of its tethers
+// remains: what assertNothingLeft looks for, the unit of its network, the two
+// loggers, and the files of its tethers and of the output.
+func (e *podmanEnv) assertTetherGone(t *testing.T, id string, c container) {
 	t.Helper()
 	e.assertNothingLeft(t, id, c)
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		listed, err := e.m.listed(testContext(t), e.names.island(id), e.names.logger(id), e.names.islandLogger(id))
+		listed, err := e.m.listed(testContext(t), e.names.tether(id), e.names.logger(id), e.names.tetherLogger(id))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -74,12 +74,12 @@ func (e *podmanEnv) assertIslandGone(t *testing.T, id string, c container) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Errorf("units of the island are still loaded: %+v", listed)
+			t.Errorf("units of the tethers are still loaded: %+v", listed)
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	for _, f := range []string{e.r.islandPath(id), e.r.islandPath(id) + islandLock, filepath.Join(e.output, id)} {
+	for _, f := range []string{e.r.tetherPath(id), e.r.tetherPath(id) + tetherLock, filepath.Join(e.output, id)} {
 		if _, err := os.Lstat(f); !os.IsNotExist(err) {
 			t.Errorf("the file %s of a removed task: %v", f, err)
 		}
@@ -118,10 +118,10 @@ func wantStatus(t *testing.T, task Task, state string, status int) {
 
 // The rows of rasta's RFC 0002, "What the container must be", as the container
 // reads them.
-func TestTheContainerInAnIslandIsWhatRastaNeeds(t *testing.T) {
+func TestTheContainerWithTethersIsWhatRastaNeeds(t *testing.T) {
 	t.Parallel()
-	e := testIsland(t)
-	e.takes(t, quietAllowance)
+	e := testTether(t)
+	e.takes(t, quietTether)
 	id := e.newRun(t)
 	script := `
 		echo "net $(stat -Lc %i /proc/self/ns/net)"
@@ -133,7 +133,7 @@ func TestTheContainerInAnIslandIsWhatRastaNeeds(t *testing.T) {
 		sed 's/^/resolv /' /etc/resolv.conf
 		sed 's/^/hosts /' /etc/hosts
 		sleep 300`
-	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", script}, Island: []string{quietAllowance}})
+	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", script}, Tethers: []string{quietTether}})
 	e.waitState(t, id, StateRunning, 30*time.Second)
 	c := e.inspect(t, id)
 	rows := map[string][]string{}
@@ -154,9 +154,9 @@ func TestTheContainerInAnIslandIsWhatRastaNeeds(t *testing.T) {
 		return rows[name][0]
 	}
 	// The namespace is mounted in podman's mount namespace alone.
-	t.Run("the network is the island's", func(t *testing.T) {
-		if got, want := one(t, "net"), e.podmanOut(t, "unshare", "stat", "-Lc", "%i", e.r.islandPath(id)); got != want {
-			t.Errorf("the task's network namespace is %s, and the island's %s", got, want)
+	t.Run("the network is that of the tethers", func(t *testing.T) {
+		if got, want := one(t, "net"), e.podmanOut(t, "unshare", "stat", "-Lc", "%i", e.r.tetherPath(id)); got != want {
+			t.Errorf("the task's network namespace is %s, and that of its tethers %s", got, want)
 		}
 	})
 	t.Run("the only resolver is rasta's, with no search", func(t *testing.T) {
@@ -170,7 +170,7 @@ func TestTheContainerInAnIslandIsWhatRastaNeeds(t *testing.T) {
 				t.Errorf("resolv.conf has %q", line)
 			}
 		}
-		if !slices.Equal(servers, []string{islandHost}) {
+		if !slices.Equal(servers, []string{tetherHost}) {
 			t.Errorf("the task's resolvers are %q", servers)
 		}
 	})
@@ -185,8 +185,8 @@ func TestTheContainerInAnIslandIsWhatRastaNeeds(t *testing.T) {
 			if len(f) < 2 {
 				continue
 			}
-			named = named || f[0] == islandHost && slices.Contains(f[1:], "host.rasta.internal")
-			if ip := net.ParseIP(f[0]); ip != nil && !ip.IsLoopback() && f[0] != islandHost && strings.Contains(string(host), f[0]) {
+			named = named || f[0] == tetherHost && slices.Contains(f[1:], "host.rasta.internal")
+			if ip := net.ParseIP(f[0]); ip != nil && !ip.IsLoopback() && f[0] != tetherHost && strings.Contains(string(host), f[0]) {
 				t.Errorf("the task's hosts has the host's line %q", line)
 			}
 		}
@@ -230,34 +230,34 @@ func TestTheContainerInAnIslandIsWhatRastaNeeds(t *testing.T) {
 		}
 	})
 	e.stop(t, id)
-	e.assertIslandGone(t, id, c)
+	e.assertTetherGone(t, id, c)
 }
 
-// An end of the task itself ends the island, and no line says that the island
+// An end of the task itself ends the unit of its network, and no line says that the network
 // ended the task.
-func TestATaskInAnIslandThatExitsLeavesNothing(t *testing.T) {
+func TestATaskWithTethersThatExitsLeavesNothing(t *testing.T) {
 	t.Parallel()
-	e := testIsland(t)
-	e.takes(t, quietAllowance)
+	e := testTether(t)
+	e.takes(t, quietTether)
 	for status, state := range map[int]string{0: StateExited, 7: StateFailed} {
 		id := e.newRun(t)
-		e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", fmt.Sprintf("echo said >&2; exit %d", status)}, Island: []string{quietAllowance}})
+		e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", fmt.Sprintf("echo said >&2; exit %d", status)}, Tethers: []string{quietTether}})
 		wantStatus(t, e.waitState(t, id, state, 30*time.Second), state, status)
 		e.logWith(t, id, "said\n")
-		if log := e.logAfterAWhile(t, id); strings.Contains(log, islandEnded) {
+		if log := e.logAfterAWhile(t, id); strings.Contains(log, tetherEnded) {
 			t.Errorf("status %d: the log is %q", status, log)
 		}
 		e.stop(t, id)
-		e.assertIslandGone(t, id, container{})
+		e.assertTetherGone(t, id, container{})
 	}
 }
 
 // A Stop of the task, and a Stop of the realm above it, end the task as they
-// end one with no island.
-func TestAStopOfATaskInAnIslandLeavesNothing(t *testing.T) {
+// end one with no tether.
+func TestAStopOfATaskWithTethersLeavesNothing(t *testing.T) {
 	t.Parallel()
-	e := testIsland(t)
-	e.takes(t, quietAllowance)
+	e := testTether(t)
+	e.takes(t, quietTether)
 	for _, ofRealm := range []bool{false, true} {
 		id, scope, stopped := e.newRun(t), "/", ""
 		stopped = id
@@ -266,47 +266,47 @@ func TestAStopOfATaskInAnIslandLeavesNothing(t *testing.T) {
 			call(t, e.h, "/"+WriteService+"/Make", `{"id":"`+stopped+`"}`, &struct{}{})
 			scope = "/" + stopped
 		}
-		e.startIn(t, scope, StartInput{ID: id, Image: testImage, Args: []string{"sleep", "300"}, Island: []string{quietAllowance}})
+		e.startIn(t, scope, StartInput{ID: id, Image: testImage, Args: []string{"sleep", "300"}, Tethers: []string{quietTether}})
 		e.waitState(t, id, StateRunning, 30*time.Second)
 		c := e.inspect(t, id)
 		if !stopTask(t, e.h, "/", stopped) {
 			t.Fatalf("the stop of %s is not done", stopped)
 		}
 		wantStatus(t, e.waitState(t, id, StateStopped, 30*time.Second), StateStopped, 137)
-		if log := e.logAfterAWhile(t, id); strings.Contains(log, islandEnded) {
+		if log := e.logAfterAWhile(t, id); strings.Contains(log, tetherEnded) {
 			t.Errorf("of the realm %v: the log is %q", ofRealm, log)
 		}
 		e.remove(t, stopped)
-		e.assertIslandGone(t, id, c)
+		e.assertTetherGone(t, id, c)
 		if ofRealm {
 			e.assertNothingLeft(t, stopped, container{})
 		}
 	}
 }
 
-// A Remove of the realm above ends a task that runs in an island, and removes
-// its island.
-func TestARemoveOfARealmWithATaskInAnIslandLeavesNothing(t *testing.T) {
+// A Remove of the realm above ends a task that has tethers, and removes
+// the files of its tethers.
+func TestARemoveOfARealmWithATaskWithTethersLeavesNothing(t *testing.T) {
 	t.Parallel()
-	e := testIsland(t)
-	e.takes(t, quietAllowance)
+	e := testTether(t)
+	e.takes(t, quietTether)
 	h, id := e.newRun(t), e.newRun(t)
 	call(t, e.h, "/"+WriteService+"/Make", `{"id":"`+h+`"}`, &struct{}{})
-	e.startIn(t, "/"+h, StartInput{ID: id, Image: testImage, Args: []string{"sleep", "300"}, Island: []string{quietAllowance}})
+	e.startIn(t, "/"+h, StartInput{ID: id, Image: testImage, Args: []string{"sleep", "300"}, Tethers: []string{quietTether}})
 	e.waitState(t, id, StateRunning, 30*time.Second)
 	c := e.inspect(t, id)
 	e.remove(t, h)
-	e.assertIslandGone(t, id, c)
+	e.assertTetherGone(t, id, c)
 	e.assertNothingLeft(t, h, container{})
 }
 
 // rasta killed while the task runs ends the task, and the log says so.
-func TestAKilledIslandEndsItsTaskAndTheLogSaysSo(t *testing.T) {
+func TestAKilledTethersUnitEndsItsTaskAndTheLogSaysSo(t *testing.T) {
 	t.Parallel()
-	e := testIsland(t)
-	e.takes(t, quietAllowance)
+	e := testTether(t)
+	e.takes(t, quietTether)
 	id := e.newRun(t)
-	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sleep", "300"}, Island: []string{quietAllowance}})
+	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sleep", "300"}, Tethers: []string{quietTether}})
 	e.waitState(t, id, StateRunning, 30*time.Second)
 	c := e.inspect(t, id)
 	killed := 0
@@ -318,7 +318,7 @@ func TestAKilledIslandEndsItsTaskAndTheLogSaysSo(t *testing.T) {
 		comm, _ := os.ReadFile(p + "/comm")
 		cgroup, _ := os.ReadFile(p + "/cgroup")
 		// A wrapper of a package may give the program a longer name.
-		if !strings.Contains(string(comm), "rasta") || !strings.Contains(string(cgroup), "/"+e.names.island(id)) {
+		if !strings.Contains(string(comm), "rasta") || !strings.Contains(string(cgroup), "/"+e.names.tether(id)) {
 			continue
 		}
 		pid, err := strconv.Atoi(filepath.Base(p))
@@ -331,17 +331,17 @@ func TestAKilledIslandEndsItsTaskAndTheLogSaysSo(t *testing.T) {
 		killed++
 	}
 	if killed == 0 {
-		t.Fatalf("no process rasta is in %s", e.names.island(id))
+		t.Fatalf("no process rasta is in %s", e.names.tether(id))
 	}
 	wantStatus(t, e.waitState(t, id, StateFailed, 30*time.Second), StateFailed, 137)
-	e.logWith(t, id, islandEnded)
+	e.logWith(t, id, tetherEnded)
 	e.stop(t, id)
-	e.assertIslandGone(t, id, c)
+	e.assertTetherGone(t, id, c)
 }
 
-// portInUse holds a TCP port of the host, and returns the allowance that claims
+// portInUse holds a TCP port of the host, and returns the tether that claims
 // it for a task and the line that says that it is in use.
-func portInUse(t *testing.T) (allowance, says string) {
+func portInUse(t *testing.T) (tether, says string) {
 	t.Helper()
 	l, err := net.Listen("tcp", ":0")
 	if err != nil {
@@ -352,59 +352,59 @@ func portInUse(t *testing.T) (allowance, says string) {
 	return fmt.Sprintf("in tcp %d from host", port), fmt.Sprintf("rasta: port %d of the host (tcp) is in use", port)
 }
 
-// An island that does not start gives a task that runs and fails, with the
+// A network that does not start gives a task that runs and fails, with the
 // reason of rasta in its log.
-func TestAnIslandThatDoesNotStartFailsItsTaskWithTheReason(t *testing.T) {
+func TestATethersUnitThatDoesNotStartFailsItsTaskWithTheReason(t *testing.T) {
 	t.Parallel()
-	e := testIsland(t)
+	e := testTether(t)
 	port, inUse := portInUse(t)
 	e.takes(t, port)
 	for name, c := range map[string]struct {
 		text, says string
-		// break, when set, makes the directory of the islands one in
+		// break, when set, makes the directory of the tethers one in
 		// which rasta can make no file.
 		breaks bool
 	}{
-		"a port in use":          {text: port, says: inUse},
-		"a text of no allowance": {text: "out nonsense", says: "rasta"},
-		"a path that cannot be":  {text: quietAllowance, says: "rasta", breaks: true},
+		"a port in use":         {text: port, says: inUse},
+		"a text of no tether":   {text: "out nonsense", says: "rasta"},
+		"a path that cannot be": {text: quietTether, says: "rasta", breaks: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := testIsland(t)
+			e := testTether(t)
 			if c.breaks {
-				if err := os.Symlink("/proc/sys/kernel", e.r.islandsDir()); err != nil {
+				if err := os.Symlink("/proc/sys/kernel", e.r.tethersDir()); err != nil {
 					t.Fatal(err)
 				}
 			}
 			id := e.newRun(t)
-			e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"echo", "ran"}, Island: []string{c.text}})
+			e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"echo", "ran"}, Tethers: []string{c.text}})
 			task := e.waitState(t, id, StateFailed, 30*time.Second)
 			if task.ExitCode == nil || *task.ExitCode == 0 {
 				t.Errorf("the task is %s", show(task))
 			}
 			e.logWith(t, id, c.says)
-			if log := e.logAfterAWhile(t, id); strings.Contains(log, islandEnded) {
+			if log := e.logAfterAWhile(t, id); strings.Contains(log, tetherEnded) {
 				t.Errorf("the log is %q", log)
 			}
 			if out := e.outputOf(t, id); len(out) != 0 {
 				t.Errorf("the task ran: %q", out)
 			}
 			e.stop(t, id)
-			e.assertIslandGone(t, id, container{})
+			e.assertTetherGone(t, id, container{})
 		})
 	}
 }
 
-// StartForeground of a task whose island does not start gives the reason and
+// StartForeground of a task whose network does not start gives the reason and
 // ends.
-func TestStartForegroundOfAnIslandThatDoesNotStartEnds(t *testing.T) {
+func TestStartForegroundOfATethersUnitThatDoesNotStartEnds(t *testing.T) {
 	t.Parallel()
-	e := testIsland(t)
+	e := testTether(t)
 	port, inUse := portInUse(t)
 	e.takes(t, port)
 	id := e.newRun(t)
 	sock := servicetest.Listen(t, e.h)
-	resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(`{"id":"`+id+`","image":"`+testImage+`","island":["`+port+`"]}`))
+	resp := servicetest.Post(t, sock, "/", startForegroundPath, strings.NewReader(`{"id":"`+id+`","image":"`+testImage+`","tethers":["`+port+`"]}`))
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
@@ -427,7 +427,7 @@ func TestStartForegroundOfAnIslandThatDoesNotStartEnds(t *testing.T) {
 		t.Errorf("the log lacks %q: %q", inUse, log.String())
 	}
 	e.stop(t, id)
-	e.assertIslandGone(t, id, container{})
+	e.assertTetherGone(t, id, container{})
 }
 
 // needName skips a test on a host that cannot reach name.
@@ -452,11 +452,11 @@ const reach = `for name in "$0" "$1"; do
 done
 sleep 5`
 
-// Two tasks in two islands run at once, and each reaches the name that its
-// allowance gives and not the other's. Each has its own facts.
-func TestTwoTasksInTwoIslandsEachReachTheirOwnName(t *testing.T) {
+// Two tasks with tethers run at once, and each reaches the name that its
+// tether leads to and not the other's. Each has its own facts.
+func TestTwoTasksWithTethersEachReachTheirOwnName(t *testing.T) {
 	t.Parallel()
-	e := testIsland(t)
+	e := testTether(t)
 	names := []string{"example.com", "example.org"}
 	ids := []string{e.newRun(t), e.newRun(t)}
 	for _, name := range names {
@@ -464,7 +464,7 @@ func TestTwoTasksInTwoIslandsEachReachTheirOwnName(t *testing.T) {
 		e.takes(t, "out tcp to "+name+":80")
 	}
 	for i, id := range ids {
-		e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", reach, names[i], names[1-i]}, Island: []string{"out tcp to " + names[i] + ":80"}})
+		e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", reach, names[i], names[1-i]}, Tethers: []string{"out tcp to " + names[i] + ":80"}})
 	}
 	for i, id := range ids {
 		wantStatus(t, e.waitState(t, id, StateExited, time.Minute), StateExited, 0)
@@ -472,23 +472,23 @@ func TestTwoTasksInTwoIslandsEachReachTheirOwnName(t *testing.T) {
 			t.Errorf("the task of %s said %q, want %q", names[i], got, want)
 		}
 		time.Sleep(time.Second)
-		facts := string(e.streamOf(t, id, StreamIsland))
+		facts := string(e.streamOf(t, id, StreamTether))
 		if facts == "" || strings.HasPrefix(facts, "ready\n") {
 			t.Errorf("the facts of the task of %s are %q", names[i], facts)
 		}
 		e.stop(t, id)
-		e.assertIslandGone(t, id, container{})
+		e.assertTetherGone(t, id, container{})
 	}
 }
 
-// A Runner that starts while a task runs in an island leaves the task and its
-// island as they are, and sees the task's end.
-func TestARunnerThatStartsLeavesATaskInItsIslandAndSeesItsEnd(t *testing.T) {
+// A Runner that starts while a task with tethers runs leaves the task and the
+// unit of its network as they are, and sees the task's end.
+func TestARunnerThatStartsLeavesATaskWithTethersAndSeesItsEnd(t *testing.T) {
 	t.Parallel()
-	e := testIsland(t)
-	e.takes(t, quietAllowance)
+	e := testTether(t)
+	e.takes(t, quietTether)
 	id := e.newRun(t)
-	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", "sleep 8; exit 7"}, Island: []string{quietAllowance}})
+	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", "sleep 8; exit 7"}, Tethers: []string{quietTether}})
 	e.waitState(t, id, StateRunning, 30*time.Second)
 	c := e.inspect(t, id)
 	e.stopWatch()
@@ -508,15 +508,15 @@ func TestARunnerThatStartsLeavesATaskInItsIslandAndSeesItsEnd(t *testing.T) {
 	})
 	e.h, e.r = service.Handler(r.Services()...), r
 	from := e.cursor(t)
-	if _, err := e.podmanOutput("unshare", "stat", e.r.islandPath(id)); err != nil {
-		t.Errorf("the file of the island is gone: %v", err)
+	if _, err := e.podmanOutput("unshare", "stat", e.r.tetherPath(id)); err != nil {
+		t.Errorf("the file of the tethers is gone: %v", err)
 	}
 	ev, _ := e.waitEnd(t, from, id)
 	if ev.State != StateFailed || ev.ExitCode == nil || *ev.ExitCode != 7 {
 		t.Errorf("the end is %s, want failed with status 7", showEvents([]Event{ev}))
 	}
 	e.stop(t, id)
-	e.assertIslandGone(t, id, c)
+	e.assertTetherGone(t, id, c)
 }
 
 func (e *podmanEnv) podmanOutput(args ...string) ([]byte, error) {
@@ -524,13 +524,13 @@ func (e *podmanEnv) podmanOutput(args ...string) ([]byte, error) {
 }
 
 // A task with a part of a volume runs podman run inside podman unshare, and
-// finds its island there.
-func TestATaskWithAPartOfAVolumeRunsInAnIsland(t *testing.T) {
+// finds its network there.
+func TestATaskWithAPartOfAVolumeHasTethers(t *testing.T) {
 	if !unshared(t) {
 		return
 	}
-	e := testIsland(t)
-	e.takes(t, quietAllowance)
+	e := testTether(t)
+	e.takes(t, quietTether)
 	label, dir := partVolume(t, e)
 	if err := os.MkdirAll(filepath.Join(dir, "d"), 0o755); err != nil {
 		t.Fatal(err)
@@ -540,11 +540,11 @@ func TestATaskWithAPartOfAVolumeRunsInAnIsland(t *testing.T) {
 	}
 	id := e.newRun(t)
 	e.start(t, StartInput{ID: id, Image: testImage, Args: []string{"sh", "-c", "cat /vol/p/f; ls /sys/class/net | wc -l"},
-		Volumes: []Volume{{Name: label, Path: "/vol/p", Part: "d"}}, Island: []string{quietAllowance}})
+		Volumes: []Volume{{Name: label, Path: "/vol/p", Part: "d"}}, Tethers: []string{quietTether}})
 	wantStatus(t, e.waitState(t, id, StateExited, 30*time.Second), StateExited, 0)
 	if out := string(e.outputOf(t, id)); !strings.HasPrefix(out, "here\n") || out == "here\n1\n" {
 		t.Errorf("the task said %q, want the file and more than the loopback", out)
 	}
 	e.stop(t, id)
-	e.assertIslandGone(t, id, container{})
+	e.assertTetherGone(t, id, container{})
 }

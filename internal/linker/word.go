@@ -68,7 +68,7 @@ func (w heldWords) checkOffer() error {
 		err = deviceKind.checkOffer(w.devices)
 	}
 	if err == nil {
-		err = checkAllowances(w.island)
+		err = checkTethers(w.island)
 	}
 	return err
 }

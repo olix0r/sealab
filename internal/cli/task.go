@@ -675,7 +675,7 @@ func say(w io.Writer, format string, args ...any) {
 // The log has no position: a follow of standard error that is cut is asked
 // again with no from, the new answer holds the end of the log again, and the
 // command says so before its first byte. So it is with the facts of the island,
-// the stream island.
+// the stream tether.
 func (c *client) outputOf(ref string, body map[string]string, note, follow bool, stream string, dst io.Writer) error {
 	// again is what a follow that was cut gets once more, of a stream with no
 	// position.
@@ -683,7 +683,7 @@ func (c *client) outputOf(ref string, body map[string]string, note, follow bool,
 	switch stream {
 	case "stderr":
 		what, again = "standard error", "the log"
-	case "island":
+	case "tether":
 		what, again = "the island's facts", "the facts"
 	}
 	sock, err := c.socket()
@@ -1285,7 +1285,7 @@ func taskOutput(c *client, a *args) error {
 	// The facts of the island are no output of the task, so they come alone,
 	// and no count of standard output goes with them.
 	if a.bools["island"] {
-		return c.outputOf(ref, body, false, a.bools["follow"], "island", c.stdout)
+		return c.outputOf(ref, body, false, a.bools["follow"], "tether", c.stdout)
 	}
 	if err := c.outputsOf(ref, body, !c.json, a.bools["follow"]); err != nil {
 		return err

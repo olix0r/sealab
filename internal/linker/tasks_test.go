@@ -357,7 +357,7 @@ func TestOutputPassesTheStreamOfTheIslandByTheRuleOfTheOthers(t *testing.T) {
 	newWordsBelow(t, inside, `{"name":"mine"}`, "img", "img2")
 	id := spawnIn(t, inside, `{"realm":"mine","image":"img","label":"o"}`)
 	sent := map[string]string{}
-	for _, stream := range []string{"stderr", "island"} {
+	for _, stream := range []string{"stderr", "tether"} {
 		a := mustCall(t, inside, "POST", taskSvc+"/Output", `{"realm":"mine","task":"o","stream":"`+stream+`","lines":2,"follow":true}`)
 		if want := ` {"id":"` + id + `","lines":2,"follow":true,"stream":"` + stream + `"}`; a.status != http.StatusOK || !strings.HasSuffix(string(a.body), want) {
 			t.Fatalf("Output answered %d %s, want the Runner to get %s", a.status, a.body, want)
@@ -366,8 +366,8 @@ func TestOutputPassesTheStreamOfTheIslandByTheRuleOfTheOthers(t *testing.T) {
 		sent[stream], _, _ = strings.Cut(string(a.body), " {")
 		wantCodeOf(t, mustCall(t, outside, "POST", taskSvc+"/Output", `{"task":"`+id+`","stream":"`+stream+`"}`), http.StatusNotFound, service.NotFound)
 	}
-	if sent["island"] != sent["stderr"] {
-		t.Errorf("the facts are asked as %q, and the log as %q", sent["island"], sent["stderr"])
+	if sent["tether"] != sent["stderr"] {
+		t.Errorf("the facts are asked as %q, and the log as %q", sent["tether"], sent["stderr"])
 	}
 }
 

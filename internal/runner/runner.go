@@ -12,10 +12,10 @@
 // realm and every realm below it. The Runner alone turns a realm path into
 // names, and no answer shows one.
 //
-// A task that starts with an island has a second unit beside its own, in its
+// A task that starts with tethers has a second unit beside its own, in its
 // slice, which runs rasta and holds the task's network. The end of either
-// unit ends the other. A start of the Linker asks for one when it names no
-// network and its realm holds an island.
+// unit ends the other. A start of the Linker gives tethers when it names no
+// network and its realm holds them.
 package runner
 
 import (
@@ -178,15 +178,15 @@ type Command struct {
 	// manager takes a copy of it as it does of Stdout. When Stderr is empty,
 	// standard error goes where standard output goes.
 	Stderr, Stdin *os.File
-	// Island, when it is set, is a second unit that the same call of the
-	// manager makes, in the same slice. The unit starts after the island's
-	// unit is ready or has failed.
-	Island *IslandUnit
+	// Tethers, when it is set, is a second unit that the same call of the
+	// manager makes, in the same slice. The command's unit starts after it is
+	// ready or has failed.
+	Tethers *TetherUnit
 }
 
-// IslandUnit is the unit that holds a task's island. It stops once no unit
+// TetherUnit is the unit that holds a task's network. It stops once no unit
 // wants it.
-type IslandUnit struct {
+type TetherUnit struct {
 	Name string
 	// Argv starts the service. The unit is activating until it reports with
 	// sd_notify that it is ready. StopPost runs after every end of the unit,
@@ -289,9 +289,9 @@ type Runner struct {
 	Manager Manager
 	// Podman is the absolute path of podman on the host.
 	Podman string
-	// Rasta is the absolute path of rasta on the host, which makes a task's
-	// island. A host may have none: it is then empty, and no task runs in an
-	// island.
+	// Rasta is the absolute path of rasta on the host, which makes the network
+	// of a task that has tethers. A host may have none: it is then empty, and
+	// no task starts with tethers.
 	Rasta string
 	// Realms is the directory that holds each realm's directory, at
 	// Realms/<id>. It is an absolute path with no colon and no comma, and it
@@ -390,7 +390,7 @@ type StartInput struct {
 	Volumes      []Volume          `json:"volumes,omitempty" jsonschema:"The volumes of the task, each at its path: one that the host offers, by a name that Volumes gives, a volume that a realm on the task's path owns, by the realm's id and the volume's name. With a part, the task has that directory of the volume alone. When a volume is not on the host now, Start answers unavailable, and podman makes no empty one. When absent, the task has no volume."`
 	Network      string            `json:"network,omitempty" jsonschema:"The network of the task: pasta, alone or with options after a colon, or the name of a podman network of the host. The options of pasta are --map-guest-addr,none, --no-map-gw, -4, -T,PORT, -u,PORT and -U,PORT, joined by commas, and no other. -u,PORT opens UDP port PORT of the host, on each of its addresses, to the task. -U,PORT gives the task UDP port PORT of the host's loopback. The traffic does not pass through the caller. The task is starting until the host has a default route. When absent, the task has no network."`
 	Devices      []string          `json:"devices,omitempty" jsonschema:"The devices of the task, each the CDI name of a device of the host, VENDOR/CLASS=NAME, such as nvidia.com/gpu=0. A path is refused. The root file system of a task with a device is not read-only. When absent, the task has no device."`
-	Island       []string          `json:"island,omitempty" jsonschema:"The island of the task: the texts of allowances, at most 64, each as CheckAllowances takes it. The task then has a network that is closed by default and reaches what the allowances give, and nothing else. With an island, network must be absent. When the host has no rasta, a start with an island is refused and starts nothing. An absent or empty list is no island."`
+	Tethers      []string          `json:"tethers,omitempty" jsonschema:"The tethers of the task: their texts, at most 64, each as CheckTethers takes it. The task then has a network that is closed by default and reaches what the tethers lead to, and nothing else. With tethers, network must be absent. When the host has no rasta, a start with tethers is refused and starts nothing. An absent or empty list is no tether."`
 	Serve        bool              `json:"serve,omitempty" jsonschema:"When true, the task has the directory serve of its own realm directory at /run/sealab/serve, read-write, so that it can bind a unix socket there that the host can reach. The directory serve must exist, and be no link, in the realm directory of the task; if it is not a directory, Start answers invalid_argument and starts nothing. When absent or false, the task has no such mount."`
 }
 
@@ -494,13 +494,13 @@ func (r *Runner) Services() []service.Service {
 				},
 				{
 					Name: "Output",
-					Description: fmt.Sprintf("Returns what a task in the scope of the call printed on one of its two streams, or the facts of its island. The two streams are the bytes that the task's processes wrote to standard output and to standard error, each in the order of the writes. The Runner keeps the two streams apart, and keeps no order between them. The stream island is not one that the task writes: it holds the facts of the task's island, one line for each opening and each refusal, which say what the task reached. It is read as stderr is, with the end of the log, follow and lines, by the same callers, and is empty for a task that ran in no island. "+
-						"The body of the call is one JSON object with the member id, required; the member stream, stdout, stderr or island, stdout when absent, and any other value, an empty string and null too, is invalid_argument; the member from, a count of bytes from the start of stdout, 0 when absent, and for stderr and island it must be 0; the member lines, a count of lines of stderr or of island, 0 when absent, that bounds the end of the log to that many last lines when it is above 0, and for stdout it must be 0; and the member follow, a boolean that is false when absent: {\"id\":\"p07dq4ze\"}. The answer is not JSON: on success with follow false it has status 200, Content-Type application/octet-stream and a Content-Length, and its body is the kept bytes. The kept bytes of stdout, from the byte that from names when it is given, are exactly as the task printed them: they need not be text, need not be UTF-8, and need not end with a newline. "+
+					Description: fmt.Sprintf("Returns what a task in the scope of the call printed on one of its two streams, or the facts of its tethers. The two streams are the bytes that the task's processes wrote to standard output and to standard error, each in the order of the writes. The Runner keeps the two streams apart, and keeps no order between them. The stream tether is not one that the task writes: it holds the facts of the task's tethers, one line for each opening and each refusal, which say what the task reached. It is read as stderr is, with the end of the log, follow and lines, by the same callers, and is empty for a task that had no tether. "+
+						"The body of the call is one JSON object with the member id, required; the member stream, stdout, stderr or tether, stdout when absent, and any other value, an empty string and null too, is invalid_argument; the member from, a count of bytes from the start of stdout, 0 when absent, and for stderr and tether it must be 0; the member lines, a count of lines of stderr or of tether, 0 when absent, that bounds the end of the log to that many last lines when it is above 0, and for stdout it must be 0; and the member follow, a boolean that is false when absent: {\"id\":\"p07dq4ze\"}. The answer is not JSON: on success with follow false it has status 200, Content-Type application/octet-stream and a Content-Length, and its body is the kept bytes. The kept bytes of stdout, from the byte that from names when it is given, are exactly as the task printed them: they need not be text, need not be UTF-8, and need not end with a newline. "+
 						"The Runner keeps at most %[1]d bytes of stdout, the first bytes, and drops and counts the bytes after them: a result is whole, or its count of dropped bytes is above 0 and it is cut. The answer of stderr is the end of the log, the last lines that fit in %[1]d bytes, from the host's journal. A log is lines: a blank line and a \\r at a line's end do not come back. The journal can drop lines when the tasks of the host print fast. An answer of stdout has the header %[2]s: the position of the first byte of the answer, the from that the call gave, 0 when absent, and the dropped bytes lie after the answer. It and Content-Length come from one look at the file. An answer of stderr has no such header. Get and List give the bytes that the Runner keeps of stdout as output_kept and the bytes that it dropped as output_dropped, from a look of their own; none depends on from or on stream. "+
-						"With from, the answer of stdout starts at that byte, counted as the header %[2]s counts, with follow and without it. A from from the limit to the size gives an empty answer, and the header gives that from. A from beyond the size of stdout is the error invalid_argument, whose message says that the output is shorter than the caller's count; a caller that has seen more bytes than the stream now holds knows that the task truncated it. A from above 0 for stderr or island is the error invalid_argument, whose message says that from counts the bytes of stdout alone. "+
+						"With from, the answer of stdout starts at that byte, counted as the header %[2]s counts, with follow and without it. A from from the limit to the size gives an empty answer, and the header gives that from. A from beyond the size of stdout is the error invalid_argument, whose message says that the output is shorter than the caller's count; a caller that has seen more bytes than the stream now holds knows that the task truncated it. A from above 0 for stderr or tether is the error invalid_argument, whose message says that from counts the bytes of stdout alone. "+
 						"With follow false, Output returns the retained bytes of the requested stream at the start of the call. Once standard output reaches its limit, later writes add no bytes to its retained prefix. A task that has ended gives the same, also after a Stop, until someone removes it; a Remove removes the output with the task. "+
 						"With follow true, the answer is a stream that follows the task: it has status 200, Content-Type application/octet-stream and no Content-Length, and, for stdout, the header %[2]s. Its body is the kept bytes as they are at the call, from the byte that from names, then each byte that the task prints, as it comes, and not a byte that the Runner dropped before the call or, for stdout, at or past the limit: a follow of stdout past the limit moves no byte until the task ends. For stderr, the body is the end of the log, then each later line until the task has ended. The stream ends when the task has ended and every byte that the file holds, up to the limit for stdout, is sent. A task that has ended gives those bytes and the stream ends at once. The task never waits for the reader. A client that goes away ends its stream. A stream that ends with no last chunk was cut also when the Runner stops or restarts, and when the task truncated its file and the follow saw it shrink: for stdout, call again with from at the header %[2]s of the last answer of the caller plus the bytes of its body that the caller has; for stderr, call again with no from, and the answer holds the end of the log again. An exact output is promised for a task that only appends to its output: a task that truncates and writes again between two looks of the follow is not seen. "+
-						"Errors, each a JSON object with a code and a message: invalid_argument when the body is not that object, the stream is not stdout, stderr or island, from is above 0 for stderr or island, lines is below 0 or above 0 for stdout, or the id is not 1 to 32 lower-case letters and digits; not_found when no task in the scope has the id, which is the same answer for a task outside the scope as for an id that no task has; internal when the output cannot be read.",
+						"Errors, each a JSON object with a code and a message: invalid_argument when the body is not that object, the stream is not stdout, stderr or tether, from is above 0 for stderr or tether, lines is below 0 or above 0 for stdout, or the id is not 1 to 32 lower-case letters and digits; not_found when no task in the scope has the id, which is the same answer for a task outside the scope as for an id that no task has; internal when the output cannot be read.",
 						r.outputs().limit, OutputDroppedHeader),
 					Call: service.Stream(http.HandlerFunc(r.output)),
 				},
@@ -521,7 +521,7 @@ func (r *Runner) Services() []service.Service {
 			Endpoints: []service.Endpoint{
 				{
 					Name:        "Start",
-					Description: fmt.Sprintf("Starts a task directly below the caller and returns its id. The task sees its realm directory at /run/sealab, read-only, and with serve, the directory serve of its own realm directory at /run/sealab/serve, read-write, and each volume of volumes at its path, and no other host path. The root file system of a task with no device is read-only: it can write only below /tmp, /var/tmp and /dev/shm, each a tmpfs whose bytes count against memory_max, with serve below /run/sealab/serve, and, when its image runs as root, in /run and /dev. A task with a device writes wherever its user may, on the host's disk outside those, and no limit counts it. It holds no capability and gains none. The task is starting from the moment that the call accepts it; the call returns then, and does not wait for the container to run or to end. A task with a network is starting until the host has a default route, and it fails when none comes in the time that the host gives a start. With island in place of network, the task has a network that reaches what the allowances of island give and nothing else; it waits for no route. When the island cannot start, such as when another program holds a port of an in allowance, the task fails and its log says why, and when the island ends while the task runs, the task fails with status 137 and its log says so. sealab's rules: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d. Errors: invalid_argument for an id, an image, a network, a device, a variable name, a label or a limit that is not allowed, for a processes_max below %[2]d, for a task deeper than %[1]d levels, when the realm directory of the id does not exist or is not a directory, and for serve when the directory serve of the realm directory of the id is no directory or a link; invalid_argument for an island beside a network, with more than %[4]d texts, or with a text that is no allowance by its form; unavailable for an island on a host that has no rasta; invalid_argument for a volume that is not at /vol/NAME or whose source is not one, and for a part that is no path of the form or no directory in its volume, and for more than %[3]d volumes with a part; unavailable when a volume of volumes is not on the host, and when the directory of the host that it is made of is not there or has a link on its path; internal when podman's volumes cannot be listed, and when podman does not answer whether a directory is there; not_found when the caller is not live: its own task is not starting or running, or a task above it is not, or it is a realm with no task that is being removed, and also while a Stop or a Remove of it or of a realm above it is in progress; already_exists when a task or a realm with the id exists anywhere on the host, also a task that has ended and that no one has removed, and when the output of an earlier task with the id is not yet removed. A part that is no directory of its volume when the start opens it fails the task at its start with status 3 and one line in its log that names /vol/NAME.", MaxDepth, MinProcesses, MaxParts, MaxAllowances),
+					Description: fmt.Sprintf("Starts a task directly below the caller and returns its id. The task sees its realm directory at /run/sealab, read-only, and with serve, the directory serve of its own realm directory at /run/sealab/serve, read-write, and each volume of volumes at its path, and no other host path. The root file system of a task with no device is read-only: it can write only below /tmp, /var/tmp and /dev/shm, each a tmpfs whose bytes count against memory_max, with serve below /run/sealab/serve, and, when its image runs as root, in /run and /dev. A task with a device writes wherever its user may, on the host's disk outside those, and no limit counts it. It holds no capability and gains none. The task is starting from the moment that the call accepts it; the call returns then, and does not wait for the container to run or to end. A task with a network is starting until the host has a default route, and it fails when none comes in the time that the host gives a start. With tethers in place of network, the task has a network that reaches what the tethers lead to and nothing else; it waits for no route. When that network cannot start, such as when another program holds a port of an in tether, the task fails and its log says why, and when it ends while the task runs, the task fails with status 137 and its log says so. sealab's rules: a task is at most %[1]d levels below the root, and processes_max is at least %[2]d. Errors: invalid_argument for an id, an image, a network, a device, a variable name, a label or a limit that is not allowed, for a processes_max below %[2]d, for a task deeper than %[1]d levels, when the realm directory of the id does not exist or is not a directory, and for serve when the directory serve of the realm directory of the id is no directory or a link; invalid_argument for tethers beside a network, for more than %[4]d of them, or for a text that is no tether by its form; unavailable for tethers on a host that has no rasta; invalid_argument for a volume that is not at /vol/NAME or whose source is not one, and for a part that is no path of the form or no directory in its volume, and for more than %[3]d volumes with a part; unavailable when a volume of volumes is not on the host, and when the directory of the host that it is made of is not there or has a link on its path; internal when podman's volumes cannot be listed, and when podman does not answer whether a directory is there; not_found when the caller is not live: its own task is not starting or running, or a task above it is not, or it is a realm with no task that is being removed, and also while a Stop or a Remove of it or of a realm above it is in progress; already_exists when a task or a realm with the id exists anywhere on the host, also a task that has ended and that no one has removed, and when the output of an earlier task with the id is not yet removed. A part that is no directory of its volume when the start opens it fails the task at its start with status 3 and one line in its log that names /vol/NAME.", MaxDepth, MinProcesses, MaxParts, MaxTethers),
 					Examples: []service.Example{{
 						Input:  `{"id":"p07dq4ze","image":"localhost/client:dev","args":["sh","-c","sleep 300"],"env":{"MODE":"demo"},"label":"sleep-c"}`,
 						Output: `{"id":"p07dq4ze"}`,
@@ -597,13 +597,13 @@ func (r *Runner) Services() []service.Service {
 					Call: service.Typed(r.removeScopeVolume),
 				},
 				{
-					Name:        "CheckAllowances",
-					Description: "Checks that each text is an allowance for an island: it answers nothing when each one is. It starts no task. Errors: invalid_argument when a text is no allowance, with the reason, and for more than " + strconv.Itoa(MaxAllowances) + " texts; unavailable when the host has no rasta; internal when the texts cannot be checked.",
+					Name:        "CheckTethers",
+					Description: "Checks that each text is a tether: it answers nothing when each one is. It starts no task. Errors: invalid_argument when a text is no tether, with the reason, and for more than " + strconv.Itoa(MaxTethers) + " texts; unavailable when the host has no rasta; internal when the texts cannot be checked.",
 					Examples: []service.Example{{
-						Input:  `{"allowances":["out tls to api.example.com:443"]}`,
+						Input:  `{"tethers":["out tls to api.example.com:443"]}`,
 						Output: `{}`,
 					}},
-					Call: service.Typed(r.checkAllowances),
+					Call: service.Typed(r.checkTethers),
 				},
 			},
 		},
@@ -619,8 +619,8 @@ func (r *Runner) Services() []service.Service {
 //	sealab-realm-a-b.service     the unit of the task of /a/b
 //	sealab-task-b                the container of the task b
 //	sealab-log-b.service         the logger of the task b
-//	sealab-island-b.service      the unit of the island of the task b
-//	sealab-islandlog-b.service   the logger of that island's facts
+//	sealab-tether-b.service      the unit of the network of the task b
+//	sealab-tetherlog-b.service   the logger of that network's facts
 //
 // A Runner lists, watches and clears every unit and container of its own
 // names as its own, and takes no other. The methods of names are the only
@@ -676,13 +676,13 @@ func (n names) realmVolume(id, name string) string {
 // patterns and ofID take it for no realm's unit, and no stop of a stem ends it.
 func (n names) logger(id string) string { return n.baseName() + "-log-" + id + serviceSuffix }
 
-// island returns the name of the unit that holds the task id's island, and
-// islandLogger that of the logger of what it prints on standard output. Like
+// tether returns the name of the unit that holds the task id's network, and
+// tetherLogger that of the logger of what it prints on standard output. Like
 // logger's, neither starts with realmPrefix.
-func (n names) island(id string) string { return n.baseName() + "-island-" + id + serviceSuffix }
+func (n names) tether(id string) string { return n.baseName() + "-tether-" + id + serviceSuffix }
 
-func (n names) islandLogger(id string) string {
-	return n.baseName() + "-islandlog-" + id + serviceSuffix
+func (n names) tetherLogger(id string) string {
+	return n.baseName() + "-tetherlog-" + id + serviceSuffix
 }
 
 // container returns the name of the container of the task id.
@@ -1196,11 +1196,11 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 			}
 		}()
 	}
-	// rasta makes the island's file in the directory, and does not make the
+	// rasta makes the network's file in the directory, and does not make the
 	// directory.
-	if len(in.Island) > 0 {
-		if err := os.MkdirAll(r.islandsDir(), 0o700); err != nil {
-			return startOutput{}, nil, nil, fmt.Errorf("the directory of the islands cannot be made: %w", err)
+	if len(in.Tethers) > 0 {
+		if err := os.MkdirAll(r.tethersDir(), 0o700); err != nil {
+			return startOutput{}, nil, nil, fmt.Errorf("the directory of the tethers cannot be made: %w", err)
 		}
 	}
 	if err := r.ensureTop(ctx); err != nil {
@@ -1242,13 +1242,13 @@ func (r *Runner) start(ctx context.Context, in StartInput, stdin, stdout, stderr
 			errFile = logW
 		}
 		cmd := Command{Argv: argv, Stop: r.podmanStopArgs(in.ID), Output: output, Stdin: stdin, Stdout: stdout, Stderr: errFile}
-		// The island's unit writes its reason where the task's log goes, and
+		// The network's unit writes its reason where the task's log goes, and
 		// its facts to a logger of their own, which ends as the task's does.
-		if len(in.Island) > 0 {
+		if len(in.Tethers) > 0 {
 			var factsW *os.File
 			if factsW, err = r.startFactsLogger(ctx, in.ID); err == nil {
 				defer factsW.Close()
-				cmd.Island = r.islandUnit(in, factsW, errFile)
+				cmd.Tethers = r.tetherUnit(in, factsW, errFile)
 			}
 		}
 		if err == nil {
@@ -1849,18 +1849,18 @@ func (r *Runner) podmanArgs(in StartInput) ([]string, error) {
 		}
 		network = in.Network
 	}
-	if len(in.Island) > 0 {
+	if len(in.Tethers) > 0 {
 		if in.Network != "" {
-			return invalid("a task has a network or an island, and not both")
+			return invalid("a task has a network or tethers, and not both")
 		}
-		if err := checkTexts(in.Island); err != nil {
+		if err := checkTexts(in.Tethers); err != nil {
 			return nil, err
 		}
 		// A start never runs with less wall than it asked for.
 		if r.Rasta == "" {
 			return nil, errNoRasta
 		}
-		network = "ns:" + r.islandPath(in.ID)
+		network = "ns:" + r.tetherPath(in.ID)
 	}
 	// The root file system is read-only. podman mounts a tmpfs on /tmp,
 	// /var/tmp and /run, and /dev/shm is a tmpfs too. The flag
@@ -1935,8 +1935,8 @@ func (r *Runner) podmanArgs(in StartInput) ([]string, error) {
 		"--label=io.containers.capabilities=",
 		"--name="+r.names.container(in.ID),
 	)
-	if len(in.Island) > 0 {
-		argv = append(argv, islandOptions()...)
+	if len(in.Tethers) > 0 {
+		argv = append(argv, tetherOptions()...)
 	}
 	keys := make([]string, 0, len(in.Env))
 	for k := range in.Env {
