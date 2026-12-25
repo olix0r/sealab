@@ -92,6 +92,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `nix/options.nix`: the options of both modules, with the description of the root.
 - `nix/units.nix`: the unit files and the script that both modules place.
 - `nix/switch.sh`: the functions that the script runs.
+- `nix/switch-test.sh`: a test of the queue of those functions, with no Linker.
 - `nix/fragments.nix`: values for the two modules that state one service each.
 - `nix/nixos-test.nix`: a test that boots NixOS with each module (see "A build with Nix").
 - `default.nix`: the packages and the two modules for a configuration with no flake, from the same files.
@@ -216,6 +217,13 @@ result/bin/nixos-test-driver
 The second command runs the machines with KVM, for a user that may open `/dev/kvm`, in about two minutes.
 `nix flake check` runs the same test in a build of the Nix daemon.
 On Ubuntu a build user may not open `/dev/kvm`, so the machines would run with no KVM, and nobody has run the test so: `nix flake check --no-build` evaluates each output and runs no test.
+
+`nix/switch-test.sh` tests the queue of `nix/switch.sh` with a program in place of `sealab`, and with no machine: a queue whose calls the Linker refuses for ever ends with an error and with each refusal, and a daemon that a bind waits for starts first.
+It is the check `switch` of the flake, and a build of the Nix daemon runs it in a second:
+
+```
+nix build .#checks.x86_64-linux.switch
+```
 
 - The source of a binary is `go.mod`, `go.sum`, `cmd`, `internal` and `service`, so a change of another file builds no binary again.
 - `vendorHash` is the hash of the modules that `go.mod` names.

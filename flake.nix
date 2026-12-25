@@ -63,6 +63,17 @@
         pkgs = nixpkgs.legacyPackages.x86_64-linux;
       };
 
+      # The queue of the unit of a switch, with a program in place of
+      # `sealab` (`nix/switch-test.sh`). It needs no machine.
+      checks.x86_64-linux.switch =
+        let
+          pkgs = nixpkgs.legacyPackages.x86_64-linux;
+        in
+        pkgs.runCommand "sealab-switch-test" { nativeBuildInputs = [ pkgs.jq ]; } ''
+          bash ${./nix/switch-test.sh} ${./nix/switch.sh}
+          touch $out
+        '';
+
       # The module `services.sealab` for NixOS: sealab for one account of the
       # system.
       nixosModules.default = import ./nix/nixos.nix self;

@@ -367,14 +367,19 @@ sealab_later() {
 
 # sealab_settle: runs the queue in its order, again and again, until it is
 # empty. When a round does no call and a daemon waits for its realm, the next
-# round lets the first such daemon start. Else a round that does no call
-# waits a second, for a Linker that answers unavailable, and ten such rounds
-# in a row end the unit with the refusal of each call that is left.
+# round lets the first daemon of the queue start. Else a round in which no
+# call succeeds waits a second, for a Linker that answers unavailable, and
+# the tenth such round with no success between them ends the unit, with each
+# refusal that the Linker gave of a call that is left. A round that let a
+# daemon start and in which no call succeeded is such a round: the Linker
+# refused that daemon, and the next round would let it start again, with no
+# wait and no end.
 sealab_settle() {
-  local status idle=0 progress next held
+  local status idle=0 progress next held forced
   while [ "${#sealabQueue[@]}" -gt 0 ]; do
     progress=
     held=
+    forced=$sealabForce
     next=()
     for sealabItem in "${sealabQueue[@]}"; do
       status=0
@@ -392,7 +397,7 @@ sealab_settle() {
     sealabQueue=("${next[@]}")
     if [ -n "$progress" ]; then
       idle=0
-    elif [ -n "$held" ] && [ -z "$sealabForce" ]; then
+    elif [ -n "$held" ] && [ -z "$forced" ]; then
       sealabForce=1
     else
       idle=$((idle + 1))

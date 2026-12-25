@@ -310,6 +310,7 @@ systemd.services."user@1000" = {
 `sealab top` shows the realms and the tasks, and it reads the tokens of model calls from the telemetry service.
 The service counts the tokens of a call to a server whose realm holds the attribute `sealab.telemetry/facts`, as do the realms of a fragment ("A fragment"); for a service that you state yourself, give its realm and each realm above it the attribute with `attrs`.
 `services.sealab.telemetry.enable = false` leaves the service out, and `services.sealab.telemetry.image` names another build of its image.
+With the service left out, a realm that states `/telemetry/write` gets its binds only on a host that runs a telemetry service of its own: else the unit ends with an error, and with the refusal of that bind.
 On a host that runs a telemetry service that you installed by hand, turn the option off: the module's unit has the same name.
 A realm sends telemetry of its own with the service `/telemetry/write` in its `bind`, and the variables of the harness in its `env` (`docs/reference/telemetry.md`).
 
