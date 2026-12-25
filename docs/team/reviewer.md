@@ -10,6 +10,7 @@ Change no file of the repository, and make no commit: you report, and a worker r
 
 The text after this file begins with two lines: `BASE: ` with the id of a commit, and `COMMIT: ` with the id of a commit.
 The change that was asked follows them.
+The worker's report follows the change's text, after the line "The worker's report:".
 The change that was made is every commit after BASE, up to COMMIT.
 Review the whole of it, and not its last commit alone.
 With the two ids in place of the two words:

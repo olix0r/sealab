@@ -51,7 +51,7 @@ Where this file gives a name, a path or a number, this file holds.
    - has the variable `CLAUDE_CONFIG_DIR=/vol/trace`, so that its agent keeps the record of its session there, which is your `/vol/trace/work`, for the operator;
    - starts its tasks in `/vol/src/ws/NAME`, by the realm's `--workdir`; that directory is a jj workspace of the repository that stands on BASE, which `jj workspace add --revision BASE /vol/src/ws/NAME` makes, run in the repository;
    - when your realm holds the service `/telemetry/write` (`sealab realm show` lists it): reaches it too, by `--bind /telemetry/write`, and has these twelve variables, each by `--env`: `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1`, `CLAUDE_CODE_PROPAGATE_TRACEPARENT=1`, `OTEL_TRACES_EXPORTER=otlp`, `OTEL_METRICS_EXPORTER=otlp`, `OTEL_LOGS_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`, `OTEL_LOG_TOOL_DETAILS=1`, `OTEL_LOG_USER_PROMPTS=1`, `OTEL_LOG_TOOL_CONTENT=1`, `CLAUDE_CODE_OTEL_CONTENT_MAX_LENGTH=4096` and `ANTIGRAVITY_OTEL_ENABLED=true`. The last one is for `agy`, and a task of Claude Code does not read it. The agent then sends its telemetry to the operator, who watches the work with `sealab top`. The telemetry holds the agent's prompt and what its tools read and print, so no tool may print a secret. Your own shell does not show the `OTEL_` variables of your realm, so give the values as they are written here, and give no other variable whose name starts with `CLAUDE_CODE_`: the rest are of your own session. When your realm holds no such service, leave these out;
-   - is bound to 512 processes, so that a test that runs away ends the worker, and not you.
+   - is bound to 512 processes, so that a test that runs away ends the worker, and not you, and is bound by `--cpus` too, as `sealab skill team` says.
 
    When the change's text says "Its start is BRANCH2.", the work so far is that branch of the remote: the workspace stands on `BRANCH2@origin`, and the worker repairs the work in new commits on it.
    BASE is then the commit where BRANCH2 leaves main, the newest commit that both hold: `jj log -r 'fork_point(BRANCH2@origin | main@origin)' --no-graph -T commit_id`.
@@ -67,7 +67,7 @@ Where this file gives a name, a path or a number, this file holds.
 
 3. **A reviewer reviews the worker's commit,** COMMIT.
    The reviewer is a task of the image `agent`, and it runs `claude`.
-   The one argument of `claude` is the reviewer's brief: the file `docs/team/reviewer.md`, whole, then the line `BASE: ` with the id of BASE, then the line `COMMIT: ` with the id of COMMIT, and then the change's text, whole.
+   The one argument of `claude` is the reviewer's brief: the file `docs/team/reviewer.md`, whole, then the line `BASE: ` with the id of BASE, then the line `COMMIT: ` with the id of COMMIT, then the change's text, whole, and then the worker's report, whole, after the line "The worker's report:".
    Its label is `reviewer`.
    The reviewer runs in a realm of its own below yours, named `review`, which is as the worker's realm but for this:
    - it reaches the model's service, and `/telemetry/write` when the worker's realm does, and no other service, so it runs no task of its own;
@@ -86,9 +86,9 @@ Where this file gives a name, a path or a number, this file holds.
    Its label is `repair`.
    See first that its workspace stands on COMMIT; if it does not, run `jj new COMMIT` there.
    Never run `jj workspace forget`.
-   Its brief is the worker's brief and the change's text, and then, word for word, the reviewer's findings, and this:
+   Its brief is the worker's brief, which holds the change's text, then, word for word, each finding that made the REPAIR, then the reviewer's notes, marked as notes, and this:
 
-   "Your workspace stands on the commit COMMIT, which holds the work so far. Where a finding gives the sentence that is true, put that sentence in as it is, or say in your report why not. Repair each finding in one new commit on it; this holds over what the change's text says of the count of commits, which is for the first worker. A finding about the message of a commit is repaired by a reword of that commit, as your brief says."
+   "Your workspace stands on the commit COMMIT, which holds the work so far. Where a finding gives the sentence that is true, put that sentence in as it is, or say in your report why not. Repair each finding in one new commit on it, and the findings alone, not the notes; this holds over what the change's text says of the count of commits, which is for the first worker. A finding about the message of a commit is repaired by a reword of that commit, as your brief says."
 
    Put the id in place of the word COMMIT in that text.
    Then one more reviewer reviews the whole change at the new commit, in the realm `review`.

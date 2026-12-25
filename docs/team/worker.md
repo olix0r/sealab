@@ -56,7 +56,7 @@ When you are done, your last message is your report, whole, and nothing else.
 Write no file for it.
 The one who started you reads your last message and no other: what you write before it is your log.
 
-The report, with no preamble, in at most 40 lines:
+The report, with no preamble, in at most 40 lines, but for a list or an analysis that the brief asks for in the report: write each whole, after those lines:
 
 - the line "COMMIT: " and the commit's id, or "NO COMMIT" and why;
 - what you changed, in at most five sentences;
