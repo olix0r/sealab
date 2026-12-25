@@ -154,7 +154,7 @@ In a task, the limits that `+"`sealab realm show`"+` prints are the least of you
 `+"`sealab realm show`"+` prints `+"`-`"+` for no protocol and `+"`does not answer`"+` for a failed description; `+"`realm show REALM`"+` prints `+"`-`"+` for a server that has not answered.
 A realm name is unique among the realms directly below the same parent.
 Each part is 1 to 63 lower-case ASCII letters, digits or hyphens, and starts with a letter.
-A realm holds service names that its maker bound, that its daemons and tasks serve, and that were bound inward from below.
+A realm holds names that its maker bound, that its daemons and tasks serve, and that were bound inward from below.
 With `+"`/sys/realm`"+`, a task adds the last kind with `+"`sealab realm bind --bind SERVICE=REALM/.../SERVED`"+`, each REALM directly below the one before.
 `+"`/sys/task`"+`, `+"`/sys/realm`"+`, `+"`/sys/volume`"+`, `+"`/telemetry/write`"+` and `+"`/telemetry/read`"+` bind under any path, `+"`/sys/volume`"+` only in a realm that holds the realm service too.
 A server's facts need `+"`--attr sealab.telemetry/facts=enabled`"+` on its realm.
@@ -212,7 +212,7 @@ A Codex reviewer runs codex with CODEX_MODEL, and its realm binds /model/openai.
 
 A daemon runs a task again when the last has ended. ` + "`sealab daemon new DAEMON --realm REALM IMAGE -- ARG...`" + ` makes one below yours.
 
-- A daemon or ` + "`task run --realm`" + ` with ` + "`--serve SERVED`" + `, without ` + "`--local`" + `, is a server, whose realm holds SERVED: letters, digits, ` + "`_`" + ` and dots.
+- A daemon or ` + "`task run --realm`" + ` with ` + "`--serve SERVED`" + `, without ` + "`--local`" + `, is a server, whose realm holds SERVED, a label; the earlier ` + "`_`" + ` or dot form is still read.
 - A server calls ` + "`sealab.serve(SERVED, DESCRIPTION, {\"ENDPOINT\": sealab.Endpoint(fn, DESCRIPTION)})`" + ` in Python, which binds ` + "`/run/sealab/serve/SERVED.sock`" + `.
 - ` + "`Sealab-Realm`" + ` is the caller's path from the lowest shared realm. SERVED takes at most 256 open calls, and 64 from each calling realm.
 - With ` + "`/sys/realm`" + `, a task binds SERVED of a realm below: ` + "`sealab realm bind --bind SERVICE=REALM/.../SERVED`" + `. ` + "`--bind`" + ` in ` + "`realm new`" + ` and ` + "`realm bind REALM`" + ` then lends SERVICE below.

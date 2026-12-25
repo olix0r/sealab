@@ -575,8 +575,12 @@ def _export(span, traceparent):
 
 
 
-# A service name, as docs/realm-contract.md, "Names", has it, and the most
-# bytes of one that fits a socket: 107 less "/run/sealab/serve/" and ".sock".
+# A label and a service name, as docs/realm-contract.md, "Names", has them.
+# A served name is one of the two. A label has at most _MAX_LABEL bytes, and
+# any served name at most _MAX_SERVE_NAME, which fits a socket: 107 less
+# "/run/sealab/serve/" and ".sock".
+_LABEL = re.compile(r"[a-z]([a-z0-9-]*[a-z0-9])?")
+_MAX_LABEL = 63
 _SERVICE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*")
 _ENDPOINT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 _MAX_SERVE_NAME = 84
@@ -692,10 +696,15 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
     if (
         not isinstance(name, str)
         or len(name.encode("utf-8")) > _MAX_SERVE_NAME
-        or _SERVICE_NAME.fullmatch(name) is None
+        or not (len(name) <= _MAX_LABEL and _LABEL.fullmatch(name) or _SERVICE_NAME.fullmatch(name))
         or any(name == today for _, today, _ in _SYSTEM)
     ):
-        raise ValueError("%r is not a name that a daemon or a task serves" % (name,))
+        raise ValueError(
+            "%r is not a name that a daemon or a task serves: it is a label, which is a lower-case letter, "
+            "then lower-case letters, digits or -, with a letter or a digit last, of at most 63 bytes, or a name "
+            "of the earlier form, of at most 84 bytes, which is parts joined by dots, each a letter and then "
+            "letters, digits and underscores, and it is not read as a path of the system" % (name,)
+        )
     if protocol is not None and (
         not isinstance(protocol, str) or len(protocol) > _MAX_PROTOCOL or _PROTOCOL.fullmatch(protocol) is None
     ):

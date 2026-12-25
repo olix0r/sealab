@@ -40,12 +40,13 @@ const (
 
 // Name is the name of the inbox for value, the value of Var: the value, or
 // "inbox" when it is empty. It must be a name that a daemon may serve, as the
-// Linker's NewDaemon takes it: a service name of at most maxInboxName bytes.
+// Linker's NewDaemon takes it: a name that service.ValidServedName takes, of at
+// most maxInboxName bytes.
 // The Linker refuses a name of today of a service of the system.
 func Name(value string) (string, error) {
 	name := cmp.Or(value, "inbox")
-	if !service.ValidServiceName(name) || len(name) > maxInboxName {
-		return "", fmt.Errorf("the variable %s does not hold a name that a daemon may serve: %.256q is not a service name of at most %d bytes", Var, name, maxInboxName)
+	if !service.ValidServedName(name) || len(name) > maxInboxName {
+		return "", fmt.Errorf("the variable %s does not hold a name that a daemon may serve: %.256q is not a service name of at most %d bytes: %s", Var, name, maxInboxName, service.ServedNameForm)
 	}
 	return name, nil
 }

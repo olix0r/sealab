@@ -98,6 +98,11 @@ The format of a body, the format of an answer and a service's errors are that se
 
 - A service name is one or more parts joined by dots, for example `main.anthropic`.
 - An endpoint name is one part, for example `List`.
+- A label is a lower-case letter, then lower-case letters, digits or `-`, with a letter or a digit last, of at most 63 bytes, for example `apple-press`.
+- A served name is the name that a daemon or a task serves ("A daemon", "A task that serves").
+  It is a label.
+  The earlier form of a served name, a service name, is still read.
+  A path writes a label as it writes any other part, such as `/apple-press`.
 - A part of a service name matches `[A-Za-z][A-Za-z0-9_]*`. The letters are ASCII.
 - A path is one or more parts, each after a `/`, such as `/model/anthropic`.
   A part of a path is an ASCII letter, then ASCII letters, digits, `.`, `_` or `-`.
@@ -113,7 +118,7 @@ The format of a body, the format of an answer and a service's errors are that se
 - A local path starts with `./`, such as `./svc/bsky`: it leads down from a realm by the names of realms directly below, to a name that a daemon or a task serves, or to a realm, which is a set.
   It reads no bind of a realm ("A realm's services").
 - A realm holds each service at a path.
-  A service of the host has a service name, and a daemon or a task serves a name of the same form; the path of that one part, `/NAME`, leads to it.
+  A service of the host has a service name, and a daemon or a task serves a served name; the path of that one part, `/NAME`, leads to it.
 - Names and paths are compared byte for byte. `List` and `list` are two names.
 - An id is 1 to 32 characters of `[a-z0-9]`. The Linker makes one for each realm and each task, and it is unique on the host. An id is no credential: to know an id gives no access.
 - A realm path names a realm, a daemon or a task by the ids from the root down to it: `/` is the root realm, and `/k3v9x2ma/p07dq4ze` is a task in the realm `k3v9x2ma`.
@@ -225,7 +230,7 @@ The member `bind` of `/sys/realm/New` and of `/sys/realm/Bind` gives the binds:
 A left side is a path.
 A right side is a path of the source, such as `/team.anthropic`, or a local path, such as `./svc/bsky`.
 A name with no `/` first is taken too: `a=b` is `/a=/b`, `a` is `/a=/a`, and `a=r/s` is `/a=./r/s`.
-Such a name on the left is a service name.
+Such a name on the left is a service name, so a label with a `-` is written there as a path, such as `/apple-press`.
 `/` alone on either side gets `invalid_argument`.
 
 A local path leads down by the names of realms, one realm at each part.
@@ -1017,8 +1022,8 @@ The Linker binds `/NAME=./NAME` in the daemon's realm for each, and with `local`
   `StartDaemon` ends the stop and starts a task with no wait.
   A stop of a daemon that is stopped, and a start of a daemon that is not, change nothing and are no error.
 - A daemon serves the names of the member `serve` of `NewDaemon`.
-  Each is a service name, and a name that starts with `sealab` is a name like any other.
-  `serve` with `cron` is refused with `invalid_argument`, as is a name twice in `serve`, a name that is no service name, a name of more than 84 bytes, and one of the five names that are read as a path of two parts ("The system's paths").
+  Each is a served name ("Names"), and a name that starts with `sealab` is a name like any other.
+  `serve` with `cron` is refused with `invalid_argument`, as is a name twice in `serve`, a name that is no served name, a name of more than 84 bytes, and one of the five names that are read as a path of two parts ("The system's paths").
   A name that another daemon or a task of the realm serves is refused with `already_exists`.
   So is a name that the maker bound in the daemon's realm, and an inward name of the realm that has a target.
   A name that a bind of the daemon's realm is below is refused with `already_exists` too, because a server takes each path below its name.

@@ -64,7 +64,7 @@ const ServeDir = "/run/sealab/serve"
 // because a task is no unit of type notify and a maker's environment may hold
 // NOTIFY_SOCKET, and with mode 0666:
 // host.DialBelow, which dials the socket of a task that it does not trust,
-// takes only a socket of that mode. name must be a service name. A program that
+// takes only a socket of that mode. ValidServedName must take name. A program that
 // serves several names calls ServeNamed once for each, with one http.Server
 // each.
 func ServeNamed(ctx context.Context, name string, srv *http.Server) error {
@@ -85,8 +85,8 @@ func ListenNamed(dir, name string) (net.Listener, error) {
 
 // namedSocket is the path of the socket of name in dir.
 func namedSocket(dir, name string) (string, error) {
-	if !ValidServiceName(name) {
-		return "", fmt.Errorf("%q is not a service name", name)
+	if !ValidServedName(name) {
+		return "", fmt.Errorf("%q is not a service name: %s", name, ServedNameForm)
 	}
 	return filepath.Join(dir, name+".sock"), nil
 }
@@ -108,8 +108,8 @@ func CheckSocketFlag(fs *flag.FlagSet, name, socket string) error {
 		}
 		return nil
 	}
-	if !ValidServiceName(name) {
-		return fmt.Errorf("--name is %q, which is not a service name", name)
+	if !ValidServedName(name) {
+		return fmt.Errorf("--name is %q, which is not a service name: %s", name, ServedNameForm)
 	}
 	if _, err := os.Stat(ServeDir); err != nil {
 		return fmt.Errorf("without --socket it serves as a task that serves a name: %w", err)

@@ -622,9 +622,10 @@ func TestTheVariableNamesTheRealmsServiceAndAnEmptyOneIsTheDefault(t *testing.T)
 		want string
 	}{
 		{"SEALAB_PROXY_ANTHROPIC_SERVICE=team.anthropic", "/team.anthropic/Messages"},
+		{"SEALAB_PROXY_ANTHROPIC_SERVICE=apple-press", "/apple-press/Messages"},
 		{"SEALAB_PROXY_ANTHROPIC_SERVICE=", "/anthropic/Messages"},
 	} {
-		rl := holdsAnthropic("anthropic", "team.anthropic")
+		rl := holdsAnthropic("anthropic", "team.anthropic", "apple-press")
 		sock := servicetest.Listen(t, rl)
 		r := newRun(t, sock, holdScript)
 		r.c.Environ = append(r.c.Environ, c.env)

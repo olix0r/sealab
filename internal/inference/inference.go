@@ -313,15 +313,15 @@ type route struct {
 	transport *http.Transport
 }
 
-// New checks c and makes the service. It refuses a name that is not a
-// service name, a provider that lacks a part, an address that is not an
+// New checks c and makes the service. It refuses a name that
+// service.ValidServedName does not take, a provider that lacks a part, an address that is not an
 // origin, and a key file that cannot serve, such as one that the group or
 // others can read. It takes an empty KeyFile only with a provider that has no
 // SetCredential, no Exchange and no Account, and such a provider only with an
 // empty KeyFile. Its error never holds the content of the key file.
 func New(c Config) (*Service, error) {
-	if !service.ValidServiceName(c.Name) {
-		return nil, fmt.Errorf("%q is not a service name: one or more parts joined by dots, each a letter and then letters, digits and underscores", c.Name)
+	if !service.ValidServedName(c.Name) {
+		return nil, fmt.Errorf("%q is not a service name: %s", c.Name, service.ServedNameForm)
 	}
 	p := c.Provider
 	if _, err := parseOrigin(p.Origin); err != nil || len(p.Endpoints) == 0 || p.RequestID == "" ||

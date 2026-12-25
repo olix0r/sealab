@@ -426,7 +426,8 @@ Options:
                     the task binds at
                     /run/sealab/serve/NAME.sock with mode 0666; may be given
                     more than once. Only the maker of the realm may use it, with
-                    --realm.
+                    --realm. NAME is a label, as for "sealab daemon new"; the
+                    earlier form is still read.
   --local           keep the names of --serve local: one serves ./NAME, and
                     the realm gets no bind of it; a name that the realm still
                     holds with nothing that serves it reaches the task
@@ -476,8 +477,12 @@ Options:
                     HTTP on it: GET /NAME gives its description, and each call
                     carries in Sealab-Realm the path of its caller, by ids, from
                     the lowest realm that holds the caller and the daemon.
-                    A NAME is a service name that is not read as a path of the
-                    system, as sealab.task is;
+                    A NAME is a label: a lower-case letter, then lower-case
+                    letters, digits or -, with a letter or a digit last, of at
+                    most 63 bytes. The earlier form is still read: parts joined
+                    by dots, each a letter and then letters, digits and _, of
+                    at most 84 bytes in all.
+                    No NAME is read as a path of the system, as sealab.task is;
                     no other daemon or task of the realm serves it, and without
                     --local the realm's maker did not bind it.
   --local           keep the names of --serve local: the realm gets no bind of

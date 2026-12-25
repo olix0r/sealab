@@ -1,5 +1,5 @@
 // Command sealab-svc-git runs the git service, as a service of the host or as a task that serves: it
-// serves one service name on one unix socket, for one remote. docs/reference/git.md,
+// serves one name on one unix socket, for one remote. docs/reference/git.md,
 // "The git service", says what it does.
 package main
 
@@ -74,7 +74,7 @@ func serve(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
-	svc := fs.String("name", "", "the service name that it serves, such as git.sealab")
+	svc := fs.String("name", "", "the name that it serves, a label or a service name, such as git.sealab")
 	socket := fs.String("socket", "", "the unix socket to serve as a service of the host, in a directory that no task mounts; without it, the program serves as a task that serves the name, in "+service.ServeDir)
 	state := fs.String("state", "", "the service's directory on the disk; the copy of the remote is "+copyDir+" in it")
 	remote := fs.String("remote", "", "the URL of the remote, as git takes it, such as src@localhost:sealab.git")

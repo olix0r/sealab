@@ -806,7 +806,7 @@ func (k Kind) service(environ []string) (string, bool, error) {
 	if p, err := paths.Parse(name); err == nil && !p.Local() {
 		return name, true, nil
 	}
-	if !service.ValidServiceName(name) {
+	if !service.ValidServedName(name) {
 		// The value is not put into a command line: it is no name.
 		return "", true, fmt.Errorf("the variable %s does not hold a path of the realm or a valid name of a service: %q is not a valid name", k.ServiceVar(), name)
 	}

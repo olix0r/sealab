@@ -241,3 +241,16 @@ func TestExchangeCallsTheProviderWithDo(t *testing.T) {
 		t.Fatalf("answer %d; the provider got %+v", w.Code, got)
 	}
 }
+
+// A label is a name that a service serves, and the refusal of a name states
+// both forms.
+func TestNewTakesALabel(t *testing.T) {
+	c := Config{Name: "apple-press", KeyFile: keyFile(t, testKey, 0o600), Provider: testProvider(), Upstream: "http://127.0.0.1:1", Log: slog.New(slog.DiscardHandler)}
+	if _, err := New(c); err != nil {
+		t.Fatal(err)
+	}
+	c.Name = "a-"
+	if _, err := New(c); err == nil || !strings.Contains(err.Error(), service.ServedNameForm) {
+		t.Errorf("New of a- answers %v", err)
+	}
+}

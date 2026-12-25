@@ -172,7 +172,7 @@ func TestASocketOfTheInboxThatCannotBeMadeIsAnError(t *testing.T) {
 
 func TestTheVariableNamesTheInbox(t *testing.T) {
 	// 84 bytes is the most of a name that a daemon serves.
-	for value, name := range map[string]string{"": "inbox", "mine": "mine", "a.b": "a.b", strings.Repeat("a", 84): strings.Repeat("a", 84)} {
+	for value, name := range map[string]string{"": "inbox", "mine": "mine", "a.b": "a.b", "apple-press": "apple-press", strings.Repeat("a", 84): strings.Repeat("a", 84)} {
 		r := inboxRun(t)
 		// A shorter directory, so that the path of the longest name fits.
 		r.c.ServeDir = shortDir(t)
@@ -189,8 +189,8 @@ func TestTheVariableNamesTheInbox(t *testing.T) {
 			t.Errorf("%q: %q, %v", value, got, err)
 		}
 	}
-	for _, value := range []string{"no name", "a/b", "a\nb", strings.Repeat("a", 85)} {
-		if _, err := inbox.Name(value); err == nil || !strings.Contains(err.Error(), "SEALAB_INBOX") || strings.Contains(err.Error(), "\n") {
+	for _, value := range []string{"no name", "a/b", "a\nb", "a-", strings.Repeat("a", 85), "a-" + strings.Repeat("b", 62)} {
+		if _, err := inbox.Name(value); err == nil || !strings.Contains(err.Error(), "SEALAB_INBOX") || !strings.Contains(err.Error(), service.ServedNameForm) || strings.Contains(err.Error(), "\n") {
 			t.Errorf("%q: %v", value, err)
 		}
 	}

@@ -9,8 +9,10 @@ let
   # A name of a service is parts joined by dots, each a letter and then
   # letters, digits and `_`. A name of a realm is a lower-case letter and
   # then lower-case letters, digits and `-`. A fragment uses its `name` as
-  # both unless it is given a `realm`, so it refuses here what the Linker
-  # would refuse at a switch, when it ends the unit before the daemons.
+  # both unless it is given a `realm`, and in the names of its volumes, which
+  # are names of a service. So it takes no label with a `-` as `name`, though
+  # a daemon serves one. It refuses here what would fail at a switch, when the
+  # switch ends the unit before the daemons.
   part = "[A-Za-z][A-Za-z0-9_]*";
   named =
     fragment: name: realm: value:

@@ -467,6 +467,27 @@ func TestServeSocketHasMode0666(t *testing.T) {
 	}
 }
 
+// The refusal of a name states both forms.
+func TestTheRefusalOfANameStatesALabel(t *testing.T) {
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is missing")
+	}
+	here, _ := filepath.Abs(".")
+	out, err := runPython(py, `
+import sealab
+try:
+    sealab.serve("a-", "d", {}, directory="/none")
+except ValueError as e:
+    print(e)
+`, []string{"PYTHONPATH=" + here}, pythonLimit)
+	for _, want := range []string{"it is a label", "of the earlier form"} {
+		if err != nil || !strings.Contains(string(out), want) {
+			t.Errorf("the refusal of a- lacks %q: %v: %s", want, err, out)
+		}
+	}
+}
+
 func TestServeRefusesANameBeforeItBinds(t *testing.T) {
 	py, err := exec.LookPath("python3")
 	if err != nil {
@@ -474,7 +495,7 @@ func TestServeRefusesANameBeforeItBinds(t *testing.T) {
 	}
 	here, _ := filepath.Abs(".")
 	long := strings.Repeat("a", 85)
-	for _, name := range []string{"", "1a", "a b", "a/b", "a..b", ".a", "a.", "a-b", "é", "sealab.task", "sealab.telemetry.read", long, "a\n"} {
+	for _, name := range []string{"", "1a", "a b", "a/b", "a..b", ".a", "a.", "a-", "A-b", "a_b-c", "a-" + strings.Repeat("b", 62), "é", "sealab.task", "sealab.telemetry.read", long, "a\n"} {
 		dir := t.TempDir()
 		out, err := runPython(py, `
 import os, sealab
@@ -492,7 +513,7 @@ except ValueError:
 	}
 	// The longest name and a name of several parts are served, and a name that
 	// starts with sealab is a name like any other.
-	for _, name := range []string{strings.Repeat("a", 84), "team.graph_2", "sealab", "Sealab.x"} {
+	for _, name := range []string{strings.Repeat("a", 84), "team.graph_2", "sealab", "Sealab.x", "apple-press", "a-b-c", "a" + strings.Repeat("-", 61) + "b"} {
 		s := serveNamed(t, name)
 		if status, _, _ := s.do(t, "GET", "/"+name, ""); status != 200 {
 			t.Errorf("name %q: status %d", name, status)

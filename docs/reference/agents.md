@@ -167,7 +167,7 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
 - `serve` binds `directory/NAME.sock` with mode 0666.
   `directory` is a keyword and is `/run/sealab/serve` by default.
   The socket has its mode from its first sight at its name: the module binds under another name, sets the mode, listens, and renames.
-- `serve` raises `ValueError` before it binds for a name that is not a service name, a name of more than 84 bytes, a name that is read as a path of the system, such as `sealab.task`, an endpoint name that is not one part, and a `protocol` that is not a reference ("Requests" in the contract).
+- `serve` raises `ValueError` before it binds for a name that is not a served name (`docs/realm-contract.md`, "Names"), a name of more than 84 bytes, a name that is read as a path of the system, such as `sealab.task`, an endpoint name that is not one part, and a `protocol` that is not a reference ("Requests" in the contract).
 - `GET /NAME` answers the description: `service`, `description` and `endpoints`, each with `name`, `description`, and `inputSchema`, `outputSchema` and `examples` on an endpoint with schemas.
   It has `protocol` only when `serve` has the keyword `protocol`.
 - `POST /NAME/ENDPOINT` calls the function with the body as a `dict`.
@@ -283,7 +283,7 @@ The front serves the inbox when the task has the directory `/run/sealab/serve`, 
 When the directory is not there, there is no inbox, the front says nothing of it, and the harness runs.
 The name is the value of `SEALAB_INBOX`, or `inbox` when the variable is not set or is empty.
 A value that is no name that a daemon may serve ends the front with status 1 before the harness starts, with one line that names the variable, also when the directory is not there.
-Such a name is a service name of at most 84 bytes.
+Such a name is a served name (`docs/realm-contract.md`, "Names") of at most 84 bytes.
 The Linker refuses the serve of a name that is read as a path of the system, such as `sealab.task`.
 A front that finds a socket at the local address does not read the variable.
 The front serves two sockets, and both are ready before the harness starts:

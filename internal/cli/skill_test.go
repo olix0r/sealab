@@ -1250,7 +1250,7 @@ func TestTheRealmTopicSaysWhereAServiceNameComesFromAndWhenItChanges(t *testing.
 		}
 	}
 	for _, s := range []string{
-		"A realm holds service names that its maker bound, that its daemons and tasks serve, and that were bound inward from below.",
+		"A realm holds names that its maker bound, that its daemons and tasks serve, and that were bound inward from below.",
 		"With `/sys/realm`, a task adds the last kind with `sealab realm bind --bind SERVICE=REALM/.../SERVED`, each REALM directly below the one before.",
 		"`/sys/task`, `/sys/realm`, `/sys/volume`, `/telemetry/write` and `/telemetry/read` bind under any path, `/sys/volume` only in a realm that holds the realm service too.",
 		"A server's facts need `--attr sealab.telemetry/facts=enabled` on its realm.",

@@ -195,6 +195,7 @@ The outer task writes the inner task's hello on standard output and the line of 
 bin/sealab task run --detach --realm team --serve inbox base -- python3 -m app.inbox
 ```
 
+- `NAME` has the form of a `NAME` of `daemon new`, a label or the earlier form ("A daemon").
 - Only the maker of the realm uses it, with `--realm`.
   A task that a task runs with no realm named serves no name, so no task takes a name that the tasks beside it call.
 - The realm binds `/NAME` to `./NAME` from the start until the task has ended or a stop of it is accepted, and can lend it to the realms below it.
@@ -260,7 +261,9 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
 - `--serve NAME` makes the daemon a server, and may be given more than once.
   The daemon's realm binds `/NAME` to `./NAME`, and can lend it to the realms below it.
   Each task of the daemon binds a unix socket at `/run/sealab/serve/NAME.sock`, with mode 0666, for each name.
-  A `NAME` is a service name, and appears once.
+  A `NAME` is a label, such as `apple-press`: a lower-case letter, then lower-case letters, digits or `-`, with a letter or a digit last, of at most 63 bytes.
+  The earlier form, a service name of at most 84 bytes, is still read (`docs/realm-contract.md`, "Names").
+  A `NAME` appears once.
   It is none of the five names that are read as a path of the system's, such as `sealab.task` (see `docs/realm-contract.md`, "The system's paths").
   `daemon new` refuses a name that the realm holds already with `already_exists`; with `--local`, it refuses only a name that another daemon or a task of the realm serves (`docs/realm-contract.md`, "A daemon").
   `--serve` with `--cron` is refused, by the command line and by the Linker.

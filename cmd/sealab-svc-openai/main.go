@@ -1,5 +1,5 @@
 // Command sealab-svc-openai runs the inference service for the provider
-// OpenAI, as a service of the host or as a task that serves: it serves one service name on one unix
+// OpenAI, as a service of the host or as a task that serves: it serves one name on one unix
 // socket, and passes each call to the Responses API with the credential of
 // one key file. docs/reference/inference.md, "The inference service", says what it does.
 package main

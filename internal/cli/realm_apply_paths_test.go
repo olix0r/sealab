@@ -158,3 +158,37 @@ func (h *testHost) realmIDIn(t *testing.T, id, realm string) string {
 	}
 	return r.ID
 }
+
+// A text may give a daemon labels to serve, and a bind that reaches one by its
+// path. The same text again then changes nothing.
+func TestApplyOfADaemonThatServesALabel(t *testing.T) {
+	t.Parallel()
+	h := newTestHost(t)
+	h.must(t, "realm", "new", "dev", "--bind", "/sys/realm", "--bind", "/sys/task", "--image", "runs")
+	id := h.task(t, "dev")
+	socket := socketOf(h, id)
+	const text = `{` + protocolOf + `,"bind":{"/p":"./w/apple-press"},"realms":{"w":{"images":{"runs":"runs"},"daemons":{"d":{"image":"runs","serve":["apple-press","v1"]}}}}}`
+	code, out, errb := applyAt(socket, text, "-")
+	if code != 0 || !strings.Contains(out, "realm w: made\n") || !strings.Contains(out, "inward /p: made\n") || errb != "" {
+		t.Errorf("apply: exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+	for _, args := range [][]string{{"-"}, {"--check", "-"}} {
+		if code, out, errb := applyAt(socket, text, args...); code != 0 || out != "" || errb != "" {
+			t.Errorf("apply %s of the same text: exit %d, stdout %q, stderr %q", strings.Join(args, " "), code, out, errb)
+		}
+	}
+	code, out, errb = h.in(id, "realm", "show", "--json", "w")
+	var r realmOut
+	if code != 0 || json.Unmarshal([]byte(out), &r) != nil {
+		t.Fatalf("realm show w: exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+	sources := map[string]string{}
+	for _, s := range r.Services {
+		sources[s.Name] = s.Source
+	}
+	for _, name := range []string{"/apple-press", "/v1"} {
+		if sources[name] != "daemon d" {
+			t.Errorf("realm w gives %s the source %q, want %q", name, sources[name], "daemon d")
+		}
+	}
+}
