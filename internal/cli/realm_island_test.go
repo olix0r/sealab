@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -207,5 +209,40 @@ func TestCheckTellsATextOfAnAllowanceAsADifference(t *testing.T) {
 	}
 	if got := w.writes(); len(got) != 0 {
 		t.Errorf("apply wrote: %v", got)
+	}
+}
+
+// Each command of the example of an island in the reference runs, and its task
+// has the island that the example says. The stand-in for the Runner runs no
+// program of a task, so what the task reaches is not checked here.
+func TestTheExampleOfAnIslandRuns(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/reference/realms.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(doc), "### An island from the root to a task")
+	_, rest, fenced := strings.Cut(rest, "```\n")
+	block, _, closed := strings.Cut(rest, "```")
+	if !ok || !fenced || !closed {
+		t.Fatal("the reference has no example of an island")
+	}
+	h := newTestHost(t)
+	exit := 0
+	h.runner.plan["localhost/sealab-base:dev"] = memPlan{exit: &exit}
+	shown := ""
+	for line := range strings.Lines(block) {
+		args := shellWords(t, strings.TrimSpace(line))
+		if len(args) == 0 || args[0] != "bin/sealab" {
+			t.Fatalf("the line %q is no command of sealab", line)
+		}
+		out := h.must(t, args[1:]...)
+		if args[1] == "task" && args[2] == "show" {
+			shown = out
+		}
+	}
+	wantLines(t, "task show", shown, `ISLAND +ALLOWANCE`, `/web +out tcp to example.com:80`)
+	want := []string{"out tcp to example.com:80"}
+	if got := h.runner.starts; len(got) != 1 || !slices.Equal(got[0].Island, want) || got[0].Network != "" {
+		t.Errorf("the starts are %+v", got)
 	}
 }

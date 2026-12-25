@@ -11,7 +11,7 @@ It combines eight things:
 | **Images** | the one that its start chooses | those that its maker lends |
 | **Networks** | none, or the one that its start names | those that its maker lends |
 | **Devices** | none, or those that its start names | those that its maker lends |
-| **Island** | nothing: the Runner can start a task in an island, and no start asks for one yet | the allowances that its maker lends |
+| **Island** | all that its allowances give, when its start names no network | the allowances that its maker lends |
 | **Volumes** | each one, at `/vol/NAME` | those that its maker lends, whole or one directory, read-write or read-only |
 | **Attributes** | none: the Linker reads them | those that its maker lends |
 | **Limits** on memory, processes and CPU | a share, with everything else in the realm | a share, and a lower limit if its maker sets one |
@@ -36,7 +36,7 @@ The traffic of a network does not pass through the Linker ("A realm's networks")
 - The environment and the working directory are settings for the tasks of the realm.
   They are not lent: a realm below starts with none ("A realm's environment", "A realm's working directory").
 - A realm has no process of its own.
-  A task is a program that runs in a realm, in a container with no network but the one that its start names, and holds the realm's services under the same paths ("A task").
+  A task is a program that runs in a realm, in a container whose network is the one that its start names, or else the realm's island, and holds the realm's services under the same paths ("A task").
 - The root realm, the host's own socket, is the one exception: it holds every service of the host, each under its own service name, and the system's three services at `/sys/realm`, `/sys/task` and `/sys/volume` ("The system's paths"), and its list follows the directory where the host's services serve (`docs/reference/services.md`, "The host's services").
   It also holds each attribute that the Linker knows ("A realm's attributes").
 - The Linker serves each task that runs on a socket of its own.
@@ -494,7 +494,7 @@ A word has the form of an image's word, and the rules on a missing word, on the 
 - A realm takes a word held by its immediate parent, and holds no network that its maker does not lend.
 - `Run`, `Spawn` and `NewDaemon` take one word as the member `network`.
   A word that the realm lacks gets `not_found`, and the message lists the realm's networks.
-  A task whose start gives no word has no network, whatever its realm holds.
+  A task whose start gives no word runs in the realm's island, and has no network when the realm has no island ("A realm's island").
   A `Run` or a `Spawn` gets `unavailable`, and starts no task, when a `Bind` changes a network or a device of the call before the task starts.
 - The start of a task with a network waits until the host has a default route, IPv4 or IPv6, because podman makes the network from the host's routes of that moment.
   The task is `starting` until then, and fails when systemd's limit on the time of a start passes first.
@@ -540,8 +540,29 @@ The rules of a word, of a missing word, of a realm below and of the bound of 16 
 ## A realm's island
 
 A realm holds an *island*: a set of allowances for the network, each a text under a path.
-The Runner can start a task in an island, with the allowances that the start gives it.
-No start asks for one yet: a start does not read a realm's island, and a task whose start names no network has none.
+A task of the realm whose start names no network runs in the island: it reaches what the allowances of the realm give, and nothing else.
+
+| The realm's island | The start names a network | The task has |
+|---|---|---|
+| empty | no | no network |
+| empty | yes | that network |
+| holds an allowance | no | the island |
+| holds an allowance | yes | that network, and not the island |
+
+- One rule holds for `Run`, `Spawn`, a task of a daemon, a start of a task in its own realm and a foreground start.
+- No call of a start takes an allowance, a path of an island or a switch for one: the texts come from what the realm holds.
+  A start gives the Runner the texts of the island, sorted, each one once.
+- The island of a task is the one of its start.
+  A changed or a removed allowance is refused while a task runs.
+  An added allowance reaches the next task, and not one that runs.
+- On a host with no `rasta`, the start of a task in an island gets the Runner's `unavailable`, and starts nothing.
+  A daemon waits and tries again, as after any start that fails.
+- A realm that holds a prefix only to lend it on runs its own tasks in all of it.
+- A realm that holds a network word too has a way beside its island: each start in it can name the word.
+  An operator who wants the island as the only way out lends the realm no network word.
+- An `in` allowance claims a port of the host for one task.
+  A second task of the realm that starts while the first runs fails, and its log names the port.
+  Such an allowance belongs in a realm of one daemon.
 
 A maker lends a realm's island in the member `island` of `/sys/realm/New` and of `/sys/realm/Bind`, an object from each path of the realm to a path of its source.
 
@@ -549,7 +570,13 @@ A maker lends a realm's island in the member `island` of `/sys/realm/New` and of
 - The root takes the text of one allowance as the source of a path, such as `out tls to api.example.com:443`, in a `Bind` with no `realm`.
   Each of these gets `invalid_argument`: a name that is no path, a source that starts with `/`, a text that does not start with `in ` or `out `, a text with a byte outside printable ASCII or with a comma, a text of more than 1024 bytes, a path with another path of the root below it, and more than 64 paths.
   One path holds one allowance.
-  The Linker checks the form of the text alone, runs no program for it, and does not judge its language.
+  A text that starts with `in ` ends in ` from host`, and any other gets `invalid_argument`: `an "in" allowance takes "from host" alone for now`.
+- The Linker does not judge the language of a text.
+  A `Bind` of the root that adds an allowance, or changes a text, has the Runner check each new text before it writes a record.
+  A text that `rasta` refuses gets `invalid_argument`, with the path of the allowance and the reason of `rasta`.
+  On a host with no `rasta`, such a `Bind` gets the Runner's `unavailable`.
+  A `Bind` that only removes allowances, or that touches none, asks nothing, so an operator can clear an island on such a host.
+  A restore asks nothing, so the Linker starts on such a host, and holds what it held.
 - A realm below the root takes a path of the realm above as the source.
   A bind `LEFT=SOURCE` gives each path above that is `SOURCE` or is below it, with `LEFT` in place of `SOURCE`.
   So a prefix takes each allowance below it, also one that is added later, and a realm can rename a path or a prefix.
@@ -570,11 +597,16 @@ A change of an island takes the rule of a word of the root, so a realm below nev
 - A change after which a bind of a realm below gives no path, or a realm below holds more than 64 paths, is refused, and the message names that realm.
   A removal below a prefix that keeps another allowance is taken, and each realm below then holds less.
 - A restore resolves each island again, and holds a realm with a bind that gives no path.
+  A record of the root with a text that fails a check of its form, an `in` allowance not `from host` among them, is held, and so is each realm that takes a word or an allowance of the root.
 
 `Show` of `/sys/realm` and `GET /` give a realm's island in the member `island`, a list sorted by `name` and absent when it is empty.
 Each entry has `name`, the path in the realm, and `allowance`, the text.
 `Show` of a realm directly below the caller's realm gives in `given` the bind that gives the path, whole, as `/llm=/providers` ("What the maker gave").
 `List` does not give the island.
+
+`Show` of `/sys/task` gives in `island` each allowance that the task started with, sorted by `name`, each with `name` and `allowance`, and absent for a task in no island.
+`List` and `Wait` do not give it.
+The record of the task holds it, as each path with its text, before the Runner gets the start, and a restore reads it from the record alone.
 
 ## A realm's volumes
 
@@ -835,7 +867,7 @@ A service of the host is trusted not to name itself where that matters, as "What
 
 ## A task
 
-A task is a program in a container with a read-only root and `/tmp` to write in, and with no network and no device but those that its start names ("A realm's networks", "A realm's devices").
+A task is a program in a container with a read-only root and `/tmp` to write in, with no device but those that its start names, and with the network that its start names, or else the realm's island, and with no island no network ("A realm's networks", "A realm's devices", "A realm's island").
 The root of a task with a device is not read-only.
 It runs in a realm and holds the realm's services, under the same paths. A task cannot narrow or rename them: a task that must hold less runs in a realm that holds less.
 Each task has a scope of its own on the Runner's tree, directly below the realm or the task that it runs under. The task's socket is the socket of that scope.
@@ -934,6 +966,7 @@ The Linker removes such a task when its `Spawn` fails, so a caller sees it only 
   The stream `island` is not one that the task writes: it holds the facts of the task's island, one line for each opening and each refusal.
   `Output` of `island` takes `lines` and `follow` as `stderr` does, takes no `from`, has no header `Output-Dropped`, and has the same readers.
   It is empty for a task that ran in no island.
+- `Show` gives in `island` what the task started with ("A realm's island").
 - The Runner keeps at most 1 MiB of `stdout` by default, and an answer of `stderr` without `follow` holds at most as much; the host can set another limit with `sealab runner --output-limit BYTES`.
   `stdout` is the task's result: the Runner keeps its first bytes, and drops and counts the bytes after them, so that a result is whole or known to be cut.
   `stderr` is the task's log: it goes to the host's journal, and `Output` of `stderr` gives its end, the last lines that fit in the limit.
@@ -1298,7 +1331,7 @@ The answer to `GET /` explains the realm in one request. It is a JSON object wit
 - `images`: the realm's images, sorted by word, each with `image`, the realm's word, and `source`, the full name that it leads to; absent when it has none. On the host's socket, the images of the root ("The words of the root").
 - `networks`: the realm's networks, sorted by word, each with `network`, the realm's word, and `source`, the host's source that it leads to; absent when it has none. On the host's socket, the networks of the root ("The words of the root").
 - `devices`: the realm's devices, sorted by word, each with `device`, the realm's word, and `source`, the CDI name that it leads to; absent when it has none. On the host's socket, the devices of the root ("The words of the root").
-- `island`: the realm's island, sorted by `name`, each with `name`, the realm's path, and `allowance`, the text; absent when it has none. On the host's socket, the island of the root ("A realm's island"). The Runner can start a task in an island, and no start asks for one yet.
+- `island`: the realm's island, sorted by `name`, each with `name`, the realm's path, and `allowance`, the text; absent when it has none. On the host's socket, the island of the root ("A realm's island"). A task of the realm whose start names no network runs in it.
 - `volumes`: the realm's volumes, sorted by name, each with `name`, `path` (`/vol/NAME`), `mode` (`rw` or `ro`); absent when it has none. On the host's socket, each `source` that the host offers ("A realm's volumes").
 
 `GET /<path>` of a server gets the same entry that `GET /` gives that path, from the same check.
@@ -1696,7 +1729,7 @@ A service may hold a call open until something changes or a time passes, and the
 
 These endpoints wait:
 
-- `/sys/task/Wait` takes a task and `timeout_seconds`, at most 60, and answers as `Show` does, without `args`, `env`, `workdir`, `serve` and `local`: at once when the task has ended, and else when the time passes. A state of `starting` or `running` in the answer says that the time passed first.
+- `/sys/task/Wait` takes a task and `timeout_seconds`, at most 60, and answers as `Show` does, without `args`, `env`, `workdir`, `serve`, `local` and `island`: at once when the task has ended, and else when the time passes. A state of `starting` or `running` in the answer says that the time passed first.
 - The Runner's `Wait`, which the Linker alone calls, takes a cursor, which the client copies from the last answer, and answers with the events after it and the next cursor. A cursor is opaque to the client. The answer counts the events that the Runner dropped since the cursor, when its log was too short; a client that sees a number above zero reads the full state again.
 
 ## A stream

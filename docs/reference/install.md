@@ -227,8 +227,9 @@ The words stay after a restart and a reboot, and a build of an image under the s
 
 The Runner can start a task in an *island*: a network that reaches only what its allowances give (`docs/reference/realms.md`, "A realm's island").
 The program `rasta` makes each island.
-No start of a task asks for an island yet.
-A host without `rasta` runs every task, and its Runner refuses an island and a check of an allowance.
+A task runs in one when its start names no network and its realm holds an island.
+A host without `rasta` runs each task of a realm with no island, and each task that names a network.
+There, a task that needs an island does not start, and a `realm bind` of the root that adds or changes an allowance is refused.
 
 Without Nix, the host needs `nft` and `ip`, and a build of `rasta`, which is in Rust:
 

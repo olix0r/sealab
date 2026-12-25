@@ -182,7 +182,8 @@ The realm's record holds each image as its maker gave it, and a restart and a re
 
 ## A realm's networks
 
-A realm has networks by words, as it has images, and a task of it has no network unless its start gives a word.
+A realm has networks by words, as it has images, and a task of it has one of them when its start gives the word.
+A task whose start gives none runs in the realm's island, and has no network when the realm has no island (see "A realm's island").
 A maker gives them with `--network WORD[=SOURCE]`, at `realm new` and at `realm bind`, in the member `networks`:
 
 ```
@@ -245,7 +246,18 @@ No limit bounds the memory of a GPU: two tasks on one GPU can take it all from e
 ## A realm's island
 
 A realm holds an *island*: a set of allowances for the network, each a text under a path.
-No task runs in an island yet: a start does not read it, and a task whose start names no network has none.
+A task of the realm whose start names no network runs in the island: it reaches what the allowances give, and nothing else.
+
+| The realm's island | The start names a network | The task has |
+|---|---|---|
+| empty | no | no network |
+| empty | yes | that network |
+| holds an allowance | no | the island |
+| holds an allowance | yes | that network, and not the island |
+
+This holds for `task run`, `daemon new` and each start in a task.
+`sealab realm show` lists under `ISLAND` what a realm holds, and `sealab task show` what a task started with.
+`sealab task output --island TASK` lists what a task in an island opened and what was refused.
 
 The root states the text of each allowance.
 Each realm below takes allowances by the paths of the realm above, whole or by a prefix, and can rename them:
@@ -262,6 +274,41 @@ sealab realm new models/claude --island /llm=/providers/anthropic
 A prefix also gives what is added below it later, so `models` gains each allowance that the root adds below `/providers`.
 `sealab realm show` prints the island in a table with the columns `ISLAND` and `ALLOWANCE`, and `GIVEN` for a realm directly below your own.
 `docs/realm-contract.md`, "A realm's island", gives the rules.
+
+Three things follow from the table:
+
+- A realm that holds a prefix only to lend it on runs its own tasks in all of it.
+  Above, a task of `models` reaches both providers.
+- A realm that holds a network word too has a way beside its island: each start in it can name the word.
+  To make the island the only way out, lend the realm no network word.
+- An `in` allowance claims a port of the host for one task.
+  A second task of the realm that starts while the first runs fails, and its log names the port.
+  Such an allowance belongs in a realm of one daemon.
+
+A host needs the program `rasta` for an island (see `docs/reference/install.md`, "Islands").
+The root has `rasta` check each text that a `Bind` adds or changes, so a `Bind` that does either is refused on a host without it.
+A `Bind` that only removes allowances is taken there.
+An `in` allowance takes `from host` alone for now.
+
+### An island from the root to a task
+
+This example runs on a host with `rasta` and the base image of `docs/reference/install.md`, "Install":
+
+```
+bin/sealab realm bind --image base=localhost/sealab-base:dev
+bin/sealab realm bind --island /providers/example='out tcp to example.com:80'
+bin/sealab realm new models --image base --island /providers
+bin/sealab realm new models/web --image base --island /web=/providers/example
+bin/sealab task run --detach --realm models/web --label reach base -- sh -c 'for n in example.com example.org; do curl -s -o /dev/null --max-time 15 http://$n/ && echo "$n reached" || echo "$n not reached"; done'
+bin/sealab task wait --output --realm models/web reach
+bin/sealab task output --island --realm models/web reach
+bin/sealab task show --realm models/web reach
+bin/sealab realm remove models
+```
+
+The task says `example.com reached` and `example.org not reached`.
+The output with `--island` lists both names, and `task show` prints `/web` under `ISLAND`.
+The allowance stays in the root: only `realm bind --exact` takes it away (see "The words of the root").
 
 ## A realm's environment
 

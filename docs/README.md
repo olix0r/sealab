@@ -38,7 +38,7 @@ These words have a meaning of their own in the documents.
 | name | What a realm calls a service that it holds: a path, such as `/sys/task`. `anthropic` is read as `/anthropic`. | [realms.md](reference/realms.md) |
 | bind | To give a realm a name, or a word, for a source. | [realms.md](reference/realms.md) |
 | word | What a realm calls an image, a network or a device. | [realms.md](reference/realms.md) |
-| island | The set of allowances for the network that a realm holds, each under a path. No task runs in one yet. | [realms.md](reference/realms.md) |
+| island | The set of allowances for the network that a realm holds, each under a path. A task whose start names no network runs in it. | [realms.md](reference/realms.md) |
 | allowance | A text of an island that starts with `in` or `out`, such as `out tls to api.example.com:443`. The root states it. | [realm-contract.md](realm-contract.md) |
 | attribute | A grant that a realm holds and no task calls: a key with a value. | [realms.md](reference/realms.md) |
 | volume | A directory on the host's disk that a realm has under a name. | [volumes.md](reference/volumes.md) |
