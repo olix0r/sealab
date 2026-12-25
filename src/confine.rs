@@ -204,6 +204,13 @@ pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
         ]),
         Who::Opener => rules.extend([
             socket_tcp_udp(),
+            // The host's socket of a UDP flow binds the port of its flows.
+            // A filter reads no address, so the call passes for each
+            // socket, and Landlock refuses the bind of each TCP socket.
+            Rule::Any(libc::SYS_bind),
+            // A connection of a peer, on a listener that `rasta` claimed.
+            // The opener makes no listener: its list has no `listen`.
+            Rule::Any(libc::SYS_accept4),
             Rule::Any(libc::SYS_connect),
             Rule::Any(libc::SYS_getsockopt),
             Rule::Any(libc::SYS_setsockopt),
@@ -557,9 +564,14 @@ pub mod tests {
                 assert_eq!(socket(who, &args), KILL, "{} {args:?}", who.name());
             }
         }
-        assert_eq!(action(Who::Opener, libc::SYS_bind, &[]), KILL);
+        // The opener binds the port of a UDP flow and accepts on a claimed
+        // listener. It makes no listener, and names no address in a send
+        // but through `sendmsg`.
+        assert_eq!(action(Who::Opener, libc::SYS_bind, &[]), ALLOW);
+        assert_eq!(action(Who::Opener, libc::SYS_accept4, &[]), ALLOW);
         assert_eq!(action(Who::Opener, libc::SYS_sendto, &[]), KILL);
-        assert_eq!(action(Who::Opener, libc::SYS_accept4, &[]), KILL);
+        assert_eq!(action(Who::Opener, libc::SYS_listen, &[]), KILL);
+        assert_eq!(action(Who::Opener, libc::SYS_poll, &[]), KILL);
         assert_eq!(socket(Who::Gate, &[inet, stream, 0]), ALLOW);
         assert_eq!(socket(Who::Gate, &[inet6, dgram, 0]), ALLOW);
         assert_eq!(action(Who::Gate, libc::SYS_bind, &[]), ALLOW);
@@ -830,7 +842,7 @@ pub mod tests {
         );
         assert_eq!(
             list(Who::Opener),
-            with("connect getpeername getsockname getsockopt recvmsg sendmsg setsockopt shutdown socket?")
+            with("accept4 bind connect getpeername getsockname getsockopt recvmsg sendmsg setsockopt shutdown socket?")
         );
         assert_eq!(
             list(Who::Mover),

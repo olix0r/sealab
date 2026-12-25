@@ -12,13 +12,13 @@ use crate::hello::{self, Found};
 use crate::island::{self, Families, Listeners};
 use crate::join::reset;
 use crate::sys;
-use crate::wire::{Chan, Down, Up};
+use crate::wire::{Chan, Down, Up, MAX_DATAGRAM};
 use socket2::{Domain, Socket, Type};
 use std::collections::HashMap;
 use std::io::{self, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::os::fd::AsFd;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::os::fd::{AsFd, OwnedFd};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -48,6 +48,12 @@ const CONNECTION_AGE: Duration = Duration::from_secs(60);
 const QUESTION_AGE: Duration = Duration::from_secs(30);
 const SWEEP_EACH: Duration = Duration::from_secs(5);
 
+/// How long the task has to accept a connection of a peer.
+const IN_WAIT: Duration = Duration::from_secs(10);
+/// How long the gate drops the datagrams of a flow that the opener refused.
+/// After it, a datagram of the task asks the opener again.
+const REFUSED_FOR: Duration = Duration::from_secs(5);
+
 /// The TLS alert `unrecognized_name`, fatal, in one record (RFC 6066, section 3).
 const ALERT: [u8; 7] = [21, 3, 3, 0, 2, 2, 112];
 
@@ -73,11 +79,28 @@ enum Held {
     },
 }
 
+/// A UDP flow of the task that the gate handed to the opener: the pair of
+/// the task's source and the destination.
+struct Flow {
+    id: u32,
+    /// The moment at which the opener refused the flow.
+    refused: Option<Instant>,
+}
+
+/// The flows by their pair, and the pair of each flow by its number.
+#[derive(Default)]
+struct Flows {
+    by_pair: HashMap<(SocketAddr, SocketAddr), Flow>,
+    by_id: HashMap<u32, (SocketAddr, SocketAddr)>,
+}
+
 /// A record for the thread that sends to the opener.
 enum Queued {
     Record(Up),
     /// The accepted socket of this connection passes with its record.
     Sock(u32, TcpStream),
+    /// The island's socket for the opener's request passes with its record.
+    In(u32, OwnedFd),
 }
 
 pub struct Gate {
@@ -92,6 +115,12 @@ pub struct Gate {
     next: AtomicU32,
     connections: Mutex<HashMap<u32, Held>>,
     questions: Mutex<HashMap<u32, Asked>>,
+    flows: Mutex<Flows>,
+    /// The connections of peers that wait for the task's `accept`.
+    connecting: AtomicUsize,
+    /// The task's addresses. Another address only in a test, which has no island.
+    task_v4: IpAddr,
+    task_v6: IpAddr,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -161,6 +190,11 @@ fn send_queued(opener: &Chan, queue: Receiver<Queued>) {
                     reset(stream);
                 }
             }
+            Queued::In(id, socket) => {
+                // A socket that does not pass closes here, and the opener's
+                // request ends with its limit of time.
+                let _ = opener.send_with(&Up::InSock { id }.encode(), &[socket.as_fd()]);
+            }
         }
     }
 }
@@ -182,6 +216,37 @@ impl Gate {
             next: AtomicU32::new(1),
             connections: Mutex::default(),
             questions: Mutex::default(),
+            flows: Mutex::default(),
+            connecting: AtomicUsize::new(0),
+            task_v4: crate::decide::OWN_V4.into(),
+            task_v6: crate::decide::OWN_V6.into(),
+        }
+    }
+
+    /// A socket of the island that sends as `from`: transparent, and bound
+    /// to that address, which no interface of the island holds. A second
+    /// socket may bind the address of a first: a flow that ended a moment
+    /// ago, or the socket of one answer.
+    fn socket_as(&self, kind: Type, from: SocketAddr) -> io::Result<Socket> {
+        let socket = Socket::new(Domain::for_address(from), kind, None)?;
+        socket.set_reuse_address(true)?;
+        if self.transparent {
+            let (level, option) = if from.is_ipv6() {
+                (sys::SOL_IPV6, sys::IPV6_TRANSPARENT)
+            } else {
+                (sys::SOL_IP, sys::IP_TRANSPARENT)
+            };
+            sys::set_int(socket.as_fd(), level, option, 1)?;
+        }
+        socket.bind(&from.into())?;
+        Ok(socket)
+    }
+
+    /// The task's address of the family of `peer`, at `port`.
+    fn task_at(&self, peer: SocketAddr, port: u16) -> SocketAddr {
+        match peer {
+            SocketAddr::V4(_) => SocketAddr::new(self.task_v4, port),
+            SocketAddr::V6(_) => SocketAddr::new(self.task_v6, port),
         }
     }
 
@@ -232,25 +297,107 @@ impl Gate {
     /// Answers a question from a transparent socket bound to the address that
     /// the task asked, so the task's connected socket takes the answer.
     fn answer(&self, from: SocketAddr, to: SocketAddr, bytes: &[u8]) -> io::Result<()> {
-        let socket = Socket::new(Domain::for_address(from), Type::DGRAM, None)?;
-        socket.set_reuse_address(true)?;
-        if self.transparent {
-            let (level, option) = if from.is_ipv6() {
-                (sys::SOL_IPV6, sys::IPV6_TRANSPARENT)
-            } else {
-                (sys::SOL_IP, sys::IP_TRANSPARENT)
-            };
-            sys::set_int(socket.as_fd(), level, option, 1)?;
-        }
-        socket.bind(&from.into())?;
+        let socket = self.socket_as(Type::DGRAM, from)?;
         socket.send_to(bytes, &to.into())?;
         Ok(())
     }
 
+    /// Hands one datagram of the task to the opener: with a new socket of
+    /// the island for the first of a flow, and with the flow's number for a
+    /// later one that the socket of the flow did not take.
+    ///
+    /// The socket of a flow is bound to the destination and connected to the
+    /// task's source. The kernel gives it each later datagram of the flow,
+    /// and the task reads the destination as the source of each answer.
+    fn flow(&self, from: SocketAddr, to: SocketAddr, data: &[u8]) {
+        let known = {
+            let mut flows = lock(&self.flows);
+            match flows.by_pair.get(&(from, to)) {
+                Some(Flow { id, refused: None }) => Some(Some(*id)),
+                Some(Flow {
+                    refused: Some(when),
+                    ..
+                }) if when.elapsed() < REFUSED_FOR => Some(None),
+                Some(Flow { id, .. }) => {
+                    let id = *id;
+                    flows.by_pair.remove(&(from, to));
+                    flows.by_id.remove(&id);
+                    None
+                }
+                None => None,
+            }
+        };
+        match known {
+            Some(Some(id)) => {
+                let _ = self.send(Up::Datagram {
+                    id,
+                    data: data.to_vec(),
+                });
+                return;
+            }
+            // The opener refused this flow a moment ago.
+            Some(None) => return,
+            None => {}
+        }
+        // A socket that the island does not give is a datagram lost.
+        let Ok(socket) = self.socket_as(Type::DGRAM, to) else {
+            return;
+        };
+        if socket.connect(&from.into()).is_err() {
+            return;
+        }
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut flows = lock(&self.flows);
+            if flows.by_pair.len() >= self.most {
+                return;
+            }
+            flows.by_pair.insert((from, to), Flow { id, refused: None });
+            flows.by_id.insert(id, (from, to));
+        }
+        let record = Up::Flow {
+            id,
+            from,
+            to,
+            data: data.to_vec(),
+        };
+        // The opener holds the socket now, and this copy closes. A socket
+        // that does not pass is a datagram lost: the next one asks again.
+        if self
+            .opener
+            .send_with(&record.encode(), &[socket.as_fd()])
+            .is_err()
+        {
+            let mut flows = lock(&self.flows);
+            flows.by_pair.remove(&(from, to));
+            flows.by_id.remove(&id);
+        }
+    }
+
+    /// Connects to the task as a peer of the host, and hands the socket to
+    /// the opener. The socket is bound to the peer's address, so the task's
+    /// `accept` shows the true peer. A task that does not listen refuses
+    /// the connection, and the opener resets the peer.
+    fn connect_in(&self, id: u32, peer: SocketAddr, port: u16) {
+        let connected = self.socket_as(Type::STREAM, peer).and_then(|socket| {
+            // The kernel bounds a blocking connect by this limit.
+            socket.set_write_timeout(Some(IN_WAIT))?;
+            socket.connect(&self.task_at(peer, port).into())?;
+            socket.set_write_timeout(None)?;
+            Ok(socket)
+        });
+        let _ = match connected {
+            Ok(socket) => self
+                .opener
+                .send_with(&Up::InSock { id }.encode(), &[socket.as_fd()]),
+            Err(_) => self.send(Up::InNone { id }),
+        };
+    }
+
     /// Reads each datagram that the kernel hands over. One to the DNS port is a
-    /// question, whatever its address. This slice drops each other datagram.
+    /// question, whatever its address. Each other datagram belongs to a flow.
     fn datagrams(&self, socket: &Socket) {
-        let mut buf = [0u8; 2048];
+        let mut buf = vec![0u8; MAX_DATAGRAM];
         loop {
             let Ok((len, Some(from), Some(to))) = sys::recv_with_dst(socket.as_fd(), &mut buf)
             else {
@@ -258,6 +405,7 @@ impl Gate {
                 continue;
             };
             if to.port() != self.dns_port {
+                self.flow(from, to, &buf[..len]);
                 continue;
             }
             let question = match dns::parse_question(&buf[..len]) {
@@ -419,6 +567,64 @@ impl Gate {
                     let _ = self.answer(asked.to, asked.from, &reply);
                 }
             }
+            Down::FlowEnd { id, refused } => {
+                let mut flows = lock(&self.flows);
+                let Some(pair) = flows.by_id.get(&id).copied() else {
+                    return;
+                };
+                if refused {
+                    if let Some(flow) = flows.by_pair.get_mut(&pair) {
+                        flow.refused = Some(Instant::now());
+                    }
+                } else {
+                    flows.by_pair.remove(&pair);
+                    flows.by_id.remove(&id);
+                }
+            }
+            Down::InTcp { id, peer, port } => {
+                let none = || {
+                    let _ = self.queue.try_send(Queued::Record(Up::InNone { id }));
+                };
+                if self.connecting.fetch_add(1, Ordering::SeqCst) >= self.most {
+                    self.connecting.fetch_sub(1, Ordering::SeqCst);
+                    return none();
+                }
+                let me = Arc::clone(self);
+                let connector = thread::Builder::new()
+                    .stack_size(128 * 1024)
+                    .spawn(move || {
+                        me.connect_in(id, peer, port);
+                        me.connecting.fetch_sub(1, Ordering::SeqCst);
+                    });
+                if connector.is_err() {
+                    self.connecting.fetch_sub(1, Ordering::SeqCst);
+                    none();
+                }
+            }
+            Down::InUdp {
+                id,
+                peer,
+                port,
+                data,
+            } => {
+                // No call here waits: a UDP socket connects and sends at once.
+                let made = self.socket_as(Type::DGRAM, peer).and_then(|socket| {
+                    socket.connect(&self.task_at(peer, port).into())?;
+                    // The first datagram of the flow. A task that holds no
+                    // socket at the port answers with an error that the
+                    // flow's next send reports, and the flow lives on.
+                    let _ = socket.send(&data);
+                    Ok(socket)
+                });
+                let queued = match made {
+                    Ok(socket) => Queued::In(id, socket.into()),
+                    Err(_) => Queued::Record(Up::InNone { id }),
+                };
+                let _ = self.queue.try_send(queued);
+            }
+            Down::Say { from, to, data } => {
+                let _ = self.answer(from, to, &data);
+            }
         }
     }
 
@@ -451,6 +657,17 @@ impl Gate {
         old.into_iter().for_each(reset);
         lock(&self.questions)
             .retain(|_, asked| now.saturating_duration_since(asked.since) < QUESTION_AGE);
+        let mut flows = lock(&self.flows);
+        let Flows { by_pair, by_id } = &mut *flows;
+        by_pair.retain(|_, flow| {
+            let keep = flow
+                .refused
+                .is_none_or(|when| now.saturating_duration_since(when) < REFUSED_FOR);
+            if !keep {
+                by_id.remove(&flow.id);
+            }
+            keep
+        });
     }
 
     /// Serves the island until the opener is gone.
@@ -468,8 +685,9 @@ impl Gate {
             thread::sleep(SWEEP_EACH);
             me.sweep(Instant::now());
         })?;
-        while let Some((bytes, _)) = self.opener.recv()? {
-            if let Ok(record) = Down::decode(&bytes) {
+        let mut buf = Vec::new();
+        while let Some((len, _)) = self.opener.recv_big(&mut buf)? {
+            if let Ok(record) = Down::decode(&buf[..len]) {
                 self.obey(record);
             }
         }

@@ -2,14 +2,20 @@
 //! socket of the host. It passes the two sockets of an opening to the mover
 //! and keeps neither. It reads no byte of a connection: it calls no `read`
 //! and no `recv` on a socket of an opening.
+//!
+//! It holds the claimed ports. It accepts each connection of a peer and
+//! checks the peer before any byte. It takes each datagram of a claimed UDP
+//! socket with its source, and carries the first datagram of a flow from one
+//! socket to another without a look at it.
 
 #![forbid(unsafe_code)]
 
-use crate::allow::Set;
+use crate::allow::{Allowance, Place, Proto, Set};
+use crate::claim;
 use crate::confine::{self, Who};
 use crate::decide::{
-    decide, keeps, lookup, maps_name, plain, Hello, Lookup, Opening, Transport, Verdict, Why,
-    World, HOST_NAME, HOST_V4, HOST_V6,
+    admit, decide, keeps, lookup, maps_name, plain, shown_peer, Hello, Lookup, Opening, Transport,
+    Verdict, Why, World, HOST_NAME, HOST_V4, HOST_V6, OWN_V4, OWN_V6,
 };
 use crate::dns;
 use crate::facts::Facts;
@@ -18,15 +24,15 @@ use crate::name::Name;
 use crate::netlink::Routes;
 use crate::resolver;
 use crate::sys;
-use crate::wire::{Chan, Down, Move, Moved, Up};
+use crate::wire::{Chan, Down, Move, Moved, ToMover, Up, MAX_DATAGRAM};
 use serde_json::Value;
 use socket2::{Domain, Protocol, Socket, Type};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{self, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -36,6 +42,24 @@ const HELLO_WAIT: Duration = Duration::from_secs(15);
 const SOCKET_WAIT: Duration = Duration::from_secs(5);
 /// How long a host of the outside has to accept a connection.
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
+
+/// How long the gate has to connect to the task for a peer. The gate's own
+/// limit is shorter.
+const IN_WAIT: Duration = Duration::from_secs(12);
+/// How long the gate has to pass the island's socket of a peer's UDP flow.
+const IN_FLOW_WAIT: Duration = Duration::from_secs(5);
+/// How often the opener drops the datagrams of strangers that wait on the
+/// ports of its flows, and ends what waited too long for the gate.
+const SWEEP_EACH: Duration = Duration::from_secs(2);
+/// The most datagrams of strangers that one sweep drops at one port.
+const MAX_DROPPED: usize = 64;
+/// The most events that wait for the thread of the flows. The reader of the
+/// gate's records never waits for that thread: with a full queue it drops
+/// the datagram.
+const MAX_EVENTS: usize = 1024;
+/// The most flows above the bound of openings, between the order that ends
+/// an old flow and the mover's report of its end.
+const OVER: usize = 32;
 
 /// The most openings between the gate's record and the mover's close, and the
 /// most questions at one time. A gate that asks for more gets refusals.
@@ -96,12 +120,91 @@ impl Names {
 enum Later {
     Hello(Hello),
     Sock(OwnedFd),
+    /// The gate has no socket of the island for a peer.
+    NoSock,
 }
+
+type Fields = Vec<(&'static str, Value)>;
 
 /// An opening that the mover holds: the fields of its `close`, and its start.
 struct Moving {
-    fields: Vec<(&'static str, Value)>,
+    fields: Fields,
     started: Instant,
+    /// True for a UDP flow: the thread of the flows learns of its end.
+    flow: bool,
+}
+
+/// What the thread of the flows acts on. One thread holds each UDP flow, so
+/// each event meets the state that the events before it left.
+enum Event {
+    /// The task sends the first datagram of a flow. The island's socket of
+    /// the flow came with the gate's record.
+    Out {
+        id: u32,
+        from: SocketAddr,
+        to: SocketAddr,
+        data: Vec<u8>,
+        island: Option<OwnedFd>,
+    },
+    /// One more datagram of the gate's flow `id`.
+    Stray { id: u32, data: Vec<u8> },
+    /// A datagram came to the claimed port `port`, from `peer`, at the
+    /// address `at` of the host.
+    In {
+        port: u16,
+        peer: SocketAddr,
+        at: Option<SocketAddr>,
+        data: Vec<u8>,
+    },
+    /// The gate's answer to request `id`: the island's socket of a peer's
+    /// flow, or none.
+    Island { id: u32, island: Option<OwnedFd> },
+    /// The mover closed this flow.
+    Closed { opening: u64 },
+}
+
+/// The port of the host from which each flow of one local port of the task
+/// leaves, for one family.
+struct HostPort {
+    /// The unconnected socket of the port. It keeps the port while a flow
+    /// lives, and takes what no flow's socket takes: the datagrams of
+    /// strangers. For a claimed port it is the claimed socket.
+    wild: Arc<Socket>,
+    port: u16,
+    flows: usize,
+    claimed: bool,
+}
+
+/// One UDP flow: a local port of the task and one far end.
+struct Flow {
+    /// The task's port and the family: the key of the flow's port of the host.
+    key: (u16, bool),
+    /// The task's end and the far end, as the island names them.
+    task: SocketAddr,
+    shown: SocketAddr,
+    /// The far end, as the host names it.
+    far: SocketAddr,
+    /// The gate's number of the flow, when the task opened it.
+    gate: Option<u32>,
+    /// A peer's flow that waits for the island's socket: the host's socket
+    /// of the flow, the request, its fields and its start.
+    waiting: Option<(Socket, u32, Fields, Instant)>,
+}
+
+/// The flows, which one thread holds. Each map is ordered: a map with a
+/// hash that a thread makes after the confinement asks the kernel for a
+/// random key, and the opener's list has no such call.
+#[derive(Default)]
+struct Flows {
+    ports: BTreeMap<(u16, bool), HostPort>,
+    by_opening: BTreeMap<u64, Flow>,
+    by_gate: BTreeMap<u32, u64>,
+    /// By the task's port and the far end as the host names it.
+    by_far: BTreeMap<(u16, SocketAddr), u64>,
+    /// By the task's port and the far end as the island names it.
+    by_shown: BTreeMap<(u16, SocketAddr), u64>,
+    /// The requests to the gate that wait for the island's socket.
+    waiting: BTreeMap<u32, u64>,
 }
 
 /// What the resolver says of one question: the code, the life, the addresses.
@@ -132,6 +235,21 @@ pub struct Opener {
     names: Mutex<Names>,
     /// The openings that wait for the gate, by the gate's number.
     connections: Mutex<HashMap<u32, Sender<Later>>>,
+    /// The connections of peers that wait for the gate, by the opener's
+    /// number of the request.
+    inbound: Mutex<HashMap<u32, Sender<Later>>>,
+    next_request: AtomicU32,
+    /// The claimed TCP listeners with their ports, until `serve` starts a
+    /// thread for each.
+    listeners: Mutex<Vec<(u16, TcpListener)>>,
+    /// The claimed UDP sockets, by port and family.
+    claimed: HashMap<(u16, bool), Arc<Socket>>,
+    /// The events for the thread of the flows, and the other end of that
+    /// queue until `serve` starts the thread.
+    events: SyncSender<Event>,
+    evented: Mutex<Option<Receiver<Event>>>,
+    /// The flows whose close found the queue of events full.
+    closed: Mutex<Vec<u64>>,
     /// The openings that the mover holds, by the opener's own number. A gate
     /// that repeats a number changes no fact of another opening.
     moving: Mutex<HashMap<u64, Moving>>,
@@ -197,6 +315,7 @@ impl Opener {
     ) -> Opener {
         let gate = Arc::new(gate);
         let (queue, queued) = mpsc::sync_channel::<Vec<u8>>(MAX_QUEUED);
+        let (events, evented) = mpsc::sync_channel(MAX_EVENTS);
         Opener {
             set,
             gate,
@@ -211,6 +330,13 @@ impl Opener {
             routes: Routes::open().ok(),
             names: Mutex::default(),
             connections: Mutex::default(),
+            inbound: Mutex::default(),
+            next_request: AtomicU32::new(1),
+            listeners: Mutex::default(),
+            claimed: HashMap::new(),
+            events,
+            evented: Mutex::new(Some(evented)),
+            closed: Mutex::default(),
             moving: Mutex::default(),
             next_opening: AtomicU64::new(1),
             questions: AtomicUsize::new(0),
@@ -484,7 +610,14 @@ impl Opener {
         prepare(&far);
         let opening = self.next_opening.fetch_add(1, Ordering::Relaxed);
         // The mover's close finds the opening, however soon it comes.
-        lock(&self.moving).insert(opening, Moving { fields, started });
+        lock(&self.moving).insert(
+            opening,
+            Moving {
+                fields,
+                started,
+                flow: false,
+            },
+        );
         let passed = self
             .mover
             .send_with(&Move { id: opening }.encode(), &[task.as_fd(), far.as_fd()]);
@@ -497,6 +630,628 @@ impl Opener {
         // The opener's copies of both sockets close here. The mover holds the pair.
     }
 
+    /// Takes the sockets that `rasta` claimed: a listener for each TCP port,
+    /// and a socket for each UDP port, of each family. The opener calls this
+    /// once, before it serves.
+    ///
+    /// A claimed UDP socket gets `SO_REUSEPORT` here, after its bind: each
+    /// flow of the port has a connected socket of the same port, and the
+    /// kernel lets a socket share a port only when both have the option.
+    /// The claim itself was bound without it, so no second task shares it.
+    pub fn claim(&mut self, sockets: Vec<Socket>) -> io::Result<()> {
+        for socket in sockets {
+            let (proto, addr) = claim::read(&socket)?;
+            if proto != Proto::Udp {
+                lock(&self.listeners).push((addr.port(), socket.into()));
+                continue;
+            }
+            let (level, with_dst) = if addr.is_ipv6() {
+                (sys::SOL_IPV6, sys::IPV6_RECVORIGDSTADDR)
+            } else {
+                (sys::SOL_IP, sys::IP_RECVORIGDSTADDR)
+            };
+            // Each datagram comes with the address of the host that it
+            // reached: the flow's socket answers from that address.
+            sys::set_int(socket.as_fd(), level, with_dst, 1)?;
+            socket.set_reuse_port(true)?;
+            self.claimed
+                .insert((addr.port(), addr.is_ipv6()), Arc::new(socket));
+        }
+        Ok(())
+    }
+
+    /// The openings at this moment: those that wait for the gate, and those
+    /// that the mover holds.
+    fn live(&self) -> usize {
+        lock(&self.connections).len() + lock(&self.inbound).len() + lock(&self.moving).len()
+    }
+
+    /// The fact of a refusal that concerns a peer or a flow.
+    fn refuse(&self, dir: &str, proto: &str, addr: IpAddr, port: u16, why: &str) {
+        self.facts.refusal(
+            "refuse",
+            &[
+                ("dir", dir.into()),
+                ("proto", proto.into()),
+                ("addr", plain(addr).to_string().into()),
+                ("port", port.into()),
+                ("why", why.into()),
+            ],
+        );
+    }
+
+    /// Admits a peer at a claimed port, or says why not. It gives the place
+    /// of the allowance, and the address under which the task sees the peer.
+    fn admits(
+        &self,
+        transport: Transport,
+        port: u16,
+        peer: IpAddr,
+    ) -> Result<(usize, IpAddr), &'static str> {
+        let world = Live(self);
+        let allowance =
+            admit(&self.set, transport, port, peer, &world).ok_or(Why::NoAllowance.text())?;
+        let on_host = matches!(
+            self.set.0.get(allowance),
+            Some(Allowance::In {
+                from: Place::Host,
+                ..
+            })
+        );
+        let shown = shown_peer(peer, on_host).ok_or("peer-address")?;
+        Ok((allowance, shown))
+    }
+
+    /// Accepts each connection of a claimed port, and checks its peer. A
+    /// stranger gets a reset before the opener reads a byte, and so does a
+    /// peer over the bound of openings.
+    fn accepts(self: &Arc<Self>, port: u16, listener: TcpListener) {
+        loop {
+            let Ok((far, peer)) = listener.accept() else {
+                // No descriptor is free. One frees when an opening closes.
+                thread::sleep(Duration::from_millis(50));
+                continue;
+            };
+            let (allowance, shown) = match self.admits(Transport::Tcp, port, peer.ip()) {
+                Ok(admitted) => admitted,
+                Err(why) => {
+                    reset(far);
+                    self.refuse("in", "tcp", peer.ip(), port, why);
+                    continue;
+                }
+            };
+            let id = self.next_request.fetch_add(1, Ordering::Relaxed);
+            let (sender, later) = mpsc::channel();
+            let full = {
+                let mut inbound = lock(&self.inbound);
+                let full =
+                    inbound.len() + lock(&self.connections).len() + lock(&self.moving).len()
+                        >= self.most;
+                if !full {
+                    inbound.insert(id, sender);
+                }
+                full
+            };
+            if full {
+                reset(far);
+                self.refuse("in", "tcp", peer.ip(), port, "full");
+                continue;
+            }
+            let me = Arc::clone(self);
+            let shown = SocketAddr::new(shown, peer.port());
+            let started = thread::Builder::new()
+                .stack_size(256 * 1024)
+                .spawn(move || {
+                    me.inbound(id, port, far, peer, shown, allowance, later);
+                    lock(&me.inbound).remove(&id);
+                });
+            // With no thread for it, the peer's socket closed with the closure.
+            if started.is_err() {
+                lock(&self.inbound).remove(&id);
+            }
+        }
+    }
+
+    /// Opens one connection of an admitted peer: the gate connects to the
+    /// task as that peer, and the mover gets both sockets.
+    #[allow(clippy::too_many_arguments)]
+    fn inbound(
+        &self,
+        id: u32,
+        port: u16,
+        far: TcpStream,
+        peer: SocketAddr,
+        shown: SocketAddr,
+        allowance: usize,
+        later: Receiver<Later>,
+    ) {
+        let mut fields: Fields = vec![
+            ("dir", "in".into()),
+            ("proto", "tcp".into()),
+            ("addr", plain(peer.ip()).to_string().into()),
+            ("port", port.into()),
+            ("allowance", self.allowance(allowance)),
+        ];
+        self.facts.write("open", &fields);
+        fields.retain(|(key, _)| *key != "allowance");
+        let started = Instant::now();
+        let close = |mut fields: Fields, error: &str| {
+            fields.extend([
+                ("up", 0.into()),
+                ("down", 0.into()),
+                ("error", error.into()),
+                ("ms", (started.elapsed().as_millis() as u64).into()),
+            ]);
+            self.facts.write("close", &fields);
+        };
+        let request = Down::InTcp {
+            id,
+            peer: shown,
+            port,
+        };
+        let _ = self.gate.send(&request.encode());
+        let Ok(Later::Sock(fd)) = later.recv_timeout(IN_WAIT) else {
+            // A task that does not listen looks to the peer as a port that
+            // refuses after the connection: a reset.
+            reset(far);
+            return close(fields, "the task accepts no connection");
+        };
+        let task = TcpStream::from(fd);
+        prepare(&task);
+        prepare(&far);
+        let _ = socket2::SockRef::from(&far).set_tcp_user_timeout(Some(FAR_WAIT));
+        let opening = self.next_opening.fetch_add(1, Ordering::Relaxed);
+        lock(&self.moving).insert(
+            opening,
+            Moving {
+                fields,
+                started,
+                flow: false,
+            },
+        );
+        let passed = self
+            .mover
+            .send_with(&Move { id: opening }.encode(), &[task.as_fd(), far.as_fd()]);
+        if passed.is_err() {
+            reset(far);
+            if let Some(moving) = lock(&self.moving).remove(&opening) {
+                close(moving.fields, "the mover took no socket");
+            }
+        }
+    }
+
+    /// Reads each datagram of a claimed UDP socket, with its source and with
+    /// the address of the host that it reached. The thread of the flows
+    /// checks the source.
+    fn datagrams(&self, port: u16, socket: &Socket) {
+        let mut buf = vec![0u8; MAX_DATAGRAM];
+        loop {
+            let Ok((len, Some(peer), at)) = sys::recv_with_dst(socket.as_fd(), &mut buf) else {
+                thread::sleep(Duration::from_millis(1));
+                continue;
+            };
+            let event = Event::In {
+                port,
+                peer: SocketAddr::new(plain(peer.ip()), peer.port()),
+                at,
+                data: buf[..len].to_vec(),
+            };
+            if self.events.send(event).is_err() {
+                return;
+            }
+        }
+    }
+
+    /// True when the task may have one more flow. At the bound of openings,
+    /// a new flow replaces the one that has rested longest: the mover ends
+    /// that one, and its report follows.
+    fn room(&self, flows: &Flows) -> bool {
+        let live = self.live();
+        if live < self.most {
+            return true;
+        }
+        if flows.by_opening.is_empty() || live >= self.most + OVER {
+            return false;
+        }
+        self.mover.send(&ToMover::Evict.encode()).is_ok()
+    }
+
+    /// Hands the two sockets of a flow to the mover, and keeps neither.
+    fn move_flow(&self, opening: u64, island: OwnedFd, host: Socket, fields: Fields) -> bool {
+        let started = Instant::now();
+        lock(&self.moving).insert(
+            opening,
+            Moving {
+                fields,
+                started,
+                flow: true,
+            },
+        );
+        let passed = self.mover.send_with(
+            &ToMover::Flow { id: opening }.encode(),
+            &[island.as_fd(), host.as_fd()],
+        );
+        if passed.is_err() {
+            if let Some(mut moving) = lock(&self.moving).remove(&opening) {
+                moving.fields.extend([
+                    ("up", 0.into()),
+                    ("down", 0.into()),
+                    ("error", "the mover took no socket".into()),
+                    ("ms", 0.into()),
+                ]);
+                self.facts.write("close", &moving.fields);
+            }
+        }
+        passed.is_ok()
+    }
+
+    /// Forgets a flow, and frees its port of the host with its last flow.
+    fn forget(&self, flows: &mut Flows, opening: u64) -> Option<Flow> {
+        let flow = flows.by_opening.remove(&opening)?;
+        flows.by_far.remove(&(flow.key.0, flow.far));
+        flows.by_shown.remove(&(flow.key.0, flow.shown));
+        if let Some((_, request, _, _)) = &flow.waiting {
+            flows.waiting.remove(request);
+        }
+        if let Some(id) = flow.gate {
+            flows.by_gate.remove(&id);
+            let _ = self.gate.send(&Down::FlowEnd { id, refused: false }.encode());
+        }
+        if let Some(port) = flows.ports.get_mut(&flow.key) {
+            port.flows = port.flows.saturating_sub(1);
+            if port.flows == 0 && !port.claimed {
+                flows.ports.remove(&flow.key);
+            }
+        }
+        Some(flow)
+    }
+
+    /// The task's first datagram of a flow: decides the flow as it decides a
+    /// TCP connection, and opens it.
+    fn flow_out(
+        &self,
+        flows: &mut Flows,
+        id: u32,
+        from: SocketAddr,
+        to: SocketAddr,
+        data: &[u8],
+        island: OwnedFd,
+    ) {
+        let end = |refused: bool| {
+            let _ = self.gate.send(&Down::FlowEnd { id, refused }.encode());
+        };
+        // A flow of this pair lives: a peer opened it, and this datagram is
+        // the task's answer. The flow's own sockets take the next one.
+        if let Some(flow) = flows
+            .by_shown
+            .get(&(from.port(), to))
+            .and_then(|opening| flows.by_opening.get(opening))
+        {
+            if let Some(port) = flows.ports.get(&flow.key) {
+                let _ = sys::send_datagram(port.wild.as_fd(), data, Some(flow.far));
+            }
+            return end(false);
+        }
+        let opening = Opening {
+            transport: Transport::Udp,
+            addr: to.ip(),
+            port: to.port(),
+        };
+        let asked = plain(to.ip());
+        let world = Live(self);
+        let refuse = |why: &str| {
+            self.refuse("out", "udp", asked, to.port(), why);
+            end(true);
+        };
+        let (far, allowance, name) = match decide(&self.set, &opening, None, &world) {
+            Verdict::Open {
+                to: far,
+                allowance,
+                name,
+                ..
+            } => (SocketAddr::new(far, to.port()), allowance, name),
+            Verdict::Refuse(why) => return refuse(why.text()),
+            Verdict::NeedHello => return refuse(Why::NoAllowance.text()),
+        };
+        if !self.room(flows) {
+            return refuse("full");
+        }
+        // Each flow of one local port of the task leaves from one port of
+        // the host: the claimed port of that number, or the port that the
+        // first flow of the task's port got.
+        let key = (from.port(), far.is_ipv6());
+        let host = host_port(flows, &self.claimed, key)
+            .and_then(|port| flow_socket(unspecified(far.is_ipv6(), port), far));
+        let Ok(host) = host else {
+            release(flows, key);
+            return refuse("no-socket");
+        };
+        // The first datagram, from the socket that carries the flow. The
+        // opener looks at no byte of it.
+        let _ = sys::send_datagram(host.as_fd(), data, None);
+        let mut fields: Fields = vec![
+            ("dir", "out".into()),
+            ("proto", "udp".into()),
+            ("addr", far.ip().to_string().into()),
+            ("port", far.port().into()),
+        ];
+        if let Some(name) = &name {
+            fields.push(("name", name.as_str().into()));
+        }
+        if far.ip() != asked {
+            fields.push(("asked", asked.to_string().into()));
+        }
+        fields.push(("allowance", self.allowance(allowance)));
+        self.facts.write("open", &fields);
+        fields.retain(|(key, _)| *key != "allowance" && *key != "asked");
+        let number = self.next_opening.fetch_add(1, Ordering::Relaxed);
+        if !self.move_flow(number, island, host, fields) {
+            release(flows, key);
+            return end(false);
+        }
+        if let Some(port) = flows.ports.get_mut(&key) {
+            port.flows += 1;
+        }
+        flows.by_gate.insert(id, number);
+        flows.by_far.insert((from.port(), far), number);
+        flows.by_shown.insert((from.port(), to), number);
+        flows.by_opening.insert(
+            number,
+            Flow {
+                key,
+                task: from,
+                shown: to,
+                far,
+                gate: Some(id),
+                waiting: None,
+            },
+        );
+    }
+
+    /// A datagram at a claimed port. From a peer of a flow that lives, it
+    /// goes to the task. From an admitted peer, it starts a flow: the host's
+    /// side is a connected socket of the claimed port, and the gate makes
+    /// the island's side. From a stranger, it is dropped.
+    fn flow_in(
+        &self,
+        flows: &mut Flows,
+        port: u16,
+        peer: SocketAddr,
+        at: Option<SocketAddr>,
+        data: Vec<u8>,
+    ) {
+        if let Some(flow) = flows
+            .by_far
+            .get(&(port, peer))
+            .and_then(|opening| flows.by_opening.get(opening))
+        {
+            let say = Down::Say {
+                from: flow.shown,
+                to: flow.task,
+                data,
+            };
+            let _ = self.gate.send(&say.encode());
+            return;
+        }
+        let refuse = |why: &str| self.refuse("in", "udp", peer.ip(), port, why);
+        let (allowance, shown) = match self.admits(Transport::Udp, port, peer.ip()) {
+            Ok(admitted) => admitted,
+            Err(why) => return refuse(why),
+        };
+        if !self.room(flows) {
+            return refuse("full");
+        }
+        let v6 = peer.is_ipv6();
+        let key = (port, v6);
+        // The flow answers from the address of the host that the peer wrote.
+        let local = at
+            .map(|at| SocketAddr::new(plain(at.ip()), port))
+            .filter(|at| at.is_ipv6() == v6)
+            .unwrap_or(unspecified(v6, port));
+        let host = host_port(flows, &self.claimed, key).and_then(|_| flow_socket(local, peer));
+        let Ok(host) = host else {
+            release(flows, key);
+            return refuse("no-socket");
+        };
+        let shown = SocketAddr::new(shown, peer.port());
+        let task = SocketAddr::new(
+            match v6 {
+                true => OWN_V6.into(),
+                false => OWN_V4.into(),
+            },
+            port,
+        );
+        let mut fields: Fields = vec![
+            ("dir", "in".into()),
+            ("proto", "udp".into()),
+            ("addr", peer.ip().to_string().into()),
+            ("port", port.into()),
+            ("allowance", self.allowance(allowance)),
+        ];
+        self.facts.write("open", &fields);
+        fields.retain(|(key, _)| *key != "allowance");
+        let number = self.next_opening.fetch_add(1, Ordering::Relaxed);
+        let request = self.next_request.fetch_add(1, Ordering::Relaxed);
+        if let Some(port) = flows.ports.get_mut(&key) {
+            port.flows += 1;
+        }
+        flows.waiting.insert(request, number);
+        flows.by_far.insert((port, peer), number);
+        flows.by_shown.insert((port, shown), number);
+        flows.by_opening.insert(
+            number,
+            Flow {
+                key,
+                task,
+                shown,
+                far: peer,
+                gate: None,
+                waiting: Some((host, request, fields, Instant::now())),
+            },
+        );
+        // The first datagram travels with the request, and the gate sends
+        // it from the island's socket of the flow.
+        let request = Down::InUdp {
+            id: request,
+            peer: shown,
+            port,
+            data,
+        };
+        let _ = self.gate.send(&request.encode());
+    }
+
+    /// Ends a peer's flow that never got its socket of the island.
+    fn give_up(&self, flows: &mut Flows, opening: u64, error: &str) {
+        let Some(flow) = self.forget(flows, opening) else {
+            return;
+        };
+        if let Some((_, _, mut fields, started)) = flow.waiting {
+            fields.extend([
+                ("up", 0.into()),
+                ("down", 0.into()),
+                ("error", error.into()),
+                ("ms", (started.elapsed().as_millis() as u64).into()),
+            ]);
+            self.facts.write("close", &fields);
+        }
+    }
+
+    /// Acts on one event of the flows.
+    fn event(&self, flows: &mut Flows, event: Event) {
+        match event {
+            Event::Out {
+                id,
+                from,
+                to,
+                data,
+                island,
+            } => match island {
+                Some(island) => self.flow_out(flows, id, from, to, &data, island),
+                // A flow with no socket of the island moves nothing.
+                None => {
+                    let _ = self
+                        .gate
+                        .send(&Down::FlowEnd { id, refused: false }.encode());
+                }
+            },
+            Event::Stray { id, data } => {
+                let flow = flows
+                    .by_gate
+                    .get(&id)
+                    .and_then(|opening| flows.by_opening.get(opening));
+                match flow.and_then(|flow| Some((flows.ports.get(&flow.key)?, flow.far))) {
+                    // The unconnected socket of the flow's port sends it,
+                    // so it leaves from the port of the flow.
+                    Some((port, far)) => {
+                        let _ = sys::send_datagram(port.wild.as_fd(), &data, Some(far));
+                    }
+                    // The flow is over, and the gate learns it. The task's
+                    // next datagram starts a new one.
+                    None => {
+                        let _ = self
+                            .gate
+                            .send(&Down::FlowEnd { id, refused: false }.encode());
+                    }
+                }
+            }
+            Event::In {
+                port,
+                peer,
+                at,
+                data,
+            } => self.flow_in(flows, port, peer, at, data),
+            Event::Island { id, island } => {
+                let Some(opening) = flows.waiting.remove(&id) else {
+                    return;
+                };
+                let waiting = flows
+                    .by_opening
+                    .get_mut(&opening)
+                    .and_then(|flow| flow.waiting.take());
+                let Some((host, _, fields, started)) = waiting else {
+                    return;
+                };
+                let moved = match island {
+                    Some(island) => self.move_flow(opening, island, host, fields),
+                    None => {
+                        // The fields return for the fact of the close.
+                        if let Some(flow) = flows.by_opening.get_mut(&opening) {
+                            flow.waiting = Some((host, id, fields, started));
+                        }
+                        return self.give_up(flows, opening, "the island gives no socket");
+                    }
+                };
+                if !moved {
+                    self.forget(flows, opening);
+                }
+            }
+            Event::Closed { opening } => {
+                self.forget(flows, opening);
+            }
+        }
+    }
+
+    /// Drops the datagrams that wait on the unconnected socket of each port
+    /// of a flow: a stranger sent them, and no flow takes them. The opener
+    /// reads the source of each, and no byte of its payload. It also ends
+    /// each flow of a peer that waited too long for the gate.
+    fn sweep(&self, flows: &mut Flows) {
+        for port in flows.ports.values().filter(|port| !port.claimed) {
+            for _ in 0..MAX_DROPPED {
+                match sys::drop_datagram(port.wild.as_fd()) {
+                    Ok(Some(from)) => self.refuse("in", "udp", from.ip(), port.port, "no-flow"),
+                    Ok(None) => break,
+                    Err(_) => {}
+                }
+            }
+        }
+        let late: Vec<u64> = flows
+            .by_opening
+            .iter()
+            .filter(|(_, flow)| {
+                flow.waiting
+                    .as_ref()
+                    .is_some_and(|(_, _, _, since)| since.elapsed() >= IN_FLOW_WAIT)
+            })
+            .map(|(opening, _)| *opening)
+            .collect();
+        for opening in late {
+            self.give_up(flows, opening, "the gate passed no socket");
+        }
+    }
+
+    /// The thread of the flows: it acts on each event in its order.
+    fn flows(&self, events: Receiver<Event>) {
+        let mut flows = Flows::default();
+        for (key, socket) in &self.claimed {
+            flows.ports.insert(
+                *key,
+                HostPort {
+                    wild: Arc::clone(socket),
+                    port: key.0,
+                    flows: 0,
+                    claimed: true,
+                },
+            );
+        }
+        let mut swept = Instant::now();
+        loop {
+            match events.recv_timeout(SWEEP_EACH) {
+                Ok(event) => self.event(&mut flows, event),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            let closed = std::mem::take(&mut *lock(&self.closed));
+            for opening in closed {
+                self.forget(&mut flows, opening);
+            }
+            if swept.elapsed() >= SWEEP_EACH {
+                self.sweep(&mut flows);
+                swept = Instant::now();
+            }
+        }
+    }
+
     /// Writes the fact of each close that the mover reports, until the mover
     /// is gone. A report for no opening of this opener changes nothing.
     pub fn closes(&self) -> io::Result<()> {
@@ -507,10 +1262,21 @@ impl Opener {
             let Some(Moving {
                 mut fields,
                 started,
+                flow,
             }) = lock(&self.moving).remove(&moved.id)
             else {
                 continue;
             };
+            // This thread waits for no other: the mover waits for it. With
+            // a full queue, the thread of the flows finds the close here.
+            if flow
+                && self
+                    .events
+                    .try_send(Event::Closed { opening: moved.id })
+                    .is_err()
+            {
+                lock(&self.closed).push(moved.id);
+            }
             fields.extend([("up", moved.up.into()), ("down", moved.down.into())]);
             if moved.reset {
                 fields.push(("reset", true.into()));
@@ -533,10 +1299,23 @@ impl Opener {
             let me = Arc::clone(self);
             thread::Builder::new().spawn(move || me.answers())?;
         }
-        while let Some((bytes, passed)) = self.gate.recv()? {
+        if let Some(events) = lock(&self.evented).take() {
+            let me = Arc::clone(self);
+            thread::Builder::new().spawn(move || me.flows(events))?;
+            for (port, listener) in lock(&self.listeners).drain(..) {
+                let me = Arc::clone(self);
+                thread::Builder::new().spawn(move || me.accepts(port, listener))?;
+            }
+            for ((port, _), socket) in &self.claimed {
+                let (me, port, socket) = (Arc::clone(self), *port, Arc::clone(socket));
+                thread::Builder::new().spawn(move || me.datagrams(port, &socket))?;
+            }
+        }
+        let mut buf = Vec::new();
+        while let Some((len, passed)) = self.gate.recv_big(&mut buf)? {
             // A record that does not decode comes from a gate that is wrong. A
             // descriptor that came with it closes here.
-            let Ok(record) = Up::decode(&bytes) else {
+            let Ok(record) = Up::decode(&buf[..len]) else {
                 continue;
             };
             match record {
@@ -544,7 +1323,10 @@ impl Opener {
                     let (sender, later) = mpsc::channel();
                     let full = {
                         let mut connections = lock(&self.connections);
-                        let full = connections.len() + lock(&self.moving).len() >= self.most;
+                        let full = connections.len()
+                            + lock(&self.inbound).len()
+                            + lock(&self.moving).len()
+                            >= self.most;
                         if !full {
                             connections.insert(id, sender);
                         }
@@ -576,6 +1358,35 @@ impl Opener {
                         let _ = sender.send(Later::Sock(fd));
                     }
                 }
+                // The reader waits for no thread: with a full queue, the
+                // datagram is lost, and a socket that came with it closes.
+                Up::Flow { id, from, to, data } => {
+                    let island = passed.into_iter().next();
+                    let _ = self.events.try_send(Event::Out {
+                        id,
+                        from,
+                        to,
+                        data,
+                        island,
+                    });
+                }
+                Up::Datagram { id, data } => {
+                    let _ = self.events.try_send(Event::Stray { id, data });
+                }
+                Up::InSock { id } | Up::InNone { id } => {
+                    let island = passed.into_iter().next();
+                    match lock(&self.inbound).get(&id) {
+                        Some(sender) => {
+                            let _ = sender.send(match island {
+                                Some(fd) => Later::Sock(fd),
+                                None => Later::NoSock,
+                            });
+                        }
+                        None => {
+                            let _ = self.events.try_send(Event::Island { id, island });
+                        }
+                    }
+                }
                 Up::Ask { id, qtype, name } => {
                     let me = Arc::clone(self);
                     let busy = self.questions.fetch_add(1, Ordering::SeqCst) >= MAX_QUESTIONS;
@@ -602,6 +1413,85 @@ impl Opener {
         }
         Ok(())
     }
+}
+
+/// The address of no interface, at `port`: a socket bound to it takes the
+/// port on each address of the host.
+fn unspecified(v6: bool, port: u16) -> SocketAddr {
+    match v6 {
+        true => SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)),
+        false => SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
+    }
+}
+
+/// The port of the host for the flows of one local port of the task, in one
+/// family. The first flow makes it: an unconnected socket, bound to a port
+/// that the kernel chooses.
+///
+/// The socket is bound with no `SO_REUSEPORT`, so the kernel chooses a port
+/// that no other socket holds: with the option, it may choose a port that
+/// another task's opener shares, since one user owns both. The option
+/// follows the bind, for the connected sockets of the flows.
+fn host_port(
+    flows: &mut Flows,
+    claimed: &HashMap<(u16, bool), Arc<Socket>>,
+    key: (u16, bool),
+) -> io::Result<u16> {
+    if let Some(port) = flows.ports.get(&key) {
+        return Ok(port.port);
+    }
+    // A claimed port of a family that the host lacks has no socket.
+    if claimed.keys().any(|(port, _)| *port == key.0) {
+        return Err(io::ErrorKind::AddrNotAvailable.into());
+    }
+    let any = unspecified(key.1, 0);
+    let wild = Socket::new(Domain::for_address(any), Type::DGRAM, Some(Protocol::UDP))?;
+    if key.1 {
+        wild.set_only_v6(true)?;
+    }
+    wild.bind(&any.into())?;
+    wild.set_reuse_port(true)?;
+    let port = wild
+        .local_addr()?
+        .as_socket()
+        .map(|addr| addr.port())
+        .ok_or(io::ErrorKind::AddrNotAvailable)?;
+    flows.ports.insert(
+        key,
+        HostPort {
+            wild: Arc::new(wild),
+            port,
+            flows: 0,
+            claimed: false,
+        },
+    );
+    Ok(port)
+}
+
+/// Frees a port of the host that got no flow.
+fn release(flows: &mut Flows, key: (u16, bool)) {
+    if flows
+        .ports
+        .get(&key)
+        .is_some_and(|port| port.flows == 0 && !port.claimed)
+    {
+        flows.ports.remove(&key);
+    }
+}
+
+/// The host's socket of one flow: bound to the port of the flow, and
+/// connected to its far end, so the kernel gives it the datagrams of that
+/// far end alone. `SO_REUSEPORT` is on the opener's own sockets of one port
+/// of one task, and on no other socket.
+fn flow_socket(local: SocketAddr, far: SocketAddr) -> io::Result<Socket> {
+    let socket = Socket::new(Domain::for_address(far), Type::DGRAM, Some(Protocol::UDP))?;
+    if far.is_ipv6() {
+        socket.set_only_v6(true)?;
+    }
+    socket.set_reuse_port(true)?;
+    socket.bind(&local.into())?;
+    socket.connect(&far.into())?;
+    Ok(socket)
 }
 
 /// How long a far side may take no byte that waits for it, and confirm none.
@@ -643,14 +1533,17 @@ fn dial(to: SocketAddr) -> io::Result<TcpStream> {
     }
 }
 
-/// The process: `rasta opener SET NAMESERVER... GATE RESOLVER MOVER READY FACTS`.
+/// The process: `rasta opener SET NAMESERVER... GATE RESOLVER MOVER READY
+/// FACTS CLAIMED...`. A nameserver is an address with a port, and each word
+/// from the first number on is a descriptor. `CLAIMED` is each socket of a
+/// claimed port.
 pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     let set =
         Set::parse(args.first().ok_or("the opener takes a set")?).map_err(|e| e.to_string())?;
     let first_fd = args
-        .len()
-        .checked_sub(5)
-        .filter(|first| *first >= 1)
+        .iter()
+        .position(|word| word.parse::<i32>().is_ok())
+        .filter(|first| *first >= 1 && args.len() - first >= 5)
         .ok_or("the opener takes five descriptors")?;
     let fd = |at: usize| -> Result<_, String> {
         let number = args
@@ -666,6 +1559,10 @@ pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     );
     let mut ready = std::fs::File::from(fd(4)?);
     let facts = Facts::new(std::fs::File::from(fd(5)?));
+    let mut claimed = Vec::new();
+    for at in 6..=args.len() - first_fd {
+        claimed.push(Socket::from(fd(at)?));
+    }
     sys::die_with_parent().map_err(|e| e.to_string())?;
     let mut nameservers = Vec::new();
     for text in &args[1..first_fd] {
@@ -684,6 +1581,9 @@ pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     let limit = sys::raise_nofile().map_err(|e| format!("the limit of descriptors: {e}"))?;
     let mut opener = Opener::new(set, gate, resolver, nameservers, mover, facts);
     opener.most = openings(limit);
+    opener
+        .claim(claimed)
+        .map_err(|e| format!("a claimed socket: {e}"))?;
     if opener.most < MAX_CONNECTIONS {
         eprintln!(
             "rasta opener: the hard limit of open descriptors is {limit}: a task has at most {} openings at one time, and not {MAX_CONNECTIONS}",
