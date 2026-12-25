@@ -35,9 +35,10 @@ it has no next time.
 NET is the word of the network of a task or a daemon, DEV the words of its
 devices, and IMAGE the word of its image in its realm. For a realm, NET is ⇄
 when it holds a network, DEV is ▣ when it holds a device, and IMAGE is blank.
-A daemon whose task runs has one line, with the use of that task, and the
-tasks that the task ran stand below it. The key i gives the state of a daemon
-in words, the names that it serves, and the networks and the devices of a line.
+A daemon whose task starts or runs has one line, with the use of that task,
+and the tasks that the task ran stand below it. The key i gives the state of a
+daemon in words, the names that it serves, and the networks and the devices of
+a line.
 MODEL names the model of a line's calls, or counts the models when there
 are more than one.
 The line /, under the head, sums every line, hidden ones too, and stays in sight.
@@ -85,7 +86,7 @@ Keys:
   i                    say the state of the selected line in the line of status
   /                    filter the tree by a part of an id, a name, a label or a
                        state, by the word daemon or cron, and a daemon whose
-                       task runs by the id of that task
+                       task starts or runs by the id of that task
   e                    show or hide the tasks that ended
   Esc                  clear the filter
   q, Ctrl-C            quit

@@ -3,6 +3,7 @@ package cli
 import (
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -75,6 +76,29 @@ func TestDaemonVerbsOnTheHost(t *testing.T) {
 	if out = h.must(t, "task", "list"); strings.Contains(out, task) {
 		t.Fatalf("the task of a removed daemon stays:\n%s", out)
 	}
+}
+
+// A daemon is starting while its task starts, and a wait for it to run ends.
+func TestTheDaemonVerbsSayStartingWhileTheTaskStarts(t *testing.T) {
+	h := newTestHost(t)
+	h.must(t, "realm", "new", "team", "--image", "runs")
+	hold := make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(release)
+	h.runner.mu.Lock()
+	h.runner.hold = hold
+	h.runner.mu.Unlock()
+	h.must(t, "daemon", "new", "live", "--realm", "team", "runs")
+
+	out := h.eventually(t, `state   starting`, "daemon", "show", "live", "--realm", "team")
+	wantLines(t, "daemon show", out, `task    [a-z0-9]{8}`, `starts  0`)
+	out = h.must(t, "daemon", "list")
+	wantLines(t, "daemon list", out, `live +[a-z0-9]{8} +team +runs +- +- +starting +0 +- +- +-`)
+	if out = h.must(t, "daemon", "start", "live", "--realm", "team"); out != "daemon live starting\n" {
+		t.Errorf("daemon start printed %q", out)
+	}
+	release()
+	h.eventually(t, `state   running`, "daemon", "show", "live", "--realm", "team")
 }
 
 func TestADaemonWithCronWaitsAndShowsItsExpression(t *testing.T) {

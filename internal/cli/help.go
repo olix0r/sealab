@@ -499,13 +499,13 @@ The guide to work in a realm: sealab skill
 	daemonListHelp = `List daemons.
 
 The command lists the daemons that the caller reads, with the state of each:
-running, waiting until the time of its next start, or stopped. NETWORK is the
-word of its tasks' network, and DEVICES the words of their devices, or "-" for
-none. STARTS is the number of its starts, LAST is how its last run ended, CRON
-is its schedule in UTC, or "-" for a daemon with none, and SERVE is the names
-that it serves, or "-". A terminal can cut a line: "sealab daemon show NAME
---realm REALM" gives each name. "sealab task list" and "sealab realm show" show
-each daemon with its tasks.
+starting while its task starts, running, waiting until the time of its next
+start, or stopped. NETWORK is the word of its tasks' network, and DEVICES the
+words of their devices, or "-" for none. STARTS is the number of its starts,
+LAST is how its last run ended, CRON is its schedule in UTC, or "-" for a
+daemon with none, and SERVE is the names that it serves, or "-". A terminal can
+cut a line: "sealab daemon show NAME --realm REALM" gives each name. "sealab
+task list" and "sealab realm show" show each daemon with its tasks.
 
 Examples:
   sealab daemon list

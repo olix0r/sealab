@@ -500,7 +500,7 @@ func (l *Linker) taskService(self *child, realm *Realm) service.Service {
 			},
 			{
 				Name:        "ListDaemons",
-				Description: "Lists the daemons that the caller reads, each with its state, the number of its starts and the end of its last run. With realm, it lists the daemons in that realm and below it. Errors: not_found when the caller made no realm of that name or id.",
+				Description: "Lists the daemons that the caller reads, each with its state, the number of its starts and the end of its last run. With realm, it lists the daemons in that realm and below it. Errors: not_found when the caller made no realm of that name or id; unavailable when the tasks cannot be read now.",
 				Examples: []service.Example{{
 					Input:  `{"realm":"daftpunk"}`,
 					Output: `{"daemons":[{"id":"q4m8d2xk","name":"live","realm":"daftpunk","image":"localhost/tools:dev","word":"tools","state":"running","task":"w2c9s7ne","starts":3,"last_state":"failed","last_exit_code":1,"last_ended_at":"2026-12-12T09:12:40Z"}]}`,
@@ -511,7 +511,7 @@ func (l *Linker) taskService(self *child, realm *Realm) service.Service {
 			},
 			{
 				Name:        "ShowDaemon",
-				Description: "Shows one daemon: what it runs, the names that it serves, its state, the id of its task while it runs, the time of its next start while it waits, the number of its starts and the end of its last run. With usage, it also gives the memory and the processor time of the daemon with all its runs. Errors: not_found when the caller made no realm of that name or id, and no daemon of that name or id is one that the caller reads.",
+				Description: "Shows one daemon: what it runs, the names that it serves, its state, the id of its task while the task starts or runs, the time of its next start while it waits, the number of its starts and the end of its last run. With usage, it also gives the memory and the processor time of the daemon with all its runs. Errors: not_found when the caller made no realm of that name or id, and no daemon of that name or id is one that the caller reads; unavailable when the tasks cannot be read now.",
 				Examples: []service.Example{{
 					Input:  `{"daemon":"live","realm":"daftpunk"}`,
 					Output: `{"id":"q4m8d2xk","name":"live","realm":"daftpunk","image":"localhost/tools:dev","word":"tools","state":"waiting","next_at":"2026-12-12T09:12:41Z","starts":3,"last_state":"failed","last_exit_code":1,"last_ended_at":"2026-12-12T09:12:40Z"}`,
@@ -912,12 +912,6 @@ func (l *Linker) describeRealm(ctx context.Context, caller *child, callerRealm *
 	}
 	realms, setTos := l.realmEntriesLocked(caller, x)
 	out := realmOutput{ID: x.id, Name: x.nameFrom(b), MemoryMax: x.rec.MemoryMax, ProcessesMax: x.rec.ProcessesMax, CPUMax: x.rec.CPUMax, Realms: realms, Attrs: x.held.load().attrs, Volumes: shownVolumes(x, true), Images: shownImages(x.held.load()), Networks: shownNetworks(x.held.load()), Devices: shownDevices(x.held.load()), Owned: slices.Clone(x.rec.Owned), Env: x.rec.Env, Workdir: x.rec.Workdir}
-	for _, d := range l.realms {
-		if d.isDaemon() && d.parent == x {
-			out.Daemons = append(out.Daemons, l.daemonOut(caller, d))
-		}
-	}
-	slices.SortFunc(out.Daemons, func(a, b daemonOutput) int { return strings.Compare(a.Name, b.Name) })
 	out.Services = make([]nameEntry, len(names))
 	for i, name := range names {
 		out.Services[i] = nameEntry{Name: "/" + name, To: written(tos[i]), Source: sources[i], Own: x.held.load().bound[name].Own}
@@ -939,6 +933,21 @@ func (l *Linker) describeRealm(ctx context.Context, caller *child, callerRealm *
 			asked[i] = cmp.Or(tos[i], servers[i])
 		}
 	}
+	// The Runner is read first, for the state of each daemon: an answer that
+	// the protocols fail has the daemons too.
+	var runs map[string]runner.Task
+	var runsErr error
+	if len(tasks) > 0 {
+		runs, runsErr = l.runsOf(ctx, x.path, false)
+	}
+	l.mu.Lock()
+	for _, d := range l.realms {
+		if d.isDaemon() && d.parent == x {
+			out.Daemons = append(out.Daemons, l.daemonAnswer(caller, d, runs))
+		}
+	}
+	l.mu.Unlock()
+	slices.SortFunc(out.Daemons, func(a, b daemonOutput) int { return strings.Compare(a.Name, b.Name) })
 	protocols, err := callerRealm.protocols(ctx, asked, names)
 	if err != nil {
 		return out, err
@@ -946,11 +955,10 @@ func (l *Linker) describeRealm(ctx context.Context, caller *child, callerRealm *
 	for i := range out.Services {
 		out.Services[i].Protocol = protocols[i]
 	}
+	if runsErr != nil {
+		return out, runsErr
+	}
 	if len(tasks) > 0 {
-		runs, err := l.runsOf(ctx, x.path, false)
-		if err != nil {
-			return out, err
-		}
 		// A path sorts each task before the tasks below it.
 		slices.SortFunc(tasks, func(a, b *child) int { return strings.Compare(a.path.String(), b.path.String()) })
 		l.mu.Lock()
@@ -1110,12 +1118,8 @@ func (l *Linker) sourceOf(c *child, name, target string) string {
 func (l *Linker) listRealms(ctx context.Context, caller *child, usage bool) (realmListOutput, error) {
 	var runs map[string]runner.Task
 	if usage {
-		scope := caller.realmPath()
-		if b, ok := base(caller); ok {
-			scope = b.realmPath()
-		}
 		var err error
-		if runs, err = l.runsOf(ctx, scope, true); err != nil {
+		if runs, err = l.runsOf(ctx, readScope(caller), true); err != nil {
 			return realmListOutput{}, err
 		}
 	}
@@ -1545,16 +1549,21 @@ func (l *Linker) taskOut(caller *child, c *child, run runner.Task) taskOutput {
 	return out
 }
 
+// readScope is the scope of a List of caller's that names no realm: the realm
+// that caller is in, which holds everything that caller reads.
+func readScope(caller *child) service.RealmPath {
+	if b, ok := base(caller); ok {
+		return b.realmPath()
+	}
+	return caller.realmPath()
+}
+
 // listTasks answers List of TaskService for caller.
 func (l *Linker) listTasks(ctx context.Context, caller *child, ref string, usage bool) (taskListOutput, error) {
 	top := caller
-	// Without a realm, the list reads the realm that caller is in, which
-	// holds every task that caller reads, and keeps those that it reads except
+	// Without a realm, the list keeps the tasks that caller reads except
 	// caller itself.
-	scope := caller.realmPath()
-	if b, ok := base(caller); ok {
-		scope = b.realmPath()
-	}
+	scope := readScope(caller)
 	if ref != "" {
 		x, err := l.realmNamed(caller, ref)
 		if err != nil {
@@ -1597,7 +1606,7 @@ func (l *Linker) listTasks(ctx context.Context, caller *child, ref string, usage
 	if ref != "" {
 		ofRealm = top
 	}
-	out.Daemons = l.daemonsLocked(caller, ofRealm)
+	out.Daemons = l.daemonsLocked(caller, ofRealm, runs)
 	return out, nil
 }
 

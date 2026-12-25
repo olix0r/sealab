@@ -127,14 +127,14 @@ line for each call into the name from the realm's path and below, the newest
 last, at most 200: the time, the caller (the label of its task, else its id),
 the endpoint, the status, the duration and the bytes each way. Enter on a call
 opens its trace at the call's span, o the task that called, and d the task that
-serves the name, for a daemon its running task; Alt opens right, Ctrl in a tab.
-NAME is a name that the realm holds. With --realm, it shows the calls of that
-realm and below; with no --realm, on the host's socket, those into the host's
-service NAME, or into the name NAME that the root binds, from every realm, at
-the path "/". Calls of /sys/realm, /sys/volume or /telemetry/write
-make no span, so their views show none. At a task's
-socket it needs --realm. The end, --open, --near, --last and the refusal of a
-realm or a name that does not exist are those of "sealab view realm".
+serves the name, for a daemon its task that starts or runs; Alt opens right,
+Ctrl in a tab. NAME is a name that the realm holds. With --realm, it shows the
+calls of that realm and below; with no --realm, on the host's socket, those
+into the host's service NAME, or into the name NAME that the root binds, from
+every realm, at the path "/". Calls of /sys/realm, /sys/volume or
+/telemetry/write make no span, so their views show none. At a task's socket it
+needs --realm. The end, --open, --near, --last and the refusal of a realm or a
+name that does not exist are those of "sealab view realm".
 
 Examples:
   sealab view service bsky.read

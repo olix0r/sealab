@@ -979,7 +979,8 @@ The Linker binds `/NAME=./NAME` in the daemon's realm for each, and with `local`
   The member is `invalid_argument` when it is no expression, and the message names the field.
   `ListDaemons` and `ShowDaemon` give it in `cron`.
   While the daemon waits, `next_at` is the next time that the expression matches, or the time of the next try after a start that failed, or the present time when a time was missed or a start is due now.
-- The state of a daemon is `running` while a task of it runs or starts, `waiting` with `next_at`, the time of the next start, or `stopped`.
+- The state of a daemon is `starting`, `running` while a task of it runs, `waiting` with `next_at`, the time of the next start, or `stopped`.
+  A daemon that is not stopped is `starting` while its task is `starting`, from the moment that the Linker accepts that task.
   `Show` and `List` give beside it the number of starts, and the end of the last run: its state, its exit status and when the Linker learned it.
   They give in `task` the id of a task of the daemon that is starting or runs, or whose stop has not landed, also when the state is `stopped`.
 - `StopDaemon` is final until `StartDaemon`.

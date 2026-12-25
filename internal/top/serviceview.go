@@ -31,7 +31,7 @@ type serviceFacts struct {
 	// realm is the whole name of the realm, and path the path of its calls: the
 	// path of the realm, or "/" for the host.
 	realm, path string
-	// daemon is the id of the task that serves the name, or of the running task
+	// daemon is the id of the task that serves the name, or of the task
 	// of the daemon that serves it, and daemonWhy says why there is none.
 	daemon, daemonWhy string
 }
@@ -475,7 +475,7 @@ func (sv *serviceView) fail(text string) {
 }
 
 // key acts on the keys of the view: q ends it, Esc goes back, o opens the task
-// that called, and d the task that serves the name, or the running task of its daemon.
+// that called, and d the task that serves the name, or the task of its daemon.
 // Enter opens the trace of the call, by the table.
 func (sv *serviceView) key(ev *tcell.EventKey) *tcell.EventKey {
 	switch {
@@ -534,7 +534,7 @@ func (sv *serviceView) openTask() {
 	sv.nav.open(rex.View{Kind: rex.Task, ID: who.id}, sv)
 }
 
-// openDaemon opens the view of the task that serves the name, or of the running
+// openDaemon opens the view of the task that serves the name, or of the
 // task of its daemon, or says why there is none.
 func (sv *serviceView) openDaemon() {
 	if sv.facts.daemon == "" {

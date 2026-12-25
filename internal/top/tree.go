@@ -124,7 +124,7 @@ type line struct {
 	// one is the line of the one daemon or task of a realm, when the realm's
 	// line stands for both (see joined), and else nil.
 	one *line
-	// task is the id of the running task of a daemon's line, whose use the
+	// task is the id of the live task of a daemon's line, whose use the
 	// line shows, or empty: the task has no line of its own.
 	task string
 	// cron says that a daemon's line is of a daemon with a schedule.
@@ -207,7 +207,7 @@ func (s *snapshot) lines(cpu map[string]float64) []line {
 }
 
 // treeLines returns the lines of the tree of top. It differs from lines in one
-// way: the running task of a daemon has no line of its own, and the line of the
+// way: the live task of a daemon has no line of its own, and the line of the
 // daemon holds its use. The lookups by task id read lines, which keeps that
 // line.
 func (s *snapshot) treeLines(cpu map[string]float64) []line {
@@ -358,7 +358,7 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 	var out []line
 	// opens is the key of the task that each daemon's line opens.
 	opens := map[string]string{}
-	// live is the line of the running task that each daemon's line holds.
+	// live is the line of the live task that each daemon's line holds.
 	live := map[string]line{}
 	var walkTasks func(tasks []*leaf, depth int)
 	walkTasks = func(tasks []*leaf, depth int) {
@@ -375,7 +375,7 @@ func (s *snapshot) build(cpu map[string]float64, merge bool) []line {
 				d := line{kind: daemonLine, depth: depth, name: l.id, label: l.label, state: l.state, stateText: l.of.cell(s.at), detail: l.of.detail(s.at) + usesText(l), cron: l.of.Cron != "", network: l.network, devices: strings.Join(l.devices, ","), image: l.image, failed: l.failed, path: l.path, key: "daemon " + l.id, sums: l.sums, use: useLeaf(l)}
 				below := l.below
 				if run := liveTask(l); merge && run != nil {
-					// The running task shares the daemon's line: its use
+					// The live task shares the daemon's line: its use
 					// stands there, and the tasks that it ran stand below
 					// the line with the tasks of the daemon that ended.
 					d.task, d.sums, d.use = run.id, run.sums, useLeaf(run)
@@ -493,7 +493,7 @@ func heldText(n *node) string {
 // nil when the daemon names none or the list does not hold it.
 func liveTask(d *leaf) *leaf {
 	for _, b := range d.below {
-		if d.of.State == "running" && b.id == d.of.Task {
+		if (d.of.State == "running" || d.of.State == "starting") && b.id == d.of.Task {
 			return b
 		}
 	}

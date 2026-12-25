@@ -727,7 +727,7 @@ func withoutFolded(all []line, folded map[string]bool) ([]line, map[string]int) 
 }
 
 // foldedSums returns the calls of a line: its own, and for a folded task or
-// a daemon with a running task those of the tasks below it, which its fold hides.
+// a daemon with a live task those of the tasks below it, which its fold hides.
 func (v *view) foldedSums(l line) sums {
 	if l.kind != taskLine && l.task == "" || !v.folded[l.key] || v.filterOn != "" {
 		return l.sums

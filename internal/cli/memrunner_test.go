@@ -39,6 +39,8 @@ type memRunner struct {
 	// plan says what a task of an image does at its start: it prints out,
 	// and ends with exit when exit is not nil. Without a plan, a task runs.
 	plan map[string]memPlan
+	// hold, when set, keeps each Start waiting until it is closed.
+	hold chan struct{}
 	// starts holds each start, in order.
 	starts []runner.StartInput
 	// limits holds each Limit, in order.
@@ -224,6 +226,11 @@ func (s *memRunner) emitLocked(t *memTask, state string) {
 
 func (s *memRunner) Start(_ context.Context, scope service.RealmPath, in runner.StartInput) error {
 	s.mu.Lock()
+	if hold := s.hold; hold != nil {
+		s.mu.Unlock()
+		<-hold
+		s.mu.Lock()
+	}
 	defer s.mu.Unlock()
 	s.starts = append(s.starts, in)
 	path, err := scope.Child(in.ID)

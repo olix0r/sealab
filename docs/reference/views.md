@@ -17,17 +17,17 @@ The column widens for a longer id, and shows it whole.
 NAME holds the indentation of the tree and the name alone: the name of a realm and `/`, the label of a task, or `&` and the name of a daemon.
 A task with no label has an empty NAME.
 A pane too narrow for every column drops DEV first, then NET, IMAGE, ID, MODEL, IN, OUT, CALLS, TIME, CPU, MEM and STATE, and NAME stays.
-`/` filters the tree by a part of an id, a name, a label or a state, or by the word `daemon`, or `cron` for one with a schedule; a daemon whose task runs is found also by the id of that task.
+`/` filters the tree by a part of an id, a name, a label or a state, or by the word `daemon`, or `cron` for one with a schedule; a daemon whose task starts or runs is found also by the id of that task.
 A text with a mark finds a name as the tree writes it, as `svc/`, `&bot` or `jev&`.
-The state is at most 6 cells: `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), red after a run that failed, or `never` with no next time; a daemon whose task runs shows `run`.
+The state is at most 6 cells: `run`, `stop`, `exit`, `fail`, `lost` or the first 4 letters of another state, and for a daemon that waits the time to its next start (`45s`, `12m`, `3h`, `13d`), red after a run that failed, or `never` with no next time; a daemon whose task runs shows `run`, and one whose task starts shows `star`.
 NET is the word of the network of a task or a daemon, as `inet`, in at most 12 cells, and `-` says that there is none.
 DEV has the words of the devices of a task or a daemon, as `gpu`, in the same way.
 IMAGE is the word of the image of a task or a daemon, as its realm calls it, such as `agent`, in at most 16 cells.
 On the line of a realm IMAGE is blank, NET is `⇄` when the realm holds a network, and DEV is `▣` when it holds a device; the key `i` names them.
 The three are blank for `/`, which is the root and sums the tree, and on the line of the task that the view runs in, whose network, devices and image the view does not know.
-A daemon whose task runs has one line: the line shows the processor, the time, the memory, the calls, the tokens and the model of that task, and the tasks that the task ran stand below it, one step in.
+A daemon whose task starts or runs has one line: the line shows the processor, the time, the memory, the calls, the tokens and the model of that task, and the tasks that the task ran stand below it, one step in.
 The task of that line has no line of its own, and a fold of the line counts the calls of the task and of the tasks below it.
-`i` says in the line of status the state of the selected line in full, and for a daemon the time of the next start, the schedule, the names that it serves, the last state and exit status, and the id of its running task.
+`i` says in the line of status the state of the selected line in full, and for a daemon the time of the next start, the schedule, the names that it serves, the last state and exit status, and the id of its task that starts or runs.
 It also names the network and the devices of a task or a daemon, and the networks and the devices of a realm.
 MODEL names the model of a line's calls, as the service of the call names it, or counts the models when there are more than one.
 A realm's line shows the realm as a whole: the figures of its slice include every task and realm below it.
@@ -325,11 +325,11 @@ A busy realm can push the calls of a quiet service out of the newest 1,000 expor
 The view reads the lists and `Show` of the realm each 2 seconds, and the description once.
 When `Show` answers `not_found`, the view keeps what it shows, says that the realm is removed, and reads no more.
 Enter on a call opens the trace at the call's span, and `o` the view of the task that called, when the lists hold it.
-`d` opens the view of the server's task, which is the server's side of the call: for a daemon, its running task.
+`d` opens the view of the server's task, which is the server's side of the call: for a daemon, its task.
 The daemon is, for the source `daemon NAME`, the daemon of the realm that serves the name, and for a path, the daemon that serves NAME2 in the last realm of the path, which starts at the realm, or with a leading `/` at the root.
 For a name that a task serves, at the end of either, `d` opens that task.
 A path reads no bind, so `d` goes on through no bind of the last realm.
-When no daemon and no task serves the name, or its daemon has no running task, `d` says so in the line of status and opens nothing; at `/` there is no realm, and `d` opens nothing.
+When no daemon and no task serves the name, or its daemon has no task that starts or runs, `d` says so in the line of status and opens nothing; at `/` there is no realm, and `d` opens nothing.
 The keys are `q Quit`, `Esc Back` in a view that another view opened, `⏎ Open`, `o Task` and `d Daemon`.
 
 ```

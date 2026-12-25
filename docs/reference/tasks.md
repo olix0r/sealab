@@ -274,7 +274,8 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   A name that the realm still holds with nothing that serves it is a bind to `./NAME`, and reaches the daemon.
   A call reaches one by the local path `./NAME`, from a bind: in the realm above, `sealab realm bind --bind /PATH=./REALM/NAME` binds it.
   `daemon show` and `daemon list` write each as `./NAME`.
-- The state of a daemon is `running`, `waiting` with the time of its next start, or `stopped`.
+- The state of a daemon is `starting`, `running`, `waiting` with the time of its next start, or `stopped`.
+  A daemon that is not stopped is `starting` while its task is `starting`, and the names that it serves may not answer then.
   A daemon with `--cron` gives its expression in `cron` of the JSON, and `daemon show`, `daemon list` and `sealab top` show it.
   While the daemon waits, `next_at` is its next matching time, or the time of the next try after a start that failed, or the present time when a time was missed or a start is due now.
   `daemon show` and `daemon list` give beside it the number of starts and how the last run ended.
@@ -291,13 +292,13 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   `realm remove` removes the daemons of the realm too.
   A change of a realm that is refused while a task runs is refused while a daemon in it, or in a realm below it, is not stopped, and the message names the daemon.
 - A realm holds at most 64 ended tasks of each daemon, apart from the tasks of every other daemon and of the realm itself.
-- `realm show`, the tree of `task list` and `sealab top` show each daemon as a row with its state, and its tasks under it; in `top` a daemon whose task runs has one row, with the use of that task, and the tasks that the task ran under it.
+- `realm show`, the tree of `task list` and `sealab top` show each daemon as a row with its state, and its tasks under it; in `top` a daemon whose task starts or runs has one row, with the use of that task, and the tasks that the task ran under it.
   A daemon always has its row: `realm show` omits only the ended tasks, and `top` hides only the ended tasks.
   In `top`, a daemon that waits after a run that failed has the color of a failure.
   In `top`, a name that starts with `&` is of a daemon, the key `i` gives its schedule, and the columns `NET`, `DEV` and `IMAGE` hold the words of its network, its devices and its image.
-  In `top`, the cell of the state of a daemon is `run` while its task runs, and the line holds the use of that task; it is `stop` while it is stopped, the time to its next start while it waits (`45s`, `12m`, `3h`, `13d`), and `never` when it has no next time.
+  In `top`, the cell of the state of a daemon is `star` while its task starts and `run` while its task runs, and the line holds the use of that task; it is `stop` while it is stopped, the time to its next start while it waits (`45s`, `12m`, `3h`, `13d`), and `never` when it has no next time.
   The time is red after a run that failed.
-  The key `i` says in the line of status the state in full, the time of the next start, the schedule, the last state and exit status, and the id of the running task.
+  The key `i` says in the line of status the state in full, the time of the next start, the schedule, the last state and exit status, and the id of the task that starts or runs.
   On the line of a daemon, Enter opens its live task, or the task that started last.
 - The caller is the maker of the daemon's realm, as for a task that is run in a named realm.
   The endpoints are those of `/sys/task`, and no service of its own and no name to bind exist for them.

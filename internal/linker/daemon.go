@@ -42,9 +42,10 @@ const (
 
 // The states of a daemon.
 const (
-	daemonRunning = "running"
-	daemonWaiting = "waiting"
-	daemonStopped = "stopped"
+	daemonStarting = "starting"
+	daemonRunning  = "running"
+	daemonWaiting  = "waiting"
+	daemonStopped  = "stopped"
 )
 
 // clock is the time of a task's start and end and of a daemon's waits. A test
@@ -464,7 +465,7 @@ type daemonOutput struct {
 	Args         []string          `json:"args,omitempty" jsonschema:"What each task runs. Absent when the daemon gave none."`
 	Env          map[string]string `json:"env,omitempty" jsonschema:"The env that the daemon gave, without the realm's. Absent when it gave none."`
 	Workdir      string            `json:"workdir,omitempty" jsonschema:"The workdir that the daemon gave, and not the realm's. Absent when it gave none."`
-	State        string            `json:"state" jsonschema:"running: a task of the daemon is starting or running, or its stop has not landed. waiting: the next task starts at next_at. stopped: daemon stop is in force, and no task starts until daemon start. A task may still run until its stop lands: see task."`
+	State        string            `json:"state" jsonschema:"starting: the task of the daemon starts, as the task's own state says, so the names that it serves may not answer yet. running: a task of the daemon runs, or its stop has not landed. waiting: the next task starts at next_at. stopped: daemon stop is in force, and no task starts until daemon start. A task may still run until its stop lands: see task."`
 	Serve        []string          `json:"serve,omitempty" jsonschema:"The service names that the daemon serves, as NewDaemon took them. Absent for a daemon that serves none."`
 	Local        bool              `json:"local,omitempty" jsonschema:"true when the names of serve are local: the system made no bind of them. Absent otherwise."`
 	Cron         string            `json:"cron,omitempty" jsonschema:"The daemon's schedule in UTC, as NewDaemon took it. Absent for a daemon with none."`
@@ -598,9 +599,12 @@ func (l *Linker) newDaemon(ctx context.Context, caller *child, callerRealm *Real
 		l.mu.Unlock()
 	}
 	l.superviseDaemon(c)
+	// The daemon is made: a Runner that cannot be read fails nothing, and
+	// startsLocked takes the task that it did not give for one that starts.
+	runs, _ := l.runsOf(ctx, scopeOf(caller, c), false)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.daemonOut(caller, c), nil
+	return l.daemonAnswer(caller, c, runs), nil
 }
 
 // imageOf returns the full name that the word of the images of the realm x
@@ -620,8 +624,33 @@ func imageOf(x *child, word string) (string, error) {
 	return "", service.Errorf(service.NotFound, "the realm holds no image %s; its images: %s", word, list)
 }
 
-// daemonOut is the answer about the daemon d for caller. The caller holds
-// l.mu.
+// startsLocked reports whether the present task of d, a daemon with a live
+// task, starts: its start is in flight, or runs, the Runner's tasks, gives it as
+// starting. A task that runs does not hold is not known to run, so it counts as
+// one that starts. A task below another, and a task that ended and whose stop
+// has not landed, do not start. The caller holds l.mu.
+func (l *Linker) startsLocked(d *child, runs map[string]runner.Task) bool {
+	c := l.liveTasksLocked(d)[0]
+	if l.launching[c] {
+		return true
+	}
+	run, ok := runs[c.id]
+	return c.parent == d && !c.ended && (!ok || run.State == runner.StateStarting)
+}
+
+// daemonAnswer is daemonOut with the state starting for a daemon whose task
+// starts, as runs, the Runner's tasks in a scope that holds d, and the starts in
+// flight say. The caller holds l.mu.
+func (l *Linker) daemonAnswer(caller, d *child, runs map[string]runner.Task) daemonOutput {
+	out := l.daemonOut(caller, d)
+	if out.State == daemonRunning && l.startsLocked(d, runs) {
+		out.State = daemonStarting
+	}
+	return out
+}
+
+// daemonOut is the answer about the daemon d for caller, but for the state
+// starting, which daemonAnswer gives: see there. The caller holds l.mu.
 func (l *Linker) daemonOut(caller, d *child) daemonOutput {
 	out := daemonOutput{ID: d.id, Name: d.part, Cron: d.rec.Cron, Word: d.rec.Word, Network: d.rec.Network, Devices: d.rec.DeviceWords, Args: d.rec.Args, Env: d.rec.Env, Workdir: d.rec.Workdir, Serve: d.rec.Serve, Local: d.rec.Local,
 		Starts: d.rec.Starts, LastState: d.rec.LastState, LastExitCode: d.rec.LastExit, LastEndedAt: d.rec.LastEndedAt}
@@ -664,15 +693,23 @@ func (l *Linker) listDaemons(ctx context.Context, caller *child, ref string) (da
 		}
 		top = x
 	}
+	scope := readScope(caller)
+	if top != nil {
+		scope = top.path
+	}
+	runs, err := l.runsOf(ctx, scope, false)
+	if err != nil {
+		return daemonListOutput{}, err
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return daemonListOutput{Daemons: l.daemonsLocked(caller, top)}, nil
+	return daemonListOutput{Daemons: l.daemonsLocked(caller, top, runs)}, nil
 }
 
 // daemonsLocked returns the daemons that caller reads, in the realm top and
-// below it, or everywhere for a nil top, sorted by path. The caller holds
-// l.mu.
-func (l *Linker) daemonsLocked(caller, top *child) []daemonOutput {
+// below it, or everywhere for a nil top, sorted by path, with runs as daemonAnswer
+// takes them. The caller holds l.mu.
+func (l *Linker) daemonsLocked(caller, top *child, runs map[string]runner.Task) []daemonOutput {
 	var ds []*child
 	for _, d := range l.realms {
 		if d.isDaemon() && (caller == nil || mayRead(caller, d)) && (top == nil || top.realmPath().Contains(d.path)) {
@@ -682,7 +719,7 @@ func (l *Linker) daemonsLocked(caller, top *child) []daemonOutput {
 	slices.SortFunc(ds, func(a, b *child) int { return strings.Compare(a.path.String(), b.path.String()) })
 	out := make([]daemonOutput, len(ds))
 	for i, d := range ds {
-		out[i] = l.daemonOut(caller, d)
+		out[i] = l.daemonAnswer(caller, d, runs)
 	}
 	return out
 }
@@ -693,8 +730,12 @@ func (l *Linker) showDaemon(ctx context.Context, caller *child, in daemonShowInp
 	if err != nil {
 		return daemonOutput{}, err
 	}
+	runs, err := l.runsOf(ctx, scopeOf(caller, d), false)
+	if err != nil {
+		return daemonOutput{}, err
+	}
 	l.mu.Lock()
-	out := l.daemonOut(caller, d)
+	out := l.daemonAnswer(caller, d, runs)
 	l.mu.Unlock()
 	if !in.Usage {
 		return out, nil
@@ -778,6 +819,8 @@ func (l *Linker) startDaemon(ctx context.Context, caller *child, in daemonInput)
 	if err != nil {
 		return daemonOutput{}, err
 	}
+	// As in newDaemon, a Runner that cannot be read fails nothing.
+	runs, _ := l.runsOf(ctx, scopeOf(caller, d), false)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if d.closing {
@@ -797,7 +840,7 @@ func (l *Linker) startDaemon(ctx context.Context, caller *child, in daemonInput)
 		d.run.now = true
 		l.kickLocked(d)
 	}
-	return l.daemonOut(caller, d), nil
+	return l.daemonAnswer(caller, d, runs), nil
 }
 
 // removeDaemon removes the daemon and its tasks, as removeRealm removes a

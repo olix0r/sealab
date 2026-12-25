@@ -54,6 +54,26 @@ func TestARunningDaemonIsOneLineWithTheUseOfItsTask(t *testing.T) {
 	}
 }
 
+// A daemon whose task starts is one line with it, as one whose task runs.
+func TestAStartingDaemonIsOneLineWithItsTask(t *testing.T) {
+	s := runningDaemon()
+	s.tasks[0].State, s.tasks[0].of.State, s.tasks[1].State = "starting", "starting", "starting"
+	var got []string
+	var d line
+	for _, l := range s.treeLines(nil) {
+		got = append(got, strings.Repeat(" ", l.depth)+l.name)
+		if l.name == "dddd0001" {
+			d = l
+		}
+	}
+	if want := "team| dddd0001|  tttt0002|  tttt0003|/"; strings.Join(got, "|") != want {
+		t.Fatalf("the lines are %q, want %q", strings.Join(got, "|"), want)
+	}
+	if d.stateText != "star" || !strings.HasPrefix(d.detail, "starting") || !strings.HasSuffix(d.detail, ", task tttt0001") {
+		t.Errorf("the daemon's line has the cell %q and the detail %q", d.stateText, d.detail)
+	}
+}
+
 // The sums of a realm and of the line / count the task once, and the line of a
 // folded daemon counts its task and the tasks below it.
 func TestTheSumsOfARunningDaemonCountTheTaskOnce(t *testing.T) {
