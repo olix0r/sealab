@@ -20,10 +20,16 @@ func TestReachedKeepsNoAnswerOfAVersionBefore(t *testing.T) {
 	h := newHeldSet(nil, heldWords{}).of("r", root)
 	var stop atomic.Bool
 	var readers sync.WaitGroup
+	// Each reader yields after each call. A reader that does not yield holds
+	// its processor until the scheduler preempts it, and on few processors
+	// each yield of the loop below then waits for that. With one processor,
+	// only a preemption puts a change inside a walk, so there the test can
+	// pass with the fault that it is for.
 	for range 4 {
 		readers.Go(func() {
 			for !stop.Load() {
 				h.reached(TaskPath)
+				runtime.Gosched()
 			}
 		})
 	}

@@ -107,7 +107,8 @@ func attr(sp map[string]any, key string) string {
 }
 
 // telemetryStandIn is a telemetry service of the host that gives each
-// export of spans to got, and answers with status.
+// export of spans to got, and answers with status. It waits for room in got
+// as long as the context of the export lasts.
 func telemetryStandIn(got chan<- sent, status int) http.Handler {
 	return telemetryStandInLogs(got, nil, status)
 }
@@ -143,7 +144,14 @@ func telemetryStandInLogs(got, logs chan<- sent, status int) http.Handler {
 		}
 		switch r.URL.Path {
 		case "/" + host.TelemetryWriteName + "/Traces":
-			got <- s
+			// A relay ends with its request, and Close of the Linker counts on
+			// that. A bare send holds Close forever in a test that makes more
+			// exports than got holds and reads none.
+			select {
+			case got <- s:
+			case <-r.Context().Done():
+				return
+			}
 		case "/" + host.TelemetryWriteName + "/Logs":
 			if logs != nil {
 				select {
