@@ -2,8 +2,8 @@
 # The host test of what the other scripts leave out: a stranger that floods a
 # claimed port, the seccomp profile and the words behind the image, keyctl and
 # the protocols of a socket, the size of the facts, the fact of a flow of the
-# task beside many flows of peers, the bound of the peers,
-# the peers on the host, and the end of a run by SIGHUP, SIGQUIT, a closed
+# task beside many flows of peers, the bound of the peers, the peers on the
+# host, and the end of a run by SIGHUP, SIGQUIT, a second SIGQUIT, a closed
 # terminal and the kill of the inner process.
 #
 #   tests/host/slice7.sh RASTA IMAGE
@@ -413,9 +413,11 @@ facts() {
 # launch NAME ALLOWANCES ARGS...: one container in an island, with the probe,
 # in the background. STARTED is the number of `rasta` itself. OPTIONS holds
 # more options of podman, split at spaces. NOFILE is the hard limit of open
-# descriptors of the run, or nothing.
+# descriptors of the run, or nothing. LEAD is a program that starts `rasta`,
+# or nothing.
 OPTIONS=
 NOFILE=
+LEAD=
 launch() {
     name=$1
     set=$2
@@ -426,7 +428,7 @@ launch() {
             ulimit -n "$NOFILE" || exit 125
         fi
         # shellcheck disable=SC2086
-        exec "$RASTA" run --allow "$set" --facts "$WORK/$name.facts" -- \
+        exec $LEAD "$RASTA" run --allow "$set" --facts "$WORK/$name.facts" -- \
             podman run --rm $OPTIONS --name "rastatry7-$name-$$" "$IMAGE" \
             python3 -c "$PROBE" "$@"
     ) >"$WORK/$name.out" 2>"$WORK/$name.err" </dev/null &
@@ -641,6 +643,31 @@ for signal in ${HUP:+HUP:129} QUIT:131; do
         ends
     fi
 done
+
+# A second SIGQUIT to the whole process group, as Ctrl-\ in a terminal sends
+# it. `setsid` makes the run a group of its own, whose number is that of
+# `rasta`. The first process of the task ignores the signal, so the removal
+# of the container takes 2 seconds, and the second signal comes within them.
+if command -v setsid >/dev/null 2>&1; then
+    LEAD=setsid
+    starts quit-twice "in tcp $CLAIM from host" deaf
+    started=$?
+    LEAD=
+    if [ "$started" -eq 0 ]; then
+        kill -QUIT "-$STARTED"
+        sleep 0.1
+        kill -QUIT "-$STARTED" 2>/dev/null
+        wait "$STARTED"
+        STATUS=$?
+        echo "# note: after two SIGQUIT to its group, rasta exits $STATUS and says: $(said quit-twice)"
+        gone "a second SIGQUIT" quit-twice
+    else
+        not_ok "end: a task starts for two SIGQUIT" "the task gave \"$(gave quit-twice)\"; rasta said: $(said quit-twice)"
+        ends
+    fi
+else
+    echo "# note: the host has no program \"setsid\": the check of a second SIGQUIT does not run"
+fi
 
 # A closed terminal: `script` gives the run a terminal of its own, and its
 # kill closes that terminal.

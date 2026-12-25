@@ -14,7 +14,7 @@ use std::io::{self, Read};
 use std::net::{IpAddr, SocketAddr};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::os::unix::process::ExitStatusExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -497,10 +497,10 @@ fn container_id(cidfile: &Path) -> Option<String> {
     whole.then(|| id.to_string())
 }
 
-/// Removes the container itself, running or not, and gives its id. The
-/// podman client is not the container: a container whose client is gone
-/// runs on. Podman signals the first process to stop, and kills it after
-/// `STOP_SECONDS` when it ignores the signal.
+/// Removes the container itself, running or not, and gives its id when it is
+/// gone. The podman client is not the container: a container whose client is
+/// gone runs on. Podman signals the first process to stop, and kills it
+/// after `STOP_SECONDS` when it ignores the signal.
 fn remove_container(podman: &OsStr, cidfile: &Path) -> Option<String> {
     let id = container_id(cidfile)?;
     let mut removal = Command::new(podman);
@@ -509,7 +509,10 @@ fn remove_container(podman: &OsStr, cidfile: &Path) -> Option<String> {
         .arg(&id)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::null())
+        // A terminal signals each process of its foreground group, such as
+        // at a second Ctrl-\. In a group of its own, the removal ends its work.
+        .process_group(0);
     sys::no_signal_held(&mut removal);
     let removal = removal.spawn();
     let removed = removal.and_then(|mut child| {
@@ -528,6 +531,7 @@ fn remove_container(podman: &OsStr, cidfile: &Path) -> Option<String> {
     });
     if !matches!(removed, Ok(true)) {
         say!("rasta: podman does not remove the container {id}");
+        return None;
     }
     Some(id)
 }
@@ -1049,7 +1053,8 @@ fn tend(running: &mut Running, command: &[OsString], files: &Files) -> i32 {
     // The client is gone now, and writes no id any more. The container may
     // run on: after a detach by the client's keys, after a kill of the
     // client, or when the client wrote its id after the removal above. So
-    // the removal by id follows the end of the client in each case.
+    // the removal by id follows the end of the client in each case. It is
+    // also the second try, and the last, after a removal that failed.
     if container_id(&files.cidfile) != removed {
         remove_container(&command[0], &files.cidfile);
     }
@@ -1679,13 +1684,14 @@ mod tests {
 
     /// A program named `podman` for the tests of `tend`. As `run` it writes an
     /// id where `--cidfile` says, and then does what the file `does` says. As
-    /// `rm` it adds its arguments to the file `log`.
+    /// `rm` it adds its arguments to the file `log`, and does what the file
+    /// `rm` says, when there is one.
     fn fake_podman(tag: &str, does: &str) -> (PathBuf, Vec<OsString>, Files) {
         let dir =
             std::env::temp_dir().join(format!("rasta-test-{}-podman-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let script = "#!/bin/sh\ndir=$(dirname \"$0\")\ncase \"$1\" in\nrun)\n  for arg in \"$@\"; do\n    case \"$arg\" in --cidfile=*) cid=\"${arg#--cidfile=}\"; echo 0123456789abcdef >\"$cid\" ;; esac\n  done\n  echo \"$*\" >>\"$dir/log\"\n  . \"$dir/does\"\n  ;;\n*) echo \"$*\" >>\"$dir/log\" ;;\nesac\n";
+        let script = "#!/bin/sh\ndir=$(dirname \"$0\")\ncase \"$1\" in\nrun)\n  for arg in \"$@\"; do\n    case \"$arg\" in --cidfile=*) cid=\"${arg#--cidfile=}\"; echo 0123456789abcdef >\"$cid\" ;; esac\n  done\n  echo \"$*\" >>\"$dir/log\"\n  . \"$dir/does\"\n  ;;\n*)\n  echo \"$*\" >>\"$dir/log\"\n  if [ -e \"$dir/rm\" ]; then . \"$dir/rm\"; fi\n  ;;\nesac\n";
         std::fs::write(dir.join("does"), does).unwrap();
         let podman = dir.join("podman");
         std::fs::OpenOptions::new()
@@ -1809,6 +1815,46 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
         assert_eq!(log(&dir).matches(REMOVAL).count(), 1, "{}", log(&dir));
         running.end_processes();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Ends a run by a signal, with a podman whose `rm` does `rm`, and gives
+    /// the directory of the run.
+    fn ended_by_a_signal(tag: &str, rm: &str) -> PathBuf {
+        let (dir, command, files) = fake_podman(tag, "exec sleep 20");
+        std::fs::write(dir.join("rm"), rm).unwrap();
+        let mut running = sleepers();
+        let events = running.events.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            let _ = events.send(Event::Signal(sys::SIGQUIT));
+        });
+        assert_eq!(tend(&mut running, &command, &files), 128 + sys::SIGQUIT);
+        running.end_processes();
+        dir
+    }
+
+    #[test]
+    fn a_signal_of_the_terminal_does_not_reach_the_removal() {
+        // A terminal signals the process group in its foreground, which is
+        // that of `rasta`.
+        let dir = ended_by_a_signal("group", "cat /proc/$$/stat >\"$dir/stat\"");
+        let stat = std::fs::read_to_string(dir.join("stat")).unwrap();
+        let pid = stat.split(' ').next().unwrap();
+        let group = stat.rsplit_once(')').unwrap().1.split_whitespace().nth(2);
+        assert_eq!(group, Some(pid), "{stat}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_removal_that_fails_is_tried_once_more() {
+        let once = "if [ ! -e \"$dir/failed\" ]; then : >\"$dir/failed\"; kill -TERM $$; fi";
+        let dir = ended_by_a_signal("again", once);
+        assert_eq!(log(&dir).matches(REMOVAL).count(), 2, "{}", log(&dir));
+        let _ = std::fs::remove_dir_all(dir);
+        // Two tries are the most.
+        let dir = ended_by_a_signal("never", "exit 1");
+        assert_eq!(log(&dir).matches(REMOVAL).count(), 2, "{}", log(&dir));
         let _ = std::fs::remove_dir_all(dir);
     }
 
