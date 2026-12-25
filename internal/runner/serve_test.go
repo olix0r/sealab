@@ -178,3 +178,19 @@ sys.exit(42)`
 	}
 	e.stop(t, id)
 }
+
+// A task with serve has the unit, the container and the serve directory of its
+// id: the Runner gets no served name, so no name reaches a unit or a command.
+func TestStartWithServeNamesTheTaskByItsIDAlone(t *testing.T) {
+	h, f, realms := newRunner(t, "ab12", "cd34")
+	f.add("/ab12", `sealab task "work-a"`, "active")
+	serveRealms(t, realms)
+	callAs(t, h, "/ab12", "/sealab.runner.Write/Start", serveStart, &struct{}{})
+	cmd := f.started["sealab-realm-ab12-cd34.service"]
+	if !slices.Contains(cmd.Argv, "--name=sealab-task-cd34") {
+		t.Errorf("command %q names the container otherwise", cmd.Argv)
+	}
+	if want := "--volume=" + filepath.Join(realms, "cd34", "serve") + ":/run/sealab/serve:rw"; !slices.Contains(cmd.Argv, want) {
+		t.Errorf("command %q has no %q", cmd.Argv, want)
+	}
+}
