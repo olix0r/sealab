@@ -1,0 +1,771 @@
+//! The four processes of rasta, and the parent that starts them, watches
+//! them and ends them.
+
+#![forbid(unsafe_code)]
+
+use crate::allow::Set;
+use crate::claim::Claims;
+use crate::island::Families;
+use crate::resolver;
+use crate::sys::{self, Pass};
+use crate::wire::Chan;
+use std::ffi::OsStr;
+use std::io::{self, Read};
+use std::net::{IpAddr, SocketAddr};
+use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Writes one line to standard error. A closed terminal takes no line, and
+/// the end of the four goes on without it: `eprintln` would panic there.
+macro_rules! say {
+    ($($words:tt)*) => {{
+        let _ = std::io::Write::write_fmt(
+            &mut std::io::stderr(),
+            format_args!("{}\n", format_args!($($words)*)),
+        );
+    }};
+}
+pub(crate) use say;
+
+/// The exit status for a text or a command that `rasta` refuses.
+pub const USAGE: i32 = 2;
+/// The exit status when the start fails, or a process of rasta ends before podman.
+pub const FAILED: i32 = 3;
+
+/// How long the processes have to report.
+const START_WAIT: Duration = Duration::from_secs(10);
+
+/// How long the opener has to end by itself after the gate.
+const OPENER_WAIT: Duration = Duration::from_millis(500);
+
+/// What the caller asks of an island.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub set: Set,
+    pub facts: Option<PathBuf>,
+    /// The nameservers. With none, those of the host's `resolv.conf`.
+    pub nameservers: Vec<IpAddr>,
+    /// False under `--no-confine`: no process confines itself. For debugging.
+    pub confine: bool,
+}
+
+impl Default for Plan {
+    fn default() -> Plan {
+        Plan {
+            set: Set::default(),
+            facts: None,
+            nameservers: Vec::new(),
+            confine: true,
+        }
+    }
+}
+
+impl Plan {
+    /// Reads the value of one `--allow`. One option holds a set, and several
+    /// options add up.
+    pub fn allow(&mut self, value: &OsStr) -> Result<(), String> {
+        let text = value.to_str().ok_or("an allowance is text in UTF-8")?;
+        self.set.extend(text).map_err(|e| e.to_string())
+    }
+}
+
+/// The first word of a process's command line: whether it confines itself.
+pub const CONFINE: &str = "confine";
+pub const NO_CONFINE: &str = "no-confine";
+
+/// True when this text of a `uid_map` is the identity map of the whole
+/// range: the process is in the first user namespace of the host.
+fn whole_range(map: &str) -> bool {
+    let mut lines = map.lines();
+    let fields: Vec<&str> = lines.next().unwrap_or("").split_whitespace().collect();
+    fields == ["0", "0", "4294967295"] && lines.next().is_none()
+}
+
+/// True when this process is in the first user namespace of the host. A map
+/// that does not read counts as that.
+pub fn first_namespace() -> bool {
+    std::fs::read_to_string("/proc/self/uid_map").map_or(true, |map| whole_range(&map))
+}
+
+/// The five processes of a run, in the order of their start.
+pub const RESOLVER: usize = 0;
+pub const MOVER: usize = 1;
+pub const OPENER: usize = 2;
+pub const GATE: usize = 3;
+pub const PODMAN: usize = 4;
+pub const WHO: [&str; 5] = [
+    "the resolver",
+    "the mover",
+    "the opener",
+    "the gate",
+    "podman",
+];
+/// The name of each process, as its command line and its lines have it.
+const NAMES: [&str; 5] = ["resolver", "mover", "opener", "gate", "podman"];
+/// The processes of rasta: each but podman.
+pub const OURS: [usize; 4] = [RESOLVER, MOVER, OPENER, GATE];
+
+pub enum Event {
+    /// The process has confined itself.
+    Ready(usize),
+    /// The process has ended, and nothing has waited for it yet.
+    Gone(usize),
+    /// A signal that asks `rasta` to end.
+    Signal(i32),
+    /// The process that started `rasta` is gone.
+    Orphan,
+}
+
+/// The processes that run. A process is here from its start until its one
+/// `wait`. In between, the kernel keeps its number for it, so a signal by
+/// that number reaches this process or none.
+pub struct Running {
+    pub children: [Option<Child>; 5],
+    pub events: Sender<Event>,
+    pub inbox: Receiver<Event>,
+    /// The threads that copy the standard error of the processes of rasta.
+    relays: Vec<thread::JoinHandle<()>>,
+}
+
+fn failed(status: Option<ExitStatus>) -> bool {
+    !status.is_some_and(|status| status.success())
+}
+
+impl Running {
+    pub fn new() -> Running {
+        let (events, inbox) = mpsc::channel();
+        Running {
+            children: [None, None, None, None, None],
+            events,
+            inbox,
+            relays: Vec::new(),
+        }
+    }
+
+    /// Takes each of `signals` from a thread of its own. The process holds
+    /// them back: see `sys::block_signals`.
+    pub fn take_signals(&self, signals: Vec<i32>) {
+        let events = self.events.clone();
+        thread::spawn(move || {
+            while let Ok(signal) = sys::wait_signal(&signals) {
+                if events.send(Event::Signal(signal)).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// The number of a process that runs.
+    pub fn pid(&self, who: usize) -> u32 {
+        self.children[who].as_ref().map_or(0, Child::id)
+    }
+
+    /// Watches one child from a thread of its own. The thread sees the end
+    /// and leaves the status: `reap` takes it.
+    pub fn watch(&mut self, who: usize, mut child: Child) {
+        let pid = child.id();
+        // A process of rasta has a pipe as standard error, and podman has
+        // the caller's own.
+        if let Some(said) = child.stderr.take() {
+            let copy = thread::Builder::new().spawn(move || relay(NAMES[who], said, io::stderr()));
+            // With no thread, the pipe closed, and the process writes to nothing.
+            self.relays.extend(copy.ok());
+        }
+        self.children[who] = Some(child);
+        let events = self.events.clone();
+        thread::spawn(move || {
+            sys::wait_exit(pid);
+            let _ = events.send(Event::Gone(who));
+        });
+    }
+
+    /// Waits for a process that has ended, and forgets it. `None` says that
+    /// no such process is left.
+    pub fn reap(&mut self, who: usize) -> Option<Option<ExitStatus>> {
+        let mut child = self.children[who].take()?;
+        Some(child.wait().ok())
+    }
+
+    pub fn signal(&self, who: usize, signal: i32) {
+        if let Some(child) = &self.children[who] {
+            sys::kill(child.id(), signal);
+        }
+    }
+
+    /// Ends each process of rasta. The gate ends first: the opener then ends
+    /// by itself, after its last fact, which counts the refusals that its
+    /// rate left out.
+    pub fn end_processes(&mut self) {
+        self.signal(GATE, sys::SIGKILL);
+        self.reap(GATE);
+        self.wait_gone(OPENER, OPENER_WAIT);
+        for who in OURS {
+            self.signal(who, sys::SIGKILL);
+            self.reap(who);
+        }
+        // Each process is gone, and so is each writer of each pipe: the
+        // copies end with the last words of each.
+        for copy in self.relays.drain(..) {
+            let _ = copy.join();
+        }
+    }
+
+    /// Names the process to blame for an end. When one process fails, its
+    /// peers end in good order a moment later, or a moment before: the one
+    /// that failed is the cause.
+    pub fn first_failure(&mut self, who: usize, status: Option<ExitStatus>) -> usize {
+        if failed(status) {
+            return who;
+        }
+        let deadline = Instant::now() + Duration::from_millis(300);
+        while let Ok(event) = self
+            .inbox
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            if let Event::Gone(other) = event {
+                if self.reap(other).is_some_and(failed) {
+                    return other;
+                }
+            }
+        }
+        who
+    }
+
+    /// Waits until the process has ended, for `limit` at most. A second
+    /// signal changes nothing: the end is under way, and each wait of it
+    /// has a bound.
+    pub fn wait_gone(&mut self, who: usize, limit: Duration) {
+        let deadline = Instant::now() + limit;
+        while self.children[who].is_some() {
+            match self
+                .inbox
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            {
+                Ok(Event::Gone(other)) => {
+                    self.reap(other);
+                }
+                Ok(Event::Ready(_) | Event::Signal(_) | Event::Orphan) => {}
+                Err(_) => return,
+            }
+        }
+    }
+}
+
+/// Starts one process with its descriptors. The numbers follow `args` on its
+/// command line, after the word that says whether it confines itself.
+fn process(name: &str, confine: bool, args: &[String], fds: &[&OwnedFd]) -> io::Result<Child> {
+    process_of(&std::env::current_exe()?, name, confine, args, fds)
+}
+
+/// Starts `program` as one process of rasta.
+fn process_of(
+    program: &Path,
+    name: &str,
+    confine: bool,
+    args: &[String],
+    fds: &[&OwnedFd],
+) -> io::Result<Child> {
+    let borrowed: Vec<_> = fds.iter().map(|fd| fd.as_fd()).collect();
+    let pass = Pass::new(&borrowed)?;
+    let mut command = Command::new(program);
+    // A process of rasta reads no standard input and writes no standard
+    // output. Its standard error is a pipe to `rasta`, for its last words:
+    // the caller's own standard error is often a terminal, and a captured
+    // process would read it and write to it.
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .arg(name)
+        .arg(if confine { CONFINE } else { NO_CONFINE })
+        .args(args)
+        .args(pass.numbers().iter().map(|n| n.to_string()));
+    // The caller's environment holds its secrets, and no process of rasta
+    // reads a variable. The gate alone runs programs, `ip` and `nft`, and
+    // gets the path to them.
+    command.env_clear();
+    if name == "gate" {
+        if let Some(path) = std::env::var_os("PATH") {
+            command.env("PATH", path);
+        }
+    }
+    #[cfg(feature = "misbehave")]
+    {
+        // The build that misbehaves keeps the variables that steer it.
+        command.envs(
+            std::env::vars_os()
+                .filter(|(key, _)| key.to_string_lossy().starts_with(crate::misbehave::WHO)),
+        );
+        if std::env::var(crate::misbehave::WHO).is_ok_and(|who| who == name) {
+            return misbehaving(command, pass);
+        }
+    }
+    pass.spawn(&mut command)
+}
+
+/// Starts the process that misbehaves. With a file for its lines, it gets
+/// one more descriptor. Without, its lines go to its standard error.
+#[cfg(feature = "misbehave")]
+fn misbehaving(mut command: Command, pass: Pass) -> io::Result<Child> {
+    use crate::misbehave::{FD, OUT};
+    let Some(path) = std::env::var_os(OUT) else {
+        return pass.spawn(&mut command);
+    };
+    let out: OwnedFd = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?
+        .into();
+    let extra = Pass::new(&[out.as_fd()])?;
+    command.env(FD, extra.numbers()[0].to_string());
+    pass.spawn_with(extra, &mut command)
+}
+
+/// The most bytes of one line, and the most lines, that `rasta` copies from
+/// the standard error of one of its processes.
+const LINE_MOST: usize = 512;
+const LINES_MOST: usize = 100;
+
+/// Copies the standard error of the process `name` to `to`, line by line,
+/// until the process closes it. Each line starts with `rasta NAME: `: the
+/// copy writes that before a line that lacks it. So no line of a process
+/// starts as a fact does.
+/// A byte that is no printable ASCII is written as `\xNN`: a terminal acts
+/// on no byte of a process. The copy reads on beyond its bounds, so a
+/// process never waits for it, and its last line counts what it left out.
+fn relay(name: &str, mut from: impl Read, mut to: impl io::Write) {
+    let mut lines = 0usize;
+    let mut left_out = 0u64;
+    // The start of the line that is being read, and the bytes of it beyond the bound.
+    let mut line: Vec<u8> = Vec::with_capacity(LINE_MOST);
+    let mut beyond = 0u64;
+    let mut end_line = |line: &mut Vec<u8>, beyond: &mut u64| {
+        if line.is_empty() && *beyond == 0 {
+            return;
+        }
+        if lines == LINES_MOST {
+            left_out += 1;
+        } else {
+            lines += 1;
+            let named = format!("rasta {name}: ");
+            let mut text = match line.starts_with(named.as_bytes()) {
+                true => String::new(),
+                false => named,
+            };
+            for byte in line.iter() {
+                match byte {
+                    b' '..=b'~' => text.push(*byte as char),
+                    _ => text.push_str(&format!("\\x{byte:02x}")),
+                }
+            }
+            if *beyond > 0 {
+                text.push_str(&format!(" ({beyond} bytes more are left out)"));
+            }
+            text.push('\n');
+            let _ = to.write_all(text.as_bytes());
+        }
+        line.clear();
+        *beyond = 0;
+    };
+    let mut buf = [0u8; 4096];
+    loop {
+        let len = match from.read(&mut buf) {
+            Ok(0) => break,
+            Ok(len) => len,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        for byte in &buf[..len] {
+            if *byte == b'\n' {
+                end_line(&mut line, &mut beyond);
+            } else if line.len() < LINE_MOST {
+                line.push(*byte);
+            } else {
+                beyond += 1;
+            }
+        }
+    }
+    end_line(&mut line, &mut beyond);
+    if left_out > 0 {
+        let text = format!("rasta {name}: {left_out} lines more are left out\n");
+        let _ = to.write_all(text.as_bytes());
+    }
+}
+
+pub fn status_code(status: Option<ExitStatus>) -> i32 {
+    match status {
+        Some(status) => status
+            .code()
+            .or(status.signal().map(|signal| 128 + signal))
+            .unwrap_or(FAILED),
+        None => FAILED,
+    }
+}
+
+/// The descriptor on which the opener writes the facts: the file of
+/// `--facts`, open for append. With no file, the facts go nowhere: the
+/// standard error of `rasta` is for its own lines.
+fn facts_to(file: Option<&Path>) -> Result<OwnedFd, String> {
+    match file {
+        Some(path) => std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map(OwnedFd::from)
+            .map_err(|e| format!("{}: {e}", path.display())),
+        None => std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/null")
+            .map(OwnedFd::from)
+            .map_err(|e| format!("/dev/null: {e}")),
+    }
+}
+
+/// Why a start is not whole.
+pub enum Stop {
+    /// A signal asked for the end.
+    Signal(i32),
+    Fault(String),
+}
+
+impl From<String> for Stop {
+    fn from(error: String) -> Stop {
+        Stop::Fault(error)
+    }
+}
+
+/// Starts the four processes of rasta, and waits until each has confined
+/// itself. After an error, some of them may run: `end_processes` ends them.
+pub fn start(plan: &Plan, running: &mut Running, claims: &Claims) -> Result<(), Stop> {
+    let nameservers: Vec<IpAddr> = if plan.nameservers.is_empty() {
+        let text = std::fs::read_to_string("/etc/resolv.conf")
+            .map_err(|e| format!("/etc/resolv.conf: {e}"))?;
+        resolver::nameservers(&text)
+    } else {
+        plan.nameservers.clone()
+    };
+    if nameservers.is_empty() {
+        return Err(Stop::Fault("the host names no nameserver".to_string()));
+    }
+    let os = |e: io::Error| e.to_string();
+    let facts = facts_to(plan.facts.as_deref())?;
+    // Each socket and each pipe exists before the first process starts.
+    let pair = || -> Result<(OwnedFd, OwnedFd), String> {
+        let (a, b) = Chan::pair().map_err(os)?;
+        Ok((a.into_fd(), b.into_fd()))
+    };
+    let (gate_end, opener_gate_end) = pair()?;
+    let (opener_resolver_end, resolver_end) = pair()?;
+    let (opener_mover_end, mover_end) = pair()?;
+    let mut ready_readers = Vec::new();
+    let mut ready_writers: Vec<OwnedFd> = Vec::new();
+    for _ in OURS {
+        let (reader, writer) = io::pipe().map_err(os)?;
+        ready_readers.push(reader);
+        ready_writers.push(writer.into());
+    }
+    let set = plan.set.to_string();
+    let servers: Vec<String> = nameservers
+        .iter()
+        .map(|addr| SocketAddr::new(*addr, 53).to_string())
+        .collect();
+
+    // The opener inherits each claimed socket, after its five descriptors.
+    // It reads from each socket what it is.
+    let claimed: Vec<OwnedFd> = claims
+        .0
+        .iter()
+        .map(|socket| socket.as_fd().try_clone_to_owned())
+        .collect::<io::Result<_>>()
+        .map_err(os)?;
+    let mut opener_fds = vec![
+        &opener_gate_end,
+        &opener_resolver_end,
+        &opener_mover_end,
+        &ready_writers[OPENER],
+        &facts,
+    ];
+    opener_fds.extend(&claimed);
+
+    // This thread starts each process, and lives as long as each: a process
+    // asks the kernel to kill it when the thread that made it ends.
+    let started = (|| -> io::Result<()> {
+        running.watch(
+            RESOLVER,
+            process(
+                "resolver",
+                plan.confine,
+                &[],
+                &[&resolver_end, &ready_writers[RESOLVER]],
+            )?,
+        );
+        running.watch(
+            MOVER,
+            process(
+                "mover",
+                plan.confine,
+                &[],
+                &[&mover_end, &ready_writers[MOVER]],
+            )?,
+        );
+        running.watch(
+            OPENER,
+            process(
+                "opener",
+                plan.confine,
+                &[std::slice::from_ref(&set), &servers].concat(),
+                &opener_fds,
+            )?,
+        );
+        running.watch(
+            GATE,
+            process(
+                "gate",
+                plan.confine,
+                &[set.clone(), Families::of_host().text()],
+                &[&gate_end, &ready_writers[GATE]],
+            )?,
+        );
+        Ok(())
+    })();
+    // The processes hold their ends now. This process keeps none, so the end
+    // of a process is the end of its sockets.
+    drop((
+        gate_end,
+        opener_gate_end,
+        opener_resolver_end,
+        resolver_end,
+        opener_mover_end,
+        mover_end,
+        ready_writers,
+        facts,
+        claimed,
+    ));
+    started.map_err(|error| format!("a process does not start: {error}"))?;
+    for (who, mut reader) in ready_readers.into_iter().enumerate() {
+        let events = running.events.clone();
+        thread::spawn(move || {
+            if matches!(reader.read(&mut [0u8; 1]), Ok(1)) {
+                let _ = events.send(Event::Ready(who));
+            }
+        });
+    }
+    let deadline = Instant::now() + START_WAIT;
+    let mut ready = [false; 4];
+    while ready != [true; 4] {
+        match running
+            .inbox
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            Ok(Event::Ready(who)) => ready[who] = true,
+            Ok(Event::Gone(who)) => {
+                let Some(status) = running.reap(who) else {
+                    continue;
+                };
+                let who = running.first_failure(who, status);
+                return Err(Stop::Fault(format!(
+                    "{} ends before the start is whole",
+                    WHO[who]
+                )));
+            }
+            Ok(Event::Signal(signal)) => return Err(Stop::Signal(signal)),
+            Ok(Event::Orphan) => {
+                return Err(Stop::Fault(
+                    "the process that started rasta is gone".to_string(),
+                ));
+            }
+            Err(_) => {
+                return Err(Stop::Fault("a process does not report in time".to_string()));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    /// Four processes that sleep, in the places of the processes of rasta.
+    pub fn sleepers() -> Running {
+        let mut running = Running::new();
+        for who in OURS {
+            running.watch(who, Command::new("sleep").arg("60").spawn().unwrap());
+        }
+        running
+    }
+
+    #[test]
+    fn the_root_of_the_host_is_the_identity_map_of_the_whole_range() {
+        assert!(whole_range("         0          0 4294967295\n"));
+        assert!(whole_range("0 0 4294967295"));
+        // Root of a user namespace: of podman's, of a container, of a part.
+        for map in [
+            "         0       1000          1\n         1     100000      65536\n",
+            "         0       1007          1\n",
+            "         0          0      65536\n",
+            "         0          0 4294967295\n         0          0          1\n",
+            "         1          1 4294967294\n",
+            "",
+            "not a map",
+        ] {
+            assert!(!whole_range(map), "{map:?}");
+        }
+    }
+
+    #[test]
+    fn without_a_file_the_facts_go_nowhere() {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        // The opener writes each fact with success, and no reader gets one.
+        let nowhere = std::fs::File::from(facts_to(None).unwrap());
+        io::Write::write_all(&mut &nowhere, b"{\"ev\":\"open\"}\n").unwrap();
+        let (found, null) = (
+            nowhere.metadata().unwrap(),
+            std::fs::metadata("/dev/null").unwrap(),
+        );
+        assert!(found.file_type().is_char_device());
+        assert_eq!(found.rdev(), null.rdev());
+        // With a file, the facts add to it.
+        let path = std::env::temp_dir().join(format!("rasta-test-{}-facts-to", std::process::id()));
+        std::fs::write(&path, "kept\n").unwrap();
+        let file = std::fs::File::from(facts_to(Some(&path)).unwrap());
+        io::Write::write_all(&mut &file, b"fact\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept\nfact\n");
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A program in the place of a process of rasta. It writes each variable
+    /// that it exports to the file `env.NAME` beside it, and one line to its
+    /// standard error. It uses no program but the shell.
+    fn fake_process(tag: &str) -> (PathBuf, PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("rasta-test-{}-process-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script =
+            "#!/bin/sh\nexport -p >\"${0%/*}/env.$1\"\necho \"the last words of $1\" >&2\n";
+        let program = dir.join("rasta");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o700)
+            .open(&program)
+            .and_then(|mut file| io::Write::write_all(&mut file, script.as_bytes()))
+            .unwrap();
+        (dir, program)
+    }
+
+    #[test]
+    fn a_process_gets_a_pipe_as_standard_error_and_an_empty_environment() {
+        let (dir, program) = fake_process("walls");
+        // The test has a variable of the caller, as each caller of rasta has.
+        assert!(std::env::var_os("PATH").is_some());
+        for name in ["gate", "mover"] {
+            // Another test forks at this moment, and its child holds the
+            // new file open for a moment: the kernel then refuses to run it.
+            let mut child = loop {
+                match process_of(&program, name, true, &[], &[]) {
+                    Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    started => break started.unwrap(),
+                }
+            };
+            // Standard error is a pipe of rasta, and not that of the caller.
+            let mut said = String::new();
+            child
+                .stderr
+                .take()
+                .expect("standard error is no pipe")
+                .read_to_string(&mut said)
+                .unwrap();
+            assert_eq!(said, format!("the last words of {name}\n"));
+            assert!(child.wait().unwrap().success());
+            let exported = std::fs::read_to_string(dir.join(format!("env.{name}"))).unwrap();
+            // A shell exports what it makes itself, and nothing of the caller.
+            for line in exported.lines() {
+                let made = ["PWD", "OLDPWD", "SHLVL", "_"]
+                    .iter()
+                    .any(|own| line.contains(&format!(" {own}=")) || line.ends_with(own));
+                let path = name == "gate" && line.contains(" PATH=");
+                assert!(made || path, "{name} holds: {line}");
+            }
+            // The gate runs `ip` and `nft`, and gets the path for them.
+            assert_eq!(exported.contains(" PATH="), name == "gate", "{exported}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_last_words_of_a_process_have_its_name_and_two_bounds() {
+        let copied = |said: &[u8]| {
+            let mut out = Vec::new();
+            relay("gate", said, &mut out);
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(
+            copied(b"the island: no nft\nrasta gate: second\n\nno end"),
+            "rasta gate: the island: no nft\nrasta gate: second\nrasta gate: no end\n"
+        );
+        assert_eq!(copied(b""), "");
+        // No line starts as a fact does, and a terminal gets no byte to act
+        // on: no escape, no carriage return, and no byte above ASCII.
+        assert_eq!(
+            copied(b"{\"ev\":\"open\"}\nx\r{\"ev\":\"open\"}\n\x1b[2J\xff\n"),
+            "rasta gate: {\"ev\":\"open\"}\nrasta gate: x\\x0d{\"ev\":\"open\"}\nrasta gate: \\x1b[2J\\xff\n"
+        );
+        // 512 bytes of a line, and the count of the others.
+        let long = [vec![b'a'; 600], b"\nnext\n".to_vec()].concat();
+        assert_eq!(
+            copied(&long),
+            format!(
+                "rasta gate: {} (88 bytes more are left out)\nrasta gate: next\n",
+                "a".repeat(512)
+            )
+        );
+        // 100 lines of a process, and the count of the others.
+        let many = "line\n".repeat(250);
+        let out = copied(many.as_bytes());
+        assert_eq!(out.lines().count(), 101);
+        assert_eq!(
+            out.lines().last(),
+            Some("rasta gate: 150 lines more are left out")
+        );
+        // A line with no end and no bound costs no memory: its bytes are counted.
+        let endless = vec![b'z'; 3 << 20];
+        let out = copied(&endless);
+        assert!(
+            out.ends_with(&format!(" ({} bytes more are left out)\n", (3 << 20) - 512)),
+            "{}",
+            &out[out.len() - 60..]
+        );
+    }
+
+    #[test]
+    fn a_signal_goes_to_no_process_that_is_waited_for() {
+        let mut running = Running::new();
+        running.watch(RESOLVER, Command::new("true").spawn().unwrap());
+        let pid = running.children[RESOLVER].as_ref().unwrap().id();
+        assert!(matches!(
+            running.inbox.recv_timeout(Duration::from_secs(10)),
+            Ok(Event::Gone(RESOLVER))
+        ));
+        // The process has ended and nothing has waited for it: the kernel
+        // keeps its number, and a signal to it reaches nothing else.
+        assert!(sys::may_signal(pid).is_ok());
+        running.signal(RESOLVER, sys::SIGKILL);
+        assert!(matches!(running.reap(RESOLVER), Some(Some(status)) if status.success()));
+        // After the wait the number is free, and `Running` has forgotten it.
+        assert!(sys::may_signal(pid).is_err());
+        assert!(running.children[RESOLVER].is_none());
+        assert!(running.reap(RESOLVER).is_none());
+        running.end_processes();
+    }
+}

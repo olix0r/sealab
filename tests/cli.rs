@@ -392,13 +392,136 @@ fn run_refuses_a_task_with_no_seccomp_filter() {
     }
 }
 
+/// A line of `/proc/self/status`, such as `Uid`.
+fn own_status(key: &str) -> String {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find(|line| line.starts_with(key)).unwrap();
+    line.split_whitespace().nth(1).unwrap().to_string()
+}
+
+#[test]
+fn up_refuses_a_command_with_the_status_of_a_wrong_usage() {
+    for (args, why) in [
+        (&["up"][..], "rasta: \"--at PATH\" names the file of the island: rasta up [--allow A]... [--facts FILE] --at PATH"),
+        (&["up", "--at", "island"], "rasta: \"--at island\": the path is not absolute"),
+        (
+            &["up", "--at", "/x", "--allow", "out https to example.com"],
+            "rasta: allowance 1: \"out https to example.com\": no protocol \"https\". Write: out tls to example.com:443",
+        ),
+    ] {
+        let out = rasta(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert_eq!(stderr(&out), format!("{why}\n"), "{args:?}");
+        assert!(out.stdout.is_empty());
+    }
+}
+
+/// `rasta up` at a new directory, with the island's path in it.
+fn up_in(
+    tag: &str,
+    args: &[&str],
+    prepare: impl Fn(&std::path::Path),
+) -> (Output, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("rasta-test-{}-cli-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("island");
+    prepare(&path);
+    let out = rasta(&[&["up", "--at", path.to_str().unwrap()][..], args].concat());
+    (out, path)
+}
+
+#[test]
+fn up_runs_as_root_of_a_user_namespace_alone() {
+    if own_status("Uid") == "0" {
+        eprintln!("skip: root runs this test");
+        return;
+    }
+    let (out, path) = up_in("plain", &[], |path| std::fs::write(path, "").unwrap());
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("podman unshare"), "{}", stderr(&out));
+    assert_eq!(stderr(&out).lines().count(), 1);
+    // It touches nothing.
+    assert!(path.exists() && out.stdout.is_empty());
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// True when this test is root of a user namespace that is not the host's.
+fn root_below() -> bool {
+    let map = std::fs::read_to_string("/proc/self/uid_map").unwrap();
+    own_status("Uid") == "0" && map.split_whitespace().nth(2) != Some("4294967295")
+}
+
+#[test]
+fn up_refuses_a_path_that_holds_something_and_leaves_it() {
+    if !root_below() {
+        eprintln!("skip: this test needs root of a user namespace");
+        return;
+    }
+    let (out, path) = up_in("content", &[], |path| {
+        std::fs::write(path, "content").unwrap()
+    });
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(stderr(&out).lines().count(), 1, "{}", stderr(&out));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "content");
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    // The directory is gone now.
+    let out = rasta(&["up", "--at", path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(3));
+    assert!(stderr(&out).contains("is no directory"), "{}", stderr(&out));
+}
+
+#[test]
+fn a_start_that_fails_leaves_no_path_no_port_and_no_process() {
+    if !root_below() {
+        eprintln!("skip: this test needs root of a user namespace");
+        return;
+    }
+    // A claimed port that is in use ends the start before any process.
+    let held = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = held.local_addr().unwrap().port();
+    let claim = format!("in tcp {port} from host");
+    let (out, path) = up_in("claim", &["--allow", &claim], |path| {
+        std::fs::write(path, "").unwrap();
+    });
+    assert_eq!(out.status.code(), Some(3));
+    assert!(stderr(&out).contains(&format!("port {port} of the host (tcp) is in use")));
+    assert!(!path.exists() && out.stdout.is_empty());
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    if own_status("CapEff") != "0000000000000000" {
+        eprintln!("skip: this test may make an island");
+        return;
+    }
+    // Without a capability, the gate makes no island, after the claim and
+    // after the start of the four.
+    drop(held);
+    let (out, path) = up_in("gate", &["--allow", &claim], |_| {});
+    let said = stderr(&out);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    assert!(
+        said.ends_with("rasta: the gate ends before the start is whole\n"),
+        "{said}"
+    );
+    assert!(!path.exists() && out.stdout.is_empty());
+    std::net::TcpListener::bind(("0.0.0.0", port)).unwrap();
+    for process in std::fs::read_dir("/proc").unwrap().flatten() {
+        let line = std::fs::read(process.path().join("cmdline")).unwrap_or_default();
+        let line = String::from_utf8_lossy(&line).into_owned();
+        assert!(
+            !(line.contains("confine") && line.contains(&claim)),
+            "{line}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
 #[test]
 fn a_process_of_a_run_is_no_command_of_a_caller() {
     // Each of the four takes the word of its confinement first, and then its descriptors.
     for process in ["gate", "opener", "mover", "resolver"] {
         let out = rasta(&[process]);
         assert_eq!(out.status.code(), Some(2), "{process}");
-        assert!(stderr(&out).contains("\"rasta run\" starts this process"));
+        assert!(stderr(&out).contains("\"rasta up\" starts this process"));
         let out = rasta(&[process, "64", "65"]);
         assert_eq!(out.status.code(), Some(2), "{process}");
     }

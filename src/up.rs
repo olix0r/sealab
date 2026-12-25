@@ -1,0 +1,431 @@
+//! `rasta up`: one island, at a file that the caller names.
+//!
+//! It starts no container and knows none. The caller gives the file to its
+//! container runtime as a network namespace, and ends the container when
+//! `rasta up` ends.
+
+#![forbid(unsafe_code)]
+
+use crate::claim;
+use crate::processes::{self, say, Event, Plan, Running, Stop, FAILED, GATE, USAGE, WHO};
+use crate::sys;
+use std::ffi::{OsStr, OsString};
+use std::io::{self, Write};
+use std::os::fd::AsFd;
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::net::{SocketAddr, UnixDatagram};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const FORM: &str = "rasta up [--allow A]... [--facts FILE] --at PATH";
+
+/// How long the reader of `NOTIFY_SOCKET` has to make room for one message.
+const NOTIFY_WAIT: Duration = Duration::from_secs(5);
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Up {
+    plan: Plan,
+    /// The file that the island is bound to.
+    at: PathBuf,
+}
+
+/// Reads the arguments after `up`. An error is one line for standard error.
+fn parse(args: &[OsString]) -> Result<Up, String> {
+    let mut plan = Plan::default();
+    let mut at = None;
+    let mut words = args.iter();
+    while let Some(option) = words.next() {
+        let name = option.to_str().unwrap_or("");
+        if !["--allow", "--facts", "--at"].contains(&name) {
+            return Err(format!(
+                "\"{}\" is no option of \"rasta up\": {FORM}",
+                option.to_string_lossy()
+            ));
+        }
+        let value = words
+            .next()
+            .ok_or_else(|| format!("a value follows \"{name}\""))?;
+        match name {
+            "--allow" => plan.allow(value)?,
+            "--facts" => plan.facts = Some(PathBuf::from(value)),
+            _ if at.is_some() => return Err("\"--at\" names two files".to_string()),
+            _ => at = Some(PathBuf::from(value)),
+        }
+    }
+    let at = at.ok_or_else(|| format!("\"--at PATH\" names the file of the island: {FORM}"))?;
+    let shown = at.display();
+    if !at.is_absolute() {
+        return Err(format!("\"--at {shown}\": the path is not absolute"));
+    }
+    let text = at.as_os_str().as_bytes();
+    if at.file_name().is_none() || text.ends_with(b"/") || text.ends_with(b"/.") {
+        return Err(format!("\"--at {shown}\": the path names no file"));
+    }
+    Ok(Up { plan, at })
+}
+
+/// Makes `path` free. It takes away a mount of a network namespace, which a
+/// `rasta up` that the kernel killed leaves, and an empty file of this
+/// process's own user, which stands below such a mount. The mount is gone
+/// with the mount namespace that held it, and the file is then alone.
+/// Anything else stays as it is, and is an error.
+fn clear(path: &Path) -> Result<(), String> {
+    let shown = path.display();
+    let failed = |e: io::Error| format!("{shown}: {e}");
+    let refused = || {
+        format!("{shown} exists, and \"rasta up\" replaces a mount of a network namespace or an empty file of its own user alone")
+    };
+    loop {
+        match std::fs::symlink_metadata(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(failed(error)),
+            // The file of a namespace is a regular file too.
+            Ok(found) if !found.is_file() => return Err(refused()),
+            Ok(_) => {}
+        }
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+            .map_err(failed)?;
+        if sys::is_net_namespace(file.as_fd()).map_err(failed)? {
+            sys::unbind(path).map_err(failed)?;
+            continue;
+        }
+        let found = file.metadata().map_err(failed)?;
+        if !found.is_file() || found.len() != 0 || found.uid() != sys::euid() {
+            return Err(refused());
+        }
+        return std::fs::remove_file(path).map_err(failed);
+    }
+}
+
+/// Binds the network namespace of the process `gate` to `path`, at a new
+/// file. `made` says that the file is this process's own.
+fn bind(gate: u32, path: &Path, made: &mut bool) -> io::Result<()> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    *made = true;
+    sys::bind(Path::new(&format!("/proc/{gate}/ns/net")), path)
+}
+
+/// Sends `READY=1` to the socket that `NOTIFY_SOCKET` names: by a path, or by
+/// an abstract name after `@`.
+fn notify(socket: &OsStr) -> io::Result<()> {
+    let address = match socket.as_bytes() {
+        [b'@', name @ ..] => SocketAddr::from_abstract_name(name)?,
+        [b'/', ..] => SocketAddr::from_pathname(socket)?,
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "it names no path and no abstract socket",
+            ))
+        }
+    };
+    let sender = UnixDatagram::unbound()?;
+    sender.set_write_timeout(Some(NOTIFY_WAIT))?;
+    sender.send_to_addr(b"READY=1", &address)?;
+    Ok(())
+}
+
+/// Tells the caller that the island stands. The line on standard output
+/// comes last, so it says that the message arrived too.
+fn ready() -> Result<(), String> {
+    if let Some(socket) = std::env::var_os("NOTIFY_SOCKET") {
+        notify(&socket)
+            .map_err(|e| format!("NOTIFY_SOCKET \"{}\": {e}", socket.to_string_lossy()))?;
+    }
+    let mut out = io::stdout();
+    out.write_all(b"ready\n")
+        .and_then(|()| out.flush())
+        .map_err(|e| format!("standard output: {e}"))
+}
+
+/// Waits for the end: a signal, or the end of a process of rasta. It gives
+/// the exit status.
+fn hold(running: &mut Running) -> i32 {
+    loop {
+        match running.inbox.recv() {
+            Ok(Event::Signal(_)) => return 0,
+            Ok(Event::Gone(who)) => {
+                let Some(status) = running.reap(who) else {
+                    continue;
+                };
+                let who = running.first_failure(who, status);
+                say!("rasta: {} ends; the island ends with it", WHO[who]);
+                return FAILED;
+            }
+            Ok(Event::Ready(_) | Event::Orphan) => {}
+            Err(_) => return FAILED,
+        }
+    }
+}
+
+/// Makes the island and holds it until the end. It gives the exit status.
+fn supervise(up: &Up) -> Result<i32, String> {
+    // This thread holds the signals back before it makes any other, so one
+    // thread alone takes them. A signal that the caller ignores, such as
+    // `SIGINT` of a job in the background of a shell, ends the island too:
+    // the kernel keeps a signal that is held back, ignored or not.
+    let ends = vec![sys::SIGTERM, sys::SIGINT, sys::SIGQUIT, sys::SIGHUP];
+    sys::block_signals(&ends).map_err(|e| format!("the signals: {e}"))?;
+    let mut running = Running::new();
+    running.take_signals(ends);
+    let directory = up.at.parent().unwrap_or(Path::new("/"));
+    if !directory.is_dir() {
+        return Err(format!("{} is no directory", directory.display()));
+    }
+    // What a killed `rasta up` left goes first: a start that fails later
+    // leaves no file.
+    clear(&up.at)?;
+    // The claim comes before any process: a port in use ends the start.
+    let claims = claim::claim(&up.plan.set)?;
+    let mut made = false;
+    let started = processes::start(&up.plan, &mut running, &claims).and_then(|()| {
+        bind(running.pid(GATE), &up.at, &mut made)
+            .map_err(|e| format!("{}: {e}", up.at.display()))?;
+        ready()?;
+        Ok(())
+    });
+    // The opener holds the claimed sockets now.
+    drop(claims);
+    let code = match started {
+        Ok(()) => Ok(hold(&mut running)),
+        Err(Stop::Signal(_)) => Ok(0),
+        Err(Stop::Fault(error)) => Err(error),
+    };
+    running.end_processes();
+    if made {
+        clear(&up.at).and(code)
+    } else {
+        code
+    }
+}
+
+/// The command `rasta up`. It gives the exit status.
+pub fn main(args: &[OsString]) -> i32 {
+    let up = match parse(args) {
+        Ok(up) => up,
+        Err(error) => {
+            say!("rasta: {error}");
+            return USAGE;
+        }
+    };
+    // Root of the container's user namespace owns the island. As root of the
+    // host, the gate's capability is the host's own.
+    if sys::euid() != 0 || processes::first_namespace() {
+        say!("rasta: \"rasta up\" runs as root of a user namespace that is not the host's: start it by \"podman unshare rasta up\", as a plain user");
+        return USAGE;
+    }
+    match supervise(&up) {
+        Ok(code) => code,
+        Err(error) => {
+            say!("rasta: {error}");
+            FAILED
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::processes::tests::sleepers;
+    use crate::processes::{MOVER, OURS};
+    use std::os::unix::fs::symlink;
+    use std::thread;
+
+    fn args(text: &[&str]) -> Vec<OsString> {
+        text.iter().map(OsString::from).collect()
+    }
+
+    /// A new directory of one test.
+    fn dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rasta-test-{}-up-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn reads_a_command() {
+        let up = parse(&args(&[
+            "--allow",
+            "out tls to a.example:443, out tcp to host:22",
+            "--at",
+            "/run/x/island",
+            "--facts",
+            "f.jsonl",
+            "--allow",
+            "in tcp 8080 from host",
+        ]))
+        .unwrap();
+        assert_eq!(
+            up.plan.set.to_string(),
+            "out tls to a.example:443, out tcp to host:22, in tcp 8080 from host"
+        );
+        assert_eq!(up.plan.facts, Some(PathBuf::from("f.jsonl")));
+        assert_eq!(up.at, Path::new("/run/x/island"));
+        // With no allowance, the set is empty.
+        let bare = parse(&args(&["--at", "/x"])).unwrap();
+        assert_eq!(bare.plan, Plan::default());
+    }
+
+    #[test]
+    fn refuses_a_command_with_one_line() {
+        for (bad, why) in [
+            (&[][..], "--at PATH"),
+            (&["--allow", "out tls to public:443"], "--at PATH"),
+            (&["--at"], "a value follows \"--at\""),
+            (&["--at", "/x", "--allow"], "a value follows \"--allow\""),
+            (&["--at", "/x", "--at", "/y"], "two files"),
+            (&["--at", "island"], "not absolute"),
+            (&["--at", "./island"], "not absolute"),
+            (&["--at", ""], "not absolute"),
+            (&["--at", "/"], "names no file"),
+            (&["--at", "/run/"], "names no file"),
+            (&["--at", "/run/."], "names no file"),
+            (&["--at", "/run/.."], "names no file"),
+            (&["--at=/x"], "no option of \"rasta up\""),
+            (&["--at", "/x", "--no-confine"], "no option of \"rasta up\""),
+            (&["--at", "/x", "--", "podman"], "no option of \"rasta up\""),
+            (
+                &["--at", "/x", "--allow", "out https to example.com"],
+                "Write: out tls to example.com:443",
+            ),
+        ] {
+            let error = parse(&args(bad)).expect_err(&bad.join(" "));
+            assert!(error.contains(why), "{bad:?}: {error}");
+            assert!(!error.contains('\n'));
+        }
+    }
+
+    #[test]
+    fn a_free_path_and_an_empty_file_are_cleared() {
+        let dir = dir("clear");
+        let path = dir.join("island");
+        assert_eq!(clear(&path), Ok(()));
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(clear(&path), Ok(()));
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn what_is_not_an_island_is_refused_and_stays() {
+        let dir = dir("refuse");
+        let path = dir.join("island");
+        let refused = |path: &Path| {
+            let error = clear(path).expect_err("no refusal");
+            assert!(error.contains("replaces"), "{error}");
+            assert!(!error.contains('\n'));
+        };
+        std::fs::write(&path, "content").unwrap();
+        refused(&path);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "content");
+        // A symbolic link, to nothing, to an empty file and to an island.
+        let empty = dir.join("empty");
+        std::fs::write(&empty, "").unwrap();
+        for to in [
+            Path::new("/nowhere/x"),
+            &empty,
+            Path::new("/proc/self/ns/net"),
+        ] {
+            let link = dir.join("link");
+            symlink(to, &link).unwrap();
+            refused(&link);
+            assert_eq!(std::fs::read_link(&link).unwrap(), to);
+            std::fs::remove_file(&link).unwrap();
+        }
+        assert!(empty.exists());
+        let below = dir.join("directory");
+        std::fs::create_dir(&below).unwrap();
+        refused(&below);
+        assert!(below.is_dir());
+        let socket = dir.join("socket");
+        let _held = UnixDatagram::bind(&socket).unwrap();
+        refused(&socket);
+        refused(Path::new("/dev/null"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_empty_file_of_another_user_stays() {
+        // The kernel's own file is empty by its size, and here it has the
+        // owner of the host's root.
+        let path = Path::new("/proc/version");
+        if std::fs::metadata(path).unwrap().uid() == sys::euid() {
+            eprintln!("skip: the host's root runs this test");
+            return;
+        }
+        assert!(clear(path).unwrap_err().contains("replaces"));
+    }
+
+    #[test]
+    fn the_message_arrives_at_a_path_and_at_an_abstract_name() {
+        let dir = dir("notify");
+        let path = dir.join("notify");
+        let name = format!("rasta-test-{}", std::process::id());
+        let abstracted = SocketAddr::from_abstract_name(&name).unwrap();
+        for (reader, socket) in [
+            (UnixDatagram::bind(&path), path.clone().into_os_string()),
+            (
+                UnixDatagram::bind_addr(&abstracted),
+                OsString::from(format!("@{name}")),
+            ),
+        ] {
+            let reader = reader.unwrap();
+            reader
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            notify(&socket).unwrap();
+            let mut buf = [0u8; 64];
+            let len = reader.recv(&mut buf).unwrap();
+            assert_eq!(&buf[..len], b"READY=1");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+        // The reader is gone, and what names no socket.
+        for bad in [
+            path.as_os_str(),
+            OsStr::new(&format!("@{name}")),
+            OsStr::new("notify"),
+            OsStr::new(""),
+            OsStr::new("vsock:2:1234"),
+        ] {
+            assert!(notify(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_signal_ends_the_island_with_status_0() {
+        let mut running = sleepers();
+        let events = running.events.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            let _ = events.send(Event::Signal(sys::SIGTERM));
+        });
+        assert_eq!(hold(&mut running), 0);
+        running.end_processes();
+        assert!(running.children.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn a_process_that_ends_by_itself_ends_the_island_with_status_3() {
+        let mut running = sleepers();
+        let mover = running.pid(MOVER);
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            sys::kill(mover, sys::SIGKILL);
+        });
+        assert_eq!(hold(&mut running), FAILED);
+        assert!(running.children[MOVER].is_none());
+        for who in OURS {
+            assert!(who == MOVER || running.children[who].is_some());
+        }
+        running.end_processes();
+    }
+}

@@ -13,6 +13,7 @@ It reads and compares the whole language.
 rasta check [--allow A]...
 rasta within [--set A]... [--of B]...
 rasta ranges
+rasta up [--allow A]... [--facts FILE] --at PATH
 rasta run [--allow A]... [--facts FILE] [--nameserver ADDR]... [--no-confine] -- podman run ARG...
 ```
 
@@ -20,7 +21,26 @@ rasta run [--allow A]... [--facts FILE] [--nameserver ADDR]... [--no-confine] --
 - `check` prints the normal text of the set on one line, with `, ` between the allowances.
 - `within` exits 0 when set A is within set B. It exits 1 when not, and names the first allowance of A that is within none of B.
 - `ranges` prints the list of ranges that `public` leaves out.
+- `up` makes an island and holds it: see "What `up` does".
 - `run` runs one container in an island, and exits with podman's status. It exits 2 for a command or a set that it refuses, and 3 when the start fails, when a port of an `in` allowance is in use, or when a process of rasta ends.
+
+## What `up` does
+
+`rasta up` makes one island, binds it to the file `PATH`, and stays in the foreground for the life of the island.
+It starts no container and no container runtime.
+A supervisor starts it, gives `PATH` to a container as its network namespace, and ends the container when `rasta up` ends.
+
+- It runs as root of a user namespace that is not the host's first one: `podman unshare rasta up …` puts it there. In any other case it exits with 2 and one line that says so. The identity map of the whole range in `/proc/self/uid_map` counts as the host's.
+- `--allow` gives a set of allowances, and several add up. With none, the island opens nothing. `--facts FILE` names the file of the facts: see "The facts".
+- `--at PATH` names the file of the island. The path is absolute, and its directory exists. The mount at `PATH` stands in the mount namespace of `rasta up`, which is podman's own under `podman unshare`. The host shows an empty file there.
+- When `PATH` exists, `rasta up` replaces a mount of a network namespace, or an empty regular file of its own user. It refuses anything else with exit 3, also a symbolic link, and leaves it as it is.
+- Two `rasta up` that live at one time need two paths. The second takes the first one's island from `PATH`, and nothing reports it: that is the caller's fault.
+- It claims the ports of the set first, and then starts its four processes. A start that fails exits with 3 and a line on standard error, and leaves no `PATH`, no claimed port and no process. The last words of a process that fails stand before that line.
+- When each process is confined and the island is bound, it sends `READY=1` to the socket that `NOTIFY_SOCKET` names, when that is set, and then writes the line `ready` to standard output. `NOTIFY_SOCKET` is an absolute path, or an abstract name after `@`. A message or a line that does not pass is a failed start. Standard output gets no other line.
+- `SIGTERM`, `SIGINT`, `SIGQUIT` and `SIGHUP` end it with status 0, during the start too, and also when its caller ignores the signal. It ends its processes, frees the ports and removes `PATH`. A signal to its whole process group does the same: its four processes hold these signals back, and `rasta up` ends them.
+- When one of its processes ends by itself, it ends the others in the same way, and exits with 3 and a line that names the process.
+- It watches no parent. `podman unshare` passes no signal on, so a supervisor signals the process `rasta up` itself.
+- After a `SIGKILL` of `rasta up`, the kernel kills the four processes, and the claimed ports are free. The container has no way out then. The file `PATH` stays, and a later `rasta up` with the same `PATH` replaces it.
 
 ## What `run` does with the command
 

@@ -667,8 +667,25 @@ pub fn bind(from: &Path, to: &Path) -> io::Result<()> {
 pub fn unbind(path: &Path) -> io::Result<()> {
     let path = c_path(path)?;
     // SAFETY: the path is a string with a final zero that lives through the call.
-    check(unsafe { libc::umount2(path.as_ptr(), libc::MNT_DETACH) })?;
+    check(unsafe { libc::umount2(path.as_ptr(), libc::MNT_DETACH | libc::UMOUNT_NOFOLLOW) })?;
     Ok(())
+}
+
+/// True when the open file is a network namespace.
+pub fn is_net_namespace(file: BorrowedFd<'_>) -> io::Result<bool> {
+    // SAFETY: `statfs` is plain data, and the kernel writes one at `of`.
+    let kind = unsafe {
+        let mut of: libc::statfs = mem::zeroed();
+        check(libc::fstatfs(file.as_raw_fd(), &mut of))?;
+        of.f_type
+    };
+    if kind != libc::NSFS_MAGIC {
+        return Ok(false);
+    }
+    // SAFETY: this request takes no argument, and its answer is the flag of
+    // the namespace's kind.
+    let kind = check(unsafe { libc::ioctl(file.as_raw_fd(), libc::NS_GET_NSTYPE) })?;
+    Ok(kind == libc::CLONE_NEWNET)
 }
 
 fn signal_set(signals: &[c_int]) -> libc::sigset_t {
@@ -1155,15 +1172,29 @@ impl Pass {
     /// Starts `command` with these descriptors open under the same numbers,
     /// and with no other descriptor above the standard three. A descriptor
     /// that the caller of `rasta` left open reaches no child.
+    ///
+    /// The child lives no longer than the thread that calls this, from its
+    /// first moment on. It holds back the signals that this thread holds
+    /// back: a signal to the whole process group, as a terminal or a service
+    /// manager sends it, reaches `rasta`, and `rasta` ends the child.
     pub fn spawn(self, command: &mut Command) -> io::Result<Child> {
         /// `CLOSE_RANGE_CLOEXEC` of `linux/close_range.h`.
         const CLOEXEC: libc::c_uint = 4;
         let numbers = self.numbers();
+        let parent = std::process::id();
         // SAFETY: the closure runs in the child between fork and exec. It calls
-        // `close_range` and `fcntl` alone, which are async-signal-safe, and
-        // allocates nothing.
+        // `prctl`, `getppid`, `close_range` and `fcntl` alone, which are
+        // async-signal-safe, and allocates nothing.
         unsafe {
             command.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                // A parent that ended before that call sends no signal, and
+                // the child has another parent now.
+                if libc::getppid() as u32 != parent {
+                    return Err(io::Error::from_raw_os_error(libc::ESRCH));
+                }
                 if libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, CLOEXEC) < 0 {
                     return Err(io::Error::last_os_error());
                 }
@@ -1175,7 +1206,6 @@ impl Pass {
                 Ok(())
             });
         }
-        no_signal_held(command);
         command.spawn()
     }
 }
@@ -1419,6 +1449,57 @@ mod tests {
         // SAFETY: the call takes integers alone, and aims at this thread.
         unsafe { libc::syscall(libc::SYS_tkill, libc::gettid(), SIGINT) };
         assert_eq!(wait_signal(&[SIGTERM, SIGINT]).unwrap(), SIGINT);
+    }
+
+    #[test]
+    fn a_process_of_rasta_holds_back_the_signals_that_rasta_holds_back() {
+        // A signal to the whole process group ends `rasta`, which ends its
+        // processes. None of them ends before it.
+        block_signals(&[SIGTERM, SIGHUP]).unwrap();
+        // The child is no shell: a shell gives itself its signals back.
+        let mut cat = Command::new("cat");
+        cat.arg("/proc/self/status")
+            .stdout(std::process::Stdio::piped());
+        let child = Pass::new(&[]).unwrap().spawn(&mut cat).unwrap();
+        let output = child.wait_with_output().unwrap();
+        let status = String::from_utf8(output.stdout).unwrap();
+        let line = status.lines().find(|line| line.starts_with("SigBlk:"));
+        let held = u64::from_str_radix(line.unwrap()[7..].trim(), 16).unwrap();
+        let both = 1 << (SIGTERM - 1) | 1 << (SIGHUP - 1);
+        assert_eq!(held & both, both, "{held:x}");
+    }
+
+    #[test]
+    fn a_process_of_rasta_ends_with_the_thread_that_made_it() {
+        use std::os::unix::process::ExitStatusExt;
+        // The program itself asks the kernel for nothing.
+        let mut child = std::thread::spawn(|| {
+            Pass::new(&[])
+                .unwrap()
+                .spawn(Command::new("sleep").arg("5"))
+                .unwrap()
+        })
+        .join()
+        .unwrap();
+        assert_eq!(child.wait().unwrap().signal(), Some(SIGKILL));
+    }
+
+    #[test]
+    fn a_descriptor_of_a_network_namespace_is_told_from_each_other_file() {
+        let is = |path: &str| {
+            let file = std::fs::File::open(path).unwrap();
+            is_net_namespace(file.as_fd()).unwrap()
+        };
+        assert!(is("/proc/self/ns/net"));
+        for path in [
+            "/proc/self/ns/uts",
+            "/proc/self/ns/user",
+            "/proc/version",
+            "/dev/null",
+            "/",
+        ] {
+            assert!(!is(path), "{path}");
+        }
     }
 
     #[test]

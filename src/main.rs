@@ -1,8 +1,8 @@
 //! rasta: a default-deny network for a rootless container.
 //!
-//! One binary. `check`, `within`, `ranges` and `run` are its commands. `gate`,
-//! `opener`, `mover` and `resolver` are the processes that `run` starts, each
-//! as this binary again.
+//! One binary. `check`, `within`, `ranges`, `up` and `run` are its commands.
+//! `gate`, `opener`, `mover` and `resolver` are the processes that `up` and
+//! `run` start, each as this binary again.
 //!
 //! `unsafe` stands in the module `sys` alone. Each other module forbids it. The
 //! build that misbehaves on purpose has one more module with `unsafe`,
@@ -28,12 +28,14 @@ mod name;
 mod netlink;
 mod opener;
 mod pool;
+mod processes;
 mod profile;
 mod refused;
 mod resolver;
 mod run;
 mod seccomp;
 mod sys;
+mod up;
 mod wire;
 
 use allow::Set;
@@ -45,11 +47,12 @@ const USAGE: &str = "\
 rasta check [--allow A]...
 rasta within [--set A]... [--of B]...
 rasta ranges
+rasta up [--allow A]... [--facts FILE] --at PATH
 rasta run [--allow A]... [--facts FILE] [--nameserver ADDR]... [--no-confine] -- podman run ARG...";
 
 fn fail(message: &str) -> ! {
     eprintln!("rasta: {message}");
-    exit(run::USAGE)
+    exit(processes::USAGE)
 }
 
 /// Reads pairs of an option and its value into one set for each option. One
@@ -124,6 +127,7 @@ fn main() {
                 .collect();
             print(&lines.concat());
         }
+        "up" => exit(up::main(rest)),
         "run" => exit(run::main(rest)),
         "gate" | "opener" | "mover" | "resolver" => {
             let texts: Vec<String> = rest
@@ -132,11 +136,11 @@ fn main() {
                 .collect();
             // The first word says whether the process confines itself.
             let (confined, texts) = match texts.split_first() {
-                Some((word, texts)) if word == run::CONFINE => (true, texts),
-                Some((word, texts)) if word == run::NO_CONFINE => (false, texts),
+                Some((word, texts)) if word == processes::CONFINE => (true, texts),
+                Some((word, texts)) if word == processes::NO_CONFINE => (false, texts),
                 _ => {
-                    eprintln!("rasta {command}: \"rasta run\" starts this process");
-                    exit(run::USAGE);
+                    eprintln!("rasta {command}: \"rasta up\" starts this process");
+                    exit(processes::USAGE);
                 }
             };
             let ended = match command {
@@ -147,12 +151,12 @@ fn main() {
             };
             if let Err(error) = ended {
                 eprintln!("rasta {command}: {error}");
-                exit(run::FAILED);
+                exit(processes::FAILED);
             }
         }
         _ => {
             eprintln!("{USAGE}");
-            exit(run::USAGE);
+            exit(processes::USAGE);
         }
     }
 }
