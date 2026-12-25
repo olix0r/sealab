@@ -68,7 +68,8 @@ func guide(rexHere bool) string {
 	return fmt.Sprintf(`# Work in a sealab realm
 
 When `+"`%[1]s`"+` exists, commands without `+"`--realm`"+` act in your realm.
-A task has no network unless it names one, and its root is read-only unless it names a device.
+A task has the network that it names, else its realm's island, else none. Its root is read-only unless it names a device.
+In an island it reaches what `+"`sealab realm show`"+` lists under ISLAND, and each other address or name is refused: `+"`sealab task output --island TASK`"+` lists them.
 A task writes in /tmp, /var/tmp, /dev/shm, its realm's writable volumes, and, for a server, /run/sealab/serve.
 /tmp, /var/tmp and /dev/shm are memory: each byte counts against your realm's limit.
 No person reads your questions: decide, act, and end with your answer.
@@ -116,7 +117,7 @@ func guideTopic(name string) (string, bool) {
 An error with the code unavailable can pass: call again.
 Find IMAGE with `+"`sealab realm show [REALM]`"+`, using the realm of the run. After --, give the program and its arguments.
 With no arguments, IMAGE uses its default command, if any.
-`+"`--network WORD`"+` gives a task one network of its realm, and each `+"`--device WORD`"+` a device.
+`+"`--network WORD`"+` gives a task one network of its realm, in place of its island, and each `+"`--device WORD`"+` a device.
 A task's --workdir wins; else it starts in its realm's working directory, else the image's.
 A task you run without --realm holds your names and ends with you.
 A task you run with --realm belongs to that realm, and with --detach it can continue after you end.

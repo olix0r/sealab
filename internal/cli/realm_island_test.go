@@ -171,3 +171,19 @@ func TestTheHelpsSayWhatAnIslandIs(t *testing.T) {
 		}
 	}
 }
+
+// task show prints the island that the task started with under ISLAND, as realm
+// show does, and nothing of an island for a task with none.
+func TestTaskShowPrintsTheIsland(t *testing.T) {
+	h := islandHost(t)
+	id := h.task(t, "team")
+	wantLines(t, "task show", h.must(t, "task", "show", id), `ISLAND +ALLOWANCE`,
+		`/providers/anthropic +`+anthropicOut, `/providers/eq +out a=b`)
+	if out := h.must(t, "task", "show", "--json", id); !strings.Contains(out, `"island":[{"name":"/providers/anthropic","allowance":"`+anthropicOut+`"}`) {
+		t.Errorf("task show --json: %s", out)
+	}
+	h.must(t, "realm", "new", "plain", "--image", "runs")
+	if out := h.must(t, "task", "show", h.task(t, "plain")); strings.Contains(out, "ISLAND") {
+		t.Errorf("task show of a task in no island prints\n%s", out)
+	}
+}

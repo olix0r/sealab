@@ -676,7 +676,8 @@ for ending, and byte counts for standard output. It prints the image as
 WORD=FULL NAME when the record holds a word and as the full name alone
 otherwise. For a running task it prints the line usage: the memory that the
 task uses now and the processor time that it has used, when the host gives
-them.
+them. For a task that started in an island, it prints the allowances of that
+start under ISLAND.
 It prints the command, the working directory, the variables and the served names
 that the start gave, each when the start gave it. It cuts an argument of the
 command to its first 200 bytes and says how many bytes it cut; --json gives the

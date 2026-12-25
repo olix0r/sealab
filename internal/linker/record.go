@@ -131,6 +131,11 @@ type record struct {
 	// path with its text. A restore resolves it again, as Images. A record of
 	// an earlier Linker has none. An earlier Linker ignores it, and drops it
 	// when it writes the record.
+	//
+	// For a task it is the island that the task started with, each path with
+	// its text, and Show gives it: a restore reads it here, and never from the
+	// realm, which can hold more by then. It keeps this form, which an earlier
+	// Linker reads: a record that does not parse is held.
 	Island map[string]string `json:"island,omitempty"`
 	// Word is the word that a task's caller gave; a record of an earlier
 	// Linker can hold none. Image is the full name that it led to.

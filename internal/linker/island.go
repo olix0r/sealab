@@ -30,11 +30,11 @@ type islandEntry struct {
 	Given     string `json:"given,omitempty" jsonschema:"The bind of the maker of the realm that gives the path, whole, such as /llm=/providers, in a form that New and Bind take again. Entries that one bind gives have the same one. Only an entry of an answer about a realm directly below the caller's realm has it."`
 }
 
-// shownIsland returns the island of h, sorted by path.
-func shownIsland(h *held) []islandEntry {
+// shownIsland returns the allowances of island, sorted by path.
+func shownIsland(island map[string]string) []islandEntry {
 	var out []islandEntry
-	for _, path := range slices.Sorted(maps.Keys(h.island)) {
-		out = append(out, islandEntry{Name: path, Allowance: h.island[path]})
+	for _, path := range slices.Sorted(maps.Keys(island)) {
+		out = append(out, islandEntry{Name: path, Allowance: island[path]})
 	}
 	return out
 }

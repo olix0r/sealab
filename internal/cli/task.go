@@ -71,12 +71,13 @@ type taskOut struct {
 	OutputDropped int64     `json:"output_dropped"`
 	MemoryBytes   *uint64   `json:"memory_bytes"`
 	CPUUsec       *uint64   `json:"cpu_usec"`
-	// Only Show gives the next five.
+	// Only Show gives the next six.
 	Args    []string          `json:"args"`
 	Env     map[string]string `json:"env"`
 	Workdir string            `json:"workdir"`
 	Serve   []string          `json:"serve"`
 	Local   bool              `json:"local"`
+	Island  []islandOut       `json:"island"`
 	// isDaemon says that the row is a daemon's, which treeOf puts in a tree of
 	// tasks, and note is what the daemon's row has in the place of a log line.
 	isDaemon bool
@@ -1201,6 +1202,7 @@ func taskShow(c *client, a *args) error {
 			fmt.Fprintf(&b, "usage   %s\n", line)
 		}
 		fmt.Fprintf(&b, "stdout  %d bytes, %d dropped\n", t.OutputKept, t.OutputDropped)
+		islandTable(&b, columnsOf(w), t.Island)
 		_, err := io.WriteString(w, b.String())
 		return err
 	})

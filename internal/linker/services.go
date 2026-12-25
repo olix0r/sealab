@@ -304,6 +304,7 @@ type taskOutput struct {
 	Workdir       string            `json:"workdir,omitempty" jsonschema:"The workdir that the task's Run or Spawn gave, and not the realm's. Only Show gives it. Absent when the start gave none, and for a task that an earlier version of the system recorded."`
 	Serve         []string          `json:"serve,omitempty" jsonschema:"The names that the task's Run or Spawn gave to serve. Only Show gives it, also for a task that ended and serves them no more. Absent when the start gave none, as for a task of a daemon."`
 	Local         bool              `json:"local,omitempty" jsonschema:"true when the names of serve are local: the system made no bind of them. Only Show gives it. Absent otherwise."`
+	Island        []islandEntry     `json:"island,omitempty" jsonschema:"Each allowance of the island that the task started with, sorted by name. The realm can hold other allowances by now. Only Show gives it. Absent for a task in no island, and for a task that an earlier version of the system recorded."`
 }
 
 type taskListOutput struct {
@@ -447,7 +448,7 @@ func (l *Linker) taskService(self *child, realm *Realm) service.Service {
 			},
 			{
 				Name:        "Show",
-				Description: "Shows one task: its realm, its image, its network, its devices, its state, its exit status and why it ended, when it started, and when it ended; and the args, env, workdir, serve and local as the start gave them, which List and Wait do not give. A task that holds /sys/task can read itself by its id with Show, and its own List omits it. Errors: not_found when the caller can see no task of that id or label.",
+				Description: "Shows one task: its realm, its image, its network, its devices, its state, its exit status and why it ended, when it started, and when it ended; the args, env, workdir, serve and local as the start gave them, and the island that the task started with, which List and Wait do not give. A task that holds /sys/task can read itself by its id with Show, and its own List omits it. Errors: not_found when the caller can see no task of that id or label.",
 				Examples: []service.Example{{
 					Input:  `{"realm":"daftpunk","task":"build"}`,
 					Output: `{"id":"p07dq4ze","label":"build","realm":"daftpunk","image":"localhost/tools:dev","word":"tools","state":"failed","exit_code":2,"reason":"self","started_at":"2026-12-12T09:14:05Z","ended_at":"2026-12-12T09:15:40Z","output_kept":412,"output_dropped":0}`,
@@ -458,7 +459,7 @@ func (l *Linker) taskService(self *child, realm *Realm) service.Service {
 			},
 			{
 				Name:        "Wait",
-				Description: "Waits until a task has ended, for at most timeout_seconds, and answers as Show does, except that the answer has no args, env, workdir, serve or local. A state of starting or running in the answer says that the time passed first: call again. A client's own timeout must be longer than timeout_seconds. Errors: invalid_argument for a timeout_seconds out of its range; not_found when the caller can see no task of that id or label.",
+				Description: "Waits until a task has ended, for at most timeout_seconds, and answers as Show does, except that the answer has no args, env, workdir, serve, local or island. A state of starting or running in the answer says that the time passed first: call again. A client's own timeout must be longer than timeout_seconds. Errors: invalid_argument for a timeout_seconds out of its range; not_found when the caller can see no task of that id or label.",
 				Examples: []service.Example{{
 					Input:  `{"task":"p07dq4ze","timeout_seconds":60}`,
 					Output: `{"id":"p07dq4ze","label":"build","realm":"daftpunk","image":"localhost/tools:dev","word":"tools","state":"exited","exit_code":0,"reason":"self","started_at":"2026-12-12T09:14:05Z","ended_at":"2026-12-12T09:15:40Z","output_kept":412,"output_dropped":0}`,
@@ -924,7 +925,7 @@ func (l *Linker) describeRealm(ctx context.Context, caller *child, callerRealm *
 		}
 	}
 	realms, setTos := l.realmEntriesLocked(caller, x)
-	out := realmOutput{ID: x.id, Name: x.nameFrom(b), MemoryMax: x.rec.MemoryMax, ProcessesMax: x.rec.ProcessesMax, CPUMax: x.rec.CPUMax, Realms: realms, Attrs: x.held.load().attrs, Volumes: shownVolumes(x, true), Images: shownImages(x.held.load()), Networks: shownNetworks(x.held.load()), Devices: shownDevices(x.held.load()), Island: shownIsland(x.held.load()), Owned: slices.Clone(x.rec.Owned), Env: x.rec.Env, Workdir: x.rec.Workdir}
+	out := realmOutput{ID: x.id, Name: x.nameFrom(b), MemoryMax: x.rec.MemoryMax, ProcessesMax: x.rec.ProcessesMax, CPUMax: x.rec.CPUMax, Realms: realms, Attrs: x.held.load().attrs, Volumes: shownVolumes(x, true), Images: shownImages(x.held.load()), Networks: shownNetworks(x.held.load()), Devices: shownDevices(x.held.load()), Island: shownIsland(x.held.load().island), Owned: slices.Clone(x.rec.Owned), Env: x.rec.Env, Workdir: x.rec.Workdir}
 	out.Services = make([]nameEntry, len(names))
 	for i, name := range names {
 		out.Services[i] = nameEntry{Name: "/" + name, To: written(tos[i]), Source: sources[i], Own: x.held.load().bound[name].Own}
@@ -1307,7 +1308,7 @@ func (l *Linker) showOwn(ctx context.Context, caller *child, callerRealm *Realm,
 	case err != nil:
 		return realmOutput{}, err
 	}
-	out.Images, out.Networks, out.Devices, out.Island = shownImages(held), shownNetworks(held), shownDevices(held), shownIsland(held)
+	out.Images, out.Networks, out.Devices, out.Island = shownImages(held), shownNetworks(held), shownDevices(held), shownIsland(held.island)
 	// The root holds each attribute, in no held set.
 	out.Attrs = knownAttrs
 	if caller != nil {
@@ -1504,8 +1505,18 @@ func (l *Linker) runIn(ctx context.Context, holder *child, in runInput, begin fu
 		// launch on, a Bind that changes or removes an allowance is refused,
 		// and an added one reaches the tasks that start later.
 		var island []string
-		if network == "" {
+		if network == "" && len(held.island) > 0 {
 			island = slices.Compact(slices.Sorted(maps.Values(held.island)))
+			// The record holds the island before the Runner gets the start,
+			// as each record comes before its task.
+			l.mu.Lock()
+			c.rec.Island = held.island
+			err := l.writeRecord(c.rec)
+			l.mu.Unlock()
+			if err != nil {
+				l.log.Error("a record cannot be written", slog.String("realm", id), slog.Any("error", err))
+				return errNotRecorded
+			}
 		}
 		start := runner.StartInput{ID: id, Image: in.Image, Network: network, Island: island, Devices: devices, Args: in.Args, Env: in.Env, Workdir: in.Workdir, Label: label, CPUMax: cpuMax, Volumes: held.volumes}
 		err := begin(ctx, holder.realmPath(), start)
@@ -1650,6 +1661,7 @@ func (l *Linker) showTask(ctx context.Context, caller *child, ref, realm string,
 	defer l.mu.Unlock()
 	out := l.taskOut(caller, c, run)
 	out.Args, out.Env, out.Workdir, out.Serve, out.Local = c.rec.Args, c.rec.Env, c.rec.Workdir, c.rec.Serve, c.rec.Local
+	out.Island = shownIsland(c.rec.Island)
 	return out, nil
 }
 

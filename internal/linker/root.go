@@ -115,7 +115,7 @@ func (m *Realm) serveRoot(w http.ResponseWriter, r *http.Request) {
 		Networks []networkEntry    `json:"networks,omitempty"`
 		Devices  []deviceEntry     `json:"devices,omitempty"`
 		Island   []islandEntry     `json:"island,omitempty"`
-	}{about, self, entries, cut, volumes, shownImages(held), shownNetworks(held), shownDevices(held), shownIsland(held)}); err != nil {
+	}{about, self, entries, cut, volumes, shownImages(held), shownNetworks(held), shownDevices(held), shownIsland(held.island)}); err != nil {
 		writeError(w, http.StatusInternalServerError, service.Internal, "the realm cannot be described")
 		return
 	}

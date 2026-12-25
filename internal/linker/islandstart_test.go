@@ -2,6 +2,7 @@ package linker
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -180,5 +181,95 @@ func TestADaemonOfAnIslandTriesAgainAfterARefusal(t *testing.T) {
 	d.starts(2)
 	if got := d.show("live"); got["state"] != daemonRunning {
 		t.Fatalf("after the host took an island the daemon is %v", got)
+	}
+}
+
+// islandMember returns the member island of an answer about a task, as
+// PATH=TEXT, and nil when the answer has no such member.
+func islandMember(t *testing.T, out map[string]any) []string {
+	t.Helper()
+	if _, ok := out["island"]; !ok {
+		return nil
+	}
+	body, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return islandOf(t, body)
+}
+
+// Show and the record give each allowance that the task started with, and
+// keep it when the realm holds more, also across a restart. List and Wait do
+// not give it, and a task in no island has none.
+func TestATaskKeepsTheIslandOfItsStart(t *testing.T) {
+	fr, l, root := islandStartTest(t)
+	id := spawnIn(t, root, `{"realm":"isle","image":"img"}`)
+	networked := spawnIn(t, root, `{"realm":"isle","image":"img","network":"inet"}`)
+	want := []string{"/a=" + openaiOut, "/b=" + anthropicOut, "/c=" + openaiOut}
+	giveRoot(t, root, `"island":{"/more":"out tcp to more.example:1"}`)
+	callOK(t, root, realmSvc+"/Bind", `{"realm":"isle","island":{"/d":"/more"}}`)
+	check := func(l *Linker) {
+		t.Helper()
+		root := rootCaller(l)
+		show := func(task string) map[string]any {
+			return callOK(t, root, taskSvc+"/Show", `{"realm":"isle","task":"`+task+`"}`)
+		}
+		if got := islandMember(t, show(id)); !slices.Equal(got, want) {
+			t.Errorf("Show gives the island %q, want %q", got, want)
+		}
+		if got := show(networked); got["island"] != nil {
+			t.Errorf("Show of a task with a network gives the island %v", got["island"])
+		}
+		for _, call := range []struct{ endpoint, body string }{
+			{"/List", `{"realm":"isle"}`},
+			{"/Wait", `{"realm":"isle","task":"` + id + `"}`},
+		} {
+			if a := mustCall(t, root, "POST", taskSvc+call.endpoint, call.body); a.status != http.StatusOK || strings.Contains(string(a.body), `"island"`) {
+				t.Errorf("%s answers %d %s", call.endpoint, a.status, a.body)
+			}
+		}
+	}
+	check(l)
+	// The member has the form of a realm's record, so that an earlier Linker
+	// reads the record.
+	if got := readRecordMap(t, l, id)["island"]; !jsonEqual(got, map[string]string{"/a": openaiOut, "/b": anthropicOut, "/c": openaiOut}) {
+		t.Errorf("the record holds the island %v", got)
+	}
+	if got, ok := readRecordMap(t, l, networked)["island"]; ok {
+		t.Errorf("the record of a task with a network holds the island %v", got)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	check(relink(t, fr, l, nil))
+}
+
+// The record holds the island before the Runner gets the start, so that no
+// task runs in an island that its record does not give. A start whose record
+// cannot take it starts nothing.
+func TestTheRecordHoldsTheIslandBeforeTheStart(t *testing.T) {
+	fr, l, root := islandStartTest(t)
+	var seen any
+	fr.onStart = func(in runner.StartInput) error {
+		seen = readRecordMap(t, l, in.ID)["island"]
+		return nil
+	}
+	spawnIn(t, root, `{"realm":"isle","image":"img"}`)
+	if seen == nil {
+		t.Error("the record had no island when the Runner got the start")
+	}
+	n, writes := len(fr.started()), 0
+	l.storeFault = func(op, _ string) error {
+		if op == "write" {
+			if writes++; writes == 2 {
+				return errors.New("the disk is full")
+			}
+		}
+		return nil
+	}
+	a := mustCall(t, root, "POST", taskSvc+"/Spawn", `{"realm":"isle","image":"img"}`)
+	wantCodeOf(t, a, http.StatusInternalServerError, service.Internal)
+	if got := len(fr.started()); got != n {
+		t.Errorf("the Runner had %d starts, want %d", got, n)
 	}
 }

@@ -573,6 +573,29 @@ func sortedKeys(m map[string]string) []string {
 	return k
 }
 
+// islandTable writes to b a blank line and the allowances of island under
+// ISLAND, and nothing for no allowance.
+func islandTable(b *strings.Builder, columns int, island []islandOut) {
+	if len(island) == 0 {
+		return
+	}
+	header := []string{"ISLAND", "ALLOWANCE"}
+	given := slices.ContainsFunc(island, func(i islandOut) bool { return i.Given != "" })
+	if given {
+		header = append(header, "GIVEN")
+	}
+	var rows [][]string
+	for _, i := range island {
+		row := []string{i.Name, i.Allowance}
+		if given {
+			row = append(row, dash(i.Given))
+		}
+		rows = append(rows, row)
+	}
+	b.WriteString("\n")
+	table(b, columns, header, rows)
+}
+
 // printRealm prints a realm: its name, its limits, each name that it holds,
 // its images, its networks, its devices, its island and, for a realm that Show
 // gave, its tasks. own says that it is the realm that the caller is in: for the host, which
@@ -676,23 +699,7 @@ func printRealm(w io.Writer, r *realmOut, own bool, down map[string]string) erro
 		b.WriteString("\n")
 		table(&b, columns, []string{"DEVICE", "SOURCE"}, rows)
 	}
-	if len(r.Island) > 0 {
-		header := []string{"ISLAND", "ALLOWANCE"}
-		given := slices.ContainsFunc(r.Island, func(i islandOut) bool { return i.Given != "" })
-		if given {
-			header = append(header, "GIVEN")
-		}
-		var rows [][]string
-		for _, i := range r.Island {
-			row := []string{i.Name, i.Allowance}
-			if given {
-				row = append(row, dash(i.Given))
-			}
-			rows = append(rows, row)
-		}
-		b.WriteString("\n")
-		table(&b, columns, header, rows)
-	}
+	islandTable(&b, columns, r.Island)
 	if len(r.Volumes) > 0 {
 		header := []string{"VOLUME", "PATH", "MODE"}
 		if root {
