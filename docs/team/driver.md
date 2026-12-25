@@ -129,6 +129,7 @@ Your report is for the project's owner, in short declarative sentences, with no 
 Your last message is the report, whole, and nothing else: the one who started you reads your last message and no other.
 
 - The first line: PASS; or OPEN FINDINGS, with the last review's findings; or NO BRANCH, and why.
+  When findings are repaired and no further review is asked, the first line is `REPAIRED, no further review`, with the count of findings.
 - The branch and its commit, or why there is none.
 - Each agent that you started: its realm, its label, and how it ended.
 - What each reviewer found, and what the worker did about it.
