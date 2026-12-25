@@ -33,9 +33,14 @@ rasta run [--allow A]... [--facts FILE] [--nameserver ADDR]... [--no-confine] --
 
 ## What `run` does with the command
 
-- It refuses a command that names a network. It refuses `--privileged`, and `--cap-add` of `NET_ADMIN`, `NET_RAW`, `SYS_ADMIN` or `ALL`: each reaches the island. It refuses `-d`, `--detach`, `--restart`, `--pod`, `--pid=host`, `--cidfile`, and `--userns` and the id maps in a form that changes who owns what.
+- It refuses to run as root of the host: when `/proc/self/uid_map` is the identity map of the whole range. Run it as a plain user, with rootless podman.
+- It refuses a command that names a network. It refuses `--privileged`. It refuses `-d`, `--detach`, `--restart`, `--pod`, `--cidfile`, and `--userns` and the id maps in a form that changes who owns what.
+- It refuses each `--pid` but `private`: in a foreign pid namespace, the container's root signals processes of the host's user.
+- `--cap-add` takes the capabilities of podman's default set, and no other: `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `FSETID`, `KILL`, `NET_BIND_SERVICE`, `SETFCAP`, `SETGID`, `SETPCAP`, `SETUID`, `SYS_CHROOT`. `NET_ADMIN`, `NET_RAW`, `SYS_ADMIN` and `ALL` reach the island.
+- It refuses `--ulimit nofile` and `--ulimit host`: the task's limit of open descriptors is rasta's own choice.
 - It reads each word after `podman run`, since it cannot tell where podman's options end. A word of the task's own command that equals one of these is refused too: write such a command inside `sh -c`.
-- It adds `--network`, `--dns`, `--add-host`, `--rm`, `--cidfile` and `--cap-drop=NET_ADMIN,NET_RAW,SYS_ADMIN`.
+- It adds `--network`, `--dns`, `--add-host`, `--rm`, `--cidfile`, `--cap-drop=NET_ADMIN,NET_RAW,SYS_ADMIN`, `--pid=private` and `--ulimit nofile=N:N`.
+- N is the lower of 65,536 and a quarter of rasta's own hard limit of open descriptors. The kernel counts the descriptors that wait in unix sockets for each user, and refuses a pass of a socket above the sender's limit. With N, one task alone stops no pass between the processes of rasta. Tasks of one user add up: when the descriptors that they hold in flight pass rasta's own limit, no opening and no lookup of that user's tasks passes. Only a uid for each task closes that.
 - It needs `XDG_RUNTIME_DIR`, as rootless podman does. It binds the island to a file below `$XDG_RUNTIME_DIR/rasta/`, passes that path to podman, and removes the file at the end.
 - The container ends with `rasta`. On `SIGTERM` or `SIGINT`, when podman ends, and when a process of rasta ends, it removes the container by its id with `podman rm --force`. It then exits with 128 plus the number of the signal, with podman's status, or with 3.
 - TCP and UDP to port 53 open under no allowance. The gate answers DNS over UDP. DNS over TCP is not built.

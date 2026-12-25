@@ -125,6 +125,46 @@ pub fn parse(args: &[OsString]) -> Result<Run, String> {
 /// `SYS_ADMIN` enters a namespace.
 const CAPABILITIES: [&str; 4] = ["NET_ADMIN", "NET_RAW", "SYS_ADMIN", "ALL"];
 
+/// The capabilities that `--cap-add` may name: those of podman's default
+/// set. A container has them unless the host's configuration drops them, so
+/// they give a task nothing that a plain `podman run` lacks.
+const MAY_ADD: [&str; 11] = [
+    "CHOWN",
+    "DAC_OVERRIDE",
+    "FOWNER",
+    "FSETID",
+    "KILL",
+    "NET_BIND_SERVICE",
+    "SETFCAP",
+    "SETGID",
+    "SETPCAP",
+    "SETUID",
+    "SYS_CHROOT",
+];
+
+/// The most open descriptors that a task gets, whatever the host permits.
+const TASK_NOFILE: u64 = 65_536;
+
+/// The limit of open descriptors that a task gets, soft and hard, where
+/// `hard` is the hard limit of `rasta` itself.
+///
+/// The kernel counts the descriptors that wait in unix sockets for each
+/// user, and refuses a pass when the count is above the sender's own limit.
+/// A task holds descriptors in flight up to its limit, and each process of
+/// rasta has the uid of the task. With a quarter of their limit, one task
+/// stops no pass of rasta, and neither do three.
+fn task_nofile(hard: u64) -> u64 {
+    TASK_NOFILE.min(hard / 4)
+}
+
+/// True when this text of a `uid_map` is the identity map of the whole
+/// range: the process is in the first user namespace of the host.
+fn whole_range(map: &str) -> bool {
+    let mut lines = map.lines();
+    let fields: Vec<&str> = lines.next().unwrap_or("").split_whitespace().collect();
+    fields == ["0", "0", "4294967295"] && lines.next().is_none()
+}
+
 /// The value of `option` at place `at` of the command, in both spellings
 /// that podman takes: `--option=VALUE`, and `--option VALUE`.
 fn value<'a>(words: &'a [String], at: usize, option: &str) -> Option<&'a str> {
@@ -180,16 +220,42 @@ fn refusal(words: &[String]) -> Option<String> {
             ));
         }
         if let Some(list) = value(words, at, "--cap-add") {
-            for capability in list.split(',') {
-                let upper = capability.trim().to_ascii_uppercase();
-                let name = upper.strip_prefix("CAP_").unwrap_or(&upper);
-                if CAPABILITIES.contains(&name) {
-                    return Some(format!(
-                        "the command adds the capability {name}, which reaches the island: \"{}\"",
-                        shown("--cap-add")
-                    ));
-                }
+            let names: Vec<String> = list
+                .split(',')
+                .map(|capability| {
+                    let upper = capability.trim().to_ascii_uppercase();
+                    upper.strip_prefix("CAP_").unwrap_or(&upper).to_string()
+                })
+                .collect();
+            if let Some(name) = names
+                .iter()
+                .find(|name| CAPABILITIES.contains(&name.as_str()))
+            {
+                return Some(format!(
+                    "the command adds the capability {name}, which reaches the island: \"{}\"",
+                    shown("--cap-add")
+                ));
             }
+            // `rasta` knows what each capability of its list gives a task,
+            // and of no other: `SYS_PTRACE` reads the processes of rasta
+            // where the pid namespace shows them.
+            if let Some(name) = names.iter().find(|name| !MAY_ADD.contains(&name.as_str())) {
+                return Some(format!(
+                    "the command adds the capability \"{name}\", and rasta permits these alone: {}: \"{}\"",
+                    MAY_ADD.join(", "),
+                    shown("--cap-add")
+                ));
+            }
+        }
+        // The task's limit is rasta's own choice: see `task_nofile`.
+        if matches!(value(words, at, "--ulimit"), Some(limit) if {
+            let limit = limit.to_ascii_lowercase();
+            limit == "host" || limit.starts_with("nofile")
+        }) {
+            return Some(format!(
+                "rasta sets the limit of open descriptors of the container: \"{}\"",
+                shown("--ulimit")
+            ));
         }
         // A container that outlives `rasta` has no supervisor, and a later
         // start of it would join a network that `rasta` no longer holds.
@@ -209,9 +275,12 @@ fn refusal(words: &[String]) -> Option<String> {
         if matches!(value(words, at, "--rm"), Some(keep) if word != "--rm" && keep != "true") {
             return Some(format!("the container would outlive rasta: \"{word}\""));
         }
-        if value(words, at, "--pid") == Some("host") {
+        // In the pid namespace of the host or of another container, the
+        // container's root sees processes of the host's user, has their
+        // uid, and signals them.
+        if matches!(value(words, at, "--pid"), Some(kind) if kind != "private") {
             return Some(format!(
-                "the command shows the container each process of the host: \"{}\"",
+                "the command gives the container a pid namespace that is not its own: \"{}\"",
                 shown("--pid")
             ));
         }
@@ -247,8 +316,10 @@ fn refusal(words: &[String]) -> Option<String> {
 /// nameserver, and the name of the address that stands for the host. The
 /// container is removed at its end, it writes its id where `rasta` reads it,
 /// and it lacks each capability that reaches the island, also where the
-/// host's configuration gives one to each container.
-fn podman_args(island: &Path, cidfile: &Path, command: &[OsString]) -> Vec<OsString> {
+/// host's configuration gives one to each container. It has a pid namespace
+/// of its own, also where the host's configuration says otherwise, and
+/// `nofile` as its limit of open descriptors.
+fn podman_args(island: &Path, cidfile: &Path, nofile: u64, command: &[OsString]) -> Vec<OsString> {
     let mut network = OsString::from("--network=ns:");
     network.push(island);
     let mut id = OsString::from("--cidfile=");
@@ -262,6 +333,8 @@ fn podman_args(island: &Path, cidfile: &Path, command: &[OsString]) -> Vec<OsStr
         "--rm".into(),
         id,
         "--cap-drop=NET_ADMIN,NET_RAW,SYS_ADMIN".into(),
+        "--pid=private".into(),
+        format!("--ulimit=nofile={nofile}:{nofile}").into(),
     ];
     args.extend(command[2..].iter().cloned());
     args
@@ -836,7 +909,9 @@ fn start(run: &Run, running: &mut Running, claims: &Claims) -> Result<(), String
 /// that the container has after `SIGTERM`.
 fn tend(running: &mut Running, command: &[OsString], files: &Files, grace: Duration) -> i32 {
     let mut podman = Command::new(&command[0]);
-    podman.args(podman_args(&files.island, &files.cidfile, command));
+    // An error of the question leaves the lowest limit that a host has.
+    let nofile = task_nofile(sys::nofile().map_or(1024, |(_, hard)| hard));
+    podman.args(podman_args(&files.island, &files.cidfile, nofile, command));
     // `rasta` holds its signals back, and podman must take them.
     sys::no_signal_held(&mut podman);
     // The container's output is the caller's, untouched.
@@ -942,6 +1017,13 @@ pub fn main(args: &[OsString]) -> i32 {
             return USAGE;
         }
     };
+    // As root of the host, the gate's capability is the host's own, and so
+    // is the root of the container. A map that does not read counts as that.
+    let map = std::fs::read_to_string("/proc/self/uid_map");
+    if map.map_or(true, |map| whole_range(&map)) && sys::euid() == 0 {
+        eprintln!("rasta: rasta runs no container as root of the host: run it as a plain user, with rootless podman");
+        return USAGE;
+    }
     // Root of podman's user namespace owns the island, and podman joins it.
     if sys::euid() != 0 {
         if std::env::var_os(UNSHARED).is_some() {
@@ -1132,6 +1214,7 @@ mod tests {
         let got = podman_args(
             Path::new("/run/user/1000/rasta/island-42"),
             Path::new("/run/user/1000/rasta/container-42"),
+            16_384,
             &args(&["podman", "run", "--rm", "image", "sh"]),
         );
         assert_eq!(
@@ -1145,6 +1228,8 @@ mod tests {
                 "--rm",
                 "--cidfile=/run/user/1000/rasta/container-42",
                 "--cap-drop=NET_ADMIN,NET_RAW,SYS_ADMIN",
+                "--pid=private",
+                "--ulimit=nofile=16384:16384",
                 "--rm",
                 "image",
                 "sh"
@@ -1179,7 +1264,7 @@ mod tests {
             &["--cap-add", "ALL", "image"],
             &["--cap-add=CHOWN,NET_ADMIN", "image"],
             &["--cap-add", "chown,cap_net_raw,kill", "image"],
-            &["--cap-add=SYS_PTRACE", "--cap-add=sys_admin", "image"],
+            &["--cap-add=CHOWN", "--cap-add=sys_admin", "image"],
             &["--rm", "-it", "--cap-add=NET_RAW", "image", "sh"],
         ] {
             let error = refused(words).unwrap_or_else(|| panic!("{words:?} passes"));
@@ -1192,15 +1277,98 @@ mod tests {
             refused(&["--cap-add", "chown,cap_net_raw", "image"]).unwrap(),
             "the command adds the capability NET_RAW, which reaches the island: \"--cap-add chown,cap_net_raw\""
         );
-        // A capability that reaches no island passes, and so does a drop.
+        // A capability of the short list passes, and so does a drop.
         for words in [
             &["--cap-add=CHOWN", "image"][..],
-            &["--cap-add", "sys_ptrace,net_bind_service", "image"],
+            &["--cap-add", "kill,net_bind_service", "image"],
+            &["--cap-add=CAP_SETUID,Cap_SetGid, setpcap", "image"],
+            &[
+                "--cap-add=DAC_OVERRIDE,FOWNER,FSETID,SETFCAP,SYS_CHROOT",
+                "image",
+            ],
             &["--cap-drop=all", "image"],
             &["--cap-drop", "NET_ADMIN", "image"],
-            &["--cap-add=NET_ADMINISTRATOR", "image"],
         ] {
             assert_eq!(refused(words), None, "{words:?}");
+        }
+        // Each other capability is refused: `SYS_PTRACE` reads a process of
+        // the host's user under a foreign pid namespace, and a name that
+        // podman does not know is none of the list.
+        for words in [
+            &["--cap-add=SYS_PTRACE", "image"][..],
+            &["--cap-add", "chown,sys_ptrace", "image"],
+            &["--cap-add=CAP_SYS_MODULE", "image"],
+            &["--cap-add=BPF", "image"],
+            &["--cap-add=MKNOD", "image"],
+            &["--cap-add=NET_ADMINISTRATOR", "image"],
+            &["--cap-add=", "image"],
+        ] {
+            let error = refused(words).unwrap_or_else(|| panic!("{words:?} passes"));
+            assert!(
+                error.contains("capability") && error.contains("CHOWN, DAC_OVERRIDE"),
+                "{words:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_each_pid_namespace_but_a_private_one() {
+        for words in [
+            &["--pid=host", "image"][..],
+            &["--pid", "host", "image"],
+            &["--pid=ns:/proc/1/ns/pid", "image"],
+            &["--pid", "container:other", "image"],
+            &["--pid=HOST", "image"],
+            &["--pid=", "image"],
+            &["--pid"],
+        ] {
+            let error = refused(words).unwrap_or_else(|| panic!("{words:?} passes"));
+            assert!(error.contains("pid namespace"), "{words:?}: {error}");
+        }
+        assert_eq!(refused(&["--pid=private", "image"]), None);
+        assert_eq!(refused(&["--pid", "private", "image"]), None);
+        assert_eq!(refused(&["--pids-limit=100", "image"]), None);
+    }
+
+    #[test]
+    fn the_limit_of_descriptors_of_a_task_is_rasta_s_own_choice() {
+        // A quarter of the hard limit of rasta, and 65,536 at most.
+        assert_eq!(task_nofile(524_288), 65_536);
+        assert_eq!(task_nofile(1_048_576), 65_536);
+        assert_eq!(task_nofile(262_144), 65_536);
+        assert_eq!(task_nofile(65_536), 16_384);
+        assert_eq!(task_nofile(4096), 1024);
+        assert_eq!(task_nofile(1024), 256);
+        assert_eq!(task_nofile(u64::MAX), 65_536);
+        for words in [
+            &["--ulimit", "nofile=1048576:1048576", "image"][..],
+            &["--ulimit=nofile=1024", "image"],
+            &["--ulimit=NOFILE=1024:2048", "image"],
+            &["--ulimit", "host", "image"],
+            &["--ulimit=host", "image"],
+        ] {
+            let error = refused(words).unwrap_or_else(|| panic!("{words:?} passes"));
+            assert!(error.contains("limit of open descriptors"), "{error}");
+        }
+        assert_eq!(refused(&["--ulimit", "nproc=100:100", "image"]), None);
+        assert_eq!(refused(&["--ulimit=core=0", "image"]), None);
+    }
+
+    #[test]
+    fn the_root_of_the_host_is_the_identity_map_of_the_whole_range() {
+        assert!(whole_range("         0          0 4294967295\n"));
+        assert!(whole_range("0 0 4294967295"));
+        // Root of a user namespace: of podman's, of a container, of a part.
+        for map in [
+            "         0       1000          1\n         1     100000      65536\n",
+            "         0       1007          1\n",
+            "         0          0      65536\n",
+            "         0          0 4294967295\n         0          0          1\n",
+            "         1          1 4294967294\n",
+            "",
+            "not a map",
+        ] {
+            assert!(!whole_range(map), "{map:?}");
         }
     }
 
@@ -1224,10 +1392,6 @@ mod tests {
         ] {
             let error = refused(words).unwrap_or_else(|| panic!("{words:?} passes"));
             assert!(error.contains("outlive rasta"), "{words:?}: {error}");
-        }
-        for words in [&["--pid=host", "image"][..], &["--pid", "host", "image"]] {
-            let error = refused(words).unwrap_or_else(|| panic!("{words:?} passes"));
-            assert!(error.contains("each process of the host"), "{error}");
         }
         for words in [
             &["--userns=keep-id", "image"][..],
