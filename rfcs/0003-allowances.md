@@ -24,12 +24,12 @@ in udp 4433 from public
 - There are two forms, one for each direction, and no part of a form is optional.
 - Each form reads as a sentence: the direction, the protocol, and the other end.
 - A wide allowance looks wide. No short text means "everything".
-- One meaning has one text. `rasta` prints that text in facts and in errors, so each can be pasted back as a request.
+- One meaning has one text. `rasta` prints that text in facts and in errors, so each can be pasted back as a request. It reads a longer spelling of the same thing, such as `/32` or `22-22`, and prints the shorter one.
 
 ## The forms
 
 ```
-set    = [ allow *( newline allow ) ]
+set    = [ allow *( newline allow ) ] [ newline ]
 allow  = "out" ( "tcp" / "udp" / "tls" ) "to" ( name / place ) ":" ports
        / "in"  ( "tcp" / "udp" ) port "from" place
 name   = [ "*." ] label 1*( "." label )
@@ -40,7 +40,7 @@ ports  = port [ "-" port ]
 
 - A `label` is `a` to `z`, `0` to `9` and `-`, in lower case. A name holds at least one dot and no final dot, and it is not an address. So each word without a dot belongs to the language, and a later word changes no old text.
 - A `port` is 1 to 65535. A range states the low port first, and holds both ends.
-- A prefix has no bit below its length. An IPv6 address always stands in brackets. An IPv6 form that holds an IPv4 address is refused.
+- A prefix has no bit below its length. An IPv6 address always stands in brackets. A prefix within the loopback range is refused, and the error says `host`. A prefix within an IPv6 range that holds an IPv4 address is refused, and the IPv4 prefix states it.
 - `rasta` refuses a set that holds a text outside these forms. It skips nothing.
 
 ## What each part means
@@ -51,7 +51,7 @@ ports  = port [ "-" port ]
 Nothing looks at what they carry.
 
 **`tls`** is TCP whose first bytes are a TLS ClientHello.
-To a name, the ClientHello must state that name.
+To a name, the ClientHello must state that name. To a place, any server name or none passes.
 - A connection that starts with anything else is refused: plain HTTP, SSH, a protocol of the task's own.
 - rasta checks the ClientHello and no more. It does not check the server's certificate; the program in the task does that. It does not check what follows the hello, so a program and a server that work together can pretend. `tls` stops a plain protocol and a wrong name; it does not stop a program that means to deceive.
 - The language has no word for a protocol above TLS. "HTTPS" is `tls` to port 443.
@@ -66,12 +66,12 @@ To a name, the ClientHello must state that name.
 A machine on the same LAN with a global IPv6 address is public.
 
 **`host`** is the host itself.
-After `to`, it is the host's loopback, and the task reaches it at one fixed address that `rasta` states.
+After `to`, it is the host's loopback. The task reaches it at `10.255.255.1`, at `[fd00:7261::1]`, or by the name `host.rasta.internal`, and only a `host` allowance permits the lookup of that name.
 After `from`, it is a peer that runs on the host.
 No other text reaches the host: a prefix and `public` never match an address that the host's kernel holds (R7).
 An address outside the host that a router forwards to the host is not the host's; the host's own firewall must close that.
 
-**A prefix** is each address in it, less the host's own and less the unspecified address.
+**A prefix** is each address in it, less the host's own, less the unspecified, multicast and broadcast addresses, and less each IPv6 address that holds an IPv4 address.
 A private address is reached by its prefix and by no other text.
 
 **The port of `in`** is a port of the host, on each of its addresses, and the task listens on the same number.
@@ -90,11 +90,16 @@ A prefix and `host` permit none.
 - A task with no such allowance resolves nothing.
 - A lookup carries data to the nameserver of the name's zone. So `public` lets a task send data to any zone, and a `*.` name to that zone.
 - Port 53 is the gate's. A packet to port 53 of any address is a lookup under this rule, whatever an allowance says.
-- An answer keeps each address that the set can reach: a public one by the name, and another one when a prefix of the set holds it. So a private host is reached by name with two allowances: one for the name, one for its prefix.
+- An answer keeps each address that the set can reach: a public one by the name, and another one when a prefix after `to` in the set holds it. So a private host is reached by name with two allowances: one for the name, one for its prefix.
 
 ## The list of ranges
 
-`public` leaves out: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `224.0.0.0/3`, `[::]/127`, `[fc00::]/7`, `[fe80::]/10`, `[ff00::]/8`, and each IPv6 range that holds an IPv4 address.
+`public` leaves out each range that is not globally reachable:
+
+- IPv4: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.0.2.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/3`.
+- IPv6: `[::]/96`, `[100::]/64`, `[2001:db8::]/32`, `[fc00::]/7`, `[fe80::]/10`, `[fec0::]/10`, `[ff00::]/8`.
+- IPv6 that holds an IPv4 address: `[::ffff:0:0]/96`, `[::ffff:0:0:0]/96`, `[64:ff9b::]/96`, `[64:ff9b:1::]/48`, `[2001::]/32`, `[2002::]/16`.
+
 `rasta ranges` prints the list.
 A change of the list is a change of the language, and comes with a new version of `rasta`.
 
