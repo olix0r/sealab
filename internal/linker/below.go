@@ -24,7 +24,12 @@ func (l *Linker) serverAtLocked(h *heldSet, key string) bool {
 	}
 	s, ok := r.local()
 	if !ok {
-		return r.answer.Kind == paths.Outside
+		if r.answer.Kind != paths.Outside {
+			return false
+		}
+		// A set of the system's is no server.
+		_, n := outside(r.answer.Rest)
+		return n > 0
 	}
 	at := l.leadStepLocked(r, s)
 	return at.kind == paths.Server || at.stopped
@@ -54,7 +59,7 @@ func (l *Linker) serverAboveLocked(h *heldSet, bound map[string]paths.Bind, key 
 		// A path that no bind holds leads to nothing.
 		if _, ok := bound[above]; ok {
 			held = true
-		} else if n == 1 && h.id == RootRealm && l.host.Lookup(above) != nil {
+		} else if n == 1 && h.id == RootRealm && l.hostHas(above) {
 			return above, true
 		}
 		if held && l.serverAtLocked(h, above) {
@@ -80,7 +85,7 @@ func (l *Linker) checkBelowLocked(id string, up *heldSet, bound, old map[string]
 		changed, longer := moved(key), false
 		// A service of the host is above a path of the root with no bind.
 		if first, _, more := strings.Cut(key, "/"); more && id == RootRealm {
-			longer = l.host.Lookup(first) != nil
+			longer = l.hostHas(first)
 		}
 		for above := range bound {
 			if above != key && under(key, above) {
@@ -222,5 +227,18 @@ func (l *Linker) holds(c *child, to string) bool {
 		at := l.leadLocked(x, s.Path.Parts(), len(s.Bind.Right.Parts()), r.named, false)
 		return at.kind == paths.Server || at.stopped || at.set
 	}
-	return c == nil && !strings.Contains(to, "/") && l.root.holdsName(to)
+	return c == nil && l.rootHolds(to)
+}
+
+// rootHolds reports whether the root holds the given path to with no bind: a
+// service of the host that is there now, a service of the system, or a set of
+// the system's that holds one.
+func (l *Linker) rootHolds(to string) bool {
+	parts := strings.Split(to, "/")
+	if _, n := outside(parts); n == len(parts) {
+		return l.root.holdsName(to)
+	}
+	return len(parts) == 1 && slices.ContainsFunc(systemPaths, func(s struct{ key, name string }) bool {
+		return under(s.key, to) && l.root.holdsName(s.key)
+	})
 }

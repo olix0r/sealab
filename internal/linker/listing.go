@@ -63,6 +63,13 @@ func (l *Linker) listLocked(h *heldSet, parts []string) set {
 			}
 		}
 		if longest == "" {
+			// The root holds the paths of the system's with no bind.
+			for _, s := range systemPaths {
+				if rest, ok := strings.CutPrefix(s.key, cur+"/"); ok && at.id == RootRealm && l.root.t.lookup(s.name) != nil {
+					next, _, _ := strings.Cut(rest, "/")
+					found[next], out.set = true, true
+				}
+			}
 			break
 		}
 		b := bound[longest]

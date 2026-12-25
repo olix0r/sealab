@@ -6,7 +6,7 @@ import (
 	"io"
 )
 
-// The kinds of a frame in the answer of sealab.task/Run. The
+// The kinds of a frame in the answer of /sys/task/Run. The
 // format is in docs/realm-contract.md, "A stream".
 const (
 	FrameAlive  byte = 0

@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -41,12 +40,12 @@ const (
 
 // Name is the name of the inbox for value, the value of Var: the value, or
 // "inbox" when it is empty. It must be a name that a daemon may serve, as the
-// Linker's NewDaemon takes it: a service name of at most maxInboxName bytes
-// that does not start with sealab in any case.
+// Linker's NewDaemon takes it: a service name of at most maxInboxName bytes.
+// The Linker refuses a name of today of a service of the system.
 func Name(value string) (string, error) {
 	name := cmp.Or(value, "inbox")
-	if !service.ValidServiceName(name) || len(name) > maxInboxName || strings.HasPrefix(strings.ToLower(name), "sealab") {
-		return "", fmt.Errorf("the variable %s does not hold a name that a daemon may serve: %.256q is not a service name of at most %d bytes that does not start with sealab", Var, name, maxInboxName)
+	if !service.ValidServiceName(name) || len(name) > maxInboxName {
+		return "", fmt.Errorf("the variable %s does not hold a name that a daemon may serve: %.256q is not a service name of at most %d bytes", Var, name, maxInboxName)
 	}
 	return name, nil
 }

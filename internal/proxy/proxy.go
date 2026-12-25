@@ -42,6 +42,7 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/inference/antigravity"
 	"tangled.org/olix0r.net/sealab/internal/inference/tinker"
 	"tangled.org/olix0r.net/sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -787,20 +788,47 @@ func holds(ctx context.Context, socket string, timeout time.Duration) (realmHold
 	return h, nil
 }
 
-// service returns the name that the realm must hold for the kind: the value
-// of the kind's variable, or the default when it is not set or is empty. The
-// second result is true when the variable names it. A value that is no valid
-// name of a service is an error.
+// service returns what the realm must hold for the kind: the value of the
+// kind's variable, or the default when it is not set or is empty. The value
+// is a path of the realm, with its "/", or a name, which the proxy looks for
+// in the set of the models and then in the list. The second result is true
+// when the variable names it. A value that is neither is an error.
 func (k Kind) service(environ []string) (string, bool, error) {
 	name := variable(environ, k.ServiceVar())
 	if name == "" {
 		return k.DefaultService, false, nil
 	}
+	if p, err := paths.Parse(name); err == nil && !p.Local() {
+		return name, true, nil
+	}
 	if !service.ValidServiceName(name) {
 		// The value is not put into a command line: it is no name.
-		return "", true, fmt.Errorf("the variable %s does not hold a valid name of a service: %q is not a valid name", k.ServiceVar(), name)
+		return "", true, fmt.Errorf("the variable %s does not hold a path of the realm or a valid name of a service: %q is not a valid name", k.ServiceVar(), name)
 	}
 	return name, true, nil
+}
+
+// at returns what the realm holds at path alone: the description that GET of
+// the path gives, as an entry. A path that the realm does not hold gives no
+// entry, and a path whose description cannot be read gives an entry with the
+// error.
+func at(ctx context.Context, socket, path string, timeout time.Duration) realmHolds {
+	e := entry{}
+	body, err := get(ctx, socket, path, timeout)
+	switch {
+	case isNotFound(err):
+		return realmHolds{}
+	case err != nil || json.Unmarshal(body, &e) != nil:
+		e.Error = &struct {
+			Message string `json:"message"`
+		}{"its description cannot be read"}
+		var se *service.Error
+		if errors.As(err, &se) {
+			e.Error.Message = se.Message
+		}
+	}
+	e.Service = path
+	return realmHolds{Entries: []entry{e}}
 }
 
 // variable returns the value of the variable key in environ, the last one when
@@ -944,14 +972,22 @@ func Run(ctx context.Context, c Config) (int, error) {
 		if readErr != nil {
 			problem = fmt.Errorf("the kind %s is not served: %w", k.Name, readErr)
 		} else {
-			service = held.form(service)
-			absent, problem = k.judge(held, service)
+			in, timeout := held, cmp.Or(c.ReadTimeout, ReadTimeout)
+			if strings.HasPrefix(service, "/") {
+				// A path is in no set and in no list for the proxy: the
+				// realm says what is there.
+				in = at(ctx, c.Socket, service, timeout)
+				in.Name = held.Name
+			} else {
+				service = held.form(service)
+			}
+			absent, problem = k.judge(in, service)
 			if absent && need && held.Set {
 				// The line for a person gives the realm's name, which GET /
 				// alone says.
-				if root, err := listing(ctx, c.Socket, cmp.Or(c.ReadTimeout, ReadTimeout)); err == nil {
-					held.Name = root.Name
-					_, problem = k.judge(held, service)
+				if root, err := listing(ctx, c.Socket, timeout); err == nil {
+					held.Name, in.Name = root.Name, root.Name
+					_, problem = k.judge(in, service)
 				}
 			}
 		}

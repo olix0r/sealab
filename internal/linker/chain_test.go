@@ -172,7 +172,6 @@ func TestAMakersInwardBindIsChecked(t *testing.T) {
 		`{"realm":"svc","bind":{"x":"bsky/inbox"}}`:               {"not_found", "inbox"},
 		`{"realm":"svc","bind":{"x":"bsky//mods"}}`:               {"invalid_argument", "REALM/.../NAME2"},
 		`{"realm":"svc","bind":{"x":"/mods"}}`:                    {"not_found", "holds no such name"},
-		`{"realm":"svc","bind":{"sealab.task":"bsky/mods"}}`:      {"invalid_argument", "sealab.task"},
 		`{"realm":"svc/bsky","bind":{"mods":"mods/inbox"}}`:       {"already_exists", "mods"},
 		`{"realm":"svc/bsky/mods","bind":{"inbox":"mods/inbox"}}`: {"already_exists", "inbox"},
 		`{"name":"new","bind":{"x":"bsky/mods"}}`:                 {"", ""},
@@ -188,6 +187,11 @@ func TestAMakersInwardBindIsChecked(t *testing.T) {
 	}
 	if own := f.sourcesOf(t, "svc"); len(own) != 0 {
 		t.Errorf("svc holds %v", own)
+	}
+	// A name of today is a path like any other on the left of an inward bind.
+	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","bind":{"sealab.task":"bsky/mods"}}`)
+	if got, want := f.sourcesOf(t, "svc"), (map[string]string{sysTask: "bsky/mods"}); !maps.Equal(got, want) {
+		t.Errorf("svc holds %v, want %v", got, want)
 	}
 }
 
@@ -211,7 +215,7 @@ func TestAnExactBindOfTheMakerKeepsAChain(t *testing.T) {
 	// The answer of StopDaemon can come before the Linker lets go of the task.
 	waitFor(t, func() bool { return !f.taskLives() })
 	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc","exact":true,"images":{"img":"img"},"memory_max":4294967296,"bind":{"sealab.task":"sealab.task"}}`)
-	if got, want := f.sourcesOf(t, "svc"), (map[string]string{"bsky.mods": "bsky/mods/inbox", "sealab.task": ""}); !maps.Equal(got, want) {
+	if got, want := f.sourcesOf(t, "svc"), (map[string]string{"bsky.mods": "bsky/mods/inbox", sysTask: ""}); !maps.Equal(got, want) {
 		t.Errorf("svc holds %v, want %v", got, want)
 	}
 	callOK(t, f.root, realmSvc+"/Bind", `{"realm":"svc/bsky","bind":{"other":"mods/inbox"}}`)

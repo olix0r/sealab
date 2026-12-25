@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 
-	"tangled.org/olix0r.net/sealab/internal/host"
 	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/internal/runner"
 	"tangled.org/olix0r.net/sealab/service"
@@ -74,7 +73,8 @@ func noPath(to string) bool {
 	return strings.Contains(to, "/") && !validKey(strings.TrimPrefix(to, localPrefix))
 }
 
-// keyOf returns the key of the left side as a client writes it.
+// keyOf returns the key of the left side as a client writes it. A name of
+// today stays the name: boundNames.read reads it as its path.
 func keyOf(left string) string {
 	if rest, ok := strings.CutPrefix(left, "/"); ok && validKey(rest) {
 		return rest
@@ -101,6 +101,87 @@ func sideOf(right string) string {
 	return right
 }
 
+// read returns b with each name of today read as its path: see systemPaths.
+// A body and a record give b as UnmarshalJSON reads it, and each is read here
+// before any check.
+//
+// The name is no path of its own, but in a realm that holds a bind of that
+// very name: there it is a path as any other. So a left side stays the name
+// where holds says that the realm of b holds it, and a right side stays the
+// name where lends says so of the realm that lends. Only a record from before
+// gives a realm such a bind: see record.readServices.
+//
+// Two left sides that are read as one are refused.
+func (b boundNames) read(holds, lends func(name string) bool) (boundNames, error) {
+	today := false
+	for left, to := range b {
+		today = today || todayKey(left) != left || todayKey(to) != to
+	}
+	if !today {
+		return b, nil
+	}
+	out := make(boundNames, len(b))
+	for _, left := range b.names() {
+		key, to := left, b[left]
+		if path := todayKey(left); path != left && !holds(left) {
+			key = path
+		}
+		if path := todayKey(to); path != to && !lends(to) {
+			to = path
+		}
+		if _, twice := out[key]; twice {
+			return nil, service.Errorf(service.InvalidArgument, "bind gives /%s twice: a name of before is read as that path", key)
+		}
+		out[key] = to
+	}
+	return out, nil
+}
+
+// noName says that a realm holds no name of today as a path of its own. A
+// realm that a New makes holds none, and a local right side is no name.
+func noName(string) bool { return false }
+
+// readServices returns the binds of the record of a realm with each name of
+// today read as its path, where lends reports whether the realm above holds a
+// bind of that very name. served holds the names that the realm's daemons and
+// tasks serve.
+//
+// A record from before can hold a name of today beside its path, a path below
+// it or a path above it: the two were apart, and each led to its own service.
+// A left side of that kind stays the name, so each leads where it led, and a
+// realm below that binds either reaches what it reached. Do not read both as
+// the path: the realm would lose one of the two, or its record would not
+// restore. A name and its path with one right side are one bind, of the path.
+func (r record) readServices(served []string, lends func(name string) bool) (boundNames, error) {
+	side := func(to string) string {
+		if path := todayKey(to); !lends(to) {
+			return path
+		}
+		return to
+	}
+	b, apart := maps.Clone(r.Services), []string{}
+	for _, s := range systemPaths {
+		to, ok := b[s.name]
+		if !ok {
+			continue
+		}
+		if same, both := b[s.key]; both && side(same) == side(to) {
+			delete(b, s.name)
+			continue
+		}
+		lefts := slices.Concat(slices.Collect(maps.Keys(r.Own)), served)
+		for left := range b {
+			if left != s.name {
+				lefts = append(lefts, left)
+			}
+		}
+		if _, meets := meeting(lefts, s.key); meets {
+			apart = append(apart, s.name)
+		}
+	}
+	return b.read(func(name string) bool { return slices.Contains(apart, name) }, lends)
+}
+
 // written returns the value to as a client writes a path: a given path with
 // its "/", and a local path as it is.
 func written(to string) string {
@@ -108,11 +189,6 @@ func written(to string) string {
 		return to
 	}
 	return "/" + to
-}
-
-// reservedKey reports whether a part of the path reads as the system's.
-func reservedKey(key string) bool {
-	return slices.ContainsFunc(strings.Split(key, "/"), reservedName)
 }
 
 // MarshalJSON writes each bind as two paths.
@@ -146,7 +222,8 @@ func (o ownNames) MarshalJSON() ([]byte, error) {
 }
 
 // UnmarshalJSON reads what MarshalJSON writes, and the form NAME to
-// REALM/.../NAME2 of a record from before.
+// REALM/.../NAME2 of a record from before. A name of today is read as its
+// path.
 func (o *ownNames) UnmarshalJSON(data []byte) error {
 	var m map[string]string
 	if err := json.Unmarshal(data, &m); err != nil {
@@ -159,7 +236,7 @@ func (o *ownNames) UnmarshalJSON(data []byte) error {
 		if to != "" && !isLocal(to) && !strings.Contains(to, "/") {
 			to = "!" + to
 		}
-		out[keyOf(key)] = strings.TrimPrefix(to, localPrefix)
+		out[todayKey(keyOf(key))] = strings.TrimPrefix(to, localPrefix)
 	}
 	*o = out
 	return nil
@@ -253,17 +330,12 @@ func (b boundNames) logValue() []string {
 	return out
 }
 
-// check refuses more than maxNames binds, a side that is no path, and a name
-// of the system's that is bound under another name. The system's names are the
-// Linker's to give: RealmService, TaskService, VolumeService,
-// host.TelemetryWriteName and host.TelemetryReadName are bound only under
-// their own names, and no other path with a part that starts with "sealab", in
-// any case, is bound at all. The check reads nothing but b, so its answer says
-// nothing of what the maker holds.
+// check refuses more than maxNames binds, and a side that is no path. The
+// check reads nothing but b, so its answer says nothing of what the maker
+// holds.
 //
 // New, Bind and a restore each run it, so a realm whose record holds more
-// binds, or a name of the system's that this Linker does not give, does not
-// restore.
+// binds does not restore.
 func (b boundNames) check() error {
 	if err := b.checkCount(0); err != nil {
 		return err
@@ -275,10 +347,6 @@ func (b boundNames) check() error {
 			return errNoPath(strings.TrimPrefix(name, noKey))
 		case noPath(to):
 			return errNoPath(to)
-		case reservedKey(name) || reservedKey(strings.TrimPrefix(to, localPrefix)):
-			if name != to || !bindsItself(name) {
-				return service.Errorf(service.InvalidArgument, "bind gives %s=%s; among names starting with sealab in any case, bind only %s, %s, %s, %s, %s and %s, each under its own name", name, to, RealmService, TaskService, VolumeService, host.TelemetryWriteName, host.TelemetryReadName, OldFactsName)
-			}
 		}
 	}
 	return nil
@@ -308,20 +376,17 @@ func (b boundNames) split(had boundNames) (lent, inward boundNames) {
 	return lent, inward
 }
 
-// checkInward refuses a bind of b that has no local right side, or a name
-// that is not for a realm to own. what says which Bind takes that form. Each
-// value of b is a right side as a client gave it.
+// checkInward refuses a bind of b that has no local right side, or a left side
+// that is no path. what says which Bind takes that form. Each value of b is a
+// right side as a client gave it.
 func (b boundNames) checkInward(what string) error {
 	for _, name := range b.names() {
 		target, local := strings.CutPrefix(b[name], localPrefix)
 		if _, _, ok := splitTarget(target); !ok || !local {
 			return service.Errorf(service.InvalidArgument, "bind gives %s=%s, and %s takes NAME=REALM/.../NAME2, with at most %d realms", name, target, what, maxPathRealms)
 		}
-		switch {
-		case !validKey(name):
+		if !validKey(name) {
 			return errNoPath(strings.TrimPrefix(name, noKey))
-		case reservedKey(name):
-			return service.Errorf(service.InvalidArgument, "bind gives %q, which is not a service name for a realm to own", name)
 		}
 	}
 	return nil
@@ -337,26 +402,22 @@ func (b boundNames) targets() boundNames {
 	return out
 }
 
-// bindsItself reports whether name is a name of the system's that a realm
-// binds, under its own name alone: a service of the Linker's own, or the
-// telemetry service or its read half, which a program of the host serves.
-func bindsItself(name string) bool {
-	return systemName(name) || name == host.TelemetryWriteName || name == host.TelemetryReadName
-}
-
 // systemName reports whether name is one of the three services that the
 // Linker serves itself.
 func systemName(name string) bool {
 	return name == RealmService || name == TaskService || name == VolumeService
 }
 
-// checkVolumeService refuses a set of names that holds VolumeService and not
-// RealmService: a realm owns its volumes, and lends them to the realms that it
-// makes.
-func (b boundNames) checkVolumeService() error {
-	_, volumes := b[VolumeService]
-	if _, realms := b[RealmService]; volumes && !realms {
-		return service.Errorf(service.InvalidArgument, "a realm that holds %s holds %s too", VolumeService, RealmService)
+// checkVolumeService refuses the binds bound of the realm id below up when
+// they lead to VolumeService and none leads to RealmService: a realm owns its
+// volumes, and lends them to the realms that it makes. It reads where the
+// binds lead, by any path. A New and a Bind of the realm run it, and a restore
+// does not: a Bind of a realm above can leave a realm below with the one and
+// not the other, and that realm keeps its record.
+func (l *Linker) checkVolumeService(bound map[string]paths.Bind, id string, up *heldSet) error {
+	h := l.proposedSet(bound, id, up)
+	if at := h.reached(VolumePath); len(at) > 0 && len(h.reached(RealmPath)) == 0 {
+		return service.Errorf(service.InvalidArgument, "a realm that holds the volume service, here at /%s, holds the realm service too: bind /%s of the root also", at[0], RealmPath)
 	}
 	return nil
 }
@@ -416,8 +477,6 @@ func realmHeldNames(id string, rec record, served []string, source *held) (map[s
 	if err != nil {
 		return nil, err
 	}
-	// lent is what the last check reads, below.
-	lent := lentNames(bound)
 	for name, target := range rec.Own {
 		if _, _, ok := splitTarget(target); !ok {
 			return nil, fmt.Errorf("the realm holds the inward name %q with the target %q, which is neither empty nor REALM/.../NAME of at most %d realms", name, target, maxPathRealms)
@@ -427,16 +486,13 @@ func realmHeldNames(id string, rec record, served []string, source *held) (map[s
 		}
 	}
 	for _, name := range slices.Compact(slices.Sorted(slices.Values(append(slices.Collect(maps.Keys(rec.Own)), served...)))) {
-		if !validKey(name) || reservedKey(name) {
+		if !validKey(name) {
 			return nil, fmt.Errorf("the realm holds %q as an inward or a served name, which is not a service name for a realm to own", name)
 		}
 		if _, twice := bound[name]; twice {
 			return nil, fmt.Errorf("the realm holds the name %s twice", name)
 		}
 		bound[name] = ownBind(name, rec.Own[name])
-	}
-	if err := checkSystemNames(id, lent); err != nil {
-		return nil, err
 	}
 	return bound, nil
 }

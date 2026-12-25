@@ -5,7 +5,7 @@
 #
 # usage: bridge/try.sh VOLUME[/PATH]
 #
-# Run it in a realm that holds sealab.realm, sealab.task, the image base, and
+# Run it in a realm that holds /sys/realm, /sys/task, the image base, and
 # two network words: IN forwards the UDP port PORT of the host to a task, and
 # OUT forwards the UDP port PORT of a task's loopback to the host's loopback.
 # VOLUME[/PATH] is a directory of a volume of that realm. It holds the static
@@ -73,8 +73,8 @@ case $out in *'pressed 3 apples'*) ;; *) fail "the answer of /peers/apple/cider/
 
 # apple lends cider alone: the Linker of apple refuses any other path of the peer.
 out=$(sealab task run --realm try-us base -- curl -sS --unix-socket /run/sealab/sealab.sock \
-  -d '{}' -w ' [http %{http_code}]' http://sealab/peers/apple/sealab.task/List 2>&1) || true
-echo "/peers/apple/sealab.task/List: $out"
+  -d '{}' -w ' [http %{http_code}]' http://sealab/peers/apple/sys/task/List 2>&1) || true
+echo "/peers/apple/sys/task/List: $out"
 case $out in *not_found*'[http 404]') ;; *) fail "a name that apple does not lend is not refused: $out" ;; esac
 
 # An outage: with the far bridge stopped the path answers unavailable, and

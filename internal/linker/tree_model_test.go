@@ -230,20 +230,6 @@ func checkWorkdirM(w string) string {
 	return ""
 }
 
-// checkNamesM is the check of the names of a call alone: a name of the system
-// is bound under its own name, and no other name starts with sealab.
-func checkNamesM(b map[string]string) string {
-	for _, name := range slices.Sorted(maps.Keys(b)) {
-		to := b[name]
-		if reservedName(name) || reservedName(to) {
-			if name != to || name != RealmService && name != TaskService && name != VolumeService {
-				return codeInvalid
-			}
-		}
-	}
-	return ""
-}
-
 func checkDepthM(depth int, daemon bool) string {
 	tasks := depth + 1
 	if daemon {
@@ -255,9 +241,21 @@ func checkDepthM(depth int, daemon bool) string {
 	return ""
 }
 
-func checkVolumeServiceM(b map[string]string) string {
-	_, v := b[VolumeService]
-	_, r := b[RealmService]
+// checkVolumeServiceM refuses the names b of a realm with the source p when
+// one of them leads to the volume service and none leads to the realm service.
+// The name that leads there does not matter.
+func (m *pmodel) checkVolumeServiceM(p *prealm, b map[string]string) string {
+	var ph pheld
+	if p != nil {
+		ph, _ = m.heldOf(p)
+	}
+	var v, r bool
+	for _, to := range b {
+		if p != nil {
+			to = ph.services[to]
+		}
+		v, r = v || to == VolumeService, r || to == RealmService
+	}
 	if v && !r {
 		return codeInvalid
 	}
@@ -346,7 +344,7 @@ func (m *pmodel) newRealm(key string, a pargs) (*prealm, string) {
 			return nil, codeNotFound
 		}
 	}
-	for _, c := range []string{checkNamesM(a.bind), checkDepthM(depthOf(key), false), checkVolumeServiceM(a.bind)} {
+	for _, c := range []string{checkDepthM(depthOf(key), false)} {
 		if c != "" {
 			return nil, c
 		}
@@ -368,6 +366,9 @@ func (m *pmodel) newRealm(key string, a pargs) (*prealm, string) {
 		}
 	}
 	if c := checkLimitsM(procs, a.mem, a.cpu, a.cpu); c != "" {
+		return nil, c
+	}
+	if c := m.checkVolumeServiceM(p, a.bind); c != "" {
 		return nil, c
 	}
 	rec := prec{services: maps.Clone(a.bind), images: maps.Clone(a.images), volumes: vols, env: maps.Clone(a.env), workdir: a.workdir, mem: mem, procs: procs, cpu: a.cpu}
@@ -411,9 +412,6 @@ func (m *pmodel) bind(key string, a pargs) (*prealm, string) {
 		if !m.sourceHolds(p, to) {
 			return nil, codeNotFound
 		}
-	}
-	if c := checkNamesM(a.bind); c != "" {
-		return nil, c
 	}
 	vols, c := parseVolumesM(a.volumes)
 	if c == "" {
@@ -459,13 +457,10 @@ func (m *pmodel) bind(key string, a pargs) (*prealm, string) {
 			rec.cpu = a.cpu
 		}
 	}
-	for _, c := range []string{checkEnvM(rec.env), checkWorkdirM(rec.workdir), checkNamesM(rec.services)} {
+	for _, c := range []string{checkEnvM(rec.env), checkWorkdirM(rec.workdir)} {
 		if c != "" {
 			return nil, c
 		}
-	}
-	if c := checkVolumeServiceM(rec.services); c != "" {
-		return nil, c
 	}
 	if c := checkLimitsM(rec.procs, a.mem, a.cpu, rec.cpu); c != "" {
 		return nil, c
@@ -474,6 +469,9 @@ func (m *pmodel) bind(key string, a pargs) (*prealm, string) {
 		if slices.Contains(x.owned, v.name) {
 			return nil, codeExists
 		}
+	}
+	if c := m.checkVolumeServiceM(p, rec.services); c != "" {
+		return nil, c
 	}
 	var ph *pheld
 	if p != nil {
@@ -783,7 +781,7 @@ func (m *pmodel) daemonView(r *prealm, d *pdaemon) string {
 
 func (m *pmodel) view(r *prealm) pview {
 	h, _ := m.heldOf(r)
-	v := pview{Name: r.key, Services: sortedPairs(h.services), Images: sortedPairs(h.images), Env: sortedPairs(r.rec.env), Workdir: r.rec.workdir,
+	v := pview{Name: r.key, Services: shownPairs(h.services), Images: sortedPairs(h.images), Env: sortedPairs(r.rec.env), Workdir: r.rec.workdir,
 		Limits: [3]uint64{r.rec.mem, r.rec.procs, r.rec.cpu}, Owned: slices.Clone(r.owned)}
 	for _, s := range r.rec.volumes {
 		v.Volumes = append(v.Volumes, fmt.Sprintf("%s>%s %s /vol/%s", s.name, s.source, h.volumes[s.name].mode, s.name))
@@ -817,4 +815,13 @@ func (m *pmodel) shownImage(r *prealm, d *pdaemon) string {
 		panic("a realm that the model holds does not resolve: " + c)
 	}
 	return h.images[d.word]
+}
+
+// shownPairs is sortedPairs of m with each name as an answer shows it.
+func shownPairs(m map[string]string) []string {
+	out := map[string]string{}
+	for name, to := range m {
+		out[keyShown(name)] = keyShown(to)
+	}
+	return sortedPairs(out)
 }

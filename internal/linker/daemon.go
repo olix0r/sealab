@@ -427,13 +427,13 @@ func (l *Linker) restoreDaemon(r record, parent *child, again bool) (*child, str
 type daemonNewInput struct {
 	Name    string            `json:"name" jsonschema:"The daemon's name: one part, a lower-case letter, then lower-case letters, digits or -, at most 63 bytes. A name is unique among the daemons of one realm."`
 	Realm   string            `json:"realm" jsonschema:"The realm that the daemon is in, a realm that the caller made: its name as the caller writes it, such as daftpunk, or its id. The daemon holds what the realm holds, and the realm is always named."`
-	Image   string            `json:"image" jsonschema:"The image that each task of the daemon runs: a word of the realm's images, as Show of sealab.realm lists them, such as agent."`
+	Image   string            `json:"image" jsonschema:"The image that each task of the daemon runs: a word of the realm's images, as Show of /sys/realm lists them, such as agent."`
 	Network string            `json:"network,omitempty" jsonschema:"The network of each task of the daemon: a word of the realm's networks, as for Spawn and Run. When absent, the tasks have no network."`
 	Devices []string          `json:"devices,omitempty" jsonschema:"The devices of each task of the daemon: words of the realm's devices, as for Spawn and Run. When absent, the tasks have none."`
 	Args    []string          `json:"args,omitempty" jsonschema:"What the image runs: the command and its arguments, as for Spawn and Run. When absent, the image's own command runs."`
 	Env     map[string]string `json:"env,omitempty" jsonschema:"Environment variables of each task of the daemon, by name, as for Spawn and Run."`
 	Workdir string            `json:"workdir,omitempty" jsonschema:"The working directory in which each task of the daemon starts, in place of its realm's, as for Spawn and Run."`
-	Serve   []string          `json:"serve,omitempty" jsonschema:"The service names that the daemon serves. Each is a service name, as a realm's names are, of at most 84 bytes, and does not start with sealab in any case. A name appears once, and is not one that the maker bound in the daemon's realm, one that a bind of the realm is below, an inward name of the realm that has a target, or a name that another daemon or a task of the realm serves; with local, only the last of these is checked. Without local, the realm that the daemon is in binds each name, /NAME to ./NAME: its tasks call it, and it may lend it to the realms below it. NewDaemon is refused with already_exists when the realm holds /NAME or a path below it. Each task of the daemon binds a unix socket at /run/sealab/serve/NAME.sock for each name, with mode 0666, and the system calls that socket. serve and cron together are refused. Absent: the daemon serves no name."`
+	Serve   []string          `json:"serve,omitempty" jsonschema:"The service names that the daemon serves. Each is a service name, as a realm's names are, of at most 84 bytes. A name appears once, and is not one that the maker bound in the daemon's realm, one that a bind of the realm is below, an inward name of the realm that has a target, or a name that another daemon or a task of the realm serves; with local, only the last of these is checked. Without local, the realm that the daemon is in binds each name, /NAME to ./NAME: its tasks call it, and it may lend it to the realms below it. NewDaemon is refused with already_exists when the realm holds /NAME or a path below it. Each task of the daemon binds a unix socket at /run/sealab/serve/NAME.sock for each name, with mode 0666, and the system calls that socket. serve and cron together are refused. Absent: the daemon serves no name."`
 	Local   bool              `json:"local,omitempty" jsonschema:"true makes the names of serve local: the daemon serves ./NAME, and the system makes no bind of it, so no task of the realm calls it until the realm or its maker binds ./NAME. A name that the realm still holds with nothing that serves it is a bind to ./NAME, and reaches the daemon. Its maker reaches it by the path ./REALM/NAME. true with no serve is refused. Absent or false: the realm binds each name."`
 	Cron    string            `json:"cron,omitempty" jsonschema:"A schedule in UTC, as cron has it: five fields separated by spaces, minute (0 to 59), hour (0 to 23), day of the month (1 to 31), month (1 to 12) and day of the week (0 to 6, 0 is Sunday), such as 0 3 1 * * for 03:00 UTC on the first of each month. A field is a number, *, a list with commas, a range with -, or a step with / after * or a range. There are no names, no @ forms and no sixth field. When both day fields do not begin with *, a time matches when either day field matches. With cron, the daemon starts no task at once, and starts one at each time that the expression matches. Absent: the daemon starts a task at once, and each time that its task has ended."`
 }
@@ -835,7 +835,7 @@ func checkLocal(serve []string, local bool) error {
 // checkServe refuses the names that a daemon or a task serves when they or cron,
 // which a daemon alone has, break a rule that reads nothing of the realm: serve
 // with cron, a name twice, a name that is no service name, a name of more than
-// maxServeName bytes, and a name that starts with sealab in any case.
+// maxServeName bytes, and a name of today that is read as a path of two parts.
 // beginStart makes the checks that read the realm.
 func checkServe(serve []string, cron string) error {
 	if len(serve) > 0 && cron != "" {
@@ -846,8 +846,8 @@ func checkServe(serve []string, cron string) error {
 		switch {
 		case !validService(name):
 			return service.Errorf(service.InvalidArgument, "serve gives %.256q, which is not a service name: one or more parts joined by dots, each a letter and then letters, digits and underscores", name)
-		case reservedName(name):
-			return service.Errorf(service.InvalidArgument, "serve gives %s, which starts with sealab: no daemon or task serves such a name", name)
+		case todayKey(name) != name:
+			return service.Errorf(service.InvalidArgument, "serve gives %s, which is read as the path /%s: a daemon or a task serves a name of one part", name, todayKey(name))
 		case len(name) > maxServeName:
 			return service.Errorf(service.InvalidArgument, "serve gives a name of %d bytes: a served name has at most %d bytes, so that its socket path in the task fits the 107 bytes of a unix socket's path", len(name), maxServeName)
 		case seen[name]:

@@ -27,7 +27,7 @@ const (
 )
 
 // holdService, holdVolume, holdImage, holdNetwork, holdDevice and holdDaemon are the members of a
-// realm that Show of sealab.realm gives, as the view reads them.
+// realm that Show of /sys/realm gives, as the view reads them.
 type holdService struct {
 	Name     string `json:"name"`
 	Protocol string `json:"protocol"`

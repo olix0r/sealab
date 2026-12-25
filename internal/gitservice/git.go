@@ -7,8 +7,8 @@
 // keeps nothing for a realm.
 //
 // The helper is the program git-remote-sealab, which git runs for a remote
-// whose URL is sealab::NAME. It calls the realm's name NAME on the realm
-// socket.
+// whose URL is sealab::NAME. It calls the realm's path /NAME on the realm
+// socket, so sealab::git/sealab is /git/sealab.
 //
 // The two share the protocol Protocol: the bodies and answers that this
 // package writes and reads on both sides. docs/reference/git.md, "The git service", says

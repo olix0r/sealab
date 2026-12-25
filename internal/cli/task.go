@@ -22,7 +22,7 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// The verbs of task call sealab.task: Run, Spawn, List, Show, Wait,
+// The verbs of task call /sys/task: Run, Spawn, List, Show, Wait,
 // Output, Stop and Remove.
 
 func taskVerbs() []*verb {
@@ -50,7 +50,7 @@ func taskVerbs() []*verb {
 	}
 }
 
-// taskOut is a task as sealab.task answers it.
+// taskOut is a task as /sys/task answers it.
 type taskOut struct {
 	ID            string    `json:"id"`
 	Below         string    `json:"below"`
@@ -211,7 +211,7 @@ func (c *client) noTask(err error, body map[string]string) error {
 	}
 	var ce *cliError
 	if errors.As(err, &ce) {
-		// The realm lacks sealab.task.
+		// The realm lacks /sys/task.
 		return err
 	}
 	ref := body["task"]

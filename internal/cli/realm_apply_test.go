@@ -18,7 +18,7 @@ import (
 )
 
 // readOnly serves a socket in front of the socket of the task id, and returns
-// its path. It passes GET /, Show and List of sealab.realm, and fails the test
+// its path. It passes each GET, Show and List of /sys/realm, and fails the test
 // at any other call. edit, when not nil, changes each answer of Show.
 func readOnly(t *testing.T, h *testHost, id string, edit func(map[string]any)) string {
 	t.Helper()
@@ -36,7 +36,7 @@ func inFront(t *testing.T, h *testHost, id string, edit func(map[string]any), fi
 			return (&net.Dialer{}).DialContext(ctx, "unix", task)
 		}},
 		ModifyResponse: func(resp *http.Response) error {
-			if edit == nil || resp.Request.URL.Path != "/sealab.realm/Show" {
+			if edit == nil || resp.Request.URL.Path != "/sys/realm/Show" {
 				return nil
 			}
 			var answer map[string]any
@@ -56,18 +56,18 @@ func inFront(t *testing.T, h *testHost, id string, edit func(map[string]any), fi
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	socket := filepath.Join(dir, "ro.sock")
-	stop := serveFor(t, socket, todays(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	stop := serveFor(t, socket, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if first != nil && first(w, r, proxy) {
 			return
 		}
-		switch r.Method + " " + r.URL.Path {
-		case "GET /", "POST /sealab.realm/Show", "POST /sealab.realm/List":
+		switch {
+		case r.Method == http.MethodGet, r.URL.Path == "/sys/realm/Show", r.URL.Path == "/sys/realm/List":
 			proxy.ServeHTTP(w, r)
 		default:
 			t.Errorf("apply made the call %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusInternalServerError)
 		}
-	})))
+	}))
 	t.Cleanup(stop)
 	return socket
 }
@@ -134,7 +134,7 @@ const printedInside = `{
     "search": {
       "bind": [
         "/posts.read",
-        "/sealab.task"
+        "/sys/task"
       ],
       "images": {
         "runs": "runs"
@@ -212,7 +212,7 @@ func TestApplyPrintsTheInsideAndCheckOfThatTextFindsNoDifference(t *testing.T) {
 	other := " \n" + strings.NewReplacer(`"0 3 * * *"`, `"0  3 * * *"`, `"index:index"`, `"index:index:rw"`,
 		`"bind": [
         "/posts.read",
-        "/sealab.task"
+        "/sys/task"
       ],`, `"bind": {"sealab.task": "sealab.task", "posts.read": "posts.read"},`).Replace(printedInside)
 	for _, form := range []string{`"cron": "0  3 * * *"`, `"index:index:rw",`, `"bind": {"sealab.task": "sealab.task", "posts.read": "posts.read"},`} {
 		if !strings.Contains(other, form) {
@@ -264,8 +264,8 @@ inward /seek: not stated: text -, realm "./search/find"
 realm extra: missing
 realm other: not stated
 bind search /extra: missing: text "/posts.read", realm -
-bind search /posts.read: differs: text "/sealab.task", realm "/posts.read"
-bind search /sealab.task: not stated: text -, realm "/sealab.task"
+bind search /posts.read: differs: text "/sys/task", realm "/posts.read"
+bind search /sys/task: not stated: text -, realm "/sys/task"
 image search base: missing: text "base2", realm -
 image search more: missing: text "runs", realm -
 image search runs: not stated: text -, realm "runs"
@@ -303,7 +303,7 @@ daemon search/weekly: missing
 	}
 	for i, one := range map[int]string{
 		0:  `{"kind":"volume","name":"cache","status":"missing"}`,
-		8:  `{"kind":"bind","name":"/posts.read","realm":"search","status":"differs","text":"/sealab.task","live":"/posts.read"}`,
+		8:  `{"kind":"bind","name":"/posts.read","realm":"search","status":"differs","text":"/sys/task","live":"/posts.read"}`,
 		18: `{"kind":"env","name":"DATA_DIR","realm":"search","status":"differs"}`,
 		22: `{"kind":"processes_max","realm":"search","status":"differs","text":128,"live":64}`,
 		31: `{"kind":"daemon","realm":"search","daemon":"weekly","status":"missing"}`,
@@ -343,10 +343,10 @@ func TestApplyPrintNamesWhatItLeavesOut(t *testing.T) {
 		}
 	})
 	code, out, errb := applyAt(socket, "", "--print")
-	want := `sealab: image runs of realm search is left out: sealab.realm/Show gives no word for it
-sealab: network inet of realm search is left out: sealab.realm/Show gives no word for it
-sealab: device gpu of realm search is left out: sealab.realm/Show gives no word for it
-sealab: daemon tick of realm search is left out: sealab.realm/Show gives no word for its image
+	want := `sealab: image runs of realm search is left out: /sys/realm/Show gives no word for it
+sealab: network inet of realm search is left out: /sys/realm/Show gives no word for it
+sealab: device gpu of realm search is left out: /sys/realm/Show gives no word for it
+sealab: daemon tick of realm search is left out: /sys/realm/Show gives no word for its image
 `
 	if code != 1 || errb != want {
 		t.Errorf("--print: exit %d, stderr:\n%s\nwant:\n%s", code, errb, want)
@@ -536,13 +536,27 @@ func TestApplyMisuse(t *testing.T) {
 	}
 }
 
+// A text that gives one path as a name of today and as the path is refused:
+// the two are one left side, and no order of them says which bind stands.
+func TestApplyRefusesATextThatGivesAPathInTwoForms(t *testing.T) {
+	t.Parallel()
+	h := newTestHost(t)
+	h.must(t, "realm", "new", "dev", "--bind", "sealab.realm", "--bind", "sealab.task", "--image", "runs")
+	socket := readOnly(t, h, h.task(t, "dev"), nil)
+	const text = `{"protocol":"sealab.olix0r.net/realm/v1","realms":{"a":{"bind":{"sealab.task":"/sys/task","/sys/task":"/sys/realm"}}}}`
+	for _, args := range [][]string{{"--check", "-"}, {"-"}} {
+		code, out, errb := applyAt(socket, text, args...)
+		wantRefusal(t, strings.Join(args, " "), code, out, errb, 1, "invalid_argument: standard input: realms.a.bind: the path /sys/task is given twice", "")
+	}
+}
+
 // A realm that lacks sealab.realm cannot read its inside.
 func TestApplyInARealmWithoutSealabRealm(t *testing.T) {
 	t.Parallel()
 	h := newTestHost(t)
 	h.must(t, "realm", "new", "bare", "--image", "runs")
 	code, out, errb := h.in(h.task(t, "bare"), "realm", "apply", "--print")
-	wantRefusal(t, "apply --print", code, out, errb, 1, "not_found: realm bare does not hold sealab.realm", "")
+	wantRefusal(t, "apply --print", code, out, errb, 1, "not_found: realm bare does not hold /sys/realm", "")
 }
 
 // The order of the devices and of the served names of a daemon says nothing,
@@ -652,7 +666,6 @@ func TestApplyPrintNamesTheRealmServiceByItsPath(t *testing.T) {
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.Out.URL.Scheme, r.Out.URL.Host = "http", "sealab"
-			r.Out.URL.Path = strings.Replace(r.Out.URL.Path, "/sys/realm/", "/sealab.realm/", 1)
 		},
 		Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", today)

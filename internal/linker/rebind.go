@@ -95,6 +95,9 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 	if err != nil {
 		return realmOutput{}, err
 	}
+	if in.Bind, err = in.Bind.read(x.held.has, l.heldSetOf(x.parent).has); err != nil {
+		return realmOutput{}, err
+	}
 	if err := checkEnv(in.Env); err != nil {
 		return realmOutput{}, err
 	}
@@ -203,7 +206,7 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 func (l *Linker) bindOwn(caller *child, in bindInput) error {
 	x, ok := base(caller)
 	if !ok {
-		return service.Errorf(service.NotFound, "the caller holds no %s, and has no realm to bind", RealmService)
+		return service.Errorf(service.NotFound, "no path of the caller leads to /%s of the root, and the caller has no realm to bind", RealmPath)
 	}
 	takes, gives := "bind and exact", "name"
 	words := len(in.Images) + len(in.Networks) + len(in.Devices)
@@ -228,6 +231,10 @@ func (l *Linker) bindOwn(caller *child, in bindInput) error {
 	if err := in.Bind.checkCount(0); err != nil {
 		return err
 	}
+	var err error
+	if in.Bind, err = in.Bind.read(l.heldSetOf(x).has, noName); err != nil {
+		return err
+	}
 	if err := in.Bind.checkInward("a Bind with no realm"); err != nil {
 		return err
 	}
@@ -237,7 +244,7 @@ func (l *Linker) bindOwn(caller *child, in bindInput) error {
 	var hosts []string
 	if x == nil {
 		var err error
-		if hosts, err = l.hostNames(); err != nil {
+		if hosts, err = l.hostKeys(); err != nil {
 			return service.Errorf(service.Unavailable, "%s", err.Error())
 		}
 	}
@@ -388,6 +395,12 @@ func (l *Linker) addInward(x *child, own map[string]string, rec record, give bou
 		binds = append(binds, others...)
 	}
 	for _, name := range give.names() {
+		// The root holds each path of the system's with no bind, and a bind
+		// that is one, is above one or is below one would take a service of
+		// the system's from every realm.
+		if key, meets := meetsSystem(name); meets && x == nil {
+			return service.Errorf(service.AlreadyExists, "the bind of /%s meets /%s, which the root holds for the system", name, key)
+		}
 		// A name of the root can be a name of the host too: see noteHidden.
 		_, had := rec.Own[name]
 		met, meets := meeting(binds, name)
@@ -631,9 +644,6 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 		err = rec.Services.check()
 	}
 	if err == nil {
-		err = rec.Services.checkVolumeService()
-	}
-	if err == nil {
 		err = runner.CheckProcessesMax(rec.ProcessesMax)
 	}
 	if err == nil {
@@ -666,6 +676,13 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	bound, err := realmHeldNames(x.id, rec, served, source)
 	if err != nil {
 		return change{}, service.Errorf(service.Internal, "a name of the realm cannot be resolved")
+	}
+	// A realm that a Bind above left with the one service and not the other
+	// takes any Bind that does not make it so.
+	if len(x.held.reached(VolumePath)) == 0 || len(x.held.reached(RealmPath)) > 0 {
+		if err := l.checkVolumeService(bound, x.id, x.held.up); err != nil {
+			return change{}, err
+		}
 	}
 	volumes, err := resolveVolumesIn(source, sourceID, owned, rec.Volumes)
 	if err != nil {

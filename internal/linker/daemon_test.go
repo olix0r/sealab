@@ -1024,7 +1024,7 @@ func TestARestoreRefusesByDepthAlone(t *testing.T) {
 	d.restart()
 	d.l.mu.Lock()
 	defer d.l.mu.Unlock()
-	if c := d.l.realms[deep]; c == nil || !c.held.has(RealmService) || !c.held.has(TaskService) {
+	if c := d.l.realms[deep]; c == nil || !c.held.has(keyShown(RealmService)) || !c.held.has(keyShown(TaskService)) {
 		t.Errorf("the realm at depth 15 that holds both services did not restore")
 	}
 	if d.l.realms[moved] != nil {

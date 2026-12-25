@@ -131,7 +131,7 @@ serves the name, for a daemon its running task; Alt opens right, Ctrl in a tab.
 NAME is a name that the realm holds. With --realm, it shows the calls of that
 realm and below; with no --realm, on the host's socket, those into the host's
 service NAME, or into the name NAME that the root binds, from every realm, at
-the path "/". Calls of sealab.realm, sealab.volume or sealab.telemetry.write
+the path "/". Calls of /sys/realm, /sys/volume or /telemetry/write
 make no span, so their views show none. At a task's
 socket it needs --realm. The end, --open, --near, --last and the refusal of a
 realm or a name that does not exist are those of "sealab view realm".
@@ -622,8 +622,19 @@ func viewService(c *client, a *args) error {
 	if err != nil {
 		return err
 	}
-	// The spans of the Linker name a path with no "/" first.
-	v := rex.View{Kind: rex.Service, ID: strings.TrimPrefix(a.pos[0], "/")}
+	// The view is of the name as its holder has it: a path as it is given,
+	// and a name of today as its path, but where the holder has the name as
+	// a path of its own. The spans of the Linker name a path with no "/"
+	// first.
+	v := rex.View{Kind: rex.Service}
+	held := func(names []string) bool {
+		holds := func(name string) bool {
+			return slices.ContainsFunc(names, func(n string) bool { return find.URL(n) == name })
+		}
+		name := readName(find.URL(a.pos[0]), holds)
+		v.ID = strings.TrimPrefix(name, "/")
+		return holds(name)
+	}
 	if a.realm == "" {
 		root, err := c.here()
 		switch {
@@ -631,7 +642,7 @@ func viewService(c *client, a *args) error {
 			return err
 		case root.Realm != nil:
 			return usagef("\"sealab view service\" needs --realm at a task's socket")
-		case !root.holds(v.ID):
+		case !held(root.names()):
 			return failf("not_found", "the host holds no service %s; it holds %s", v.ID, orNothing(root.names()))
 		}
 		return showView(c, v, p)
@@ -645,7 +656,7 @@ func viewService(c *client, a *args) error {
 	for _, n := range r.Services {
 		names = append(names, n.Name)
 	}
-	if !slices.ContainsFunc(names, func(name string) bool { return samePath(name, v.ID) }) {
+	if !held(names) {
 		return failf("not_found", "the realm %s holds no name %s; it holds %s", a.realm, v.ID, orNothing(names))
 	}
 	return showView(c, v, p)

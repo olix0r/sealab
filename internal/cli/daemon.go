@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// The verbs of daemon call sealab.task: NewDaemon, ListDaemons, ShowDaemon,
+// The verbs of daemon call /sys/task: NewDaemon, ListDaemons, ShowDaemon,
 // StopDaemon, StartDaemon and RemoveDaemon.
 
 func daemonVerbs() []*verb {
@@ -41,7 +41,7 @@ type daemonMembers struct {
 	Cron    string            `json:"cron,omitempty"`
 }
 
-// daemonOut is a daemon as sealab.task answers it.
+// daemonOut is a daemon as /sys/task answers it.
 type daemonOut struct {
 	ID           string            `json:"id"`
 	Name         string            `json:"name"`

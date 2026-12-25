@@ -271,7 +271,7 @@ func TestReplaceChecksForTaskServiceBeforeItWrites(t *testing.T) {
 	w := frontReplace(t, h, h.task(t, "blog"))
 	const agrees, differs = `"d":{"image":"base"}`, `"d":{"image":"base","args":["b"]}`
 	const images = `"images":{"base":"base"}`
-	const lacks = "sealab: not_found: apply changed nothing, because the realm lacks what the text needs: realms.r.daemons.d: sealab.task, to replace the daemon\n"
+	const lacks = "sealab: not_found: apply changed nothing, because the realm lacks what the text needs: realms.r.daemons.d: /sys/task, to replace the daemon\n"
 	w.writes()
 	w.wantReplace(t, "a realm that agrees", oneRealm(images, agrees), 0, "")
 	for what, text := range map[string]string{
@@ -425,7 +425,7 @@ func TestReplaceKeepsEachNameOfTheDaemon(t *testing.T) {
 	before := names()
 	between := ""
 	w.before = func(call string) {
-		if strings.HasPrefix(call, "/sealab.task/NewDaemon ") {
+		if strings.HasPrefix(call, "/sys/task/NewDaemon ") {
 			_, _, between = h.in(id, "service", "call", "find/Get", "{}")
 		}
 	}
@@ -454,17 +454,17 @@ func TestReplaceThatEndsNamesTheDaemonsThatAreGone(t *testing.T) {
 	t.Parallel()
 	const two = rDaemon + `,"e":{"image":"base"}`
 	for _, c := range []struct{ name, call, want string }{
-		{"the second Bind", "/sealab.realm/Bind ", "daemon r/d: made\ndaemon r/e: made\n"},
-		{"the NewDaemon", "/sealab.task/NewDaemon ", "daemon r/d: made\ndaemon r/e: made\n"},
+		{"the second Bind", "/sys/realm/Bind ", "daemon r/d: made\ndaemon r/e: made\n"},
+		{"the NewDaemon", "/sys/task/NewDaemon ", "daemon r/d: made\ndaemon r/e: made\n"},
 	} {
 		_, _, w := made(t, oneRealm(rMembers, two))
 		next := oneRealm(rMembers+`,"workdir":"/srv"`, two)
 		binds := 0
 		w.before = func(call string) {
-			if strings.HasPrefix(call, "/sealab.realm/Bind ") {
+			if strings.HasPrefix(call, "/sys/realm/Bind ") {
 				binds++
 			}
-			if strings.HasPrefix(call, c.call) && (c.call != "/sealab.realm/Bind " || binds == 2) {
+			if strings.HasPrefix(call, c.call) && (c.call != "/sys/realm/Bind " || binds == 2) {
 				panic(http.ErrAbortHandler)
 			}
 		}

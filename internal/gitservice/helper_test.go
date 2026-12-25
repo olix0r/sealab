@@ -277,6 +277,44 @@ func fakeHelper(t *testing.T, refs string, fetch []byte) *Helper {
 	return &Helper{Name: "git", Socket: socket, GitDir: filepath.Join(dir, "r.git"), Env: env}
 }
 
+// A remote sealab::git/NAME is the path /git/NAME of the realm, and the line
+// of a path that the realm does not hold gives the bind of that path.
+func TestTheHelperTakesAPathOfTheRealm(t *testing.T) {
+	needGit(t)
+	id := strings.Repeat("a", 40)
+	var seen []string
+	socket := listen(t, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Method+" "+r.URL.Path)
+		switch r.URL.Path {
+		case "/git/sealab/Refs":
+			rw.Write([]byte(`{"head":"refs/heads/a","refs":[{"ref":"refs/heads/a","id":"` + id + `"}]}`))
+		case "/":
+			rw.Write([]byte(`{"services":[]}`))
+		default:
+			service.WriteError(rw, service.Errorf(service.NotFound, "not found"))
+		}
+	}))
+	run := func(name string) (string, error) {
+		var out bytes.Buffer
+		h := &Helper{Name: name, Socket: socket, GitDir: t.TempDir(), Env: gitEnv(t)}
+		err := h.Run(t.Context(), strings.NewReader("list\n"), &out)
+		return out.String(), err
+	}
+	for _, name := range []string{"git/sealab", "/git/sealab"} {
+		if out, err := run(name); err != nil || out != id+" refs/heads/a\n@refs/heads/a HEAD\n\n" {
+			t.Errorf("a list of sealab::%s: %v %q, after %v", name, err, out, seen)
+		}
+	}
+	if _, err := run("git/none"); err == nil || !strings.Contains(err.Error(), "--bind /git/none=SOURCE") {
+		t.Errorf("a list of a path that the realm does not hold: %v", err)
+	}
+	for _, name := range []string{"git//x", "./git", "git/", ""} {
+		if _, err := run(name); err == nil || !strings.Contains(err.Error(), "does not name a service") {
+			t.Errorf("a list of sealab::%s: %v", name, err)
+		}
+	}
+}
+
 func TestTheHelperChecksTheListBeforeItPrintsALine(t *testing.T) {
 	id := strings.Repeat("a", 40)
 	good := `{"ref":"refs/heads/a","id":"` + id + `"}`

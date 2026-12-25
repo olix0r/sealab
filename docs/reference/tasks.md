@@ -9,7 +9,7 @@ A task is a program that runs in a realm, in a container with a read-only root, 
 The root of a task with a device is not read-only (see `docs/reference/realms.md`, "A realm's devices").
 
 ```
-bin/sealab realm new team-work --bind anthropic=main.anthropic --bind sealab.task --memory 4G \
+bin/sealab realm new team-work --bind anthropic=main.anthropic --bind /sys/task --memory 4G \
     --image agent --image base
 bin/sealab task run --realm team-work agent -- claude 'the task'
 bin/sealab task run --detach --realm team-work --label probe base -- \
@@ -29,8 +29,8 @@ A task with `--realm` belongs to that realm, whoever ran it: it holds that realm
 A task cannot narrow its names: a maker that wants a task to hold less makes a realm that holds less.
 Each task has its own socket, its own realm path toward a service, and its own end, and the limits of each realm above bind all of its tasks together, because slices nest.
 A task that is an agent finds `anthropic` in its realm, and the proxy is the same in any realm.
-A task that holds `sealab.task` runs a task of its own, and one that holds `sealab.realm` makes realms below the realm that it is in.
-A task that holds `sealab.task` can read itself by its id with `Show`, and its own `List` omits it.
+A task that holds `/sys/task` runs a task of its own, and one that holds `/sys/realm` makes realms below the realm that it is in.
+A task that holds `/sys/task` can read itself by its id with `Show`, and its own `List` omits it.
 
 `sealab task run` runs a task in one HTTP/2 call, and `sealab task run --detach` starts a task with `Spawn` and returns.
 The command sends its standard input to the task's standard input, and it gives the task's standard output as its own standard output and the task's standard error as its own standard error, as the task writes them.
@@ -44,8 +44,8 @@ A caller whose own call has a limit shorter than the task's time runs the task w
 A realm that a task makes belongs to the realm that the task is in, and not to the task.
 A task in `outer` that runs `sealab realm new nest` makes `outer/nest`: it is below `outer`, it binds only names that `outer` holds, it has no limit of its own unless one is given, and it stays when the task that made it ends.
 It goes when it is removed, or when `outer` is removed.
-The maker of `outer` acts on it as `outer/nest`, and each task of `outer` that holds `sealab.realm` acts on it as `nest`: to those tasks, it is one of the realms that they made, whichever of them made it.
-A task of `outer` that does not hold `sealab.realm` cannot make, see or change it.
+The maker of `outer` acts on it as `outer/nest`, and each task of `outer` that holds `/sys/realm` acts on it as `nest`: to those tasks, it is one of the realms that they made, whichever of them made it.
+A task of `outer` that does not hold `/sys/realm` cannot make, see or change it.
 Two tasks directly in `outer` still see neither each other nor each other's tasks; what they share is the realms below `outer` and the tasks in those.
 A task of `outer` reaches no name that `outer` does not hold, acts neither on `outer` nor on a realm beside it, and learns no id above `outer`.
 
@@ -57,10 +57,10 @@ A realm's name cannot be the id of its parent realm, of a realm below its parent
 A task's label cannot be the id of its parent or of any realm or task below that parent.
 No new id is a name or a label, and a lookup reads a name or a label before an id.
 
-The maker of a realm is the host for a realm that the host made, and each realm below it; inside a realm, it is each task of that realm that holds `sealab.realm`, for every realm below that realm.
+The maker of a realm is the host for a realm that the host made, and each realm below it; inside a realm, it is each task of that realm that holds `/sys/realm`, for every realm below that realm.
 Only the maker binds, removes and runs in a realm, and stops and removes the tasks that were run in it.
 A task that a task ran without `--realm` is stopped and removed by a direct `Stop` and `Remove` only by the task that ran it; the removal of a task above it, or of its realm, clears it too.
-A caller that holds `sealab.task` can read the tasks it ran without `--realm`, the tasks in realms it made, and every task below them.
+A caller that holds `/sys/task` can read the tasks it ran without `--realm`, the tasks in realms it made, and every task below them.
 A calling task can also read itself by id.
 Every other realm and task gets `not_found`, the same answer as for one that does not exist.
 
@@ -75,7 +75,7 @@ Every other realm and task gets `not_found`, the same answer as for one that doe
   `sealab task list --follow` prints that table, then a row for each change, until no task runs.
   When a cell of a row is wider than its column, the watch widens the column, prints the header again at the new widths, and then prints the row.
   What a task does now is the last line of its log: a task gets no second way to speak of itself, and no model writes a summary.
-  The command line reads that line with the call that `task output` makes, so `sealab.task/List` has no member for it, and `--json` prints what the service answers, with no line.
+  The command line reads that line with the call that `task output` makes, so `/sys/task/List` has no member for it, and `--json` prints what the service answers, with no line.
   The watch lists again each 2 seconds, and appends and redraws nothing.
   A row's `TIME` is how long a running task has run, or how long an ended task ran; the Linker keeps the start in the task's record, so the time outlasts the task's unit.
   `LOG` is cut to the width of a terminal, and off a terminal it keeps up to 200 runes.
@@ -83,10 +83,10 @@ Every other realm and task gets `not_found`, the same answer as for one that doe
   A realm stays until its maker removes it, or until the realm that it is below goes.
   `sealab realm remove NAME` stops every task that runs in it and in every realm below it, waits for them, removes the realms with every ended task, and with `--json` gives how many of each.
   When not every stop has landed, it prints `realm NAME removing`: the removal goes on, and the names are free already.
-- **The services that a realm lacks.** Inside a realm, every verb of `task` and of `daemon` needs `sealab.task`, every verb of `volume` needs `sealab.volume`, and `realm new`, `list`, `show NAME`, `bind`, `remove` and `apply` need `sealab.realm`.
-  `realm apply FILE` needs `sealab.task` too to make or replace a daemon, and `sealab.volume` to make a volume.
+- **The services that a realm lacks.** Inside a realm, every verb of `task` and of `daemon` needs `/sys/task`, every verb of `volume` needs `/sys/volume`, and `realm new`, `list`, `show NAME`, `bind`, `remove` and `apply` need `/sys/realm`.
+  `realm apply FILE` needs `/sys/task` too to make or replace a daemon, and `/sys/volume` to make a volume.
   When a command needs a system service that the caller's own realm lacks, the CLI reports the missing service.
-  A task that holds `sealab.realm` adds to its own realm, and takes from it, only an inward name, with `realm bind` and no realm named (see `docs/realm-contract.md`, "A change of a realm").
+  A task that holds `/sys/realm` adds to its own realm, and takes from it, only an inward name, with `realm bind` and no realm named (see `docs/realm-contract.md`, "A change of a realm").
 - **A restart.** A restart of the Linker restores each realm and task from its record.
 - **A reboot.** A realm comes back after a reboot of the host, and no task does: see "A reboot".
 - **The Runner's view.** A realm is a slice with no unit, whose description marks it as a realm with no task; a task is a unit in a slice of its own.
@@ -124,9 +124,9 @@ bin/sealab task remove "$id"
 `task run --detach` prints the new id on standard output, and nothing on standard error.
 `--json` prints the answer of `Spawn` instead, and goes with `--detach` alone.
 `task wait` waits until the task has ended, and without `--output` prints one line on standard output: `task ID STATE, exit N`, or `task ID STATE` for a task with no exit status.
-`task show` calls `sealab.task/Show` and gives the label and the reason for the end.
-`task wait` calls `sealab.task/Wait`, which the Linker holds for at most 60 seconds at a time, and calls again until the end; `--for` bounds the wait: the command asks again only until the time has passed, and takes an end that the last call returns.
-`--json` prints the last answer of `Wait`, the task in the form of `sealab.task/Show` without `args`, `env`, `workdir`, `serve` and `local`.
+`task show` calls `/sys/task/Show` and gives the label and the reason for the end.
+`task wait` calls `/sys/task/Wait`, which the Linker holds for at most 60 seconds at a time, and calls again until the end; `--for` bounds the wait: the command asks again only until the time has passed, and takes an end that the last call returns.
+`--json` prints the last answer of `Wait`, the task in the form of `/sys/task/Show` without `args`, `env`, `workdir`, `serve` and `local`.
 `task output` prints what the task printed, its standard output to standard output exactly as the task printed it, and the end of its standard error to standard error, as lines from the journal.
 For a text result, `x=$(sealab task output TASK 2>/dev/null)` captures the retained standard output with trailing newlines removed.
 The Runner keeps 1 MiB of standard output by default, the first bytes, and gives the last lines of standard error that fit in 1 MiB.
@@ -191,7 +191,7 @@ When its standard output closes, `task run` ends with 141 at its next write, and
 A closed standard output gives 141.
 A task's own status can also be 1, 2, 130 or 141; a script that must tell them apart reads `--json`.
 
-A task inside a realm that holds `sealab.task` runs a task as a tool in the same way, with no `--realm`:
+A task inside a realm that holds `/sys/task` runs a task as a tool in the same way, with no `--realm`:
 
 ```
 bin/sealab task run --realm daftpunk base -- \
@@ -282,7 +282,8 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
 - `--serve NAME` makes the daemon a server, and may be given more than once.
   The daemon's realm binds `/NAME` to `./NAME`, and can lend it to the realms below it.
   Each task of the daemon binds a unix socket at `/run/sealab/serve/NAME.sock`, with mode 0666, for each name.
-  A `NAME` is a service name that does not start with `sealab`, and appears once.
+  A `NAME` is a service name, and appears once.
+  It is none of the five names that are read as a path of the system's, such as `sealab.task` (see `docs/realm-contract.md`, "The system's paths").
   Without `--local`, `daemon new` refuses, with `already_exists`, a name that the maker of the realm bound, a name that a bind of the realm is below, an inward name of the realm that has a target, and a name that another daemon or a task of the realm serves; with `--local`, it refuses only the last of these.
   `--serve` with `--cron` is refused, by the command line and by the Linker.
   Without `--local`, the names count toward the 128 binds of the realm, with the binds that its maker made.
@@ -324,7 +325,7 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   The Enter key, `o`, `t`, `p`, `u` and a double click on the line of a daemon open the view of its live task, or of its task that started last when none is live, also when `top` hides the ended tasks or the line is folded.
   A daemon with no task in the list opens nothing, and the line of status says `this daemon has no task to open`.
 - The caller is the maker of the daemon's realm, as for a task that is run in a named realm.
-  The endpoints are those of `sealab.task`, and no service of its own and no name to bind exist for them.
+  The endpoints are those of `/sys/task`, and no service of its own and no name to bind exist for them.
   Every other caller gets `not_found`.
 - The path of a task that a daemon started has the daemon's id before its own: `/REALM/DAEMON/TASK`.
   The telemetry service keeps and reads a path by its prefix, so a reader in the realm sees the calls of such a task under `DAEMON/TASK`.

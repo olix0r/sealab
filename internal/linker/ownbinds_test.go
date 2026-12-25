@@ -61,7 +61,7 @@ func TestPoint10ABindThatARealmMakesMeetsNoOtherBind(t *testing.T) {
 		refusedTaken(t, root, realmSvc+"/Bind", `{"realm":"d","bind":{"`+left+`":"./bot/inbox"}}`)
 	}
 	reaches(t, task, "/p/q/Call", "d/bot /inbox/Call")
-	want := map[string]bool{"/s": false, "/m/n": false, "/sealab.realm": false, "/p/q": true}
+	want := map[string]bool{"/s": false, "/m/n": false, "/sys/realm": false, "/p/q": true}
 	if got := madeByRealm(t, root, "d"); jsonOf(got) != jsonOf(want) {
 		t.Errorf("Show of d gives own %v, want %v", got, want)
 	}
@@ -124,7 +124,7 @@ func TestPoint10aALocalDaemonHasNoBind(t *testing.T) {
 	// choice.
 	bindTaken(t, task, `{"bind":{"/mine":"./inbox"}}`)
 	reaches(t, task, "/mine/Call", "r /inbox/Call")
-	if got, want := madeByRealm(t, root, "r"), map[string]bool{"/inbox": false, "/mine": true, "/sealab.realm": false}; jsonOf(got) != jsonOf(want) {
+	if got, want := madeByRealm(t, root, "r"), map[string]bool{"/inbox": false, "/mine": true, "/sys/realm": false}; jsonOf(got) != jsonOf(want) {
 		t.Errorf("Show of r gives own %v, want %v", got, want)
 	}
 }
@@ -374,6 +374,6 @@ func TestPoint12ExplainReadsTheServicesOfTheHost(t *testing.T) {
 	f.restart(t, map[string]map[string]any{d: {"services": map[string]string{"/g": "/team.gone", "/sealab.realm": "/sealab.realm"}}})
 	root = rootCaller(f.l)
 	wantExplained(t, root, `{"realm":"d","path":"/g"}`, `{"steps":[{"realm":"d","from":"/g","to":"/team.gone","path":"/team.gone"}],"end":"unavailable"}`, "leads to nothing")
-	wantExplained(t, root, `{"realm":"d","path":"/sealab.realm/Show"}`, `{"steps":[{"realm":"d","from":"/sealab.realm","to":"/sealab.realm","path":"/sealab.realm/Show"}],"end":"server","name":"sealab.realm","rest":"Show"}`, "")
+	wantExplained(t, root, `{"realm":"d","path":"/sealab.realm/Show"}`, `{"steps":[{"realm":"d","from":"/sys/realm","to":"/sys/realm","path":"/sys/realm/Show"}],"end":"server","name":"sys/realm","rest":"Show"}`, "")
 	wantExplained(t, root, `{"path":"/team.gone"}`, `{"steps":[],"end":"not_found"}`, "no bind")
 }

@@ -146,7 +146,7 @@ func TestTheGuideSaysWhatTheErrorsLeaveOut(t *testing.T) {
 	for _, s := range []string{
 		"An error with the code unavailable can pass: call again.",
 		"An interrupt ends `sealab task wait` and `sealab task output --follow`, and not the task; it ends `sealab task run` without `--detach`, and its task.",
-		"Call `sealab.realm`, `sealab.task` and `sealab.volume` without `--realm`, as in `sealab service call sealab.task/List realm=helper`.",
+		"Call `/sys/realm`, `/sys/task` and `/sys/volume` without `--realm`, as in `sealab service call /sys/task/List realm=helper`.",
 	} {
 		if !strings.Contains(guide, s+"\n") {
 			t.Errorf("the guide lacks the line %q", s)
@@ -364,7 +364,7 @@ func TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers(t *testing.T) {
 		"| send text to an agent that runs | `sealab skill agent` |",
 		"| read the result alone | `sealab task output helper 2>/dev/null` |",
 		"| stop | `sealab task stop helper` |",
-		"| make a realm below with your `src` volume | `sealab realm new helper --bind sealab.task --volume src:src --workdir /vol/src --image base` |",
+		"| make a realm below with your `src` volume | `sealab realm new helper --bind /sys/task --volume src:src --workdir /vol/src --image base` |",
 		"| make a volume to lend below | `sealab volume new data` |",
 		"| call an endpoint with an input schema | `sealab service describe SERVICE`, then `sealab service describe SERVICE/ENDPOINT`, then `sealab service call SERVICE/ENDPOINT KEY=VALUE` |",
 		"A task has no network unless it names one, and its root is read-only unless it names a device.",
@@ -490,7 +490,7 @@ func TestTheGuideKeepsItsSizes(t *testing.T) {
 // rows: an agent that reads the rows alone believes that it can do them all.
 func TestTheCoreSaysWhichServiceEachKindOfRowNeeds(t *testing.T) {
 	_, core, _ := run("skill")
-	line := "This table needs services that your realm may not hold: `sealab.task` for tasks, `sealab.realm` for realms, `sealab.volume` for volumes."
+	line := "This table needs services that your realm may not hold: `/sys/task` for tasks, `/sys/realm` for realms, `/sys/volume` for volumes."
 	at, rows := strings.Index(core, line), strings.Index(core, "| To | Run |")
 	if at < 0 || rows < 0 || at > rows {
 		t.Errorf("the core does not say before its rows: %q", line)
@@ -658,7 +658,7 @@ func TestTheGuideNamesTheVariablesThatKeepAnAgentsRecordInAVolume(t *testing.T) 
 	for _, want := range []string{
 		"An agent's record of its session stays in a volume when its realm or its task sets CLAUDE_CONFIG_DIR (Claude Code), CODEX_HOME (Codex) or AGY_HOME (agy) to a directory the agent can write there.",
 		"Make the directory: `mkdir /vol/traces/helper`",
-		"`sealab realm new helper --bind sealab.task --volume traces/helper:traces --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env CODEX_HOME=/vol/traces/codex --image agent`",
+		"`sealab realm new helper --bind /sys/task --volume traces/helper:traces --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env CODEX_HOME=/vol/traces/codex --image agent`",
 		"Claude Code writes each session record below `projects` in its config directory.",
 		"Codex writes each session record at `sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl` below its home.",
 		"The realm helper reaches that directory alone, and you have its records at `/vol/traces/helper`.",
@@ -1246,8 +1246,8 @@ func TestTheRealmTopicSaysWhereAServiceNameComesFromAndWhenItChanges(t *testing.
 	}
 	for _, s := range []string{
 		"A realm holds service names that its maker bound, that its daemons and tasks serve, and that were bound inward from below.",
-		"With `sealab.realm`, a task adds the last kind with `sealab realm bind --bind SERVICE=REALM/.../SERVED`, each REALM directly below the one before.",
-		"`sealab.task`, `sealab.realm`, `sealab.volume`, `sealab.telemetry.write` and `sealab.telemetry.read` bind only under their own names, `sealab.volume` only with `sealab.realm`, and no other name that starts with `sealab` binds.",
+		"With `/sys/realm`, a task adds the last kind with `sealab realm bind --bind SERVICE=REALM/.../SERVED`, each REALM directly below the one before.",
+		"`/sys/task`, `/sys/realm`, `/sys/volume`, `/telemetry/write` and `/telemetry/read` bind under any path, `/sys/volume` only in a realm that holds the realm service too.",
 		"A server's facts need `--attr sealab.telemetry/facts=enabled` on its realm.",
 		"`sealab realm show` prints `-` for no protocol and `does not answer` for a failed description; `realm show REALM` prints `-` for a server that has not answered.",
 		"`sealab realm bind REALM` adds service names, attributes and words, or keeps a word's source, at any time; nested binds and other changes need no running or starting task and no unstopped daemon in REALM or below; `--exact` replaces; without REALM, on the host too: `--bind SERVICE=REALM/.../SERVED`, which adds, or `--exact`.",

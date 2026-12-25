@@ -49,6 +49,9 @@ type Stand struct {
 	// Answers are the answers of POST by their path. A path with none answers
 	// an empty object.
 	Answers map[string]string
+	// Described holds the protocol of a server at each path that a test adds.
+	// GET of the path gives its description, and no listing holds it.
+	Described map[string]string
 
 	mu  sync.Mutex
 	log []string
@@ -132,6 +135,10 @@ func (s *Stand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			protocol = "example.com/other/v1"
 		}
 		json.NewEncoder(w).Encode(map[string]any{"entries": []any{description("/model/anthropic", protocol)}})
+		return
+	}
+	if protocol, ok := s.Described[r.URL.Path]; ok {
+		json.NewEncoder(w).Encode(description(r.URL.Path, protocol))
 		return
 	}
 	for _, v := range system {

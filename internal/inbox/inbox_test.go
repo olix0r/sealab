@@ -183,7 +183,13 @@ func TestTheVariableNamesTheInbox(t *testing.T) {
 			}
 		})
 	}
-	for _, value := range []string{"no name", "a/b", "a\nb", "sealab", "SeaLab.inbox", strings.Repeat("a", 85)} {
+	// A name that starts with sealab is a name like any other.
+	for _, value := range []string{"sealab", "SeaLab.inbox"} {
+		if got, err := inbox.Name(value); err != nil || got != value {
+			t.Errorf("%q: %q, %v", value, got, err)
+		}
+	}
+	for _, value := range []string{"no name", "a/b", "a\nb", strings.Repeat("a", 85)} {
 		if _, err := inbox.Name(value); err == nil || !strings.Contains(err.Error(), "SEALAB_INBOX") || strings.Contains(err.Error(), "\n") {
 			t.Errorf("%q: %v", value, err)
 		}

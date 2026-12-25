@@ -2,6 +2,7 @@ package linker
 
 import (
 	"fmt"
+	"iter"
 	"slices"
 	"strings"
 )
@@ -724,7 +725,7 @@ func (m *model) entry(c *mTask, r *mRealm) lentry {
 	e := lentry{ID: r.handle, Name: rel(c, r)}
 	to := map[string]string{}
 	for n := range r.names {
-		to[n] = r.lead(n, realmOf(c))
+		to[keyShown(n)] = keyShown(r.lead(n, realmOf(c)))
 	}
 	e.Names = sortedPairs(to)
 	for _, t := range m.tasks {
@@ -788,7 +789,7 @@ func (m *model) showSelf(c *mTask) (rview, string) {
 	}
 	v := rview{Name: c.realm.key, Task: c.handle, Images: sortedPairs(c.realm.images)}
 	for n := range c.realm.names {
-		v.Names = append(v.Names, n+">")
+		v.Names = append(v.Names, keyShown(n)+">")
 	}
 	slices.Sort(v.Names)
 	for _, n := range slices.Sorted(mapsKeys(c.realm.volumes)) {
@@ -800,16 +801,26 @@ func (m *model) showSelf(c *mTask) (rview, string) {
 // root is GET /.
 func (m *model) root(c *mTask) rootview {
 	if c == nil {
-		v := rootview{Services: slices.Sorted(slices.Values(rootHolds)), Images: sortedPairs(modelRoot)}
+		v := rootview{Services: shownSorted(slices.Values(rootHolds)), Images: sortedPairs(modelRoot)}
 		for _, s := range m.volumes {
 			v.Volumes = append(v.Volumes, "source "+s)
 		}
 		slices.Sort(v.Volumes)
 		return v
 	}
-	v := rootview{Name: c.realm.key, Task: c.handle, Services: slices.Sorted(mapsKeys(c.realm.names)), Images: sortedPairs(c.realm.images)}
+	v := rootview{Name: c.realm.key, Task: c.handle, Services: shownSorted(mapsKeys(c.realm.names)), Images: sortedPairs(c.realm.images)}
 	for _, n := range slices.Sorted(mapsKeys(c.realm.volumes)) {
 		v.Volumes = append(v.Volumes, n+" /vol/"+n+" rw")
 	}
 	return v
+}
+
+// shownSorted gives each name as an answer shows it, in order.
+func shownSorted(names iter.Seq[string]) []string {
+	var out []string
+	for n := range names {
+		out = append(out, keyShown(n))
+	}
+	slices.Sort(out)
+	return out
 }

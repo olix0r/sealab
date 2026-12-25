@@ -139,14 +139,14 @@ func TestANameOnTheRightThatTheSourceDoesNotHoldIsRefusedAsOneThatDoesNotExist(t
 	wantIdentical(t, mustCall(t, c, "POST", realmSvc+"/New", `{"name":"x","bind":["`+serviceA+`"]}`), missing)
 }
 
-// sealab.realm and sealab.task bind only under their own names, and no other
-// name below sealab binds at all.
-func TestTheSystemsNamesBindOnlyUnderTheirOwnNames(t *testing.T) {
+// A service of the system binds under any path, and a path that reads as the
+// system's binds to any service: no right comes from the spelling of a path.
+func TestTheSystemsNamesBindUnderAnyName(t *testing.T) {
 	fr := newFakeRunner()
-	l, _ := newTestLinker(t, fr, func(c *Config) { c.Services = namesTable() })
+	l, dir := newTestLinker(t, fr, func(c *Config) { c.Services = namesTable() })
 	root := rootCaller(l)
 	newNamed(t, root, `{"name":"grow"}`)
-	for _, bind := range []string{
+	for i, bind := range []string{
 		`{"realm":"` + RealmService + `"}`,
 		`{"tasks":"` + TaskService + `"}`,
 		`{"` + TaskService + `":"` + RealmService + `"}`,
@@ -158,17 +158,21 @@ func TestTheSystemsNamesBindOnlyUnderTheirOwnNames(t *testing.T) {
 		`{"sealab.other":"` + serviceA + `"}`,
 		`{"sealab":"` + serviceA + `"}`,
 	} {
-		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","bind":`+bind+`}`), http.StatusBadRequest, service.InvalidArgument)
-		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"grow","bind":`+bind+`}`), http.StatusBadRequest, service.InvalidArgument)
+		newNamed(t, root, fmt.Sprintf(`{"name":"x%d","bind":%s}`, i, bind))
+		callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","bind":`+bind+`}`)
 	}
-	if n := len(fr.made()); n != 1 {
-		t.Fatalf("the Runner got %d Makes", n)
+	// The path says nothing of the service: /tasks is the task service, and
+	// the path of the realm service is the host's test.A.
+	in := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"grow","image":"img"}`)))
+	callOK(t, in, "/tasks/List", `{}`)
+	if a := mustCall(t, in, "POST", realmSvc+"/List", `{}`); !strings.Contains(string(a.body), `"service":"`+serviceA+`"`) {
+		t.Errorf("the path of the realm service, bound to %s, answers %d %s", serviceA, a.status, a.body)
 	}
-	newNamed(t, root, `{"name":"x","bind":{"`+RealmService+`":"`+RealmService+`","`+TaskService+`":"`+TaskService+`"}}`)
 }
 
-// No service of the Runner resolves for a realm: no New or Bind binds one, on
-// either side, and no record that names one restores.
+// No service of the Runner resolves for a realm: no New or Bind binds one on
+// the right, and a record that names one restores with a name that leads to
+// nothing.
 func TestNoNameOfARealmReachesTheRunner(t *testing.T) {
 	read, seen := runnerLike()
 	fr := newFakeRunner()
@@ -204,8 +208,10 @@ func TestNoNameOfARealmReachesTheRunner(t *testing.T) {
 	l2 := relink(t, fr, l1, func(c *Config) { c.Read = read })
 	l2.cascade.Wait()
 	for id, bind := range ids {
-		if _, err := os.Stat(socketOf(dir, id)); err == nil {
-			t.Errorf("a task in a realm whose record binds %s restored", bind)
+		var names map[string]string
+		json.Unmarshal([]byte(bind), &names)
+		for name := range names {
+			wantCodeOf(t, mustCall(t, socketCaller(socketOf(dir, id)), "POST", "/"+name+"/Stop", `{"id":"abcdefgh"}`), http.StatusServiceUnavailable, service.Unavailable)
 		}
 	}
 	if len(*seen) != 0 {
@@ -328,7 +334,7 @@ func TestShowSaysWhatARealmHoldsAndWhereEachNameLeads(t *testing.T) {
 	// The task about itself: names and protocols, as GET / gives them,
 	// the name of its realm and its id.
 	self := callOK(t, ca, realmSvc+"/Show", `{}`)
-	want := []any{obj("name", "anthropic.cheap", "protocol", proto), obj("name", RealmService, "protocol", RealmProtocol), obj("name", TaskService, "protocol", TaskProtocol)}
+	want := []any{obj("name", "anthropic.cheap", "protocol", proto), obj("name", sysRealm, "protocol", RealmProtocol), obj("name", sysTask, "protocol", TaskProtocol)}
 	if !reflect.DeepEqual(names(self), want) || self["name"] != "a" || self["task"] != a {
 		t.Fatalf("A about itself: %v, want the names %v", self, want)
 	}
@@ -345,12 +351,12 @@ func TestShowSaysWhatARealmHoldsAndWhereEachNameLeads(t *testing.T) {
 	}
 	// The host holds the host's names under their own.
 	if got, want := names(callOK(t, root, realmSvc+"/Show", `{"realm":"a"}`)), []any{
-		obj("name", "anthropic.cheap", "protocol", proto, "to", serviceA, "given", serviceA), obj("name", RealmService, "protocol", RealmProtocol, "to", RealmService, "given", RealmService), obj("name", TaskService, "protocol", TaskProtocol, "to", TaskService, "given", TaskService),
+		obj("name", "anthropic.cheap", "protocol", proto, "to", serviceA, "given", serviceA), obj("name", sysRealm, "protocol", RealmProtocol, "to", sysRealm, "given", sysRealm), obj("name", sysTask, "protocol", TaskProtocol, "to", sysTask, "given", sysTask),
 	}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the host about a: %v, want %v", got, want)
 	}
 	if got, want := names(callOK(t, root, realmSvc+"/Show", `{}`)), []any{
-		obj("name", RealmService, "protocol", RealmProtocol), obj("name", TaskService, "protocol", TaskProtocol), obj("name", VolumeService, "protocol", VolumeProtocol), obj("name", serviceA, "protocol", proto), obj("name", "test.B"),
+		obj("name", sysRealm, "protocol", RealmProtocol), obj("name", sysTask, "protocol", TaskProtocol), obj("name", sysVolume, "protocol", VolumeProtocol), obj("name", serviceA, "protocol", proto), obj("name", "test.B"),
 	}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("the host about itself: %v, want %v", got, want)
 	}
@@ -471,20 +477,20 @@ func TestARestoreHoldsARealmWithMoreNamesThanTheBound(t *testing.T) {
 	wantKept(t, fr, l2, ra, a)
 }
 
-// A name on the left that starts with sealab in any case, other than the
-// system's two names under themselves, is refused: in a listing it would read
-// as the system's.
-func TestANameOnTheLeftThatReadsAsTheSystemsIsRefused(t *testing.T) {
+// A name on the left that starts with sealab in any case is a name like any
+// other: it binds, and a call of it reaches what it is bound to.
+func TestANameOnTheLeftThatStartsWithSealabBinds(t *testing.T) {
 	fr := newFakeRunner()
-	l, _ := newTestLinker(t, fr, nil)
+	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
 	newNamed(t, root, `{"name":"grow"}`)
-	for _, left := range []string{"Sealab.task", "SEALAB.realm", "Sealab", "sealabx", "SealabX.y", "sEaLaB.other"} {
-		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","bind":{"`+left+`":"`+serviceA+`"}}`), http.StatusBadRequest, service.InvalidArgument)
-		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"grow","bind":{"`+left+`":"`+serviceA+`"}}`), http.StatusBadRequest, service.InvalidArgument)
-	}
-	if m := len(fr.made()); m != 1 {
-		t.Fatalf("the Runner got %d Makes", m)
+	for i, left := range []string{"Sealab.task", "SEALAB.realm", "Sealab", "sealabx", "SealabX.y", "sEaLaB.other"} {
+		newNamed(t, root, fmt.Sprintf(`{"name":"y%d","bind":{"%s":"%s"}}`, i, left, serviceA))
+		callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","bind":{"`+left+`":"`+serviceA+`"}}`)
+		in := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"grow","image":"img"}`)))
+		if a := mustCall(t, in, "POST", "/"+left+"/Call", `{}`); !strings.Contains(string(a.body), `"service":"`+serviceA+`"`) {
+			t.Errorf("a call of %s answers %d %s", left, a.status, a.body)
+		}
 	}
 	newNamed(t, root, `{"name":"x","bind":{"seal":"`+serviceA+`","notsealab":"`+serviceA+`"}}`)
 }

@@ -295,7 +295,7 @@ func (s *Service) Services() []service.Service {
 		Name:     s.c.Name,
 		Protocol: Protocol,
 		Description: "A git repository, the remote that this service is bound to, of the protocol " + Protocol + ". " +
-			"A client uses it through git: git clone sealab::NAME DIR, where NAME is the name that this realm holds the service under, and then git fetch, git push, jj git fetch and jj git push. " +
+			"A client uses it through git: git clone sealab::NAME DIR, where NAME is the path that this realm holds the service under, such as git or git/sealab, and then git fetch, git push, jj git fetch and jj git push. " +
 			"The program git-remote-sealab, beside sealab, is git's helper for that URL, and makes the three calls. " +
 			"The service fetches from the remote at each Refs, gives the commits that a caller lacks as a git bundle, and pushes a ref to the remote only when its configuration allows the ref. It deletes no ref. " +
 			"An object id is of SHA-1, 40 hexadecimal digits in lower case, the hash of the service's copy and of its bundles; the service refuses a longer id. " +

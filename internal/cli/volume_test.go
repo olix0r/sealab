@@ -109,7 +109,7 @@ func TestVolumeVerbsInATaskSayThatTheRealmLacksTheService(t *testing.T) {
 	id := h.task(t, "dev")
 	for _, args := range [][]string{{"volume", "list"}, {"volume", "new", "x"}, {"volume", "show", "x"}, {"volume", "remove", "x"}} {
 		code, out, errb := h.in(id, args...)
-		wantRefusal(t, strings.Join(args, " ")+" in a task", code, out, errb, 1, "not_found: realm dev does not hold sealab.volume", "")
+		wantRefusal(t, strings.Join(args, " ")+" in a task", code, out, errb, 1, "not_found: realm dev does not hold /sys/volume", "")
 	}
 }
 

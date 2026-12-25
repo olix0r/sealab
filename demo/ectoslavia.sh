@@ -161,7 +161,7 @@ x "podman run --rm --network=none --pull=never --entrypoint= --user 1000:1000 \\
 head_ "3. A realm with three volumes and a variable."
 note "The host makes the volume ecto.memory with sealab volume new. ecto gets it and the operator's two volumes, and GOCACHE. Each of its tasks has each volume at /vol/NAME."
 x "sealab volume new ecto.memory" || halt "sealab volume new ecto.memory failed"
-x "sealab realm new ecto --bind sealab.realm --bind sealab.task \\
+x "sealab realm new ecto --bind /sys/realm --bind /sys/task \\
     --volume ecto.src:src --volume ecto.gocache:gocache --volume ecto.memory:memory \\
     --env GOCACHE=/vol/gocache --memory 6G --processes 600 \\
     --image base --image work" || halt "sealab realm new ecto failed"
@@ -177,7 +177,7 @@ x "sealab task run --realm ecto base -- sealab realm show"
 x "sealab task run --realm ecto base -- curl -s --unix-socket /run/sealab/sealab.sock http://sealab/ |
     jq -c '[[.services[].service], [.volumes[] | [.name, .path, .mode]]]'"
 eq "GET / of a task gives its realm's volumes apart from its services, each with where it is" "$OUT" \
-  '[["/sealab.realm","/sealab.task"],[["gocache","/vol/gocache","rw"],["memory","/vol/memory","rw"],["src","/vol/src","rw"]]]'
+  '[["/sys/realm","/sys/task"],[["gocache","/vol/gocache","rw"],["memory","/vol/memory","rw"],["src","/vol/src","rw"]]]'
 
 head_ "4. Source: one task commits, and the next task sees the commit."
 note "Each task is a new container. What one leaves in a volume, the next finds."
@@ -207,7 +207,7 @@ check "the second build is faster than the first" test "${OUT% ms}" -lt "${FIRST
 
 head_ "6. A task makes a realm below, which has the volumes read-only."
 note "A maker gives a volume that its realm holds, by the name that it has there, and never more than it has. The realm below gets none of the environment."
-x "sealab task run --realm ecto base -- sealab realm new low --bind sealab.task \\
+x "sealab task run --realm ecto base -- sealab realm new low --bind /sys/task \\
     --volume src:src:ro --volume gocache:gocache:ro --volume memory:memory:ro --memory 4G \\
     --image base --image work" || halt "the task made no realm below"
 note "A task there names the cache itself, and builds from what ecto filled."

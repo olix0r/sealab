@@ -42,7 +42,7 @@ The program after `--`, here `claude`, chooses the harness.
 
 ## Realms inside realms
 
-An agent whose realm holds the services `sealab.realm` and `sealab.task` can make realms of its own, and run tasks in them.
+An agent whose realm holds the services `/sys/realm` and `/sys/task` can make realms of its own, and run tasks in them.
 It can lend only what it has: a realm below holds the same services, images, networks, devices, volumes and attributes, or fewer.
 Limits are shared: the limit of a realm binds everything in it and below it together.
 

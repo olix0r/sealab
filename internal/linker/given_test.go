@@ -79,7 +79,7 @@ func TestShowGivesWhatTheMakerGaveAndNewTakesItAgain(t *testing.T) {
 	callOK(t, root, realmSvc+"/Bind", `{"networks":{"inet":"pasta"},"devices":{"gpu":"nvidia.com/gpu=0"}}`)
 	newNamed(t, root, `{"name":"p","bind":{"team":"`+serviceA+`","sealab.realm":"sealab.realm","sealab.task":"sealab.task"},"images":{"base":"img"},"networks":{"net":"inet"},"devices":{"card":"gpu"},"volumes":["host.src:src:ro","host.data/sub:part"]}`)
 	want := givenBody{
-		Bind:     map[string]string{"team": serviceA, "sealab.realm": "sealab.realm", "sealab.task": "sealab.task"},
+		Bind:     map[string]string{"team": serviceA, sysRealm: sysRealm, sysTask: sysTask},
 		Images:   map[string]string{"base": "img"},
 		Networks: map[string]string{"net": "inet"},
 		Devices:  map[string]string{"card": "gpu"},

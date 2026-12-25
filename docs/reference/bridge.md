@@ -127,7 +127,7 @@ A call of a path below the name works, and `GET` of `/peers/apple/cider` on the 
 
 On the host that lends, the holder of the key of `us` calls each path that the realm `us` holds, as often as that realm's limits allow.
 The bridge checks no path: the realm is the wall.
-So give that realm only what the other host may use, and never `sealab.realm` or `sealab.task` unless those are the lending.
+So give that realm only what the other host may use, and never `/sys/realm` or `/sys/task` unless those are the lending.
 A path that the realm does not hold answers `not_found`.
 
 On the host that borrows, the holder of the key of `apple` answers each call of `/peers/apple`, with any answer.

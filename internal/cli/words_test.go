@@ -9,7 +9,7 @@ import (
 func TestTheGuideAndTheHelpsStateTheLimits(t *testing.T) {
 	_, team, _ := run("skill", "team")
 	for _, c := range []struct{ name, text, want string }{
-		{"skill team", team, "is a server, whose realm holds SERVED: letters, digits, `_` and dots, with no `sealab` first."},
+		{"skill team", team, "is a server, whose realm holds SERVED: letters, digits, `_` and dots. - A server calls"},
 		{"skill team", team, "`--bind` in `realm new` and `realm bind REALM` then lends SERVICE below."},
 		{"realm show", realmShowHelp, "a path that starts at the root, or in a task at the task's own realm, and"},
 		{"--json", commonOptions[0].text, "each verb of view takes it with --open or alone, but view output and top with --open only;"},

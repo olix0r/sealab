@@ -10,9 +10,10 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// The read half of the telemetry service has a name of the system's too. A
-// realm binds it as it binds the intake: under its own name alone.
-func TestARealmBindsTheReadServiceUnderItsOwnNameAlone(t *testing.T) {
+// The read half of the telemetry service has a name of today too. A realm
+// binds it as it binds the intake, and as it binds any name: under its own
+// name, under another, and beside another name that starts with sealab.
+func TestARealmBindsTheReadServiceAsAnyName(t *testing.T) {
 	const read = host.TelemetryReadName
 	for name, c := range map[string]struct {
 		bound boundNames
@@ -20,11 +21,11 @@ func TestARealmBindsTheReadServiceUnderItsOwnNameAlone(t *testing.T) {
 	}{
 		"its own name":         {boundNames{read: read}, ""},
 		"both names":           {boundNames{read: read, host.TelemetryWriteName: host.TelemetryWriteName}, ""},
-		"another name for it":  {boundNames{"telemetry_read": read}, refusal("telemetry_read", read)},
-		"its name for another": {boundNames{read: serviceA}, refusal(read, serviceA)},
-		"a name below it":      {boundNames{read + ".x": read + ".x"}, refusal(read+".x", read+".x")},
-		"its name in capitals": {boundNames{"sealab.telemetry.Read": "sealab.telemetry.Read"}, refusal("sealab.telemetry.Read", "sealab.telemetry.Read")},
-		"a name beside it":     {boundNames{"sealab.telemetry.send": "sealab.telemetry.send"}, refusal("sealab.telemetry.send", "sealab.telemetry.send")},
+		"another name for it":  {boundNames{"telemetry_read": read}, ""},
+		"its name for another": {boundNames{read: serviceA}, ""},
+		"a name below it":      {boundNames{read + ".x": read + ".x"}, ""},
+		"its name in capitals": {boundNames{"sealab.telemetry.Read": "sealab.telemetry.Read"}, ""},
+		"a name beside it":     {boundNames{"sealab.telemetry.send": "sealab.telemetry.send"}, ""},
 	} {
 		err := c.bound.check()
 		switch {
@@ -33,14 +34,7 @@ func TestARealmBindsTheReadServiceUnderItsOwnNameAlone(t *testing.T) {
 		case c.want != "" && (err == nil || err.Error() != c.want):
 			t.Errorf("%s: the check of a bind gives %v, want %s", name, err, c.want)
 		}
-		if err := checkSystemNames("dev", c.bound); (err == nil) != (c.want == "") {
-			t.Errorf("%s: the check of a realm's names gives %v", name, err)
-		}
 	}
-}
-
-func refusal(name, to string) string {
-	return "invalid_argument: bind gives " + name + "=" + to + "; among names starting with sealab in any case, bind only sealab.realm, sealab.task, sealab.volume, sealab.telemetry.write, sealab.telemetry.read and sealab.telemetry.facts, each under its own name"
 }
 
 // A record of a realm that binds the read service restores, and the task

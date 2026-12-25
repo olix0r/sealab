@@ -18,9 +18,9 @@ import (
 	"tangled.org/olix0r.net/sealab/internal/linker"
 )
 
-// The verbs of realm call sealab.realm: New, List, Show, Bind and Remove.
+// The verbs of realm call /sys/realm: New, List, Show, Bind and Remove.
 // apply makes several calls, and writes with New, Bind, NewDaemon and
-// sealab.volume/New alone, and with --replace with RemoveDaemon too: see
+// /sys/volume/New alone, and with --replace with RemoveDaemon too: see
 // realm_apply.go.
 
 func realmVerbs() []*verb {
@@ -857,7 +857,7 @@ func (c *client) showRealm(name string) ([]byte, func(io.Writer) error, error) {
 
 // showOwn shows the realm that the caller is in, from GET /, which needs
 // neither of the system's services. With --json it prints the object of
-// sealab.realm/Show with no realm, and the command adds `server`, true, to the
+// /sys/realm/Show with no realm, and the command adds `server`, true, to the
 // entry of each name that a task serves; Show does not give it. On the host it
 // shows the root, as Show gives it: GET / does not say what a name of the root
 // leads to.

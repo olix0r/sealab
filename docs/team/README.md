@@ -26,7 +26,7 @@ A line "Its start is BRANCH." makes the worker repair the work of that branch.
 
 A driver runs in a realm that holds:
 
-- the services `git`, `anthropic`, `sealab.realm` and `sealab.task`;
+- the services `git`, `anthropic`, `/sys/realm` and `/sys/task`;
 - the images `agent`, `work` and `base`, where `agent` leads to `localhost/sealab-work-agent:dev`, the agent image on the base for the work, with jj, git and Go (`docs/reference/install.md`, "The images");
 - the volumes `src`, for the repository, the workspaces and the Go cache, and `trace`, which is the realm's own directory of the records, and the variable `GOCACHE=/vol/src/gocache`;
 - the volume `gomod`, read-only, which holds the Go modules that the operator filled, and the four variables that lead `go` to it (`docs/reference/agents.md`, "Go modules for a realm").
@@ -41,7 +41,7 @@ From the host, below the realm `sealab`, with a volume that the realm `sealab` o
 
     sealab volume new --realm sealab src.TRACK
     sealab task run --realm sealab base -- mkdir -p /vol/trace/TRACK
-    sealab realm new sealab/TRACK --bind git --bind anthropic --bind sealab.realm --bind sealab.task \
+    sealab realm new sealab/TRACK --bind git --bind anthropic --bind /sys/realm --bind /sys/task \
       --image agent --image work --image base \
       --volume src.TRACK:src --volume trace/TRACK:trace --volume gomod:gomod:ro --env GOCACHE=/vol/src/gocache \
       --env GOPROXY=file:///vol/gomod --env GOSUMDB=sum.golang.org --env GOMODCACHE=/tmp/gomod --env GOPATH=/tmp/go \
@@ -55,7 +55,7 @@ A realm without the volume and the four variables builds from the image's own mo
 An agent in a realm that holds those services, images and volumes makes the driver's realm below itself, and lends its own volumes, with a directory of its records that it makes first:
 
     mkdir -p /vol/trace/track
-    sealab realm new track --bind git --bind anthropic --bind sealab.realm --bind sealab.task \
+    sealab realm new track --bind git --bind anthropic --bind /sys/realm --bind /sys/task \
       --image agent --image work --image base \
       --volume src:src --volume trace/track:trace --volume gomod:gomod:ro --env GOCACHE=/vol/src/gocache \
       --env GOPROXY=file:///vol/gomod --env GOSUMDB=sum.golang.org --env GOMODCACHE=/tmp/gomod --env GOPATH=/tmp/go \

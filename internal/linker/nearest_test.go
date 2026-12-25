@@ -180,7 +180,7 @@ func TestATaskRunInANamedRealmBelongsToThatRealm(t *testing.T) {
 	if rec := readRecordMap(t, l, x); rec["parent"] != nest {
 		t.Fatalf("the record of the task is %v: its parent is nest", rec)
 	}
-	if got := heldNames(t, socketCaller(socketOf(dir, x))); !slices.Equal(got, []string{"anthropic", TaskService}) {
+	if got := heldNames(t, socketCaller(socketOf(dir, x))); !slices.Equal(got, []string{"anthropic", sysTask}) {
 		t.Fatalf("the task in nest holds %v", got)
 	}
 
@@ -243,7 +243,7 @@ func TestATaskRunWithNoRealmIsBelowItsRunnerAndEndsWithIt(t *testing.T) {
 	if rec := readRecordMap(t, l, y); rec["parent"] != ids[0] {
 		t.Fatalf("the record of the task is %v: its parent is the task that ran it", rec)
 	}
-	if got := heldNames(t, socketCaller(socketOf(dir, y))); !slices.Equal(got, []string{"anthropic", RealmService, TaskService}) {
+	if got := heldNames(t, socketCaller(socketOf(dir, y))); !slices.Equal(got, []string{"anthropic", sysRealm, sysTask}) {
 		t.Fatalf("the task holds %v", got)
 	}
 	endTaskNow(t, l, fr, ids[0])
@@ -360,7 +360,7 @@ func TestTheRuleOnDepthReadsTheRealmThatATaskIsIn(t *testing.T) {
 	if d := childOf(l, deep).path.Depth(); d != runner.MaxDepth-1 {
 		t.Fatalf("the realm is at depth %d", d)
 	}
-	if got := heldNames(t, socketCaller(socketOf(dir, spawnIn(t, at15, `{"realm":"deep","image":"img"}`)))); !slices.Equal(got, []string{TaskService}) {
+	if got := heldNames(t, socketCaller(socketOf(dir, spawnIn(t, at15, `{"realm":"deep","image":"img"}`)))); !slices.Equal(got, []string{sysTask}) {
 		t.Fatalf("a task at the greatest depth holds %v", got)
 	}
 
@@ -375,7 +375,7 @@ func TestTheRuleOnDepthReadsTheRealmThatATaskIsIn(t *testing.T) {
 	if d := childOf(l, low).path.Depth(); d != 2 {
 		t.Fatalf("the realm is at depth %d, want 2", d)
 	}
-	if got := heldNames(t, socketCaller(socketOf(dir, spawnIn(t, c, `{"realm":"low","image":"img"}`)))); !slices.Equal(got, []string{RealmService, TaskService}) {
+	if got := heldNames(t, socketCaller(socketOf(dir, spawnIn(t, c, `{"realm":"low","image":"img"}`)))); !slices.Equal(got, []string{sysRealm, sysTask}) {
 		t.Fatalf("a task in low holds %v", got)
 	}
 	// Its task with no realm is at the greatest depth, and that task runs

@@ -24,7 +24,7 @@ This note holds the points of the design that are not settled, each as a questio
   Nobody tried such a server on a host, or Rex's fall to the focused pane.
 - **A table for a pipe.** `sealab top` prints nothing without a terminal.
   Does a script need a table of the tree as an option?
-- **A realm that holds `sealab.task` and no `sealab.realm`.** Each read of `sealab top` fails there, and the tree is empty.
+- **A realm that holds `/sys/task` and no `/sys/realm`.** Each read of `sealab top` fails there, and the tree is empty.
   Does the view show the tasks with no realms?
 - **ZWJ and ZWNJ.** Does the view keep them inside a word or an emoji, and replace them elsewhere?
 - **A real terminal.** The tests run on a simulation screen, and none holds what a terminal draws for U+034F.

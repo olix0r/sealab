@@ -66,7 +66,7 @@ A call by hand, with `sealab service call` or `curl`, sends no header `anthropic
    From inside, with no `--realm`: `sealab`, `sealab realm show`, `sealab service list`, `sealab service describe anthropic` and `sealab service describe anthropic/Messages`, whole, as an agent reads them.
    `sealab realm show --json` gives the realm's name, the task's own id, and one name, `anthropic`, with its protocol, and nothing that the task reads names `demo.team`.
 6. **The walls are where the operator put them.**
-   A task of `demo` tries to run a task, and gets `not_found`: `demo` does not hold `sealab.task`.
+   A task of `demo` tries to run a task, and gets `not_found`: `demo` does not hold `/sys/task`.
    While it waits, the operator looks into its container with `podman`: no network and only `lo`, a read-only root, no capability, one mount, its own directory at `/run/sealab`, read-only, and every process of user 1000.
    A connection from inside to the stand-in, which the host reaches, fails with curl's status 6 or 7.
    The refusal names the realm and the service; the operator binds the name with `sealab realm bind`, and the same task runs its helper at its next try.
@@ -75,11 +75,11 @@ A call by hand, with `sealab service call` or `curl`, sends no header `anthropic
    The stand-in received each call at `/v1/messages`, with the key of `demo.team` as `x-api-key`, with `anthropic-version`, and no `Sealab-Realm`.
    A task calls `demo.main`, `demo.team` and `sealab.runner.Write` by hand, with `curl`, and each answers as a name that exists nowhere, byte for byte.
 7. **A realm below another, and one that a task makes.**
-   `demo/helper` holds the service `sealab.task` and the image `base`.
+   `demo/helper` holds the service `/sys/task` and the image `base`.
    The limits of `demo` bind it, and its call of `anthropic` gets `not_found`.
    A task of `demo/helper` takes 700 MiB, more than the 512 MiB of `demo`: it fails with status 137, and the kernel counts the kill in the `memory.events` of the slice of `demo`.
-   `demo` holds neither `demo.main` nor `sealab.realm`, so a realm below it cannot bind either.
-   The operator binds `sealab.realm` into `demo`, and a task of `demo` makes the realm `nest` and ends; `demo/nest` stays.
+   `demo` holds neither `demo.main` nor `/sys/realm`, so a realm below it cannot bind either.
+   The operator binds `/sys/realm` into `demo`, and a task of `demo` makes the realm `nest` and ends; `demo/nest` stays.
 8. **An agent works as a task.**
    `claude` runs in a task of `demo` of the image `agent`, with the stand-in as its model, and runs a helper of its own with `sealab task run`.
    While the helper runs, the operator looks into the agent's container: `ANTHROPIC_API_KEY` is the placeholder in each process that has it, and no key is in the environment or the arguments of any process, or in `podman inspect`.

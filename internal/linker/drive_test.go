@@ -1055,7 +1055,7 @@ func (d *driver) lawResolvesThroughSource(views map[string]rview) error {
 			if !d.m.sourceHolds(r.up, s) {
 				return lawFault("lawResolvesThroughSource: the source of a name", "the source holds no "+s, "the source holds "+s, "the model holds %s as %s in %s, and the source %s holds no %s", n, s, r.key, r.up.key, s)
 			}
-			if got, want := toOf(views[r.handle].Names, n), toOf(up.Names, s); got != want || got == "" {
+			if got, want := toOf(views[r.handle].Names, keyShown(n)), toOf(up.Names, keyShown(s)); got != want || got == "" {
 				return lawFault("lawResolvesThroughSource: a name leads through its source", fmt.Sprintf("%q", got), fmt.Sprintf("%q", want), "%s holds %s, which leads to %q; its source %s holds %s, which leads to %q", r.key, n, got, r.up.key, s, want)
 			}
 		}

@@ -90,7 +90,7 @@ func TestACallOfAHostsServiceFromTheRootMakesASpan(t *testing.T) {
 	}
 	none(t, got)
 	startTask(t, rootCaller(l), `["`+serviceA+`"]`)
-	if s := next(t, got); s.path != "/" || !slices.Equal(s.names(), []string{TaskService + "/Spawn"}) {
+	if s := next(t, got); s.path != "/" || !slices.Equal(s.names(), []string{keyShown(TaskService) + "/Spawn"}) {
 		t.Fatalf("the start of a task from the root gives the spans %v of %q, want the one of Spawn, of /", s.names(), s.path)
 	}
 }
@@ -277,7 +277,7 @@ func TestRunMakesASpanInThePathOfItsCaller(t *testing.T) {
 	endFrames(t, w)
 	io.Copy(io.Discard, resp.Body)
 	s := next(t, got)
-	if want := "/" + realmOfTask(t, l, id) + "/" + id; s.path != want || !slices.Equal(s.names(), []string{TaskService + "/Run"}) {
+	if want := "/" + realmOfTask(t, l, id) + "/" + id; s.path != want || !slices.Equal(s.names(), []string{keyShown(TaskService) + "/Run"}) {
 		t.Fatalf("the export has the spans %v of %q, want the one of Run, of %q", s.names(), s.path, want)
 	}
 }

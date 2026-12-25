@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// explainOut is the answer of sealab.realm/Explain.
+// explainOut is the answer of /sys/realm/Explain.
 type explainOut struct {
 	Steps []struct {
 		Realm string `json:"realm"`

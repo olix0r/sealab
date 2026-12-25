@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"tangled.org/olix0r.net/sealab/internal/paths"
 	"tangled.org/olix0r.net/sealab/service"
 )
 
@@ -22,11 +23,11 @@ const HelperName = "git-remote-sealab"
 
 // Helper is the helper of git for a remote sealab::NAME: it speaks git's
 // protocol of a remote helper, gitremote-helpers(7), on in and out, and calls
-// the realm's name NAME on the realm socket Socket. git runs it in the
+// the realm's path /NAME on the realm socket Socket. git runs it in the
 // repository, with GIT_DIR set.
 type Helper struct {
-	// Name is the realm's name of the git service: the URL after
-	// "sealab::".
+	// Name is the realm's path of the git service, with or without its first
+	// "/": the URL after "sealab::", such as git/sealab for /git/sealab.
 	Name string
 	// Socket is the realm socket.
 	Socket string
@@ -45,9 +46,11 @@ type Helper struct {
 // Run answers git's commands on in, on out, until a blank line or the end of
 // in.
 func (h *Helper) Run(ctx context.Context, in io.Reader, out io.Writer) error {
-	if !service.ValidServiceName(h.Name) {
-		return fmt.Errorf("the URL sealab::%s does not name a service: it is sealab::NAME, where NAME is a name that this realm holds, such as sealab::git", h.Name)
+	name := strings.TrimPrefix(h.Name, "/")
+	if _, err := paths.Parse("/" + name); err != nil {
+		return fmt.Errorf("the URL sealab::%s does not name a service: it is sealab::NAME, where NAME is a path that this realm holds, such as sealab::git or sealab::git/NAME", h.Name)
 	}
+	h.Name = name
 	h.client = &http.Client{
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -370,7 +373,12 @@ func (h *Helper) call(ctx context.Context, endpoint string, body io.Reader, read
 // explain says why Refs was not found: the realm holds no name h.Name, or a
 // name of a service that is not of Protocol.
 func (h *Helper) explain(ctx context.Context, notFound *service.Error) error {
-	bind := fmt.Sprintf("the maker of this realm binds %[1]s to a service of the protocol %[2]s: sealab realm bind REALM --bind %[1]s=SOURCE; `sealab realm show` shows what this realm holds", h.Name, Protocol)
+	// A bind takes a path of two parts or more with its "/" alone.
+	left := h.Name
+	if strings.Contains(left, "/") {
+		left = "/" + left
+	}
+	bind := fmt.Sprintf("the maker of this realm binds %[1]s to a service of the protocol %[2]s: sealab realm bind REALM --bind %[1]s=SOURCE; `sealab realm show` shows what this realm holds", left, Protocol)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://sealab/", nil)
 	if err != nil {
 		return err

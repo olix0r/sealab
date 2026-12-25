@@ -51,8 +51,10 @@ What follows from it:
 - **The Linker has no network.** It dials a socket of a service.
 - **Content is off unless a maker turns it on.** A prompt, a tool's output and the body of a call are content.
 - **Two reserved names of services of the host:** `sealab.telemetry.write`, the intake of the telemetry service, and `sealab.telemetry.read`, its read service.
-  They are the two names of the system's that a program of the host serves, and a realm binds each under its own name alone, as it binds `sealab.task`.
-  The Linker sends spans to `sealab.telemetry.write` alone, and a view finds the read service by the name `sealab.telemetry.read` alone.
+  They are the two names of the system's that a program of the host serves.
+  The root holds the two services at `/telemetry/write` and `/telemetry/read`, and a realm binds each as it binds any path.
+  The Linker sends spans to `sealab.telemetry.write` alone.
+  A view finds the read service at `/telemetry/read` first, and by the name `sealab.telemetry.read` otherwise.
 - **Control state has one source.** What a realm holds and the state of a task come from the Linker's records, the Runner's records and systemd, read at the call.
   No process keeps a view of control state.
 - **Telemetry is not control state.** The telemetry service takes it and keeps it, in a process of its own.

@@ -107,7 +107,7 @@ A record holds the parent, the realm's name or the task's label, the names and w
 The Linker syncs each record to the disk, the file and then the directory, before the call that wrote it answers, and syncs the directory after the removal of a record.
 A record is written once its rename is in place, because the next Linker reads that record: a sync of the directory that fails after the rename fails no call, and the journal says that a crash of the host can bring back the record before it.
 When it starts, it rebuilds its realms and tasks from these records, so a restart of the Linker ends no realm and no task, except that a task of `task run` without `--detach` ends with its call, and that the Linker stops the task of a daemon whose own directory holds a directory `serve` (`docs/realm-contract.md`, "The socket").
-It serves each task as soon as it rebuilds it, and until the rebuild is whole, every call of `sealab.realm`, `sealab.task` and `sealab.volume` answers `unavailable`, "sealab is restarting".
+It serves each task as soon as it rebuilds it, and until the rebuild is whole, every call of `/sys/realm`, `/sys/task` and `/sys/volume` answers `unavailable`, "sealab is restarting".
 During a rebuild, `task wait` retries Wait, a plain `task output` retries an Output request that answers `unavailable` for about ten seconds, and a follow asks again after a cut.
 After it copies both streams, `task output` calls `Show` to learn whether the Runner cut the result, and asks again after `unavailable` in the same way; any other error of that call is the command's error.
 `task run` does not send its call again: after a restart of the Linker, it ends with `unavailable`.

@@ -48,7 +48,7 @@ type client struct {
 // of a service of the system, what find.Cache.Find gives, and any other name
 // itself.
 func (c *client) system(name string) (string, error) {
-	for _, s := range []find.Service{find.Realm, find.Task, find.Volume, find.TelemetryRead} {
+	for _, s := range find.System {
 		if find.URL(s.Name) == find.URL(name) {
 			if c.cache == nil {
 				c.cache = &find.Cache{}
@@ -93,8 +93,8 @@ func (r *rootInfo) names() []string {
 }
 
 // samePath reports whether a and b name one path: a name alone is the path of
-// that one part.
-func samePath(a, b string) bool { return find.URL(a) == find.URL(b) }
+// that one part, and today's name of a service of the system is its path.
+func samePath(a, b string) bool { return find.Path(a) == find.Path(b) }
 
 // reach is what the caller's realm can lend: the paths that it holds, and
 // those of them that are sets.
@@ -109,7 +109,7 @@ func (r reach) holds(source string) bool {
 }
 
 // isBelow reports whether the path of a is below the path of b.
-func isBelow(a, b string) bool { return strings.HasPrefix(find.URL(a), find.URL(b)+"/") }
+func isBelow(a, b string) bool { return strings.HasPrefix(find.Path(a), find.Path(b)+"/") }
 
 // reachOf returns what the caller's realm, which GET / describes as here, can
 // lend of the paths sources. It asks only for a source that no server of here
@@ -271,9 +271,9 @@ func (c *client) lacks(svc string) error {
 		return nil
 	}
 	if r.Realm.Name == "" {
-		return failf("not_found", "the caller's realm does not hold %s", svc)
+		return failf("not_found", "the caller's realm does not hold %s", find.Path(svc))
 	}
-	return failf("not_found", "realm %s does not hold %s", r.Realm.Name, svc)
+	return failf("not_found", "realm %s does not hold %s", r.Realm.Name, find.Path(svc))
 }
 
 // print prints an answer: as it came with --json, and else by render.

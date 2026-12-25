@@ -278,7 +278,7 @@ inside() {
     [ $n -gt 0 ]'
 }
 # stream_of STREAM ID   what the Runner kept of one stream of a task: out or
-# err. It reads the stream by itself from sealab.task/Output, whose body holds
+# err. It reads the stream by itself from /sys/task/Output, whose body holds
 # that stream alone, with no notice of the command. The body names the task by
 # its id alone: with realm, Output takes only a task that runs directly in that
 # realm, and the ids come from a list of the tree, which also holds the tasks
@@ -288,7 +288,7 @@ stream_of() {
     out) so_stream=stdout ;;
     *) so_stream=stderr ;;
   esac
-  "$S" service call sealab.task/Output "$(jq -nc --arg t "$2" --arg s "$so_stream" '{task: $t, stream: $s}')"
+  "$S" service call /sys/task/Output "$(jq -nc --arg t "$2" --arg s "$so_stream" '{task: $t, stream: $s}')"
 }
 # nokey_streams MESSAGE IDS   for each key: ok when each search of one stream of
 # one task succeeds, the searches read at least one line together, and no line
@@ -748,12 +748,12 @@ pause
 # ---- 6. the walls ------------------------------------------------------------------
 
 head_ "6. The walls are where the operator put them."
-note "$R holds anthropic, and not sealab.task. A task of $R tries to run a task of its own, and reads the refusal: once as a person reads it, and once as --json, as a program reads it."
-note "Then it waits until a call of sealab.task succeeds, and tries again: a name that its maker binds reaches a task that runs, at its next call."
+note "$R holds anthropic, and not /sys/task. A task of $R tries to run a task of its own, and reads the refusal: once as a person reads it, and once as --json, as a program reads it."
+note "Then it waits until a call of /sys/task succeeds, and tries again: a name that its maker binds reaches a task that runs, at its next call."
 WALLS='sealab task run base -- sh -c "echo helper \$(hostname)"; echo "status $?"
 sealab task run --detach --json base -- sh -c "echo helper \$(hostname)"; echo
 i=0; until sealab task list >/dev/null 2>&1; do i=$((i + 1)); [ $i -gt 480 ] && exit 9; sleep 0.25; done
-echo "--- the realm holds sealab.task now"
+echo "--- the realm holds /sys/task now"
 sealab task run --label helper base -- sh -c "echo helper \$(hostname)"; echo "status $?"'
 printf '%s\n' "$WALLS" | sed 's/^/    | /'
 cmd "sealab task run --detach --realm $R --label walls base -- sh -c '<the script above>'"
@@ -769,7 +769,7 @@ grep '^{' "$T/walls.so-far" | head -n 1 > "$T/refusal.json"
 eq "the refusal is not_found, the task's first try exited 1, and the task still runs" \
   "$(jq -r .code "$T/refusal.json" 2>/dev/null) $(grep '^status ' "$T/walls.so-far" | head -n 1) $(state_of "$TW")" "not_found status 1 running"
 eq "the refusal names the missing service" \
-  "$(jq -r '.message' "$T/refusal.json" 2>/dev/null | grep -cF 'does not hold sealab.task')" "1"
+  "$(jq -r '.message' "$T/refusal.json" 2>/dev/null | grep -cF 'does not hold /sys/task')" "1"
 pause
 
 note "While the task waits, the operator looks at its container from the host, with podman. The task has no such door."
@@ -807,9 +807,9 @@ esac
 eq "the task's container still ran at the end of the look" "$(podman inspect "$C6" --format '{{.State.Running}}' 2>/dev/null)" true
 pause
 
-note "The refusal names the missing service. The operator runs \`sealab realm bind $R --bind sealab.task\`."
-cmd "sealab realm bind $R --bind sealab.task"
-sl bind6 15 realm bind "$R" --bind sealab.task
+note "The refusal names the missing service. The operator runs \`sealab realm bind $R --bind /sys/task\`."
+cmd "sealab realm bind $R --bind /sys/task"
+sl bind6 15 realm bind "$R" --bind /sys/task
 shows bind6
 cmd "sealab task wait --realm $R walls; sealab task output --realm $R walls"
 sl wait6 60 task wait --realm "$R" walls
@@ -867,17 +867,17 @@ pause
 # ---- 7. realms below a realm -----------------------------------------------------------
 
 head_ "7. A realm below another, and one that a task makes."
-note "A realm below another holds nothing until its maker binds a name, and binds only names that the realm above holds. $R/helper holds sealab.task, and not anthropic."
-cmd "sealab realm new $R/helper --bind sealab.task --image base"
-sl new7 15 realm new "$R/helper" --bind sealab.task --image base
+note "A realm below another holds nothing until its maker binds a name, and binds only names that the realm above holds. $R/helper holds /sys/task, and not anthropic."
+cmd "sealab realm new $R/helper --bind /sys/task --image base"
+sl new7 15 realm new "$R/helper" --bind /sys/task --image base
 shows new7
 R7=$("$S" realm show "$R/helper" --json | jq -r .id)
 note "A task of $R/helper reads its realm, and calls anthropic."
 cmd "sealab task run --realm $R/helper base -- sh -c 'sealab realm show; sealab service call anthropic/Messages \"\$1\"' sh '$BODY'"
 "$S" task run --realm "$R/helper" base -- sh -c 'sealab realm show; sealab service call anthropic/Messages "$1"' sh "$BODY" 2>&1 | indent
 sl in7 60 task run --realm "$R/helper" base -- sh -c 'sealab realm show --json; echo; sealab service call --json anthropic/Messages "$1"; echo "status $?"' sh "$BODY"
-eq "The child's only service is sealab.task, its image is base, and the limits of $R bind it." \
-  "$(head -n 1 "$T/in7.out" | jq -r '"\([.services[].name] | join(",")) \([.images[].image] | join(",")) \(.memory_max) \(.processes_max)"' 2>/dev/null)" "/sealab.task base 536870912 256"
+eq "The child's only service is /sys/task, its image is base, and the limits of $R bind it." \
+  "$(head -n 1 "$T/in7.out" | jq -r '"\([.services[].name] | join(",")) \([.images[].image] | join(",")) \(.memory_max) \(.processes_max)"' 2>/dev/null)" "/sys/task base 536870912 256"
 eq "its call of anthropic exits 1 with not_found" "$(grep '^status ' "$T/in7.out") $(grep '^{"code"' "$T/in7.out" | jq -r .code 2>/dev/null)" "status 1 not_found"
 pause
 
@@ -893,20 +893,20 @@ eq "the command exits 137, and the task failed with status 137" "$(status_of hog
 check "the kernel counted the kill on the slice of $R ($KILLS0 to $KILLS1)" test "$KILLS1" -gt "$KILLS0"
 pause
 
-note "What $R/helper cannot be given: a name that $R does not hold, such as the host's $SVC_main, or sealab.realm."
+note "What $R/helper cannot be given: a name that $R does not hold, such as the host's $SVC_main, or /sys/realm."
 cmd "sealab realm new $R/more --bind anthropic=$SVC_main"
 "$S" realm new "$R/more" --bind "anthropic=$SVC_main" 2>&1 | indent
 sl new7b 15 realm new "$R/more" --bind "anthropic=$SVC_main" --json
-cmd "sealab realm bind $R/helper --bind sealab.realm"
-"$S" realm bind "$R/helper" --bind sealab.realm 2>&1 | indent
-sl bind7 15 realm bind "$R/helper" --bind sealab.realm --json
+cmd "sealab realm bind $R/helper --bind /sys/realm"
+"$S" realm bind "$R/helper" --bind /sys/realm 2>&1 | indent
+sl bind7 15 realm bind "$R/helper" --bind /sys/realm --json
 eq "both exit 1 with not_found: $R holds neither" "$(status_of new7b) $(code_of new7b) $(status_of bind7) $(code_of bind7)" "1 not_found 1 not_found"
 check "no realm $R/more exists" not "$S" realm show "$R/more"
 pause
 
-note "A task makes a realm from the inside when its realm holds sealab.realm. The operator binds it into $R."
-cmd "sealab realm bind $R --bind sealab.realm"
-sl bind7b 15 realm bind "$R" --bind sealab.realm
+note "A task makes a realm from the inside when its realm holds /sys/realm. The operator binds it into $R."
+cmd "sealab realm bind $R --bind /sys/realm"
+sl bind7b 15 realm bind "$R" --bind /sys/realm
 shows bind7b
 note "A task of $R makes the realm nest, which holds anthropic, and ends. The realm belongs to $R, and not to the task: it stays."
 cmd "sealab task run --realm $R --label maker base -- sealab realm new nest --bind anthropic"

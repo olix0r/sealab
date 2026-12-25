@@ -474,7 +474,7 @@ func TestServeRefusesANameBeforeItBinds(t *testing.T) {
 	}
 	here, _ := filepath.Abs(".")
 	long := strings.Repeat("a", 85)
-	for _, name := range []string{"", "1a", "a b", "a/b", "a..b", ".a", "a.", "a-b", "é", "sealab", "Sealab.x", long, "a\n"} {
+	for _, name := range []string{"", "1a", "a b", "a/b", "a..b", ".a", "a.", "a-b", "é", "sealab.task", "sealab.telemetry.read", long, "a\n"} {
 		dir := t.TempDir()
 		out, err := runPython(py, `
 import os, sealab
@@ -490,8 +490,9 @@ except ValueError:
 			t.Errorf("name %q: left %d files", name, len(entries))
 		}
 	}
-	// The longest name and a name of several parts are served.
-	for _, name := range []string{strings.Repeat("a", 84), "team.graph_2"} {
+	// The longest name and a name of several parts are served, and a name that
+	// starts with sealab is a name like any other.
+	for _, name := range []string{strings.Repeat("a", 84), "team.graph_2", "sealab", "Sealab.x"} {
 		s := serveNamed(t, name)
 		if status, _, _ := s.do(t, "GET", "/"+name, ""); status != 200 {
 			t.Errorf("name %q: status %d", name, status)

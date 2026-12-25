@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	sealabhost "tangled.org/olix0r.net/sealab/internal/host"
+	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 )
 
@@ -55,7 +55,7 @@ func callsIn(export json.RawMessage) []linkerCall {
 			for _, sp := range ss.Spans {
 				from, okFrom := nanos(sp["startTimeUnixNano"])
 				to, okTo := nanos(sp["endTimeUnixNano"])
-				if name, _ := sp["name"].(string); okFrom && okTo && to > from && name != otlp.TaskSpanName && !strings.HasPrefix(name, sealabhost.TelemetryWriteName+"/") {
+				if name, _ := sp["name"].(string); okFrom && okTo && to > from && name != otlp.TaskSpanName && !find.TelemetryWrite.Is(name[:max(0, strings.LastIndexByte(name, '/'))]) {
 					out = append(out, linkerCall{time.Unix(0, from), time.Unix(0, to)})
 				}
 			}

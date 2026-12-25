@@ -113,7 +113,7 @@ func TestARootBindRefusesWhatAnOwnBindRefuses(t *testing.T) {
 		{`{}`, http.StatusBadRequest, "invalid_argument", "no name"},
 		{`{"bind":{"x":"svc/inbox"},"cpu_max":1000}`, http.StatusBadRequest, "invalid_argument", "cpu_max"},
 		{`{"bind":{"x":"inbox"}}`, http.StatusBadRequest, "invalid_argument", "REALM/.../NAME2"},
-		{`{"bind":{"sealab.x":"svc/inbox"}}`, http.StatusBadRequest, "invalid_argument", "sealab.x"},
+		{`{"bind":{"sealab.task":"svc/inbox"}}`, http.StatusConflict, "already_exists", "/sys/task, which the root holds for the system"},
 		{`{"bind":{"x":"none/inbox"}}`, http.StatusNotFound, "not_found", "no realm none below"},
 		{`{"bind":{"x":"svc/missing"}}`, http.StatusNotFound, "not_found", "no served name missing"},
 		{`{"bind":{"x":"b/inbox"}}`, http.StatusNotFound, "not_found", "no realm b below"},
@@ -493,7 +493,6 @@ func TestARecordOfTheRootThatDoesNotReadIsHeld(t *testing.T) {
 		"no JSON":    `{`,
 		"no target":  `{"id":"root-realm","own":{"bot":"inbox"}}`,
 		"no server":  `{"id":"root-realm","own":{"bot":""}}`,
-		"a name":     `{"id":"root-realm","own":{"sealab.task":"svc/inbox"}}`,
 		"another id": `{"id":"abcdefgh","own":{"bot":"svc/inbox"}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -519,6 +518,27 @@ func TestARecordOfTheRootThatDoesNotReadIsHeld(t *testing.T) {
 				t.Error("the log does not say that the record is held")
 			}
 		})
+	}
+}
+
+// A record of the root that binds a path of the system's fails the start, and
+// stays as it is: the path would lead a realm that holds it from the root to
+// the wrong service.
+func TestARecordOfTheRootThatBindsAPathOfTheSystemsFailsTheStart(t *testing.T) {
+	const data = `{"id":"root-realm","own":{"sealab.task":"svc/inbox"}}`
+	f := newRootFixture(t)
+	path := recordFile(f.l, "root-realm")
+	if err := f.l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newLinkerAt(t, f.fr, f.l.dir, f.l.state, f.config); err == nil || !strings.Contains(err.Error(), "/sys/task") {
+		t.Errorf("the start gives %v, want an error that names /sys/task", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != data {
+		t.Errorf("the record is %s, %v", got, err)
 	}
 }
 

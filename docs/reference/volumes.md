@@ -13,10 +13,10 @@ An act makes a volume, an act lends it, and an act ends it:
 The volumes `main.src` and `main.gocache` of the examples are the host's: "A volume of the root" and "A volume that the operator declares" make them.
 `realm bind` takes the same options as `realm new`, and `docs/reference/realms.md`, "A change of a realm", says when it is refused.
 
-A maker lends volumes in one form, `--volume SOURCE:NAME[:ro]`, at `realm new`, which calls `sealab.realm/New` with the member `volumes`:
+A maker lends volumes in one form, `--volume SOURCE:NAME[:ro]`, at `realm new`, which calls `/sys/realm/New` with the member `volumes`:
 
 ```
-bin/sealab realm new dev --bind anthropic=main.anthropic --bind sealab.realm \
+bin/sealab realm new dev --bind anthropic=main.anthropic --bind /sys/realm \
     --image base \
     --volume main.src:src \
     --volume main.gocache:gocache:ro
@@ -51,8 +51,8 @@ A record of a volume by a path, of the form before names, holds no name: a start
 
 ## A volume of the root
 
-The host makes and removes a volume that it offers with four commands, which call `sealab.volume`.
-A realm holds that service only when its maker bound it, with `sealab.realm`, and a task of a realm that lacks it gets `not_found`: for the volumes of a realm, see "A volume that a realm owns".
+The host makes and removes a volume that it offers with four commands, which call `/sys/volume`.
+A realm holds that service only when its maker bound it, with `/sys/realm`, and a task of a realm that lacks it gets `not_found`: for the volumes of a realm, see "A volume that a realm owns".
 
 ```
 bin/sealab volume new main.src
@@ -81,15 +81,15 @@ The operator offers such a directory as a volume, and a realm takes it as any vo
 
 ```
 bin/sealab volume new main.keys --dir /srv/keys
-bin/sealab realm new signer --bind sealab.task --image base --volume main.keys:keys:ro
+bin/sealab realm new signer --bind /sys/task --image base --volume main.keys:keys:ro
 ```
 
-`--dir` is the member `directory` of `sealab.volume/New`, and only the host gives it.
+`--dir` is the member `directory` of `/sys/volume/New`, and only the host gives it.
 With `--realm REALM`, the realm `REALM` owns the volume, and lends it to a realm below as any volume that it owns:
 
 ```
 bin/sealab volume new keys --realm svc/bsky --dir /srv/keys
-bin/sealab realm new svc/bsky/read --bind sealab.task --image base --volume keys:keys:ro
+bin/sealab realm new svc/bsky/read --bind /sys/task --image base --volume keys:keys:ro
 ```
 
 A task gets `invalid_argument`: a task that chose a directory would read and write each file of the host's user.
@@ -225,7 +225,7 @@ main.src      -      dev
 
 ## A volume that a realm owns
 
-A realm that holds `sealab.volume` and `sealab.realm` owns volumes that its tasks make.
+A realm that holds `/sys/volume` and `/sys/realm` owns volumes that its tasks make.
 A task of the realm makes one with `sealab volume new NAME`: the realm that the task is in owns it, and no task of that realm has it.
 The maker of a realm that it made makes one for that realm with `sealab volume new NAME --realm REALM`.
 The realm lends it to a realm that it makes, as the source of `realm new --volume SOURCE:NAME`: each task of the realm below then has it at `/vol/NAME`, read-write or read-only with `:ro`.
@@ -237,11 +237,11 @@ A realm lends down only, so each holder of a volume is below its owner: lives ne
 No volume changes its owner: data that must outlast a realm is written to a volume that a realm above lends, or is copied there before the realm ends.
 No task of the owner holds an owned volume, so the realm's maker decides what the tasks of a realm hold, and no act of the realm changes it.
 So a task of a realm below loads an owned volume: one such realm can hold it for writing, to load it, while the realms that work hold it read-only.
-`sealab.volume` is bound only with `sealab.realm`, because without it a realm could lend nothing.
+`/sys/volume` is bound only with `/sys/realm`, because without it a realm could lend nothing.
 
 ```
 sealab volume new main.src
-sealab realm new build --bind sealab.task --volume main.src:src:ro
+sealab realm new build --bind /sys/task --volume main.src:src:ro
 sealab volume new notes --realm build
 sealab volume list
 sealab realm remove build

@@ -230,7 +230,7 @@ func TestAnAnswerFetchesEachDescriptionOnce(t *testing.T) {
 			t.Fatalf("Show %s lists %v", call.body, got)
 		}
 		for _, e := range got {
-			if e := e.(map[string]any); e["name"] != RealmService && e["protocol"] != proto {
+			if e := e.(map[string]any); e["name"] != sysRealm && e["protocol"] != proto {
 				t.Fatalf("Show %s gives %v", call.body, e)
 			}
 		}

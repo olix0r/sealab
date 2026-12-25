@@ -356,16 +356,18 @@ func TestRootAsksNoServiceThatTheRealmDoesNotHold(t *testing.T) {
 func TestTheRootDescribesTheLinkersOwnServiceWhenItHoldsIt(t *testing.T) {
 	l, dir := newTestLinker(t, newFakeRunner(), nil)
 	r := readRoot(t, mustCall(t, rootCaller(l), "GET", "/", ""))
-	if got := r.names(); !slices.Equal(got, slices.Sorted(slices.Values(rootHolds))) {
-		t.Fatalf("services %v, want %v", got, rootHolds)
+	if got := r.names(); !slices.Equal(got, rootShows) {
+		t.Fatalf("services %v, want %v", got, rootShows)
 	}
-	d := servicetest.Check(t, bareDescriptions(t, l.Root()), RealmService)
+	d := servicetest.Check(t, bareDescriptions(t, l.Root()), keyShown(RealmService))
 	var got servicetest.Description
-	if err := service.Decode(must(json.Marshal(r.entry(t, RealmService))), &got); err != nil {
+	if err := service.Decode(must(json.Marshal(r.entry(t, sysRealm))), &got); err != nil {
 		t.Fatal(err)
 	}
+	// The entry names the path, and the description the path with no "/".
+	got.Service = d.Service
 	if !equalJSON(got, d) {
-		t.Fatalf("the entry of %s is\n%+v\nwant\n%+v", RealmService, got, d)
+		t.Fatalf("the entry of %s is\n%+v\nwant\n%+v", sysRealm, got, d)
 	}
 
 	id := startTask(t, rootCaller(l), `["`+serviceA+`"]`)
@@ -381,7 +383,7 @@ func TestTheRootDescribesTheLinkersOwnServiceWhenItHoldsIt(t *testing.T) {
 func TestTheSystemsServicesDescribeThemselvesCompletely(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	for _, svc := range []string{RealmService, TaskService, VolumeService} {
-		d := servicetest.Check(t, bareDescriptions(t, l.Root()), svc)
+		d := servicetest.Check(t, bareDescriptions(t, l.Root()), keyShown(svc))
 		all := d.Description
 		for _, e := range d.Endpoints {
 			if len(e.Examples) == 0 && e.Name != "Output" && e.Name != "Run" {

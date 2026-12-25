@@ -138,8 +138,6 @@ func TestPoint1ABindIsAPathAndAPath(t *testing.T) {
 		`{"realm":"d","bind":{"/x//y":"/test.A"}}`,
 		`{"realm":"d","bind":{"/x/..":"/test.A"}}`,
 		`{"realm":"d","bind":{"x/y":"/test.A"}}`,
-		`{"realm":"d","bind":{"/sealab.realm/x":"/test.A"}}`,
-		`{"realm":"d","bind":{"/x/sealab.task":"/test.A"}}`,
 		`{"bind":{"/":"./a"}}`,
 	} {
 		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", body), http.StatusBadRequest, "invalid_argument")

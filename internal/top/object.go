@@ -90,7 +90,7 @@ func subjectOf(v rex.View) subject {
 	return &taskSubject{id: v.ID}
 }
 
-// taskShow is a task as sealab.task answers Show.
+// taskShow is a task as /sys/task answers Show.
 type taskShow struct {
 	ID          string    `json:"id"`
 	Label       string    `json:"label"`
@@ -190,7 +190,7 @@ func (t *taskShow) head(id string) *headText {
 	return h
 }
 
-// realmShow is a realm as sealab.realm answers Show.
+// realmShow is a realm as /sys/realm answers Show.
 type realmShow struct {
 	ID           string  `json:"id"`
 	Name         string  `json:"name"`

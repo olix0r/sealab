@@ -7,8 +7,8 @@
 // realm or below it. The root holds the words of images, networks and devices of the host that
 // a realm directly below it takes. A task holds its realm's names,
 // and the Linker forwards a request only to a service that one of them
-// reaches. The Linker answers the system's services: sealab.realm,
-// sealab.task and sealab.volume, each to the realm that holds it.
+// reaches. The Linker answers the system's services, which the root holds at
+// /sys/realm, /sys/task and /sys/volume, each to the realm that reaches it.
 // docs/realm-contract.md, "What the Linker does", fixes the behavior.
 package linker
 
@@ -160,6 +160,8 @@ func newRealmHeld(name string, path sealabservice.RealmPath, t table, held *held
 // a Bind sets reaches every task in that realm at its next call.
 type heldSet struct {
 	p atomic.Pointer[held]
+	// reach is what reached keeps.
+	reach atomic.Pointer[reach]
 	// up is the held set of the realm that lends to this one: the realm
 	// above, or the root. It is nil for the root and for a realm of no
 	// Linker. id is the realm's id, RootRealm for the root, and empty for a
@@ -368,15 +370,24 @@ func (m *Realm) findNames(parts []string) (f found) {
 		out.below = at.rest
 		return out
 	}
-	// The host has no path of two parts that a bind names.
-	if r.answer.Kind != paths.Outside || r.named > 1 {
+	if r.answer.Kind != paths.Outside {
 		if r.answer.Kind != paths.NotFound {
 			miss.kind, miss.message = paths.Unavailable, goneServer
 		}
 		return miss
 	}
-	name := r.answer.Rest[0]
-	out := found{kind: paths.Server, target: name, host: name, used: len(parts) - len(r.answer.Rest) + 1, message: gone}
+	// The binds name no more parts than the server at the root has. A set of
+	// the system's is there whatever it holds, so a path of one named part
+	// that it does not hold is not found, as in any lent set.
+	name, n := outside(r.answer.Rest)
+	switch {
+	case n == 0 && r.named <= 1:
+		return miss
+	case n < r.named:
+		miss.kind, miss.message = paths.Unavailable, goneServer
+		return miss
+	}
+	out := found{kind: paths.Server, target: name, host: strings.Join(r.answer.Rest[:n], "/"), used: len(parts) - len(r.answer.Rest) + n, message: gone}
 	out.below = parts[out.used:]
 	out.h = m.t.lookup(name)
 	// The root holds what the host has, and no other name.
@@ -418,6 +429,13 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// the server and the endpoint when a bind leads to one. Both are empty for
 	// a path of another form.
 	parts, wellFormed := splitPath(path)
+	if wellFormed {
+		// A name of today is read as its path, but in a realm that holds a
+		// bind of that very name: see boundNames.read.
+		if key := todayKey(parts[0]); key != parts[0] && !m.held.has(parts[0]) {
+			parts = todayParts(key, parts[1:])
+		}
+	}
 	service, endpoint := "", ""
 	if wellFormed {
 		if service = parts[0]; len(parts) == 2 {
@@ -439,8 +457,8 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.Body = up
 	}
 	finished := false
-	// target is the name of the host that the asked name reaches: of a
-	// service of the host, or one that the root binds. It is empty for any
+	// target is the path of the root that the asked path reaches: of a
+	// service of the host or of the system, or one that the root binds. It is empty for any
 	// other server, and when the realm does not hold the name or no rule reads it.
 	// serve sets it before it calls the service: a relay that aborts does
 	// not return, and the line and the span of a call that was cut name the
@@ -652,7 +670,7 @@ func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path string, parts
 		}
 		switch {
 		case f.kind == paths.NotFound:
-			writeError(w, http.StatusNotFound, "not_found", "not found")
+			writeError(w, http.StatusNotFound, "not_found", m.notFound(path))
 		case f.h == nil || f.kind != paths.Server:
 			// A bind leads to nothing now: no service of the host has the
 			// name, or no daemon and no task serves the path. Either may come
@@ -668,6 +686,19 @@ func (m *Realm) serve(w http.ResponseWriter, r *http.Request, path string, parts
 			f.h.ServeHTTP(w, m.stated(r, f.target, f.below, trace))
 		}
 	}
+}
+
+// notFound returns the message for the path of a request that the realm does
+// not hold. For a name of today whose service the realm holds under another
+// path alone, it names that path: the caller wrote the name of a service that
+// it has, and the path is the realm's own to know.
+func (m *Realm) notFound(path string) string {
+	name, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	key := todayKey(name)
+	if at := m.held.reached(key); key != name && len(at) > 0 && !slices.Contains(at, key) {
+		return fmt.Sprintf("not found: /%s is read as /%s, which the realm does not hold; the realm holds that service at /%s", name, key, at[0])
+	}
+	return "not found"
 }
 
 // serveRead answers the host's GET of the path of parts of the realm: the

@@ -43,11 +43,11 @@ func TestRealmExplainPrintsEachStep(t *testing.T) {
 	wantLines(t, "realm explain", out, `step +/bot=\./nest/inbox`, `end +server`, `realm +nest`, `daemon +mail`, `name +inbox`, `rest +Send`)
 	wantLines(t, "realm explain on the host", h.must(t, "realm", "explain", "/bot", "--realm", "daftpunk"),
 		`step +/bot=\./nest/inbox  \(realm daftpunk\)`, `end +server`, `realm +daftpunk/nest`)
-	code, out, errb = h.in(id, "realm", "explain", "/sealab.task")
+	code, out, errb = h.in(id, "realm", "explain", "/sys/task")
 	if code != 0 {
 		t.Fatalf("realm explain: exit %d, %s", code, errb)
 	}
-	wantLines(t, "realm explain above", out, `step +/sealab\.task`, `end +above`)
+	wantLines(t, "realm explain above", out, `step +/sys/task`, `end +above`)
 	if code, out, _ := h.in(id, "realm", "explain", "/bot", "--json"); code != 0 || !strings.Contains(out, `"end":"server"`) {
 		t.Errorf("realm explain --json: exit %d, %q", code, out)
 	}

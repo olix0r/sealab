@@ -665,9 +665,12 @@ const (
 	spawning = `["` + RealmService + `","` + TaskService + `"]`
 )
 
-// rootHolds is what the root realm holds in these tests: the system's three
-// services and the one service of the host's table.
+// rootHolds is what the root realm holds in these tests, as a bind names it:
+// the system's three services and the one service of the host's table.
 var rootHolds = []string{RealmService, TaskService, VolumeService, serviceA}
+
+// rootShows is rootHolds as GET / of the root lists it, in order.
+var rootShows = []string{sysRealm, sysTask, sysVolume, serviceA}
 
 // answering is a stand-in upstream service that names itself in its answer.
 // It answers GET /<name> with a description.
@@ -1735,7 +1738,7 @@ func TestATaskLogsItsCallsUnderItsID(t *testing.T) {
 			calls = append(calls, line.Realm+" "+line.Service+"/"+line.Endpoint)
 		}
 	}
-	want := []string{RootRealm + " " + RealmService + "/New", RootRealm + " " + TaskService + "/Spawn", id + " " + serviceA + "/Call"}
+	want := []string{RootRealm + " " + keyShown(RealmService) + "/New", RootRealm + " " + keyShown(TaskService) + "/Spawn", id + " " + serviceA + "/Call"}
 	if !slices.Equal(calls, want) {
 		t.Fatalf("call lines %v, want %v", calls, want)
 	}

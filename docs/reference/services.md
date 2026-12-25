@@ -11,8 +11,11 @@ Whatever can reach a service's socket can state any realm path in the header `Se
 
 A name is a service name: one or more parts joined by dots, each a letter and then letters, digits and underscores.
 It has at most 48 bytes, so that the path of its socket binds: a unix socket takes at most 107 bytes.
-A name that starts with `sealab`, in any case, is the system's, and no directory gives it: not `sealab.runner.Write`, not `Sealab.runner.Write`, and not `sealabx`.
+A name of the directory that starts with `sealab`, in any case, is the system's, and no directory gives it: not `sealab.runner.Write`, not `Sealab.runner.Write`, and not `sealabx`.
 Two names of the system's are services of the directory: `sealab.telemetry.write`, the telemetry service, and `sealab.telemetry.read`, its read half, which a program of the host serves (see `docs/reference/telemetry.md`, "The Linker's spans").
+The root holds those two at the paths `/telemetry/write` and `/telemetry/read`, and no other service of the directory has a path of two parts.
+The names `sys` and `telemetry` are sets of the root, so a directory of either name is no service, and the Linker does not start while the directory holds one.
+This rule is of the host's directory alone: in a realm, a name that starts with `sealab` is a name like any other (see `docs/realm-contract.md`, "The system's paths").
 
 ### sealab host unit
 
@@ -87,12 +90,12 @@ It has no watch, no timer and no record of the directory, so what it finds is th
 - Anything else is no service: a name that is no service name, a name that starts with `sealab` and is neither `sealab.telemetry.write` nor `sealab.telemetry.read`, a link or a file in place of the directory, and a link, a regular file, a FIFO or a directory at the socket's path.
 - The Linker follows no link below the directory. It opens the directory, the service's directory and the socket each without following a link, checks that the last is a socket, and connects to the socket that it opened, through `/proc/self/fd`. A program owns its own directory, and could put a link at its socket's path between a check and a connect by the path; the Linker reaches sockets that no service may, such as the Runner's.
 - A listing reads at most 64 entries of the directory.
-  Above that, `GET /` and `sealab.realm/Show` with no realm of the host's socket answer `unavailable`, with a message that names the directory and says to remove from it each entry that is not a service, and the Linker logs "the host's services cannot be listed" with the same reason.
+  Above that, `GET /` and `/sys/realm/Show` with no realm of the host's socket answer `unavailable`, with a message that names the directory and says to remove from it each entry that is not a service, and the Linker logs "the host's services cannot be listed" with the same reason.
   They do not give a part of the services: which entries a partial read gives depends on the file system, and a listing that lacks a service looks whole.
   A call by name, `GET /<service>` and a `New` or a `Bind` that binds a name into a realm read no listing, and still reach their service.
   A `realm bind` of the root reads the listing, and answers `unavailable` too.
 
-The host's own socket holds every service of the directory, `sealab.realm`, `sealab.task` and `sealab.volume`, and each name that the root binds (see "A name that the root binds").
+The host's own socket holds every service of the directory, the system's services at `/sys/realm`, `/sys/task` and `/sys/volume`, and each name that the root binds (see "A name that the root binds").
 A realm below it holds the paths that it reaches a service by: those that its maker bound into it, the binds of the names that a daemon or a task of the realm serves, and its inward binds (see `docs/reference/realms.md`, "A realm's services").
 A service that starts is in the next listing of the host's socket, and no realm below it holds it.
 A service that stops keeps its directory: the host's socket lists it with an error, and a call answers `unavailable`.
@@ -121,7 +124,7 @@ The root lends `bsky.read` as it lends a service of the directory, and `service 
 The Linker keeps these names in `root-realm.json` in its state directory, and they stay after a restart.
 To bind a name at the root is to trust its server to take the calls of that name.
 It grants no facts: the Linker puts the facts that a server states, such as a count of tokens, on the span of a call only when the server's realm holds the attribute `sealab.telemetry/facts` (see `docs/reference/telemetry.md`, "The Linker's spans").
-Whoever can make a daemon or run a task that serves in that realm can serve the name in its place, and a task in a realm above it on the path can do so when it holds `sealab.realm` and `sealab.task`, so give no realm of the path a `sealab.realm` or a `sealab.task` that it does not need.
+Whoever can make a daemon or run a task that serves in that realm can serve the name in its place, and a task in a realm above it on the path can do so when it holds `/sys/realm` and `/sys/task`, so give no realm of the path a `/sys/realm` or a `/sys/task` that it does not need.
 
 To move a service into a realm, stop its program, remove its directory, and bind its name at the root: while the directory holds the name, the bind is refused with `already_exists`.
 Each realm that holds the name reaches the server at its next call, with no change of the realm and no restart of its tasks.
@@ -153,10 +156,10 @@ A service may state its protocol in its own description, in the member `protocol
 It has a second endpoint, `Decide`, which the protocol does not cover (see `docs/reference/inference.md`, "The llama service").
 The operator runs the program, so its word is the operator's.
 A protocol says what a service speaks, so that a client can find it, and grants no right to call.
-The Linker passes it into the entry of `GET /` and into the answer of `sealab.realm/Show`, and `sealab service list` and `sealab realm show` show it in the column `PROTOCOL`.
+The Linker passes it into the entry of `GET /` and into the answer of `/sys/realm/Show`, and `sealab service list` and `sealab realm show` show it in the column `PROTOCOL`.
 The Linker passes on the protocol of any service when it is a reference, and refuses a description whose protocol is not one.
 It holds no service to a value.
-The services `sealab.realm`, `sealab.task` and `sealab.volume` state `sealab.olix0r.net/realm/v1`, `sealab.olix0r.net/task/v1` and `sealab.olix0r.net/volume/v1`, the constants `RealmProtocol`, `TaskProtocol` and `VolumeProtocol` in `internal/linker`.
+The services `/sys/realm`, `/sys/task` and `/sys/volume` state `sealab.olix0r.net/realm/v1`, `sealab.olix0r.net/task/v1` and `sealab.olix0r.net/volume/v1`, the constants `RealmProtocol`, `TaskProtocol` and `VolumeProtocol` in `internal/linker`.
 Their names stay fixed.
 A task serves a description for a served name, and its protocol is what the task states, as a host service's protocol is what its operator states: the entry of `GET /` has the `protocol` that the description states, when it is a reference, and has `"server": true` (`docs/realm-contract.md`, "A realm's services").
 No other name that a realm holds reaches a program in a realm, so a server is the only program in a realm that can state a protocol.
@@ -198,6 +201,64 @@ rmdir $XDG_RUNTIME_DIR/sealab/services/main.anthropic
 ```
 
 A realm that holds the name keeps it, and a call answers `unavailable`.
+
+## A move from a name to a path
+
+A path of more than one part, such as `/bsky/read`, says what a service is for, and a realm lends a set of such paths with one bind.
+The system's own services need no step.
+The Linker serves them at `/sys/realm`, `/sys/task` and `/sys/volume`, and holds the telemetry service at `/telemetry/write` and `/telemetry/read`.
+It reads each name of before, such as `sealab.task`, as its path, in a bind, a record, a flag and a request.
+It writes the record of a realm in paths at the next change of that realm.
+`bin/sealab realm bind REALM --bind /sys/task` is such a change, and it changes nothing else of a realm that holds the service.
+
+A name that the root binds moves in three steps, in this order.
+The example moves `/bsky.read`, which the daemon `read` of the realm `atrt` serves, to `/bsky/read`.
+
+1. Bind the path beside the name.
+
+   ```
+   bin/sealab realm bind --bind /bsky/read=./atrt/read
+   ```
+
+   The root holds both, and each leads to the same server.
+2. Move each realm that holds the name: bind the path, move the programs of the realm to the path, and then give the realm its binds without the name.
+
+   ```
+   bin/sealab realm bind daftpunk --bind /bsky/read
+   bin/sealab realm bind daftpunk --exact --bind /bsky/read --bind /sys/task --image base
+   ```
+
+   `--exact` makes the realm what `realm new` with the same options makes, so give it everything that the realm keeps.
+   `bin/sealab realm show daftpunk` lists what the realm holds now.
+   Bind the path in a realm before you bind it in the realms below it.
+   Take the name from the realms below a realm before you take it from that realm, or the change is refused.
+3. Remove the name from the root, when `bin/sealab realm list` shows no realm that holds it.
+
+   ```
+   bin/sealab realm bind --exact --bind /bsky/read=./atrt/read --image base=localhost/sealab-base:dev
+   ```
+
+   `--exact` drops the rest of the root, so give it each name and each word that the root keeps.
+   The change is not refused while a realm holds the name: a call of the name in that realm then answers `unavailable`, so do this step only when no realm holds it.
+
+A service of the host's directory has the path `/NAME` alone, and the root binds no path to it.
+To give it a path of more parts, serve it from a daemon of a realm ("A name that the root binds"), and then do the three steps.
+
+The proxy of a harness finds its model at `/model/KIND` first, such as `/model/anthropic`, and then under the names of before (see `docs/reference/agents.md`).
+No part of sealab binds `/model`: the operator does, in the three steps.
+
+### A Linker from before the paths
+
+A Linker from before this form restores a record that this Linker wrote, and reads `/sys/task` as a path to a service `sys` of the host, which the host does not have.
+- A bind of a path of the system's answers `unavailable` there, and the realm does not hold `sealab.realm`, `sealab.task` or `sealab.volume`: its tasks run no task and make no realm.
+- A realm whose record holds another name that starts with `sealab`, as a bind or as a name that a daemon or a task serves, is held at the restore.
+  So is a realm whose record binds one of the five names to a path, such as `/sealab.task` to `/sys/task`: this Linker writes that bind only for a realm that holds the name as a path of its own.
+  So is a realm whose record binds a path of the system's to one of the five names, such as `/sys/task` to `/sealab.task`: this Linker writes that bind for a realm that a `New` with `sealab.task` makes below a realm that holds the name as a path of its own.
+- No record is lost, and the host acts on each realm.
+  `sealab realm bind REALM --exact --bind sealab.task`, with everything else that the realm keeps, gives a realm the service again with that Linker.
+  Without `--exact`, the bind of `/sys/task` stays, and the command line in the realm fails on it.
+- A record that the Linker from before then writes can hold a name beside its path, such as `/sealab.task` beside `/sys/task`.
+  This Linker restores it (`docs/realm-contract.md`, "The system's paths").
 
 ## A service in Go
 

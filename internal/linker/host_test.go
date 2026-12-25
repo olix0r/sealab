@@ -74,7 +74,7 @@ func TestTheHostGivesNoNameOfTheSystem(t *testing.T) {
 		h.put(name, read)
 	}
 	root := rootCaller(l)
-	if got := readRoot(t, mustCall(t, root, "GET", "/", "")).names(); !slices.Equal(got, slices.Sorted(slices.Values(rootHolds))) {
+	if got := readRoot(t, mustCall(t, root, "GET", "/", "")).names(); !slices.Equal(got, rootShows) {
 		t.Fatalf("a host that lists the system's names gives the root %v", got)
 	}
 	child := socketCaller(socketOf(dir, startTask(t, root, spawning)))
@@ -111,7 +111,7 @@ func TestAServiceAddedChangedAndRemovedWhileARealmLives(t *testing.T) {
 	// Added: the host's socket holds it at once, and the realm does not.
 	const serviceB = "test.B"
 	h.put(serviceB, answering(serviceB))
-	if got := readRoot(t, mustCall(t, root, "GET", "/", "")).names(); !slices.Equal(got, []string{RealmService, TaskService, VolumeService, serviceA, serviceB}) {
+	if got := readRoot(t, mustCall(t, root, "GET", "/", "")).names(); !slices.Equal(got, []string{sysRealm, sysTask, sysVolume, serviceA, serviceB}) {
 		t.Fatalf("after an add the root lists %v", got)
 	}
 	wantCodeOf(t, mustCall(t, child, "POST", "/"+serviceB+"/Call", `{}`), http.StatusNotFound, service.NotFound)
@@ -168,10 +168,10 @@ func TestARestartKeepsARealmWhoseServiceIsGone(t *testing.T) {
 	}
 }
 
-// A record names only what a realm was bound, and no realm is bound the
-// Runner's Write. A record that names it anyway is refused at the restore,
-// and its realm goes, so that no listing of a realm shows the name.
-func TestARestoreRefusesARecordThatHoldsANameOfTheSystemsOwn(t *testing.T) {
+// No realm is bound the Runner's Write. A record that names it anyway
+// restores, and the name leads to nothing: no service of the host has a name
+// that starts with sealab, and the Runner's services are in no table.
+func TestARecordThatNamesTheRunnersWriteRestoresAndTheNameLeadsToNothing(t *testing.T) {
 	fr := newFakeRunner()
 	l1, dir := newTestLinker(t, fr, nil)
 	tk := startTask(t, rootCaller(l1), `["`+serviceA+`"]`)
@@ -193,8 +193,8 @@ func TestARestoreRefusesARecordThatHoldsANameOfTheSystemsOwn(t *testing.T) {
 	}
 	l2 := relink(t, fr, l1, nil)
 	l2.cascade.Wait()
-	wantClosed(t, dir, a)
-	wantClosed(t, dir, tk)
+	wantOpen(t, dir, tk)
+	wantCodeOf(t, mustCall(t, socketCaller(socketOf(dir, tk)), "POST", "/"+writeService+"/Stop", `{"id":"abcdefgh"}`), http.StatusServiceUnavailable, service.Unavailable)
 }
 
 // A service of the host states its protocol in its own description, and the
@@ -231,7 +231,7 @@ func TestTheListingCarriesTheProtocolThatAServiceOfTheHostStates(t *testing.T) {
 			t.Errorf("the entry of %s has a protocol: %v", name, e)
 		}
 	}
-	for name, want := range map[string]string{RealmService: "sealab.olix0r.net/realm/v1", TaskService: "sealab.olix0r.net/task/v1"} {
+	for name, want := range map[string]string{sysRealm: "sealab.olix0r.net/realm/v1", sysTask: "sealab.olix0r.net/task/v1"} {
 		if err := json.Unmarshal(r.entry(t, name)["protocol"], &got); err != nil || got != want {
 			t.Errorf("the entry of %s has the protocol %q, want %q", name, got, want)
 		}

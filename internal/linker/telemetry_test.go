@@ -196,7 +196,7 @@ func TestTheLinkersSpanOfATasksCallIsInItsTrace(t *testing.T) {
 		t.Fatalf("Trace holds %v, want the span of the Spawn, the span of the life and the span of the call", spans)
 	}
 	spawn, _ := spans[0].(map[string]any)
-	if spawn["speaker"] != "system" || spawn["path"] != "/" || spawn["name"] != TaskService+"/Spawn" || spawn["trace_by"] != service.TraceByLinker {
+	if spawn["speaker"] != "system" || spawn["path"] != "/" || spawn["name"] != keyShown(TaskService)+"/Spawn" || spawn["trace_by"] != service.TraceByLinker {
 		t.Errorf("the first span is %v, want the Linker's span of the Spawn, of the root, in a trace that the Linker chose", spawn)
 	}
 	lived, _ := spans[1].(map[string]any)

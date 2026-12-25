@@ -21,7 +21,7 @@ func TestABindReachesEveryTaskOfTheRealmAndTheTasksThatTheyRan(t *testing.T) {
 	c := spawnIn(t, root, `{"realm":"grow/below","image":"img"}`)
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"grow","bind":{"anthropic":"`+serviceA+`"}}`)
 	for _, id := range []string{a, b} {
-		if got := heldNames(t, socketCaller(socketOf(dir, id))); !slices.Equal(got, []string{"anthropic", RealmService, TaskService}) {
+		if got := heldNames(t, socketCaller(socketOf(dir, id))); !slices.Equal(got, []string{"anthropic", sysRealm, sysTask}) {
 			t.Fatalf("task %s holds %v", id, got)
 		}
 	}
@@ -107,7 +107,7 @@ func TestABindThatRacesARestartReachesTheTasks(t *testing.T) {
 		t.Fatal("the hook never ran")
 	}
 	for _, id := range []string{a, b} {
-		if got := heldNames(t, socketCaller(socketOf(dir, id))); !slices.Equal(got, []string{"anthropic", TaskService}) {
+		if got := heldNames(t, socketCaller(socketOf(dir, id))); !slices.Equal(got, []string{"anthropic", sysTask}) {
 			t.Fatalf("task %s holds %v", id, got)
 		}
 	}
@@ -116,7 +116,7 @@ func TestABindThatRacesARestartReachesTheTasks(t *testing.T) {
 	}
 	relink(t, fr, l1, nil)
 	for _, id := range []string{a, b} {
-		if got := heldNames(t, socketCaller(socketOf(dir, id))); !slices.Equal(got, []string{"anthropic", TaskService}) {
+		if got := heldNames(t, socketCaller(socketOf(dir, id))); !slices.Equal(got, []string{"anthropic", sysTask}) {
 			t.Fatalf("after a second restart task %s holds %v", id, got)
 		}
 	}

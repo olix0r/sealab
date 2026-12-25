@@ -126,7 +126,7 @@ func TestATaskReadsItselfWithShowAndItsListOmitsIt(t *testing.T) {
 			t.Errorf("the description of List does not say what it returns without realm:\n%s", e.Description)
 		}
 	}
-	const sentence = "A task that holds sealab.task can read itself by its id with Show, and its own List omits it."
+	const sentence = "A task that holds /sys/task can read itself by its id with Show, and its own List omits it."
 	var seen int
 	for _, e := range d.Endpoints {
 		if e.Name != "Show" && e.Name != "List" {
@@ -186,7 +186,7 @@ func TestShowOfARealmGivesTheRealmsBelowItAndItsTree(t *testing.T) {
 		}
 		got = append(got, fmt.Sprintf("%s %s %d %d", r.Name, strings.Join(held, ","), r.Running, r.Ended))
 	}
-	want := []string{"proj/a sealab.task=sealab.task 1 1", "proj/a/deep  0 0", "proj/b  0 1"}
+	want := []string{"proj/a /sys/task=/sys/task 1 1", "proj/a/deep  0 0", "proj/b  0 1"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the realms below proj:\n%q\nwant\n%q", got, want)
 	}

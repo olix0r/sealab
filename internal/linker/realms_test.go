@@ -3,6 +3,7 @@ package linker
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -49,7 +50,7 @@ func TestNewMakesARealmWithNoTaskAndNoSocket(t *testing.T) {
 	bareRecord(t, rec)
 	wantRec := map[string]any{
 		"id": id, "parent": RootRealm, "name": "team-work", "no_run": true,
-		"services":   map[string]any{"anthropic": serviceA, TaskService: TaskService},
+		"services":   map[string]any{"anthropic": serviceA, sysTask: sysTask},
 		"memory_max": float64(268435456), "processes_max": float64(128),
 		"images": map[string]any{"img": "@root:img"},
 	}
@@ -73,7 +74,7 @@ func TestATaskHoldsEveryNameOfItsRealmUnderTheSameName(t *testing.T) {
 		t.Fatalf("the Runner's calls %q: the task starts below its realm", got)
 	}
 	c := socketCaller(socketOf(dir, id))
-	if got := heldNames(t, c); !slices.Equal(got, []string{"anthropic", TaskService}) {
+	if got := heldNames(t, c); !slices.Equal(got, []string{"anthropic", sysTask}) {
 		t.Fatalf("the task lists %v", got)
 	}
 	if got := pathSeen(t, mustCall(t, c, "POST", "/anthropic/Call", `{}`)); got != "/"+serviceA+"/Call" {
@@ -91,7 +92,7 @@ func TestATaskHoldsEveryNameOfItsRealmUnderTheSameName(t *testing.T) {
 	shown := callOK(t, root, realmSvc+"/Show", `{"realm":"team-work"}`)
 	wantNames := []any{
 		map[string]any{"name": "anthropic", "protocol": proto, "to": serviceA, "given": serviceA},
-		map[string]any{"name": TaskService, "protocol": TaskProtocol, "to": TaskService, "given": TaskService},
+		map[string]any{"name": sysTask, "protocol": TaskProtocol, "to": sysTask, "given": sysTask},
 	}
 	if !reflect.DeepEqual(shown["services"], wantNames) || shown["memory_max"] != float64(268435456) {
 		t.Fatalf("Show answered %v", shown)
@@ -182,7 +183,7 @@ func TestTheRuleOnDepthHoldsAtTheLimit(t *testing.T) {
 	callOK(t, at15, realmSvc+"/Bind", `{"realm":"later","bind":`+spawning+`}`)
 	lastSocket := socketOf(dir, spawnIn(t, at15, `{"realm":"later","image":"img"}`))
 	last := socketCaller(lastSocket)
-	if got := heldNames(t, last); !slices.Equal(got, []string{RealmService, TaskService}) {
+	if got := heldNames(t, last); !slices.Equal(got, []string{sysRealm, sysTask}) {
 		t.Fatalf("the task at the greatest depth holds %v", got)
 	}
 	// A task at depth 15 runs a task with no realm, which holds its names.
@@ -241,13 +242,19 @@ func TestARealmReachesNothingThatItsSourceDoesNotHold(t *testing.T) {
 		wantCodeOf(t, got, http.StatusNotFound, service.NotFound)
 		wantIdentical(t, got, missing)
 	}
-	for _, bind := range []string{`{"` + runner.WriteService + `":"` + serviceA + `"}`, `{"x":"` + RealmService + `"}`} {
-		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","bind":`+bind+`}`), http.StatusBadRequest, service.InvalidArgument)
+	// The spelling of a path gives and takes nothing: a path that reads as
+	// the Runner's leads to the service that it is bound to.
+	for i, bind := range []string{`{"` + runner.WriteService + `":"` + serviceA + `"}`, `{"x":"` + RealmService + `"}`} {
+		newNamed(t, root, fmt.Sprintf(`{"name":"x%d","bind":%s}`, i, bind))
+	}
+	spelled := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"x0","image":"img"}`)))
+	if got := pathSeen(t, mustCall(t, spelled, "POST", "/"+runner.WriteService+"/Start", `{}`)); got != "/"+serviceA+"/Start" {
+		t.Fatalf("the path that is spelled as the Runner's reached %s", got)
 	}
 	n := len(fr.made())
 	newBelow(t, ca, `{"name":"h","bind":{"m":"`+serviceA+`","`+TaskService+`":"`+TaskService+`"}}`)
 	c := socketCaller(socketOf(dir, spawnIn(t, ca, `{"realm":"h","image":"img"}`)))
-	if got := heldNames(t, c); !slices.Equal(got, []string{"m", TaskService}) {
+	if got := heldNames(t, c); !slices.Equal(got, []string{"m", sysTask}) {
 		t.Fatalf("the task lists %v", got)
 	}
 	for _, path := range []string{"/" + runner.WriteService + "/Start", "/" + runner.ReadService + "/List", "/" + serviceA + "/Call", "/anthropic/Call", realmSvc + "/New"} {
@@ -365,7 +372,7 @@ func TestEveryExampleOfTheSystemsServicesIsACallThatWorks(t *testing.T) {
 	root := rootCaller(l)
 	examples := map[string][]servicetest.Example{}
 	for _, svc := range []string{RealmService, TaskService} {
-		for _, e := range servicetest.Check(t, bareDescriptions(t, l.Root()), svc).Endpoints {
+		for _, e := range servicetest.Check(t, bareDescriptions(t, l.Root()), keyShown(svc)).Endpoints {
 			examples[svc+"/"+e.Name] = e.Examples
 		}
 	}

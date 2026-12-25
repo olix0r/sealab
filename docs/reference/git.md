@@ -44,6 +44,7 @@ The service fetches into the copy under one lock; a push writes its pack in its 
 git runs the program `git-remote-NAME` for a remote whose URL is `NAME::REST`.
 The binary `sealab` is that program under the name `git-remote-sealab`, a link beside `sealab` in the base image and in the images built on it.
 For the URL `sealab::git`, it calls the realm's name `git` on the realm socket that the command line finds (see `docs/reference/command-line.md`, "What a command prints"): `list` by `Refs`, `fetch` by `Fetch` and `git bundle unbundle -`, and `push` by a bundle of what the remote lacks and `Push`.
+For the URL `sealab::git/NAME`, it calls the path `/git/NAME` of the realm, and a `/` first, as in `sealab::/git/NAME`, changes nothing.
 It checks the whole answer of `Refs` before it prints its first line to git: each id is one of SHA-1, each name is of a branch or a tag that `git check-ref-format` takes, no name comes twice, and `HEAD` names a branch of the list.
 After a fetch, it checks that the repository holds each object that git asked for and all that the object reaches, as git checks a fetch: `git rev-list --objects --stdin --not --all --quiet`.
 The old value of a ref is the lease that git gives, as jj gives with each push, or else the value of the last `list`.

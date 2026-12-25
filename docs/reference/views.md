@@ -122,7 +122,7 @@ Without `--open`, it needs a terminal on standard input and standard output, and
 Without `--open`, and without a terminal or with one that does not start, it ends with one line on standard error, the code `unavailable` and the status 1.
 `q`, Ctrl-C, SIGINT, SIGTERM and SIGHUP each end it with the status 0, and restore the terminal.
 
-The tree reads `List` of `sealab.realm` and `List` of `sealab.task` with `usage`, and `Usage` of the read service.
+The tree reads `List` of `/sys/realm` and `List` of `/sys/task` with `usage`, and `Usage` of the read service.
 The view makes the share of a processor from two reads of `cpu_usec`, and shows none for a first read or for a counter that went down.
 It reads at most 1000 parts of one answer of `Usage`; past that it shows no calls, and says why.
 The calls and the tokens are those that the inference service counted on the Linker's spans; a harness's own count is in no sum.
@@ -177,7 +177,7 @@ The Linker is busy when the calls that ended in the last 2 seconds took 800 ms o
 A call counts when it ends.
 A call is a span that the Linker stated, which has the speaker `system` on its resource; the span `sealab.task`, the life of a task, is no call.
 A call of the path `/` does not count: the host's own programs make those, and this view does too.
-A call to the service `sealab.telemetry.write` does not count either: an export of spans says that work happened, and is not work.
+A call to the service `/telemetry/write` does not count either: an export of spans says that work happened, and is not work.
 The mark reads the times, the speaker and the name of each span of an export, and no other text of a sender.
 It gets them from one `Follow` of the signal `traces`, with `last` set to 1, that runs as long as the tree runs.
 The path of that `Follow` is `/` on the host, the path of the realm for `sealab top REALM`, and at a task's socket the path that the read service lets the task read, which is the task's own: its calls have the path `/`, so the mark there never sees a busy Linker.
@@ -188,7 +188,7 @@ A `Follow` that ends starts again after a wait of 1 to 30 seconds, as those of t
 
 The read service gives a caller its own path and what is below it, and a task's own path has nothing below it.
 The tree shows the realms and the tasks that the caller can list, and "The view of a host" says which lines have calls and a view at each socket.
-Inside a task, `List` of `sealab.task` gives no task that the host ran in the task's realm.
+Inside a task, `List` of `/sys/task` gives no task that the host ran in the task's realm.
 
 Rex has no scope: a process that holds its socket can type into each pane of the account.
 So a realm never holds that socket, and an agent in a realm opens no pane.
@@ -199,7 +199,7 @@ Its views work in its own task, at the task's socket, and show what the read ser
 `sealab view task TASK` fills the terminal with a view of one task, until `q`, Ctrl-C, SIGINT, SIGTERM or SIGHUP, and ends with the status 0.
 No view is a flat stream of spans: a stream and the trace of the same task show the same spans twice, and most lines of an agent's stream are parts of another line.
 TASK is an id or a label, with `--realm` as the verbs of `task` take it, and a task that does not exist is refused before the screen starts, as `sealab task show` refuses it.
-The upper part is the task's id, label, realm, image, network and devices when it has them, state with its exit status or reason, time, memory and processor time, as `Show` of `sealab.task` gives them.
+The upper part is the task's id, label, realm, image, network and devices when it has them, state with its exit status or reason, time, memory and processor time, as `Show` of `/sys/task` gives them.
 The lower part is the tree of the task's spans, drawn as "The view of a trace" draws a trace, from the path of the task's line in `sealab top`.
 The span of the task's own life shows on no line, because the upper part says what it says: its children stand at the left edge.
 Each line starts with the time of its start, `15:04:05`, in local time, and has no bar.
@@ -275,9 +275,9 @@ The second of two quick clicks on two lines of the tree selects its line and ope
 `sealab view realm [REALM]` has the form of `sealab view task`: the same keys in the traces, the same end, the same refusal before the screen starts, `--open WHERE`, `--near PANE` and `--json`.
 `--json` without `--open` prints the rows: one for each trace, the newest 200 at most (see "The rows as JSON").
 REALM is a name or an id, as `sealab realm show` takes it, and a realm that does not exist is refused before the screen starts.
-The upper part is the realm's name, id, limits, memory and processor time, as `Show` of `sealab.realm` with `usage` gives them.
+The upper part is the realm's name, id, limits, memory and processor time, as `Show` of `/sys/realm` with `usage` gives them.
 After the id, the line `below` names each realm below it, by its name within the realm, such as `review, work`; a realm with none has no such line.
-Below those lines, the part `holds` shows what `Show` of `sealab.realm` gives of the realm, in eight sections: `services`, `volumes`, `images`, `networks`, `devices`, `attributes`, `variables` and `daemons`.
+Below those lines, the part `holds` shows what `Show` of `/sys/realm` gives of the realm, in eight sections: `services`, `volumes`, `images`, `networks`, `devices`, `attributes`, `variables` and `daemons`.
 Each section is one line when the view opens: its word, its count and the first names that fit, such as `services   16  anthropic, bsky.read, git, …`; the names end with `…` when more follow.
 Tab moves the selection between this part and the traces, and the line of status shows the keys of the part that has it: `←→ Fold` and `⏎ Open`.
 Up and Down select a line of the part.
@@ -348,7 +348,8 @@ The lower part is one line for each call into the name from the path of the real
 A line has the time, `15:04:05` with the day when one line is of another day, the caller, the endpoint, the status, the duration, and the bytes up and down.
 The caller is the label of the task, and else its id; the host's socket is `host`.
 The calls are the spans of the speaker `system` whose attribute `sealab.service` is the name, or, at the path `/`, whose attribute `sealab.host_service` is the name, from one `Follow` of the path with `last` 1,000 and the exports that come after.
-The Linker makes no span of a call of `sealab.realm`, `sealab.volume` or `sealab.telemetry.write` (see `telemetry.md`, "The Linker's spans"), so the view of such a name shows no call, and its upper part says so.
+For a path of the system's, the attribute holds the path with no `/` first, such as `sys/task`.
+The Linker makes no span of a call of `/sys/realm`, `/sys/volume` or `/telemetry/write` (see `telemetry.md`, "The Linker's spans"), so the view of such a name shows no call, and its upper part says so.
 The endpoint, the status and the bytes are the attributes `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up` and `sealab.bytes_down`; a span that lacks one shows `-`.
 The view holds the newest 200 calls, and says `newest 200 of N calls` in the line of status when there were more.
 A busy realm can push the calls of a quiet service out of the newest 1,000 exports, and the view then holds fewer calls than were made.
@@ -364,7 +365,7 @@ The keys are `q Quit`, `Esc Back` in a view that another view opened, `⏎ Open`
 
 ```
 $ sealab view service --realm team bsky.read
-$ sealab view service sealab.telemetry.read
+$ sealab view service /telemetry/read
 ```
 
 The pane of Rex runs `PROGRAM view service NAME --realm ID` with the label `service NAME`, or for the host `PROGRAM view service NAME`.
@@ -389,7 +390,7 @@ team/work     repair             1m11s error |                           █    
 
 The view is the tree of the spans of one trace, which `Trace` of the read service gives, across tasks.
 A line has the realm of a task, the name, indented by its place on the screen, the duration, a mark for an error, the bar, and `+N`.
-A call of `sealab.task/Run` or `sealab.task/Spawn` of the speaker `system` that started one task, and has one child, which is the span of that task's life, and no error of its own, shows on no line, and the task stands in its place.
+A call of `/sys/task/Run` or `/sys/task/Spawn` of the speaker `system` that started one task, and has one child, which is the span of that task's life, and no error of its own, shows on no line, and the task stands in its place.
 `+N` does not count it.
 A call that started two tasks, and a call with an error, show their own lines.
 `--span` with the id of such a call selects the line of its task.
@@ -569,7 +570,7 @@ The fact of the line of status is the state of the task, and for a task that has
 When the Runner dropped bytes past its limit, the fact says `cut by the Runner`.
 A task that is removed leaves in the view what the view has, and the fact says `removed`.
 
-The view reads `Output` of `sealab.task` with `follow`, one call for each stream that it shows, and `Show` each 2 seconds until the task has ended.
+The view reads `Output` of `/sys/task` with `follow`, one call for each stream that it shows, and `Show` each 2 seconds until the task has ended.
 A follow that is cut, as after the stillness of a call, starts again after a wait of 1 to 30 seconds: the output from the byte after the last one that the view has, and the log from its end.
 When the task cut its output shorter than what the view has, the view reads it from the start again.
 After the end of a follow of the log, one more read gives the last lines.

@@ -29,10 +29,31 @@ var (
 	TelemetryRead  = Service{"/telemetry/read", host.TelemetryReadName, readapi.Protocol}
 )
 
+// System lists the services of the system.
+var System = []Service{Realm, Task, Volume, TelemetryWrite, TelemetryRead}
+
+// Path returns the path that name is read as: the path of a service of the
+// system for today's name of it, and else name with "/" first. Two names of
+// one path are equal by it, whichever Linker wrote them.
+func Path(name string) string {
+	for _, s := range System {
+		if s.Is(name) {
+			return s.Path
+		}
+	}
+	return URL(name)
+}
+
+// Is reports whether name is s: its path, or today's name, each with or
+// without "/" first. The Linker names a span by the path with no "/".
+func (s Service) Is(name string) bool {
+	return URL(name) == s.Path || URL(name) == URL(s.Name)
+}
+
 // Today returns today's name of the service of the system at the path name, or
 // that name is with "/" first, and name itself when it is neither.
 func Today(name string) string {
-	for _, s := range []Service{Realm, Task, Volume, TelemetryWrite, TelemetryRead} {
+	for _, s := range System {
 		if s.Path == name || URL(s.Name) == name {
 			return s.Name
 		}

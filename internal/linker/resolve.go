@@ -248,8 +248,8 @@ func (r route) local() (paths.Step, bool) {
 }
 
 // target returns what the path of the route reaches: the token of a local path
-// from the realm that it starts at, or the path of the service of the host. It
-// is empty for a path that reaches neither.
+// from the realm that it starts at, or the name of the table of the server at
+// the root, with what follows it. It is empty for a path that reaches neither.
 func (r route) target() string {
 	if s, ok := r.local(); ok {
 		parts := s.Path.Parts()
@@ -272,9 +272,11 @@ func (r route) target() string {
 		}
 		return out
 	}
-	// The host has no path of two parts that a bind names.
-	if r.answer.Kind == paths.Outside && r.named <= 1 {
-		return strings.Join(r.answer.Rest, "/")
+	// The binds name no more parts than the server at the root has.
+	if r.answer.Kind == paths.Outside {
+		if name, n := outside(r.answer.Rest); n > 0 && r.named <= n {
+			return strings.Join(append([]string{name}, r.answer.Rest[n:]...), "/")
+		}
 	}
 	return ""
 }

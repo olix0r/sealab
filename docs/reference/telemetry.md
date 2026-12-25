@@ -2,8 +2,9 @@
 
 The telemetry service is a service of the host that takes the Linker's span of each call and the telemetry of a realm's tasks, and answers a reader from what it took.
 One process hosts two services, each with its own name and its own socket: the intake, which takes, and the read service, which answers.
-The intake has the name `sealab.telemetry.write`, which is the system's: the Linker finds it by that name, and sends its spans to that name alone.
-The read service has the name `sealab.telemetry.read`, which is the system's too: the Linker sends it nothing, and a view finds it by the path `/telemetry/read` or else by that name, and checks its protocol (see `command-line.md`).
+The intake has the name `sealab.telemetry.write` in the host's directory of services, which is the system's: the Linker finds it by that name, and sends its spans to that name alone.
+The read service has the name `sealab.telemetry.read` there, which is the system's too: the Linker sends it nothing, and a view finds it by the path `/telemetry/read` or else by that name, and checks its protocol (see `command-line.md`).
+The root holds the two at the paths `/telemetry/write` and `/telemetry/read`, and a realm binds those paths (`docs/realm-contract.md`, "The system's paths").
 No other service of the host has a name that starts with `sealab`.
 A realm that holds the attribute `sealab.telemetry/facts` states facts of the calls that its daemons and tasks serve ("The Linker's spans").
 A realm's maker binds each name apart, so a realm that sends does not read unless it also holds the read service's name.
@@ -92,8 +93,8 @@ systemctl --user daemon-reload && systemctl --user start sealab-svc-sealab.telem
 The unit gives the program no network, a read-only root and no capability.
 The store is `%S/sealab/services/sealab.telemetry.write/telemetry.db`, by default below `~/.local/state`.
 The image has no directory for a temporary file: the service tells SQLite to keep in memory what a sort needs.
-A realm sends with `--bind sealab.telemetry.write`, and a realm reads with `--bind sealab.telemetry.read`.
-A Linker of a build that does not know the name `sealab.telemetry.write` or `sealab.telemetry.read` holds a realm whose record binds it, at its restore, as it holds any realm with a name of the system's that it does not give (`docs/realm-contract.md`, "A realm's services").
+A realm sends with `--bind /telemetry/write`, and a realm reads with `--bind /telemetry/read`.
+A bind of `sealab.telemetry.write` or of `sealab.telemetry.read` is read as a bind of its path.
 `sealab top` on the host needs no bind: the host's socket holds every service.
 
 The second name is the operator's to keep apart.
@@ -175,16 +176,16 @@ The test of NixOS starts the unit, as the modules of Nix place it (`nix/nixos-te
 
 ## The Linker's spans
 
-The Linker sends the telemetry service a span of a call, when the host has the service `sealab.telemetry.write`.
+The Linker sends the telemetry service a span of a call, when the host has the service `/telemetry/write`.
 It reads the host's directory at each call, as it does for every name: with no directory of that name it makes no span, and when the service starts, the next call has one.
 A realm needs no name for this: each call of a task passes the Linker.
 
-- `sealab.task/Run` and `sealab.task/Spawn` make a span, from every caller: the task that they start has that span above its own.
+- `/sys/task/Run` and `/sys/task/Spawn` make a span, from every caller: the task that they start has that span above its own.
   A call of an endpoint of a service of the host, or of a server, makes a span when a realm or a task makes the call.
   From the host's socket it makes a span too, in the path `/`.
-  A call of `sealab.telemetry.read` from the host's socket makes none, and the service that the name leads to decides, not the name that the caller used: `sealab top` polls the read service there, so its reads would fill the store that it reads.
-  A call of the Linker's own endpoints from the host's socket makes none either, as `sealab top` polls `sealab.realm` and `sealab.task` there too: only `Run` and `Spawn` make a span.
-  Every other call of the system's own services makes none, so a view that polls `List` adds nothing, and a call of `sealab.telemetry.write` makes none, so an export makes no span of itself.
+  A call of `/telemetry/read` from the host's socket makes none, and the service that the name leads to decides, not the name that the caller used: `sealab top` polls the read service there, so its reads would fill the store that it reads.
+  A call of the Linker's own endpoints from the host's socket makes none either, as `sealab top` polls `/sys/realm` and `/sys/task` there too: only `Run` and `Spawn` make a span.
+  Every other call of the system's own services makes none, so a view that polls `List` adds nothing, and a call of `/telemetry/write` makes none, so an export makes no span of itself.
   A call of the read service from a realm makes a span in that realm's path, as a call of any service of the host does.
 - The span has the ids of the Linker's line of the call: `traceId` and `spanId` are `trace_id` and `span_id`, and `parentSpanId` is `parent_span_id`.
   A call that brings no trace context is in the trace of its task, below the span of the task's life, so the Linker states the trace of such a span (`docs/realm-contract.md`, "What the Linker does").
@@ -359,7 +360,7 @@ So a caller learns no id above itself, and the root reads each path from the roo
 A task's own path has nothing below it: a realm that a task makes is below the task's realm.
 So a task that holds the name reads what it sent itself, and the root is the one reader of a whole tree.
 `sealab service call` on the host reads as the root, as the examples below do.
-`invalid_argument` has the causes that `sealab service describe sealab.telemetry.read/ENDPOINT` lists.
+`invalid_argument` has the causes that `sealab service describe /telemetry/read/ENDPOINT` lists.
 
 - **`Usage`** returns what a path and the paths below it spent on model calls.
   Its input has `path`, `since`, `until` and `after`, each optional; `since` and `until` are instants in RFC 3339, and `until` is the first instant after the window.
@@ -373,7 +374,7 @@ So a task that holds the name reads what it sent itself, and the root is the one
   A count of tokens above 2^40 in one call is no count, and a sum that is above the greatest 64-bit integer stays at it.
   A sum above 2^53 is near and not exact: the service adds the counts as numbers with a fraction.
   ```
-  sealab service call sealab.telemetry.read/Usage '{"since":"2026-12-14T00:00:00Z"}'
+  sealab service call /telemetry/read/Usage '{"since":"2026-12-14T00:00:00Z"}'
   ```
 - **`Trace`** returns the spans of one trace that the caller can read.
   Its input has `trace_id`, 32 hexadecimal digits, and `path` and `cursor`, each optional.
@@ -403,7 +404,7 @@ So a task that holds the name reads what it sent itself, and the root is the one
   A span with the name `sealab.task`, of the speaker `system`, is the span of a task's life: it is there open from the Linker's record of the task's start, and the span with its end takes its place when the task ends ("The Linker's spans").
   The trace holds the spans of the session, the Linker's span of each call of the task that brought no trace context of its own, and the same of each task that the task started with such a call:
   ```
-  sealab service call sealab.telemetry.read/Trace '{"trace_id":"cdf9b9efdaedd503b946077fc4b15db7"}'
+  sealab service call /telemetry/read/Trace '{"trace_id":"cdf9b9efdaedd503b946077fc4b15db7"}'
   ```
   The top span of a session names the Linker's span of the `Spawn` or the `Run` as its parent, and the answer holds that span, with the speaker `system`, when the caller can read the path of the caller of that call (see "The Linker's spans").
 - **`Follow`** gives each export after a cursor, as it comes, until the caller ends the call, or, with `once`, until it has given what the service held when the call began.
@@ -426,7 +427,7 @@ So a task that holds the name reads what it sent itself, and the root is the one
   A line `gone` and the reader that the removal of old exports passes act as without `once`.
   The call starts no wait for new exports, and it sends no empty object.
   ```
-  sealab service call sealab.telemetry.read/Follow '{"once":true,"last":20,"signals":["traces"]}'
+  sealab service call /telemetry/read/Follow '{"once":true,"last":20,"signals":["traces"]}'
   ```
   The answer is a stream of JSON objects, one to a line, with the content type `application/x-ndjson`.
   A line has at most 2 MiB.

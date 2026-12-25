@@ -396,7 +396,7 @@ func (d *pdriver) agree() error {
 	for _, r := range live {
 		h, _ := d.m.heldOf(r)
 		run, ended := d.m.counts(r)
-		want = append(want, fmt.Sprintf("%s %v running=%d ended=%d", r.key, sortedPairs(h.services), run, ended))
+		want = append(want, fmt.Sprintf("%s %v running=%d ended=%d", r.key, shownPairs(h.services), run, ended))
 	}
 	if !slices.Equal(got, want) {
 		return tfault("List of realms", "differs", "the model's list", "the Linker lists\n  %q\nthe model says\n  %q", got, want)
@@ -668,7 +668,7 @@ func genBody(r *rand.Rand, m *pmodel, p *prealm, o *pop) {
 		case len(names) > 0:
 			to := choose(r, names...)
 			name := to
-			if !reservedName(to) && r.IntN(2) == 0 {
+			if r.IntN(2) == 0 {
 				name = choose(r, "x", "y")
 			}
 			o.Bind[name] = to

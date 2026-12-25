@@ -52,8 +52,8 @@ const (
 // A record is read with encoding/json and not service.Decode, so that a
 // member that a later Linker adds does not make an earlier one end it.
 //
-// This Linker restores no record of the form before the services
-// sealab.realm and sealab.task. An install of it over a system of that form
+// This Linker restores no record of the form before the realm service and the
+// task service. An install of it over a system of that form
 // leaves that system's tasks to the operator, who stops them before the
 // install: the Runner lists no unit of the earlier form, so no such record
 // can lead to a live realm. Such a record is held, as every record that does
@@ -558,7 +558,13 @@ func (l *Linker) restore() error {
 			if k := recs[id]; k.IsRealm && !k.Closing {
 				l.mu.Lock()
 				if p := l.realms[k.Parent]; p.isRealm() {
-					p.heldHolds = append(p.heldHolds, slices.Collect(maps.Values(k.Services))...)
+					for _, to := range k.Services {
+						// As boundNames.read reads a right side.
+						if !p.held.has(to) {
+							to = todayKey(to)
+						}
+						p.heldHolds = append(p.heldHolds, to)
+					}
 				}
 				l.mu.Unlock()
 			}
@@ -774,6 +780,15 @@ func (l *Linker) restore() error {
 // word, the record stays, and the operator decides. An error of I/O fails the
 // start.
 func (l *Linker) restoreRoot() error {
+	// A realm can hold such a name from the root, and would now reach the
+	// system's set of that name in its place.
+	if names, err := l.host.Names(); err == nil {
+		for _, name := range names {
+			if systemSet(name) {
+				return fmt.Errorf("the host has a service %s, and this Linker holds /%s for the system: give the service another name, and every record stays", name, name)
+			}
+		}
+	}
 	data, err := os.ReadFile(l.recordPath(rootRecordID))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -784,6 +799,15 @@ func (l *Linker) restoreRoot() error {
 	var bound map[string]paths.Bind
 	if err = json.Unmarshal(data, &r); err == nil && r.ID != rootRecordID {
 		err = fmt.Errorf("the record names realm %q", r.ID)
+	}
+	for _, name := range slices.Sorted(maps.Keys(r.Own)) {
+		// A record of a Linker from before the system's paths can hold such
+		// a bind, and a realm can hold it from the root. Whichever of the two
+		// services the path then led to, that realm would reach the wrong
+		// one, so the start fails and no record changes.
+		if key, meets := meetsSystem(name); err == nil && meets {
+			return fmt.Errorf("the record of the root binds /%s, which meets /%s: this Linker holds that path for the system; remove the bind with the Linker that wrote it, and every record stays", name, key)
+		}
 	}
 	for name, to := range r.Own {
 		// The empty target stands for a daemon of the realm, and the root has none.
@@ -835,8 +859,10 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 		l.log.Error("a realm cannot be restored", slog.String("realm", r.ID), slog.Any("error", err))
 		return nil, "it cannot be restored", nil
 	}
-	r.Services, r.Attrs = TakeOldName(r.Services, r.Attrs)
-	err = r.Services.check()
+	if r.Services, err = r.readServices(served, l.heldSetOf(parent).has); err == nil {
+		r.Services, r.Attrs = TakeOldName(r.Services, r.Attrs)
+		err = r.Services.check()
+	}
 	if err == nil {
 		err = CheckAttrs(r.Attrs)
 	}
@@ -845,9 +871,6 @@ func (l *Linker) restoreRealm(r record, served []string, parent *child, again bo
 	}
 	if err == nil {
 		err = checkRealmDepth(path.Depth())
-	}
-	if err == nil {
-		err = r.Services.checkVolumeService()
 	}
 	var bound map[string]paths.Bind
 	var volumes []runner.Volume

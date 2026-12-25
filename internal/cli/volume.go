@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// The verbs of volume are a plain mapping of the endpoints of sealab.volume.
+// The verbs of volume are a plain mapping of the endpoints of /sys/volume.
 // Each takes --realm, a realm that the caller made, and acts on the volumes
 // that it owns; without it, new makes a volume of the caller's own realm, or
 // of the host.
@@ -21,7 +21,7 @@ func volumeVerbs() []*verb {
 	}
 }
 
-// heldVolume is a volume in an answer of sealab.volume.
+// heldVolume is a volume in an answer of /sys/volume.
 type heldVolume struct {
 	Name      string `json:"name"`
 	Owner     string `json:"owner"`

@@ -721,7 +721,7 @@ func (d *nmDriver) checkShow() {
 		var show map[string]any
 		json.Unmarshal(a.body, &show)
 		bareShow(d.t, show)
-		if got, want := nmNames(show), d.m.realms[path].held(); !slices.Equal(got, want) {
+		if got, want := nmNames(show), shownList(d.m.realms[path].held()); !slices.Equal(got, want) {
 			d.failf("Show of %s lists %v, the model says %v", path, got, want)
 		}
 	}
@@ -732,7 +732,7 @@ func (d *nmDriver) checkHeld() {
 	d.t.Helper()
 	for _, path := range d.paths() {
 		r := d.m.realms[path]
-		got, want := d.heldNames(r), r.held()
+		got, want := d.heldNames(r), shownSorted(slices.Values(r.held()))
 		if !slices.Equal(got, want) {
 			d.failf("%s holds %v, the model says %v", path, got, want)
 		}
@@ -747,7 +747,7 @@ func (d *nmDriver) checkHeld() {
 			g, _ := rec[c.key].(map[string]any)
 			w := map[string]any{}
 			for k, v := range c.want {
-				w[k] = v
+				w[shownIn(k)] = shownIn(v)
 			}
 			if len(g) != len(w) || len(w) > 0 && fmt.Sprint(g) != fmt.Sprint(w) {
 				d.failf("the record of %s holds %s %v, the model says %v", path, c.key, g, w)

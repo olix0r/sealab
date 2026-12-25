@@ -28,19 +28,19 @@ The lists are whole, as a pipe gets them; a narrower terminal cuts them (see "Wh
 $ sealab service list
 SERVICE          PROTOCOL                     ENDPOINTS
 /main.anthropic  anthropic.com/messages/v1    Messages
-/sealab.realm    sealab.olix0r.net/realm/v1   New, List, Show, Explain, Bind, Remove
-/sealab.task     sealab.olix0r.net/task/v1    Run, Spawn, List, Show, Wait, Output, Stop, Remove, NewDaemon, ListDaemons, ShowDaemon, StopDaemon, StartDaemon, RemoveDaemon
-/sealab.volume   sealab.olix0r.net/volume/v1  New, List, Show, Remove
+/sys/realm       sealab.olix0r.net/realm/v1   New, List, Show, Explain, Bind, Remove
+/sys/task        sealab.olix0r.net/task/v1    Run, Spawn, List, Show, Wait, Output, Stop, Remove, NewDaemon, ListDaemons, ShowDaemon, StopDaemon, StartDaemon, RemoveDaemon
+/sys/volume      sealab.olix0r.net/volume/v1  New, List, Show, Remove
 
-$ sealab realm new daftpunk --bind /anthropic=/main.anthropic --bind /sealab.task \
+$ sealab realm new daftpunk --bind /anthropic=/main.anthropic --bind /sys/task \
     --image base --image agent
 realm   daftpunk
 id      8azi3trx
 limits  memory 2G, processes 512, cpus -
 
-SERVICE       PROTOCOL                   SOURCE
-/anthropic    anthropic.com/messages/v1  /main.anthropic
-/sealab.task  sealab.olix0r.net/task/v1  /sealab.task
+SERVICE     PROTOCOL                   SOURCE
+/anthropic  anthropic.com/messages/v1  /main.anthropic
+/sys/task   sealab.olix0r.net/task/v1  /sys/task
 
 IMAGE   SOURCE
 agent  localhost/sealab-agent:dev
@@ -62,7 +62,7 @@ $ sealab task wait --realm daftpunk agent
 task 6f9yphxl exited, exit 0
 
 $ sealab task output --realm daftpunk agent
-This realm holds anthropic and sealab.task.
+This realm holds anthropic and /sys/task.
 
 $ sealab realm remove daftpunk
 realm daftpunk removed
@@ -88,10 +88,10 @@ In these examples, `daftpunk` stands for a realm that you made, and `example.Ser
 `service call` takes its input as `KEY=VALUE` pairs or as a whole JSON body:
 
 ```
-bin/sealab service call sealab.realm/Show realm=daftpunk
-bin/sealab service call sealab.realm/Show '{"realm":"daftpunk"}'
-bin/sealab service call sealab.realm/Show @body.json
-echo '{"realm":"daftpunk"}' | bin/sealab service call sealab.realm/Show -
+bin/sealab service call /sys/realm/Show realm=daftpunk
+bin/sealab service call /sys/realm/Show '{"realm":"daftpunk"}'
+bin/sealab service call /sys/realm/Show @body.json
+echo '{"realm":"daftpunk"}' | bin/sealab service call /sys/realm/Show -
 ```
 
 `KEY=VALUE` pairs are typed by the endpoint's input schema: `KEY=a KEY=b` for a list, and `KEY.NAME=VALUE` for an object of strings, such as `bind./anthropic=/main.anthropic`.
@@ -108,8 +108,8 @@ With `--json`, `list`, `describe` and `call` print the socket's answer as it cam
 On the host, `--realm NAME` answers for a realm that the caller made: `service list --realm` lists the realm's names, `describe --realm` shows what a name leads to, and `call --realm` finds what the name leads to in that realm at the moment of the call, and calls that as the caller.
 A path that leads to a name that a daemon or a task serves, or that is bound inward, leads to no service of the host: `list --realm` and `describe --realm` read its description from the server, and `call --realm` refuses it, and says to run the command in a task of the realm.
 A name that leads to a name that the root binds is called as one that leads to a service of the host.
-A call with `--realm` of `sealab.realm`, `sealab.task` or `sealab.volume` is refused: each answers about its caller.
-Call `sealab.realm`, `sealab.task` and `sealab.volume` without `--realm` and give the input that the endpoint describes, with the member `realm` where it has one.
+A call with `--realm` of `/sys/realm`, `/sys/task` or `/sys/volume` is refused: each answers about its caller.
+Call `/sys/realm`, `/sys/task` and `/sys/volume` without `--realm` and give the input that the endpoint describes, with the member `realm` where it has one.
 
 The command line, `sealab top`, `sealab-proxy` and the module `sealab.py` find a service of the system by its path first: `/sys/realm`, `/sys/task`, `/sys/volume`, `/telemetry/write` and `/telemetry/read`.
 A `GET` of the path that gives a description with the protocol that the client speaks makes the client use the path.
@@ -193,9 +193,9 @@ An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Er
   If a destination pipe closes during the copy, the command exits 141 without an error object.
   For other copy errors, the command writes a JSON error after the task bytes on standard output when it can still write there.
 - Where a command makes several calls, `--json` prints one object of its own:
-  - In a task, `realm show` with neither `NAME` nor `--realm` prints an object in the form of the answer of `sealab.realm/Show`, built from `GET /` of the task's socket, which needs none of the system's services.
-    It has no `source` of an inward bind, which `sealab service call sealab.realm/Show` gives, and it adds `server` to a name that a task serves.
-    On the host, it prints the answer of `sealab.realm/Show` about the root.
+  - In a task, `realm show` with neither `NAME` nor `--realm` prints an object in the form of the answer of `/sys/realm/Show`, built from `GET /` of the task's socket, which needs none of the system's services.
+    It has no `source` of an inward bind, which `sealab service call /sys/realm/Show` gives, and it adds `server` to a name that a task serves.
+    On the host, it prints the answer of `/sys/realm/Show` about the root.
   - `realm apply FILE --json` prints `{"changes":[...],"differences":[...]}`, `realm apply --check --json` prints `{"differences":[...]}`, and `realm apply --print` prints its text with or without `--json`.
   - `realm list --realm NAME` keeps the realm of that name and the realms below it, and `realm list --realm ID` keeps the realm of that id alone.
   - `realm show`, `realm bind` and `realm remove` with several NAMEs print `{"realms":[...]}`, with one element for each NAME in order.
@@ -208,7 +208,7 @@ An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Er
   - `view trace`, `view task` and `view realm` without `--open` print `{"spans":[...]}`, `view service` prints `{"service":NAME,"calls":[...]}`, `view span` prints `{"span":{...}}`, and `view usage` prints `{"usage":{...}}` (see `docs/reference/views.md`, "The rows as JSON").
 
 The command line finds its socket in `$SEALAB_SOCKET`, then at `/run/sealab/sealab.sock` when that exists, which is a task's own, and then at `$XDG_RUNTIME_DIR/sealab/linker/linker.sock`, which is the host's.
-The verbs of `realm` but `apply`, and of `task`, `daemon` and `volume`, are a plain mapping of the system's services: `sealab realm new` calls `sealab.realm/New`, `sealab task run` calls `sealab.task/Run`, `sealab task run --detach` calls `sealab.task/Spawn`, `sealab daemon new` calls `sealab.task/NewDaemon`, and `sealab volume new` calls `sealab.volume/New` (see `docs/realm-contract.md`, "The system's services").
+The verbs of `realm` but `apply`, and of `task`, `daemon` and `volume`, are a plain mapping of the system's services: `sealab realm new` calls `/sys/realm/New`, `sealab task run` calls `/sys/task/Run`, `sealab task run --detach` calls `/sys/task/Spawn`, `sealab daemon new` calls `/sys/task/NewDaemon`, and `sealab volume new` calls `/sys/volume/New` (see `docs/realm-contract.md`, "The system's services").
 `sealab realm apply` makes several calls: it brings a realm's inside to a text, writes that inside as a text, or compares one with it (see `docs/reference/realms.md`, "A realm's inside as a text").
 It takes no `--realm`.
 `realm apply --replace FILE` also removes and makes again each stated daemon that is not stopped and that differs from the text or blocks a change; `--print` and `--check` take no `--replace`.

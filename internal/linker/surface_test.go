@@ -13,7 +13,7 @@ import (
 func TestTheHostHoldsTheSystemsServicesAndNoOtherNameOfTheSystem(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	got := heldNames(t, rootCaller(l))
-	if !slices.Equal(got, []string{"sealab.realm", "sealab.task", "sealab.volume", serviceA}) {
+	if !slices.Equal(got, []string{sysRealm, sysTask, sysVolume, serviceA}) {
 		t.Fatalf("the host holds %v", got)
 	}
 	for _, old := range []string{"/sealab.linker.Realm/Start", "/sealab.runner.Read/List", "/sealab.runner.Write/Stop"} {
@@ -85,7 +85,7 @@ func TestATaskInsideARealmRunsATaskWithItsOwnNames(t *testing.T) {
 	t1 := spawnIn(t, root, `{"realm":"work","image":"i"}`)
 	inside := socketCaller(socketOf(dir, t1))
 	t2 := spawnIn(t, inside, `{"image":"i"}`)
-	if got := heldNames(t, socketCaller(socketOf(dir, t2))); !slices.Equal(got, []string{"anthropic", "sealab.task"}) {
+	if got := heldNames(t, socketCaller(socketOf(dir, t2))); !slices.Equal(got, []string{"anthropic", sysTask}) {
 		t.Fatalf("the task's task holds %v", got)
 	}
 	// The task can name no realm that it did not make.
@@ -115,15 +115,21 @@ func TestEachServiceNeedsItsNameAndGETRootAlwaysSaysWhereTheCallerIs(t *testing.
 	}
 }
 
-func TestTheTwoServicesBindOnlyUnderTheirOwnNames(t *testing.T) {
-	l, _ := newTestLinker(t, newFakeRunner(), nil)
+func TestTheTwoServicesBindUnderAnyName(t *testing.T) {
+	l, dir := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
-	for _, bad := range []string{
-		`{"name":"a","bind":{"tasks":"sealab.task"}}`,
-		`{"name":"a","bind":{"sealab.task":"sealab.realm"}}`,
-		`{"name":"a","bind":{"Sealab.realm":"sealab.realm"}}`,
+	for _, body := range []string{
+		`{"name":"b","bind":{"tasks":"sealab.task"}}`,
+		`{"name":"c","bind":{"sealab.task":"sealab.realm"}}`,
+		`{"name":"d","bind":{"Sealab.realm":"sealab.realm"}}`,
 	} {
-		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", bad), 400, "invalid_argument")
+		newI(t, root, body)
+	}
+	// The path of the task service leads to the realm service, and answers
+	// as that service does.
+	inside := socketCaller(socketOf(dir, spawnIn(t, root, `{"realm":"c","image":"i"}`)))
+	if got := callOK(t, inside, taskSvc+"/Show", `{}`)["name"]; got != "c" {
+		t.Errorf("the path of the task service, bound to the realm service, shows %v", got)
 	}
 	// The names that went are held by no one, so they answer as a name
 	// that does not exist.

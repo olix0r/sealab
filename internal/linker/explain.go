@@ -116,15 +116,25 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out
 	}
 	out = explainOutput{Steps: []explainStep{}}
 	parts := p.Parts()
+	// A name of today in the first part is read as its path, as a request is.
+	if !p.Local() {
+		if key := todayKey(parts[0]); key != parts[0] && !l.heldSetOf(x).has(parts[0]) {
+			parts = todayParts(key, parts[1:])
+		}
+	}
 	var h *heldSet
 	var r route
 	// served says that the root has the service that the path leaves the binds
-	// for. holdsName takes l.mu, so it is asked before the lock.
-	served := false
+	// for, and named counts the parts of its path there.
+	served, named := false, 0
 	if !p.Local() {
 		h = l.heldSetOf(x)
 		r = h.tree().route(strings.Join(parts, "/"))
-		served = r.answer.Kind == paths.Outside && l.root.holdsName(r.answer.Rest[0])
+		if r.answer.Kind == paths.Outside {
+			name, n := outside(r.answer.Rest)
+			named = n
+			served = n > 0 && l.root.t.lookup(name) != nil
+		}
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -174,7 +184,7 @@ func (l *Linker) explainNames(caller *child, in explainInput, p paths.Path) (out
 	outside := r.answer.Kind == paths.Outside
 	switch {
 	case served:
-		out.End, out.Name, out.Rest = endServer, r.answer.Rest[0], strings.Join(r.answer.Rest[1:], "/")
+		out.End, out.Name, out.Rest = endServer, strings.Join(r.answer.Rest[:named], "/"), strings.Join(r.answer.Rest[named:], "/")
 	case l.listLocked(h, parts).set:
 		out.End = endSet
 	case r.answer.Kind == paths.Unavailable || outside && len(r.steps) > 0:

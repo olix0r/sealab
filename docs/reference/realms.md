@@ -3,7 +3,7 @@
 A realm is a closed set of resources for work.
 It combines services, images, networks, devices, volumes, attributes and limits.
 A maker lends services, images, networks, devices and volumes by name, and an attribute by its key, and a realm below gets only what the realm above holds, or, for a volume, owns.
-The *maker* of a realm is the host, or each task of the realm above that holds `sealab.realm` (see `docs/reference/tasks.md`, "Realms and tasks").
+The *maker* of a realm is the host, or each task of the realm above that holds `/sys/realm` (see `docs/reference/tasks.md`, "Realms and tasks").
 A limit is shared: it binds all the tasks of a realm and all the realms below it together.
 `docs/realm-contract.md`, the opening and "Lending by name", give the rules.
 
@@ -15,7 +15,7 @@ A daemon is a standing order to run a task (see `docs/reference/tasks.md`, "A da
 The maker binds each path of the new realm to a path that the maker holds, with everything below it:
 
 ```
-bin/sealab realm new daftpunk --bind /anthropic=/main.anthropic --bind /sealab.task \
+bin/sealab realm new daftpunk --bind /anthropic=/main.anthropic --bind /sys/task \
     --image base
 bin/sealab realm bind daftpunk --bind /search=/team.search
 bin/sealab realm show daftpunk
@@ -77,10 +77,13 @@ A bind that leads to nothing answers `unavailable`, and a path that no bind matc
 
 A source that the maker does not hold gets `not_found`, the same answer as a path that does not exist; the command line names the source and what the maker holds.
 To supply a missing source in `PARENT/NAME`, bind that path in `PARENT` from a path that its maker holds.
-`sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry.write` and `sealab.telemetry.read` are bound only under their own paths, and no other part that starts with `sealab`, in any case, is bound on either side: a `New` or a `Bind` that tries gets `invalid_argument`.
-The exception is `sealab.telemetry.facts` under its own name, which stands for the attribute `sealab.telemetry/facts`.
-`sealab.volume` is bound only with `sealab.realm`: a realm that holds it holds `sealab.realm` too, and a `New` or a `Bind` that gives one without the other gets `invalid_argument`.
-A record that holds `sealab.volume` and no `sealab.realm` does not restore: a start holds its realm.
+The system's services are at `/sys/realm`, `/sys/task` and `/sys/volume`, and the telemetry service is at `/telemetry/write` and `/telemetry/read`.
+A realm binds them as it binds any path: under its own path, under another path such as `/t=/sys/task`, or with the set, `--bind /sys` (see `docs/realm-contract.md`, "The system's paths").
+A part that starts with `sealab` is a part like any other, on either side.
+The names `sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry.write` and `sealab.telemetry.read` are read as those five paths, so `--bind sealab.task` is `--bind /sys/task`.
+`sealab.telemetry.facts` under its own name is no service, and stands for the attribute `sealab.telemetry/facts`.
+The volume service is bound only with the realm service: a `New` or a `Bind` whose binds lead to the one and not to the other gets `invalid_argument`, by whatever paths they lead there.
+A record that holds the one and not the other restores.
 A realm holds at most 128 binds: those that its maker bound, its inward binds and the binds of the names that its daemons and tasks serve, together.
 No realm reaches a service of the Runner.
 
@@ -98,7 +101,7 @@ The prose of a description, and the headers and the bodies of a service's answer
 `sealab-svc-anthropic` gives its service name only in the member `service`.
 `sealab-svc-openai`, `sealab-svc-antigravity`, `sealab-svc-jev` and `sealab-svc-tinker` do the same.
 
-A task learns its own services with `sealab realm show`, which reads `GET /` and needs neither `sealab.realm` nor `sealab.task`.
+A task learns its own services with `sealab realm show`, which reads `GET /` and needs neither `/sys/realm` nor `/sys/task`.
 A maker learns the services of a realm that it made with `sealab realm show NAME`.
 Neither ever gives the name of a service of the host that the caller does not hold under that name.
 
@@ -155,11 +158,11 @@ A Linker from before the root held words holds each realm that takes a word of t
 ## A realm's images
 
 An image is no service, and a word and a service name may be spelled alike.
-A maker gives them with `--image WORD[=SOURCE]`, at `realm new` and at `realm bind`, which call `sealab.realm/New` and `sealab.realm/Bind` with the member `images`:
+A maker gives them with `--image WORD[=SOURCE]`, at `realm new` and at `realm bind`, which call `/sys/realm/New` and `/sys/realm/Bind` with the member `images`:
 
 ```
 bin/sealab realm new dev \
-    --bind anthropic=main.anthropic --bind sealab.task --bind sealab.realm \
+    --bind anthropic=main.anthropic --bind /sys/task --bind /sys/realm \
     --image agent
 bin/sealab realm bind dev --image base
 ```
@@ -229,7 +232,7 @@ Any other source gets `invalid_argument`, such as `host`, `none` or `container:N
 
 No source is a wall against the host, and none gives the internet alone: a task on `pasta` reaches such addresses of the host as that of a VPN interface.
 The traffic does not pass through the Linker, which keeps no log of it.
-A realm that holds a network and `sealab.task` can run any image that it holds on that network: the word says what a task is for, and stops no task of the realm.
+A realm that holds a network and `/sys/task` can run any image that it holds on that network: the word says what a task is for, and stops no task of the realm.
 `docs/realm-contract.md`, "A realm's networks", gives the rules and what a task reaches.
 
 The start of a task with a network waits until the host has a default route, and the task is `starting` until then.
@@ -263,7 +266,7 @@ No limit bounds the memory of a GPU: two tasks on one GPU can take it all from e
 ## A realm's environment
 
 A realm has an environment: variables that each task of the realm has.
-A maker gives them at `realm new`, with `--env KEY=VALUE` as often as needed, which calls `sealab.realm/New` with the member `env`:
+A maker gives them at `realm new`, with `--env KEY=VALUE` as often as needed, which calls `/sys/realm/New` with the member `env`:
 
 ```
 bin/sealab realm new dev --volume main.gocache:gocache --env GOCACHE=/vol/gocache \
@@ -298,7 +301,7 @@ podman sets `container` and `HOSTNAME`, and a variable of the realm's, as one of
 ## A realm's working directory
 
 A realm may have a working directory, in which a task of the realm starts when it gives none.
-A maker gives it at `realm new`, with `--workdir PATH`, which calls `sealab.realm/New` with the member `workdir`:
+A maker gives it at `realm new`, with `--workdir PATH`, which calls `/sys/realm/New` with the member `workdir`:
 
 ```
 bin/sealab realm new dev --volume main.src:src --workdir /vol/src/ws \
@@ -307,7 +310,7 @@ bin/sealab realm new dev --volume main.src:src --workdir /vol/src/ws \
 
 A task of the realm starts in it when it gives no `--workdir`, also a task that a task of the realm runs without `--realm`.
 The Runner gives it to podman as `--workdir`.
-A task's own `--workdir`, the member `workdir` of `sealab.task/Spawn`, wins, and it is the task's alone: a task that it runs without `--realm` does not get it.
+A task's own `--workdir`, the member `workdir` of `/sys/task/Spawn`, wins, and it is the task's alone: a task that it runs without `--realm` does not get it.
 A realm below gets none: its maker gives its own, as it gives its environment.
 In a realm with none, a task that gives no `--workdir` starts in the image's own working directory, such as `/work` for `localhost/sealab-base:dev`.
 `realm bind --workdir PATH` replaces the working directory, and a `realm bind` without `--workdir` leaves it; with `--exact`, the realm has the path of the call, or none.
@@ -339,7 +342,7 @@ A working directory is no wall: a task can change to any directory that it can r
 
 ```
 bin/sealab realm bind work-a --cpus 12
-bin/sealab realm bind work-a --exact --bind sealab.task --image base --cpus 12
+bin/sealab realm bind work-a --exact --bind /sys/task --image base --cpus 12
 ```
 
 Each option sets what it names, and the rest stays.
@@ -368,7 +371,7 @@ While that call is under way, a second `Bind` of the realm that changes a limit 
 
 The inside of a realm is the volumes that it owns, its inward binds, and the realms directly below it with their daemons.
 `sealab realm apply` brings that inside to a text, writes it as one text, and compares a text with it.
-It reads `GET /`, `sealab.realm/List` and `sealab.realm/Show`, so it needs a realm that holds `sealab.realm`.
+It reads `GET /`, `/sys/realm/List` and `/sys/realm/Show`, so it needs a realm that holds `/sys/realm`.
 `--print` and `--check` change nothing.
 It acts on the realm of the task that runs it, and takes no `--realm`.
 The host has no text for its root, so the command there is a misuse.
@@ -402,7 +405,7 @@ A text is one JSON object:
 }
 ```
 
-- `protocol` is the protocol of `sealab.realm`, and a text must have it.
+- `protocol` is the protocol of `/sys/realm`, and a text must have it.
 - `volumes` lists the names of the volumes that the realm owns.
 - `bind` maps each inward bind of the realm to its local path, `./REALM/.../NAME`.
   The command also reads the form with no `./` and no `/` first on the left.
@@ -458,7 +461,7 @@ The exit status of `--check` is 0 when the text and the realm agree, 3 when anyt
 
 `sealab realm apply FILE` brings the live inside to the text of `FILE`, or of standard input for `-`.
 Before its first write, it checks that the realm holds each path of a right side, attribute, image, network, device and volume that the text gives to a stated realm, or that the text makes it, as a volume or an inward name at the top.
-It also checks that the realm holds `sealab.volume` to make a volume, and `sealab.task` to make a daemon or, with `--replace`, to replace one.
+It also checks that the realm holds `/sys/volume` to make a volume, and `/sys/task` to make a daemon or, with `--replace`, to replace one.
 For this check, `--replace` may replace each stated daemon that is not stopped and that differs, or whose realm needs a `Bind`.
 It names each one that is missing, with its place in the text, changes nothing, and exits 1.
 The realm holds a path when it holds the path or a path below it, or holds a bind above it that is a set.
@@ -467,7 +470,7 @@ It refuses a key or a value of `attrs` that it does not know before this check: 
 
 It then makes these calls, once each, in this order (with `--replace`, see below):
 
-1. `sealab.volume/New` for each volume that the realm does not own.
+1. `/sys/volume/New` for each volume that the realm does not own.
 2. `New` for each stated realm that is missing, and `Bind` for each one whose members differ.
 3. `NewDaemon` for each stated daemon that is missing.
 4. `Bind` for each inward name of the realm that is missing or has another path, one call for each.
@@ -506,7 +509,7 @@ No line of apply holds the value of a variable.
 
 ### Replacing daemons
 
-`sealab realm apply --replace FILE` does two things more, each with `sealab.task/RemoveDaemon` and then `NewDaemon`.
+`sealab realm apply --replace FILE` does two things more, each with `/sys/task/RemoveDaemon` and then `NewDaemon`.
 `--print` and `--check` take no `--replace`.
 
 - When a stated daemon differs from the text, apply removes it and makes it from the text.
@@ -562,7 +565,7 @@ A task's label has the form of one part.
 `realm new` takes the limits:
 
 ```
-bin/sealab realm new work-a --memory 256M --processes 256 --cpus 4 --bind sealab.task
+bin/sealab realm new work-a --memory 256M --processes 256 --cpus 4 --bind /sys/task
 ```
 
 A limit binds every task in the realm and below it, together, and the least `--processes` is 64.
@@ -595,4 +598,4 @@ A task at depth 16 can run no task without `--realm`, and a task in a realm at d
 A realm at any depth may hold any path.
 A call that would put a realm or a task deeper is refused with `invalid_argument`, and so is a daemon whose tasks would be deeper.
 A realm that a task makes is one level below the realm that the task is in, however deep the task is below that realm: a chain of tasks run without `--realm` deepens the tasks and not the realms that they make.
-`bin/sealab service describe --json sealab.realm/New` gives the input and output schemas, examples and common errors; `docs/realm-contract.md`, "The system's services", gives the depth rule.
+`bin/sealab service describe --json /sys/realm/New` gives the input and output schemas, examples and common errors; `docs/realm-contract.md`, "The system's services", gives the depth rule.

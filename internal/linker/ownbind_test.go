@@ -162,9 +162,13 @@ func TestAnOwnBindRefusesASourceThatNoDaemonBelowServes(t *testing.T) {
 	for _, source := range []string{"inbox", "b/", "/inbox", "b//deep", "b/c/Bad name"} {
 		wantCodeOf(t, bindOwn(t, task, `{"bind":{"bot":"`+source+`"}}`), http.StatusBadRequest, "invalid_argument")
 	}
-	wantCodeOf(t, bindOwn(t, task, `{"bind":{"sealab.x":"b/inbox"}}`), http.StatusBadRequest, "invalid_argument")
 	if got := ownOf(t, f); len(got) != 1 || got["up"] != "b/c/deep" {
 		t.Errorf("the record of a holds %v, want up alone", got)
+	}
+	// A name that starts with sealab is a name like any other.
+	callOK(t, task, realmSvc+"/Bind", `{"bind":{"sealab.x":"b/inbox"}}`)
+	if got := ownOf(t, f); len(got) != 2 || got["sealab.x"] != "b/inbox" {
+		t.Errorf("the record of a holds %v, want up and sealab.x", got)
 	}
 }
 

@@ -1,6 +1,7 @@
 package linker
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"testing"
@@ -166,17 +167,23 @@ func TestARestoredRealmThatHoldsTheAttributeHasFacts(t *testing.T) {
 	wantFacts(t, "after a restart", f.spanOfServerCall(t, f.taskOf(t, "a/b"), "inbox"), true)
 }
 
-// The old name is bound only under itself, and no unit of the host serves it.
-func TestTheOldNameIsBoundOnlyUnderItself(t *testing.T) {
+// The old name stands for the attribute only under itself. Under another name,
+// and as a left side, it is a name like any other, and no unit of the host
+// serves it.
+func TestTheOldNameStandsForTheAttributeOnlyUnderItself(t *testing.T) {
 	l, _ := newTestLinker(t, newFakeRunner(), nil)
 	root := rootCaller(l)
 	newNamed(t, root, `{"name":"other","bind":["`+RealmService+`"]}`)
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"other/x","bind":["`+factsName+`"]}`), http.StatusNotFound, service.NotFound)
-	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"other","bind":{"x":"`+factsName+`"}}`), http.StatusBadRequest, service.InvalidArgument)
+	if got := callOK(t, root, realmSvc+"/Bind", `{"realm":"other","bind":{"x":"`+factsName+`"}}`)["attrs"]; got != nil {
+		t.Errorf("a bind of another name to %s gives the attributes %v", factsName, got)
+	}
 	newNamed(t, root, `{"name":"other/y"}`)
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"other/y","bind":["`+factsName+`"]}`), http.StatusNotFound, service.NotFound)
-	for _, bind := range []string{`{"facts":"` + factsName + `"}`, `{"` + factsName + `":"` + RealmService + `"}`} {
-		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"x","bind":`+bind+`}`), http.StatusBadRequest, service.InvalidArgument)
+	for i, bind := range []string{`{"facts":"` + factsName + `"}`, `{"` + factsName + `":"` + RealmService + `"}`} {
+		if got := callOK(t, root, realmSvc+"/New", fmt.Sprintf(`{"name":"x%d","bind":%s,"images":{"img":"img"}}`, i, bind))["attrs"]; got != nil {
+			t.Errorf("a New with %s gives the attributes %v", bind, got)
+		}
 	}
 	if host.ValidName(factsName) {
 		t.Errorf("a unit of the host can serve %s", factsName)

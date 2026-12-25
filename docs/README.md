@@ -39,7 +39,7 @@ These words have a meaning of their own in the documents.
 | bind | To give a realm a name, or a word, for a source. | [realms.md](reference/realms.md) |
 | word | What a realm calls an image, a network or a device. | [realms.md](reference/realms.md) |
 | volume | A directory on the host's disk that a realm has under a name. | [volumes.md](reference/volumes.md) |
-| maker | The host, or a task of a realm above that holds `sealab.realm`: only it binds, removes and runs in a realm. | [tasks.md](reference/tasks.md) |
+| maker | The host, or a task of a realm above that holds `/sys/realm`: only it binds, removes and runs in a realm. | [tasks.md](reference/tasks.md) |
 | harness | The program that runs a model as an agent, such as Claude Code. | [agents.md](reference/agents.md) |
 | Linker | The part of sealab that decides who reaches what, and serves each task's socket. | [realm-contract.md](realm-contract.md) |
 | Runner | The part of sealab that starts and stops the tasks. | [host.md](reference/host.md) |

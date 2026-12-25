@@ -30,10 +30,10 @@ func TestViewServiceOpenOpensAPaneForTheRealmAndTheHost(t *testing.T) {
 		}
 	}
 	want := [][]string{
-		openedView(h.root, "service sealab.task", "view", "service", "sealab.task", "--realm", id),
-		openedView(h.root, "service sealab.task", "view", "service", "sealab.task", "--realm", id),
-		openedView(h.root, "service sealab.task", "view", "service", "sealab.task"),
-		openedView(h.root, "service sealab.task", "view", "service", "sealab.task"),
+		openedView(h.root, "service sys/task", "view", "service", "sys/task", "--realm", id),
+		openedView(h.root, "service sys/task", "view", "service", "sys/task", "--realm", id),
+		openedView(h.root, "service sys/task", "view", "service", "sys/task"),
+		openedView(h.root, "service sys/task", "view", "service", "sys/task"),
 	}
 	if got := s.Calls(); !reflect.DeepEqual(got, want) {
 		t.Errorf("rex got\n%q\nwant\n%q", got, want)

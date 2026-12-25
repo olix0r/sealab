@@ -56,7 +56,7 @@ func makerActsOnABareRealm(t *testing.T, h *testHost, who string, sealab func(..
 	must("task", "remove", "--realm", bare, "sleeper")
 	must("task", "remove", ended)
 	wantLines(t, who+": realm list", must("realm", "list"), bare+` +[a-z0-9]{8} +- +0 +0`)
-	wantLines(t, who+": realm bind", must("realm", "bind", bare, "--bind", "sealab.task"), `/sealab\.task +sealab\.olix0r\.net/task/v1 +/sealab\.task`)
+	wantLines(t, who+": realm bind", must("realm", "bind", bare, "--bind", "sealab.task"), `/sys/task +sealab\.olix0r\.net/task/v1 +/sys/task`)
 	must("realm", "remove", bare)
 }
 

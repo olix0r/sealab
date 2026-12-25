@@ -28,9 +28,9 @@ type writing struct {
 	calls []string
 }
 
-var writeCalls = []string{"/sealab.realm/New", "/sealab.realm/Bind", "/sealab.task/NewDaemon", "/sealab.volume/New"}
+var writeCalls = []string{"/sys/realm/New", "/sys/realm/Bind", "/sys/task/NewDaemon", "/sys/volume/New"}
 
-const removeCall = "/sealab.task/RemoveDaemon"
+const removeCall = "/sys/task/RemoveDaemon"
 
 // front starts a writing socket. cut names a call that it breaks off, with no
 // answer and before the Linker has it.
@@ -277,8 +277,8 @@ func TestApplyGivesAnInwardNameItsNewTargetAndKeepsTheRest(t *testing.T) {
 	const moved = `{` + protocolOf + `,"bind":{"x":"b/x"},` + realms + `}`
 	w.wantApply(t, "another target", moved, 3, "inward /x: changed\ninward /other: not stated: text -, realm \"./a/z\"\n")
 	calls := w.all()
-	i := slices.IndexFunc(calls, func(c string) bool { return strings.HasPrefix(c, "/sealab.realm/Bind ") })
-	if i < 1 || calls[i] != `/sealab.realm/Bind {"bind":{"/other":"./a/z","/x":"./b/x"},"exact":true}` || calls[i-1] != "/sealab.realm/Show {}" {
+	i := slices.IndexFunc(calls, func(c string) bool { return strings.HasPrefix(c, "/sys/realm/Bind ") })
+	if i < 1 || calls[i] != `/sys/realm/Bind {"bind":{"/other":"./a/z","/x":"./b/x"},"exact":true}` || calls[i-1] != "/sys/realm/Show {}" {
 		t.Errorf("the calls: %q", calls)
 	}
 	w.writes()
@@ -325,7 +325,7 @@ func TestApplyNamesTheWorkThatBlocksAChangeAndGoesOn(t *testing.T) {
 		t.Errorf("stderr shows a value of a variable:\n%s", errb)
 	}
 	for _, c := range w.writes() {
-		if strings.HasPrefix(c, "/sealab.task/NewDaemon") {
+		if strings.HasPrefix(c, "/sys/task/NewDaemon") {
 			t.Errorf("apply made a daemon: %s", c)
 		}
 	}
@@ -347,7 +347,7 @@ func TestApplyGoesOnAfterARefusal(t *testing.T) {
 		t.Errorf("stderr has more than the refusal and its result:\n%s", errb)
 	}
 	for _, c := range w.writes() {
-		if strings.HasPrefix(c, "/sealab.realm/Bind ") && strings.Contains(c, `"realm":"small"`) {
+		if strings.HasPrefix(c, "/sys/realm/Bind ") && strings.Contains(c, `"realm":"small"`) {
 			t.Errorf("apply changed a realm that was not made: %s", c)
 		}
 	}
@@ -405,13 +405,13 @@ func TestApplyChangesNothingWhenASourceIsMissing(t *testing.T) {
     "volumes":["code:code","code/sub:sub","ghost:g"],"daemons":{"server":{"image":"base"}}}}}`
 	code, out, errb := w.apply(text)
 	wantRefusal(t, "a missing source", code, out, errb, 1, `not_found: apply changed nothing, because the realm lacks what the text needs: `+
-		`volumes[0]: sealab.volume, to make the volume code; `+
+		`volumes[0]: /sys/volume, to make the volume code; `+
 		`realms.search.bind["/posts.read"]: the name /posts.read; `+
 		`realms.search.images.base: the image nope; `+
 		`realms.search.networks.n: the network inet; `+
 		`realms.search.devices.g: the device gpu; `+
 		`realms.search.volumes[2]: the volume ghost; `+
-		`realms.search.daemons.server: sealab.task, to make the daemon`, "")
+		`realms.search.daemons.server: /sys/task, to make the daemon`, "")
 	if got := w.writes(); len(got) != 0 {
 		t.Errorf("apply wrote: %v", got)
 	}
@@ -525,7 +525,7 @@ func TestApplyLeavesDaemonsAsTheyAreAndNamesThem(t *testing.T) {
 func TestApplyEndsAtACallWithNoAnswer(t *testing.T) {
 	t.Parallel()
 	h, id := emptyBlog(t)
-	w := front(t, h, id, "/sealab.task/NewDaemon")
+	w := front(t, h, id, "/sys/task/NewDaemon")
 	code, out, errb := w.apply(blogText)
 	const want = "sealab: unavailable: apply ended: the call for daemon search/server got no answer, and may have been made. Made before it: volume code, volume index, realm search. "
 	if code != 1 || out != "" || !strings.HasPrefix(errb, want) || strings.Count(errb, "\n") != 1 {
@@ -544,10 +544,10 @@ func TestApplyEndsWhenItCannotReadTheRealmAgain(t *testing.T) {
 	w := front(t, h, id, "")
 	made := false
 	w.before = func(call string) {
-		if made && strings.HasPrefix(call, "/sealab.realm/Show ") {
+		if made && strings.HasPrefix(call, "/sys/realm/Show ") {
 			panic(http.ErrAbortHandler)
 		}
-		made = made || strings.HasPrefix(call, "/sealab.volume/New ")
+		made = made || strings.HasPrefix(call, "/sys/volume/New ")
 	}
 	code, out, errb := w.apply(`{` + protocolOf + `,"volumes":["code"]}`)
 	const want = "sealab: unavailable: apply ended: the realm cannot be read again. Made before it: volume code. "
@@ -560,9 +560,9 @@ func TestApplyEndsWhenItCannotReadTheRealmAgain(t *testing.T) {
 // it reads the caller's realm, or with a name the realm name, again. Each Show
 // of the first read comes once.
 func (w *writing) between(name string, change func()) {
-	want, seen := "/sealab.realm/Show {}", 0
+	want, seen := "/sys/realm/Show {}", 0
 	if name != "" {
-		want = `/sealab.realm/Show {"realm":"` + name + `"}`
+		want = `/sys/realm/Show {"realm":"` + name + `"}`
 	}
 	w.before = func(call string) {
 		if call != want {
@@ -631,7 +631,7 @@ func TestApplyTakesAnInwardNameFromTheReadBeforeItsBind(t *testing.T) {
 		hand      []string
 		writes    []string
 	}{
-		{"a name that went", "inward /x: made\n", []string{"realm", "bind", "--exact"}, []string{`/sealab.realm/Bind {"bind":{"/x":"./a/z"}}`}},
+		{"a name that went", "inward /x: made\n", []string{"realm", "bind", "--exact"}, []string{`/sys/realm/Bind {"bind":{"/x":"./a/z"}}`}},
 		{"a name with the new path", "", []string{"realm", "bind", "--exact", "--bind", "x=a/z"}, nil},
 	} {
 		h, id := emptyBlog(t)
@@ -665,11 +665,11 @@ func TestApplyUndoesAChangeThatLandsBetweenItsReadAndItsExactBind(t *testing.T) 
 	}
 	w.before = func(call string) {
 		switch {
-		case strings.HasPrefix(call, `/sealab.realm/Bind {"realm":"c"`):
+		case strings.HasPrefix(call, `/sys/realm/Bind {"realm":"c"`):
 			if code, _, errb := h.in(id, "realm", "bind", "c", "--env", "BYHAND=1"); code != 0 {
 				t.Error(errb)
 			}
-		case strings.HasPrefix(call, `/sealab.realm/Bind {"bind"`):
+		case strings.HasPrefix(call, `/sys/realm/Bind {"bind"`):
 			if code, _, errb := h.in(id, "realm", "bind", "--bind", "byhand=a/z"); code != 0 {
 				t.Error(errb)
 			}

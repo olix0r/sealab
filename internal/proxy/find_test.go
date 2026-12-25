@@ -65,6 +65,45 @@ func TestTheProxyFindsItsServicesByTheirPathsFirst(t *testing.T) {
 	}
 }
 
+// The variable of a kind takes a path of the realm. The proxy reads the
+// description at that path, and looks in no set and in no list for it.
+func TestTheVariableOfAKindTakesAPath(t *testing.T) {
+	const variable = "SEALAB_PROXY_ANTHROPIC_SERVICE="
+	s := &findtest.Stand{Layout: findtest.Paths, Described: map[string]string{
+		"/guard/budget": "anthropic.com/messages/v1", "/guard/other": "example.com/other/v1",
+	}}
+	r := newRun(t, servicetest.Listen(t, s), holdScript)
+	r.c.otlpAddress = freeAddress(t)
+	r.c.Environ = append(r.c.Environ, variable+"/guard/budget")
+	status, err := r.during(t, func() {
+		resp, err := r.anthropicAddress().Post("http://localhost/v1/messages", "application/json", strings.NewReader("{}"))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+	})
+	if err != nil || status != 3 {
+		t.Fatalf("status %d, %v: %s", status, err, r.errput())
+	}
+	if s.Count("POST /guard/budget/Messages") != 1 || s.Count("GET /guard/budget") != 1 {
+		t.Errorf("saw %v, want one GET and one call of /guard/budget", s.Seen())
+	}
+	for value, want := range map[string]string{
+		"/guard/none":  "holds no name /guard/none",
+		"/guard/other": "this realm's name /guard/other is held by a service of another protocol (the protocol example.com/other/v1)",
+		"/guard//x":    "does not hold a path of the realm or a valid name of a service",
+		"./guard":      "does not hold a path of the realm or a valid name of a service",
+	} {
+		r := newRun(t, servicetest.Listen(t, s), `: > "$DIR/ran"`)
+		r.c.Environ = append(r.c.Environ, variable+value)
+		if status, err := r.runBounded(t); status != 1 || err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: status %d, %v, want %q", value, status, err, want)
+		}
+	}
+}
+
 // A required kind that the set /model does not hold is named by its path, in
 // the words of bindLine with the realm's name.
 func TestAKindThatTheSetLacksIsNamedByItsPath(t *testing.T) {

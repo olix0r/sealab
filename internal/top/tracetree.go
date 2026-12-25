@@ -2,8 +2,10 @@ package top
 
 import (
 	"slices"
+	"strings"
 	"time"
 
+	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/otlp"
 	"tangled.org/olix0r.net/sealab/internal/telemetry/readapi"
 )
@@ -253,7 +255,9 @@ func (t *tree) link() *tree {
 // nothing else to say: a call of Run or of Spawn, with no error, above one
 // span, which is a task's life. Its line is the task's.
 func (s *tspan) collapsed() bool {
-	return s.key.speaker == "system" && (s.name == "sealab.task/Run" || s.name == "sealab.task/Spawn") &&
+	i := max(0, strings.LastIndexByte(s.name, '/'))
+	service, endpoint := s.name[:i], s.name[i:]
+	return s.key.speaker == "system" && find.Task.Is(service) && (endpoint == "/Run" || endpoint == "/Spawn") &&
 		!s.err && len(s.kids) == 1 && s.kids[0].isLife()
 }
 

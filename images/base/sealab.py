@@ -693,7 +693,7 @@ def serve(name, description, endpoints, *, directory="/run/sealab/serve", protoc
         not isinstance(name, str)
         or len(name.encode("utf-8")) > _MAX_SERVE_NAME
         or _SERVICE_NAME.fullmatch(name) is None
-        or name.lower().startswith("sealab")
+        or any(name == today for _, today, _ in _SYSTEM)
     ):
         raise ValueError("%r is not a name that a daemon or a task serves" % (name,))
     if protocol is not None and (

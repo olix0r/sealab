@@ -475,7 +475,8 @@ Options:
                     HTTP on it: GET /NAME gives its description, and each call
                     carries in Sealab-Realm the path of its caller, by ids, from
                     the lowest realm that holds the caller and the daemon.
-                    A NAME is a service name that does not start with sealab;
+                    A NAME is a service name that is not read as a path of the
+                    system, as sealab.task is;
                     no other daemon or task of the realm serves it, and without
                     --local the realm's maker did not bind it.
   --local           keep the names of --serve local: the realm gets no bind of
@@ -811,7 +812,7 @@ SERVICE is a name, or a path with "/" between its parts, which starts with "/".
 
 Examples:
   sealab service describe anthropic
-  sealab service describe sealab.task/List
+  sealab service describe /sys/task/List
 
 Usage:
   sealab service describe [options] SERVICE[/ENDPOINT]
@@ -831,15 +832,15 @@ Give the body as KEY=VALUE pairs, or whole as '{...}', @FILE or -. On the host,
 --realm NAME calls in a realm that "sealab realm list" lists: the command finds
 what the name leads to in that realm at the moment of the call, and calls that
 as the caller. It refuses a name of the realm that leads to no service of the
-host: call it in a task of the realm. Call "sealab.realm", "sealab.task" and
-"sealab.volume" without --realm.
+host: call it in a task of the realm. Call "/sys/realm", "/sys/task" and
+"/sys/volume" without --realm.
 
 SERVICE is a name, or a path with "/" between its parts, which starts with "/".
 The last part of a path is the endpoint.
 
 Examples:
-  sealab service call sealab.task/List realm=helper
-  sealab service call sealab.task/List '{"realm":"helper"}'
+  sealab service call /sys/task/List realm=helper
+  sealab service call /sys/task/List '{"realm":"helper"}'
 
 Usage:
   sealab service call [options] SERVICE/ENDPOINT [KEY=VALUE]... | BODY

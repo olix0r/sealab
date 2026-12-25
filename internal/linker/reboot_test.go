@@ -294,7 +294,7 @@ func TestARealmWhoseNamesFailTheChecksIsNotMadeAgain(t *testing.T) {
 	top := newNamed(t, rootCaller(l1), `{"name":"top","bind":["`+serviceA+`"]}`)
 	l1.Close()
 	m := readRecordMap(t, l1, top)
-	m["services"] = map[string]any{"sealab.task": serviceA}
+	m["services"] = map[string]any{"no//path": serviceA}
 	writeRecordMap(t, l1, top, m)
 
 	reboot(t, fr, dir)

@@ -71,7 +71,7 @@ func TestNewAndSpawnWriteARecordThatOnlyTheHostUserReads(t *testing.T) {
 	taskID := spawnIn(t, root, `{"realm":"a","image":"img","label":"one"}`)
 	grandID := spawnIn(t, socketCaller(socketOf(dir, taskID)), `{"image":"img2"}`)
 	for id, want := range map[string]map[string]any{
-		realm:   {"id": realm, "parent": RootRealm, "name": "a", "no_run": true, "services": map[string]any{RealmService: RealmService, TaskService: TaskService}, "memory_max": float64(runner.DefaultMemoryMax), "processes_max": float64(defaultProcesses), "images": map[string]any{"img": "@root:img", "img2": "@root:img2"}},
+		realm:   {"id": realm, "parent": RootRealm, "name": "a", "no_run": true, "services": map[string]any{sysRealm: sysRealm, sysTask: sysTask}, "memory_max": float64(runner.DefaultMemoryMax), "processes_max": float64(defaultProcesses), "images": map[string]any{"img": "@root:img", "img2": "@root:img2"}},
 		taskID:  {"id": taskID, "parent": realm, "label": "one", "image": "localhost/img", "word": "img", "inherits": true, "services": nil, "trace_by": service.TraceByLinker},
 		grandID: {"id": grandID, "parent": taskID, "image": "localhost/img2", "word": "img2", "inherits": true, "services": nil, "trace_by": service.TraceByLinker},
 	} {
@@ -129,7 +129,7 @@ func TestARestartRestoresEveryRealmAndTask(t *testing.T) {
 	l2 := relink(t, fr, l1, logTo(&log))
 	child := socketCaller(socketOf(dir, childID))
 	grand := socketCaller(socketOf(dir, grandID))
-	if got := heldNames(t, child); !slices.Equal(got, []string{RealmService, TaskService, serviceA}) {
+	if got := heldNames(t, child); !slices.Equal(got, []string{sysRealm, sysTask, serviceA}) {
 		t.Fatalf("the task lists %v", got)
 	}
 	if got := heldNames(t, grand); !slices.Equal(got, []string{serviceA}) {

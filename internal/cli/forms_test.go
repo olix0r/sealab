@@ -6,26 +6,24 @@ import (
 )
 
 // The lookup of a service of the system (point 9 of the forms) reads GET of its
-// path. A path that is a set states no protocol, so the command calls the
-// service by today's name, and a listing that gives paths holds that name.
+// path. A path that is a set states no protocol, and the command names what the
+// realm lacks. The path of the service takes no bind below it, so a realm holds
+// the service or the set, and not both.
 func TestPoint9TheLookupCallsTodaysNameWhereTheSystemsPathIsASet(t *testing.T) {
 	h := newTestHost(t)
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
-	h.must(t, "realm", "new", "team", "--bind", "sealab.task", "--bind", "/sys/task/extra=team.anthropic", "--image", "runs")
-	id := h.task(t, "team")
-	code, out, errb := h.in(id, "service", "describe", "/sys/task", "--json")
-	if code != 0 || !strings.Contains(out, `"entries"`) {
-		t.Fatalf("describe of the set: exit %d, stdout %q, stderr %q", code, out, errb)
-	}
-	if code, out, errb = h.in(id, "task", "list"); code != 0 {
-		t.Errorf("task list beside a set at /sys/task: exit %d, stdout %q, stderr %q", code, out, errb)
-	}
+	code, out, errb := h.sealab("realm", "new", "team", "--bind", "sealab.task", "--bind", "/sys/task/extra=team.anthropic", "--image", "runs")
+	wantRefusal(t, "a bind below the path of the service", code, out, errb, 1, "invalid_argument: the bind of /sys/task/extra is below /sys/task, which leads to a server: only a set takes a longer bind below it", "")
 	// A realm with the set and without the service gets the refusal that names
 	// what it lacks, also for the name written as a path.
 	h.must(t, "realm", "new", "bare", "--bind", "/sys/task/extra=team.anthropic", "--image", "runs")
 	bare := h.task(t, "bare")
+	code, out, errb = h.in(bare, "service", "describe", "/sys/task", "--json")
+	if code != 0 || !strings.Contains(out, `"entries"`) {
+		t.Fatalf("describe of the set: exit %d, stdout %q, stderr %q", code, out, errb)
+	}
 	code, out, errb = h.in(bare, "task", "list")
-	wantRefusal(t, "task list with no sealab.task", code, out, errb, 1, "not_found: realm bare does not hold sealab.task", "")
+	wantRefusal(t, "task list with no sealab.task", code, out, errb, 1, "not_found: realm bare does not hold /sys/task", "")
 }
 
 // --bind takes a path on each side (point 1 of the forms), and a refusal names

@@ -411,7 +411,7 @@ func (sv *serviceView) fillHead() {
 			holder = "realm"
 		}
 		line("missing", "the "+holder+" holds no name "+sv.name)
-	case sv.read && linker.NoSpan(sv.name):
+	case sv.read && linker.NoSpan(strings.TrimPrefix(linker.PathOfToday(sv.name), "/")):
 		why := "the Linker makes no span of a call of " + sv.name + ", so this view shows none"
 		line("no calls", why)
 		short = append(short, why)

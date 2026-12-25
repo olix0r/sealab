@@ -16,25 +16,23 @@ import (
 	"tangled.org/olix0r.net/sealab/service"
 )
 
-// The telemetry service has a name of the system's, and a program of the
-// host serves it. A realm binds it as it binds a service of the Linker's
-// own: under its own name alone.
-func TestARealmBindsTheTelemetryServiceUnderItsOwnNameAlone(t *testing.T) {
+// The telemetry service has a name of today, and a program of the host
+// serves it. A realm binds it as it binds a service of the Linker's own, and
+// as it binds any name: under its own name, under another, and beside
+// another name that starts with sealab.
+func TestARealmBindsTheTelemetryServiceAsAnyName(t *testing.T) {
 	for name, c := range map[string]struct {
 		bound boundNames
 		ok    bool
 	}{
 		"its own name":           {boundNames{host.TelemetryWriteName: host.TelemetryWriteName}, true},
-		"another name for it":    {boundNames{"telemetry": host.TelemetryWriteName}, false},
-		"its name for another":   {boundNames{host.TelemetryWriteName: serviceA}, false},
-		"a name below it":        {boundNames{host.TelemetryWriteName + ".x": host.TelemetryWriteName + ".x"}, false},
-		"its name in upper case": {boundNames{"Sealab.telemetry": "Sealab.telemetry"}, false},
+		"another name for it":    {boundNames{"telemetry": host.TelemetryWriteName}, true},
+		"its name for another":   {boundNames{host.TelemetryWriteName: serviceA}, true},
+		"a name below it":        {boundNames{host.TelemetryWriteName + ".x": host.TelemetryWriteName + ".x"}, true},
+		"its name in upper case": {boundNames{"Sealab.telemetry": "Sealab.telemetry"}, true},
 	} {
 		if err := c.bound.check(); (err == nil) != c.ok {
 			t.Errorf("%s: the check of a bind gives %v", name, err)
-		}
-		if err := checkSystemNames("dev", c.bound); (err == nil) != c.ok {
-			t.Errorf("%s: the check of a realm's names gives %v", name, err)
 		}
 	}
 	// The Linker sends its own spans to the service too, so the channel
@@ -46,8 +44,8 @@ func TestARealmBindsTheTelemetryServiceUnderItsOwnNameAlone(t *testing.T) {
 	})
 	// The host's socket lists it with the other services.
 	names := readRoot(t, mustCall(t, rootCaller(l), "GET", "/", "")).names()
-	if !slices.Contains(names, host.TelemetryWriteName) {
-		t.Fatalf("the host's socket lists %v, want %s among them", names, host.TelemetryWriteName)
+	if !slices.Contains(names, telWrite) {
+		t.Fatalf("the host's socket lists %v, want %s among them", names, telWrite)
 	}
 	// A task of a realm that holds the name reaches the service, which
 	// learns the task's path.
@@ -197,7 +195,7 @@ func TestTheLinkerSendsASpanOfACall(t *testing.T) {
 	// and Spawn makes one, in the path of the root.
 	id := startTask(t, rootCaller(l), `["`+serviceA+`"]`)
 	run := next(t, got)
-	if run.path != "/" || run.speaker != service.SpeakerSystem || !slices.Equal(run.names(), []string{TaskService + "/Spawn"}) {
+	if run.path != "/" || run.speaker != service.SpeakerSystem || !slices.Equal(run.names(), []string{keyShown(TaskService) + "/Spawn"}) {
 		t.Fatalf("the start of a task gives the spans %v of %q as %q, want the one of Spawn, of /, as the system", run.names(), run.path, run.speaker)
 	}
 	// A call of the task has the task's path.

@@ -374,39 +374,39 @@ func volumeOf(t *testing.T, c caller, endpoint, body string) volumeAnswer {
 	return out
 }
 
-// The host's GET / lists sealab.volume with its protocol. A realm binds it
-// under its own name, and only with sealab.realm: a New or a Bind that gives it
-// alone, or under another name, is refused, and a record that holds it alone
-// is held at a restore.
+// The host's GET / lists the volume service at /sys/volume with its protocol.
+// A realm binds it under any path, and only with the realm service: a New or a
+// Bind that gives it alone, under any path, is refused.
 func TestTheHostListsTheVolumeServiceWithItsProtocolAndARealmBindsItWithTheRealmService(t *testing.T) {
 	fr := newFakeRunner()
 	l, _ := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
 	var proto string
-	if err := json.Unmarshal(readRoot(t, mustCall(t, root, "GET", "/", "")).entry(t, VolumeService)["protocol"], &proto); err != nil || proto != VolumeProtocol {
+	if err := json.Unmarshal(readRoot(t, mustCall(t, root, "GET", "/", "")).entry(t, sysVolume)["protocol"], &proto); err != nil || proto != VolumeProtocol {
 		t.Fatalf("the protocol is %q, %v", proto, err)
 	}
-	for _, bind := range []string{`["sealab.volume"]`, `["sealab.task","sealab.volume"]`, `{"vol":"sealab.volume","sealab.realm":"sealab.realm"}`} {
+	for _, bind := range []string{`["sealab.volume"]`, `["sealab.task","sealab.volume"]`, `{"vol":"sealab.volume"}`, `{"vol":"sealab.volume","sealab.realm":"test.A"}`} {
 		wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/New", `{"name":"a","bind":`+bind+`}`), 400, "invalid_argument")
 	}
 	if m := fr.made(); len(m) != 0 {
 		t.Fatalf("the Runner made %+v for a refused New", m)
 	}
+	newI(t, root, `{"name":"a","bind":{"vol":"sealab.volume","realms":"sealab.realm"}}`)
 	newI(t, root, `{"name":"b"}`)
 	wantCodeOf(t, mustCall(t, root, "POST", realmSvc+"/Bind", `{"realm":"b","bind":["sealab.volume"]}`), 400, "invalid_argument")
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"b","bind":["sealab.volume","sealab.realm"]}`)
 	newI(t, root, `{"name":"c","bind":["sealab.realm"]}`)
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"c","bind":["sealab.volume"]}`)
-	if got := namesIn(callOK(t, root, realmSvc+"/Show", `{"realm":"c"}`), "services", "name"); !slices.Equal(got, []string{"sealab.realm", "sealab.volume"}) {
+	if got := namesIn(callOK(t, root, realmSvc+"/Show", `{"realm":"c"}`), "services", "name"); !slices.Equal(got, []string{sysRealm, sysVolume}) {
 		t.Fatalf("c holds %v", got)
 	}
 }
 
-// A record that holds sealab.volume and no sealab.realm does not restore: the
-// realm is held, with its record, and what is below it.
-func TestARecordWithTheVolumeServiceAndNoRealmServiceIsHeld(t *testing.T) {
+// A record that holds the volume service and no realm service restores: a
+// Bind of a realm above can leave a realm so, and the realm keeps its record.
+func TestARecordWithTheVolumeServiceAndNoRealmServiceRestores(t *testing.T) {
 	fr := newFakeRunner()
-	l, _ := newTestLinker(t, fr, nil)
+	l, dir := newTestLinker(t, fr, nil)
 	root := rootCaller(l)
 	dev := newNamed(t, root, `{"name":"dev","bind":["sealab.realm","sealab.volume"]}`)
 	task := spawnIn(t, root, `{"realm":"dev","image":"img"}`)
@@ -420,7 +420,10 @@ func TestARecordWithTheVolumeServiceAndNoRealmServiceIsHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	l2 := relink(t, fr, l, nil)
-	wantKept(t, fr, l2, dev, task)
+	wantOpen(t, dir, task)
+	if got := namesIn(callOK(t, rootCaller(l2), realmSvc+"/Show", `{"realm":"dev"}`), "services", "name"); !slices.Equal(got, []string{sysVolume}) {
+		t.Fatalf("dev holds %v", got)
+	}
 }
 
 // ownerRealm makes the realm dev, which holds the services of the

@@ -11,17 +11,71 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// bare takes prefix off s, which must have it. An absent member is "".
+// bare takes prefix off s, which must have it. An absent member is "". A given
+// path of two parts or more keeps its "/": without it, it is no name that a
+// test can give back.
 func bare(t *testing.T, s, prefix string) string {
 	t.Helper()
 	if s != "" && !strings.HasPrefix(s, prefix) {
 		t.Errorf("%q does not start with %q, as a path of this kind does", s, prefix)
 	}
-	return strings.TrimPrefix(s, prefix)
+	if rest := strings.TrimPrefix(s, prefix); prefix != "/" || !strings.Contains(rest, "/") {
+		return rest
+	}
+	return s
+}
+
+// The paths at which the root holds the system's services, as bare gives
+// them. The tests state them here, and take none from the code that they test.
+const (
+	sysRealm  = "/sys/realm"
+	sysTask   = "/sys/task"
+	sysVolume = "/sys/volume"
+	telWrite  = "/telemetry/write"
+	telRead   = "/telemetry/read"
+)
+
+// shownAs maps each name of today to the path that it is read as.
+var shownAs = map[string]string{
+	"sealab.realm":           sysRealm,
+	"sealab.task":            sysTask,
+	"sealab.volume":          sysVolume,
+	"sealab.telemetry.write": telWrite,
+	"sealab.telemetry.read":  telRead,
+}
+
+// keyShown returns the key of the path that name is shown as: the path with
+// no "/" first for a name of today, and name itself for any other.
+func keyShown(name string) string {
+	if p, ok := shownAs[name]; ok {
+		return p[1:]
+	}
+	return name
+}
+
+// shownIn returns the path that a record or an answer of Show holds for name:
+// the path of a name of today, and name itself for any other.
+func shownIn(name string) string {
+	if p, ok := shownAs[name]; ok {
+		return p
+	}
+	return name
+}
+
+// shownList returns names as an answer of Show lists them: each as shownIn
+// gives it, in the order of the keys.
+func shownList(names []string) []string {
+	out := slices.Clone(names)
+	slices.SortFunc(out, func(a, b string) int { return strings.Compare(keyShown(a), keyShown(b)) })
+	for i, n := range out {
+		out[i] = shownIn(n)
+	}
+	return out
 }
 
 // bareShow rewrites the entries of services of an answer of Show, New, Bind or
@@ -66,9 +120,10 @@ func bareRecord(t *testing.T, record map[string]any) {
 		if !ok {
 			continue
 		}
+		// A path of two parts keeps its "/" in either form, so it says nothing.
 		written := false
 		for left := range m {
-			written = written || strings.HasPrefix(left, "/")
+			written = written || strings.HasPrefix(left, "/") && !strings.Contains(left[1:], "/")
 		}
 		if !written {
 			continue

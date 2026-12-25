@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/linker"
 	"tangled.org/olix0r.net/sealab/service"
 )
@@ -139,7 +140,7 @@ func (c *client) lacked(held reach, here *rootInfo, text, live *realmText, daemo
 	var out []string
 	for i, v := range text.Volumes {
 		if !slices.Contains(live.Volumes, v) && !c.holds(here, volumeService) {
-			out = append(out, fmt.Sprintf("%s: %s, to make the volume %s", at1("volumes", i), c.named(volumeService), v))
+			out = append(out, fmt.Sprintf("%s: %s, to make the volume %s", at1("volumes", i), find.Path(volumeService), v))
 		}
 	}
 	for _, realm := range sortedNames(text.Realms) {
@@ -194,7 +195,7 @@ func (c *client) lacked(held reach, here *rootInfo, text, live *realmText, daemo
 			default:
 				continue
 			}
-			out = append(out, fmt.Sprintf("%s: %s, to %s the daemon", below(below(place, "daemons"), name), c.named(taskService), to))
+			out = append(out, fmt.Sprintf("%s: %s, to %s the daemon", below(below(place, "daemons"), name), find.Path(taskService), to))
 		}
 	}
 	return out
@@ -553,7 +554,7 @@ func (a *applier) reportDaemons(text, live *realmText, daemons map[string]map[st
 
 // applyText brings the inside of the caller's realm to text, and prints the
 // changes and then each difference that is left.
-func (c *client) applyText(text *realmText, replace bool) error {
+func (c *client) applyText(file string, text *realmText, replace bool) error {
 	// This comes before lacked, to which an attribute that the Linker does not
 	// know is one that the realm does not hold.
 	for _, realm := range sortedNames(text.Realms) {
@@ -566,9 +567,12 @@ func (c *client) applyText(text *realmText, replace bool) error {
 	if err != nil {
 		return err
 	}
-	live, daemons, _, err := c.liveInside()
+	live, daemons, _, names, err := c.liveInside()
 	if err != nil {
 		return err
+	}
+	if err := text.settle(live, names); err != nil {
+		return failf("invalid_argument", "%s: %v", textName(file), err)
 	}
 	var sources []string
 	for _, r := range text.Realms {
@@ -585,9 +589,12 @@ func (c *client) applyText(text *realmText, replace bool) error {
 	if err := a.writeText(held, text, live); err != nil {
 		return err
 	}
-	after, daemons, _, err := c.liveInside()
+	after, daemons, _, names, err := c.liveInside()
 	if err != nil {
 		return a.ended("the realm cannot be read again", err)
+	}
+	if err := text.settle(after, names); err != nil {
+		return a.ended("the text cannot be compared", failf("invalid_argument", "%s: %v", textName(file), err))
 	}
 	a.reportDaemons(text, after, daemons)
 	return c.printDifferences(a.done, differences(text, after))

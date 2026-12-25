@@ -77,7 +77,7 @@ No person reads your questions: decide, act, and end with your answer.
 Run `+"`sealab realm show`"+` first: it names your realm, limits, attributes, volumes, images, networks, devices, and each service that it holds, with any protocol.
 `+"`sealab service list`"+` gives each service's endpoints.
 A protocol is for discovery: it grants nothing.
-This table needs services that your realm may not hold: `+"`sealab.task`"+` for tasks, `+"`sealab.realm`"+` for realms, `+"`sealab.volume`"+` for volumes.
+This table needs services that your realm may not hold: `+"`/sys/task`"+` for tasks, `+"`/sys/realm`"+` for realms, `+"`/sys/volume`"+` for volumes.
 
 | To | Run |
 |---|---|
@@ -86,7 +86,7 @@ This table needs services that your realm may not hold: `+"`sealab.task`"+` for 
 | send text to an agent that runs | `+"`sealab skill agent`"+` |
 | read the result alone | `+"`sealab task output helper 2>/dev/null`"+` |
 | stop | `+"`sealab task stop helper`"+` |
-| make a realm below with your `+"`src`"+` volume | `+"`sealab realm new helper --bind sealab.task --volume src:src --workdir /vol/src --image base`"+` |
+| make a realm below with your `+"`src`"+` volume | `+"`sealab realm new helper --bind /sys/task --volume src:src --workdir /vol/src --image base`"+` |
 | make a volume to lend below | `+"`sealab volume new data`"+` |
 | call an endpoint with an input schema | `+"`sealab service describe SERVICE`"+`, then `+"`sealab service describe SERVICE/ENDPOINT`"+`, then `+"`sealab service call SERVICE/ENDPOINT KEY=VALUE`"+` |
 | clone a git remote, in an image for the work | `+"`git clone %[2]s::NAME DIR`"+` |
@@ -156,8 +156,8 @@ In a task, the limits that `+"`sealab realm show`"+` prints are the least of you
 A realm name is unique among the realms directly below the same parent.
 Each part is 1 to 63 lower-case ASCII letters, digits or hyphens, and starts with a letter.
 A realm holds service names that its maker bound, that its daemons and tasks serve, and that were bound inward from below.
-With `+"`sealab.realm`"+`, a task adds the last kind with `+"`sealab realm bind --bind SERVICE=REALM/.../SERVED`"+`, each REALM directly below the one before.
-`+"`sealab.task`"+`, `+"`sealab.realm`"+`, `+"`sealab.volume`"+`, `+"`sealab.telemetry.write`"+` and `+"`sealab.telemetry.read`"+` bind only under their own names, `+"`sealab.volume`"+` only with `+"`sealab.realm`"+`, and no other name that starts with `+"`sealab`"+` binds.
+With `+"`/sys/realm`"+`, a task adds the last kind with `+"`sealab realm bind --bind SERVICE=REALM/.../SERVED`"+`, each REALM directly below the one before.
+`+"`/sys/task`"+`, `+"`/sys/realm`"+`, `+"`/sys/volume`"+`, `+"`/telemetry/write`"+` and `+"`/telemetry/read`"+` bind under any path, `+"`/sys/volume`"+` only in a realm that holds the realm service too.
 A server's facts need `+"`--attr sealab.telemetry/facts=enabled`"+` on its realm.
 `+"`sealab volume new SOURCE`"+` makes one, which no task mounts; `+"`--volume SOURCE:NAME`"+` lends it to a realm below, whose tasks have it at `+"`/vol/NAME`"+`.
 `+"`--volume SOURCE/PATH:NAME`"+` lends the directory `+"`PATH`"+` alone; it must exist; a task of a realm that holds the volume makes it. A task with a link on the path does not start. At most %[2]d parts.
@@ -180,24 +180,24 @@ Set `+"`--memory`"+`, `+"`--processes`"+` and `+"`--cpus`"+`.
 
 When not every stop has landed, `+"`sealab realm remove helper`"+` prints "realm helper removing": the removal goes on, and the names of the realm are free already.
 A realm that a task makes belongs to the realm REALM of the task, as REALM/NAME, and stays when the task ends.
-With sealab.realm, other tasks of REALM act on it.
-Call `+"`sealab.realm`"+`, `+"`sealab.task`"+` and `+"`sealab.volume`"+` without `+"`--realm`"+`, as in `+"`sealab service call sealab.task/List realm=helper`"+`.
+With /sys/realm, other tasks of REALM act on it.
+Call `+"`/sys/realm`"+`, `+"`/sys/task`"+` and `+"`/sys/volume`"+` without `+"`--realm`"+`, as in `+"`sealab service call /sys/task/List realm=helper`"+`.
 
 A realm is at most %[1]d levels below the host.
 `, runner.MaxDepth-1, runner.MaxParts), true
 	case "team":
 		return `# A team of realms
 
-Your realm holds sealab.realm, sealab.task and the service of each model that the team uses, and each image and each volume that you give below. ` + "`sealab realm show`" + ` says what it holds.
+Your realm holds /sys/realm, /sys/task and the service of each model that the team uses, and each image and each volume that you give below. ` + "`sealab realm show`" + ` says what it holds.
 
-A worker runs in a realm of its own below yours. That realm reaches the model's service and sealab.task, so the worker can run its own tasks.
+A worker runs in a realm of its own below yours. That realm reaches the model's service and /sys/task, so the worker can run its own tasks.
 It has your images under the same words. It has each of your volumes under the same name, and so at the same path.
 In ` + "`--volume SOURCE:NAME`" + `, SOURCE is the volume's name in your realm.
 A realm below gets none of your environment: give it --env. Bound it with --processes and --cpus.
 ` + "`--volume traces/work:traces`" + ` lends the directory work of your volume traces alone, for what the worker alone writes, and you make that directory first.
 
 - Make the directory: ` + "`mkdir /vol/traces/work`" + `
-- Make the realm of a worker: ` + "`sealab realm new work --bind anthropic --bind sealab.task --volume src:src --volume traces/work:traces --image agent --image base --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --workdir /vol/src/DIR --processes 256`" + `
+- Make the realm of a worker: ` + "`sealab realm new work --bind anthropic --bind /sys/task --volume src:src --volume traces/work:traces --image agent --image base --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --workdir /vol/src/DIR --processes 256`" + `
 - Start the worker: ` + "`sealab task run --realm work --detach --label worker agent -- claude 'the task of the worker'`" + `
 - Wait for it, and read its report: ` + "`sealab task wait --output --realm work --for 5m worker`" + `
 
@@ -210,10 +210,10 @@ A Codex reviewer runs codex with CODEX_MODEL, and its realm binds openai.
 
 A daemon runs a task again when the last has ended. ` + "`sealab daemon new DAEMON --realm REALM IMAGE -- ARG...`" + ` makes one below yours.
 
-- A daemon or ` + "`task run --realm`" + ` with ` + "`--serve SERVED`" + `, without ` + "`--local`" + `, is a server, whose realm holds SERVED: letters, digits, ` + "`_`" + ` and dots, with no ` + "`sealab`" + ` first.
+- A daemon or ` + "`task run --realm`" + ` with ` + "`--serve SERVED`" + `, without ` + "`--local`" + `, is a server, whose realm holds SERVED: letters, digits, ` + "`_`" + ` and dots.
 - A server calls ` + "`sealab.serve(SERVED, DESCRIPTION, {\"ENDPOINT\": sealab.Endpoint(fn, DESCRIPTION)})`" + ` in Python, which binds ` + "`/run/sealab/serve/SERVED.sock`" + `.
 - ` + "`Sealab-Realm`" + ` is the caller's path from the lowest shared realm. SERVED takes at most 256 open calls, and 64 from each calling realm.
-- With ` + "`sealab.realm`" + `, a task binds SERVED of a realm below: ` + "`sealab realm bind --bind SERVICE=REALM/.../SERVED`" + `. ` + "`--bind`" + ` in ` + "`realm new`" + ` and ` + "`realm bind REALM`" + ` then lends SERVICE below.
+- With ` + "`/sys/realm`" + `, a task binds SERVED of a realm below: ` + "`sealab realm bind --bind SERVICE=REALM/.../SERVED`" + `. ` + "`--bind`" + ` in ` + "`realm new`" + ` and ` + "`realm bind REALM`" + ` then lends SERVICE below.
 - ` + "`sealab realm show REALM`" + ` prints its protocol as it prints any other name's, and its source ` + "`daemon DAEMON`" + ` or ` + "`task ID`" + `; in a task, ` + "`sealab service list --realm REALM`" + ` prints ` + "`not read`" + ` in place of its protocol, with its source. ` + "`service call --realm`" + ` refuses SERVED, and so does ` + "`service describe --realm`" + ` in a task: run them in a task of REALM.
 
 A label stays taken after its task ends, and ` + "`sealab task remove --realm work worker`" + ` frees it.
@@ -274,7 +274,7 @@ An agent's record of its session stays in a volume when its realm or its task se
 This example uses your `+"`traces`"+` volume: for one harness, give its variable only.
 
 Make the directory: `+"`mkdir /vol/traces/helper`"+`
-- Make a realm that keeps the records: `+"`sealab realm new helper --bind sealab.task --volume traces/helper:traces --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env CODEX_HOME=/vol/traces/codex --image agent`"+`
+- Make a realm that keeps the records: `+"`sealab realm new helper --bind /sys/task --volume traces/helper:traces --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env CODEX_HOME=/vol/traces/codex --image agent`"+`
 The realm helper reaches that directory alone, and you have its records at `+"`/vol/traces/helper`"+`.
 
 Claude Code writes each session record below `+"`projects`"+` in its config directory.

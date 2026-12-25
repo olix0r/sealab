@@ -176,7 +176,7 @@ func TestATaskLivesOnceThroughTheLinkerOverTheRunner(t *testing.T) {
 
 	// b. What the task saw inside its container.
 	var names []string
-	if err := json.Unmarshal([]byte(saw.Names), &names); err != nil || !slices.Equal(names, []string{"/sealab.realm", "/sealab.task", "/" + heldService}) {
+	if err := json.Unmarshal([]byte(saw.Names), &names); err != nil || !slices.Equal(names, []string{"/" + heldService, "/sys/realm", "/sys/task"}) {
 		t.Errorf("b. realm show inside the task gives the names %s, and not exactly the realm's three", saw.Names)
 	}
 	if !strings.Contains(saw.Called, held.token) {

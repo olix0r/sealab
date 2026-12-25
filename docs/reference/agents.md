@@ -3,7 +3,7 @@
 An agent runs in a realm as a task of the agent image, here `localhost/sealab-agent:dev` under the word `agent`, and the task names the harness, here `claude`, with the agent's task as its one argument (see "The agent image"):
 
 ```
-bin/sealab realm new agents --bind anthropic=main.anthropic --bind sealab.task \
+bin/sealab realm new agents --bind anthropic=main.anthropic --bind /sys/task \
     --image agent --image base
 bin/sealab task run --realm agents agent -- claude \
   'List what this realm holds, and say what you found.'
@@ -97,11 +97,11 @@ An answer in a service's own form, such as an error of the Anthropic service, ha
 A status 200 answer that is not JSON has the code `internal` and the status 200.
 A socket that does not take a connection has the code `unavailable`, the status `None` and the message `cannot reach the socket SOCKET: REASON`.
 A call that breaks after the connection stands has the code `internal`, the status `None` and the message `the call of PATH broke: REASON`, where PATH is the path of the request, such as `/a/B`.
-`sealab.stream(NAME, ENDPOINT, BODY)` is the call for an endpoint whose answer is NDJSON, as `sealab.telemetry.read/Follow` gives.
+`sealab.stream(NAME, ENDPOINT, BODY)` is the call for an endpoint whose answer is NDJSON, as `/telemetry/read/Follow` gives.
 It is a generator that gives each line as a decoded object, as the line arrives:
 
 ```python
-for line in sealab.stream("sealab.telemetry.read", "Follow", {"cursor": cursor}):
+for line in sealab.stream("/telemetry/read", "Follow", {"cursor": cursor}):
     ...
 ```
 
@@ -185,7 +185,7 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
 - `serve` binds `directory/NAME.sock` with mode 0666.
   `directory` is a keyword and is `/run/sealab/serve` by default.
   The socket has its mode from its first sight at its name: the module binds under another name, sets the mode, listens, and renames.
-- `serve` raises `ValueError` before it binds for a name that is not a service name, a name of more than 84 bytes, a name that starts with `sealab` in any case, an endpoint name that is not one part, and a `protocol` that is not a reference ("Requests" in the contract).
+- `serve` raises `ValueError` before it binds for a name that is not a service name, a name of more than 84 bytes, a name that is read as a path of the system, such as `sealab.task`, an endpoint name that is not one part, and a `protocol` that is not a reference ("Requests" in the contract).
 - `GET /NAME` answers the description: `service`, `description` and `endpoints`, each with `name`, `description`, and `inputSchema`, `outputSchema` and `examples` on an endpoint with schemas.
   It has `protocol` only when `serve` has the keyword `protocol`.
 - `POST /NAME/ENDPOINT` calls the function with the body as a `dict`.
@@ -307,7 +307,8 @@ The front serves the inbox when the task has the directory `/run/sealab/serve`, 
 When the directory is not there, there is no inbox, the front says nothing of it, and the harness runs.
 The name is the value of `SEALAB_INBOX`, or `inbox` when the variable is not set or is empty.
 A value that is no name that a daemon may serve ends the front with status 1 before the harness starts, with one line that names the variable, also when the directory is not there.
-Such a name is a service name of at most 84 bytes that does not start with `sealab` in any case.
+Such a name is a service name of at most 84 bytes.
+The Linker refuses the serve of a name that is read as a path of the system, such as `sealab.task`.
 A front that finds a socket at the local address does not read the variable.
 The front serves two sockets, and both are ready before the harness starts:
 
@@ -618,7 +619,7 @@ The `ENV` lines of the image give the harness its variables:
   The image does not set `ANTIGRAVITY_OTEL_ENABLED`.
 
 A maker changes them, and sets `AGY_MODEL`, `AGY_EFFORT` and `AGY_HOME`, with `--env` of `sealab task run` or of `sealab realm new`.
-To turn on the telemetry of `agy`, the realm holds the service `sealab.telemetry.write`, and the maker sets `ANTIGRAVITY_OTEL_ENABLED=true` with `--env`, as `CLAUDE_CODE_ENABLE_TELEMETRY` for Claude Code.
+To turn on the telemetry of `agy`, the realm holds the service `/telemetry/write`, and the maker sets `ANTIGRAVITY_OTEL_ENABLED=true` with `--env`, as `CLAUDE_CODE_ENABLE_TELEMETRY` for Claude Code.
 With the switch alone, `agy` sends no span.
 With both variables, a real task showed the spans `invoke_agent antigravity`, `language server startup`, `start cascade` and `send user cascade message`, beside the spans of the service.
 `agy` does not read the trace context of the task, and no setting of it that does so is known: each of its spans starts a trace of its own.
@@ -817,6 +818,8 @@ A kind whose client sends no warm-up has none.
    With a set `/model`, the realm's name of a kind is `/model/` and the name that step 2 chooses, and the entries of the set alone say what the realm holds.
    A stop that arrives while it reads, or after the read and before the start, ends the proxy at once, with 128 and the signal's number, and the command does not start.
 2. It chooses the realm's name of each kind: the value of the variable `SEALAB_PROXY_KIND_SERVICE`, with the kind's name in capitals, such as `SEALAB_PROXY_ANTHROPIC_SERVICE`, or the default name when the variable is not set or is empty.
+   The value of the variable is a name, or a path of the realm with its `/`, such as `/llm/claude`.
+   For a path, the proxy reads `GET` of that path alone, and looks in no set.
    The proxy finds each kind by its name, and a protocol grants it nothing.
    The check that the name has the kind's protocol only catches a name that is bound to a service of another API.
    The protocol is what the service states in its own description (see `docs/reference/realms.md`, "A realm's services").

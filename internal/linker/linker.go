@@ -24,14 +24,17 @@ import (
 
 const (
 	// RealmService, TaskService and VolumeService are the system's own
-	// services. RealmService and TaskService are each scoped to the realm
+	// services, by the names that the Linker's own handler knows them by. The
+	// root holds them at RealmPath, TaskPath and VolumePath, and each name is
+	// read as that path: see systemPaths.
+	// RealmService and TaskService are each scoped to the realm
 	// that calls it, as Fuchsia scopes its Realm protocol to a component:
 	// each realm that holds one reaches a handler bound to that realm.
 	// RealmService makes realms below the realm that the caller is in, or
 	// below the root for the host, and TaskService runs tasks and reads
 	// them. VolumeService makes, shows and removes the volumes that the
 	// caller's realm owns, or for the host the volumes that the host
-	// offers. A realm that holds it holds RealmService too.
+	// offers. A realm that reaches it reaches RealmService too.
 	// The Runner's services are the Linker's alone, and no realm holds one.
 	RealmService  = "sealab.realm"
 	TaskService   = "sealab.task"
@@ -183,8 +186,10 @@ func noTask(ref string) error {
 // request asks Lookup by name, so a listing that fails fails nothing else.
 //
 // The Linker serves a name of the host only when host.ValidName takes it,
-// whatever an implementation answers: no name that starts with "sealab" is
-// the host's but host.TelemetryWriteName and host.TelemetryReadName.
+// whatever an implementation answers. The root holds
+// host.TelemetryWriteName and host.TelemetryReadName at TelemetryWritePath and
+// TelemetryReadPath, and no service of the host has the name of a set of the
+// system's: see systemSet.
 type HostServices interface {
 	// Names returns the name of each service of the host now, sorted, or
 	// an error when it cannot list them now. The host's socket answers the
@@ -531,8 +536,8 @@ func (c *child) isSlice() bool { return c.isRealm() || c.isDaemon() }
 // base returns the realm whose realms caller acts on. The host, a nil
 // caller, acts on every realm, and base is nil. A task acts on the realms
 // below the realm that it is in, whichever task of that realm made them, and
-// base is that realm. ok is false for a task that holds no RealmService: it
-// acts on no realm.
+// base is that realm. ok is false for a task that reaches no RealmService by
+// any path: it acts on no realm.
 //
 // Do not read a nil base with ok false as the host: check ok first.
 func base(caller *child) (b *child, ok bool) {
@@ -540,7 +545,7 @@ func base(caller *child) (b *child, ok bool) {
 		return nil, true
 	}
 	b = caller.inRealm()
-	if b == nil || !caller.held.has(RealmService) {
+	if b == nil || len(caller.held.reached(RealmPath)) == 0 {
 		return nil, false
 	}
 	return b, true
@@ -779,15 +784,15 @@ type noHost struct{}
 func (noHost) Names() ([]string, error)   { return nil, nil }
 func (noHost) Lookup(string) http.Handler { return nil }
 
-// reservedName reports whether name reads as the system's: it starts with
-// "sealab" in any case, as host.ValidName refuses for a service of the host.
-// A name that differs from a name of the system's in case alone, such as
-// Sealab.runner.Read, would read as the system's in a listing.
+// reservedName reports whether name starts with "sealab" in any case, as
+// host.ValidName refuses for a service of the host. No volume has such a name:
+// the Runner marks what is its own by that prefix. A path of a realm and a
+// served name have no such rule.
 func reservedName(name string) bool { return strings.HasPrefix(strings.ToLower(name), "sealab") }
 
 // realmTable is what the names of one realm reach: the system's services,
 // bound to the realm, and the host's services as they are now. A realm
-// reaches only the names that it holds. It never reaches a service of the
+// reaches only the paths that it holds. It never reaches a service of the
 // Runner, which only the Linker calls.
 type realmTable struct {
 	l   *Linker
@@ -822,7 +827,7 @@ func (l *Linker) noteHidden(token string) {
 	l.mu.Lock()
 	noted := l.hidden[name]
 	l.mu.Unlock()
-	if noted || l.host.Lookup(name) == nil {
+	if noted || !l.hostHas(name) {
 		return
 	}
 	l.mu.Lock()
@@ -838,7 +843,7 @@ func (l *Linker) noteHidden(token string) {
 }
 
 func (t *realmTable) names() ([]string, error) {
-	names, err := t.l.hostNames()
+	names, err := t.l.hostKeys()
 	if err != nil {
 		return nil, err
 	}
@@ -847,32 +852,40 @@ func (t *realmTable) names() ([]string, error) {
 	return slices.Compact(names), nil
 }
 
-// hostNames returns the names of the host's services now and the names of the
-// services that the Linker serves itself. It adds no name that the root binds,
-// and takes none out: a service of the host can have such a name.
-func (l *Linker) hostNames() ([]string, error) {
+// hostKeys returns the key of each path that the root holds with no bind: of
+// each service of the host now, and of the services that the Linker serves
+// itself. It adds no name that the root binds, and takes none out: a service
+// of the host can have such a name.
+func (l *Linker) hostKeys() ([]string, error) {
 	listed, err := l.host.Names()
 	if err != nil {
 		return nil, fmt.Errorf("the host's services cannot be listed: %w", err)
 	}
-	names := make([]string, 0, len(listed)+3)
+	keys := make([]string, 0, len(listed)+3)
 	for _, name := range listed {
-		if host.ValidName(name) {
-			names = append(names, name)
+		if host.ValidName(name) && !systemSet(name) {
+			keys = append(keys, todayKey(name))
 		}
 	}
-	return append(names, RealmService, TaskService, VolumeService), nil
+	return append(keys, RealmPath, TaskPath, VolumePath), nil
 }
 
-// lookup returns the handler of name, which is the name of a service of the host
-// or a token. A token leads to a server, or to nothing now.
+// hostHas reports whether the host has a service of the name now. A set of
+// the system's is no service of the host.
+func (l *Linker) hostHas(name string) bool {
+	return !systemSet(name) && host.ValidName(name) && l.host.Lookup(name) != nil
+}
+
+// lookup returns the handler of name, which is the name of a service of the
+// table, as outside gives it, or a token. A token leads to a server, or to
+// nothing now.
 func (t *realmTable) lookup(name string) http.Handler {
 	switch {
 	case isToken(name):
 		return t.server(name)
-	case systemName(name), name == VolumeService:
+	case systemName(name):
 		return t.own
-	case !host.ValidName(name):
+	case systemSet(name), !host.ValidName(name):
 		return nil
 	}
 	return t.l.host.Lookup(name)
@@ -1205,19 +1218,14 @@ func kindOf(c *child) string {
 // the host's table under its own name. held is nil for it too, and realmOf makes
 // the set, which restoreRoot and bindOwn fill with what the root holds.
 //
-// A Realm below the root reaches no name of the system's other than
-// RealmService, TaskService, VolumeService, host.TelemetryWriteName and
-// host.TelemetryReadName, and each only under its own name. boundNames.check refuses any other at New, at Bind and at a restore;
-// this is the last check, on the names of the host's table that the names
-// reach.
+// The tree of the root says that a server has the name of each set of the
+// system's. A bind of the root below such a set then takes its own path, and
+// no other path of the set from the Linker.
 func (l *Linker) realmOf(self *child, name string, path service.RealmPath, held *heldSet) (*Realm, error) {
 	if held == nil {
 		// The root alone has no held set yet.
 		held = newHeldSet(nil, heldWords{}).of(RootRealm, nil)
-		held.hostHas = func(name string) bool { return l.host.Lookup(name) != nil }
-	}
-	if err := checkSystemNames(name, lentNames(held.load().bound)); err != nil {
-		return nil, err
+		held.hostHas = func(name string) bool { return systemSet(name) || l.hostHas(name) }
 	}
 	t := &realmTable{l: l}
 	if self != nil {
@@ -1266,17 +1274,4 @@ func (l *Linker) isRestoring() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.restoring
-}
-
-// checkSystemNames is the last check of the names of the realm called name,
-// on the names of the host's table that they reach: a name of the system's is
-// reached only under its own name, and only RealmService, TaskService,
-// VolumeService, host.TelemetryWriteName and host.TelemetryReadName.
-func checkSystemNames(name string, bound map[string]string) error {
-	for named, target := range bound {
-		if (reservedName(named) || reservedName(target)) && (named != target || !bindsItself(target)) {
-			return fmt.Errorf("realm %s: %s reaches %s, and a name of the system's is reached only under its own name, and only %s, %s, %s, %s and %s", name, named, target, RealmService, TaskService, VolumeService, host.TelemetryWriteName, host.TelemetryReadName)
-		}
-	}
-	return nil
 }

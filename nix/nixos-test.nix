@@ -314,10 +314,10 @@ pkgs.testers.runNixOSTest {
             made()
 
         # The newest export that the telemetry service holds has a span.
-        follow = 'sealab service call sealab.telemetry.read/Follow "{\\"once\\":true,\\"last\\":1}" | grep -q traceId'
+        follow = 'sealab service call /telemetry/read/Follow "{\\"once\\":true,\\"last\\":1}" | grep -q traceId'
 
         # When the telemetry service took the oldest export that it holds.
-        oldest = 'sealab service call sealab.telemetry.read/Follow "{\\"once\\":true}" | head -n 1 | jq -r .at'
+        oldest = 'sealab service call /telemetry/read/Follow "{\\"once\\":true}" | head -n 1 | jq -r .at'
 
         def switch(configuration):
             machine.succeed(f"/run/booted-system{configuration}/bin/switch-to-configuration test >&2")
@@ -342,10 +342,10 @@ pkgs.testers.runNixOSTest {
             assert len(before) == 2, before
 
         with subtest(f"{account}: the telemetry service takes the span of a call"):
-            # The root holds the two names of the service, and the read
+            # The root holds the two paths of the service, and the read
             # service answers with what the Linker sent of the calls above.
-            until("sealab service list | grep -q sealab.telemetry.write")
-            until("sealab service list | grep -q sealab.telemetry.read")
+            until("sealab service list | grep -q /telemetry/write")
+            until("sealab service list | grep -q /telemetry/read")
             until(follow)
 
         if paused:
