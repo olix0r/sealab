@@ -140,14 +140,19 @@ fn read(packet: &[u8], seq: u32) -> io::Result<Option<bool>> {
 }
 
 impl Routes {
-    /// Makes the socket. The kernel gives it an address at the first question.
+    /// Makes the socket and binds it. The kernel lists a netlink socket in
+    /// `/proc/net/netlink` once it is bound, and binds an unbound one at its
+    /// first send alone. With the bind here, the list names each netlink
+    /// socket of the opener from its start, before any question.
     pub fn open() -> io::Result<Routes> {
-        let socket = Socket::new(
+        let socket: OwnedFd = Socket::new(
             Domain::from(libc::AF_NETLINK),
             Type::RAW,
             Some(Protocol::from(libc::NETLINK_ROUTE)),
-        )?;
-        Ok(Routes(Mutex::new((socket.into(), 0))))
+        )?
+        .into();
+        sys::bind_netlink(socket.as_fd())?;
+        Ok(Routes(Mutex::new((socket, 0))))
     }
 
     /// True when the kernel of this network namespace takes a packet for
@@ -237,6 +242,25 @@ mod tests {
             assert!(routes.host_holds(ip("::1"), None).unwrap());
             assert!(routes.host_holds(ip("::1"), Some((6, 22))).unwrap());
         }
+    }
+
+    #[test]
+    fn the_kernel_lists_the_new_socket() {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::MetadataExt;
+        let routes = Routes::open().unwrap();
+        let number = routes.0.lock().unwrap().0.as_raw_fd();
+        let inode = std::fs::metadata(format!("/proc/self/fd/{number}"))
+            .unwrap()
+            .ino();
+        // The table has a head line, and the inode is the last word of a line.
+        let table = std::fs::read_to_string("/proc/net/netlink").unwrap();
+        let listed = table
+            .lines()
+            .skip(1)
+            .filter_map(|line| line.split_whitespace().last()?.parse::<u64>().ok())
+            .any(|listed| listed == inode);
+        assert!(listed, "inode {inode} is not in:\n{table}");
     }
 
     fn message(kind: u16, seq: u32, body: &[u8]) -> Vec<u8> {

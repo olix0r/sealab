@@ -504,6 +504,25 @@ pub fn only_from(sock: BorrowedFd<'_>, peer: SocketAddr) -> io::Result<()> {
     Ok(())
 }
 
+/// Binds a netlink socket with no address of its own choice and no group.
+/// The kernel then gives the socket an address, as it does at a first send,
+/// and lists it in `/proc/net/netlink` from this call on.
+pub fn bind_netlink(sock: BorrowedFd<'_>) -> io::Result<()> {
+    // SAFETY: all zeros is a valid `sockaddr_nl`: it names no port and no group.
+    let mut addr: libc::sockaddr_nl = unsafe { mem::zeroed() };
+    addr.nl_family = libc::AF_NETLINK as libc::sa_family_t;
+    // SAFETY: `addr` lives to the end of this function, and the length is
+    // its own. The kernel copies the address and keeps no pointer.
+    check(unsafe {
+        libc::bind(
+            sock.as_raw_fd(),
+            ptr::addr_of!(addr).cast(),
+            mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t,
+        )
+    })?;
+    Ok(())
+}
+
 /// Moves this process into a new network namespace. The namespace belongs
 /// to the user namespace of the process, which is podman's: a container's
 /// root holds no capability over it. A user namespace of the gate's own would
