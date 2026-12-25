@@ -405,15 +405,15 @@ pub fn set_nofile(soft: u64) -> io::Result<()> {
     Ok(())
 }
 
-/// Sixteen bits from the kernel's generator.
-pub fn random_u16() -> io::Result<u16> {
-    let mut bytes = [0u8; 2];
-    // SAFETY: the buffer is two bytes of this stack, and the length says so.
+/// Fills `bytes` from the kernel's generator.
+pub fn random(bytes: &mut [u8]) -> io::Result<()> {
+    // SAFETY: the buffer is `bytes`, and the length says so.
     let got = unsafe { libc::getrandom(bytes.as_mut_ptr().cast(), bytes.len(), 0) };
+    // A call for at most 256 bytes gives each byte or an error.
     if got != bytes.len() as isize {
         return Err(io::Error::last_os_error());
     }
-    Ok(u16::from_ne_bytes(bytes))
+    Ok(())
 }
 
 /// Asks the kernel to kill this process when the thread that made it ends.
@@ -861,11 +861,8 @@ mod tests {
         assert!(status.success());
         assert!(inherited(1).is_err());
         assert!(inherited(1_000_000).is_err());
-        assert_ne!(
-            random_u16().unwrap() as u32
-                + random_u16().unwrap() as u32
-                + random_u16().unwrap() as u32,
-            0
-        );
+        let mut bytes = [0u8; 34];
+        random(&mut bytes).unwrap();
+        assert_ne!(bytes, [0u8; 34]);
     }
 }

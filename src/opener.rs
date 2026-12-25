@@ -16,6 +16,7 @@ use crate::facts::Facts;
 use crate::join::{prepare, reset};
 use crate::name::Name;
 use crate::netlink::Routes;
+use crate::resolver;
 use crate::sys;
 use crate::wire::{Chan, Down, Move, Moved, Up};
 use serde_json::Value;
@@ -40,6 +41,8 @@ const CONNECT_WAIT: Duration = Duration::from_secs(10);
 /// most questions at one time. A gate that asks for more gets refusals.
 const MAX_CONNECTIONS: usize = 4096;
 const MAX_QUESTIONS: usize = 256;
+/// The time that one question of a task has in all.
+const QUESTION_TIME: Duration = Duration::from_secs(5);
 /// The most refusals and answers of the reader that wait for their send.
 const MAX_QUEUED: usize = 4096;
 
@@ -101,7 +104,11 @@ pub struct Opener {
     /// The other end of the queue, until `serve` starts the thread. The
     /// process has one thread until it is confined.
     queued: Mutex<Option<Receiver<Vec<u8>>>>,
-    resolver: Mutex<Chan>,
+    resolver: Chan,
+    /// The host's nameservers, in the order of their use.
+    nameservers: Vec<SocketAddr>,
+    /// The questions that wait for the resolver, by the opener's number.
+    waiting: Mutex<HashMap<u32, Sender<(u8, u32, Vec<IpAddr>)>>>,
     mover: Chan,
     facts: Facts,
     /// `None` when the kernel gave no netlink socket: each address then
@@ -165,7 +172,14 @@ impl World for Live<'_> {
 }
 
 impl Opener {
-    pub fn new(set: Set, gate: Chan, resolver: Chan, mover: Chan, facts: Facts) -> Opener {
+    pub fn new(
+        set: Set,
+        gate: Chan,
+        resolver: Chan,
+        nameservers: Vec<SocketAddr>,
+        mover: Chan,
+        facts: Facts,
+    ) -> Opener {
         let gate = Arc::new(gate);
         let (queue, queued) = mpsc::sync_channel::<Vec<u8>>(MAX_QUEUED);
         Opener {
@@ -173,7 +187,9 @@ impl Opener {
             gate,
             queue,
             queued: Mutex::new(Some(queued)),
-            resolver: Mutex::new(resolver),
+            resolver,
+            nameservers,
+            waiting: Mutex::default(),
             mover,
             facts,
             routes: Routes::open().ok(),
@@ -194,39 +210,68 @@ impl Opener {
             .map_or(Value::Null, |allowance| allowance.to_string().into())
     }
 
+    /// Asks each nameserver in turn, twice, until one answers that the name
+    /// has addresses or that it does not exist. Each question has a socket of
+    /// its own, and so a port of its own. The questions of two threads share
+    /// nothing but the socket to the resolver: a nameserver that is silent
+    /// for one name stops no other name. One call takes `QUESTION_TIME` at most.
+    fn lookup(&self, name: &Name, qtype: u16) -> Option<(u8, u32, Vec<IpAddr>)> {
+        let deadline = Instant::now() + QUESTION_TIME;
+        for nameserver in self.nameservers.iter().chain(&self.nameservers) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            let Ok(socket) = resolver::socket_to(*nameserver) else {
+                continue;
+            };
+            let id = self.next_question.fetch_add(1, Ordering::Relaxed);
+            let (sender, answer) = mpsc::channel();
+            lock(&self.waiting).insert(id, sender);
+            let ask = Up::Ask {
+                id,
+                qtype,
+                name: name.clone(),
+            };
+            let sent = self.resolver.send_with(&ask.encode(), &[socket.as_fd()]);
+            drop(socket);
+            // The resolver answers each question within `PATIENCE`.
+            let wait = left.min(resolver::PATIENCE + Duration::from_millis(500));
+            let got = sent.ok().and_then(|()| answer.recv_timeout(wait).ok());
+            lock(&self.waiting).remove(&id);
+            match got {
+                Some((rcode, ttl, addrs)) if rcode == dns::NOERROR || rcode == dns::NXDOMAIN => {
+                    return Some((rcode, ttl, addrs));
+                }
+                // No answer, or a failure: the next nameserver may know.
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Gives each answer of the resolver to the question that waits for it.
+    fn answers(&self) {
+        while let Ok(Some((bytes, _))) = self.resolver.recv() {
+            if let Ok(Down::Answer {
+                id,
+                rcode,
+                ttl,
+                addrs,
+            }) = Down::decode(&bytes)
+            {
+                if let Some(sender) = lock(&self.waiting).remove(&id) {
+                    let _ = sender.send((rcode, ttl, addrs));
+                }
+            }
+        }
+    }
+
     /// Asks the resolver for a name that `allowance` permits. It keeps a public
     /// address, and another address when a prefix of the set holds it, and adds
     /// them to the name map. It gives the code of the answer, its life, and the addresses.
     fn ask(&self, name: &Name, qtype: u16, allowance: usize) -> (u8, u32, Vec<IpAddr>) {
-        let id = self.next_question.fetch_add(1, Ordering::Relaxed);
-        let answer = {
-            // One question at a time: the answer to this one is the next record.
-            let resolver = lock(&self.resolver);
-            let sent = resolver.send(
-                &Up::Ask {
-                    id,
-                    qtype,
-                    name: name.clone(),
-                }
-                .encode(),
-            );
-            let mut answer = None;
-            while sent.is_ok() && answer.is_none() {
-                match resolver.recv() {
-                    Ok(Some((bytes, _))) => match Down::decode(&bytes) {
-                        Ok(Down::Answer {
-                            id: of,
-                            rcode,
-                            ttl,
-                            addrs,
-                        }) if of == id => answer = Some((rcode, ttl, addrs)),
-                        _ => {}
-                    },
-                    _ => break,
-                }
-            }
-            answer
-        };
+        let answer = self.lookup(name, qtype);
         let Some((rcode, ttl, given)) = answer else {
             return (dns::SERVFAIL, 0, Vec::new());
         };
@@ -469,6 +514,8 @@ impl Opener {
                     let _ = gate.send(&record);
                 }
             })?;
+            let me = Arc::clone(self);
+            thread::Builder::new().spawn(move || me.answers())?;
         }
         while let Some((bytes, passed)) = self.gate.recv()? {
             // A record that does not decode comes from a gate that is wrong. A
@@ -572,13 +619,18 @@ fn dial(to: SocketAddr) -> io::Result<TcpStream> {
     }
 }
 
-/// The process: `rasta opener SET GATE RESOLVER MOVER READY FACTS`.
+/// The process: `rasta opener SET NAMESERVER... GATE RESOLVER MOVER READY FACTS`.
 pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     let set =
         Set::parse(args.first().ok_or("the opener takes a set")?).map_err(|e| e.to_string())?;
+    let first_fd = args
+        .len()
+        .checked_sub(5)
+        .filter(|first| *first >= 1)
+        .ok_or("the opener takes five descriptors")?;
     let fd = |at: usize| -> Result<_, String> {
         let number = args
-            .get(at)
+            .get(first_fd + at - 1)
             .and_then(|text| text.parse().ok())
             .ok_or("the opener takes five descriptors")?;
         sys::inherited(number).map_err(|e| format!("descriptor {number}: {e}"))
@@ -591,8 +643,21 @@ pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     let mut ready = std::fs::File::from(fd(4)?);
     let facts = Facts::new(std::fs::File::from(fd(5)?));
     sys::die_with_parent().map_err(|e| e.to_string())?;
+    let mut nameservers = Vec::new();
+    for text in &args[1..first_fd] {
+        let nameserver = text
+            .parse::<SocketAddr>()
+            .map_err(|_| format!("\"{text}\" is no address and port"))?;
+        // A nameserver that no route reaches gets no question.
+        if resolver::socket_to(nameserver).is_ok() {
+            nameservers.push(nameserver);
+        }
+    }
+    if nameservers.is_empty() {
+        return Err("no nameserver of the host is in reach".to_string());
+    }
     let ports = confine::opener_ports(&set);
-    let opener = Arc::new(Opener::new(set, gate, resolver, mover, facts));
+    let opener = Arc::new(Opener::new(set, gate, resolver, nameservers, mover, facts));
     if opener.routes.is_none() {
         return Err("the kernel gives no netlink socket for the host's addresses".to_string());
     }
@@ -619,7 +684,6 @@ pub fn main(args: &[String], confined: bool) -> Result<(), String> {
 pub mod tests {
     use super::*;
     use crate::join::tests::pair;
-    use crate::resolver;
     use std::io::Read;
     use std::net::TcpListener;
 
@@ -632,19 +696,28 @@ pub mod tests {
     }
 
     pub fn bench(set: &str, tag: &str) -> Bench {
+        bench_at(
+            set,
+            tag,
+            resolver::tests::nameserver(resolver::tests::script),
+        )
+    }
+
+    /// A bench with this nameserver behind.
+    pub fn bench_at(set: &str, tag: &str, nameserver: SocketAddr) -> Bench {
         let facts =
             std::env::temp_dir().join(format!("rasta-test-{}-{tag}.facts", std::process::id()));
         let file = std::fs::File::create(&facts).unwrap();
         let (gate, opener_side) = Chan::pair().unwrap();
         let (to_resolver, resolver_side) = Chan::pair().unwrap();
         let (to_mover, mover_side) = Chan::pair().unwrap();
-        let servers = resolver::connect(&[resolver::tests::nameserver(resolver::tests::script)]);
-        thread::spawn(move || resolver::serve(&resolver_side, &servers));
+        thread::spawn(move || resolver::serve(resolver_side));
         thread::spawn(move || crate::mover::serve(mover_side));
         let opener = Arc::new(Opener::new(
             Set::parse(set).unwrap(),
             opener_side,
             to_resolver,
+            vec![nameserver],
             to_mover,
             Facts::new(file),
         ));
@@ -1112,6 +1185,94 @@ pub mod tests {
             }
         );
         assert_eq!(without.facts("refuse-name").len(), 1);
+    }
+
+    /// Asks for `text` under the number `id`.
+    fn ask(bench: &Bench, id: u32, text: &str) {
+        bench.send(Up::Ask {
+            id,
+            qtype: dns::A,
+            name: name(text),
+        });
+    }
+
+    #[test]
+    fn each_question_leaves_from_a_new_port() {
+        let ports = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&ports);
+        let server = resolver::tests::nameserver_from(move |from, question, query| {
+            lock(&seen).push(from.port());
+            resolver::tests::script(question, query)
+        });
+        let bench = bench_at("out tls to ok.test:443", "ports", server);
+        for id in 0..5 {
+            ask(&bench, id, "ok.test");
+            assert!(matches!(bench.recv(), Down::Answer { rcode: 0, .. }));
+        }
+        let mut ports = lock(&ports).clone();
+        assert_eq!(ports.len(), 5);
+        ports.sort();
+        ports.dedup();
+        assert_eq!(ports.len(), 5, "{ports:?}");
+    }
+
+    #[test]
+    fn a_silent_zone_stops_no_other_name() {
+        let server = resolver::tests::nameserver(|question, query| {
+            match question.name.as_ref().map(Name::as_str) {
+                Some("silent.test") => Vec::new(),
+                _ => resolver::tests::script(question, query),
+            }
+        });
+        let bench = bench_at(
+            "out tls to silent.test:443\nout tls to ok.test:443",
+            "silent",
+            server,
+        );
+        for id in 0..4 {
+            ask(&bench, id, "silent.test");
+        }
+        let started = Instant::now();
+        ask(&bench, 9, "ok.test");
+        assert!(matches!(
+            bench.recv(),
+            Down::Answer {
+                id: 9,
+                rcode: 0,
+                ..
+            }
+        ));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        // A question with no answer ends in the time of one question.
+        for _ in 0..4 {
+            let Down::Answer { rcode, .. } = bench.recv() else {
+                panic!("no answer");
+            };
+            assert_eq!(rcode, dns::SERVFAIL);
+        }
+        assert!(started.elapsed() < QUESTION_TIME + Duration::from_secs(1));
+    }
+
+    #[test]
+    fn an_answer_in_another_case_is_no_answer() {
+        // The nameserver answers each question with its name in lower case,
+        // as a forger does who has not seen the question.
+        let server = resolver::tests::nameserver(|question, query| {
+            let mut lower = query.to_vec();
+            lower[12..].make_ascii_lowercase();
+            resolver::tests::script(question, &lower)
+        });
+        let bench = bench_at("out tls to *.www.test:443", "case", server);
+        // A long name: no chance worth the word that each letter is lower.
+        ask(
+            &bench,
+            1,
+            "a-long-name-with-many-letters.of-the-alphabet.www.test",
+        );
+        let Down::Answer { rcode, addrs, .. } = bench.recv() else {
+            panic!("no answer");
+        };
+        assert_eq!((rcode, addrs), (dns::SERVFAIL, Vec::new()));
     }
 
     #[test]

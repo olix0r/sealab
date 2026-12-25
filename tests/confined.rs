@@ -140,15 +140,11 @@ impl Run {
             ready.push((name.to_string(), reader));
             child
         };
-        let resolver = start(
-            "resolver",
-            &[nameserver().to_string()],
-            &[resolver_end.as_raw_fd()],
-        );
+        let resolver = start("resolver", &[], &[resolver_end.as_raw_fd()]);
         let mover = start("mover", &[], &[mover_end.as_raw_fd()]);
         let opener = start(
             "opener",
-            &[set.to_string()],
+            &[set.to_string(), nameserver().to_string()],
             &[
                 opener_gate.as_raw_fd(),
                 opener_resolver.as_raw_fd(),

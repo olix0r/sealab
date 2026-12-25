@@ -34,7 +34,7 @@ rasta run [--allow A]... [--facts FILE] [--nameserver ADDR]... [--no-confine] --
 | gate | takes what the island's kernel hands over; reads a ClientHello and DNS questions | `CAP_NET_ADMIN` in the island; sockets of the island alone |
 | opener | decides each opening and connects it; writes the facts | TCP to the ports of the set and to port 53; no socket of an opening |
 | mover | copies the bytes of each opening | the pairs of sockets that the opener passes; it makes no socket and names no address |
-| resolver | asks the host's nameservers | one connected socket for each nameserver |
+| resolver | asks the host's nameservers | for each question, one socket to a nameserver, which the opener made |
 
 Each process confines itself after its setup and before it reads its first input:
 

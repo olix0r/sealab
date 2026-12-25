@@ -634,10 +634,10 @@ mod tests {
         let ask = |id: u16, labels: &[&[u8]], qtype: u16| {
             exchange(&dns::tests::question(id, labels, qtype))
         };
-        let ok = Name::parse("ok.test").unwrap();
-        let reply = ask(0x1111, &[b"OK", b"test"], dns::A);
+        let asked = dns::tests::question(0x1111, &[b"OK", b"test"], dns::A);
+        let reply = exchange(&asked);
         assert_eq!(&reply[12..20], b"\x02OK\x04test");
-        let parsed = dns::parse_answer(&reply, 0x1111, &ok, dns::A).unwrap();
+        let parsed = dns::parse_answer(&reply, &asked).unwrap();
         assert_eq!(
             parsed.addrs,
             vec!["93.184.216.34".parse::<std::net::IpAddr>().unwrap()]
@@ -1049,7 +1049,9 @@ mod tests {
             let mut buf = [0u8; 512];
             if let Ok(len) = task.recv(&mut buf) {
                 let name = Name::parse("ok.test").unwrap();
-                let parsed = dns::parse_answer(&buf[..len], 0x1111, &name, dns::A).unwrap();
+                let parsed =
+                    dns::parse_answer(&buf[..len], &dns::encode_query(0x1111, &name, dns::A, &[]))
+                        .unwrap();
                 assert_eq!(parsed.addrs.len(), 1);
                 answered = true;
                 break;

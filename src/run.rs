@@ -745,7 +745,7 @@ fn start(run: &Run, running: &mut Running, relay: Option<&mut Relay>) -> Result<
             process(
                 "resolver",
                 run.confine,
-                &servers,
+                &[],
                 &[&resolver_end, &ready_writers[RESOLVER]],
             )?,
         );
@@ -763,7 +763,7 @@ fn start(run: &Run, running: &mut Running, relay: Option<&mut Relay>) -> Result<
             process(
                 "opener",
                 run.confine,
-                std::slice::from_ref(&set),
+                &[std::slice::from_ref(&set), &servers].concat(),
                 &[
                     &opener_gate_end,
                     &opener_resolver_end,
