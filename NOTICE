@@ -15,6 +15,8 @@ examples/podman/seccomp.json
     AF_NETLINK alone, and each other family gets EAFNOSUPPORT;
   - an AF_INET or AF_INET6 socket has protocol 0, 1, 6, 17 or 58, and each
     other protocol gets EPROTONOSUPPORT;
+  - with protocol 0, such a socket has the type SOCK_STREAM or SOCK_DGRAM,
+    and each other type gets EPROTONOSUPPORT;
   - socketcall is out, and archMap has x86_64 and aarch64 with no 32-bit
     architecture below them;
   - unshare and clone with CLONE_NEWUSER get EPERM, and clone3 is out;

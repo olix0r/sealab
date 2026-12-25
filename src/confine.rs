@@ -729,6 +729,20 @@ pub mod tests {
             assert_eq!(socket(&[family, dgram, 1]), KILL);
             assert_eq!(socket(&[family, libc::SOCK_RAW as u64, 6]), KILL);
             assert_eq!(socket(&[family, libc::SOCK_SEQPACKET as u64, 132]), KILL);
+            // Protocol 0 is the first one of the type, and SCTP for
+            // `SOCK_SEQPACKET`: a stream and a datagram alone pass with it.
+            for who in [Who::Gate, Who::Opener] {
+                for kind in 0..=15 {
+                    for flags in [0, cloexec, TYPE_FLAGS as u64] {
+                        let args = [family, kind | flags, 0];
+                        let expected = match [stream, dgram].contains(&kind) {
+                            true => ALLOW,
+                            false => KILL,
+                        };
+                        assert_eq!(action(who, libc::SYS_socket, &args), expected, "{args:?}");
+                    }
+                }
+            }
         }
     }
 

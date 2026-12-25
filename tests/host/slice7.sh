@@ -153,11 +153,35 @@ def keyctl():
     if libc.syscall(number, 0, -4, 0) < 0:
         raise OSError(ctypes.get_errno(), "keyctl")
 
+def libc_socket(family, kind, protocol):
+    # The call itself: `socket.socket` adds SOCK_CLOEXEC to each type.
+    libc = ctypes.CDLL(None, use_errno=True)
+    fd = libc.socket(family, kind, protocol)
+    if fd < 0:
+        raise OSError(ctypes.get_errno(), "socket")
+    os.close(fd)
+
+def types(family):
+    # Each type but a stream and a datagram, with protocol 0, and with and
+    # without SOCK_CLOEXEC and SOCK_NONBLOCK. The kernel gives SCTP to type 5.
+    for kind in [kind for kind in range(16) if kind not in (1, 2)]:
+        for flags in (0, 0o2000000, 0o4000, 0o2004000):
+            try:
+                libc_socket(family, kind | flags, 0)
+            except OSError as e:
+                if e.errno != errno.EPROTONOSUPPORT:
+                    raise
+            else:
+                raise RuntimeError("a socket of type %d opens" % kind)
+    raise OSError(errno.EPROTONOSUPPORT, "each type")
+
 if mode == "profile":
     attempt("keyctl", keyctl)
     for family, name in ((socket.AF_INET, "ip4"), (socket.AF_INET6, "ip6")):
         for kind, protocol in ((1, 0), (1, 6), (2, 17), (1, 132), (1, 256), (1, 262)):
             attempt("%s-%d" % (name, protocol), lambda: socket.socket(family, kind, protocol).close())
+        attempt(name + "-types", lambda: types(family))
+    attempt("unix-types", lambda: [libc_socket(1, kind, 0) for kind in (1, 2, 5)])
     attempt("vsock", lambda: socket.socket(40, 1, 0).close())
 elif mode == "flows":
     # One socket at the claimed port sends to each port of a range, one flow
@@ -468,7 +492,7 @@ WHY="the probe gave \"$(gave flood)\""
 check "flood: the task reads no byte of the stranger" \
     grep -Eq '^flows answers [0-9]+ strange 0$' "$WORK/flood.out"
 
-# --- 2. The profile: keyctl, and the protocols of a socket.
+# --- 2. The profile: keyctl, and the protocols and the types of a socket.
 outcome() {
     sed -n "s/^$2 //p" "$WORK/$1.out" | tr '\n' ' ' | sed 's/ $//'
 }
@@ -483,9 +507,16 @@ for family in ip4 ip6; do
             [ "$(outcome profile "$family-$protocol")" = "fails EPROTONOSUPPORT" ]
     done
     WHY="the probe gave \"$(gave profile)\""
+    check "profile: a socket of $family with protocol 0 and any type but stream and datagram fails with EPROTONOSUPPORT" \
+        [ "$(outcome profile "$family-types")" = "fails EPROTONOSUPPORT" ]
+    WHY="the probe gave \"$(gave profile)\""
     check "profile: sockets of $family with the protocols 0, 6 and 17 open" \
         [ "$(outcome profile "$family-0") $(outcome profile "$family-6") $(outcome profile "$family-17")" = "passes passes passes" ]
 done
+
+WHY="the probe gave \"$(gave profile)\""
+check "profile: a socket of AF_UNIX opens as a stream, a datagram and SOCK_SEQPACKET" \
+    [ "$(outcome profile unix-types)" = passes ]
 
 # --- 3. The size of the facts: 3,000 flows, of one datagram each. Without a
 # rate, their opens alone take more than 500,000 bytes.

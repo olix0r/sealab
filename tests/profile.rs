@@ -30,6 +30,11 @@
 //!   libseccomp takes one comparison of an argument in a rule. They compare
 //!   all 64 bits, so a number that the kernel would cut to a permitted one
 //!   is refused too.
+//! - With protocol 0, an `AF_INET` or `AF_INET6` socket has the type
+//!   `SOCK_STREAM` or `SOCK_DGRAM`. The kernel takes the first protocol of the
+//!   type for 0, and that of `SOCK_SEQPACKET` is SCTP. Each other type gets
+//!   `EPROTONOSUPPORT`. The rules compare the type under the mask 15: its
+//!   higher bits are `SOCK_CLOEXEC` and `SOCK_NONBLOCK`.
 //! - `socketcall` is not there: it hides the family of a socket behind a
 //!   pointer, where no filter reads it.
 //! - `archMap` has x86_64 and aarch64, and no architecture below either.
@@ -148,7 +153,7 @@ fn a_socket_has_one_of_four_families() {
     for family in tried {
         let permitted = families.iter().any(|f| *f as u64 == family);
         for call in ["socket", "socketpair"] {
-            for kind in [libc::SOCK_STREAM, libc::SOCK_DGRAM, libc::SOCK_RAW] {
+            for kind in [libc::SOCK_STREAM, libc::SOCK_DGRAM] {
                 let got = outcome(&profile, call, &[family, kind as u64, 0]);
                 let want = if permitted { ALLOW } else { EAFNOSUPPORT };
                 assert!(is(got.clone(), want), "{call} {family}: {got:?}");
@@ -183,7 +188,7 @@ fn an_ip_socket_has_one_of_five_protocols() {
                 false => EPROTONOSUPPORT,
             };
             for call in ["socket", "socketpair"] {
-                for kind in [libc::SOCK_STREAM, libc::SOCK_DGRAM, libc::SOCK_RAW] {
+                for kind in [libc::SOCK_STREAM, libc::SOCK_DGRAM] {
                     let got = outcome(&profile, call, &[family, kind as u64, *protocol]);
                     assert!(is(got.clone(), want), "{call} {family} {protocol}: {got:?}");
                 }
@@ -193,6 +198,47 @@ fn an_ip_socket_has_one_of_five_protocols() {
     assert_eq!(libc::EPROTONOSUPPORT, 93);
     // A unix socket has no such rule.
     assert!(is(does("socket", &[1, 1, 262]), ALLOW));
+}
+
+/// The two flags that the type of a socket carries in its higher bits, each
+/// alone, both and none.
+const TYPE_FLAGS: [i32; 4] = [
+    0,
+    libc::SOCK_CLOEXEC,
+    libc::SOCK_NONBLOCK,
+    libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK,
+];
+
+#[test]
+fn an_ip_socket_with_the_default_protocol_is_a_stream_or_a_datagram() {
+    // With protocol 0 the kernel takes the first protocol of the type. For
+    // `SOCK_SEQPACKET` that is SCTP, which the profile keeps out by number.
+    let profile = profile();
+    for call in ["socket", "socketpair"] {
+        for kind in 0..=15u64 {
+            for flags in TYPE_FLAGS {
+                let kind_with = kind | flags as u64;
+                let of = |family: i32, protocol: u64| {
+                    outcome(&profile, call, &[family as u64, kind_with, protocol])
+                };
+                let known = [libc::SOCK_STREAM as u64, libc::SOCK_DGRAM as u64];
+                let want = match known.contains(&kind) {
+                    true => ALLOW,
+                    false => EPROTONOSUPPORT,
+                };
+                for family in [libc::AF_INET, libc::AF_INET6] {
+                    let got = of(family, 0);
+                    assert!(
+                        is(got.clone(), want),
+                        "{call} {family} {kind_with}: {got:?}"
+                    );
+                }
+                // The rule is that of protocol 0 and of the two IP families.
+                assert!(is(of(libc::AF_INET, 17), ALLOW));
+                assert!(is(of(libc::AF_UNIX, 0), ALLOW), "{call} {kind_with}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -300,8 +346,10 @@ fn each_call_has_one_outcome_and_plain_work_passes() {
     ];
     for name in &names {
         for first in values {
-            for third in [0, 9, 17] {
-                outcome(&profile, name, &[first, 1, third]);
+            for second in [0, 1, 3, 5, 9, 0x80005, u64::MAX] {
+                for third in [0, 9, 17] {
+                    outcome(&profile, name, &[first, second, third]);
+                }
             }
         }
     }
@@ -367,7 +415,7 @@ fn a_call_that_no_rule_names_fails_and_each_rule_holds_on_each_host() {
     assert_eq!(profile["defaultAction"], "SCMP_ACT_ERRNO");
     assert_eq!(profile["defaultErrnoRet"], 38);
     let rules = profile["syscalls"].as_array().unwrap();
-    assert_eq!(rules.len(), 65);
+    assert_eq!(rules.len(), 75);
     // `outcome_on` reads the machines of `includes`, and no capability of it
     // and no `excludes`.
     for rule in rules {
