@@ -307,7 +307,6 @@ func newPropCase(t *testing.T, realms []string) *propCase {
 		f.daemonLive(t, d)
 	}
 	f.restart(t, set)
-	f.seenCalls = 0
 	root = rootCaller(f.l)
 	for i, name := range []string{"inbox", "admin"} {
 		c.stand[i] = f.bind(t, c.daemons[i], name, c.servers.handler(i))

@@ -669,6 +669,19 @@ func (f *fakeRunner) callLog() []string {
 	return slices.Clone(f.calls)
 }
 
+// running returns the ids of the tasks that run.
+func (f *fakeRunner) running() map[string]bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ids := map[string]bool{}
+	for id, a := range f.runs {
+		if a.run.State == "running" {
+			ids[id] = true
+		}
+	}
+	return ids
+}
+
 func (f *fakeRunner) stopped() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()

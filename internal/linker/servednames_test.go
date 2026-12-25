@@ -39,7 +39,7 @@ type serveFixture struct {
 	// svc, when set before a restart, serves serviceA.
 	svc http.Handler
 	// seenCalls is the number of calls that the Runner had when the Linker
-	// last stopped.
+	// last stopped, or when a test last set it.
 	seenCalls int
 }
 
@@ -95,21 +95,27 @@ func lastTaskOf(fr *fakeRunner, daemon string) string {
 	return ""
 }
 
-// daemonLive waits until the Linker has started a task of the daemon since
-// the last restart: a start whose scope ends in the daemon's id. The task's
-// directory is there until the task ends, so a socket that a test binds after
-// this stays.
+// daemonLive waits until daemonStarted holds. The task's directory is there
+// until the task ends, so a socket that a test binds after this stays.
 func (f *serveFixture) daemonLive(t *testing.T, daemon string) {
 	t.Helper()
-	waitFor(t, func() bool {
-		calls := f.fr.callLog()
-		for _, c := range calls[min(f.seenCalls, len(calls)):] {
-			if w := strings.Fields(c); len(w) == 3 && w[0] == "Start" && strings.HasSuffix(w[1], daemon) {
+	waitFor(t, func() bool { return f.daemonStarted(daemon) })
+}
+
+// daemonStarted reports whether the Runner has a Start of a task of the daemon,
+// a start whose scope ends in the daemon's id, that is after seenCalls or whose
+// task runs. A Linker that restarts keeps a task that runs, and makes no Start
+// for it.
+func (f *serveFixture) daemonStarted(daemon string) bool {
+	running := f.fr.running()
+	for i, c := range f.fr.callLog() {
+		if w := strings.Fields(c); len(w) == 3 && w[0] == "Start" && strings.HasSuffix(w[1], daemon) {
+			if i >= f.seenCalls || running[w[2]] {
 				return true
 			}
 		}
-		return false
-	})
+	}
+	return false
 }
 
 // leaks fails the test when text holds a token of the Linker's own.
@@ -199,8 +205,11 @@ func TestAnExactBindKeepsAnInwardNameThatSomethingServesOrHolds(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
 	cRealm := newNamed(t, root, `{"name":"a/c"}`)
+	// StopDaemon returns when the task has ended. A restore of a record that
+	// says stopped ends it later, and the Bind is refused while it runs.
+	callOK(t, root, taskSvc+"/StopDaemon", `{"daemon":"srv","realm":"a/b"}`)
 	f.restart(t, map[string]map[string]any{
-		f.daemon: {"serve": []string{"inbox"}, "stopped": true},
+		f.daemon: {"serve": []string{"inbox"}},
 		f.a: {"own": map[string]string{
 			"served": "b/inbox",
 			"held":   "b/gone",
@@ -325,4 +334,21 @@ func TestShowAndGETListAnInwardAndAServedNameWithNoToken(t *testing.T) {
 		t.Errorf("GET / does not list inbox: %s", index.body)
 	}
 	leaks(t, "the log", f.log.String())
+}
+
+// daemonStarted takes a Start of before a restart for the task that runs
+// through the restart, and for no task that has ended.
+func TestDaemonStartedTakesAnEarlierStartOnlyOfATaskThatRuns(t *testing.T) {
+	f := newServeFixture(t)
+	f.daemonLive(t, f.daemon)
+	f.restart(t, nil)
+	f.daemonLive(t, f.daemon)
+	callOK(t, rootCaller(f.l), taskSvc+"/StopDaemon", `{"daemon":"srv","realm":"a/b"}`)
+	if f.daemonStarted(f.daemon) {
+		t.Error("a task that ended after the restart counts as started")
+	}
+	f.restart(t, nil)
+	if f.daemonStarted(f.daemon) {
+		t.Error("a task that ended before the restart counts as started")
+	}
 }

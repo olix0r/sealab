@@ -246,7 +246,6 @@ func TestAnInwardNameSurvivesTheRemovalOfWhatItLeadsTo(t *testing.T) {
 	wantOK(t, inA, http.StatusServiceUnavailable)
 	newNamed(t, root, `{"name":"a/b"}`)
 	d := callOK(t, root, taskSvc+"/NewDaemon", `{"name":"srv3","realm":"a/b","image":"img","args":["run"],"serve":["inbox"]}`)["id"].(string)
-	f.seenCalls = len(f.fr.callLog())
 	f.bind(t, d, "inbox", answersOK)
 	wantOK(t, inA, http.StatusOK)
 }

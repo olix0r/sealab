@@ -573,13 +573,15 @@ func TestARestoreRefusesAnInwardTargetOfAnotherForm(t *testing.T) {
 func TestAnExactBindDropsAnEmptyTargetOnlyWhenNothingServesOrHoldsIt(t *testing.T) {
 	f := newServeFixture(t)
 	root := rootCaller(f.l)
-	d := callOK(t, root, taskSvc+"/NewDaemon", serveBody("srv2", "e1"))["id"].(string)
+	callOK(t, root, taskSvc+"/NewDaemon", serveBody("srv2", "e1"))
 	c := newNamed(t, root, `{"name":"a/c"}`)
+	// StopDaemon returns when the task has ended. A restore of a record that
+	// says stopped ends it later, and the Bind is refused while it runs.
+	callOK(t, root, taskSvc+"/StopDaemon", `{"daemon":"srv","realm":"a/b"}`)
+	callOK(t, root, taskSvc+"/StopDaemon", `{"daemon":"srv2","realm":"a"}`)
 	f.restart(t, map[string]map[string]any{
-		f.a:      {"own": map[string]string{"e1": "", "e2": "", "e3": ""}},
-		f.daemon: {"stopped": true},
-		d:        {"stopped": true},
-		c:        {"services": map[string]string{"e2": "e2"}},
+		f.a: {"own": map[string]string{"e1": "", "e2": "", "e3": ""}},
+		c:   {"services": map[string]string{"e2": "e2"}},
 	})
 	root = rootCaller(f.l)
 	callOK(t, root, realmSvc+"/Bind", `{"realm":"a","exact":true,"cpu_max":1000,"images":{"img":"img"},"bind":["`+serviceA+`"]}`)
