@@ -716,12 +716,7 @@ fn start(run: &Run, running: &mut Running, claims: &Claims) -> Result<(), String
 /// a process of rasta ends, when a signal asks, or when the caller is gone.
 /// In each case the container is gone when this returns. `grace` is the time
 /// that the container has after `SIGTERM`.
-fn tend(
-    running: &mut Running,
-    command: &[OsString],
-    files: &Files,
-    grace: Duration,
-) -> i32 {
+fn tend(running: &mut Running, command: &[OsString], files: &Files, grace: Duration) -> i32 {
     let mut podman = Command::new(&command[0]);
     podman.args(podman_args(&files.island, &files.cidfile, command));
     // `rasta` holds its signals back, and podman must take them.
@@ -1227,12 +1222,7 @@ mod tests {
             sys::kill(mover, sys::SIGKILL);
         });
         let started = Instant::now();
-        let code = tend(
-            &mut running,
-            &command,
-            &files,
-            Duration::from_millis(500),
-        );
+        let code = tend(&mut running, &command, &files, Duration::from_millis(500));
         killer.join().unwrap();
         assert_eq!(code, FAILED);
         let took = started.elapsed();

@@ -153,14 +153,23 @@ fn port_list(ports: impl Iterator<Item = Ports>) -> String {
 ///
 /// The second line rejects at once what goes to a port that no `out`
 /// allowance names. `always` holds the ports that pass under each set.
-fn refuse_lines(l4: &str, reject: &str, named: &[Ports], always: &[u16], claimed: &[u16]) -> String {
+fn refuse_lines(
+    l4: &str,
+    reject: &str,
+    named: &[Ports],
+    always: &[u16],
+    claimed: &[u16],
+) -> String {
     let mut lines = String::new();
     if !claimed.is_empty() {
         let list = port_list(claimed.iter().map(|port| Ports {
             lo: *port,
             hi: *port,
         }));
-        let _ = writeln!(lines, "    meta l4proto {l4} {l4} sport {{ {list} }} accept");
+        let _ = writeln!(
+            lines,
+            "    meta l4proto {l4} {l4} sport {{ {list} }} accept"
+        );
     }
     if named == [Ports::ALL] {
         return lines;
@@ -425,7 +434,10 @@ mod tests {
             .iter()
             .position(|line| *line == "meta l4proto != { tcp, udp } counter reject")
             .unwrap();
-        lines[first + 1..last].iter().map(|l| l.to_string()).collect()
+        lines[first + 1..last]
+            .iter()
+            .map(|l| l.to_string())
+            .collect()
     }
 
     #[test]
@@ -473,7 +485,9 @@ mod tests {
             ]
         );
         assert_eq!(
-            refuse_chain("in udp 4433 from public, out udp to public:1-65535, out tcp to public:1-65535"),
+            refuse_chain(
+                "in udp 4433 from public, out udp to public:1-65535, out tcp to public:1-65535"
+            ),
             ["meta l4proto udp udp sport { 4433 } accept"]
         );
     }

@@ -7,9 +7,9 @@
 #![forbid(unsafe_code)]
 
 use crate::confine::{self, Who};
+use crate::flow::{self, Limits, Watch};
 use crate::join::join;
 use crate::sys;
-use crate::flow::{self, Limits, Watch};
 use crate::wire::{Chan, Move, Moved, ToMover};
 use socket2::Socket;
 use std::collections::BTreeMap;
@@ -22,22 +22,25 @@ use std::thread;
 /// The flows that the mover holds, by the opener's number. The map is
 /// ordered: a map with a hash asks the kernel for a random key, and the
 /// mover's list has no such call.
-type Flows = Mutex<BTreeMap<u64, Arc<Watch>>>;
+type Held = BTreeMap<u64, (Arc<Watch>, Arc<Socket>)>;
+type Flows = Mutex<Held>;
 
-fn lock(flows: &Flows) -> std::sync::MutexGuard<'_, BTreeMap<u64, Arc<Watch>>> {
-    flows.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+fn lock(flows: &Flows) -> std::sync::MutexGuard<'_, Held> {
+    flows
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Tells the flow that has moved no datagram for the longest time to end.
-/// It ends at its next look, and its report follows.
+/// Ends the flow that has moved no datagram for the longest time. Its
+/// report follows.
 fn evict(flows: &Flows) {
     let flows = lock(flows);
     let oldest = flows
         .values()
-        .filter(|watch| !watch.stop.load(Ordering::SeqCst))
-        .min_by_key(|watch| watch.last());
-    if let Some(watch) = oldest {
-        watch.stop.store(true, Ordering::SeqCst);
+        .filter(|(watch, _)| !watch.stop.load(Ordering::SeqCst))
+        .min_by_key(|(watch, _)| watch.last());
+    if let Some((watch, task)) = oldest {
+        flow::end(watch, task);
     }
 }
 
@@ -75,13 +78,16 @@ pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
             continue;
         };
         let started = if let Some(by_task) = flow {
+            let (task, far) = (Arc::new(Socket::from(task)), Socket::from(far));
             let watch = Arc::new(Watch::new());
-            lock(&flows).insert(id, Arc::clone(&watch));
+            lock(&flows).insert(id, (Arc::clone(&watch), Arc::clone(&task)));
             let held = Arc::clone(&flows);
             let started = thread::Builder::new().stack_size(64 * 1024).spawn(move || {
-                let (task, far) = (Socket::from(task), Socket::from(far));
-                let flowed = flow::copy(task, far, by_task, &watch, limits);
+                let flowed = flow::copy(&task, &far, by_task, &watch, limits);
+                // The sockets close before the report: the opener counts
+                // the flow as gone when it reads the report.
                 lock(&held).remove(&id);
+                drop((task, far));
                 let _ = report.send_plain(
                     &Moved {
                         id,

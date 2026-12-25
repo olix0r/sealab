@@ -60,6 +60,8 @@ const MAX_EVENTS: usize = 1024;
 /// The most flows above the bound of openings, between the order that ends
 /// an old flow and the mover's report of its end.
 const OVER: usize = 32;
+/// How long a new flow waits for the mover's report of such an end.
+const EVICT_WAIT: Duration = Duration::from_millis(200);
 
 /// The most openings between the gate's record and the mover's close, and the
 /// most questions at one time. A gate that asks for more gets refusals.
@@ -250,6 +252,8 @@ pub struct Opener {
     evented: Mutex<Option<Receiver<Event>>>,
     /// The flows whose close found the queue of events full.
     closed: Mutex<Vec<u64>>,
+    /// The count of the flows, for the threads that open connections.
+    flows_live: AtomicUsize,
     /// The openings that the mover holds, by the opener's own number. A gate
     /// that repeats a number changes no fact of another opening.
     moving: Mutex<HashMap<u64, Moving>>,
@@ -337,6 +341,7 @@ impl Opener {
             events,
             evented: Mutex::new(Some(evented)),
             closed: Mutex::default(),
+            flows_live: AtomicUsize::new(0),
             moving: Mutex::default(),
             next_opening: AtomicU64::new(1),
             questions: AtomicUsize::new(0),
@@ -666,6 +671,17 @@ impl Opener {
         lock(&self.connections).len() + lock(&self.inbound).len() + lock(&self.moving).len()
     }
 
+    /// True when the task may have one more connection, with `live`
+    /// openings at this moment. At the bound, a connection replaces the flow
+    /// that has rested longest, as a new flow does: a task whose flows rest
+    /// still connects. With no flow to end, the connection is reset.
+    fn room_for_a_connection(&self, live: usize) -> bool {
+        live < self.most
+            || (live < self.most + OVER
+                && self.flows_live.load(Ordering::SeqCst) > 0
+                && self.mover.send(&ToMover::Evict.encode()).is_ok())
+    }
+
     /// The fact of a refusal that concerns a peer or a flow.
     fn refuse(&self, dir: &str, proto: &str, addr: IpAddr, port: u16, why: &str) {
         self.facts.refusal(
@@ -722,16 +738,12 @@ impl Opener {
             };
             let id = self.next_request.fetch_add(1, Ordering::Relaxed);
             let (sender, later) = mpsc::channel();
-            let full = {
-                let mut inbound = lock(&self.inbound);
-                let full =
-                    inbound.len() + lock(&self.connections).len() + lock(&self.moving).len()
-                        >= self.most;
-                if !full {
-                    inbound.insert(id, sender);
-                }
-                full
-            };
+            // No thread holds one of these locks while it takes another:
+            // the reader of the gate's records counts them in another order.
+            let full = !self.room_for_a_connection(self.live());
+            if !full {
+                lock(&self.inbound).insert(id, sender);
+            }
             if full {
                 reset(far);
                 self.refuse("in", "tcp", peer.ip(), port, "full");
@@ -850,8 +862,18 @@ impl Opener {
         if live < self.most {
             return true;
         }
-        if flows.by_opening.is_empty() || live >= self.most + OVER {
+        if flows.by_opening.is_empty() {
             return false;
+        }
+        // Each flow above the bound stands for one order that the mover has
+        // not yet reported. A burst of new flows waits here for the mover,
+        // for a bounded time.
+        let deadline = Instant::now() + EVICT_WAIT;
+        while self.live() >= self.most + OVER {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(1));
         }
         self.mover.send(&ToMover::Evict.encode()).is_ok()
     }
@@ -915,7 +937,9 @@ impl Opener {
         // starts a flow, and finds the state of this one gone.
         if let Some(id) = flow.gate {
             flows.by_gate.remove(&id);
-            let _ = self.gate.send(&Down::FlowEnd { id, refused: false }.encode());
+            let _ = self
+                .gate
+                .send(&Down::FlowEnd { id, refused: false }.encode());
         }
         Some(flow)
     }
@@ -1259,6 +1283,8 @@ impl Opener {
             for opening in closed {
                 self.forget(&mut flows, opening);
             }
+            self.flows_live
+                .store(flows.by_opening.len(), Ordering::SeqCst);
             if swept.elapsed() >= SWEEP_EACH {
                 self.sweep(&mut flows);
                 swept = Instant::now();
@@ -1337,10 +1363,10 @@ impl Opener {
                     let (sender, later) = mpsc::channel();
                     let full = {
                         let mut connections = lock(&self.connections);
-                        let full = connections.len()
+                        let live = connections.len()
                             + lock(&self.inbound).len()
-                            + lock(&self.moving).len()
-                            >= self.most;
+                            + lock(&self.moving).len();
+                        let full = !self.room_for_a_connection(live);
                         if !full {
                             connections.insert(id, sender);
                         }
@@ -2455,7 +2481,10 @@ pub mod tests {
         // The first datagram travels with the request, and the opener sends it.
         let task = start_flow(&bench, 1, 5000, host_at(port_one), b"one");
         let (len, source) = one.recv_from(&mut buf).unwrap();
-        assert_eq!((&buf[..len], source.ip().is_loopback()), (&b"one"[..], true));
+        assert_eq!(
+            (&buf[..len], source.ip().is_loopback()),
+            (&b"one"[..], true)
+        );
         // Each way through the mover, three datagrams.
         for round in 0..3u8 {
             one.send_to(&[b'a', round], source).unwrap();
@@ -2513,7 +2542,12 @@ pub mod tests {
         );
         let close = &bench.facts_of("close", 1)[0];
         assert_eq!(
-            (&close["proto"], &close["up"], &close["down"], &close["port"]),
+            (
+                &close["proto"],
+                &close["up"],
+                &close["down"],
+                &close["port"]
+            ),
             (&"udp".into(), &0.into(), &0.into(), &port_one.into())
         );
         assert!(close.get("reset").is_none());
@@ -2810,8 +2844,7 @@ pub mod tests {
 
     #[test]
     fn a_peer_whose_flow_gets_no_socket_of_the_island_is_forgotten() {
-        let (set, sockets, port, _) =
-            claimed(|port, _| format!("in udp {port} from host"));
+        let (set, sockets, port, _) = claimed(|port, _| format!("in udp {port} from host"));
         let bench = bench_flows(&set, "udp-in-none", Limits::default(), sockets, None);
         let (peer, _) = far_side();
         peer.send_to(b"knock", ("127.0.0.1", port)).unwrap();

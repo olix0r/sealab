@@ -1524,7 +1524,11 @@ mod tests {
         gate.sweep(now + REFUSED_FOR);
         let flows = lock(&gate.flows);
         assert_eq!(
-            (flows.by_pair.len(), flows.by_id.len(), flows.by_id.contains_key(&2)),
+            (
+                flows.by_pair.len(),
+                flows.by_id.len(),
+                flows.by_id.contains_key(&2)
+            ),
             (1, 1, true)
         );
         drop(flows);

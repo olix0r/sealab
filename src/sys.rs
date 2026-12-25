@@ -261,11 +261,7 @@ pub fn drop_datagram(sock: BorrowedFd<'_>) -> io::Result<Option<SocketAddr>> {
 
 /// Sends one datagram with `sendmsg`: to `to`, or to the socket's own peer.
 /// The opener's filter has `sendmsg` and no `sendto`.
-pub fn send_datagram(
-    sock: BorrowedFd<'_>,
-    bytes: &[u8],
-    to: Option<SocketAddr>,
-) -> io::Result<()> {
+pub fn send_datagram(sock: BorrowedFd<'_>, bytes: &[u8], to: Option<SocketAddr>) -> io::Result<()> {
     let to = to.map(socket2::SockAddr::from);
     let mut iov = libc::iovec {
         iov_base: bytes.as_ptr() as *mut c_void,

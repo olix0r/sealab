@@ -51,10 +51,7 @@ fn check_prints_the_normal_text() {
     let line = "out tls to api.example.com:443, in udp 4433 from 203.0.113.0/24, out tcp to 192.0.2.7:22, out tcp to [2001:db8::7]:1-65535\n";
     assert_eq!(stdout(&out), line);
     // The printed line is a set, and a request with the same print.
-    assert_eq!(
-        stdout(&rasta(&["check", "--allow", line.trim_end()])),
-        line
-    );
+    assert_eq!(stdout(&rasta(&["check", "--allow", line.trim_end()])), line);
     assert_eq!(stdout(&rasta(&["check", "--allow", line])), line);
     // One option holds a set, with a comma or a newline between two
     // allowances, and several options add up.

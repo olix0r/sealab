@@ -48,6 +48,14 @@ pub struct Watch {
     pub stop: AtomicBool,
 }
 
+/// Ends a flow now. The flow's thread sleeps in a wait on its two sockets.
+/// An end of the reading direction of one wakes it, sends no packet, and
+/// names no address.
+pub fn end(watch: &Watch, task: &Socket) {
+    watch.stop.store(true, Ordering::SeqCst);
+    let _ = task.shutdown(std::net::Shutdown::Read);
+}
+
 impl Watch {
     pub fn new() -> Watch {
         Watch {
@@ -88,8 +96,7 @@ fn drain(from: &Socket, to: &Socket, buf: &mut [u8]) -> (u64, bool) {
     for _ in 0..64 {
         match sys::recv_now(from.as_fd(), buf) {
             Ok(len) => {
-                let sent =
-                    to.send_with_flags(&buf[..len], libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL);
+                let sent = to.send_with_flags(&buf[..len], libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL);
                 if sent.is_ok() {
                     bytes += len as u64;
                 }
@@ -106,7 +113,7 @@ fn drain(from: &Socket, to: &Socket, buf: &mut [u8]) -> (u64, bool) {
 /// one datagram at a time, until the flow has rested for its limit or the
 /// mover stops it. Both sockets are connected. `by_task` says which side
 /// sent the first datagram of the flow, which moved before this call.
-pub fn copy(task: Socket, far: Socket, by_task: bool, watch: &Watch, limits: Limits) -> Flowed {
+pub fn copy(task: &Socket, far: &Socket, by_task: bool, watch: &Watch, limits: Limits) -> Flowed {
     let mut flowed = Flowed { up: 0, down: 0 };
     let mut buf = vec![0u8; MAX_DATAGRAM];
     let (mut task_sent, mut far_sent) = (by_task, !by_task);
@@ -128,7 +135,7 @@ pub fn copy(task: Socket, far: Socket, by_task: bool, watch: &Watch, limits: Lim
             return flowed;
         };
         if from_task {
-            let (bytes, moved) = drain(&task, &far, &mut buf);
+            let (bytes, moved) = drain(task, far, &mut buf);
             flowed.up += bytes;
             if moved {
                 task_sent = true;
@@ -136,7 +143,7 @@ pub fn copy(task: Socket, far: Socket, by_task: bool, watch: &Watch, limits: Lim
             }
         }
         if from_far {
-            let (bytes, moved) = drain(&far, &task, &mut buf);
+            let (bytes, moved) = drain(far, task, &mut buf);
             flowed.down += bytes;
             if moved {
                 far_sent = true;
@@ -179,9 +186,9 @@ pub mod tests {
     fn datagrams_pass_each_way_whole() {
         let (task, inner_task) = pair();
         let (far, inner_far) = pair();
-        let watch = Arc::new(Watch::new());
-        let seen = Arc::clone(&watch);
-        let flow = thread::spawn(move || copy(inner_task, inner_far, true, &seen, Limits::default()));
+        let (inner_task, watch) = (Arc::new(inner_task), Arc::new(Watch::new()));
+        let (held, seen) = (Arc::clone(&inner_task), Arc::clone(&watch));
+        let flow = thread::spawn(move || copy(&held, &inner_far, true, &seen, Limits::default()));
         let mut buf = vec![0u8; MAX_DATAGRAM + 1];
         // Each datagram keeps its bounds: an empty one, a small one, and the
         // longest that loopback carries in one piece.
@@ -199,7 +206,7 @@ pub mod tests {
         task.send(b"cd").unwrap();
         assert_eq!(far.recv(&mut buf).unwrap(), 2);
         assert_eq!(far.recv(&mut buf).unwrap(), 2);
-        watch.stop.store(true, Ordering::SeqCst);
+        end(&watch, &inner_task);
         let flowed = flow.join().unwrap();
         assert_eq!((flowed.up, flowed.down), (60_003 + 4, 60_003));
     }
@@ -212,7 +219,7 @@ pub mod tests {
         let (_far, inner_far) = pair();
         task.send(b"x").unwrap();
         let started = Instant::now();
-        let flowed = copy(inner_task, inner_far, true, &Watch::new(), short());
+        let flowed = copy(&inner_task, &inner_far, true, &Watch::new(), short());
         let took = started.elapsed();
         assert_eq!((flowed.up, flowed.down), (1, 0));
         assert!(
@@ -224,7 +231,7 @@ pub mod tests {
         let (far, inner_far) = pair();
         far.send(b"x").unwrap();
         let started = Instant::now();
-        let flowed = copy(inner_task, inner_far, false, &Watch::new(), short());
+        let flowed = copy(&inner_task, &inner_far, false, &Watch::new(), short());
         assert_eq!((flowed.up, flowed.down), (0, 1));
         assert!(started.elapsed() < Duration::from_millis(1400));
         // Both sides have sent: the long limit, counted from the last
@@ -237,7 +244,7 @@ pub mod tests {
                 false => task.send(b"yy").unwrap(),
             };
             let started = Instant::now();
-            let flowed = copy(inner_task, inner_far, by_task, &Watch::new(), short());
+            let flowed = copy(&inner_task, &inner_far, by_task, &Watch::new(), short());
             let took = started.elapsed();
             assert_eq!(flowed.up + flowed.down, 2);
             assert!(
@@ -245,6 +252,26 @@ pub mod tests {
                 "{took:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_mover_ends_a_flow_that_sleeps_at_once() {
+        let (task, inner_task) = pair();
+        let (_far, inner_far) = pair();
+        let (inner_task, watch) = (Arc::new(inner_task), Arc::new(Watch::new()));
+        let (held, seen) = (Arc::clone(&inner_task), Arc::clone(&watch));
+        // A look each minute: the flow sleeps, and nothing but the end wakes it.
+        let limits = Limits {
+            look: Duration::from_secs(60),
+            ..Limits::default()
+        };
+        let flow = thread::spawn(move || copy(&held, &inner_far, true, &seen, limits));
+        task.send(b"x").unwrap();
+        thread::sleep(Duration::from_millis(200));
+        let started = Instant::now();
+        end(&watch, &inner_task);
+        assert_eq!(flow.join().unwrap().up, 1);
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[test]
@@ -259,7 +286,8 @@ pub mod tests {
         drop(far);
         let watch = Arc::new(Watch::new());
         let seen = Arc::clone(&watch);
-        let flow = thread::spawn(move || copy(inner_task, inner_far, true, &seen, Limits::default()));
+        let flow =
+            thread::spawn(move || copy(&inner_task, &inner_far, true, &seen, Limits::default()));
         task.send(b"lost").unwrap();
         thread::sleep(Duration::from_millis(200));
         let far = UdpSocket::bind(at).unwrap();

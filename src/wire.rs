@@ -781,7 +781,10 @@ mod tests {
         a.send(&ups[0].encode()).unwrap();
         let mut buf = Vec::new();
         let (len, fds) = b.recv_big(&mut buf).unwrap().unwrap();
-        assert_eq!((Up::decode(&buf[..len]).as_ref(), fds.len()), (Ok(&ups[0]), 0));
+        assert_eq!(
+            (Up::decode(&buf[..len]).as_ref(), fds.len()),
+            (Ok(&ups[0]), 0)
+        );
         drop(a);
         assert!(b.recv_big(&mut buf).unwrap().is_none());
     }
@@ -807,7 +810,10 @@ mod tests {
             }
             assert_eq!(ToMover::decode(&[bytes, vec![0]].concat()), Err(BadRecord));
         }
-        assert_eq!(ToMover::decode(&[2, 0, 0, 0, 0, 0, 0, 0, 1]), Err(BadRecord));
+        assert_eq!(
+            ToMover::decode(&[2, 0, 0, 0, 0, 0, 0, 0, 1]),
+            Err(BadRecord)
+        );
     }
 
     #[test]

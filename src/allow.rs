@@ -1162,7 +1162,10 @@ mod tests {
 
     #[test]
     fn a_comma_or_a_newline_separates_two_allowances() {
-        let two = set(&["out tls to relay.example.net:443", "in udp 4433 from public"]);
+        let two = set(&[
+            "out tls to relay.example.net:443",
+            "in udp 4433 from public",
+        ]);
         // The example of RFC 0003, "Where the texts stand".
         for text in [
             "out tls to relay.example.net:443, in udp 4433 from public",
@@ -1179,7 +1182,8 @@ mod tests {
             two.to_string(),
             "out tls to relay.example.net:443, in udp 4433 from public"
         );
-        let three = Set::parse("out tcp to host:22, out tcp to host:23\nout tcp to host:24").unwrap();
+        let three =
+            Set::parse("out tcp to host:22, out tcp to host:23\nout tcp to host:24").unwrap();
         assert_eq!(three.0.len(), 3);
         assert_eq!(Set::parse(&three.to_string()), Ok(three));
         // No allowance is empty, and no line is skipped.
@@ -1189,7 +1193,10 @@ mod tests {
             ("out tcp to host:22,,out tcp to host:23", 2),
             ("out tcp to host:22, \nout tcp to host:23", 2),
             ("out tcp to host:22\n,", 2),
-            ("out tcp to host:22, out tcp to host:23\nout ftp to host:24", 3),
+            (
+                "out tcp to host:22, out tcp to host:23\nout ftp to host:24",
+                3,
+            ),
             (" out tcp to host:22", 1),
             ("out tcp to host:22;out tcp to host:23", 1),
         ] {
@@ -1198,9 +1205,13 @@ mod tests {
         }
         // Union: a second text adds to the first, and its faults count on.
         let mut union = Set::parse("out tcp to host:22").unwrap();
-        union.extend("out tcp to host:23, out tcp to host:24").unwrap();
+        union
+            .extend("out tcp to host:23, out tcp to host:24")
+            .unwrap();
         assert_eq!(union.0.len(), 3);
-        let error = union.extend("out tcp to host:25, out ftp to host:21").unwrap_err();
+        let error = union
+            .extend("out tcp to host:25, out ftp to host:21")
+            .unwrap_err();
         assert_eq!((error.allowance, union.0.len()), (5, 3));
         union.extend("").unwrap();
         assert_eq!(union.0.len(), 3);
