@@ -13,6 +13,7 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command};
 use std::ptr;
+use std::time::Duration;
 
 use libc::{c_int, c_void};
 
@@ -244,6 +245,62 @@ pub fn recv_with_dst(
 ) -> io::Result<(usize, Option<SocketAddr>, Option<SocketAddr>)> {
     let got = receive(sock, buf)?;
     Ok((got.len, got.from, got.dst))
+}
+
+/// What `wait_to_write` saw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waited {
+    /// The socket takes bytes, or has an error that a send reports.
+    Ready,
+    /// The watched socket has an error: its peer reset it, or is gone.
+    Broken,
+    /// The watched socket is closed each way, with no error.
+    Closed,
+    /// The time passed, or a signal came.
+    Nothing,
+}
+
+/// Waits until `to` takes bytes, for `limit` at most, and watches another
+/// socket for an error meanwhile. A thread that sleeps in a plain write
+/// learns of no reset of the socket that it reads.
+pub fn wait_to_write(
+    to: BorrowedFd<'_>,
+    watched: Option<BorrowedFd<'_>>,
+    limit: Duration,
+) -> io::Result<Waited> {
+    let mut fds = [
+        libc::pollfd {
+            fd: to.as_raw_fd(),
+            events: libc::POLLOUT,
+            revents: 0,
+        },
+        // The kernel reports an error and a close whatever the events are,
+        // and skips a negative descriptor.
+        libc::pollfd {
+            fd: watched.map_or(-1, |fd| fd.as_raw_fd()),
+            events: 0,
+            revents: 0,
+        },
+    ];
+    let limit = limit.as_millis().min(c_int::MAX as u128) as c_int;
+    // SAFETY: `fds` holds two entries on this stack, and the count says so.
+    let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, limit) };
+    if ready < 0 {
+        let error = io::Error::last_os_error();
+        return match error.kind() {
+            io::ErrorKind::Interrupted => Ok(Waited::Nothing),
+            _ => Err(error),
+        };
+    }
+    Ok(if fds[1].revents & libc::POLLERR != 0 {
+        Waited::Broken
+    } else if fds[0].revents != 0 {
+        Waited::Ready
+    } else if fds[1].revents != 0 {
+        Waited::Closed
+    } else {
+        Waited::Nothing
+    })
 }
 
 /// Sets a socket option whose value is one integer.

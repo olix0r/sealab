@@ -219,6 +219,8 @@ pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
             // null address, and writes it with `sendto` and a null address.
             Rule::When(libc::SYS_recvfrom, vec![vec![Arg::Null(4)]]),
             send_to_peer(),
+            // The wait of a thread that the other side lets wait.
+            Rule::Any(libc::SYS_poll),
             // The reset of a pair.
             one_option(libc::SO_LINGER),
             Rule::Any(libc::SYS_shutdown),
@@ -832,7 +834,7 @@ pub mod tests {
         );
         assert_eq!(
             list(Who::Mover),
-            with("recvfrom? recvmsg sendto? setsockopt? shutdown")
+            with("poll recvfrom? recvmsg sendto? setsockopt? shutdown")
         );
         assert_eq!(
             list(Who::Resolver),

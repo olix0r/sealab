@@ -2,9 +2,11 @@
 
 #![forbid(unsafe_code)]
 
+use crate::sys::{self, Waited};
 use socket2::SockRef;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read};
 use std::net::{Shutdown, TcpStream};
+use std::os::fd::AsFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -25,9 +27,41 @@ pub fn reset(stream: TcpStream) {
     drop(stream);
 }
 
+/// How often a thread that waits to write asks whether the pair broke.
+const LOOK: Duration = Duration::from_secs(1);
+
+/// Writes each byte of `bytes` to `to`. While `to` takes no byte, it watches
+/// `from`: a far side that reads nothing must not hold the pair after the
+/// task reset its socket, and the same holds the other way. A plain write
+/// sleeps through such a reset, and no call of another thread wakes it.
+fn write_all(from: &TcpStream, to: &TcpStream, mut bytes: &[u8], broken: &AtomicBool) -> bool {
+    let mut watched = Some(from);
+    while !bytes.is_empty() {
+        match SockRef::from(to).send_with_flags(bytes, libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL) {
+            Ok(sent) => bytes = &bytes[sent..],
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                if broken.load(Ordering::SeqCst) {
+                    return false;
+                }
+                match sys::wait_to_write(to.as_fd(), watched.map(AsFd::as_fd), LOOK) {
+                    Ok(Waited::Broken) | Err(_) => return false,
+                    // The peer of `from` ended its direction, and this side
+                    // ended the other. The kernel reports that state at each
+                    // wait from now on, so this thread watches it no more.
+                    Ok(Waited::Closed) => watched = None,
+                    Ok(Waited::Ready | Waited::Nothing) => {}
+                }
+            }
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
 /// Copies from `from` to `to` until `from` ends. An end becomes an end of that
 /// direction on `to`. An error marks the pair as broken and wakes the other thread.
-fn pump(mut from: &TcpStream, mut to: &TcpStream, broken: &AtomicBool) -> u64 {
+fn pump(mut from: &TcpStream, to: &TcpStream, broken: &AtomicBool) -> u64 {
     let mut buf = vec![0u8; 64 * 1024];
     let mut total = 0u64;
     loop {
@@ -39,20 +73,19 @@ fn pump(mut from: &TcpStream, mut to: &TcpStream, broken: &AtomicBool) -> u64 {
                 }
                 return total;
             }
-            Ok(n) => match to.write_all(&buf[..n]) {
-                Ok(()) => {
-                    total += n as u64;
-                    false
-                }
-                Err(_) => true,
-            },
+            Ok(n) if write_all(from, to, &buf[..n], broken) => {
+                total += n as u64;
+                false
+            }
+            Ok(_) => true,
             Err(e) if e.kind() == ErrorKind::Interrupted => false,
             Err(_) => true,
         };
         if failed {
             broken.store(true, Ordering::SeqCst);
-            // The other thread sleeps in a read of one of these sockets, or its
-            // write fails on the socket that broke. `SHUT_RD` sends no packet.
+            // The other thread sleeps in a read of one of these sockets, or
+            // waits to write and looks at `broken` within `LOOK`. `SHUT_RD`
+            // sends no packet.
             let _ = from.shutdown(Shutdown::Read);
             let _ = to.shutdown(Shutdown::Read);
             return total;
@@ -103,6 +136,7 @@ pub fn join(task: TcpStream, far: TcpStream) -> Joined {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use std::io::Write;
     use std::net::TcpListener;
     use std::thread;
 
@@ -231,6 +265,74 @@ pub mod tests {
             ErrorKind::ConnectionReset
         );
         assert!(handle.join().unwrap().reset);
+    }
+
+    /// Writes until the far side's buffers and the pair's buffers are full.
+    fn fill(mut from: &TcpStream) {
+        from.set_nonblocking(true).unwrap();
+        let block = [0u8; 64 * 1024];
+        let mut still = 0;
+        while still < 20 {
+            match from.write(&block) {
+                Ok(_) => still = 0,
+                Err(_) => {
+                    still += 1;
+                    thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+        from.set_nonblocking(false).unwrap();
+    }
+
+    /// The pair ends within this time, on a thread that reports it.
+    fn ends(handle: thread::JoinHandle<Joined>) -> Joined {
+        let (sender, ended) = std::sync::mpsc::channel();
+        thread::spawn(move || sender.send(handle.join().unwrap()));
+        ended
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the pair does not end")
+    }
+
+    #[test]
+    fn a_reset_ends_a_pair_whose_other_side_reads_nothing() {
+        // The far side reads nothing, and the task resets.
+        let (task, mut far, handle) = joined();
+        fill(&task);
+        reset(task);
+        assert!(ends(handle).reset);
+        let mut sink = vec![0u8; 1 << 20];
+        let end = loop {
+            match far.read(&mut sink) {
+                Ok(0) => break None,
+                Ok(_) => {}
+                Err(error) => break Some(error.kind()),
+            }
+        };
+        assert_eq!(end, Some(ErrorKind::ConnectionReset));
+        // The task reads nothing, and the far side resets.
+        let (_task, far, handle) = joined();
+        fill(&far);
+        reset(far);
+        assert!(ends(handle).reset);
+    }
+
+    #[test]
+    fn a_side_that_reads_late_gets_each_byte() {
+        // The task sends more than the buffers hold, and ends its direction.
+        // The far side starts to read after that, and gets each byte.
+        let (mut task, far, handle) = joined();
+        let writer = thread::spawn(move || {
+            task.write_all(&vec![5u8; 8 << 20]).unwrap();
+            task.shutdown(Shutdown::Write).unwrap();
+            task
+        });
+        thread::sleep(Duration::from_millis(1500));
+        assert_eq!(read_all(&far).len(), 8 << 20);
+        let task = writer.join().unwrap();
+        drop(far);
+        assert_eq!(read_all(&task), b"");
+        let joined = ends(handle);
+        assert_eq!((joined.up, joined.reset), (8 << 20, false));
     }
 
     #[test]

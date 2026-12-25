@@ -588,6 +588,12 @@ impl Opener {
     }
 }
 
+/// How long a far side may take no byte that waits for it, and confirm none.
+/// The kernel then ends the connection, and the pair ends with it. Without
+/// this limit, a far side that reads nothing holds a pair for as long as it
+/// likes after the task ended its direction in good order.
+const FAR_WAIT: Duration = Duration::from_secs(600);
+
 /// The error of a connection that ended at the host itself.
 const AT_THE_HOST: &str = "the connection ends at the host";
 
@@ -609,6 +615,8 @@ fn dial(to: SocketAddr) -> io::Result<TcpStream> {
                 reset(stream);
                 return Err(io::Error::other(AT_THE_HOST));
             }
+            // The mover's filter permits no such option, so the opener sets it.
+            let _ = socket2::SockRef::from(&stream).set_tcp_user_timeout(Some(FAR_WAIT));
             Ok(stream)
         }
         // The kernel's word for a blocking connect that ran out of time.
@@ -898,7 +906,11 @@ pub mod tests {
         }
         // The host's loopback is the one address where both ends are the host's.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        assert!(dial(listener.local_addr().unwrap()).is_ok());
+        let far = dial(listener.local_addr().unwrap()).unwrap();
+        assert_eq!(
+            socket2::SockRef::from(&far).tcp_user_timeout().unwrap(),
+            Some(FAR_WAIT)
+        );
     }
 
     #[test]
