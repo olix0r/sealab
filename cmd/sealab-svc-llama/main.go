@@ -1,6 +1,7 @@
 // Command sealab-svc-llama runs the inference service for a llama.cpp server,
 // as a service of the host or as a task that serves: it serves one service name on one unix socket, and
-// passes each call to POST /v1/messages of the server on another unix socket.
+// passes each call to POST /v1/messages or POST /v1/decide of the server on
+// another unix socket.
 // With --server it runs the server as its child, and ends with it; without,
 // the server is the host's own. It holds no key.
 // docs/reference/inference.md, "The llama service", says what it does.

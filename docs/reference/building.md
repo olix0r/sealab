@@ -38,7 +38,7 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `internal/inference/jev`: what is TypeSafe's: the origin, the one path, the bearer header of the key and the form of the service's own errors.
 - `internal/inference/tinker`: what is Thinking Machines': the origin, the base path and the twenty-one calls, the JWT that the service gets for its key and renews, the JWT that it gives a task, the stale test of a 401 and the form of the service's own errors.
 - `internal/inference/antigravity`: what is the Antigravity CLI's backend's: the origin, the five paths and the rule of the query of each, the bearer header of the login's token, the stale test of its expiry, Google's error format and the texts of the description.
-- `internal/inference/llama`: what is the llama.cpp server's: the origin that no call leaves the host for, the dial of its unix socket, no rule of a credential and the texts of the description.
+- `internal/inference/llama`: what is the llama.cpp server's: the origin that no call leaves the host for, the dial of its unix socket, no rule of a credential, the endpoint `Decide` and the texts of the description.
 - `internal/gitservice`: the git service and git's helper for a remote `sealab::NAME`, and the bodies and the bundles that the two share.
 - `internal/hop`: the headers of one hop of HTTP/1.1, which the Linker and the inference service remove, and the record of the head of an answer that finds the headers a `Connection` header names.
 - `internal/proxy`: the proxy, `sealab-proxy`, which serves a local address for each kind of provider that the realm holds, passes its calls to the realm's name, and runs one command (see `docs/reference/agents.md`, "The proxy").

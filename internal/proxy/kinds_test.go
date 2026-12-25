@@ -200,6 +200,8 @@ func TestEachKindAnswersEveryOtherRequestItselfAndSendsNothingToTheSocket(t *tes
 				{http.MethodPost, c.call + "/count"},
 				{http.MethodPost, c.call + "/"},
 				{http.MethodPost, other},
+				// The second route of a model server, which no harness calls.
+				{http.MethodPost, "/v1/decide"},
 				{http.MethodGet, "/"},
 				{http.MethodPost, "/sealab.runner.Read/List"},
 				{http.MethodPost, c.target},

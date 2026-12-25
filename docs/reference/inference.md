@@ -125,7 +125,7 @@ The service gives the reader the bytes of each part after it wrote them to the c
 The reader does no I/O, holds no body and no event, and keeps only the values at its paths, each up to 4 KiB.
 A larger value gives no count, and so does a panic of the reader.
 The answer is a stream when its `Content-Type` has the media type `text/event-stream`.
-The form of the count is a member of each endpoint of `Provider`: Messages for the Anthropic, the Jev and the llama service, none for the Tinker service, Responses for the OpenAI service, Gemini for `StreamGenerateContent` of the Antigravity service.
+The form of the count is a member of each endpoint of `Provider`: Messages for the Anthropic and the Jev service and for `Messages` of the llama service, none for `Decide` of the llama service and for the Tinker service, Responses for the OpenAI service, Gemini for `StreamGenerateContent` of the Antigravity service.
 The reader takes `usage` and `model` at these places, and nothing else:
 
 - Messages, a plain answer: the top of the answer. A stream: `message.usage` and `message.model` of `message_start`, then `usage` of each `message_delta`.
@@ -722,6 +722,7 @@ A task reaches the endpoints through the kind `tinker` of the proxy, as this sec
 ## The llama service
 
 `sealab-svc-llama` passes each `Messages` call to `POST /v1/messages` of a llama.cpp server, on a unix socket.
+It passes each `Decide` call to `POST /v1/decide` of the same server (see "Decide").
 The service runs the server as its child with `--server`, or passes calls to a server that the host's operator runs.
 The image `localhost/sealab-svc-llama:dev` holds llama.cpp's server, built with CUDA for one GPU architecture (see `docs/reference/install.md`, "Install"), at `/opt/llama/llama-server`, and the binary.
 Its entry point gives `--server /opt/llama/llama-server`, so a unit gives no `--server`.
@@ -756,6 +757,7 @@ It differs from the Anthropic service as follows:
   It dials the unix socket and no other address.
 - It answers no 500 for a key, because it has none.
 - It states `anthropic.com/messages/v1`, as the Anthropic service does.
+- It has a second endpoint, `Decide`, which the protocol does not cover (see "Decide").
 
 The unit of this image with no GPU has no key and no network, and gives the server no model:
 
@@ -797,6 +799,70 @@ bin/sealab realm bind --bind llama=llama/llama
 
 The attribute `sealab.telemetry/facts` is what makes the Linker read the count of tokens (see `docs/reference/telemetry.md`, "The Linker's spans").
 The realm's `--memory` bounds the server, whose own part is large even when the GPU holds the model; the pages of the model's file count in it too, and the kernel takes those back.
+
+### Decide
+
+`Decide` answers questions about one text with a probability for each option, and writes no token.
+The protocol names `Messages` alone, so a caller learns of `Decide` from the description of the service: `sealab service describe SERVICE/Decide`.
+No kind of the proxy calls `Decide`, so a harness reaches `Messages` alone.
+The service does not read or check the body, and it does not ask whether the server has the route.
+
+A call to `Decide` goes to `POST /v1/decide` with no query.
+A call that has a query gets 400 `invalid_request_error` and goes to no server.
+The body passes as it arrives, and the server's status, headers and body pass, with the changes that the relay makes to an answer of `Messages` (see "The inference service").
+The bounds on calls at once and on time are those of `Messages`: a `Decide` call and a `Messages` call count alike.
+The line of a `Decide` call in the record is that of any call.
+
+The body is one JSON object:
+
+```json
+{"text": "The backup of Tuesday failed at 02:10. The backup of Wednesday ran clean.",
+ "head": "yesno",
+ "questions": [
+   {"id": "tue", "question": "Did the backup of Tuesday fail?", "options": ["Yes", "No"]},
+   {"id": "wed", "question": "Did the backup of Wednesday fail?", "options": ["Yes", "No"]}]}
+```
+
+- `text` is the text that the questions are about. The server's context bounds it.
+- `head` is the name of a decision head that the server loaded at its start.
+- `questions` holds 1 to 64 objects. Each has `id`, a string that is not empty and that no other question of the call has, `question`, and `options`, 2 to 8 strings.
+  A question with its options and the server's markers holds at most 512 tokens.
+  A question can hold `readout`, the name of one value that a head was fitted to.
+
+The server says which heads and readouts there are.
+
+The answer is one JSON object, and never a stream:
+
+```json
+{"answers": {"tue": {"probs": [0.931, 0.069], "selected": 0},
+             "wed": {"probs": [0.106, 0.894], "selected": 1}},
+ "usage": {"text_tokens": 21, "probes": 2, "probe_tokens": 74}}
+```
+
+- `answers` has one member for each `id`.
+  `probs` has one number from 0 to 1 for each option, in the order of `options`, and `selected` is the index of the largest.
+  The answer of a question with a `readout` holds `score`, a number, too.
+- A question that the server refuses by itself has `{"error": {"type": ..., "message": ...}}` in the place of its answer, and the status is still 200.
+  Examples are a question with too few options and a question that is too long.
+- `usage` counts the tokens that the server read: `text_tokens` for the text, `probe_tokens` for the questions that it answered, and `probes` for their number.
+
+A call takes about 0.5 seconds for 1,000 tokens of text, and about 0.12 to 0.4 seconds for each question.
+The server answers the questions of all callers one after another.
+
+The server's errors pass, each in the error format of the Messages API, `{"type":"error","error":{"type":...,"message":...}}`:
+
+| Status | When |
+| --- | --- |
+| 400 `invalid_request_error` | The body has a wrong shape: no `text`, no `head`, no question, more than 64, a repeated `id`, an unknown member. |
+| 404 `not_found_error` | The server has no head of that name. |
+| 404, message `unknown route` | The server has no route `/v1/decide`: it lacks the route, or it started with no head. A caller reads this as "this model has no decisions". |
+| 429 | The server's queue is full, it holds as many texts as it may, or it has no memory for this text. |
+| 5xx | A fault of the server. |
+
+The errors of the service itself are those of `Messages` (see "The inference service"), and the 400 for a call that has a query.
+
+The service reads no count of tokens from the answer of `Decide`, so it states no fact of the call, and its line has `no_count`.
+`Usage` of the telemetry read service sums only the calls that state a fact, so it does not count a `Decide` call (see `docs/reference/telemetry.md`).
 
 ## The network
 

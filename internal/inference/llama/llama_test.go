@@ -12,14 +12,19 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"tangled.org/olix0r.net/sealab/internal/inference"
 	"tangled.org/olix0r.net/sealab/service"
 	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
-func start(t *testing.T, upstream http.Handler) *inference.Service {
+// start makes the service in front of upstream. Each of set changes its
+// configuration.
+func start(t *testing.T, upstream http.Handler, set ...func(*inference.Config)) *inference.Service {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "ll")
 	if err != nil {
@@ -37,7 +42,11 @@ func start(t *testing.T, upstream http.Handler) *inference.Service {
 	srv.Start()
 	t.Cleanup(srv.Close)
 	p := Provider()
-	s, err := inference.New(inference.Config{Name: "main.llama", Provider: p, Upstream: p.Origin, Dial: Dial(sock), Log: slog.New(slog.DiscardHandler)})
+	c := inference.Config{Name: "main.llama", Provider: p, Upstream: p.Origin, Dial: Dial(sock), Log: slog.New(slog.DiscardHandler)}
+	for _, f := range set {
+		f(&c)
+	}
+	s, err := inference.New(c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,12 +60,237 @@ func TestTheDescriptionNamesTheFormatAndNoHostPath(t *testing.T) {
 	if d.Protocol != "anthropic.com/messages/v1" {
 		t.Errorf("the protocol is %q", d.Protocol)
 	}
-	if len(d.Endpoints) != 1 || d.Endpoints[0].Name != "Messages" {
+	if len(d.Endpoints) != 2 || d.Endpoints[0].Name != "Messages" || d.Endpoints[1].Name != "Decide" {
 		t.Fatalf("the endpoints are %+v", d.Endpoints)
 	}
-	text := d.Description + d.Endpoints[0].Description
+	text := d.Description + d.Endpoints[0].Description + d.Endpoints[1].Description
 	if strings.Contains(text, ".sock") || strings.Contains(text, "/vol") || strings.Contains(text, "/run") {
 		t.Errorf("the description names a path of the host: %s", text)
+	}
+	if strings.Contains(text, "llama") {
+		t.Errorf("the description names an engine: %s", text)
+	}
+	// A caller knows the call from this text alone.
+	for _, want := range []string{
+		"POST /v1/decide", "\"text\"", "\"head\"", "\"questions\"", "1 to 64", "2 to 8", "512 tokens",
+		"\"answers\"", "\"probs\"", "\"selected\"", "\"error\"", "\"usage\"", "readout", "\"score\"",
+		"invalid_request_error", "not_found_error", "unknown route", "this model has no decisions", "429", "5xx",
+		"a call with one gets 400 invalid_request_error from the service, and goes to no server",
+	} {
+		if !strings.Contains(d.Endpoints[1].Description, want) {
+			t.Errorf("the description of Decide lacks %q: %s", want, d.Endpoints[1].Description)
+		}
+	}
+}
+
+// decideBody has a form of its own, so that a change of a byte shows.
+const decideBody = `{"text": "The backup of Tuesday failed at 02:10.",
+ "head": "yesno",
+ "questions": [{"id": "tue", "question": "Did the backup of Tuesday fail?", "options": ["Yes", "No"]}]}`
+
+const decideAnswer = `{"answers": {"tue": {"probs": [0.931, 0.069], "selected": 0}},
+ "usage": {"text_tokens": 21, "probes": 2, "probe_tokens": 74}}`
+
+func TestADecideCallPassesItsBodyAndItsAnswerByteForByte(t *testing.T) {
+	var seen []string
+	var got string
+	s := start(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		seen, got = append(seen, r.Method+" "+r.RequestURI), string(b)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Of-The-Server", "yes")
+		io.WriteString(w, decideAnswer)
+	}))
+	sock := servicetest.Listen(t, service.Handler(s.Services()...))
+	resp := servicetest.Post(t, sock, "/ab/cd", "/main.llama/Decide", strings.NewReader(decideBody))
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || string(b) != decideAnswer || resp.Header.Get("X-Of-The-Server") != "yes" {
+		t.Errorf("the answer is %d %v %q", resp.StatusCode, resp.Header, b)
+	}
+	if len(seen) != 1 || seen[0] != "POST /v1/decide" || got != decideBody {
+		t.Errorf("the server got %q with the body %q", seen, got)
+	}
+}
+
+// The 404 of a server with no route is the server's own. The service sends the
+// call and asks nothing first, so the server sees one request.
+func TestEveryErrorOfTheServerPassesFromDecide(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		body   string
+	}{
+		{404, `unknown route`},
+		{404, `{"type":"error","error":{"type":"not_found_error","message":"unknown route"}}`},
+		{404, `{"type":"error","error":{"type":"not_found_error","message":"no head of that name"}}`},
+		{400, `{"type":"error","error":{"type":"invalid_request_error","message":"no text"}}`},
+		{429, `{"type":"error","error":{"type":"rate_limit_error","message":"the queue is full"}}`},
+		{500, `{"type":"error","error":{"type":"api_error","message":"a fault"}}`},
+	} {
+		var requests atomic.Int32
+		s := start(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(c.status)
+			io.WriteString(w, c.body)
+		}))
+		sock := servicetest.Listen(t, service.Handler(s.Services()...))
+		resp := servicetest.Post(t, sock, "/ab/cd", "/main.llama/Decide", strings.NewReader(decideBody))
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != c.status || string(b) != c.body || requests.Load() != 1 {
+			t.Errorf("%d %q: the answer is %d %q after %d requests", c.status, c.body, resp.StatusCode, b, requests.Load())
+		}
+	}
+}
+
+func TestADecideCallWithAQueryGets400AndReachesNoServer(t *testing.T) {
+	var requests atomic.Int32
+	s := start(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	sock := servicetest.Listen(t, service.Handler(s.Services()...))
+	for _, query := range []string{"?beta=true", "?"} {
+		resp := servicetest.Post(t, sock, "/ab/cd", "/main.llama/Decide"+query, strings.NewReader(decideBody))
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 400 || !strings.Contains(string(b), `"invalid_request_error"`) {
+			t.Errorf("%q: the answer is %d %q", query, resp.StatusCode, b)
+		}
+	}
+	if n := requests.Load(); n != 0 {
+		t.Errorf("the server got %d requests", n)
+	}
+}
+
+func TestADecideCallAndAMessagesCallCountAsTwoAtTheBound(t *testing.T) {
+	for _, c := range []struct {
+		name, third string
+		set         func(*inference.Config)
+	}{
+		{"of the service", "/ef/gh", func(c *inference.Config) { c.MaxCalls = 2 }},
+		{"of the caller's realm", "/ab/cd", func(c *inference.Config) { c.MaxCallsPerRealm = 2 }},
+	} {
+		arrived, release := make(chan struct{}, 4), make(chan struct{})
+		s := start(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			arrived <- struct{}{}
+			<-release
+		}), c.set)
+		sock := servicetest.Listen(t, service.Handler(s.Services()...))
+		var wg sync.WaitGroup
+		for _, endpoint := range []string{"Decide", "Messages"} {
+			wg.Go(func() {
+				resp := servicetest.Post(t, sock, "/ab/cd", "/main.llama/"+endpoint, strings.NewReader(`{}`))
+				defer resp.Body.Close()
+				if resp.StatusCode != 200 {
+					t.Errorf("%s: %s: status %d", c.name, endpoint, resp.StatusCode)
+				}
+			})
+			select {
+			case <-arrived:
+			case <-time.After(20 * time.Second):
+				close(release)
+				t.Fatalf("%s: the %s call did not reach the server", c.name, endpoint)
+			}
+		}
+		for _, endpoint := range []string{"Decide", "Messages"} {
+			// A call above the bound gets 429 at once. One that the bound lets
+			// through waits for release, so the deadline of the client ends it.
+			done := make(chan int, 1)
+			go func() {
+				resp := servicetest.Post(t, sock, c.third, "/main.llama/"+endpoint, strings.NewReader(`{}`))
+				resp.Body.Close()
+				done <- resp.StatusCode
+			}()
+			select {
+			case status := <-done:
+				if status != 429 {
+					t.Errorf("the bound %s: a third call, to %s, got %d, want 429", c.name, endpoint, status)
+				}
+			case <-arrived:
+				t.Errorf("the bound %s: a third call, to %s, reached the server", c.name, endpoint)
+			}
+		}
+		close(release)
+		wg.Wait()
+	}
+}
+
+// The second answer has a count in the form of the Messages API, so that a
+// reader on Decide would state it.
+func TestADecideCallStatesNoFactAndAMessagesCallStatesItsCount(t *testing.T) {
+	const counted = `{"model":"llama-test","usage":{"input_tokens":20,"output_tokens":9}}`
+	var answer atomic.Value
+	var log lines
+	s := start(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, answer.Load().(string))
+	}), func(c *inference.Config) {
+		c.Log = slog.New(slog.NewTextHandler(&log, nil))
+	})
+	sock := servicetest.Listen(t, service.Handler(s.Services()...))
+	for _, c := range []struct{ endpoint, answer, facts string }{
+		{"Decide", decideAnswer, ""},
+		{"Decide", counted, ""},
+		{"Messages", counted, "gen_ai.response.model=llama-test,gen_ai.usage.input_tokens=20,gen_ai.usage.output_tokens=9"},
+	} {
+		log.Reset()
+		answer.Store(c.answer)
+		resp := servicetest.Post(t, sock, "/ab/cd", "/main.llama/"+c.endpoint, strings.NewReader(`{}`))
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		facts, err := service.ReadFacts(resp.Trailer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, f := range facts {
+			got = append(got, f.Key+"="+f.Value)
+		}
+		if strings.Join(got, ",") != c.facts {
+			t.Errorf("%s of %s: the facts are %q, want %q", c.endpoint, c.answer, got, c.facts)
+		}
+		// The line comes at the end of the call, and can follow the answer.
+		line := log.wait()
+		for _, want := range []string{"msg=call ", "realm=/ab/cd ", "status=200 "} {
+			if !strings.Contains(line, want) {
+				t.Errorf("%s: the line lacks %q: %s", c.endpoint, want, line)
+			}
+		}
+		if stated := strings.Contains(line, "gen_ai."); stated != (c.facts != "") || strings.Contains(line, "no_count=") == stated {
+			t.Errorf("%s of %s: the line is %s", c.endpoint, c.answer, line)
+		}
+	}
+}
+
+// lines holds what a logger wrote.
+type lines struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lines) Reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.b.Reset()
+}
+
+// wait returns what the logger wrote, when it holds a line or after 10 seconds.
+func (l *lines) wait() string {
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		l.mu.Lock()
+		s := l.b.String()
+		l.mu.Unlock()
+		if strings.HasSuffix(s, "\n") || time.Now().After(end) {
+			return s
+		}
 	}
 }
 
