@@ -983,8 +983,10 @@ impl fmt::Display for ParseError {
 }
 
 impl Set {
-    /// Reads a set: one allowance on each line. The empty text is the empty set.
+    /// Reads a set: one allowance on each line. The empty text is the empty
+    /// set. One newline may end the text, as it ends a file.
     pub fn parse(text: &str) -> Result<Set, ParseError> {
+        let text = text.strip_suffix('\n').unwrap_or(text);
         let mut set = Set::default();
         if !text.is_empty() {
             for line in text.split('\n') {
@@ -1121,6 +1123,15 @@ mod tests {
         &["out tcp to public:1-65535", "out udp to public:1-65535"],
         &["out tls to a.example:443", "out tls to b.example:443"],
     ];
+
+    #[test]
+    fn one_newline_may_end_a_set() {
+        let one = Set::parse("out tcp to 1.1.1.1:80").unwrap();
+        assert_eq!(Set::parse("out tcp to 1.1.1.1:80\n").unwrap(), one);
+        assert_eq!(Set::parse("\n").unwrap(), Set::default());
+        assert!(Set::parse("out tcp to 1.1.1.1:80\n\n").is_err());
+        assert!(Set::parse("\nout tcp to 1.1.1.1:80").is_err());
+    }
 
     #[test]
     fn a_text_of_the_language_is_its_own_normal_text() {
