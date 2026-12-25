@@ -300,7 +300,7 @@ func TestAStartWithAnIslandMakesTheIslandsUnitInTheSameCall(t *testing.T) {
 		"Slice": "sealab-realm-ab12.slice", "Type": "notify", "NotifyAccess": "all",
 		"StopWhenUnneeded": true, "CollectMode": "inactive-or-failed",
 		"LimitNOFILE": uint64(524288), "LimitNOFILESoft": uint64(524288),
-		"TimeoutStopUSec":   uint64(stopStepTimeout / time.Microsecond),
+		"TimeoutStopUSec":   uint64(islandStepTimeout / time.Microsecond),
 		"SuccessExitStatus": []any{[]int32{1}, []int32{}},
 	} {
 		if got := prop(island, name); !reflect.DeepEqual(got, want) {

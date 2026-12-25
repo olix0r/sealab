@@ -56,26 +56,9 @@
         in
         packages
         // {
-          # rasta with the `nft` and the `ip` that it runs, so that the host
-          # needs neither.
-          rasta =
-            let
-              pkgs = nixpkgs.legacyPackages.${system};
-            in
-            pkgs.runCommand "sealab-rasta"
-              {
-                nativeBuildInputs = [ pkgs.makeWrapper ];
-                meta.mainProgram = "rasta";
-              }
-              ''
-                makeWrapper ${rasta.packages.${system}.default}/bin/rasta $out/bin/rasta \
-                  --prefix PATH : ${
-                    lib.makeBinPath [
-                      pkgs.nftables
-                      pkgs.iproute2
-                    ]
-                  }
-              '';
+          # rasta wrapped with the `nft` and the `ip` that it runs, so that the
+          # host needs neither.
+          rasta = rasta.packages.${system}.default;
         }
         // lib.optionalAttrs (system == "x86_64-linux") {
           sealab = named;

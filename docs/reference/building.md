@@ -85,6 +85,10 @@ When `SEALAB_TEST_BRIDGE` names the built binary, the tests of `internal/linker`
 SEALAB_TEST_BRIDGE=$PWD/bridge/target/x86_64-unknown-linux-gnu/release/sealab-bridge go test -run Bridge ./internal/linker/
 ```
 
+When `SEALAB_TEST_RASTA` names the program `rasta`, by an absolute path, the tests of `internal/runner` start real tasks in islands (`island_podman_test.go`).
+Without it, they skip.
+One of them reaches `example.com` and `example.org`.
+
 ## A build with Nix
 
 `flake.nix` gives its packages for `x86_64-linux` and `aarch64-linux`, and `sealab` is the default package.

@@ -33,9 +33,15 @@ const (
 	// command that waits stopGrace before it kills ends on its own.
 	stopStepTimeout = stopGrace + 5*time.Second
 
+	// islandStepTimeout bounds each step of the stop of an island's unit,
+	// which begins when the task's unit has ended: SIGTERM, SIGKILL, the
+	// command after the end, and SIGTERM and SIGKILL to what remains. rasta
+	// ends within two seconds of SIGTERM.
+	islandStepTimeout = 5 * time.Second
+
 	// stopTimeout bounds the wait for the units of a slice to leave their
 	// active states and to unload. It is longer than the six steps that
-	// stopStepTimeout bounds, so that a unit ends before the wait does, even
+	// stopStepTimeout bounds and the five of islandStepTimeout, so that a unit ends before the wait does, even
 	// when every step times out. The units below a slice stop at once, so
 	// the bound does not grow with their number.
 	stopTimeout = 2 * time.Minute
@@ -329,9 +335,9 @@ func islandProperties(slice string, i *IslandUnit) []property {
 		{"SuccessExitStatus", dbus.MakeVariant(exitStatuses{[]int32{1}, []int32{}})},
 		{"LimitNOFILE", dbus.MakeVariant(uint64(islandFiles))},
 		{"LimitNOFILESoft", dbus.MakeVariant(uint64(islandFiles))},
-		// A stop of the slice ends the task and then the island, each within
-		// the bound that stopTimeout counts on.
-		{"TimeoutStopUSec", dbus.MakeVariant(uint64(stopStepTimeout / time.Microsecond))},
+		// A stop of the slice ends the task and then the island, both within
+		// stopTimeout.
+		{"TimeoutStopUSec", dbus.MakeVariant(uint64(islandStepTimeout / time.Microsecond))},
 		{"StandardOutputFileDescriptor", dbus.MakeVariant(dbus.UnixFD(i.Stdout.Fd()))},
 		{"StandardErrorFileDescriptor", dbus.MakeVariant(dbus.UnixFD(i.Stderr.Fd()))},
 	}
