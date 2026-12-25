@@ -6,7 +6,7 @@
 use std::ffi::CString;
 use std::io;
 use std::mem;
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
@@ -401,6 +401,104 @@ pub fn set_int(sock: BorrowedFd<'_>, level: c_int, name: c_int, value: c_int) ->
             name,
             ptr::addr_of!(value).cast(),
             mem::size_of::<c_int>() as libc::socklen_t,
+        )
+    })?;
+    Ok(())
+}
+
+/// Takes one datagram that waits, with its source. `None` says that no
+/// datagram waits.
+pub fn recv_from_now(
+    sock: BorrowedFd<'_>,
+    buf: &mut [u8],
+) -> io::Result<Option<(usize, SocketAddr)>> {
+    match receive(sock, buf, libc::MSG_DONTWAIT) {
+        Ok(Received {
+            len,
+            from: Some(from),
+            ..
+        }) => Ok(Some((len, from))),
+        Ok(_) => Err(io::ErrorKind::InvalidData.into()),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// One instruction of a classic BPF program, as the kernel reads it.
+#[repr(C)]
+struct SockFilter {
+    code: u16,
+    jt: u8,
+    jf: u8,
+    k: u32,
+}
+
+/// A classic BPF program, as `SO_ATTACH_FILTER` takes it.
+#[repr(C)]
+struct SockFprog {
+    len: libc::c_ushort,
+    filter: *const SockFilter,
+}
+
+/// The program that passes a UDP datagram of the source `peer` alone.
+///
+/// The kernel runs the program of a UDP socket on a datagram that begins at
+/// its UDP header: the source port is the half word at 0. An offset from
+/// `SKF_NET_OFF` reads the IP header: the source address is at 12 in IPv4
+/// and at 8 in IPv6. A socket of one family gets datagrams of that family
+/// alone when it is bound to an address of it that is not mapped.
+fn only_from_program(peer: SocketAddr) -> Vec<SockFilter> {
+    const LOAD_HALF: u16 = 0x28;
+    const LOAD_WORD: u16 = 0x20;
+    const JUMP_EQUAL: u16 = 0x15;
+    const RETURN: u16 = 0x06;
+    const SKF_NET_OFF: u32 = -0x10_0000i32 as u32;
+    let words: Vec<(u32, u32)> = match peer.ip() {
+        IpAddr::V4(ip) => vec![(12, u32::from(ip))],
+        IpAddr::V6(ip) => ip
+            .octets()
+            .chunks(4)
+            .enumerate()
+            .map(|(at, word)| {
+                let word = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+                (8 + 4 * at as u32, word)
+            })
+            .collect(),
+    };
+    let insn = |code, jt, jf, k| SockFilter { code, jt, jf, k };
+    // Each compare that fails jumps to the last instruction, which drops.
+    let mut left = 2 * words.len() as u8 + 1;
+    let mut program = vec![
+        insn(LOAD_HALF, 0, 0, 0),
+        insn(JUMP_EQUAL, 0, left, u32::from(peer.port())),
+    ];
+    for (offset, word) in words {
+        left -= 2;
+        program.push(insn(LOAD_WORD, 0, 0, SKF_NET_OFF.wrapping_add(offset)));
+        program.push(insn(JUMP_EQUAL, 0, left, word));
+    }
+    program.push(insn(RETURN, 0, 0, u32::MAX));
+    program.push(insn(RETURN, 0, 0, 0));
+    program
+}
+
+/// Makes a UDP socket take a datagram of the source `peer` alone. The kernel
+/// drops each other datagram that it would give to the socket.
+pub fn only_from(sock: BorrowedFd<'_>, peer: SocketAddr) -> io::Result<()> {
+    let program = only_from_program(peer);
+    let fprog = SockFprog {
+        len: program.len() as libc::c_ushort,
+        filter: program.as_ptr(),
+    };
+    // SAFETY: `fprog` points at `program`, which lives to the end of this
+    // function. The kernel copies the program and keeps no pointer.
+    check(unsafe {
+        libc::setsockopt(
+            sock.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_ATTACH_FILTER,
+            ptr::addr_of!(fprog).cast(),
+            mem::size_of::<SockFprog>() as libc::socklen_t,
         )
     })?;
     Ok(())
@@ -1030,6 +1128,45 @@ mod tests {
         assert!(recv(b.as_fd(), &mut buf).is_err());
         drop(a);
         assert_eq!(recv(b.as_fd(), &mut buf).unwrap().0, 0);
+    }
+
+    #[test]
+    fn a_socket_with_the_filter_takes_a_datagram_of_its_peer_alone() {
+        for bind in ["127.0.0.1:0", "[::1]:0"] {
+            let Ok(peer) = std::net::UdpSocket::bind(bind) else {
+                eprintln!("skip: no address {bind} here");
+                continue;
+            };
+            let stranger = std::net::UdpSocket::bind(bind).unwrap();
+            let peer_at = peer.local_addr().unwrap();
+            // The socket is not connected, so the kernel gives it the
+            // datagrams of each source, and the filter alone chooses.
+            let open = std::net::UdpSocket::bind(bind).unwrap();
+            let at = open.local_addr().unwrap();
+            stranger.send_to(b"early", at).unwrap();
+            only_from(open.as_fd(), peer_at).unwrap();
+            stranger.send_to(b"stranger", at).unwrap();
+            peer.send_to(b"peer", at).unwrap();
+            let mut buf = [0u8; 16];
+            // A datagram that came before the filter waits with its source.
+            let early = recv_from_now(open.as_fd(), &mut buf).unwrap().unwrap();
+            assert_eq!(early, (5, stranger.local_addr().unwrap()));
+            let own = recv_from_now(open.as_fd(), &mut buf).unwrap().unwrap();
+            assert_eq!((&buf[..own.0], own.1), (&b"peer"[..], peer_at));
+            assert_eq!(recv_from_now(open.as_fd(), &mut buf).unwrap(), None);
+
+            // The port of the peer at another address is another source.
+            let mut other = peer_at;
+            other.set_ip(match bind {
+                "127.0.0.1:0" => "127.0.0.9".parse().unwrap(),
+                _ => "::2".parse().unwrap(),
+            });
+            let closed = std::net::UdpSocket::bind(bind).unwrap();
+            only_from(closed.as_fd(), other).unwrap();
+            peer.send_to(b"peer", closed.local_addr().unwrap()).unwrap();
+            // A datagram of loopback is in the socket when `send` returns.
+            assert_eq!(recv_from_now(closed.as_fd(), &mut buf).unwrap(), None);
+        }
     }
 
     #[test]

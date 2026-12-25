@@ -53,6 +53,17 @@ const IN_WAIT: Duration = Duration::from_secs(10);
 /// How long the gate drops the datagrams of a flow that the opener refused.
 /// After it, a datagram of the task asks the opener again.
 const REFUSED_FOR: Duration = Duration::from_secs(5);
+/// The most datagrams that the gate reads from the new socket of a flow.
+const MAX_EARLY: usize = 1024;
+/// The most datagrams of the task that wait for a flow of their own after
+/// the socket of a peer's flow took them. One more is a datagram lost.
+const MAX_STRAYS: usize = 1024;
+
+/// A datagram with its source.
+type Early = (SocketAddr, Vec<u8>);
+/// A datagram of the task that the listener did not get: source,
+/// destination and bytes.
+type Stray = (SocketAddr, SocketAddr, Vec<u8>);
 
 /// The TLS alert `unrecognized_name`, fatal, in one record (RFC 6066, section 3).
 const ALERT: [u8; 7] = [21, 3, 3, 0, 2, 2, 112];
@@ -108,6 +119,12 @@ pub struct Gate {
     /// The most connections, and the most questions, that wait at one time.
     most: usize,
     queue: SyncSender<Queued>,
+    /// The datagrams that the socket of a peer's flow took from the listener.
+    strays: SyncSender<Stray>,
+    strayed: Mutex<Option<Receiver<Stray>>>,
+    /// Held while a thread makes the flow of one datagram, so two threads
+    /// make no two flows for one pair.
+    making: Mutex<()>,
     /// The port whose datagrams are DNS questions.
     dns_port: u16,
     /// False only in a test, which has no capability for a transparent socket.
@@ -207,10 +224,14 @@ impl Gate {
         // With no thread, the queue has no reader: each record is dropped,
         // and each connection reset.
         let _ = thread::Builder::new().spawn(move || send_queued(&sender, queued));
+        let (strays, strayed) = mpsc::sync_channel(MAX_STRAYS);
         Gate {
             opener,
             most: MAX_WAITING,
             queue,
+            strays,
+            strayed: Mutex::new(Some(strayed)),
+            making: Mutex::default(),
             dns_port: 53,
             transparent: true,
             next: AtomicU32::new(1),
@@ -240,6 +261,33 @@ impl Gate {
         }
         socket.bind(&from.into())?;
         Ok(socket)
+    }
+
+    /// Makes the socket of a UDP flow: it sends as `own`, and takes the
+    /// datagrams of `peer` alone. Each socket of a flow comes from here.
+    ///
+    /// From its `bind` to the end of its `connect`, the kernel may give the
+    /// socket a datagram of another source to `own`. The filter drops each
+    /// one that comes after the `connect`, when the kernel gives it none
+    /// more anyway. The datagrams that came before wait in the socket, and
+    /// this function reads them out: the process that gets the socket reads
+    /// no datagram of a stranger as one of the flow.
+    fn flow_socket(&self, own: SocketAddr, peer: SocketAddr) -> io::Result<(Socket, Vec<Early>)> {
+        let socket = self.socket_as(Type::DGRAM, own)?;
+        socket.connect(&peer.into())?;
+        sys::only_from(socket.as_fd(), peer)?;
+        let mut early = Vec::new();
+        let mut buf = vec![0u8; MAX_DATAGRAM];
+        while early.len() < MAX_EARLY {
+            match sys::recv_from_now(socket.as_fd(), &mut buf) {
+                Ok(Some((len, from))) => early.push((from, buf[..len].to_vec())),
+                Ok(None) => break,
+                // An error that a datagram of the socket left, as a port of
+                // the task with no socket. The read took it.
+                Err(_) => {}
+            }
+        }
+        Ok((socket, early))
     }
 
     /// The task's address of the family of `peer`, at `port`.
@@ -309,7 +357,27 @@ impl Gate {
     /// The socket of a flow is bound to the destination and connected to the
     /// task's source. The kernel gives it each later datagram of the flow,
     /// and the task reads the destination as the source of each answer.
+    ///
+    /// The new socket may hold datagrams that the listener would have got.
+    /// Each one of another source goes the way of a datagram of the
+    /// listener, and each one of the flow follows the flow's first record.
     fn flow(&self, from: SocketAddr, to: SocketAddr, data: &[u8]) {
+        let _one = lock(&self.making);
+        let mut waiting = std::collections::VecDeque::from([(from, to, data.to_vec())]);
+        // Each datagram is read once, so the work ends: a socket gives at
+        // most `MAX_EARLY`, and those start no flow twice at one time.
+        while let Some((from, to, data)) = waiting.pop_front() {
+            for (source, data) in self.flow_of_one(from, to, data) {
+                if waiting.len() < MAX_STRAYS {
+                    waiting.push_back((source, to, data));
+                }
+            }
+        }
+    }
+
+    /// Hands one datagram to the opener, and gives the datagrams of other
+    /// sources that the new socket of its flow held.
+    fn flow_of_one(&self, from: SocketAddr, to: SocketAddr, data: Vec<u8>) -> Vec<Early> {
         let known = {
             let mut flows = lock(&self.flows);
             match flows.by_pair.get(&(from, to)) {
@@ -329,38 +397,29 @@ impl Gate {
         };
         match known {
             Some(Some(id)) => {
-                let _ = self.send(Up::Datagram {
-                    id,
-                    data: data.to_vec(),
-                });
-                return;
+                let _ = self.send(Up::Datagram { id, data });
+                return Vec::new();
             }
             // The opener refused this flow a moment ago.
-            Some(None) => return,
+            Some(None) => return Vec::new(),
             None => {}
         }
         // A socket that the island does not give is a datagram lost.
-        let Ok(socket) = self.socket_as(Type::DGRAM, to) else {
-            return;
+        let Ok((socket, early)) = self.flow_socket(to, from) else {
+            return Vec::new();
         };
-        if socket.connect(&from.into()).is_err() {
-            return;
-        }
+        let (own, strays): (Vec<Early>, Vec<Early>) =
+            early.into_iter().partition(|(source, _)| *source == from);
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         {
             let mut flows = lock(&self.flows);
             if flows.by_pair.len() >= self.most {
-                return;
+                return strays;
             }
             flows.by_pair.insert((from, to), Flow { id, refused: None });
             flows.by_id.insert(id, (from, to));
         }
-        let record = Up::Flow {
-            id,
-            from,
-            to,
-            data: data.to_vec(),
-        };
+        let record = Up::Flow { id, from, to, data };
         // The opener holds the socket now, and this copy closes. A socket
         // that does not pass is a datagram lost: the next one asks again.
         if self
@@ -371,7 +430,12 @@ impl Gate {
             let mut flows = lock(&self.flows);
             flows.by_pair.remove(&(from, to));
             flows.by_id.remove(&id);
+            return strays;
         }
+        for (_, data) in own {
+            let _ = self.send(Up::Datagram { id, data });
+        }
+        strays
     }
 
     /// Connects to the task as a peer of the host, and hands the socket to
@@ -607,14 +671,21 @@ impl Gate {
                 port,
                 data,
             } => {
-                // No call here waits: a UDP socket connects and sends at once.
-                let made = self.socket_as(Type::DGRAM, peer).and_then(|socket| {
-                    socket.connect(&self.task_at(peer, port).into())?;
+                // No call here waits: a UDP socket connects and sends at
+                // once, and a full queue of strays drops one.
+                let task = self.task_at(peer, port);
+                let made = self.flow_socket(peer, task).map(|(socket, early)| {
+                    // The task sent each of these to the peer before the
+                    // flow's first datagram reached it: each is a datagram
+                    // that the listener would have got, to the peer.
+                    for (source, data) in early {
+                        let _ = self.strays.try_send((source, peer, data));
+                    }
                     // The first datagram of the flow. A task that holds no
                     // socket at the port answers with an error that the
                     // flow's next send reports, and the flow lives on.
                     let _ = socket.send(&data);
-                    Ok(socket)
+                    socket
                 });
                 let queued = match made {
                     Ok(socket) => Queued::In(id, socket.into()),
@@ -679,6 +750,14 @@ impl Gate {
         for socket in listeners.udp {
             let me = Arc::clone(self);
             thread::Builder::new().spawn(move || me.datagrams(&socket))?;
+        }
+        if let Some(strayed) = lock(&self.strayed).take() {
+            let me = Arc::clone(self);
+            thread::Builder::new().spawn(move || {
+                for (from, to, data) in strayed {
+                    me.flow(from, to, &data);
+                }
+            })?;
         }
         let me = Arc::clone(self);
         thread::Builder::new().spawn(move || loop {
@@ -1483,6 +1562,74 @@ mod tests {
         drop(opener);
         let status = child.wait().unwrap();
         assert_eq!(status.code(), Some(0), "{status}");
+    }
+
+    /// Without an island the socket of a new flow shares the address of the
+    /// listener, and takes each datagram to it from its `bind` to its
+    /// `connect`. In the island the kernel gives it one in a shorter time.
+    #[test]
+    fn a_datagram_that_the_socket_of_another_flow_took_starts_its_own_flow() {
+        let (opener, gate_end) = Chan::pair().unwrap();
+        let udp = Socket::new(Domain::IPV4, Type::DGRAM, None).unwrap();
+        udp.set_reuse_address(true).unwrap();
+        sys::set_int(udp.as_fd(), sys::SOL_IP, sys::IP_RECVORIGDSTADDR, 1).unwrap();
+        udp.bind(&"127.0.0.1:0".parse::<SocketAddr>().unwrap().into())
+            .unwrap();
+        let udp_at = udp.local_addr().unwrap().as_socket().unwrap();
+        let mut gate = Gate::new(gate_end);
+        gate.dns_port = 1;
+        gate.transparent = false;
+        let gate = Arc::new(gate);
+        thread::spawn(move || {
+            gate.serve(Listeners {
+                tcp: vec![],
+                udp: vec![udp],
+            })
+        });
+        // Four threads send at one time, each from 40 sockets: the buffer of
+        // the listener holds 160 short datagrams.
+        let senders: Vec<_> = (0..4)
+            .map(|_| {
+                thread::spawn(move || {
+                    let tasks: Vec<UdpSocket> = (0..40)
+                        .map(|_| UdpSocket::bind("127.0.0.1:0").unwrap())
+                        .collect();
+                    for task in &tasks {
+                        task.send_to(b"first", udp_at).unwrap();
+                    }
+                    tasks
+                })
+            })
+            .collect();
+        let tasks: Vec<UdpSocket> = senders
+            .into_iter()
+            .flat_map(|sender| sender.join().unwrap())
+            .collect();
+        let mut sources = std::collections::HashSet::new();
+        let mut held = Vec::new();
+        while sources.len() < tasks.len() {
+            socket2::SockRef::from(&opener)
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut buf = Vec::new();
+            let Ok(Some((len, fds))) = opener.recv_big(&mut buf) else {
+                break;
+            };
+            if let Ok(Up::Flow { from, data, .. }) = Up::decode(&buf[..len]) {
+                assert_eq!(data, b"first");
+                sources.insert(from);
+                // No socket of a flow holds a datagram of another source.
+                let socket = Socket::from(fds.into_iter().next().unwrap());
+                let mut one = [0u8; 8];
+                assert_eq!(
+                    sys::recv_from_now(socket.as_fd(), &mut one).unwrap(),
+                    None,
+                    "the socket of {from}"
+                );
+                held.push(socket);
+            }
+        }
+        assert_eq!(sources.len(), tasks.len(), "flows of 160 sources");
     }
 
     #[test]
