@@ -1673,11 +1673,19 @@ fn release(flows: &mut Flows, key: (u16, bool)) {
 /// connected to its far end, so the kernel gives it the datagrams of that
 /// far end alone. `SO_REUSEPORT` is on the opener's own sockets of one port
 /// of one task, and on no other socket.
+///
+/// Between the bind and the connect, the socket is one more unconnected
+/// socket of its port, and the kernel gives it datagrams of any source. The
+/// mover reads the socket and checks no source. So the socket gets a filter
+/// of the kernel before its bind, which passes the far end alone. A
+/// datagram of another source that the kernel gives the socket in that
+/// moment is lost: no other socket of the port gets it.
 fn flow_socket(local: SocketAddr, far: SocketAddr) -> io::Result<Socket> {
     let socket = Socket::new(Domain::for_address(far), Type::DGRAM, Some(Protocol::UDP))?;
     if far.is_ipv6() {
         socket.set_only_v6(true)?;
     }
+    sys::only_from(socket.as_fd(), far)?;
     socket.set_reuse_port(true)?;
     socket.bind(&local.into())?;
     socket.connect(&far.into())?;
@@ -3248,6 +3256,91 @@ pub mod tests {
         );
         assert_eq!((flows.by_opening.len(), flows.waiting.len()), (1, 1));
         let _ = std::fs::remove_file(facts);
+    }
+
+    #[test]
+    fn a_new_socket_of_a_flow_holds_no_datagram_of_a_stranger() {
+        // The port of a task's flows, as `host_port` makes it, and a
+        // stranger that sends to it without a rest.
+        let mut flows = Flows::default();
+        let port = host_port(&mut flows, &HashMap::new(), (5000, false)).unwrap();
+        let (_far, far_port) = far_side();
+        let far = SocketAddr::from(([127, 0, 0, 1], far_port));
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        // The kernel chooses among the sockets of a port by the source, so
+        // the stranger sends from many ports.
+        let stranger = thread::spawn(move || {
+            let from: Vec<UdpSocket> = (0..16)
+                .map(|_| UdpSocket::bind("127.0.0.1:0").unwrap())
+                .collect();
+            while !stopped.load(Ordering::SeqCst) {
+                for stranger in &from {
+                    let _ = stranger.send_to(b"evil", ("127.0.0.1", port));
+                }
+            }
+        });
+        thread::sleep(Duration::from_millis(50));
+        // Between its bind and its connect, the kernel gives a new socket
+        // of the port the datagrams of each source. None stays in it.
+        let mut held = 0;
+        for _ in 0..3000 {
+            let socket = flow_socket(unspecified(false, port), far).unwrap();
+            if let Ok(Some(_)) = sys::recv_from_now(socket.as_fd(), &mut [0u8; 8]) {
+                held += 1;
+            }
+        }
+        stop.store(true, Ordering::SeqCst);
+        stranger.join().unwrap();
+        assert_eq!(held, 0, "of 3000 new sockets");
+    }
+
+    #[test]
+    fn a_stranger_that_floods_a_claimed_port_reaches_no_flow_of_the_task() {
+        // The task sends from its claimed port to 24 far ends, one flow
+        // each, while a stranger that no allowance admits floods the port.
+        let fars: Vec<(UdpSocket, u16)> = (0..24).map(|_| far_side()).collect();
+        let out: Vec<String> = fars
+            .iter()
+            .map(|(_, port)| format!("out udp to host:{port}"))
+            .collect();
+        let (set, sockets, port, _) =
+            claimed(|port, _| format!("in udp {port} from 192.0.2.0/24, {}", out.join(", ")));
+        let bench = bench_flows(&set, "udp-flood", Limits::default(), sockets, None);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let stranger = thread::spawn(move || {
+            let from: Vec<UdpSocket> = (0..16)
+                .map(|_| UdpSocket::bind("127.0.0.1:0").unwrap())
+                .collect();
+            while !stopped.load(Ordering::SeqCst) {
+                for stranger in &from {
+                    let _ = stranger.send_to(b"evil", ("127.0.0.1", port));
+                }
+                thread::yield_now();
+            }
+        });
+        thread::sleep(Duration::from_millis(50));
+        let mut buf = [0u8; 8];
+        let mut tasks = Vec::new();
+        for (id, (far, far_port)) in fars.iter().enumerate() {
+            let task = start_flow(&bench, id as u32 + 1, port, host_at(*far_port), b"first");
+            let (len, source) = far.recv_from(&mut buf).unwrap();
+            assert_eq!((&buf[..len], source.port()), (&b"first"[..], port));
+            far.send_to(b"good", source).unwrap();
+            tasks.push(task);
+        }
+        // Each flow gives the task its far end's datagram, and no other.
+        for task in &tasks {
+            assert_eq!(task.recv(&mut buf).unwrap(), 4);
+            assert_eq!(&buf[..4], b"good");
+            task.set_read_timeout(Some(Duration::from_millis(50)))
+                .unwrap();
+            let more = task.recv(&mut buf);
+            assert!(more.is_err(), "the task reads {:?}", &buf[..more.unwrap()]);
+        }
+        stop.store(true, Ordering::SeqCst);
+        stranger.join().unwrap();
     }
 
     #[test]

@@ -67,6 +67,7 @@ The island holds IP traffic alone. A socket of another family passes beside it: 
 - The island lets a UDP port pass when an `out udp` allowance names it, and rejects each other port at once. UDP to port 443 needs an `out udp` allowance of its own: `out tls` gives none.
 - A datagram has at most 65,535 bytes. The gate keeps no datagram of a refused flow, and asks the opener again after 5 seconds.
 - The island's socket of a flow takes the datagrams of its one peer: the gate connects it, and attaches a filter of the kernel that passes the peer's source address and port alone. Before the connect ends, the kernel may give the socket a datagram of another source. The gate reads out what the new socket holds, at most 1,024 datagrams: one of another source starts a flow of its own, and one of the peer follows the first datagram of the flow.
+- The host's socket of a flow takes the datagrams of its one far end too. The opener attaches the same kind of filter before it binds the socket, and then connects it. Between the bind and the connect, the kernel may give the socket a datagram of another source, and the filter drops it. Such a datagram is lost. On a port of the task's own flows it is a stranger's, which the opener drops in each case, and its `refuse` fact is lost with it. On a claimed port it can be the first datagram of a new peer, which must send again.
 - No wall behind holds UDP: Landlock says nothing of it. A captured opener sends a datagram anywhere.
 
 ## Ingress
@@ -129,7 +130,7 @@ It permits `setsockopt` for these options alone:
 | Process | Options |
 |---|---|
 | gate | `SO_REUSEADDR`, `IP_TRANSPARENT`, `IPV6_TRANSPARENT`, `SO_ATTACH_FILTER`, `SO_RCVTIMEO`, `SO_SNDTIMEO`, `TCP_NODELAY`, `SO_LINGER` |
-| opener | `SO_REUSEPORT`, `IPV6_V6ONLY`, `SO_SNDTIMEO`, `SO_RCVTIMEO`, `SO_OOBINLINE`, `TCP_NODELAY`, `TCP_USER_TIMEOUT`, `SO_LINGER` |
+| opener | `SO_REUSEPORT`, `IPV6_V6ONLY`, `SO_ATTACH_FILTER`, `SO_SNDTIMEO`, `SO_RCVTIMEO`, `SO_OOBINLINE`, `TCP_NODELAY`, `TCP_USER_TIMEOUT`, `SO_LINGER` |
 | mover | `SO_LINGER` |
 | resolver | `SO_RCVTIMEO` |
 

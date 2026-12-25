@@ -185,6 +185,8 @@ pub fn options(who: Who) -> &'static [(i32, i32)] {
             // The sockets of one port of a UDP flow.
             (SOCKET, libc::SO_REUSEPORT),
             (libc::IPPROTO_IPV6, libc::IPV6_V6ONLY),
+            // The far end that the host's socket of a UDP flow takes.
+            (SOCKET, libc::SO_ATTACH_FILTER),
             // The time of a connect, and none on a pair.
             (SOCKET, libc::SO_SNDTIMEO),
             (SOCKET, libc::SO_RCVTIMEO),
