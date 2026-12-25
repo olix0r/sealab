@@ -64,6 +64,9 @@ let
     enable = true;
     images.bridge-image = packages.bridge-image;
     realms.first = {
+      # The first run of the unit makes this bind: the telemetry service
+      # starts before the description.
+      bind = [ "/telemetry/write" ];
       images = [ "base" ];
       daemons.tick = {
         image = "base";
@@ -81,6 +84,12 @@ let
   # the two units.
   next = {
     realm.realms.second = {
+      # A path of more than one part, as a bind under itself and as the two
+      # sides of a bind.
+      bind = [
+        "/telemetry/write"
+        "/intake/spans=/telemetry/write"
+      ];
       images = [ "base" ];
       attrs."sealab.telemetry/facts" = "enabled";
     };
@@ -432,6 +441,14 @@ pkgs.testers.runNixOSTest {
             # that was there.
             for realm in ["second", "first"]:
                 until('sealab realm show {} --json | jq -e ".attrs[\\"sealab.telemetry/facts\\"] == \\"enabled\\"" >/dev/null'.format(realm))
+            # The new realm holds its two binds of more than one part, and
+            # a task of it reaches the service by each.
+            held = json.loads(machine.succeed(user("sealab realm show second --json")))["services"]
+            assert sorted(s["name"] for s in held) == ["/intake/spans", "/telemetry/write"], held
+            first_held = json.loads(machine.succeed(user("sealab realm show first --json")))["services"]
+            assert [s["name"] for s in first_held] == ["/telemetry/write"], first_held
+            for path in ["/telemetry/write", "/intake/spans"]:
+                machine.succeed(user(f"sealab task run --realm second base -- sealab service describe {path} | grep -q opentelemetry.io/otlp/v1"))
             assert image() == first
 
         with subtest(f"{account}: another text of a unit file starts the Runner again from it"):
@@ -661,5 +678,11 @@ pkgs.testers.runNixOSTest {
         system.succeed(lender + "sealab task run --realm lend/taster base -- sealab service call /system/perry/Press \"{}\"' | grep -q pressed")
         refused = user.fail(call + "perry/Press \"{}\" 2>&1'")
         assert "not_found" in refused, refused
+        # A realm of the borrowing machine takes a peer whole: a bind does
+        # not go on below the name that the bridge serves.
+        below = user.fail(borrower + "sealab realm new below --bind /cider=/peers/system/cider --image base 2>&1'")
+        assert "not_found: the source holds no such name to bind" in below, below
+        user.succeed(borrower + "sealab realm new whole --bind /system=/peers/system --image base'")
+        user.succeed(borrower + "sealab task run --realm whole base -- sealab service call /system/cider/Press \"{}\"' | grep -q pressed")
   '';
 }

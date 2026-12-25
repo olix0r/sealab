@@ -28,6 +28,7 @@
 sealabQueue=()
 sealabItem=
 sealabForce=
+sealabFailed=
 declare -A sealabWaits=() sealabRefusals=()
 
 # sealab_mark KEY: the path of the file that holds what the module knows of KEY.
@@ -104,8 +105,8 @@ sealab_load() {
 # such as the task of a daemon that started before the load. That is no
 # error: the image stays on the list, and a later run tries again. The
 # unit calls this after the Linker and the Runner started again, so that a
-# later call that fails does not keep the old images, and as its last
-# step, for the image of the telemetry service.
+# later call that fails does not keep the old images, and again after the
+# description, for the image of the telemetry service.
 sealab_old_images() {
   local list ids id names reason status kept=()
   list=$(sealab_mark old-images)
@@ -233,6 +234,35 @@ sealab_no_host_service() {
   fi
   rm -f "$(sealab_mark "service-$unit")"
   "$sealabSystemctl" --user daemon-reload
+}
+
+# sealab_attempt CALL ARG...: runs sealab_CALL, and notes a failure of it
+# for `sealab_attempted` in place of an end of the unit. The call runs in a
+# subshell with `set -e` of its own, and its status is read after it: bash
+# turns `set -e` off in a call whose status a `||` or an `if` tests, and the
+# functions here rely on it. A variable that the call sets is lost with the
+# subshell, so no call of the queue goes under it.
+sealab_attempt() {
+  local status
+  set +e
+  (
+    set -e
+    "sealab_$1" "${@:2}"
+  )
+  status=$?
+  set -e
+  if [ "$status" != 0 ]; then
+    sealabFailed=1
+  fi
+}
+
+# sealab_attempted: ends the unit with an error when a call of
+# `sealab_attempt` failed. The unit calls it after all else.
+sealab_attempted() {
+  if [ -n "$sealabFailed" ]; then
+    echo "sealab: the description is made, and a step before it failed: its message is above" >&2
+    return 1
+  fi
 }
 
 # sealab_word KIND WORD SOURCE: a word of the root for an image, a network or
@@ -451,10 +481,10 @@ sealab_service() {
   local name=$1 target=$2 realm=() json held status=0
   if [ -n "${3:-}" ]; then realm=("$3"); fi
   json=$(sealab_read realm show "${realm[@]}") || return 1
-  held=$("$sealabJq" -r --arg n "${name#/}" '.services[]? | select((.name | ltrimstr("/")) == $n) | .source // "-" | ltrimstr("./")' <<<"$json") || return 1
+  held=$("$sealabJq" -r --arg n "${name#/}" '.services[]? | select((.name | ltrimstr("/")) == $n) | .source // "-"' <<<"$json") || return 1
   if [ -z "$held" ]; then
     sealab_try "$sealab" realm bind "--bind=$name=$target" "${realm[@]}" || status=$?
-  elif [ "$held" != "${target#./}" ]; then
+  elif [ "${held#./}" != "${target#./}" ]; then
     echo "sealab: ${3:-the root} holds the service $name from $held, and the description states $target; it stays" >&2
   fi
   sealab_wait "$status" "${3:-}|service $name"

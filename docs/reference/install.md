@@ -286,8 +286,8 @@ It puts the command `sealab` in your profile, and it places the Quadlet units of
 
 - It loads the images `localhost/sealab:dev` and `localhost/sealab-base:dev` in your podman. A load that fails ends the unit, and a Linker and a Runner that run stay as they are.
 - It starts the Linker and the Runner, or starts them again when their image or the text of a unit file is new. Nothing else starts the two: the module writes their unit files with no target that wants them, so that neither starts before its image is there.
+- It loads the image `localhost/sealab-svc-telemetry:dev` and starts the telemetry service, or starts it again when its image or its unit file is new. The unit file is the one that `sealab host unit` prints (`docs/reference/telemetry.md`, "The image and the unit"), without its target and with `mkdir` at the path of the host. This step is before the description, because the Linker makes a bind of `/telemetry/write` only while the host has the service. A failure of it does not stop the unit there: the unit goes on, and ends with an error after all else. A read service that does not answer in 30 tries, a second apart, is such a failure. On a host that never ran the service, a realm that states `/telemetry/write` then gets none of its binds, because the unit makes the binds of a realm in one call.
 - It gives the root the word `base`, and makes what the description states ("A description of the root").
-- It loads the image `localhost/sealab-svc-telemetry:dev` and starts the telemetry service, or starts it again when its image or its unit file is new. The unit file is the one that `sealab host unit` prints (`docs/reference/telemetry.md`, "The image and the unit"), without its target and with `mkdir` at the path of the host. This step is last: the description needs the service for nothing, so a failure of it ends the unit with an error after all else is made. The unit also ends with an error when the read service does not answer within 30 seconds.
 
 Nix builds both images, and the base image holds the tools of nixpkgs, not of Debian (`docs/reference/building.md`, "A build with Nix").
 home-manager starts the unit when a switch changed its script, and waits for it, and your user manager starts it at a boot.
@@ -365,15 +365,16 @@ A service is a daemon in a realm, and the options state one with the members of 
 | `images.WORD` | A word of the root for an image, from a package that writes an image to its standard output, as `dockerTools.streamLayeredImage` of nixpkgs makes one. The image has a name that begins with a host, such as `localhost/NAME`, and a stated `tag` |
 | `networks.WORD`, `devices.WORD` | A word of the root for a network or a device, with its source of the host |
 | `directories.NAME` | A volume of a directory of the host |
-| `services."/NAME"` | A service of the root, with the local name `./REALM/NAME` that leads down to its daemon |
+| `services."/PATH"` | A service of the root, with the local path `./REALM/NAME` that leads down to its daemon |
 | `realms.NAME` | A realm below the root |
 
 A realm has `bind`, `attrs`, `images`, `networks`, `devices`, `volumes`, `env`, `workdir`, `memory`, `processes` and `cpus`, the `directories` that it owns, the `services` that it takes from below itself, its `daemons`, and the `realms` below it.
 A daemon has `image`, `network`, `devices`, `serve`, `args`, `env`, `workdir` and `cron`.
 
-A service is written as a path: `/NAME` is a name that a realm is given, and `./REALM/NAME` is a name below the realm.
-The module turns each into the form that the commands of this version take.
-It refuses, when the description is built, a given name of more than one part and a local name of one part.
+A service is written as a path, as the commands take it: `/NAME` and `/NAME/NAME` are paths that a realm is given, and `./REALM/NAME` is a local path, to a name below the realm.
+A `bind` is `/PATH`, or `/PATH=/SOURCE` for a path of the maker under another path, such as `/telemetry/write` or `/model/anthropic=/anthropic`.
+The module checks, when the description is built, that each part of a path is a letter and then letters, digits, `.`, `_` or `-`, and it refuses a local path of one part.
+The Linker makes every other check when the unit runs, and a refusal there ends the unit with the Linker's message.
 
 Each value of the description is in the store, and every user of the host reads the store.
 A secret goes in a directory of the host, as a volume, and never in an argument or a variable.
@@ -584,7 +585,7 @@ An update is `nix flake update sealab` and a switch.
 - A switch that turns `telemetry.enable` off stops the service that the module started, and its unit file goes. The store stays. This is the one thing that a switch stops. The root lists the two names of the service, which do not answer, until the next boot or until you remove their two directories (`docs/reference/telemetry.md`, "The image and the unit").
 - A step back to an older generation is such a switch: it gives the two units the image of that generation, which the store loads again when it was removed. It removes no realm that a newer description made.
 - The switch stops and starts no daemon, so the task of a daemon that runs keeps the image that it started with, unless the Linker replaces the task at its restart ("Update an install").
-- A new image takes the name of the old one, and the unit then removes the old one: after the Linker and the Runner started again, and once more as its last step. It removes an image that a load of its own replaced and that has no name, and no other image.
+- A new image takes the name of the old one, and the unit then removes the old one: after the Linker and the Runner started again, and once more after the description. It removes an image that a load of its own replaced and that has no name, and no other image.
 - podman refuses an image that a container uses, such as the task of a daemon that started before the load. Then the image stays, the journal of the unit says so, and each later run of the unit tries again.
 - An old image that has a name when the unit looks is yours from then: the unit forgets it, also when the name goes later. A stated image whose name changes with each build is such an image.
 - An image that a load replaced before the module removed any has no name and stays: `podman image prune` removes each image with no name that no container uses.

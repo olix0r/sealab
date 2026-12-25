@@ -12,8 +12,10 @@
 #   unit, and the Linker and the Runner that run stay.
 # - It starts the Linker and the Runner, or starts them again when their
 #   image or the text of a unit file is new. Nothing else starts the two.
-# - It starts the telemetry service by the same rule, with its own image
-#   and its own unit file.
+# - It loads the image of the telemetry service and starts the service by
+#   the same rule, with its own unit file. A failure of this step does not
+#   end the unit there: the unit goes on, and ends with an error after all
+#   else.
 # - It gives the root its words, and makes what the description states. It
 #   does not bring a realm, a daemon or a volume that is there to the
 #   description, and it removes none of them. A realm of a stated name that it
@@ -45,39 +47,35 @@ let
   packages = self.packages.${pkgs.stdenv.hostPlatform.system};
   hostProgram = program: "${cfg.hostPrograms}/${program}";
 
-  # A service is written as the design of the service paths writes it: `/NAME`
-  # is a name that a realm is given, and `./REALM/NAME` is a local name, which
-  # leads down to a daemon. The commands of this version take a given name of
-  # one part with no `/` before it, and a local name with no `./`. They read a
-  # source with no `/` as a name of the maker, so a local name has two parts
-  # or more here.
+  # A service is written as a path, and the commands take it as it is
+  # written: `/PART/...` is a path that a realm is given, and `./REALM/NAME` is
+  # a local path, which leads down to a daemon. The check is the form of a
+  # part, so that a description with a wrong one fails when it is built. The
+  # Linker makes every other check when the unit runs.
+  part = "[A-Za-z][A-Za-z0-9._-]*";
   given =
     path:
-    let
-      name = lib.removePrefix "/" path;
-    in
-    if !lib.hasPrefix "/" path || name == "" || lib.hasInfix "/" name then
-      throw "services.sealab: ${path}: a given name is `/NAME`, with one part"
+    if builtins.match "(/${part})+" path == null then
+      throw "services.sealab: ${path}: a given path is `/NAME` or `/NAME/NAME`, of one part or more, each a letter and then letters, digits, `.`, `_` or `-`"
     else
-      name;
+      path;
+  # A local path has two parts or more here: the module states a bind to a
+  # name that a realm below serves, and no other.
   local =
     path:
-    let
-      name = lib.removePrefix "./" path;
-    in
-    if !lib.hasPrefix "./" path || !lib.hasInfix "/" name then
-      throw "services.sealab: ${path}: a local name is `./REALM/NAME`, with two parts or more"
+    if builtins.match "[.](/${part})(/${part})+" path == null then
+      throw "services.sealab: ${path}: a local path is `./REALM/NAME`, of two parts or more"
     else
-      name;
-  # A bind of a realm: `/NAME`, or `/NAME=/SOURCE` for a service of the maker
-  # under another name.
+      path;
+  # A bind of a realm: `/PATH`, or `/PATH=/SOURCE` for a path of the maker
+  # under another path.
   bound =
     entry:
     let
       sides = lib.splitString "=" entry;
     in
     if lib.length sides > 2 then
-      throw "services.sealab: ${entry}: a bind is `/NAME` or `/NAME=/SOURCE`"
+      throw "services.sealab: ${entry}: a bind is `/PATH` or `/PATH=/SOURCE`"
     else
       lib.concatMapStringsSep "=" given sides;
 
@@ -165,6 +163,21 @@ let
     ++ [ "units ${esc (fullName cfg.image)} ${unitsKey}" ]
     # Here, so that a later call that fails does not keep the old images.
     ++ [ "old_images" ]
+    # The telemetry service starts before the description, because the Linker
+    # makes a bind of `/telemetry/write` only while the host has the service.
+    # A load or a start of it that fails is an `attempt`: the unit goes on,
+    # and ends with an error after all else. On a host that never ran the
+    # service, the binds of a realm that states `/telemetry/write` then fail,
+    # all of them, because a realm gets its binds in one call.
+    ++ (
+      if cfg.telemetry.enable then
+        [
+          "attempt load ${esc (fullName telemetryImage)} ${telemetryImage}"
+          "attempt host_service ${telemetryUnit} ${esc (fullName telemetryImage)} ${telemetry} sealab.telemetry.read"
+        ]
+      else
+        [ "no_host_service ${telemetryUnit}${lib.optionalString place " ${quadlet}"}" ]
+    )
     ++ lib.mapAttrsToList (word: image: "word image ${esc word} ${esc (fullName image)}") cfg.images
     ++ lib.mapAttrsToList (word: source: "word network ${esc word} ${esc source}") cfg.networks
     ++ lib.mapAttrsToList (word: source: "word device ${esc word} ${esc source}") cfg.devices
@@ -177,20 +190,9 @@ let
     ++ lib.concatMap lend stated
     ++ lib.concatMap daemons stated
     ++ [ "settle" ]
-    # The telemetry service comes after all else. The description needs it
-    # for nothing, so a load or a start of it that fails ends the unit with
-    # an error after all else is made.
-    ++ (
-      if cfg.telemetry.enable then
-        [
-          "load ${esc (fullName telemetryImage)} ${telemetryImage}"
-          "host_service ${telemetryUnit} ${esc (fullName telemetryImage)} ${telemetry} sealab.telemetry.read"
-        ]
-      else
-        [ "no_host_service ${telemetryUnit}${lib.optionalString place " ${quadlet}"}" ]
-    )
     # Again, for the image of the telemetry service.
-    ++ [ "old_images" ];
+    ++ [ "old_images" ]
+    ++ [ "attempted" ];
 
   # The directory of the user where Quadlet reads unit files, as the script
   # of the unit writes it.

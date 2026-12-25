@@ -103,7 +103,8 @@ sealab realm bind --bind /peers=./peers
 
 `ADDRESS-OF-APPLE` is an IP address: the bridge resolves no name.
 With `--local`, the realm `peers` gets no bind of `apple`, so only the path `/peers/apple` of the root leads to the bridge.
-The root lends `/peers`, or a path below it, to a realm as it lends any path.
+The root lends `/peers`, or the path of one peer, `/peers/apple`, to a realm as it lends any path, and not a path below a peer: `--bind /peers/apple/cider` gets `not_found`.
+So a realm of `us` holds all that `apple` lends to `us`, or none of it, and `apple` makes the cut, in the realm that it lends from.
 
 ### The first call
 
@@ -114,6 +115,16 @@ sealab service call /peers/apple/cider/Press '{"apples": 3}'
 ```
 
 The call reaches the daemon `apple`, crosses the link, and arrives at the Linker of `apple` as a call of `/apple/cider/Press` by the task of the daemon `bridge`.
+
+A harness reaches a model that a peer lends by its path below the peer, because no bind names the model alone.
+The variable of the proxy names the path (`docs/reference/agents.md`, "The proxy"), in the `--env` of the realm or of the task:
+
+```
+sealab realm new borrow --bind /peers/apple --image agent --env SEALAB_PROXY_ANTHROPIC_SERVICE=/peers/apple/model
+sealab task run --realm borrow agent -- claude -p 'TASK'
+```
+
+Here `apple` lends a service of the protocol `anthropic.com/messages/v1` as `/apple/model`.
 
 ## The image of a bridge
 

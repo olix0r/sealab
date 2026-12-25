@@ -57,7 +57,7 @@ let
   # command reads them, and a service is a path.
   realmType = types.submodule {
     options = {
-      bind = listOfStr "Services that the maker lends, each as `/NAME` or `/NAME=/SOURCE`.";
+      bind = listOfStr "Services that the maker lends, each as `/PATH` or `/PATH=/SOURCE`, where a path has one part or more, such as `/telemetry/write`.";
       images = listOfStr "Words of images, each as `WORD` or `WORD=SOURCE`.";
       networks = listOfStr "Words of networks, each as `WORD` or `WORD=SOURCE`.";
       devices = listOfStr "Words of devices, each as `WORD` or `WORD=SOURCE`.";
@@ -87,7 +87,7 @@ let
       services = mkOption {
         type = types.attrsOf types.str;
         default = { };
-        description = "Services that the realm takes from below itself, each as `/NAME` with a local name, `./REALM/NAME`.";
+        description = "Services that the realm takes from below itself, each as `/PATH` with a local path of two parts or more, `./REALM/NAME`.";
       };
       daemons = mkOption {
         type = types.attrsOf daemonType;
@@ -252,7 +252,7 @@ in
       example = {
         "/anthropic" = "./svc/anthropic/anthropic";
       };
-      description = "Services of the root, each as `/NAME` with a local name, `./REALM/NAME`, which leads down to the daemon that serves it.";
+      description = "Services of the root, each as `/PATH` with a local path, `./REALM/NAME`, which leads down to the daemon that serves it.";
     };
 
     realms = mkOption {
