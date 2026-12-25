@@ -1,6 +1,6 @@
 //! rasta: a default-deny network for a rootless container.
 //!
-//! One binary. `check`, `within` and `run` are its commands. `gate`, `opener`
+//! One binary. `check`, `within`, `ranges` and `run` are its commands. `gate`, `opener`
 //! and `resolver` are the pieces that `run` starts, each as this binary again.
 //!
 //! `unsafe` stands in the module `sys` alone. Each other module forbids it.
@@ -29,7 +29,8 @@ use std::process::exit;
 
 const USAGE: &str = "\
 rasta check [--allow A]...
-rasta within --set A --of B
+rasta within [--set A]... [--of B]...
+rasta ranges
 rasta run [--allow A]... [--facts FILE] [--nameserver ADDR]... -- podman run ARG...";
 
 fn fail(message: &str) -> ! {
@@ -37,23 +38,32 @@ fn fail(message: &str) -> ! {
     exit(run::USAGE)
 }
 
-/// Reads pairs of an option and its value into one set for each option.
+/// Reads pairs of an option and its value into one set for each option. One
+/// option holds one allowance, and an option that is absent gives the empty set.
 fn sets<const N: usize>(command: &str, options: [&str; N], args: &[OsString]) -> [Set; N] {
     let mut sets: [Set; N] = std::array::from_fn(|_| Set::default());
-    let mut pairs = args.chunks(2);
-    for pair in &mut pairs {
+    for pair in args.chunks(2) {
         let at = options.iter().position(|option| pair[0] == *option);
         let (Some(at), Some(text)) = (at, pair.get(1).and_then(|text| text.to_str())) else {
             fail(&format!(
-                "\"rasta {command}\" takes {} with a text after each",
+                "\"rasta {command}\" takes {} with one allowance after each",
                 options.join(" and ")
             ));
         };
         if let Err(error) = sets[at].add(text) {
-            fail(&format!("{}: {error}", options[at]));
+            // With one option, the place in the set says enough.
+            match N {
+                1 => fail(&error.to_string()),
+                _ => fail(&format!("{}: {error}", options[at])),
+            }
         }
     }
     sets
+}
+
+/// Writes to standard output. A reader that is gone is no error of the command.
+fn print(text: &str) {
+    let _ = std::io::stdout().write_all(text.as_bytes());
 }
 
 fn main() {
@@ -66,15 +76,38 @@ fn main() {
     match command {
         "check" => {
             let [set] = sets("check", ["--allow"], rest);
-            // A reader that is gone is no error of the set.
-            let _ = std::io::stdout().write_all(set.to_string().as_bytes());
+            if !set.0.is_empty() {
+                print(&format!("{set}\n"));
+            }
         }
         "within" => {
-            if rest.len() != 4 || rest[0] == rest[2] {
-                fail("\"rasta within\" takes --set A --of B");
-            }
             let [set, of] = sets("within", ["--set", "--of"], rest);
-            exit(if set.within(&of) { 0 } else { 1 });
+            if set.within(&of) {
+                return;
+            }
+            if let Some(outside) = set.outside(&of) {
+                let lent: Vec<String> = of.0.iter().map(|b| format!("\"{b}\"")).collect();
+                match lent.is_empty() {
+                    true => {
+                        eprintln!("rasta: \"{outside}\" is not within the lent set, which is empty")
+                    }
+                    false => eprintln!(
+                        "rasta: \"{outside}\" is not within the lent set: {}",
+                        lent.join(", ")
+                    ),
+                }
+                exit(1);
+            }
+        }
+        "ranges" => {
+            if !rest.is_empty() {
+                fail("\"rasta ranges\" takes no argument");
+            }
+            let lines: Vec<String> = allow::RANGES
+                .iter()
+                .map(|range| format!("{range}\n"))
+                .collect();
+            print(&lines.concat());
         }
         "run" => exit(run::main(rest)),
         "gate" | "opener" | "resolver" => {

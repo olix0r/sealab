@@ -87,7 +87,7 @@ pub fn serve(chan: &Chan, servers: &[UdpSocket]) -> io::Result<()> {
     Ok(())
 }
 
-/// What the resolver may do after its setup. Slice 4 fills this in: no call
+/// What the resolver may do after its setup. Slice 3 fills this in: no call
 /// that makes a socket, an empty root, a uid of its own.
 fn confine() -> io::Result<()> {
     Ok(())

@@ -3,9 +3,10 @@
 
 #![forbid(unsafe_code)]
 
-use crate::allow::{is_public, Set};
+use crate::allow::Set;
 use crate::decide::{
-    decide, needs_name, plain, records_name, Hello, Opening, Transport, Verdict, Why, World,
+    decide, keeps, lookup, maps_name, plain, Hello, Lookup, Opening, Transport, Verdict, Why,
+    World, HOST_NAME, HOST_V4, HOST_V6,
 };
 use crate::dns;
 use crate::facts::Facts;
@@ -35,7 +36,10 @@ const CONNECT_WAIT: Duration = Duration::from_secs(10);
 const MAX_CONNECTIONS: usize = 4096;
 const MAX_QUESTIONS: usize = 256;
 
-/// The record of names: what the resolver gave for each name that an allowance
+/// The life, in seconds, of the answer for the name of the host. The answer is fixed.
+const HOST_TTL: u32 = 60;
+
+/// The name map: what the resolver gave for each name that an allowance
 /// states, for the life of the task. It keeps the last addresses of a name.
 #[derive(Default)]
 struct Names {
@@ -110,7 +114,7 @@ impl World for Live<'_> {
             .collect()
     }
 
-    fn recorded(&self, name: &Name) -> Vec<IpAddr> {
+    fn mapped(&self, name: &Name) -> Vec<IpAddr> {
         lock(&self.0.names)
             .by_name
             .get(name)
@@ -119,7 +123,13 @@ impl World for Live<'_> {
     }
 
     fn resolve(&self, name: &Name, v6: bool) -> Vec<IpAddr> {
-        self.0.lookup(name, if v6 { dns::AAAA } else { dns::A }).2
+        match lookup(&self.0.set, name) {
+            Lookup::Ask(allowance) => {
+                let qtype = if v6 { dns::AAAA } else { dns::A };
+                self.0.ask(name, qtype, allowance).2
+            }
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -137,16 +147,18 @@ impl Opener {
         }
     }
 
-    fn rule(&self, at: usize) -> Value {
+    /// The normal text of the allowance at this place of the set.
+    fn allowance(&self, at: usize) -> Value {
         self.set
             .0
             .get(at)
             .map_or(Value::Null, |allowance| allowance.to_string().into())
     }
 
-    /// Asks the resolver, drops each address that is not public, and records the rest.
-    /// It gives the code of the answer, its life, and the addresses.
-    fn lookup(&self, name: &Name, qtype: u16) -> (u8, u32, Vec<IpAddr>) {
+    /// Asks the resolver for a name that `allowance` permits. It keeps a public
+    /// address, and another address when a prefix of the set holds it, and adds
+    /// them to the name map. It gives the code of the answer, its life, and the addresses.
+    fn ask(&self, name: &Name, qtype: u16, allowance: usize) -> (u8, u32, Vec<IpAddr>) {
         let id = self.next_question.fetch_add(1, Ordering::Relaxed);
         let answer = {
             // One question at a time: the answer to this one is the next record.
@@ -183,9 +195,9 @@ impl Opener {
         let addrs: Vec<IpAddr> = given
             .iter()
             .copied()
-            .filter(|a| a.is_ipv6() == v6 && is_public(*a))
+            .filter(|a| a.is_ipv6() == v6 && keeps(&self.set, *a))
             .collect();
-        if records_name(&self.set, name) && !addrs.is_empty() {
+        if maps_name(&self.set, name) && !addrs.is_empty() {
             lock(&self.names).add(name, &addrs);
         }
         let mut fields: Vec<(&str, Value)> = vec![
@@ -206,9 +218,7 @@ impl Opener {
         if rcode != dns::NOERROR {
             fields.push(("rcode", rcode.into()));
         }
-        if let Some(rule) = needs_name(&self.set, name) {
-            fields.push(("rule", self.rule(rule)));
-        }
+        fields.push(("allowance", self.allowance(allowance)));
         self.facts.write("resolve", &fields);
         (rcode, ttl, addrs)
     }
@@ -224,21 +234,40 @@ impl Opener {
             }
             .encode()
         };
-        let reply = if needs_name(&self.set, &name).is_none() {
-            self.facts.write(
-                "refuse-name",
-                &[
-                    ("name", name.as_str().into()),
-                    ("why", Why::NoAllowance.text().into()),
-                ],
-            );
-            answer(dns::NXDOMAIN, 0, Vec::new())
-        } else if qtype != dns::A && qtype != dns::AAAA {
+        let reply = match lookup(&self.set, &name) {
+            Lookup::Refuse => {
+                self.facts.write(
+                    "refuse-name",
+                    &[
+                        ("name", name.as_str().into()),
+                        ("why", Why::NoAllowance.text().into()),
+                    ],
+                );
+                answer(dns::NXDOMAIN, 0, Vec::new())
+            }
             // HTTPS, SVCB and each other type: the name stands, and it has no such record.
-            answer(dns::NOERROR, 0, Vec::new())
-        } else {
-            let (rcode, ttl, addrs) = self.lookup(&name, qtype);
-            answer(rcode, ttl, addrs)
+            _ if qtype != dns::A && qtype != dns::AAAA => answer(dns::NOERROR, 0, Vec::new()),
+            Lookup::Host(allowance) => {
+                let addr: IpAddr = if qtype == dns::A {
+                    HOST_V4.into()
+                } else {
+                    HOST_V6.into()
+                };
+                self.facts.write(
+                    "resolve",
+                    &[
+                        ("name", HOST_NAME.into()),
+                        ("type", if qtype == dns::A { "A" } else { "AAAA" }.into()),
+                        ("addrs", vec![addr.to_string()].into()),
+                        ("allowance", self.allowance(allowance)),
+                    ],
+                );
+                answer(dns::NOERROR, HOST_TTL, vec![addr])
+            }
+            Lookup::Ask(allowance) => {
+                let (rcode, ttl, addrs) = self.ask(&name, qtype, allowance);
+                answer(rcode, ttl, addrs)
+            }
         };
         let _ = self.gate.send(&reply);
     }
@@ -269,7 +298,7 @@ impl Opener {
         let to = match verdict {
             Verdict::Open {
                 to,
-                rule,
+                allowance,
                 tls,
                 name,
             } => {
@@ -282,7 +311,7 @@ impl Opener {
                 if to != asked {
                     fields.push(("asked", asked.to_string().into()));
                 }
-                fields.push(("rule", self.rule(rule)));
+                fields.push(("allowance", self.allowance(allowance)));
                 to
             }
             refused => {
@@ -314,7 +343,7 @@ impl Opener {
             }
         };
         self.facts.write("open", &fields);
-        fields.retain(|(key, _)| *key != "rule" && *key != "asked");
+        fields.retain(|(key, _)| *key != "allowance" && *key != "asked");
         let started = Instant::now();
         let mut close = |extra: Vec<(&'static str, Value)>| {
             fields.extend(extra);
@@ -425,7 +454,7 @@ impl Opener {
     }
 }
 
-/// What the opener may do after its setup. Slice 4 fills this in: an empty
+/// What the opener may do after its setup. Slice 3 fills this in: an empty
 /// root, seccomp, Landlock by the ports of the set, a uid of its own.
 fn confine(_set: &Set) -> io::Result<()> {
     Ok(())
@@ -457,7 +486,6 @@ pub fn main(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::decide::HOST_V4;
     use crate::join::tests::pair;
     use crate::resolver;
     use std::io::Read;
@@ -564,16 +592,21 @@ pub mod tests {
         assert_eq!((&buf[..], &rest[..]), (&b"hello"[..], &b"world!"[..]));
         drop(task);
         let facts = bench.facts("close");
-        let rule = format!("out tcp to host:{port}");
+        let allowance = format!("out tcp to host:{port}");
         assert_eq!(facts[0]["ev"], "open");
         assert_eq!(
-            (&facts[0]["addr"], &facts[0]["asked"], &facts[0]["rule"]),
+            (
+                &facts[0]["addr"],
+                &facts[0]["asked"],
+                &facts[0]["allowance"]
+            ),
             (
                 &"127.0.0.1".into(),
                 &"10.255.255.1".into(),
-                &rule.as_str().into()
+                &allowance.as_str().into()
             )
         );
+        assert!(facts[0].get("rule").is_none());
         assert_eq!(
             (&facts[0]["dir"], &facts[0]["proto"], &facts[0]["port"]),
             (&"out".into(), &"tcp".into(), &port.into())
@@ -605,7 +638,7 @@ pub mod tests {
     #[test]
     fn loopback_is_refused_whatever_the_record_says() {
         let bench = bench(
-            "out tcp to 0.0.0.0/0:*; out https; out tcp to host:*",
+            "out tcp to 0.0.0.0/0:1-65535\nout tls to public:443\nout tcp to host:1-65535",
             "loopback",
         );
         for (id, addr) in [
@@ -645,7 +678,7 @@ pub mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let bench = bench(
-            &format!("out tls to host:{port}; out https to ok.test"),
+            &format!("out tls to host:{port}\nout tls to ok.test:443"),
             "tls",
         );
         // Bytes that are no ClientHello: refused, with no alert.
@@ -733,7 +766,7 @@ pub mod tests {
 
     #[test]
     fn names_pass_by_the_set() {
-        let bench = bench("out https to ok.test; out tcp to www.test:22", "names");
+        let bench = bench("out tls to ok.test:443\nout tcp to www.test:22", "names");
         let ask = |id, qtype, text: &str| {
             bench.send(Up::Ask {
                 id,
@@ -791,12 +824,12 @@ pub mod tests {
             (&"resolve".into(), &"ok.test".into(), &1.into())
         );
         assert_eq!(facts[1]["addrs"], Value::from(vec!["93.184.216.34"]));
-        assert_eq!(facts[1]["rule"], "out https to ok.test");
+        assert_eq!(facts[1]["allowance"], "out tls to ok.test:443");
         assert_eq!(
             facts.iter().filter(|fact| fact["ev"] == "resolve").count(),
             2
         );
-        // `tcp` to a name: the address passes only after the record holds it.
+        // `tcp` to a name: the address passes only after the name map holds it.
         bench.send(Up::Tcp {
             id: 5,
             addr: "93.184.216.35".parse().unwrap(),
@@ -823,6 +856,93 @@ pub mod tests {
             (&opened["name"], &opened["addr"]),
             (&"www.test".into(), &"93.184.216.35".into())
         );
+    }
+
+    #[test]
+    fn an_answer_keeps_a_private_address_that_a_prefix_holds() {
+        let bench = bench(
+            "out tcp to ok.test:5432\nout tcp to 10.0.0.0/8:5432",
+            "private",
+        );
+        bench.send(Up::Ask {
+            id: 1,
+            qtype: dns::A,
+            name: name("ok.test"),
+        });
+        assert_eq!(
+            bench.recv(),
+            Down::Answer {
+                id: 1,
+                rcode: 0,
+                ttl: 60,
+                addrs: vec![
+                    "93.184.216.34".parse().unwrap(),
+                    "10.0.0.7".parse().unwrap()
+                ]
+            }
+        );
+        let fact = bench.facts("resolve").pop().unwrap();
+        assert!(fact.get("dropped").is_none(), "{fact}");
+        // The prefix permits the opening, and the name permits the lookup alone.
+        bench.send(Up::Tcp {
+            id: 2,
+            addr: "10.0.0.7".parse().unwrap(),
+            port: 5432,
+        });
+        assert_eq!(bench.recv(), Down::Go { id: 2 });
+        let open = bench.facts("open").pop().unwrap();
+        assert_eq!(open["allowance"], "out tcp to 10.0.0.0/8:5432");
+    }
+
+    #[test]
+    fn the_name_of_the_host_needs_a_host_allowance() {
+        let ask = |bench: &Bench, id, qtype| {
+            bench.send(Up::Ask {
+                id,
+                qtype,
+                name: name(HOST_NAME),
+            });
+            bench.recv()
+        };
+        let with = bench("out tcp to host:3000", "host-name");
+        assert_eq!(
+            ask(&with, 1, dns::A),
+            Down::Answer {
+                id: 1,
+                rcode: 0,
+                ttl: HOST_TTL,
+                addrs: vec![HOST_V4.into()]
+            }
+        );
+        assert_eq!(
+            ask(&with, 2, dns::AAAA),
+            Down::Answer {
+                id: 2,
+                rcode: 0,
+                ttl: HOST_TTL,
+                addrs: vec![HOST_V6.into()]
+            }
+        );
+        let fact = with.facts("resolve").remove(0);
+        assert_eq!(
+            (&fact["name"], &fact["allowance"]),
+            (&HOST_NAME.into(), &"out tcp to host:3000".into())
+        );
+        // `public` permits each lookup of the nameserver, and this name is no such lookup.
+        let without = bench(
+            "out tcp to public:3000\nout tls to *.rasta.internal:443",
+            "no-host-name",
+        );
+        assert_eq!(
+            ask(&without, 1, dns::A),
+            Down::Answer {
+                id: 1,
+                rcode: dns::NXDOMAIN,
+                ttl: 0,
+                addrs: vec![]
+            }
+        );
+        assert_eq!(without.facts("refuse-name").len(), 1);
     }
 
     #[test]

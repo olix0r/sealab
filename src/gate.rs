@@ -289,7 +289,7 @@ impl Gate {
     }
 }
 
-/// What the gate may do after its setup. Slice 4 fills this in: `CAP_NET_ADMIN`
+/// What the gate may do after its setup. Slice 3 fills this in: `CAP_NET_ADMIN`
 /// alone, an empty root, seccomp, a uid of its own.
 fn confine() -> io::Result<()> {
     Ok(())
@@ -423,7 +423,10 @@ mod tests {
     fn a_connection_to_loopback_gets_a_reset() {
         // The listener's own address is loopback here, as it is for a task that
         // connects to the gate's port. The opener refuses it under any set.
-        let (bench, tcp, _) = gate("out tcp to 0.0.0.0/0:*; out tcp to host:*", "gate-reset");
+        let (bench, tcp, _) = gate(
+            "out tcp to 0.0.0.0/0:1-65535\nout tcp to host:1-65535",
+            "gate-reset",
+        );
         let mut task = TcpStream::connect(tcp).unwrap();
         task.set_read_timeout(Some(Duration::from_secs(20)))
             .unwrap();
@@ -440,7 +443,7 @@ mod tests {
 
     #[test]
     fn questions_get_answers_from_the_address_that_the_task_asked() {
-        let (bench, _, udp) = gate("out https to ok.test", "gate-dns");
+        let (bench, _, udp) = gate("out tls to ok.test:443", "gate-dns");
         let task = UdpSocket::bind("127.0.0.1:0").unwrap();
         task.set_read_timeout(Some(Duration::from_millis(250)))
             .unwrap();

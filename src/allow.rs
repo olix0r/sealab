@@ -1,4 +1,5 @@
-//! The allowances of RFC 0002: parse, canonical print, union and `within`.
+//! The allowances of RFC 0003: the two forms, the normal text, the errors
+//! that repair, union and `within`.
 
 #![forbid(unsafe_code)]
 
@@ -21,6 +22,43 @@ fn bits_of(addr: IpAddr) -> (u128, bool) {
     }
 }
 
+/// An address and a length as a text states them, before any rule of the language.
+struct Stated {
+    addr: IpAddr,
+    len: u8,
+    brackets: bool,
+}
+
+fn stated(text: &str) -> Option<Stated> {
+    let (addr, len) = match text.rsplit_once('/') {
+        Some((addr, len)) => (addr, Some(len)),
+        None => (text, None),
+    };
+    let inner = addr.strip_prefix('[').and_then(|a| a.strip_suffix(']'));
+    let addr: IpAddr = inner.unwrap_or(addr).parse().ok()?;
+    if inner.is_some() && addr.is_ipv4() {
+        return None;
+    }
+    let width = if addr.is_ipv6() { 128 } else { 32 };
+    let len = match len {
+        None => width,
+        Some(len) => {
+            let plain = !len.is_empty()
+                && len.len() <= 3
+                && len.bytes().all(|b| b.is_ascii_digit())
+                && (len == "0" || !len.starts_with('0'));
+            len.parse::<u8>()
+                .ok()
+                .filter(|len| plain && *len <= width)?
+        }
+    };
+    Some(Stated {
+        addr,
+        len,
+        brackets: inner.is_some(),
+    })
+}
+
 impl Prefix {
     const fn v4(a: u8, b: u8, c: u8, d: u8, len: u8) -> Prefix {
         Prefix {
@@ -30,6 +68,7 @@ impl Prefix {
         }
     }
 
+    /// An IPv6 prefix by its first three groups of 16 bits.
     const fn v6(first: u16, second: u16, third: u16, len: u8) -> Prefix {
         Prefix {
             bits: (first as u128) << 112 | (second as u128) << 96 | (third as u128) << 80,
@@ -46,7 +85,7 @@ impl Prefix {
         }
     }
 
-    /// The count of bits below the prefix.
+    /// The count of bits below the length.
     fn free(&self) -> u32 {
         (self.width() - self.len) as u32
     }
@@ -55,40 +94,29 @@ impl Prefix {
         bits.checked_shr(free).unwrap_or(0)
     }
 
-    pub fn of(addr: IpAddr) -> Prefix {
+    /// The prefix of this length that holds the address.
+    fn around(addr: IpAddr, len: u8) -> Prefix {
         let (bits, v6) = bits_of(addr);
-        Prefix {
-            bits,
-            len: if v6 { 128 } else { 32 },
-            v6,
-        }
+        let mut prefix = Prefix { bits, len, v6 };
+        let free = prefix.free();
+        prefix.bits = prefix.head(bits, free).checked_shl(free).unwrap_or(0);
+        prefix
     }
 
-    pub fn parse(text: &str) -> Result<Prefix, &'static str> {
-        let (addr, len) = match text.split_once('/') {
-            Some((addr, len)) => (addr, Some(len)),
-            None => (text, None),
+    /// Reads a prefix as RFC 0003 writes it.
+    pub fn parse(text: &str) -> Result<Prefix, String> {
+        let Some(stated) = stated(text) else {
+            return Err(format!("\"{text}\" is no prefix"));
         };
-        let addr: IpAddr = addr.parse().map_err(|_| "this is no address")?;
-        let mut prefix = Prefix::of(addr);
-        if let Some(len) = len {
-            if len.is_empty() || len.len() > 3 || !len.bytes().all(|b| b.is_ascii_digit()) {
-                return Err("this is no length of a prefix");
-            }
-            let len: u8 = len.parse().map_err(|_| "this is no length of a prefix")?;
-            if len > prefix.width() {
-                return Err("the length is longer than the address");
-            }
-            prefix.len = len;
-            let free = prefix.free();
-            if prefix
-                .head(prefix.bits, free)
-                .checked_shl(free)
-                .unwrap_or(0)
-                != prefix.bits
-            {
-                return Err("the address has bits beyond the length");
-            }
+        if stated.addr.is_ipv6() && !stated.brackets {
+            return Err("an IPv6 address stands in brackets".to_string());
+        }
+        let prefix = Prefix::around(stated.addr, stated.len);
+        if prefix.bits != bits_of(stated.addr).0 {
+            return Err(format!("\"{text}\" has bits below its length"));
+        }
+        if prefix.holds_v4() {
+            return Err("an IPv6 form that holds an IPv4 address is refused".to_string());
         }
         Ok(prefix)
     }
@@ -109,12 +137,23 @@ impl Prefix {
     pub fn meets(&self, other: &Prefix) -> bool {
         self.within(other) || other.within(self)
     }
+
+    /// True when the prefix lies in an IPv6 range that holds an IPv4 address.
+    /// `[::]/127` holds the unspecified address and loopback, and no IPv4 address.
+    fn holds_v4(&self) -> bool {
+        V4_IN_V6.iter().any(|range| self.within(range)) && !self.within(&UNSPECIFIED_V6)
+    }
+
+    /// True when each address of the prefix is the task's own loopback.
+    fn is_loopback(&self) -> bool {
+        self.within(&LOOPBACK_V4) || *self == LOOPBACK_V6
+    }
 }
 
 impl fmt::Display for Prefix {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.v6 {
-            write!(f, "{}", Ipv6Addr::from(self.bits))?;
+            write!(f, "[{}]", Ipv6Addr::from(self.bits))?;
         } else {
             write!(f, "{}", Ipv4Addr::from(self.bits as u32))?;
         }
@@ -125,60 +164,61 @@ impl fmt::Display for Prefix {
     }
 }
 
-/// The fixed table of RFC 0002: an address in none of these ranges is `public`.
-pub const NOT_PUBLIC: &[Prefix] = &[
-    // RFC 791, section 3.2: "this network".
+const LOOPBACK_V4: Prefix = Prefix::v4(127, 0, 0, 0, 8);
+const LOOPBACK_V6: Prefix = Prefix {
+    bits: 1,
+    len: 128,
+    v6: true,
+};
+const UNSPECIFIED_V6: Prefix = Prefix::v6(0, 0, 0, 127);
+
+/// The list of ranges of RFC 0003: an address in none of them is `public`.
+pub const RANGES: &[Prefix] = &[
     Prefix::v4(0, 0, 0, 0, 8),
-    // RFC 1918: private.
     Prefix::v4(10, 0, 0, 0, 8),
-    // RFC 6598: shared address space of a carrier's NAT.
     Prefix::v4(100, 64, 0, 0, 10),
-    // RFC 1122, section 3.2.1.3: loopback.
     Prefix::v4(127, 0, 0, 0, 8),
-    // RFC 3927: link-local.
     Prefix::v4(169, 254, 0, 0, 16),
-    // RFC 1918: private.
     Prefix::v4(172, 16, 0, 0, 12),
-    // RFC 6890: IETF protocol assignments.
     Prefix::v4(192, 0, 0, 0, 24),
-    // RFC 5737: documentation, TEST-NET-1.
-    Prefix::v4(192, 0, 2, 0, 24),
-    // RFC 7526: the former anycast of 6to4 relays.
-    Prefix::v4(192, 88, 99, 0, 24),
-    // RFC 1918: private.
     Prefix::v4(192, 168, 0, 0, 16),
-    // RFC 2544: benchmarks.
     Prefix::v4(198, 18, 0, 0, 15),
-    // RFC 5737: documentation, TEST-NET-2.
-    Prefix::v4(198, 51, 100, 0, 24),
-    // RFC 5737: documentation, TEST-NET-3.
-    Prefix::v4(203, 0, 113, 0, 24),
-    // RFC 5771: multicast.
-    Prefix::v4(224, 0, 0, 0, 4),
-    // RFC 1112, section 4: reserved; RFC 919: the limited broadcast address.
-    Prefix::v4(240, 0, 0, 0, 4),
-    // The IANA IPv6 address space: 2000::/3 alone is global unicast. The three ranges
-    // below are the rest. They hold ::, ::1, the forms ::a.b.c.d and ::ffff:a.b.c.d
-    // (RFC 4291), 64:ff9b::/96 (RFC 6052), 64:ff9b:1::/48 (RFC 8215), 100::/64
-    // (RFC 6666), 5f00::/16 (RFC 9602), fc00::/7 (RFC 4193), fe80::/10 (RFC 4291),
-    // fec0::/10 (RFC 3879) and ff00::/8 (RFC 4291).
-    Prefix::v6(0x0000, 0, 0, 3),
-    Prefix::v6(0x4000, 0, 0, 2),
-    Prefix::v6(0x8000, 0, 0, 1),
-    // RFC 2928: IETF protocol assignments. It holds Teredo, 2001::/32 (RFC 4380),
-    // which carries an IPv4 address.
-    Prefix::v6(0x2001, 0, 0, 23),
-    // RFC 3849: documentation.
-    Prefix::v6(0x2001, 0x0db8, 0, 32),
-    // RFC 3056: 6to4, which carries an IPv4 address.
-    Prefix::v6(0x2002, 0, 0, 16),
-    // RFC 9637: documentation.
-    Prefix::v6(0x3fff, 0, 0, 20),
+    Prefix::v4(224, 0, 0, 0, 3),
+    UNSPECIFIED_V6,
+    Prefix::v6(0xfc00, 0, 0, 7),
+    Prefix::v6(0xfe80, 0, 0, 10),
+    Prefix::v6(0xff00, 0, 0, 8),
+    V4_IN_V6[0],
+    V4_IN_V6[1],
+    V4_IN_V6[2],
+    V4_IN_V6[3],
+    V4_IN_V6[4],
+    V4_IN_V6[5],
 ];
 
-/// True when `addr` is in no range of the table.
+/// Each IPv6 range that holds an IPv4 address.
+const V4_IN_V6: [Prefix; 6] = [
+    // RFC 4291, section 2.5.5.1: the form `::a.b.c.d`.
+    Prefix::v6(0, 0, 0, 96),
+    // RFC 4291, section 2.5.5.2: the form `::ffff:a.b.c.d`.
+    Prefix {
+        bits: 0xffff << 32,
+        len: 96,
+        v6: true,
+    },
+    // RFC 6052: the translation of NAT64.
+    Prefix::v6(0x0064, 0xff9b, 0, 96),
+    // RFC 8215: the translation of a local NAT64.
+    Prefix::v6(0x0064, 0xff9b, 0x0001, 48),
+    // RFC 4380: Teredo.
+    Prefix::v6(0x2001, 0, 0, 32),
+    // RFC 3056: 6to4.
+    Prefix::v6(0x2002, 0, 0, 16),
+];
+
+/// True when `addr` is in no range of the list.
 pub fn is_public(addr: IpAddr) -> bool {
-    !NOT_PUBLIC.iter().any(|range| range.contains(addr))
+    !RANGES.iter().any(|range| range.contains(addr))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -189,7 +229,7 @@ pub enum Proto {
 }
 
 impl Proto {
-    fn text(self) -> &'static str {
+    pub fn text(self) -> &'static str {
         match self {
             Proto::Tcp => "tcp",
             Proto::Udp => "udp",
@@ -197,84 +237,118 @@ impl Proto {
         }
     }
 
-    /// `tls` is within `tcp`, and each protocol is within itself.
+    /// Each protocol is within itself, and `tls` is within `tcp`.
     fn within(self, of: Proto) -> bool {
         self == of || (self == Proto::Tls && of == Proto::Tcp)
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Dest {
+/// A kind of address: the end of an `in` allowance, and one end of an `out` allowance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Place {
     Public,
+    Host,
     Prefix(Prefix),
-    Name(Name),
-    /// `*.NAME`: each name with one or more labels before NAME.
-    Wild(Name),
-    /// The host's loopback, or the stated address of the host.
-    Host(Option<IpAddr>),
 }
 
-impl Dest {
-    fn parse(text: &str) -> Result<Dest, &'static str> {
-        if text == "public" {
-            return Ok(Dest::Public);
-        }
-        if text == "host" {
-            return Ok(Dest::Host(None));
-        }
-        if let Some(addr) = text.strip_prefix("host@") {
-            let addr: IpAddr = addr.parse().map_err(|_| "an address follows \"host@\"")?;
-            return Ok(Dest::Host(Some(addr)));
-        }
-        if let Some(name) = text.strip_prefix("*.") {
-            return Name::parse(name).map(Dest::Wild).ok_or("this is no name");
-        }
-        if text.contains('/') || text.contains(':') || text.parse::<IpAddr>().is_ok() {
-            return Prefix::parse(text).map(Dest::Prefix);
-        }
-        match Name::parse(text) {
-            // Printed, such a name would read as the word.
-            Some(name) if ["public", "host"].contains(&name.as_str()) => {
-                Err("\"public\" and \"host\" are words of the grammar, in lower case")
+impl Place {
+    fn parse(text: &str) -> Result<Place, String> {
+        match text {
+            "public" => Ok(Place::Public),
+            "host" => Ok(Place::Host),
+            _ => {
+                let prefix = Prefix::parse(text)?;
+                if prefix.is_loopback() {
+                    return Err(format!("\"{text}\" is the task itself"));
+                }
+                Ok(Place::Prefix(prefix))
             }
-            Some(name) => Ok(Dest::Name(name)),
-            None => Err("this is no destination: public, a prefix, a name, *.NAME or host"),
         }
     }
 
-    /// True when the name is one that this destination states.
-    pub fn names(&self, name: &Name) -> bool {
-        match self {
-            Dest::Name(n) => n == name,
-            Dest::Wild(above) => name.is_under(above),
-            _ => false,
-        }
-    }
-
-    fn within(&self, of: &Dest) -> bool {
+    fn within(&self, of: &Place) -> bool {
         match (self, of) {
-            (Dest::Public, Dest::Public) => true,
-            (Dest::Prefix(p), Dest::Prefix(q)) => p.within(q),
-            (Dest::Prefix(p), Dest::Public) => !NOT_PUBLIC.iter().any(|range| range.meets(p)),
-            (Dest::Name(n), Dest::Name(m)) => n == m,
-            (Dest::Name(n), Dest::Wild(above)) => n.is_under(above),
-            (Dest::Wild(a), Dest::Wild(b)) => a == b || a.is_under(b),
-            (Dest::Name(_) | Dest::Wild(_), Dest::Public) => true,
-            (Dest::Host(a), Dest::Host(b)) => a == b,
+            (Place::Public, Place::Public) | (Place::Host, Place::Host) => true,
+            (Place::Prefix(p), Place::Prefix(q)) => p.within(q),
+            (Place::Prefix(p), Place::Public) => !RANGES.iter().any(|range| range.meets(p)),
             _ => false,
         }
     }
 }
 
-impl fmt::Display for Dest {
+impl fmt::Display for Place {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Dest::Public => f.write_str("public"),
-            Dest::Prefix(p) => write!(f, "{p}"),
-            Dest::Name(n) => write!(f, "{n}"),
-            Dest::Wild(n) => write!(f, "*.{n}"),
-            Dest::Host(None) => f.write_str("host"),
-            Dest::Host(Some(addr)) => write!(f, "host@{addr}"),
+            Place::Public => f.write_str("public"),
+            Place::Host => f.write_str("host"),
+            Place::Prefix(p) => write!(f, "{p}"),
+        }
+    }
+}
+
+/// The other end of an `out` allowance.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum End {
+    Name(Name),
+    /// `*.NAME`: each name below NAME, at any depth.
+    Below(Name),
+    Place(Place),
+}
+
+/// True when the text has the shape of an address or a prefix, right or wrong.
+fn like_address(text: &str) -> bool {
+    text.contains([':', '/', '[']) || text.parse::<Ipv4Addr>().is_ok()
+}
+
+impl End {
+    fn parse(text: &str) -> Result<End, String> {
+        if text == "public" || text == "host" || like_address(text) {
+            return Place::parse(text).map(End::Place);
+        }
+        // No nameserver of the outside knows these names, so no opening follows from them.
+        if NAMES_OF_THE_HOST.contains(&text) {
+            return Err(format!("\"{text}\" is no name of the language"));
+        }
+        let name = match text.strip_prefix("*.") {
+            Some(above) => Name::stated(above).map(End::Below),
+            None => Name::stated(text).map(End::Name),
+        };
+        name.ok_or_else(|| {
+            if text.trim_start_matches("*.").contains('.') {
+                format!("\"{text}\" is no name")
+            } else {
+                format!("\"{text}\" is no name: a name holds a dot")
+            }
+        })
+    }
+
+    /// True when the allowance states this name.
+    pub fn names(&self, name: &Name) -> bool {
+        match self {
+            End::Name(n) => n == name,
+            End::Below(above) => name.is_under(above),
+            End::Place(_) => false,
+        }
+    }
+
+    fn within(&self, of: &End) -> bool {
+        match (self, of) {
+            (End::Name(n), End::Name(m)) => n == m,
+            (End::Name(n), End::Below(above)) => n.is_under(above),
+            (End::Below(a), End::Below(b)) => a == b || a.is_under(b),
+            (End::Name(_) | End::Below(_), End::Place(Place::Public)) => true,
+            (End::Place(p), End::Place(q)) => p.within(q),
+            _ => false,
+        }
+    }
+}
+
+impl fmt::Display for End {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            End::Name(n) => write!(f, "{n}"),
+            End::Below(n) => write!(f, "*.{n}"),
+            End::Place(p) => write!(f, "{p}"),
         }
     }
 }
@@ -289,20 +363,13 @@ pub struct Ports {
 impl Ports {
     pub const ALL: Ports = Ports { lo: 1, hi: 65535 };
 
-    pub const fn one(port: u16) -> Ports {
-        Ports { lo: port, hi: port }
-    }
-
-    fn parse(text: &str) -> Result<Ports, &'static str> {
-        if text == "*" {
-            return Ok(Ports::ALL);
-        }
+    fn parse(text: &str) -> Result<Ports, String> {
         match text.split_once('-') {
-            None => port(text).map(Ports::one),
+            None => port(text).map(|port| Ports { lo: port, hi: port }),
             Some((lo, hi)) => {
                 let (lo, hi) = (port(lo)?, port(hi)?);
                 if lo > hi {
-                    return Err("the range of ports ends before it starts");
+                    return Err("a range states the low port first".to_string());
                 }
                 Ok(Ports { lo, hi })
             }
@@ -320,9 +387,7 @@ impl Ports {
 
 impl fmt::Display for Ports {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if *self == Ports::ALL {
-            f.write_str("*")
-        } else if self.lo == self.hi {
+        if self.lo == self.hi {
             write!(f, "{}", self.lo)
         } else {
             write!(f, "{}-{}", self.lo, self.hi)
@@ -330,138 +395,535 @@ impl fmt::Display for Ports {
     }
 }
 
-fn port(text: &str) -> Result<u16, &'static str> {
-    const WHAT: &str = "a port is a number from 1 to 65535";
-    if text.is_empty() || text.len() > 5 || !text.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(WHAT);
-    }
+fn port(text: &str) -> Result<u16, String> {
+    let plain = !text.is_empty()
+        && text.len() <= 5
+        && text.bytes().all(|b| b.is_ascii_digit())
+        && !text.starts_with('0');
     match text.parse::<u16>() {
-        Ok(port) if port != 0 => Ok(port),
-        _ => Err(WHAT),
+        Ok(port) if plain => Ok(port),
+        _ => Err(format!(
+            "\"{text}\" is no port: a port is a number from 1 to 65535"
+        )),
     }
+}
+
+/// An `out` allowance: the task opens.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Out {
+    pub proto: Proto,
+    pub to: End,
+    pub ports: Ports,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Source {
-    Any,
-    Host,
-    Prefix(Prefix),
+pub enum Allowance {
+    Out(Out),
+    /// A peer opens. `port` is a port of the host, and the task listens on the same number.
+    In {
+        proto: Proto,
+        port: u16,
+        from: Place,
+    },
 }
 
-impl Source {
-    fn within(&self, of: &Source) -> bool {
+impl Allowance {
+    /// The four rules of RFC 0003, "Union and within".
+    fn within(&self, of: &Allowance) -> bool {
         match (self, of) {
-            (_, Source::Any) => true,
-            (Source::Host, Source::Host) => true,
-            (Source::Prefix(p), Source::Prefix(q)) => p.within(q),
+            (Allowance::Out(a), Allowance::Out(b)) => {
+                a.proto.within(b.proto) && a.ports.within(&b.ports) && a.to.within(&b.to)
+            }
+            (
+                Allowance::In { proto, port, from },
+                Allowance::In {
+                    proto: p,
+                    port: q,
+                    from: f,
+                },
+            ) => proto == p && port == q && from.within(f),
             _ => false,
         }
     }
 }
 
-/// One `out` allowance in its plain form. `out https` is one or more of these.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Out {
-    pub proto: Proto,
-    pub dest: Dest,
-    pub ports: Ports,
-}
-
-impl Out {
-    fn within(&self, of: &Out) -> bool {
-        self.proto.within(of.proto) && self.ports.within(&of.ports) && self.dest.within(&of.dest)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Allowance {
-    /// `out https`, to `public` when the list is empty.
-    Https(Vec<Name>),
-    Out(Out),
-    /// `port` is the task's port. `at` is the port of the host when it differs.
-    In {
-        proto: Proto,
-        port: u16,
-        at: Option<u16>,
-        from: Source,
-    },
-}
-
-impl Allowance {
-    /// The plain `out` allowances that this allowance stands for.
-    pub fn outs(&self) -> Vec<Out> {
-        let https = |dest| Out {
-            proto: Proto::Tls,
-            dest,
-            ports: Ports::one(443),
-        };
-        match self {
-            Allowance::Https(names) if names.is_empty() => vec![https(Dest::Public)],
-            Allowance::Https(names) => names.iter().cloned().map(Dest::Name).map(https).collect(),
-            Allowance::Out(out) => vec![out.clone()],
-            Allowance::In { .. } => Vec::new(),
-        }
-    }
-
-    fn within(&self, of: &Set) -> bool {
-        match self {
-            Allowance::In {
-                proto,
-                port,
-                at,
-                from,
-            } => of.0.iter().any(|b| match b {
-                Allowance::In {
-                    proto: p,
-                    port: q,
-                    at: a,
-                    from: f,
-                } => {
-                    proto == p
-                        && port == q
-                        && at.unwrap_or(*port) == a.unwrap_or(*q)
-                        && from.within(f)
-                }
-                _ => false,
-            }),
-            _ => self
-                .outs()
-                .iter()
-                .all(|a| of.0.iter().flat_map(Allowance::outs).any(|b| a.within(&b))),
-        }
-    }
-}
-
+/// The normal text.
 impl fmt::Display for Allowance {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Allowance::Https(names) => {
-                f.write_str("out https")?;
-                for (i, name) in names.iter().enumerate() {
-                    write!(f, "{}{name}", if i == 0 { " to " } else { "," })?;
-                }
-                Ok(())
-            }
             Allowance::Out(out) => {
-                write!(f, "out {} to {}:{}", out.proto.text(), out.dest, out.ports)
+                write!(f, "out {} to {}:{}", out.proto.text(), out.to, out.ports)
             }
-            Allowance::In {
-                proto,
-                port,
-                at,
-                from,
-            } => {
-                write!(f, "in {} {port}", proto.text())?;
-                if let Some(at) = at {
-                    write!(f, " at {at}")?;
-                }
-                match from {
-                    Source::Any => Ok(()),
-                    Source::Host => f.write_str(" from host"),
-                    Source::Prefix(p) => write!(f, " from {p}"),
-                }
+            Allowance::In { proto, port, from } => {
+                write!(f, "in {} {port} from {from}", proto.text())
             }
         }
+    }
+}
+
+/// Splits the word after `to` into the end and the ports. The ports follow the
+/// last colon, and a colon inside brackets is part of an address.
+fn split_end(word: &str) -> Option<(&str, &str)> {
+    let after = word.find(']').map_or(0, |at| at + 1);
+    let colon = after + word[after..].rfind(':')?;
+    Some((&word[..colon], &word[colon + 1..]))
+}
+
+/// Reads one allowance by the forms of RFC 0003, and by nothing else.
+fn strict(text: &str) -> Result<Allowance, String> {
+    const START: &str = "an allowance starts with \"out\" or \"in\"";
+    if text.is_empty() {
+        return Err(START.to_string());
+    }
+    if text.bytes().any(|b| b.is_ascii_uppercase()) {
+        return Err("the language is lower case".to_string());
+    }
+    let words: Vec<&str> = text.split(' ').collect();
+    if words
+        .iter()
+        .any(|word| word.is_empty() || word.contains(char::is_whitespace))
+    {
+        return Err("one space stands between two words".to_string());
+    }
+    let after = |at: usize| match words.get(at + 1) {
+        None => Ok(()),
+        Some(_) => Err(format!("the allowance ends after \"{}\"", words[at])),
+    };
+    match words[0] {
+        "out" => {
+            let proto = match words.get(1).copied() {
+                Some("tcp") => Proto::Tcp,
+                Some("udp") => Proto::Udp,
+                Some("tls") => Proto::Tls,
+                Some(word) => {
+                    return Err(format!(
+                        "no protocol \"{word}\": \"out\" takes tcp, udp or tls"
+                    ))
+                }
+                None => return Err("a protocol follows \"out\": tcp, udp or tls".to_string()),
+            };
+            if words.get(2) != Some(&"to") {
+                return Err("\"to\" follows the protocol".to_string());
+            }
+            let word = words
+                .get(3)
+                .ok_or("the other end and its ports follow \"to\"")?;
+            after(3)?;
+            let (end, ports) =
+                split_end(word).ok_or("the ports follow the other end after \":\"")?;
+            Ok(Allowance::Out(Out {
+                proto,
+                to: End::parse(end)?,
+                ports: Ports::parse(ports)?,
+            }))
+        }
+        "in" => {
+            let proto = match words.get(1).copied() {
+                Some("tcp") => Proto::Tcp,
+                Some("udp") => Proto::Udp,
+                Some(word) => {
+                    return Err(format!("no protocol \"{word}\": \"in\" takes tcp or udp"))
+                }
+                None => return Err("a protocol follows \"in\": tcp or udp".to_string()),
+            };
+            let port = port(words.get(2).ok_or("a port follows the protocol")?)?;
+            const FROM: &str = "\"from\" and a place follow the port: public, host or a prefix";
+            if words.get(3) != Some(&"from") {
+                return Err(FROM.to_string());
+            }
+            let place = words.get(4).ok_or(FROM)?;
+            after(4)?;
+            if !["public", "host"].contains(place) && !like_address(place) {
+                return Err(format!(
+                    "\"{place}\" is no place: a peer is public, host or a prefix"
+                ));
+            }
+            Ok(Allowance::In {
+                proto,
+                port,
+                from: Place::parse(place)?,
+            })
+        }
+        _ => Err(START.to_string()),
+    }
+}
+
+/// One step from a text that an agent writes from habit towards a text of the
+/// language: why the text fails, and the texts to try in its place.
+struct Step {
+    why: String,
+    /// The words before the repair, when "Write" says too little.
+    lead: Option<&'static str>,
+    /// Empty when `rasta` knows the fault and no text that works.
+    texts: Vec<String>,
+}
+
+impl Step {
+    fn one(why: impl Into<String>, text: String) -> Option<Step> {
+        Some(Step {
+            why: why.into(),
+            lead: None,
+            texts: vec![text],
+        })
+    }
+
+    fn none(why: impl Into<String>) -> Option<Step> {
+        Some(Step {
+            why: why.into(),
+            lead: None,
+            texts: Vec::new(),
+        })
+    }
+}
+
+/// A protocol above TCP that an agent names, with the protocol and the port that it means.
+fn habit(word: &str) -> Option<(&'static str, u16)> {
+    match word {
+        "https" | "wss" => Some(("tls", 443)),
+        "http" | "ws" => Some(("tcp", 80)),
+        "ssh" => Some(("tcp", 22)),
+        _ => None,
+    }
+}
+
+/// The names by which other tools reach the host from a container.
+const NAMES_OF_THE_HOST: [&str; 3] = [
+    "host.containers.internal",
+    "host.docker.internal",
+    crate::decide::HOST_NAME,
+];
+
+/// Splits a word into an end and ports as a habit writes them: the ports may
+/// hold `*` and commas, and an IPv6 address may lack its brackets.
+fn loose_split(word: &str) -> Option<(&str, &str)> {
+    let (end, ports) = split_end(word)?;
+    let ports_like = !ports.is_empty()
+        && ports
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b"*,-".contains(&b));
+    let end_like = end
+        .split(',')
+        .all(|end| !end.is_empty() && (!end.contains(':') || stated(end).is_some()));
+    (ports_like && end_like).then_some((end, ports))
+}
+
+/// A URL in place of an allowance.
+fn url_step(word: &str) -> Option<Step> {
+    const WHY: &str = "a URL is no allowance";
+    let (scheme, rest) = word.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, a)| a);
+    let (end, ports) = match loose_split(authority) {
+        Some((end, ports)) => (end, Some(ports)),
+        None => (authority, None),
+    };
+    let (proto, ports) = match (scheme, habit(scheme), ports) {
+        ("tcp" | "udp" | "tls", _, Some(ports)) => (scheme, ports.to_string()),
+        (_, Some((proto, _)), Some(ports)) => (proto, ports.to_string()),
+        (_, Some((proto, port)), None) => (proto, port.to_string()),
+        _ => return Step::none(WHY),
+    };
+    if end.is_empty() {
+        return Step::none(WHY);
+    }
+    Step::one(WHY, format!("out {proto} to {end}:{ports}"))
+}
+
+/// A step for the other end of `out`, or for the place of `in`: the fault, the
+/// words before the repair, and the end to try.
+fn end_step(end: &str, peer: bool) -> Option<(String, Option<&'static str>, Option<String>)> {
+    let to_host = if peer {
+        "For a peer on the host, write"
+    } else {
+        "For the host, write"
+    };
+    if end == "any" || end == "*" {
+        return Some((
+            format!("no place \"{end}\""),
+            Some("For each public address, write"),
+            Some("public".to_string()),
+        ));
+    }
+    if end == "localhost" {
+        return Some((
+            "\"localhost\" is the task itself".to_string(),
+            Some(to_host),
+            Some("host".to_string()),
+        ));
+    }
+    if NAMES_OF_THE_HOST.contains(&end) {
+        return Some((
+            format!("\"{end}\" is no name of the language"),
+            Some(to_host),
+            Some("host".to_string()),
+        ));
+    }
+    if end.starts_with("host@") {
+        return Some((
+            "no form \"host@\": \"host\" is the host's loopback, and no text reaches another address of the host".to_string(),
+            None,
+            None,
+        ));
+    }
+    if let Some(stated) = stated(end) {
+        let prefix = Prefix::around(stated.addr, stated.len);
+        if prefix.is_loopback() {
+            return Some((
+                format!("\"{end}\" is the task itself"),
+                Some(to_host),
+                Some("host".to_string()),
+            ));
+        }
+        if stated.addr.is_ipv6() && !stated.brackets {
+            let (addr, len) = end.split_once('/').unwrap_or((end, ""));
+            let slash = if len.is_empty() { "" } else { "/" };
+            return Some((
+                "an IPv6 address stands in brackets".to_string(),
+                None,
+                Some(format!("[{addr}]{slash}{len}")),
+            ));
+        }
+        if prefix.holds_v4() {
+            // Of these forms, the kernel routes `::ffff:a.b.c.d` alone as IPv4.
+            let plain = match stated.addr.to_canonical() {
+                IpAddr::V4(v4) if stated.len >= 96 && prefix.within(&V4_IN_V6[1]) => {
+                    Some(Prefix::around(IpAddr::V4(v4), stated.len - 96).to_string())
+                }
+                _ => None,
+            };
+            return Some((
+                "an IPv6 form that holds an IPv4 address is refused".to_string(),
+                None,
+                plain,
+            ));
+        }
+        if prefix.bits != bits_of(stated.addr).0 {
+            return Some((
+                format!("\"{end}\" has bits below its length"),
+                Some("For the whole prefix, write"),
+                Some(prefix.to_string()),
+            ));
+        }
+        return None;
+    }
+    match end.strip_suffix('.') {
+        Some(name) if !peer && !name.is_empty() => Some((
+            "a name has no final dot".to_string(),
+            None,
+            Some(name.to_string()),
+        )),
+        _ => None,
+    }
+}
+
+fn out_step(words: &[&str]) -> Option<Step> {
+    let proto = *words.get(1)?;
+    if let Some((real, port)) = habit(proto) {
+        let why = format!("no protocol \"{proto}\"");
+        let end = match &words[2..] {
+            [] => format!("public:{port}"),
+            ["to", end] if loose_split(end).is_some() => end.to_string(),
+            ["to", end] => format!("{end}:{port}"),
+            _ => return Step::none(why),
+        };
+        return Step::one(why, format!("out {real} to {end}"));
+    }
+    if !["tcp", "udp", "tls"].contains(&proto) {
+        return None;
+    }
+    if words.len() == 3 && words[2] != "to" {
+        return Step::one(
+            "\"to\" follows the protocol",
+            format!("out {proto} to {}", words[2]),
+        );
+    }
+    if words.len() != 4 || words[2] != "to" {
+        return None;
+    }
+    let Some((end, ports)) = loose_split(words[3]) else {
+        // "HTTPS" is `tls` to port 443, and no other protocol has a port of its own.
+        return match proto {
+            "tls" if !words[3].contains(':') || stated(words[3]).is_some() => Step::one(
+                "the ports follow the other end after \":\"",
+                format!("out tls to {}:443", words[3]),
+            ),
+            _ => None,
+        };
+    };
+    let with = |end: &str, ports: &str| format!("out {proto} to {end}:{ports}");
+    if end.contains(',') || ports.contains(',') {
+        let mut texts = Vec::new();
+        for end in end.split(',') {
+            for ports in ports.split(',') {
+                texts.push(with(end, ports));
+            }
+        }
+        return Some(Step {
+            why: "one allowance holds one end and one range of ports".to_string(),
+            lead: None,
+            texts,
+        });
+    }
+    if ports == "*" {
+        return Step::one(
+            "no word \"*\": a range of ports states both ends",
+            with(end, "1-65535"),
+        );
+    }
+    if let Some((lo, hi)) = ports.split_once('-') {
+        if matches!((port(lo), port(hi)), (Ok(lo), Ok(hi)) if lo > hi) {
+            return Step::one(
+                "a range states the low port first",
+                with(end, &format!("{hi}-{lo}")),
+            );
+        }
+    }
+    let (why, lead, end) = end_step(end, false)?;
+    Some(Step {
+        why,
+        lead,
+        texts: end.iter().map(|end| with(end, ports)).collect(),
+    })
+}
+
+fn in_step(words: &[&str]) -> Option<Step> {
+    let (proto, port) = (*words.get(1)?, *words.get(2)?);
+    if !["tcp", "udp"].contains(&proto) {
+        return None;
+    }
+    if words.get(3) == Some(&"at") {
+        return Step::none("no word \"at\": the task listens on the port that the set claims");
+    }
+    if words.len() == 3 {
+        return Some(Step {
+            why: "\"from\" and a place follow the port: public, host or a prefix".to_string(),
+            lead: Some("For a peer on the host, write"),
+            texts: vec![format!("in {proto} {port} from host")],
+        });
+    }
+    if words.len() != 5 || words[3] != "from" {
+        return None;
+    }
+    let (why, lead, end) = end_step(words[4], true)?;
+    Some(Step {
+        why,
+        lead,
+        texts: end
+            .iter()
+            .map(|end| format!("in {proto} {port} from {end}"))
+            .collect(),
+    })
+}
+
+fn step(text: &str) -> Option<Step> {
+    if let Some(word) = text.split_whitespace().find(|word| word.contains("://")) {
+        return url_step(word);
+    }
+    if text.contains([';', '\n']) {
+        return Some(Step {
+            why: "one text holds one allowance".to_string(),
+            lead: None,
+            texts: text
+                .split([';', '\n'])
+                .map(|part| part.trim().to_string())
+                .filter(|part| !part.is_empty())
+                .collect(),
+        });
+    }
+    let tidy = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if tidy.is_empty() {
+        return None;
+    }
+    if tidy != text {
+        return Step::one("one space stands between two words", tidy);
+    }
+    if text.bytes().any(|b| b.is_ascii_uppercase()) {
+        return Step::one("the language is lower case", text.to_ascii_lowercase());
+    }
+    let words: Vec<&str> = text.split(' ').collect();
+    match words[0] {
+        "out" => out_step(&words),
+        "in" => in_step(&words),
+        _ => None,
+    }
+}
+
+/// Why a text is no allowance, and the text that works when `rasta` knows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fault {
+    pub why: String,
+    /// A whole sentence without its full stop, such as "Write: out tcp to host:22".
+    pub repair: Option<String>,
+}
+
+/// Follows the steps from a text that failed. The fault is that of the first
+/// step. A repair exists only when each text at the end is of the language.
+fn diagnose(text: &str, strict_why: String) -> Fault {
+    const ROUNDS: usize = 8;
+    const MOST: usize = 16;
+    let (mut why, mut lead) = (None, None);
+    let mut texts = vec![text.to_string()];
+    let mut dead = false;
+    for _ in 0..ROUNDS {
+        let mut next = Vec::new();
+        let mut moved = false;
+        for text in &texts {
+            if strict(text).is_ok() {
+                next.push(text.clone());
+                continue;
+            }
+            match step(text) {
+                Some(step) => {
+                    moved = true;
+                    dead |= step.texts.is_empty();
+                    why.get_or_insert(step.why);
+                    lead = step.lead.or(lead);
+                    next.extend(step.texts);
+                }
+                None => dead = true,
+            }
+        }
+        texts = next;
+        if dead || !moved || texts.len() > MOST {
+            break;
+        }
+    }
+    let mut normal: Vec<String> = Vec::new();
+    for text in &texts {
+        match strict(text) {
+            Ok(allowance) if !dead => {
+                let text = allowance.to_string();
+                if !normal.contains(&text) {
+                    normal.push(text);
+                }
+            }
+            _ => {
+                normal.clear();
+                break;
+            }
+        }
+    }
+    let repair = match normal.as_slice() {
+        [] => None,
+        [one] => Some(format!("{}: {one}", lead.unwrap_or("Write"))),
+        many => Some(format!(
+            "Write each alone: {}",
+            many.iter()
+                .map(|text| format!("\"{text}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    };
+    Fault {
+        why: why.unwrap_or(strict_why),
+        repair,
+    }
+}
+
+impl Allowance {
+    /// Reads one allowance. A text outside the forms is refused, with its repair.
+    pub fn parse(text: &str) -> Result<Allowance, Fault> {
+        strict(text).map_err(|why| diagnose(text, why))
     }
 }
 
@@ -469,13 +931,12 @@ impl fmt::Display for Allowance {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Set(pub Vec<Allowance>);
 
-/// Where a text fails, and why. Both counts start at 1.
+/// A text that is no allowance, with its place in the set. The count starts at 1.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParseError {
     pub allowance: usize,
-    pub word: usize,
     pub text: String,
-    pub why: &'static str,
+    pub fault: Fault,
 }
 
 impl fmt::Display for ParseError {
@@ -483,183 +944,76 @@ impl fmt::Display for ParseError {
         let text: String = self
             .text
             .chars()
-            .take(80)
+            .take(120)
             .flat_map(char::escape_default)
             .collect();
         write!(
             f,
-            "allowance {}, word {} \"{}\": {}",
-            self.allowance, self.word, text, self.why
-        )
-    }
-}
-
-/// The words of one allowance, with the place of the next one.
-struct Words<'a> {
-    words: Vec<&'a str>,
-    next: usize,
-}
-
-type Fail = (usize, &'static str);
-
-impl<'a> Words<'a> {
-    fn take(&mut self, why: &'static str) -> Result<&'a str, Fail> {
-        let word = self.words.get(self.next).copied().ok_or((self.next, why))?;
-        self.next += 1;
-        Ok(word)
-    }
-
-    fn peek(&self) -> Option<&'a str> {
-        self.words.get(self.next).copied()
-    }
-
-    /// Reads the word that `take` gave last with `read`.
-    fn last<T>(&self, read: impl FnOnce(&'a str) -> Result<T, &'static str>) -> Result<T, Fail> {
-        let at = self.next.saturating_sub(1);
-        read(self.words.get(at).copied().unwrap_or("")).map_err(|why| (at, why))
-    }
-
-    fn end(&self) -> Result<(), Fail> {
-        match self.peek() {
+            "allowance {}: \"{}\": {}",
+            self.allowance, text, self.fault.why
+        )?;
+        match &self.fault.repair {
+            Some(repair) => write!(f, ". {repair}"),
             None => Ok(()),
-            Some(_) => Err((self.next, "the allowance ends before this word")),
         }
-    }
-}
-
-fn allowance(w: &mut Words<'_>) -> Result<Allowance, Fail> {
-    match w.take("an allowance starts with \"out\" or \"in\"")? {
-        "out" => {
-            let proto = match w.take("a protocol follows \"out\": https, tcp, udp or tls")? {
-                "https" => {
-                    if w.peek().is_none() {
-                        return Ok(Allowance::Https(Vec::new()));
-                    }
-                    w.take("")?;
-                    w.last(|word| {
-                        if word == "to" {
-                            Ok(())
-                        } else {
-                            Err("\"to\" follows \"https\"")
-                        }
-                    })?;
-                    w.take("one or more names follow \"to\"")?;
-                    let names = w.last(|list| {
-                        list.split(',')
-                            .map(|name| {
-                                Name::parse(name)
-                                    .ok_or("\"out https to\" takes names with \",\" between them")
-                            })
-                            .collect::<Result<Vec<Name>, _>>()
-                    })?;
-                    w.end()?;
-                    return Ok(Allowance::Https(names));
-                }
-                "tcp" => Proto::Tcp,
-                "udp" => Proto::Udp,
-                "tls" => Proto::Tls,
-                _ => return w.last(|_| Err("a protocol follows \"out\": https, tcp, udp or tls")),
-            };
-            w.take("\"to\" follows the protocol")?;
-            w.last(|word| {
-                if word == "to" {
-                    Ok(())
-                } else {
-                    Err("\"to\" follows the protocol")
-                }
-            })?;
-            w.take("a destination and its ports follow \"to\"")?;
-            let (dest, ports) = w.last(|word| {
-                // The ports follow the last colon, so an IPv6 address needs no brackets.
-                let (dest, ports) = word
-                    .rsplit_once(':')
-                    .ok_or("the ports follow the destination after \":\"")?;
-                Ok((Dest::parse(dest)?, Ports::parse(ports)?))
-            })?;
-            w.end()?;
-            Ok(Allowance::Out(Out { proto, dest, ports }))
-        }
-        "in" => {
-            let proto = match w.take("a protocol follows \"in\": tcp or udp")? {
-                "tcp" => Proto::Tcp,
-                "udp" => Proto::Udp,
-                _ => return w.last(|_| Err("a protocol follows \"in\": tcp or udp")),
-            };
-            w.take("a port follows the protocol")?;
-            let task_port = w.last(port)?;
-            let mut at = None;
-            if w.peek() == Some("at") {
-                w.take("")?;
-                w.take("a port follows \"at\"")?;
-                at = Some(w.last(port)?).filter(|at| *at != task_port);
-            }
-            let mut from = Source::Any;
-            if w.peek() == Some("from") {
-                w.take("")?;
-                w.take("a source follows \"from\": any, host or a prefix")?;
-                from = w.last(|word| match word {
-                    "any" => Ok(Source::Any),
-                    "host" => Ok(Source::Host),
-                    prefix => Prefix::parse(prefix).map(Source::Prefix),
-                })?;
-            }
-            w.end()?;
-            Ok(Allowance::In {
-                proto,
-                port: task_port,
-                at,
-                from,
-            })
-        }
-        _ => w.last(|_| Err("an allowance starts with \"out\" or \"in\"")),
     }
 }
 
 impl Set {
-    /// Parses one text. An empty text is the empty set.
+    /// Reads a set: one allowance on each line. The empty text is the empty set.
     pub fn parse(text: &str) -> Result<Set, ParseError> {
         let mut set = Set::default();
-        set.add(text)?;
+        if !text.is_empty() {
+            for line in text.split('\n') {
+                set.add(line)?;
+            }
+        }
         Ok(set)
     }
 
-    /// Adds the allowances of `text`: union is one text after the other.
+    /// Adds one allowance: union is one set after the other.
     pub fn add(&mut self, text: &str) -> Result<(), ParseError> {
-        for part in text.split([';', '\n']) {
-            let mut words = Words {
-                words: part.split_whitespace().collect(),
-                next: 0,
-            };
-            if words.words.is_empty() {
-                continue;
+        match Allowance::parse(text) {
+            Ok(allowance) => {
+                self.0.push(allowance);
+                Ok(())
             }
-            match allowance(&mut words) {
-                Ok(allowance) => self.0.push(allowance),
-                Err((at, why)) => {
-                    return Err(ParseError {
-                        allowance: self.0.len() + 1,
-                        word: at + 1,
-                        text: words.words.get(at).copied().unwrap_or("").to_string(),
-                        why,
-                    })
-                }
-            }
+            Err(fault) => Err(ParseError {
+                allowance: self.0.len() + 1,
+                text: text.to_string(),
+                fault,
+            }),
         }
-        Ok(())
+    }
+
+    /// The `out` allowances, each with its place in the set.
+    pub fn outs(&self) -> impl Iterator<Item = (usize, &Out)> {
+        self.0
+            .iter()
+            .enumerate()
+            .filter_map(|(at, allowance)| match allowance {
+                Allowance::Out(out) => Some((at, out)),
+                Allowance::In { .. } => None,
+            })
+    }
+
+    /// The first allowance of this set that is within no allowance of `of`.
+    /// The check is sound and not complete: it reads the two sets alone.
+    pub fn outside(&self, of: &Set) -> Option<&Allowance> {
+        self.0.iter().find(|a| !of.0.iter().any(|b| a.within(b)))
     }
 
     /// True when each allowance of this set is within one allowance of `of`.
-    /// Sound and not complete: it reads the two sets alone.
     pub fn within(&self, of: &Set) -> bool {
-        self.0.iter().all(|a| a.within(of))
+        self.outside(of).is_none()
     }
 }
 
-/// The canonical text: one allowance on each line.
+/// The text of a set: one allowance on each line, each in its normal text.
 impl fmt::Display for Set {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for allowance in &self.0 {
-            writeln!(f, "{allowance}")?;
+        for (at, allowance) in self.0.iter().enumerate() {
+            write!(f, "{}{allowance}", if at == 0 { "" } else { "\n" })?;
         }
         Ok(())
     }
@@ -669,163 +1023,550 @@ impl fmt::Display for Set {
 mod tests {
     use super::*;
 
-    fn canon(text: &str) -> String {
-        Set::parse(text)
-            .unwrap_or_else(|e| panic!("{text:?}: {e}"))
+    fn normal(text: &str) -> String {
+        Allowance::parse(text)
+            .unwrap_or_else(|fault| panic!("{text:?}: {fault:?}"))
             .to_string()
     }
 
-    fn within(a: &str, b: &str) -> bool {
-        Set::parse(a).unwrap().within(&Set::parse(b).unwrap())
+    fn set(texts: &[&str]) -> Set {
+        let mut set = Set::default();
+        for text in texts {
+            set.add(text)
+                .unwrap_or_else(|error| panic!("{text:?}: {error}"));
+        }
+        set
     }
 
-    /// Each allowance that RFC 0001 and RFC 0002 write in the grammar of RFC 0002.
-    const EXAMPLES: &[&str] = &[
-        "out https",
-        "out https to api.example.com",
+    /// The fault of a text as an error prints it, after the text.
+    fn fault(text: &str) -> String {
+        let fault = Allowance::parse(text).expect_err(text);
+        match fault.repair {
+            Some(repair) => format!("{}. {repair}", fault.why),
+            None => fault.why,
+        }
+    }
+
+    /// The allowances of RFC 0003, "Summary" and "Where the texts stand".
+    const OF_THE_RFC: &[&str] = &[
+        "out tls to api.example.com:443",
+        "out tls to *.example.org:443",
+        "out tls to public:443",
         "out tcp to 192.0.2.7:22",
-        "out udp to 192.0.2.7:4433",
-        "in udp 4433",
-        "in tcp 8080",
-        "in tcp 8080 from 192.0.2.0/24",
+        "out tcp to host:3000",
+        "out udp to 203.0.113.7:4433",
+        "in tcp 8080 from 192.168.1.0/24",
+        "in udp 4433 from public",
+        "in tcp 8080 from host",
+    ];
+
+    /// The 16 cases of the report on the cases, each as a set of the language.
+    const CASES: &[&[&str]] = &[
+        &["out tls to api.anthropic.com:443"],
+        &[
+            "out tls to index.crates.io:443",
+            "out tls to static.crates.io:443",
+        ],
+        &[
+            "out tls to pypi.org:443",
+            "out tls to files.pythonhosted.org:443",
+        ],
+        &["out tcp to deb.debian.org:80"],
+        &["out tls to github.com:443"],
+        &["out tcp to 192.168.1.20:22"],
+        &["out tcp to host:3000"],
+        &["in tcp 8080 from 192.168.1.0/24"],
+        &["out tls to relay.example.net:443"],
+        &[
+            "out tls to relay.example.net:443",
+            "out udp to 203.0.113.7:4433",
+        ],
+        &[
+            "out tls to relay.example.net:443",
+            "out udp to public:1-65535",
+        ],
+        &[
+            "out tls to discord.com:443",
+            "out tls to gateway.discord.gg:443",
+        ],
+        // A private address by name takes two allowances.
+        &[
+            "out tcp to db.corp.example:5432",
+            "out tcp to 10.0.5.12:5432",
+        ],
+        &["out udp to time.cloudflare.com:123"],
+        &["out tcp to public:1-65535", "out udp to public:1-65535"],
+        &["out tls to a.example:443", "out tls to b.example:443"],
     ];
 
     #[test]
-    fn examples_of_the_rfcs_are_their_own_canonical_text() {
-        for text in EXAMPLES {
-            assert_eq!(canon(text), format!("{text}\n"));
+    fn a_text_of_the_language_is_its_own_normal_text() {
+        let cases = CASES.iter().flat_map(|case| case.iter());
+        for text in OF_THE_RFC.iter().chain(cases).chain(&[
+            "out tcp to [2001:db8::7]:22",
+            "out udp to [2001:db8::]/32:53",
+            "out tcp to 10.0.0.0/8:8000-8100",
+            "out tcp to 0.0.0.0/0:1-65535",
+            "out tcp to [::]/0:22",
+            "out tls to 192.0.2.7:8443",
+            "out tls to host:443",
+            "out tls to xn--bcher-kva.example:443",
+            "out tcp to *.a-b.example:1",
+            "in udp 4433 from [2001:db8::]/32",
+            "in tcp 1 from 203.0.113.7",
+        ]) {
+            assert_eq!(normal(text), *text);
         }
-        assert_eq!(canon(&EXAMPLES.join(";")), EXAMPLES.join("\n") + "\n");
+        let all = set(OF_THE_RFC);
+        assert_eq!(all.to_string(), OF_THE_RFC.join("\n"));
+        assert_eq!(Set::parse(&all.to_string()).unwrap(), all);
+        assert_eq!(Set::parse("").unwrap(), Set::default());
+        assert_eq!(Set::default().to_string(), "");
     }
 
     #[test]
-    fn rfc_0001_writes_two_forms_that_the_grammar_lacks() {
-        // RFC 0002 writes the first as "out tcp to host:22", and a bundle is a set
-        // that a supervisor names.
-        assert!(Set::parse("out host:22").is_err());
-        assert!(Set::parse("iroh-relay").is_err());
-        assert_eq!(canon("out tcp to host:22"), "out tcp to host:22\n");
-    }
-
-    #[test]
-    fn print_of_parse_is_a_fixed_point() {
+    fn one_meaning_has_one_text() {
+        // The forms give these texts, and each has a shorter text of the same meaning.
         for (text, want) in [
-            ("  OUT https", None),
+            ("out tcp to 192.0.2.7/32:22-22", "out tcp to 192.0.2.7:22"),
             (
-                "out https to A.example.COM.,b.example",
-                Some("out https to a.example.com,b.example\n"),
+                "out tcp to [2001:0db8:0:0::1]/128:22",
+                "out tcp to [2001:db8::1]:22",
             ),
             (
-                "out tls to *.Example.com:443",
-                Some("out tls to *.example.com:443\n"),
+                "in tcp 80 from [2001:db8:0::]/32",
+                "in tcp 80 from [2001:db8::]/32",
             ),
-            ("out tcp to public:*", Some("out tcp to public:*\n")),
-            ("out tcp to public:1-65535", Some("out tcp to public:*\n")),
+        ] {
+            assert_eq!(normal(text), want);
+            assert_eq!(normal(want), want);
+        }
+        // Each of these is refused, and the fault says the text that works.
+        for (text, want) in [
             (
-                "out tcp to 10.0.0.0/8:8000-8100",
-                Some("out tcp to 10.0.0.0/8:8000-8100\n"),
-            ),
-            (
-                "out tcp to 192.0.2.7/32:22-22",
-                Some("out tcp to 192.0.2.7:22\n"),
-            ),
-            (
-                "out udp to 2001:DB8::/32:53",
-                Some("out udp to 2001:db8::/32:53\n"),
+                "out tls to Example.com:443",
+                "the language is lower case. Write: out tls to example.com:443",
             ),
             (
-                "out tcp to 2001:db8::1:22",
-                Some("out tcp to 2001:db8::1:22\n"),
+                "OUT TLS TO example.com:443",
+                "the language is lower case. Write: out tls to example.com:443",
             ),
             (
-                "out tcp to host@192.168.1.10:5432",
-                Some("out tcp to host@192.168.1.10:5432\n"),
+                "out tcp to [2001:DB8::1]:22",
+                "the language is lower case. Write: out tcp to [2001:db8::1]:22",
             ),
             (
-                "out tcp to host@fe80::1:22",
-                Some("out tcp to host@fe80::1:22\n"),
+                "out tls to example.com.:443",
+                "a name has no final dot. Write: out tls to example.com:443",
             ),
-            ("in tcp 8080 at 8080 from any", Some("in tcp 8080\n")),
+            (
+                "out tcp to 192.0.2.7/24:22",
+                "\"192.0.2.7/24\" has bits below its length. For the whole prefix, write: out tcp to 192.0.2.0/24:22",
+            ),
+            (
+                "in tcp 80 from [2001:db8::1]/32",
+                "\"[2001:db8::1]/32\" has bits below its length. For the whole prefix, write: in tcp 80 from [2001:db8::]/32",
+            ),
+            (
+                "out tcp to 2001:db8::7:22",
+                "an IPv6 address stands in brackets. Write: out tcp to [2001:db8::7]:22",
+            ),
+            (
+                "out tcp to 2001:db8::/32:22",
+                "an IPv6 address stands in brackets. Write: out tcp to [2001:db8::]/32:22",
+            ),
+            (
+                "in tcp 80 from 2001:db8::/32",
+                "an IPv6 address stands in brackets. Write: in tcp 80 from [2001:db8::]/32",
+            ),
+            (
+                "out tcp to [::ffff:192.168.1.5]:22",
+                "an IPv6 form that holds an IPv4 address is refused. Write: out tcp to 192.168.1.5:22",
+            ),
+            (
+                "out tcp to [::ffff:192.168.1.0]/120:22",
+                "an IPv6 form that holds an IPv4 address is refused. Write: out tcp to 192.168.1.0/24:22",
+            ),
+            (
+                "out tcp to [::ffff:0.0.0.0]/96:22",
+                "an IPv6 form that holds an IPv4 address is refused. Write: out tcp to 0.0.0.0/0:22",
+            ),
+            (
+                "out tcp to [64:ff9b::101:101]:22",
+                "an IPv6 form that holds an IPv4 address is refused",
+            ),
+            (
+                "out tcp to [64:ff9b:1::]/48:22",
+                "an IPv6 form that holds an IPv4 address is refused",
+            ),
+            (
+                "out tcp to [2002:c000:204::]/48:22",
+                "an IPv6 form that holds an IPv4 address is refused",
+            ),
+            (
+                "out tcp to [2001::1]:22",
+                "an IPv6 form that holds an IPv4 address is refused",
+            ),
+            (
+                "out tcp to [::1.2.3.4]:22",
+                "an IPv6 form that holds an IPv4 address is refused",
+            ),
+            (
+                "out tcp to db:5432",
+                "\"db\" is no name: a name holds a dot",
+            ),
+            (
+                "out tcp to *.com:443",
+                "\"*.com\" is no name: a name holds a dot",
+            ),
+            (
+                "out tcp to public:0",
+                "\"0\" is no port: a port is a number from 1 to 65535",
+            ),
+            (
+                "in tcp 0 from public",
+                "\"0\" is no port: a port is a number from 1 to 65535",
+            ),
+            (
+                "out tcp to public:022",
+                "\"022\" is no port: a port is a number from 1 to 65535",
+            ),
+            (
+                "out tcp to public:65536",
+                "\"65536\" is no port: a port is a number from 1 to 65535",
+            ),
+            (
+                "out tcp to public:5-4",
+                "a range states the low port first. Write: out tcp to public:4-5",
+            ),
+            (
+                "out  tls to\texample.com:443 ",
+                "one space stands between two words. Write: out tls to example.com:443",
+            ),
+        ] {
+            assert_eq!(fault(text), want, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_older_grammar_is_refused_with_the_text_that_works() {
+        for (text, want) in [
+            // RFC 0003, "Where the texts stand".
+            (
+                "out https to example.com",
+                "no protocol \"https\". Write: out tls to example.com:443",
+            ),
+            (
+                "out tcp to localhost:5432",
+                "\"localhost\" is the task itself. For the host, write: out tcp to host:5432",
+            ),
+            // `https` and `http`.
+            (
+                "out https",
+                "no protocol \"https\". Write: out tls to public:443",
+            ),
+            (
+                "out https to *.example.com",
+                "no protocol \"https\". Write: out tls to *.example.com:443",
+            ),
+            (
+                "out https to example.com:8443",
+                "no protocol \"https\". Write: out tls to example.com:8443",
+            ),
+            (
+                "out https to index.crates.io,static.crates.io",
+                "no protocol \"https\". Write each alone: \"out tls to index.crates.io:443\", \"out tls to static.crates.io:443\"",
+            ),
+            (
+                "out http to example.com",
+                "no protocol \"http\". Write: out tcp to example.com:80",
+            ),
+            (
+                "out ssh to github.com",
+                "no protocol \"ssh\". Write: out tcp to github.com:22",
+            ),
+            (
+                "out https to localhost",
+                "no protocol \"https\". For the host, write: out tls to host:443",
+            ),
+            // A URL.
+            (
+                "https://api.example.com/v1/messages",
+                "a URL is no allowance. Write: out tls to api.example.com:443",
+            ),
+            (
+                "http://deb.debian.org/debian",
+                "a URL is no allowance. Write: out tcp to deb.debian.org:80",
+            ),
+            (
+                "wss://gateway.discord.gg",
+                "a URL is no allowance. Write: out tls to gateway.discord.gg:443",
+            ),
+            (
+                "tcp://192.168.1.20:22",
+                "a URL is no allowance. Write: out tcp to 192.168.1.20:22",
+            ),
+            (
+                "https://[2001:db8::1]:8443/x?y#z",
+                "a URL is no allowance. Write: out tls to [2001:db8::1]:8443",
+            ),
+            (
+                "http://user@localhost:3000/",
+                "a URL is no allowance. For the host, write: out tcp to host:3000",
+            ),
+            (
+                "out tls to https://example.com",
+                "a URL is no allowance. Write: out tls to example.com:443",
+            ),
+            ("tcp://:8080?from=192.168.1.0/24", "a URL is no allowance"),
+            ("ftp://example.com", "a URL is no allowance"),
+            // The task's own loopback, and the names of the host in other tools.
+            (
+                "out tcp to 127.0.0.1:5432",
+                "\"127.0.0.1\" is the task itself. For the host, write: out tcp to host:5432",
+            ),
+            (
+                "out tcp to 127.0.0.0/8:5432",
+                "\"127.0.0.0/8\" is the task itself. For the host, write: out tcp to host:5432",
+            ),
+            (
+                "out tcp to ::1:5432",
+                "\"::1\" is the task itself. For the host, write: out tcp to host:5432",
+            ),
+            (
+                "out tcp to [::1]:5432",
+                "\"[::1]\" is the task itself. For the host, write: out tcp to host:5432",
+            ),
+            (
+                "out tcp to host.containers.internal:5432",
+                "\"host.containers.internal\" is no name of the language. For the host, write: out tcp to host:5432",
+            ),
+            (
+                "out tcp to host.rasta.internal:5432",
+                "\"host.rasta.internal\" is no name of the language. For the host, write: out tcp to host:5432",
+            ),
+            (
+                "in tcp 8080 from localhost",
+                "\"localhost\" is the task itself. For a peer on the host, write: in tcp 8080 from host",
+            ),
+            (
+                "in tcp 8080 from 127.0.0.1",
+                "\"127.0.0.1\" is the task itself. For a peer on the host, write: in tcp 8080 from host",
+            ),
+            // `any` and `*`.
+            (
+                "in tcp 8080 from any",
+                "no place \"any\". For each public address, write: in tcp 8080 from public",
+            ),
+            (
+                "out tcp to any:22",
+                "no place \"any\". For each public address, write: out tcp to public:22",
+            ),
+            (
+                "out tcp to *:443",
+                "no place \"*\". For each public address, write: out tcp to public:443",
+            ),
+            (
+                "out udp to public:*",
+                "no word \"*\": a range of ports states both ends. Write: out udp to public:1-65535",
+            ),
+            // A list with commas, and `;`.
+            (
+                "out tcp to a.example,b.example:443",
+                "one allowance holds one end and one range of ports. Write each alone: \"out tcp to a.example:443\", \"out tcp to b.example:443\"",
+            ),
+            (
+                "out tcp to example.com:80,443",
+                "one allowance holds one end and one range of ports. Write each alone: \"out tcp to example.com:80\", \"out tcp to example.com:443\"",
+            ),
+            (
+                "out https to relay.example.net; out udp to public:*",
+                "one text holds one allowance. Write each alone: \"out tls to relay.example.net:443\", \"out udp to public:1-65535\"",
+            ),
+            (
+                "out tls to a.example:443\nout tcp to host:22",
+                "one text holds one allowance. Write each alone: \"out tls to a.example:443\", \"out tcp to host:22\"",
+            ),
+            // A missing `from`, and `at`.
+            (
+                "in tcp 8080",
+                "\"from\" and a place follow the port: public, host or a prefix. For a peer on the host, write: in tcp 8080 from host",
+            ),
+            (
+                "in udp 4433",
+                "\"from\" and a place follow the port: public, host or a prefix. For a peer on the host, write: in udp 4433 from host",
+            ),
+            (
+                "in tcp 8080 at 80",
+                "no word \"at\": the task listens on the port that the set claims",
+            ),
             (
                 "in tcp 8080 at 80 from host",
-                Some("in tcp 8080 at 80 from host\n"),
+                "no word \"at\": the task listens on the port that the set claims",
             ),
             (
-                "in udp 4433 from 2001:db8::/32",
-                Some("in udp 4433 from 2001:db8::/32\n"),
+                "out tcp to host@192.168.1.5:22",
+                "no form \"host@\": \"host\" is the host's loopback, and no text reaches another address of the host",
+            ),
+            // Parts that the forms require.
+            (
+                "out tls to example.com",
+                "the ports follow the other end after \":\". Write: out tls to example.com:443",
             ),
             (
-                "out https;;\n out   https\tto a.example ;",
-                Some("out https\nout https to a.example\n"),
+                "out tcp to example.com",
+                "the ports follow the other end after \":\"",
             ),
-            ("", Some("")),
-            (" ;\n; ", Some("")),
+            (
+                "out tcp public:22",
+                "\"to\" follows the protocol. Write: out tcp to public:22",
+            ),
+            (
+                "out host:22",
+                "no protocol \"host:22\": \"out\" takes tcp, udp or tls",
+            ),
+            ("out", "a protocol follows \"out\": tcp, udp or tls"),
+            ("out tcp", "\"to\" follows the protocol"),
+            ("out tcp to", "the other end and its ports follow \"to\""),
+            (
+                "out tls to a.example:443 b.example:443",
+                "the allowance ends after \"a.example:443\"",
+            ),
+            ("in", "a protocol follows \"in\": tcp or udp"),
+            (
+                "in tls 443 from public",
+                "no protocol \"tls\": \"in\" takes tcp or udp",
+            ),
+            ("in tcp", "a port follows the protocol"),
+            (
+                "in tcp 8080 from",
+                "\"from\" and a place follow the port: public, host or a prefix",
+            ),
+            (
+                "in tcp 8080 from lan",
+                "\"lan\" is no place: a peer is public, host or a prefix",
+            ),
+            (
+                "in tcp 8080 from example.com",
+                "\"example.com\" is no place: a peer is public, host or a prefix",
+            ),
+            (
+                "in tcp 8080 from host x",
+                "the allowance ends after \"host\"",
+            ),
+            (
+                "in tcp 8080-8090 from host",
+                "\"8080-8090\" is no port: a port is a number from 1 to 65535",
+            ),
+            ("iroh-relay", "an allowance starts with \"out\" or \"in\""),
+            ("", "an allowance starts with \"out\" or \"in\""),
+            (
+                "out tcp to 300.0.0.1:22",
+                "\"300.0.0.1\" is no name",
+            ),
+            (
+                "out tcp to bücher.example:443",
+                "\"bücher.example\" is no name",
+            ),
+            (
+                "out tcp to _dmarc.example.com:443",
+                "\"_dmarc.example.com\" is no name",
+            ),
+            ("out tcp to 10.0.0.0/33:22", "\"10.0.0.0/33\" is no prefix"),
+            ("out tcp to 10.0.0.0/08:22", "\"10.0.0.0/08\" is no prefix"),
+            ("out tcp to [10.0.0.1]:22", "\"[10.0.0.1]\" is no prefix"),
+            ("out tcp to :22", "\"\" is no name: a name holds a dot"),
+            ("out tcp to public:", "\"\" is no port: a port is a number from 1 to 65535"),
         ] {
-            match (Set::parse(text), want) {
-                (Ok(set), Some(want)) => {
-                    assert_eq!(set.to_string(), want, "{text:?}");
-                    assert_eq!(canon(want), want, "{text:?}");
-                    assert_eq!(Set::parse(want).unwrap(), set);
-                }
-                (Err(_), None) => {}
-                (got, want) => panic!("{text:?}: {got:?}, want {want:?}"),
-            }
+            assert_eq!(fault(text), want, "{text:?}");
         }
     }
 
     #[test]
-    fn errors_name_the_place() {
-        for (text, allowance, word) in [
-            ("out", 1, 2),
-            ("out https; out ftp to public:21", 2, 2),
-            ("out https to", 1, 4),
-            ("out https from a.example", 1, 3),
-            ("out https to a.example,", 1, 4),
-            ("out https to *.example.com", 1, 4),
-            ("out https to a.example b.example", 1, 5),
-            ("out tcp public:22", 1, 3),
-            ("out tcp to public", 1, 4),
-            ("out tcp to public:0", 1, 4),
-            ("out tcp to public:65536", 1, 4),
-            ("out tcp to public:99999999999999999999", 1, 4),
-            ("out tcp to public:5-4", 1, 4),
-            ("out tcp to public:+5", 1, 4),
-            ("out tcp to :22", 1, 4),
-            ("out tcp to 10.0.0.1/8:22", 1, 4),
-            ("out tcp to 10.0.0.0/33:22", 1, 4),
-            ("out tcp to 10.0.0.0/+8:22", 1, 4),
-            ("out tcp to 300.0.0.1:22", 1, 4),
-            ("out tcp to [2001:db8::1]:22", 1, 4),
-            ("out tcp to host@:22", 1, 4),
-            ("out tcp to HOST:22", 1, 4),
-            ("out tls to Public.:443", 1, 4),
-            ("out tcp to host@example.com:22", 1, 4),
-            ("out tcp to public:22 x", 1, 5),
-            ("out https\nin tcp", 2, 3),
-            ("in tls 443", 1, 2),
-            ("in tcp 8080 from", 1, 5),
-            ("in tcp 8080 from public", 1, 5),
-            ("in tcp 8080 from host at 80", 1, 6),
-            ("in tcp 8080 at", 1, 5),
-            ("inn tcp 8080", 1, 1),
-            ("\u{0}", 1, 1),
+    fn each_repair_is_a_text_of_the_language() {
+        for text in [
+            "out https",
+            "OUT HTTPS TO A.Example.,B.Example.:8443",
+            "https://LOCALHOST:3000/x",
+            " in  tcp 8080 from ANY",
+            "out tls to *:*",
+            "out tcp to ::ffff:10.0.0.1:65535-1",
+            "out tcp to a.example,10.0.0.1/8,2001:db8::1,localhost:80,443",
         ] {
-            let e = Set::parse(text).expect_err(text);
-            assert_eq!((e.allowance, e.word), (allowance, word), "{text:?}: {e}");
-            assert!(!e.to_string().contains('\n'));
+            let repair = Allowance::parse(text)
+                .expect_err(text)
+                .repair
+                .unwrap_or_else(|| panic!("{text:?} has no repair"));
+            let (_, texts) = repair.split_once(": ").unwrap();
+            for part in texts.split(", ") {
+                let part = part.trim_matches('"');
+                assert_eq!(normal(part), part, "{text:?}: {repair}");
+            }
         }
+        assert_eq!(
+            fault("out tcp to ::ffff:10.0.0.1:65535-1"),
+            "a range states the low port first. Write: out tcp to 10.0.0.1:1-65535"
+        );
+    }
+
+    #[test]
+    fn an_error_names_the_place_and_the_text() {
+        // The first two examples of RFC 0003, "Where the texts stand".
+        let mut some = set(&["out tls to public:443"]);
+        assert_eq!(
+            some.add("out https to example.com").unwrap_err().to_string(),
+            "allowance 2: \"out https to example.com\": no protocol \"https\". Write: out tls to example.com:443"
+        );
+        assert_eq!(
+            Set::default()
+                .add("out tcp to localhost:5432")
+                .unwrap_err()
+                .to_string(),
+            "allowance 1: \"out tcp to localhost:5432\": \"localhost\" is the task itself. For the host, write: out tcp to host:5432"
+        );
+        // A set is refused whole: no line is skipped, and no line is empty.
+        for (text, allowance) in [
+            ("out tls to public:443\nout ftp to public:21", 2),
+            ("out tls to public:443\n", 2),
+            ("\nout tls to public:443", 1),
+            ("out tls to public:443\n\nout tcp to host:22", 2),
+            ("out tls to public:443; out tcp to host:22", 1),
+            ("\n", 1),
+            (" ", 1),
+        ] {
+            let error = Set::parse(text).expect_err(text);
+            assert_eq!(error.allowance, allowance, "{text:?}: {error}");
+            assert!(!error.to_string().contains('\n'), "{error}");
+        }
+        assert_eq!(some.0.len(), 1);
     }
 
     #[test]
     fn hostile_texts_do_not_panic() {
-        let long = "out https to ".to_string() + &"a.".repeat(100_000);
-        let _ = Set::parse(&long);
-        let _ = Set::parse(&"out tcp to ".repeat(10_000));
-        let _ = Set::parse(&";".repeat(100_000));
-        let _ = Set::parse("out tcp to \u{202e}:\u{1F600}");
-        let _ = Set::parse("out tcp to ::/129:1");
-        let _ = Set::parse("out tcp to ::/0:1").unwrap();
-        let _ = Set::parse("out tcp to 0.0.0.0/0:1").unwrap();
+        let long = "out tls to ".to_string() + &"a.".repeat(100_000) + ":443";
+        let error = Set::parse(&long).unwrap_err().to_string();
+        assert!(error.len() < 400, "{}", error.len());
+        for text in [
+            "out tcp to ".repeat(10_000),
+            ";".repeat(100_000),
+            ",".repeat(10_000),
+            format!("out tcp to {}:1", ",".repeat(10_000)),
+            format!("out tcp to a.example:{}", "1,".repeat(10_000)),
+            "out tcp to \u{202e}:\u{1F600}".to_string(),
+            "out tcp to [::]/129:1".to_string(),
+            "out tcp to ]:[:1".to_string(),
+            "out tcp to [:1".to_string(),
+            "out tcp to ]:1".to_string(),
+            "out tcp to é]:1".to_string(),
+            "://".to_string(),
+            "x://@:/".to_string(),
+            "https://".to_string(),
+            "out https to".to_string(),
+            "out https to :".to_string(),
+            "\u{0}".to_string(),
+        ] {
+            assert!(Allowance::parse(&text).is_err(), "{text:?}");
+        }
     }
 
     #[test]
@@ -836,26 +1577,61 @@ mod tests {
         assert!(!p("10.0.0.0/8").contains(a("11.0.0.0")));
         assert!(!p("0.0.0.0/0").contains(a("::1")));
         assert!(p("0.0.0.0/0").contains(a("255.255.255.255")));
-        assert!(p("::/0").contains(a("ffff::1")));
+        assert!(p("[::]/0").contains(a("ffff::1")));
         assert!(p("192.0.2.7").contains(a("192.0.2.7")));
         assert!(!p("192.0.2.7").contains(a("192.0.2.6")));
         assert!(p("10.1.0.0/16").within(&p("10.0.0.0/8")));
         assert!(!p("10.0.0.0/8").within(&p("10.1.0.0/16")));
-        assert!(!p("::/0").within(&p("0.0.0.0/0")));
+        assert!(!p("[::]/0").within(&p("0.0.0.0/0")));
         assert!(p("8.0.0.0/7").meets(&p("9.1.0.0/16")));
         assert!(!p("8.0.0.0/8").meets(&p("9.0.0.0/8")));
+        assert_eq!(p("[2001:db8::]/32").to_string(), "[2001:db8::]/32");
+        assert_eq!(p("[::]/127").to_string(), "[::]/127");
     }
 
     #[test]
-    fn the_table_of_public() {
+    fn the_list_of_ranges() {
+        // RFC 0003 writes the first fourteen. The six that follow are each IPv6
+        // range that holds an IPv4 address.
+        let printed: Vec<String> = RANGES.iter().map(Prefix::to_string).collect();
+        assert_eq!(
+            printed,
+            [
+                "0.0.0.0/8",
+                "10.0.0.0/8",
+                "100.64.0.0/10",
+                "127.0.0.0/8",
+                "169.254.0.0/16",
+                "172.16.0.0/12",
+                "192.0.0.0/24",
+                "192.168.0.0/16",
+                "198.18.0.0/15",
+                "224.0.0.0/3",
+                "[::]/127",
+                "[fc00::]/7",
+                "[fe80::]/10",
+                "[ff00::]/8",
+                "[::]/96",
+                "[::ffff:0.0.0.0]/96",
+                "[64:ff9b::]/96",
+                "[64:ff9b:1::]/48",
+                "[2001::]/32",
+                "[2002::]/16",
+            ]
+        );
         let a = |t: &str| t.parse::<IpAddr>().unwrap();
         for public in [
             "1.1.1.1",
             "8.8.8.8",
             "93.184.216.34",
             "100.63.255.255",
+            "192.0.2.7",
+            "198.51.100.1",
+            "203.0.113.9",
+            "223.255.255.255",
             "2606:4700::1111",
             "2a00:1450::5",
+            "2001:db8::7",
         ] {
             assert!(is_public(a(public)), "{public}");
         }
@@ -867,13 +1643,10 @@ mod tests {
             "169.254.169.254",
             "172.31.0.1",
             "192.0.0.8",
-            "192.0.2.7",
-            "192.88.99.1",
             "192.168.1.1",
             "198.19.0.1",
-            "198.51.100.1",
-            "203.0.113.9",
             "224.0.0.251",
+            "240.0.0.1",
             "255.255.255.255",
             "::",
             "::1",
@@ -881,132 +1654,360 @@ mod tests {
             "::1.1.1.1",
             "64:ff9b::101:101",
             "64:ff9b:1::1",
-            "100::1",
             "2001::1",
-            "2001:db8::7",
             "2002:101:101::1",
-            "3fff::1",
-            "5f00::1",
             "fc00::1",
             "fd00:7261::1",
             "fe80::1",
-            "fec0::1",
             "ff02::1",
         ] {
             assert!(!is_public(a(not)), "{not}");
         }
     }
 
+    #[derive(Debug, PartialEq, Eq)]
+    enum Said {
+        Yes,
+        No,
+        /// One of the two texts is outside the forms.
+        Unread,
+    }
+    use Said::{No, Unread, Yes};
+
+    fn within(a: &[&str], b: &[&str]) -> Said {
+        let read = |texts: &[&str]| {
+            let mut set = Set::default();
+            texts.iter().try_for_each(|text| set.add(text)).map(|_| set)
+        };
+        match (read(a), read(b)) {
+            (Ok(a), Ok(b)) if a.within(&b) => Yes,
+            (Ok(_), Ok(_)) => No,
+            _ => Unread,
+        }
+    }
+
     #[test]
-    fn within_by_the_rfcs() {
-        // RFC 0001, "Allowances, by example".
-        assert!(within("out https to api.example.com", "out https"));
-        assert!(!within("out https", "out https to api.example.com"));
-        // RFC 0002, "Allowances": https within tls within tcp.
-        assert!(within("out https", "out tls to public:443"));
-        assert!(within("out tls to public:443", "out https"));
-        assert!(within("out https", "out tcp to public:*"));
-        assert!(!within("out tcp to public:443", "out https"));
-        assert!(!within("out https", "out udp to public:443"));
-        // A range of ports within a range.
-        assert!(within(
-            "out tcp to public:80-90",
-            "out tcp to public:1-1024"
-        ));
-        assert!(!within(
-            "out tcp to public:80-2000",
-            "out tcp to public:1-1024"
-        ));
-        // It refuses a range that only two ranges of B cover together.
-        assert!(!within(
-            "out tcp to public:80-90",
-            "out tcp to public:80-85; out tcp to public:86-90"
-        ));
-        // A prefix within a prefix, or within public when it meets no range of the table.
-        assert!(within(
-            "out tcp to 10.1.0.0/16:22",
-            "out tcp to 10.0.0.0/8:22"
-        ));
-        assert!(!within(
-            "out tcp to 10.0.0.0/8:22",
-            "out tcp to 10.1.0.0/16:22"
-        ));
-        assert!(within("out tcp to 1.1.1.1:443", "out tcp to public:443"));
-        assert!(!within("out tcp to 192.0.2.7:22", "out tcp to public:22"));
-        assert!(!within("out tcp to 0.0.0.0/0:22", "out tcp to public:22"));
-        assert!(!within("out tcp to 2000::/3:22", "out tcp to public:22"));
-        assert!(within(
-            "out tcp to 2606:4700::/32:22",
-            "out tcp to public:22"
-        ));
-        assert!(!within("out tcp to public:22", "out tcp to 0.0.0.0/0:22"));
-        // A name within itself, within a "*." name above it, or within public.
-        assert!(within(
-            "out tls to a.example.com:443",
-            "out tls to a.example.com:443"
-        ));
-        assert!(within(
-            "out tls to a.example.com:443",
-            "out tls to *.example.com:443"
-        ));
-        assert!(within(
-            "out tls to *.a.example.com:443",
-            "out tls to *.example.com:443"
-        ));
-        assert!(!within(
-            "out tls to example.com:443",
-            "out tls to *.example.com:443"
-        ));
-        assert!(!within(
-            "out tls to *.example.com:443",
-            "out tls to example.com:443"
-        ));
-        assert!(within(
-            "out tcp to *.example.com:22",
-            "out tcp to public:22"
-        ));
-        assert!(!within(
-            "out tcp to example.com:22",
-            "out tcp to 0.0.0.0/0:22"
-        ));
-        // host within the same host.
-        assert!(within("out tcp to host:22", "out tcp to host:1-1024"));
-        assert!(!within("out tcp to host:22", "out tcp to public:22"));
-        assert!(!within("out tcp to host:22", "out tcp to 127.0.0.0/8:22"));
-        assert!(!within(
-            "out tcp to host@192.168.1.10:22",
-            "out tcp to host:22"
-        ));
-        assert!(within(
-            "out tcp to host@192.168.1.10:22",
-            "out tcp to host@192.168.1.10:22"
-        ));
-        // The same direction.
-        assert!(!within("in tcp 443", "out tcp to public:443"));
-        assert!(within(
-            "in tcp 8080 from 192.0.2.0/25",
-            "in tcp 8080 from 192.0.2.0/24"
-        ));
-        assert!(within("in tcp 8080 from host", "in tcp 8080"));
-        assert!(!within("in tcp 8080", "in tcp 8080 from host"));
-        assert!(!within("in tcp 8080", "in udp 8080"));
-        assert!(!within("in tcp 8080 at 80", "in tcp 8080"));
-        assert!(within("in tcp 8080 at 8080", "in tcp 8080"));
-        // Each allowance of A, and a list of names one by one.
-        assert!(within(
-            "out https to a.example,b.example",
-            "out https to b.example; out https to a.example"
-        ));
-        assert!(!within(
-            "out https to a.example,c.example",
-            "out https to b.example; out https to a.example"
-        ));
-        assert!(within("", "out https"));
-        assert!(within("", ""));
-        assert!(!within("out https", ""));
-        assert!(within(
-            "out https; in udp 4433",
-            "in udp 4433; out tcp to public:*"
-        ));
+    fn within_by_the_four_rules() {
+        for (a, b, want) in [
+            // Rule 1: the direction is the same.
+            ("in tcp 443 from public", "out tcp to public:443", No),
+            ("out tcp to public:443", "in tcp 443 from public", No),
+            // Rule 2: the protocol is the same, or `tls` within `tcp`.
+            ("out tls to public:443", "out tcp to public:443", Yes),
+            ("out tcp to public:443", "out tls to public:443", No),
+            ("out tls to public:443", "out udp to public:443", No),
+            ("out udp to public:443", "out tcp to public:443", No),
+            ("in tcp 8080 from host", "in udp 8080 from host", No),
+            // Rule 3: ports within ports, and for `in` the same port.
+            ("out tcp to public:80-90", "out tcp to public:1-1024", Yes),
+            ("out tcp to public:80-2000", "out tcp to public:1-1024", No),
+            ("out tcp to public:443", "out tcp to public:443", Yes),
+            ("out tcp to public:443", "out tcp to public:444", No),
+            ("in tcp 8080 from host", "in tcp 8081 from host", No),
+            // Rule 4: a name.
+            (
+                "out tls to a.example.com:443",
+                "out tls to a.example.com:443",
+                Yes,
+            ),
+            (
+                "out tls to a.example.com:443",
+                "out tls to b.example.com:443",
+                No,
+            ),
+            (
+                "out tls to a.example.com:443",
+                "out tls to *.example.com:443",
+                Yes,
+            ),
+            (
+                "out tls to b.a.example.com:443",
+                "out tls to *.example.com:443",
+                Yes,
+            ),
+            (
+                "out tls to example.com:443",
+                "out tls to *.example.com:443",
+                No,
+            ),
+            (
+                "out tls to badexample.com:443",
+                "out tls to *.example.com:443",
+                No,
+            ),
+            ("out tls to a.example.com:443", "out tls to public:443", Yes),
+            ("out tcp to a.example.com:22", "out tcp to 0.0.0.0/0:22", No),
+            ("out tcp to a.example.com:22", "out tcp to host:22", No),
+            // Rule 4: a `*.` name.
+            (
+                "out tls to *.example.com:443",
+                "out tls to *.example.com:443",
+                Yes,
+            ),
+            (
+                "out tls to *.a.example.com:443",
+                "out tls to *.example.com:443",
+                Yes,
+            ),
+            (
+                "out tls to *.example.com:443",
+                "out tls to *.a.example.com:443",
+                No,
+            ),
+            (
+                "out tls to *.example.com:443",
+                "out tls to example.com:443",
+                No,
+            ),
+            ("out tcp to *.example.com:22", "out tcp to public:22", Yes),
+            // Rule 4: a prefix.
+            ("out tcp to 10.1.0.0/16:22", "out tcp to 10.0.0.0/8:22", Yes),
+            ("out tcp to 10.0.0.0/8:22", "out tcp to 10.1.0.0/16:22", No),
+            ("out tcp to 192.0.2.7:22", "out tcp to 192.0.2.0/24:22", Yes),
+            ("out tcp to 1.1.1.1:443", "out tcp to public:443", Yes),
+            ("out tcp to 192.168.1.20:22", "out tcp to public:22", No),
+            ("out tcp to 0.0.0.0/0:22", "out tcp to public:22", No),
+            ("out tcp to 8.0.0.0/7:22", "out tcp to public:22", Yes),
+            ("out tcp to 8.0.0.0/6:22", "out tcp to public:22", No),
+            ("out tcp to [2000::]/3:22", "out tcp to public:22", No),
+            (
+                "out tcp to [2606:4700::]/32:22",
+                "out tcp to public:22",
+                Yes,
+            ),
+            (
+                "out tcp to [2606:4700::]/32:22",
+                "out tcp to [::]/0:22",
+                Yes,
+            ),
+            ("out tcp to 1.1.1.1:22", "out tcp to [::]/0:22", No),
+            ("out tcp to 1.1.1.1:22", "out tcp to one.one.one.one:22", No),
+            (
+                "in tcp 8080 from 192.0.2.0/25",
+                "in tcp 8080 from 192.0.2.0/24",
+                Yes,
+            ),
+            (
+                "in tcp 8080 from 192.0.2.0/24",
+                "in tcp 8080 from 192.0.2.0/25",
+                No,
+            ),
+            ("in tcp 8080 from 1.1.1.1", "in tcp 8080 from public", Yes),
+            ("in tcp 8080 from 10.0.0.0/8", "in tcp 8080 from public", No),
+            // Rule 4: `public` and `host`.
+            ("out tcp to public:22", "out tcp to public:22", Yes),
+            ("out tcp to public:22", "out tcp to 0.0.0.0/0:22", No),
+            ("out tcp to public:22", "out tcp to *.example.com:22", No),
+            ("out tcp to host:22", "out tcp to host:1-1024", Yes),
+            ("out tcp to host:22", "out tcp to public:22", No),
+            ("out tcp to host:22", "out tcp to 10.0.0.0/8:22", No),
+            ("out tcp to host:22", "out tcp to 0.0.0.0/0:22", No),
+            ("out tcp to 10.255.255.1:22", "out tcp to host:22", No),
+            ("in tcp 8080 from public", "in tcp 8080 from public", Yes),
+            ("in tcp 8080 from host", "in tcp 8080 from host", Yes),
+            ("in tcp 8080 from host", "in tcp 8080 from public", No),
+            ("in tcp 8080 from public", "in tcp 8080 from host", No),
+            ("in tcp 8080 from host", "in tcp 8080 from 0.0.0.0/0", No),
+            ("in tcp 8080 from public", "in tcp 8080 from 0.0.0.0/0", No),
+            // RFC 0003, "Where the texts stand".
+            ("out tcp to 192.0.2.7:22", "out tls to public:443", No),
+        ] {
+            assert_eq!(within(&[a], &[b]), want, "{a:?} within {b:?}");
+        }
+    }
+
+    #[test]
+    fn within_reads_each_allowance_of_a_against_one_of_b() {
+        let web = ["out tls to public:443", "in udp 4433 from public"];
+        assert_eq!(within(&[], &[]), Yes);
+        assert_eq!(within(&[], &web), Yes);
+        assert_eq!(within(&web, &[]), No);
+        assert_eq!(within(&web, &web), Yes);
+        assert_eq!(within(&web[1..], &web), Yes);
+        assert_eq!(
+            within(
+                &web,
+                &["in udp 4433 from public", "out tcp to public:1-65535"]
+            ),
+            Yes
+        );
+        assert_eq!(within(&web, &web[..1]), No);
+        // It is not complete: two allowances of B cover this range only together.
+        assert_eq!(
+            within(
+                &["out tcp to public:80-90"],
+                &["out tcp to public:80-85", "out tcp to public:86-90"]
+            ),
+            No
+        );
+        for case in CASES {
+            assert_eq!(within(case, case), Yes, "{case:?}");
+        }
+    }
+
+    /// The pairs of the two reports on the older grammar. A text of that
+    /// grammar is not read, and its text in the language follows it.
+    #[test]
+    fn within_on_the_pairs_of_the_reports() {
+        for (a, b, want) in [
+            // The report on the cases, form A.
+            (
+                &["out https to a.example,b.example"][..],
+                &["out https to a.example", "out https to b.example"][..],
+                Unread,
+            ),
+            (
+                &["out tls to a.example:443", "out tls to b.example:443"],
+                &["out tls to b.example:443", "out tls to a.example:443"],
+                Yes,
+            ),
+            (&["out tls to api.example.com:443"], &["out https"], Unread),
+            (
+                &["out tls to api.example.com:443"],
+                &["out tls to public:443"],
+                Yes,
+            ),
+            (
+                &["in tcp 8080 from host"],
+                &["in tcp 8080 from any"],
+                Unread,
+            ),
+            (&["in tcp 8080 from host"], &["in tcp 8080 from public"], No),
+            // Form B.
+            (&["tcp://192.168.1.20:22"], &["tcp://*:22"], Unread),
+            (
+                &["out tcp to 192.168.1.20:22"],
+                &["out tcp to public:22"],
+                No,
+            ),
+            (
+                &["out tcp to host:3000"],
+                &["out tcp to 127.0.0.1:3000"],
+                Unread,
+            ),
+            (&["udp://*:443"], &["https://*"], Unread),
+            (&["out udp to public:443"], &["out tls to public:443"], No),
+            // Form C.
+            (
+                &["out tcp to public:1-100"],
+                &["out tcp to public:1-50", "out tcp to public:51-100"],
+                No,
+            ),
+            (
+                &["out tls to example.com:443"],
+                &["out tls to *.example.com:443"],
+                No,
+            ),
+            (
+                &["out tls to example.com:443/v1"],
+                &["out tls to example.com:443"],
+                Unread,
+            ),
+            // Case 16: a parent holds public HTTPS, and lends two names.
+            (
+                &["out tls to a.example:443", "out tls to b.example:443"],
+                &["out tls to public:443"],
+                Yes,
+            ),
+            (
+                &["out tls to public:443"],
+                &["out tls to a.example:443", "out tls to b.example:443"],
+                No,
+            ),
+            // The attack on the meaning: "the rule says yes, the meaning says no".
+            (&["in tcp 8080 at 9000"], &["in tcp 8080"], Unread),
+            (&["in tcp 8080"], &["in tcp 8080 from 192.0.2.0/24"], Unread),
+            (
+                &["out tcp to example.com:22"],
+                &["out tcp to public:22"],
+                Yes,
+            ),
+            (
+                &["out tcp to [::ffff:192.168.1.0]/120:22"],
+                &["out tcp to [::]/0:22"],
+                Unread,
+            ),
+            (
+                &["out tcp to ::ffff:192.168.1.0/120:22"],
+                &["out tcp to ::/0:22"],
+                Unread,
+            ),
+            (
+                &["in tcp 8080 from 192.0.2.0/24"],
+                &["in tcp 8080 from 198.51.100.0/24"],
+                No,
+            ),
+            // "The meaning says yes, the rule says no".
+            (&["out tls to example.com:443"], &["out https"], Unread),
+            (
+                &["out https to a.example, b.example"],
+                &["out https to a.example; out https to b.example"],
+                Unread,
+            ),
+            (
+                &["out https to Example.com"],
+                &["out https to example.com"],
+                Unread,
+            ),
+            (
+                &["out tls to Example.com:443"],
+                &["out tls to example.com:443"],
+                Unread,
+            ),
+            (
+                &["out tls to *.a.example.com:443"],
+                &["out tls to *.example.com:443"],
+                Yes,
+            ),
+            (
+                &["in tcp 80 from 192.0.2.0/24"],
+                &["in tcp 80 from any"],
+                Unread,
+            ),
+            // The list of ranges of RFC 0003 holds no range of documentation.
+            (
+                &["in tcp 80 from 192.0.2.0/24"],
+                &["in tcp 80 from public"],
+                Yes,
+            ),
+            (
+                &["in tcp 80 from 192.168.1.0/24"],
+                &["in tcp 80 from public"],
+                No,
+            ),
+            (
+                &["out tcp to host@127.0.0.1:22"],
+                &["out tcp to host:22"],
+                Unread,
+            ),
+            (
+                &["out udp to public:1-65535"],
+                &["out udp to public:*"],
+                Unread,
+            ),
+            (
+                &["out udp to public:1-65535"],
+                &["out udp to public:1-65535"],
+                Yes,
+            ),
+            (
+                &["out tcp to 192.0.2.7:1-100"],
+                &["out tcp to 192.0.2.7:1-50", "out tcp to 192.0.2.7:51-100"],
+                No,
+            ),
+            (
+                &["out tcp to public:22"],
+                &["out tcp to 0.0.0.0/0:22", "out tcp to [::]/0:22"],
+                No,
+            ),
+            // The smallest core of that report: `https` within `tcp`.
+            (
+                &["out tls to example.com:443"],
+                &["out tcp to example.com:1-65535"],
+                Yes,
+            ),
+        ] {
+            assert_eq!(within(a, b), want, "{a:?} within {b:?}");
+        }
     }
 }

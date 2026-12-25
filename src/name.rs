@@ -47,6 +47,13 @@ impl Name {
         Some(Name(text))
     }
 
+    /// Reads a name as an allowance states it: the canonical form itself, with
+    /// one dot or more, and labels of `a` to `z`, `0` to `9` and `-`.
+    pub fn stated(text: &str) -> Option<Name> {
+        let name = Name::parse(text)?;
+        (name.as_str() == text && text.contains('.') && !text.contains('_')).then_some(name)
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -112,6 +119,25 @@ mod tests {
         }
         assert!(Name::from_bytes(&[0xff, b'.', b'a']).is_none());
         assert!(Name::parse(&["a".repeat(63).as_str(); 4].join(".")[..253]).is_some());
+    }
+
+    #[test]
+    fn a_stated_name_is_its_own_canonical_form() {
+        for text in ["api.example.com", "xn--bcher-kva.example", "a-b.c1.example"] {
+            assert_eq!(Name::stated(text).unwrap().as_str(), text);
+        }
+        for text in [
+            "localhost",
+            "Example.com",
+            "example.com.",
+            "_dmarc.example.com",
+            "*.example.com",
+            "192.0.2.7",
+            "example.123",
+            "",
+        ] {
+            assert!(Name::stated(text).is_none(), "{text:?}");
+        }
     }
 
     #[test]

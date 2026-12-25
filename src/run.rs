@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use crate::allow::{Allowance, Proto, Set};
-use crate::decide::HOST_V4;
+use crate::decide::{HOST_NAME, HOST_V4};
 use crate::island::Families;
 use crate::resolver;
 use crate::sys::{self, Pass};
@@ -70,6 +70,7 @@ pub fn parse(args: &[OsString]) -> Result<Run, String> {
             "--facts" => run.facts = Some(PathBuf::from(value)),
             "--allow" => {
                 let text = value.to_str().ok_or("an allowance is text in UTF-8")?;
+                // One option holds one allowance.
                 run.set.add(text).map_err(|e| e.to_string())?;
             }
             _ => {
@@ -104,15 +105,30 @@ pub fn parse(args: &[OsString]) -> Result<Run, String> {
     }
     for allowance in &run.set.0 {
         let enforced = match allowance {
-            Allowance::Https(_) => true,
             Allowance::Out(out) => out.proto != Proto::Udp,
             Allowance::In { .. } => false,
         };
         if !enforced {
-            return Err(format!("this slice does not enforce \"{allowance}\": it enforces out tcp, out tls and out https"));
+            return Err(format!(
+                "this slice does not enforce \"{allowance}\": it enforces out tcp and out tls"
+            ));
         }
     }
     Ok(run)
+}
+
+/// The arguments of podman: the island as the network, the gate as the
+/// nameserver, and the name of the address that stands for the host.
+fn podman_args(gate_pid: u32, command: &[OsString]) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec![
+        "run".into(),
+        format!("--network=ns:/proc/{gate_pid}/ns/net").into(),
+        format!("--dns={HOST_V4}").into(),
+        "--dns-search=.".into(),
+        format!("--add-host={HOST_NAME}:{HOST_V4}").into(),
+    ];
+    args.extend(command[2..].iter().cloned());
+    args
 }
 
 /// The four processes of a run, in the order of their start.
@@ -322,12 +338,7 @@ fn supervise(run: &Run) -> Result<i32, String> {
     }
     let gate_pid = running.pids[GATE].unwrap_or(0);
     let mut podman = Command::new(&run.command[0]);
-    podman
-        .arg("run")
-        .arg(format!("--network=ns:/proc/{gate_pid}/ns/net"))
-        .arg(format!("--dns={HOST_V4}"))
-        .arg("--dns-search=.")
-        .args(&run.command[2..]);
+    podman.args(podman_args(gate_pid, &run.command));
     match podman.spawn() {
         Ok(child) => running.watch(PODMAN, child),
         Err(error) => {
@@ -419,7 +430,9 @@ mod tests {
     fn reads_a_command() {
         let run = parse(&args(&[
             "--allow",
-            "out https to a.example; out tcp to host:22",
+            "out tls to a.example:443",
+            "--allow",
+            "out tcp to host:22",
             "--facts",
             "f.jsonl",
             "--allow",
@@ -444,7 +457,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             run.set.to_string(),
-            "out https to a.example\nout tcp to host:22\nout tls to public:8443\n"
+            "out tls to a.example:443\nout tcp to host:22\nout tls to public:8443"
         );
         assert_eq!(run.facts, Some(PathBuf::from("f.jsonl")));
         assert_eq!(run.nameservers.len(), 2);
@@ -469,11 +482,20 @@ mod tests {
             (&["--", "podman-evil", "run"], "not \"podman run\""),
             (&["--"], "not \"podman run\""),
             (&[], "a command follows"),
-            (&["--allow", "out https"], "a command follows"),
+            (
+                &["--allow", "out tls to public:443"],
+                "a command follows",
+            ),
             (&["--allow"], "a value follows"),
             (&["podman", "run", "image"], "no option"),
             (
-                &["--allow=out https", "--", "podman", "run", "image"],
+                &[
+                    "--allow=out tls to public:443",
+                    "--",
+                    "podman",
+                    "run",
+                    "image",
+                ],
                 "no option",
             ),
             (
@@ -499,18 +521,42 @@ mod tests {
             (
                 &[
                     "--allow",
-                    "out https; out ftp",
+                    "out tls to public:443",
+                    "--allow",
+                    "out ftp to public:21",
                     "--",
                     "podman",
                     "run",
                     "image",
                 ],
-                "allowance 2, word 2",
+                "allowance 2: \"out ftp to public:21\": no protocol \"ftp\"",
             ),
             (
                 &[
                     "--allow",
-                    "out https",
+                    "out tls to public:443\nout tcp to host:22",
+                    "--",
+                    "podman",
+                    "run",
+                    "image",
+                ],
+                "one text holds one allowance. Write each alone: \"out tls to public:443\", \"out tcp to host:22\"",
+            ),
+            (
+                &[
+                    "--allow",
+                    "out https to example.com",
+                    "--",
+                    "podman",
+                    "run",
+                    "image",
+                ],
+                "allowance 1: \"out https to example.com\": no protocol \"https\". Write: out tls to example.com:443",
+            ),
+            (
+                &[
+                    "--allow",
+                    "out tls to public:443",
                     "--allow",
                     "out udp to public:53",
                     "--",
@@ -521,8 +567,15 @@ mod tests {
                 "does not enforce \"out udp to public:53\"",
             ),
             (
-                &["--allow", "in tcp 8080", "--", "podman", "run", "image"],
-                "does not enforce \"in tcp 8080\"",
+                &[
+                    "--allow",
+                    "in tcp 8080 from host",
+                    "--",
+                    "podman",
+                    "run",
+                    "image",
+                ],
+                "does not enforce \"in tcp 8080 from host\"",
             ),
             (
                 &[
@@ -550,6 +603,24 @@ mod tests {
             "image"
         ]))
         .is_ok());
+    }
+
+    #[test]
+    fn podman_gets_the_island_and_the_name_of_the_host() {
+        let got = podman_args(42, &args(&["podman", "run", "--rm", "image", "sh"]));
+        assert_eq!(
+            got,
+            args(&[
+                "run",
+                "--network=ns:/proc/42/ns/net",
+                "--dns=10.255.255.1",
+                "--dns-search=.",
+                "--add-host=host.rasta.internal:10.255.255.1",
+                "--rm",
+                "image",
+                "sh"
+            ])
+        );
     }
 
     #[test]

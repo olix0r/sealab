@@ -105,11 +105,9 @@ pub fn ip6_batch(families: Families) -> String {
 /// The ranges of TCP ports that the `out` allowances name, merged and in order.
 pub fn tcp_ports(set: &Set) -> Vec<Ports> {
     let mut ranges: Vec<Ports> = set
-        .0
-        .iter()
-        .flat_map(|allowance| allowance.outs())
-        .filter(|out| out.proto != Proto::Udp)
-        .map(|out| out.ports)
+        .outs()
+        .filter(|(_, out)| out.proto != Proto::Udp)
+        .map(|(_, out)| out.ports)
         .collect();
     ranges.sort_by_key(|range| range.lo);
     let mut merged: Vec<Ports> = Vec::new();
@@ -298,31 +296,34 @@ mod tests {
             "meta l4proto tcp counter reject with tcp reset"
         );
         assert_eq!(
-            refuse_line("in tcp 80; out udp to public:53"),
+            refuse_line("in tcp 80 from public\nout udp to public:53"),
             "meta l4proto tcp counter reject with tcp reset"
         );
         assert_eq!(
-            refuse_line("out https"),
+            refuse_line("out tls to public:443"),
             "meta l4proto tcp tcp dport != { 443 } counter reject with tcp reset"
         );
         assert_eq!(
-            refuse_line("out https to a.example; out tcp to host:8000-8100; out tls to public:22; out tcp to 10.0.0.0/8:8101-8200; out tcp to public:8050"),
+            refuse_line("out tls to a.example:443\nout tcp to host:8000-8100\nout tls to public:22\nout tcp to 10.0.0.0/8:8101-8200\nout tcp to public:8050"),
             "meta l4proto tcp tcp dport != { 22, 443, 8000-8200 } counter reject with tcp reset"
         );
         assert_eq!(
-            refuse_line("out tcp to public:1-100; out tcp to public:50-65535"),
+            refuse_line("out tcp to public:1-100\nout tcp to public:50-65535"),
             ""
         );
-        assert_eq!(refuse_line("out https; out tcp to public:*"), "");
         assert_eq!(
-            refuse_line("out tcp to public:65535; out tcp to public:1"),
+            refuse_line("out tls to public:443\nout tcp to public:1-65535"),
+            ""
+        );
+        assert_eq!(
+            refuse_line("out tcp to public:65535\nout tcp to public:1"),
             "meta l4proto tcp tcp dport != { 1, 65535 } counter reject with tcp reset"
         );
     }
 
     #[test]
     fn the_table_is_that_of_the_trial() {
-        let text = nft_text(&Set::parse("out https").unwrap());
+        let text = nft_text(&Set::parse("out tls to public:443").unwrap());
         for line in [
             "table inet rasta {",
             "  chain mark_out {",
