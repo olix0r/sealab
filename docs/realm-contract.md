@@ -747,7 +747,7 @@ The realm keeps its id, its name, its place, the volumes that it owns, the realm
 
 - A call whose result differs from the realm only in added binds, added attributes, added words of images, networks and devices and added tethers is taken at any time, and reaches a running task as before, but for a bind that the next point names.
   A path is added when each path that the realm held keeps its text.
-  A longer bind that takes a path from a shorter one adds no path, unless the text is the same.
+  A longer bind of a tether that takes a path from a shorter one adds no path, unless the text is the same.
   So is a call that gives a word another source that leads to the same image, network or device of the host: it changes nothing for the realm, for a realm below it or for a task.
   So is a call that gives a path of a tether another source with the same text.
   A call that changes nothing is no error.
