@@ -4,6 +4,7 @@ rasta gives a container a network that reaches only what you name.
 
 The network starts empty: no route, no DNS, no way to your machine.
 Each allowance adds one thing, such as "TLS to `example.com` on port 443", and rasta records each connection that it opens or refuses.
+An allowance is a firewall rule that can only permit, so the order of two does not matter, and one more never takes anything away.
 A program in the container needs no change and no proxy setting.
 
 rasta does this one thing.

@@ -9,6 +9,7 @@ RFC 0002 gives the mechanism that enforces it.
 A network is a set of allowances.
 The empty set is no network.
 Each allowance adds, and none removes.
+An allowance is a firewall rule that can only permit, so the order of two does not matter, and one more never takes anything away.
 
 ```
 out tls to api.example.com:443
