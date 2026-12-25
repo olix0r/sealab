@@ -49,7 +49,7 @@ RFC 0001 says "the piece" for the whole of this; here it is four processes and t
 ## The start
 
 1. `rasta` parses the allowances. A text that fails, or a set that is not within the set that a supervisor names, ends the start.
-2. It binds each port of the host that an `in` allowance claims, for both families, and never with `SO_REUSEPORT`. A port in use ends the start, so two tasks never share a claim. A port below the host's `ip_unprivileged_port_start` needs a step by root, and `rasta` gives none.
+2. It binds each port of the host that an `in` allowance claims, for both families, with no `SO_REUSEPORT`. A port in use ends the start, so two tasks never share a claim. The opener sets the option on a claimed UDP socket after the bind, so that the flows of the port share it. A port below the host's `ip_unprivileged_port_start` needs a step by root, and `rasta` gives none.
 3. It makes the island, a new network namespace in podman's user namespace: `lo`, a dummy interface, a default route for each family that the host routes, and one table of nftables.
 4. The table hands over what the task sends outward. It leaves traffic to the island's own addresses alone. Its last chain drops and counts each packet that would leave by another interface than `lo`.
 5. It makes the gate's sockets in the island: a transparent TCP listener for each family, a transparent UDP socket for each family, and a socket of the log group.
@@ -100,12 +100,13 @@ No process of rasta waits on another without a bound: a full queue drops a refus
 ## UDP
 
 1. The table marks each outward datagram of the task, and the kernel hands it to the gate's transparent socket with its destination (tried).
-2. For the first datagram of a flow, the gate makes a transparent socket of the island, bound to the destination and connected to the task's source (tried). It passes that socket, the request `udp SOURCE DESTINATION`, and the datagram to the opener.
+2. For the first datagram of a flow, the gate makes a transparent socket of the island, bound to the destination and connected to the task's source (tried). A packet's lookup can race with that `connect`, and the new socket then holds a datagram of another source. So the gate gives the socket a filter that passes its peer alone, and reads what the socket holds: a datagram of another source goes the way of a first datagram. It passes that socket, the request `udp SOURCE DESTINATION`, and the datagram to the opener.
 3. The opener decides. On a yes it makes a socket of the host for the flow, connected to the destination, and passes both to the mover. All flows of one local port of the task leave from one port of the host, which hole punching needs: connected sockets share the port, and the kernel gives each peer's datagrams to that peer's socket (tried).
 4. A datagram from a peer that the task did not send to is dropped, unless an `in` allowance admits it.
 
 - The task sees each peer's true address and port.
-- A flow ends after 30 seconds with no datagram, or after 300 when both sides have sent. When the task is at its bound of openings, a new flow replaces the oldest idle one.
+- A flow ends after 30 seconds with no datagram, or after 300 when both sides have sent. When the task is at its bound of openings, a new flow or a new connection replaces the flow that rests longest.
+- A datagram that the table refuses fails at once in the task, with "operation not permitted".
 - `tls` is TCP. UDP to port 443 is refused at once unless a `udp` allowance gives it, and a client of HTTP/3 falls back.
 - No allowance reads a packet to find a protocol. An iroh endpoint gets `tls` to port 443 of its relay's name; a direct path needs `udp` to a stated peer; a path to peers that are not known before needs `udp` to every public address.
 
@@ -115,14 +116,17 @@ No process of rasta waits on another without a bound: a full queue drops a refus
 - TCP: the opener accepts and checks the peer's address. It closes a stranger before it reads a byte. The host's kernel has then completed the stranger's handshake, so a stranger learns that the port is open.
 - For an admitted peer, the gate connects to the task from a transparent socket that is bound to the peer's true address, so the task's `accept` shows the true peer (tried, both families).
 - UDP: the opener checks the source of each datagram, and the task's answer leaves from the claimed port. A source of UDP can be forged, so the check is no authentication; the task's protocol does that.
+- The claim of a UDP port keeps out a second run of rasta, and each program that does not set `SO_REUSEPORT`. A program of the same user of the host that sets the option can bind the port too. TCP has no such gap.
+- A peer on the host itself shows as the stand-in address of the host, with its own port. `from host` admits it; a prefix admits no address that the host holds.
+- The task listens on the address of each family that it serves. A family with no route of the host does not answer a peer of that family.
 - `in` and `out` are separate. A peer that an `in` allowance admits gets answers; the task opens nothing to it without an `out` allowance.
 
 ## A supervisor
 
 - Alone: `rasta run --allow ALLOWANCE … -- podman run IMAGE`.
-- `rasta up` takes the set and a descriptor for the facts, and prints the island's path. `rasta within` compares two sets and exits 0 or 1.
-- For sealab, a network of the top realm takes a source of the kind `rasta:` with a set. A realm lends a network as it is, or lends a narrower set of a network that it holds; sealab runs the check before any task starts. A task takes a list of networks, and its set is their union.
-- sealab makes the island and gives podman its path. No caller gives a path, and `ns:` stays refused as a source.
+- A supervisor that starts the container itself needs the island without the run: `rasta up` takes the set and a descriptor for the facts, and prints the island's path. It is not built.
+- `rasta within` compares two sets and exits 0 or 1, for a supervisor that lets one party narrow the set of another.
+- For sealab, the proposal is that the top realm states allowances by name, that a realm passes whole allowances on by name, and that a task runs in the sum of the allowances of its realm. sealab then makes the island and gives podman its path; no caller gives a path. Nothing of this is built.
 - No opening is a call of the supervisor. The traffic passes beside sealab's services, as it does today, and a restart of them ends no connection.
 - The processes run in the task's own unit, so their CPU counts against the task.
 
@@ -156,8 +160,8 @@ A `refuse` adds why, and a refusal that the island's table made says so.
 - **A captured gate** asks the opener for openings, and gets what the allowances give. One thing is the gate's word alone: the server name of a ClientHello. A captured gate turns an allowance by name for `tls` into an allowance for every name at that name's addresses.
 - **A captured resolver** turns an allowance by name into an allowance for any public address on that port. The opener still refuses the host and every address that is not public. It can also carry data out in questions to the host's nameserver.
 - **A captured mover** holds connected sockets of this task's own openings, and can make or redirect none.
-- **The opener is the wall** that R9 asks for. It reads no stream; it carries the first datagram of a UDP flow from one socket to another without a look at it. Its inputs are a request of at most 64 bytes with a name of at most 253 more, and a list of addresses from the resolver.
-- **A captured opener** is bounded by its own confinement alone: seccomp limits it to TCP and UDP sockets of IPv4 and IPv6, Landlock limits its TCP connections to the ports of the allowances, and no file opens. It holds the descriptor for facts, and a netlink socket that lists the host's routes, links and neighbours. It still reaches any address on those ports, and any UDP address. A set with every port takes the bound of Landlock away.
+- **The opener is the wall** that R9 asks for. It reads no stream. It carries the first datagram of a UDP flow, and each datagram at a claimed port before its flow has sockets, without a look at a byte. Its inputs are a request of at most 64 bytes with a name of at most 253 more or with one datagram, and a list of addresses from the resolver.
+- **A captured opener** is bounded by its own confinement alone: seccomp limits it to TCP and UDP sockets of IPv4 and IPv6, Landlock limits its TCP connections to the ports of the allowances, and no file opens. It holds the descriptor for facts, and a netlink socket that lists the host's routes, links and neighbours. It still reaches any address on those ports, and any UDP address. It binds any UDP port of the host and no TCP port, and it accepts on the claimed listeners. A set with every port takes the bound of Landlock away.
 - One step by root narrows that: a table of the host that matches the opener's own uid and rejects every address of the host, but the nameserver and what `host` allowances name. It needs a uid for the opener that no other process has. This RFC does not require it.
 
 ## What programs lose
