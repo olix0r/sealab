@@ -216,6 +216,10 @@ pub fn make(set: &Set, families: Families) -> io::Result<()> {
             "0",
         )?;
     }
+    // The gate answers a DNS question from port 53 of the address that the
+    // task asked. It keeps `CAP_NET_ADMIN` alone, so the island lets a process
+    // with no capability bind each port. The one setting holds for both families.
+    std::fs::write("/proc/sys/net/ipv4/ip_unprivileged_port_start", "0")?;
     feed("nft", &["-f", "-"], &nft_text(set))
 }
 

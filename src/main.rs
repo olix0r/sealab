@@ -1,13 +1,17 @@
 //! rasta: a default-deny network for a rootless container.
 //!
-//! One binary. `check`, `within`, `ranges` and `run` are its commands. `gate`, `opener`
-//! and `resolver` are the pieces that `run` starts, each as this binary again.
+//! One binary. `check`, `within`, `ranges` and `run` are its commands. `gate`,
+//! `opener`, `mover` and `resolver` are the processes that `run` starts, each
+//! as this binary again.
 //!
-//! `unsafe` stands in the module `sys` alone. Each other module forbids it.
+//! `unsafe` stands in the module `sys` alone. Each other module forbids it. The
+//! build that misbehaves on purpose has one more module with `unsafe`,
+//! `misbehave`, which the release build lacks.
 
 #![deny(unsafe_code)]
 
 mod allow;
+mod confine;
 mod decide;
 mod dns;
 mod facts;
@@ -15,10 +19,15 @@ mod gate;
 mod hello;
 mod island;
 mod join;
+#[cfg(feature = "misbehave")]
+mod misbehave;
+mod mover;
 mod name;
+mod netlink;
 mod opener;
 mod resolver;
 mod run;
+mod seccomp;
 mod sys;
 mod wire;
 
@@ -31,7 +40,7 @@ const USAGE: &str = "\
 rasta check [--allow A]...
 rasta within [--set A]... [--of B]...
 rasta ranges
-rasta run [--allow A]... [--facts FILE] [--nameserver ADDR]... -- podman run ARG...";
+rasta run [--allow A]... [--facts FILE] [--nameserver ADDR]... [--no-confine] -- podman run ARG...";
 
 fn fail(message: &str) -> ! {
     eprintln!("rasta: {message}");
@@ -110,15 +119,25 @@ fn main() {
             print(&lines.concat());
         }
         "run" => exit(run::main(rest)),
-        "gate" | "opener" | "resolver" => {
+        "gate" | "opener" | "mover" | "resolver" => {
             let texts: Vec<String> = rest
                 .iter()
                 .map(|arg| arg.to_string_lossy().into_owned())
                 .collect();
+            // The first word says whether the process confines itself.
+            let (confined, texts) = match texts.split_first() {
+                Some((word, texts)) if word == run::CONFINE => (true, texts),
+                Some((word, texts)) if word == run::NO_CONFINE => (false, texts),
+                _ => {
+                    eprintln!("rasta {command}: \"rasta run\" starts this process");
+                    exit(run::USAGE);
+                }
+            };
             let ended = match command {
-                "gate" => gate::main(&texts),
-                "opener" => opener::main(&texts),
-                _ => resolver::main(&texts),
+                "gate" => gate::main(texts, confined),
+                "opener" => opener::main(texts, confined),
+                "mover" => mover::main(texts, confined),
+                _ => resolver::main(texts, confined),
             };
             if let Err(error) = ended {
                 eprintln!("rasta {command}: {error}");

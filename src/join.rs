@@ -60,17 +60,22 @@ fn pump(mut from: &TcpStream, mut to: &TcpStream, broken: &AtomicBool) -> u64 {
     }
 }
 
+/// Sets on a socket what the copy loop needs of it. The opener calls this
+/// before it passes a pair: the mover's filter permits the option of a reset
+/// and no other.
+pub fn prepare(stream: &TcpStream) {
+    // Urgent data stays in the stream, in its place.
+    let _ = SockRef::from(stream).set_out_of_band_inline(true);
+    let _ = stream.set_nodelay(true);
+    // A limit of time on a socket would end a connection that rests.
+    let _ = stream.set_read_timeout(None);
+    let _ = stream.set_write_timeout(None);
+}
+
 /// Joins the task's socket and the far socket, and returns when both directions
-/// have ended. It reads and writes bytes and inspects none.
+/// have ended. It reads and writes bytes and inspects none. Both sockets are
+/// prepared.
 pub fn join(task: TcpStream, far: TcpStream) -> Joined {
-    for stream in [&task, &far] {
-        // Urgent data stays in the stream, in its place.
-        let _ = SockRef::from(stream).set_out_of_band_inline(true);
-        let _ = stream.set_nodelay(true);
-        // A limit of time on a socket would end a connection that rests.
-        let _ = stream.set_read_timeout(None);
-        let _ = stream.set_write_timeout(None);
-    }
     let broken = AtomicBool::new(false);
     let (up, down) = std::thread::scope(|scope| {
         let up = std::thread::Builder::new()
@@ -117,7 +122,7 @@ pub mod tests {
         let (task, inner_task) = pair();
         let (inner_far, far) = pair();
         for s in [&inner_task, &inner_far] {
-            s.set_read_timeout(None).unwrap();
+            prepare(s);
         }
         (
             task,

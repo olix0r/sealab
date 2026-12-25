@@ -5,7 +5,7 @@
 
 use std::io;
 use std::mem;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
@@ -33,8 +33,17 @@ fn check(ret: c_int) -> io::Result<c_int> {
     }
 }
 
-/// Sends one record, and with it one descriptor when `pass` is set.
-pub fn send(sock: BorrowedFd<'_>, bytes: &[u8], pass: Option<BorrowedFd<'_>>) -> io::Result<()> {
+/// The most descriptors that one record carries: the two sockets of an opening.
+pub const MAX_PASSED: usize = 2;
+
+/// Sends one record with `sendmsg`, and with it each descriptor of `pass`.
+pub fn send(sock: BorrowedFd<'_>, bytes: &[u8], pass: &[BorrowedFd<'_>]) -> io::Result<()> {
+    if pass.len() > MAX_PASSED {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a record carries two descriptors at most",
+        ));
+    }
     let mut iov = libc::iovec {
         iov_base: bytes.as_ptr() as *mut c_void,
         iov_len: bytes.len(),
@@ -44,17 +53,21 @@ pub fn send(sock: BorrowedFd<'_>, bytes: &[u8], pass: Option<BorrowedFd<'_>>) ->
     let mut msg: libc::msghdr = unsafe { mem::zeroed() };
     msg.msg_iov = &mut iov;
     msg.msg_iovlen = 1;
-    if let Some(fd) = pass {
-        // SAFETY: `control` is aligned, zeroed, and larger than the space of one
-        // descriptor, so the first header and its data lie inside it.
+    if !pass.is_empty() {
+        let size = (pass.len() * mem::size_of::<c_int>()) as u32;
+        // SAFETY: `control` is aligned, zeroed, and larger than the space of
+        // `MAX_PASSED` descriptors, so the first header and its data lie inside it.
         unsafe {
             msg.msg_control = control.0.as_mut_ptr().cast();
-            msg.msg_controllen = libc::CMSG_SPACE(mem::size_of::<c_int>() as u32) as _;
+            msg.msg_controllen = libc::CMSG_SPACE(size) as _;
             let header = libc::CMSG_FIRSTHDR(&msg);
             (*header).cmsg_level = libc::SOL_SOCKET;
             (*header).cmsg_type = libc::SCM_RIGHTS;
-            (*header).cmsg_len = libc::CMSG_LEN(mem::size_of::<c_int>() as u32) as _;
-            ptr::write_unaligned(libc::CMSG_DATA(header).cast::<c_int>(), fd.as_raw_fd());
+            (*header).cmsg_len = libc::CMSG_LEN(size) as _;
+            let data = libc::CMSG_DATA(header).cast::<c_int>();
+            for (i, fd) in pass.iter().enumerate() {
+                ptr::write_unaligned(data.add(i), fd.as_raw_fd());
+            }
         }
     }
     loop {
@@ -75,13 +88,41 @@ pub fn send(sock: BorrowedFd<'_>, bytes: &[u8], pass: Option<BorrowedFd<'_>>) ->
     }
 }
 
+/// Sends one record with `sendto` and a null address. A process whose filter
+/// refuses `sendmsg` sends each record so.
+pub fn send_plain(sock: BorrowedFd<'_>, bytes: &[u8]) -> io::Result<()> {
+    loop {
+        // SAFETY: the kernel reads `bytes.len()` bytes of `bytes`, which lives
+        // to the end of this function.
+        let sent = unsafe {
+            libc::send(
+                sock.as_raw_fd(),
+                bytes.as_ptr().cast(),
+                bytes.len(),
+                libc::MSG_NOSIGNAL,
+            )
+        };
+        if sent < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error);
+        }
+        if sent as usize != bytes.len() {
+            return Err(io::Error::new(io::ErrorKind::WriteZero, "a record was cut"));
+        }
+        return Ok(());
+    }
+}
+
 /// What one `recvmsg` gave.
 struct Received {
     len: usize,
     flags: c_int,
     from: Option<SocketAddr>,
     dst: Option<SocketAddr>,
-    passed: Option<OwnedFd>,
+    passed: Vec<OwnedFd>,
 }
 
 fn v4(addr: &libc::sockaddr_in) -> SocketAddr {
@@ -131,7 +172,7 @@ fn receive(sock: BorrowedFd<'_>, buf: &mut [u8]) -> io::Result<Received> {
         flags: msg.msg_flags,
         from: None,
         dst: None,
-        passed: None,
+        passed: Vec::new(),
     };
     // SAFETY: the kernel wrote `msg_namelen` bytes of an address into `name`, and
     // `sockaddr_storage` is as large and as aligned as each address type.
@@ -159,9 +200,9 @@ fn receive(sock: BorrowedFd<'_>, buf: &mut [u8]) -> io::Result<Received> {
             if level == libc::SOL_SOCKET && kind == libc::SCM_RIGHTS {
                 for i in 0..size / mem::size_of::<c_int>() {
                     // The kernel made this descriptor for this process, and nothing
-                    // else owns it. All but the first close here.
+                    // else owns it.
                     let fd = OwnedFd::from_raw_fd(ptr::read_unaligned(data.cast::<c_int>().add(i)));
-                    got.passed = got.passed.or(Some(fd));
+                    got.passed.push(fd);
                 }
             } else if level == SOL_IP
                 && kind == IP_RECVORIGDSTADDR
@@ -180,8 +221,8 @@ fn receive(sock: BorrowedFd<'_>, buf: &mut [u8]) -> io::Result<Received> {
     Ok(got)
 }
 
-/// Receives one record, and the descriptor that came with it. A length of 0 is the end.
-pub fn recv(sock: BorrowedFd<'_>, buf: &mut [u8]) -> io::Result<(usize, Option<OwnedFd>)> {
+/// Receives one record, and each descriptor that came with it. A length of 0 is the end.
+pub fn recv(sock: BorrowedFd<'_>, buf: &mut [u8]) -> io::Result<(usize, Vec<OwnedFd>)> {
     let got = receive(sock, buf)?;
     if got.flags & libc::MSG_TRUNC != 0 {
         return Err(io::Error::new(
@@ -235,36 +276,6 @@ pub fn egid() -> u32 {
     unsafe { libc::getegid() }
 }
 
-/// Each address that an interface of this network namespace holds at this moment.
-pub fn host_addresses() -> io::Result<Vec<IpAddr>> {
-    let mut list: *mut libc::ifaddrs = ptr::null_mut();
-    // SAFETY: `getifaddrs` writes one pointer to a list that it allocates.
-    check(unsafe { libc::getifaddrs(&mut list) })?;
-    let mut out = Vec::new();
-    let mut at = list;
-    // SAFETY: the list is valid until `freeifaddrs`. Each node's address is null
-    // or points at a `sockaddr` of the size that its family states.
-    unsafe {
-        while !at.is_null() {
-            let addr = (*at).ifa_addr;
-            if !addr.is_null() {
-                match (*addr).sa_family as c_int {
-                    libc::AF_INET => {
-                        out.push(v4(&ptr::read_unaligned(addr.cast::<libc::sockaddr_in>())).ip())
-                    }
-                    libc::AF_INET6 => {
-                        out.push(v6(&ptr::read_unaligned(addr.cast::<libc::sockaddr_in6>())).ip())
-                    }
-                    _ => {}
-                }
-            }
-            at = (*at).ifa_next;
-        }
-        libc::freeifaddrs(list);
-    }
-    Ok(out)
-}
-
 /// Sixteen bits from the kernel's generator.
 pub fn random_u16() -> io::Result<u16> {
     let mut bytes = [0u8; 2];
@@ -283,6 +294,222 @@ pub fn die_with_parent() -> io::Result<()> {
     Ok(())
 }
 
+/// Tells the kernel that no `execve` of this process gains a privilege. A
+/// seccomp filter and a Landlock domain need this of a process with no capability.
+pub fn no_new_privs() -> io::Result<()> {
+    // SAFETY: the call takes integers alone.
+    check(unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) })?;
+    Ok(())
+}
+
+/// Makes this process one that no process of the same uid traces, and whose
+/// files in `/proc` belong to root.
+pub fn not_dumpable() -> io::Result<()> {
+    // SAFETY: the call takes integers alone.
+    check(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) })?;
+    Ok(())
+}
+
+/// Tells glibc's allocator to keep one arena for all threads. With more, it
+/// opens `/proc/sys/vm/overcommit_memory` the first time an arena of a thread
+/// shrinks, and a confined process opens no file.
+pub fn one_arena() -> io::Result<()> {
+    // SAFETY: the call takes integers alone. It returns 1 when it takes the value.
+    match unsafe { libc::mallopt(libc::M_ARENA_MAX, 1) } {
+        1 => Ok(()),
+        _ => Err(io::Error::other("the allocator refuses the limit")),
+    }
+}
+
+/// `CAP_NET_ADMIN` of `linux/capability.h`.
+pub const CAP_NET_ADMIN: u32 = 12;
+
+/// Empties the bounding set and the ambient set. The bounding set is what an
+/// `execve` could give back.
+pub fn drop_bounding_capabilities() -> io::Result<()> {
+    for cap in 0..64 {
+        // SAFETY: the calls take integers alone.
+        match unsafe { libc::prctl(libc::PR_CAPBSET_READ, cap, 0, 0, 0) } {
+            1 => check(unsafe { libc::prctl(libc::PR_CAPBSET_DROP, cap, 0, 0, 0) })?,
+            0 => continue,
+            // The kernel knows no capability with this number, and none above it.
+            _ => break,
+        };
+    }
+    // SAFETY: the call takes integers alone.
+    check(unsafe {
+        libc::prctl(
+            libc::PR_CAP_AMBIENT,
+            libc::PR_CAP_AMBIENT_CLEAR_ALL,
+            0,
+            0,
+            0,
+        )
+    })?;
+    Ok(())
+}
+
+/// Sets the capabilities of this thread to `keep` alone, or to none.
+pub fn keep_capability(keep: Option<u32>) -> io::Result<()> {
+    /// `struct __user_cap_header_struct` and `struct __user_cap_data_struct`.
+    #[repr(C)]
+    struct Header {
+        version: u32,
+        pid: c_int,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Data {
+        effective: u32,
+        permitted: u32,
+        inheritable: u32,
+    }
+    // `_LINUX_CAPABILITY_VERSION_3`: two words for each set.
+    let header = Header {
+        version: 0x2008_0522,
+        pid: 0,
+    };
+    let mut data = [Data {
+        effective: 0,
+        permitted: 0,
+        inheritable: 0,
+    }; 2];
+    if let Some(cap) = keep {
+        let word = &mut data[(cap / 32) as usize % 2];
+        word.effective = 1 << (cap % 32);
+        word.permitted = 1 << (cap % 32);
+    }
+    // SAFETY: the kernel reads one header and two words of data, which live on
+    // this stack and have the layout of the kernel's structures.
+    check(
+        unsafe { libc::syscall(libc::SYS_capset, &header as *const Header, data.as_ptr()) }
+            as c_int,
+    )?;
+    Ok(())
+}
+
+/// The Landlock ABI of this kernel. An error says that the kernel has no
+/// Landlock, or that it is off.
+pub fn landlock_abi() -> io::Result<u32> {
+    /// `LANDLOCK_CREATE_RULESET_VERSION` of `linux/landlock.h`.
+    const VERSION: libc::c_ulong = 1;
+    // SAFETY: with this flag the call takes a null pointer and a size of 0.
+    let abi = unsafe {
+        libc::syscall(
+            libc::SYS_landlock_create_ruleset,
+            ptr::null::<c_void>(),
+            0usize,
+            VERSION,
+        )
+    };
+    Ok(check(abi as c_int)? as u32)
+}
+
+/// `struct landlock_ruleset_attr`, as ABI 6 has it.
+#[repr(C)]
+struct LandlockRuleset {
+    handled_access_fs: u64,
+    handled_access_net: u64,
+    scoped: u64,
+}
+
+/// Makes a Landlock rule set that handles these rights and has no rule.
+pub fn landlock_ruleset(fs: u64, net: u64, scoped: u64) -> io::Result<OwnedFd> {
+    let attr = LandlockRuleset {
+        handled_access_fs: fs,
+        handled_access_net: net,
+        scoped,
+    };
+    // SAFETY: the kernel reads `size_of::<LandlockRuleset>()` bytes of `attr`.
+    let fd = check(unsafe {
+        libc::syscall(
+            libc::SYS_landlock_create_ruleset,
+            &attr as *const LandlockRuleset,
+            mem::size_of::<LandlockRuleset>(),
+            0u32,
+        )
+    } as c_int)?;
+    // SAFETY: `fd` is a new descriptor that nothing else owns.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// Adds the rule that lets a TCP socket use `port` for these rights.
+pub fn landlock_allow_port(ruleset: BorrowedFd<'_>, access: u64, port: u16) -> io::Result<()> {
+    /// `struct landlock_net_port_attr`, and `LANDLOCK_RULE_NET_PORT`.
+    #[repr(C)]
+    struct Port {
+        allowed_access: u64,
+        port: u64,
+    }
+    const RULE_NET_PORT: c_int = 2;
+    let attr = Port {
+        allowed_access: access,
+        port: port as u64,
+    };
+    // SAFETY: the kernel reads one `Port` at `attr`.
+    check(unsafe {
+        libc::syscall(
+            libc::SYS_landlock_add_rule,
+            ruleset.as_raw_fd(),
+            RULE_NET_PORT,
+            &attr as *const Port,
+            0u32,
+        )
+    } as c_int)?;
+    Ok(())
+}
+
+/// Puts the calling thread, and each thread that it makes, under the rule set.
+pub fn landlock_restrict(ruleset: BorrowedFd<'_>) -> io::Result<()> {
+    // SAFETY: the call takes integers alone.
+    check(
+        unsafe { libc::syscall(libc::SYS_landlock_restrict_self, ruleset.as_raw_fd(), 0u32) }
+            as c_int,
+    )?;
+    Ok(())
+}
+
+/// Installs a seccomp filter on this process. With `all_threads` the kernel
+/// puts it on each thread at once; without, on the calling thread and each
+/// thread that it makes.
+pub fn seccomp(program: &[crate::seccomp::Insn], all_threads: bool) -> io::Result<()> {
+    /// `SECCOMP_SET_MODE_FILTER` and `SECCOMP_FILTER_FLAG_TSYNC` of `linux/seccomp.h`.
+    const SET_MODE_FILTER: libc::c_uint = 1;
+    const FLAG_TSYNC: libc::c_ulong = 1;
+    let filter: Vec<libc::sock_filter> = program
+        .iter()
+        .map(|insn| libc::sock_filter {
+            code: insn.code,
+            jt: insn.jt,
+            jf: insn.jf,
+            k: insn.k,
+        })
+        .collect();
+    let prog = libc::sock_fprog {
+        len: filter.len() as libc::c_ushort,
+        filter: filter.as_ptr() as *mut libc::sock_filter,
+    };
+    let flags = if all_threads { FLAG_TSYNC } else { 0 };
+    // SAFETY: the kernel copies `prog.len` instructions from `filter`, which
+    // lives to the end of this function, and keeps no pointer.
+    check(unsafe {
+        libc::syscall(
+            libc::SYS_seccomp,
+            SET_MODE_FILTER,
+            flags,
+            &prog as *const libc::sock_fprog,
+        )
+    } as c_int)?;
+    Ok(())
+}
+
+/// The pid of the parent of this process.
+#[cfg(feature = "misbehave")]
+pub fn parent() -> u32 {
+    // SAFETY: the call has no argument and cannot fail.
+    unsafe { libc::getppid() as u32 }
+}
+
 pub const SIGTERM: c_int = libc::SIGTERM;
 pub const SIGKILL: c_int = libc::SIGKILL;
 
@@ -290,6 +517,14 @@ pub const SIGKILL: c_int = libc::SIGKILL;
 pub fn kill(pid: u32, signal: c_int) {
     // SAFETY: the call takes integers alone. A pid that is gone gives an error.
     unsafe { libc::kill(pid as libc::pid_t, signal) };
+}
+
+/// Asks the kernel whether this process may signal `pid`. It sends no signal.
+#[cfg(test)]
+pub fn may_signal(pid: u32) -> io::Result<()> {
+    // SAFETY: the call takes integers alone, and signal 0 is no signal.
+    check(unsafe { libc::kill(pid as libc::pid_t, 0) })?;
+    Ok(())
 }
 
 /// Descriptors that one child inherits, under numbers that the parent reads
@@ -315,6 +550,13 @@ impl Pass {
         self.0.iter().map(AsRawFd::as_raw_fd).collect()
     }
 
+    /// Starts `command` with the descriptors of both lists.
+    #[cfg(feature = "misbehave")]
+    pub fn spawn_with(mut self, more: Pass, command: &mut Command) -> io::Result<Child> {
+        self.0.extend(more.0);
+        self.spawn(command)
+    }
+
     /// Starts `command` with these descriptors open under the same numbers.
     pub fn spawn(self, command: &mut Command) -> io::Result<Child> {
         let numbers = self.numbers();
@@ -334,7 +576,7 @@ impl Pass {
     }
 }
 
-/// Takes a descriptor that the parent passed under this number. A piece calls
+/// Takes a descriptor that the parent passed under this number. A process calls
 /// this once for each number of its command line, before it opens anything.
 pub fn inherited(number: RawFd) -> io::Result<OwnedFd> {
     if number < 3 {
@@ -361,22 +603,32 @@ mod tests {
     fn a_record_carries_a_descriptor() {
         let (a, b) = Socket::pair(Domain::UNIX, Type::SEQPACKET, None).unwrap();
         let (mut reader, mut writer) = std::io::pipe().unwrap();
-        send(a.as_fd(), b"with", Some(reader.as_fd())).unwrap();
-        send(a.as_fd(), b"without", None).unwrap();
+        send(a.as_fd(), b"with", &[reader.as_fd()]).unwrap();
+        send(a.as_fd(), b"without", &[]).unwrap();
         let mut buf = [0u8; 16];
-        let (len, fd) = recv(b.as_fd(), &mut buf).unwrap();
-        assert_eq!(&buf[..len], b"with");
-        let mut passed = std::fs::File::from(fd.unwrap());
+        let (len, mut fds) = recv(b.as_fd(), &mut buf).unwrap();
+        assert_eq!((&buf[..len], fds.len()), (&b"with"[..], 1));
+        let mut passed = std::fs::File::from(fds.remove(0));
         writer.write_all(b"x").unwrap();
         drop(writer);
         let mut text = String::new();
         passed.read_to_string(&mut text).unwrap();
         drop(reader.read(&mut [0u8; 1]));
         assert_eq!(text, "x");
-        let (len, fd) = recv(b.as_fd(), &mut buf).unwrap();
-        assert_eq!((&buf[..len], fd.is_none()), (&b"without"[..], true));
+        let (len, fds) = recv(b.as_fd(), &mut buf).unwrap();
+        assert_eq!((&buf[..len], fds.is_empty()), (&b"without"[..], true));
+        // Two descriptors keep their order, and three are refused.
+        send(a.as_fd(), b"two", &[reader.as_fd(), a.as_fd()]).unwrap();
+        let (_, fds) = recv(b.as_fd(), &mut buf).unwrap();
+        assert_eq!(fds.len(), 2);
+        send_plain(fds[1].as_fd(), b"by the second").unwrap();
+        let (len, _) = recv(b.as_fd(), &mut buf).unwrap();
+        assert_eq!(&buf[..len], b"by the second");
+        assert!(send(a.as_fd(), b"three", &[a.as_fd(), a.as_fd(), a.as_fd()]).is_err());
+        // The copy of `a` that passed closes, so `a` is the last of its end.
+        drop(fds);
         // A record that is longer than the buffer is an error, and the end is a length of 0.
-        send(a.as_fd(), &[7u8; 32], None).unwrap();
+        send(a.as_fd(), &[7u8; 32], &[]).unwrap();
         assert!(recv(b.as_fd(), &mut buf).is_err());
         drop(a);
         assert_eq!(recv(b.as_fd(), &mut buf).unwrap().0, 0);
@@ -403,12 +655,6 @@ mod tests {
             assert_eq!(from, Some(client.local_addr().unwrap()));
             assert_eq!(dst.map(|d| (d.ip(), d.port())), Some((at.ip(), at.port())));
         }
-    }
-
-    #[test]
-    fn the_host_holds_its_loopback() {
-        let held = host_addresses().unwrap();
-        assert!(held.contains(&"127.0.0.1".parse().unwrap()), "{held:?}");
     }
 
     #[test]

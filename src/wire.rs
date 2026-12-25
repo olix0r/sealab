@@ -1,4 +1,4 @@
-//! The records between the pieces, and the socket that carries them.
+//! The records between the processes, and the socket that carries them.
 //!
 //! A record is one packet of a `SOCK_SEQPACKET` socket. Each has a fixed form,
 //! and a record with a wrong length or a field out of range is no record.
@@ -15,7 +15,7 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
 /// The longest record: an answer with `MAX_ADDRS` addresses.
 pub const MAX: usize = 10 + 1 + 17 * MAX_ADDRS;
-/// The most addresses in one answer between two pieces.
+/// The most addresses in one answer between two processes.
 pub const MAX_ADDRS: usize = 32;
 
 /// A record toward the host: from the gate to the opener, and from the opener to the resolver.
@@ -53,6 +53,24 @@ pub enum Down {
     },
 }
 
+/// A record from the opener to the mover. The two sockets of opening `id`
+/// come with it: the island's first, the host's second.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Move {
+    pub id: u64,
+}
+
+/// A record from the mover to the opener: opening `id` is closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moved {
+    pub id: u64,
+    /// Bytes from the task to the far side, and from the far side to the task.
+    pub up: u64,
+    pub down: u64,
+    /// True for a reset, false for an end of both directions.
+    pub reset: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BadRecord;
 
@@ -80,6 +98,13 @@ impl<'a> Reader<'a> {
     fn u32(&mut self) -> Result<u32, BadRecord> {
         let b = self.take(4)?;
         Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    fn u64(&mut self) -> Result<u64, BadRecord> {
+        let b = self.take(8)?;
+        let mut bytes = [0u8; 8];
+        bytes.copy_from_slice(b);
+        Ok(u64::from_be_bytes(bytes))
     }
 
     fn addr(&mut self) -> Result<IpAddr, BadRecord> {
@@ -275,11 +300,58 @@ impl Down {
     }
 }
 
-/// One end of a socket of records between two pieces.
+impl Move {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = vec![1];
+        out.extend_from_slice(&self.id.to_be_bytes());
+        out
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Move, BadRecord> {
+        let mut r = Reader(bytes);
+        if r.u8()? != 1 {
+            return Err(BadRecord);
+        }
+        let record = Move { id: r.u64()? };
+        r.end(record)
+    }
+}
+
+impl Moved {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = vec![2];
+        for field in [self.id, self.up, self.down] {
+            out.extend_from_slice(&field.to_be_bytes());
+        }
+        out.push(self.reset as u8);
+        out
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Moved, BadRecord> {
+        let mut r = Reader(bytes);
+        if r.u8()? != 2 {
+            return Err(BadRecord);
+        }
+        let (id, up, down) = (r.u64()?, r.u64()?, r.u64()?);
+        let reset = match r.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(BadRecord),
+        };
+        r.end(Moved {
+            id,
+            up,
+            down,
+            reset,
+        })
+    }
+}
+
+/// One end of a socket of records between two processes.
 pub struct Chan(OwnedFd);
 
 impl Chan {
-    /// Two joined ends. Each piece gets one end before it starts.
+    /// Two joined ends. Each process gets one end before it starts.
     pub fn pair() -> io::Result<(Chan, Chan)> {
         let (a, b) = Socket::pair(Domain::UNIX, Type::SEQPACKET, None)?;
         Ok((Chan(a.into()), Chan(b.into())))
@@ -294,22 +366,29 @@ impl Chan {
     }
 
     pub fn send(&self, record: &[u8]) -> io::Result<()> {
-        sys::send(self.0.as_fd(), record, None)
+        sys::send(self.0.as_fd(), record, &[])
     }
 
-    pub fn send_with(&self, record: &[u8], pass: BorrowedFd<'_>) -> io::Result<()> {
-        sys::send(self.0.as_fd(), record, Some(pass))
+    /// Sends a record, and with it one descriptor or two.
+    pub fn send_with(&self, record: &[u8], pass: &[BorrowedFd<'_>]) -> io::Result<()> {
+        sys::send(self.0.as_fd(), record, pass)
     }
 
-    /// The next record, and the descriptor that came with it. `None` is the end:
-    /// the peer is gone.
-    pub fn recv(&self) -> io::Result<Option<(Vec<u8>, Option<OwnedFd>)>> {
+    /// Sends a record with `sendto` in place of `sendmsg`. The mover and the
+    /// resolver pass no descriptor, and their filters refuse `sendmsg`.
+    pub fn send_plain(&self, record: &[u8]) -> io::Result<()> {
+        sys::send_plain(self.0.as_fd(), record)
+    }
+
+    /// The next record, and each descriptor that came with it. `None` is the
+    /// end: the peer is gone.
+    pub fn recv(&self) -> io::Result<Option<(Vec<u8>, Vec<OwnedFd>)>> {
         let mut buf = [0u8; MAX];
-        let (len, fd) = sys::recv(self.0.as_fd(), &mut buf)?;
+        let (len, fds) = sys::recv(self.0.as_fd(), &mut buf)?;
         if len == 0 {
             return Ok(None);
         }
-        Ok(Some((buf[..len].to_vec(), fd)))
+        Ok(Some((buf[..len].to_vec(), fds)))
     }
 }
 
@@ -455,6 +534,31 @@ mod tests {
     }
 
     #[test]
+    fn the_records_of_the_mover_have_one_form() {
+        let moved = Moved {
+            id: 7,
+            up: 1,
+            down: 2,
+            reset: false,
+        };
+        for bytes in [Move { id: 7 }.encode(), moved.encode()] {
+            for cut in 0..bytes.len() {
+                assert_eq!(Move::decode(&bytes[..cut]), Err(BadRecord));
+                assert_eq!(Moved::decode(&bytes[..cut]), Err(BadRecord));
+            }
+            let longer = [bytes.clone(), vec![0]].concat();
+            assert_eq!(Move::decode(&longer), Err(BadRecord));
+            assert_eq!(Moved::decode(&longer), Err(BadRecord));
+        }
+        // Each record is no record of the other kind, and a reset is 0 or 1.
+        assert_eq!(Move::decode(&moved.encode()), Err(BadRecord));
+        assert_eq!(Moved::decode(&Move { id: 7 }.encode()), Err(BadRecord));
+        let mut bytes = moved.encode();
+        *bytes.last_mut().unwrap() = 2;
+        assert_eq!(Moved::decode(&bytes), Err(BadRecord));
+    }
+
+    #[test]
     fn fields_out_of_range() {
         let ask = |text: &[u8]| [&[4u8, 0, 0, 0, 1, 0, 1, text.len() as u8][..], text].concat();
         assert!(Up::decode(&ask(b"a.example")).is_ok());
@@ -519,17 +623,31 @@ mod tests {
         for up in ups() {
             a.send(&up.encode()).unwrap();
         }
-        a.send_with(&Up::Sock { id: 9 }.encode(), c.as_fd())
+        a.send_with(&Up::Sock { id: 9 }.encode(), &[c.as_fd()])
             .unwrap();
         for up in ups() {
-            let (bytes, fd) = b.recv().unwrap().unwrap();
-            assert_eq!((Up::decode(&bytes), fd.is_none()), (Ok(up), true));
+            let (bytes, fds) = b.recv().unwrap().unwrap();
+            assert_eq!((Up::decode(&bytes), fds.len()), (Ok(up), 0));
         }
-        let (bytes, fd) = b.recv().unwrap().unwrap();
+        let (bytes, fds) = b.recv().unwrap().unwrap();
+        assert_eq!((Up::decode(&bytes), fds.len()), (Ok(Up::Sock { id: 9 }), 1));
+        // The records of the mover: two sockets one way, and a close the other way.
+        a.send_with(&Move { id: 1 << 40 }.encode(), &[c.as_fd(), c.as_fd()])
+            .unwrap();
+        let (bytes, fds) = b.recv().unwrap().unwrap();
         assert_eq!(
-            (Up::decode(&bytes), fd.is_some()),
-            (Ok(Up::Sock { id: 9 }), true)
+            (Move::decode(&bytes), fds.len()),
+            (Ok(Move { id: 1 << 40 }), 2)
         );
+        let moved = Moved {
+            id: 1 << 40,
+            up: 5,
+            down: u64::MAX,
+            reset: true,
+        };
+        b.send_plain(&moved.encode()).unwrap();
+        let (bytes, fds) = a.recv().unwrap().unwrap();
+        assert_eq!((Moved::decode(&bytes), fds.len()), (Ok(moved), 0));
         drop(a);
         assert!(b.recv().unwrap().is_none());
     }

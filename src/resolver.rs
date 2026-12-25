@@ -2,12 +2,14 @@
 
 #![forbid(unsafe_code)]
 
+use crate::confine::{self, Who};
 use crate::dns::{self, Answer, BadAnswer};
 use crate::name::Name;
 use crate::sys;
 use crate::wire::{Chan, Down, Up};
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
+use std::os::fd::AsFd;
 use std::time::{Duration, Instant};
 
 /// How long one nameserver has for one answer.
@@ -45,7 +47,8 @@ fn ask(servers: &[UdpSocket], name: &Name, qtype: u16) -> Answer {
             if left.is_zero() || server.set_read_timeout(Some(left)).is_err() {
                 break;
             }
-            let Ok(len) = server.recv(&mut buf) else {
+            // `recvmsg`: the filter of this process has no other call that receives.
+            let Ok((len, _)) = sys::recv(server.as_fd(), &mut buf) else {
                 break;
             };
             match dns::parse_answer(&buf[..len], id, name, qtype) {
@@ -74,7 +77,7 @@ pub fn serve(chan: &Chan, servers: &[UdpSocket]) -> io::Result<()> {
             continue;
         };
         let answer = ask(servers, &name, qtype);
-        chan.send(
+        chan.send_plain(
             &Down::Answer {
                 id,
                 rcode: answer.rcode,
@@ -87,14 +90,9 @@ pub fn serve(chan: &Chan, servers: &[UdpSocket]) -> io::Result<()> {
     Ok(())
 }
 
-/// What the resolver may do after its setup. Slice 3 fills this in: no call
-/// that makes a socket, an empty root, a uid of its own.
-fn confine() -> io::Result<()> {
-    Ok(())
-}
-
-/// The piece: `rasta resolver NAMESERVER... OPENER READY`.
-pub fn main(args: &[String]) -> Result<(), String> {
+/// The process: `rasta resolver NAMESERVER... OPENER READY`. Its sockets to
+/// the nameservers are connected before it confines itself.
+pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     let Some(first_fd) = args.len().checked_sub(2) else {
         return Err("the resolver takes two descriptors".to_string());
     };
@@ -119,7 +117,7 @@ pub fn main(args: &[String]) -> Result<(), String> {
     if servers.is_empty() {
         return Err("no nameserver of the host is in reach".to_string());
     }
-    confine().map_err(|e| e.to_string())?;
+    confine::enter(Who::Resolver, &[], confined)?;
     ready.write_all(b"r").map_err(|e| e.to_string())?;
     drop(ready);
     serve(&chan, &servers).map_err(|e| e.to_string())
@@ -276,7 +274,7 @@ pub mod tests {
     fn serves_the_opener() {
         let (opener, resolver) = Chan::pair().unwrap();
         let servers = connect(&[nameserver(script)]);
-        let piece = thread::spawn(move || serve(&resolver, &servers));
+        let served = thread::spawn(move || serve(&resolver, &servers));
         opener.send(b"no record").unwrap();
         opener
             .send(
@@ -299,6 +297,6 @@ pub mod tests {
             })
         );
         drop(opener);
-        piece.join().unwrap().unwrap();
+        served.join().unwrap().unwrap();
     }
 }

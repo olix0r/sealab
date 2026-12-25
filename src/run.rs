@@ -21,12 +21,16 @@ use std::time::{Duration, Instant};
 
 /// The exit status for a text or a command that `rasta` refuses.
 pub const USAGE: i32 = 2;
-/// The exit status when the start fails, or a piece ends before podman.
+/// The exit status when the start fails, or a process of rasta ends before podman.
 pub const FAILED: i32 = 3;
 
-/// How long the pieces have to report, and podman to end after a piece ends.
+/// How long the processes have to report, and podman to end after one of them ends.
 const START_WAIT: Duration = Duration::from_secs(10);
 const END_WAIT: Duration = Duration::from_secs(10);
+
+/// The first word of a process's command line: whether it confines itself.
+pub const CONFINE: &str = "confine";
+pub const NO_CONFINE: &str = "no-confine";
 
 /// The variable that marks the second execution, under `podman unshare`.
 const UNSHARED: &str = "RASTA_UNSHARED";
@@ -36,6 +40,8 @@ pub struct Run {
     pub set: Set,
     pub facts: Option<PathBuf>,
     pub nameservers: Vec<IpAddr>,
+    /// False under `--no-confine`: no process confines itself. For debugging.
+    pub confine: bool,
     /// `podman run ARG...`, as the caller wrote it.
     pub command: Vec<OsString>,
 }
@@ -46,6 +52,7 @@ pub fn parse(args: &[OsString]) -> Result<Run, String> {
         set: Set::default(),
         facts: None,
         nameservers: Vec::new(),
+        confine: true,
         command: Vec::new(),
     };
     let mut at = 0;
@@ -56,6 +63,10 @@ pub fn parse(args: &[OsString]) -> Result<Run, String> {
         at += 1;
         if option == "--" {
             break;
+        }
+        if option == "--no-confine" {
+            run.confine = false;
+            continue;
         }
         let name = option.to_str().unwrap_or("");
         if !["--allow", "--facts", "--nameserver"].contains(&name) {
@@ -131,12 +142,21 @@ fn podman_args(gate_pid: u32, command: &[OsString]) -> Vec<OsString> {
     args
 }
 
-/// The four processes of a run, in the order of their start.
-const GATE: usize = 0;
-const OPENER: usize = 1;
-const RESOLVER: usize = 2;
-const PODMAN: usize = 3;
-const WHO: [&str; 4] = ["the gate", "the opener", "the resolver", "podman"];
+/// The five processes of a run, in the order of their start.
+const RESOLVER: usize = 0;
+const MOVER: usize = 1;
+const OPENER: usize = 2;
+const GATE: usize = 3;
+const PODMAN: usize = 4;
+const WHO: [&str; 5] = [
+    "the resolver",
+    "the mover",
+    "the opener",
+    "the gate",
+    "podman",
+];
+/// The processes of rasta: each but podman.
+const OURS: [usize; 4] = [RESOLVER, MOVER, OPENER, GATE];
 
 enum Event {
     Ready(usize),
@@ -145,7 +165,7 @@ enum Event {
 
 /// The processes that run, by their pids.
 struct Running {
-    pids: [Option<u32>; 4],
+    pids: [Option<u32>; 5],
     events: Sender<Event>,
 }
 
@@ -166,25 +186,49 @@ impl Running {
         }
     }
 
-    /// Ends each piece. A piece holds no state that an orderly end would save.
-    fn end_pieces(&mut self) {
-        for who in [GATE, OPENER, RESOLVER] {
+    /// Ends each process of rasta. None holds state that an orderly end would save.
+    fn end_processes(&mut self) {
+        for who in OURS {
             self.signal(who, sys::SIGKILL);
             self.pids[who] = None;
         }
     }
 }
 
-/// Starts one piece with its descriptors. The numbers follow `args` on its command line.
-fn piece(name: &str, args: &[String], fds: &[&OwnedFd]) -> io::Result<Child> {
+/// Starts one process with its descriptors. The numbers follow `args` on its
+/// command line, after the word that says whether it confines itself.
+fn process(name: &str, confine: bool, args: &[String], fds: &[&OwnedFd]) -> io::Result<Child> {
     let borrowed: Vec<_> = fds.iter().map(|fd| fd.as_fd()).collect();
     let pass = Pass::new(&borrowed)?;
     let mut command = Command::new(std::env::current_exe()?);
     command
         .arg(name)
+        .arg(if confine { CONFINE } else { NO_CONFINE })
         .args(args)
         .args(pass.numbers().iter().map(|n| n.to_string()));
+    #[cfg(feature = "misbehave")]
+    if std::env::var(crate::misbehave::WHO).is_ok_and(|who| who == name) {
+        return misbehaving(command, pass);
+    }
     pass.spawn(&mut command)
+}
+
+/// Starts the process that misbehaves, with one more descriptor: the file
+/// for its lines, or standard error.
+#[cfg(feature = "misbehave")]
+fn misbehaving(mut command: Command, pass: Pass) -> io::Result<Child> {
+    use crate::misbehave::{FD, OUT};
+    let out: OwnedFd = match std::env::var_os(OUT) {
+        Some(path) => std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?
+            .into(),
+        None => io::stderr().as_fd().try_clone_to_owned()?,
+    };
+    let extra = Pass::new(&[out.as_fd()])?;
+    command.env(FD, extra.numbers()[0].to_string());
+    pass.spawn_with(extra, &mut command)
 }
 
 fn status_code(status: Option<ExitStatus>) -> i32 {
@@ -197,7 +241,7 @@ fn status_code(status: Option<ExitStatus>) -> i32 {
     }
 }
 
-/// Names the process to blame for an end. When one piece fails, its peers end
+/// Names the process to blame for an end. When one process fails, its peers end
 /// in good order a moment later, or a moment before: the one that failed is the cause.
 fn first_failure(inbox: &Receiver<Event>, who: usize, status: Option<ExitStatus>) -> usize {
     if !status.is_some_and(|status| status.success()) {
@@ -215,7 +259,7 @@ fn first_failure(inbox: &Receiver<Event>, who: usize, status: Option<ExitStatus>
     who
 }
 
-/// Runs the pieces and podman. It gives the exit status of the whole.
+/// Runs the processes of rasta and podman. It gives the exit status of the whole.
 fn supervise(run: &Run) -> Result<i32, String> {
     let nameservers: Vec<IpAddr> = if run.nameservers.is_empty() {
         let text = std::fs::read_to_string("/etc/resolv.conf")
@@ -240,15 +284,17 @@ fn supervise(run: &Run) -> Result<i32, String> {
             .map_err(|e| e.to_string())?,
     };
     let os = |e: io::Error| e.to_string();
-    // Each socket and each pipe exists before the first piece starts.
-    let (gate_end, opener_gate_end) = Chan::pair().map_err(os)?;
-    let (opener_resolver_end, resolver_end) = Chan::pair().map_err(os)?;
-    let (gate_end, opener_gate_end) = (gate_end.into_fd(), opener_gate_end.into_fd());
-    let (opener_resolver_end, resolver_end) =
-        (opener_resolver_end.into_fd(), resolver_end.into_fd());
+    // Each socket and each pipe exists before the first process starts.
+    let pair = || -> Result<(OwnedFd, OwnedFd), String> {
+        let (a, b) = Chan::pair().map_err(os)?;
+        Ok((a.into_fd(), b.into_fd()))
+    };
+    let (gate_end, opener_gate_end) = pair()?;
+    let (opener_resolver_end, resolver_end) = pair()?;
+    let (opener_mover_end, mover_end) = pair()?;
     let mut ready_readers = Vec::new();
     let mut ready_writers: Vec<OwnedFd> = Vec::new();
-    for _ in 0..3 {
+    for _ in OURS {
         let (reader, writer) = io::pipe().map_err(os)?;
         ready_readers.push(reader);
         ready_writers.push(writer.into());
@@ -261,56 +307,71 @@ fn supervise(run: &Run) -> Result<i32, String> {
 
     let (events, inbox) = mpsc::channel();
     let mut running = Running {
-        pids: [None; 4],
+        pids: [None; 5],
         events,
     };
-    // This thread starts each piece, and lives as long as each: a piece asks the
-    // kernel to kill it when the thread that made it ends.
+    // This thread starts each process, and lives as long as each: a process
+    // asks the kernel to kill it when the thread that made it ends.
     let started = (|| -> io::Result<()> {
         running.watch(
-            GATE,
-            piece(
-                "gate",
-                &[set.clone(), Families::of_host().text()],
-                &[&gate_end, &ready_writers[GATE]],
+            RESOLVER,
+            process(
+                "resolver",
+                run.confine,
+                &servers,
+                &[&resolver_end, &ready_writers[RESOLVER]],
+            )?,
+        );
+        running.watch(
+            MOVER,
+            process(
+                "mover",
+                run.confine,
+                &[],
+                &[&mover_end, &ready_writers[MOVER]],
             )?,
         );
         running.watch(
             OPENER,
-            piece(
+            process(
                 "opener",
+                run.confine,
                 std::slice::from_ref(&set),
                 &[
                     &opener_gate_end,
                     &opener_resolver_end,
+                    &opener_mover_end,
                     &ready_writers[OPENER],
                     &facts,
                 ],
             )?,
         );
         running.watch(
-            RESOLVER,
-            piece(
-                "resolver",
-                &servers,
-                &[&resolver_end, &ready_writers[RESOLVER]],
+            GATE,
+            process(
+                "gate",
+                run.confine,
+                &[set.clone(), Families::of_host().text()],
+                &[&gate_end, &ready_writers[GATE]],
             )?,
         );
         Ok(())
     })();
-    // The pieces hold their ends now. This process keeps none, so the end of a
-    // piece is the end of its sockets.
+    // The processes hold their ends now. This process keeps none, so the end
+    // of a process is the end of its sockets.
     drop((
         gate_end,
         opener_gate_end,
         opener_resolver_end,
         resolver_end,
+        opener_mover_end,
+        mover_end,
         ready_writers,
         facts,
     ));
     if let Err(error) = started {
-        running.end_pieces();
-        return Err(format!("a piece does not start: {error}"));
+        running.end_processes();
+        return Err(format!("a process does not start: {error}"));
     }
     for (who, mut reader) in ready_readers.into_iter().enumerate() {
         let events = running.events.clone();
@@ -321,18 +382,18 @@ fn supervise(run: &Run) -> Result<i32, String> {
         });
     }
     let deadline = Instant::now() + START_WAIT;
-    let mut ready = [false; 3];
-    while ready != [true; 3] {
+    let mut ready = [false; 4];
+    while ready != [true; 4] {
         match inbox.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(Event::Ready(who)) => ready[who] = true,
             Ok(Event::Gone(who, status)) => {
                 let who = first_failure(&inbox, who, status);
-                running.end_pieces();
+                running.end_processes();
                 return Err(format!("{} ends before the start is whole", WHO[who]));
             }
             Err(_) => {
-                running.end_pieces();
-                return Err("a piece does not report in time".to_string());
+                running.end_processes();
+                return Err("a process does not report in time".to_string());
             }
         }
     }
@@ -342,20 +403,20 @@ fn supervise(run: &Run) -> Result<i32, String> {
     match podman.spawn() {
         Ok(child) => running.watch(PODMAN, child),
         Err(error) => {
-            running.end_pieces();
+            running.end_processes();
             return Err(format!("podman does not start: {error}"));
         }
     }
     loop {
         match inbox.recv() {
             Ok(Event::Gone(PODMAN, status)) => {
-                running.end_pieces();
+                running.end_processes();
                 return Ok(status_code(status));
             }
             Ok(Event::Gone(who, status)) => {
                 let who = first_failure(&inbox, who, status);
                 if who == PODMAN {
-                    running.end_pieces();
+                    running.end_processes();
                     return Ok(FAILED);
                 }
                 // The task has no network now. Podman passes the signal to the container.
@@ -372,7 +433,7 @@ fn supervise(run: &Run) -> Result<i32, String> {
                         }
                     }
                 }
-                running.end_pieces();
+                running.end_processes();
                 return Ok(FAILED);
             }
             Ok(Event::Ready(_)) => {}
@@ -464,9 +525,14 @@ mod tests {
         assert_eq!(run.command.len(), 11);
         let bare = parse(&args(&["--", "podman", "run", "image"])).unwrap();
         assert_eq!(
-            (bare.set, bare.facts, bare.nameservers.len()),
-            (Set::default(), None, 0)
+            (bare.set, bare.facts, bare.nameservers.len(), bare.confine),
+            (Set::default(), None, 0, true)
         );
+        let open = parse(&args(&["--no-confine", "--", "podman", "run", "image"])).unwrap();
+        assert!(!open.confine);
+        // After "--", the words are podman's.
+        let kept = parse(&args(&["--", "podman", "run", "image", "--no-confine"])).unwrap();
+        assert!(kept.confine);
     }
 
     #[test]

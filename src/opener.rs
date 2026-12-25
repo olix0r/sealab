@@ -1,25 +1,30 @@
-//! The opener: it holds the set, decides each opening, and holds each socket
-//! of the host. It moves the bytes of a connection and inspects none.
+//! The opener: it holds the set, decides each opening, and connects each
+//! socket of the host. It passes the two sockets of an opening to the mover
+//! and keeps neither. It reads no byte of a connection: it calls no `read`
+//! and no `recv` on a socket of an opening.
 
 #![forbid(unsafe_code)]
 
 use crate::allow::Set;
+use crate::confine::{self, Who};
 use crate::decide::{
     decide, keeps, lookup, maps_name, plain, Hello, Lookup, Opening, Transport, Verdict, Why,
     World, HOST_NAME, HOST_V4, HOST_V6,
 };
 use crate::dns;
 use crate::facts::Facts;
-use crate::join::{join, reset};
+use crate::join::{prepare, reset};
 use crate::name::Name;
+use crate::netlink::Addresses;
 use crate::sys;
-use crate::wire::{Chan, Down, Up};
+use crate::wire::{Chan, Down, Move, Moved, Up};
 use serde_json::Value;
+use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
-use std::os::fd::OwnedFd;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::os::fd::{AsFd, OwnedFd};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -31,8 +36,8 @@ const SOCKET_WAIT: Duration = Duration::from_secs(5);
 /// How long a host of the outside has to accept a connection.
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
 
-/// The most connections between their record and their end, and the most
-/// questions at one time. A gate that asks for more gets refusals.
+/// The most openings between the gate's record and the mover's close, and the
+/// most questions at one time. A gate that asks for more gets refusals.
 const MAX_CONNECTIONS: usize = 4096;
 const MAX_QUESTIONS: usize = 256;
 
@@ -78,13 +83,28 @@ enum Later {
     Sock(OwnedFd),
 }
 
+/// An opening that the mover holds: the fields of its `close`, and its start.
+struct Moving {
+    fields: Vec<(&'static str, Value)>,
+    started: Instant,
+}
+
 pub struct Opener {
     set: Set,
     gate: Chan,
     resolver: Mutex<Chan>,
+    mover: Chan,
     facts: Facts,
+    /// `None` when the kernel gave no netlink socket: each address then
+    /// counts as one that the host holds.
+    addresses: Option<Addresses>,
     names: Mutex<Names>,
+    /// The openings that wait for the gate, by the gate's number.
     connections: Mutex<HashMap<u32, Sender<Later>>>,
+    /// The openings that the mover holds, by the opener's own number. A gate
+    /// that repeats a number changes no fact of another opening.
+    moving: Mutex<HashMap<u64, Moving>>,
+    next_opening: AtomicU64,
     questions: AtomicUsize,
     next_question: AtomicU32,
 }
@@ -101,7 +121,11 @@ struct Live<'a>(&'a Opener);
 impl World for Live<'_> {
     /// An error of the kernel's list counts as "the host holds it".
     fn host_holds(&self, addr: IpAddr) -> bool {
-        sys::host_addresses().map_or(true, |held| held.iter().any(|a| plain(*a) == addr))
+        let held = self.0.addresses.as_ref().map(Addresses::held);
+        match held {
+            Some(Ok(held)) => held.iter().any(|a| plain(*a) == addr),
+            _ => true,
+        }
     }
 
     fn names_of(&self, addr: IpAddr) -> Vec<Name> {
@@ -134,14 +158,18 @@ impl World for Live<'_> {
 }
 
 impl Opener {
-    pub fn new(set: Set, gate: Chan, resolver: Chan, facts: Facts) -> Opener {
+    pub fn new(set: Set, gate: Chan, resolver: Chan, mover: Chan, facts: Facts) -> Opener {
         Opener {
             set,
             gate,
             resolver: Mutex::new(resolver),
+            mover,
             facts,
+            addresses: Addresses::open().ok(),
             names: Mutex::default(),
             connections: Mutex::default(),
+            moving: Mutex::default(),
+            next_opening: AtomicU64::new(1),
             questions: AtomicUsize::new(0),
             next_question: AtomicU32::new(1),
         }
@@ -272,7 +300,7 @@ impl Opener {
         let _ = self.gate.send(&reply);
     }
 
-    /// Decides one connection, opens it, and moves its bytes to its end.
+    /// Decides one connection, opens it, and passes its two sockets to the mover.
     fn connection(&self, id: u32, addr: IpAddr, port: u16, later: Receiver<Later>) {
         let opening = Opening {
             transport: Transport::Tcp,
@@ -345,40 +373,68 @@ impl Opener {
         self.facts.write("open", &fields);
         fields.retain(|(key, _)| *key != "allowance" && *key != "asked");
         let started = Instant::now();
-        let mut close = |extra: Vec<(&'static str, Value)>| {
-            fields.extend(extra);
-            fields.push(("ms", (started.elapsed().as_millis() as u64).into()));
+        // An opening that never reaches the mover closes here, with no byte moved.
+        let close = |mut fields: Vec<(&'static str, Value)>, error: String| {
+            fields.extend([
+                ("up", 0.into()),
+                ("down", 0.into()),
+                ("error", error.into()),
+                ("ms", (started.elapsed().as_millis() as u64).into()),
+            ]);
             self.facts.write("close", &fields);
         };
         let _ = self.gate.send(&Down::Go { id }.encode());
         let Ok(Later::Sock(fd)) = later.recv_timeout(SOCKET_WAIT) else {
-            return close(vec![
-                ("up", 0.into()),
-                ("down", 0.into()),
-                ("error", "the gate passed no socket".into()),
-            ]);
+            return close(fields, "the gate passed no socket".to_string());
         };
         let task = TcpStream::from(fd);
-        match TcpStream::connect_timeout(&SocketAddr::new(to, port), CONNECT_WAIT) {
-            Ok(far) => {
-                let joined = join(task, far);
-                let mut extra: Vec<(&'static str, Value)> =
-                    vec![("up", joined.up.into()), ("down", joined.down.into())];
-                if joined.reset {
-                    extra.push(("reset", true.into()));
-                }
-                close(extra);
-            }
+        let far = match dial(SocketAddr::new(to, port)) {
+            Ok(far) => far,
             Err(error) => {
                 // A far host that is down looks like one that refuses: a reset.
                 reset(task);
-                close(vec![
-                    ("up", 0.into()),
-                    ("down", 0.into()),
-                    ("error", error.kind().to_string().into()),
-                ]);
+                return close(fields, error.kind().to_string());
+            }
+        };
+        prepare(&task);
+        prepare(&far);
+        let opening = self.next_opening.fetch_add(1, Ordering::Relaxed);
+        // The mover's close finds the opening, however soon it comes.
+        lock(&self.moving).insert(opening, Moving { fields, started });
+        let passed = self
+            .mover
+            .send_with(&Move { id: opening }.encode(), &[task.as_fd(), far.as_fd()]);
+        if passed.is_err() {
+            reset(task);
+            if let Some(moving) = lock(&self.moving).remove(&opening) {
+                close(moving.fields, "the mover took no socket".to_string());
             }
         }
+        // The opener's copies of both sockets close here. The mover holds the pair.
+    }
+
+    /// Writes the fact of each close that the mover reports, until the mover
+    /// is gone. A report for no opening of this opener changes nothing.
+    pub fn closes(&self) -> io::Result<()> {
+        while let Some((bytes, _)) = self.mover.recv()? {
+            let Ok(moved) = Moved::decode(&bytes) else {
+                continue;
+            };
+            let Some(Moving {
+                mut fields,
+                started,
+            }) = lock(&self.moving).remove(&moved.id)
+            else {
+                continue;
+            };
+            fields.extend([("up", moved.up.into()), ("down", moved.down.into())]);
+            if moved.reset {
+                fields.push(("reset", true.into()));
+            }
+            fields.push(("ms", (started.elapsed().as_millis() as u64).into()));
+            self.facts.write("close", &fields);
+        }
+        Ok(())
     }
 
     /// Reads the gate's records until the gate is gone.
@@ -394,7 +450,7 @@ impl Opener {
                     let (sender, later) = mpsc::channel();
                     let full = {
                         let mut connections = lock(&self.connections);
-                        let full = connections.len() >= MAX_CONNECTIONS;
+                        let full = connections.len() + lock(&self.moving).len() >= MAX_CONNECTIONS;
                         if !full {
                             connections.insert(id, sender);
                         }
@@ -420,7 +476,8 @@ impl Opener {
                     }
                 }
                 Up::Sock { id } => {
-                    if let (Some(sender), Some(fd)) = (lock(&self.connections).get(&id), passed) {
+                    let fd = passed.into_iter().next();
+                    if let (Some(sender), Some(fd)) = (lock(&self.connections).get(&id), fd) {
                         let _ = sender.send(Later::Sock(fd));
                     }
                 }
@@ -454,33 +511,62 @@ impl Opener {
     }
 }
 
-/// What the opener may do after its setup. Slice 3 fills this in: an empty
-/// root, seccomp, Landlock by the ports of the set, a uid of its own.
-fn confine(_set: &Set) -> io::Result<()> {
-    Ok(())
+/// Connects a TCP socket of the host. The connect blocks, and ends with an
+/// error after `CONNECT_WAIT`: the kernel bounds a blocking connect by the
+/// socket's limit of time for a send.
+fn dial(to: SocketAddr) -> io::Result<TcpStream> {
+    let socket = Socket::new(Domain::for_address(to), Type::STREAM, Some(Protocol::TCP))?;
+    socket.set_write_timeout(Some(CONNECT_WAIT))?;
+    match socket.connect(&to.into()) {
+        Ok(()) => Ok(socket.into()),
+        // The kernel's word for a blocking connect that ran out of time.
+        Err(error) if error.raw_os_error() == Some(libc::EINPROGRESS) => {
+            Err(io::ErrorKind::TimedOut.into())
+        }
+        Err(error) => Err(error),
+    }
 }
 
-/// The piece: `rasta opener SET GATE RESOLVER READY FACTS`.
-pub fn main(args: &[String]) -> Result<(), String> {
+/// The process: `rasta opener SET GATE RESOLVER MOVER READY FACTS`.
+pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     let set =
         Set::parse(args.first().ok_or("the opener takes a set")?).map_err(|e| e.to_string())?;
     let fd = |at: usize| -> Result<_, String> {
         let number = args
             .get(at)
             .and_then(|text| text.parse().ok())
-            .ok_or("the opener takes four descriptors")?;
+            .ok_or("the opener takes five descriptors")?;
         sys::inherited(number).map_err(|e| format!("descriptor {number}: {e}"))
     };
-    let (gate, resolver) = (Chan::from_fd(fd(1)?), Chan::from_fd(fd(2)?));
-    let mut ready = std::fs::File::from(fd(3)?);
-    let facts = Facts::new(std::fs::File::from(fd(4)?));
+    let (gate, resolver, mover) = (
+        Chan::from_fd(fd(1)?),
+        Chan::from_fd(fd(2)?),
+        Chan::from_fd(fd(3)?),
+    );
+    let mut ready = std::fs::File::from(fd(4)?);
+    let facts = Facts::new(std::fs::File::from(fd(5)?));
     sys::die_with_parent().map_err(|e| e.to_string())?;
-    confine(&set).map_err(|e| e.to_string())?;
+    let ports = confine::opener_ports(&set);
+    let opener = Arc::new(Opener::new(set, gate, resolver, mover, facts));
+    if opener.addresses.is_none() {
+        return Err("the kernel gives no netlink socket for the host's addresses".to_string());
+    }
+    confine::enter(Who::Opener, &ports, confined)?;
     ready.write_all(b"o").map_err(|e| e.to_string())?;
     drop(ready);
-    Arc::new(Opener::new(set, gate, resolver, facts))
-        .serve()
-        .map_err(|e| e.to_string())
+    let me = Arc::clone(&opener);
+    thread::Builder::new()
+        .spawn(move || {
+            // With no mover, no opening moves a byte. The run ends.
+            let end = me.closes();
+            eprintln!(
+                "rasta opener: the mover is gone{}",
+                end.err().map(|e| format!(": {e}")).unwrap_or_default()
+            );
+            std::process::exit(crate::run::FAILED);
+        })
+        .map_err(|e| e.to_string())?;
+    opener.serve().map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -490,9 +576,8 @@ pub mod tests {
     use crate::resolver;
     use std::io::Read;
     use std::net::TcpListener;
-    use std::os::fd::AsFd;
 
-    /// An opener and a resolver in threads, with a scripted nameserver behind.
+    /// An opener, a mover and a resolver in threads, with a scripted nameserver behind.
     /// The test holds the gate's end, and reads the facts from a file.
     pub struct Bench {
         /// The gate's end of the socket to the opener, until a gate takes it.
@@ -506,14 +591,19 @@ pub mod tests {
         let file = std::fs::File::create(&facts).unwrap();
         let (gate, opener_side) = Chan::pair().unwrap();
         let (to_resolver, resolver_side) = Chan::pair().unwrap();
+        let (to_mover, mover_side) = Chan::pair().unwrap();
         let servers = resolver::connect(&[resolver::tests::nameserver(resolver::tests::script)]);
         thread::spawn(move || resolver::serve(&resolver_side, &servers));
+        thread::spawn(move || crate::mover::serve(mover_side));
         let opener = Arc::new(Opener::new(
             Set::parse(set).unwrap(),
             opener_side,
             to_resolver,
+            to_mover,
             Facts::new(file),
         ));
+        let me = Arc::clone(&opener);
+        thread::spawn(move || me.closes());
         thread::spawn(move || opener.serve());
         Bench {
             gate: Some(gate),
@@ -533,7 +623,7 @@ pub mod tests {
         /// Sends the record `Sock` with the socket, as the gate does after a `Go`.
         pub fn pass(&self, id: u32, socket: TcpStream) {
             self.chan()
-                .send_with(&Up::Sock { id }.encode(), socket.as_fd())
+                .send_with(&Up::Sock { id }.encode(), &[socket.as_fd()])
                 .unwrap();
         }
 

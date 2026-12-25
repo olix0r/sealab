@@ -1,10 +1,11 @@
-//! The gate: the piece in the island. It takes what the kernel hands over,
+//! The gate: the process in the island. It takes what the kernel hands over,
 //! reads the first bytes of a connection and the task's DNS questions, and
 //! asks the opener. It holds no socket of the host and no allowance.
 
 #![forbid(unsafe_code)]
 
 use crate::allow::Set;
+use crate::confine::{self, Who};
 use crate::decide::Hello;
 use crate::dns::{self, NoQuestion, Question};
 use crate::hello::{self, Found};
@@ -243,7 +244,7 @@ impl Gate {
                 // The socket passes to the opener, and this copy closes.
                 if let Some(stream) = lock(&self.connections).remove(&id) {
                     self.opener
-                        .send_with(&Up::Sock { id }.encode(), stream.as_fd())?;
+                        .send_with(&Up::Sock { id }.encode(), &[stream.as_fd()])?;
                 }
             }
             Down::Refuse { id, alert } => {
@@ -289,12 +290,6 @@ impl Gate {
     }
 }
 
-/// What the gate may do after its setup. Slice 3 fills this in: `CAP_NET_ADMIN`
-/// alone, an empty root, seccomp, a uid of its own.
-fn confine() -> io::Result<()> {
-    Ok(())
-}
-
 /// Moves this process into the island: a new network namespace, in a user
 /// namespace of this task alone, where uid and gid 0 map to the caller's own.
 fn enter_island() -> io::Result<()> {
@@ -307,8 +302,8 @@ fn enter_island() -> io::Result<()> {
     std::fs::write("/proc/self/gid_map", format!("0 {gid} 1"))
 }
 
-/// The piece: `rasta gate SET FAMILIES OPENER READY`.
-pub fn main(args: &[String]) -> Result<(), String> {
+/// The process: `rasta gate SET FAMILIES OPENER READY`.
+pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     let set = Set::parse(args.first().ok_or("the gate takes a set")?).map_err(|e| e.to_string())?;
     let families = args
         .get(1)
@@ -327,7 +322,7 @@ pub fn main(args: &[String]) -> Result<(), String> {
     enter_island().map_err(|e| format!("the island's namespaces: {e}"))?;
     island::make(&set, families).map_err(|e| format!("the island: {e}"))?;
     let listeners = island::listeners().map_err(|e| format!("the island's sockets: {e}"))?;
-    confine().map_err(|e| e.to_string())?;
+    confine::enter(Who::Gate, &[], confined)?;
     ready.write_all(b"g").map_err(|e| e.to_string())?;
     drop(ready);
     Arc::new(Gate::new(opener))
@@ -349,7 +344,7 @@ mod tests {
     }
 
     #[test]
-    fn the_hello_arrives_in_pieces_and_stays_in_the_socket() {
+    fn the_hello_arrives_in_two_parts_and_stays_in_the_socket() {
         let (mut task, accepted) = pair();
         let bytes = hello("api.example.com");
         let (first, second) = bytes.split_at(20);
@@ -493,5 +488,165 @@ mod tests {
         assert!(facts
             .iter()
             .any(|fact| fact["ev"] == "refuse-name" && fact["name"] == "other.test"));
+    }
+
+    /// The variable that makes the test below serve as a gate: the numbers of
+    /// its three descriptors, and the port of DNS.
+    const AS_GATE: &str = "RASTA_TEST_GATE";
+
+    /// The gate needs the island, so no test here starts `rasta gate`. This
+    /// test runs the gate's own code in a process of its own, over plain
+    /// sockets of loopback, under the gate's seccomp filter in the kernel. The
+    /// test itself stands in the place of the opener and of the task.
+    #[test]
+    fn the_gate_serves_under_its_filter() {
+        if let Ok(text) = std::env::var(AS_GATE) {
+            let numbers: Vec<i32> = text.split(',').map(|n| n.parse().unwrap()).collect();
+            let opener = Chan::from_fd(sys::inherited(numbers[0]).unwrap());
+            let tcp = TcpListener::from(sys::inherited(numbers[1]).unwrap());
+            let udp = Socket::from(sys::inherited(numbers[2]).unwrap());
+            let program = crate::seccomp::program(&confine::rules(Who::Gate, false)).unwrap();
+            sys::one_arena().unwrap();
+            sys::no_new_privs().unwrap();
+            // The test harness has threads of its own. The filter holds each.
+            sys::seccomp(&program, true).unwrap();
+            let mut gate = Gate::new(opener);
+            gate.dns_port = numbers[3] as u16;
+            gate.transparent = false;
+            let served = Arc::new(gate).serve(Listeners {
+                tcp: vec![tcp],
+                udp: vec![udp],
+            });
+            std::process::exit(if served.is_ok() { 0 } else { 1 });
+        }
+        let (opener, gate_end) = Chan::pair().unwrap();
+        let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+        let udp = Socket::new(Domain::IPV4, Type::DGRAM, None).unwrap();
+        udp.set_reuse_address(true).unwrap();
+        sys::set_int(udp.as_fd(), sys::SOL_IP, sys::IP_RECVORIGDSTADDR, 1).unwrap();
+        udp.bind(&"127.0.0.1:0".parse::<SocketAddr>().unwrap().into())
+            .unwrap();
+        let (tcp_at, udp_at) = (
+            tcp.local_addr().unwrap(),
+            udp.local_addr().unwrap().as_socket().unwrap(),
+        );
+        let pass = sys::Pass::new(&[gate_end.as_fd(), tcp.as_fd(), udp.as_fd()]).unwrap();
+        let numbers = pass.numbers();
+        let mut child = pass
+            .spawn(
+                std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--exact",
+                        "gate::tests::the_gate_serves_under_its_filter",
+                        "--nocapture",
+                        "--test-threads=1",
+                    ])
+                    .stdout(std::process::Stdio::null())
+                    .env(
+                        AS_GATE,
+                        format!(
+                            "{},{},{},{}",
+                            numbers[0],
+                            numbers[1],
+                            numbers[2],
+                            udp_at.port()
+                        ),
+                    ),
+            )
+            .unwrap();
+        drop((gate_end, tcp, udp));
+        let up = || Up::decode(&opener.recv().unwrap().expect("the gate is gone").0).unwrap();
+        let connect = || {
+            let task = TcpStream::connect(tcp_at).unwrap();
+            task.set_read_timeout(Some(Duration::from_secs(20)))
+                .unwrap();
+            let Up::Tcp { id, addr, port } = up() else {
+                panic!("no record of the connection");
+            };
+            assert_eq!((addr, port), (tcp_at.ip(), tcp_at.port()));
+            (task, id)
+        };
+        // A hello in two parts, a refusal with the alert, and a reset.
+        let (mut task, id) = connect();
+        opener.send(&Down::NeedHello { id }.encode()).unwrap();
+        let bytes = hello("api.example.com");
+        let (first, second) = bytes.split_at(20);
+        task.write_all(first).unwrap();
+        thread::sleep(Duration::from_millis(60));
+        task.write_all(second).unwrap();
+        assert_eq!(
+            up(),
+            Up::Hello {
+                id,
+                hello: Hello::Name(Name::parse("api.example.com").unwrap())
+            }
+        );
+        opener
+            .send(&Down::Refuse { id, alert: true }.encode())
+            .unwrap();
+        let mut alert = [0u8; 7];
+        task.read_exact(&mut alert).unwrap();
+        assert_eq!(alert, ALERT);
+        assert!(task.read(&mut alert).is_err());
+        // A go: the accepted socket passes to the opener, with each byte in it.
+        let (mut task, id) = connect();
+        task.write_all(b"first bytes").unwrap();
+        opener.send(&Down::Go { id }.encode()).unwrap();
+        let (bytes, mut fds) = opener.recv().unwrap().unwrap();
+        assert_eq!(Up::decode(&bytes), Ok(Up::Sock { id }));
+        let mut passed = TcpStream::from(fds.remove(0));
+        let mut buf = [0u8; 11];
+        passed.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf, b"first bytes");
+        // A refusal with no alert.
+        let (mut task, id) = connect();
+        opener
+            .send(&Down::Refuse { id, alert: false }.encode())
+            .unwrap();
+        assert_eq!(
+            task.read(&mut alert).unwrap_err().kind(),
+            io::ErrorKind::ConnectionReset
+        );
+        // A question, and its answer from a socket that the gate makes for it.
+        let task = UdpSocket::bind("127.0.0.1:0").unwrap();
+        task.set_read_timeout(Some(Duration::from_millis(250)))
+            .unwrap();
+        task.connect(udp_at).unwrap();
+        let query = dns::tests::question(0x1111, &[b"ok", b"test"], dns::A);
+        let mut answered = false;
+        // Without a transparent socket, the answering socket can take the next
+        // question, so this test asks again, as the test above does.
+        for _ in 0..80 {
+            task.send(&query).unwrap();
+            let Up::Ask { id, qtype, name } = up() else {
+                panic!("no record of the question");
+            };
+            assert_eq!((qtype, name.as_str()), (dns::A, "ok.test"));
+            opener
+                .send(
+                    &Down::Answer {
+                        id,
+                        rcode: 0,
+                        ttl: 60,
+                        addrs: vec!["93.184.216.34".parse().unwrap()],
+                    }
+                    .encode(),
+                )
+                .unwrap();
+            let mut buf = [0u8; 512];
+            if let Ok(len) = task.recv(&mut buf) {
+                let name = Name::parse("ok.test").unwrap();
+                let parsed = dns::parse_answer(&buf[..len], 0x1111, &name, dns::A).unwrap();
+                assert_eq!(parsed.addrs.len(), 1);
+                answered = true;
+                break;
+            }
+        }
+        assert!(answered);
+        // The gate lives to this point, and ends in good order with its opener.
+        assert!(child.try_wait().unwrap().is_none());
+        drop(opener);
+        let status = child.wait().unwrap();
+        assert_eq!(status.code(), Some(0), "{status}");
     }
 }
