@@ -103,7 +103,7 @@ func TestApplyWritesThePrefixOfATether(t *testing.T) {
 	}
 	// Another source is a difference, and apply makes it.
 	other := strings.Replace(printedTethers, `"/p": "/providers"`, `"/p": "/providers/eq"`, 1)
-	const want = "tethers low /p: differs: text \"/providers/eq\", realm \"/providers\"\n"
+	const want = "tether low /p: differs: text \"/providers/eq\", realm \"/providers\"\n"
 	if code, out, errb := applyAt(w.socket, other, "--check", "-"); code != 3 || out != want || errb != "" {
 		t.Errorf("--check of another source: exit %d, stdout %q, stderr %q", code, out, errb)
 	}

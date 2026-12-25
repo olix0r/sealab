@@ -206,11 +206,11 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 // names of in.Bind: each NAME=REALM/.../NAME2, a path of realms from it, the
 // last of which serves NAME2 now or has a realm NAME2. With exact, the inward
 // names that the call does not give go; see planOwn. For the root it takes
-// images, networks and devices too, each word with a source of the host, and an
-// tethers: see planRoot. It takes no other member. The check of each source and the write
-// of the record happen under one lock, so a removal of the realm below or of
-// its daemon comes before the check or after the write. The Runner checks the
-// new texts of the root's tethers before the lock (checkNew).
+// images, networks and devices too, each word with a source of the host, and
+// tethers: see planRoot. It takes no other member. The check of each source and
+// the write of the record happen under one lock, so a removal of the realm below
+// or of its daemon comes before the check or after the write. The Runner checks
+// the new texts of the root's tethers before the lock (checkNew).
 func (l *Linker) bindOwn(ctx context.Context, caller *child, in bindInput) error {
 	x, ok := base(caller)
 	if !ok {
@@ -480,7 +480,7 @@ func (l *Linker) offers(x *child, target string, starting bool) bool {
 
 // planRoot sets in rec, a copy of the record of the root, the words and the
 // tethers that the Bind in of the root gives, and returns the new held set of
-// each realm below, or the refusal. A change of a word or of the text of an
+// each realm below, or the refusal. A change of a word or of the text of a
 // tether, or its removal, waits for the daemons and the tasks of each realm
 // that holds what it leads to through it. A word that a realm below holds does
 // not go, and nor does the last tether of a bind of a realm below. The caller

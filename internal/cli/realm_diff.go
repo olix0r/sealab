@@ -131,7 +131,7 @@ func realmDifferences(t, l statedRealm) []difference {
 	out = append(out, compare("image", byName(t.Images), byName(l.Images))...)
 	out = append(out, compare("network", byName(t.Networks), byName(l.Networks))...)
 	out = append(out, compare("device", byName(t.Devices), byName(l.Devices))...)
-	out = append(out, compare("tethers", byName(t.Tethers), byName(l.Tethers))...)
+	out = append(out, compare("tether", byName(t.Tethers), byName(l.Tethers))...)
 	out = append(out, compare("mount", mounts(t.Volumes), mounts(l.Volumes))...)
 	out = append(out, variables(t.Env, l.Env)...)
 	out = append(out, compare("workdir", one(t.Workdir), one(l.Workdir))...)

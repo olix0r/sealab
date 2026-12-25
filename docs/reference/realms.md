@@ -277,7 +277,7 @@ A prefix also gives what is added below it later, so `models` gains each tether 
 
 Three things follow from the table:
 
-- A realm that holds a prefix only to lend it on runs its own tasks in all of it.
+- A realm that holds a prefix only to lend it on gives each tether below it to its own tasks too.
   Above, a task of `models` reaches both providers.
 - A realm that holds a network word too has a way beside its tethers: each start in it can name the word.
   To make the tethers the only way out, lend the realm no network word.
@@ -474,7 +474,7 @@ A line gives the kind, the place and the name, and then `missing` when only the 
 `-` stands for what one side does not say.
 A line about a variable names its key, and shows no value.
 The kinds `volume`, `inward`, `realm` and `daemon` are whole objects.
-The others are the members of a realm or of a daemon: `bind`, `attr`, `image`, `network`, `device`, `tethers`, `mount` (a volume that a realm takes), `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max`, `args`, `devices`, `serve`, `local` and `cron`.
+The others are the members of a realm or of a daemon: `bind`, `attr`, `image`, `network`, `device`, `tether`, `mount` (a volume that a realm takes), `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max`, `args`, `devices`, `serve`, `local` and `cron`.
 A realm or a daemon that only one side has is one line.
 The lines come in a fixed order: the volumes, the inward names and the realms, and in a realm its members and then its daemons, each group by name.
 A mount with no mode is `rw`, a schedule is compared with one space between its fields, and the order of `devices` and of `serve` says nothing.

@@ -36,7 +36,8 @@ The traffic of a network does not pass through the Linker ("A realm's networks")
 - The environment and the working directory are settings for the tasks of the realm.
   They are not lent: a realm below starts with none ("A realm's environment", "A realm's working directory").
 - A realm has no process of its own.
-  A task is a program that runs in a realm, in a container whose network is the one that its start names, or else reaches what the realm's tethers lead to, and holds the realm's services under the same paths ("A task").
+  A task is a program that runs in a realm, in a container.
+  It holds the realm's services under the same paths, and has the network that its start names, or else the realm's tethers ("A task").
 - The root realm, the host's own socket, is the one exception: it holds every service of the host, each under its own service name, and the system's three services at `/sys/realm`, `/sys/task` and `/sys/volume` ("The system's paths"), and its list follows the directory where the host's services serve (`docs/reference/services.md`, "The host's services").
   It also holds each attribute that the Linker knows ("A realm's attributes").
 - The Linker serves each task that runs on a socket of its own.
@@ -559,7 +560,7 @@ A task of the realm whose start names no network has the realm's tethers, and re
   An added tether reaches the next task, and not one that runs.
 - On a host with no `rasta`, the start of a task that has tethers gets the Runner's `unavailable`, and starts nothing.
   A daemon waits and tries again, as after any start that fails.
-- A realm that holds a prefix only to lend it on runs its own tasks in all of it.
+- A realm that holds a prefix only to lend it on gives each tether below it to its own tasks too.
 - A realm that holds a network word too has a way beside its tethers: each start in it can name the word.
   An operator who wants the tethers as the only way out lends the realm no network word.
 - An `in` tether claims a port of the host for one task.

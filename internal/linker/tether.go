@@ -81,7 +81,7 @@ func checkTethers(in map[string]string) error {
 	for _, path := range paths {
 		for _, other := range paths {
 			if other != path && under(other, path) {
-				return service.Errorf(service.InvalidArgument, "the root holds %s and %s below it: no path of a tether of the root has a path below it", path, other)
+				return service.Errorf(service.InvalidArgument, "the root holds %s and %s below it: a tether of the root has no other below it", path, other)
 			}
 		}
 	}
