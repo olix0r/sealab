@@ -985,7 +985,20 @@ pub fn parent() -> u32 {
 
 pub const SIGTERM: c_int = libc::SIGTERM;
 pub const SIGINT: c_int = libc::SIGINT;
+pub const SIGHUP: c_int = libc::SIGHUP;
+pub const SIGQUIT: c_int = libc::SIGQUIT;
 pub const SIGKILL: c_int = libc::SIGKILL;
+
+/// True when this process ignores `signal`. A program that `nohup` starts
+/// ignores `SIGHUP`, and so does each child of it.
+pub fn ignores(signal: c_int) -> bool {
+    // SAFETY: `sigaction` is plain data. With no new action, the kernel
+    // writes the present one at `now` and changes nothing.
+    unsafe {
+        let mut now: libc::sigaction = mem::zeroed();
+        libc::sigaction(signal, ptr::null(), &mut now) == 0 && now.sa_sigaction == libc::SIG_IGN
+    }
+}
 
 /// Sends a signal to a child. The caller holds the child's `Child` still, so
 /// it has not waited for it, and the number is the child's own.

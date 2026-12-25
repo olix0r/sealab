@@ -134,6 +134,11 @@ pub fn refusal(words: &[String]) -> Option<String> {
     None
 }
 
+/// The path of the profile of the run whose inner `rasta` has the number `pid`.
+pub fn path(dir: &Path, pid: u32) -> PathBuf {
+    dir.join(format!("seccomp-{pid}.json"))
+}
+
 /// The file of the profile for one run. It is gone when the run ends.
 pub struct File(PathBuf);
 
@@ -141,7 +146,7 @@ impl File {
     /// Writes the profile of this host to a file of this run in `dir`.
     pub fn write(dir: &Path) -> Result<File, String> {
         let text = text(std::env::consts::ARCH)?;
-        let path = dir.join(format!("seccomp-{}.json", std::process::id()));
+        let path = path(dir, std::process::id());
         // A run that the kernel killed left its file, and this run has its number.
         let _ = std::fs::remove_file(&path);
         std::fs::OpenOptions::new()

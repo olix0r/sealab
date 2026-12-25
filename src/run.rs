@@ -21,6 +21,17 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// Writes one line to standard error. A closed terminal takes no line, and
+/// the end of a run goes on without it: `eprintln` would panic there.
+macro_rules! say {
+    ($($words:tt)*) => {{
+        let _ = io::Write::write_fmt(
+            &mut io::stderr(),
+            format_args!("{}\n", format_args!($($words)*)),
+        );
+    }};
+}
+
 /// The exit status for a text or a command that `rasta` refuses.
 pub const USAGE: i32 = 2;
 /// The exit status when the start fails, or a process of rasta ends before podman.
@@ -42,6 +53,9 @@ const INNER_LOOK: Duration = Duration::from_millis(50);
 const INNER_WAIT: Duration = Duration::from_secs(2);
 /// How long the opener has to end by itself after the gate.
 const OPENER_WAIT: Duration = Duration::from_millis(500);
+/// How long the outer `rasta` waits for the id of a container whose podman
+/// client lives after the inner one is gone.
+const ID_WAIT: Duration = Duration::from_secs(10);
 /// How long `podman rm` has to remove the container.
 const REMOVE_WAIT: Duration = Duration::from_secs(30);
 
@@ -76,10 +90,15 @@ fn stat_of(pid: u32) -> Option<(u32, u64)> {
     parent_and_start(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
 }
 
+/// The process number that `file` holds.
+fn number_in(file: &Path) -> Option<u32> {
+    std::fs::read_to_string(file).ok()?.trim().parse().ok()
+}
+
 /// The process number in `file`, when that process descends from this one.
 /// A number that the kernel gave to another process since is no such number.
 fn inner_of(file: &Path) -> Option<u32> {
-    let inner: u32 = std::fs::read_to_string(file).ok()?.trim().parse().ok()?;
+    let inner = number_in(file)?;
     let (own, mut at) = (std::process::id(), inner);
     // `podman unshare` stands between the two, as one process or as two.
     for _ in 0..16 {
@@ -422,8 +441,8 @@ struct Files {
 }
 
 impl Files {
-    fn new(dir: &Path) -> Files {
-        let pid = std::process::id();
+    /// The files of the run whose inner `rasta` has the number `pid`.
+    fn of(dir: &Path, pid: u32) -> Files {
         Files {
             island: dir.join(format!("island-{pid}")),
             cidfile: dir.join(format!("container-{pid}")),
@@ -508,7 +527,7 @@ fn remove_container(podman: &OsStr, cidfile: &Path) -> Option<String> {
         }
     });
     if !matches!(removed, Ok(true)) {
-        eprintln!("rasta: podman does not remove the container {id}");
+        say!("rasta: podman does not remove the container {id}");
     }
     Some(id)
 }
@@ -984,7 +1003,7 @@ fn tend(running: &mut Running, command: &[OsString], files: &Files) -> i32 {
     match podman.spawn() {
         Ok(child) => running.watch(PODMAN, child),
         Err(error) => {
-            eprintln!("rasta: podman does not start: {error}");
+            say!("rasta: podman does not start: {error}");
             return FAILED;
         }
     }
@@ -1000,16 +1019,16 @@ fn tend(running: &mut Running, command: &[OsString], files: &Files) -> i32 {
                 let who = running.first_failure(who, status);
                 if who != PODMAN {
                     // The task has no network now.
-                    eprintln!("rasta: {} ends; the container ends with it", WHO[who]);
+                    say!("rasta: {} ends; the container ends with it", WHO[who]);
                 }
                 break (FAILED, false);
             }
             Ok(Event::Signal(signal)) => {
-                eprintln!("rasta: signal {signal}; the container ends");
+                say!("rasta: signal {signal}; the container ends");
                 break (128 + signal, false);
             }
             Ok(Event::Orphan) => {
-                eprintln!("rasta: the process that started rasta is gone; the container ends");
+                say!("rasta: the process that started rasta is gone; the container ends");
                 break (FAILED, false);
             }
             Ok(Event::Ready(_)) => {}
@@ -1082,23 +1101,62 @@ fn pass_signals(mut child: Child, file: &Path, inbox: &Receiver<Outer>) -> i32 {
             }
         }
     }
-    let status = child.wait().ok();
-    let _ = std::fs::remove_file(file);
-    status_code(status)
+    status_code(child.wait().ok())
+}
+
+/// True while a podman client runs that writes the container's id to
+/// `cidfile`: the path stands in its command line.
+fn client_lives(cidfile: &Path) -> bool {
+    let word = [b"--cidfile=", cidfile.as_os_str().as_encoded_bytes()].concat();
+    let Ok(processes) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    processes.flatten().any(|process| {
+        std::fs::read(process.path().join("cmdline"))
+            .is_ok_and(|line| line.split(|byte| *byte == 0).any(|said| said == word))
+    })
+}
+
+/// Ends what an inner `rasta` left that is gone without its cleanup, such
+/// as after a `SIGKILL`: the container, the island's file and the file of
+/// the profile. `inner` is the number that it had. Its four processes and
+/// the claimed ports are gone with it.
+///
+/// The podman client may live on, and write the container's id a moment
+/// later. Podman bound the island in its own mount namespace, and the
+/// kernel ends that bind when this process removes the file.
+fn clean_after(podman: &OsStr, dir: &Path, inner: u32) {
+    let files = Files::of(dir, inner);
+    let since = Instant::now();
+    while container_id(&files.cidfile).is_none()
+        && client_lives(&files.cidfile)
+        && since.elapsed() < ID_WAIT
+    {
+        thread::sleep(INNER_LOOK);
+    }
+    remove_container(podman, &files.cidfile);
+    // The client then ends by itself, and restores the caller's terminal.
+    let since = Instant::now();
+    while client_lives(&files.cidfile) && since.elapsed() < CLIENT_WAIT {
+        thread::sleep(INNER_LOOK);
+    }
+    let _ = std::fs::remove_file(crate::profile::path(dir, inner));
 }
 
 /// The first execution, as a plain user: it starts `rasta run` again under
 /// `podman unshare`, as root of podman's user namespace, and stays as its
 /// parent. It gives the exit status of the whole.
 fn run_unshared(podman: &OsStr, args: &[OsString]) -> Result<i32, String> {
-    let file = inner_file(&runtime_dir()?, std::process::id());
+    let dir = runtime_dir()?;
+    let file = inner_file(&dir, std::process::id());
     // A run that the kernel killed left its file, and this run has its number.
     let _ = std::fs::remove_file(&file);
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let (events, inbox) = mpsc::channel();
     // This thread holds the signals back before it makes any other, so one
     // thread alone takes them.
-    sys::block_signals(&END_SIGNALS).map_err(|e| format!("the signals: {e}"))?;
+    let ends = end_signals();
+    sys::block_signals(&ends).map_err(|e| format!("the signals: {e}"))?;
     let mut command = Command::new(podman);
     command
         .arg("unshare")
@@ -1112,7 +1170,7 @@ fn run_unshared(podman: &OsStr, args: &[OsString]) -> Result<i32, String> {
         .map_err(|e| format!("\"podman unshare\" does not start: {e}"))?;
     let (signals, pid) = (events.clone(), child.id());
     thread::spawn(move || {
-        while let Ok(signal) = sys::wait_signal(&END_SIGNALS) {
+        while let Ok(signal) = sys::wait_signal(&ends) {
             if signals.send(Outer::Signal(signal)).is_err() {
                 return;
             }
@@ -1122,11 +1180,28 @@ fn run_unshared(podman: &OsStr, args: &[OsString]) -> Result<i32, String> {
         sys::wait_exit(pid);
         let _ = events.send(Outer::Gone);
     });
-    Ok(pass_signals(child, &file, &inbox))
+    let code = pass_signals(child, &file, &inbox);
+    // The inner `rasta` removes this file with the last of its run. A file
+    // that is still there says that it ended without its cleanup.
+    if let Some(inner) = number_in(&file) {
+        say!("rasta: the inner process ended without its cleanup; the container ends");
+        clean_after(podman, &dir, inner);
+    }
+    let _ = std::fs::remove_file(&file);
+    Ok(code)
 }
 
-/// The signals that end a run in good order.
-const END_SIGNALS: [i32; 2] = [sys::SIGTERM, sys::SIGINT];
+/// The signals that end a run in good order. A closed terminal sends
+/// `SIGHUP` to both processes of `rasta run`, and Ctrl-\ sends `SIGQUIT`. A
+/// caller that runs `rasta` under `nohup` asks it to outlive the terminal,
+/// so a `SIGHUP` that this process ignores at its start stays ignored.
+fn end_signals() -> Vec<i32> {
+    let mut signals = vec![sys::SIGTERM, sys::SIGINT, sys::SIGQUIT];
+    if !sys::ignores(sys::SIGHUP) {
+        signals.push(sys::SIGHUP);
+    }
+    signals
+}
 
 /// Runs the processes of rasta and podman. It gives the exit status of the whole.
 fn supervise(run: &Run) -> Result<i32, String> {
@@ -1135,14 +1210,15 @@ fn supervise(run: &Run) -> Result<i32, String> {
     // profile ends the start here.
     let profile = crate::profile::File::write(&dir)?;
     let command = profile.command(&run.command);
-    let mut files = Files::new(&dir);
+    let mut files = Files::of(&dir, std::process::id());
     let mut running = Running::new();
     // This thread holds the signals back before it makes any other, so one
     // thread alone takes them. Each child starts with no signal held back.
-    sys::block_signals(&END_SIGNALS).map_err(|e| format!("the signals: {e}"))?;
+    let ends = end_signals();
+    sys::block_signals(&ends).map_err(|e| format!("the signals: {e}"))?;
     let events = running.events.clone();
     thread::spawn(move || {
-        while let Ok(signal) = sys::wait_signal(&END_SIGNALS) {
+        while let Ok(signal) = sys::wait_signal(&ends) {
             if events.send(Event::Signal(signal)).is_err() {
                 return;
             }
@@ -1185,7 +1261,7 @@ pub fn main(args: &[OsString]) -> i32 {
     let run = match parse(args) {
         Ok(run) => run,
         Err(error) => {
-            eprintln!("rasta: {error}");
+            say!("rasta: {error}");
             return USAGE;
         }
     };
@@ -1193,19 +1269,19 @@ pub fn main(args: &[OsString]) -> i32 {
     // is the root of the container. A map that does not read counts as that.
     let map = std::fs::read_to_string("/proc/self/uid_map");
     if map.map_or(true, |map| whole_range(&map)) && sys::euid() == 0 {
-        eprintln!("rasta: rasta runs no container as root of the host: run it as a plain user, with rootless podman");
+        say!("rasta: rasta runs no container as root of the host: run it as a plain user, with rootless podman");
         return USAGE;
     }
     // Root of podman's user namespace owns the island, and podman joins it.
     if sys::euid() != 0 {
         if std::env::var_os(UNSHARED).is_some() {
-            eprintln!("rasta: \"podman unshare\" does not make this process root of podman's user namespace");
+            say!("rasta: \"podman unshare\" does not make this process root of podman's user namespace");
             return FAILED;
         }
         return match run_unshared(&run.command[0], args) {
             Ok(code) => code,
             Err(error) => {
-                eprintln!("rasta: {error}");
+                say!("rasta: {error}");
                 FAILED
             }
         };
@@ -1213,7 +1289,7 @@ pub fn main(args: &[OsString]) -> i32 {
     match supervise(&run) {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("rasta: {error}");
+            say!("rasta: {error}");
             FAILED
         }
     }
@@ -1933,6 +2009,49 @@ mod tests {
         let stat = "77 (a b) c)) S 5 77 77 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 123456 9 9 9";
         assert_eq!(parent_and_start(stat), Some((5, 123_456)));
         assert_eq!(parent_and_start("77 (sh"), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_closed_terminal_and_a_quit_end_a_run() {
+        let ends = end_signals();
+        for signal in [sys::SIGTERM, sys::SIGINT, sys::SIGQUIT] {
+            assert!(ends.contains(&signal), "{signal}");
+        }
+        // Under `nohup`, a closed terminal ends no run.
+        assert_eq!(ends.contains(&sys::SIGHUP), !sys::ignores(sys::SIGHUP));
+        // The kernel ignores no `SIGKILL`, and a Rust program ignores `SIGPIPE`.
+        assert!(sys::ignores(libc::SIGPIPE) && !sys::ignores(sys::SIGKILL));
+    }
+
+    #[test]
+    fn the_outer_rasta_ends_what_a_killed_inner_one_left() {
+        // The client of the container lives, and writes the id late.
+        let does = "rm \"$cid\"; sleep 0.4; echo 0123456789abcdef >\"$cid\"; exec sleep 0.6";
+        let (dir, command, _files) = fake_podman("left", does);
+        let inner = 4_194_304;
+        let files = Files::of(&dir, inner);
+        let profile = crate::profile::path(&dir, inner);
+        for file in [&files.island, &profile] {
+            std::fs::write(file, "left").unwrap();
+        }
+        assert!(!client_lives(&files.cidfile));
+        let args = podman_args(&files.island, &files.cidfile, 1024, &command);
+        let mut client = Command::new(&command[0]).args(args).spawn().unwrap();
+        while !client_lives(&files.cidfile) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        clean_after(&command[0], &dir, inner);
+        client.wait().unwrap();
+        assert_eq!(log(&dir).matches(REMOVAL).count(), 1, "{}", log(&dir));
+        for file in [&files.island, &files.cidfile, &profile] {
+            assert!(!file.exists(), "{}", file.display());
+        }
+        // With no client and no id, nothing waits and no container is removed.
+        let started = Instant::now();
+        clean_after(&command[0], &dir, inner);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(log(&dir).matches(REMOVAL).count(), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 
