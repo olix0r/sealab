@@ -42,7 +42,8 @@ realm socket. The kinds are:
 ` + kindsHelp() + `
 The realm's name of a kind is the value of its variable, or the default when
 the variable is not set. A variable that is empty is not set. A value that is
-no valid name of a service ends the proxy before COMMAND starts. The proxy
+neither a path of the realm nor a valid name of a service ends the proxy before
+COMMAND starts. The proxy
 finds each kind by its name. The name must also have the kind's protocol, a
 check that only catches a name bound to a service of another API and grants
 nothing. For each kind:

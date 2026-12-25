@@ -146,41 +146,11 @@ services.sealab.images.bridge-image = sealab.packages.${pkgs.stdenv.hostPlatform
 
 No module starts a bridge, and none names a relay.
 
-The volume, the network words, the bind of `/peers` and the first call are those of "Join two hosts".
-The realms hold the image, and a task of the image makes the key file.
-On `apple`:
-
-```
-sealab realm new us --bind /apple/cider=/cider --image bridge-image --network bridge --volume bridge:bridge
-sealab task run --realm us bridge-image -- key --key /vol/bridge/apple.key
-```
-
-On `us`:
-
-```
-sealab realm new peers --image bridge-image --network bridge --volume bridge:bridge
-sealab task run --realm peers bridge-image -- key --key /vol/bridge/us.key
-```
-
-After each operator has the public key of the other, on `apple`:
-
-```
-sealab daemon new bridge --realm us --network bridge bridge-image -- \
-  --key /vol/bridge/apple.key --peer KEY-OF-US --connect /run/sealab/sealab.sock --port 47842
-```
-
-On `us`:
-
-```
-sealab daemon new apple --realm peers --serve apple --local --network bridge bridge-image -- \
-  --key /vol/bridge/us.key --peer KEY-OF-APPLE \
-  --listen /run/sealab/serve/apple.sock --peer-addr ADDRESS-OF-APPLE:47842
-```
+The commands are those of "Join two hosts", with two changes.
+Each `realm new` has `--image bridge-image` in the place of `--image base`, and no task copies the binary.
+Each command of a task or of a daemon has `bridge-image --` in the place of `base -- /vol/bridge/sealab-bridge`.
 
 The program runs as the user 1000 of its container, as a task of `base` does, and not as the root: it takes datagrams from any sender.
-
-The package `sealab-bridge` of the flake links musl, where the build of `docs/reference/building.md`, "The bridge", links the GNU C library.
-No run used `--relay` or `--lookup` with the package of the flake.
 
 `nix/nixos-test.nix` joins its two machines by commands of this form: a task of one machine calls a service of the other.
 
@@ -240,7 +210,9 @@ sealab-bridge --key FILE --peer KEY [--listen SOCKET] [--connect SOCKET]
 - `--port PORT` and `--addr IP` name the local UDP socket.
   The default is a port that the system picks, on `0.0.0.0`.
 - `--peer-addr IP:PORT` names where the peer accepts.
+  A peer with an IPv6 address needs an IPv6 `--addr`, such as `::`, because the program refuses a mix of the two.
 
+The program needs `--listen`, `--connect` or both.
 One process may listen and connect, and one link carries both directions.
 One link carries at least 256 calls at once in each direction, and 256 is the number of calls that the Linker lets into one served name at once.
 A call above the limit of the link waits, with no answer, until enough other calls end.
@@ -277,7 +249,6 @@ When that address is the one that the peer already sends to, the peer learns not
 
 - `--relay URL` uses the relay at the URL, which both ends name.
   The relay learns both public keys and the addresses of both hosts, and carries the link while no direct path stands.
-  The program resolves the relay's name with the DNS of its task.
 - `--lookup` publishes the public key with the URL of the relay of `--relay` and the addresses of the UDP socket to the lookup service of n0, the makers of iroh, and asks it for the addresses of the peer.
 
 With either option, the program resolves names with the DNS of its task and with no other resolver.
@@ -290,6 +261,5 @@ A key that is not the peer's gets no stream, and its refusals write at most one 
 With neither `--relay` nor `--lookup`, iroh keeps a record for each address that a datagram came from, and frees none while the program runs.
 iroh gives the program no call that frees a record, and none that bounds their number.
 So a sender that forges its source addresses grows the memory of the program, by about 230 bytes for each address.
-One million datagrams, each from its own address of the loopback, took the build of `docs/reference/building.md`, "The bridge", from 10 MB to 241 MB, and the package of the flake, which links musl, from 8 MB to 236 MB.
 The bound is the memory limit of the realm of the bridge, which is 2 GiB for a realm directly below the root that names no `--memory` (`docs/reference/realms.md`, "Names, labels, limits and depth").
 At that limit the kernel can kill the program, and the daemon then starts it again, with no record.

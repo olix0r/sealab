@@ -3,8 +3,9 @@
 ## What the host needs
 
 - Linux with systemd, a user manager of systemd for your user, and rootless podman with Quadlet.
-- `/usr/bin/podman`, `/usr/bin/journalctl`, `/usr/bin/systemd-cat`, `/usr/bin/cat` and `/bin/sh`, at those paths.
-  Each of the first four is the default of a flag of `sealab runner` (`--podman`, `--journalctl`, `--systemd-cat`, `--cat`), and `/bin/sh` is fixed.
+- A range of sub-ids for your user in `/etc/subuid` and `/etc/subgid`, which rootless podman needs.
+- `/usr/bin/podman`, `/usr/bin/journalctl`, `/usr/bin/systemd-cat`, `/usr/bin/cat`, `/usr/bin/mkdir` and `/bin/sh`, at those paths, and `ip` for a service or a task with a network.
+  Each of the first four is the default of a flag of `sealab runner` (`--podman`, `--journalctl`, `--systemd-cat`, `--cat`).
 - Go 1.27, the version that `go.mod` names, or a later one, and `git` for the repository.
 - The network at each build: Go fetches the modules of `go.mod`, and podman fetches a Debian image and Debian's packages.
 - A file system for `$XDG_STATE_HOME`, by default `~/.local/state`, on a disk that can free a range of a file (`FALLOC_FL_PUNCH_HOLE`).
@@ -33,21 +34,13 @@ systemctl --user start sealab-runner sealab-linker
 ```
 
 The start of each of the two units comes back when that program serves, because both units have `Notify=true`.
-The units and the image `localhost/sealab:dev` go together: a unit of this form over an older image fails after systemd's limit for a start, 90 seconds.
-A Linker that has realms to bring back waits up to 30 seconds for the Runner (`restoreWait` in `internal/linker/record.go`), so start the two units in one command.
 
 The directory `~/.config/containers/systemd` is Quadlet's directory for a user whose `XDG_CONFIG_HOME` is not set.
 
-This is the whole core, and it runs a task:
+This is the whole core.
+The last four commands of `README.md`, "Try it", run a first task on it.
 
-```
-bin/sealab realm bind --image base=localhost/sealab-base:dev
-bin/sealab realm new first --image base
-bin/sealab task run --realm first base -- echo hello
-bin/sealab realm remove first
-```
-
-The first command gives the root the word `base` for the image, and a realm directly below the root takes an image by a word of the root (see `docs/reference/realms.md`, "The words of the root").
+`sealab realm bind --image base=localhost/sealab-base:dev` gives the root the word `base` for the image, and a realm directly below the root takes an image by a word of the root (see `docs/reference/realms.md`, "The words of the root").
 The directory of the host's services is empty, so the root holds the services `/sys/realm`, `/sys/task` and `/sys/volume` alone.
 
 This document writes `bin/sealab`, and others write `sealab`: for that form, link the binary into a directory of your `PATH`, as `ln -s "$PWD/bin/sealab" ~/.local/bin/sealab` does.
@@ -63,6 +56,7 @@ The first command prints a table of the root's services, each with its protocol 
 `sealab volume list` lists the volumes that the host offers, with `-` under `OWNER`, and it prints only its header on a new host.
 When the host has made no realm, `sealab realm list` prints only the header `REALM  ID  HOLDS  RUNNING  ENDED`.
 `bin/sealab service describe /sys/task` lists the endpoints of one service, each with the first sentence of its description, and `bin/sealab service describe /sys/task/Spawn` shows how to call one endpoint: its input, its output and examples.
+When a unit does not start, `journalctl --user -u sealab-linker` or `journalctl --user -u sealab-runner` holds the cause.
 
 `docs/reference/host.md` says what sealab keeps on a host, where, and with what bounds.
 
@@ -95,7 +89,7 @@ systemctl --user daemon-reload
 systemctl --user start sealab-svc-anthropic.service
 
 bin/sealab realm bind --image agent=localhost/sealab-agent:dev
-bin/sealab realm new reef --bind anthropic --image agent
+bin/sealab realm new reef --bind /model/anthropic=/anthropic --image agent
 bin/sealab task run --realm reef agent -- claude 'What can you reach from here?'
 ```
 
@@ -106,8 +100,7 @@ Add `2>/dev/null` to see the answer alone.
 
 The key is an API key of Anthropic or a token of `claude setup-token` (see `docs/reference/inference.md`, "The key file").
 The key's directory has the mode 0700 and its file 0600, as `demo/place-key.sh` makes them.
-The name of the service is your choice: this document says `anthropic`, and other documents say `main.anthropic`.
-On this host, write `--bind anthropic` where another document writes `--bind anthropic=main.anthropic`.
+The name of the service is your choice: where another document writes `main.anthropic`, write `anthropic` on this host.
 The name of the secret's directory need not be the name of the service.
 `docs/reference/services.md`, "A service of the host, from start to end" says what each command does, and how to remove the service.
 
@@ -118,7 +111,7 @@ It stands on "An agent with a model".
 
 ```
 bin/sealab volume new notes
-bin/sealab realm new desk --bind anthropic --image base --image agent \
+bin/sealab realm new desk --bind /model/anthropic=/anthropic --image base --image agent \
   --volume notes:work --workdir /vol/work
 tar -C ~/notes -c . | bin/sealab task run --realm desk base -- tar -C /vol/work -x
 bin/sealab task run --realm desk agent -- claude 'Read the files here. Write what is still to do in todo.md.'
@@ -131,29 +124,22 @@ The third command copies your files into the volume, and the fifth writes the re
 The last two remove the realm, and then the volume with the copy.
 The agent can change and delete every file in `/vol/work`, and it can send what it reads there to its model.
 It cannot reach `~/notes`.
-`sealab volume new NAME --dir DIR` lends a directory itself in place of a copy, and then a task can change each file there that its user may write (`docs/reference/volumes.md`, "A volume of a directory of the host").
+`sealab volume new NAME --dir DIR` lends a directory itself in place of a copy.
+The user of the images here is not your user: a task reads and writes there only what the modes of the files allow any other user (`docs/reference/volumes.md`, "A volume of a directory of the host").
 A copy is safer than the one original that you have.
 
 ### The other services
 
-Build only the services that you want.
 Each one is a binary and an image, and its own document says how to start it; the steps that start `sealab-svc-antigravity` and renew its login are in `docs/reference/inference.md`, "The Antigravity service", those that start `sealab-svc-jev` are in "The Jev service", and those that start `sealab-svc-tinker` are in "The Tinker service".
 
 ```
-CGO_ENABLED=0 go build -o bin/sealab-svc-openai ./cmd/sealab-svc-openai
-CGO_ENABLED=0 go build -o bin/sealab-svc-antigravity ./cmd/sealab-svc-antigravity
-CGO_ENABLED=0 go build -o bin/sealab-svc-jev ./cmd/sealab-svc-jev
-CGO_ENABLED=0 go build -o bin/sealab-svc-tinker ./cmd/sealab-svc-tinker
-CGO_ENABLED=0 go build -o bin/sealab-svc-llama ./cmd/sealab-svc-llama
-CGO_ENABLED=0 go build -o bin/sealab-svc-git ./cmd/sealab-svc-git
 cp /etc/ssl/certs/ca-certificates.crt bin/
-podman build -t localhost/sealab-svc-openai:dev -f images/svc-openai/Containerfile bin
-podman build -t localhost/sealab-svc-antigravity:dev -f images/svc-antigravity/Containerfile bin
-podman build -t localhost/sealab-svc-jev:dev -f images/svc-jev/Containerfile bin
-podman build -t localhost/sealab-svc-tinker:dev -f images/svc-tinker/Containerfile bin
-podman build -t localhost/sealab-svc-llama:dev -f images/svc-llama/Containerfile bin
-podman build -t localhost/sealab-svc-git:dev -f images/svc-git/Containerfile bin
+s=openai    # or antigravity, jev, tinker, llama, git
+CGO_ENABLED=0 go build -o bin/sealab-svc-$s ./cmd/sealab-svc-$s
+podman build -t localhost/sealab-svc-$s:dev -f images/svc-$s/Containerfile bin
 ```
+
+Set `s` to the service that you want, and run the commands once for each.
 
 The telemetry service builds in another way, with cgo and a static C library: `docs/reference/telemetry.md`, "The build" and "The image and the unit" give its commands.
 
@@ -162,31 +148,9 @@ The telemetry service builds in another way, with cgo and a static C library: `d
 The base image is a build from the same binary (see `docs/reference/agents.md`, "The images").
 Its stage `lower` is the base image without the binary, and the agent image, the image for the work and the Tinker image stand on it, as `localhost/sealab-base-lower:dev`.
 
-Each task image copies `sealab` above its packages and tools.
-Only the agent image adds a layer above it, for the skill.
-`localhost/sealab:dev` and the base image take `sealab` from `bin`, and each other task image copies it from the base image.
-The layers below the binary change seldom.
-A build after a change of sealab's code alone makes one new layer of the binary's size in each image, and one of the skill, about 5 kB, in the agent image.
-It keeps the packages, Go and the harnesses (Claude Code, the Codex CLI and the Antigravity CLI).
-On one host, a build of the earlier images, one for each of two harnesses, made about 90 MB of new layers for six images.
-Nobody has measured the agent image.
-The module `sealab` for Python is in the stage `lower`, so a change of `images/base/sealab.py` makes anew each layer of each image that stands on that stage.
-A change of a layer makes anew each layer that stands on it, so an image built on `localhost/sealab-base:dev` or on `localhost/sealab-work:dev` makes all of its own layers anew at each change of the code.
-
 The agent image is layers on the stage `lower` of the base image, with the binary of the base image, so it needs both builds of the core (see `docs/reference/agents.md`, "The agent image").
 Its build context is `images/agent`, which holds the program that makes and renews the login of `agy`.
-The sha256 of the release package of the Codex CLI is a build argument with no default: the build stops without it.
-The sum is in the release's asset list on GitHub, under the tag `rust-v0.172.0`, for the asset `codex-package-x86_64-unknown-linux-musl.tar.zst`.
 For an arm64 host, give `CODEX_SHA256_ARM64`, the sha256 of `codex-package-aarch64-unknown-linux-musl.tar.zst`.
-
-```
-podman build -t localhost/sealab-agent:dev \
-  --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
-```
-
-It is one image for the three harnesses, and it runs a plain command too.
-`sealab task run agent -- claude 'TASK'` starts Claude Code, `codex` and `agy` in the place of `claude` start the two others, and `sealab task run agent -- sh -c 'CMD'` runs a command.
-The release of `agy` is pinned in the Containerfile, by version and sha512.
 Nobody has built this image for arm64.
 
 The image for the work is a build, on the stage `lower` of the base image (see `docs/reference/agents.md`, "The image for the work").
@@ -211,7 +175,6 @@ rm -rf $CTX
 
 The build also fetches git, patch and the C compiler from Debian.
 `-modcacherw` leaves the module cache writable, so that `rm` can remove it.
-With the same files at the same paths, a build with a context made anew kept the layers of jj, Go and the modules, at new file times.
 The stage `lower` holds all of the image but the binary, and the image's top layer copies the `sealab` of the base image.
 Build it again after each build of the base image, and after a change of `go.mod`.
 
@@ -222,18 +185,11 @@ podman build --build-arg BASE=localhost/sealab-work-lower:dev -t localhost/seala
   --build-arg CODEX_SHA256_AMD64=SHA256 -f images/agent/Containerfile images/agent
 ```
 
-A host built an earlier image of Codex from a build file of its own, and the real Codex CLI ran in it with a stand-in for the realm.
-A host ran a Codex agent of that build as a task in a realm, through `sealab-proxy` and the OpenAI service with an account login, against the provider's account backend: three calls, each answered 200 (see `docs/reference/inference.md`, "An account login").
-
 Build each image again after the build that it stands on, and after each build of the base image, whose binary it holds.
 
 `localhost/sealab:dev` holds only the static binary `sealab`.
-`localhost/sealab-svc-anthropic:dev` holds the static binary `sealab-svc-anthropic` and the certificate authorities of the host that built it, for a daemon of a realm; the unit of a service of the host mounts the host's own over them.
+The image of each service of a model but `llama` holds the static binary of the service and the certificate authorities of the host that built it, for a daemon of a realm; the unit of a service of the host mounts the host's own over them.
 On a host whose bundle of certificate authorities is at another path, copy that file to `bin/ca-certificates.crt`.
-`localhost/sealab-svc-openai:dev` holds the static binary `sealab-svc-openai` and the certificate authorities, as `localhost/sealab-svc-anthropic:dev` does.
-`localhost/sealab-svc-antigravity:dev` holds the static binary `sealab-svc-antigravity` and the certificate authorities, as `localhost/sealab-svc-anthropic:dev` does.
-`localhost/sealab-svc-jev:dev` holds the static binary `sealab-svc-jev` and the certificate authorities of the host that built it, as `localhost/sealab-svc-anthropic:dev` does.
-`localhost/sealab-svc-tinker:dev` holds the static binary `sealab-svc-tinker` and the certificate authorities, as `localhost/sealab-svc-anthropic:dev` does.
 `localhost/sealab-svc-llama:dev` holds llama.cpp's server at `/opt/llama`, the CUDA run-time libraries that it loads, and the binary `sealab-svc-llama`.
 It holds no model.
 Its build fetches Ubuntu's packages and llama.cpp's source at one commit, which a sum checks.
@@ -263,7 +219,7 @@ The words stay after a restart and a reboot, and a build of an image under the s
 
 On a host with Nix, the module `services.sealab` of this repository's flake installs sealab for one user, with no build by hand.
 The flake has the module for home-manager, and for NixOS ("For an account of NixOS").
-The host needs the first two lines of "What the host needs" and its line on `$XDG_STATE_HOME`, and linger as in "Install".
+The host needs the first three lines of "What the host needs" and its line on `$XDG_STATE_HOME`, and linger as in "Install".
 It needs no Go and no clone of the repository.
 
 In the flake of your home-manager configuration, add the input and the module:
@@ -392,7 +348,7 @@ For an agent with a model, place the key as in "An agent with a model", in a dir
 
 A switch then makes the realm `svc/anthropic` with a daemon that serves `anthropic`, gives the root the service `/anthropic`, and gives the root the words `agent`, `ant` and `inet`.
 The two realms hold the attribute `sealab.telemetry/facts`, so the telemetry service counts the tokens of each call (`docs/reference/telemetry.md`, "The Linker's spans").
-`sealab realm new reef --bind anthropic --image agent` and `sealab task run --realm reef agent -- claude 'What can you reach from here?'` then work.
+`sealab realm new reef --bind /model/anthropic=/anthropic --image agent` and `sealab task run --realm reef agent -- claude 'What can you reach from here?'` then work.
 The image `agent` then holds the harness Claude Code, the build that `images/agent/Containerfile` names.
 Its entry point is the proxy, and `claude` in it is the front (see `docs/reference/agents.md`, "The fronts").
 
@@ -408,7 +364,7 @@ The fragment `openai` states the inference service for OpenAI in the same form, 
 - A change of `login` reaches no daemon that is there: remove the daemon and start the unit again, as the text on the fragment `git` below says.
 
 A switch then makes the realm `svc/openai` with a daemon that serves `openai`, and gives the root the service `/openai` and the words `agent`, `oai` and `inet`.
-`sealab realm new pair --bind openai --image agent` and `sealab task run --realm pair agent -- codex 'What can you reach from here?'` then work.
+`sealab realm new pair --bind /model/openai=/openai --image agent` and `sealab task run --realm pair agent -- codex 'What can you reach from here?'` then work.
 
 The fragment `antigravity` states the inference service for the harness `agy`, on a Google account's subscription (`docs/reference/inference.md`, "The Antigravity service"):
 
@@ -433,7 +389,7 @@ podman run --rm -it --pull=never --read-only --tmpfs /tmp --tmpfs /var/tmp \
 
 The program runs `agy login --no-browser`, which prints an address to open and takes a code, and puts the login in the directory as the file `antigravity-oauth-token`.
 On NixOS the account of sealab is that of the module, and "For an account of NixOS" says how to act as it; its directory is below its own home, such as `/var/lib/sealab/secrets/antigravity`.
-`sealab realm new trio --bind antigravity --image agent` and `sealab task run --realm trio agent -- agy 'What can you reach from here?'` then work.
+`sealab realm new trio --bind /model/antigravity=/antigravity --image agent` and `sealab task run --realm trio agent -- agy 'What can you reach from here?'` then work.
 
 A login ends within the hour, and the service never renews one.
 So the switch also makes the realm `svc/antigravity-login`, which holds the directory writable, with the daemon `renew`.
@@ -446,7 +402,7 @@ A fragment of an inference service brings its harness.
 Each image of the agents of the description holds the harnesses that the description states in the option `harnesses`: `anthropic` states `claude`, `openai` states `codex`, and `antigravity` states `agy`.
 So with one of the fragments the images hold one harness, and with all three they hold all three.
 The rule holds for the image `agent`, for the image `work` of the fragment `git`, and for an image of `sealab.lib.shellImage`.
-Nix fetches no harness that the description does not state; Claude Code is about 370 MB, the package of Codex about 450 MB, and `agy` about 370 MB.
+Nix fetches no harness that the description does not state.
 With no harness stated, an image of the agents holds Claude Code, as its package builds it, and Nix fetches that.
 The first harness that is stated takes the place of that default.
 So a description that runs a harness whose fragment it does not use states that harness itself, beside the fragments: one that serves Anthropic by a daemon of its own and adds the fragment `openai` states `services.sealab.harnesses = [ "claude" ];`.
@@ -500,7 +456,7 @@ services.sealab.images.dev = sealab.lib.shellImage {
 };
 ```
 
-A switch gives the root the word `dev`, and a task of `sealab realm new work --bind anthropic --image dev` has the programs of that shell.
+A switch gives the root the word `dev`, and a task of `sealab realm new work --bind /model/anthropic=/anthropic --image dev` has the programs of that shell.
 `sealab task run --realm work dev -- go test ./...` runs a program of the shell, and `sealab task run --realm work dev -- claude 'the task'` starts an agent that has the same programs.
 
 - The image holds the programs of the packages that the shell names. A program of the shell stands before a program of the base image with the same name.
@@ -511,7 +467,6 @@ A switch gives the root the word `dev`, and a task of `sealab realm new work --b
 
 An agent that you prompt on the host reads the skill `sealab`, which tells it to run `sealab skill` (`docs/reference/agents.md`, "The guide and the skill").
 The guide is the same for each install, and does not say that Nix states this one.
-In a trial, an agent without that fact proposed a network for a realm that lacked a tool.
 The module of home-manager places the skill with a paragraph that says it, from two options:
 
 ```
@@ -571,7 +526,7 @@ On a machine with no network, each start of the Linker and the Runner waits abou
 
 - A realm, a daemon or a volume that is there stays as it is. A narrower description narrows nothing: a mount that goes to `ro`, a lower limit and a bind that is no longer stated all stay.
 - A realm that the module made gets each stated word, each stated attribute and each stated service that it lacks. So a switch gives back a word or a service that you took from such a realm by hand. It gets no new mount and no new limit, and the journal names a stated mount that it lacks.
-- The journal of the unit names a difference in four places, and the thing stays: the source of a word of the root, of a word of a realm directly below the root, of a volume of a directory, and of a service that a realm takes from below. It compares nothing else.
+- The journal of the unit names a difference in five places, and the thing stays: the source of a word of the root, of a word of a realm directly below the root, of a volume of a directory, and of a service that a realm takes from below, and the value of an attribute of a realm. It compares nothing else.
 - A realm of a stated name that the module did not make ends the unit with an error. The module keeps the id of each realm that it made in the directory `sealab-nix` of your state directory, by default `~/.local/state`.
 - An image of a stated name is replaced.
 - A switch removes no realm, no daemon and no volume. A realm that the description no longer states stays, with its daemons.
@@ -590,7 +545,6 @@ An update is `nix flake update sealab` and a switch.
 - A new image takes the name of the old one, and the unit then removes the old one: after the Linker and the Runner started again, and once more after the description. It removes an image that a load of its own replaced and that has no name, and no other image.
 - podman refuses an image that a container uses, such as the task of a daemon that started before the load. Then the image stays, the journal of the unit says so, and each later run of the unit tries again.
 - An old image that has a name when the unit looks is yours from then: the unit forgets it, also when the name goes later. A stated image whose name changes with each build is such an image.
-- An image that a load replaced before the module removed any has no name and stays: `podman image prune` removes each image with no name that no container uses.
 - If the flake sets `inputs.sealab.inputs.nixpkgs.follows`, that nixpkgs must hold the version of Go that `go.mod` names.
 - The module removes no image that has a name.
 
@@ -650,9 +604,8 @@ systemctl --user restart sealab-runner sealab-linker
 
 For each service of the host, print its unit again with `sealab host unit` into its file, as at its install, run `systemctl --user daemon-reload` again, and restart the service.
 
-- A restart of the Linker ends no realm and no task, but for a task of `task run` without `--detach`, which ends with its call (`docs/reference/host.md`, "The records of the Linker"), and the task of a daemon whose own directory holds a directory `serve`.
-  The Linker stops such a task, and the daemon starts the next one with a directory of its own (`docs/realm-contract.md`, "The socket").
-- A restart of the Runner stops no task, but for a task of `task run` without `--detach`, which ends with its call, and it cuts each follow of an output (`docs/reference/host.md`, "A follow").
+- A restart of the Linker ends no realm and no task, but for a task of `task run` without `--detach`, which ends with its call (`docs/reference/host.md`, "The records of the Linker").
+- A restart of the Runner stops no task, but for a task of `task run` without `--detach`, which ends with its call, and it cuts each follow of an output (`docs/reference/tasks.md`, "A task's end").
 - A task that runs keeps the image that it started with, and a task that starts later runs the new image under the same word.
 - A daemon's task that runs is such a task: `sealab daemon stop NAME --realm REALM` and then `sealab daemon start NAME --realm REALM` start it on the new image.
 
@@ -660,8 +613,6 @@ For each service of the host, print its unit again with `sealab host unit` into 
 
 A stop of the Linker ends no realm and no task, but for a task of `task run` without `--detach`, which ends with its call.
 Remove each realm first, while the Linker runs: `bin/sealab realm list` lists them, and `bin/sealab realm remove NAME` stops every task in a realm and in every realm below it, and removes them.
-A removal is recorded before it acts: one that cannot be recorded answers `internal`, and nothing changes.
-When the stops do not land in time, the removal goes on, and a later Linker finishes one that an earlier one left.
 
 ```
 systemctl --user stop sealab-svc-anthropic.service

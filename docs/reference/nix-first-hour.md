@@ -79,15 +79,15 @@ The agent reads the skill and the guide, and then acts.
 - `Use sealab to start an agent in my realm work. It writes a haiku on the realm that it is in. Show me the haiku.`
 - `A task in my sealab realm work needs ffmpeg. Set that up, and show me that ffmpeg runs there.`
 
-In a trial of the second prompt, the agent stated a new image with `ffmpeg` in the flake, gave the realm its word, ran the switch, and ran `ffmpeg` in the realm, in less than a minute.
-The realm got no network: a tool is a package of nixpkgs in an image.
+The agent states a new image with `ffmpeg` in the flake, gives the realm its word, and switches.
+The realm gets no network: a tool is a package of nixpkgs in an image.
 Claude Code asks you before it changes the flake and before it runs `sealab` or the switch, unless your settings allow them.
 The switch applies each change of your configuration of home-manager, not the agent's alone.
 
 ## What comes next
 
 - The tools of a project: `sealab.lib.shellImage` makes an image from a shell of your project, and one image then runs `go test ./...` and an agent with the same tools (`docs/reference/install.md`, "The tools of a project"). Your agent can state it for you.
-- The files of a project: a realm has them as a volume, from the options `directories` and `volumes`. A switch gives a volume to a realm only when it makes the realm, so state the volume with a new realm (`docs/reference/install.md`, "A description of the root" and "An agent that works on your files").
+- The files of a project: a realm has them as a volume, from the options `directories` and `volumes`. The user of the images is not your user, so a task reads and writes there only what the modes of the files allow any other user. A switch gives a volume to a realm only when it makes the realm, so state the volume with a new realm (`docs/reference/install.md`, "A description of the root" and "An agent that works on your files").
 - Another harness: the fragment `openai` states the inference service for OpenAI, and the image `agent` then holds Codex too, so `sealab task run --realm REALM agent -- codex 'its task'` starts one. The fragment `antigravity` does the same for `agy`, on a Google account's subscription (`docs/reference/install.md`, "A fragment").
 - A repository: the fragment `git` states the git service for one remote, and a task then clones and pushes with no key of its own (`docs/reference/install.md`, "A fragment").
 - Each rule of a switch: `docs/reference/install.md`, "What a switch does, and what it leaves".

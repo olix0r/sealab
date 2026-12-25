@@ -34,8 +34,7 @@ import (
 // (internal/front), that Claude Code reads an inbox
 // (internal/front), the words of the
 // examples, which a realm of the reader may name otherwise, that /tmp, /var/tmp and /dev/shm are memory
-// (a tmpfs of the Runner), that pwd gives the working directory, the refusal of
-// a long sleep by Claude Code (docs/reference/agents.md, "The proxy"),
+// (a tmpfs of the Runner), that pwd gives the working directory,
 // and the examples, whose commands TestTheGuideNamesEachCommandThatAnAgentUses
 // parses, and that CLAUDE_CONFIG_DIR, CODEX_HOME and AGY_HOME keep an agent's record in a
 // volume (internal/front), with the
@@ -95,7 +94,7 @@ A whole body ('{...}', @FILE, -) replaces KEY=VALUE; an endpoint with no schemas
 In Python: `+"`sealab.call(SERVICE, ENDPOINT, BODY)`"+`.
 
 - `+"`sealab task run`"+` ends the task with your call. When a task runs longer than your tool call may, add `+"`--detach`"+`, then read its result with `+"`sealab task wait --output --for 5m helper`"+`. At `+"`deadline_exceeded`"+` the task runs on: wait again.
-- An agent's realm needs its harness's service: %[3]s for Claude Code, %[4]s for Codex, %[6]s for agy.
+- An agent's realm needs its model at /model/KIND or /KIND: %[3]s for Claude Code, %[4]s for Codex, %[6]s for agy.
 
 Read more: %[5]s
 `+"`sealab --help`"+` lists each command, and "sealab NOUN VERB --help" describes one.
@@ -160,7 +159,7 @@ With `+"`/sys/realm`"+`, a task adds the last kind with `+"`sealab realm bind --
 `+"`/sys/task`"+`, `+"`/sys/realm`"+`, `+"`/sys/volume`"+`, `+"`/telemetry/write`"+` and `+"`/telemetry/read`"+` bind under any path, `+"`/sys/volume`"+` only in a realm that holds the realm service too.
 A server's facts need `+"`--attr sealab.telemetry/facts=enabled`"+` on its realm.
 `+"`sealab volume new SOURCE`"+` makes one, which no task mounts; `+"`--volume SOURCE:NAME`"+` lends it to a realm below, whose tasks have it at `+"`/vol/NAME`"+`.
-`+"`--volume SOURCE/PATH:NAME`"+` lends the directory `+"`PATH`"+` alone; it must exist; a task of a realm that holds the volume makes it. A task with a link on the path does not start. At most %[2]d parts.
+`+"`--volume SOURCE/PATH:NAME`"+` lends the directory `+"`PATH`"+` alone; it must exist; a task of a realm that holds the volume makes it. A task with a link on the path does not start. A task has at most %[2]d such volumes.
 In `+"`sealab volume list`"+`, `+"`-`"+` under `+"`OWNER`"+` is your realm.
 `+"`--image WORD=SOURCE`"+`, `+"`--network WORD=SOURCE`"+` and `+"`--device WORD=SOURCE`"+` give a realm below a word of its parent's.
 A top-level realm takes the root's: on the host, `+"`sealab realm bind --image WORD=FULL_NAME`"+` gives one.
@@ -170,7 +169,10 @@ A top-level realm takes the root's: on the host, `+"`sealab realm bind --image W
 
 For a nested realm, use the volume's name in its parent.
 On the host, `+"`sealab volume list`"+` gives a top-level realm's sources.
-`+"`sealab realm bind REALM`"+` adds service names, attributes and words, or keeps a word's source, at any time; nested binds and other changes need no running or starting task and no unstopped daemon in REALM or below; `+"`--exact`"+` replaces; without REALM, on the host too: `+"`--bind SERVICE=REALM/.../SERVED`"+`, which adds, or `+"`--exact`"+`.
+`+"`sealab realm bind REALM`"+` adds service names, attributes and words, or keeps a word's source, at any time.
+Nested binds and other changes need no running or starting task and no unstopped daemon in REALM or below.
+`+"`--exact`"+` replaces.
+Without REALM, on the host too: `+"`--bind SERVICE=REALM/.../SERVED`"+` adds, and `+"`--exact`"+` replaces.
 `+"`sealab realm apply FILE`"+` applies JSON, exact in stated realms; `+"`--replace`"+` replaces daemons; `+"`--print`"+` writes one, `+"`--check`"+` compares.
 Keep no secret in --env: the record holds it.
 A task's --env and --workdir win; a realm below gets neither.
@@ -192,20 +194,20 @@ Your realm holds /sys/realm, /sys/task and the service of each model that the te
 
 A worker runs in a realm of its own below yours. That realm reaches the model's service and /sys/task, so the worker can run its own tasks.
 It has your images under the same words. It has each of your volumes under the same name, and so at the same path.
-In ` + "`--volume SOURCE:NAME`" + `, SOURCE is the volume's name in your realm.
+Bind the model's path that your realm holds.
 A realm below gets none of your environment: give it --env. Bound it with --processes and --cpus.
 ` + "`--volume traces/work:traces`" + ` lends the directory work of your volume traces alone, for what the worker alone writes, and you make that directory first.
 
 - Make the directory: ` + "`mkdir /vol/traces/work`" + `
-- Make the realm of a worker: ` + "`sealab realm new work --bind anthropic --bind /sys/task --volume src:src --volume traces/work:traces --image agent --image base --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --workdir /vol/src/DIR --processes 256`" + `
+- Make the realm of a worker: ` + "`sealab realm new work --bind /model/anthropic --bind /sys/task --volume src:src --volume traces/work:traces --image agent --image base --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --workdir /vol/src/DIR --processes 256`" + `
 - Start the worker: ` + "`sealab task run --realm work --detach --label worker agent -- claude 'the task of the worker'`" + `
 - Wait for it, and read its report: ` + "`sealab task wait --output --realm work --for 5m worker`" + `
 
 A reviewer is Claude Code of another model than the worker's. Its realm reaches the model's service alone, so it runs no task.
-A Codex reviewer runs codex with CODEX_MODEL, and its realm binds openai.
+A Codex reviewer runs codex with CODEX_MODEL, and its realm binds /model/openai.
 
 - Make the directory: ` + "`mkdir /vol/traces/review`" + `
-- Make the realm of a reviewer: ` + "`sealab realm new review --bind anthropic --volume src:src --volume traces/review:traces --image agent --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env ANTHROPIC_MODEL=MODEL --workdir /vol/src/DIR --processes 256`" + `
+- Make the realm of a reviewer: ` + "`sealab realm new review --bind /model/anthropic --volume src:src --volume traces/review:traces --image agent --env VAR=VALUE --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env ANTHROPIC_MODEL=MODEL --workdir /vol/src/DIR --processes 256`" + `
 - Start the reviewer: ` + "`sealab task run --realm review --detach --label reviewer agent -- claude 'the task of the reviewer'`" + `
 
 A daemon runs a task again when the last has ended. ` + "`sealab daemon new DAEMON --realm REALM IMAGE -- ARG...`" + ` makes one below yours.
@@ -248,9 +250,13 @@ You open a view, and the person in Rex drives it.
 		return fmt.Sprintf(`# Agents
 
 `+"`agent`"+` is the realm's word for the image of the agents, and the program after `+"`--`"+`, `+"`claude`, `codex`"+` or `+"`agy`"+`, chooses the harness.
-For a Claude Code agent, the realm must hold the name %[1]s with the protocol %[2]s, or another name with %[3]s set to it.
-For a Codex agent, the realm must hold the name %[4]s with the protocol %[5]s, or another name with %[6]s set to it.
-For an agy agent, the realm must hold the name %[7]s with the protocol %[8]s, or another name with %[9]s set to it.
+An agent's realm must hold the service of its harness at `+"`/model/KIND`"+`, or at `+"`/KIND`"+` when it holds nothing below `+"`/model`"+`:
+
+- Claude Code: KIND is %[1]s, with the protocol %[2]s.
+- Codex: KIND is %[4]s, with the protocol %[5]s.
+- agy: KIND is %[7]s, with the protocol %[8]s.
+
+`+"`--env %[3]s=PATH`"+`, %[6]s or %[9]s names another path.
 
 A Claude Code agent with `+"`--serve inbox`"+` reads messages.
 It ends when its work ends.
@@ -271,10 +277,10 @@ On success, Codex writes its final message to standard output and its transcript
 `+"`sealab task output helper 2>/dev/null`"+` discards the transcript, and shows the final message only as far as the Runner keeps it.
 
 An agent's record of its session stays in a volume when its realm or its task sets CLAUDE_CONFIG_DIR (Claude Code), CODEX_HOME (Codex) or AGY_HOME (agy) to a directory the agent can write there.
-This example uses your `+"`traces`"+` volume: for one harness, give its variable only.
+This example uses your `+"`traces`"+` volume: for one harness, give its model and its variable only.
 
-Make the directory: `+"`mkdir /vol/traces/helper`"+`
-- Make a realm that keeps the records: `+"`sealab realm new helper --bind /sys/task --volume traces/helper:traces --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env CODEX_HOME=/vol/traces/codex --image agent`"+`
+- Make the directory: `+"`mkdir /vol/traces/helper`"+`
+- Make a realm that keeps the records: `+"`sealab realm new helper --bind /model/anthropic --bind /model/openai --volume traces/helper:traces --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env CODEX_HOME=/vol/traces/codex --image agent`"+`
 The realm helper reaches that directory alone, and you have its records at `+"`/vol/traces/helper`"+`.
 
 Claude Code writes each session record below `+"`projects`"+` in its config directory.

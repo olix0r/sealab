@@ -4,12 +4,12 @@
 
 A realm has a name, which its maker gives, and which is how a person acts on it.
 A name is unique among the realms directly below one realm, or directly below the host, and a realm below another is a path: `daftpunk/helper`.
-A realm holds names, images, networks, devices, volumes, attributes, an environment, a working directory and limits, and has no process of its own.
-A task is a program that runs in a realm, in a container with a read-only root, no network unless its start names one of the realm's (see `docs/reference/realms.md`, "A realm's networks"), no device unless its start names it, and `/tmp` and the realm's volumes to write in, and it holds the realm's names under the same names.
+A realm holds services, images, networks, devices, volumes, attributes, an environment, a working directory and limits, and has no process of its own.
+A task is a program that runs in a realm, in a container with a read-only root, no network unless its start names one of the realm's (see `docs/reference/realms.md`, "A realm's networks"), no device unless its start names it, and `/tmp` and the realm's volumes to write in, and it holds the realm's services under the same paths.
 The root of a task with a device is not read-only (see `docs/reference/realms.md`, "A realm's devices").
 
 ```
-bin/sealab realm new team-work --bind anthropic=main.anthropic --bind /sys/task --memory 4G \
+bin/sealab realm new team-work --bind /model/anthropic=/main.anthropic --bind /sys/task --memory 4G \
     --image agent --image base
 bin/sealab task run --realm team-work agent -- claude 'the task'
 bin/sealab task run --detach --realm team-work --label probe base -- \
@@ -18,44 +18,35 @@ bin/sealab task wait --realm team-work probe
 bin/sealab realm remove team-work
 ```
 
-`bin/sealab` is the binary that `docs/reference/install.md`, "Install", builds, and `main.anthropic` is the inference service that `docs/reference/services.md`, "The host's services", adds.
+`bin/sealab` is the binary that `docs/reference/install.md`, "Install", builds, and `/main.anthropic` leads to the inference service that `docs/reference/services.md`, "The host's services", adds.
 "The words of the images" of `install.md` gives the root the words `agent` and `base`.
 The examples of "A task's end" use the realm `daftpunk` of `docs/reference/realms.md`, "A realm's services".
 
 Every task runs in a realm that is named.
+The host holds at most 128 live realms, daemons and tasks together by default, so a `realm new` or a `task run` can answer `unavailable` for load outside your realm (see `docs/reference/host.md`, "The caps of the Linker").
 On the host, `task run` needs `--realm`.
-Inside a realm, a task with no `--realm` runs in the realm that the caller is in: it is directly below the caller, holds the caller's names as the caller holds them now, and ends when the caller ends.
-A task with `--realm` belongs to that realm, whoever ran it: it holds that realm's names, the limits of that realm bind it, and, with `--detach`, it does not end when the task that ran it ends.
-A task cannot narrow its names: a maker that wants a task to hold less makes a realm that holds less.
+Inside a realm, a task with no `--realm` runs in the realm that the caller is in: it is directly below the caller, holds the caller's services as the caller holds them now, and ends when the caller ends.
+A task with `--realm` belongs to that realm, whoever ran it: it holds that realm's services, the limits of that realm bind it, and, with `--detach`, it does not end when the task that ran it ends.
+A task cannot narrow its services: a maker that wants a task to hold less makes a realm that holds less.
 Each task has its own socket, its own realm path toward a service, and its own end, and the limits of each realm above bind all of its tasks together, because slices nest.
-A task that is an agent finds `anthropic` in its realm, and the proxy is the same in any realm.
+A task that is an agent finds its model at `/model/KIND`, such as `/model/anthropic` (see `docs/reference/agents.md`, "The proxy").
 A task that holds `/sys/task` runs a task of its own, and one that holds `/sys/realm` makes realms below the realm that it is in.
 A task that holds `/sys/task` can read itself by its id with `Show`, and its own `List` omits it.
 
-`sealab task run` runs a task in one HTTP/2 call, and `sealab task run --detach` starts a task with `Spawn` and returns.
-The command sends its standard input to the task's standard input, and it gives the task's standard output as its own standard output and the task's standard error as its own standard error, as the task writes them.
-The Runner keeps the output as for any task, within its limit, and the command gives the caller every byte, whatever the limit.
-The log is also kept, as for any task.
-The task is a task as any other: `List` and `Show` give it, and the bounds on ended tasks count it.
-The task ends with its call, and the command exits with the task's status.
-A task that fails ends the answer in a status frame, and the command prints the task's end line on standard error.
-A caller whose own call has a limit shorter than the task's time runs the task with `--detach`, and waits for it by id with `task wait`.
+`sealab task run` runs a task and waits for its end, and `sealab task run --detach` starts one and returns (see "A task's end").
 
 A realm that a task makes belongs to the realm that the task is in, and not to the task.
-A task in `outer` that runs `sealab realm new nest` makes `outer/nest`: it is below `outer`, it binds only names that `outer` holds, it has no limit of its own unless one is given, and it stays when the task that made it ends.
+A task in `outer` that runs `sealab realm new nest` makes `outer/nest`: it is below `outer`, it binds only paths that `outer` holds, it has no limit of its own unless one is given, and it stays when the task that made it ends.
 It goes when it is removed, or when `outer` is removed.
 The maker of `outer` acts on it as `outer/nest`, and each task of `outer` that holds `/sys/realm` acts on it as `nest`: to those tasks, it is one of the realms that they made, whichever of them made it.
 A task of `outer` that does not hold `/sys/realm` cannot make, see or change it.
 Two tasks directly in `outer` still see neither each other nor each other's tasks; what they share is the realms below `outer` and the tasks in those.
-A task of `outer` reaches no name that `outer` does not hold, acts neither on `outer` nor on a realm beside it, and learns no id above `outer`.
+A task of `outer` reaches no service that `outer` does not hold, acts neither on `outer` nor on a realm beside it, and learns no id above `outer`.
 
 A task has an id, which names it on the whole host, and may have a label, `--label NAME`.
 A label is a handle for the task: it is unique among the tasks directly below one parent, ended ones included, which is the realm for a task run with `--realm` and the calling task for a task run without it, and is free again when its task is removed.
 `task show`, `wait`, `output`, `stop` and `remove` each take an id or a label; a label is read in the realm of `--realm`, or, without it, among the tasks that the caller ran without `--realm`, and with an id, `--realm` is a check.
 On the host, use `--realm NAME` to look up a task started directly in that realm by its label, and use the ID without `--realm` to read a helper that the task started.
-A realm's name cannot be the id of its parent realm, of a realm below its parent, or of a task in one of those lower realms.
-A task's label cannot be the id of its parent or of any realm or task below that parent.
-No new id is a name or a label, and a lookup reads a name or a label before an id.
 
 The maker of a realm is the host for a realm that the host made, and each realm below it; inside a realm, it is each task of that realm that holds `/sys/realm`, for every realm below that realm.
 Only the maker binds, removes and runs in a realm, and stops and removes the tasks that were run in it.
@@ -65,7 +56,7 @@ A calling task can also read itself by id.
 Every other realm and task gets `not_found`, the same answer as for one that does not exist.
 
 - **What the maker sees.**
-  `sealab realm list` lists the realms that the caller made, with the names that each holds and the number of its tasks that run and that ended.
+  `sealab realm list` lists the realms that the caller made, with the paths that each holds and the number of its tasks that run and that ended.
   A terminal can cut the names (see `command-line.md`, "What a command prints"), and `sealab realm show NAME` gives what a realm holds.
   `sealab realm show NAME` lists the realms below NAME that the caller made, with the same counts, and the tasks of NAME that have not ended, as a tree.
   Its line `tasks` counts the tasks of NAME that run and that ended, and `sealab task list --realm NAME` and `--json` give the ended ones too.
@@ -76,14 +67,15 @@ Every other realm and task gets `not_found`, the same answer as for one that doe
   When a cell of a row is wider than its column, the watch widens the column, prints the header again at the new widths, and then prints the row.
   What a task does now is the last line of its log: a task gets no second way to speak of itself, and no model writes a summary.
   The command line reads that line with the call that `task output` makes, so `/sys/task/List` has no member for it, and `--json` prints what the service answers, with no line.
-  The watch lists again each 2 seconds, and appends and redraws nothing.
+  The watch lists again each 2 seconds.
+  It appends rows, and redraws none.
   A row's `TIME` is how long a running task has run, or how long an ended task ran; the Linker keeps the start in the task's record, so the time outlasts the task's unit.
   `LOG` is cut to the width of a terminal, and off a terminal it keeps up to 200 runes.
 - **Its life.**
   A realm stays until its maker removes it, or until the realm that it is below goes.
   `sealab realm remove NAME` stops every task that runs in it and in every realm below it, waits for them, removes the realms with every ended task, and with `--json` gives how many of each.
   When not every stop has landed, it prints `realm NAME removing`: the removal goes on, and the names are free already.
-- **The services that a realm lacks.** Inside a realm, every verb of `task` and of `daemon` needs `/sys/task`, every verb of `volume` needs `/sys/volume`, and `realm new`, `list`, `show NAME`, `bind`, `remove` and `apply` need `/sys/realm`.
+- **The services that a realm lacks.** Inside a realm, every verb of `task` and of `daemon` needs `/sys/task`, every verb of `volume` needs `/sys/volume`, and `realm new`, `list`, `show NAME`, `bind`, `remove`, `explain` and `apply` need `/sys/realm`.
   `realm apply FILE` needs `/sys/task` too to make or replace a daemon, and `/sys/volume` to make a volume.
   When a command needs a system service that the caller's own realm lacks, the CLI reports the missing service.
   A task that holds `/sys/realm` adds to its own realm, and takes from it, only an inward name, with `realm bind` and no realm named (see `docs/realm-contract.md`, "A change of a realm").
@@ -102,13 +94,9 @@ A task that ended stays, with its state, its exit status, the reason of its end 
 So a wait that begins after the end still finds it, and its output can be read at any time until then.
 A realm holds at most 64 ended tasks that were run directly in it, and a task holds at most 64 ended tasks that it ran without `--realm`; each drops the one that ended first when one more ends.
 The host holds at most 512 ended tasks in all, and drops the one of the host that ended first in the same way.
-When the Linker closes a connection before its headers, the command asks again for up to 60 seconds, on `Output` and on `Wait`.
-If the final Show fails, `task output` returns the error from that call.
-A plain `task output` returns an error if a stream's connection breaks after it has copied bytes from that stream.
-`task run` prints each stream of the task to its own and exits with the task's status, and a cut of the kept result changes no status.
-`task wait` exits with the task's status; with `--output`, a cut of standard output makes the status 1 where the task's own is 0.
-`task output` prints what the task printed and exits with its own status, which is 1 when the Runner cut standard output.
-A follow asks again after a cut.
+When the Linker closes a connection before its headers, `task wait` and `task output` ask again for up to 60 seconds.
+After `unavailable`, as while the Linker rebuilds its realms, `task wait` asks again until the task has ended or the time of `--for` has passed.
+A plain `task output` asks again for about ten seconds after `unavailable`, and it ends with an error when a stream breaks after its first byte.
 The reason of an end is `self` when the task ended by itself, also when the kernel killed it at the memory limit, and `stopped` when a stop ended it.
 In text, `task show` prints `by itself` for `self`.
 It is decided once, and every later answer gives the same, until the Runner loses the task: then the task is `stopped`, for the reason `lost` (see "A reboot").
@@ -149,9 +137,6 @@ Its exit status is the command's, and `task wait` gives the task's.
 `task show` gives the task's image, the command, the working directory, the variables and the served names that its start gave, its state, its exit status, why it ended, and how many bytes of standard output the Runner keeps and how many it dropped.
 It prints the line `realm` for a task in another realm than the caller's.
 For a running task it prints the line `usage`, with the resident memory of the task now and the processor time that it has used, when the host gives them; `--json` gives both as `memory_bytes` and `cpu_usec` (`docs/realm-contract.md`), and `task list` prints neither.
-`task show` asks for them with `usage`, and the Runner then asks systemd for the cgroup and the processor time of each running task, with every call sent before it waits for a reply, and reads the memory from `memory.stat` of that cgroup.
-The unit of the Runner mounts the cgroup tree of the user manager for that, read-only, at `/run/cgroup`; without the mount no task and no realm has a memory.
-On one host the reads of 100 running units took about 5 ms, beside 1 ms for the listing of their units; the time grows with the count of units (`TestMeasureTheUsageOfAHundredUnits`, which runs with `SEALAB_MEASURE=1`).
 `task stop` ends a task that runs, and the tasks that it ran without `--realm`; the task stays, as `stopped`.
 A task that had ended keeps its own end.
 `task stop` prints `task REF ended`.
@@ -174,6 +159,8 @@ A restart of the Linker ends the call with `unavailable`, and the Runner stops t
 id=$(bin/sealab task run --detach --realm daftpunk base -- sleep 30)
 bin/sealab task wait --for 10m "$id"
 ```
+
+Use it also when the program that calls `sealab` has a time limit shorter than the task's.
 
 `task wait` returns the task's exit status as a shell reduces it to 0 through 255.
 `task run` returns that status.
@@ -199,9 +186,6 @@ bin/sealab task run --realm daftpunk base -- \
 ```
 
 The outer task writes the inner task's hello on standard output and the line of its end on standard error, and exits with status 5.
-
-The Runner's own events are the Linker's alone: `sealab.runner.Read/Wait` holds a call until a task in the caller's scope changes, and the Linker holds it in the root's scope to learn each end.
-No realm holds the Runner's services, and `GET /` of no socket lists them.
 
 ## A task that serves a name
 
@@ -241,9 +225,9 @@ bin/sealab daemon new refresh --realm team --cron '0 3 1 * *' base -- python3 -m
 bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- python3 -m app.inbox
 ```
 
-- A daemon is in a realm, which is always named, and holds what that realm holds: its names, volumes, images, networks, devices, environment, working directory and limits.
+- A daemon is in a realm, which is always named, and holds what that realm holds: its services, volumes, images, networks, devices, environment, working directory and limits.
   `--network WORD` of `daemon new` gives each task of the daemon that network, and each `--device WORD` a device.
-  It has no names and no limits of its own.
+  It has no services and no limits of its own.
   `--env` and `--workdir` of `daemon new` are those of `task run`, and they win over the realm's.
   A name is unique among the daemons of one realm, and has the form of a realm's name.
   No verb changes a daemon: a daemon with another command is removed and made again.
@@ -254,11 +238,8 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   The Linker never starts a task while the Runner may still hold a task of the daemon as running: one that is starting, one below another task of the daemon, one whose stop has not landed, and one whose removal has not landed.
   One case is not covered: a crash of the Linker while it removes a task that still runs.
   The next Linker goes on with the removal, and can start the next task before it lands.
-- The wait before the next start is 1 second.
-  It doubles after each run, to at most 60 seconds, and is 1 second again after a run of 60 seconds or more.
-  The first start after a start of the Linker has no wait.
-  A start that fails, as with an image that is gone, counts as a run that failed.
-- `--cron EXPR` gives a daemon a schedule, as cron does, and the rules of the wait above do not apply to it.
+- The next start waits 1 to 60 seconds, longer after each run that was short (`docs/realm-contract.md`, "A daemon").
+- `--cron EXPR` gives a daemon a schedule, as cron does, and that wait does not apply to it.
   Every time is UTC: the expression is read in UTC, and `next_at` and the other times that the daemon shows are UTC, whatever the time zone of the host.
   `EXPR` has five fields, in this order: minute (0 to 59), hour (0 to 23), day of the month (1 to 31), month (1 to 12) and day of the week (0 to 6, where 0 is Sunday; 7 is refused).
   A field takes numbers, `*`, lists with `,`, ranges with `-`, and steps with `/` after `*` or a range.
@@ -266,8 +247,6 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   When neither day field begins with `*`, a time matches when either day field matches.
   A day field that begins with `*`, as `*/2`, restricts the day with the other day field: both must match.
   An expression that matches no day, as `0 0 31 4 *`, is refused with `invalid_argument`, and so is every other bad expression, with a message that names the field.
-  An expression whose matches are years apart, as `0 0 */31 2 0` (1 February that is a Sunday, which comes next after 2043 in 2054), is valid: the next time is found however far it is.
-  `Parse` refuses each expression that has no match, so this case does not arise; as a guard, a daemon whose schedule has no next time starts no task and shows no `next_at`.
   `0 3 1 * *` is 03:00 UTC on the first of each month.
   `daemon new` starts no task: the first task starts at the first time that matches after the daemon is made.
   The daemon starts a task at each minute that matches.
@@ -275,7 +254,6 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   The end of a task, a failure included, moves no time, and no wait of 1 to 60 seconds follows it.
   A start that fails, as with an image that is gone, runs no task and serves no time: the daemon tries again after the wait of 1 to 60 seconds, until a start passes.
   `daemon start` of a stopped daemon ends the stop and starts a task now, and the daemon then waits for the next matching time; `daemon start` of a daemon that is not stopped changes nothing.
-  The record keeps the expression and the time from which the next matching time counts: the time that the daemon was made, then the time of each start that passed.
   After a restart of the Linker or a reboot, a daemon that is not stopped and missed a time starts one task at once, and one that missed none waits for its next time.
   A daemon with `--cron` does not start a task at once after a reboot, as a daemon without it does.
   A daemon that is stopped misses no time: `daemon start` ends the stop, and times that passed during the stop give no start.
@@ -284,9 +262,8 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   Each task of the daemon binds a unix socket at `/run/sealab/serve/NAME.sock`, with mode 0666, for each name.
   A `NAME` is a service name, and appears once.
   It is none of the five names that are read as a path of the system's, such as `sealab.task` (see `docs/realm-contract.md`, "The system's paths").
-  Without `--local`, `daemon new` refuses, with `already_exists`, a name that the maker of the realm bound, a name that a bind of the realm is below, an inward name of the realm that has a target, and a name that another daemon or a task of the realm serves; with `--local`, it refuses only the last of these.
+  `daemon new` refuses a name that the realm holds already with `already_exists`; with `--local`, it refuses only a name that another daemon or a task of the realm serves (`docs/realm-contract.md`, "A daemon").
   `--serve` with `--cron` is refused, by the command line and by the Linker.
-  Without `--local`, the names count toward the 128 binds of the realm, with the binds that its maker made.
   The directory `/run/sealab/serve` is the task's own: the Linker makes it empty before the start, and it goes when the task ends.
   A task that outlives a restart of sealab keeps its socket.
   `daemon show` gives the names in `serve`, `daemon list` gives them in the column `SERVE`, and `sealab top` gives them in the key `i`.
@@ -318,18 +295,13 @@ bin/sealab daemon new inbox --realm team --serve inbox --serve admin base -- pyt
   A daemon always has its row: `realm show` omits only the ended tasks, and `top` hides only the ended tasks.
   In `top`, a daemon that waits after a run that failed has the color of a failure.
   In `top`, a name that starts with `&` is of a daemon, the key `i` gives its schedule, and the columns `NET`, `DEV` and `IMAGE` hold the words of its network, its devices and its image.
-  The filter finds a daemon by the word `daemon`, one with a schedule also by `cron`, and a daemon whose task runs also by the id of that task.
   In `top`, the cell of the state of a daemon is `run` while its task runs, and the line holds the use of that task; it is `stop` while it is stopped, the time to its next start while it waits (`45s`, `12m`, `3h`, `13d`), and `never` when it has no next time.
   The time is red after a run that failed.
   The key `i` says in the line of status the state in full, the time of the next start, the schedule, the last state and exit status, and the id of the running task.
-  The Enter key, `o`, `t`, `p`, `u` and a double click on the line of a daemon open the view of its live task, or of its task that started last when none is live, also when `top` hides the ended tasks or the line is folded.
-  A daemon with no task in the list opens nothing, and the line of status says `this daemon has no task to open`.
+  On the line of a daemon, Enter opens its live task, or the task that started last.
 - The caller is the maker of the daemon's realm, as for a task that is run in a named realm.
   The endpoints are those of `/sys/task`, and no service of its own and no name to bind exist for them.
   Every other caller gets `not_found`.
-- The path of a task that a daemon started has the daemon's id before its own: `/REALM/DAEMON/TASK`.
-  The telemetry service keeps and reads a path by its prefix, so a reader in the realm sees the calls of such a task under `DAEMON/TASK`.
-  No other service of this repository reads the shape of a path: the others write it in a log line.
 
 A daemon is no service.
 A service is an API that a realm can call, by a name that it holds, and a daemon is a task that the Linker starts again: no realm calls the daemon itself.
@@ -351,7 +323,7 @@ A daemon persists with its realm, and a task does not.
 - **A daemon** is made again in the Runner as a realm is, below its realm, and keeps its stop.
   A daemon that is not stopped starts one task at once, with no wait, when the Linker starts and finds no task of it that runs: after a reboot, or when its task ended while the Linker was away.
   A daemon with a schedule starts one task at once only when it missed a time ("A daemon").
-  A task of it that still runs is kept, and no other starts, unless the daemon's own directory holds a directory `serve` (`docs/realm-contract.md`, "The socket").
+  A task of it that still runs is kept, and no other starts.
 - **A task that the Runner no longer holds** ends, and stays: its record says that it ended, and nothing starts it again.
   `task show` gives the state `stopped` and the reason `lost`; `task list` shows `stopped` with status `-`.
   `task wait` prints `task ID stopped` and exits 1, and `task output` returns no bytes, with or without `--follow`: its unit, and what it printed, are gone.
@@ -362,7 +334,6 @@ A daemon persists with its realm, and a task does not.
   A Runner that answers `invalid_argument` says that the realm cannot exist: at a start the realm is held (see below), and while the Linker runs it goes.
 - **A realm whose slice stopped while the Linker runs,** as at `systemctl --user stop sealab-realm.slice`, is made again by the next `Spawn` in it, which then starts its task, and by the next check of the Runner's list.
   A realm whose slice stayed loaded and inactive, held by the unit of a task that failed, takes a start again, and systemd starts its slice with the limits that it had.
-  The Linker cannot tell a reboot from a slice that stopped, and does not try.
 - **A removal that a restart or a reboot cut short** is finished by the next Linker, from the intent to remove in the record: the realm is not made again, and its records go when the Runner's `Remove` of it lands, which removes the volumes that those realms own, also when systemd no longer holds them.
 - **A `New` that a crash cut short** before the Linker wrote the record again without the intent to remove made no realm: the record of a new realm holds the intent until the Runner made the realm, so the next start removes the record and what the Runner made of it.
   A crash after that write and before the answer leaves the realm, whose maker did not get its id: `sealab realm list` shows it by its name.
@@ -388,21 +359,5 @@ A daemon persists with its realm, and a task does not.
   A loss of power before the next successful directory sync can also undo that `Bind`.
   Every record is in the one state directory, so the next sync of it that passes ends this limit.
 
-`demo/ectoslavia.sh` shows it, as the one demo of epoch Ectoslavia.
-The realm `ecto` has volumes and an environment (see `docs/reference/volumes.md`, "Volumes" and `docs/reference/realms.md`, "A realm's environment"), and the realm `ecto/low` below it has the volumes read-only.
-A task runs in each, the host reboots in simulation, and the demo checks that both realms are back as they were, that the realm `ecto/kid`, removed before the reboot, is not, that no task runs, and that a new task in each realm reads what a task wrote before.
-The simulated reboot stops the Linker, the Runner and `sealab-realm.slice`, empties `$XDG_RUNTIME_DIR/sealab/realms`, and starts the Runner and the Linker again.
-It stops every realm of the host, so the demo refuses to start, and to reboot, when a realm exists that is not its own.
-As `demo/demo.sh` does, it says before each step what it is about to do and why, and it pauses between the steps: `PAUSE` is the seconds of a pause, by default 3.
-It takes about 15 seconds with `PAUSE=0`, and about 75 seconds with the pauses.
-
-```
-sh demo/ectoslavia.sh
-PAUSE=0 sh demo/ectoslavia.sh
-```
-
-It needs `jq`, `git`, `podman`, `systemctl`, the images `localhost/sealab-base:dev` and `localhost/sealab-work:dev`, which the root holds under the words `base` and `work`, and a bare repository of sealab at `$XDG_STATE_HOME/sealab/repo/sealab.git`, or below `~/.local/state` when `XDG_STATE_HOME` is not set, which the operator makes, as with `git clone --bare CHECKOUT PATH`.
-`SEALAB` names the `sealab` binary, as for `demo/demo.sh`.
-It leaves no realm, no `.volume` file and no volume, also after a failure or an interrupt, and it then starts the Runner and the Linker if it stopped them.
-
-The demo simulates a reboot and does not reboot the host.
+`demo/ectoslavia.sh` shows a simulated reboot, and its head says what it needs.
+It stops every realm of the host, so it refuses to start when a realm exists that is not its own.

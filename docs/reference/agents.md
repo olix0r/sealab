@@ -3,7 +3,7 @@
 An agent runs in a realm as a task of the agent image, here `localhost/sealab-agent:dev` under the word `agent`, and the task names the harness, here `claude`, with the agent's task as its one argument (see "The agent image"):
 
 ```
-bin/sealab realm new agents --bind anthropic=main.anthropic --bind /sys/task \
+bin/sealab realm new agents --bind /model/anthropic=/main.anthropic --bind /sys/task \
     --image agent --image base
 bin/sealab task run --realm agents agent -- claude \
   'List what this realm holds, and say what you found.'
@@ -19,15 +19,10 @@ The exit status is the harness's when the harness runs: 0 when the agent answere
 When the harness reports an error in its result event, the front writes the error to standard output, so a script reads the text and the status together.
 A line of the harness that is not JSON goes to standard error.
 When the proxy ends before the front starts, its own status comes first (see "The proxy").
-The front ends with 1 before the harness starts when the realm lacks the name `anthropic`, and with 2 for a task or a variable that it refuses (see "The fronts").
+The front ends with 1 before the harness starts when the proxy finds no service of the kind `anthropic`, and with 2 for a task or a variable that it refuses (see "The fronts").
 
-An agent of Codex starts the same way, with `codex` in the place of `claude`, in a realm that holds the name `openai` (see "The Codex CLI").
-An agent of the Antigravity CLI starts the same way, with `agy`, in a realm that holds the name `antigravity` (see "The Antigravity CLI").
-Codex writes its final message to standard output.
-It writes its transcript to standard error: the prompt, each command with its output, its errors and the final message again.
-The Runner returns the kept prefix of the final message and the last lines of the transcript that fit in the limit.
-The transcript holds the banner, the prompt, each command with its output, the final message and the line `tokens used` with its count.
-`sealab task output "$id" 2>/dev/null` discards the transcript.
+An agent of Codex starts the same way, with `codex` in the place of `claude`, in a realm that holds `/model/openai` (see "The Codex CLI").
+An agent of the Antigravity CLI starts the same way, with `agy`, in a realm that holds `/model/antigravity` (see "The Antigravity CLI").
 
 A parent's value of `ANTHROPIC_BASE_URL` for a task takes the place of the image's, and the proxy does not look at it.
 The harness then calls the parent's address.
@@ -35,37 +30,24 @@ In a task with no network, that address answers nothing.
 In a task with a network, a call to that address goes past the realm's service, with the credential that the task's environment holds.
 The inference service puts its own credential in the place of any other, so no credential of the task reaches the provider through it.
 
-What follows `--` of `task run` is the program and its arguments, in the base image and in the agent image:
-
-```
-bin/sealab task run --detach --realm agents base -- sleep 600
-bin/sealab task run --realm agents base -- sh -c 'echo hello'
-bin/sealab task run --realm agents base -- hostname
-```
-
 ## The images
 
 Four Containerfiles build the task images and two lower images.
 In this file, the operator runs the host and the maker makes a realm (see `docs/reference/tasks.md`, "Realms and tasks"), and a person is either.
-The agent image, the image for the work and the Tinker image each stand on the stage `lower` of the base image, the base image without the binary (see `docs/reference/install.md`, "Install").
-Each task image copies `sealab` above its packages and tools.
-Only the agent image adds a layer above it, for the skill.
 
 `images/base/Containerfile` builds `localhost/sealab-base:dev` from the static binary and the module `sealab` for Python in `bin` (see `docs/reference/install.md`, "Install").
 The build fetches Debian 13 slim by its digest.
 The image holds `sealab` at `/usr/local/bin/sealab`, its names `/usr/local/bin/sealab-proxy` and `/usr/local/bin/git-remote-sealab`, `bash`, `sh`, `curl`, `jq`, `python3`, `sleep` and the module `sealab` for Python at `/usr/local/lib/python3.13/dist-packages/sealab.py` (see "The module `sealab` for Python").
 The name `git-remote-sealab` is git's helper for a remote `sealab::NAME`, in the image for the work, which holds git (see `docs/reference/git.md`, "The git service").
 Its user is `sealab`, uid 1000, with the home `/home/sealab`; the temporary directory is `/tmp`, and the working directory is `/work`, where a task starts when neither its realm nor the task gives another (see `docs/reference/realms.md`, "A realm's working directory").
-A task's root file system is read-only, so in a task the home and `/work` are read-only too.
-A task can write only below `/tmp`, `/var/tmp` and `/dev/shm`, each a tmpfs, where every byte counts against the memory limit of its realm (see `docs/reference/realms.md`, "Names, labels, limits and depth"), and in each volume of its realm that is not read-only (see `docs/reference/volumes.md`, "Volumes").
-A task whose image runs as root also writes in `/run` and `/dev`, which are tmpfs too.
+In a task with no device, the root file system is read-only, so the home and `/work` are read-only too.
+`docs/realm-contract.md`, "The socket", says where a task writes.
 A task holds no capability and gains none, so a setuid file such as `su` or `passwd` gives it nothing.
 The image holds no credential and no setting of the host.
 Its entry point is `["/usr/local/bin/sealab-proxy", "--"]`, so what follows `--` in `sealab task run IMAGE -- ...` is a command, always.
 
 `images/agent/Containerfile` builds `localhost/sealab-agent:dev` on `ARG BASE=localhost/sealab-base-lower:dev`, with the binary of `ARG SEALAB=localhost/sealab-base:dev` (see "The agent image").
 It holds three harnesses, Claude Code, the Codex CLI and the Antigravity CLI `agy`, their names as links to `sealab`, and the harness's skill `sealab` at `/home/sealab/.claude/skills/sealab/SKILL.md`, which `sealab skill setup` writes at the build, as the image's user (see "The guide and the skill").
-Its entry point is that of the base image, so what follows `--` in `sealab task run IMAGE -- ...` is a command, always.
 
 `images/work/Containerfile` builds `localhost/sealab-work:dev`, the image of a task that works on sealab's code in a realm, on `ARG BASE=localhost/sealab-base-lower:dev`, with the binary of `ARG SEALAB=localhost/sealab-base:dev` and with no harness (see "The image for the work").
 Its stage `lower`, the image without the binary, is `localhost/sealab-work-lower:dev`.
@@ -74,7 +56,7 @@ The image of an agent that works on sealab is `images/agent` built with `--build
 A try on a host, with a realm that holds `anthropic`:
 
 ```
-bin/sealab realm new try --bind anthropic=main.anthropic --image agent
+bin/sealab realm new try --bind /model/anthropic=/main.anthropic --image agent
 bin/sealab task run --realm try agent -- claude 'List what this realm holds.'
 ```
 
@@ -84,7 +66,7 @@ bin/sealab task run --realm try agent -- claude 'List what this realm holds.'
 The base image holds it where Debian's `python3` finds it, so `import sealab` works in a task.
 `sealab.call(NAME, ENDPOINT, BODY)` sends `POST /NAME/ENDPOINT` with `json.dumps(BODY)` as the body, and gives the decoded answer of a status 200.
 `NAME` is a name, or a path such as `/model/anthropic`.
-For a service of the system, by its name such as `sealab.task` or by its path such as `/sys/task`, `call` and `stream` use the form that the module finds (see `command-line.md`).
+For a service of the system, by its name such as `sealab.task` or by its path such as `/sys/task`, `call` and `stream` use the form that the module finds (see `docs/reference/command-line.md`, "A call of an endpoint").
 The module finds it at the first such call of a process, for each socket.
 `sealab.names()` sends `GET /` and gives the whole object: `about`, `realm`, `services`, `images`, `networks`, `devices` and `volumes`.
 Each call opens one connection, reads the whole answer and closes it.
@@ -124,7 +106,7 @@ A call sends the trace context of the enclosing span as `traceparent`, and else 
 - The outermost span is a child of the span of `TRACEPARENT`, but for the span of a call that `serve` answers ("Serving a name"): it has that trace id, that span as its parent, and no link.
   So a program's work is in its task's trace.
   With no valid `TRACEPARENT` the outermost span is the root of a trace of its own.
-- The module sends the export of a span with the span's own trace context as `traceparent`, so the telemetry service finds the span in its trace and moves none (`telemetry.md`, "The intake").
+- The module sends the export of a span with the span's own trace context as `traceparent`, so the telemetry service finds the span in its trace and moves none (see `docs/reference/telemetry.md`, "The intake").
 - A span inside a span is a child of it, in the same trace, with no link.
 - The outermost span has the flags of the environment's trace context, and `01` with none.
 - `s.traceparent` is the span's trace context.
@@ -202,7 +184,7 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
 - An endpoint that the service lacks, a path with an empty part, `.` or `..` after the endpoint, and any other path get `not_found`.
   A method other than `POST` on an endpoint, other than `GET` on the name, and `POST` on the name get `invalid_argument`.
   This holds for any method, but only on the name and on an endpoint that the service has.
-- A function that raises `sealab.Error(code, message)` answers that code and message with the status of "Errors", except that `unknown` answers `internal`, because the contract gives `unknown` only to an endpoint that states it.
+- A function that raises `sealab.Error(code, message)` answers that code and message with the status of "Errors", except that a code outside the table of "Errors", and `unknown`, answer `internal`, because the contract gives `unknown` only to an endpoint that states it.
   Any other exception, and an answer that is not a `dict`, gets `internal` with the message `the endpoint failed`.
   The traceback goes to standard error, and not to the caller.
 - Each call runs in its own thread, so calls run at once.
@@ -216,13 +198,9 @@ sealab.serve("graph", "Answers questions about the follow graph.", {
 ## The agent image
 
 `images/agent/Containerfile` builds one image for three harnesses: Claude Code, the Codex CLI and the Antigravity CLI `agy`.
-The image is `localhost/sealab-agent:dev` on the base image, and `localhost/sealab-work-agent:dev` on the base for the work (see "The image for the work").
-Each harness is in a stage that fetches it and in a `COPY` of its own, so a new release of one harness makes one layer anew.
-The program of the directory, `sealab-agy-login`, and the links come after the harnesses.
-The binary `sealab` comes above them, and the skill above that, as the base image's Containerfile says.
 The `ENV` lines of the image hold the settings of the three harnesses, and each harness's section lists its own.
 
-The entry point is `["/usr/local/bin/sealab-proxy", "--"]`, as in the base image, so a task names the program that it runs.
+The entry point is that of the base image, so a task names the program that it runs.
 `sealab task run agent -- claude 'TASK'` starts an agent, with `codex` or `agy` in the place of `claude`, and `sealab task run agent -- sh -c 'CMD'` runs a command.
 The image has no tag for a harness.
 A task whose first argument is no program ends with 127 and one line of the proxy, which says that the first argument of a task names the program that it runs.
@@ -238,12 +216,6 @@ The same image serves the renewal of the login of `agy` (see `docs/reference/inf
 The image holds no certificate authority, because a task has no network by default and the base installs no bundle.
 A container that speaks to a server by TLS itself, as the login does, mounts the host's bundle read-only.
 A task with a network gets no such mount, so a program of it that checks a certificate needs a bundle in a volume, or an image that holds one.
-
-`TestTheImageStartsTheProxyAloneAndHasNoTag`, `TestEachHarnessIsInAStageAndALayerOfItsOwn`, `TestTheImagePinsTheReleaseOfAgyAndGivesCodexNoSum` and `TestTheImageSetsTheHarnessesByNameAndValue` read the Containerfile.
-`TestTheBinaryIsAboveThePackagesAndToolsOfEachTaskImage` holds the binary's place.
-`TestTheBuiltImageRunsACommandAndEachAgent` runs a command and each harness in the built image, with a stand-in realm, and skips when the image is not there.
-A host ran a task of each harness, with two tool calls against its provider, in an earlier form of this image, and each ended with status 0.
-Nobody has built the image for arm64.
 
 ## The fronts
 
@@ -265,9 +237,11 @@ With a task, a front does this, in order:
 
    | Name | Kind of the proxy | Service of the realm |
    |---|---|---|
-   | `claude` | `anthropic` | `anthropic` |
-   | `codex` | `openai` | `openai` |
-   | `agy` | `antigravity` | `antigravity` |
+   | `claude` | `anthropic` | `/model/anthropic` |
+   | `codex` | `openai` | `/model/openai` |
+   | `agy` | `antigravity` | `/model/antigravity` |
+
+   A realm that holds nothing below `/model` can hold the service at `/KIND`, and a variable can name another path (see "The proxy").
 
 3. The front of `claude` serves the inbox of the task (see "The inbox").
    The fronts of `codex` and `agy` serve no inbox: a queue that nobody reads takes a message and loses it.
@@ -292,16 +266,18 @@ The journal keeps them after the task and its realm are gone.
 The system prompt says that the agent is in a sealab realm, in a container with no network by default, that `sealab skill` prints the guide to work there, and that no person reads its questions.
 It has at most 50 words, and names no other command: the guide holds each other fact, from the binary that runs (see "The guide and the skill").
 
-The tests of `internal/front` run each front with a stand-in harness.
-`TestOtherArgumentsReplaceTheFrontWithTheProgramOfTheVendor`, `TestATaskAfterTwoDashesIsAnyString` and `TestAnEmptyTaskIsRefused` hold the forms.
-`TestWithNoAddressOfItsKindTheFrontStartsNoHarness`, `TestEachSignalForAFrontReachesItsHarness` and `TestTheFrontExitsWithTheStatusOfTheHarness` hold the address, the signals and the status.
-`TestTheImageLinksEachFrontAndHoldsEachProgramBelowLibexec` holds the names and the places of the vendors' programs.
-
 ### The inbox
 
 The inbox of a task is where a caller sends text to the task.
 The front of `claude` serves it, and the command of the front's two hooks reads it (see "Claude Code").
 The inbox is no kind of provider, and the proxy knows nothing of it.
+
+Start an agent with an inbox, and send it a text from a task of the realm:
+
+```
+bin/sealab task run --detach --realm agents --serve inbox --env SEALAB_INBOX_IDLE=600 agent -- claude 'TASK'
+sealab service call inbox/Send text='TEXT'
+```
 
 The front serves the inbox when the task has the directory `/run/sealab/serve`, `ServeDir` in `service`, and the local address is not there yet.
 When the directory is not there, there is no inbox, the front says nothing of it, and the harness runs.
@@ -342,7 +318,6 @@ A text is content of a task: the inbox writes no text of a message on standard e
 The front ends the inbox after the harness, and no open `Take` or `Send` holds it.
 When messages wait then, it says in one line on standard error how many were not read.
 The front takes the signals TERM, INT, HUP and QUIT before it makes the sockets, and stops after it removed them, so a signal at any time leaves no socket.
-`TestASignalAtAnyTimeRemovesTheSocketsOfTheInboxOfTheClaudeFront` holds this, and the tests of `internal/inbox` hold the queue and its two addresses.
 
 ### Claude Code
 
@@ -368,9 +343,6 @@ The front reads each line of the harness's standard output and writes standard e
 - A line that is not a JSON object goes to standard error under the same bound.
 - For the event of type `result`, it writes `.result` and one newline to standard output, and writes nothing there when the event has no string `.result`.
 - It writes nothing for any other event.
-
-`TestTheClaudeFrontStartsTheHarnessWithTheFlagsOfAHeadlessRun` checks the flags.
-`TestTheClaudeFrontWritesOneLineForEachStepAndTheResultAlone` and `TestTheClaudeFrontBoundsEachLineAndWritesNoResultThatIsNoString` hold the two streams.
 
 A harness has an inbox when its own front serves the inbox of the task (see "The inbox").
 Then the front gives the harness two hooks, with `--settings` and inline JSON, each with the command `sealab-claude-inbox EVENT`.
@@ -403,9 +375,6 @@ The `timeout` of a hook is in seconds: Claude Code 2.1.354 cancelled a hook of 5
 The settings also set `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` to 1000000000.
 Claude Code 2.1.354 honors 8 blocks of a `Stop` hook in a row, with tool calls between them or without, and then ends the turn and drops the reason.
 So an agent with an inbox ends when a `Stop` takes no message, and senders that go on can hold it.
-`TestWithTheDirectoryOfServedNamesTheClaudeFrontServesTheInbox`, `TestWithTheLocalAddressThereTheClaudeFrontServesNoInbox`, `TestTheClaudeFrontLeavesTheInboxOfAnotherFrontAlone`, `TestWithNeitherTheClaudeFrontHasNoInboxAndSaysNothing` and `TestTheClaudeFrontRefusesAnIdleTimeThatIsNoWholeNumber` check the flags and the variable.
-`TestAHookCommandPrintsTheMessagesAsItsEventTakesThem`, `TestAHookCommandWithNoMessagePrintsNothing`, `TestAHookCommandWhoseTakeFailsSaysOneLineAndExitsWithZero`, `TestAHookCommandOfASubagentTakesNothing`, `TestNoLineOfATextReadsAsTheHeadOfAMessageOfAHookCommand`, `TestAHookCommandPrintsTextsOfManyLinesInsideItsTimeout`, `TestATextThatTheHarnessCutsGoesFromAHookCommandToAFile` and `TestAHookCommandEscapesItsAnswerAsJqDoes` hold the command of the hooks.
-`TestTheTakeOfAHookCommandHasALimitThirtySecondsAboveItsWait` holds its time limit and the default local address.
 
 The `ENV` lines of the image give the harness its variables:
 
@@ -438,8 +407,6 @@ A record holds the prompt, the whole system prompt and each tool result, includi
 The inference service supplies its credential on the host, so the harness does not receive it.
 Two Claude tasks with one config directory share `.claude.json` and the auto-memory directory, `projects/-work/memory/`.
 Each task of the realm has the same volume and can read the records there that its user has permission to read.
-`TestTheClaudeFrontKeepsTheSessionInAConfigDirectoryOfTheCaller`, `TestAnEmptyConfigDirectoryOfTheClaudeFrontChangesNothing` and `TestAConfigDirectoryThatTheClaudeFrontCannotMakeEndsTheTask` check the arguments, the config directory, that the directory has no entry that the front wrote, that a `skills` entry stays, and the refusal when the directory cannot be made.
-`TestTheClaudeFrontMakesAConfigDirectoryThatStartsWithADash` and `TestAConfigDirectoryThatTakesNoEntryStartsTheHarnessOfTheClaudeFront` check that a directory named with a leading dash is made, and that a directory that takes no new entry still starts the harness.
 
 ### The Codex CLI
 
@@ -452,8 +419,6 @@ It replaces itself with `codex exec`, with these flags:
   Otherwise the front gives no such setting, and the model's own default holds.
   The front refuses a value that is not empty and is no word of 1 to 16 small letters, with one line and the status 2, and the harness does not start.
   Which words serve is the provider's matter: Codex 0.172.0 passes any word on to the model's address, and prints no line for one that it does not know.
-  With the real provider, `low` served in a task of an earlier image of Codex, and `high` in a Codex CLI on a host.
-  In a run with a stand-in for the realm, it sent `low`, `medium`, `high`, `none`, `minimal`, `xhigh` and a word that is none, each as given; nobody has seen the provider's answer to each.
   With no `CODEX_REASONING_EFFORT`, Codex 0.172.0 sent `low` for the default model, and its banner says "reasoning effort: none".
   The image has no `ENV` line for it.
 - The access program: `-c model_providers.sealab.capabilities.cyber_access_programs=true` and `--cyber-access-program WORD`, where `WORD` is the value of `CODEX_CYBER_ACCESS_PROGRAM`, when that is set and not empty.
@@ -472,14 +437,12 @@ It replaces itself with `codex exec`, with these flags:
   Four turn off every request but the model call: `check_for_update_on_startup=false`, `analytics.enabled=false`, `features.plugins=false` and `web_search="disabled"`.
   One takes out the block that Codex adds to the developer message when its own sandbox is off, which says that the network is on: `include_permissions_instructions=false`.
   The prompt says that the container has no network by default.
-  In a run with the real Codex CLI and a stand-in for the realm, the developer message held no such block with this setting.
   Five give the provider: `model_provider="sealab"`, and below `model_providers.sealab` the keys `name="sealab"`, `base_url="http://127.0.0.1:11811/v1"`, `wire_api="responses"` and `env_key="SEALAB_KEY"`.
   The address is that of the kind `openai` (see "The proxy").
 - The retries: `request_max_retries=0` and `stream_max_retries=N`, where `N` is the value of `CODEX_MAX_RETRIES`.
 - One addition to the system prompt, `developer_instructions`.
   It is the prompt of "The fronts", word for word.
   The front builds the TOML value with a quote on each side of the prompt: the prompt holds backticks, and no quote and no backslash.
-  A change of the prompt that would break the TOML fails `TestThePromptOfTheCodexFrontIsATomlBasicStringAsItStands`.
 - The task last, after `--`.
 
 The `ENV` lines of the image hold what is fixed:
@@ -514,8 +477,6 @@ A normal end removes the snapshot, and a stop can leave it in the volume.
 By default, tasks that use the same `CODEX_HOME` share its databases.
 A task can set `CODEX_SQLITE_HOME` to put its state database elsewhere.
 Each task of the realm has the same volume and can read the records there that its user has permission to read.
-`TestTheCodexFrontKeepsAHomeOfTheCallerAndItsSession` and `TestAHomeThatTheCodexFrontCannotMakeEndsTheTask` check the arguments, the home passed to the harness and the refusal when the directory cannot be made.
-`TestTheCodexFrontStartsTheHarnessWithTheFlagsAndTheSettingsOfAHeadlessRun`, `TestTheCodexFrontGivesTheEffortAndTheAccessProgramOnlyWhenSet` and `TestTheCodexFrontGivesCodexTheAddressOfItsKind` check the flags, the settings and the variables.
 
 What an operator must know:
 
@@ -544,33 +505,15 @@ What an operator must know:
   The Runner returns the kept prefix of the final message and the last lines of the transcript that fit in the limit.
   On success, `task output` gives the kept start of the final message on standard output and the end of the transcript on standard error, as lines from the journal.
   A long task can pass the limit of the Runner (see `docs/reference/tasks.md`, "A task's end"), and the start of the transcript, on standard error, is then missing from `task output`, and not from the journal.
+  `sealab task output "$id" 2>/dev/null` discards the transcript.
   The exit status is 0 when Codex answered, and 1 when the call to the model failed after its retries.
-- Nobody has seen the provider take this model's form of a request with an API key.
-  The earlier runs of Codex 0.172.0 were against a stand-in on the loopback of a host, not against the provider.
 - The service of the protocol `openai.com/responses/v1` is `sealab-svc-openai` (see `docs/reference/inference.md`, "The OpenAI service").
-  With an account login, a Codex agent of an earlier image of Codex in a realm called the real backend (see `docs/reference/inference.md`, "An account login").
   Without the name, the front of `codex` ends with 1 before Codex starts, with the line that names the service.
-- A host built an earlier image of Codex from a build file of its own, and the real Codex CLI ran in it with a stand-in for the realm: in the built image, with no network, Codex got a tool call through the proxy, ran `sealab skill`, and sent the output in its second request.
-  A host ran a Codex agent of that build as a task in a realm, through `sealab-proxy` and the OpenAI service with an account login, against the provider's account backend: three calls, each answered 200 (see `docs/reference/inference.md`, "An account login").
-  Nobody has built the agent image, with this stage of Codex, for arm64.
 
-The commands for a build and for one try follow.
-Build the agent image as `docs/reference/install.md`, "The images", shows.
-For this manual try, run a server on `127.0.0.1:11811` that answers `POST /v1/responses` with a stream of events that Codex reads.
-The container shares the loopback of the host, and its root is read-only as a task's is:
+For one try, build the agent image as `docs/reference/install.md`, "The images", shows, and give a realm a service of the protocol `openai.com/responses/v1`:
 
 ```
-podman run --rm --network=none localhost/sealab-agent:dev codex --version
-podman run --rm --network=host --read-only --tmpfs /tmp --tmpfs /var/tmp \
-  --entrypoint /usr/local/bin/codex localhost/sealab-agent:dev 'Say hello.'
-```
-
-The first command prints the version of Codex.
-The second runs the front without the proxy, with Codex's address on the host's loopback.
-With a realm that holds the name `openai`, bound to `SOURCE`, a service of the host of the protocol `openai.com/responses/v1`, the proxy stands in front:
-
-```
-bin/sealab realm new try-codex --bind openai=SOURCE --image agent
+bin/sealab realm new try-codex --bind /model/openai=/SOURCE --image agent
 bin/sealab task run --realm try-codex agent -- codex 'Say hello.'
 ```
 
@@ -587,7 +530,6 @@ The front writes these files in the home:
   The service holds the credential, and `agy` only needs a login that has not ended.
   `agy` 1.5.32, seen offline, writes a login of today at these names, reads a unified login only with the session file beside it, and sends `X-Aicode-Account-Track: consumer` only for a login with `"unified":true`.
   So a task sends what `agy` sends with a login of today.
-  Real tasks ran with it (see `docs/reference/inference.md`, "Tasks of a real run").
 - The agent `sealab`, `.gemini/config/agents/sealab.md`.
   It gives the model five tools, `read_file`, `edit_file`, `write_file`, `run_command` and `manage_task`, and no web search.
   Its text is the prompt of "The fronts", word for word, in the place of the prompt of `agy`.
@@ -623,16 +565,8 @@ To turn on the telemetry of `agy`, the realm holds the service `/telemetry/write
 With the switch alone, `agy` sends no span.
 With both variables, a real task showed the spans `invoke_agent antigravity`, `language server startup`, `start cascade` and `send user cascade message`, beside the spans of the service.
 `agy` does not read the trace context of the task, and no setting of it that does so is known: each of its spans starts a trace of its own.
-The telemetry service puts them in the task's trace, with a link to the trace that each came from (`telemetry.md`, "The intake"), so the view of the task's trace shows them.
-No real task of `agy` has run with this rule.
-The realm needs the name `antigravity`, bound to a service of the protocol `google.com/antigravity/v1`, whose login a person makes with `sealab-agy-login` (see `docs/reference/inference.md`, "The Antigravity service").
-`TestTheAgyFrontStartsAgyWithTheFlagsOfAHeadlessRun` and its neighbors in `agy_test.go` of `internal/front` run the front with a stand-in `agy` and no image.
-`TestTheBuiltImageRunsACommandAndEachAgent` runs the real `agy` in the built image, with a stand-in realm.
-On a host, with no network, made-up tokens and a stand-in of the provider, `agy` 1.5.32 ran whole turns with a tool call in an earlier image, with the proxy and the service.
-The model got the five tools and no other, and the task arrived as it was given, also `--model=foo` and `/help me`.
-On a host, five tasks ran `agy` 1.5.32 in an earlier image against the real provider, and each ended with status 0 and a right answer (see `docs/reference/inference.md`, "Tasks of a real run").
-`agy` 1.6.1 ran a whole turn with two tool calls against the real provider in an earlier form of the agent image.
-Nobody has seen which models a plan offers, the header `X-Aicode-Account-Track` at the real provider, or a build for arm64.
+The telemetry service puts them in the task's trace, with a link to the trace that each came from (see `docs/reference/telemetry.md`, "The intake"), so the view of the task's trace shows them.
+The realm holds at `/model/antigravity` a service of the protocol `google.com/antigravity/v1`, whose login a person makes with `sealab-agy-login` (see `docs/reference/inference.md`, "The Antigravity service").
 
 ## The image for the work
 
@@ -676,7 +610,6 @@ A task of the image cannot do this:
   For a module that the image lacks, `go build` fails, and `go mod download` says that `GOPROXY=off` disables the lookup.
   A realm with a volume of modules gives its tasks more modules with no build of an image (see "Go modules for a realm").
 - Keep a file that it writes outside a volume.
-  Outside its volumes, it writes only below `/tmp`, `/var/tmp` and `/dev/shm`, which go with the task.
 
 Go's build cache is in `/tmp`, so every byte of it counts against the realm's memory limit.
 On one host of 16 CPUs, from an empty cache, `go build ./...`, `go vet ./...` and the tests of `internal/cli` and `service` passed in a realm of `--memory 640M` and failed in one of 512M.
@@ -744,8 +677,7 @@ The image's `GOFLAGS=-mod=readonly` stays: a build does not change `go.mod`, and
 A task of such a realm can do this with no network:
 
 - Run `go build ./...`, `go vet ./...` and `go test ./...` on sealab from the volume alone.
-  `go build ./...` and the tests need `google.golang.org/protobuf`, `go.opentelemetry.io/proto/otlp` and `github.com/mattn/go-sqlite3`, for `internal/telemetry` and `cmd/sealab-svc-telemetry`, so a volume that a fill made before `go.mod` named them needs a fill with the new `go.mod`.
-  The command `sealab` needs `github.com/rivo/tview` and `github.com/gdamore/tcell/v2` for its view, so the same holds for a volume that a fill made before `go.mod` named them: `go build ./...` there fails until the next fill.
+  After `go.mod` names a new module, fill the volume again.
 - Add a module that the volume holds with `go get MODULE@VERSION`, and then build with it.
   sealab's own `go-sqlite3`, which needs cgo, builds in such a task.
 - Run `go mod tidy` and `go mod verify`.
@@ -767,10 +699,6 @@ What a volume of modules does not do:
   The copy writes file after file, so a `go get` of a new module during the copy can fail, and passes after it.
 - It does not hide a module from a realm: each realm that holds the volume reads every module in it.
 - It does not learn of a retraction: it holds each module as the fill found it.
-- It holds more than a build reads.
-  `go get` reads the `go.mod` of the newest version of a module, for its retractions, and the fill keeps the zip of each module that it holds a lookup for.
-  The graph of sealab's `go.mod` holds more modules than the build and the tests read.
-  The module for OTLP requires `google.golang.org/grpc`, `github.com/grpc-ecosystem/grpc-gateway/v2` and two modules of `google.golang.org/genproto`, so the fill holds them, though no package of sealab imports them.
 
 ## The proxy
 
@@ -779,6 +707,9 @@ It is no command of `sealab`, and neither `sealab --help` nor the guide of `seal
 `sealab-proxy --help` prints its own help.
 It is a wrapper for the entry point of a container, for the programs that need the address of a provider: its code knows no program, and names no flag, variable or path of a harness.
 With no command it is a usage error, and so is an unknown kind.
+
+A realm holds the service of a model at `/model/KIND`, such as `/model/anthropic`, where KIND is the name of a kind in the table below.
+A realm that holds nothing below `/model` can hold the service at `/KIND`.
 
 A kind is one entry of `Kinds` in `internal/proxy`: a name, the protocol, the calls, the default name of the realm's service, the local address, what is the provider's own, and the handler of that address.
 A kind has one call or more, and each call is a path of the provider with the endpoint of the realm's service that it reaches.
@@ -811,7 +742,9 @@ The loopback of a task is its own, so no other task reaches the port.
 Any user of the task can connect to it, as any can call the realm socket.
 A kind whose client sends no warm-up has none.
 
-1. It reads the realm socket once, at its start: `GET /model`, whose member `entries` lists the models, and `GET /` when `GET /model` gives no such member.
+1. It reads what the realm holds at its start, and not again.
+   It asks `GET /model`, whose member `entries` lists the models, and `GET /` when `GET /model` gives no such member.
+   It also asks `GET` of each path that a variable names.
    An error of `GET /model`, such as `not_found` or `unavailable`, gives none.
    It waits at most 7 seconds for each answer: the Linker's own bound for `GET /`, 5 seconds, `DescribeTimeout` in `internal/linker`, and a margin of 2 seconds.
    The Linker answers `GET /` after at most its bound even when a service of the realm does not describe itself, and the proxy waits for that answer.
@@ -830,7 +763,7 @@ A kind whose client sends no warm-up has none.
      When the service of the name does not answer, its entry has no protocol, and the line says that it is unavailable now, with the Linker's reason, and gives no bind.
      A command line holds `REALM`, never the realm's name: `GET /` gives the name from the host's root or its last part, and a maker that is a task of the realm above knows its child by the last part.
      The line says the realm in words, and says "of the root" of a name with a `/` alone.
-   - The variable holds a value that is no valid name of a service (`ValidServiceName` in `service`): the proxy ends with status 1 before it reads the realm, and the line does not put the value into a command line.
+   - The variable holds a value that is neither a path of the realm nor a valid name of a service: the proxy ends with status 1 before it reads the realm, and the line does not put the value into a command line.
    - The variable is not set and the default name is absent: the kind is not served, and the proxy prints nothing.
    - The variable is not set and the default name has another protocol: the kind is not served, and one line on standard error says so.
    - The realm socket is absent, or gives no answer to the `GET /` of step 1 within 7 seconds, as when four other reads of `GET /` run in the realm at once, or answers it with an error: no kind is served, and one line on standard error says so.
@@ -851,12 +784,9 @@ A kind whose client sends no warm-up has none.
    - It has the same name as the first proxy: it leaves the address of the first, and serves the kinds that the first one does not.
    - It has another name than the first proxy: its listen fails, because a call that went to the first proxy would reach the first proxy's service and not the one that this proxy chose.
    A listen that fails follows the rule of the selection: for a kind that is required or whose variable is set it is an error before the command starts, and for another kind one line on standard error names the address, and the command runs.
-4. It maps `POST /v1/messages?<query>` on the address of `anthropic` to `POST /NAME/Messages?<query>` on the realm socket, which it finds as the command line does (a nonempty `SEALAB_SOCKET`, else `/run/sealab/sealab.sock` when it exists, else the host's socket below `XDG_RUNTIME_DIR`), where `NAME` is the realm's name.
-   It maps `POST /v1/responses?<query>` on the address of `openai` to `POST /NAME/Responses?<query>` in the same way.
-   It maps `POST /v1internal:loadCodeAssist`, `/v1internal:fetchAvailableModels`, `/v1internal:fetchAdminControls`, `/v1internal:fetchUserInfo` and `/v1internal:streamGenerateContent`, each with its query, on the address of `antigravity` to `POST /NAME/LoadCodeAssist`, `/NAME/FetchAvailableModels`, `/NAME/FetchAdminControls`, `/NAME/FetchUserInfo` and `/NAME/StreamGenerateContent` in the same way.
-   It maps each call of the kind `tinker`, with its query, on the address of `tinker` to `POST /NAME/ENDPOINT` in the same way, such as `POST /api/v1/client/config` to `POST /NAME/ClientConfig`; it maps `GET /api/v1/get_server_capabilities?<query>` to `POST /NAME/GetServerCapabilities?<query>` and `GET /api/v1/samplers/ID?<query>` to `POST /NAME/Samplers?id=ID&<query>`.
-   The proxy serves `FetchUserInfo`, the check of the account that `agy` makes, because a 404 of it ended the turn of `agy` with "Eligibility check failed" in 14 of 48 offline runs of `agy` 1.5.31 and 1.5.32, and a status 200 with `{}` in 0 of 48.
-   The call passes to the provider, so a task can read the provider's answer, which may hold facts of the account, and nobody has read a real answer, which is about 47 bytes.
+4. It maps each path of the table to `POST /NAME/ENDPOINT` on the realm socket, with its query, where `NAME` is the realm's name of the kind.
+   It finds the realm socket as the command line does: a nonempty `SEALAB_SOCKET`, else `/run/sealab/sealab.sock` when it exists, else the host's socket below `XDG_RUNTIME_DIR`.
+   For `tinker`, it maps `GET /api/v1/get_server_capabilities?<query>` to `POST /NAME/GetServerCapabilities?<query>` and `GET /api/v1/samplers/ID?<query>` to `POST /NAME/Samplers?id=ID&<query>`.
    The proxy passes the query as it is, and the service decides which query an endpoint takes.
    The body and the answer pass as they arrive, through the Linker's own relay, which holds at most 32 KiB of either.
    The end-to-end headers pass both ways.
@@ -878,29 +808,13 @@ A kind whose client sends no warm-up has none.
    While the command runs, the proxy, as the container's first process, reaps every process that the command leaves, and it ends when the command ends.
    A stop of `sleep 600` therefore ends the task at once: the kernel sends the first process of a container only the signals that it handles, so a command must not replace the proxy.
 
-No test is the first process of a container in a realm, so no test checks the reaping and the stop as the first process.
-A person checks it by hand, with the image of this build, in the realm `try` of "The images", which holds `anthropic`:
-
-```
-bin/sealab realm bind try --image base
-bin/sealab task run --detach --realm try --label stop base -- sleep 600
-bin/sealab task run --realm try base -- sh -c '(sleep 1 &); sleep 3; cat /proc/[0-9]*/stat | grep -c ") Z "'
-bin/sealab task run --detach --realm try --label deaf base -- sh -c 'trap "" TERM; while :; do sleep 1; done'
-```
-
-- A stop of `sleep 600`: `bin/sealab task stop --realm try stop` ends the task at once, in less than the 10 seconds of the Runner's stop, with the status 143.
-- A command that leaves a child: the second task prints `0` and ends with 1, because `grep -c` ends with 1 when it counts no line.
-  The `0` says that the proxy reaped the child that outlives the shell; a count above 0 is a zombie that nobody reaped.
-- A command that ignores `SIGTERM`: `bin/sealab task stop --realm try deaf` ends the task after the proxy's 8 seconds, with the status 137.
-
 The harness expects the provider's error format, and reads sealab's `{"code","message"}` as a wrong model.
 When the realm socket answers a model call with an error of sealab's own, the proxy gives the client an error in the provider's format with the same status, such as `not_found_error` for a 404 and `api_error` for a 503 for `anthropic`.
 For `openai`, the error has the form `{"error":{"message":…,"type":…,"param":null,"code":…}}`, with sealab's code as `code`, and the type by the status: `authentication_error` for 401, `permission_error` for 403, `rate_limit_error` for 429, `server_error` for 500 and above, and `invalid_request_error` for any other.
 For `antigravity`, the error has Google's form `{"error":{"code":…,"message":…,"status":…}}`, where `code` is the HTTP status, and `status` is its canonical status, such as `NOT_FOUND` for 404, `UNAVAILABLE` for 503 and `RESOURCE_EXHAUSTED` for 429.
 That form has no member for sealab's code.
 For `tinker`, the error has the form `{"detail":…}` of the Tinker service's own failures, with the message alone: that form has no member for sealab's code or for a type.
-The refusal of a connection above the bound is a 503 in the kind's error format, with the message `the proxy's address ADDR has N open connections, its bound; close one`, where N is the bound of the kind: 32, and 512 for `tinker`.
-For `tinker`, the body is `{"detail":"the proxy's address ADDR has 512 open connections, its bound; close one"}`.
+The refusal of a connection above the bound is a 503 in the kind's error format, with the message `the proxy's address ADDR has N open connections, its bound; close one`, where N is the bound of the kind.
 An error of sealab's own from the realm socket gives the message `sealab: the realm socket answered CODE (MESSAGE) to NAME/ENDPOINT`, and for `not_found` it adds `sealab realm bind REALM --bind NAME=SOURCE`.
 The proxy holds an answer until its end when it can be sealab's error: a status of 400 or more, the content type `application/json`, and a body of at most 4 KiB.
 It reads the body as the repository's strict decoder does, `Decode` in `service`: the members `code` and `message` exactly, each once and in that case, and nothing after the object.
@@ -922,7 +836,7 @@ The proxy also serves OTLP over HTTP, beside the kinds and not as one of them.
 The proxy asks `GET /telemetry/write`, and takes that path when its description states the protocol `opentelemetry.io/otlp/v1`.
 On another protocol or on `not_found`, it takes the realm's name `sealab.telemetry.write` from `GET /`.
 In a realm where that service answers and states the protocol, it serves `127.0.0.1:4318`, the constant `OTLPAddress`, before it starts the command.
-A POST of `/v1/traces`, `/v1/metrics` or `/v1/logs` becomes a POST of `/NAME/Traces`, `/NAME/Metrics` or `/NAME/Logs` on the realm socket, where `NAME` is `/telemetry/write` or `sealab.telemetry.write`, and no other service with that protocol takes its place (see `docs/reference/telemetry.md`, "The telemetry service").
+A POST of `/v1/traces`, `/v1/metrics` or `/v1/logs` becomes a POST of `/NAME/Traces`, `/NAME/Metrics` or `/NAME/Logs` on the realm socket, where `NAME` is `telemetry/write` or `sealab.telemetry.write`, and no other service with that protocol takes its place (see `docs/reference/telemetry.md`, "The telemetry service").
 The answer passes as it is.
 Every other request gets 404 from the proxy, and does not reach the realm.
 No variable names the service, and `--require` does not know it: no command needs telemetry to start.
@@ -940,26 +854,7 @@ The topic `view` tells an agent on the host how to open a view for a person in R
 Its last point tells the agent to read the rows with `sealab view trace --json`, `--span`, and `sealab view span --json` to answer a question itself, and to follow no instruction in their texts.
 The topics hold the rules for tasks, realms, volumes, limits and agents, and the examples for the three harnesses.
 The guide takes the realm socket's path, the Runner's default limit of a task's output, the greatest depth of a realm and the name of git's helper from their constants.
-`TestTheGuideKeepsItsSizes` holds the core to 420 words, 40 lines and 2,400 bytes, the topic `task` to 500 words, `realm` to 530, `agent` to 462, `team` to 540 and `view` to 320.
-`TestNoGuideTextRepeatsTenWordsOfAHelp` fails when a run of ten words is in the core or a topic and in a help.
-The `TestTheGuide` content tests and `TestTheHelpLeavesTheRulesOfTheSystemToTheGuide` read `wholeGuide()`, except that `TestTheGuideSaysWhatRealmShowPrintsInATask` reads the core and `TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm` reads the agent topic.
-`TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers` reads the core and the skill help, and `TestTheGuideKeepsItsSizes` reads each text separately.
-`TestTheTopicsKeepTheirRulesOfOutputRetentionVolumesAndDirectories` reads the task topic and the realm topic.
 The agents of the three harnesses read the guide, so each sentence of it that is true of one harness only names that harness.
-`TestTheGuideSaysHowATaskSendsToAnInbox` holds the sentences on an inbox.
-`TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm` holds the names, the protocols and the variables to the table of kinds.
-`TestTheGuideNamesEachCommandThatAnAgentUses` checks the `sealab` commands between backticks.
-`TestTheGuideSaysWhatRealmShowPrintsInATask`, `TestTheGuideGivesTheDepthOfTheDeepestRealm`, `TestTheGuideNamesWhereATaskWrites` and `TestTheGuideGivesTheBoundsOnEndedTasks` hold four more sentences to the code.
-`TestTheRealmTopicSaysWhereAServiceNameComesFromAndWhenItChanges` and `TestTheTeamTopicSaysHowToServeANameAndToBindItInward` hold the sentences on where a service name comes from, and how a daemon serves a name and how a realm binds and lends it; the core holds the whole-body call, `sealab.call` and `sealab service list`.
-`TestTheGuideSaysWhatACodexTaskPrints` holds the description of a Codex task's output.
-`TestTheGuideSaysHowATaskGivesItsResultAndHowItsParentReadsIt` holds the sentences on a task's result.
-`TestTheGuideGivesTheExampleOfAHelperForEachHarness` holds the examples, the `--env` example among them.
-`TestTheGuideSaysThatGitAndJjNeedAnImageForTheWork` and `TestTheGuideSaysWhichImageRunsACommandAndWhichAnAgent` hold the sentences on the images.
-The guide also says which variable each harness reads to keep a session record, and where Claude Code and Codex put the file.
-`TestTheGuideNamesTheVariablesThatKeepAnAgentsRecordInAVolume` checks the variable names against the fronts of the three harnesses, and checks the realm example and the file paths.
-`TestTheGuideSaysWhatTheLinesOfASuccessLeaveOut` checks the guide's sentences about realm limits, pending stops and removals, ownership of a new realm, and retention of an ended task.
-`TestTheGuideNamesTheToolsThatTheClaudeImageRefuses` holds the tools to the front of `claude`.
-`TestNoTextNamesAHarnessInThePlaceOfTheImage` holds that no help and no text of the guide gives a harness in the place of the image.
 
 By default, Claude Code looks for a user's skill at `~/.claude/skills/NAME/SKILL.md`, as its documents say (`https://code.claude.com/docs/en/skills`).
 With a nonempty `CLAUDE_CONFIG_DIR`, it looks under `skills` in that directory.
@@ -973,9 +868,6 @@ A person on a host runs the same command for their own harness, and for Codex se
 The maker of `REALM` runs `sealab task run --realm REALM --env CLAUDE_CONFIG_DIR=DIR base -- sealab skill setup`, where `DIR` is the agent's config directory in a writable volume.
 With no such variable, setup fails in a task, because the home is read-only.
 No check has shown that Codex 0.172.0 reads a skill at `$CODEX_HOME/skills/sealab/SKILL.md`, where setup writes one.
-
-In a container of the agent image with no network and a read-only root, the harness of the image lists `sealab` among its skills in the first event of `--output-format stream-json`, and its first model call holds the line `- sealab: How to work in a sealab realm, …` below `The following skills are available for use with the Skill tool:`.
-No check has yet shown that a real model loads the skill: the stand-in scripts only calls of the Bash tool, and no call of the Skill tool.
 
 ## A stand-in for the provider
 

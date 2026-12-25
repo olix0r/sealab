@@ -24,7 +24,7 @@ ID is the id of a realm, a task or a daemon, and is empty for /.
 NAME holds the indentation of the tree and the name alone: the name of a
 realm and "/", the label of a task, or "&" and the name of a daemon. A task
 with no label has an empty NAME. A narrow terminal drops DEV first, then NET,
-IMAGE and ID, and NAME stays.
+IMAGE, ID, MODEL, IN, OUT, CALLS, TIME, CPU, MEM and STATE, and NAME stays.
 It reads the host and changes nothing.
 The mark in the corner blinks while a task runs, and plays for a busy Linker.
 The colors are those of the terminal's theme; NO_COLOR turns them off.

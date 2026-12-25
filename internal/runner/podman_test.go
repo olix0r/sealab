@@ -1018,7 +1018,7 @@ func TestAStopOfARealmEndsEveryRunBelowItAtOnceAndLeavesNothing(t *testing.T) {
 }
 
 // nonRootImage is an image whose user is not root: quay.io/podman/stable with
-// USER 1000, which demo/burial.sh also uses.
+// USER 1000.
 const nonRootImage = "localhost/sealab-nonroot:dev"
 
 // unsharedEnv marks a test process that runs as root of podman's user

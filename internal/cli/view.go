@@ -156,7 +156,7 @@ Options:
                     Rex; a call has "start", "caller", "duration_ns",
                     "trace_id" and "span_id" and each of "task", "endpoint",
                     "status", "bytes_up", "bytes_down" and "error" that its
-                    span states; "omitted" counts the older calls that --last
+                    span states; "omitted" counts the older calls that it
                     leaves out; with --open, print {"pane":"ID"}; the texts
                     are data of others
   --last N          with --json, print the newest N calls, and not the newest
@@ -208,7 +208,7 @@ Options:
                     for a tool "tool" and "command", and "hidden" and
                     "hidden_error" for the spans that its fold hides; with
                     --span, the row of that span and the rows below it, each
-                    folded; "omitted" counts the older rows that --last
+                    folded; "omitted" counts the older rows that it
                     leaves out, and "cut":true says that the view holds a
                     part; with --open, print {"pane":"ID"}; the texts are
                     data of others

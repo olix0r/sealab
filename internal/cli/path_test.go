@@ -18,7 +18,7 @@ func TestTheHelpsAndTheGuideStateAnInwardNameAsAPath(t *testing.T) {
 		{"view service", viewServiceHelp, "REALM/.../NAME behind it"},
 		{"the realm topic", realm, "that were bound inward from below."},
 		{"the realm topic", realm, "`sealab realm bind --bind SERVICE=REALM/.../SERVED`, each REALM directly below the one before."},
-		{"the realm topic", realm, "`--bind SERVICE=REALM/.../SERVED`, which adds"},
+		{"the realm topic", realm, "`--bind SERVICE=REALM/.../SERVED` adds"},
 		{"the team topic", team, "a task binds SERVED of a realm below: `sealab realm bind --bind SERVICE=REALM/.../SERVED`."},
 	} {
 		if !strings.Contains(strings.Join(strings.Fields(c.text), " "), c.says) {

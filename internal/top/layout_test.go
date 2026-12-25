@@ -3,6 +3,7 @@ package top
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -103,6 +104,26 @@ func TestANarrowTreeKeepsItsColumnsInOrder(t *testing.T) {
 		}
 		if strings.Join(got, " ") != c.want {
 			t.Errorf("at %d cells the tree shows %q, want %q", c.width, got, c.want)
+		}
+	}
+}
+
+// The help of sealab top and the document of the views give the columns that a
+// narrow terminal drops in the order of treeStays, from its end.
+func TestTheHelpAndTheDocumentGiveTheOrderOfTheColumns(t *testing.T) {
+	var drops []string
+	for i := len(treeStays) - 1; i > 0; i-- {
+		drops = append(drops, treeHead[treeStays[i]])
+	}
+	n := len(drops) - 1
+	want := "drops " + drops[0] + " first, then " + strings.Join(drops[1:n], ", ") + " and " + drops[n] + ", and " + treeHead[treeStays[0]] + " stays."
+	for _, file := range []string{"../cli/top.go", "../../docs/reference/views.md"} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(strings.Join(strings.Fields(string(b)), " "), want) {
+			t.Errorf("%s does not say %q", file, want)
 		}
 	}
 }

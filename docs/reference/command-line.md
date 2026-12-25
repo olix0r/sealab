@@ -1,21 +1,11 @@
 # The command line
 
-The help has three levels.
-`sealab --help` lists the verbs by noun, the three skill commands, `sealab top`, the common options and where they apply, and the name of the guide; `sealab` alone and `sealab help` print the same.
-`sealab NOUN --help` gives one line for each verb of the noun, the common options that at least one of its verbs takes, and a line that points to the help of a verb for the rest.
-`sealab NOUN VERB --help` gives one line, a description, examples, a usage, and one row for each option of that command.
-The top help, the help of each noun and its verbs, and the help of `sealab skill` all fit in 80 columns.
-A noun alone prints the help of the noun, and `sealab help NOUN [VERB]` prints what `--help` prints at that level.
-`sealab help` takes no `skill`: `sealab skill --help` prints its help.
+`sealab --help` lists the verbs by noun, `sealab NOUN --help` lists the verbs of one noun, and `sealab NOUN VERB --help` describes one command, with examples and each option.
+`sealab help NOUN [VERB]` prints the same, and `sealab skill --help` prints the help of the guide.
 A flag stands after the noun and the verb, before or after the arguments of the verb, and `-NAME` is `--NAME`.
 `-r`, `-f`, `-d` and `-l` are short for `--realm`, `--follow`, `--detach` and `--label`, and letters do not combine.
-Verb help describes the command and its output.
 `sealab skill` gives agents the rules for working in a realm.
-`sealab top [REALM]` fills a terminal with the tree of the host's realms and tasks, or of one realm and what is below it, and `sealab view task`, `sealab view realm`, `sealab view service`, `sealab view trace`, `sealab view span`, `sealab view output` and `sealab view usage` fill it with a view of one task, of one realm or of the root, of the calls into one service, of one trace, of one span, of what one task prints, or of what the model calls of a realm spent; `--open` opens the view in a pane of Rex (see `docs/reference/views.md`, "The view of a host", "The view of a task", "The view of a realm and of the root", "The view of a service", "The view of a trace", "The view of a span", "The view of an output" and "The view of the usage").
-`sealab top` and each verb of `view` take `--open WHERE`, `--near PANE` and `--json` alike.
-With `--open`, `--json` prints `{"pane":"ID"}`; `sealab top --json` and `sealab view output --json` without `--open` are misuses, and `sealab view trace`, `view task`, `view realm`, `view service`, `view span` and `view usage` with `--json` and no `--open` print the rows of the view as one JSON object and need no terminal (see `docs/reference/views.md`, "The rows as JSON").
-`--near PANE` splits the pane PANE, an id as `--open` prints it, in place of the pane of the caller, with `--open right` or `--open below`.
-`sealab top`, `sealab view task`, `sealab view realm`, `sealab view service`, `sealab view trace`, `sealab view span`, `sealab view output` and `sealab view usage` fail without `--open` and without `--json` with the code `unavailable` and the status 1 when they have no terminal.
+`sealab top` and the verbs of `sealab view` fill a terminal with a view, and `docs/reference/views.md` describes each.
 
 ## From an empty host to a removed realm
 
@@ -32,17 +22,17 @@ SERVICE          PROTOCOL                     ENDPOINTS
 /sys/task        sealab.olix0r.net/task/v1    Run, Spawn, List, Show, Wait, Output, Stop, Remove, NewDaemon, ListDaemons, ShowDaemon, StopDaemon, StartDaemon, RemoveDaemon
 /sys/volume      sealab.olix0r.net/volume/v1  New, List, Show, Remove
 
-$ sealab realm new daftpunk --bind /anthropic=/main.anthropic --bind /sys/task \
+$ sealab realm new daftpunk --bind /model/anthropic=/main.anthropic --bind /sys/task \
     --image base --image agent
 realm   daftpunk
 id      8azi3trx
 limits  memory 2G, processes 512, cpus -
 
-SERVICE     PROTOCOL                   SOURCE
-/anthropic  anthropic.com/messages/v1  /main.anthropic
-/sys/task   sealab.olix0r.net/task/v1  /sys/task
+SERVICE           PROTOCOL                   SOURCE
+/model/anthropic  anthropic.com/messages/v1  /main.anthropic
+/sys/task         sealab.olix0r.net/task/v1  /sys/task
 
-IMAGE   SOURCE
+IMAGE  SOURCE
 agent  localhost/sealab-agent:dev
 base   localhost/sealab-base:dev
 
@@ -53,16 +43,16 @@ $ sealab task run --detach --realm daftpunk --label agent agent -- claude 'List 
 6f9yphxl
 
 $ sealab task list
-TASK        LABEL  REALM     IMAGE   STATE    STATUS  TIME  LOG
-6f9yphxl    agent  daftpunk  agent   running  -       12s   Bash: sealab realm show
-  yvqc8zyk  -      daftpunk  base    exited   0       2s    -
-zpy8zeqn    -      daftpunk  base    exited   0       0s    -
+TASK        LABEL  REALM     IMAGE  STATE    STATUS  TIME  LOG
+6f9yphxl    agent  daftpunk  agent  running  -       12s   Bash: sealab realm show
+  yvqc8zyk  -      daftpunk  base   exited   0       2s    -
+zpy8zeqn    -      daftpunk  base   exited   0       0s    -
 
 $ sealab task wait --realm daftpunk agent
 task 6f9yphxl exited, exit 0
 
 $ sealab task output --realm daftpunk agent
-This realm holds anthropic and /sys/task.
+This realm holds /model/anthropic and /sys/task.
 
 $ sealab realm remove daftpunk
 realm daftpunk removed
@@ -75,11 +65,6 @@ On the host, `sealab realm show` with no NAME prints the root: its words of imag
 A task starts in its own `--workdir`, when it has one.
 Without one, a task starts in its realm's working directory, when the realm's maker gave it one with `sealab realm new NAME --workdir PATH` (see `docs/reference/realms.md`, "A realm's working directory"), and otherwise in the image's own.
 `sealab skill` prints the core of the guide to work in a realm, for an agent, `sealab skill task`, `sealab skill realm`, `sealab skill agent`, `sealab skill team` and `sealab skill view` print its topics, and `sealab skill setup` writes the skill that points to it (see `docs/reference/agents.md`, "The guide and the skill").
-`sealab skill setup` writes `skills/sealab/SKILL.md` below `$CLAUDE_CONFIG_DIR` and below `$CODEX_HOME`, for each one that is set, and below `~/.claude` alone when neither is set.
-The core, which `sealab skill` alone prints, has at most 420 words, 40 lines and 2,400 bytes.
-The topic `task` has at most 500 words, `realm` at most 530, `agent` at most 462, `team` at most 540, and `view` at most 320.
-With Rex here, the core names the topic `view` and keeps the same bounds.
-No guide text repeats ten words of a help.
 `skill` is no noun, and takes no `--json` and no `--realm`.
 
 ## A call of an endpoint
@@ -94,7 +79,7 @@ bin/sealab service call /sys/realm/Show @body.json
 echo '{"realm":"daftpunk"}' | bin/sealab service call /sys/realm/Show -
 ```
 
-`KEY=VALUE` pairs are typed by the endpoint's input schema: `KEY=a KEY=b` for a list, and `KEY.NAME=VALUE` for an object of strings, such as `bind./anthropic=/main.anthropic`.
+`KEY=VALUE` pairs are typed by the endpoint's input schema: `KEY=a KEY=b` for a list, and `KEY.NAME=VALUE` for an object of strings, such as `bind./model/anthropic=/main.anthropic`.
 An argument that starts with `{` or `@`, or is a lone `-`, is a whole JSON body, and a body cannot be mixed with pairs.
 `SERVICE` is a path with `/` between its parts, which starts with `/`, such as `/sys/task` or `/anthropic`, or a name, which is the path of that one part.
 The last part of `/sys/task/List` is the endpoint.
@@ -111,12 +96,7 @@ A name that leads to a name that the root binds is called as one that leads to a
 A call with `--realm` of `/sys/realm`, `/sys/task` or `/sys/volume` is refused: each answers about its caller.
 Call `/sys/realm`, `/sys/task` and `/sys/volume` without `--realm` and give the input that the endpoint describes, with the member `realm` where it has one.
 
-The command line, `sealab top`, `sealab-proxy` and the module `sealab.py` find a service of the system by its path first: `/sys/realm`, `/sys/task`, `/sys/volume`, `/telemetry/write` and `/telemetry/read`.
-A `GET` of the path that gives a description with the protocol that the client speaks makes the client use the path.
-A `GET` that gives another protocol, or `not_found`, makes it use the name: `sealab.realm`, `sealab.task`, `sealab.volume`, `sealab.telemetry.write` or `sealab.telemetry.read`.
-Any other answer is an error.
-A client asks once for each service in a run, and names in its messages the form that it found.
-`service describe` and `service call` call the name or the path that the command line gives.
+The programs of sealab call a service of the system by its path, such as `/sys/task`, when `GET` of the path gives the protocol of the service, and by its name of before, such as `sealab.task`, when it gives another protocol or `not_found` (`docs/realm-contract.md`, "Requests").
 `service describe` of a path that is a set prints each entry directly below it, with its protocol, or `a set`.
 
 An endpoint without schemas carries another format, which its description names.
@@ -140,9 +120,6 @@ An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Er
 ## What a command prints
 
 - In text mode, the list commands print tables with header rows, and `realm show`, `task show`, `daemon show` and `daemon new` print keys and values.
-  `volume show` and `volume new` print the line `volume NAME`, the line `owner NAME` when the volume has an owner other than the caller's realm, the line `directory DIR` when the volume is made of a directory of the host, an empty line, and a table with the header `REALM NAME MODE PART`.
-  `volume list` prints a table with the header `VOLUME OWNER REALMS`, and `-` under `OWNER` for a volume that the caller's own realm owns and for a volume that the host offers.
-  The table has the column `DIRECTORY` too when a volume of the list is made of a directory of the host, with `-` for each other volume. Only the host reads a directory.
   `realm show NAME`, and `realm show` in a task, print the line `owns A, B` among their first lines when the realm owns volumes.
   `task stop`, `task remove`, `daemon stop`, `daemon start`, `daemon remove`, `realm remove` and `volume remove` each print one short status line.
   `realm remove NAME...` prints one such line for each NAME.
@@ -196,7 +173,6 @@ An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Er
   - In a task, `realm show` with neither `NAME` nor `--realm` prints an object in the form of the answer of `/sys/realm/Show`, built from `GET /` of the task's socket, which needs none of the system's services.
     It has no `source` of an inward bind, which `sealab service call /sys/realm/Show` gives, and it adds `server` to a name that a task serves.
     On the host, it prints the answer of `/sys/realm/Show` about the root.
-  - `realm apply FILE --json` prints `{"changes":[...],"differences":[...]}`, `realm apply --check --json` prints `{"differences":[...]}`, and `realm apply --print` prints its text with or without `--json`.
   - `realm list --realm NAME` keeps the realm of that name and the realms below it, and `realm list --realm ID` keeps the realm of that id alone.
   - `realm show`, `realm bind` and `realm remove` with several NAMEs print `{"realms":[...]}`, with one element for each NAME in order.
     An element is the answer of the endpoint for that realm, or `{"name":NAME,"error":{"code":...,"message":...}}`.
@@ -205,13 +181,11 @@ An answer other than 200 in the shape of an error (`docs/realm-contract.md`, "Er
   - `service list --realm NAME` prints `{"services":[...]}`, each entry as `GET /` of that realm would give it, under the realm's own path.
   - `task run --detach --json` prints the answer of `Spawn` as it came, byte for byte.
   - `host unit --json` prints `{"name":...,"file":...,"unit":...}`, where `file` is the name of the unit's file.
-  - `view trace`, `view task` and `view realm` without `--open` print `{"spans":[...]}`, `view service` prints `{"service":NAME,"calls":[...]}`, `view span` prints `{"span":{...}}`, and `view usage` prints `{"usage":{...}}` (see `docs/reference/views.md`, "The rows as JSON").
 
 The command line finds its socket in `$SEALAB_SOCKET`, then at `/run/sealab/sealab.sock` when that exists, which is a task's own, and then at `$XDG_RUNTIME_DIR/sealab/linker/linker.sock`, which is the host's.
 The verbs of `realm` but `apply`, and of `task`, `daemon` and `volume`, are a plain mapping of the system's services: `sealab realm new` calls `/sys/realm/New`, `sealab task run` calls `/sys/task/Run`, `sealab task run --detach` calls `/sys/task/Spawn`, `sealab daemon new` calls `/sys/task/NewDaemon`, and `sealab volume new` calls `/sys/volume/New` (see `docs/realm-contract.md`, "The system's services").
 `sealab realm apply` makes several calls: it brings a realm's inside to a text, writes that inside as a text, or compares one with it (see `docs/reference/realms.md`, "A realm's inside as a text").
 It takes no `--realm`.
-`realm apply --replace FILE` also removes and makes again each stated daemon that is not stopped and that differs from the text or blocks a change; `--print` and `--check` take no `--replace`.
 `service` is the generic layer: it knows no service, and renders what a socket describes.
 
 The commands `sealab runner` and `sealab linker` run the system's own parts in their units (see `docs/reference/install.md`, "Install").

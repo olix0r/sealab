@@ -381,7 +381,7 @@ func TestTheCoreKeepsItsRequestsItsTrapsAndItsPointers(t *testing.T) {
 		"git clone sealab::NAME DIR",
 		"in an image for the work",
 		"\n- `sealab task run` ends the task with your call. When a task runs longer than your tool call may, add `--detach`, then read its result with `sealab task wait --output --for 5m helper`. At `deadline_exceeded` the task runs on: wait again.\n",
-		"An agent's realm needs its harness's service: anthropic for Claude Code, openai for Codex, antigravity for agy.",
+		"An agent's realm needs its model at /model/KIND or /KIND: anthropic for Claude Code, openai for Codex, antigravity for agy.",
 		"Read more: `sealab skill task`, `sealab skill realm`, `sealab skill agent`, `sealab skill team`.",
 	} {
 		if !strings.Contains(core, s) {
@@ -417,7 +417,7 @@ func TestTheTopicsKeepTheirRulesOfOutputRetentionVolumesAndDirectories(t *testin
 		"On the host, `sealab volume list` gives a top-level realm's sources.",
 		"The working directory is an absolute path, not below /tmp, /var/tmp, /run or /dev.",
 		"`--volume SOURCE:NAME` lends it to a realm below, whose tasks have it at `/vol/NAME`.",
-		"`--volume SOURCE/PATH:NAME` lends the directory `PATH` alone; it must exist; a task of a realm that holds the volume makes it. A task with a link on the path does not start. At most " + strconv.Itoa(runner.MaxParts) + " parts.",
+		"`--volume SOURCE/PATH:NAME` lends the directory `PATH` alone; it must exist; a task of a realm that holds the volume makes it. A task with a link on the path does not start. A task has at most " + strconv.Itoa(runner.MaxParts) + " such volumes.",
 	} {
 		if !strings.Contains(realm, s) {
 			t.Errorf("the realm topic does not say %q", s)
@@ -541,20 +541,25 @@ func TestTheGuideNamesTheToolsThatTheClaudeImageRefuses(t *testing.T) {
 // agent topic gives each harness's service name before its start example.
 func TestTheGuideSaysWhichNameAnAgentNeedsInItsRealm(t *testing.T) {
 	_, guide, _ := run("skill", "agent")
-	for name, harness := range map[string]string{"anthropic": "a Claude Code", "openai": "a Codex", "antigravity": "an agy"} {
-		k, ok := proxy.Lookup(name)
+	wants := []string{"An agent's realm must hold the service of its harness at `/model/KIND`, or at `/KIND` when it holds nothing below `/model`:"}
+	for _, h := range [][2]string{{"Claude Code", "anthropic"}, {"Codex", "openai"}, {"agy", "antigravity"}} {
+		k, ok := proxy.Lookup(h[1])
 		if !ok {
-			t.Fatalf("the table has no kind %s", name)
+			t.Fatalf("the table has no kind %s", h[1])
 		}
-		want := "For " + harness + " agent, the realm must hold the name " + k.DefaultService + " with the protocol " + k.Protocol +
-			", or another name with " + k.ServiceVar() + " set to it."
+		wants = append(wants, "- "+h[0]+": KIND is "+k.DefaultService+", with the protocol "+k.Protocol+".\n")
+		if !strings.Contains(guide, k.ServiceVar()) {
+			t.Errorf("the guide does not name %s", k.ServiceVar())
+		}
+	}
+	for _, want := range wants {
 		i := strings.Index(guide, want)
 		if i < 0 {
 			t.Errorf("the guide does not say %q", want)
 			continue
 		}
 		if first := strings.Index(guide, "the realm's word for the image of the agents"); first < 0 || i < first || i > strings.Index(guide, "Start an agy agent, and go on") {
-			t.Errorf("the sentence for %s is not where the guide first shows an agent", harness)
+			t.Errorf("%q is not where the guide first shows an agent", want)
 		}
 	}
 }
@@ -579,7 +584,7 @@ func TestTheGuideSaysHowATaskSendsToAnInbox(t *testing.T) {
 // a harness needs that harness's name in the realm: a Codex agent that
 // follows the example of Claude Code in a realm that holds openai and no
 // anthropic ends before its harness starts. It also says that the caller
-// needs sealab.task to start any task.
+// needs /sys/task to start any task.
 func TestTheGuideGivesTheExampleOfAHelperForEachHarness(t *testing.T) {
 	guide := wholeGuide()
 	for _, s := range []string{
@@ -657,8 +662,8 @@ func TestTheGuideNamesTheVariablesThatKeepAnAgentsRecordInAVolume(t *testing.T) 
 	}
 	for _, want := range []string{
 		"An agent's record of its session stays in a volume when its realm or its task sets CLAUDE_CONFIG_DIR (Claude Code), CODEX_HOME (Codex) or AGY_HOME (agy) to a directory the agent can write there.",
-		"Make the directory: `mkdir /vol/traces/helper`",
-		"`sealab realm new helper --bind /sys/task --volume traces/helper:traces --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env CODEX_HOME=/vol/traces/codex --image agent`",
+		"- Make the directory: `mkdir /vol/traces/helper`",
+		"`sealab realm new helper --bind /model/anthropic --bind /model/openai --volume traces/helper:traces --env CLAUDE_CONFIG_DIR=/vol/traces/claude --env CODEX_HOME=/vol/traces/codex --image agent`",
 		"Claude Code writes each session record below `projects` in its config directory.",
 		"Codex writes each session record at `sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl` below its home.",
 		"The realm helper reaches that directory alone, and you have its records at `/vol/traces/helper`.",
@@ -1025,13 +1030,13 @@ func TestTheTeamTopicNamesNoProject(t *testing.T) {
 	}
 }
 
-// A worker's realm takes `--volume SOURCE:NAME`: the team topic says that
+// A worker's realm takes `--volume SOURCE:NAME`: the realm topic says that
 // SOURCE is the name in the maker's realm.
-func TestTheTeamTopicSaysWhichHalfOfVolumeIsTheMakersName(t *testing.T) {
-	_, team, _ := run("skill", "team")
-	want := "In `--volume SOURCE:NAME`, SOURCE is the volume's name in your realm."
-	if !strings.Contains(team, want) {
-		t.Errorf("the team topic does not say %q", want)
+func TestTheRealmTopicSaysWhichHalfOfVolumeIsTheMakersName(t *testing.T) {
+	_, realm, _ := run("skill", "realm")
+	want := "For a nested realm, use the volume's name in its parent."
+	if !strings.Contains(realm, want) {
+		t.Errorf("the realm topic does not say %q", want)
 	}
 }
 
@@ -1052,7 +1057,7 @@ func TestTheRealmsThatTheTeamTopicMakesHoldWhatTheTopicGives(t *testing.T) {
 	h.serve(t, "team.anthropic", "anthropic.com/messages/v1")
 	h.runner.volumes = []string{"team.src", "team.traces"}
 	h.must(t, "realm", "bind", "--image", "agent=localhost/agent:dev", "--image", "base=localhost/base:dev")
-	h.must(t, "realm", "new", "dev", "--bind", "anthropic=team.anthropic", "--bind", "sealab.task", "--bind", "sealab.realm",
+	h.must(t, "realm", "new", "dev", "--bind", "/model/anthropic=/team.anthropic", "--bind", "sealab.task", "--bind", "sealab.realm",
 		"--volume", "team.src:src", "--volume", "team.traces:traces", "--workdir", "/vol/src",
 		"--image", "agent", "--image", "base", "--image", "runs")
 	maker := h.task(t, "dev")
@@ -1250,7 +1255,10 @@ func TestTheRealmTopicSaysWhereAServiceNameComesFromAndWhenItChanges(t *testing.
 		"`/sys/task`, `/sys/realm`, `/sys/volume`, `/telemetry/write` and `/telemetry/read` bind under any path, `/sys/volume` only in a realm that holds the realm service too.",
 		"A server's facts need `--attr sealab.telemetry/facts=enabled` on its realm.",
 		"`sealab realm show` prints `-` for no protocol and `does not answer` for a failed description; `realm show REALM` prints `-` for a server that has not answered.",
-		"`sealab realm bind REALM` adds service names, attributes and words, or keeps a word's source, at any time; nested binds and other changes need no running or starting task and no unstopped daemon in REALM or below; `--exact` replaces; without REALM, on the host too: `--bind SERVICE=REALM/.../SERVED`, which adds, or `--exact`.",
+		"`sealab realm bind REALM` adds service names, attributes and words, or keeps a word's source, at any time.\n" +
+			"Nested binds and other changes need no running or starting task and no unstopped daemon in REALM or below.\n" +
+			"`--exact` replaces.\n" +
+			"Without REALM, on the host too: `--bind SERVICE=REALM/.../SERVED` adds, and `--exact` replaces.\n",
 	} {
 		if !strings.Contains(realm, s) {
 			t.Errorf("the realm topic does not say %q", s)
@@ -1269,6 +1277,10 @@ func TestTheTeamTopicSaysHowToServeANameAndToBindItInward(t *testing.T) {
 		"`--serve SERVED`",
 		"`sealab.serve(SERVED, DESCRIPTION, {\"ENDPOINT\": sealab.Endpoint(fn, DESCRIPTION)})`",
 		"`/run/sealab/serve/SERVED.sock`",
+		"--bind /model/anthropic --bind /sys/task --volume src:src",
+		"--bind /model/anthropic --volume src:src",
+		"its realm binds /model/openai.",
+		"Bind the model's path that your realm holds.",
 		"`sealab realm bind --bind SERVICE=REALM/.../SERVED`",
 		"`--bind`",
 		"`Sealab-Realm` is the caller's path from the lowest shared realm.",

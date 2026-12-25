@@ -13,6 +13,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"tangled.org/olix0r.net/sealab/internal/find"
+	"tangled.org/olix0r.net/sealab/service/servicetest"
 )
 
 // followAnswers stands in for the Linker: the nth call of Output gets the nth
@@ -114,6 +117,46 @@ func TestAFollowAsksAgainAfterUnavailableOnlyWithinReconnectFor(t *testing.T) {
 	code, _, errb := runFollow(t, sock, 3*time.Second, calls)
 	if code == 0 || calls.Load() < 2 || !strings.Contains(errb, "the Runner does not answer") {
 		t.Errorf("exit %d after %d calls, stderr %q", code, calls.Load(), errb)
+	}
+}
+
+// A wait asks again after "unavailable" with no bound but --for, also past
+// reconnectFor, and also when GET of the service's path gives it.
+func TestAWaitAsksAgainAfterUnavailablePastReconnectFor(t *testing.T) {
+	quick(t)
+	was := reconnectFor
+	reconnectFor = 50 * time.Millisecond
+	t.Cleanup(func() { reconnectFor = was })
+	for _, c := range []struct {
+		name   string
+		method string
+		until  time.Duration
+		args   []string
+		code   int
+		errb   string
+	}{
+		{"the GET", http.MethodGet, 300 * time.Millisecond, nil, 3, ""},
+		{"the Wait", http.MethodPost, 300 * time.Millisecond, nil, 3, ""},
+		{"the Wait past --for", http.MethodPost, time.Hour, []string{"--for", "200ms"}, 1, "deadline_exceeded"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			start := time.Now()
+			sock := servicetest.Listen(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == c.method && time.Since(start) < c.until:
+					w.WriteHeader(http.StatusServiceUnavailable)
+					fmt.Fprint(w, `{"code":"unavailable","message":"sealab is restarting"}`)
+				case r.Method == http.MethodGet:
+					fmt.Fprintf(w, `{"protocol":%q}`, find.Task.Protocol)
+				default:
+					fmt.Fprint(w, `{"id":"abcd1234","state":"exited","exit_code":3}`)
+				}
+			}))
+			code, _, errb := runAt(sock, append([]string{"task", "wait", "abcd1234"}, c.args...)...)
+			if code != c.code || !strings.Contains(errb, c.errb) {
+				t.Errorf("exit %d, stderr %q, want exit %d and %q", code, errb, c.code, c.errb)
+			}
+		})
 	}
 }
 

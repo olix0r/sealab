@@ -40,6 +40,7 @@ sealab host unit NAME --image IMAGE [--also NAME] [--calls NAME] [--secret DIR] 
   So `--calls` is only for a service that gives no scope any power, such as one that reads public data, and never for one that acts as an account or holds a key (see `docs/realm-contract.md`, "What a service does").
   The Linker does not see such a call, so it has no span and no line in the Linker's log.
   The command checks that the name is a service name, and neither `NAME` nor that of `--also`. It cannot check what the service does.
+  A directory of that service that is removed and made again is found only after the next start of this unit.
   An empty `--calls` is no service to call.
 - `--secret DIR` is the directory of the program's secret on the host, for a program that takes a key. The unit mounts it read-only at `/run/sealab/secret`, and passes `--key /run/sealab/secret/key`.
 - `--network` gives the program podman's default network, and mounts the host's certificate authorities read-only. The unit then waits for a default route of the host before each start, because podman makes the network at the start from the host's routes of that moment, and a start before the host has a route gives the program no route out until the next start. Without `--network`, the program has no network.
@@ -59,23 +60,13 @@ It takes `--key` among them only with a unit that has a `--secret`, once, and wi
 It refuses every other value of `--key` with a line that says why.
 A refusal names the argument by its place and never shows its value, because an argument can be a key that was pasted in the wrong place.
 
-The unit:
-
-- runs the container `sealab-svc-NAME`, with a read-only root (except with `--gpu`), no capability and no new privileges;
-- mounts the service's own directory, `%t/sealab/services/NAME`, at the same path, and makes it and its parent with mode 0700 before each start when either is absent; a directory that exists keeps its mode, and the Linker sets the mode of `services` to 0700 at its start;
-- with `--also`, does the same for the directory of the second name;
-- with `--calls`, makes the directory of that service with mode 0700 before each start when it is absent, and mounts it read-only at the same path; the mount is of the directory and not of the socket, so a service that starts again is found, and a directory that is removed and made again is found only after the next start of this unit;
-- with `--data`, mounts `DIR` read-only at `/run/sealab/data`, and with `--gpu` has `AddDevice=nvidia.com/gpu=all`;
-- mounts the secret's directory read-only, and with `--network` or `--host-network` the host's `/etc/ssl/certs/ca-certificates.crt` read-only; the mount is of the directory and not of the key file, so a key that is renamed onto the file serves from the next call;
-- with `--state`, mounts `%S/sealab/services/NAME` read-write at the same path, and makes it and its parent with mode 0700 before each start when either is absent;
-- has `Network=host` with `--host-network`, and `Network=none` with neither network;
-- with `--network`, waits before each start, after the lines that make directories, until the host has a default route, IPv4 or IPv6; systemd's limit on the time of a start ends a wait that does not end, and `Restart=always` starts the unit again;
-- restarts the program after every end that a stop of systemd's did not make, `Restart=always`, with a delay that starts at 1 second and grows over 5 restarts to 60 seconds: `RestartSec=1s`, `RestartSteps=5` and `RestartMaxDelaySec=60s`;
-- has no limit on the rate of starts, `StartLimitIntervalSec=0`. With systemd's limit, a program that fails again and again ends in the state `failed`, and only a person clears that; the growing delay bounds the rate instead;
-- is wanted by `default.target`, so the service starts with the user's systemd manager (see `docs/reference/install.md`, "Install", for when that manager runs).
-
-`Restart=always` restarts a program that exits with status 0 too: a service of the host has no end of its own, so any end is an outage.
-A program that cannot start, such as one whose key is not yet placed, is tried again each minute, and serves at the first try after the key is there.
+Every unit runs the container `sealab-svc-NAME` with a read-only root (except with `--gpu`), no capability and no new privileges.
+Before each start, it makes each directory of a service or of a state that it mounts and that is absent, with mode 0700.
+It restarts the program after every end that a stop of systemd's did not make, also after status 0.
+The delay grows from 1 second to 60 seconds, and no limit bounds the number of starts.
+So a program whose key is not yet there serves at the first try after the key is placed.
+The unit is wanted by `default.target`, so the service starts with the user's systemd manager (see `docs/reference/install.md`, "Install").
+The comments of the printed unit give its reasons.
 The operator owns the unit, and may edit it.
 A host whose bundle of certificate authorities is at another path puts that path on the left of the first colon of the unit's line `Volume=/etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro`.
 
@@ -104,23 +95,19 @@ When the directory goes, the host's socket no longer holds the name, unless the 
 The host's directory gives each service the path `/NAME`.
 A restart of the Linker restores a realm whose record names a service that the directory no longer has, with that name unavailable.
 
-The Linker gets the Runner's socket with the flag `--runner`.
-It calls `sealab.runner.Write` for its own work, and no realm reaches it: not the host's socket, not a realm below it, and no entry of the directory, whatever the directory holds.
-A record that names it, which no Linker writes, is held at a restore.
-
 ### A name that the root binds
 
 A daemon, or a task that serves, in a realm at any depth below the root can serve a name of the host in place of a program in the directory:
 
 ```
-bin/sealab realm bind --bind /bsky.read=./atrt/read
-bin/sealab service describe /bsky.read
-bin/sealab realm new daftpunk --bind /bsky.read
+bin/sealab realm bind --bind /bsky/read=./atrt/read
+bin/sealab service describe /bsky/read
+bin/sealab realm new daftpunk --bind /bsky/read
 ```
 
 `atrt` is an example of a realm directly below the root, and `read` of a name that a daemon in it serves.
 A task that serves (`docs/reference/tasks.md`, "A task that serves a name") loses the name when it ends, and a daemon keeps it.
-The root lends `bsky.read` as it lends a service of the directory, and `service list`, `describe` and `call` on the host take it as any other name.
+The root lends `/bsky/read` as it lends a service of the directory, and `service list`, `describe` and `call` on the host take it as any other name.
 The Linker keeps these names in `root-realm.json` in its state directory, and they stay after a restart.
 To bind a name at the root is to trust its server to take the calls of that name.
 It grants no facts: the Linker puts the facts that a server states, such as a count of tokens, on the span of a call only when the server's realm holds the attribute `sealab.telemetry/facts` (see `docs/reference/telemetry.md`, "The Linker's spans").
@@ -137,33 +124,38 @@ While the root binds a name, a service of the directory with that name is not re
 
 ```
 bin/sealab realm show
-bin/sealab realm bind --exact --bind /other.name=./atrt/other --image base=localhost/sealab-base:dev
+bin/sealab realm bind --exact --bind /bsky/write=./atrt/write --image base=localhost/sealab-base:dev
 bin/sealab realm bind --exact --image base=localhost/sealab-base:dev
 ```
 
 The first command gives each name and each word of the root, with its source, and the last takes all of the names away.
-Each command is refused when a realm holds a word that it does not give.
+The second and the third command are each refused when a realm holds a word that they do not give.
+A name goes also while a realm holds it, and a call of it in that realm then answers `unavailable`.
+
+A service of the host's directory has the path `/NAME` alone at the root.
+To give it a path of more parts, serve it from a daemon of a realm.
 
 ### The protocol
 
 A service may state its protocol in its own description, in the member `protocol`: a reference of an owner, a name and a version.
-`sealab-svc-anthropic` states `anthropic.com/messages/v1`, the constant `anthropic.Protocol` in `internal/inference/anthropic`, which the proxy checks (see `docs/reference/agents.md`, "The proxy").
-`sealab-svc-openai` states `openai.com/responses/v1`, the constant `openai.Protocol` in `internal/inference/openai`.
-`sealab-svc-antigravity` states `google.com/antigravity/v1`, the constant `antigravity.Protocol` in `internal/inference/antigravity`.
-`sealab-svc-jev` states `typesafe.ai/systemone/v1`, the constant `jev.Protocol` in `internal/inference/jev`.
-`sealab-svc-tinker` states `thinkingmachines.dev/tinker/v1`, the constant `tinker.Protocol` in `internal/inference/tinker`.
-`sealab-svc-llama` states `anthropic.com/messages/v1`, the protocol of the Anthropic service, because its endpoint `Messages` passes the same call.
-It has a second endpoint, `Decide`, which the protocol does not cover (see `docs/reference/inference.md`, "The llama service").
+The proxy checks the protocol of a model's service (see `docs/reference/agents.md`, "The proxy").
+
+| The service | The protocol |
+| --- | --- |
+| `sealab-svc-anthropic`, `sealab-svc-llama` | `anthropic.com/messages/v1` |
+| `sealab-svc-openai` | `openai.com/responses/v1` |
+| `sealab-svc-antigravity` | `google.com/antigravity/v1` |
+| `sealab-svc-jev` | `typesafe.ai/systemone/v1` |
+| `sealab-svc-tinker` | `thinkingmachines.dev/tinker/v1` |
+| `sealab-svc-git` | `sealab.olix0r.net/git/v1` |
+| `/telemetry/write` | `opentelemetry.io/otlp/v1` |
+| `/telemetry/read` | `sealab.olix0r.net/telemetry/v1` |
+| `/sys/realm`, `/sys/task`, `/sys/volume` | `sealab.olix0r.net/realm/v1`, `…/task/v1`, `…/volume/v1` |
+
+`sealab-svc-llama` has a second endpoint, `Decide`, which the protocol does not cover (see `docs/reference/inference.md`, "The llama service").
 The operator runs the program, so its word is the operator's.
 A protocol says what a service speaks, so that a client can find it, and grants no right to call.
 The Linker passes it into the entry of `GET /` and into the answer of `/sys/realm/Show`, and `sealab service list` and `sealab realm show` show it in the column `PROTOCOL`.
-The Linker passes on the protocol of any service when it is a reference, and refuses a description whose protocol is not one.
-It holds no service to a value.
-The services `/sys/realm`, `/sys/task` and `/sys/volume` state `sealab.olix0r.net/realm/v1`, `sealab.olix0r.net/task/v1` and `sealab.olix0r.net/volume/v1`, the constants `RealmProtocol`, `TaskProtocol` and `VolumeProtocol` in `internal/linker`.
-Their names stay fixed.
-A task serves a description for a served name, and its protocol is what the task states, as a host service's protocol is what its operator states: the entry of `GET /` has the `protocol` that the description states, when it is a reference, and has `"server": true` (`docs/realm-contract.md`, "A realm's services").
-No other name that a realm holds reaches a program in a realm, so a server is the only program in a realm that can state a protocol.
-An entry whose description cannot be read has no protocol.
 Nothing checks that the program speaks the protocol that it states.
 
 ### A service of the host, from start to end
@@ -202,64 +194,6 @@ rmdir $XDG_RUNTIME_DIR/sealab/services/main.anthropic
 
 A realm that holds the name keeps it, and a call answers `unavailable`.
 
-## A move from a name to a path
-
-A path of more than one part, such as `/bsky/read`, says what a service is for, and a realm lends a set of such paths with one bind.
-The system's own services need no step.
-The Linker serves them at `/sys/realm`, `/sys/task` and `/sys/volume`, and holds the telemetry service at `/telemetry/write` and `/telemetry/read`.
-It reads each name of before, such as `sealab.task`, as its path, in a bind, a record, a flag and a request.
-It writes the record of a realm in paths at the next change of that realm.
-`bin/sealab realm bind REALM --bind /sys/task` is such a change, and it changes nothing else of a realm that holds the service.
-
-A name that the root binds moves in three steps, in this order.
-The example moves `/bsky.read`, which the daemon `read` of the realm `atrt` serves, to `/bsky/read`.
-
-1. Bind the path beside the name.
-
-   ```
-   bin/sealab realm bind --bind /bsky/read=./atrt/read
-   ```
-
-   The root holds both, and each leads to the same server.
-2. Move each realm that holds the name: bind the path, move the programs of the realm to the path, and then give the realm its binds without the name.
-
-   ```
-   bin/sealab realm bind daftpunk --bind /bsky/read
-   bin/sealab realm bind daftpunk --exact --bind /bsky/read --bind /sys/task --image base
-   ```
-
-   `--exact` makes the realm what `realm new` with the same options makes, so give it everything that the realm keeps.
-   `bin/sealab realm show daftpunk` lists what the realm holds now.
-   Bind the path in a realm before you bind it in the realms below it.
-   Take the name from the realms below a realm before you take it from that realm, or the change is refused.
-3. Remove the name from the root, when `bin/sealab realm list` shows no realm that holds it.
-
-   ```
-   bin/sealab realm bind --exact --bind /bsky/read=./atrt/read --image base=localhost/sealab-base:dev
-   ```
-
-   `--exact` drops the rest of the root, so give it each name and each word that the root keeps.
-   The change is not refused while a realm holds the name: a call of the name in that realm then answers `unavailable`, so do this step only when no realm holds it.
-
-A service of the host's directory has the path `/NAME` alone, and the root binds no path to it.
-To give it a path of more parts, serve it from a daemon of a realm ("A name that the root binds"), and then do the three steps.
-
-The proxy of a harness finds its model at `/model/KIND` first, such as `/model/anthropic`, and then under the names of before (see `docs/reference/agents.md`).
-No part of sealab binds `/model`: the operator does, in the three steps.
-
-### A Linker from before the paths
-
-A Linker from before this form restores a record that this Linker wrote, and reads `/sys/task` as a path to a service `sys` of the host, which the host does not have.
-- A bind of a path of the system's answers `unavailable` there, and the realm does not hold `sealab.realm`, `sealab.task` or `sealab.volume`: its tasks run no task and make no realm.
-- A realm whose record holds another name that starts with `sealab`, as a bind or as a name that a daemon or a task serves, is held at the restore.
-  So is a realm whose record binds one of the five names to a path, such as `/sealab.task` to `/sys/task`: this Linker writes that bind only for a realm that holds the name as a path of its own.
-  So is a realm whose record binds a path of the system's to one of the five names, such as `/sys/task` to `/sealab.task`: this Linker writes that bind for a realm that a `New` with `sealab.task` makes below a realm that holds the name as a path of its own.
-- No record is lost, and the host acts on each realm.
-  `sealab realm bind REALM --exact --bind sealab.task`, with everything else that the realm keeps, gives a realm the service again with that Linker.
-  Without `--exact`, the bind of `/sys/task` stays, and the command line in the realm fails on it.
-- A record that the Linker from before then writes can hold a name beside its path, such as `/sealab.task` beside `/sys/task`.
-  This Linker restores it (`docs/realm-contract.md`, "The system's paths").
-
 ## A service in Go
 
 A service can live in a repository of its own.
@@ -268,27 +202,6 @@ A Go program outside this repository writes a service with the package `tangled.
 The module needs Go 1.27.
 The least program that serves a name is `Example` in `service/example_test.go`, and `service/servicetest` checks a service in the program's tests.
 The names of the two packages can change until the module has a first version.
-
-## A stream
-
-A body or an answer may be a stream of any length, as `docs/realm-contract.md`, "A stream", defines it.
-The Linker passes both as they arrive and holds neither whole, and it sets no limit on their size.
-It frames each hop anew: it removes the hop-by-hop headers, and every header that `Connection` names, in both directions, before it sets `Sealab-Realm` and `traceparent`.
-It passes no trailer to either side, and it reads the trailer `Sealab-Facts` of a service's answer for its span, and of a server's answer only when the server's realm holds the attribute `sealab.telemetry/facts` (see `docs/reference/telemetry.md`, "The Linker's spans").
-It relays no `1xx` answer, and a `101` or any `3xx` from a service becomes `unavailable`.
-An answer that a service gives before the body has ended passes, and the Linker then reads no more of the body.
-On HTTP/1.1, an answer that leaves the body unread, the service's or the Linker's own, closes the connection after it.
-On HTTP/2 the answer ends the stream, and the connection goes on.
-The Linker writes the line "call" of a call that streams once, at its end, with the final status.
-The line has `aborted` true when the Linker ended the call before the end of the answer, because the service's answer broke off or because the client closed the call first.
-A Codex agent closes each model call when it has the end of the response, so the line of such a call can have `aborted` true with the status 200.
-
-The Linker bounds the time to read the head of a request, 10 seconds.
-It bounds no body and no answer that still moves.
-It cuts a call on which no byte of its body and none of its answer moves for 15 minutes, because an answer that is not streamed can take minutes to begin.
-On HTTP/1.1 it closes the connection, and on HTTP/2 it resets the stream.
-It also closes a connection on which no byte moves for 15 minutes.
-The same 15 minutes close a kept connection that sends no request.
 
 `service.Handler` gives a `GET` of `/<service>` the description.
 It gives a request below an endpoint with `TakesRest` to that endpoint, and `service.Rest` gives the handler what follows the endpoint's part: `a/b` for `/<service>/<endpoint>/a/b`, and nothing for the endpoint's own path.
@@ -307,3 +220,11 @@ The handler must hold at most 1 MiB of a body or of an answer in memory.
 A handler whose answer has no end of its own ends it when `service.Stopping` of the request's context closes.
 `service.ServeUnix` closes that channel when the service begins to stop, and then waits at most 10 seconds for the calls in progress.
 A stream that waits on nothing else holds the stop for those 10 seconds, and a container's stop kills the program at the same time.
+
+## A stream
+
+A body or an answer may be a stream of any length, as `docs/realm-contract.md`, "A stream", defines it.
+`docs/realm-contract.md`, "What the Linker does", says what the Linker passes, and when it cuts a call.
+It cuts a call on which no byte moves for 15 minutes, and closes a connection that is still for as long.
+The line "call" of the Linker's log has `aborted` true when the call ended before the end of the answer.
+A Codex agent closes each model call when it has the end of the response, so the line of such a call can have `aborted` true with the status 200.

@@ -1,7 +1,7 @@
 #!/bin/sh
 # The demo of sealab: from an empty host to one removed realm.
-# docs/reference/demo.md, "The demo", says what it needs, what each act shows, what it
-# changes on the host, and what it does not prove.
+# docs/reference/demo.md, "The demo", says what it needs, what each act shows, and what
+# it changes on the host. The last screen says what it does not prove.
 #
 #   sh demo/demo.sh               paced, with 3 seconds between the steps
 #   PAUSE=0 sh demo/demo.sh       with no pauses

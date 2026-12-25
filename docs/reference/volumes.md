@@ -16,7 +16,7 @@ The volumes `main.src` and `main.gocache` of the examples are the host's: "A vol
 A maker lends volumes in one form, `--volume SOURCE:NAME[:ro]`, at `realm new`, which calls `/sys/realm/New` with the member `volumes`:
 
 ```
-bin/sealab realm new dev --bind anthropic=main.anthropic --bind /sys/realm \
+bin/sealab realm new dev --bind /model/anthropic=/main.anthropic --bind /sys/realm \
     --image base \
     --volume main.src:src \
     --volume main.gocache:gocache:ro
@@ -63,7 +63,6 @@ bin/sealab volume remove main.src
 
 `volume new` makes a volume of podman with the label `sealab.volume`, whose value is the name.
 Its name in podman is `sealab-vol-`, then the name with each `.` written as `-`: `main.src` is `sealab-vol-main-src`, the name that `units/sealab-vol-main-src.volume` gives.
-A name has no `-`, so no two names give one podman name, and no such name starts with `sealab-rvol-`, the stem of a volume that a realm owns.
 The name is a service name of at most 48 bytes that does not start with `sealab` in any case.
 `new` answers `already_exists` when the host offers the name.
 `volume list` gives each volume with its owner and the realms directly below the host that hold it.
@@ -71,7 +70,7 @@ The name is a service name of at most 48 bytes that does not start with `sealab`
 `volume remove` refuses with `invalid_argument` while such a realm holds the volume, and the message names the realms: remove the realms first.
 A realm that holds a part of the volume holds the volume.
 It also removes a volume that an operator's unit or a person made: give the value of its label `sealab.volume`, such as `main.src`.
-`volume new` passes no owner to podman: podman gives a fresh volume to the user of the first task that mounts it, so that task owns the files.
+A new volume belongs to the user of the first task that mounts it.
 This does not hold for a volume of a directory of the host.
 
 ## A volume of a directory of the host
@@ -142,29 +141,16 @@ Whoever holds the directory above for writing decides what a path names, inside 
 So give the whole for writing only to a realm that may reach every part.
 Two realms may hold parts that overlap, and a realm may hold a part beside the whole.
 "What a volume shares" holds for a part as for a volume.
-The Runner mounts it with `--mount=type=bind,src=/proc/PID/fd/N,dst=/vol/NAME,nosuid,nodev`, and adds `,ro` for `:ro`.
-The unit's command is `podman unshare /bin/sh -c SCRIPT`, and the script opens the directory of the part on the descriptor `N` before it runs `podman run`.
-The script refuses unless what it opened is the directory at `PATH` below the volume's directory, so podman gets no path to resolve, and a swap of a directory for a link after the open changes nothing.
-On one host, the mount of a part adds about 20 ms to a start of 75 ms.
-No step after the open turns the descriptor back into a name: a mount by the name behind `/proc/PID/fd/N` lets such a swap win, as in Kubernetes (CVE-2021-25741).
-podman's own `subpath` does not serve: it resolves the path inside the volume, which is a wall between a container and the host, and not between two holders of one volume.
-A hook that checks the mount after podman made it would hold too, and podman would then know the volume; but it needs a program and a file on the host, and a host that lacks them would start each task with no check and say nothing.
+The start opens the directory of the part and mounts what it opened, so a swap of a directory for a link after the open changes nothing.
+podman's own `subpath` does not serve: it resolves the path in the volume by itself, and does not guard one holder of a volume from another.
+A hook that checks the mount afterwards needs a program and a file on the host, and a host that lacks them would start each task with no check and say nothing.
 A bind copies no file of the image into a part: a task whose part is an empty directory sees it empty, also where its image holds files, and the volume holds nothing new.
-A task has at most 7 parts, because the script holds each on a descriptor of `sh`, from 3 to 9.
+A task has at most 7 parts.
 A whole volume does not count.
 
 The Linker cuts a source at its first `/`.
 A source with nothing before that `/`, such as `/vol/work`, is no volume, and `New` answers `not_found`.
-`PATH` is one or more elements joined by `/`.
-Each element is one or more ASCII letters, digits, `.`, `_` or `-`, and no element is `.` or `..`.
-So `PATH` has no leading `/`, no trailing `/`, no `//`, no comma and no colon.
-A `PATH` of another form answers `invalid_argument` at `New`, and a record that holds one holds its realm at a restart.
-
-A realm that holds a part lends it as it holds it, or lends `SOURCE/PATH` of it.
-A realm below gets the same part, or the part with `PATH` below it, and `:ro` narrows its mode.
-A realm that holds the part `ws` and lends `work/a` gives a realm below the part `ws/a`.
-A `New` that makes a realm with more than 7 parts answers `invalid_argument`: a part that a realm lends on whole counts, and so does a part of a volume that the realm above owns.
-A record with more than 7 parts holds its realm at a restart.
+`docs/realm-contract.md`, "A realm's volumes", gives the form of `PATH`, the bound of 7 parts and how a realm lends a part.
 
 Nothing makes the directory of a part.
 `New` does not look into the volume, so a realm whose part is missing is made.
@@ -210,10 +196,7 @@ The examples have no `[Install]`, so no login makes a volume again: a volume tha
 A removal of a realm leaves the operator's volumes.
 `sealab volume new main.src` makes a volume of the same name and the same label with no unit, and gives it no owner: the first task that mounts it owns it (see "A volume of the root").
 
-The Runner keeps no list of volumes: it asks podman at each call, with `podman volume ls`, which it runs in a transient unit of systemd, because its own container holds no podman.
-It asks once for the label `sealab.volume` and once for the label `sealab.realm`, so that the answer holds only the volumes of sealab, whatever other volumes the host holds.
-A name that two volumes give is neither's.
-The Linker asks the Runner, with `sealab.runner.Read/Volumes`, at a `New` that gives a volume of the host, and for the host's `GET /`, whose member `volumes` lists each source that the host offers.
+sealab offers no volume whose name another volume has too.
 `sealab service list --json` on the host prints that member as it came.
 `sealab volume list` on the host prints them as a table, with `-` under `OWNER`:
 
@@ -233,19 +216,18 @@ A realm below of that realm gets it by the name that its source has it under, as
 
 A volume has one owner, the root or a realm, and ownership means life and nothing else.
 No source of `realm new` makes a volume: an act makes it, so someone answers for each volume from its start to its end.
-A realm lends down only, so each holder of a volume is below its owner: lives nest, nothing dangles and nothing is counted.
 No volume changes its owner: data that must outlast a realm is written to a volume that a realm above lends, or is copied there before the realm ends.
 No task of the owner holds an owned volume, so the realm's maker decides what the tasks of a realm hold, and no act of the realm changes it.
 So a task of a realm below loads an owned volume: one such realm can hold it for writing, to load it, while the realms that work hold it read-only.
 `/sys/volume` is bound only with `/sys/realm`, because without it a realm could lend nothing.
 
 ```
-sealab volume new main.src
-sealab realm new build --bind /sys/task --volume main.src:src:ro
-sealab volume new notes --realm build
-sealab volume list
-sealab realm remove build
-sealab volume remove main.src
+bin/sealab volume new main.src
+bin/sealab realm new build --bind /sys/task --image base --volume main.src:src:ro
+bin/sealab volume new notes --realm build
+bin/sealab volume list
+bin/sealab realm remove build
+bin/sealab volume remove main.src
 ```
 
 The name of a volume that a realm owns, the `NAME` of `sealab volume new NAME`, is a service name of at most 48 bytes that does not start with `sealab` in any case.
@@ -257,17 +239,11 @@ A running container, and a container of another name, stay, and the removal of t
 The record of the realm holds the names that it owns, sorted, and `realm show NAME` prints them as `owns`, and `realm show` in a task prints the ones of its own realm as `owns`.
 
 The Runner makes the volume as a volume of podman named `sealab-rvol-ID-NAME`, with `ID` the owner's id and each `.` of the name written as `-`.
-An id holds lower-case letters and digits alone, and a name holds no `-`, so no two volumes of one host have one podman name.
 Its one label is `sealab.realm`, whose value is the owner's path of ids, such as `/ID1/ID2`, and it has no label `sealab.volume`: the host does not offer it, and `sealab.runner.Read/Volumes` never gives it.
-The Linker writes the record with the name first, and then asks the Runner to make the volume.
-It takes no name out of a record after an error: a `New` of a name whose volume the Runner lacks makes it, and a `New` of a volume that the Runner holds answers `already_exists`.
-A start of a task in a realm that holds a name whose volume is missing answers `unavailable` until a `New` of the name makes the volume.
-A `volume remove` clears a name that no realm holds, also when its volume is missing.
-`volume remove` of a volume that a realm owns writes the record without the name first, in the step that checks the holders, and then asks the Runner, which counts a volume that is gone as removed.
-So no realm takes a volume that podman is removing.
-A Runner that fails leaves the volume in podman with no name in the record.
-The removal of the owner removes it, and so does a `volume new` of the name, which gets `already_exists` from the Runner, and a `volume remove` after it.
-It refuses with `invalid_argument` while a realm directly below the owner holds the volume, and the message names the realms.
+When the Runner fails a `volume new`, the realm keeps the name with no volume, and a task of a realm that holds it does not start: run `volume new` again, or clear the name with `volume remove`.
+When the Runner fails a `volume remove`, podman keeps the volume until the owner is removed.
+To remove it before that, run `volume new` of the name, which answers `already_exists` and records the name, and then `volume remove`.
+`volume remove` refuses with `invalid_argument` while a realm directly below the owner holds the volume, and the message names the realms.
 
 `volume new`, `volume list`, `volume show` and `volume remove` act on the caller's realm, and on a realm below it with `--realm NAME`.
 `volume list` gives the volumes of the realm that it acts on, sorted by name, and then those of each realm below it that the caller made, sorted by the realm's name.
@@ -289,8 +265,3 @@ The operator reaches them by a task whose input or output is the caller's stream
 A task can leave in a volume anything that a file can be, a unix socket among them, and every realm that has the volume reaches it.
 So two realms that share a volume can pass each other what they hold: give one volume to two realms only when each may hold the names of the other.
 
-`demo/ectoslavia.sh` shows three uses in the realm `ecto` and in `ecto/low`, a realm below it that a task of `ecto` makes with each of the three volumes read-only.
-A clone of sealab's repository is in the volume `src`: one task commits in it, and the next task reads the commit.
-Go's build cache is in the volume `gocache`: `ecto` writes it and finds it by its `GOCACHE=/vol/gocache`, and a task of `ecto/low`, which names it with `--env`, builds with it read-only.
-A note is in a volume that the realm holds, `memory`, which the host made with `sealab volume new`: it outlives a simulated reboot, and a task of `ecto/low` reads it and fails to write it.
-The demo also removes a volume and shows the `unavailable` of a `Spawn` (see `docs/reference/tasks.md`, "A reboot" for the rest of it).

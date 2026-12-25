@@ -10,10 +10,10 @@ The image of each holds the certificate authorities that such a task needs.
 The command is `sealab-svc-anthropic --name SERVICE [--socket PATH] --key FILE [--kind auto|key|token] [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
 It is the entry point of the image `localhost/sealab-svc-anthropic:dev`, which holds that binary and the certificate authorities, and the binary `sealab` holds no inference service.
 In this document, "the provider" is the company whose API the service calls.
-Each inference service is a service of the host, or the server of a name that the root binds (see `docs/reference/services.md`, "The host's services"), such as `main.anthropic`, which states the protocol `anthropic.com/messages/v1` in its description and has one endpoint, `Messages`, in another format than sealab's own; a service has one endpoint or more.
+Each inference service is a service of the host, or the server of a name that the root binds (see `docs/reference/services.md`, "The host's services"), such as `main.anthropic`, which states the protocol `anthropic.com/messages/v1` in its description and has one endpoint, `Messages`, in the provider's format.
 Two inference services are two units, so two processes, with two names, two sockets and two secrets, so that realms can draw on two accounts, of one provider or of two.
 A maker binds one or the other into a realm, as it binds any service of the host, under a path of its choice (`docs/reference/realms.md`, "A realm's services").
-The proxy, `sealab-proxy` (see `docs/reference/agents.md`, "The proxy"), calls the name `anthropic` for the kind `anthropic`, the name `openai` for the kind `openai`, the name `antigravity` for the kind `antigravity` and the name `tinker` for the kind `tinker`, unless `SEALAB_PROXY_ANTHROPIC_SERVICE`, `SEALAB_PROXY_OPENAI_SERVICE`, `SEALAB_PROXY_ANTIGRAVITY_SERVICE` or `SEALAB_PROXY_TINKER_SERVICE` names another, so a realm for an agent holds a service of its harness's provider under that name.
+The proxy, `sealab-proxy`, finds the service of a kind at `/model/KIND`, such as `/model/anthropic` (see `docs/reference/agents.md`, "The proxy").
 
 `POST /main.anthropic/Messages?<query>` becomes `POST https://api.anthropic.com/v1/messages?<query>`; a realm that holds the service as `anthropic` calls `/anthropic/Messages`, and the Linker passes the call on as `/main.anthropic/Messages`.
 The body and the answer are those of the provider's format, and they pass as they arrive, in parts of at most 32 KiB, each part flushed at once.
@@ -54,7 +54,6 @@ The kind is not in the service's description, and the line of a call in the reco
 
 The two values of `anthropic-beta` are those that Claude Code 2.1.330 sends in its own token mode, and in its API-key mode it sends neither: the harness's binary holds `oauth-2025-04-20`, and a recorded run of Claude Code 2.1.330 in each mode showed what each mode sends.
 The harness sends `oauth-2025-04-20` with every OAuth token, and the service sends it for that reason.
-A demo called the provider through the service with a long-lived OAuth token on 2026-11-21, and the provider answered 200 to the calls of every act of it (`docs/epochs/2026-11-20-cornelius.md`, "Built").
 `extended-cache-ttl-2025-04-11` goes with the field `ttl` of `cache_control` in the body.
 The harness in its token mode also changes its body: it adds `"ttl": "1h"` to each `cache_control`, its system prompt names more tools and skills, and the description of one tool differs.
 The service does not change a body, so a call with a token carries the body of the API-key mode.
@@ -101,9 +100,7 @@ With the setting `auto`, the prefix of the line gives the kind at each call, so 
 The key is never in the environment, the argument list or a unit file.
 The service keeps the key out of its own log lines, its own errors and its description.
 It passes the provider's body and its headers, with the changes that the relay makes, and so trusts the configured provider not to send a credential back in an answer.
-The service leaves a request id that holds a run of 8 bytes or more of a credential that it sent upstream for the call out of its log line.
-Those credentials are the key, and each token that the service got with the key, such as the JWT that the `auth/token` of Tinker answers.
-A credential of fewer than 8 bytes is one run: an id that holds the whole of it stays out too.
+The record leaves out a request id that holds a part of the credential (see "The record").
 
 The file must be a regular file of mode 0600 or 0400 exactly.
 The key file holds at most 4096 bytes, and after the white space at its ends is cut, each byte is visible ASCII or a space; the service refuses another file with a message that names the fault and holds no part of the key.
@@ -152,7 +149,6 @@ A model name that the facts of a service refuse is left out, and the counts stan
 An answer that the provider or the caller cuts has no trailer.
 The Linker reads the trailer and puts its facts on its span of the call, and passes no trailer to the caller.
 When a daemon or a task serves the service, the Linker reads the trailer only when its realm holds the attribute `sealab.telemetry/facts` (see `docs/reference/telemetry.md`, "The Linker's spans").
-Nobody checked that Anthropic and OpenAI state the model as `model` at these places: only llama.cpp's form was read.
 
 A call that states no count has `no_count` on its line, with one fixed text for the cause:
 no answer of the provider passed, a status that is not 2xx, a compressed answer, an unknown form or no count in the answer, a value above its bound, a failure of the reader, or an answer that did not end whole.
@@ -254,7 +250,6 @@ Only the provider's part differs:
   A 429 of the service's own bounds has another body, and `Retry-After: 1`.
 - The line of a call in the record names the kind of its credential, `credential=key` or `credential=account`, and never the token, the account id, or a part of either.
   A call whose file cannot be read has no `credential=` in its line, because the service has not read the kind.
-  The request id leaves the line when it holds a run of 8 bytes or more of a credential that the call sent upstream, or the whole of one of fewer than 8 bytes (see "The record").
   For a call with a login, the line takes no request id from the provider at all, and its `request_id` is empty: the service cannot tell which part of a login a provider may send back.
   The service still trusts the provider with the answer: its headers, but for the changes that "The inference service" lists for the relay, and its body pass to the task as they come, and a provider that sent a credential back there would pass it on.
   The line at the start, `the inference service serves`, names the setting, `kind=auto`, `kind=key` or `kind=account`.
@@ -281,15 +276,13 @@ systemctl --user daemon-reload
 systemctl --user start sealab-svc-main.openai.service
 ```
 
-A maker binds it into a realm as `openai`: `bin/sealab realm new codex --bind openai=main.openai`, or `--bind openai` for a maker that holds the name `openai`.
-A host built the image `localhost/sealab-svc-openai:dev`, and ran it as a unit with an account login (see "An account login").
-No call has reached the provider with an API key.
+A maker binds it into a realm: `bin/sealab realm new codex --bind /model/openai=/main.openai`, or `--bind /model/openai` for a maker that holds that path.
+The service ran on a host with an account login, and no call has reached the provider with an API key.
 
 ### An account login
 
 The service reads the login and never refreshes it.
 It reads the file at each call, and it never writes.
-One run on a host with a login of its own is at the end of this section.
 
 ##### Which place for the file
 
@@ -368,43 +361,19 @@ The provider says:
 The pages are `https://learn.chatgpt.com/docs/auth` for the first and `https://learn.chatgpt.com/docs/auth/ci-cd-auth` for the others.
 This design has one reader of the file, the service, for all calls, and the page gives no word on many calls at once.
 
-One run on a host called the real backend: a Codex agent of an earlier image of Codex, as a task in a realm that held this service with a login of its own, made three model calls with the model `gpt-6.2-astra`, each answered 200, and ended with 0.
-So the backend took the task's request with the two headers of the login and without the headers `Version` and `X-Codex-Routing-Hint` that the CLI sets with a login.
-The service's record of each of those calls says that the client went away: Codex closes a call when it has the end of the response.
-
-Nobody has seen:
-
-- which other model names the backend takes;
-- how long a token serves;
-- the answer of the backend at the limit of a plan, or to many calls at once.
-
 ## The Antigravity service
 
 `sealab-svc-antigravity` is an inference service for the Antigravity CLI, `agy`, which runs in a task on the operator's Google subscription with no credential in the task.
 It is the like of the OpenAI service with an account login (see "An account login"), and it shares the program of `internal/inference`.
 This section says only what differs.
-A host has run `agy` 1.5.32 against the real provider, in the agent image, with a consumer plan of Google.
-The steps of a login made a real login, the unit and the timer renewed it, and five tasks ran on it (see "The renewal" and "Tasks of a real run" below).
-Nobody has seen which models a plan offers, or the header `X-Aicode-Account-Track` at the real provider.
 The steps of a login, the unit that renews it and its timer are at the end of this section.
-Offline, `agy` 1.5.31 ran a whole turn with a tool call through the proxy and the service, with made-up tokens, a stand-in of the realm socket and a stand-in of the provider.
-With a stale login it ended at once with status 1, and its error held the service's message.
-Offline, `sealab-agy-login --renew` renewed a made-up login with `agy` 1.5.32 and a stand-in of Google's token address, and kept the old login when that address gave no answer.
-The facts of the two names, the session file and the header are those of `agy` 1.5.32 seen offline with a stand-in of Google.
 
 - The command is `sealab-svc-antigravity --name SERVICE [--socket PATH] --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
   It has no `--kind`: the login is the one kind of credential, and the service holds no API key.
   `--key` names the login file that `agy` writes.
-- The service states `google.com/antigravity/v1`, and has five endpoints, each to its own path of the provider, `https://daily-cloudcode-pa.googleapis.com`, the one origin of the service:
-
-  | Endpoint | Path of the provider | Query |
-  | --- | --- | --- |
-  | `LoadCodeAssist` | `/v1internal:loadCodeAssist` | none |
-  | `FetchAvailableModels` | `/v1internal:fetchAvailableModels` | none |
-  | `FetchAdminControls` | `/v1internal:fetchAdminControls` | none |
-  | `FetchUserInfo` | `/v1internal:fetchUserInfo` | none |
-  | `StreamGenerateContent` | `/v1internal:streamGenerateContent` | exactly `alt=sse` |
-
+- The service states `google.com/antigravity/v1`, and has the five endpoints of the kind `antigravity` in the table of `docs/reference/agents.md`, "The proxy".
+  Each goes to the path of that table at `https://daily-cloudcode-pa.googleapis.com`, the one origin of the service.
+  `StreamGenerateContent` takes exactly the query `alt=sse`, and each other endpoint takes none.
   The body and the answer are the provider's, and the service reads no body.
   A call with any other query, or with none for `StreamGenerateContent`, gets 400 `INVALID_ARGUMENT` and goes to no provider, because Google reads a credential from a query too, such as `key` and `access_token`.
 - The login is the file `agy` writes: `{"token":{"access_token","token_type","refresh_token","expiry"},"auth_method","id_token_email"}`.
@@ -442,12 +411,7 @@ The facts of the two names, the session file and the header are those of `agy` 1
 - The record is as for an account login: the line names `credential=account`, takes no request id from the provider, and holds no token, no part of one, no address of a person and no member of the login.
 - `FetchUserInfo` is the call that `agy` makes for a check of the account, with the body `{"project":"NAME"}`.
   The service serves it, because a refusal of it ended the turn of `agy` with "Eligibility check failed".
-  Offline, with `agy` 1.5.31 and 1.5.32 through the proxy and the service, 14 of 48 runs failed when the proxy answered the call with a 404, and 0 of 48 failed when a trial proxy answered it with the status 200 and `{}`.
-  The call passes to the provider, as the other calls do, so that the provider sees what `agy` sends by itself.
   A task can read the answer of the provider, which may hold facts of the account.
-  In a real run, about four of the seven calls of `FetchUserInfo` in each task show an error and the status 503 in the view of the task.
-  The service's record says that the client went away for each: `agy` ends those calls itself, and the task does not suffer.
-  Nobody has read the answer, which is about 47 bytes.
 - The service reads no body, so it does not stop a tool of the provider's own that a body asks for, such as a search of the web.
 
 The kind `antigravity` of the proxy serves the five paths at `127.0.0.1:11812` (see `docs/reference/agents.md`, "The proxy").
@@ -516,33 +480,10 @@ systemctl --user daemon-reload
 systemctl --user enable --now sealab-agy-login.timer
 ```
 
-On a host, with a real login, the unit and the timer ran every 2 minutes.
-While the login had more than 230 seconds left, each run ended at once.
-The first run within the margin renewed the login: it took about 3 seconds, ended with success, and replaced the file.
-A task after it ran on the renewed login.
-
-`TestARenewalRenewsALoginThatEndsWithinTheMargin`, `TestARenewalThatFailsSaysWhatToDoAndKeepsTheOldLogin` and their neighbors in `agy_login_test.go` run the program with a stand-in `agy`.
-`TestTheLoginUnitRunsTheRenewalOnceInAClosedContainer` and `TestTheLoginTimerStartsTheUnitEveryTwoMinutes` read the two unit files.
-
-##### Tasks of a real run
-
-On a host, five tasks ran in a realm with `antigravity` bound to the service, by `sealab task run ... agent -- agy 'TASK'`.
-Each ended with status 0 and a right answer, and two of them ran a command with `run_command`.
-The login was a unified login that `sealab-agy-login` put in the secret's directory as `antigravity-oauth-token`, mode 0600, the one file there.
-The model of each task was `gemini-4-neon-control`, the default of `agy` for that plan: no task named a model.
-A small task made 3 calls of `StreamGenerateContent`, with about 8,900 tokens of input, about 3,600 of them from a cache, and about 300 of output.
-`sealab view usage` counted the calls by that model, and the view of each task showed a span for each call of the service.
-
 ## The Jev service
 
 `sealab-svc-jev` is an inference service for Jev, TypeSafe's model of judgments, which a task asks questions about a text with no key in the task.
 It shares the program of `internal/inference` and the rules of the Anthropic service, and this section says only what differs.
-Its tests run against a stand-in of the provider, built from the provider's published documents (docs.typesafe.ai, read on 2026-12-18).
-On a host, the service with a real key passed two calls to the provider.
-A call with three questions, one of each of the kinds choice, noul and score, got 200, an answer by `jev-1.16.0` with all three, and its count of tokens in `Sealab-Facts`.
-A call with no question got 422 with the provider's body `{"detail":[...]}`, and a bearer that the call carried did not reach the provider.
-Each answer had the header `X-Typesafe-Request-Id`.
-Nobody has seen a 429 or 529 of the provider, a header `Retry-After`, or the limits that the two headers `TypeSafe-Danger-Zone-Images` and `TypeSafe-Danger-Zone-Long-Context` change.
 
 - The command is `sealab-svc-jev --name SERVICE [--socket PATH] --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
   It has no `--kind`: the key is the one kind of credential.
@@ -592,7 +533,6 @@ bin/sealab realm bind --bind jev=jev/jev
 Every task of that realm reads the key, so the realm holds this daemon alone.
 Where a unit serves `jev` already, stop it and remove its service directory before the last command (see `docs/reference/services.md`, "A name that the root binds").
 The program uses the certificate authorities of its image, which are those of the host that built it.
-The attribute `sealab.telemetry/facts` is what makes the Linker read the count of tokens (see `docs/reference/telemetry.md`, "The Linker's spans").
 
 A maker binds `jev` into a realm as it binds any service of the host.
 The proxy has no kind for `jev`, so a task calls the endpoint through the Linker with a client of its own.
@@ -602,7 +542,6 @@ The proxy has no kind for `jev`, so a task calls the endpoint through the Linker
 `sealab-svc-tinker` is an inference service for Tinker, the training API of Thinking Machines, which the Python SDK `tinker` calls.
 A task trains and samples with the SDK and holds neither the key of the provider nor a JWT of the provider.
 It shares the program of `internal/inference`, and this section says only what differs.
-The tests run against a stand-in of the provider, built from the SDK `tinker` 0.43.0.
 
 - The command is `sealab-svc-tinker --name SERVICE [--socket PATH] --key FILE [--insecure-upstream URL] [--max-calls 64] [--max-calls-per-realm 16]`.
   It has no `--kind`: the key, which starts with `tml-`, is the one kind of credential.
@@ -638,7 +577,7 @@ The credential:
   At the first call other than `ClientConfig` it sends `POST .../auth/token` with the body `{}` and the key in `X-API-Key`, and keeps the JWT of the answer in memory, never in a file.
   It sends that JWT in `X-API-Key` and renews it when half of its life has passed (`exp - iat` of its payload) or when 60 seconds or less remain, and when the key file holds another key.
   Calls at once wait for one renewal, which ends within 30 seconds: a request for a JWT that has no answer by then is 502.
-  A JWT whose payload has no `iat` and no `exp` is refused with 502.
+  A JWT whose payload lacks `iat` or `exp`, or whose `exp` is not after its `iat`, is refused with 502.
   `ClientConfig` gets the key itself in `X-API-Key`, and no JWT, as the SDK sends it.
   The SDK calls `client/config` before it asks for a JWT, and the provider answers a JWT there with 401 and `{"detail":"Unable to validate credential"}`.
   Every other call gets the JWT.
@@ -660,18 +599,13 @@ A task reaches the service through the kind `tinker` of the proxy (see `docs/ref
   The proxy maps each path to the endpoint of that name, and `GET /api/v1/get_server_capabilities` and `GET /api/v1/samplers/ID` to `GetServerCapabilities` and `Samplers?id=ID`.
   Every other request gets 404 in the form `{"detail":"..."}`, and no call goes to the realm socket.
 - The task sets `TINKER_API_KEY=tml-sealab-placeholder`, a key of the form that the SDK needs, which the service removes, and `TINKER_TELEMETRY=0`, because the SDK's own telemetry goes to the provider.
-- A program runs under the proxy with no harness: `sealab-proxy --require tinker -- python train.py`, in a realm that binds the service under the name `tinker`, or under the name that `SEALAB_PROXY_TINKER_SERVICE` gives.
+- A program runs under the proxy with no harness: `sealab-proxy --require tinker -- python train.py`, in a realm that holds the service at `/model/tinker`, or at the path that `SEALAB_PROXY_TINKER_SERVICE` gives.
 - The tests of the kind run against stand-ins of the realm socket, of the service and of the provider, with the calls that the SDK is known to make.
 
 The form of the service's own errors is `{"detail":"..."}`: the provider's documents give no form of its own, so this one is a guess.
 The statuses are those of the table of failures at the start of this chapter.
 The record takes the request id from `X-Request-Id`, which is also a guess.
 
-Seen with the real provider on 2026-12-18, with the SDK 0.43.0 in a task through the kind `tinker`: a sampling from a base model, a training of a LoRA of rank 8 for 12 steps, a save of its weights for a sampler and a sampling from them.
-The run made 99 calls: 70 answered 200, 27 answered 202 and 2 answered 408, the long polls of `RetrieveFuture`.
-`auth/token` takes the key and answers `{"jwt":"..."}`.
-The SDK takes the service's own JWT, and the provider takes the service's JWT on every call but `client/config`.
-The provider answers a refused credential with 401 and `{"detail":"Unable to validate credential"}`.
 The SDK's HTTP client needs the system's CA certificates in the image, also for the loopback address of the kind.
 
 The image `localhost/sealab-tinker:dev` holds the SDK (`images/tinker/Containerfile`).
@@ -689,7 +623,7 @@ A realm that holds the service `tinker` and the image runs a Python program in a
 
 ```
 sealab realm bind --image tinker=localhost/sealab-tinker:dev
-sealab realm new R --bind tinker --image tinker
+sealab realm new R --bind /model/tinker=/tinker --image tinker
 sealab task run --realm R tinker -- python3 - < program.py
 ```
 
@@ -698,10 +632,6 @@ In a realm without the service `tinker`, the SDK gets a refused connection at `1
 The command `sealab-proxy --require tinker -- python3 - < program.py` fails at its start instead, with that name.
 
 The image is 1.2 GB, mostly torch.
-A prototype of the image ran the program of the real run above.
-Nobody has built the image from this Containerfile: only the host can, and nobody has run the SDK in it.
-
-What nobody has seen: the life of the provider's JWT, its `WWW-Authenticate` for a JWT that has run out, its limits, and the headers of its answers.
 
 To install it, build the binary and the image (see `docs/reference/install.md`, "The other services"), then print the unit and start it:
 
@@ -781,9 +711,6 @@ Then calls pass.
 With the model's file in the page cache, the server was ready within some seconds.
 The unit with `--gpu` has a writable root, a weaker wall than the read-only root of the other units.
 The unit runs the server because the image's entry point gives `--server`.
-With an image whose entry point gives no `--server`, a unit without `--data` mounts only `%t/sealab/services/llama` (`%t` is systemd's name for the runtime directory), so a server of the host whose socket is elsewhere does not reach the container.
-The server's socket must be `upstream.sock` in that directory, or another file of it that `--upstream` names.
-`sealab host unit` refuses `%` in an argument, so write a literal path after `--upstream`.
 
 As a daemon of a realm, the program takes no `--socket`, and the realm holds the GPU and the directory of the models:
 
@@ -797,7 +724,8 @@ bin/sealab daemon new llama --realm llama --serve llama --device gpu svc -- --na
 bin/sealab realm bind --bind llama=llama/llama
 ```
 
-The attribute `sealab.telemetry/facts` is what makes the Linker read the count of tokens (see `docs/reference/telemetry.md`, "The Linker's spans").
+To give Claude Code this model, bind the service at the path of its kind: `--bind /model/anthropic=/llama`.
+
 The realm's `--memory` bounds the server, whose own part is large even when the GPU holds the model; the pages of the model's file count in it too, and the kernel takes those back.
 
 ### Decide
@@ -878,7 +806,7 @@ A process that took over the service could connect anywhere.
 The service `main.anthropic` serves on `$XDG_RUNTIME_DIR/sealab/services/main.anthropic/service.sock`, with its secret `~/.config/sealab/secrets/main.anthropic`.
 `docs/reference/services.md`, "A service of the host, from start to end" gives the commands that print its unit and start it.
 The unit mounts the secret's directory read-only at `/run/sealab/secret`, and the service reads `/run/sealab/secret/key` at each call.
-The service refuses a directory of another mode than 0700 or 0500, a directory that is a link, and a key file of another mode than 0600 or 0400.
+The rules on the file and its directory, and the flag `--kind`, stand above (see "The key file").
 Each service sees only its own secret.
 The socket of each service is in a directory of its own, below `$XDG_RUNTIME_DIR/sealab/services`, which the Linker's unit also mounts.
 No task mounts it, and the unit of another service mounts it only when the operator gives that unit `--calls` with the service's name (see `docs/reference/services.md`, "sealab host unit"), which is never for a service that holds a key.
@@ -900,8 +828,6 @@ On a host that keeps the bundle at another path, put that path in the unit's lin
 A unit whose line of the bundle names a missing file does not start.
 A unit without that line uses the certificate authorities of the image, which are those of the host that built it.
 
-`--kind` is `auto`, the default, which reads the kind from the prefix `sk-ant-api` or `sk-ant-oat`; `key`, for an API key; or `token`, for a token of `claude setup-token`.
-A credential of another prefix needs `key` or `token`.
 The unit holds the secret's directory and the flags, and never the key.
 A flag that the unit leaves out leaves the program's own default.
 

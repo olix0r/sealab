@@ -187,7 +187,7 @@ func TestNoExampleGivesARealmASourceOfTheHost(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no reference: %v", err)
 	}
-	files = append(files, "../../README.md", "../../docs/realm-contract.md", "../../docs/team/README.md", "../../demo/demo.sh", "../../demo/ectoslavia.sh")
+	files = append(files, "../../docs/realm-contract.md", "../../docs/team/README.md", "../../demo/demo.sh", "../../demo/ectoslavia.sh")
 	given := 0
 	for _, f := range files {
 		b, err := os.ReadFile(f)
@@ -209,5 +209,36 @@ func TestNoExampleGivesARealmASourceOfTheHost(t *testing.T) {
 	}
 	if given == 0 {
 		t.Error("no example gives the root a word")
+	}
+}
+
+// modelByName is a bind of a harness's service at a path that is not the path
+// of its kind.
+var modelByName = regexp.MustCompile(`(?:--bind |\bbind\.)/?(?:anthropic|openai|antigravity)\b.*`)
+
+// Each example of the documents and of the helps that gives a realm a model
+// binds it at /model/KIND, where the proxy of a harness looks first.
+func TestEachExampleBindsAModelAtThePathOfItsKind(t *testing.T) {
+	files, err := filepath.Glob("../../docs/reference/*.md")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no reference: %v", err)
+	}
+	texts := map[string]string{}
+	for _, f := range append(files, "../../docs/realm-contract.md", "../../docs/team/README.md") {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts[f] = string(b)
+	}
+	for _, noun := range nounOrder {
+		for _, v := range nouns[noun] {
+			texts["the help of "+v.name()] = v.help
+		}
+	}
+	for name, text := range texts {
+		for _, line := range modelByName.FindAllString(text, -1) {
+			t.Errorf("%s binds a model by a name of its own: %s", name, line)
+		}
 	}
 }

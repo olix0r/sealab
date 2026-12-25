@@ -169,10 +169,10 @@ type scopeKey struct{}
 //
 // This function is the only place in the repository where a service learns
 // its caller. No endpoint takes the caller's realm as input, and no endpoint
-// reads the header itself. docs/realm-contract.md, "The caller and its scope",
-// gives the reason: the header is how the scope reaches a service in this
-// epoch, and a later epoch binds a socket of the service to a scope instead.
-// Only this function and Handler then change, and no endpoint does.
+// reads the header itself (docs/realm-contract.md, "The caller and its scope").
+// The header is only how the scope reaches a service: when a socket of the
+// service is bound to a scope instead, only this function and Handler change,
+// and no endpoint does.
 //
 // Scope reports an internal error for a context that no call of Handler made.
 func Scope(ctx context.Context) (RealmPath, error) {

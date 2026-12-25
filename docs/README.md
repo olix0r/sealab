@@ -35,9 +35,10 @@ These words have a meaning of their own in the documents.
 | daemon | A standing order to run a task, which the Linker starts again. | [tasks.md](reference/tasks.md) |
 | service | An API that a realm calls by a name that it holds. | [services.md](reference/services.md) |
 | server | A daemon or a task that serves names. | [realm-contract.md](realm-contract.md) |
-| name | What a realm calls a service that it holds. | [realms.md](reference/realms.md) |
+| name | What a realm calls a service that it holds: a path, such as `/sys/task`. `anthropic` is read as `/anthropic`. | [realms.md](reference/realms.md) |
 | bind | To give a realm a name, or a word, for a source. | [realms.md](reference/realms.md) |
 | word | What a realm calls an image, a network or a device. | [realms.md](reference/realms.md) |
+| attribute | A grant that a realm holds and no task calls: a key with a value. | [realms.md](reference/realms.md) |
 | volume | A directory on the host's disk that a realm has under a name. | [volumes.md](reference/volumes.md) |
 | maker | The host, or a task of a realm above that holds `/sys/realm`: only it binds, removes and runs in a realm. | [tasks.md](reference/tasks.md) |
 | harness | The program that runs a model as an agent, such as Claude Code. | [agents.md](reference/agents.md) |
@@ -69,8 +70,8 @@ sealab was built in epochs: each is a short period of work with its own aims, na
 - [epochs/2026-11-20-cornelius.md](epochs/2026-11-20-cornelius.md): Cornelius, which runs an agent in a realm, with the inference service.
 - [epochs/2026-11-21-daftpunk.md](epochs/2026-11-21-daftpunk.md): Daft Punk, which made each service of the host a unit of systemd, gave a realm names of its own, and gave the command line its nouns and verbs.
 - [epochs/2026-11-23-ectoslavia.md](epochs/2026-11-23-ectoslavia.md): Ectoslavia, which made a realm persist across a restart, with its names, its limits, its volumes and its environment (see `docs/reference/tasks.md`, "A reboot").
-- [epochs/2026-11-25-fasme.md](epochs/2026-11-25-fasme.md): Fasme, in which agents change sealab's code in a tree of realms: a driver in the top realm, a worker and reviewers of another model in realms below it, each in a workspace of its own on one shared volume, and one pushed branch for each change.
-- [epochs/2026-11-29-guavid.md](epochs/2026-11-29-guavid.md): Guavid, which made one iteration of work something that a person can see: a realm holds its images and shows them, a task says each step, `sealab task list` shows a realm's work, a realm owns volumes and lends them down, one call carries a task's input and output, and a team starts from one `sealab task run`. It began with a study, and closed on 2026-12-13.
+- [epochs/2026-11-25-fasme.md](epochs/2026-11-25-fasme.md): Fasme, in which agents change sealab's code in a tree of realms.
+- [epochs/2026-11-29-guavid.md](epochs/2026-11-29-guavid.md): Guavid, which made one iteration of work something that a person can see.
 
 Each epoch document holds its plan, its findings and its decisions.
 

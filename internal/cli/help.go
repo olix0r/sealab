@@ -90,10 +90,10 @@ Two realms on one podman network reach each other. No limit bounds the memory
 of a device.
 
 Examples:
-  sealab realm new team --bind anthropic=team.anthropic
+  sealab realm new team --bind /model/anthropic=/team.anthropic
   sealab realm new team --image agent --image tools=base
   sealab realm new team --network inet --device gpu
-  sealab realm new team/helper --bind anthropic --memory 512M
+  sealab realm new team/helper --bind /model/anthropic --memory 512M
 
 Usage:
   sealab realm new [options] NAME
@@ -442,10 +442,10 @@ that one ends, however it ends. Each start is a task as any other, with its own
 id and output, and "sealab task show" names its daemon. The wait before a start
 is 1 second, doubles after each run to 60 seconds, and is 1 second again after a
 run of 60 seconds or more. The daemon lasts: a restart of sealab keeps the task
-that runs, unless the daemon's own directory holds a directory serve, and a
-reboot is followed by one start. It holds what its realm holds. IMAGE is a word
-of the realm's images, and ARG... is what the image runs. It watches for no hang
-and sends no message on failure. To change a daemon, remove and remake it.
+that runs, and a reboot is followed by one start. It holds what its realm holds.
+IMAGE is a word of the realm's images, and ARG... is what the image runs. It
+watches for no hang and sends no message on failure. To change a daemon, remove
+and remake it.
 
 With --cron EXPR, the daemon starts no task at once: it starts one at each
 minute that EXPR matches, in UTC, with no wait. EXPR has five fields: minute,
@@ -569,8 +569,9 @@ The guide to work in a realm: sealab skill
 
 	daemonStartHelp = `Start a daemon that is stopped.
 
-The command ends the stop and starts a task with no wait. A start of a daemon
-that is not stopped changes nothing and is no error.
+The command ends the stop and starts a task with no wait, also for a daemon with
+a schedule, which then waits for its next time. A start of a daemon that is not
+stopped changes nothing and is no error.
 
 Examples:
   sealab daemon start live --realm team
@@ -966,9 +967,9 @@ The command prints the unit and does nothing else. Put it in
 ~/.config/containers/systemd/sealab-svc-NAME.container, then:
   systemctl --user daemon-reload && systemctl --user start sealab-svc-NAME
 A realm reaches the service when someone binds its
-name: sealab realm new R --bind anthropic=NAME
-The name in the realm is the maker's choice: an OpenAI service is bound as
-openai, as in --bind openai=NAME.
+name: sealab realm new R --bind /model/anthropic=/NAME
+A harness finds its model at /model/anthropic, /model/openai or
+/model/antigravity.
 For the Anthropic example, set IMAGE to localhost/sealab-svc-anthropic:dev.
 
 Examples:

@@ -14,26 +14,6 @@ A realm's maker binds each name apart, so a realm that sends does not read unles
 The operator installs it by hand: "The image and the unit" gives the commands.
 An install with Nix has it by default, from the same unit (`docs/reference/install.md`, "Install with Nix").
 A program in a task reaches the intake through the proxy, which serves the address of OTLP over HTTP in a realm that holds the service (see `docs/reference/agents.md`, "The proxy").
-A test of the Linker sends a task's export to it through a realm's socket, and reads through the Linker as the root and as a task (`internal/linker/telemetry_test.go`).
-`TestAHarnessSendsTelemetryThroughTheProxyAndTheLinker` in `internal/runner` holds the whole path with a real session of Claude Code: the harness, the proxy, the realm's socket, the Linker, the intake, and then `Usage`, `Follow` and `Trace` as the root, and the view `sealab top`.
-It runs a Linker and a Runner of its own, under the names of a test, and it calls a real model, so it runs only when its caller names an image and an inference service:
-
-```
-SEALAB_TEST_TELEMETRY_IMAGE=localhost/sealab-agent:dev \
-SEALAB_TEST_UPSTREAM_SOCKET=$XDG_RUNTIME_DIR/sealab/services/anthropic/service.sock \
-SEALAB_TEST_UPSTREAM_SERVICE=anthropic \
-    go test -run TestAHarnessSendsTelemetry ./internal/runner/
-```
-
-The image and the service in the example are examples: the caller names the image that `docs/reference/install.md`, "Install", builds, and the inference service that the host runs.
-
-The image is the agent image, built with a `sealab` of this tree, and the task runs `claude` in it.
-The socket is the named inference service's own.
-A Linker's socket passes no facts, so `Usage` would give no row.
-The test passes each model call on to that service, and it holds no key.
-`Usage` gives the calls and the tokens that the service states, and no cost.
-With an inference service that has `--insecure-upstream` to the stand-in `demo/provider` and its script `ping.json`, the run costs nothing.
-The test also runs the view at its Linker, on a simulation screen, and reads the task's line there.
 
 Claude Code exports with these variables, which a realm's maker gives in the realm's environment: `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_TRACES_EXPORTER=otlp`, `OTEL_METRICS_EXPORTER=otlp`, `OTEL_LOGS_EXPORTER=otlp` and `OTEL_EXPORTER_OTLP_PROTOCOL=http/json` or `http/protobuf`; its spans need `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1` too.
 With `CLAUDE_CODE_PROPAGATE_TRACEPARENT=1`, the Linker's span of a model call is below Claude Code's own span of that call, and a task that a command of the Bash tool starts is below that tool; without it, both are below the task, beside its turns.
@@ -45,7 +25,6 @@ Set it with the content: outputs that are whole can make an export larger than t
 
 The Antigravity CLI `agy` sends to the same address, with `ANTIGRAVITY_OTEL_ENABLED=true` in the realm's environment (see `agents.md`, "The Antigravity CLI").
 `agy` reads no trace context, and each of its spans starts a trace of its own; the intake puts them in the task's trace (see "The intake"), with a link to the place that each came from.
-No real task of `agy` has run with this rule.
 
 The command is `sealab-svc-telemetry --name SERVICE --socket PATH --state DIR [--read-name SERVICE [--read-socket PATH]] [--forward-socket PATH] [--max-bytes 536870912] [--max-rows-bytes 1073741824]`.
 `--max-bytes` bounds the exports, and `--max-rows-bytes` the rows that the service reads out of them ("The store").
@@ -109,7 +88,6 @@ So the operator gives `--also` a name that no other unit has, as its first name 
   `--read-name Y` with no `--also Y` ends the program at each start, with a line that names the directory that is absent.
 - To remove the service, stop the unit, remove its file, and remove the directory of each of the two names.
 
-The image ran by hand as a container with the flags that Quadlet makes of the unit, on directories of a test: it took exports of Claude Code and answered `Usage` and `Trace`, and its store was whole after a stop.
 The test of NixOS starts the unit, as the modules of Nix place it (`nix/nixos-test.nix`); no other test starts the unit itself.
 `TestTheImageHoldsTheOneBinary` in `cmd/sealab-svc-telemetry` reads the built image, and `TestAUnitOfAProgramThatServesASecondName` and `TestQuadletReadsTheSecondName` in `internal/host` hold the unit.
 
@@ -133,11 +111,7 @@ The test of NixOS starts the unit, as the modules of Nix place it (`nix/nixos-te
   An SDK's batch processors send at most 512 records in an export by default, and a span with 30 attributes is about 62 messages.
   The wire types keep most exports of one signal out of another's endpoint: a log record read as a span has the number of its time where a span has the bytes of its trace id.
   An export of another signal whose fields happen to fit is read as the signal of the endpoint, as protobuf names no signal in its bytes.
-- A body of protobuf grows as JSON with no space and with its ids in base64, 2.1 times for spans that hold a trace id and a span id alone, 2.3 times with a parent id too, 2.9 times for a span with a name, a link and an attribute, and 9.2 times for spans that hold three small numbers alone, so it can pass `telemetry.MaxExport` and get `invalid_argument` above `telemetry.MaxKept`.
-  The bound is of the JSON with no space, so it is one for every build: protojson puts spaces in its text by a hash of the binary.
-  The kept text has the ids in hexadecimal and the attributes of the stamp, and has the same bound: 21,000 spans of a trace, an id and a parent are 1,953,048 bytes as that JSON and 2,289,187 as kept, so the service refuses them.
-  The stamp drops what a resource holds beside its attributes, such as `entityRefs`, so a body whose JSON is above the bound for that alone is refused, though its kept text would be below it.
-  In memory, the worst body of protobuf that the walk takes costs less than the worst body of JSON of 1 MiB: one export peaks at about 80 MB, and four at once at about 280 MB, against about 100 MB and 350 MB for JSON, measured on one host.
+- A body of protobuf grows as JSON, so a body below 1 MiB can pass `telemetry.MaxKept`, and then gets `invalid_argument`.
 - It writes two attributes on each resource of an export: `sealab.path`, the realm path of the caller as the Linker states it (the path of a task that a daemon started has the daemon's id before the task's), and `sealab.speaker`, which is `task` for a path below the root and `system` for the root, and `system` for an export that the Linker states as its own (see "The Linker's spans").
   It removes each attribute of the prefix `sealab.` that the client wrote on a resource.
   So the identity of an export is on its resources alone, and is the system's word; a span, a log record or a data point keeps every attribute that the client wrote.
@@ -147,7 +121,6 @@ The test of NixOS starts the unit, as the modules of Nix place it (`nix/nixos-te
   A member that a client gave twice then has one value for every later reader, and a number keeps its text.
   Every other member goes, and a member of another signal makes the service refuse the export with `invalid_argument`: a parser of protobuf's JSON reads `resource_logs` as `resourceLogs`, so a member that the service did not read would carry a resource with a path of the sender's choice.
   Down to the attributes of a resource it writes the members that OTLP names, and no other: of an element `resource`, the scopes of the signal and `schemaUrl`; of a resource `attributes` and `droppedAttributesCount`; of an attribute `key` and `value`.
-  Go's `encoding/json` reads `Resource`, and `resource` with U+017F in the place of its `s`, as `resource`, so such a member would carry a forged resource to a reader that decodes into a struct.
   Below a scope the service reads nothing, and everything passes.
 - It puts the spans of a task in the task's trace.
   The rule is for an export of traces or of logs whose speaker is `task` and whose call carries a valid `Traceparent`: its trace T, which is the task's trace unless the program named another, and its span S, which the Linker names for the call of the export and of which the Linker sends no span.
@@ -165,7 +138,6 @@ The test of NixOS starts the unit, as the modules of Nix place it (`nix/nixos-te
   - A span id is unique only within its trace.
     A moved span can have the id of a span that T holds already, and then the view of T holds two spans of one id, and a child of that id has two parents.
     The service does not check for it: the ids have 64 bits, and it is a belief that a program does not meet one by chance.
-  - The module `sealab` sends the export of a span with the span's own trace context as `traceparent`, so the Linker keeps that trace as T: a span below the span of its task is in the task's trace and is not moved, and a span with no `TRACEPARENT` stays a trace of its own (`agents.md`, "The module `sealab` for Python").
   - An export that the store already holds does not change.
 - It reads and keeps 4 exports at one time, and the others wait: the tree of one export takes many times its bytes.
 - It keeps the export in the store, with the model calls that it read out of it, in one transaction.
@@ -202,9 +174,10 @@ A realm needs no name for this: each call of a task passes the Linker.
 - The Linker states a part of the span, and the caller of the call chooses the rest.
   The Linker's are the path, the service in the name, the start, the duration, the span id, and the status of an error.
   The caller's are the endpoint in the name, and, with a `traceparent`, the trace and the parent: a call of any well-formed endpoint of a name that the realm holds makes a span.
-  `sealab.trace_by` says who chose the trace that the span is in (`docs/realm-contract.md`, "What the Linker does").
+  `sealab.trace_by` says who chose the trace that the span is in.
   `linker`: the Linker started the trace. `client`: a call chose it, with a `traceparent` that names another trace than that of its task. `maker`: a maker chose it, in the `TRACEPARENT` of a task's environment.
   The word goes down with the trace: a task has the word of the call that started it, so `linker` stands only where no client and no maker above chose the trace.
+  A task whose own environment names a trace has `maker`, and a call from the root with no `traceparent` has `linker`.
   So a task can put a span of the speaker `system` in the trace of another path, below a span of that path: the span has the task's own path, and `client`, and so has each span of a task that such a call starts.
   The word says nothing of the parent: a call that brings a `traceparent` chooses its parent, also in the trace of its own task, where it keeps the word of that task.
   So tasks that share a trace, such as a task and the tasks that it started, can each put a span with `linker` below a span of another path in that trace.
@@ -223,9 +196,8 @@ A realm needs no name for this: each call of a task passes the Linker.
 - No fault of an export ends the Linker: an export that panics is one export that failed, and a panic that is no cut of the relay has a line with its stack, `an export of spans panicked`, at most once a minute.
   The line keeps its words for an export of the records of starts too.
 
-Every realm that calls a service of the host now writes to the store, with no bind: the Linker's spans are one for each such call.
-Their rows count against `--max-rows-bytes` for all paths together, as the rows of every sender do ("The store").
-Each export of the Linker's is also a row of the exports, which count against `--max-bytes` for all paths together: a realm that calls often makes the service remove the older exports of the other realms sooner.
+Each realm that calls a service of the host or a server writes to the store, with no bind: the Linker sends one span for each such call.
+Their exports and rows count under the bounds of all paths together ("The store").
 The queue of 256 is one for all callers too, so a task that calls faster than the telemetry service takes makes the spans of other realms drop.
 No bound limits what one path fills of the exports, of the rows or of the queue (`docs/notes/open.md`, "Telemetry").
 The Linker's span of a call holds the facts that the service states, and the line of the call does not.
@@ -279,8 +251,6 @@ The Linker sends one more span for each task when the task ends: the span of the
   - A Linker that stops after it wrote the first record of a task and before the Runner started the task leaves a record alone. The next Linker cannot tell that task from one that the Runner lost, so it states a span with `stopped`, the reason `lost` and an error for a task that never ran.
   - When the record of an end cannot be written, the Linker sends the span, and the next Linker, which finds no end in the record, sends it again with its own time as the end. The telemetry service keeps one row of a span, the first, and both exports.
 
-The tests of `internal/linker/spans_test.go` and `internal/linker/spans_hold_test.go` hold the span of a call against a stand-in, those of `internal/linker/taskspan_test.go` the span of a task's life, and `TestTheLinkersSpanOfATasksCallIsInItsTrace` holds both against the service.
-
 ## The store
 
 The store is the SQLite database `telemetry.db` in `--state`, with the two files that SQLite keeps beside it, each with the mode 0600.
@@ -307,12 +277,12 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
   A span is in a trace when its ids are 32 and 16 hexadecimal digits that are not all zero, as OTLP writes them in JSON; another span is in no trace.
   A row holds no event, and of a link the trace and the span alone; a name is cut to 256 bytes.
   A row holds the facts of a span of the speaker `system`, as `key=value` pairs: each attribute whose key and value follow the rules of the facts of a call (`service.ValidFact`), the first 16 in the span's order.
-  An attribute that breaks a rule is no fact, and a row holds no other attribute.
+  An attribute that breaks a rule is no fact.
+  Of the other attributes, a row of the speaker `system` holds the word of `sealab.trace_by`.
   The span of a task's life has no facts: its `process.exit.code` and `error.type` are the Linker's word, and not a service's.
   A row of the span of a task's life, open or ended, of the speaker `system`, holds two more values: the label of the task, from `sealab.task.label`, and the name of its realm, from `sealab.realm.name`.
   A value that has not the form of a part of a realm's name (`runner.ValidNamePart`) is dropped, and the row stays.
   The row keeps them in its column `facts`, which holds no fact for such a span: the pairs `label=...` and `realm_name=...`, each when there is one.
-  A row that a build before these values wrote has the empty text there, so it has neither value; the form of the store does not change.
   The span of the life that takes the place of an open row has both values again, from its own attributes.
   A task that sends a span or a record with the same name, ids and attributes gives the store neither value: it reads them from the speaker `system` alone.
   A row keeps the first 16 links whose ids are 32 and 16 hexadecimal digits that are not all zero; a link with other ids is dropped and does not count, and the links after the sixteenth are dropped, with no count and no mark in `Trace`.
@@ -334,11 +304,7 @@ It has two layers, with two rules of keeping: the exports, and the rows that the
   A trim takes the rows of whole exports, down to the bound, in the transaction of the export that brings the rows above it; it never takes the rows of that export, so one export above the whole bound is kept alone.
   So each export above the bound frees about what it brings, and its work does not grow with the count of paths.
   An operator who lowers `--max-rows-bytes` makes the next export remove the whole excess in one transaction, in the time of that export's call; when the call ends first, the export fails and the next one tries again.
-  The most rows that one export makes are about 27,900 spans of ids alone, in one export of protobuf from a path of 145 bytes: 18.7 MB of rows.
-  Into a store at a bound of 64 MiB that held about 560,000 exports of one model call each, the smallest rows, such an export held the writer under 1 s on one host, with a trim that took about 156,000 exports.
-  The intake, with its read and its stamp, took under 1 s (`TestMeasureTheWorstExport`, which runs with `SEALAB_MEASURE=1`).
-  A store at the default bound of 1 GiB is not measured.
-  The service stamps up to 4 exports at once, so an export can wait for the writer behind 3 such exports, up to about 3 s on that host.
+  `TestMeasureTheWorstExport` measures the worst export, with `SEALAB_MEASURE=1`.
   An open row is a row as another and goes with the rows of its export; the span that takes its place moves it to the span's export.
   When the open row of a task that runs goes, `Trace` lacks the span of the task's life until it comes with its end, and the task's spans name a parent that the answer does not hold.
   `Usage` and `Trace` say in `rows_after` the time, by the service's clock, of the latest export whose rows went: a row of an export that the service took up to it can be gone.
@@ -383,9 +349,7 @@ So a task that holds the name reads what it sent itself, and the root is the one
   `open` is true for the row of the record of a task's start: the span of the task's life before its end comes, with `duration_ns` 0 (see "The store").
   The answer has `rows_after` when rows went under the bound of the rows: the time of the latest export whose rows went; a span of an export that the service took up to it can be gone, and a span that came twice goes with its first export.
   `facts` is on a span of the speaker `system` alone, and holds the facts that the service of the call stated, as the Linker wrote them on its span; it is absent for a span of the speaker `task`, for the span of a task's life, and for a span with none.
-  `label` and `realm_name` are on the span of a task's life, open or ended, of the speaker `system` alone: the label of the task and the last part of the name of its realm, as the Linker wrote them on the span and on the record of the start (see "The Linker's spans" and "The store").
-  They are absent when the task has none, for a value that has not the form of a part of a realm's name, for a row that a build before them wrote, and on every other span.
-  They are no `facts`: `facts` stays absent on the span of a life.
+  `label` and `realm_name` are on the span of a task's life, of the speaker `system` alone (see "The store").
   `links` holds `trace_id` and `span_id` of each span that the span links to: first those that its sender chose, in its sender's order, then the link that the intake adds to a span that it moved (see "The intake").
   It is absent for a span that names none.
   `Trace` does not give the spans of another trace that link to the trace that it reads.
