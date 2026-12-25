@@ -367,7 +367,8 @@ type Linker struct {
 	// cascade holds a context, which Close cancels, and counts the
 	// goroutines that try a stop or a removal again, and that stop tasks
 	// with no record. Add happens under mu and only while closed is false,
-	// so Close's Wait does not race it.
+	// so Close's Wait does not race it. The record of a call reads its end
+	// too: see statusRecorder.CallerLeft.
 	cascadeCtx    context.Context
 	cancelCascade context.CancelFunc
 	cascade       sync.WaitGroup
@@ -1257,6 +1258,7 @@ func (l *Linker) realmOf(self *child, name string, path service.RealmPath, held 
 	}
 	realm.volumes = func(ctx context.Context) ([]volumeEntry, error) { return l.volumesOf(ctx, self) }
 	realm.spans = l.spans
+	realm.closing = l.cascadeCtx.Done()
 	own := service.Handler(l.realmService(self, realm), l.taskService(self, realm), l.volumeService(self))
 	t.own = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// A description is whole during the restore, and GET / reads it.

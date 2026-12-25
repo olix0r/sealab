@@ -171,6 +171,7 @@ A realm needs no name for this: each call of a task passes the Linker.
   A list that breaks a rule is dropped whole, and the span has `sealab.facts_dropped`, true.
   `docs/realm-contract.md`, "What a service does", gives the form.
   It has the status of an error when the answer is 500 or above, or when the call was cut.
+  A call of an endpoint of a service of the host or of a served name whose caller left before an answer began is no error: its span has no `http.response.status_code` and no status, and it has the attribute `error`, `the client went away`.
 - The Linker states a part of the span, and the caller of the call chooses the rest.
   The Linker's are the path, the service in the name, the start, the duration, the span id, and the status of an error.
   The caller's are the endpoint in the name, and, with a `traceparent`, the trace and the parent: a call of any well-formed endpoint of a name that the realm holds makes a span.

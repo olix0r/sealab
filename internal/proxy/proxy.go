@@ -475,7 +475,13 @@ type translator struct {
 	// held says that the head waits, with the body so far in body.
 	held bool
 	body []byte
+	// left says that the client left before an answer began, so that an
+	// error of the relay says nothing of the service.
+	left bool
 }
+
+// CallerLeft is how the relay says that the client left.
+func (t *translator) CallerLeft() { t.left = true }
 
 func (t *translator) WriteHeader(status int) {
 	if t.status != 0 {
@@ -541,8 +547,8 @@ func (t *translator) release() error {
 
 // finish ends a held answer. An error of sealab's own becomes the kind's
 // error with the same status, with sealab's code and message and what a
-// person does about it, and the same text becomes a note. Any other answer
-// goes out as it came.
+// person does about it, and the same text becomes a note, but not for a
+// client that left. Any other answer goes out as it came.
 func (t *translator) finish(notes *Notes) {
 	if !t.held {
 		return
@@ -554,7 +560,9 @@ func (t *translator) finish(notes *Notes) {
 	}
 	t.held = false
 	text := t.kind.explain(t.service, t.endpoint, code, message)
-	notes.add(t.kind.Name, code, text)
+	if !t.left {
+		notes.add(t.kind.Name, code, text)
+	}
 	t.Header().Del("Content-Length")
 	t.kind.Error(t.ResponseWriter, t.status, code, "sealab: "+text)
 }
@@ -613,7 +621,8 @@ func bindLine(service, protocol, realm string) string {
 // when a call failed and then passed on a retry. A command that fails leaves
 // the line of each pair of kind and code that a call of the run failed with,
 // a call that passed on a retry included. A failure makes a note when the
-// realm socket answered with an error of sealab's own.
+// realm socket answered with an error of sealab's own, to a client that had
+// not left.
 type Notes struct {
 	mu    sync.Mutex
 	seen  map[[2]string]bool

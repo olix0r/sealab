@@ -1473,6 +1473,7 @@ A line has `trace_by`, which says who chose the trace that the call is in: `clie
 It is absent from a call of a task whose record holds a trace and no word of it.
 Every line has `duration`, the time from the request's head to the end of the call, `bytes_up`, the bytes of the request's body that the Linker read, and `bytes_down`, the bytes of the answer's body that it wrote.
 A line has `aborted`, `true`, when the call ended before the end of the answer.
+When the caller of an endpoint of a service of the host, of an endpoint of a served name, or of `/sys/task/Output` leaves before an answer begins, the line has the status 0, `aborted`, `bytes_down` 0 and, after the others, `error`, `the client went away`.
 The log is the operator's and no realm can read it.
 
 A realm's binds bound what it reaches only through the rule on the form of a path.

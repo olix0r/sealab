@@ -242,5 +242,7 @@ A body or an answer may be a stream of any length, as `docs/realm-contract.md`, 
 `docs/realm-contract.md`, "What the Linker does", says what the Linker passes, and when it cuts a call.
 It cuts a call on which no byte moves for 15 minutes, and closes a connection that is still for as long.
 The line "call" of the Linker's log has `aborted` true when the call ended before the end of the answer, also when the Linker stopped.
+When the caller of an endpoint of a service of the host, of an endpoint of a served name, or of `/sys/task/Output` leaves before an answer begins, the line has the status 0, `aborted` true and `error` `the client went away`.
+The line of a call has the status 503 when the service cannot be reached and the caller still waits.
 When a stop of the Linker cuts a relayed call before the service has answered, the line has the status 503 and no `aborted`, and the client gets no answer.
 A Codex agent closes each model call when it has the end of the response, so the line of such a call can have `aborted` true with the status 200.

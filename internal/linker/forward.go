@@ -36,7 +36,9 @@ const relayBuffer = 32 << 10
 // status, the end-to-end headers and the body. No trailer passes in either
 // direction, and no 1xx answer passes. A 101 and every 3xx become
 // unavailable. Upstream gives the trailer of the answer to a writer that
-// takes it, through setTrailer.
+// takes it, through setTrailer. When the caller left before the service
+// answered, Upstream tells a writer that takes it, through CallerLeft, and
+// writes the unavailable that it writes otherwise.
 //
 // This is neither httputil.ReverseProxy nor http.Transport, on purpose. The
 // proxy relays 1xx answers and trailers, and adds "Te: trailers" for a
@@ -128,6 +130,12 @@ func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if d, ok := w.(interface{ serviceDown() }); ok {
 			d.serviceDown()
 		}
+		// A dial that fails for another reason than the end of the context
+		// states a fact of the service. That fact wins over a caller that
+		// left at the same moment, so a service that is down is recorded so.
+		if errors.Is(err, context.Canceled) {
+			noteLeft(w, r.Context())
+		}
 		fail("the service cannot be reached")
 		return
 	}
@@ -167,6 +175,12 @@ func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for ; ; informational++ {
 		resp, err = http.ReadResponse(br, out)
 		if err != nil {
+			// The context decides, and not err. The end of the caller's
+			// context closes conn, and a body that the caller cuts closes
+			// the sending half, so the read can fail in any form. A service
+			// that fails at the moment when the caller leaves loses to the
+			// caller, which waits for no answer.
+			noteLeft(w, r.Context())
 			fail("the service cannot be reached")
 			return
 		}
@@ -243,6 +257,20 @@ func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// that the server cuts the connection and the client learns that
 		// the answer is incomplete.
 		panic(http.ErrAbortHandler)
+	}
+}
+
+// noteLeft tells w that the caller left, when the end of ctx says so. A stop
+// or a stillness bound of the Linker's own that ends ctx does not say so: the
+// caller still waits then. A stop cuts a relayed call of the host's socket
+// with errStopCut, and ends a call of a task's socket when it closes the
+// server of that socket. The context of the second ends as for a caller that
+// left, so statusRecorder.CallerLeft tells the two apart: it notes nothing once
+// Linker.Close begins.
+func noteLeft(w http.ResponseWriter, ctx context.Context) {
+	l, ok := w.(interface{ CallerLeft() })
+	if ok && context.Cause(ctx) == context.Canceled && !cutStill(ctx) {
+		l.CallerLeft()
 	}
 }
 

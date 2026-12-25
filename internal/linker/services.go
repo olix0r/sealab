@@ -1812,6 +1812,11 @@ func (l *Linker) output(caller *child) http.Handler {
 			req, done = cutAtStop(w, req, 0)
 			defer done()
 		}
+		// The writer of this endpoint does not lead to the record of the
+		// call.
+		if rec, ok := r.Context().Value(recordKey{}).(*statusRecorder); ok {
+			w = leftWriter{w, rec, service.Stopping(r.Context())}
+		}
 		l.read.ServeHTTP(w, req)
 	})
 }

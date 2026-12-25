@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -292,6 +293,19 @@ func (l *boundListener) refusalBody(message string) string {
 	return fmt.Sprintf(`{"code":"unavailable","message":%q}`+"\n", message)
 }
 
+// errStill is the cause of the end of a context of a connection that was
+// still.
+var errStill = errors.New("nothing moved on the connection")
+
+// stillCallKey is the key of the *stillCall in the context of a call.
+type stillCallKey struct{}
+
+// cutStill reports whether stillCall cut the call of ctx.
+func cutStill(ctx context.Context) bool {
+	c, ok := ctx.Value(stillCallKey{}).(*stillCall)
+	return ok && c.cut.Load()
+}
+
 // stillConnKey is the key of the *stillConn in the context of a call.
 type stillConnKey struct{}
 
@@ -457,6 +471,9 @@ type stillCall struct {
 	moved atomic.Int64
 	timer *time.Timer
 	rc    *http.ResponseController
+	// cut says that the call was still and is cut. It is set before the cut,
+	// which ends the context of the call.
+	cut atomic.Bool
 
 	mu sync.Mutex
 	// ended says that the handler has returned. The cut must not reach a
@@ -472,8 +489,8 @@ func (l *boundListener) keepMoving(w http.ResponseWriter, r *http.Request) (http
 	c.moved.Store(time.Now().UnixNano())
 	w = &stillWriter{ResponseWriter: w, c: c}
 	c.rc = http.NewResponseController(w)
+	r = r.WithContext(context.WithValue(r.Context(), stillCallKey{}, c))
 	if r.Body != nil && r.Body != http.NoBody {
-		r = r.WithContext(r.Context())
 		r.Body = &stillBody{ReadCloser: r.Body, c: c}
 	}
 	c.timer = time.AfterFunc(c.still, c.check)
@@ -498,6 +515,7 @@ func (c *stillCall) check() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.ended {
+		c.cut.Store(true)
 		c.rc.SetWriteDeadline(longAgo)
 	}
 }
@@ -585,32 +603,36 @@ type stillConn struct {
 
 	mu sync.Mutex
 	// cancel cancels the context of the connection, once bind has run.
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 	// ended says that the connection is closed or still, so that a bind
-	// after the end cancels at once.
+	// after the end cancels at once, with cause.
 	ended bool
+	cause error
 }
 
 // bind returns the context of the connection, which the connection cancels
 // when it is still or closed.
 func (s *stillConn) bind(ctx context.Context) context.Context {
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancelCause(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ended {
-		cancel()
+		cancel(s.cause)
 	}
 	s.cancel = cancel
 	return ctx
 }
 
-// end cancels the context of the connection.
-func (s *stillConn) end() {
+// end cancels the context of the connection with cause, which is nil for a
+// close. The first cause stays.
+func (s *stillConn) end(cause error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.ended = true
+	if !s.ended {
+		s.ended, s.cause = true, cause
+	}
 	if s.cancel != nil {
-		s.cancel()
+		s.cancel(s.cause)
 	}
 }
 
@@ -628,7 +650,7 @@ func (s *stillConn) check() {
 	if since >= s.l.still {
 		// The call ends, and the server closes the connection, which
 		// releases its place.
-		s.end()
+		s.end(errStill)
 		s.Conn.Close()
 		return
 	}
@@ -655,7 +677,7 @@ func (s *stillConn) Close() error {
 	err := s.Conn.Close()
 	s.once.Do(func() {
 		s.timer.Stop()
-		s.end()
+		s.end(nil)
 		s.l.release()
 	})
 	return err

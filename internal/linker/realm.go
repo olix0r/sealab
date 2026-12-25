@@ -94,6 +94,9 @@ type Realm struct {
 	// spans takes the Linker's span of a call. It is nil for a realm that
 	// is no realm of a Linker.
 	spans *spanSender
+	// closing closes when Linker.Close begins. It is nil for a realm that is
+	// no realm of a Linker.
+	closing <-chan struct{}
 	// trace is the trace context of the task whose socket this is, when
 	// traced is set: the trace of the task, and the span that its calls are
 	// below, which is the span of the task's life when the task's record
@@ -459,7 +462,8 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// A service of the system reads the trace of its call from the context:
 	// Run and Spawn give it to the task that they start.
 	r = r.WithContext(context.WithValue(context.WithValue(r.Context(), traceKey{}, trace.next), traceByKey{}, trace.by))
-	rec := &statusRecorder{ResponseWriter: w}
+	rec := &statusRecorder{ResponseWriter: w, closing: m.closing}
+	r = r.WithContext(context.WithValue(r.Context(), recordKey{}, rec))
 	var up *countedBody
 	if r.Body != nil && r.Body != http.NoBody {
 		up = &countedBody{ReadCloser: r.Body}
@@ -496,7 +500,7 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if target != "" {
 			attrs = append(attrs, slog.String("host_service", target))
 		}
-		if !finished {
+		if !finished || rec.left {
 			attrs = append(attrs, slog.Bool("aborted", true))
 		}
 		// The order of the attributes above is read: demo/demo.sh matches
@@ -515,8 +519,11 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		attrs = append(attrs,
 			slog.Duration("duration", time.Since(began)),
 			slog.Int64("bytes_up", up.count()),
-			slog.Int64("bytes_down", rec.down.Load()),
+			slog.Int64("bytes_down", rec.sent()),
 		)
+		if rec.left {
+			attrs = append(attrs, slog.String("error", clientWentAway))
+		}
 		m.log.LogAttrs(r.Context(), slog.LevelInfo, "call", attrs...)
 		// The span holds what the line holds, and the facts that the
 		// service states, which the line does not hold. It goes after the
@@ -533,9 +540,9 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				facts: facts, factsDropped: err != nil,
 				path: path, trace: trace.next, parent: trace.parent, traceBy: trace.by,
 				service: service, target: target, endpoint: endpoint,
-				status: rec.final(finished), aborted: !finished,
+				status: rec.final(finished), aborted: !finished || rec.left, left: rec.left,
 				began: began, duration: time.Since(began),
-				up: up.count(), down: rec.down.Load(),
+				up: up.count(), down: rec.sent(),
 			})
 		}
 	}()
@@ -568,6 +575,10 @@ type callTrace struct {
 // traceKey is the key of a call's trace context in the context of its
 // request: a sealabservice.TraceParent with the Linker's span of the call.
 type traceKey struct{}
+
+// recordKey is the key of a call's *statusRecorder in the context of its
+// request, for a handler whose writer does not lead to it; see leftWriter.
+type recordKey struct{}
 
 // traceByKey is the key of callTrace.by in the context of a call's request.
 // A task that the call starts takes it as the word of its own trace.
@@ -922,7 +933,67 @@ type statusRecorder struct {
 	// trailer is the trailer of the service's answer, which Upstream gives
 	// when it relays the answer to its end. A call that was cut has none.
 	trailer http.Header
+	// left says that the caller left before an answer began. What is written
+	// after that reaches no one who is known to read it, so the record holds
+	// no status and no byte of it.
+	left bool
+	// closing closes when Linker.Close begins.
+	closing <-chan struct{}
 }
+
+// clientWentAway is the error of the record of a call whose caller left.
+const clientWentAway = "the client went away"
+
+// CallerLeft is how Upstream says that the caller left before an answer
+// began. Linker.Close closes the server of each task's socket, which ends the
+// context of a call as a caller that leaves does, so nothing is noted once it
+// begins. A nil closing never closes.
+func (s *statusRecorder) CallerLeft() {
+	select {
+	case <-s.closing:
+	default:
+		s.left = true
+	}
+}
+
+// sent returns the bytes of the answer's body for the record.
+func (s *statusRecorder) sent() int64 {
+	if s.left {
+		return 0
+	}
+	return s.down.Load()
+}
+
+// leftWriter is a writer that does not lead to the call's statusRecorder, with
+// the CallerLeft of that recorder. It keeps http.Flusher, which a handler
+// asserts on its writer, and Unwrap lets http.ResponseController reach the
+// deadlines.
+type leftWriter struct {
+	http.ResponseWriter
+	rec *statusRecorder
+	// stopping closes when the Linker begins to stop. A call that endAtStop
+	// does not cut ends then with the context of a caller that left, so
+	// nothing is noted from that time on.
+	stopping <-chan struct{}
+}
+
+func (w leftWriter) CallerLeft() {
+	select {
+	case <-w.stopping:
+	default:
+		w.rec.CallerLeft()
+	}
+}
+
+// Flush passes the flush on.
+func (w leftWriter) Flush() { w.FlushError() }
+
+// FlushError passes the flush on, with its error.
+func (w leftWriter) FlushError() error {
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+func (w leftWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // setTrailer is how Upstream gives the trailer of the service's answer.
 func (s *statusRecorder) setTrailer(t http.Header) { s.trailer = t }
@@ -951,8 +1022,11 @@ func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter 
 
 // final returns the status for the log line. A handler that returns without a
 // status gets 200 from the server. A handler that aborts before it sends a
-// status sends none, and the line says 0.
+// status sends none, and the line says 0, as for a caller that left.
 func (s *statusRecorder) final(finished bool) int {
+	if s.left {
+		return 0
+	}
 	if s.status == 0 && finished {
 		return http.StatusOK
 	}

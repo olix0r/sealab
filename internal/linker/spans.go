@@ -59,9 +59,12 @@ type callSpan struct {
 	service, target, endpoint string
 	status                    int
 	aborted                   bool
-	began                     time.Time
-	duration                  time.Duration
-	up, down                  int64
+	// left says that the caller left before an answer began: the call has no
+	// status, and did not fail.
+	left     bool
+	began    time.Time
+	duration time.Duration
+	up, down int64
 	// facts are the facts of the service's trailer, in its order. A list
 	// that breaks a rule is dropped whole, and factsDropped says so.
 	facts        []sealabservice.Fact
@@ -463,14 +466,19 @@ func exportOf(spans []callSpan) map[string]any {
 		if sp.target != "" {
 			attrs = append(attrs, str("sealab.host_service", sp.target))
 		}
+		attrs = append(attrs, str("sealab.endpoint", sp.endpoint))
+		if !sp.left {
+			attrs = append(attrs, num("http.response.status_code", int64(sp.status)))
+		}
 		attrs = append(attrs,
-			str("sealab.endpoint", sp.endpoint),
-			num("http.response.status_code", int64(sp.status)),
 			num("sealab.bytes_up", sp.up),
 			num("sealab.bytes_down", sp.down),
 		)
 		if sp.traceBy != "" {
 			attrs = append(attrs, str(sealabservice.TraceByAttr, sp.traceBy))
+		}
+		if sp.left {
+			attrs = append(attrs, str("error", clientWentAway))
 		}
 		for _, f := range sp.facts {
 			if n, ok := wholeNumber(f.Value); ok {
@@ -496,8 +504,9 @@ func exportOf(spans []callSpan) map[string]any {
 			span["parentSpanId"] = sp.parent
 		}
 		// An answer of a service that failed and a call that was cut are
-		// errors of the call. A refusal of the caller's own fault is none.
-		if sp.aborted || sp.status >= http.StatusInternalServerError {
+		// errors of the call. A refusal of the caller's own fault is none, and
+		// neither is a call that the caller left before an answer began.
+		if !sp.left && (sp.aborted || sp.status >= http.StatusInternalServerError) {
 			span["status"] = map[string]any{"code": 2}
 		}
 		list = append(list, span)
