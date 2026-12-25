@@ -242,8 +242,9 @@ func TestTheProfileAnswersEachCall(t *testing.T) {
 	}
 }
 
-// The type of a socket and its bits decide nothing, and a number above 32 bits
-// is no protocol. A rule for the family alone gives two answers here.
+// Beside a protocol other than 0, the type of a socket and its bits decide
+// nothing, and a number above 32 bits is no protocol. A rule for the family
+// alone gives two answers here.
 func TestTheProfilePassesFiveProtocolsOfTheInternet(t *testing.T) {
 	data, err := seccompProfile("amd64")
 	if err != nil {
@@ -262,10 +263,45 @@ func TestTheProfilePassesFiveProtocolsOfTheInternet(t *testing.T) {
 				if slices.Contains(open, protocol) {
 					want = 0
 				}
-				for _, kind := range []uint64{syscall.SOCK_STREAM, syscall.SOCK_DGRAM, syscall.SOCK_RAW, syscall.SOCK_STREAM | syscall.SOCK_CLOEXEC | syscall.SOCK_NONBLOCK} {
+				for _, kind := range []uint64{syscall.SOCK_STREAM, syscall.SOCK_DGRAM, syscall.SOCK_RAW, syscall.SOCK_SEQPACKET, syscall.SOCK_STREAM | syscall.SOCK_CLOEXEC | syscall.SOCK_NONBLOCK} {
+					// TestTheProfilePassesProtocolZeroForTCPAndUDPAlone
+					// holds each type of the protocol 0.
+					if protocol == 0 {
+						continue
+					}
 					if got := p.errno(t, name, family, kind, protocol); got != want {
 						t.Errorf("%s(%d, %#x, %d): errno %d, want %d", name, family, kind, protocol, got, want)
 					}
+				}
+			}
+		}
+	}
+}
+
+// The protocol 0 takes the kernel's protocol of the type: SCTP for
+// SOCK_SEQPACKET. So it passes for a stream and for a datagram alone. The kernel
+// reads the type from the low four bits, and takes the flags above them. A Unix
+// socket keeps each type.
+func TestTheProfilePassesProtocolZeroForTCPAndUDPAlone(t *testing.T) {
+	data, err := seccompProfile("amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := parseProfile(t, data)
+	for _, name := range []string{"socket", "socketpair"} {
+		for kind := range uint64(16) {
+			for _, flags := range []uint64{0, syscall.SOCK_CLOEXEC | syscall.SOCK_NONBLOCK} {
+				for _, family := range []uint64{syscall.AF_INET, syscall.AF_INET6} {
+					want := uint(syscall.EPROTONOSUPPORT)
+					if kind == syscall.SOCK_STREAM || kind == syscall.SOCK_DGRAM {
+						want = 0
+					}
+					if got := p.errno(t, name, family, kind|flags, 0); got != want {
+						t.Errorf("%s(%d, %#x, 0): errno %d, want %d", name, family, kind|flags, got, want)
+					}
+				}
+				if got := p.errno(t, name, syscall.AF_UNIX, kind|flags, 0); got != 0 {
+					t.Errorf("%s(AF_UNIX, %#x, 0): errno %d, want 0", name, kind|flags, got)
 				}
 			}
 		}

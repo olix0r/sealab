@@ -1455,6 +1455,8 @@ func TestATaskOpensASocketOfFourFamiliesAlone(t *testing.T) {
 // EPROTONOSUPPORT. The kernel itself gives a task EPERM for a raw socket of each
 // protocol but 0, also of one that it has no code for. The script then opens a
 // socket of TCP and of UDP, with SOCK_CLOEXEC and SOCK_NONBLOCK, and of protocol 0.
+// It ends the lines of a family with the error of a SOCK_SEQPACKET (5) socket of
+// protocol 0, which is a socket of SCTP where the kernel makes it.
 const protocolsScript = `
 for my $f (2, 10) {
 	print "$f raw", (map { socket(my $s, $f, 3, $_); 0 + $! == 93 ? () : " $_" } 0 .. 299), "\n";
@@ -1462,12 +1464,13 @@ for my $f (2, 10) {
 		my ($type, $protocol) = @$_;
 		socket(my $s, $f, $type | 02004000, $protocol) or print "$f $type $protocol: $!\n";
 	}
+	print "$f seqpacket ", (socket(my $s, $f, 5, 0) ? "open" : 0 + $!), "\n";
 }`
 
 func TestATaskOpensFiveProtocolsOfTheInternetAlone(t *testing.T) {
 	t.Parallel()
 	e := testPodman(t)
-	want := "2 raw 1 6 17 58\n10 raw 1 6 17 58\n"
+	want := "2 raw 1 6 17 58\n2 seqpacket 93\n10 raw 1 6 17 58\n10 seqpacket 93\n"
 	if got := e.perlOutput(t, protocolsScript); got != want {
 		t.Errorf("the task printed %q, want %q", got, want)
 	}

@@ -73,6 +73,7 @@ The format of a body, the format of an answer and a service's errors are that se
 - A task's container opens a socket of the families `AF_UNIX`, `AF_INET`, `AF_INET6` and `AF_NETLINK`, and of no other, so that no task reaches past its network through a family that no network namespace binds, such as `AF_VSOCK`.
   A socket or a socket pair of another family gets `EAFNOSUPPORT`, and a `NETLINK_AUDIT` socket gets `EINVAL`.
   For `AF_INET` and `AF_INET6`, a socket has the protocol 0, 1 (ICMP), 6 (TCP), 17 (UDP) or 58 (ICMPv6), and each other protocol, such as MPTCP or SCTP, gets `EPROTONOSUPPORT`.
+  The protocol 0 is TCP for a stream socket and UDP for a datagram socket, and each other type gets `EPROTONOSUPPORT` with it.
   A task has no `io_uring`, which makes a socket past these rules.
 - A task has no keyring of the kernel: `keyctl`, `add_key` and `request_key` get `EPERM`, because tasks of one user share the user keyring, and the name of a key in it carries bytes from one realm to another.
 - Two tasks that work together can still signal through the kernel that they share, also with no service, network or volume in common.

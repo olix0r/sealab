@@ -32,6 +32,13 @@ import (
 //     rule that allows one of the two families alone must not stand beside
 //     these: it matches each protocol.
 //
+//   - With the protocol 0, socket and socketpair for AF_INET and AF_INET6
+//     succeed for SOCK_STREAM and SOCK_DGRAM alone, which gives TCP and UDP.
+//     Each other type gets EPROTONOSUPPORT. The kernel takes the protocol of
+//     the type, which is SCTP for SOCK_SEQPACKET. It reads the type from the
+//     low four bits of argument 1, so each rule compares it under the mask 15.
+//     It takes one rule for each of the 16 types.
+//
 //   - keyctl, add_key and request_key get EPERM. The user keyring belongs to a
 //     uid and a user namespace, and no other namespace parts it. Tasks of any
 //     two realms can share both, and the name of a key carries bytes.
