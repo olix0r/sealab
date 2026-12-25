@@ -16,6 +16,7 @@ import (
 
 	"tangled.org/olix0r.net/sealab/internal/find"
 	"tangled.org/olix0r.net/sealab/internal/linker"
+	"tangled.org/olix0r.net/sealab/internal/paths"
 )
 
 // The verbs of realm call /sys/realm: New, List, Show, Bind and Remove.
@@ -373,7 +374,7 @@ func realmNew(c *client, a *args) error {
 	case isCode(err, "not_found"):
 		return c.whyNotFound(err, name, m.Bind)
 	case err != nil:
-		return err
+		return saysPath(err, m.Bind)
 	}
 	return c.print(answer, func(w io.Writer) error { return printRealm(w, &out, false, nil) })
 }
@@ -443,6 +444,21 @@ func parseMembers(a *args) (members, error) {
 		}
 	}
 	return m, nil
+}
+
+// saysPath adds to the Linker's refusal of a name of bound that is a path but
+// for its first "/" the path to write.
+func saysPath(err error, bound map[string]string) error {
+	var e *apiError
+	if !errors.As(err, &e) || e.Code != "invalid_argument" {
+		return err
+	}
+	for _, n := range sortedKeys(bound) {
+		if _, perr := paths.Parse("/" + n); perr == nil && strings.HasPrefix(e.Message, fmt.Sprintf("bind gives %q, which is not a service name:", n)) {
+			e.Message += ". Write /" + n + "."
+		}
+	}
+	return err
 }
 
 // parentOf returns PARENT of PARENT/NAME, or "".
@@ -998,7 +1014,7 @@ func (c *client) bindRealm(name string, m members, exact bool) ([]byte, func(io.
 		})
 		return nil, nil, c.whyNotFound(err, name, bound)
 	case err != nil:
-		return nil, nil, err
+		return nil, nil, saysPath(err, m.Bind)
 	}
 	return answer, func(w io.Writer) error { return printRealm(w, &out, name == "", nil) }, nil
 }
