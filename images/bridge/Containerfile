@@ -15,4 +15,8 @@
 # The image holds no key: the key file is in a volume of the bridge's realm.
 FROM scratch
 COPY sealab-bridge /sealab-bridge
+# The program takes datagrams from any sender, so it is not the root of its
+# container. The user is the one of the base image, so a volume serves the
+# tasks of both images.
+USER 1000:1000
 ENTRYPOINT ["/sealab-bridge"]

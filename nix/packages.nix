@@ -487,12 +487,15 @@ in
 
     # The image of a bridge, as `images/bridge/Containerfile` builds it: the
     # static binary and no other file, with the binary as its entry point,
-    # so the command of a daemon is the flags of the binary. It holds no
-    # key: the bridge makes its key file in a volume of its realm.
+    # so the command of a daemon is the flags of the binary. Its user is
+    # the one of the base image, and not the root of the container: the
+    # program takes datagrams from any sender. It holds no key: the bridge
+    # makes its key file in a volume of its realm.
     bridge-image = pkgs.dockerTools.streamLayeredImage {
       name = "localhost/sealab-bridge";
       tag = "dev";
       extraCommands = "cp ${bridge}/bin/sealab-bridge sealab-bridge";
+      config.User = "1000:1000";
       config.Entrypoint = [ "/sealab-bridge" ];
     };
 

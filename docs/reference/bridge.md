@@ -166,9 +166,7 @@ sealab daemon new apple --realm peers --serve apple --local --network bridge bri
   --listen /run/sealab/serve/apple.sock --peer-addr ADDRESS-OF-APPLE:47842
 ```
 
-The image names no user, so the program is the root of its container, which is the user of the host that runs sealab, where a task of `base` is another user.
-Use a new volume with this image: a key file that a task of `base` made belongs to that other user.
-A new key file has a new public key, which the other operator needs.
+The program runs as the user 1000 of its container, as a task of `base` does, and not as the root: it takes datagrams from any sender.
 
 The package `sealab-bridge` of the flake links musl, where the build of `docs/reference/building.md`, "The bridge", links the GNU C library.
 No run used `--relay` or `--lookup` with the package of the flake.
@@ -278,8 +276,9 @@ With either option, the program resolves names with the DNS of its task and with
 Whoever reaches the UDP port sends datagrams to it, and needs no key for that.
 A key that is not the peer's gets no stream, and its refusals write at most one line each minute to the log.
 
-With neither `--relay` nor `--lookup`, iroh keeps a record of about 130 bytes for each address that a datagram came from, and frees none while the program runs.
+With neither `--relay` nor `--lookup`, iroh keeps a record for each address that a datagram came from, and frees none while the program runs.
 iroh gives the program no call that frees a record, and none that bounds their number.
-So a sender that forges its source addresses grows the memory of the program: one million such datagrams took it from 35 MB to 167 MB.
+So a sender that forges its source addresses grows the memory of the program, by about 230 bytes for each address.
+One million datagrams, each from its own address of the loopback, took the build of `docs/reference/building.md`, "The bridge", from 10 MB to 241 MB, and the package of the flake, which links musl, from 8 MB to 236 MB.
 The bound is the memory limit of the realm of the bridge, which is 2 GiB for a realm directly below the root that names no `--memory` (`docs/reference/realms.md`, "Names, labels, limits and depth").
 At that limit the kernel can kill the program, and the daemon then starts it again, with no record.

@@ -646,6 +646,16 @@ pkgs.testers.runNixOSTest {
         daemons = json.loads(system.succeed(lender + "sealab task list --realm lend/user --json'")).get("daemons", [])
         assert [daemon["name"] for daemon in daemons] == ["bridge"], daemons
         assert answer["caller"] == f"/{realm}/{daemons[0]['id']}/{daemons[0]['task']}", answer
+        # The bridge takes datagrams from any sender, so it is not the root of
+        # its container: its process is not the account's on the machine.
+        system.succeed("pgrep -x sealab-bridge")
+        system.fail("pgrep -u sealab -x sealab-bridge")
+        user.succeed("pgrep -x sealab-bridge")
+        user.fail("pgrep -u alice -x sealab-bridge")
+        # Its user is the one of the base image: a task of `base` with the
+        # volume owns the key file that the bridge made.
+        user.succeed(borrower + "sealab realm new peek --image base --volume bridge:bridge'")
+        user.succeed(borrower + "sealab task run --realm peek base -- test -O /vol/bridge/user.key'")
         # The realm `lend` holds `perry` under the same prefix, and a task of
         # `lend/taster` reaches it. The realm of the bridge does not bind it.
         system.succeed(lender + "sealab task run --realm lend/taster base -- sealab service call /system/perry/Press \"{}\"' | grep -q pressed")
