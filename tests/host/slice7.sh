@@ -3,8 +3,9 @@
 # claimed port, the seccomp profile and the words behind the image, keyctl and
 # the protocols of a socket, the size of the facts, the fact of a flow of the
 # task beside many flows of peers, the bound of the peers, the peers on the
-# host, and the end of a run by SIGHUP, SIGQUIT, a second SIGQUIT, a closed
-# terminal and the kill of the inner process.
+# host, the end of a run by SIGHUP, SIGQUIT, a second SIGQUIT, a closed
+# terminal and the kill of the inner process, and a run under nohup that
+# outlives its terminal.
 #
 #   tests/host/slice7.sh RASTA IMAGE
 #
@@ -698,6 +699,47 @@ SH
     wait "$terminal" 2>/dev/null
 elif [ -n "$HUP" ]; then
     echo "# note: the host has no program \"script\": the check of a closed terminal does not run"
+fi
+
+# The same under `nohup`: the run and its container outlive the terminal. The
+# outputs are files, since `nohup` writes to a file of its own otherwise.
+if command -v script >/dev/null 2>&1 && command -v nohup >/dev/null 2>&1; then
+    printf '%s\n' "$PROBE" >"$WORK/probe.py"
+    cat >"$WORK/nohup.sh" <<SH
+echo \$\$ >"$WORK/nohup.pid"
+exec nohup "$RASTA" run -- podman run --rm --name "rastatry7-nohup-$$" "$IMAGE" \
+    python3 -c "\$(cat "$WORK/probe.py")" deaf >"$WORK/nohup.out" 2>"$WORK/nohup.err"
+SH
+    script -qefc "sh '$WORK/nohup.sh'" "$WORK/nohup.log" >/dev/null 2>&1 </dev/null &
+    terminal=$!
+    ready nohup
+    started=$?
+    rasta=$(cat "$WORK/nohup.pid" 2>/dev/null)
+    RUNS="$RUNS $rasta"
+    if [ "$started" -eq 0 ]; then
+        kill -KILL "$terminal"
+        wait "$terminal" 2>/dev/null
+        # An end at SIGHUP takes 2 seconds for the container, and a moment more.
+        sleep 5
+        WHY="process $rasta is gone; rasta said: $(said nohup)"
+        check "nohup: rasta goes on when its terminal closes" [ -d "/proc/$rasta" ]
+        WHY="podman says: $(podman container inspect --format '{{.State.Status}}' "rastatry7-nohup-$$" 2>&1 | tr '\n' ' '); rasta said: $(said nohup)"
+        check "nohup: its container still runs" \
+            [ "$(podman container inspect --format '{{.State.Running}}' "rastatry7-nohup-$$" 2>/dev/null)" = true ]
+        kill -TERM "$rasta" 2>/dev/null
+        tries=0
+        while [ -d "/proc/$rasta" ] && [ "$tries" -lt 50 ]; do
+            tries=$((tries + 1))
+            sleep 0.2
+        done
+        gone "SIGTERM under nohup" nohup
+    else
+        kill -TERM ${rasta:+"$rasta"} "$terminal" 2>/dev/null
+        wait "$terminal" 2>/dev/null
+        not_ok "nohup: a task starts under nohup in a terminal of its own" "it gave \"$(gave nohup)\"; rasta said: $(said nohup)"
+    fi
+else
+    echo "# note: the host has no program \"script\" or \"nohup\": the check of a run under nohup does not run"
 fi
 
 # The kill of the inner process, whose number stands in a file of the run.
