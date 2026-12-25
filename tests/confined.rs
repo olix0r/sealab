@@ -1137,7 +1137,7 @@ fn many_flows_and_peers_at_a_low_bound_leave_no_descriptor() {
     let flows = |pid: u32, base: usize| sockets_of(pid).saturating_sub(base);
     // A flow that ends closes its two sockets one after the other: an odd
     // count is a flow on its way out.
-    let settled = |count: usize| count <= 2 * (40 + 32) && count % 2 == 0;
+    let settled = |count: usize| count <= 2 * (40 + 32) && count.is_multiple_of(2);
     while !settled(flows(mover, of_mover)) && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
     }
@@ -1217,9 +1217,17 @@ fn the_cost_of_a_short_connection() {
             let one = Instant::now();
             let task = TcpStream::connect(("127.0.0.1", island_port)).unwrap();
             let (accepted, _) = island.accept().unwrap();
-            run.tcp(id, HOST, port);
+            // As the gate does: the socket passes with the first record.
+            let first = [
+                &[1u8][..],
+                &id.to_be_bytes(),
+                &[4],
+                &HOST,
+                &port.to_be_bytes(),
+            ]
+            .concat();
+            run.pass_with(&first, &accepted);
             assert_eq!(run.recv(), [&[2u8][..], &id.to_be_bytes()].concat());
-            run.pass(id, &accepted);
             drop(accepted);
             fetch(task);
             slowest = slowest.max(one.elapsed());

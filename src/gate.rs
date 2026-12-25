@@ -80,14 +80,14 @@ struct Asked {
 /// the map stays taken while a thread looks at its first bytes, so a word of
 /// the opener that comes in that time finds it.
 enum Held {
-    Waiting(TcpStream, Instant),
+    /// The gate's copy of the socket, since when it waits, and whether the
+    /// opener holds the socket too: it passed with the first record.
+    Waiting(TcpStream, Instant, bool),
     /// A thread holds the socket and looks for the hello.
-    Looking(Instant),
+    Looking(Instant, bool),
     /// The opener refused the connection while a thread looked. The thread
     /// resets the socket when its look ends.
-    Refused {
-        alert: bool,
-    },
+    Refused { alert: bool },
 }
 
 /// A UDP flow of the task that the gate handed to the opener: the pair of
@@ -320,6 +320,9 @@ impl Gate {
                 continue;
             };
             let id = self.next.fetch_add(1, Ordering::Relaxed);
+            // A second descriptor of the socket, for the pass: the first
+            // one goes into the map, where a word of the opener finds it.
+            let passes = stream.try_clone().ok();
             {
                 let mut connections = lock(&self.connections);
                 if connections.len() >= self.most {
@@ -327,16 +330,31 @@ impl Gate {
                     reset(stream);
                     continue;
                 }
-                connections.insert(id, Held::Waiting(stream, Instant::now()));
+                connections.insert(id, Held::Waiting(stream, Instant::now(), passes.is_some()));
             }
-            if self
-                .send(Up::Tcp {
-                    id,
-                    addr: dst.ip(),
-                    port: dst.port(),
-                })
-                .is_err()
+            let record = Up::Tcp {
+                id,
+                addr: dst.ip(),
+                port: dst.port(),
+            }
+            .encode();
+            // The socket passes with the first record, so the opener waits
+            // for no second one. The gate keeps its copy for the look at a
+            // hello and for the alert of a refusal, until the opener's word.
+            let passed =
+                passes.is_some_and(|copy| self.opener.send_with(&record, &[copy.as_fd()]).is_ok());
+            if passed {
+                continue;
+            }
+            // The kernel refuses a pass when the user of this process has
+            // too many descriptors in flight. The record goes alone, and
+            // the socket follows the opener's `Go`.
+            if let Some(Held::Waiting(_, _, with) | Held::Looking(_, with)) =
+                lock(&self.connections).get_mut(&id)
             {
+                *with = false;
+            }
+            if self.opener.send(&record).is_err() {
                 return;
             }
         }
@@ -528,8 +546,8 @@ impl Gate {
         let refused = {
             let mut connections = lock(&self.connections);
             match connections.remove(&id) {
-                Some(Held::Looking(_)) => {
-                    connections.insert(id, Held::Waiting(stream, Instant::now()));
+                Some(Held::Looking(_, passed)) => {
+                    connections.insert(id, Held::Waiting(stream, Instant::now(), passed));
                     None
                 }
                 // The opener refused in the meantime, or the entry grew old.
@@ -557,8 +575,8 @@ impl Gate {
                 let stream = {
                     let mut connections = lock(&self.connections);
                     match connections.remove(&id) {
-                        Some(Held::Waiting(stream, _)) => {
-                            connections.insert(id, Held::Looking(Instant::now()));
+                        Some(Held::Waiting(stream, _, passed)) => {
+                            connections.insert(id, Held::Looking(Instant::now(), passed));
                             stream
                         }
                         Some(other) => {
@@ -586,7 +604,9 @@ impl Gate {
                 let stream = {
                     let mut connections = lock(&self.connections);
                     match connections.remove(&id) {
-                        Some(Held::Waiting(stream, _)) => stream,
+                        // The opener holds the socket, and this copy closes.
+                        Some(Held::Waiting(_, _, true)) => return,
+                        Some(Held::Waiting(stream, _, false)) => stream,
                         Some(other) => {
                             connections.insert(id, other);
                             return;
@@ -606,8 +626,8 @@ impl Gate {
                 let stream = {
                     let mut connections = lock(&self.connections);
                     match connections.remove(&id) {
-                        Some(Held::Waiting(stream, _)) => stream,
-                        Some(Held::Looking(_)) => {
+                        Some(Held::Waiting(stream, _, _)) => stream,
+                        Some(Held::Looking(..)) => {
                             connections.insert(id, Held::Refused { alert });
                             return;
                         }
@@ -709,16 +729,16 @@ impl Gate {
             let ids: Vec<u32> = connections
                 .iter()
                 .filter(|(_, held)| match held {
-                    Held::Waiting(_, since) | Held::Looking(since) => aged(since),
+                    Held::Waiting(_, since, _) | Held::Looking(since, _) => aged(since),
                     Held::Refused { .. } => false,
                 })
                 .map(|(id, _)| *id)
                 .collect();
             for id in ids {
                 match connections.remove(&id) {
-                    Some(Held::Waiting(stream, _)) => old.push(stream),
+                    Some(Held::Waiting(stream, _, _)) => old.push(stream),
                     // The thread that looks resets the socket at its end.
-                    Some(Held::Looking(_)) => {
+                    Some(Held::Looking(..)) => {
                         connections.insert(id, Held::Refused { alert: false });
                     }
                     _ => {}
@@ -1130,9 +1150,9 @@ mod tests {
         let (mut task, accepted) = pair();
         let (_other, looked_at) = pair();
         let now = Instant::now();
-        lock(&gate.connections).insert(1, Held::Waiting(accepted, now));
-        lock(&gate.connections).insert(2, Held::Looking(now));
-        lock(&gate.connections).insert(3, Held::Waiting(looked_at, now + CONNECTION_AGE));
+        lock(&gate.connections).insert(1, Held::Waiting(accepted, now, true));
+        lock(&gate.connections).insert(2, Held::Looking(now, true));
+        lock(&gate.connections).insert(3, Held::Waiting(looked_at, now + CONNECTION_AGE, true));
         let question = dns::parse_question(&dns::tests::question(1, &[b"a", b"test"], dns::A));
         let from: SocketAddr = "127.0.0.1:9".parse().unwrap();
         lock(&gate.questions).insert(
@@ -1181,26 +1201,37 @@ mod tests {
         const MANY: usize = 300;
         let mut tasks = Vec::new();
         let mut ids = Vec::new();
+        let mut sockets = Vec::new();
         for _ in 0..MANY {
-            tasks.push(TcpStream::connect(at).unwrap());
-            let Up::Tcp { id, .. } = up(&opener) else {
+            let task = TcpStream::connect(at).unwrap();
+            task.set_read_timeout(Some(Duration::from_secs(20)))
+                .unwrap();
+            tasks.push(task);
+            // The socket comes with the record.
+            let (record, fds) = up_big(&opener);
+            let Up::Tcp { id, .. } = record else {
                 panic!("no record of the connection");
             };
+            assert_eq!(fds.len(), 1);
             ids.push(id);
+            sockets.extend(fds);
         }
-        // The opener says "go" to each, and reads no socket. The gate's
-        // records fill the socket, and the gate must still read each "go".
+        // More connections, whose records the opener does not read: they
+        // fill the socket, and the thread that accepts waits in its send.
+        let unread: Vec<TcpStream> = (0..100).map(|_| TcpStream::connect(at).unwrap()).collect();
+        thread::sleep(Duration::from_millis(100));
+        // The gate must still read each "go".
         for id in &ids {
             let sent = opener.send(&Down::Go { id: *id }.encode());
             assert!(sent.is_ok(), "the gate reads no more at connection {id}");
         }
-        // Each socket then passes: the queue holds more than these.
-        for _ in 0..MANY {
-            let (bytes, fds) = opener.recv().unwrap().unwrap();
-            assert!(matches!(Up::decode(&bytes), Ok(Up::Sock { .. })));
-            assert_eq!(fds.len(), 1);
+        // The gate then closes its copy of each socket: with the copies of
+        // this test closed too, each task reads the end.
+        drop(sockets);
+        for mut task in tasks {
+            assert_eq!(task.read(&mut [0u8; 1]).unwrap(), 0);
         }
-        drop(tasks);
+        drop(unread);
     }
 
     /// The kernel counts the descriptors in flight of one user, and refuses
@@ -1257,14 +1288,20 @@ mod tests {
         let mut passed = false;
         // Another test may hold descriptors in flight at one moment.
         for _ in 0..20 {
-            let (_task, id) = connect();
+            let _task = TcpStream::connect(tcp_at).unwrap();
+            let (record, fds) = up_big(&opener);
+            let Up::Tcp { id, .. } = record else {
+                panic!("no record of the connection");
+            };
             opener.send(&Down::Go { id }.encode()).unwrap();
-            if let Ok(Some((bytes, fds))) = opener.recv() {
-                assert_eq!(Up::decode(&bytes), Ok(Up::Sock { id }));
-                assert_eq!(fds.len(), 1);
+            // The socket comes with the first record again.
+            if fds.len() == 1 {
                 passed = true;
                 break;
             }
+            // Without, it follows the `Go`, or the connection is reset.
+            thread::sleep(Duration::from_millis(100));
+            while let Ok(Some(_)) = opener.recv() {}
         }
         assert!(passed, "the gate passes no socket after the failure");
         assert!(child.try_wait().unwrap().is_none(), "the gate ended");
@@ -1316,16 +1353,24 @@ mod tests {
         task.read_exact(&mut alert).unwrap();
         assert_eq!(alert, ALERT);
         assert!(task.read(&mut alert).is_err());
-        // A go: the accepted socket passes to the opener, with each byte in it.
-        let (mut task, id) = connect();
+        // The accepted socket passes to the opener with the first record,
+        // and each byte of the task is in it. After a go, the opener's
+        // copy is the only one: its close is the end that the task reads.
+        let mut task = TcpStream::connect(tcp_at).unwrap();
+        task.set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let (record, mut fds) = up_big(&opener);
+        let Up::Tcp { id, .. } = record else {
+            panic!("no record of the connection");
+        };
         task.write_all(b"first bytes").unwrap();
         opener.send(&Down::Go { id }.encode()).unwrap();
-        let (bytes, mut fds) = opener.recv().unwrap().unwrap();
-        assert_eq!(Up::decode(&bytes), Ok(Up::Sock { id }));
         let mut passed = TcpStream::from(fds.remove(0));
         let mut buf = [0u8; 11];
         passed.read_exact(&mut buf).unwrap();
         assert_eq!(&buf, b"first bytes");
+        drop(passed);
+        assert_eq!(task.read(&mut buf).unwrap(), 0);
         // A refusal with no alert.
         let (mut task, id) = connect();
         opener

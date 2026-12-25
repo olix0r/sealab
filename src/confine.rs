@@ -78,7 +78,7 @@ const TYPE_FLAGS: u32 = (libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK) as u32;
 /// futex, clock, exit, the return from a signal, `read`, `write`, `close`.
 fn plain() -> Vec<Rule> {
     let no_exec = |nr| Rule::When(nr, vec![vec![Arg::Bits(2, libc::PROT_EXEC as u32, 0)]]);
-    let mut rules = vec![
+    let rules = vec![
         Rule::Any(libc::SYS_read),
         Rule::Any(libc::SYS_write),
         Rule::Any(libc::SYS_close),
@@ -116,16 +116,26 @@ fn plain() -> Vec<Rule> {
         Rule::Any(libc::SYS_exit),
         Rule::Any(libc::SYS_exit_group),
     ];
-    // In a build with debug assertions, the standard library asks whether a
-    // descriptor is open before it closes it. The call reads one flag. The
-    // release build makes no such call, and its lists lack it.
-    if cfg!(debug_assertions) {
-        rules.push(Rule::When(
-            libc::SYS_fcntl,
-            vec![vec![Arg::Int(1, libc::F_GETFD as u32)]],
-        ));
-    }
     rules
+}
+
+/// In a build with debug assertions, the standard library asks whether a
+/// descriptor is open before it closes it. The call reads one flag. The
+/// release build makes no such call, and its lists lack it.
+fn with_debug(rules: &mut Vec<Rule>) {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let flag = vec![Arg::Int(1, libc::F_GETFD as u32)];
+    for rule in rules.iter_mut() {
+        if let Rule::When(nr, lists) = rule {
+            if *nr == libc::SYS_fcntl {
+                lists.push(flag);
+                return;
+            }
+        }
+    }
+    rules.push(Rule::When(libc::SYS_fcntl, vec![flag]));
 }
 
 /// A TCP or a UDP socket of IPv4 or IPv6. The protocol is stated, or 0: a
@@ -241,6 +251,12 @@ pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
             socket_tcp_udp(),
             Rule::Any(libc::SYS_bind),
             Rule::Any(libc::SYS_connect),
+            // A second descriptor of an accepted socket: one passes to the
+            // opener while the other waits in the map for the opener's word.
+            Rule::When(
+                libc::SYS_fcntl,
+                vec![vec![Arg::Int(1, libc::F_DUPFD_CLOEXEC as u32)]],
+            ),
         ]),
         Who::Opener => rules.extend([
             socket_tcp_udp(),
@@ -284,6 +300,7 @@ pub fn rules(who: Who, forks: bool) -> Vec<Rule> {
             Rule::Any(libc::SYS_shutdown),
         ]),
     }
+    with_debug(&mut rules);
     if forks {
         rules.retain(|rule| rule.number() != libc::SYS_clone);
         rules.extend([
@@ -502,8 +519,9 @@ pub mod tests {
                 assert_eq!(action(who, libc::SYS_clone, &[flags]), KILL, "{flags:x}");
             }
             assert_eq!(action(who, libc::SYS_clone3, &[]), 0x0005_0000 | 38);
-            // The one `fcntl` reads a flag, in a build with debug assertions.
-            // No other copies or changes a descriptor.
+            // One `fcntl` reads a flag, in a build with debug assertions.
+            // One more, of the gate alone, copies a descriptor with
+            // `O_CLOEXEC`. No other copies or changes a descriptor.
             let reads_flag = if cfg!(debug_assertions) { ALLOW } else { KILL };
             assert_eq!(
                 action(who, libc::SYS_fcntl, &[5, libc::F_GETFD as u64]),
@@ -512,6 +530,10 @@ pub mod tests {
             for command in [libc::F_DUPFD, libc::F_SETFL, libc::F_SETFD, libc::F_SETOWN] {
                 assert_eq!(action(who, libc::SYS_fcntl, &[5, command as u64]), KILL);
             }
+            assert_eq!(
+                action(who, libc::SYS_fcntl, &[5, libc::F_DUPFD_CLOEXEC as u64]),
+                if who == Who::Gate { ALLOW } else { KILL }
+            );
             // Memory that is code.
             let exec = libc::PROT_EXEC as u64;
             assert_eq!(action(who, libc::SYS_mmap, &[0, 4096, 3]), ALLOW);
@@ -956,7 +978,9 @@ pub mod tests {
         let list = |who| -> String {
             let mut names: Vec<String> = rules(who, false)
                 .iter()
-                .filter(|rule| rule.number() != libc::SYS_fcntl)
+                // The gate's own `fcntl` is in its list. The one of a build
+                // with debug assertions is checked below.
+                .filter(|rule| rule.number() != libc::SYS_fcntl || who == Who::Gate)
                 .map(|rule| match rule {
                     Rule::Any(nr) => name(*nr).to_string(),
                     Rule::When(nr, _) => format!("{}?", name(*nr)),
@@ -977,7 +1001,7 @@ pub mod tests {
         };
         assert_eq!(
             list(Who::Gate),
-            with("accept4 bind connect getrandom getsockname recvfrom recvmsg sendmsg? sendto? setsockopt? shutdown socket?")
+            with("accept4 bind connect fcntl? getrandom getsockname recvfrom recvmsg sendmsg? sendto? setsockopt? shutdown socket?")
         );
         assert_eq!(
             list(Who::Opener),

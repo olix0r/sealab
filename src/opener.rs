@@ -22,6 +22,7 @@ use crate::facts::Facts;
 use crate::join::{prepare, reset};
 use crate::name::Name;
 use crate::netlink::Routes;
+use crate::pool::Pool;
 use crate::resolver;
 use crate::sys;
 use crate::wire::{Chan, Down, Move, Moved, ToMover, Up, MAX_DATAGRAM};
@@ -127,6 +128,8 @@ enum Later {
 }
 
 type Fields = Vec<(&'static str, Value)>;
+/// The threads that wait for the answer to one question.
+type Waiters = Vec<Sender<Option<Answered>>>;
 
 /// The place of one opening under the bound. An opening takes its place
 /// when the opener first hears of it, and keeps it until its close: while a
@@ -254,7 +257,7 @@ pub struct Opener {
     waiting: Mutex<HashMap<u32, Sender<Answered>>>,
     /// The names and types that a thread asks the nameservers for at this
     /// moment, each with the threads that wait for the same answer.
-    asking: Mutex<HashMap<(Name, u16), Vec<Sender<Option<Answered>>>>>,
+    asking: Mutex<HashMap<(Name, u16), Waiters>>,
     mover: Chan,
     facts: Facts,
     /// `None` when the kernel gave no netlink socket: each address then
@@ -286,6 +289,9 @@ pub struct Opener {
     /// that repeats a number changes no fact of another opening.
     moving: Mutex<HashMap<u64, Moving>>,
     next_opening: AtomicU64,
+    /// The threads that decide and open connections and answer questions.
+    /// One stays for the next connection, which then costs no new thread.
+    pool: Arc<Pool>,
     questions: AtomicUsize,
     next_question: AtomicU32,
 }
@@ -382,6 +388,7 @@ impl Opener {
             opens: Arc::default(),
             moving: Mutex::default(),
             next_opening: AtomicU64::new(1),
+            pool: Pool::new(256 * 1024),
             questions: AtomicUsize::new(0),
             next_question: AtomicU32::new(1),
         }
@@ -576,7 +583,18 @@ impl Opener {
     }
 
     /// Decides one connection, opens it, and passes its two sockets to the mover.
-    fn connection(&self, id: u32, addr: IpAddr, port: u16, later: Receiver<Later>, slot: Slot) {
+    ///
+    /// `task` is the task's socket, when it came with the gate's first
+    /// record. The opener reads no byte of it, and closes it with a refusal.
+    fn connection(
+        &self,
+        id: u32,
+        addr: IpAddr,
+        port: u16,
+        later: Receiver<Later>,
+        slot: Slot,
+        task: Option<OwnedFd>,
+    ) {
         let opening = Opening {
             transport: Transport::Tcp,
             addr,
@@ -658,9 +676,15 @@ impl Opener {
             ]);
             self.facts.write("close", &fields);
         };
+        // The gate closes its copy of the socket at this word. A gate that
+        // could not pass the socket with its first record passes it now.
         let _ = self.gate.send(&Down::Go { id }.encode());
-        let Ok(Later::Sock(fd)) = later.recv_timeout(SOCKET_WAIT) else {
-            return close(fields, "the gate passed no socket".to_string());
+        let fd = match task {
+            Some(fd) => fd,
+            None => match later.recv_timeout(SOCKET_WAIT) {
+                Ok(Later::Sock(fd)) => fd,
+                _ => return close(fields, "the gate passed no socket".to_string()),
+            },
         };
         let task = TcpStream::from(fd);
         let far = match dial(SocketAddr::new(to, port)) {
@@ -1474,13 +1498,13 @@ impl Opener {
                         slot
                     };
                     let me = Arc::clone(self);
+                    let task = passed.into_iter().next();
                     let started = slot.is_some_and(|slot| {
-                        thread::Builder::new()
-                            .stack_size(256 * 1024)
-                            .spawn(move || {
-                                me.connection(id, addr, port, later, slot);
+                        self.pool
+                            .run(Box::new(move || {
+                                me.connection(id, addr, port, later, slot, task);
                                 lock(&me.connections).remove(&id);
-                            })
+                            }))
                             .is_ok()
                     });
                     if !started {
@@ -1533,12 +1557,12 @@ impl Opener {
                     let me = Arc::clone(self);
                     let busy = self.questions.fetch_add(1, Ordering::SeqCst) >= MAX_QUESTIONS;
                     let started = !busy
-                        && thread::Builder::new()
-                            .stack_size(256 * 1024)
-                            .spawn(move || {
+                        && self
+                            .pool
+                            .run(Box::new(move || {
                                 me.question(id, qtype, name);
                                 me.questions.fetch_sub(1, Ordering::SeqCst);
-                            })
+                            }))
                             .is_ok();
                     if !started {
                         self.questions.fetch_sub(1, Ordering::SeqCst);
@@ -2587,6 +2611,46 @@ pub mod tests {
         go.sort();
         refused.sort();
         assert_eq!((go, refused), (vec![7, 8], vec![9, 10]));
+    }
+
+    #[test]
+    fn a_socket_that_comes_with_the_first_record_opens_with_no_second_record() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let bench = bench(&format!("out tcp to host:{port}"), "with-first");
+        let (mut task, accepted) = crate::join::tests::pair();
+        let first = Up::Tcp {
+            id: 5,
+            addr: HOST_V4.into(),
+            port,
+        };
+        bench
+            .chan()
+            .send_with(&first.encode(), &[accepted.as_fd()])
+            .unwrap();
+        // The gate hears `Go`, closes its copy, and sends no socket.
+        assert_eq!(bench.recv(), Down::Go { id: 5 });
+        drop(accepted);
+        let (mut far, _) = listener.accept().unwrap();
+        task.write_all(b"ping").unwrap();
+        let mut bytes = [0u8; 4];
+        far.read_exact(&mut bytes).unwrap();
+        assert_eq!(&bytes, b"ping");
+        // A refusal closes the opener's copy: the task reads the end when
+        // the gate's copy is closed too.
+        let (mut task, accepted) = crate::join::tests::pair();
+        let refused = Up::Tcp {
+            id: 6,
+            addr: HOST_V4.into(),
+            port: port.wrapping_add(1),
+        };
+        bench
+            .chan()
+            .send_with(&refused.encode(), &[accepted.as_fd()])
+            .unwrap();
+        assert!(matches!(bench.recv(), Down::Refuse { id: 6, .. }));
+        drop(accepted);
+        assert_eq!(task.read(&mut bytes).unwrap(), 0);
     }
 
     #[test]

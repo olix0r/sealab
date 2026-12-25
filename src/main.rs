@@ -27,6 +27,7 @@ mod mover;
 mod name;
 mod netlink;
 mod opener;
+mod pool;
 mod resolver;
 mod run;
 mod seccomp;

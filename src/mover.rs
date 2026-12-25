@@ -8,7 +8,8 @@
 
 use crate::confine::{self, Who};
 use crate::flow::{self, Limits, Watch};
-use crate::join::join;
+use crate::join::join_on;
+use crate::pool::Pool;
 use crate::sys;
 use crate::wire::{Chan, Move, Moved, ToMover};
 use socket2::Socket;
@@ -54,6 +55,8 @@ pub fn serve(opener: Chan) -> io::Result<()> {
 pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
     let opener = Arc::new(opener);
     let flows: Arc<Flows> = Arc::default();
+    // The two threads of a pair come from here, and stay for the next pair.
+    let pool = Pool::new(64 * 1024);
     while let Some((bytes, mut fds)) = opener.recv()? {
         // A record that does not decode comes from an opener that is wrong.
         // The descriptors that came with it close here.
@@ -105,11 +108,12 @@ pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
             if started.is_err() {
                 lock(&flows).remove(&id);
             }
-            started
+            started.map(drop)
         } else {
             let (task, far) = (TcpStream::from(task), TcpStream::from(far));
-            thread::Builder::new().stack_size(64 * 1024).spawn(move || {
-                let joined = join(task, far);
+            let second = Arc::clone(&pool);
+            pool.run(Box::new(move || {
+                let joined = join_on(task, far, |job| second.run(job).is_ok());
                 let _ = report.send_plain(
                     &Moved {
                         id,
@@ -119,7 +123,7 @@ pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
                     }
                     .encode(),
                 );
-            })
+            }))
         };
         // With no thread for it, the two sockets closed with the closure.
         if started.is_err() && opener.send_plain(&nothing.encode()).is_err() {
