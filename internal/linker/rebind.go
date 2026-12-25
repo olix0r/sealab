@@ -20,9 +20,10 @@ type change struct {
 	rec record
 	// held is the new held set of the realm and of each realm below it.
 	held map[*child]*held
-	// adds says that the change only adds names, attributes, images, networks
-	// and devices that the realm does not hold, or leads a word that it holds to
-	// the same source of the host by another way. Such a change waits for no
+	// adds says that the change only adds names, attributes, images, networks,
+	// devices and allowances that the realm does not hold, or leads a word that
+	// it holds to the same source of the host, or a path of its island to the
+	// same text, by another way. Such a change waits for no
 	// task, but for an added name above or below another. Any other change
 	// waits for the tasks: see hindered.
 	adds bool
@@ -84,9 +85,9 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 		}
 		return l.showOwn(ctx, caller, callerRealm, true)
 	}
-	if len(in.Bind) == 0 && len(in.Attrs) == 0 && len(in.Images) == 0 && len(in.Networks) == 0 && len(in.Devices) == 0 && len(in.Volumes) == 0 && len(in.Env) == 0 && in.Workdir == "" &&
+	if len(in.Bind) == 0 && len(in.Attrs) == 0 && len(in.Images) == 0 && len(in.Networks) == 0 && len(in.Devices) == 0 && len(in.Island) == 0 && len(in.Volumes) == 0 && len(in.Env) == 0 && in.Workdir == "" &&
 		in.MemoryMax == 0 && in.ProcessesMax == 0 && in.CPUMax == 0 && !in.Exact {
-		return realmOutput{}, service.Errorf(service.InvalidArgument, "bind gives no name, attribute, image, network, device, volume, variable, working directory or limit, and no exact")
+		return realmOutput{}, service.Errorf(service.InvalidArgument, "bind gives no name, attribute, image, network, device, allowance, volume, variable, working directory or limit, and no exact")
 	}
 	if err := in.Bind.checkCount(0); err != nil {
 		return realmOutput{}, err
@@ -205,8 +206,8 @@ func (l *Linker) bind(ctx context.Context, caller *child, callerRealm *Realm, in
 // names of in.Bind: each NAME=REALM/.../NAME2, a path of realms from it, the
 // last of which serves NAME2 now or has a realm NAME2. With exact, the inward
 // names that the call does not give go; see planOwn. For the root it takes
-// images, networks and devices too, each word with a source of the host: see
-// planRoot. It takes no other member. The check of each source and the write
+// images, networks and devices too, each word with a source of the host, and an
+// island: see planRoot. It takes no other member. The check of each source and the write
 // of the record happen under one lock, so a removal of the realm below or of
 // its daemon comes before the check or after the write.
 func (l *Linker) bindOwn(caller *child, in bindInput) error {
@@ -215,15 +216,15 @@ func (l *Linker) bindOwn(caller *child, in bindInput) error {
 		return service.Errorf(service.NotFound, "no path of the caller leads to /%s of the root, and the caller has no realm to bind", RealmPath)
 	}
 	takes, gives := "bind and exact", "name"
-	words := len(in.Images) + len(in.Networks) + len(in.Devices)
+	words := len(in.Images) + len(in.Networks) + len(in.Devices) + len(in.Island)
 	if x == nil {
-		takes, gives = "bind, images, networks, devices and exact on the host", "name, image, network or device"
+		takes, gives = "bind, images, networks, devices, island and exact on the host", "name, image, network, device or allowance"
 	}
 	for _, m := range []struct {
 		name string
 		set  bool
 	}{
-		{"images", x != nil && len(in.Images) > 0}, {"networks", x != nil && len(in.Networks) > 0}, {"devices", x != nil && len(in.Devices) > 0}, {"volumes", len(in.Volumes) > 0}, {"env", len(in.Env) > 0},
+		{"images", x != nil && len(in.Images) > 0}, {"networks", x != nil && len(in.Networks) > 0}, {"devices", x != nil && len(in.Devices) > 0}, {"island", x != nil && len(in.Island) > 0}, {"volumes", len(in.Volumes) > 0}, {"env", len(in.Env) > 0},
 		{"attrs", len(in.Attrs) > 0}, {"workdir", in.Workdir != ""}, {"memory_max", in.MemoryMax > 0}, {"processes_max", in.ProcessesMax > 0},
 		{"cpu_max", in.CPUMax > 0},
 	} {
@@ -331,7 +332,7 @@ func (l *Linker) bindOwn(caller *child, in bindInput) error {
 	if x != nil {
 		x.rec.Own, part = own, x.part
 	} else {
-		l.rootRec, w = rec, heldWords{rec.Images, rec.Networks, rec.Devices}
+		l.rootRec, w = rec, heldWords{rec.Images, rec.Networks, rec.Devices, rec.Island}
 		maps.DeleteFunc(l.hidden, func(name string, _ bool) bool { _, ok := own[name]; return !ok })
 	}
 	set.store(bound, w, h.volumes...)
@@ -463,48 +464,65 @@ func (l *Linker) offers(x *child, target string, starting bool) bool {
 	return l.leadLocked(x, parts, len(parts), len(parts), starting).whole()
 }
 
-// planRoot sets in rec, a copy of the record of the root, the words that the Bind
-// in of the root gives, and returns the new held set of each realm below, or
-// the refusal. A change of a word, or its removal, waits for the daemons and the
-// tasks of each realm that holds what the word leads to through it, and a word
-// that a realm below holds does not go. The caller holds l.mu.
+// planRoot sets in rec, a copy of the record of the root, the words and the
+// island that the Bind in of the root gives, and returns the new held set of
+// each realm below, or the refusal. A change of a word or of the text of an
+// allowance, or its removal, waits for the daemons and the tasks of each realm
+// that holds what it leads to through it. A word that a realm below holds does
+// not go, and nor does the last allowance of a bind of a realm below. The caller
+// holds l.mu.
 func (l *Linker) planRoot(rec *record, in bindInput) (map[*child]*held, error) {
 	old := l.root.held.load().heldWords
-	next := heldWords{in.Images, in.Networks, in.Devices}
+	next := heldWords{in.Images, in.Networks, in.Devices, in.Island}
 	if !in.Exact {
-		next = heldWords{merged(old.images, in.Images), merged(old.networks, in.Networks), merged(old.devices, in.Devices)}
+		next = heldWords{merged(old.images, in.Images), merged(old.networks, in.Networks), merged(old.devices, in.Devices), merged(old.island, in.Island)}
 	}
 	if err := next.checkOffer(); err != nil {
 		return nil, err
 	}
-	rec.Images, rec.Networks, rec.Devices = next.images, next.networks, next.devices
-	if next.extends(old) {
+	rec.Images, rec.Networks, rec.Devices, rec.Island = next.images, next.networks, next.devices, next.island
+	// A word that is added changes no realm below. An allowance that is added
+	// below a prefix does.
+	if next.extends(old) && maps.Equal(old.island, next.island) {
 		return nil, nil
 	}
 	// The root is the nil child.
 	sets := map[*child]*held{nil: {heldWords: next}}
-	for _, d := range l.realmsBelow(nil) {
+	if err := l.resolveBelow(nil, nil, sets); err != nil {
+		return nil, err
+	}
+	delete(sets, nil)
+	if err := l.hindered(nil, nil, func(r *child) bool { return holdsChanged(r, old, next) }, "only a change that adds a word or an allowance, or that changes one that the realm does not hold,"); err != nil {
+		return nil, err
+	}
+	return sets, nil
+}
+
+// resolveBelow resolves the words and the island of each realm below x, or below
+// the root for a nil x, again, parents first, against the held set that sets
+// gives the realm above, and adds the new held sets to sets, or returns the
+// refusal. It keeps the rest of each held set, and stores none. b is the base of
+// the caller. The caller holds l.mu.
+func (l *Linker) resolveBelow(x, b *child, sets map[*child]*held) error {
+	for _, d := range l.realmsBelow(x) {
 		source, ok := sets[d.parent]
 		if !ok {
 			continue
 		}
 		w, err := resolveWords(source, d.parent == nil, d.rec)
 		if err != nil {
-			return nil, wouldLose(d, nil, err)
+			return wouldLose(d, b, err)
 		}
 		h := *d.held.load()
 		h.heldWords = w
 		sets[d] = &h
 	}
-	delete(sets, nil)
-	if err := l.hindered(nil, nil, func(r *child) bool { return holdsChanged(r, old, next) }, "only a change that adds a word, or that changes one that the realm does not hold,"); err != nil {
-		return nil, err
-	}
-	return sets, nil
+	return nil
 }
 
 // holdsChanged reports whether the realm r holds something through a word of the
-// root that leads elsewhere, or nowhere, in next. It reads the records from r up
+// root that leads elsewhere, or nowhere, in next, or an allowance of the root
+// whose text changes or that goes. It reads the records from r up
 // and not the new held sets, because a realm that is being removed has none, and
 // its tasks may still run.
 func holdsChanged(r *child, old, next heldWords) bool {
@@ -519,15 +537,22 @@ func holdsChanged(r *child, old, next heldWords) bool {
 		}
 		return false
 	}
+	if !maps.Equal(old.island, next.island) {
+		before, _ := islandThrough(r, old.island)
+		after, err := islandThrough(r, next.island)
+		if err != nil || !subsetOf(before, after) {
+			return true
+		}
+	}
 	return through(old.images, next.images, func(r record) map[string]string { return r.Images }) ||
 		through(old.networks, next.networks, func(r record) map[string]string { return r.Networks }) ||
 		through(old.devices, next.devices, func(r record) map[string]string { return r.Devices })
 }
 
-// equalWords reports whether two records hold the same words with the same
-// sources.
+// equalWords reports whether two records hold the same words and the same paths
+// of an island, each with the same source.
 func equalWords(a, b record) bool {
-	return maps.Equal(a.Images, b.Images) && maps.Equal(a.Networks, b.Networks) && maps.Equal(a.Devices, b.Devices)
+	return maps.Equal(a.Images, b.Images) && maps.Equal(a.Networks, b.Networks) && maps.Equal(a.Devices, b.Devices) && maps.Equal(a.Island, b.Island)
 }
 
 // commitBind writes the record of x and puts the change in place. The caller
@@ -545,7 +570,7 @@ func (l *Linker) commitBind(x *child, ch change) error {
 	}
 	// Readers of the record's other fields hold no lock: change only the
 	// fields that a Bind changes.
-	x.rec.Services, x.rec.Attrs, x.rec.Own, x.rec.Images, x.rec.Networks, x.rec.Devices, x.rec.Volumes, x.rec.Env, x.rec.Workdir = ch.rec.Services, ch.rec.Attrs, ch.rec.Own, ch.rec.Images, ch.rec.Networks, ch.rec.Devices, ch.rec.Volumes, ch.rec.Env, ch.rec.Workdir
+	x.rec.Services, x.rec.Attrs, x.rec.Own, x.rec.Images, x.rec.Networks, x.rec.Devices, x.rec.Island, x.rec.Volumes, x.rec.Env, x.rec.Workdir = ch.rec.Services, ch.rec.Attrs, ch.rec.Own, ch.rec.Images, ch.rec.Networks, ch.rec.Devices, ch.rec.Island, ch.rec.Volumes, ch.rec.Env, ch.rec.Workdir
 	x.rec.MemoryMax, x.rec.ProcessesMax, x.rec.CPUMax = ch.rec.MemoryMax, ch.rec.ProcessesMax, ch.rec.CPUMax
 	for c, h := range ch.held {
 		c.held.p.Store(h)
@@ -694,16 +719,16 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	if err != nil {
 		return change{}, err
 	}
-	above, words := l.wordSource(x.parent), heldWords{in.Images, in.Networks, in.Devices}
+	above, words := l.wordSource(x.parent), heldWords{in.Images, in.Networks, in.Devices, in.Island}
 	if x.parent == nil {
 		if words, err = above.lend(words); err != nil {
 			return change{}, err
 		}
 	}
 	if !in.Exact {
-		words = heldWords{merged(x.rec.Images, words.images), merged(x.rec.Networks, words.networks), merged(x.rec.Devices, words.devices)}
+		words = heldWords{merged(x.rec.Images, words.images), merged(x.rec.Networks, words.networks), merged(x.rec.Devices, words.devices), merged(x.rec.Island, words.island)}
 	}
-	rec.Images, rec.Networks, rec.Devices = words.images, words.networks, words.devices
+	rec.Images, rec.Networks, rec.Devices, rec.Island = words.images, words.networks, words.devices, words.island
 	w, err := resolveWords(above, x.parent == nil, rec)
 	if err != nil {
 		return change{}, err
@@ -721,7 +746,8 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 	}
 	ch.limits = rec.MemoryMax != x.rec.MemoryMax || rec.ProcessesMax != x.rec.ProcessesMax || rec.CPUMax != x.rec.CPUMax
 	// Each word of a realm below is a word of x, so words of x that keep their
-	// sources change no realm below.
+	// sources change no realm below. A path that is added to the island of x can
+	// add one below, through a prefix: see resolveBelow.
 	ch.adds = addsOnly(x.rec, rec) && w.extends(x.held.load().heldWords)
 	if ch.adds {
 		ch.same = len(rec.Services) == len(x.rec.Services) && len(rec.Attrs) == len(x.rec.Attrs) && len(rec.Own) == len(x.rec.Own) && equalWords(rec, x.rec)
@@ -743,6 +769,11 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 				return change{}, err
 			}
 		}
+		if !maps.Equal(w.island, x.held.load().island) {
+			if err := l.resolveBelow(x, b, ch.held); err != nil {
+				return change{}, err
+			}
+		}
 		return ch, nil
 	}
 	if err := l.hindered(x, b, func(*child) bool { return true }, waitingChange); err != nil {
@@ -759,7 +790,7 @@ func (l *Linker) planBind(x, b *child, in bindInput, vols []volume) (change, err
 
 // waitingChange says in the refusal of hindered which changes of a realm do
 // not wait.
-const waitingChange = "only a change that adds names, attributes, images, networks or devices, or that leads a word to the same source,"
+const waitingChange = "only a change that adds names, attributes, images, networks, devices or allowances, or that leads a word to the same source or a path of the island to the same text,"
 
 // nestedIn returns the left sides of next that had does not hold and that are
 // above or below one that it holds.
@@ -837,10 +868,11 @@ func merged(old, in map[string]string) map[string]string {
 	return out
 }
 
-// addsOnly reports whether next differs from old in added names and attributes
-// and in words of images, networks and devices alone: it holds each name of old, with the same
-// source, and the rest is the same. The words compare by the source of the host
-// that each leads to: see heldWords.extends. The volumes compare in any order.
+// addsOnly reports whether next differs from old in added names and attributes,
+// in words of images, networks and devices, and in the island alone: it holds
+// each name of old, with the same source, and the rest is the same. The words
+// compare by the source of the host that each leads to, and the island by the
+// text of each path: see heldWords.extends. The volumes compare in any order.
 func addsOnly(old, next record) bool {
 	return subsetOf(old.Services, next.Services) && subsetOf(old.Attrs, next.Attrs) && subsetOf(old.Own, next.Own) &&
 		len(old.Volumes) == len(next.Volumes) && !slices.ContainsFunc(old.Volumes, func(v volume) bool { return !slices.Contains(next.Volumes, v) }) &&
@@ -1079,7 +1111,7 @@ func (l *Linker) daemonBelow(x *child, in func(realm *child) bool) *child {
 // to ch. It stores none. A realm that is being made is in l.launching, not in
 // l.realms, and follows as a realm that has entered does. A realm below that
 // would hold a name, an image, a network, a device or a volume that leads
-// nowhere, or an attribute that the realm above it does not hold, refuses the
+// nowhere, or a bind of its island that gives no path, or an attribute that the realm above it does not hold, refuses the
 // change. The caller holds l.mu.
 func (l *Linker) followBelow(x, b *child, ch *change) error {
 	for _, d := range l.realmsBelow(x) {

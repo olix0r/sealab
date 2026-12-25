@@ -91,7 +91,7 @@ type record struct {
 	// name apart from Services: a source of its maker from above never replaces
 	// it, and an exact Bind may give it another target. A record of an earlier
 	// Linker has none. The record of the root holds these names, its Images,
-	// Networks and Devices, and its ID alone.
+	// Networks, Devices and Island, and its ID alone.
 	Own ownNames `json:"own,omitempty"`
 	// Serve are the names that a daemon or a task serves, each a name of the realm that
 	// the daemon is in. The realm holds them apart from Services. A record of
@@ -124,7 +124,12 @@ type record struct {
 	// Devices are a realm's devices, as Networks, and DeviceWords are the words
 	// of them that a task's caller or a daemon's maker gave. A record of an
 	// earlier Linker has neither.
-	Devices     map[string]string `json:"devices,omitempty"`
+	Devices map[string]string `json:"devices,omitempty"`
+	// Island is a realm's island, as its maker gave it at New and at each
+	// Bind: each path with a path of the realm above, and for the root each
+	// path with its text. A restore resolves it again, as Images. A record of
+	// an earlier Linker has none, and an earlier Linker ignores it.
+	Island      map[string]string `json:"island,omitempty"`
 	DeviceWords []string          `json:"device_words,omitempty"`
 	// Word is the word that a task's caller gave; a record of an earlier
 	// Linker can hold none. Image is the full name that it led to.
@@ -774,10 +779,10 @@ func (l *Linker) restore() error {
 	return nil
 }
 
-// restoreRoot gives the root the inward names and the words of its record, or
-// none when it has no record. A record that does not parse, or whose names or
-// words fail the checks of a Bind, is held: the root binds no name and holds no
-// word, the record stays, and the operator decides. An error of I/O fails the
+// restoreRoot gives the root the inward names, the words and the island of its
+// record, or none when it has no record. A record that does not parse, or whose
+// names, words or island fail the checks of a Bind, is held: the root binds no
+// name and holds no word and no allowance, the record stays, and the operator decides. An error of I/O fails the
 // start.
 func (l *Linker) restoreRoot() error {
 	// A realm can hold such a name from the root, and would now reach the
@@ -818,7 +823,7 @@ func (l *Linker) restoreRoot() error {
 	if err == nil {
 		bound, err = realmHeldNames(RootRealm, record{Own: r.Own}, nil, nil)
 	}
-	w := heldWords{r.Images, r.Networks, r.Devices}
+	w := heldWords{r.Images, r.Networks, r.Devices, r.Island}
 	if err == nil {
 		err = w.checkOffer()
 	}

@@ -574,12 +574,12 @@ func TestTheRealmServiceDescribesTheWordsOfTheRoot(t *testing.T) {
 		"New images":    "the root, which holds the words that a Bind with no realm gives it",
 		"New networks":  "A source is a word held by the immediate parent, as for images.",
 		"New devices":   "A source is a word held by the immediate parent, as for images.",
-		"Show":          "On the host without realm, it shows the root: its images, its networks and its devices with their sources, its services, its attributes, and the volumes that the host offers.",
-		"Bind realm":    "on the host images, networks and devices too",
+		"Show":          "On the host without realm, it shows the root: its images, its networks and its devices with their sources, its island, its services, its attributes, and the volumes that the host offers.",
+		"Bind realm":    "on the host images, networks, devices and island too",
 		"Bind images":   "the images of the root, each with its full name",
 		"Bind networks": "the name of a podman network of the host",
 		"Bind devices":  "VENDOR/CLASS=NAME, and no path",
-		"Bind exact":    "each word of the root that it does not give goes too",
+		"Bind exact":    "each word and each allowance of the root that it does not give goes too",
 		"Bind":          "a call that gives only bind and exact takes each word away. A word that a realm below holds does not go, and the call is refused.",
 	} {
 		if !strings.Contains(text[where], want) {

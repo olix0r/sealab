@@ -35,8 +35,8 @@ var (
 )
 
 // heldWords are what a realm holds by words, each word with the host's source that
-// it leads to. They are no names.
-type heldWords struct{ images, networks, devices map[string]string }
+// it leads to, and its island, which has paths and no words. They are no names.
+type heldWords struct{ images, networks, devices, island map[string]string }
 
 // wordSource returns the held set from which a realm directly below c takes its
 // words: that of c, or that of the root for a nil c. A realm takes its names and
@@ -49,12 +49,13 @@ func (l *Linker) wordSource(c *child) *held {
 }
 
 // extends reports whether w holds each word of old with the same source of the
-// host.
+// host, and each path of the island of old with the same text.
 func (w heldWords) extends(old heldWords) bool {
-	return subsetOf(old.images, w.images) && subsetOf(old.networks, w.networks) && subsetOf(old.devices, w.devices)
+	return subsetOf(old.images, w.images) && subsetOf(old.networks, w.networks) && subsetOf(old.devices, w.devices) && subsetOf(old.island, w.island)
 }
 
-// checkOffer checks the words of the root, each with a source of the host. The
+// checkOffer checks the words of the root, each with a source of the host, and
+// its island. The
 // Linker checks the form of the source and does not ask whether the host has it:
 // if it is missing when podman starts a task, the task fails and Wait reports
 // its status.
@@ -65,6 +66,9 @@ func (w heldWords) checkOffer() error {
 	}
 	if err == nil {
 		err = deviceKind.checkOffer(w.devices)
+	}
+	if err == nil {
+		err = checkAllowances(w.island)
 	}
 	return err
 }
@@ -101,7 +105,9 @@ func (k wordKind) checkSource(from string) error {
 
 // lend returns the words in, which New or Bind gives of a realm directly below
 // the root, as the record of the realm holds them. w are the words of the root.
+// The island stays as it is: a path needs no rootToken, as no text is one.
 func (w heldWords) lend(in heldWords) (out heldWords, err error) {
+	out.island = in.island
 	if out.images, err = imageKind.lend(w.images, in.images); err == nil {
 		out.networks, err = networkKind.lend(w.networks, in.networks)
 	}
@@ -166,6 +172,9 @@ func resolveWords(source *held, root bool, r record) (w heldWords, err error) {
 	}
 	if err == nil {
 		w.devices, err = deviceKind.resolve(root, source.devices, r.Devices)
+	}
+	if err == nil {
+		w.island, err = resolveIsland(source.island, r.Island, root)
 	}
 	return w, err
 }

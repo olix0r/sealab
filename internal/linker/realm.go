@@ -1,11 +1,11 @@
 // Package linker serves realms and their tasks. A realm holds a set of names,
-// each bound to a service; a `Bind` adds names, attributes, images, networks
-// and devices at any time, and leads a word to the same source by another way at
-// any time. A name that is above or below one that the realm holds is an
+// each bound to a service; a `Bind` adds names, attributes, images, networks,
+// devices and allowances of an island at any time, and leads a word to the same
+// source, or a path of the island to the same text, by another way at any time. A name that is above or below one that the realm holds is an
 // exception: it changes where a path leads, and waits for the tasks that reach
 // the path. Any other change is made only while no task runs or starts in the
-// realm or below it. The root holds the words of images, networks and devices of the host that
-// a realm directly below it takes. A task holds its realm's names,
+// realm or below it. The root holds the words of images, networks and devices of the host, and the
+// text of each allowance, that a realm directly below it takes. A task holds its realm's names,
 // and the Linker forwards a request only to a service that one of them
 // reaches. The Linker answers the system's services, which the root holds at
 // /sys/realm, /sys/task and /sys/volume, each to the realm that reaches it.
@@ -191,8 +191,8 @@ type held struct {
 	// by path. A realm's volumes are no names: they are apart, and a
 	// volume and a name may be spelled alike.
 	volumes []runner.Volume
-	// heldWords are what the realm holds by words. Like volumes, they are no
-	// names.
+	// heldWords are what the realm holds by words, and its island. Like
+	// volumes, they are no names.
 	heldWords
 	// attrs are the realm's attributes: see knownAttrs. They are no names.
 	attrs map[string]string
@@ -221,7 +221,7 @@ func newHeldSet(bound map[string]paths.Bind, w heldWords, volumes ...runner.Volu
 func (h *heldSet) load() *held { return h.p.Load() }
 
 // store replaces the names with bound, which it copies, and what the realm
-// holds by words with w, which no one changes after, and the volumes with
+// holds by words and its island with w, which no one changes after, and the volumes with
 // volumes. The attributes stay.
 func (h *heldSet) store(bound map[string]paths.Bind, w heldWords, volumes ...runner.Volume) {
 	bound = maps.Clone(bound)

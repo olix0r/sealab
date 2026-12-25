@@ -199,7 +199,7 @@ func TestPoint10aALocalNameMakesNoBindAtARemovalOrARestore(t *testing.T) {
 func waits(t *testing.T, c caller, body string) {
 	t.Helper()
 	a := mustCall(t, c, "POST", realmSvc+"/Bind", body)
-	if m := messageOf(a); a.status != http.StatusBadRequest || !strings.Contains(m, "only a change that adds names, attributes, images, networks or devices") {
+	if m := messageOf(a); a.status != http.StatusBadRequest || !strings.Contains(m, "only a change that adds names, attributes, images, networks, devices or allowances") {
 		t.Errorf("Bind %s answers %d %s, want the refusal of a change that waits", body, a.status, a.body)
 	}
 }
