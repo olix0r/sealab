@@ -14,6 +14,9 @@
 #   Runner again from that text;
 # - a switch to a configuration with another image for the two units starts
 #   both again with it, and a step back gives them the first image;
+# - a switch removes the image that it replaced, at a later run when a
+#   container holds the image, and not when a person gave it a name; it
+#   removes no image that a person put under a stated name;
 # - after a reboot the realm and the daemon are the ones from before.
 #
 # On the first machine, the home of the user holds the skill with the
@@ -292,6 +295,11 @@ pkgs.testers.runNixOSTest {
         def image():
             return machine.succeed(user("podman image inspect --format {{.Id}} localhost/sealab:dev")).strip()
 
+        # The images with no name, the first image before the others.
+        def unnamed():
+            found = machine.succeed(user("podman images --all --no-trunc --quiet --filter dangling=true")).replace("sha256:", "").split()
+            return sorted(found, key=lambda found: found != first)
+
         def container():
             return machine.succeed(user("podman container inspect --format {{.Id}} systemd-sealab-runner systemd-sealab-linker")).split()
 
@@ -379,16 +387,50 @@ pkgs.testers.runNixOSTest {
             assert ids() == before
 
         with subtest(f"{account}: another image starts the two units again with it"):
+            # An image with no name that no switch loaded, and a container
+            # that holds the first image.
+            machine.succeed(user("tar -c -C /var/empty . | podman import --quiet - >/dev/null"))
+            (other,) = unnamed()
+            machine.succeed(user("podman create --name hold localhost/sealab:dev >/dev/null"))
             switch("/specialisation/image")
             until(f"[ \"$(podman image inspect --format {{{{.Id}}}} localhost/sealab:dev)\" != {first} ]")
             runs(image())
             assert ids() == before
 
+        with subtest(f"{account}: a switch removes the image that it replaced, when no container holds it"):
+            # The container holds the first image, so it stays, and the
+            # unit says so.
+            until("journalctl --user -u sealab-apply.service | grep -q \"the old image .* stays\"")
+            made()
+            assert unnamed() == [first, other], unnamed()
+            # The next run of the unit removes it, and not the image that
+            # no switch loaded.
+            machine.succeed(user("podman rm hold >/dev/null"))
+            machine.succeed(user("systemctl --user restart sealab-apply.service"))
+            assert unnamed() == [other], unnamed()
+
         with subtest(f"{account}: a step back gives the image of the generation before"):
+            second = image()
+            # A name that a person gave the second image.
+            machine.succeed(user(f"podman tag {second} localhost/kept:dev"))
             switch("")
             until(f"[ \"$(podman image inspect --format {{{{.Id}}}} localhost/sealab:dev)\" = {first} ]")
             runs(first)
             assert "back" in machine.succeed(user("sealab task run --realm first base -- echo back"))
+
+        with subtest(f"{account}: a switch removes no image that has a name, and none that it did not load"):
+            # The second image lost the stated name and has the person's
+            # name, so it stays and leaves the list.
+            until("! test -e $HOME/.local/state/sealab-nix/old-images")
+            machine.succeed(user(f"podman image exists {second}"))
+            assert unnamed() == [other], unnamed()
+            machine.succeed(user("podman rmi localhost/kept:dev >/dev/null"))
+            # A person puts another image under the stated name. The unit
+            # loads its own image again, and the person's image stays.
+            machine.succeed(user(f"podman tag {other} localhost/sealab:dev"))
+            machine.succeed(user("systemctl --user restart sealab-apply.service"))
+            assert image() == first
+            assert unnamed() == [other], unnamed()
 
         with subtest(f"{account}: the realm and the daemon are the same after a reboot"):
             kept = machine.succeed(user(oldest)).strip()

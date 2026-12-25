@@ -16,12 +16,14 @@
 #   and its own unit file.
 # - It gives the root its words, and makes what the description states. It
 #   does not bring a realm, a daemon or a volume that is there to the
-#   description, and it removes nothing. A realm of a stated name that it
+#   description, and it removes none of them. A realm of a stated name that it
 #   did not make ends it with an error.
+# - It removes each image that a load of its own replaced, when no
+#   container uses it.
 #
-# The last step does by calls of the host what `sealab realm apply` does for
-# the inside of a realm from a text, because the host has no text for its
-# root.
+# The step that makes the description does by calls of the host what
+# `sealab realm apply` does for the inside of a realm from a text, because
+# the host has no text for its root.
 #
 # Each value of the description is in a script of the store, and every user
 # of the host reads the store. A secret goes in a directory of the host, and
@@ -161,6 +163,8 @@ let
       lib.optionalString cfg.telemetry.enable " ${telemetryUnit}.container ${telemetry}"
     }''
     ++ [ "units ${esc (fullName cfg.image)} ${unitsKey}" ]
+    # Here, so that a later call that fails does not keep the old images.
+    ++ [ "old_images" ]
     ++ lib.mapAttrsToList (word: image: "word image ${esc word} ${esc (fullName image)}") cfg.images
     ++ lib.mapAttrsToList (word: source: "word network ${esc word} ${esc source}") cfg.networks
     ++ lib.mapAttrsToList (word: source: "word device ${esc word} ${esc source}") cfg.devices
@@ -173,9 +177,9 @@ let
     ++ lib.concatMap lend stated
     ++ lib.concatMap daemons stated
     ++ [ "settle" ]
-    # The telemetry service comes last. The description needs it for
-    # nothing, so a load or a start of it that fails ends the unit with an
-    # error after all else is made.
+    # The telemetry service comes after all else. The description needs it
+    # for nothing, so a load or a start of it that fails ends the unit with
+    # an error after all else is made.
     ++ (
       if cfg.telemetry.enable then
         [
@@ -184,7 +188,9 @@ let
         ]
       else
         [ "no_host_service ${telemetryUnit}${lib.optionalString place " ${quadlet}"}" ]
-    );
+    )
+    # Again, for the image of the telemetry service.
+    ++ [ "old_images" ];
 
   # The directory of the user where Quadlet reads unit files, as the script
   # of the unit writes it.

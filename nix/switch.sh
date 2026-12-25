@@ -10,7 +10,8 @@
 # of a volume of a directory and of a service from below, and says when it
 # differs; it compares nothing else. A realm that is there and that this
 # module did not make ends the unit with an error. An image of a stated name is replaced
-# by the stated build.
+# by the stated build, and an image of this module that it replaces is
+# removed when no container uses it.
 #
 # A bind, a daemon and a service can each need another of them first: a
 # service leads to a daemon, a realm takes a service that the realm above has
@@ -66,12 +67,20 @@ sealab_read() {
 # sealab_load NAME PROGRAM: PROGRAM writes the image NAME to standard output.
 # The mark holds the program and the id of the image that it gave, so a
 # start with no new image loads nothing, and an image that another build
-# put under the name is replaced.
+# put under the name is replaced. An image of an earlier load that is to
+# lose the name goes on the list of `sealab_old_images`, before the load:
+# a run that ends between the load and the mark must not lose it. An image
+# that another build put under the name does not go on the list: it is not
+# this module's to remove.
 sealab_load() {
-  local name=$1 program=$2 id errors
+  local name=$1 program=$2 id errors mark
   id=$("$sealabPodman" image inspect --format '{{.Id}}' "$name" 2>/dev/null || true)
-  if [ -n "$id" ] && [ "$(cat "$(sealab_mark "image-$name")" 2>/dev/null)" = "$program $id" ]; then
+  mark=$(cat "$(sealab_mark "image-$name")" 2>/dev/null || true)
+  if [ -n "$id" ] && [ "$mark" = "$program $id" ]; then
     return
+  fi
+  if [ -n "$id" ] && [ "${mark##* }" = "$id" ]; then
+    mkdir -p "$sealabMarks" && printf '%s\n' "$id" >> "$(sealab_mark old-images)"
   fi
   echo "sealab: loading $name" >&2
   errors=$(mktemp)
@@ -84,6 +93,44 @@ sealab_load() {
   rm -f "$errors"
   id=$("$sealabPodman" image inspect --format '{{.Id}}' "$name")
   sealab_note "image-$name" "$program $id"
+}
+
+# sealab_old_images: removes each image on the list that has no name, and
+# nothing else: podman holds an image with no name for other causes, and
+# those are not this module's. `--no-prune` keeps a parent of the image
+# that has no name. An image that has a name leaves the list: it is the
+# image of a load again, as after a step back or a load that failed, or a
+# person gave it a name. podman refuses an image that a container uses,
+# such as the task of a daemon that started before the load. That is no
+# error: the image stays on the list, and a later run tries again. The
+# unit calls this after the Linker and the Runner started again, so that a
+# later call that fails does not keep the old images, and as its last
+# step, for the image of the telemetry service.
+sealab_old_images() {
+  local list ids id names reason status kept=()
+  list=$(sealab_mark old-images)
+  [ -e "$list" ] || return 0
+  ids=$(sort -u "$list")
+  for id in $ids; do
+    status=0
+    "$sealabPodman" image exists "$id" 2>/dev/null || status=$?
+    # 1 says that podman holds no such image. Another error says nothing
+    # of the image, so it stays on the list.
+    [ "$status" != 1 ] || continue
+    if [ "$status" = 0 ] && names=$("$sealabPodman" image inspect --format '{{len .RepoTags}}' "$id" 2>/dev/null); then
+      [ "$names" = 0 ] || continue
+      if reason=$("$sealabPodman" image rm --no-prune "$id" 2>&1 >/dev/null); then
+        continue
+      fi
+      echo "sealab: the old image ${id:0:12} stays, and a later run of this unit tries again: $reason" >&2
+    fi
+    kept+=("$id")
+  done
+  if [ "${#kept[@]}" -eq 0 ]; then
+    rm -f "$list"
+  else
+    printf '%s\n' "${kept[@]}" > "$list.new" && mv -f "$list.new" "$list"
+  fi
 }
 
 # sealab_place DIR NAME FILE...: links each FILE as NAME in DIR, the

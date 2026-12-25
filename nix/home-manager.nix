@@ -49,7 +49,7 @@ let
 
     - For a change that must stay, change that file, and then run `${cfg.skill.switch}`.
     - The switch ends with the status 0 also when its work failed. After each switch, `systemctl --user is-active sealab-apply` must print `active`; else `journalctl --user -u sealab-apply -n 40` holds the cause.
-    - A switch makes what the host lacks. It removes nothing, and a realm, a daemon or a volume that is there stays as it is: no new limit, mount or argument reaches it. For one that is there, state the change and also make it by a command where one can, as `sealab realm bind REALM --memory 4G` sets a limit.
+    - A switch makes what the host lacks. It removes nothing that the file no longer states, and a realm, a daemon or a volume that is there stays as it is: no new limit, mount or argument reaches it. For one that is there, state the change and also make it by a command where one can, as `sealab realm bind REALM --memory 4G` sets a limit.
     - Make by a `sealab` command alone what need not stay. Do not state a realm that a command made: a switch ends with an error at a stated realm that it did not make.
     - Do not install a program in a task, and do not give a realm a network to fetch one. A tool is a package of nixpkgs in an image.
     - For a tool, state an image under a new word, add the word to the `images` of the realm, and switch: `services.sealab.images.WORD = sealab.lib.shellImage { name = "sealab-WORD"; shell = pkgs.mkShell { packages = [ pkgs.ffmpeg ]; }; };`. Or add the package to the shell of an image that the file already states so. Do not state another image for a word that is there, such as `base` or `agent`: the word keeps its old source.

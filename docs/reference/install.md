@@ -448,7 +448,7 @@ Nix fetches no harness that the description does not state; Claude Code is about
 With no harness stated, an image of the agents holds Claude Code, as its package builds it, and Nix fetches that.
 The first harness that is stated takes the place of that default.
 So a description that runs a harness whose fragment it does not use states that harness itself, beside the fragments: one that serves Anthropic by a daemon of its own and adds the fragment `openai` states `services.sealab.harnesses = [ "claude" ];`.
-A description that drops a fragment drops its harness: the realm of the old service stays, as a switch removes nothing, and the images lose the program, so a task that runs it ends with 127.
+A description that drops a fragment drops its harness: the realm of the old service stays, as a switch removes no realm, and the images lose the program, so a task that runs it ends with 127.
 An image that a caller changed with `override` stays as it is.
 
 The fragment `git` states the git service for one remote, so that a task with no key and no network clones, fetches and pushes (`docs/reference/git.md`):
@@ -547,7 +547,7 @@ It tries a call again when the Linker says that a name is not there yet, so the 
 - The journal of the unit names a difference in four places, and the thing stays: the source of a word of the root, of a word of a realm directly below the root, of a volume of a directory, and of a service that a realm takes from below. It compares nothing else.
 - A realm of a stated name that the module did not make ends the unit with an error. The module keeps the id of each realm that it made in the directory `sealab-nix` of your state directory, by default `~/.local/state`.
 - An image of a stated name is replaced.
-- A switch removes nothing. A realm that the description no longer states stays, with its daemons.
+- A switch removes no realm, no daemon and no volume. A realm that the description no longer states stays, with its daemons.
 - A call that the Linker refuses for another cause ends the unit with an error, and the calls after it do not run.
 
 `sealab realm apply` does the same work for the inside of one realm from a text, and it also compares and narrows (`docs/reference/realms.md`, "A realm's inside as a text").
@@ -558,11 +558,14 @@ An update is `nix flake update sealab` and a switch.
 - A switch that changed the image of the two units, or the text of a unit file, starts the Linker and the Runner again after the new image is loaded, as in "Update an install". A switch that changed neither starts neither again.
 - The telemetry service starts again when its image or its unit file changed. Its store is on the disk, in the state directory, and stays.
 - A switch that turns `telemetry.enable` off stops the service that the module started, and its unit file goes. The store stays. This is the one thing that a switch stops. The root lists the two names of the service, which do not answer, until the next boot or until you remove their two directories (`docs/reference/telemetry.md`, "The image and the unit").
-- A step back to an older generation is such a switch: it gives the two units the image of that generation. It removes no realm that a newer description made.
+- A step back to an older generation is such a switch: it gives the two units the image of that generation, which the store loads again when it was removed. It removes no realm that a newer description made.
 - The switch stops and starts no daemon, so the task of a daemon that runs keeps the image that it started with, unless the Linker replaces the task at its restart ("Update an install").
-- A new image takes the name of the old one, and the old one stays in podman with no name until `podman image prune` removes it.
+- A new image takes the name of the old one, and the unit then removes the old one: after the Linker and the Runner started again, and once more as its last step. It removes an image that a load of its own replaced and that has no name, and no other image.
+- podman refuses an image that a container uses, such as the task of a daemon that started before the load. Then the image stays, the journal of the unit says so, and each later run of the unit tries again.
+- An old image that has a name when the unit looks is yours from then: the unit forgets it, also when the name goes later. A stated image whose name changes with each build is such an image.
+- An image that a load replaced before the module removed any has no name and stays: `podman image prune` removes each image with no name that no container uses.
 - If the flake sets `inputs.sealab.inputs.nixpkgs.follows`, that nixpkgs must hold the version of Go that `go.mod` names.
-- The module removes no image. Nobody has tried a removal of the module: stop `sealab-apply`, the telemetry service, the Linker and the Runner first, as in "Stop and uninstall", and then remove the module and switch, because the unit files are the module's. On NixOS the links in `~/.config/containers/systemd` of the account stay, also after another name in `services.sealab.user`: remove them by hand.
+- The module removes no image that has a name. Nobody has tried a removal of the module: stop `sealab-apply`, the telemetry service, the Linker and the Runner first, as in "Stop and uninstall", and then remove the module and switch, because the unit files are the module's. On NixOS the links in `~/.config/containers/systemd` of the account stay, also after another name in `services.sealab.user`: remove them by hand.
 
 ## Update an install
 
