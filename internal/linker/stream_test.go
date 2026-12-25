@@ -141,7 +141,8 @@ func TestABodyAndAnAnswerFarAbove1MiBPassAndTheLinkerHoldsNeither(t *testing.T) 
 }
 
 // Each hop is framed anew. No hop-by-hop header, no header that Connection
-// names, and no trailer passes in either direction, and a client that names
+// names, and no trailer passes in either direction but the facts of an answer,
+// which the Linker writes again (see factspass_test.go). A client that names
 // Sealab-Realm in Connection neither drops nor forges the realm's header.
 func TestEachHopIsFramedAnew(t *testing.T) {
 	type got struct {

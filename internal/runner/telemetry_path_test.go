@@ -37,10 +37,11 @@ import (
 //   - telemetryImage: the image of the agents, whose proxy is of this tree,
 //     so that it serves the address of OTLP.
 //   - upstreamSocket: the socket of an inference service of the protocol
-//     anthropic.com/messages/v1, the service's own. A Linker's socket does
-//     not do: Upstream passes no trailer, so the service's facts are lost
-//     and Usage gives no row. Behind the service is a real model, which
-//     costs, or the stand-in demo/provider with its script ping.json.
+//     anthropic.com/messages/v1, the service's own or a Linker's. A Linker
+//     gives the facts of a server only when the realm of its daemon or task
+//     holds the attribute sealab.telemetry/facts, and with no facts Usage
+//     gives no row. Behind the service is a real model, which costs, or the
+//     stand-in demo/provider with its script ping.json.
 //   - upstreamService: the name of that service there.
 const (
 	telemetryImage  = "SEALAB_TEST_TELEMETRY_IMAGE"

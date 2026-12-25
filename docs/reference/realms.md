@@ -95,6 +95,7 @@ A realm holds at most 128 binds: those that its maker bound, its inward binds an
 
 A realm also holds *attributes*, grants that no task calls, each a key with a value.
 The one attribute is `sealab.telemetry/facts` with the value `enabled`, which puts the facts that the realm's daemons and tasks state on the spans of their calls (see `docs/reference/telemetry.md`, "The Linker's spans").
+The Linker gives those facts to the caller of each such call too.
 `realm new` and `realm bind` lend it with `--attr KEY=VALUE`, from a maker that holds it, and the root holds it (see `docs/realm-contract.md`, "A realm's attributes").
 
 A description names a service by the path that the realm holds (`docs/realm-contract.md`, "What a realm can learn about names").

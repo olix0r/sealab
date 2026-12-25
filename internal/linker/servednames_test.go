@@ -33,6 +33,11 @@ type serveFixture struct {
 	log          *lockedBuffer
 	a, b, daemon string
 	telemetry    chan sent
+	// intake, when set before a restart, is the telemetry service of the
+	// host in place of the stand-in that gives to telemetry.
+	intake http.Handler
+	// svc, when set before a restart, serves serviceA.
+	svc http.Handler
 	// seenCalls is the number of calls that the Runner had when the Linker
 	// last stopped.
 	seenCalls int
@@ -54,7 +59,14 @@ func (f *serveFixture) config(c *Config) {
 	// Debug, so that a line that a server's failure writes at Debug is seen.
 	c.Log = slog.New(slog.NewJSONHandler(f.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	c.Services = namesTable()
-	c.Services.(*fakeHost).put(host.TelemetryWriteName, telemetryStandIn(f.telemetry, http.StatusOK))
+	intake := f.intake
+	if intake == nil {
+		intake = telemetryStandIn(f.telemetry, http.StatusOK)
+	}
+	c.Services.(*fakeHost).put(host.TelemetryWriteName, intake)
+	if f.svc != nil {
+		c.Services.(*fakeHost).put(serviceA, f.svc)
+	}
 }
 
 // restart stops the Linker, applies set to the records, and starts a Linker

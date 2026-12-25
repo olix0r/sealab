@@ -480,7 +480,7 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// server says that the call goes to a server, which is a task and no
 	// service of the host.
 	server := false
-	// states says that the span takes the facts of the answer.
+	// states says that the Linker reads the facts of the answer.
 	states := false
 	// called is the endpoint that the server gets of a call. It is one of the
 	// right side's when the right side ends at an endpoint.
@@ -525,17 +525,22 @@ func (m *Realm) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			attrs = append(attrs, slog.String("error", clientWentAway))
 		}
 		m.log.LogAttrs(r.Context(), slog.LevelInfo, "call", attrs...)
+		// The error is not kept: it can quote the service's words.
+		var facts []sealabservice.Fact
+		var err error
+		if states {
+			facts, err = sealabservice.ReadFacts(rec.trailer)
+			// The caller gets the facts that the span gets, so that they
+			// cross a bridge, also when this host makes no span. rec has a
+			// trailer only of an answer that was relayed to its end, which
+			// came in chunks: it goes to the caller with no Content-Length.
+			sealabservice.SendFacts(rec, facts)
+		}
 		// The span holds what the line holds, and the facts that the
 		// service states, which the line does not hold. It goes after the
 		// line: the line is the record of the call, and the span is best
 		// effort.
 		if path := m.path.String(); m.spans.wanted(path == "/", target, server, cmp.Or(endpoint, called)) {
-			// The error is not kept: it can quote the service's words.
-			var facts []sealabservice.Fact
-			var err error
-			if states {
-				facts, err = sealabservice.ReadFacts(rec.trailer)
-			}
 			m.spans.add(callSpan{
 				facts: facts, factsDropped: err != nil,
 				path: path, trace: trace.next, parent: trace.parent, traceBy: trace.by,
@@ -642,7 +647,7 @@ func (b *countedBody) count() int64 {
 // serve answers one request by the rules of docs/realm-contract.md, "What the
 // Linker does", in their order. It sets reached to the name of the host that
 // the asked name reaches (see hostName), when the last rules read one, sets
-// server when the name reaches a server, and sets states when the span takes
+// server when the name reaches a server, and sets states when the Linker reads
 // the facts of the answer: a service of the host states them, and a server does
 // when the realm of its daemon or task holds FactsAttr, as anyone who can make a
 // daemon, or run a task that serves, could else state a count of tokens that no

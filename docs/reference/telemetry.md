@@ -170,7 +170,9 @@ A realm needs no name for this: each call of a task passes the Linker.
   The operator lends the attribute with `sealab realm bind REALM --attr sealab.telemetry/facts=enabled`, first to each realm above and then to the realm of the server.
   A list that breaks a rule is dropped whole, and the span has `sealab.facts_dropped`, true.
   `docs/realm-contract.md`, "What a service does", gives the form.
-  It has the status of an error when the answer is 500 or above, or when the call was cut.
+  The Linker gives the caller the facts that it reads, in the trailer `Sealab-Facts` of the answer (`docs/realm-contract.md`, "What the Linker does").
+  So the facts of a model call cross a bridge, and each of the two hosts has one span of the call with them (`docs/reference/bridge.md`, "The tokens of a borrowed model").
+  The span has the status of an error when the answer is 500 or above, or when the call was cut.
   A call of an endpoint of a service of the host or of a served name whose caller left before an answer began is no error: its span has no `http.response.status_code` and no status, and it has the attribute `error`, `the client went away`.
 - The Linker states a part of the span, and the caller of the call chooses the rest.
   The Linker's are the path, the service in the name, the start, the duration, the span id, and the status of an error.

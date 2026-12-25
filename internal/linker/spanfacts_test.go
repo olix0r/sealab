@@ -62,9 +62,7 @@ func TestTheSpanOfACallHoldsTheFactsOfTheService(t *testing.T) {
 			if body != factsBody {
 				t.Errorf("the caller gets %d bytes, want %d", len(body), len(factsBody))
 			}
-			if len(resp.Trailer) != 0 && resp.Trailer.Get(service.FactsTrailer) != "" {
-				t.Errorf("the caller gets the trailer %v", resp.Trailer)
-			}
+			wantPassed(t, "the caller", resp, "gen_ai.usage.output_tokens=42,gen_ai.response.model=m-1.5")
 			if v := attrValue(sp, "gen_ai.usage.output_tokens"); v["intValue"] != "42" || len(v) != 1 {
 				t.Errorf("the whole number is %v, want the intValue \"42\"", v)
 			}

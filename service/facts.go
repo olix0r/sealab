@@ -122,6 +122,13 @@ func (f *Facts) send(w http.ResponseWriter) {
 	}
 }
 
+// SendFacts sets the trailer Sealab-Facts of the answer of w to facts, a list
+// that ReadFacts gave. It sets nothing for an empty list. Call it after the
+// status and the body of an answer that has no Content-Length.
+func SendFacts(w http.ResponseWriter, facts []Fact) {
+	(&Facts{pairs: facts}).send(w)
+}
+
 type factsKey struct{}
 
 func withFacts(ctx context.Context, f *Facts) context.Context {

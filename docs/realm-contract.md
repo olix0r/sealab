@@ -1390,7 +1390,12 @@ When it forwards:
   The parts of a right side below a server come after the name and before the rest.
   A service therefore sees its own service name in every path, whatever path the realm holds it at.
 - It relays a request body as it arrives, and it never holds a whole body. It sets no limit on the size of a body.
-- It frames each hop anew. It removes the hop-by-hop headers, and every header that `Connection` names, in both directions, before it sets `Sealab-Realm` and `traceparent`. The Linker passes no trailer to either side, and it reads the trailer `Sealab-Facts` of the service's answer for its span: always for a service of the host, and for a server only as "A call into a served name" says.
+- It frames each hop anew. It removes the hop-by-hop headers, and every header that `Connection` names, in both directions, before it sets `Sealab-Realm` and `traceparent`. It reads the trailer `Sealab-Facts` of the service's answer for its span and for its caller: always for a service of the host, and for a server only as "A call into a served name" says.
+  It passes no trailer of a request, and one trailer of an answer: when it reads the facts of the answer, it gives its caller the same facts in the trailer `Sealab-Facts`.
+  It writes the list again from the facts that it read, in their order, so a list that breaks a rule goes no further.
+  Only an answer that the Linker relayed to its end, in chunks or in HTTP/2 frames, has the trailer: a call that is cut has none, and neither has an answer with a `Content-Length`, an answer whose status allows no body or an answer to a caller on HTTP/1.0.
+  No header announces the trailer.
+  The trailer does not depend on the span: a host with no service `/telemetry/write` passes the facts too.
 - It removes every header `Sealab-Speaker` of the client's request, and sets none.
   The Linker alone states that header, on its own exports to the telemetry service.
 - When the host has the service `/telemetry/write`, it sends that service a span of the call after the call ends, in the caller's path: the service and the endpoint, the status, the bytes each way, the times, and the ids of the trace.
@@ -1506,6 +1511,9 @@ For a server in a realm directly below the root and a caller below another such 
 A task in the server's own realm and a task in a realm above it each start at the first id below that realm: `/TASK` for a task of the realm, `/DAEMON/TASK` for a task of a daemon, and `/TASK/TASK2` for a task that a task ran; the path does not say which of the two realms the task is in.
 The value `/` is the host, which reads a description or calls a name that the root binds, and no task.
 The Linker reads the `Sealab-Facts` of a server's answer when the realm of the daemon or the task that serves the call holds the attribute `sealab.telemetry/facts` at the call, and else it reads none.
+The facts that it reads go to the caller too ("What the Linker does").
+A bridge is a caller at the lending host and a server at the borrowing host, so the facts cross it.
+When the realm lacks the attribute, the caller gets no trailer.
 That realm is the one at the end of the path of the inward name.
 The caller's realm, a realm on the way and the realm that holds the name of the service do not count.
 A name of the root, a lent name, an inward name and a path lead to the same facts of the same server.
@@ -1557,6 +1565,7 @@ These rules bind every service, whatever its format.
   The trailer needs an answer with no `Content-Length`: an answer that has one loses its facts.
   A fact names no person and holds no content of the call or of the answer: the telemetry service keeps it, and gives it to the caller's realm and to a realm above it.
   The Linker checks the form of a fact, and not what it says.
+  A service that passes on the answer of another service of its own host passes no `Sealab-Facts`, or the tokens count twice: once on the span of its call of that service, and once on the span of the call that it answers.
   The facts of a server count only when the realm of its daemon or task holds the attribute `sealab.telemetry/facts` ("A call into a served name").
 
 ## The convention of sealab's own services

@@ -33,12 +33,14 @@ const relayBuffer = 32 << 10
 // query, the end-to-end headers and the body, with Host set to upstreamHost.
 // It passes service.ScopeHeader on only when the request has exactly one,
 // which Realm.serve sets. It relays the answer as it arrives: the final
-// status, the end-to-end headers and the body. No trailer passes in either
-// direction, and no 1xx answer passes. A 101 and every 3xx become
-// unavailable. Upstream gives the trailer of the answer to a writer that
-// takes it, through setTrailer. When the caller left before the service
-// answered, Upstream tells a writer that takes it, through CallerLeft, and
-// writes the unavailable that it writes otherwise.
+// status, the end-to-end headers and the body. No trailer of the request
+// passes, no trailer of the answer passes through the relay, and no 1xx
+// answer passes. A 101 and every 3xx become unavailable. Upstream gives the
+// trailer of the answer to a writer that takes it, through setTrailer: the
+// writer of a realm's call gives its caller the facts of that trailer (see
+// Realm.ServeHTTP), and the proxy's writers take none. When the caller left
+// before the service answered, Upstream tells a writer that takes it, through
+// CallerLeft, and writes the unavailable that it writes otherwise.
 //
 // This is neither httputil.ReverseProxy nor http.Transport, on purpose. The
 // proxy relays 1xx answers and trailers, and adds "Te: trailers" for a
@@ -340,7 +342,7 @@ func (u *upstream) outbound(r *http.Request) (*http.Request, *requestBody) {
 		ContentLength: r.ContentLength,
 		// One request on the connection, which closes after the answer.
 		Close: true,
-		// No Trailer: the Linker drops trailers in both directions.
+		// No Trailer: the Linker drops every trailer of a request.
 	}).WithContext(r.Context())
 	// A raw path that is the decoded path holds no escape. It goes out byte for
 	// byte: URL would write "%" for some bytes, such as "|".
