@@ -51,6 +51,9 @@ const CLIENT_WAIT: Duration = Duration::from_secs(1);
 /// `podman unshare` instead.
 const INNER_LOOK: Duration = Duration::from_millis(50);
 const INNER_WAIT: Duration = Duration::from_secs(2);
+/// How long the inner `rasta` has to end by itself once `podman unshare` is
+/// gone. A signal to the whole process group can end that one first.
+const INNER_END: Duration = Duration::from_secs(3);
 /// How long the opener has to end by itself after the gate.
 const OPENER_WAIT: Duration = Duration::from_millis(500);
 /// How long the outer `rasta` waits for the id of a container whose podman
@@ -88,6 +91,17 @@ fn parent_and_start(stat: &str) -> Option<(u32, u64)> {
 
 fn stat_of(pid: u32) -> Option<(u32, u64)> {
     parent_and_start(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+/// The start time of a process that runs. A process that has ended is not
+/// one, also while its parent has not waited for it.
+fn runs_since(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let state = stat.rsplit_once(')')?.1.trim_start();
+    match state.starts_with(['Z', 'X']) {
+        true => None,
+        false => Some(parent_and_start(&stat)?.1),
+    }
 }
 
 /// The process number that `file` holds.
@@ -1064,7 +1078,7 @@ fn tend(running: &mut Running, command: &[OsString], files: &Files) -> i32 {
 /// What the outer `rasta` waits for.
 enum Outer {
     Signal(i32),
-    /// `podman unshare` has ended, and the inner `rasta` with it.
+    /// `podman unshare` has ended. The inner `rasta` may live on for a time.
     Gone,
 }
 
@@ -1074,8 +1088,8 @@ enum Outer {
 /// container, the claimed ports and the island behind for a time.
 ///
 /// The inner `rasta` ends when the container is removed, its processes are
-/// gone and the island's file is unbound. So the caller of `rasta` finds
-/// none of them when this returns.
+/// gone and the island's file is unbound, and `podman unshare` ends after it.
+/// A `podman unshare` that ends first leaves the inner one to `after_inner`.
 fn pass_signals(mut child: Child, file: &Path, inbox: &Receiver<Outer>) -> i32 {
     let mut waiting: Vec<i32> = Vec::new();
     let mut since = Instant::now();
@@ -1123,9 +1137,9 @@ fn client_lives(cidfile: &Path) -> bool {
 }
 
 /// Ends what an inner `rasta` left that is gone without its cleanup, such
-/// as after a `SIGKILL`: the container, the island's file and the file of
-/// the profile. `inner` is the number that it had. Its four processes and
-/// the claimed ports are gone with it.
+/// as after a `SIGKILL`, or that does not end: the container, the island's
+/// file and the file of the profile. `inner` is the number that it had. Its
+/// four processes and the claimed ports go with it.
 ///
 /// The podman client may live on, and write the container's id a moment
 /// later. Podman bound the island in its own mount namespace, and the
@@ -1146,6 +1160,33 @@ fn clean_after(podman: &OsStr, dir: &Path, inner: u32) {
         thread::sleep(INNER_LOOK);
     }
     let _ = std::fs::remove_file(crate::profile::path(dir, inner));
+}
+
+/// Ends the run after `podman unshare` is gone, where `file` holds the number
+/// of the inner `rasta`. The inner one may live, and its cleanup is then
+/// under way: this waits until it is gone, for `INNER_END` at most.
+fn after_inner(podman: &OsStr, dir: &Path, file: &Path) {
+    let inner = number_in(file);
+    let since = Instant::now();
+    // The start time tells the inner `rasta` from a later process that got
+    // its number.
+    let born = inner.and_then(runs_since);
+    let lives = || born.is_some() && inner.and_then(runs_since) == born;
+    while lives() && since.elapsed() < INNER_END {
+        thread::sleep(INNER_LOOK);
+    }
+    // The inner `rasta` removes this file with the last of its run. A file
+    // that is still there says that its cleanup is not done.
+    if let Some(inner) = number_in(file) {
+        match lives() {
+            true => say!("rasta: the inner process does not end; the container ends"),
+            false => {
+                say!("rasta: the inner process ended without its cleanup; the container ends");
+            }
+        }
+        clean_after(podman, dir, inner);
+    }
+    let _ = std::fs::remove_file(file);
 }
 
 /// The first execution, as a plain user: it starts `rasta run` again under
@@ -1186,13 +1227,7 @@ fn run_unshared(podman: &OsStr, args: &[OsString]) -> Result<i32, String> {
         let _ = events.send(Outer::Gone);
     });
     let code = pass_signals(child, &file, &inbox);
-    // The inner `rasta` removes this file with the last of its run. A file
-    // that is still there says that it ended without its cleanup.
-    if let Some(inner) = number_in(&file) {
-        say!("rasta: the inner process ended without its cleanup; the container ends");
-        clean_after(podman, &dir, inner);
-    }
-    let _ = std::fs::remove_file(&file);
+    after_inner(podman, &dir, &file);
     Ok(code)
 }
 
@@ -2098,6 +2133,73 @@ mod tests {
         clean_after(&command[0], &dir, inner);
         assert!(started.elapsed() < Duration::from_secs(2));
         assert_eq!(log(&dir).matches(REMOVAL).count(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An inner `rasta` that outlives `podman unshare`: a shell that does
+    /// `does`, with its number in the file of a run and an id in the file of
+    /// its container.
+    fn inner_that(tag: &str, does: &str) -> (PathBuf, OsString, PathBuf, Child) {
+        let (dir, command, _files) = fake_podman(tag, "exit 0");
+        let file = inner_file(&dir, std::process::id());
+        let script = format!("read -r go; {does}").replace("FILE", &file.display().to_string());
+        let mut inner = Command::new("sh")
+            .arg("-c")
+            .arg(script)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::fs::write(&file, format!("{}\n", inner.id())).unwrap();
+        let cidfile = dir.join(format!("container-{}", inner.id()));
+        std::fs::write(cidfile, "0123456789abcdef").unwrap();
+        // Its work starts when its input closes.
+        drop(inner.stdin.take());
+        (dir, command[0].clone(), file, inner)
+    }
+
+    #[test]
+    fn the_outer_rasta_leaves_the_cleanup_to_an_inner_one_that_lives() {
+        // The inner one ends its run in good order, a moment after
+        // `podman unshare` is gone, and lives on for a moment after that.
+        let (dir, podman, file, mut inner) = inner_that("lives", "sleep 0.5; rm FILE; sleep 0.3");
+        let started = Instant::now();
+        after_inner(&podman, &dir, &file);
+        let took = started.elapsed();
+        assert_eq!(log(&dir), "", "the outer rasta removes the container too");
+        // The claimed ports are free when the inner one is gone.
+        assert!(
+            took >= Duration::from_millis(700) && took < Duration::from_secs(3),
+            "{took:?}"
+        );
+        inner.wait().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_outer_rasta_waits_for_an_inner_one_within_a_bound() {
+        // An inner one that never ends has 3 seconds.
+        let (dir, podman, file, mut inner) = inner_that("stuck", "exec sleep 30");
+        let started = Instant::now();
+        after_inner(&podman, &dir, &file);
+        let took = started.elapsed();
+        assert!(
+            took >= Duration::from_secs(3) && took < Duration::from_secs(6),
+            "{took:?}"
+        );
+        assert_eq!(log(&dir), REMOVAL);
+        assert!(!file.exists());
+        inner.kill().unwrap();
+        inner.wait().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+        // One that is dead has no wait, also before its parent waits for it.
+        let (dir, podman, file, mut inner) = inner_that("dead", "exec sleep 30");
+        inner.kill().unwrap();
+        sys::wait_exit(inner.id());
+        let started = Instant::now();
+        after_inner(&podman, &dir, &file);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(log(&dir), REMOVAL);
+        inner.wait().unwrap();
         let _ = std::fs::remove_dir_all(dir);
     }
 
