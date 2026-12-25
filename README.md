@@ -149,6 +149,7 @@ rasta: allowance 1: "out https to example.com": no protocol "https". Write: out 
 - It has no DNS over TCP. A DNS answer that does not fit in one datagram is a failure.
 - It does not look into TLS. Under an allowance by name, what the provider serves behind that name is outside the wall.
 - One process of rasta, the opener, decides and opens each connection on the network of your machine. If an attacker took over that process, it could send UDP anywhere and TCP to any address on the ports of your allowances. `rfcs/0002-the-island.md`, "The wall behind", says what holds then and what does not.
+- It does not stop two containers that work together. rasta holds the network, and its seccomp profile closes the other socket families and the kernel's keyring. Two containers on one kernel can still pass bytes to each other in other ways, for example by locks on a device file that both hold. So a container with no allowance and a container with one are not walled from each other when both run hostile code.
 - Containers of one user of your machine share one limit of the kernel. A container that fills its limit of open files can stop the start of your next container. Rootless podman has this with any network.
 
 ## Read more

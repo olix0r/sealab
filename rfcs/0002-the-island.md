@@ -56,7 +56,7 @@ RFC 0001 says "the piece" for the whole of this; here it is four processes and t
 6. It starts the resolver, the mover, the opener and the gate. Each confines itself and then reports.
 7. It starts podman with `--network=ns:PATH`, with the gate's address as the nameserver, and with a hosts file that names no address of the host. The path is a file that `rasta` binds the island to, and no path below `/proc`: a process number can pass to another process. Or it prints the path for a supervisor.
 8. `rasta run` refuses a container that outlives it: `-d`, `--restart` and `--pod`. At its end it removes the container itself, and a first process that ignores the signal to end has two seconds.
-9. `rasta run` is two processes: one that the caller starts, and one inside podman's user namespace that does the steps above. The first passes a signal to the second and waits for it, so at the exit of `rasta` the container, the claim and the island's file are gone.
+9. `rasta run` is two processes: one that the caller starts, and one inside podman's user namespace that does the steps above. The first passes a signal to end to the second and waits for it, so at the exit of `rasta` the container, the claim and the island's file are gone.
 
 When a process of rasta ends, `rasta` ends the others and the task, and the task counts as failed.
 No failure opens a path, because the island has no way out.
@@ -82,6 +82,7 @@ Under an allowance by name, the true peer may be another address of that name.
 | any other refusal, and a far host that is down | `connect` succeeds, then a reset |
 
 A task has at most 4,096 openings at one time, and fewer where the host's limit of descriptors is lower.
+Half of them are for the peers of `in` allowances, so that peers cannot take the places of the task's own connections.
 A further connection is reset.
 No process of rasta waits on another without a bound: a full queue drops a refusal or an answer, and never stops a reader.
 
@@ -102,11 +103,11 @@ No process of rasta waits on another without a bound: a full queue drops a refus
 
 1. The table marks each outward datagram of the task, and the kernel hands it to the gate's transparent socket with its destination (tried).
 2. For the first datagram of a flow, the gate makes a transparent socket of the island, bound to the destination and connected to the task's source (tried). A packet's lookup can race with that `connect`, and the new socket then holds a datagram of another source. So the gate gives the socket a filter that passes its peer alone, and reads what the socket holds: a datagram of another source goes the way of a first datagram. It passes that socket, the request `udp SOURCE DESTINATION`, and the datagram to the opener.
-3. The opener decides. On a yes it makes a socket of the host for the flow, connected to the destination, and passes both to the mover. All flows of one local port of the task leave from one port of the host, which hole punching needs: connected sockets share the port, and the kernel gives each peer's datagrams to that peer's socket (tried).
+3. The opener decides. On a yes it makes a socket of the host for the flow, connected to the destination, and passes both to the mover. All flows of one local port of the task leave from one port of the host, which hole punching needs: connected sockets share the port, and the kernel gives each peer's datagrams to that peer's socket (tried). Between its bind and its connect, such a socket shares the port as an unconnected one, and the kernel may give it a datagram of any source. So the opener gives it a filter for its far end before the bind; a datagram of another source that lands there is lost, and never reaches the task.
 4. A datagram from a peer that the task did not send to is dropped, unless an `in` allowance admits it.
 
 - The task sees each peer's true address and port.
-- A flow ends after 30 seconds with no datagram, or after 300 when both sides have sent. When the task is at its bound of openings, a new flow or a new connection replaces the flow that rests longest.
+- A flow ends after 30 seconds with no datagram, or after 300 when both sides have sent. When the task is at its bound of openings, a new flow or a new connection of the task replaces the task's flow that rests longest. At the bound of the peers, a peer's new flow replaces the peer's flow that rests longest, and a peer's connection replaces nothing.
 - A datagram that the table refuses fails at once in the task, with "operation not permitted".
 - `tls` is TCP. UDP to port 443 is refused at once unless a `udp` allowance gives it, and a client of HTTP/3 falls back.
 - No allowance reads a packet to find a protocol. An iroh endpoint gets `tls` to port 443 of its relay's name; a direct path needs `udp` to a stated peer; a path to peers that are not known before needs `udp` to every public address.
@@ -118,7 +119,10 @@ No process of rasta waits on another without a bound: a full queue drops a refus
 - For an admitted peer, the gate connects to the task from a transparent socket that is bound to the peer's true address, so the task's `accept` shows the true peer (tried, both families).
 - UDP: the opener checks the source of each datagram, and the task's answer leaves from the claimed port. A source of UDP can be forged, so the check is no authentication; the task's protocol does that.
 - The claim of a UDP port keeps out a second run of rasta, and each program that does not set `SO_REUSEPORT`. A program of the same user of the host that sets the option can bind the port too. TCP has no such gap.
-- A peer on the host itself shows as the stand-in address of the host, with its own port. `from host` admits it; a prefix admits no address that the host holds.
+- A peer on the host itself shows as the stand-in address of the host, with its own port. `from host` admits it; a prefix admits no address that the host holds. For UDP, `from host` holds for a datagram that arrived by the loopback interface alone: a machine on the link can forge an address of the host as its source.
+- Two peers on the host with one source port would show as one peer. The second is refused while the first lives.
+- For UDP, the check of the interface holds the host's addresses from the start of the run. A peer at an address that the host got later is refused, and reaches the task by the loopback address.
+- Inbound openings have half of the task's bound, and take no place of an outward one. Without that, peers could fill the bound and stop the task's own connections.
 - The task listens on the address of each family that it serves. A family with no route of the host does not answer a peer of that family.
 - `in` and `out` are separate. A peer that an `in` allowance admits gets answers; the task opens nothing to it without an `out` allowance.
 
@@ -137,14 +141,17 @@ The island holds IP traffic alone.
 A socket of another family passes beside it: two containers with no network exchange bytes over `AF_VSOCK` under podman 5.7's default profile (tried).
 
 - The task's seccomp profile must refuse each socket family but `AF_UNIX`, `AF_INET`, `AF_INET6` and `AF_NETLINK`, and must refuse `io_uring`, which makes sockets beside the filter.
+- It must refuse `keyctl`: the user keyring belongs to a uid and a user namespace, which the containers of one user share, and a name in it carries bytes from one container to another (tried).
+- For the two IP families it should permit the protocols of TCP, UDP and ICMP alone, and so keep SMC, MPTCP and SCTP out.
 - It should refuse a new user namespace. A task that makes one holds every capability over a network namespace of its own; that opens no path, and it opens much kernel code.
-- sealab's profile for a task does all three. `rasta run` gives podman such a profile, unless the command names one of its own. It refuses a command that takes the profile away.
+- Some ways between two containers of one kernel stay open, and no profile closes them at no cost to plain programs. One is tried: rootless podman binds the host's device nodes, such as `/dev/null`, into each container, and a record lock on such a node is seen in each. A filter cannot tell which file a descriptor names, and a ban on locks breaks programs. So the island and the profile hold one container; they do not hold two containers that work together.
+- sealab's profile for a task does these. `rasta run` gives podman such a profile in each run. A profile that the command names among podman's options replaces it, since podman takes the last one. It refuses a command that takes the profile away.
 
 ## Facts
 
 The opener writes one line of JSON for each decision and for each refusal that the island's table reports, on a descriptor that it got at its start (R13).
 The descriptor is never the container's own output, where a task could write a false fact.
-Refusals and lookups have a rate, and a fact counts those that it leaves out. An opening has none: each costs a true connection.
+Refusals and lookups have a rate, and a fact counts those that it leaves out. So have the open and the close of a UDP flow, which cost one datagram. A TCP opening has none: each costs a true connection.
 The table has a rate of its own for what it reports, and counts nothing above it: of a burst of refusals, the facts show the first ones.
 A refusal by the table carries `"by":"table"`. Its `proto` is `tcp`, `udp` or `other`, and `other` has no port.
 Without a descriptor for facts, rasta writes none.
@@ -153,13 +160,13 @@ Without a descriptor for facts, rasta writes none.
 {"t":"…","ev":"open","dir":"out","proto":"tls","addr":"203.0.113.9","port":443,"name":"api.example.com","allowance":"out tls to api.example.com:443"}
 ```
 
-`ev` is `open`, `refuse`, `close`, `resolve` or `refuse-name`.
+`ev` is `open`, `refuse`, `close`, `resolve`, `refuse-name`, or `left-out` with a count of the facts that a rate left out.
 A `close` adds the bytes each way and the time.
 A `refuse` adds why, and a refusal that the island's table made says so.
 
 ## The wall behind
 
-- **The island** is the wall around the task, and the kernel holds it. In the trial, no packet came to leave by another interface than `lo`. One that did would meet the drop of the last chain, and then the dummy interface, which discards it.
+- **The island** is the wall around one task, and the kernel holds it. In the trial, no packet came to leave by another interface than `lo`. One that did would meet the drop of the last chain, and then the dummy interface, which discards it.
 - **A captured gate** asks the opener for openings, and gets what the allowances give. One thing is the gate's word alone: the server name of a ClientHello. A captured gate turns an allowance by name for `tls` into an allowance for every name at that name's addresses.
 - **A captured resolver** turns an allowance by name into an allowance for any public address on that port. The opener still refuses the host and every address that is not public. It can also carry data out in questions to the host's nameserver.
 - **A captured mover** holds connected sockets of this task's own openings, and can make or redirect none.

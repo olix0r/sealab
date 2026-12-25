@@ -62,6 +62,8 @@ The island holds IP traffic alone. A socket of another family passes beside it: 
   - `socketcall` fails, and the profile permits no 32-bit architecture, where a filter cannot read the family of a socket;
   - `io_uring_setup`, `io_uring_enter` and `io_uring_register` fail: a ring makes a socket with no check of seccomp;
   - `unshare` and `clone` with `CLONE_NEWUSER` fail, and `clone3` fails, since a filter cannot read its flags.
+- A program that asks for MPTCP first falls back to TCP under `EPROTONOSUPPORT`: Go 1.27 does (tried).
+- crun keeps each filter that it compiles, below `$XDG_RUNTIME_DIR/crun`, and the key of that cache leaves out the errno of a rule (crun 1.21, tried). A profile that differs from an earlier one in an errno alone fails its calls with the earlier errno. The calls that fail are the same.
 - `rasta` does not read a profile of the command. It refuses `seccomp=unconfined`, which is no filter, and a profile with an empty name. It reads each word after `podman run` for these two, also a word behind the image. It refuses `--seccomp-policy=image`, under which the image names the profile, and the task made the image.
 - `src/task-seccomp.json` is derived from `seccomp.json` of containers/common, which has the Apache License 2.0. `NOTICE` states the origin and the changes, and `LICENSE-APACHE` holds the license.
 

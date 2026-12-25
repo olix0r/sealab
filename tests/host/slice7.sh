@@ -13,8 +13,9 @@
 # The host holds podman, ip and script (of util-linux). No check reaches the
 # outside.
 #
-# The checks need 102 ports of the host, from 38600 or from the port that
-# RASTA_TEST_PORT7 names. An echo in a container on the host's network holds
+# The checks need 102 ports of the host, from 28600 or from the port that
+# RASTA_TEST_PORT7 names. The range lies below the local ports that the kernel
+# gives out (32768 and up), so that no other program holds one by chance. An echo in a container on the host's network holds
 # the first 100 for UDP on 127.0.0.1, and the first for TCP. The tasks claim
 # the last one.
 #
@@ -41,7 +42,7 @@ fi
 RASTA=$1
 IMAGE=$2
 WORK=$(mktemp -d)
-PORT=${RASTA_TEST_PORT7:-38600}
+PORT=${RASTA_TEST_PORT7:-28600}
 LAST=$((PORT + 99))
 CLAIM=$((PORT + 101))
 FILES=${XDG_RUNTIME_DIR:-/nowhere}/rasta
@@ -486,17 +487,20 @@ for family in ip4 ip6; do
         [ "$(outcome behind "$family-0") $(outcome behind "$family-6") $(outcome behind "$family-17")" = "passes passes passes" ]
 done
 
-# A profile of the command among podman's options. It gives keyctl an errno
-# that no other profile has.
+# A profile of the command among podman's options. It permits keyctl, which
+# rasta's profile refuses. The mark is a call that passes, and not an errno:
+# crun keeps the filters that it has compiled, and the key of that cache
+# leaves out the errno of a rule, so a profile can fail a call with the errno
+# of an earlier profile of the same form.
 cat >"$WORK/own.json" <<'JSON'
-{"defaultAction": "SCMP_ACT_ALLOW", "syscalls": [{"names": ["keyctl"], "action": "SCMP_ACT_ERRNO", "errnoRet": 95}]}
+{"defaultAction": "SCMP_ACT_ALLOW", "syscalls": [{"names": ["swapon"], "action": "SCMP_ACT_ERRNO", "errnoRet": 1}]}
 JSON
 OPTIONS="--security-opt seccomp=$WORK/own.json"
 island own "out tls to public:443" profile
 OPTIONS=
-WHY="keyctl $(outcome own keyctl): EPERM is rasta's profile, and EOPNOTSUPP is that of the command; rasta said: $(said own)"
+WHY="keyctl $(outcome own keyctl): it fails under rasta's profile, and passes under that of the command; rasta said: $(said own)"
 check "profile: of rasta's profile and one among podman's options, podman takes the one of the command" \
-    [ "$(outcome own keyctl)" = "fails EOPNOTSUPP" ]
+    [ "$(outcome own keyctl)" = "passes" ]
 OPTIONS="--security-opt seccomp="
 island empty "out tls to public:443" profile
 OPTIONS=
