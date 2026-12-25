@@ -173,3 +173,5 @@ This note holds the points of the design that are not settled, each as a questio
   Does it hold the stable release of NixOS, the unstable channel, or both?
 - **aarch64.** The flake gives its packages for it, and no check runs there.
 - **nixpkgs.** A package there is a wider channel, and needs a review and a maintainer.
+- **A bridge in a description.** A description cannot state a bridge (`docs/reference/bridge.md`): the module has no plain volume of the root for the key file, a daemon has no `local` for a name that it serves, and the module refuses a local path of one part, so not `/peers=./peers`.
+  Each end also names the public key of the other, which exists after a first task there, so one switch cannot make both.

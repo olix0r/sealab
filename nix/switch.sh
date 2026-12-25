@@ -21,7 +21,8 @@
 # not there yet, and a daemon waits while a bind or a service of its realm
 # waits. Two realms can each serve a name that the other takes, and then no
 # daemon can be first with all its names: `sealab_settle` lets one waiting
-# daemon start, and that daemon has the name from its next task on.
+# daemon start, and that daemon has the name from its next task on. When the
+# Linker refuses that daemon, the next waiting daemon gets the turn.
 # A function of the queue runs with `set -e` off, so each step in it that
 # can fail ends with `|| return`.
 
@@ -367,26 +368,43 @@ sealab_later() {
 
 # sealab_settle: runs the queue in its order, again and again, until it is
 # empty. When a round does no call and a daemon waits for its realm, the next
-# round lets the first daemon of the queue start. Else a round in which no
-# call succeeds waits a second, for a Linker that answers unavailable, and
-# the tenth such round with no success between them ends the unit, with each
-# refusal that the Linker gave of a call that is left. A round that let a
-# daemon start and in which no call succeeded is such a round: the Linker
-# refused that daemon, and the next round would let it start again, with no
-# wait and no end.
+# round lets the first waiting daemon of the queue start. A daemon that the
+# Linker refuses then goes to the end of the queue, so that the next waiting
+# daemon gets a turn: a later one can free what the first one waits for. The
+# binds and the services stay before every daemon, because `nix/units.nix`
+# puts them in the queue first, and only a daemon goes to the end.
+#
+# A round in which no call succeeds only sets the force when a daemon waits
+# for its realm and the round starts without the force. Each other round in
+# which no call succeeds waits a second, for a Linker that answers
+# unavailable, and the tenth such round with no success between them ends the
+# unit, with each refusal that the Linker gave of a call that is left. So a
+# daemon behind ten waiting daemons that the Linker refuses gets no turn. A
+# round that let a daemon start and in which no call succeeded is such a
+# round: else the turns of refused daemons follow each other with no wait and
+# no end.
 sealab_settle() {
-  local status idle=0 progress next held forced
+  local status idle=0 progress next last held forced force
   while [ "${#sealabQueue[@]}" -gt 0 ]; do
     progress=
     held=
     forced=$sealabForce
     next=()
+    last=()
     for sealabItem in "${sealabQueue[@]}"; do
       status=0
+      force=$sealabForce
       eval "sealab_$sealabItem" || status=$?
       case "$status" in
         0) progress=1 ;;
-        75) next+=("$sealabItem") ;;
+        75)
+          # The item took the force when it was set before and is empty now.
+          if [ -n "$force" ] && [ -z "$sealabForce" ]; then
+            last+=("$sealabItem")
+          else
+            next+=("$sealabItem")
+          fi
+          ;;
         76)
           held=1
           next+=("$sealabItem")
@@ -394,7 +412,7 @@ sealab_settle() {
         *) return 1 ;;
       esac
     done
-    sealabQueue=("${next[@]}")
+    sealabQueue=("${next[@]}" "${last[@]}")
     if [ -n "$progress" ]; then
       idle=0
     elif [ -n "$held" ] && [ -z "$forced" ]; then
@@ -464,18 +482,26 @@ sealab_bind() {
 # sealab_daemon PATH NAME FLAG... IMAGE [-- ARG...]: a daemon of the realm
 # PATH. Its first task starts at once and reads the names of the realm then,
 # so it answers 76 while a bind or a service of the realm waits, unless
-# `sealab_settle` lets it start.
+# `sealab_settle` lets it start. Only a daemon that waits takes that turn,
+# which empties `sealabForce`: a daemon whose realm waits for nothing needs
+# no turn. A daemon that takes the turn prints each call that waits, so that
+# the journal says why its first task can lack a name. The line is no error:
+# a good switch has it when two realms each serve a name that the other takes.
 sealab_daemon() {
-  local path=$1 name=$2 json key
+  local path=$1 name=$2 json key waits=
   shift 2
   json=$(sealab_read daemon show --realm "$path" "$name") || return 1
   [ -z "$json" ] || return 0
-  if [ -z "$sealabForce" ]; then
-    for key in "${!sealabWaits[@]}"; do
-      [[ $key == "$path|"* ]] && return 76
-    done
+  for key in "${!sealabWaits[@]}"; do
+    if [[ $key == "$path|"* ]]; then
+      waits+="${waits:+, }${key#"$path|"}"
+    fi
+  done
+  if [ -n "$waits" ]; then
+    [ -n "$sealabForce" ] || return 76
+    sealabForce=
+    echo "sealab: the daemon $name of the realm $path starts before these calls of the realm are made: $waits. It has their names from its next task on." >&2
   fi
-  sealabForce=
   sealab_try "$sealab" daemon new --realm "$path" "$name" "$@" || return
 }
 
