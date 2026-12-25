@@ -4,8 +4,8 @@
 # the protocols of a socket, the size of the facts, the fact of a flow of the
 # task beside many flows of peers, the bound of the peers, the peers on the
 # host, the end of a run by SIGHUP, SIGQUIT, a second SIGQUIT, a closed
-# terminal and the kill of the inner process, and a run under nohup that
-# outlives its terminal.
+# terminal and the kill of the inner process, and a run under nohup whose
+# terminal closes.
 #
 #   tests/host/slice7.sh RASTA IMAGE
 #
@@ -701,8 +701,11 @@ elif [ -n "$HUP" ]; then
     echo "# note: the host has no program \"script\": the check of a closed terminal does not run"
 fi
 
-# The same under `nohup`: the run and its container outlive the terminal. The
-# outputs are files, since `nohup` writes to a file of its own otherwise.
+# The same under `nohup`. The run does not outlive its terminal: `rasta`
+# ignores SIGHUP there, but the process that started it ends with the
+# terminal, and a run ends with the process that started it. The check holds
+# that nothing is left. The outputs are files, since `nohup` writes to a file of its own
+# otherwise.
 if command -v script >/dev/null 2>&1 && command -v nohup >/dev/null 2>&1; then
     printf '%s\n' "$PROBE" >"$WORK/probe.py"
     cat >"$WORK/nohup.sh" <<SH
@@ -719,20 +722,17 @@ SH
     if [ "$started" -eq 0 ]; then
         kill -KILL "$terminal"
         wait "$terminal" 2>/dev/null
-        # An end at SIGHUP takes 2 seconds for the container, and a moment more.
-        sleep 5
-        WHY="process $rasta is gone; rasta said: $(said nohup)"
-        check "nohup: rasta goes on when its terminal closes" [ -d "/proc/$rasta" ]
-        WHY="podman says: $(podman container inspect --format '{{.State.Status}}' "rastatry7-nohup-$$" 2>&1 | tr '\n' ' '); rasta said: $(said nohup)"
-        check "nohup: its container still runs" \
-            [ "$(podman container inspect --format '{{.State.Running}}' "rastatry7-nohup-$$" 2>/dev/null)" = true ]
-        kill -TERM "$rasta" 2>/dev/null
+        # The end takes 3 seconds for the wait of the outer process, 2 for
+        # the container, and a moment more.
         tries=0
-        while [ -d "/proc/$rasta" ] && [ "$tries" -lt 50 ]; do
+        while [ -d "/proc/$rasta" ] && [ "$tries" -lt 75 ]; do
             tries=$((tries + 1))
             sleep 0.2
         done
-        gone "SIGTERM under nohup" nohup
+        WHY="process $rasta lives 15 seconds after its terminal; rasta said: $(said nohup)"
+        check "nohup: the run ends when its terminal closes" [ ! -d "/proc/$rasta" ]
+        kill -TERM "$rasta" 2>/dev/null
+        gone "a closed terminal under nohup" nohup
     else
         kill -TERM ${rasta:+"$rasta"} "$terminal" 2>/dev/null
         wait "$terminal" 2>/dev/null

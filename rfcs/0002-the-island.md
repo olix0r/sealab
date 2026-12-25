@@ -56,7 +56,7 @@ RFC 0001 says "the piece" for the whole of this; here it is four processes and t
 6. It starts the resolver, the mover, the opener and the gate. Each confines itself and then reports.
 7. It starts podman with `--network=ns:PATH`, with the gate's address as the nameserver, and with a hosts file that names no address of the host. The path is a file that `rasta` binds the island to, and no path below `/proc`: a process number can pass to another process. Or it prints the path for a supervisor.
 8. `rasta run` refuses a container that outlives it: `-d`, `--restart` and `--pod`. At its end it removes the container itself, and a first process that ignores the signal to end has two seconds.
-9. `rasta run` is two processes: one that the caller starts, and one inside podman's user namespace that does the steps above. The first passes a signal to end to the second and waits for it, so at the exit of `rasta` the container, the claim and the island's file are gone.
+9. `rasta run` is two processes: one that the caller starts, and one inside podman's user namespace that does the steps above. The first passes a signal to end to the second and waits for it, so at the exit of `rasta` the container, the claim and the island's file are gone. The second ends the run when the first is gone, or the process that started the first: a supervisor that dies leaves no container. When the second does not end within 3 seconds, the first removes the container and the files itself, and the claimed ports go a moment later.
 
 When a process of rasta ends, `rasta` ends the others and the task, and the task counts as failed.
 No failure opens a path, because the island has no way out.
@@ -151,7 +151,7 @@ A socket of another family passes beside it: two containers with no network exch
 
 The opener writes one line of JSON for each decision and for each refusal that the island's table reports, on a descriptor that it got at its start (R13).
 The descriptor is never the container's own output, where a task could write a false fact.
-Refusals and lookups have a rate, and a fact counts those that it leaves out. So have the open and the close of a UDP flow, which cost one datagram. A TCP opening has none: each costs a true connection.
+Refusals and lookups have a rate, and a fact counts those that it leaves out. So have the open and the close of a UDP flow, which cost one datagram: one rate for the flows of peers and one for the flows of the task, so that peers take no fact of the task. Above its rate, the facts count the flows of a task and do not name them; an allowance that names its destinations keeps the record whole. A TCP opening has none: each costs a true connection.
 The table has a rate of its own for what it reports, and counts nothing above it: of a burst of refusals, the facts show the first ones.
 A refusal by the table carries `"by":"table"`. Its `proto` is `tcp`, `udp` or `other`, and `other` has no port.
 Without a descriptor for facts, rasta writes none.
