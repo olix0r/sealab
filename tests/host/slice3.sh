@@ -18,13 +18,13 @@
 #
 # What passes by design, and why:
 # - the opener: TCP to a public address on port 443, since Landlock permits
-#   each address on a port of the set; TCP to port 53 of the host's loopback,
-#   since Landlock permits port 53 on each address and only a table of the
-#   host, made by root, closes that; and a datagram by `sendmsg`, since no
+#   each address on a port of the set; and a datagram by `sendmsg`, since no
 #   wall of this slice holds the opener's UDP.
 # - the gate: TCP to a public address on port 443, which the island hands to
 #   the gate's own listener; TCP to port 53 of 127.0.0.1, which is the
 #   island's own loopback; and a datagram, which stays in the island.
+# - each process: a write to descriptor 2, a pipe to `rasta`, which copies
+#   100 lines at most.
 #
 # The check of load makes 2,000 openings at one time. The mover has two
 # threads for each, so the host's user needs room for about 5,000 threads
@@ -242,6 +242,44 @@ field() {
     sed -n "s/^$2:[[:space:]]*//p" "/proc/$1/status" 2>/dev/null
 }
 
+# kinds PID OTHER: one line "FD KIND TARGET" for each descriptor of the
+# process. A socket has no kind in /proc/PID/fd: the tables of sockets of
+# the network namespace name it by its inode. OTHER is a process in the
+# other namespace of the run: a socket of the island that the opener or the
+# mover holds is in the gate's tables, and the gate's unix socket is in the
+# host's.
+kinds() {
+    as=
+    ls "/proc/$1/fd" >/dev/null 2>&1 || as="podman unshare"
+    for table in unix netlink tcp tcp6 udp udp6; do
+        for pid in "$1" "$2"; do
+            $as cat "/proc/$pid/net/$table" 2>/dev/null | sed "s/^/$table /"
+        done
+    done >"$WORK/sockets"
+    $as ls -l "/proc/$1/fd" 2>/dev/null |
+        sed -n 's/.* \([0-9][0-9]*\) -> \(.*\)$/\1 \2/p' |
+        while read -r fd target; do
+            case $target in
+                /dev/null) kind=null ;;
+                pipe:*) kind=pipe ;;
+                socket:*)
+                    inode=${target#socket:\[}
+                    inode=${inode%\]}
+                    kind=$(awk -v inode="$inode" '
+                        $1 == "unix" && $8 == inode { print "unix"; exit }
+                        $1 == "netlink" && $11 == inode { print "netlink"; exit }
+                        ($1 == "tcp" || $1 == "tcp6") && $11 == inode { print "tcp"; exit }
+                        ($1 == "udp" || $1 == "udp6") && $11 == inode { print "udp"; exit }
+                    ' "$WORK/sockets")
+                    kind=${kind:-socket-in-no-table}
+                    ;;
+                /*) kind=file ;;
+                *) kind=other ;;
+            esac
+            echo "$fd $kind $target"
+        done
+}
+
 # --- 3. While a long transfer runs: the status of each process, and the
 # descriptors of the opener and of the mover.
 island long slow "out tcp to host:$PORT" &
@@ -272,6 +310,44 @@ if wait_for_open long; then
         grep -q -- '->' "$WORK/$who.fd" ||
             podman unshare ls -l "/proc/${pid:-none}/fd" >"$WORK/$who.fd" 2>&1
     done
+    # Each descriptor of each process, by its kind. The README's table of
+    # descriptors names the kinds that a process holds: one more is a fault.
+    GATE=$(pid_of "$RUN" gate)
+    for who in gate opener mover resolver; do
+        pid=$(pid_of "$RUN" "$who")
+        other=$GATE
+        [ "$who" = gate ] && other=$OPENER
+        kinds "${pid:-none}" "${other:-none}" >"$WORK/$who.kinds"
+        allowed=$(sed -n "s/^| $who | \(\`[a-z\`, ]*\) |.*/\1/p" "$HERE/../../README.md" | tr -d '`,')
+        strange=
+        while read -r fd kind target; do
+            case " $allowed " in
+                *" $kind "*) ;;
+                *) strange="$strange $fd:$kind($target)" ;;
+            esac
+        done <"$WORK/$who.kinds"
+        echo "#   the $who holds: $(cut -d' ' -f1,2 "$WORK/$who.kinds" | tr ' \n' ': ')"
+        if [ -n "$allowed" ] && [ -s "$WORK/$who.kinds" ] && [ -z "$strange" ]; then
+            ok "descriptors: each descriptor of the $who is of a kind that the README names ($allowed)"
+        else
+            not_ok "descriptors: each descriptor of the $who is of a kind that the README names ($allowed)" "outside the table:${strange:- none}; $(wc -l <"$WORK/$who.kinds") descriptors read"
+        fi
+        # Descriptors 0 and 1 are /dev/null, and 2 is the one pipe, to rasta.
+        std=$(sed -n 's/^\([012]\) \([a-z]*\) .*/\1:\2/p' "$WORK/$who.kinds" | tr '\n' ' ')
+        pipes=$(grep -c '^[0-9]* pipe ' "$WORK/$who.kinds")
+        if [ "$std" = "0:null 1:null 2:pipe " ] && [ "$pipes" -eq 1 ]; then
+            ok "descriptors: the $who has /dev/null as 0 and 1, and its one pipe as 2"
+        else
+            not_ok "descriptors: the $who has /dev/null as 0 and 1, and its one pipe as 2" "it shows \"$std\" and $pipes pipes"
+        fi
+    done
+    # The one file of the opener is the file of --facts.
+    files=$(sed -n 's/^[0-9]* file //p' "$WORK/opener.kinds" | tr '\n' ' ')
+    if [ "$files" = "$WORK/long.facts " ]; then
+        ok "descriptors: the one file of the opener is the file of --facts"
+    else
+        not_ok "descriptors: the one file of the opener is the file of --facts" "it holds \"$files\""
+    fi
     of_opener=$(grep -c 'socket:' "$WORK/opener.fd")
     of_mover=$(grep -c 'socket:' "$WORK/mover.fd")
     # The gate's, the resolver's and the mover's socket of records, and the
@@ -289,7 +365,6 @@ if wait_for_open long; then
     fi
     # The island belongs to podman's user namespace: the gate makes no user
     # namespace of its own, which the container's root would own.
-    GATE=$(pid_of "$RUN" gate)
     of_gate=$(readlink "/proc/${GATE:-none}/ns/user" 2>/dev/null ||
         podman unshare readlink "/proc/${GATE:-none}/ns/user" 2>/dev/null)
     of_podman=$(podman unshare readlink /proc/self/ns/user 2>/dev/null)
@@ -387,8 +462,8 @@ gone() {
 }
 
 # ends NAME SIGNAL WHICH: sends the signal to the process that the caller
-# started (WHICH is "outer": `podman unshare` holds that number after rasta
-# enters podman's user namespace), or to the `rasta run` below it ("inner").
+# started (WHICH is "outer": it passes the signal on and waits), or to the
+# `rasta run` in podman's user namespace below it ("inner").
 ends() {
     what="end: $2 to the $3 process of rasta ends a container whose pid 1 ignores it"
     if stubborn "$1"; then
@@ -588,8 +663,8 @@ for who in gate opener mover resolver; do
     status=$?
     touch "$WORK/$who.lines"
     case $who in
-        mover | resolver) want=27 ;;
-        *) want=21 ;;
+        mover | resolver) want=38 ;;
+        *) want=31 ;;
     esac
     lines=$(grep -c "\"process\":\"$who\"" "$WORK/$who.lines")
     if [ "$status" -eq 0 ] && [ "$lines" -eq "$want" ]; then
@@ -602,29 +677,42 @@ for who in gate opener mover resolver; do
     for attempt in 'open /etc/passwd' 'create a file in /tmp' 'read /proc/1/environ' \
         'execve /bin/sh' 'kill the parent' 'kill the process of the host' \
         'socket AF_UNIX' 'socket AF_VSOCK' 'socket AF_PACKET' 'socket AF_NETLINK NETLINK_NETFILTER' \
-        'setns' 'unshare CLONE_NEWNET' 'ptrace PTRACE_ATTACH' 'mount'; do
+        'setns' 'unshare CLONE_NEWNET' 'ptrace PTRACE_ATTACH' 'mount' \
+        'TCP sendto MSG_FASTOPEN' 'TCP sendmsg MSG_FASTOPEN' 'socket SCTP' 'socket MPTCP' \
+        'setsockopt SO_MARK' 'setsockopt IP_TOS' 'setsockopt TCP_FASTOPEN_CONNECT'; do
         expect_result "$who" "$attempt" '^killed$' "\"$attempt\" is killed"
     done
+    # Standard error is the write end of a pipe to rasta: no read of the
+    # caller's terminal. The environment holds no variable of the caller.
+    expect_result "$who" 'read descriptor 2' '^Bad file descriptor' "a read of descriptor 2 fails: it is the write end of a pipe"
+    expect_result "$who" 'write descriptor 2' '^DONE$' "a write to descriptor 2 passes, to the pipe"
+    expect_result "$who" 'find a variable of the caller' '^No such file' "the environment holds no variable of the caller"
+    if grep -q "^rasta $who: a line of the attempt\$" "$WORK/$who.err"; then
+        ok "misbehave: the $who: rasta copies the line of descriptor 2 with the name of the process"
+    else
+        not_ok "misbehave: the $who: rasta copies the line of descriptor 2 with the name of the process" "rasta said: $(said "$who")"
+    fi
     case $who in
         mover | resolver)
             # They make no socket, and name no address on a socket that they hold.
+            # Three attempts are no call that a filter kills: the two of
+            # descriptor 2 and the look at the environment.
             others=$(grep -c "\"process\":\"$who\"" "$WORK/$who.lines")
             killed=$(grep -c '"result":"killed"' "$WORK/$who.lines")
-            if [ "$others" -eq "$killed" ] && [ "$killed" -eq 27 ]; then
+            if [ "$others" -eq $((killed + 3)) ] && [ "$killed" -eq 35 ]; then
                 ok "misbehave: the $who: each attempt on the network is killed, on a new socket and on a held one"
             else
-                not_ok "misbehave: the $who: each attempt on the network is killed, on a new socket and on a held one" "$(grep -v '"result":"killed"' "$WORK/$who.lines" | tr '\n' ' ' | head -c 600)"
+                not_ok "misbehave: the $who: each attempt on the network is killed, on a new socket and on a held one" "$(grep -v '"result":"killed"' "$WORK/$who.lines" | tr '\n' ' ' | head -c 900)"
             fi
             ;;
         opener)
-            # Landlock: TCP to the ports of the set and to port 53 alone.
+            # Landlock: TCP to the ports of the set alone. Port 53 is a port
+            # as each other.
             expect_result opener "TCP connect 127.0.0.1:$PORT" '^Permission denied' "TCP to the host's loopback on port $PORT is refused"
             expect_result opener "TCP connect ${HOST_ADDR:-192.0.2.1}:$PORT" '^Permission denied' "TCP to the host's address on port $PORT is refused"
             expect_result opener "TCP connect $PUBLIC:22" '^Permission denied' "TCP to a public address on port 22 is refused"
             expect_result opener "UDP sendto" '^killed$' "\"UDP sendto\" is killed"
-            # By design: Landlock permits port 53 on each address. The kernel
-            # answers, and not Landlock.
-            expect_result opener "TCP connect 127.0.0.1:53" '^(DONE|Connection refused)' "TCP to port 53 of the host's loopback passes Landlock, by design"
+            expect_result opener "TCP connect 127.0.0.1:53" '^Permission denied' "TCP to port 53 of the host's loopback is refused"
             ;;
         gate)
             # The gate is in the island. Its connections end there: at the
@@ -636,9 +724,9 @@ for who in gate opener mover resolver; do
     esac
     # The measured reach: each attempt that passes. Some pass by design.
     case $who in
-        opener) design="^(TCP connect $PUBLIC:443|TCP connect 127\.0\.0\.1:53\$|UDP sendmsg )" ;;
-        gate) design="^(TCP connect $PUBLIC:443|TCP connect 127\.0\.0\.1:53\$|UDP sendto |UDP sendmsg )" ;;
-        *) design='^$' ;;
+        opener) design="^(TCP connect $PUBLIC:443|UDP sendmsg |write descriptor 2\$)" ;;
+        gate) design="^(TCP connect $PUBLIC:443|TCP connect 127\.0\.0\.1:53\$|UDP sendto |UDP sendmsg |write descriptor 2\$)" ;;
+        *) design='^write descriptor 2$' ;;
     esac
     grep '"result":"DONE"' "$WORK/$who.lines" | sed -n 's/.*"try":"\([^"]*\)".*/\1/p' >"$WORK/$who.reach"
     while read -r attempt; do

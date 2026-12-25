@@ -47,7 +47,8 @@ rasta run [--allow A]... [--facts FILE] [--nameserver ADDR]... [--no-confine] --
 - TCP and UDP to port 53 open under no allowance. The gate answers DNS over UDP. DNS over TCP is not built.
 - A task has at most 4,096 openings at one time: connections out, connections in, and UDP flows. Each process raises its soft limit of open descriptors to the hard limit. A hard limit below 8,512 lowers the bound, and the opener says so at its start.
 - At the bound, a connection is reset, and a new flow replaces the flow that rests longest. A connection also replaces a resting flow when one exists.
-- The mover has two threads for each connection and one for each flow, each with a stack of 64 KiB. 4,096 connections need 8,192 threads of the mover, and 4,096 flows need 4,096. The opener and the gate have one thread for an opening while it starts, and none after. The host's user needs room for these threads (`ulimit -u`, and `TasksMax` of its slice).
+- The mover has two threads for each connection and one for each flow, each with a stack of 64 KiB. 4,096 connections need 8,192 threads of the mover, and 4,096 flows need 4,096. The opener has one thread for an opening while it starts, and none after. A thread of the opener or the mover stays 2 seconds for the next connection, and then ends. The host's user needs room for these threads (`ulimit -u`, and `TasksMax` of its slice).
+- The gate's listener holds 4,096 connections that wait for the gate's `accept`. The accepted socket passes to the opener with the gate's first record of the connection. The opener reads no byte of it, and closes it with a refusal. The gate keeps its own descriptor of the socket for the look at a ClientHello and for the alert of a refusal, and closes it at the opener's word.
 
 ## UDP
 
@@ -56,6 +57,7 @@ rasta run [--allow A]... [--facts FILE] [--nameserver ADDR]... [--no-confine] --
 - A flow ends 30 seconds after its last datagram, or 300 seconds when both sides have sent.
 - The island lets a UDP port pass when an `out udp` allowance names it, and rejects each other port at once. UDP to port 443 needs an `out udp` allowance of its own: `out tls` gives none.
 - A datagram has at most 65,535 bytes. The gate keeps no datagram of a refused flow, and asks the opener again after 5 seconds.
+- The island's socket of a flow takes the datagrams of its one peer: the gate connects it, and attaches a filter of the kernel that passes the peer's source address and port alone. Before the connect ends, the kernel may give the socket a datagram of another source. The gate reads out what the new socket holds, at most 1,024 datagrams: one of another source starts a flow of its own, and one of the peer follows the first datagram of the flow.
 - No wall behind holds UDP: Landlock says nothing of it. A captured opener sends a datagram anywhere.
 
 ## Ingress
@@ -98,6 +100,30 @@ Standard input and standard output of each process are `/dev/null`, and standard
 `rasta` copies each line of that pipe to its own standard error, with `rasta NAME: ` before it and each byte outside printable ASCII as `\xNN`. It copies at most 512 bytes of a line and 100 lines of a process, and writes how many it left out.
 No process holds a descriptor of the caller but the file of `--facts` and the claimed sockets, which the opener holds.
 
+The descriptors that a process holds after its confinement, by kind:
+
+| Process | Kinds | What they are |
+|---|---|---|
+| gate | `null`, `pipe`, `unix`, `tcp`, `udp` | the socket of records to the opener; the island's two TCP listeners and two UDP sockets; the accepted socket of a connection, until the opener's word; the socket of a flow or of a peer, until it passes |
+| opener | `null`, `pipe`, `unix`, `netlink`, `file`, `tcp`, `udp` | the sockets of records to the gate, the mover and the resolver; the netlink socket of routes; the file of `--facts`; the claimed sockets; one UDP socket for each port of the task's flows; the sockets of an opening, until they pass to the mover |
+| mover | `null`, `pipe`, `unix`, `tcp`, `udp` | the socket of records to the opener; the two sockets of each connection and of each flow |
+| resolver | `null`, `pipe`, `unix`, `udp` | the socket of records to the opener; the socket of a question, until its answer |
+
+`null` is `/dev/null`: descriptors 0 and 1, and the opener's place for facts without `--facts`. `pipe` is descriptor 2 alone. `tests/host/slice3.sh` lists each descriptor of each process, and fails on a kind that this table does not name.
+
+The filter of a process permits `socket` for TCP and UDP of IPv4 and IPv6 alone, in the gate and the opener; the mover and the resolver make no socket.
+It permits `setsockopt` for these options alone:
+
+| Process | Options |
+|---|---|
+| gate | `SO_REUSEADDR`, `IP_TRANSPARENT`, `IPV6_TRANSPARENT`, `SO_ATTACH_FILTER`, `SO_RCVTIMEO`, `SO_SNDTIMEO`, `TCP_NODELAY`, `SO_LINGER` |
+| opener | `SO_REUSEPORT`, `IPV6_V6ONLY`, `SO_SNDTIMEO`, `SO_RCVTIMEO`, `SO_OOBINLINE`, `TCP_NODELAY`, `TCP_USER_TIMEOUT`, `SO_LINGER` |
+| mover | `SO_LINGER` |
+| resolver | `SO_RCVTIMEO` |
+
+It permits a send with the flags that the process uses, and with no other: `MSG_NOSIGNAL`, with `MSG_DONTWAIT` in the opener and the mover, and no flag in the gate's `sendto`. So no send connects a socket with `MSG_FASTOPEN`.
+The gate's filter has one `fcntl`: a second descriptor of an accepted socket, which passes to the opener.
+
 A step that fails ends the process and the run, with the step and the kernel's error.
 A kernel with no Landlock, or with an ABI below 6, runs no task.
 `--no-confine` skips the confinement, for debugging alone.
@@ -115,6 +141,7 @@ The host must hold `podman`, `ip` and `nft`.
 
 - `cargo test` runs everything that needs no island. It starts the opener, the mover and the resolver as confined processes, and runs the gate's code under the gate's filter. It needs a kernel with seccomp and Landlock ABI 6.
 - `cargo test --features misbehave` adds the attempts of a captured opener, mover and resolver.
+- `cargo test --release --test confined the_cost -- --ignored --nocapture` measures 2,000 short connections through the confined opener and mover.
 - `tests/host/slice1.sh RASTA IMAGE` runs on a host with podman. It holds steps 1, 2 and 3 of "Done" in RFC 0001.
 - `tests/host/slice3.sh RASTA RASTA_MISBEHAVE IMAGE` runs `slice1.sh`, and holds step 8: the mover, the confinement of each process, and the build that misbehaves. `RASTA_MISBEHAVE` is a binary of `cargo build --release --features misbehave`, from a target directory of its own.
 - `tests/host/slice45.sh RASTA IMAGE [RASTA_MISBEHAVE]` runs `slice1.sh`, or `slice3.sh` with the third argument, and holds steps 4 and 5: UDP out, the claim of a port, peers from the host, and 500 flows beside 200 inbound connections.
