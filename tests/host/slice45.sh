@@ -36,7 +36,10 @@
 #
 # The check of two tasks holds descriptors in flight up to the limit of
 # descriptors of a task, which is 65,536 on most hosts. They cost the
-# host's user that much kernel memory for the time of the check.
+# host's user that much kernel memory for the time of the check. The task
+# beside it starts first: the runtime starts no container of that limit
+# while the first task is full, with or without rasta. That task reads a
+# directory of the host, which podman binds for it, and waits for a file.
 #
 # No run here uses --no-confine. The script prints one line "ok N - WHAT" or
 # "not ok N - WHAT" for each check, and exits 1 when a check fails. A line
@@ -168,7 +171,7 @@ heard() {
 
 # The probe of a task. Its first argument names what it does.
 PROBE=$(cat <<'PY'
-import array, errno, signal, socket, sys, threading, time, urllib.request
+import array, errno, os, signal, socket, sys, threading, time, urllib.request
 HOST = "host.rasta.internal"
 mode, args = sys.argv[1], sys.argv[2:]
 
@@ -332,6 +335,21 @@ elif mode == "inflight":
     print("ready", flush=True)
     while True:
         time.sleep(60)
+elif mode == "beside":
+    # A task that waits for a file of the host, at most 5 minutes. It then
+    # fetches a page and resolves a second name.
+    print("ready", flush=True)
+    until = time.monotonic() + 300
+    while not os.path.exists(args[0]) and time.monotonic() < until:
+        time.sleep(0.1)
+    print("beside file", os.path.exists(args[0]), flush=True)
+    print(fetch(), flush=True)
+    try:
+        found = socket.getaddrinfo("example.org", 443, socket.AF_INET, socket.SOCK_STREAM)
+        print("lookup answers", len(found), flush=True)
+    except OSError as e:
+        print("lookup fails", type(e).__name__, e, flush=True)
+    print("done", flush=True)
 elif mode == "load":
     # A listener at the claimed port. The word "go" makes 500 flows that get
     # no answer, and the word "fetch" fetches a page.
@@ -425,12 +443,15 @@ PY
 
 # island NAME ALLOWANCES ARGS...: one container in an island, with the probe.
 # Standard input is /dev/null, so no process of the run inherits a socket.
+# OPTIONS holds more options of podman for the run, split at spaces.
+OPTIONS=
 island() {
     name=$1
     set=$2
     shift 2
+    # shellcheck disable=SC2086
     "$RASTA" run --allow "$set" --facts "$WORK/$name.facts" -- \
-        podman run --rm --name "rastatry45-$name-$$" "$IMAGE" \
+        podman run --rm $OPTIONS --name "rastatry45-$name-$$" "$IMAGE" \
         python3 -c "$PROBE" "$@" \
         >"$WORK/$name.out" 2>"$WORK/$name.err" </dev/null
     echo "$?" >"$WORK/$name.status"
@@ -733,20 +754,50 @@ WHY="the probe gave \"$(gave serial)\"; rasta said: $(said serial)"
 check "cost: 2,000 connections to a listener of the host pass, one after the other, and none takes 100 ms" \
     sh -c "sed -n 's/^serial passed 2000 of 2000 slowest-ms \\([0-9]*\\) .*/\\1/p' '$WORK/serial.out' | { read -r ms && [ \"\$ms\" -lt 100 ]; }"
 
-# --- 9. Two tasks at one time. The first holds descriptors in flight up
-# to its limit. The kernel counts them for the host's user, who owns the
-# processes of each run. The second task still fetches a page.
-if starts inflight 'out tls to public:443' inflight; then
-    echo "#   the first task: $(grep '^inflight' "$WORK/inflight.out")"
-    WHY="the first task gave \"$(gave inflight)\""
-    check "two tasks: the first holds descriptors in flight until the kernel refuses one more" \
-        grep -Eq '^inflight [1-9][0-9]* stopped by ETOOMANYREFS$' "$WORK/inflight.out"
-    island second 'out tls to public:443' fetch
-    WHY="the second task gave \"$(gave second)\"; rasta said: $(said second)"
-    check "two tasks: beside the first, a second task fetches https://example.com/" \
-        grep -q '^fetch status 200 ' "$WORK/second.out"
+# --- 9. Two tasks at one time. The second starts first, and waits for a
+# file of the host. The first then holds descriptors in flight up to its
+# limit. The kernel counts them for the host's user, who owns the processes
+# of each run. The second still fetches a page and resolves a name: each
+# process of rasta passes its sockets under a limit above the task's.
+mkdir "$WORK/word"
+OPTIONS="-v $WORK/word:/word:ro"
+if starts beside 'out tls to public:443' beside /word/go; then
+    OPTIONS=
+    BESIDE=$STARTED
+    if starts inflight 'out tls to public:443' inflight; then
+        echo "#   the first task: $(grep '^inflight' "$WORK/inflight.out")"
+        WHY="the first task gave \"$(gave inflight)\""
+        check "two tasks: the first holds descriptors in flight until the kernel refuses one more" \
+            grep -Eq '^inflight [1-9][0-9]* stopped by ETOOMANYREFS$' "$WORK/inflight.out"
+        touch "$WORK/word/go"
+        tries=0
+        until grep -q '^done' "$WORK/beside.out" 2>/dev/null || [ "$tries" -ge 300 ]; do
+            tries=$((tries + 1))
+            sleep 0.2
+        done
+        WHY="the second task gave \"$(gave beside)\"; rasta said: $(said beside)"
+        check "two tasks: beside the full first, a second task that runs fetches https://example.com/ and resolves a name" \
+            sh -c "grep -q '^fetch status 200 ' '$WORK/beside.out' && grep -q '^lookup answers [1-9]' '$WORK/beside.out'"
+        # The limit, which rasta does not repair. The runtime passes a
+        # descriptor to a new container under that container's limit of
+        # open descriptors. Each task has the limit of the first, which the
+        # host's user already holds in flight. The check passes either way.
+        island third 'out tls to public:443' fetch
+        if grep -q '^fetch status 200 ' "$WORK/third.out"; then
+            echo "# note: a third container beside the full first one: it starts, and fetches the page"
+        else
+            echo "# note: a third container beside the full first one: it does not start, or fetches no page: it gave \"$(gave third)\"; rasta exits $(cat "$WORK/third.status") and said: $(said third)"
+        fi
+        ok "two tasks: the start of a third container beside the full first one ends, well or with a refusal of the runtime"
+    else
+        not_ok "two tasks: a task that holds descriptors in flight starts" "the task gave \"$(gave inflight)\"; rasta said: $(said inflight)"
+    fi
+    ends
+    STARTED=$BESIDE
+    STARTED_NAME=beside
 else
-    not_ok "two tasks: a task that holds descriptors in flight starts" "the task gave \"$(gave inflight)\"; rasta said: $(said inflight)"
+    OPTIONS=
+    not_ok "two tasks: a task that waits for a file of the host starts" "the task gave \"$(gave beside)\"; rasta said: $(said beside)"
 fi
 ends
 
