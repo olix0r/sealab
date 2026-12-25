@@ -133,7 +133,7 @@ To keep the facts of the service, lend the realm of its server `sealab.telemetry
 To move it back, start the program again and take the name from the root.
 While the root binds a name, a service of the directory with that name is not reached, and the Linker logs once "a service of the host has a name that the root binds, and nothing reaches it while the root binds the name".
 
-`sealab realm bind --exact` with no realm named gives the root the names and the words of its options alone, so to take one name away, give the other names and each word of an image, a network and a device (see `docs/reference/realms.md`, "The words of the root"):
+`sealab realm bind --exact` with no realm named gives the root the names, the words and the island of its options alone, so to take one name away, give the other names, each word of an image, a network and a device, and each path of the island (see `docs/reference/realms.md`, "The words of the root"):
 
 ```
 bin/sealab realm show

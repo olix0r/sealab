@@ -4,7 +4,7 @@
 
 A realm has a name, which its maker gives, and which is how a person acts on it.
 A name is unique among the realms directly below one realm, or directly below the host, and a realm below another is a path: `daftpunk/helper`.
-A realm holds services, images, networks, devices, volumes, attributes, an environment, a working directory and limits, and has no process of its own.
+A realm holds services, images, networks, devices, volumes, attributes, an island, an environment, a working directory and limits, and has no process of its own.
 A task is a program that runs in a realm, in a container with a read-only root, no network unless its start names one of the realm's (see `docs/reference/realms.md`, "A realm's networks"), no device unless its start names it, and `/tmp` and the realm's volumes to write in, and it holds the realm's services under the same paths.
 The root of a task with a device is not read-only (see `docs/reference/realms.md`, "A realm's devices").
 
@@ -351,7 +351,7 @@ A daemon persists with its realm, and a task does not.
   To retire a held realm, the operator stops the Linker, removes the record of the realm and of everything below it by the records, `ID.json` in the state directory, and starts the Linker.
   A start that then holds nothing removes in the Runner each realm that no record names, and the volumes that those realms own.
   A held realm whose slice is gone, as after a reboot, leaves each volume that it owns, `sealab-rvol-ID-NAME` with each `.` of NAME written as `-`, which the operator removes with `podman volume rm`.
-- **The record of the root,** `root-realm.json`, holds the names that the root binds (see `docs/reference/services.md`, "A name that the root binds") and its words of images, networks and devices (see `docs/reference/realms.md`, "The words of the root").
+- **The record of the root,** `root-realm.json`, holds the names that the root binds (see `docs/reference/services.md`, "A name that the root binds"), its words of images, networks and devices, and its island (see `docs/reference/realms.md`, "The words of the root" and "A realm's island").
   One that does not parse or does not pass the checks is held: the root binds no name and holds no word, and a `realm bind` of the root answers `internal`.
   Each realm that takes a word of the root is held then, with what is below it, and every other realm restores.
   To retire it, the operator stops the Linker, removes the file or writes it right, and starts the Linker.

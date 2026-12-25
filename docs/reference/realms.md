@@ -1,8 +1,8 @@
 # Realms
 
 A realm is a closed set of resources for work.
-It combines services, images, networks, devices, volumes, attributes and limits.
-A maker lends services, images, networks, devices and volumes by name, and an attribute by its key, and a realm below gets only what the realm above holds, or, for a volume, owns.
+It combines services, images, networks, devices, volumes, attributes, limits and an island.
+A maker lends services, images, networks, devices and volumes by name, an attribute by its key, and an allowance of an island by its path or a prefix of it, and a realm below gets only what the realm above holds, or, for a volume, owns.
 The *maker* of a realm is the host, or each task of the realm above that holds `/sys/realm` (see `docs/reference/tasks.md`, "Realms and tasks").
 A limit is shared: it binds all the tasks of a realm and all the realms below it together.
 `docs/realm-contract.md`, the opening and "Lending by name", give the rules.
@@ -104,7 +104,7 @@ A task learns its own services with `sealab realm show`, which reads `GET /` and
 A maker learns the services of a realm that it made with `sealab realm show NAME`.
 Neither ever gives the name of a service of the host that the caller does not hold under that name.
 
-`sealab realm show NAME --json` of a realm directly below your own gives, in the member `given` of each entry of `services`, `images`, `networks`, `devices` and `volumes`, what the maker of the realm gave for it, in a form that `New` and `Bind` take again.
+`sealab realm show NAME --json` of a realm directly below your own gives, in the member `given` of each entry of `services`, `images`, `networks`, `devices`, `island` and `volumes`, what the maker of the realm gave for it, in a form that `New` and `Bind` take again.
 `docs/realm-contract.md`, "What the maker gave", says which entries have none.
 
 What a left side is bound to changes only at `realm bind`, which binds it to a new right side while no task runs in the realm or in a realm below it (see "A change of a realm").
@@ -122,18 +122,19 @@ bin/sealab realm show
 ```
 
 `docs/reference/install.md`, "The words of the images", gives the root the images that it builds, and the examples of each document take those words.
-`realm show` with no realm named prints the root on the host: each word with its source, each path, its attributes, and the volumes that the host offers.
+`realm show` with no realm named prints the root on the host: each word with its source, each path, its island, its attributes, and the volumes that the host offers.
 A name that the root binds has the source `./REALM/.../NAME`, and a name of the host itself has `-`.
 
 - The sources are those of "A realm's images", "A realm's networks" and "A realm's devices".
 - The root holds at most 64 words of images, and at most 16 of networks and 16 of devices.
 - A realm directly below the root takes no source of the host: `realm new team --image work=localhost/sealab-work:dev` is refused, and the message gives the command that the operator runs first, or the word of the root that leads to the source already.
 - A word is added at any time.
+- The same command gives the root its island, with `--island PATH=TEXT` (see "A realm's island").
 - A word gets a new source with the same command, and each realm that holds the word has the new source.
   The command is refused while a task runs, or a daemon is not stopped, in a realm at any depth that holds what the word leads to through it, and the message names one.
-- `--exact` with no realm named acts on all that the root holds: each name and each word that the command does not give goes.
-  So `realm bind --exact --bind /PATH=./REALM/.../NAME2` also takes every word.
-  The command is refused, and nothing changes, when a realm holds a word that it does not give.
+- `--exact` with no realm named acts on all that the root holds: each name, each word and each path of the island that the command does not give goes.
+  So `realm bind --exact --bind /PATH=./REALM/.../NAME2` also takes every word and every allowance.
+  The command is refused, and nothing changes, when a realm holds a word that it does not give, or when a bind of a realm's island would give nothing.
 
 ## A realm's images
 
@@ -241,6 +242,27 @@ No limit bounds the memory of a GPU: two tasks on one GPU can take it all from e
 
 `realm show`, `task show`, `daemon show` and `daemon list` print the devices as they print the networks, under `DEVICES` for a task, and the key `i` of `sealab top` names those of a line.
 
+## A realm's island
+
+A realm holds an *island*: a set of allowances for the network, each a text under a path.
+No task runs in an island yet: a start does not read it, and a task whose start names no network has none.
+
+The root states the text of each allowance.
+Each realm below takes allowances by the paths of the realm above, whole or by a prefix, and can rename them:
+
+```
+sealab realm bind --island /providers/anthropic='out tls to api.anthropic.com:443' --island /providers/openai='out tls to api.openai.com:443'
+sealab realm new models --island /providers
+sealab realm new models/claude --island /llm=/providers/anthropic
+```
+
+`models` holds both paths.
+`models/claude` holds `/llm`, with the text of `/providers/anthropic`.
+`--island NAME` is short for `--island NAME=NAME`.
+A prefix also gives what is added below it later, so `models` gains each allowance that the root adds below `/providers`.
+`sealab realm show` prints the island in a table with the columns `ISLAND` and `ALLOWANCE`, and `GIVEN` for a realm directly below your own.
+`docs/realm-contract.md`, "A realm's island", gives the rules.
+
 ## A realm's environment
 
 A realm has an environment: variables that each task of the realm has.
@@ -313,12 +335,13 @@ An inward bind stays while its path leads to a name that its last realm serves o
 The realm keeps its id, its name, its place, the volumes that it owns, the realms below it and the records of its tasks.
 No flag takes one thing away, such as `--unbind`: it could not say "and nothing else", and a script could not run it again with the same result.
 A realm below follows what a name leads to now, because a record holds the source's name and a restart resolves it again.
-A call that only adds binds, attributes, images, networks and devices that the realm does not hold is taken at any time, and a call that changes nothing is no error.
+A call that only adds binds, attributes, images, networks, devices and allowances that the realm does not hold is taken at any time, and a call that changes nothing is no error.
 A bind above or below another bind of the realm is an exception: it changes where a path leads.
 It waits as any other change does, while a task runs in the realm, or in a realm below that reaches the path.
 A call that gives a word another source that leads to the same image, network or device of the host is taken at any time too.
+So is a call that gives a path of the island another source with the same text.
 Any other call is refused with `invalid_argument` while a task runs or starts in the realm or in a realm below it, and while a daemon there is not stopped, and the message names one such task or the daemon (see `docs/reference/tasks.md`, "A daemon").
-A realm below follows: the Linker resolves its binds, images, networks, devices and volumes again through the realm above, checks its attributes against it, and refuses a change that leaves one with a bind, an image, a network, a device or a volume that leads nowhere, or with an attribute that the realm above does not hold.
+A realm below follows: the Linker resolves its binds, images, networks, devices, island and volumes again through the realm above, checks its attributes against it, and refuses a change that leaves one with a bind, an image, a network, a device or a volume that leads nowhere, with a bind of its island that gives no path or more than 64 paths, or with an attribute that the realm above does not hold.
 The message names that realm.
 `docs/realm-contract.md`, "A change of a realm", gives the whole rule.
 
@@ -385,6 +408,7 @@ A name that only a stopped daemon of the realm serves, and that is no inward nam
 A name that a task serves is no part of the text, and `--print` does not name it either.
 An image, a network or a device for which `Show` gives no word, and a daemon with no word for its image, are left out and named on standard error, and the exit status is 1.
 A daemon that is stopped is in the text and is named on standard error.
+The member `island` of a stated realm holds each bind of its maker once, so a prefix stays a prefix.
 The text holds the value of each variable.
 
 `sealab realm apply --check FILE` compares the text of `FILE`, or of standard input for `-`, with the live inside, and writes each difference on one line:
@@ -403,7 +427,7 @@ A line gives the kind, the place and the name, and then `missing` when only the 
 `-` stands for what one side does not say.
 A line about a variable names its key, and shows no value.
 The kinds `volume`, `inward`, `realm` and `daemon` are whole objects.
-The others are the members of a realm or of a daemon: `bind`, `attr`, `image`, `network`, `device`, `mount` (a volume that a realm takes), `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max`, `args`, `devices`, `serve`, `local` and `cron`.
+The others are the members of a realm or of a daemon: `bind`, `attr`, `image`, `network`, `device`, `island`, `mount` (a volume that a realm takes), `env`, `workdir`, `memory_max`, `processes_max`, `cpu_max`, `args`, `devices`, `serve`, `local` and `cron`.
 A realm or a daemon that only one side has is one line.
 The lines come in a fixed order: the volumes, the inward names and the realms, and in a realm its members and then its daemons, each group by name.
 A mount with no mode is `rw`, a schedule is compared with one space between its fields, and the order of `devices` and of `serve` says nothing.
@@ -416,12 +440,13 @@ Each entry has `kind` and `status`, and, where they apply, `name`, `realm`, `dae
 The exit status of `--check` is 0 when the text and the realm agree, 3 when anything differs, 2 for a misuse of the command line, and 1 on an error.
 
 `sealab realm apply FILE` brings the live inside to the text of `FILE`, or of standard input for `-`.
-Before its first write, it checks that the realm holds each path of a right side, attribute, image, network, device and volume that the text gives to a stated realm, or that the text makes it, as a volume or an inward name at the top.
+Before its first write, it checks that the realm holds each path of a right side, attribute, image, network, device, allowance and volume that the text gives to a stated realm, or that the text makes it, as a volume or an inward name at the top.
 It also checks that the realm holds `/sys/volume` to make a volume, and `/sys/task` to make a daemon or, with `--replace`, to replace one.
 For this check, `--replace` may replace each stated daemon that is not stopped and that differs, or whose realm needs a `Bind`.
 It names each one that is missing, with its place in the text, changes nothing, and exits 1.
 The realm holds a path when it holds the path or a path below it, or holds a bind above it that is a set.
 A path below an inward name that the text makes is for the Linker to find.
+The realm holds the source of an island when a path of its island is that source or is below it.
 It refuses a key or a value of `attrs` that it does not know before this check: it names the realm in the text, changes nothing, and exits 1.
 
 It then makes these calls, once each, in this order (with `--replace`, see below):

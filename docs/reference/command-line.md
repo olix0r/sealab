@@ -60,8 +60,8 @@ realm daftpunk removed
 
 Here the agent ran a task of its own, `yvqc8zyk`, which the list shows below it; what an agent does, and what it prints, depends on its model.
 Inside a realm, the same commands act in the realm that the caller is in, with no `--realm`.
-There, `sealab realm show` gives the realm's name, the task's own id, the limits that bind it, its images, its networks, its devices, its volumes, the volumes that it owns, its attributes, and each name that the realm holds, with its protocol, or `-` when it states none, or `does not answer` when its service does not.
-On the host, `sealab realm show` with no NAME prints the root: its words of images, networks and devices with their sources, its names, its attributes, and the volumes that the host offers.
+There, `sealab realm show` gives the realm's name, the task's own id, the limits that bind it, its images, its networks, its devices, its island, its volumes, the volumes that it owns, its attributes, and each name that the realm holds, with its protocol, or `-` when it states none, or `does not answer` when its service does not.
+On the host, `sealab realm show` with no NAME prints the root: its words of images, networks and devices with their sources, its island, its names, its attributes, and the volumes that the host offers.
 A task starts in its own `--workdir`, when it has one.
 Without one, a task starts in its realm's working directory, when the realm's maker gave it one with `sealab realm new NAME --workdir PATH` (see `docs/reference/realms.md`, "A realm's working directory"), and otherwise in the image's own.
 `sealab skill` prints the core of the guide to work in a realm, for an agent, `sealab skill task`, `sealab skill realm`, `sealab skill agent`, `sealab skill team` and `sealab skill view` print its topics, and `sealab skill setup` writes the skill that points to it (see `docs/reference/agents.md`, "The guide and the skill").
