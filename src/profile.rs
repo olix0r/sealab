@@ -22,6 +22,14 @@
 //!   takes one rule for each number below 16: libseccomp takes one
 //!   comparison of an argument in a rule, and the default takes no second
 //!   errno.
+//! - An `AF_INET` or `AF_INET6` socket has protocol 0, 1, 6, 17 or 58: the
+//!   default of its type, ICMP, TCP, UDP or ICMPv6. Each other protocol gets
+//!   `EPROTONOSUPPORT`: the kernel's code for SCTP, SMC or MPTCP is of no use
+//!   in an island that carries TCP and UDP alone. The rules that refuse cover
+//!   the other numbers with one masked comparison for each range, since
+//!   libseccomp takes one comparison of an argument in a rule. They compare
+//!   all 64 bits, so a number that the kernel would cut to a permitted one
+//!   is refused too.
 //! - `socketcall` is not there, and the profile names the 64-bit
 //!   architecture of the host alone, so the filter ends a thread that makes
 //!   a 32-bit or an x32 call. `socketcall` hides the family of a socket
@@ -178,6 +186,7 @@ mod tests {
     const EPERM: (&str, u64) = ("SCMP_ACT_ERRNO", 1);
     const EINVAL: (&str, u64) = ("SCMP_ACT_ERRNO", 22);
     const ENOSYS: (&str, u64) = ("SCMP_ACT_ERRNO", 38);
+    const EPROTONOSUPPORT: (&str, u64) = ("SCMP_ACT_ERRNO", 93);
     const EAFNOSUPPORT: (&str, u64) = ("SCMP_ACT_ERRNO", 97);
     const CLONE_NEWUSER: u64 = 0x1000_0000;
 
@@ -262,6 +271,34 @@ mod tests {
         assert!(is(does("socket", &[16, 3, 0]), ALLOW));
         // No call names a family behind a pointer.
         assert!(is(does("socketcall", &[1, 0]), ENOSYS));
+    }
+
+    #[test]
+    fn an_ip_socket_has_one_of_five_protocols() {
+        let profile = profile();
+        // The default of the type, ICMP, TCP, UDP and ICMPv6.
+        let protocols = [0u64, 1, 6, 17, 58];
+        let mut tried: Vec<u64> = (0..=300).collect();
+        // SCTP, SMC and MPTCP, and numbers that the kernel cuts to a permitted one.
+        assert!([132, 256, 262].iter().all(|other| tried.contains(other)));
+        tried.extend([0xffff, 0xffff_ffff, 0x1_0000_0000, 0x1_0000_0006, u64::MAX]);
+        for family in [libc::AF_INET as u64, libc::AF_INET6 as u64] {
+            for protocol in &tried {
+                let want = match protocols.contains(protocol) {
+                    true => ALLOW,
+                    false => EPROTONOSUPPORT,
+                };
+                for call in ["socket", "socketpair"] {
+                    for kind in [libc::SOCK_STREAM, libc::SOCK_DGRAM, libc::SOCK_RAW] {
+                        let got = outcome(&profile, call, &[family, kind as u64, *protocol]);
+                        assert!(is(got.clone(), want), "{call} {family} {protocol}: {got:?}");
+                    }
+                }
+            }
+        }
+        assert_eq!(libc::EPROTONOSUPPORT, 93);
+        // A unix socket has no such rule.
+        assert!(is(does("socket", &[1, 1, 262]), ALLOW));
     }
 
     #[test]
@@ -379,7 +416,7 @@ mod tests {
             assert!(profile.get("archMap").is_none());
             assert_eq!(profile["defaultAction"], "SCMP_ACT_ERRNO");
             assert_eq!(profile["defaultErrnoRet"], 38);
-            assert_eq!(profile["syscalls"].as_array().unwrap().len(), 29);
+            assert_eq!(profile["syscalls"].as_array().unwrap().len(), 65);
         }
         // The embedded file names none: podman takes one of the two members.
         let embedded: Value = serde_json::from_str(PROFILE).unwrap();

@@ -13,6 +13,8 @@ src/task-seccomp.json
   container with no capability, for x86_64 and aarch64, and then:
   - socket and socketpair succeed for AF_UNIX, AF_INET, AF_INET6 and
     AF_NETLINK alone, and each other family gets EAFNOSUPPORT;
+  - an AF_INET or AF_INET6 socket has protocol 0, 1, 6, 17 or 58, and each
+    other protocol gets EPROTONOSUPPORT;
   - socketcall is out, and the profile names one 64-bit architecture;
   - unshare and clone with CLONE_NEWUSER get EPERM, and clone3 is out;
   - setns stands in one rule, which allows it;
