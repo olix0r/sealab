@@ -557,13 +557,21 @@ impl Pass {
         self.spawn(command)
     }
 
-    /// Starts `command` with these descriptors open under the same numbers.
+    /// Starts `command` with these descriptors open under the same numbers,
+    /// and with no other descriptor above the standard three. A descriptor
+    /// that the caller of `rasta` left open reaches no child.
     pub fn spawn(self, command: &mut Command) -> io::Result<Child> {
+        /// `CLOSE_RANGE_CLOEXEC` of `linux/close_range.h`.
+        const CLOEXEC: libc::c_uint = 4;
         let numbers = self.numbers();
         // SAFETY: the closure runs in the child between fork and exec. It calls
-        // `fcntl` alone, which is async-signal-safe, and allocates nothing.
+        // `close_range` and `fcntl` alone, which are async-signal-safe, and
+        // allocates nothing.
         unsafe {
             command.pre_exec(move || {
+                if libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, CLOEXEC) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
                 for fd in &numbers {
                     if libc::fcntl(*fd, libc::F_SETFD, 0) < 0 {
                         return Err(io::Error::last_os_error());
@@ -675,6 +683,23 @@ mod tests {
         reader.read_to_string(&mut text).unwrap();
         assert_eq!(text, "passed\n");
         assert!(child.wait().unwrap().success());
+        // A descriptor that only happens to be open does not pass.
+        let (_other_reader, other) = std::io::pipe().unwrap();
+        // SAFETY: the call takes integers alone, and the copy closes below.
+        let leaked = unsafe { libc::fcntl(other.as_raw_fd(), libc::F_DUPFD, 500) };
+        assert!(leaked >= 500);
+        let pass = Pass::new(&[other.as_fd()]).unwrap();
+        let number = pass.numbers()[0];
+        let status = pass
+            .spawn(Command::new("sh").arg("-c").arg(format!(
+                "test -e /dev/fd/{number} && ! test -e /dev/fd/{leaked}"
+            )))
+            .unwrap()
+            .wait()
+            .unwrap();
+        // SAFETY: `leaked` is this test's own descriptor.
+        unsafe { libc::close(leaked) };
+        assert!(status.success());
         assert!(inherited(1).is_err());
         assert!(inherited(1_000_000).is_err());
         assert_ne!(

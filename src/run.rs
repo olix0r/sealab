@@ -14,7 +14,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -201,7 +201,11 @@ fn process(name: &str, confine: bool, args: &[String], fds: &[&OwnedFd]) -> io::
     let borrowed: Vec<_> = fds.iter().map(|fd| fd.as_fd()).collect();
     let pass = Pass::new(&borrowed)?;
     let mut command = Command::new(std::env::current_exe()?);
+    // A process of rasta reads no standard input and writes no standard
+    // output. It keeps standard error for its last words.
     command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
         .arg(name)
         .arg(if confine { CONFINE } else { NO_CONFINE })
         .args(args)
