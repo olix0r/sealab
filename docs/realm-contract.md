@@ -3,7 +3,7 @@
 **Status:** this contract holds for the code on `main`, and an epoch that changes the one changes the other. Each document of `docs/epochs` holds the decisions of its epoch, in "Decisions".
 
 A realm is a closed set of resources for work.
-It combines seven things:
+It combines eight things:
 
 | A realm has | A task gets | A realm below gets |
 |---|---|---|
