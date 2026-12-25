@@ -128,12 +128,36 @@ enum Later {
 
 type Fields = Vec<(&'static str, Value)>;
 
+/// The place of one opening under the bound. An opening takes its place
+/// when the opener first hears of it, and keeps it until its close: while a
+/// thread decides and connects it, and while the mover holds it. One counter
+/// counts each place, so no opening stands outside the bound at any moment.
+struct Slot(Arc<AtomicUsize>);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// An opening that the mover holds: the fields of its `close`, and its start.
 struct Moving {
     fields: Fields,
     started: Instant,
     /// True for a UDP flow: the thread of the flows learns of its end.
     flow: bool,
+    /// The place of the opening, which is free again at its close.
+    _slot: Slot,
+}
+
+/// A peer's flow that waits for the island's socket: the host's socket of
+/// the flow, the request, the fields of its facts, its start and its place.
+struct Waiting {
+    host: Socket,
+    request: u32,
+    fields: Fields,
+    started: Instant,
+    slot: Slot,
 }
 
 /// What the thread of the flows acts on. One thread holds each UDP flow, so
@@ -188,9 +212,8 @@ struct Flow {
     far: SocketAddr,
     /// The gate's number of the flow, when the task opened it.
     gate: Option<u32>,
-    /// A peer's flow that waits for the island's socket: the host's socket
-    /// of the flow, the request, its fields and its start.
-    waiting: Option<(Socket, u32, Fields, Instant)>,
+    /// Set while a peer's flow waits for the island's socket.
+    waiting: Option<Waiting>,
 }
 
 /// The flows, which one thread holds. Each map is ordered: a map with a
@@ -257,6 +280,8 @@ pub struct Opener {
     closed: Mutex<Vec<u64>>,
     /// The count of the flows, for the threads that open connections.
     flows_live: AtomicUsize,
+    /// The count of the openings: each `Slot` that lives.
+    opens: Arc<AtomicUsize>,
     /// The openings that the mover holds, by the opener's own number. A gate
     /// that repeats a number changes no fact of another opening.
     moving: Mutex<HashMap<u64, Moving>>,
@@ -354,6 +379,7 @@ impl Opener {
             evented: Mutex::new(Some(evented)),
             closed: Mutex::default(),
             flows_live: AtomicUsize::new(0),
+            opens: Arc::default(),
             moving: Mutex::default(),
             next_opening: AtomicU64::new(1),
             questions: AtomicUsize::new(0),
@@ -550,7 +576,7 @@ impl Opener {
     }
 
     /// Decides one connection, opens it, and passes its two sockets to the mover.
-    fn connection(&self, id: u32, addr: IpAddr, port: u16, later: Receiver<Later>) {
+    fn connection(&self, id: u32, addr: IpAddr, port: u16, later: Receiver<Later>, slot: Slot) {
         let opening = Opening {
             transport: Transport::Tcp,
             addr,
@@ -667,6 +693,7 @@ impl Opener {
                 fields,
                 started,
                 flow: false,
+                _slot: slot,
             },
         );
         let passed = self
@@ -711,21 +738,28 @@ impl Opener {
         Ok(())
     }
 
-    /// The openings at this moment: those that wait for the gate, and those
-    /// that the mover holds.
-    fn live(&self) -> usize {
-        lock(&self.connections).len() + lock(&self.inbound).len() + lock(&self.moving).len()
+    /// Takes the place of one more opening, when fewer than `bound` live.
+    fn slot(&self, bound: usize) -> Option<Slot> {
+        if self.opens.fetch_add(1, Ordering::SeqCst) >= bound {
+            self.opens.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(Slot(Arc::clone(&self.opens)))
     }
 
-    /// True when the task may have one more connection, with `live`
-    /// openings at this moment. At the bound, a connection replaces the flow
-    /// that has rested longest, as a new flow does: a task whose flows rest
-    /// still connects. With no flow to end, the connection is reset.
-    fn room_for_a_connection(&self, live: usize) -> bool {
-        live < self.most
-            || (live < self.most + OVER
-                && self.flows_live.load(Ordering::SeqCst) > 0
-                && self.mover.send(&ToMover::Evict.encode()).is_ok())
+    /// The place of one more connection, when the task may have one. At the
+    /// bound, a connection replaces the flow that has rested longest, as a
+    /// new flow does: a task whose flows rest still connects. With no flow
+    /// to end, there is no place, and the connection is reset.
+    fn slot_for_a_connection(&self) -> Option<Slot> {
+        self.slot(self.most).or_else(|| {
+            if self.flows_live.load(Ordering::SeqCst) == 0 {
+                return None;
+            }
+            let slot = self.slot(self.most + OVER)?;
+            self.mover.send(&ToMover::Evict.encode()).ok()?;
+            Some(slot)
+        })
     }
 
     /// The fact of a refusal that concerns a peer or a flow.
@@ -784,23 +818,18 @@ impl Opener {
             };
             let id = self.next_request.fetch_add(1, Ordering::Relaxed);
             let (sender, later) = mpsc::channel();
-            // No thread holds one of these locks while it takes another:
-            // the reader of the gate's records counts them in another order.
-            let full = !self.room_for_a_connection(self.live());
-            if !full {
-                lock(&self.inbound).insert(id, sender);
-            }
-            if full {
+            let Some(slot) = self.slot_for_a_connection() else {
                 reset(far);
                 self.refuse("in", "tcp", peer.ip(), port, "full");
                 continue;
-            }
+            };
+            lock(&self.inbound).insert(id, sender);
             let me = Arc::clone(self);
             let shown = SocketAddr::new(shown, peer.port());
             let started = thread::Builder::new()
                 .stack_size(256 * 1024)
                 .spawn(move || {
-                    me.inbound(id, port, far, peer, shown, allowance, later);
+                    me.inbound(id, port, far, peer, shown, allowance, later, slot);
                     lock(&me.inbound).remove(&id);
                 });
             // With no thread for it, the peer's socket closed with the closure.
@@ -822,6 +851,7 @@ impl Opener {
         shown: SocketAddr,
         allowance: usize,
         later: Receiver<Later>,
+        slot: Slot,
     ) {
         let mut fields: Fields = vec![
             ("dir", "in".into()),
@@ -865,6 +895,7 @@ impl Opener {
                 fields,
                 started,
                 flow: false,
+                _slot: slot,
             },
         );
         let passed = self
@@ -900,28 +931,31 @@ impl Opener {
         }
     }
 
-    /// True when the task may have one more flow. At the bound of openings,
-    /// a new flow replaces the one that has rested longest: the mover ends
-    /// that one, and its report follows.
-    fn room(&self, flows: &Flows) -> bool {
-        let live = self.live();
-        if live < self.most {
-            return true;
+    /// The place of one more flow, when the task may have one. At the bound
+    /// of openings, a new flow replaces the one that has rested longest: the
+    /// mover ends that one, and its report follows.
+    fn room(&self, flows: &Flows) -> Option<Slot> {
+        if let Some(slot) = self.slot(self.most) {
+            return Some(slot);
         }
         if flows.by_opening.is_empty() {
-            return false;
+            return None;
         }
         // Each flow above the bound stands for one order that the mover has
         // not yet reported. A burst of new flows waits here for the mover,
         // for a bounded time.
         let deadline = Instant::now() + EVICT_WAIT;
-        while self.live() >= self.most + OVER {
+        let slot = loop {
+            if let Some(slot) = self.slot(self.most + OVER) {
+                break slot;
+            }
             if Instant::now() >= deadline {
-                return false;
+                return None;
             }
             thread::sleep(Duration::from_millis(1));
-        }
-        self.mover.send(&ToMover::Evict.encode()).is_ok()
+        };
+        self.mover.send(&ToMover::Evict.encode()).ok()?;
+        Some(slot)
     }
 
     /// Hands the two sockets of a flow to the mover, and keeps neither.
@@ -933,6 +967,7 @@ impl Opener {
         island: OwnedFd,
         host: Socket,
         fields: Fields,
+        slot: Slot,
     ) -> bool {
         let started = Instant::now();
         lock(&self.moving).insert(
@@ -941,6 +976,7 @@ impl Opener {
                 fields,
                 started,
                 flow: true,
+                _slot: slot,
             },
         );
         let passed = self.mover.send_with(
@@ -970,8 +1006,8 @@ impl Opener {
         let flow = flows.by_opening.remove(&opening)?;
         flows.by_far.remove(&(flow.key.0, flow.far));
         flows.by_shown.remove(&(flow.key.0, flow.shown));
-        if let Some((_, request, _, _)) = &flow.waiting {
-            flows.waiting.remove(request);
+        if let Some(waiting) = &flow.waiting {
+            flows.waiting.remove(&waiting.request);
         }
         if let Some(port) = flows.ports.get_mut(&flow.key) {
             port.flows = port.flows.saturating_sub(1);
@@ -1037,9 +1073,9 @@ impl Opener {
             Verdict::Refuse(why) => return refuse(why.text()),
             Verdict::NeedHello => return refuse(Why::NoAllowance.text()),
         };
-        if !self.room(flows) {
+        let Some(slot) = self.room(flows) else {
             return refuse("full");
-        }
+        };
         // Each flow of one local port of the task leaves from one port of
         // the host: the claimed port of that number, or the port that the
         // first flow of the task's port got.
@@ -1069,7 +1105,7 @@ impl Opener {
         self.facts.write("open", &fields);
         fields.retain(|(key, _)| *key != "allowance" && *key != "asked");
         let number = self.next_opening.fetch_add(1, Ordering::Relaxed);
-        if !self.move_flow(number, true, island, host, fields) {
+        if !self.move_flow(number, true, island, host, fields, slot) {
             release(flows, key);
             return end(false);
         }
@@ -1122,9 +1158,9 @@ impl Opener {
             Ok(admitted) => admitted,
             Err(why) => return refuse(why),
         };
-        if !self.room(flows) {
+        let Some(slot) = self.room(flows) else {
             return refuse("full");
-        }
+        };
         let v6 = peer.is_ipv6();
         let key = (port, v6);
         // The flow answers from the address of the host that the peer wrote.
@@ -1170,7 +1206,13 @@ impl Opener {
                 shown,
                 far: peer,
                 gate: None,
-                waiting: Some((host, request, fields, Instant::now())),
+                waiting: Some(Waiting {
+                    host,
+                    request,
+                    fields,
+                    started: Instant::now(),
+                    slot,
+                }),
             },
         );
         // The first datagram travels with the request, and the gate sends
@@ -1189,14 +1231,14 @@ impl Opener {
         let Some(flow) = self.forget(flows, opening) else {
             return;
         };
-        if let Some((_, _, mut fields, started)) = flow.waiting {
-            fields.extend([
+        if let Some(mut waiting) = flow.waiting {
+            waiting.fields.extend([
                 ("up", 0.into()),
                 ("down", 0.into()),
                 ("error", error.into()),
-                ("ms", (started.elapsed().as_millis() as u64).into()),
+                ("ms", (waiting.started.elapsed().as_millis() as u64).into()),
             ]);
-            self.facts.write("close", &fields);
+            self.facts.write("close", &waiting.fields);
         }
     }
 
@@ -1252,15 +1294,22 @@ impl Opener {
                     .by_opening
                     .get_mut(&opening)
                     .and_then(|flow| flow.waiting.take());
-                let Some((host, _, fields, started)) = waiting else {
+                let Some(waiting) = waiting else {
                     return;
                 };
                 let moved = match island {
-                    Some(island) => self.move_flow(opening, false, island, host, fields),
+                    Some(island) => self.move_flow(
+                        opening,
+                        false,
+                        island,
+                        waiting.host,
+                        waiting.fields,
+                        waiting.slot,
+                    ),
                     None => {
                         // The fields return for the fact of the close.
                         if let Some(flow) = flows.by_opening.get_mut(&opening) {
-                            flow.waiting = Some((host, id, fields, started));
+                            flow.waiting = Some(waiting);
                         }
                         return self.give_up(flows, opening, "the island gives no socket");
                     }
@@ -1295,7 +1344,7 @@ impl Opener {
             .filter(|(_, flow)| {
                 flow.waiting
                     .as_ref()
-                    .is_some_and(|(_, _, _, since)| since.elapsed() >= IN_FLOW_WAIT)
+                    .is_some_and(|waiting| waiting.started.elapsed() >= IN_FLOW_WAIT)
             })
             .map(|(opening, _)| *opening)
             .collect();
@@ -1349,6 +1398,7 @@ impl Opener {
                 mut fields,
                 started,
                 flow,
+                _slot,
             }) = lock(&self.moving).remove(&moved.id)
             else {
                 continue;
@@ -1407,26 +1457,32 @@ impl Opener {
             match record {
                 Up::Tcp { id, addr, port } => {
                     let (sender, later) = mpsc::channel();
-                    let full = {
+                    let slot = {
                         let mut connections = lock(&self.connections);
-                        let live = connections.len()
-                            + lock(&self.inbound).len()
-                            + lock(&self.moving).len();
-                        let full = !self.room_for_a_connection(live);
-                        if !full {
+                        // The number of an opening that still waits for the
+                        // gate. A second opening under it would take the
+                        // place of the first in the map, and the bound
+                        // would count the two as one. No answer follows:
+                        // each answer names the number, and so the first.
+                        if connections.contains_key(&id) {
+                            continue;
+                        }
+                        let slot = self.slot_for_a_connection();
+                        if slot.is_some() {
                             connections.insert(id, sender);
                         }
-                        full
+                        slot
                     };
                     let me = Arc::clone(self);
-                    let started = !full
-                        && thread::Builder::new()
+                    let started = slot.is_some_and(|slot| {
+                        thread::Builder::new()
                             .stack_size(256 * 1024)
                             .spawn(move || {
-                                me.connection(id, addr, port, later);
+                                me.connection(id, addr, port, later, slot);
                                 lock(&me.connections).remove(&id);
                             })
-                            .is_ok();
+                            .is_ok()
+                    });
                     if !started {
                         lock(&self.connections).remove(&id);
                         let refuse = Down::Refuse { id, alert: false };
@@ -2492,6 +2548,45 @@ pub mod tests {
                 other => panic!("{other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn a_gate_that_repeats_a_number_gets_one_opening_for_it() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let set = format!("out tcp to host:{port}");
+        let bench = bench_flows(&set, "repeat", Limits::default(), Vec::new(), Some(2));
+        let tcp = |id: u32| {
+            bench.send(Up::Tcp {
+                id,
+                addr: HOST_V4.into(),
+                port,
+            })
+        };
+        // One number, a hundred times: one opening, which waits for its
+        // socket. The map of the openings holds each number once, so a
+        // repeated number must count once against the bound.
+        for _ in 0..100 {
+            tcp(7);
+        }
+        // A second number is the second opening, and the bound is two.
+        tcp(8);
+        tcp(9);
+        tcp(10);
+        let (mut go, mut refused) = (Vec::new(), Vec::new());
+        socket2::SockRef::from(bench.chan())
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        while let Ok(Some((bytes, _))) = bench.chan().recv() {
+            match Down::decode(&bytes).unwrap() {
+                Down::Go { id } => go.push(id),
+                Down::Refuse { id, .. } => refused.push(id),
+                other => panic!("{other:?}"),
+            }
+        }
+        go.sort();
+        refused.sort();
+        assert_eq!((go, refused), (vec![7, 8], vec![9, 10]));
     }
 
     #[test]
