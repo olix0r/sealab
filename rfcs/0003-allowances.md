@@ -71,7 +71,7 @@ After `from`, it is a peer that runs on the host.
 No other text reaches the host: a prefix and `public` never match an address that the host's kernel holds (R7).
 An address outside the host that a router forwards to the host is not the host's; the host's own firewall must close that.
 
-**A prefix** is each address in it, less the host's own, and less the unspecified, multicast and broadcast addresses.
+**A prefix** is each address in it, less the host's own, less the unspecified, multicast and broadcast addresses, and less each IPv6 address that holds an IPv4 address.
 A private address is reached by its prefix and by no other text.
 
 **The port of `in`** is a port of the host, on each of its addresses, and the task listens on the same number.
@@ -98,7 +98,7 @@ A prefix and `host` permit none.
 
 - IPv4: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.0.2.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/3`.
 - IPv6: `[::]/96`, `[100::]/64`, `[2001:db8::]/32`, `[fc00::]/7`, `[fe80::]/10`, `[fec0::]/10`, `[ff00::]/8`.
-- IPv6 that holds an IPv4 address: `[::ffff:0:0]/96`, `[64:ff9b::]/96`, `[64:ff9b:1::]/48`, `[2001::]/32`, `[2002::]/16`.
+- IPv6 that holds an IPv4 address: `[::ffff:0:0]/96`, `[::ffff:0:0:0]/96`, `[64:ff9b::]/96`, `[64:ff9b:1::]/48`, `[2001::]/32`, `[2002::]/16`.
 
 `rasta ranges` prints the list.
 A change of the list is a change of the language, and comes with a new version of `rasta`.
