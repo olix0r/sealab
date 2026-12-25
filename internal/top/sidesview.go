@@ -172,6 +172,10 @@ func (v *sidesView) memberRows(p string, depth, gap int) []holdRow {
 	return out
 }
 
+// stopped is the reason that a view gives in a read that is not whole, in the
+// place of one that rests on a path that the read did not find.
+const stopped = "the read stopped at its bound"
+
 // serves is the section of the names that the realm with the id of the view
 // serves.
 func (v *sidesView) serves() holdSection {
@@ -192,13 +196,15 @@ func (v *sidesView) serves() holdSection {
 				if d.set {
 					protocol, set = "a set", p
 				}
+			case s.cut:
+				why = stopped
 			case n.local:
 				why = "the host reads a local name only through a path that leads to it"
 			default:
 				why = "no path of this socket leads to it, and Show gives no protocol"
 			}
 		}
-		cells := dashes("./"+n.name, n.by, bound(protocol, 128), heldBy(s.holders(server)))
+		cells := dashes("./"+n.name, n.by, bound(protocol, 128), heldBy(s.holders(server), s.cut))
 		if why != "" {
 			cells = append(cells, bound(why, 200))
 		}

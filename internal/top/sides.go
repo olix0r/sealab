@@ -27,6 +27,11 @@ import (
 // realm can ask its servers for their descriptions.
 var holdersEvery = 30 * time.Second
 
+// maxAsks is the most paths that one read of the sides asks Explain of. The
+// paths below the sets grow with a power of the depth of a tree whose realms
+// bind several names to one set, and nothing else bounds them.
+var maxAsks = 4096
+
 const (
 	// maxSideReads is the most reads of the sides that run at once.
 	maxSideReads = 4
@@ -65,6 +70,10 @@ type sides struct {
 	// and reached is where each leads.
 	asked   []ask
 	reached map[ask]reach
+	// bound is the most paths that the read asks, and cut says that it left a
+	// path unasked: the read is not whole.
+	bound int
+	cut   bool
 	// judge asks Explain of each path that no ask has.
 	judge func(...ask)
 	// names are the names that the realm of the read serves, and described
@@ -83,13 +92,13 @@ type sides struct {
 // running tasks and the descriptions of its served names. It asks Explain of
 // each name that a Show gives, and then of the paths below the sets that can
 // lead to the servers of those names and to the servers that want returns,
-// when want is not nil.
+// when want is not nil. It asks at most maxAsks paths, in that order.
 func (c *client) readSides(ctx context.Context, of string, want func(*sides) []string) (*sides, error) {
 	snap, err := c.lists(ctx, time.Now())
 	if err != nil {
 		return nil, err
 	}
-	s := &sides{snap: snap, shows: map[string]*realmShow{}, ids: map[string]string{}, reached: map[ask]reach{}, described: map[string]described{}, removed: map[string]bool{}}
+	s := &sides{snap: snap, shows: map[string]*realmShow{}, ids: map[string]string{}, reached: map[ask]reach{}, bound: maxAsks, described: map[string]described{}, removed: map[string]bool{}}
 	var mu sync.Mutex
 	failed := map[string]bool{}
 	var wg sync.WaitGroup
@@ -180,10 +189,15 @@ func (c *client) readSides(ctx context.Context, of string, want func(*sides) []s
 			// nothing.
 			mu.Lock()
 			_, ok := s.reached[a]
-			if !ok {
+			full := !ok && len(s.asked) >= s.bound
+			if !ok && !full {
 				s.reached[a] = reach{}
 			}
 			mu.Unlock()
+			if full {
+				s.cut = true
+				break
+			}
 			if ok {
 				continue
 			}
@@ -277,6 +291,9 @@ func (s *sides) openSets(entries []ask, servers []string) {
 			return
 		}
 		s.judge(asks...)
+		if s.cut {
+			return
+		}
 	}
 }
 
@@ -354,7 +371,10 @@ next:
 			// A path that only follows a shorter one into the server is no
 			// holder.
 			for above := path.Dir(a.path); above != "."; above = path.Dir(above) {
-				if s.reached[ask{a.realm, above}].server == server {
+				to, asked := s.reached[ask{a.realm, above}]
+				// In a read that is not whole, a path that the read did not ask
+				// can be that shorter one.
+				if to.server == server || !asked && s.cut && s.mayAsk(a.realm, above) {
 					continue next
 				}
 			}
@@ -364,6 +384,20 @@ next:
 	}
 	slices.SortStableFunc(out, func(a, b holder) int { return cmp.Compare(a.realm, b.realm) })
 	return out
+}
+
+// mayAsk reports whether a whole read can ask the path of the realm: a name of
+// Show, or a path below one that is a set or that this read did not ask.
+func (s *sides) mayAsk(realm, p string) bool {
+	for q := p; q != "."; q = path.Dir(q) {
+		if _, ok := s.entry(realm, q); !ok {
+			continue
+		}
+		if to, asked := s.reached[ask{realm, q}]; q == p || !asked || to.server == setReach {
+			return true
+		}
+	}
+	return false
 }
 
 // pathTo returns a path of the caller's own that leads to the server, or "".
@@ -385,8 +419,9 @@ func (s *sides) protocolIn(realm, name string) string {
 // realmLabel is the name of a realm as a holder: "/" for the caller's own.
 func realmLabel(name string) string { return "/" + name }
 
-// heldBy lists the realms of the holders, each once.
-func heldBy(holders []holder) string {
+// heldBy lists the realms of the holders, each once. cut says that there can
+// be more.
+func heldBy(holders []holder, cut bool) string {
 	var names []string
 	for _, h := range holders {
 		n := h.realm
@@ -396,6 +431,9 @@ func heldBy(holders []holder) string {
 		if !slices.Contains(names, n) {
 			names = append(names, n)
 		}
+	}
+	if cut {
+		names = append(names, "…")
 	}
 	return "held by " + dash(strings.Join(names, ", "))
 }
@@ -409,7 +447,11 @@ func (s *sides) note() string {
 		}
 		return fmt.Sprintf("%d realms", n)
 	}
-	// The counts come first: a narrow pane cuts the end of the line.
+	// A list that is not whole says so first, and then the counts come: a
+	// narrow pane cuts the end of the line.
+	if s.cut {
+		parts = append(parts, fmt.Sprintf("not whole: over %d paths", s.bound))
+	}
 	if s.missing > 0 {
 		parts = append(parts, count(s.missing)+" missing")
 	}

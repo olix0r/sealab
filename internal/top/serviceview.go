@@ -380,7 +380,9 @@ func (sv *serviceView) fillHold() {
 	case sv.sides.sides == nil:
 		sections = append(sections, holdSection{word: "held by", unread: true})
 	case ok:
-		sections = append(sections, newHoldSection("held by", sv.holderRows(sv.sides.sides.holders(server))))
+		held := newHoldSection("held by", sv.holderRows(sv.sides.sides.holders(server)))
+		held.open = sv.sides.sides.cut
+		sections = append(sections, held)
 	}
 	sv.hold.set(sections)
 }
@@ -493,7 +495,11 @@ func (sv *serviceView) fillHead() {
 	}
 	held := sv.sides.note()
 	if _, ok := sv.server(); !ok && sv.sides.sides != nil && sv.read && f.held {
-		held = strings.TrimPrefix(held+"; Explain names no server of this name", "; ")
+		why := "Explain names no server of this name"
+		if sv.sides.sides.cut {
+			why = stopped
+		}
+		held = strings.TrimPrefix(held+"; "+why, "; ")
 	}
 	if held != "" {
 		line("held by", held)

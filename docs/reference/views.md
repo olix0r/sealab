@@ -272,6 +272,7 @@ A name, a protocol and an error of a set are the text of a server, and have the 
 The protocol of a name is the one that `Show` of the realm gives.
 When `Show` gives none, the view reads `GET` of a path of its own socket that leads to the server.
 A name that no such path leads to shows `-` and says why: the host reads a local name only through a path that leads to it.
+In a read of the holders that is not whole, it says in place of this that the read stopped at its bound.
 "Who holds a server" says how the view finds the realms of `held by`.
 
 A small pane, below 24 rows, opens on this part, with the selection in it: the part fills the pane between the line of the realm and the line of status.
@@ -374,6 +375,15 @@ The line of a bind that goes on below a server shows the whole path: `/x → /at
 For a name that is a set, the view also asks `Explain` of the paths below it that end as the path of the server does, or as a path that leads to the server does.
 A name that is a set and that no server answers has no `held by`, and the view says that `Explain` names no server of this name.
 The view reads the holders when it opens and then each 30 seconds, and at most 4 reads run at once.
+One read asks `Explain` of at most 4,096 paths: first of the names that `Show` gives, and then of the paths below the sets.
+The paths below the sets grow with a power of the depth of a tree whose realms bind several names to one set.
+A read that reaches the bound and has a path left to ask is not whole, and a read that asks the last path is whole.
+While the read is not whole, the views say so.
+The line `held by` of the upper part starts with `not whole: over 4096 paths`, and the count of the section `held by` ends with `+`, as in `10+`.
+The names of that section, when it is folded, and the `held by` of a line of `serves` end with `…`; with no known holder, a line of `serves` shows `held by …`.
+In place of a reason that rests on a path that the read did not find, the views say that the read stopped at its bound.
+Such a read also leaves out a line that goes on below a server when it did not ask a shorter path that a whole read can ask.
+A later read that is whole takes these marks away.
 A read that fails leaves the other holders, and the view says how many realms are missing.
 At a task's socket, `held by` names only realms that `Show` and `List` give to the task, and the view says that the list is of these alone.
 There `Explain` does not say where a name leads that the task's realm holds from above, so two such names count as two servers.

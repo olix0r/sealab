@@ -89,12 +89,13 @@ type holdRow struct {
 // holdSection is a section of what a realm holds. widths is the width of each
 // column of its members' cells, the widest cell of the column: the columns
 // stay put while the open section scrolls. unread says that no read gave the
-// members yet.
+// members yet, and open that there can be more members than rows.
 type holdSection struct {
 	word   string
 	rows   []holdRow
 	widths []int
 	unread bool
+	open   bool
 }
 
 // names are the names of the members, each once, for the folded line. The
@@ -106,7 +107,11 @@ func (s holdSection) names() []string {
 			out = append(out, r.name)
 		}
 	}
-	return slices.Compact(out)
+	out = slices.Compact(out)
+	if s.open {
+		out = append(out, "…")
+	}
+	return out
 }
 
 // count is the count of the members of the section.
@@ -120,6 +125,9 @@ func (s holdSection) count() string {
 			// A line that stands for members counts as them.
 			n += max(r.more, 1)
 		}
+	}
+	if s.open {
+		return strconv.Itoa(n) + "+"
 	}
 	return strconv.Itoa(n)
 }

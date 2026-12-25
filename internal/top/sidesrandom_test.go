@@ -284,8 +284,42 @@ func (o *oracle) compare(t *testing.T, tree string, host *oracle, base string) (
 				t.Errorf("%s: %s is not held by %q", tree, server, h)
 			}
 		}
+		o.compareBounded(t, tree, server, s)
 	}
 	return len(want)
+}
+
+// compareBounded reads the holders of the server again with lower bounds. Each
+// read gives what the whole read gave, or says that it is not whole, and names
+// no holder that the whole read lacks.
+func (o *oracle) compareBounded(t *testing.T, tree, server string, whole *sides) {
+	t.Helper()
+	all := len(whole.asked)
+	for _, bound := range []int{all / 4, all / 2, all - 1, all} {
+		old := maxAsks
+		maxAsks = bound
+		s, err := o.c.readSides(context.Background(), "", func(*sides) []string { return []string{server} })
+		maxAsks = old
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(s.asked) > bound {
+			t.Errorf("%s: %s with the bound %d: %d asks", tree, server, bound, len(s.asked))
+		}
+		said := strings.HasPrefix(s.note(), "not whole: ")
+		if said != (bound < all) {
+			t.Errorf("%s: %s with the bound %d of %d: the note is %q", tree, server, bound, all, s.note())
+		}
+		got, want := s.holders(server), whole.holders(server)
+		if !said && !slices.Equal(got, want) {
+			t.Errorf("%s: %s with the bound %d is held by %q, want %q", tree, server, bound, got, want)
+		}
+		for _, h := range got {
+			if !slices.Contains(want, h) {
+				t.Errorf("%s: %s with the bound %d is held by %q, which the whole read lacks", tree, server, bound, h)
+			}
+		}
+	}
 }
 
 // "held by" agrees with Explain on random trees, from the host's socket and
