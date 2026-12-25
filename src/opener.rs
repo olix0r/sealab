@@ -229,6 +229,9 @@ pub struct Opener {
     nameservers: Vec<SocketAddr>,
     /// The questions that wait for the resolver, by the opener's number.
     waiting: Mutex<HashMap<u32, Sender<Answered>>>,
+    /// The names and types that a thread asks the nameservers for at this
+    /// moment, each with the threads that wait for the same answer.
+    asking: Mutex<HashMap<(Name, u16), Vec<Sender<Option<Answered>>>>>,
     mover: Chan,
     facts: Facts,
     /// `None` when the kernel gave no netlink socket: each address then
@@ -337,6 +340,7 @@ impl Opener {
             resolver,
             nameservers,
             waiting: Mutex::default(),
+            asking: Mutex::default(),
             mover,
             facts,
             routes: Routes::open().ok(),
@@ -365,12 +369,46 @@ impl Opener {
             .map_or(Value::Null, |allowance| allowance.to_string().into())
     }
 
+    /// The answer of the host's nameservers for a name and a type. Equal
+    /// questions that wait at one time share one exchange: the first asks,
+    /// and each other takes its answer. A task that asks one question many
+    /// times then opens no socket for each: each socket has a port and an
+    /// id of its own, and a forged answer needs to match one of them alone.
+    /// One call takes `QUESTION_TIME` at most.
+    fn lookup(&self, name: &Name, qtype: u16) -> Option<Answered> {
+        let key = (name.clone(), qtype);
+        let shared = {
+            let mut asking = lock(&self.asking);
+            match asking.get_mut(&key) {
+                Some(others) => {
+                    let (sender, answer) = mpsc::channel();
+                    others.push(sender);
+                    Some(answer)
+                }
+                None => {
+                    asking.insert(key.clone(), Vec::new());
+                    None
+                }
+            }
+        };
+        if let Some(answer) = shared {
+            // The first has `QUESTION_TIME`, and tells each other at its end.
+            let wait = QUESTION_TIME + Duration::from_millis(500);
+            return answer.recv_timeout(wait).ok().flatten();
+        }
+        let answer = self.exchange(name, qtype);
+        for other in lock(&self.asking).remove(&key).unwrap_or_default() {
+            let _ = other.send(answer.clone());
+        }
+        answer
+    }
+
     /// Asks each nameserver in turn, twice, until one answers that the name
-    /// has addresses or that it does not exist. Each question has a socket of
-    /// its own, and so a port of its own. The questions of two threads share
+    /// has addresses or that it does not exist. Each exchange has a socket of
+    /// its own, and so a port of its own. The exchanges of two threads share
     /// nothing but the socket to the resolver: a nameserver that is silent
     /// for one name stops no other name. One call takes `QUESTION_TIME` at most.
-    fn lookup(&self, name: &Name, qtype: u16) -> Option<Answered> {
+    fn exchange(&self, name: &Name, qtype: u16) -> Option<Answered> {
         let deadline = Instant::now() + QUESTION_TIME;
         for nameserver in self.nameservers.iter().chain(&self.nameservers) {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -2303,6 +2341,60 @@ pub mod tests {
         ports.sort();
         ports.dedup();
         assert_eq!(ports.len(), 5, "{ports:?}");
+    }
+
+    #[test]
+    fn equal_questions_that_wait_at_one_time_share_one_exchange() {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&asked);
+        // A nameserver that takes its time: each question waits meanwhile.
+        let server = resolver::tests::nameserver_from(move |from, question, query| {
+            lock(&seen).push((from.port(), question.qtype));
+            thread::sleep(Duration::from_millis(300));
+            resolver::tests::script(question, query)
+        });
+        let bench = bench_at("out tls to ok.test:443", "shared", server);
+        const EQUAL: u32 = 60;
+        for id in 0..EQUAL {
+            ask(&bench, id, "ok.test");
+        }
+        // Another type of the same name is another question.
+        bench.send(Up::Ask {
+            id: EQUAL,
+            qtype: dns::AAAA,
+            name: name("ok.test"),
+        });
+        let mut answered = Vec::new();
+        for _ in 0..=EQUAL {
+            let Down::Answer {
+                id, rcode, addrs, ..
+            } = bench.recv()
+            else {
+                panic!("no answer");
+            };
+            assert_eq!(rcode, 0);
+            assert_eq!(addrs.is_empty(), id == EQUAL, "{id}");
+            answered.push(id);
+        }
+        answered.sort();
+        assert_eq!(answered, (0..=EQUAL).collect::<Vec<_>>());
+        // One socket, and so one port and one id, for the forger to match.
+        let first = lock(&asked).clone();
+        let of_a = first.iter().filter(|(_, qtype)| *qtype == dns::A).count();
+        assert_eq!((of_a, first.len()), (1, 2), "{first:?}");
+        // A question after the answer is a new exchange, from a new port.
+        ask(&bench, 1000, "ok.test");
+        assert!(matches!(
+            bench.recv(),
+            Down::Answer {
+                id: 1000,
+                rcode: 0,
+                ..
+            }
+        ));
+        let all = lock(&asked).clone();
+        assert_eq!(all.len(), 3);
+        assert!(first.iter().all(|(port, _)| *port != all[2].0), "{all:?}");
     }
 
     #[test]
