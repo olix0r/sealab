@@ -31,12 +31,6 @@
             ];
           };
           cargoLock.lockFile = ./Cargo.lock;
-          # The build's sandbox has no routing table with local routes. So
-          # the check leaves out the one test that asks for a route. `cargo
-          # test` outside the sandbox runs them all.
-          checkFlags = [
-            "--skip=netlink::tests::the_kernel_holds_an_address_by_a_route_alone"
-          ];
           nativeBuildInputs = [ pkgs.makeWrapper ];
           # rasta makes the island with `ip` and `nft`. The wrapper puts these
           # two first on PATH, so a host needs neither. podman stays the

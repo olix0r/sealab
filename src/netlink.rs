@@ -204,9 +204,18 @@ mod tests {
                 );
             }
         }
-        // Broadcast and multicast are no address of one far host.
-        for held in ["255.255.255.255", "127.255.255.255", "224.0.0.1"] {
-            assert!(routes.host_holds(ip(held), None).unwrap(), "{held}");
+        // Broadcast is no address of one far host.
+        assert!(routes.host_holds(ip("127.255.255.255"), None).unwrap());
+        // The limited broadcast and multicast leave by an interface. A host
+        // with loopback alone has no route for them, as for each far address.
+        let own = std::net::UdpSocket::bind("0.0.0.0:0")
+            .and_then(|socket| socket.connect("192.0.2.1:9").and(socket.local_addr()));
+        if own.is_ok() {
+            for held in ["255.255.255.255", "224.0.0.1"] {
+                assert!(routes.host_holds(ip(held), None).unwrap(), "{held}");
+            }
+        } else {
+            eprintln!("skip: no route leaves this host, so none is of broadcast or multicast");
         }
         // An address of the outside: a route that leaves, or no route at all.
         for far in ["192.0.2.1", "1.1.1.1", "2001:db8::7"] {
@@ -221,8 +230,6 @@ mod tests {
             );
         }
         // An address of an interface, when the host routes IPv4.
-        let own = std::net::UdpSocket::bind("0.0.0.0:0")
-            .and_then(|socket| socket.connect("192.0.2.1:9").and(socket.local_addr()));
         if let Ok(own) = own {
             assert!(routes.host_holds(own.ip(), Some((6, 22))).unwrap(), "{own}");
         }

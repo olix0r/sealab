@@ -649,7 +649,12 @@ pub mod tests {
         ] {
             for flags in [0, nosignal, dontwait, nosignal | dontwait] {
                 let expected = if pass.contains(&flags) { ALLOW } else { KILL };
-                assert_eq!(send(who, nr, at, flags), expected, "{} {flags:#x}", who.name());
+                assert_eq!(
+                    send(who, nr, at, flags),
+                    expected,
+                    "{} {flags:#x}",
+                    who.name()
+                );
                 let with = flags | fastopen;
                 assert_eq!(send(who, nr, at, with), KILL, "{} {with:#x}", who.name());
             }
@@ -786,7 +791,12 @@ pub mod tests {
         );
         refused(
             "execute",
-            std::process::Command::new("/bin/true").status().map(drop),
+            // The program of this test is a file that is there for certain.
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("--list")
+                .stdout(std::process::Stdio::null())
+                .status()
+                .map(drop),
         );
         refused("signal", sys::may_signal(parent));
         refused(

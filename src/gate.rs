@@ -1416,6 +1416,70 @@ mod tests {
         buf
     }
 
+    /// What the test below needs of loopback and does not find, with no gate:
+    /// the calls of the gate on plain sockets.
+    fn loopback_lacks() -> Option<&'static str> {
+        for ip in ["127.0.0.2", "127.0.0.3"] {
+            if UdpSocket::bind((ip, 0)).is_err() {
+                return Some("holds 127.0.0.1 alone");
+            }
+        }
+        let shared = |at: SocketAddr| -> io::Result<Socket> {
+            let socket = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
+            socket.set_reuse_address(true)?;
+            sys::set_int(socket.as_fd(), sys::SOL_IP, sys::IP_RECVORIGDSTADDR, 1)?;
+            socket.bind(&at.into())?;
+            socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+            Ok(socket)
+        };
+        let Ok(listener) = shared("127.0.0.1:0".parse().unwrap()) else {
+            return Some("gives no UDP socket");
+        };
+        let at = listener.local_addr().unwrap().as_socket().unwrap();
+        let task = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut buf = vec![0u8; MAX_DATAGRAM];
+        // A datagram comes with its source and its destination.
+        for size in [3, 60_000] {
+            if task.send_to(&vec![0u8; size], at).is_err() {
+                return Some("carries no datagram of 60,000 bytes");
+            }
+            match sys::recv_with_dst(listener.as_fd(), &mut buf) {
+                Ok((len, Some(_), Some(to))) if len == size && to == at => {}
+                Ok((len, ..)) if len == size => return Some("names no destination of a datagram"),
+                _ => return Some("carries no datagram of 60,000 bytes"),
+            }
+        }
+        // A second socket shares the address, and connects to the task.
+        let flow = shared(at).and_then(|flow| {
+            flow.connect(&task.local_addr()?.into())?;
+            sys::only_from(flow.as_fd(), task.local_addr()?)?;
+            Ok(flow)
+        });
+        let Ok(flow) = flow else {
+            return Some("gives no second socket at one address");
+        };
+        if task.send_to(b"two", at).is_err()
+            || flow
+                .recv(&mut [std::mem::MaybeUninit::new(0u8); 8])
+                .is_err()
+        {
+            return Some("gives a datagram to no connected socket");
+        }
+        None
+    }
+
+    /// Returns when the gate obeyed each record that the test sent: the gate
+    /// obeys in order, and answers a peer that the island cannot bind.
+    fn obeyed(opener: &Chan, id: u32) {
+        let request = Down::InTcp {
+            id,
+            peer: "192.0.2.1:40000".parse().unwrap(),
+            port: 1,
+        };
+        opener.send(&request.encode()).unwrap();
+        assert_eq!(up_big(opener).0, Up::InNone { id });
+    }
+
     /// The gate's own code under its filter, with the test in the place of
     /// the opener and of the task: a flow of the task, a peer's connection,
     /// and a peer's flow. Without an island, loopback stands for each
@@ -1424,6 +1488,10 @@ mod tests {
     fn the_gate_makes_a_socket_for_each_flow_and_each_peer_under_its_filter() {
         if std::env::var(AS_GATE).is_ok() {
             serve_as_gate();
+        }
+        if let Some(lack) = loopback_lacks() {
+            eprintln!("skip: the loopback of this host {lack}");
+            return;
         }
         let (opener, _, udp_at, mut child) = gate_child_with(
             "gate::tests::the_gate_makes_a_socket_for_each_flow_and_each_peer_under_its_filter",
@@ -1471,14 +1539,14 @@ mod tests {
         opener
             .send(&Down::FlowEnd { id, refused: true }.encode())
             .unwrap();
-        thread::sleep(Duration::from_millis(100));
+        obeyed(&opener, 60);
         task.send_to(b"four", udp_at).unwrap();
         assert!(silent(&opener));
         // A flow that ended: the next datagram of the pair starts a new one.
         opener
             .send(&Down::FlowEnd { id, refused: false }.encode())
             .unwrap();
-        thread::sleep(Duration::from_millis(100));
+        obeyed(&opener, 61);
         task.send_to(b"five", udp_at).unwrap();
         let (record, fds) = up_big(&opener);
         assert!(
