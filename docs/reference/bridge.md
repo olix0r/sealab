@@ -1,0 +1,218 @@
+# A bridge
+
+A bridge joins a realm of one host to a realm of another host, so that a task of one host calls a service of the other by a path, as it calls any service.
+It is the program `sealab-bridge`, which runs as a daemon of a realm on each host, and the two programs hold one link between them, over iroh.
+Each program holds a secret key and names the public key of the other: it admits and dials that key alone.
+It copies bytes between a unix socket and a stream of the link, and reads no HTTP.
+The host that lends decides what the other host reaches by the binds of the realm of its bridge, and by nothing else.
+
+The source is in `bridge/`, and `docs/reference/building.md`, "The bridge", says how to build it.
+
+## Join two hosts
+
+The example joins the hosts `apple` and `us`.
+`apple` lends its service `cider`, and a task of `us` calls `/peers/apple/cider/Press`.
+`apple` accepts on the UDP port 47842, and `us` dials it.
+Each host has a volume `bridge`, which holds the static binary `sealab-bridge` and gets the key file.
+The binary runs in the image `base`.
+
+`bridge/try.sh` runs these commands between two realms of one host, which stand for the two hosts, and prints `PASS`.
+It lends a directory of a volume that its realm holds, and makes no volume.
+
+### The volume
+
+On each host, the root makes the volume `bridge`:
+
+```
+sealab volume new bridge
+```
+
+The first task that mounts the volume owns its files.
+That task is the one that copies the static binary into it ("The peer realms and the keys"), and the bridge runs as the same user, so it can make its key file there.
+A directory of the host, with `--dir`, does not serve here as `mkdir` makes it: the image `base` runs as a user that is not the host's, and that user cannot write there.
+The volume holds the secret key, so lend it to the realm of the bridge alone.
+
+### The network words
+
+On `apple`, the root gets a word for a network that forwards the UDP port of the host to the task:
+
+```
+sealab realm bind --network bridge=pasta:--map-guest-addr,none,-u,47842
+```
+
+On `us`, the root gets a word for a network that reaches the address of `apple`:
+
+```
+sealab realm bind --network bridge=pasta:--map-guest-addr,none
+```
+
+Each word gives its task the internet too (`docs/reference/realms.md`, "A realm's networks").
+Give a word with a port to one realm, which runs one task with it: two tasks with one port both start, and one of them gets the packets.
+
+### The peer realms and the keys
+
+Each host makes one realm for the other host.
+On `apple`, the realm `us` holds what `apple` lends, and nothing else:
+
+```
+sealab realm new us --bind /apple/cider=/cider --image base --network bridge --volume bridge:bridge
+sealab task run --realm us base -- sh -c 'cat > /vol/bridge/sealab-bridge && chmod 755 /vol/bridge/sealab-bridge' < sealab-bridge
+sealab task run --realm us base -- /vol/bridge/sealab-bridge key --key /vol/bridge/apple.key
+```
+
+The Linker of `apple` receives each call under the name that the bridge serves on `us`, which is `apple` here.
+So the realm binds each service that it lends under that prefix: `/apple/cider`.
+
+On `us`, the realm `peers` holds the bridge:
+
+```
+sealab realm new peers --image base --network bridge --volume bridge:bridge
+sealab task run --realm peers base -- sh -c 'cat > /vol/bridge/sealab-bridge && chmod 755 /vol/bridge/sealab-bridge' < sealab-bridge
+sealab task run --realm peers base -- /vol/bridge/sealab-bridge key --key /vol/bridge/us.key
+```
+
+`sealab-bridge key` makes the key file, with mode 0600, when it is missing, and prints the public key.
+Each operator gives the public key to the other.
+The public key is no secret.
+
+### The two daemons
+
+On `apple`, the bridge connects each stream of the peer to the socket of its own task:
+
+```
+sealab daemon new bridge --realm us --network bridge base -- \
+  /vol/bridge/sealab-bridge --key /vol/bridge/apple.key --peer KEY-OF-US \
+  --connect /run/sealab/sealab.sock --port 47842
+```
+
+On `us`, the bridge serves the name `apple` and dials, and the root binds the realm of the bridge:
+
+```
+sealab daemon new apple --realm peers --serve apple --local --network bridge base -- \
+  /vol/bridge/sealab-bridge --key /vol/bridge/us.key --peer KEY-OF-APPLE \
+  --listen /run/sealab/serve/apple.sock --peer-addr ADDRESS-OF-APPLE:47842
+sealab realm bind --bind /peers=./peers
+```
+
+`ADDRESS-OF-APPLE` is an IP address: the bridge resolves no name.
+With `--local`, the realm `peers` gets no bind of `apple`, so only the path `/peers/apple` of the root leads to the bridge.
+The root lends `/peers`, or a path below it, to a realm as it lends any path.
+
+### The first call
+
+In a task that holds `/peers`:
+
+```
+sealab service call /peers/apple/cider/Press '{"apples": 3}'
+```
+
+The call reaches the daemon `apple`, crosses the link, and arrives at the Linker of `apple` as a call of `/apple/cider/Press` by the task of the daemon `bridge`.
+
+## What the far side sees
+
+A service of `apple` sees one caller for every call of the other host: the task of the daemon `bridge` in the realm `us`.
+Its `Sealab-Realm` names that realm, that daemon and that task, by ids.
+It does not learn which task of `us` made the call.
+The calls count against the limits of the realm `us`, and against the Linker's bounds on the calls of one realm.
+
+## What `sealab service list` shows
+
+`sealab service list` shows an error for the name of a bridge: `does not answer: the service's description does not follow the contract`.
+`sealab service describe` of a path below the name fails with the same error.
+The Linker of `us` reads the description of a served name with `GET /apple`.
+The Linker of `apple` answers that with the listing of a set, because `/apple` is the set of the names that it lends, and a listing is no description.
+A call of a path below the name works, and `GET` of `/peers/apple/cider` on the socket of a task gives the description of `cider`.
+
+## What the holder of the peer key can do
+
+On the host that lends, the holder of the key of `us` calls each path that the realm `us` holds, as often as that realm's limits allow.
+The bridge checks no path: the realm is the wall.
+So give that realm only what the other host may use, and never `sealab.realm` or `sealab.task` unless those are the lending.
+A path that the realm does not hold answers `not_found`.
+
+On the host that borrows, the holder of the key of `apple` answers each call of `/peers/apple`, with any answer.
+A bridge with `--connect` gives its peer the calls of that socket, and a bridge without it gives none.
+
+With `--relay` or `--lookup`, the peer also learns addresses of the host ("What leaves the host").
+A third key gets no stream: the bridge closes its connection after the handshake, which proves the key, and before it reads a byte of a stream.
+
+## End a lending
+
+On `apple`, `sealab daemon stop bridge --realm us` ends the link until `sealab daemon start bridge --realm us`.
+`sealab realm remove us` ends the lending, with the realm and its daemon.
+On `us`, the same commands for the daemon `apple` and the realm `peers` end the borrowing.
+While the link is down, a call of a path below `/peers/apple` answers `unavailable`, with the reason that the bridge of `us` gives.
+To lend less, remove the realm and make it again with fewer binds.
+
+## The program
+
+```
+sealab-bridge key --key FILE
+sealab-bridge --key FILE --peer KEY [--listen SOCKET] [--connect SOCKET]
+              [--port PORT] [--addr IP] [--peer-addr IP:PORT]
+              [--relay URL] [--lookup]
+```
+
+- `--key FILE` names the secret key.
+  The program makes the file at its first start, with mode 0600, and refuses a file that the group or others can use.
+  It writes the file under another name and renames it into place, so a stop at any moment leaves the whole key or no key file.
+  It refuses a file that holds no key, such as an empty file, with a message that names the file.
+- `--peer KEY` names the one public key that the program admits and dials.
+- `--listen SOCKET` listens on the unix socket and copies each connection to a new stream.
+  The socket has mode 0666, which a served name needs (`docs/realm-contract.md`, "A call into a served name"), and the program makes it under another name and renames it into place.
+- `--connect SOCKET` copies each stream of the peer to a new connection of the unix socket.
+- `--port PORT` and `--addr IP` name the local UDP socket.
+  The default is a port that the system picks, on `0.0.0.0`.
+- `--peer-addr IP:PORT` names where the peer accepts.
+
+One process may listen and connect, and one link carries both directions.
+One link carries at least 256 calls at once in each direction, and 256 is the number of calls that the Linker lets into one served name at once.
+A call above the limit of the link waits, with no answer, until enough other calls end.
+A program with `--peer-addr`, `--relay` or `--lookup` dials, and any program accepts its peer.
+When both programs dial, they hold two connections, and a new call goes to the newest connection that is open.
+
+A link ends after 5 seconds with nothing from the peer, and each end sends a keep-alive each second.
+A program that dials waits 1 second after a link ends or a dial fails, and dials again.
+It doubles the wait each time, to at most 30 seconds, until a link stays up for 30 seconds.
+With no link, a caller of `--listen` gets at once an answer of HTTP with the status 503 and the sealab error `unavailable`, which states the reason.
+This is the one place where the program writes HTTP.
+A call in flight fails when its link ends.
+
+The log has one line for a link that comes up, with its path, `direct` with the address or `relay` with the URL; one line for a link that goes down, with the reason; and one line for the first refused key.
+After that line, the refused keys have at most one line each minute, which names one key and counts the other refusals since the last such line.
+It has no line for a call.
+A failure that repeats, such as a dial that fails, has one line until the failure changes.
+A line holds a space in place of each control character, so a reason that the peer gives starts no line of its own.
+
+### What leaves the host
+
+With neither `--relay` nor `--lookup`, the program uses no relay, no lookup service, no port mapping and no DNS.
+The program owns its UDP socket, and sends through it to two kinds of address alone: the address of `--peer-addr`, and an address that a datagram came from.
+So it answers a third key that calls it until the handshake has proven the key, and it sends nothing to an address that a key names.
+It tells the peer no address of the host.
+
+With `--relay` or `--lookup`, iroh owns the UDP socket, so that it finds a direct path beside the relay.
+iroh has no setting that stops two more things.
+Each end tells the other the addresses of its UDP socket: with the default `--addr`, each IPv4 address of an interface of the task with the port, and in a task those are addresses of the host.
+Each end then sends UDP probes to the addresses that the other end named.
+The accepting end may tell these addresses to a third key too, and may send UDP probes to addresses that the third key names, between the end of the handshake and the close.
+`--addr IP` binds the socket to one address, and the program then names that address alone.
+When that address is the one that the peer already sends to, the peer learns nothing new and probes nothing else.
+
+- `--relay URL` uses the relay at the URL, which both ends name.
+  The relay learns both public keys and the addresses of both hosts, and carries the link while no direct path stands.
+  The program resolves the relay's name with the DNS of its task.
+- `--lookup` publishes the public key with the URL of the relay of `--relay` and the addresses of the UDP socket to the lookup service of n0, the makers of iroh, and asks it for the addresses of the peer.
+
+With either option, the program resolves names with the DNS of its task and with no other resolver.
+
+### What a sender with no key can do
+
+Whoever reaches the UDP port sends datagrams to it, and needs no key for that.
+A key that is not the peer's gets no stream, and its refusals write at most one line each minute to the log.
+
+With neither `--relay` nor `--lookup`, iroh keeps a record of about 130 bytes for each address that a datagram came from, and frees none while the program runs.
+iroh gives the program no call that frees a record, and none that bounds their number.
+So a sender that forges its source addresses grows the memory of the program: one million such datagrams took it from 35 MB to 167 MB.
+The bound is the memory limit of the realm of the bridge, which is 2 GiB for a realm directly below the root that names no `--memory` (`docs/reference/realms.md`, "Names, labels, limits and depth").
+At that limit the kernel can kill the program, and the daemon then starts it again, with no record.

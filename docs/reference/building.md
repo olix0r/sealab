@@ -71,6 +71,8 @@ Another module can import `service` and `service/servicetest` alone (see `docs/r
 - `images/svc-llama/Containerfile`: the image of the llama service: llama.cpp's server, built with CUDA in a first stage, and the binary `sealab-svc-llama`, on Ubuntu 26.04.
 - `images/svc-git/Containerfile`: the image of the git service: the binary `sealab-svc-git`, git and the client of SSH.
 - `images/svc-telemetry/Containerfile`: the image of the telemetry service, the binary `sealab-svc-telemetry` on `scratch`.
+- `bridge/`: the program `sealab-bridge`, a Rust package with its own `Cargo.lock`, which `go build ./...` and `go test ./...` do not see (see "The bridge" and `docs/reference/bridge.md`, "A bridge"); `bridge/try.sh` runs both ends between two realms.
+- `images/bridge/Containerfile`: the image of a bridge, the binary `sealab-bridge` on `scratch`.
 - `images/base/Containerfile`: the base image: the `sealab` binary with its names `sealab-proxy` and `git-remote-sealab`, a shell, `curl`, `jq`, `python3` and the module `sealab` for it; and its stage `lower`, the base image without the binary.
 - `images/base/sealab.py`: the module `sealab` for Python (see `docs/reference/agents.md`, "The module `sealab` for Python"), and `images/base/module_test.go`, `images/base/trace_test.go`, `images/base/stream_test.go` and `images/base/serve_test.go`, its tests, and `images/base/changes_test.go`, which reads the stream of a stand-in through the package `service` and the module.
 - `images/agent/Containerfile`: layers on the stage `lower` of a base image with Claude Code, the Codex CLI and the Antigravity CLI, their names as links to the binary `sealab`, the binary and the skill (see `docs/reference/agents.md`, "The agent image").
@@ -139,6 +141,22 @@ A test checks the form of an image, and not that its binary comes from this buil
 
 With the race detector, on one host, in a realm, the whole suite from an empty cache took about 130 seconds with no bound on CPU and about 160 seconds with four cores, for about 940 and 380 seconds of CPU.
 These are one run each: the bounded run passed, and the other had one failed test.
+
+## The bridge
+
+`bridge/` needs Rust 1.91 or later with Cargo, and a C compiler, which the build scripts of the crates `ring` and `blake3` run.
+The Go build and the Go tests need neither.
+
+```
+cargo test --locked --manifest-path bridge/Cargo.toml
+RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --locked \
+  --target x86_64-unknown-linux-gnu --manifest-path bridge/Cargo.toml
+```
+
+The first build fetches the crates that `bridge/Cargo.lock` names, and a build with those crates in `CARGO_HOME` runs with no network.
+The tests run two ends in one process over the loopback, with unix sockets in the directory of temporary files, and use no other network.
+The second command links the C library statically, so the binary runs in an image with no library, such as `images/bridge/Containerfile` builds.
+`bridge/try.sh` is the end-to-end run, in a realm with two network words (see its head).
 
 ## A build with Nix
 

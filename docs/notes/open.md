@@ -108,3 +108,19 @@ This note holds the points of the design that are not settled, each as a questio
 - **The team's realm.** The operator makes it with one long command and one volume (`docs/team/README.md`, "The realm").
   Can it be shorter?
 - **A reviewer of another harness.** This project's briefs name one harness.
+
+## A bridge
+
+`docs/reference/bridge.md` describes a bridge.
+
+- **The name of a bridge in a list.** `GET` of the name gives the listing of a set, and the near Linker takes it for a description that breaks the contract, so `sealab service list` shows an error.
+  A served name could state that it is a tree, and the Linker could hand its listing on.
+- **The first part of a path.** The lending host binds each service under the name that the bridge has on the other host.
+  Does the bridge cut that part instead?
+- **The interface of iroh.** `bridge/src/udp.rs` uses an interface that iroh calls unstable, so `bridge/Cargo.toml` names one exact version.
+  Does iroh get a setting that stops its own IP transport from telling addresses and from probing?
+- **The memory that a sender with no key grows.** The limit of the realm is the one bound.
+- **Two first starts at once on one key file** can give two keys, and the file holds the last one.
+- **A network with rules for destinations.** The word of a bridge gives its task the internet too.
+- **What a bridge shows in `sealab top`:** the state of the link, and whether its path is direct.
+- **Two hosts on two networks.** Nobody has joined them.

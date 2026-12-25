@@ -1,0 +1,18 @@
+# The image of a bridge: the static binary sealab-bridge on `scratch`, with
+# no shell and no other file. Its entry point is the binary, so a daemon's
+# command is the binary's flags (docs/reference/bridge.md, "The program").
+# The binary holds the certificate authorities that --relay and --lookup
+# need, so the image holds none.
+#
+# Build from the repository root, with the static binary in bin:
+#   RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --locked \
+#     --target x86_64-unknown-linux-gnu --manifest-path bridge/Cargo.toml
+#   cp bridge/target/x86_64-unknown-linux-gnu/release/sealab-bridge bin/
+#   podman build -t localhost/sealab-bridge:dev -f images/bridge/Containerfile bin
+#
+# The build of the binary fetches the crates of bridge/Cargo.lock. The build
+# of the image fetches nothing.
+# The image holds no key: the key file is in a volume of the bridge's realm.
+FROM scratch
+COPY sealab-bridge /sealab-bridge
+ENTRYPOINT ["/sealab-bridge"]

@@ -1,0 +1,20 @@
+[package]
+name = "sealab-bridge"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# No default feature: the feature portmapper asks the gateway of the host for a
+# port, and the bridge must not.
+# The feature unstable-custom-transports lets the bridge own its UDP socket
+# (src/udp.rs). iroh promises no stable interface for it, so the version is
+# exact. iroh-base, n0-watcher and noq-udp give types of that interface.
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring-ml-kem", "unstable-custom-transports"] }
+iroh-base = { version = "=1.7.0", default-features = false }
+n0-watcher = "1"
+noq-udp = "=1.7.0"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+
+[profile.release]
+strip = true
