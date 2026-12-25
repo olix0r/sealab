@@ -29,7 +29,8 @@ in udp 4433 from public
 ## The forms
 
 ```
-set    = [ allow *( newline allow ) ] [ newline ]
+set    = [ allow *( sep allow ) ] [ newline ]
+sep    = "," / newline
 allow  = "out" ( "tcp" / "udp" / "tls" ) "to" ( name / place ) ":" ports
        / "in"  ( "tcp" / "udp" ) port "from" place
 name   = [ "*." ] label 1*( "." label )
@@ -41,6 +42,7 @@ ports  = port [ "-" port ]
 - A `label` is `a` to `z`, `0` to `9` and `-`, in lower case. A name holds at least one dot and no final dot, and it is not an address. So each word without a dot belongs to the language, and a later word changes no old text.
 - A `port` is 1 to 65535. A range states the low port first, and holds both ends.
 - A prefix has no bit below its length. An IPv6 address always stands in brackets. A prefix within the loopback range is refused, and the error says `host`. A prefix within an IPv6 range that holds an IPv4 address is refused, and the IPv4 prefix states it.
+- A comma or a newline separates two allowances, so a set is one line or many. `rasta` prints a set on one line with `, ` between its allowances.
 - `rasta` refuses a set that holds a text outside these forms. It skips nothing.
 
 ## What each part means
@@ -138,8 +140,8 @@ One allowance is within another when each of these holds:
 
 ## Where the texts stand
 
-- **A command:** `rasta run --allow 'out tls to api.example.com:443' --allow 'in tcp 8080 from host' -- …`. One option holds one allowance.
-- **JSON:** a set is an array of strings, one allowance in each.
+- **A command:** `rasta run --allow 'out tls to relay.example.net:443, in udp 4433 from public' -- …`. One option holds a set, and several options add up.
+- **JSON:** a set is one string, or an array of strings; each string is a set.
 - **A fact:** the member `allowance` holds the text of the allowance that permitted the opening.
 - **An error** names the place of the fault, and the text that works when `rasta` knows it:
 
