@@ -1042,7 +1042,7 @@ impl Opener {
                     ("error", "the mover took no socket".into()),
                     ("ms", 0.into()),
                 ]);
-                self.facts.write("close", &moving.fields);
+                self.facts.flow("close", &moving.fields);
             }
         }
         passed.is_ok()
@@ -1149,7 +1149,7 @@ impl Opener {
             fields.push(("asked", asked.to_string().into()));
         }
         fields.push(("allowance", self.allowance(allowance)));
-        self.facts.write("open", &fields);
+        self.facts.flow("open", &fields);
         fields.retain(|(key, _)| *key != "allowance" && *key != "asked");
         let number = self.next_opening.fetch_add(1, Ordering::Relaxed);
         if !self.move_flow(number, true, island, host, fields, slot) {
@@ -1235,7 +1235,7 @@ impl Opener {
             ("port", port.into()),
             ("allowance", self.allowance(allowance)),
         ];
-        self.facts.write("open", &fields);
+        self.facts.flow("open", &fields);
         fields.retain(|(key, _)| *key != "allowance");
         let number = self.next_opening.fetch_add(1, Ordering::Relaxed);
         let request = self.next_request.fetch_add(1, Ordering::Relaxed);
@@ -1285,7 +1285,7 @@ impl Opener {
                 ("error", error.into()),
                 ("ms", (waiting.started.elapsed().as_millis() as u64).into()),
             ]);
-            self.facts.write("close", &waiting.fields);
+            self.facts.flow("close", &waiting.fields);
         }
     }
 
@@ -1465,7 +1465,10 @@ impl Opener {
                 fields.push(("reset", true.into()));
             }
             fields.push(("ms", (started.elapsed().as_millis() as u64).into()));
-            self.facts.write("close", &fields);
+            match flow {
+                true => self.facts.flow("close", &fields),
+                false => self.facts.write("close", &fields),
+            }
         }
         Ok(())
     }

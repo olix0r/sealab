@@ -11,20 +11,58 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 /// The rate of the facts of refusals and of lookups: this many at once, and
 /// this many more in each second. A task makes a refusal with one packet and
 /// a lookup with one datagram, so without a rate it fills the disk of the
-/// host. An opening costs the task a connection, and the facts of an opening
-/// and of its close have no rate.
+/// host. An opening of TCP costs the task or a peer a connection, and the
+/// facts of that opening and of its close have no rate.
 const BURST: f64 = 50.0;
 const EACH_SECOND: f64 = 10.0;
+/// The rate of the facts of UDP flows, their opens and closes together. A
+/// flow costs one datagram, and a peer outside sends it under any source.
+const FLOW_BURST: f64 = 100.0;
+const FLOW_EACH_SECOND: f64 = 20.0;
 
 pub struct Facts(Mutex<State>);
 
-struct State {
-    to: File,
-    /// The facts with a rate that the rate still permits, and the moment of that count.
+/// A count of facts that refills with the time.
+struct Rate {
+    burst: f64,
+    each_second: f64,
+    /// The facts that the rate still permits, and the moment of that count.
     permitted: f64,
     counted: Instant,
     /// The facts that the rate left out since the last fact that counted them.
     left_out: u64,
+}
+
+impl Rate {
+    fn new(burst: f64, each_second: f64) -> Rate {
+        Rate {
+            burst,
+            each_second,
+            permitted: burst,
+            counted: Instant::now(),
+            left_out: 0,
+        }
+    }
+
+    /// Takes one fact from the rate, or counts it as left out.
+    fn permits(&mut self) -> bool {
+        let now = Instant::now();
+        let gained = now.duration_since(self.counted).as_secs_f64() * self.each_second;
+        self.permitted = (self.permitted + gained).min(self.burst);
+        self.counted = now;
+        if self.permitted < 1.0 {
+            self.left_out += 1;
+            return false;
+        }
+        self.permitted -= 1.0;
+        true
+    }
+}
+
+struct State {
+    to: File,
+    refusals: Rate,
+    flows: Rate,
 }
 
 /// The date of a day, counted from 1970-01-01, in the Gregorian calendar.
@@ -78,15 +116,27 @@ fn now() -> String {
 }
 
 impl State {
-    /// Writes one fact with one call, so two facts never mix. Before it, a
-    /// fact counts the refusals that the rate left out.
-    fn write(&mut self, ev: &str, fields: &[(&str, Value)]) {
+    /// The facts that count what the two rates left out, when they left out
+    /// some. Each count starts anew.
+    fn counts(&mut self) -> String {
         let mut text = String::new();
-        if self.left_out > 0 {
-            let count = [("why", "left-out".into()), ("count", self.left_out.into())];
-            text = line(&now(), "refuse", &count);
-            self.left_out = 0;
+        let refusals = std::mem::take(&mut self.refusals.left_out);
+        if refusals > 0 {
+            let count = [("why", "left-out".into()), ("count", refusals.into())];
+            text.push_str(&line(&now(), "refuse", &count));
         }
+        let flows = std::mem::take(&mut self.flows.left_out);
+        if flows > 0 {
+            let count = [("proto", "udp".into()), ("count", flows.into())];
+            text.push_str(&line(&now(), "left-out", &count));
+        }
+        text
+    }
+
+    /// Writes one fact with one call, so two facts never mix. Before it, a
+    /// fact counts what a rate left out.
+    fn write(&mut self, ev: &str, fields: &[(&str, Value)]) {
+        let mut text = self.counts();
         text.push_str(&line(&now(), ev, fields));
         // A reader of facts that is gone does not end the task's network.
         let _ = self.to.write_all(text.as_bytes());
@@ -97,9 +147,8 @@ impl Facts {
     pub fn new(to: File) -> Facts {
         Facts(Mutex::new(State {
             to,
-            permitted: BURST,
-            counted: Instant::now(),
-            left_out: 0,
+            refusals: Rate::new(BURST, EACH_SECOND),
+            flows: Rate::new(FLOW_BURST, FLOW_EACH_SECOND),
         }))
     }
 
@@ -109,36 +158,37 @@ impl Facts {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Writes the fact of an opening or of a close.
+    /// Writes the fact of an opening of TCP or of its close.
     pub fn write(&self, ev: &str, fields: &[(&str, Value)]) {
         self.state().write(ev, fields);
     }
 
-    /// Writes the fact of a refusal or of a lookup, when the rate permits
-    /// one. A fact that the rate leaves out is counted, and a later fact
-    /// holds the count: `"ev":"refuse","why":"left-out","count":N`.
-    pub fn limited(&self, ev: &str, fields: &[(&str, Value)]) {
+    /// Writes the fact of the open or of the close of a UDP flow, when the
+    /// rate of flows permits one. A later fact counts those that it leaves
+    /// out: `"ev":"left-out","proto":"udp","count":N`.
+    pub fn flow(&self, ev: &str, fields: &[(&str, Value)]) {
         let mut state = self.state();
-        let now = Instant::now();
-        let gained = now.duration_since(state.counted).as_secs_f64() * EACH_SECOND;
-        state.permitted = (state.permitted + gained).min(BURST);
-        state.counted = now;
-        if state.permitted >= 1.0 {
-            state.permitted -= 1.0;
+        if state.flows.permits() {
             state.write(ev, fields);
-        } else {
-            state.left_out += 1;
         }
     }
 
-    /// Writes the count of the refusals that the rate left out, when there
+    /// Writes the fact of a refusal or of a lookup, when the rate permits
+    /// one. A later fact counts those that it leaves out:
+    /// `"ev":"refuse","why":"left-out","count":N`.
+    pub fn limited(&self, ev: &str, fields: &[(&str, Value)]) {
+        let mut state = self.state();
+        if state.refusals.permits() {
+            state.write(ev, fields);
+        }
+    }
+
+    /// Writes the counts of the facts that the rates left out, when there
     /// are some. The opener calls this at its end.
     pub fn end(&self) {
         let mut state = self.state();
-        if state.left_out > 0 {
-            let count = [("why", "left-out".into()), ("count", state.left_out.into())];
-            let text = line(&now(), "refuse", &count);
-            state.left_out = 0;
+        let text = state.counts();
+        if !text.is_empty() {
             let _ = state.to.write_all(text.as_bytes());
         }
     }
@@ -227,6 +277,44 @@ mod tests {
         assert_eq!(lines[open - 1]["why"], "left-out");
         // The file stays small, whatever the task does.
         assert!(lines.len() < 100, "{}", lines.len());
+    }
+
+    #[test]
+    fn the_flows_have_a_rate_of_their_own_and_a_fact_counts_those_left_out() {
+        let (facts, path) = facts_in_a_file("flows");
+        let started = Instant::now();
+        const FLOWS: u64 = 20_000;
+        for port in 0..FLOWS {
+            let ev = if port % 2 == 0 { "open" } else { "close" };
+            facts.flow(ev, &[("proto", "udp".into()), ("port", port.into())]);
+        }
+        let took = started.elapsed().as_secs_f64();
+        // The flows take nothing from the rate of refusals, and a connection
+        // has no rate.
+        for port in 0..50u64 {
+            facts.limited("refuse", &[("port", port.into())]);
+            facts.write("open", &[("proto", "tcp".into())]);
+        }
+        facts.end();
+        let lines = read(&path);
+        let _ = std::fs::remove_file(&path);
+        let count = |f: &dyn Fn(&Value) -> bool| lines.iter().filter(|fact| f(fact)).count();
+        assert_eq!(count(&|fact| fact["ev"] == "refuse"), 50);
+        assert_eq!(count(&|fact| fact["proto"] == "tcp"), 50);
+        let written = count(&|fact| fact.get("port").is_some() && fact["proto"] == "udp") as u64;
+        assert!(
+            written >= 100 && written as f64 <= 101.0 + 20.0 * took,
+            "{written} facts of flows in {took} s"
+        );
+        let left_out: u64 = lines
+            .iter()
+            .filter(|fact| fact["ev"] == "left-out")
+            .map(|fact| {
+                assert_eq!(fact["proto"], "udp");
+                fact["count"].as_u64().unwrap()
+            })
+            .sum();
+        assert_eq!(written + left_out, FLOWS);
     }
 
     #[test]

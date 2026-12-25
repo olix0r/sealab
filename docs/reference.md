@@ -92,8 +92,10 @@ The island holds IP traffic alone. A socket of another family passes beside it: 
 - The island gives a ping socket to a process of group 0, as podman's default does in a container's own network. The table refuses the echo request, so a ping fails with "operation not permitted" and leaves a fact.
 - The table logs 200 refused packets at once, and 100 more in each second. It rejects each packet over that, and counts none. The rate of refusals below holds for what the table logs.
 - A `refuse` has a `why`. Beside those of a decision: `full` (the bound), `peer-address` (a peer whose address the island cannot take), `no-socket` (no socket for the flow or for the peer), `no-flow` (a datagram at a port of the task's flows from a stranger).
-- A fact has `ev`: `open`, `close`, `refuse`, `resolve` (a lookup that the opener answered) or `refuse-name` (a lookup that it refused).
-- Refusals and lookups have one rate together: 50 at once, then 10 each second. A fact `"ev":"refuse","why":"left-out","count":N` counts those that the rate left out. A task makes each of them with one packet. Openings and closes have no rate: each costs the task a real connection or a flow.
+- A fact has `ev`: `open`, `close`, `refuse`, `resolve` (a lookup that the opener answered) `refuse-name` (a lookup that it refused) or `left-out` (a count of the facts of UDP flows that the rate left out).
+- Refusals and lookups have one rate together: 50 at once, then 10 each second. A fact `"ev":"refuse","why":"left-out","count":N` counts those that the rate left out. A task makes each of them with one packet.
+- The `open` and the `close` of a UDP flow have a rate of their own: 100 at once, then 20 each second. A flow costs one datagram, and an outside peer sends that under any source. A fact `"ev":"left-out","proto":"udp","count":N` counts the opens and closes that the rate left out, so an `open` may stand without its `close`, and a `close` without its `open`. The `open` and the `close` of a TCP connection have no rate: each costs a real connection.
+- `rasta` sets no bound on the size of the file: the supervisor owns the file.
 
 ## The processes
 

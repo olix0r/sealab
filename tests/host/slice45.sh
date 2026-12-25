@@ -701,22 +701,39 @@ else
 fi
 ends
 
+# flow_facts NAME EV: how many facts EV of UDP flows the facts of a run hold.
+flow_facts() {
+    grep -c "\"ev\":\"$2\",\"dir\":\"[a-z]*\",\"proto\":\"udp\"" "$WORK/$1.facts"
+}
+
+# flows_counted NAME: the opens and closes of UDP flows of a run: those that
+# the facts state, and those that a fact counts as left out.
+flows_counted() {
+    left=$(sed -n 's/.*"ev":"left-out","proto":"udp","count":\([0-9]*\).*/\1/p' "$WORK/$1.facts" |
+        awk '{ sum += $1 } END { print sum + 0 }')
+    echo $(($(flow_facts "$1" open) + $(flow_facts "$1" close) + left))
+}
+
 # --- 7. Load: 500 flows and 200 inbound connections. No flow gets an
-# answer, so each ends 30 seconds after its datagram.
+# answer, so each ends 30 seconds after its datagram. The facts of flows have
+# a rate: 100 at once, then 20 each second, and a fact counts the rest.
 if starts load "in tcp $CLAIM from host, out udp to host:$PORT, out tls to public:443" load "$CLAIM" "$PORT"; then
     RUN=$(pid_of_run load)
     MOVER=$(pgrep -P "${RUN:-0}" -f ' mover confine ' | head -n 1)
     at_start=$(sockets_of "$MOVER")
     client load-go tcp 127.0.0.1 "$CLAIM" go
-    WHY="the client gave \"$(gave load-go)\"; the echo heard $(heard 'quiet-[0-9]*'); the facts hold $(grep -c '"ev":"open","dir":"out","proto":"udp"' "$WORK/load.facts") opens of flows; rasta said: $(said load)"
-    check "load: the task sends 500 datagrams from 500 sockets, the echo hears 500, and the facts hold 500 opens" \
-        sh -c "grep -q '^tcp answer sent 500\$' '$WORK/load-go.out' && [ \"\$(podman logs '$ECHO' 2>/dev/null | grep -c ' quiet-[0-9]*\$')\" -eq 500 ] && [ \"\$(grep -c '\"ev\":\"open\",\"dir\":\"out\",\"proto\":\"udp\"' '$WORK/load.facts')\" -eq 500 ]"
+    WHY="the client gave \"$(gave load-go)\"; the echo heard $(heard 'quiet-[0-9]*'); rasta said: $(said load)"
+    check "load: the task sends 500 datagrams from 500 sockets, and the echo hears 500" \
+        sh -c "grep -q '^tcp answer sent 500\$' '$WORK/load-go.out' && [ \"\$(podman logs '$ECHO' 2>/dev/null | grep -c ' quiet-[0-9]*\$')\" -eq 500 ]"
+    opens=$(flow_facts load open)
+    WHY="the facts hold $opens opens of flows"
+    check "load: the facts hold the opens of 100 flows and more, and not of each of the 500" \
+        [ "$opens" -ge 100 -a "$opens" -lt 500 ]
     # Each flow has a socket of the island of its own, which takes the
     # datagrams of its one source: no flow takes the datagram of another.
     ports=$(podman logs "$ECHO" 2>/dev/null | sed -n 's/^datagram at .* from [0-9.]* \([0-9]*\) quiet-[0-9]*$/\1/p' | sort -u | wc -l)
-    WHY="the echo saw $ports different source ports; the facts hold $(grep -c '"ev":"open","dir":"out","proto":"udp"' "$WORK/load.facts") opens of flows"
-    check "load: the echo saw 500 different source ports, and the facts hold 500 opens" \
-        sh -c "[ '$ports' -eq 500 ] && [ \"\$(grep -c '\"ev\":\"open\",\"dir\":\"out\",\"proto\":\"udp\"' '$WORK/load.facts')\" -eq 500 ]"
+    WHY="the echo saw $ports different source ports"
+    check "load: the echo saw 500 different source ports" [ "$ports" -eq 500 ]
     under_load=$(sockets_of "$MOVER")
     client load-many many 127.0.0.1 "$CLAIM" 200
     WHY="the client gave \"$(gave load-many)\"; the facts hold $(grep -c '"ev":"refuse"' "$WORK/load.facts") refusals; rasta said: $(said load)"
@@ -738,9 +755,10 @@ if starts load "in tcp $CLAIM from host, out udp to host:$PORT, out tls to publi
     else
         not_ok "load: the mover's count of sockets returns to its start" "pid \"$MOVER\" holds $at_start at the start, $under_load under the flows, and $at_end after them"
     fi
-    WHY="the facts hold $(grep -c '"ev":"close","dir":"out","proto":"udp"' "$WORK/load.facts") closes of flows"
-    check "load: the facts hold the close of each of the 500 flows" \
-        [ "$(grep -c '"ev":"close","dir":"out","proto":"udp"' "$WORK/load.facts")" -eq 500 ]
+    counted=$(flows_counted load)
+    WHY="the facts state or count $counted opens and closes of flows"
+    check "load: the facts state or count the open and the close of each of the 500 flows" \
+        [ "$counted" -eq 1000 ]
 else
     not_ok "load: a task with three allowances starts and listens" "the task gave \"$(gave load)\"; rasta said: $(said load)"
 fi
