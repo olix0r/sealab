@@ -75,7 +75,7 @@ func inwardNames(own *realmOut) (map[string]string, []string) {
 func stated(r *realmOut) statedRealm {
 	out := statedRealm{
 		members: members{
-			Bind: map[string]string{}, Images: map[string]string{}, Networks: map[string]string{}, Devices: map[string]string{},
+			Bind: map[string]string{}, Images: map[string]string{}, Networks: map[string]string{}, Devices: map[string]string{}, Island: map[string]string{},
 			Attrs: r.Attrs, Env: r.Env, Workdir: r.Workdir, MemoryMax: r.MemoryMax, ProcessesMax: r.ProcessesMax, CPUMax: r.CPUMax,
 		},
 		Daemons: map[string]daemonMembers{},
@@ -95,6 +95,13 @@ func stated(r *realmOut) statedRealm {
 	}
 	for _, d := range r.Devices {
 		out.Devices[d.Device] = d.Given
+	}
+	// Each entry that one bind gives has the whole bind, so the text takes it
+	// once, and a prefix stays a prefix.
+	for _, i := range r.Island {
+		if name, source, ok := strings.Cut(i.Given, "="); ok {
+			out.Island[name] = source
+		}
 	}
 	for _, v := range slices.SortedFunc(slices.Values(r.Volumes), func(a, b volumeOut) int { return cmp.Compare(a.Name, b.Name) }) {
 		out.Volumes = append(out.Volumes, v.Given)

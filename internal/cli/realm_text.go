@@ -417,7 +417,7 @@ func (r statedRealm) check(place string) error {
 	for _, m := range []struct {
 		member  string
 		sources map[string]string
-	}{{"bind", r.Bind}, {"images", r.Images}, {"networks", r.Networks}, {"devices", r.Devices}} {
+	}{{"bind", r.Bind}, {"images", r.Images}, {"networks", r.Networks}, {"devices", r.Devices}, {"island", r.Island}} {
 		for _, name := range sortedNames(m.sources) {
 			if m.sources[name] == "" {
 				return fmt.Errorf("%s: the source is empty", below(below(place, m.member), name))

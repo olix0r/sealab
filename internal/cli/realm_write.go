@@ -166,6 +166,14 @@ func (c *client) lacked(held reach, here *rootInfo, text, live *realmText, daemo
 				}
 			}
 		}
+		// A source of an island is held at or above a path of the caller's
+		// island, and not below one: see the Linker's resolveIsland.
+		for _, name := range sortedNames(r.Island) {
+			source := r.Island[name]
+			if !slices.ContainsFunc(here.Island, func(i islandOut) bool { return i.Name == source || strings.HasPrefix(i.Name, source+"/") }) {
+				out = append(out, fmt.Sprintf("%s: the allowance %s", below(below(place, "island"), name), source))
+			}
+		}
 		for _, key := range sortedNames(r.Attrs) {
 			// The root has no text, so here is a realm.
 			if value := r.Attrs[key]; here.Realm.Attrs[key] != value {

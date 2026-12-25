@@ -85,14 +85,15 @@ which "sealab realm bind" with no NAME gives on the host. A task of the realm
 runs only the realm's images, each by its word. No network is a wall against the
 host, and its traffic does not pass through sealab. The root's source
 pasta:-u,PORT opens UDP port PORT of the host, on each of its addresses, to the
-task, and pasta:-U,PORT gives the task UDP port PORT of the host's loopback.
-Two realms on one podman network reach each other. No limit bounds the memory
-of a device.
+task, and pasta:-U,PORT gives the task UDP port PORT of the host's loopback. Two
+realms on one podman network reach each other. No limit bounds the memory of a
+device.
 
 Examples:
   sealab realm new team --bind /model/anthropic=/team.anthropic
   sealab realm new team --image agent --image tools=base
   sealab realm new team --network inet --device gpu
+  sealab realm new team --island /llm=/providers/anthropic
   sealab realm new team/helper --bind /model/anthropic --memory 512M
 
 Usage:
@@ -120,6 +121,14 @@ Options:
                                     when its start gives the word WORD;
                                     --device WORD is short for --device
                                     WORD=WORD
+  --island NAME[=SOURCE]            the realm's island, its allowances for the
+                                    network, holds at the path NAME what SOURCE
+                                    gives. SOURCE of --island is a path of the
+                                    realm above, and a prefix gives each
+                                    allowance below it, also one that is added
+                                    later. No task runs in an island yet.
+                                    --island NAME is short for --island
+                                    NAME=NAME
   --volume SOURCE[/PATH]:NAME[:ro]  each task of the realm has the volume SOURCE
                                     at /vol/NAME, read-only with :ro; with
                                     /PATH, the directory PATH of the volume
@@ -215,19 +224,19 @@ The guide to work in a realm: sealab skill
 It prints each name that the realm holds, its protocol, and where it leads among
 the caller's own names. It also prints the realm's limits, memory, processor
 time, the volumes that it owns, its working directory, images, networks,
-devices, volumes and environment, its attributes and the realms below it. It
-counts its own tasks, and lists each daemon and the tasks that have not ended.
-For a name that leads to no service of the host, SOURCE is "daemon NAME" or
-"task ID" for a served name, ./REALM/.../NAME for an inward name, a path from
-the realm, /REALM/.../NAME from above, a path that starts at the root, or in a
-task at the task's own realm, and "nothing serves it now" for a name that no
-live daemon or task serves. Several realms print one after another.
+devices, volumes and environment, its island, its attributes and the realms
+below it. It counts its own tasks, and lists each daemon and the tasks that have
+not ended. For a name that leads to no service of the host, SOURCE is "daemon
+NAME" or "task ID" for a served name, ./REALM/.../NAME for an inward name, a
+path from the realm, /REALM/.../NAME from above, a path that starts at the root,
+or in a task at the task's own realm, and "nothing serves it now" for a name
+that no live daemon or task serves. Several realms print one after another.
 
 Inside a realm, with neither NAME nor --realm: the caller's realm, with its
 name, the caller's task, its limits, its services and protocols, its images, its
-networks, its devices, its volumes, the volumes that it owns and its attributes.
-On the host: the root, with its words and their sources, its names, its
-attributes and the volumes that the host offers. A host name has the SOURCE "-".
+networks, its devices, its volumes, the volumes that it owns, its attributes and
+its island. On the host: the root, with its words and their sources, its island,
+names, attributes and offered volumes. A host name has the SOURCE "-".
 
 Examples:
   sealab realm show team
@@ -250,19 +259,19 @@ The guide to work in a realm: sealab skill
 
 The realm is one that "sealab realm list" lists. Several realms take the change
 in order: one keeps it when a later one fails. --exact takes one NAME. Each
-option sets what it names. A change that adds names, images, networks, devices
-and attributes is taken at any time, but for a name above or below another one
-of the realm. So is one that leads a word to the same thing of the host. Any
-other is refused while a task runs or a daemon is not stopped, at or below the
-realm, or when a realm below loses what it holds. With no NAME, it adds a name
-to the task's realm, or to the root on the host: SOURCE is REALM/.../NAME2, a
-path down to a realm that serves NAME2. NAME2 may be a set. A local path reads
-no bind. In a task it takes only --bind and --exact, and --exact takes only
-such names away. With NAME, the path starts below NAME.
+option sets what it names. A change that adds names, images, networks, devices,
+attributes and allowances is taken at any time, but for a name above or below
+another one of the realm. So is one that leads a word to the same thing of the
+host. Any other is refused while a task runs or a daemon is not stopped, at or
+below the realm, or when a realm below loses what it holds. With no NAME, it
+adds a name to the task's realm, or to the root on the host: SOURCE is
+REALM/.../NAME2, a path down to a realm that serves NAME2. NAME2 may be a set. A
+local path reads no bind. In a task it takes only --bind and --exact, and
+--exact takes only such names away. With NAME, the path starts below NAME.
 
-On the host, it also gives the root words, each with a SOURCE of the host. A
-change of a word is refused while a task runs, or a daemon is not stopped, in a
-realm that holds it. --exact drops the rest of the root. So --exact with only
+On the host, it also gives the root words, each with a SOURCE of the host, and
+allowances. A change of a word is refused while a task runs, or a daemon is not
+stopped, in a realm that holds it. --exact drops the rest. So --exact with only
 --bind takes each word too, and is refused while a realm holds one.
 
 Examples:
@@ -276,6 +285,7 @@ Examples:
   sealab realm bind --image base=localhost/sealab-base:dev
   sealab realm bind --network inet=pasta:--map-guest-addr,none
   sealab realm bind --device gpu=nvidia.com/gpu=0
+  sealab realm bind --island /llm='out tls to api.anthropic.com:443'
 
 Usage:
   sealab realm bind [options] [NAME]...
@@ -312,6 +322,14 @@ Options:
                                     SOURCE by the word WORD, as for realm new.
                                     For the root, SOURCE is a CDI name,
                                     VENDOR/CLASS=NAME, and no path
+  --island NAME[=SOURCE]            the realm holds at NAME what the realm above
+                                    holds at SOURCE, as for realm new. For the
+                                    root, SOURCE is the text of one allowance,
+                                    such as 'out tls to HOST:443'. An added
+                                    allowance is taken at any time. A changed
+                                    text, or a path that goes, waits as a change
+                                    of a word does. No task runs in an island
+                                    yet.
   --volume SOURCE[/PATH]:NAME[:ro]  each task of the realm has the volume SOURCE
                                     at /vol/NAME, as for realm new
   --env KEY=VALUE                   an environment variable of each task of the

@@ -162,7 +162,7 @@ func TestTheHelpsAndTheGuideSayWhatTheRootHolds(t *testing.T) {
 		{"realm bind", realmBindHelp, "In a task it takes only --bind and --exact, and --exact takes only such names away."},
 		{"realm bind", realmBindHelp, "A change of a word is refused while a task runs, or a daemon is not stopped, in a realm that holds it."},
 		{"realm bind", realmBindHelp, "So --exact with only --bind takes each word too, and is refused while a realm holds one."},
-		{"realm show", realmShowHelp, "On the host: the root, with its words and their sources, its names, its attributes and the volumes that the host offers."},
+		{"realm show", realmShowHelp, "On the host: the root, with its words and their sources, its island, names, attributes and offered volumes."},
 		{"the realm topic", realm, "A top-level realm takes the root's: on the host, `sealab realm bind --image WORD=FULL_NAME` gives one."},
 	} {
 		if !strings.Contains(unbroken(c.text), unbroken(c.want)) {
