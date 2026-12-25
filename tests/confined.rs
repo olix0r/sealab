@@ -1143,13 +1143,22 @@ fn many_flows_and_peers_at_a_low_bound_leave_no_descriptor() {
     }
     assert!(settled(flows(mover, of_mover)));
     // The opener holds one unconnected socket for each port of a flow that
-    // lives, and no socket of a flow.
-    let flows_live = flows(mover, of_mover) / 2;
+    // lives, and no socket of a flow. A resting flow may end between two
+    // counts, so each try counts both processes.
+    let counts = || (flows(opener, of_opener), flows(mover, of_mover));
+    let agree = |(ports, sockets): (usize, usize)| settled(sockets) && ports == sockets / 2;
     let deadline = Instant::now() + Duration::from_secs(10);
-    while flows(opener, of_opener) != flows_live && Instant::now() < deadline {
+    let mut seen = counts();
+    while !agree(seen) && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
+        seen = counts();
     }
-    assert_eq!(flows(opener, of_opener), flows_live);
+    assert!(
+        agree(seen),
+        "the opener holds {} sockets of ports, and the mover {} of flows",
+        seen.0,
+        seen.1
+    );
     run.all_live();
 }
 
