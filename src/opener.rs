@@ -450,7 +450,7 @@ impl Opener {
             fields.push(("rcode", rcode.into()));
         }
         fields.push(("allowance", self.allowance(allowance)));
-        self.facts.write("resolve", &fields);
+        self.facts.limited("resolve", &fields);
         (rcode, ttl, addrs)
     }
 
@@ -467,7 +467,7 @@ impl Opener {
         };
         let reply = match lookup(&self.set, &name) {
             Lookup::Refuse => {
-                self.facts.refusal(
+                self.facts.limited(
                     "refuse-name",
                     &[
                         ("name", name.as_str().into()),
@@ -484,7 +484,7 @@ impl Opener {
                 } else {
                     HOST_V6.into()
                 };
-                self.facts.write(
+                self.facts.limited(
                     "resolve",
                     &[
                         ("name", HOST_NAME.into()),
@@ -562,7 +562,7 @@ impl Opener {
                     fields.push(("name", name.as_str().into()));
                 }
                 fields.push(("why", why.text().into()));
-                self.facts.refusal("refuse", &fields);
+                self.facts.limited("refuse", &fields);
                 let _ = self.gate.send(
                     &Down::Refuse {
                         id,
@@ -684,7 +684,7 @@ impl Opener {
 
     /// The fact of a refusal that concerns a peer or a flow.
     fn refuse(&self, dir: &str, proto: &str, addr: IpAddr, port: u16, why: &str) {
-        self.facts.refusal(
+        self.facts.limited(
             "refuse",
             &[
                 ("dir", dir.into()),
@@ -2239,6 +2239,33 @@ pub mod tests {
             }
         );
         assert_eq!(without.facts("refuse-name").len(), 1);
+    }
+
+    #[test]
+    fn the_facts_of_lookups_have_the_rate_of_refusals() {
+        // The opener answers the name of the host itself: a task gets such
+        // an answer with one datagram, as it gets a refusal.
+        let bench = bench("out tcp to host:1", "resolve-rate");
+        const QUESTIONS: u32 = 2000;
+        for id in 0..QUESTIONS {
+            ask(&bench, id, HOST_NAME);
+            assert!(matches!(bench.recv(), Down::Answer { rcode: 0, .. }));
+        }
+        // The next fact with no rate counts those that the rate left out.
+        bench.send(Up::Tcp {
+            id: 1,
+            addr: HOST_V4.into(),
+            port: 1,
+        });
+        let facts = bench.facts("open");
+        let resolved = facts.iter().filter(|fact| fact["ev"] == "resolve").count();
+        assert!((50..100).contains(&resolved), "{resolved} facts of lookups");
+        let left_out: u64 = facts
+            .iter()
+            .filter(|fact| fact["why"] == "left-out")
+            .map(|fact| fact["count"].as_u64().unwrap())
+            .sum();
+        assert_eq!(resolved as u64 + left_out, QUESTIONS as u64);
     }
 
     /// Asks for `text` under the number `id`.

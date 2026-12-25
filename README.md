@@ -71,9 +71,10 @@ rasta run [--allow A]... [--facts FILE] [--nameserver ADDR]... [--no-confine] --
 
 - With `--facts FILE`, the facts go to the file, one line of JSON each, and the container's standard error passes as it is.
 - Without it, `rasta` writes no fact. The container's standard error is its own in each case.
-- A fact has `ev` (`open`, `close`, `refuse`), `dir` (`out`, `in`) and `proto` (`tcp`, `tls`, `udp`). An `open` names the allowance that permits it. A `close` counts the bytes each way.
+- An `open`, a `close` and a `refuse` have `dir` (`out`, `in`) and `proto` (`tcp`, `tls`, `udp`). An `open` names the allowance that permits it. A `close` counts the bytes each way.
 - A `refuse` has a `why`. Beside those of a decision: `full` (the bound), `peer-address` (a peer whose address the island cannot take), `no-socket` (no socket for the flow or for the peer), `no-flow` (a datagram at a port of the task's flows from a stranger).
-- Refusals have a rate: 50 at once, then 10 each second. A fact `"ev":"refuse","why":"left-out","count":N` counts those that the rate left out. Openings and closes have no rate.
+- A fact has `ev`: `open`, `close`, `refuse`, `resolve` (a lookup that the opener answered) or `refuse-name` (a lookup that it refused).
+- Refusals and lookups have one rate together: 50 at once, then 10 each second. A fact `"ev":"refuse","why":"left-out","count":N` counts those that the rate left out. A task makes each of them with one packet. Openings and closes have no rate: each costs the task a real connection or a flow.
 
 ## The processes
 
