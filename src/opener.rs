@@ -60,8 +60,8 @@ const MAX_DROPPED: usize = 64;
 const MAX_EARLY: usize = 4096;
 /// The most events that wait for the thread of the flows. The reader of the
 /// gate's records never waits for that thread: with a full queue it drops
-/// the datagram.
-const MAX_EVENTS: usize = 1024;
+/// the datagram, and notes the number of a flow that it drops.
+pub const MAX_EVENTS: usize = 1024;
 /// The most flows above the bound of openings, between the order that ends
 /// an old flow and the mover's report of its end.
 const OVER: usize = 32;
@@ -352,6 +352,9 @@ pub struct Opener {
     evented: Mutex<Option<Receiver<Event>>>,
     /// The flows whose close found the queue of events full.
     closed: Mutex<Vec<u64>>,
+    /// The gate's numbers of the flows whose first record found the queue of
+    /// events full. The thread of the flows tells the gate that each is over.
+    lost: Mutex<Vec<u32>>,
     /// The openings and the flows of each side.
     counts: Arc<Mutex<Counts>>,
     /// The openings that the mover holds, by the opener's own number. A gate
@@ -455,6 +458,7 @@ impl Opener {
             events,
             evented: Mutex::new(Some(evented)),
             closed: Mutex::default(),
+            lost: Mutex::default(),
             counts: Arc::default(),
             moving: Mutex::default(),
             next_opening: AtomicU64::new(1),
@@ -1678,6 +1682,13 @@ impl Opener {
             for opening in closed {
                 self.forget(&mut flows, opening);
             }
+            // The gate forgets each pair, and the task's next datagram asks
+            // again. The lock is free before the first send, which can wait.
+            let lost = std::mem::take(&mut *lock(&self.lost));
+            for id in lost {
+                let over = Down::FlowEnd { id, refused: false };
+                let _ = self.gate.send(&over.encode());
+            }
             if swept.elapsed() >= SWEEP_EACH {
                 self.sweep(&mut flows);
                 swept = Instant::now();
@@ -1823,15 +1834,30 @@ impl Opener {
                 }
                 // The reader waits for no thread: with a full queue, the
                 // datagram is lost, and a socket that came with it closes.
+                // The gate keeps the pair of the flow until a word of the
+                // opener, so the number goes to the thread of the flows.
+                //
+                // This cannot lock up. The gate's threads wait in their sends
+                // until this reader reads, and this reader waits for no send
+                // and no queue: it holds the lock of `lost` for one push. The
+                // thread of the flows sends the word, and waits until the
+                // gate's reader reads. That reader waits for no send either.
                 Up::Flow { id, from, to, data } => {
-                    let island = passed.into_iter().next();
-                    let _ = self.events.try_send(Event::Out {
+                    let event = Event::Out {
                         id,
                         from,
                         to,
                         data,
-                        island,
-                    });
+                        island: passed.into_iter().next(),
+                    };
+                    if self.events.try_send(event).is_err() {
+                        let mut lost = lock(&self.lost);
+                        // The gate has no more pairs than this. A gate that
+                        // sends more is wrong, and keeps its pairs for a time.
+                        if lost.len() < MAX_CONNECTIONS {
+                            lost.push(id);
+                        }
+                    }
                 }
                 Up::Datagram { id, data } => {
                     let _ = self.events.try_send(Event::Stray { id, data });
@@ -2173,6 +2199,25 @@ pub mod tests {
         bench_with(set, tag, nameserver, limits, claimed, most)
     }
 
+    /// A bench whose thread of the flows takes no event until the test calls
+    /// the function that comes with it. The queue of events fills meanwhile.
+    pub fn bench_stalled(set: &str, tag: &str, claimed: Vec<Socket>) -> (Bench, impl FnOnce()) {
+        let nameserver = resolver::tests::nameserver(resolver::tests::script);
+        let (bench, opener) = bench_made(set, tag, nameserver, Limits::default(), claimed, None);
+        // `serve` starts no thread for the flows and the claimed ports when
+        // it finds no queue.
+        let events = lock(&opener.evented).take().unwrap();
+        for ((port, _), socket) in &opener.claimed {
+            let (me, port, socket) = (Arc::clone(&opener), *port, Arc::clone(socket));
+            thread::spawn(move || me.datagrams(port, &socket));
+        }
+        let me = Arc::clone(&opener);
+        thread::spawn(move || opener.serve());
+        (bench, move || {
+            thread::spawn(move || me.flows(events));
+        })
+    }
+
     fn bench_with(
         set: &str,
         tag: &str,
@@ -2181,6 +2226,20 @@ pub mod tests {
         claimed: Vec<Socket>,
         most: Option<usize>,
     ) -> Bench {
+        let (bench, opener) = bench_made(set, tag, nameserver, limits, claimed, most);
+        thread::spawn(move || opener.serve());
+        bench
+    }
+
+    /// A bench whose opener does not serve yet.
+    fn bench_made(
+        set: &str,
+        tag: &str,
+        nameserver: SocketAddr,
+        limits: Limits,
+        claimed: Vec<Socket>,
+        most: Option<usize>,
+    ) -> (Bench, Arc<Opener>) {
         let facts =
             std::env::temp_dir().join(format!("rasta-test-{}-{tag}.facts", std::process::id()));
         let file = std::fs::File::create(&facts).unwrap();
@@ -2204,11 +2263,11 @@ pub mod tests {
         let opener = Arc::new(opener);
         let me = Arc::clone(&opener);
         thread::spawn(move || me.closes());
-        thread::spawn(move || opener.serve());
-        Bench {
+        let bench = Bench {
             gate: Some(gate),
             facts,
-        }
+        };
+        (bench, opener)
     }
 
     impl Bench {
@@ -3352,6 +3411,69 @@ pub mod tests {
         // Its port of the host is free again: a stranger's bind passes.
         assert!(UdpSocket::bind(("0.0.0.0", source_three.port())).is_ok());
         assert!(UdpSocket::bind(("0.0.0.0", source.port())).is_err());
+    }
+
+    #[test]
+    fn a_flow_that_a_flood_of_a_peer_displaces_ends_at_the_gate() {
+        let (far, far_port) = far_side();
+        let (set, sockets, port, _) = claimed(|port, _| {
+            format!("in udp {port} from 192.0.2.0/24, out udp to host:{far_port}")
+        });
+        let (bench, release) = bench_stalled(&set, "peer-flood", sockets);
+        // A stranger fills the queue of events. The pauses are for the
+        // thread that reads the claimed port.
+        let stranger = UdpSocket::bind("127.0.0.1:0").unwrap();
+        for at in 0..4 * MAX_EVENTS {
+            stranger.send_to(b"flood", ("127.0.0.1", port)).unwrap();
+            if at % 50 == 0 {
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+        let _lost = start_flow(&bench, 1, 5000, host_at(far_port), b"lost");
+        // The reader itself writes this fact, after the record before it.
+        bench.send(Up::Refused {
+            addr: "192.0.2.1".parse().unwrap(),
+            packet: Packet::Other,
+        });
+        bench.facts_of("refuse", 1);
+        release();
+        let (id, refused) = (1, false);
+        assert_eq!(bench.recv_big(), Down::FlowEnd { id, refused });
+        // The task's next datagram asks again, and opens the flow. What is
+        // left of the flood can displace that one too, and the opener says
+        // so each time.
+        far.set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        let mut buf = [0u8; 8];
+        let opened = (2..200).any(|id| {
+            let _task = start_flow(&bench, id, 5000, host_at(far_port), b"again");
+            let opened = far.recv(&mut buf).is_ok();
+            if !opened {
+                assert_eq!(bench.recv_big(), Down::FlowEnd { id, refused });
+            }
+            opened
+        });
+        assert!(opened && buf.starts_with(b"again"));
+    }
+
+    #[test]
+    fn a_living_flow_whose_pair_the_gate_forgot_stays_one_flow() {
+        let (far, port) = far_side();
+        let bench = bench(&format!("out udp to host:{port}"), "forgot");
+        let task = start_flow(&bench, 1, 5000, host_at(port), b"one");
+        let mut buf = [0u8; 8];
+        let (_, source) = far.recv_from(&mut buf).unwrap();
+        // The gate has no pair, and a datagram reached it: a first record.
+        let _second = start_flow(&bench, 2, 5000, host_at(port), b"two");
+        let (len, again) = far.recv_from(&mut buf).unwrap();
+        assert_eq!((&buf[..len], again), (&b"two"[..], source));
+        let (id, refused) = (2, false);
+        assert_eq!(bench.recv_big(), Down::FlowEnd { id, refused });
+        // The first socket of the flow carries on.
+        task.send(b"three").unwrap();
+        let (len, again) = far.recv_from(&mut buf).unwrap();
+        assert_eq!((&buf[..len], again), (&b"three"[..], source));
+        assert_eq!(bench.facts_of("open", 1).len(), 1);
     }
 
     #[test]

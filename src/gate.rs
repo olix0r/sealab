@@ -56,6 +56,17 @@ const IN_WAIT: Duration = Duration::from_secs(10);
 /// How long the gate drops the datagrams of a flow that the opener refused.
 /// After it, a datagram of the task asks the opener again.
 const REFUSED_FOR: Duration = Duration::from_secs(5);
+/// How long the gate keeps a pair that the opener did not refuse. The opener
+/// says when a flow is over, and when it lost the record of one. That word can
+/// be lost too, so each pair also ends by its age, and no datagram makes it
+/// younger: no pair stays with no flow behind it for longer than this and one
+/// sweep.
+///
+/// A flow outlives its pair with no harm. The socket of the flow takes its
+/// datagrams, and the gate sees none. One that the gate sees starts the pair
+/// anew: the opener finds the flow alive, sends the datagram on it, and ends
+/// the new pair.
+const PAIR_AGE: Duration = Duration::from_secs(30);
 /// The most datagrams that the gate reads from the new socket of a flow.
 const MAX_EARLY: usize = 1024;
 /// The most datagrams of the task that wait for a flow of their own after
@@ -97,6 +108,8 @@ enum Held {
 /// the task's source and the destination.
 struct Flow {
     id: u32,
+    /// Since when the gate has the pair.
+    since: Instant,
     /// The moment at which the opener refused the flow.
     refused: Option<Instant>,
 }
@@ -402,7 +415,9 @@ impl Gate {
         let known = {
             let mut flows = lock(&self.flows);
             match flows.by_pair.get(&(from, to)) {
-                Some(Flow { id, refused: None }) => Some(Some(*id)),
+                Some(Flow {
+                    id, refused: None, ..
+                }) => Some(Some(*id)),
                 Some(Flow {
                     refused: Some(when),
                     ..
@@ -437,7 +452,12 @@ impl Gate {
             if flows.by_pair.len() >= self.most {
                 return strays;
             }
-            flows.by_pair.insert((from, to), Flow { id, refused: None });
+            let flow = Flow {
+                id,
+                since: Instant::now(),
+                refused: None,
+            };
+            flows.by_pair.insert((from, to), flow);
             flows.by_id.insert(id, (from, to));
         }
         let record = Up::Flow { id, from, to, data };
@@ -723,7 +743,7 @@ impl Gate {
     }
 
     /// Ends each connection and each question that waited too long for the
-    /// opener's word.
+    /// opener's word, and each pair of a flow after its time.
     fn sweep(&self, now: Instant) {
         let mut old = Vec::new();
         {
@@ -754,9 +774,10 @@ impl Gate {
         let mut flows = lock(&self.flows);
         let Flows { by_pair, by_id } = &mut *flows;
         by_pair.retain(|_, flow| {
-            let keep = flow
-                .refused
-                .is_none_or(|when| now.saturating_duration_since(when) < REFUSED_FOR);
+            let keep = match flow.refused {
+                Some(when) => now.saturating_duration_since(when) < REFUSED_FOR,
+                None => now.saturating_duration_since(flow.since) < PAIR_AGE,
+            };
             if !keep {
                 by_id.remove(&flow.id);
             }
@@ -1818,6 +1839,7 @@ mod tests {
                 (from, to),
                 Flow {
                     id: 1,
+                    since: now,
                     refused: Some(now),
                 },
             );
@@ -1826,6 +1848,7 @@ mod tests {
                 other,
                 Flow {
                     id: 2,
+                    since: now,
                     refused: None,
                 },
             );
@@ -1853,5 +1876,127 @@ mod tests {
         assert_eq!(lock(&gate.flows).by_pair.len(), 2);
         assert!(matches!(up_big(&opener).0, Up::Flow { data, .. } if data == b"x"));
         assert!(silent(&opener));
+    }
+
+    /// Passes each record between a gate and an opener. The gate of a test
+    /// binds an address of loopback for the far end of a flow, which no
+    /// allowance reaches. The opener reads the address of the host there.
+    fn between(gate: Chan, opener: Chan) {
+        let (gate, opener) = (Arc::new(gate), Arc::new(opener));
+        let (up, down) = (Arc::clone(&opener), Arc::clone(&gate));
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            while let Ok(Some((len, fds))) = gate.recv_big(&mut buf) {
+                let mut record = Up::decode(&buf[..len]).unwrap();
+                if let Up::Flow { to, .. } = &mut record {
+                    to.set_ip(crate::decide::HOST_V4.into());
+                }
+                let fds: Vec<_> = fds.iter().map(|fd| fd.as_fd()).collect();
+                up.send_with(&record.encode(), &fds).unwrap();
+            }
+        });
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            while let Ok(Some((len, _))) = opener.recv_big(&mut buf) {
+                down.send(&buf[..len]).unwrap();
+            }
+        });
+    }
+
+    #[test]
+    fn a_flow_that_the_opener_loses_leaves_the_gate() {
+        let far = UdpSocket::bind("127.0.0.1:0").unwrap();
+        far.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let port = far.local_addr().unwrap().port();
+        let set = format!("out udp to host:{port}");
+        let (mut bench, release) = crate::opener::tests::bench_stalled(&set, "lost-flows", vec![]);
+        let (opener, gate_end) = Chan::pair().unwrap();
+        between(opener, bench.gate.take().unwrap());
+        const LOST: usize = 64;
+        let most = crate::opener::MAX_EVENTS + LOST;
+        let mut gate = Gate::new(gate_end);
+        gate.transparent = false;
+        gate.most = most;
+        let gate = Arc::new(gate);
+        let me = Arc::clone(&gate);
+        thread::spawn(move || {
+            me.serve(Listeners {
+                tcp: vec![],
+                udp: vec![],
+            })
+        });
+        let pairs = || {
+            let flows = lock(&gate.flows);
+            assert_eq!(flows.by_pair.len(), flows.by_id.len());
+            flows.by_pair.len()
+        };
+        let task = |port: usize| SocketAddr::from(([127, 0, 0, 1], port as u16));
+        // The task floods. No allowance names the port of these flows, so
+        // the opener refuses each one that it does not lose.
+        let refused = free_at("127.0.0.2");
+        for at in 0..most {
+            gate.flow(task(10_000 + at), refused, b"flood");
+        }
+        assert_eq!(pairs(), most);
+        // At the bound, no new flow starts.
+        let to = SocketAddr::from(([127, 0, 0, 2], port));
+        gate.flow(task(9000), to, b"early");
+        assert_eq!(pairs(), most);
+        // The reader of the opener writes this fact itself, so it has read
+        // each record before.
+        let packet = crate::wire::Packet::Other;
+        let addr = "192.0.2.1".parse().unwrap();
+        gate.send(Up::Refused { addr, packet }).unwrap();
+        bench.facts("refuse");
+        // The opener acts on what its queue held. Each other pair leaves the
+        // gate, and a new flow opens in the place of one.
+        release();
+        let no_word = || {
+            let flows = lock(&gate.flows);
+            let waits = |flow: &&Flow| flow.refused.is_none();
+            flows.by_pair.values().filter(waits).count()
+        };
+        let until = Instant::now() + Duration::from_secs(10);
+        while no_word() > 0 && Instant::now() < until {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(no_word(), 0, "pairs stay with no flow behind them");
+        assert!(pairs() <= most - LOST);
+        gate.flow(task(9000), to, b"late");
+        let mut buf = [0u8; 8];
+        let len = far.recv(&mut buf).expect("no new flow opens");
+        assert_eq!(&buf[..len], b"late");
+        // The refused pairs follow after their time, and the flow lives.
+        gate.sweep(Instant::now() + REFUSED_FOR);
+        assert_eq!(pairs(), 1);
+        assert_eq!(bench.facts("open").pop().unwrap()["ev"], "open");
+    }
+
+    #[test]
+    fn a_pair_with_no_word_of_the_opener_leaves_the_gate_after_a_time() {
+        // The opener reads each record and says nothing: its word is lost.
+        let (opener, gate_end) = Chan::pair().unwrap();
+        let mut gate = Gate::new(gate_end);
+        gate.transparent = false;
+        let from = SocketAddr::from(([127, 0, 0, 1], 1001));
+        let to = free_at("127.0.0.1");
+        gate.flow(from, to, b"one");
+        let (Up::Flow { id: first, .. }, _) = up_big(&opener) else {
+            panic!("no flow");
+        };
+        // A task that sends on keeps no pair at the gate.
+        gate.flow(from, to, b"two");
+        assert!(matches!(up_big(&opener).0, Up::Datagram { id, .. } if id == first));
+        let now = Instant::now();
+        gate.sweep(now + PAIR_AGE - Duration::from_secs(1));
+        assert_eq!(lock(&gate.flows).by_pair.len(), 1);
+        gate.sweep(now + PAIR_AGE);
+        {
+            let flows = lock(&gate.flows);
+            assert_eq!((flows.by_pair.len(), flows.by_id.len()), (0, 0));
+        }
+        // The next datagram of the pair asks the opener again.
+        gate.flow(from, to, b"three");
+        assert!(matches!(up_big(&opener).0, Up::Flow { id, .. } if id != first));
     }
 }
