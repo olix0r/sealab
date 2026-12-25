@@ -82,6 +82,8 @@ enum Queued {
 
 pub struct Gate {
     opener: Arc<Chan>,
+    /// The most connections, and the most questions, that wait at one time.
+    most: usize,
     queue: SyncSender<Queued>,
     /// The port whose datagrams are DNS questions.
     dns_port: u16,
@@ -173,6 +175,7 @@ impl Gate {
         let _ = thread::Builder::new().spawn(move || send_queued(&sender, queued));
         Gate {
             opener,
+            most: MAX_WAITING,
             queue,
             dns_port: 53,
             transparent: true,
@@ -206,7 +209,7 @@ impl Gate {
             let id = self.next.fetch_add(1, Ordering::Relaxed);
             {
                 let mut connections = lock(&self.connections);
-                if connections.len() >= MAX_WAITING {
+                if connections.len() >= self.most {
                     drop(connections);
                     reset(stream);
                     continue;
@@ -278,7 +281,7 @@ impl Gate {
             let qtype = question.qtype;
             {
                 let mut questions = lock(&self.questions);
-                if questions.len() >= MAX_WAITING {
+                if questions.len() >= self.most {
                     continue;
                 }
                 let since = Instant::now();
@@ -496,12 +499,15 @@ pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     sys::unshare_net().map_err(|e| format!("the island's namespace: {e}"))?;
     island::make(&set, families).map_err(|e| format!("the island: {e}"))?;
     let listeners = island::listeners().map_err(|e| format!("the island's sockets: {e}"))?;
+    // A connection that waits costs one descriptor. The opener says what the
+    // bound is when the limit lowers it.
+    let limit = sys::raise_nofile().map_err(|e| format!("the limit of descriptors: {e}"))?;
     confine::enter(Who::Gate, &[], confined)?;
     ready.write_all(b"g").map_err(|e| e.to_string())?;
     drop(ready);
-    Arc::new(Gate::new(opener))
-        .serve(listeners)
-        .map_err(|e| e.to_string())
+    let mut gate = Gate::new(opener);
+    gate.most = crate::opener::openings(limit);
+    Arc::new(gate).serve(listeners).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

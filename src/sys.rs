@@ -450,6 +450,18 @@ pub fn nofile() -> io::Result<(u64, u64)> {
     Ok((limit.rlim_cur, limit.rlim_max))
 }
 
+/// Raises the soft limit of open descriptors of this process to its hard
+/// limit, and gives that limit. The usual soft limit is 1,024, and holds
+/// about 500 openings. No filter of a process permits this call, so each
+/// process makes it before it confines itself.
+pub fn raise_nofile() -> io::Result<u64> {
+    let (soft, hard) = nofile()?;
+    if soft < hard {
+        set_nofile(hard)?;
+    }
+    Ok(hard)
+}
+
 /// Sets the soft limit of open descriptors of this process.
 pub fn set_nofile(soft: u64) -> io::Result<()> {
     let (_, hard) = nofile()?;

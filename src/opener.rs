@@ -41,6 +41,16 @@ const CONNECT_WAIT: Duration = Duration::from_secs(10);
 /// most questions at one time. A gate that asks for more gets refusals.
 const MAX_CONNECTIONS: usize = 4096;
 const MAX_QUESTIONS: usize = 256;
+/// The descriptors of a process beside those of its openings: its own
+/// sockets, and one socket for each question that waits.
+const SPARE: u64 = MAX_QUESTIONS as u64 + 64;
+
+/// The most openings at one time that a process with this limit of open
+/// descriptors holds. An opening costs the mover two descriptors, and the
+/// opener two until the mover has them.
+pub fn openings(limit: u64) -> usize {
+    MAX_CONNECTIONS.min((limit.saturating_sub(SPARE) / 2) as usize)
+}
 /// The time that one question of a task has in all.
 const QUESTION_TIME: Duration = Duration::from_secs(5);
 /// The most refusals and answers of the reader that wait for their send.
@@ -97,6 +107,8 @@ struct Moving {
 pub struct Opener {
     set: Set,
     gate: Arc<Chan>,
+    /// The most openings at one time.
+    pub most: usize,
     /// The records of the reader of the gate's records, for the thread that
     /// sends them. The reader never waits for a send: the gate may wait for
     /// this reader at the same moment. With a full queue it drops the record.
@@ -185,6 +197,7 @@ impl Opener {
         Opener {
             set,
             gate,
+            most: MAX_CONNECTIONS,
             queue,
             queued: Mutex::new(Some(queued)),
             resolver,
@@ -528,7 +541,7 @@ impl Opener {
                     let (sender, later) = mpsc::channel();
                     let full = {
                         let mut connections = lock(&self.connections);
-                        let full = connections.len() + lock(&self.moving).len() >= MAX_CONNECTIONS;
+                        let full = connections.len() + lock(&self.moving).len() >= self.most;
                         if !full {
                             connections.insert(id, sender);
                         }
@@ -665,7 +678,16 @@ pub fn main(args: &[String], confined: bool) -> Result<(), String> {
         return Err("no nameserver of the host is in reach".to_string());
     }
     let ports = confine::opener_ports(&set);
-    let opener = Arc::new(Opener::new(set, gate, resolver, nameservers, mover, facts));
+    let limit = sys::raise_nofile().map_err(|e| format!("the limit of descriptors: {e}"))?;
+    let mut opener = Opener::new(set, gate, resolver, nameservers, mover, facts);
+    opener.most = openings(limit);
+    if opener.most < MAX_CONNECTIONS {
+        eprintln!(
+            "rasta opener: the hard limit of open descriptors is {limit}: a task has at most {} openings at one time, and not {MAX_CONNECTIONS}",
+            opener.most
+        );
+    }
+    let opener = Arc::new(opener);
     if opener.routes.is_none() {
         return Err("the kernel gives no netlink socket for the host's addresses".to_string());
     }
@@ -1323,6 +1345,16 @@ pub mod tests {
                 other => panic!("{other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn the_limit_of_descriptors_bounds_the_openings() {
+        assert_eq!(openings(524_288), 4096);
+        assert_eq!(openings(8512), 4096);
+        assert_eq!(openings(8510), 4095);
+        assert_eq!(openings(1024), 352);
+        assert_eq!(openings(320), 0);
+        assert_eq!(openings(0), 0);
     }
 
     #[test]

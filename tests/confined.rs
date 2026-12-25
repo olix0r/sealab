@@ -22,6 +22,34 @@ const HOST: [u8; 4] = [10, 255, 255, 1];
 
 static NEXT: AtomicU32 = AtomicU32::new(1);
 
+/// One test with many openings runs at a time: a pair costs the mover two
+/// threads, and a container often has a limit of threads near 2,000.
+static MANY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    MANY.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+thread_local! {
+    /// The limits of open descriptors, soft and hard, for the processes that
+    /// this thread starts. `None` leaves the limits of the test.
+    static NOFILE: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
+}
+
+/// The soft and the hard limit of open descriptors of this process.
+fn nofile() -> (u64, u64) {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: the kernel writes one `rlimit` at `limit`.
+    assert_eq!(
+        unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) },
+        0
+    );
+    (limit.rlim_cur, limit.rlim_max)
+}
+
 /// Starts this binary as one process of a run, with descriptors that it inherits.
 fn process(
     name: &str,
@@ -44,11 +72,21 @@ fn process(
         .args(numbers.iter().map(|number| number.to_string()))
         .envs(env.iter().cloned());
     let inherit = numbers.clone();
-    // SAFETY: the closure calls `fcntl` alone, which is async-signal-safe.
+    let limit = NOFILE.get().map(|(soft, hard)| libc::rlimit {
+        rlim_cur: soft,
+        rlim_max: hard,
+    });
+    // SAFETY: the closure calls `fcntl` and `setrlimit` alone, which are
+    // async-signal-safe.
     unsafe {
         command.pre_exec(move || {
             for fd in &inherit {
                 libc::fcntl(*fd, libc::F_SETFD, 0);
+            }
+            if let Some(limit) = &limit {
+                if libc::setrlimit(libc::RLIMIT_NOFILE, limit) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
             }
             Ok(())
         });
@@ -385,6 +423,7 @@ fn each_process_is_confined_and_the_bytes_pass_through_the_mover() {
 
 #[test]
 fn many_openings_at_one_time() {
+    let _one = one_at_a_time();
     let (far_side, port) = listener();
     let mut run = Run::start(&format!("out tcp to host:{port}"), true);
     thread::spawn(move || {
@@ -423,6 +462,102 @@ fn many_openings_at_one_time() {
     }
     let closes = run.facts("close", 300);
     assert!(closes.iter().all(|close| close["up"] == close["down"]));
+    run.all_live();
+}
+
+/// A far side that holds each connection open and sends one byte on it.
+fn holder() -> u16 {
+    let (far_side, port) = listener();
+    thread::spawn(move || {
+        let mut held = Vec::new();
+        for far in far_side.incoming() {
+            let mut far = far.unwrap();
+            far.write_all(b"!").unwrap();
+            held.push(far);
+        }
+    });
+    port
+}
+
+/// Opens `count` connections that stay open, and reads the byte of each.
+fn hold(run: &Run, port: u16, count: u32) -> Vec<TcpStream> {
+    let tasks: Vec<TcpStream> = (0..count).map(|id| run.open(id, HOST, port)).collect();
+    for mut task in &tasks {
+        task.set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let mut byte = [0u8; 1];
+        task.read_exact(&mut byte).unwrap();
+    }
+    tasks
+}
+
+/// Raises this test's own soft limit to `need` descriptors. It says false
+/// when the hard limit is lower.
+fn can_hold(need: u64) -> bool {
+    let (soft, hard) = nofile();
+    if hard < need {
+        eprintln!("skip: the hard limit of descriptors is {hard}, and the test needs {need}");
+        return false;
+    }
+    if soft < need {
+        let limit = libc::rlimit {
+            rlim_cur: need,
+            rlim_max: hard,
+        };
+        // SAFETY: the kernel reads one `rlimit` at `limit`.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) }, 0);
+    }
+    true
+}
+
+/// A soft limit of 1,024 descriptors holds about 500 openings in the mover.
+/// Each process raises its soft limit to its hard limit, so the bound of
+/// 4,096 openings holds on a host with the usual soft limit.
+#[test]
+fn more_openings_than_the_soft_limit_holds() {
+    let _one = one_at_a_time();
+    if !can_hold(16_384) {
+        return;
+    }
+    let (_, hard) = nofile();
+    NOFILE.set(Some((1024, hard)));
+    let port = holder();
+    let mut run = Run::start(&format!("out tcp to host:{port}"), true);
+    let tasks = hold(&run, port, 600);
+    assert_eq!(tasks.len(), 600);
+    run.all_live();
+}
+
+/// With a hard limit that cannot hold 4,096 openings, the opener says so and
+/// refuses the openings beyond a lower bound. No process ends for it.
+#[test]
+fn a_low_hard_limit_lowers_the_bound_of_openings() {
+    let _one = one_at_a_time();
+    if !can_hold(4096) {
+        return;
+    }
+    NOFILE.set(Some((1024, 1024)));
+    let port = holder();
+    let mut run = Run::start(&format!("out tcp to host:{port}"), true);
+    // (1,024 - 320) / 2 openings. The opener counts an opening twice for a
+    // moment, while it passes to the mover, so the last ones come one by one.
+    let mut tasks = hold(&run, port, 300);
+    for id in 300..352 {
+        thread::sleep(Duration::from_millis(20));
+        tasks.push(run.open(id, HOST, port));
+    }
+    thread::sleep(Duration::from_millis(200));
+    run.tcp(9_000, HOST, port);
+    assert_eq!(
+        run.recv(),
+        [&[3u8][..], &9_000u32.to_be_bytes(), &[0]].concat()
+    );
+    // An opening that ends makes room for one more.
+    tasks.pop();
+    let closes = run.facts("close", 1);
+    assert_eq!(closes.len(), 1);
+    tasks.push(run.open(9_001, HOST, port));
+    drop(tasks);
     run.all_live();
 }
 

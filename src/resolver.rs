@@ -117,6 +117,7 @@ pub fn main(args: &[String], confined: bool) -> Result<(), String> {
     let chan = Chan::from_fd(fd(0)?);
     let mut ready = std::fs::File::from(fd(1)?);
     sys::die_with_parent().map_err(|e| e.to_string())?;
+    sys::raise_nofile().map_err(|e| format!("the limit of descriptors: {e}"))?;
     confine::enter(Who::Resolver, &[], confined)?;
     ready.write_all(b"r").map_err(|e| e.to_string())?;
     drop(ready);
