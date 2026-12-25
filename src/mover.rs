@@ -54,9 +54,9 @@ pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
     while let Some((bytes, mut fds)) = opener.recv()? {
         // A record that does not decode comes from an opener that is wrong.
         // The descriptors that came with it close here.
-        let (id, udp) = match ToMover::decode(&bytes) {
-            Ok(ToMover::Pair(Move { id })) => (id, false),
-            Ok(ToMover::Flow { id }) => (id, true),
+        let (id, flow) = match ToMover::decode(&bytes) {
+            Ok(ToMover::Pair(Move { id })) => (id, None),
+            Ok(ToMover::Flow { id, by_task }) => (id, Some(by_task)),
             Ok(ToMover::Evict) => {
                 evict(&flows);
                 continue;
@@ -74,12 +74,13 @@ pub fn serve_with(opener: Chan, limits: Limits) -> io::Result<()> {
             opener.send_plain(&nothing.encode())?;
             continue;
         };
-        let started = if udp {
+        let started = if let Some(by_task) = flow {
             let watch = Arc::new(Watch::new());
             lock(&flows).insert(id, Arc::clone(&watch));
             let held = Arc::clone(&flows);
             let started = thread::Builder::new().stack_size(64 * 1024).spawn(move || {
-                let flowed = flow::copy(Socket::from(task), Socket::from(far), &watch, limits);
+                let (task, far) = (Socket::from(task), Socket::from(far));
+                let flowed = flow::copy(task, far, by_task, &watch, limits);
                 lock(&held).remove(&id);
                 let _ = report.send_plain(
                     &Moved {
@@ -216,7 +217,7 @@ mod tests {
             let (far, inner_far) = udp_pair();
             opener
                 .send_with(
-                    &ToMover::Flow { id }.encode(),
+                    &ToMover::Flow { id, by_task: true }.encode(),
                     &[inner_task.as_fd(), inner_far.as_fd()],
                 )
                 .unwrap();
@@ -259,7 +260,14 @@ mod tests {
         opener.send(&ToMover::Evict.encode()).unwrap();
         let (_task, inner_task) = udp_pair();
         opener
-            .send_with(&ToMover::Flow { id: 4 }.encode(), &[inner_task.as_fd()])
+            .send_with(
+                &ToMover::Flow {
+                    id: 4,
+                    by_task: false,
+                }
+                .encode(),
+                &[inner_task.as_fd()],
+            )
             .unwrap();
         assert_eq!((moved(&opener).id, true), (4, true));
     }

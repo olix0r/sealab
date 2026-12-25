@@ -914,6 +914,8 @@ mod tests {
         let mut gate = Gate::new(opener);
         gate.dns_port = numbers[3] as u16;
         gate.transparent = false;
+        // The task of a test stands on loopback.
+        gate.task_v4 = std::net::Ipv4Addr::LOCALHOST.into();
         let served = Arc::new(gate).serve(Listeners {
             tcp: vec![tcp],
             udp: vec![udp],
@@ -927,6 +929,16 @@ mod tests {
     fn gate_child(
         test: &str,
         limit: Option<usize>,
+    ) -> (Chan, SocketAddr, SocketAddr, std::process::Child) {
+        gate_child_with(test, limit, None)
+    }
+
+    /// As `gate_child`. With `dns_port`, that port is the port of DNS, and a
+    /// datagram to the gate's own port belongs to a flow.
+    fn gate_child_with(
+        test: &str,
+        limit: Option<usize>,
+        dns_port: Option<u16>,
     ) -> (Chan, SocketAddr, SocketAddr, std::process::Child) {
         let (opener, gate_end) = Chan::pair().unwrap();
         let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -953,7 +965,7 @@ mod tests {
                             numbers[0],
                             numbers[1],
                             numbers[2],
-                            udp_at.port(),
+                            dns_port.unwrap_or(udp_at.port()),
                             limit.map(|limit| format!(",{limit}")).unwrap_or_default()
                         ),
                     ),
@@ -1287,5 +1299,242 @@ mod tests {
         drop(opener);
         let status = child.wait().unwrap();
         assert_eq!(status.code(), Some(0), "{status}");
+    }
+    /// The next record of the gate, with what it carries, within 20 seconds.
+    fn up_big(opener: &Chan) -> (Up, Vec<OwnedFd>) {
+        socket2::SockRef::from(opener)
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let mut buf = Vec::new();
+        let (len, fds) = opener
+            .recv_big(&mut buf)
+            .expect("no record of the gate")
+            .expect("the gate is gone");
+        (Up::decode(&buf[..len]).unwrap(), fds)
+    }
+
+    /// True when the gate sends no record for a short time.
+    fn silent(opener: &Chan) -> bool {
+        socket2::SockRef::from(opener)
+            .set_read_timeout(Some(Duration::from_millis(300)))
+            .unwrap();
+        let mut buf = Vec::new();
+        opener.recv_big(&mut buf).is_err()
+    }
+
+    /// An address of loopback with a port that no socket holds at this moment.
+    fn free_at(ip: &str) -> SocketAddr {
+        UdpSocket::bind((ip, 0)).unwrap().local_addr().unwrap()
+    }
+
+    fn datagram(socket: &Socket) -> Vec<u8> {
+        socket
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let mut buf = vec![0u8; 2048];
+        let len = sys::recv_with_dst(socket.as_fd(), &mut buf).unwrap().0;
+        buf.truncate(len);
+        buf
+    }
+
+    /// The gate's own code under its filter, with the test in the place of
+    /// the opener and of the task: a flow of the task, a peer's connection,
+    /// and a peer's flow. Without an island, loopback stands for each
+    /// address, and `127.0.0.2` and `127.0.0.3` for the peers.
+    #[test]
+    fn the_gate_makes_a_socket_for_each_flow_and_each_peer_under_its_filter() {
+        if std::env::var(AS_GATE).is_ok() {
+            serve_as_gate();
+        }
+        let (opener, _, udp_at, mut child) = gate_child_with(
+            "gate::tests::the_gate_makes_a_socket_for_each_flow_and_each_peer_under_its_filter",
+            None,
+            Some(1),
+        );
+        let task = UdpSocket::bind("127.0.0.1:0").unwrap();
+        task.set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let task_at = task.local_addr().unwrap();
+        let mut buf = [0u8; 64];
+
+        // The first datagram of a flow: the request, the datagram, and a
+        // socket that is bound to the destination and connected to the task.
+        task.send_to(b"one", udp_at).unwrap();
+        let (record, mut fds) = up_big(&opener);
+        let Up::Flow { id, from, to, data } = record else {
+            panic!("no record of the flow: {record:?}");
+        };
+        assert_eq!((from, to, &data[..]), (task_at, udp_at, &b"one"[..]));
+        let flow = Socket::from(fds.remove(0));
+        assert_eq!(flow.local_addr().unwrap().as_socket(), Some(udp_at));
+        assert_eq!(flow.peer_addr().unwrap().as_socket(), Some(task_at));
+        // The task reads the address that it sent to as the source of the answer.
+        flow.send(b"answer").unwrap();
+        assert_eq!(task.recv_from(&mut buf).unwrap(), (6, udp_at));
+        // The kernel gives the next datagram of the flow to its socket, and
+        // the gate sees none of it.
+        task.send_to(b"two", udp_at).unwrap();
+        assert_eq!(datagram(&flow), b"two");
+        assert!(silent(&opener));
+        // A datagram of a known flow that still reaches the gate goes to
+        // the opener with the flow's number. Here the flow's socket is gone.
+        drop(flow);
+        task.send_to(b"three", udp_at).unwrap();
+        assert_eq!(
+            up_big(&opener).0,
+            Up::Datagram {
+                id,
+                data: b"three".to_vec()
+            }
+        );
+        // A flow that the opener refused: the gate drops its datagrams, and
+        // asks no more for a time.
+        opener
+            .send(&Down::FlowEnd { id, refused: true }.encode())
+            .unwrap();
+        thread::sleep(Duration::from_millis(100));
+        task.send_to(b"four", udp_at).unwrap();
+        assert!(silent(&opener));
+        // A flow that ended: the next datagram of the pair starts a new one.
+        opener
+            .send(&Down::FlowEnd { id, refused: false }.encode())
+            .unwrap();
+        thread::sleep(Duration::from_millis(100));
+        task.send_to(b"five", udp_at).unwrap();
+        let (record, fds) = up_big(&opener);
+        assert!(
+            matches!(&record, Up::Flow { id: new, data, .. } if *new != id && data == b"five"),
+            "{record:?}"
+        );
+        assert_eq!(fds.len(), 1);
+        drop(fds);
+        // The longest datagram that loopback carries whole passes as it is.
+        let other = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let big = vec![0x3cu8; 60_000];
+        other.send_to(&big, udp_at).unwrap();
+        let (record, _fds) = up_big(&opener);
+        assert!(matches!(&record, Up::Flow { data, .. } if *data == big));
+
+        // A peer's connection: the task's `accept` shows the peer's address
+        // and port, and the socket passes to the opener.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let peer = free_at("127.0.0.2");
+        opener
+            .send(&Down::InTcp { id: 70, peer, port }.encode())
+            .unwrap();
+        let (mut accepted, seen) = listener.accept().unwrap();
+        assert_eq!(seen, peer);
+        let (record, mut fds) = up_big(&opener);
+        assert_eq!(record, Up::InSock { id: 70 });
+        let mut passed = TcpStream::from(fds.remove(0));
+        passed.write_all(b"from the peer").unwrap();
+        let mut bytes = [0u8; 13];
+        accepted.read_exact(&mut bytes).unwrap();
+        assert_eq!(&bytes, b"from the peer");
+        accepted.write_all(b"from the task").unwrap();
+        passed.read_exact(&mut bytes).unwrap();
+        assert_eq!(&bytes, b"from the task");
+        // A task that does not listen: no socket.
+        drop(listener);
+        let request = Down::InTcp {
+            id: 71,
+            peer: free_at("127.0.0.2"),
+            port,
+        };
+        opener.send(&request.encode()).unwrap();
+        assert_eq!(up_big(&opener).0, Up::InNone { id: 71 });
+        // A peer that the island cannot bind: no socket.
+        let request = Down::InTcp {
+            id: 72,
+            peer: "192.0.2.1:40000".parse().unwrap(),
+            port,
+        };
+        opener.send(&request.encode()).unwrap();
+        assert_eq!(up_big(&opener).0, Up::InNone { id: 72 });
+
+        // A peer's flow: the first datagram reaches the task from the peer's
+        // address, and the task's answer reaches the socket of the flow.
+        let peer = free_at("127.0.0.3");
+        let request = Down::InUdp {
+            id: 73,
+            peer,
+            port: task_at.port(),
+            data: b"knock".to_vec(),
+        };
+        opener.send(&request.encode()).unwrap();
+        assert_eq!(task.recv_from(&mut buf).unwrap(), (5, peer));
+        let (record, mut fds) = up_big(&opener);
+        assert_eq!(record, Up::InSock { id: 73 });
+        let flow = Socket::from(fds.remove(0));
+        task.send_to(b"who", peer).unwrap();
+        assert_eq!(datagram(&flow), b"who");
+        // One datagram for the task, of a flow whose socket the gate holds
+        // no more.
+        let say = Down::Say {
+            from: peer,
+            to: task_at,
+            data: b"late".to_vec(),
+        };
+        opener.send(&say.encode()).unwrap();
+        assert_eq!(task.recv_from(&mut buf).unwrap(), (4, peer));
+
+        assert!(child.try_wait().unwrap().is_none());
+        drop(opener);
+        let status = child.wait().unwrap();
+        assert_eq!(status.code(), Some(0), "{status}");
+    }
+
+    #[test]
+    fn a_refused_flow_asks_again_after_a_time_and_the_flows_have_a_bound() {
+        let (opener, gate_end) = Chan::pair().unwrap();
+        let mut gate = Gate::new(gate_end);
+        gate.transparent = false;
+        gate.most = 2;
+        let pair = |port: u16| -> (SocketAddr, SocketAddr) {
+            (
+                SocketAddr::from(([127, 0, 0, 1], port)),
+                free_at("127.0.0.1"),
+            )
+        };
+        let now = Instant::now();
+        let ((from, to), other) = (pair(1001), pair(1002));
+        {
+            let mut flows = lock(&gate.flows);
+            flows.by_pair.insert(
+                (from, to),
+                Flow {
+                    id: 1,
+                    refused: Some(now),
+                },
+            );
+            flows.by_id.insert(1, (from, to));
+            flows.by_pair.insert(
+                other,
+                Flow {
+                    id: 2,
+                    refused: None,
+                },
+            );
+            flows.by_id.insert(2, other);
+        }
+        // The sweep keeps a flow that lives, and a refusal that is young.
+        gate.sweep(now + REFUSED_FOR - Duration::from_secs(1));
+        assert_eq!(lock(&gate.flows).by_pair.len(), 2);
+        gate.sweep(now + REFUSED_FOR);
+        let flows = lock(&gate.flows);
+        assert_eq!(
+            (flows.by_pair.len(), flows.by_id.len(), flows.by_id.contains_key(&2)),
+            (1, 1, true)
+        );
+        drop(flows);
+        // At the bound, a new flow is a datagram lost.
+        let third = pair(1003);
+        gate.flow(third.0, third.1, b"x");
+        let fourth = pair(1004);
+        gate.flow(fourth.0, fourth.1, b"y");
+        assert_eq!(lock(&gate.flows).by_pair.len(), 2);
+        assert!(matches!(up_big(&opener).0, Up::Flow { data, .. } if data == b"x"));
+        assert!(silent(&opener));
     }
 }

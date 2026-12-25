@@ -113,8 +113,9 @@ pub enum ToMover {
     /// The two TCP sockets of an opening.
     Pair(Move),
     /// The two connected UDP sockets of flow `id` come with this record: the
-    /// island's first, the host's second.
-    Flow { id: u64 },
+    /// island's first, the host's second. The first datagram of the flow
+    /// moved before this record: the task sent it, or else a peer.
+    Flow { id: u64, by_task: bool },
     /// The task is at its bound of openings: end the flow that has moved no
     /// datagram for the longest time.
     Evict,
@@ -124,8 +125,8 @@ impl ToMover {
     pub fn encode(&self) -> Vec<u8> {
         match self {
             ToMover::Pair(pair) => pair.encode(),
-            ToMover::Flow { id } => {
-                let mut out = vec![3];
+            ToMover::Flow { id, by_task } => {
+                let mut out = vec![if *by_task { 3 } else { 5 }];
                 out.extend_from_slice(&id.to_be_bytes());
                 out
             }
@@ -137,7 +138,10 @@ impl ToMover {
         let mut r = Reader(bytes);
         let record = match r.u8()? {
             1 => ToMover::Pair(Move { id: r.u64()? }),
-            3 => ToMover::Flow { id: r.u64()? },
+            kind @ (3 | 5) => ToMover::Flow {
+                id: r.u64()?,
+                by_task: kind == 3,
+            },
             4 => ToMover::Evict,
             _ => return Err(BadRecord),
         };
@@ -786,7 +790,14 @@ mod tests {
     fn the_mover_reads_a_pair_a_flow_and_an_order_to_end_one() {
         for record in [
             ToMover::Pair(Move { id: 1 << 40 }),
-            ToMover::Flow { id: 9 },
+            ToMover::Flow {
+                id: 9,
+                by_task: true,
+            },
+            ToMover::Flow {
+                id: 9,
+                by_task: false,
+            },
             ToMover::Evict,
         ] {
             let bytes = record.encode();

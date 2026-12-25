@@ -104,13 +104,12 @@ fn drain(from: &Socket, to: &Socket, buf: &mut [u8]) -> (u64, bool) {
 
 /// Copies datagrams each way between the task's socket and the far socket,
 /// one datagram at a time, until the flow has rested for its limit or the
-/// mover stops it. Both sockets are connected.
-pub fn copy(task: Socket, far: Socket, watch: &Watch, limits: Limits) -> Flowed {
+/// mover stops it. Both sockets are connected. `by_task` says which side
+/// sent the first datagram of the flow, which moved before this call.
+pub fn copy(task: Socket, far: Socket, by_task: bool, watch: &Watch, limits: Limits) -> Flowed {
     let mut flowed = Flowed { up: 0, down: 0 };
     let mut buf = vec![0u8; MAX_DATAGRAM];
-    // The first datagram of a flow moved before the mover got its sockets:
-    // one side has sent.
-    let (mut task_sent, mut far_sent) = (false, false);
+    let (mut task_sent, mut far_sent) = (by_task, !by_task);
     watch.touch();
     loop {
         if watch.stop.load(Ordering::SeqCst) {
@@ -182,7 +181,7 @@ pub mod tests {
         let (far, inner_far) = pair();
         let watch = Arc::new(Watch::new());
         let seen = Arc::clone(&watch);
-        let flow = thread::spawn(move || copy(inner_task, inner_far, &seen, Limits::default()));
+        let flow = thread::spawn(move || copy(inner_task, inner_far, true, &seen, Limits::default()));
         let mut buf = vec![0u8; MAX_DATAGRAM + 1];
         // Each datagram keeps its bounds: an empty one, a small one, and the
         // longest that loopback carries in one piece.
@@ -207,31 +206,45 @@ pub mod tests {
 
     #[test]
     fn a_flow_ends_when_it_rests_and_later_when_both_sides_have_sent() {
-        // One side alone sends: the short limit.
+        // One side alone sends: the short limit. The side that opened the
+        // flow has sent, and its next datagram changes nothing.
         let (task, inner_task) = pair();
         let (_far, inner_far) = pair();
         task.send(b"x").unwrap();
         let started = Instant::now();
-        let flowed = copy(inner_task, inner_far, &Watch::new(), short());
+        let flowed = copy(inner_task, inner_far, true, &Watch::new(), short());
         let took = started.elapsed();
         assert_eq!((flowed.up, flowed.down), (1, 0));
         assert!(
             took >= Duration::from_millis(400) && took < Duration::from_millis(1400),
             "{took:?}"
         );
-        // Both sides send: the long limit, counted from the last datagram.
-        let (task, inner_task) = pair();
+        // The same for a flow that a peer opened, when the peer sends again.
+        let (_task, inner_task) = pair();
         let (far, inner_far) = pair();
-        task.send(b"x").unwrap();
-        far.send(b"yy").unwrap();
+        far.send(b"x").unwrap();
         let started = Instant::now();
-        let flowed = copy(inner_task, inner_far, &Watch::new(), short());
-        let took = started.elapsed();
-        assert_eq!((flowed.up, flowed.down), (1, 2));
-        assert!(
-            took >= Duration::from_millis(1500) && took < Duration::from_secs(5),
-            "{took:?}"
-        );
+        let flowed = copy(inner_task, inner_far, false, &Watch::new(), short());
+        assert_eq!((flowed.up, flowed.down), (0, 1));
+        assert!(started.elapsed() < Duration::from_millis(1400));
+        // Both sides have sent: the long limit, counted from the last
+        // datagram. The task opened the flow, and the far side answers.
+        for by_task in [true, false] {
+            let (task, inner_task) = pair();
+            let (far, inner_far) = pair();
+            match by_task {
+                true => far.send(b"yy").unwrap(),
+                false => task.send(b"yy").unwrap(),
+            };
+            let started = Instant::now();
+            let flowed = copy(inner_task, inner_far, by_task, &Watch::new(), short());
+            let took = started.elapsed();
+            assert_eq!(flowed.up + flowed.down, 2);
+            assert!(
+                took >= Duration::from_millis(1500) && took < Duration::from_secs(5),
+                "{took:?}"
+            );
+        }
     }
 
     #[test]
@@ -246,7 +259,7 @@ pub mod tests {
         drop(far);
         let watch = Arc::new(Watch::new());
         let seen = Arc::clone(&watch);
-        let flow = thread::spawn(move || copy(inner_task, inner_far, &seen, Limits::default()));
+        let flow = thread::spawn(move || copy(inner_task, inner_far, true, &seen, Limits::default()));
         task.send(b"lost").unwrap();
         thread::sleep(Duration::from_millis(200));
         let far = UdpSocket::bind(at).unwrap();

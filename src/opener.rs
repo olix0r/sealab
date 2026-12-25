@@ -857,7 +857,15 @@ impl Opener {
     }
 
     /// Hands the two sockets of a flow to the mover, and keeps neither.
-    fn move_flow(&self, opening: u64, island: OwnedFd, host: Socket, fields: Fields) -> bool {
+    /// `by_task` says who sent the first datagram, which moved already.
+    fn move_flow(
+        &self,
+        opening: u64,
+        by_task: bool,
+        island: OwnedFd,
+        host: Socket,
+        fields: Fields,
+    ) -> bool {
         let started = Instant::now();
         lock(&self.moving).insert(
             opening,
@@ -868,7 +876,11 @@ impl Opener {
             },
         );
         let passed = self.mover.send_with(
-            &ToMover::Flow { id: opening }.encode(),
+            &ToMover::Flow {
+                id: opening,
+                by_task,
+            }
+            .encode(),
             &[island.as_fd(), host.as_fd()],
         );
         if passed.is_err() {
@@ -893,15 +905,17 @@ impl Opener {
         if let Some((_, request, _, _)) = &flow.waiting {
             flows.waiting.remove(request);
         }
-        if let Some(id) = flow.gate {
-            flows.by_gate.remove(&id);
-            let _ = self.gate.send(&Down::FlowEnd { id, refused: false }.encode());
-        }
         if let Some(port) = flows.ports.get_mut(&flow.key) {
             port.flows = port.flows.saturating_sub(1);
             if port.flows == 0 && !port.claimed {
                 flows.ports.remove(&flow.key);
             }
+        }
+        // The gate learns of the end last: its next datagram of this pair
+        // starts a flow, and finds the state of this one gone.
+        if let Some(id) = flow.gate {
+            flows.by_gate.remove(&id);
+            let _ = self.gate.send(&Down::FlowEnd { id, refused: false }.encode());
         }
         Some(flow)
     }
@@ -985,7 +999,7 @@ impl Opener {
         self.facts.write("open", &fields);
         fields.retain(|(key, _)| *key != "allowance" && *key != "asked");
         let number = self.next_opening.fetch_add(1, Ordering::Relaxed);
-        if !self.move_flow(number, island, host, fields) {
+        if !self.move_flow(number, true, island, host, fields) {
             release(flows, key);
             return end(false);
         }
@@ -1172,7 +1186,7 @@ impl Opener {
                     return;
                 };
                 let moved = match island {
-                    Some(island) => self.move_flow(opening, island, host, fields),
+                    Some(island) => self.move_flow(opening, false, island, host, fields),
                     None => {
                         // The fields return for the fact of the close.
                         if let Some(flow) = flows.by_opening.get_mut(&opening) {
@@ -1616,9 +1630,10 @@ pub fn main(args: &[String], confined: bool) -> Result<(), String> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::flow::Limits;
     use crate::join::tests::pair;
     use std::io::Read;
-    use std::net::TcpListener;
+    use std::net::{TcpListener, UdpSocket};
 
     /// An opener, a mover and a resolver in threads, with a scripted nameserver behind.
     /// The test holds the gate's end, and reads the facts from a file.
@@ -1638,6 +1653,30 @@ pub mod tests {
 
     /// A bench with this nameserver behind.
     pub fn bench_at(set: &str, tag: &str, nameserver: SocketAddr) -> Bench {
+        bench_with(set, tag, nameserver, Limits::default(), Vec::new(), None)
+    }
+
+    /// A bench for flows and peers: the mover ends a flow after `limits`,
+    /// the opener holds the sockets of `claimed`, and at most `most` openings.
+    fn bench_flows(
+        set: &str,
+        tag: &str,
+        limits: Limits,
+        claimed: Vec<Socket>,
+        most: Option<usize>,
+    ) -> Bench {
+        let nameserver = resolver::tests::nameserver(resolver::tests::script);
+        bench_with(set, tag, nameserver, limits, claimed, most)
+    }
+
+    fn bench_with(
+        set: &str,
+        tag: &str,
+        nameserver: SocketAddr,
+        limits: Limits,
+        claimed: Vec<Socket>,
+        most: Option<usize>,
+    ) -> Bench {
         let facts =
             std::env::temp_dir().join(format!("rasta-test-{}-{tag}.facts", std::process::id()));
         let file = std::fs::File::create(&facts).unwrap();
@@ -1645,15 +1684,20 @@ pub mod tests {
         let (to_resolver, resolver_side) = Chan::pair().unwrap();
         let (to_mover, mover_side) = Chan::pair().unwrap();
         thread::spawn(move || resolver::serve(resolver_side));
-        thread::spawn(move || crate::mover::serve(mover_side));
-        let opener = Arc::new(Opener::new(
+        thread::spawn(move || crate::mover::serve_with(mover_side, limits));
+        let mut opener = Opener::new(
             Set::parse(set).unwrap(),
             opener_side,
             to_resolver,
             vec![nameserver],
             to_mover,
             Facts::new(file),
-        ));
+        );
+        opener.claim(claimed).unwrap();
+        if let Some(most) = most {
+            opener.most = most;
+        }
+        let opener = Arc::new(opener);
         let me = Arc::clone(&opener);
         thread::spawn(move || me.closes());
         thread::spawn(move || opener.serve());
@@ -1681,6 +1725,53 @@ pub mod tests {
 
         pub fn recv(&self) -> Down {
             Down::decode(&self.chan().recv().unwrap().unwrap().0).unwrap()
+        }
+
+        /// Sends a record with one socket of the island.
+        fn send_with(&self, up: Up, socket: &Socket) {
+            self.chan()
+                .send_with(&up.encode(), &[socket.as_fd()])
+                .unwrap();
+        }
+
+        /// The next record of the opener, which may carry a datagram,
+        /// within 20 seconds.
+        fn recv_big(&self) -> Down {
+            socket2::SockRef::from(self.chan())
+                .set_read_timeout(Some(Duration::from_secs(20)))
+                .unwrap();
+            let mut buf = Vec::new();
+            let (len, _) = self
+                .chan()
+                .recv_big(&mut buf)
+                .expect("no record of the opener")
+                .unwrap();
+            Down::decode(&buf[..len]).unwrap()
+        }
+
+        /// True when the opener sends no record for a short time.
+        fn silent(&self) -> bool {
+            socket2::SockRef::from(self.chan())
+                .set_read_timeout(Some(Duration::from_millis(300)))
+                .unwrap();
+            self.chan().recv_big(&mut Vec::new()).is_err()
+        }
+
+        /// The facts with this `ev`, once `count` of them stand.
+        fn facts_of(&self, ev: &str, count: usize) -> Vec<Value> {
+            for _ in 0..1000 {
+                let text = std::fs::read_to_string(&self.facts).unwrap();
+                let facts: Vec<Value> = text
+                    .lines()
+                    .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                    .filter(|fact| fact["ev"] == ev)
+                    .collect();
+                if facts.len() >= count {
+                    return facts;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            panic!("no {count} facts {ev}");
         }
 
         /// The facts so far, once one with this `ev` is among them.
@@ -2308,5 +2399,543 @@ pub mod tests {
         let known = &names.by_name[&name("n10.test")];
         assert_eq!(known.len(), Names::MAX_ADDRS);
         assert!(known.contains(&addr(99)) && !known.contains(&addr(10)));
+    }
+    /// A UDP socket of the host's loopback that a test reads, with its port.
+    fn far_side() -> (UdpSocket, u16) {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let port = socket.local_addr().unwrap().port();
+        (socket, port)
+    }
+
+    /// The task's address in the island, and the address that stands for the host.
+    fn task_at(port: u16) -> SocketAddr {
+        SocketAddr::from((OWN_V4, port))
+    }
+
+    fn host_at(port: u16) -> SocketAddr {
+        SocketAddr::from((HOST_V4, port))
+    }
+
+    /// Starts a flow of the task as the gate does: the request, the first
+    /// datagram, and the island's socket. It gives the task's end.
+    fn start_flow(bench: &Bench, id: u32, from: u16, to: SocketAddr, data: &[u8]) -> UdpSocket {
+        let (task, island) = crate::flow::tests::pair();
+        let record = Up::Flow {
+            id,
+            from: task_at(from),
+            to,
+            data: data.to_vec(),
+        };
+        bench.send_with(record, &island);
+        task
+    }
+
+    fn limits(idle: u64, idle_both: u64) -> Limits {
+        Limits {
+            idle: Duration::from_millis(idle),
+            idle_both: Duration::from_millis(idle_both),
+            look: Duration::from_millis(50),
+        }
+    }
+
+    #[test]
+    fn each_flow_of_one_port_of_the_task_leaves_from_one_port_of_the_host() {
+        let ((one, port_one), (two, port_two)) = (far_side(), far_side());
+        let bench = bench_flows(
+            &format!("out udp to host:{port_one}, out udp to host:{port_two}"),
+            "udp-out",
+            limits(1_500, 60_000),
+            Vec::new(),
+            None,
+        );
+        let mut buf = [0u8; 64];
+        // The first datagram travels with the request, and the opener sends it.
+        let task = start_flow(&bench, 1, 5000, host_at(port_one), b"one");
+        let (len, source) = one.recv_from(&mut buf).unwrap();
+        assert_eq!((&buf[..len], source.ip().is_loopback()), (&b"one"[..], true));
+        // Each way through the mover, three datagrams.
+        for round in 0..3u8 {
+            one.send_to(&[b'a', round], source).unwrap();
+            assert_eq!(task.recv(&mut buf).unwrap(), 2);
+            assert_eq!(buf[..2], [b'a', round]);
+            task.send(&[b'b', round]).unwrap();
+            assert_eq!(one.recv_from(&mut buf).unwrap(), (2, source));
+            assert_eq!(buf[..2], [b'b', round]);
+        }
+        // A second destination from the same port of the task: the same
+        // port of the host, and each far side reaches its own flow.
+        let second = start_flow(&bench, 2, 5000, host_at(port_two), b"two");
+        let (_, source_two) = two.recv_from(&mut buf).unwrap();
+        assert_eq!(source_two.port(), source.port());
+        two.send_to(b"from two", source_two).unwrap();
+        one.send_to(b"from one", source).unwrap();
+        assert_eq!(second.recv(&mut buf).unwrap(), 8);
+        assert_eq!(&buf[..8], b"from two");
+        assert_eq!(task.recv(&mut buf).unwrap(), 8);
+        assert_eq!(&buf[..8], b"from one");
+        // Another port of the task: another port of the host.
+        let _third = start_flow(&bench, 3, 5001, host_at(port_one), b"three");
+        let (_, source_three) = one.recv_from(&mut buf).unwrap();
+        assert_ne!(source_three.port(), source.port());
+        // A datagram of a known flow that reached the gate: the opener
+        // sends it from the port of the flow.
+        bench.send(Up::Datagram {
+            id: 1,
+            data: b"stray".to_vec(),
+        });
+        assert_eq!(one.recv_from(&mut buf).unwrap(), (5, source));
+        // The facts of an opening, and no record to the gate so far.
+        let opens = bench.facts_of("open", 3);
+        let allowance = format!("out udp to host:{port_one}");
+        for (key, value) in [
+            ("dir", Value::from("out")),
+            ("proto", "udp".into()),
+            ("addr", "127.0.0.1".into()),
+            ("asked", "10.255.255.1".into()),
+            ("port", port_one.into()),
+            ("allowance", allowance.as_str().into()),
+        ] {
+            assert_eq!(opens[0][key], value, "{key}");
+        }
+        assert!(bench.silent());
+        // The third flow rests with one side that has sent, and ends: the
+        // gate learns it, and the fact of the close counts the bytes each
+        // way. The flows on which both sides have sent live on.
+        assert_eq!(
+            bench.recv_big(),
+            Down::FlowEnd {
+                id: 3,
+                refused: false
+            }
+        );
+        let close = &bench.facts_of("close", 1)[0];
+        assert_eq!(
+            (&close["proto"], &close["up"], &close["down"], &close["port"]),
+            (&"udp".into(), &0.into(), &0.into(), &port_one.into())
+        );
+        assert!(close.get("reset").is_none());
+        // Its port of the host is free again: a stranger's bind passes.
+        assert!(UdpSocket::bind(("0.0.0.0", source_three.port())).is_ok());
+        assert!(UdpSocket::bind(("0.0.0.0", source.port())).is_err());
+    }
+
+    #[test]
+    fn a_flow_outside_the_set_is_refused() {
+        let (far, port) = far_side();
+        let bench = bench_flows(
+            &format!("out udp to host:{port}, out udp to 192.0.2.0/24:4433, out tcp to host:9"),
+            "udp-refuse",
+            Limits::default(),
+            Vec::new(),
+            None,
+        );
+        for (id, to, why) in [
+            (1, host_at(port + 1), "host-address"),
+            (2, "203.0.113.9:4433".parse().unwrap(), "no-allowance"),
+            (3, SocketAddr::from(([127, 0, 0, 1], port)), "never-address"),
+            (4, host_at(53), "dns-port"),
+            // A `tcp` allowance gives no datagram.
+            (5, host_at(9), "host-address"),
+        ] {
+            let _task = start_flow(&bench, id, 5000, to, b"x");
+            assert_eq!(bench.recv_big(), Down::FlowEnd { id, refused: true });
+            let refusals = bench.facts_of("refuse", id as usize);
+            let refusal = &refusals[id as usize - 1];
+            assert_eq!(
+                (&refusal["dir"], &refusal["proto"], &refusal["why"]),
+                (&"out".into(), &"udp".into(), &why.into()),
+                "{to}"
+            );
+            assert_eq!(refusal["port"], to.port());
+        }
+        // A record with no socket of the island, and a datagram of no flow:
+        // the gate learns that the flow is over.
+        bench.send(Up::Flow {
+            id: 6,
+            from: task_at(5000),
+            to: host_at(port),
+            data: Vec::new(),
+        });
+        assert_eq!(
+            bench.recv_big(),
+            Down::FlowEnd {
+                id: 6,
+                refused: false
+            }
+        );
+        bench.send(Up::Datagram {
+            id: 77,
+            data: b"late".to_vec(),
+        });
+        assert_eq!(
+            bench.recv_big(),
+            Down::FlowEnd {
+                id: 77,
+                refused: false
+            }
+        );
+        // No datagram reached the far side.
+        far.set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        assert!(far.recv_from(&mut [0u8; 8]).is_err());
+    }
+
+    #[test]
+    fn at_the_bound_a_new_flow_replaces_the_one_that_rests_longest() {
+        let (far, port) = far_side();
+        let bench = bench_flows(
+            &format!("out udp to host:{port}"),
+            "udp-bound",
+            Limits::default(),
+            Vec::new(),
+            Some(2),
+        );
+        let mut buf = [0u8; 8];
+        let first = start_flow(&bench, 1, 5001, host_at(port), b"1");
+        far.recv_from(&mut buf).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        let second = start_flow(&bench, 2, 5002, host_at(port), b"2");
+        let (_, second_source) = far.recv_from(&mut buf).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        // The first flow moves a datagram, so the second rests longest.
+        first.send(b"x").unwrap();
+        let (_, first_source) = far.recv_from(&mut buf).unwrap();
+        bench.facts_of("open", 2);
+        // The third flow opens, and the second ends for it.
+        let third = start_flow(&bench, 3, 5003, host_at(port), b"3");
+        assert_eq!(far.recv_from(&mut buf).unwrap().0, 1);
+        assert_eq!(
+            bench.recv_big(),
+            Down::FlowEnd {
+                id: 2,
+                refused: false
+            }
+        );
+        bench.facts_of("close", 1);
+        // The first and the third move on. The second moves nothing.
+        far.send_to(b"y", first_source).unwrap();
+        assert_eq!(first.recv(&mut buf).unwrap(), 1);
+        third.send(b"z").unwrap();
+        assert_eq!(far.recv_from(&mut buf).unwrap().0, 1);
+        far.send_to(b"n", second_source).unwrap();
+        second
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        assert!(second.recv(&mut buf).is_err());
+    }
+
+    /// The sockets of the claims of a set, and a port that was free for them.
+    fn claimed(set: impl Fn(u16, u16) -> String) -> (String, Vec<Socket>, u16, u16) {
+        for _ in 0..20 {
+            let (port, other) = (claim::tests::free_port(), claim::tests::free_port());
+            let text = set(port, other);
+            if let Ok(claims) = claim::claim(&Set::parse(&text).unwrap()) {
+                return (text, claims.0, port, other);
+            }
+        }
+        panic!("no port is free");
+    }
+
+    #[test]
+    fn a_peer_of_the_host_connects_and_a_stranger_is_reset() {
+        let (set, sockets, port, other) = claimed(|port, other| {
+            format!("in tcp {port} from host, in tcp {other} from 192.0.2.0/24")
+        });
+        let bench = bench_flows(&set, "tcp-in", Limits::default(), sockets, None);
+        // An admitted peer: the gate gets the peer as the task sees it, the
+        // address that stands for the host, and the claimed port.
+        let mut peer = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let Down::InTcp {
+            id,
+            peer: shown,
+            port: at,
+        } = bench.recv_big()
+        else {
+            panic!("no request for the peer");
+        };
+        assert_eq!(
+            (shown, at),
+            (host_at(peer.local_addr().unwrap().port()), port)
+        );
+        let (mut task, island) = pair();
+        bench.send_with(Up::InSock { id }, &Socket::from(island));
+        peer.write_all(b"hello").unwrap();
+        let mut buf = [0u8; 5];
+        task.read_exact(&mut buf).unwrap();
+        task.write_all(b"world!").unwrap();
+        drop(task);
+        let mut rest = Vec::new();
+        peer.read_to_end(&mut rest).unwrap();
+        assert_eq!((&buf[..], &rest[..]), (&b"hello"[..], &b"world!"[..]));
+        drop(peer);
+        let open = &bench.facts_of("open", 1)[0];
+        let allowance = format!("in tcp {port} from host");
+        for (key, value) in [
+            ("dir", Value::from("in")),
+            ("proto", "tcp".into()),
+            ("addr", "127.0.0.1".into()),
+            ("port", port.into()),
+            ("allowance", allowance.as_str().into()),
+        ] {
+            assert_eq!(open[key], value, "{key}");
+        }
+        let close = &bench.facts_of("close", 1)[0];
+        assert_eq!(
+            (&close["dir"], &close["up"], &close["down"]),
+            (&"in".into(), &6.into(), &5.into())
+        );
+        // A stranger: the same peer at the port that admits another prefix
+        // alone. A reset, a fact, and no request to the gate.
+        let mut stranger = TcpStream::connect(("127.0.0.1", other)).unwrap();
+        stranger
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        assert_eq!(
+            stranger.read(&mut buf).unwrap_err().kind(),
+            io::ErrorKind::ConnectionReset
+        );
+        let refusal = &bench.facts_of("refuse", 1)[0];
+        for (key, value) in [
+            ("dir", Value::from("in")),
+            ("proto", "tcp".into()),
+            ("addr", "127.0.0.1".into()),
+            ("port", other.into()),
+            ("why", "no-allowance".into()),
+        ] {
+            assert_eq!(refusal[key], value, "{key}");
+        }
+        assert!(bench.silent());
+        // A task that does not listen: the peer gets a reset.
+        let mut peer = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let Down::InTcp { id, .. } = bench.recv_big() else {
+            panic!("no request for the peer");
+        };
+        bench.send(Up::InNone { id });
+        assert_eq!(
+            peer.read(&mut buf).unwrap_err().kind(),
+            io::ErrorKind::ConnectionReset
+        );
+        let close = &bench.facts_of("close", 2)[1];
+        assert_eq!(close["error"], "the task accepts no connection");
+        // A second claim of the port fails while this opener holds it.
+        assert!(claim::claim(&Set::parse(&set).unwrap()).is_err());
+    }
+
+    #[test]
+    fn a_datagram_of_an_admitted_peer_starts_a_flow_and_the_answer_leaves_from_the_claimed_port() {
+        let (far, far_port) = far_side();
+        let (set, sockets, port, other) = claimed(|port, other| {
+            format!(
+                "in udp {port} from host, in udp {other} from 192.0.2.0/24, out udp to host:{far_port}"
+            )
+        });
+        let bench = bench_flows(&set, "udp-in", Limits::default(), sockets, None);
+        let (peer, peer_port) = far_side();
+        let mut buf = [0u8; 64];
+        // The first datagram travels with the request to the gate.
+        peer.send_to(b"knock", ("127.0.0.1", port)).unwrap();
+        let Down::InUdp {
+            id,
+            peer: shown,
+            port: at,
+            data,
+        } = bench.recv_big()
+        else {
+            panic!("no request for the peer");
+        };
+        assert_eq!(
+            (shown, at, &data[..]),
+            (host_at(peer_port), port, &b"knock"[..])
+        );
+        // A datagram of the peer that comes before the flow has its socket
+        // of the island waits in the host's socket of the flow.
+        peer.send_to(b"again", ("127.0.0.1", port)).unwrap();
+        let (task, island) = crate::flow::tests::pair();
+        bench.send_with(Up::InSock { id }, &island);
+        assert_eq!(task.recv(&mut buf).unwrap(), 5);
+        // The task's answer comes back from the claimed port.
+        task.send(b"who").unwrap();
+        let (len, source) = peer.recv_from(&mut buf).unwrap();
+        assert_eq!(
+            (&buf[..len], source),
+            (&b"who"[..], SocketAddr::from(([127, 0, 0, 1], port)))
+        );
+        // The next datagram of the peer reaches the flow, and the task.
+        peer.send_to(b"friend", ("127.0.0.1", port)).unwrap();
+        assert_eq!(task.recv(&mut buf).unwrap(), 6);
+        let open = &bench.facts_of("open", 1)[0];
+        let allowance = format!("in udp {port} from host");
+        for (key, value) in [
+            ("dir", Value::from("in")),
+            ("proto", "udp".into()),
+            ("addr", "127.0.0.1".into()),
+            ("port", port.into()),
+            ("allowance", allowance.as_str().into()),
+        ] {
+            assert_eq!(open[key], value, "{key}");
+        }
+        // A stranger: a fact, and no request to the gate.
+        peer.send_to(b"knock", ("127.0.0.1", other)).unwrap();
+        let refusal = &bench.facts_of("refuse", 1)[0];
+        for (key, value) in [
+            ("dir", Value::from("in")),
+            ("proto", "udp".into()),
+            ("port", other.into()),
+            ("why", "no-allowance".into()),
+        ] {
+            assert_eq!(refusal[key], value, "{key}");
+        }
+        assert!(bench.silent());
+        // The task's own datagram from the claimed port, to a peer that an
+        // `out udp` allowance permits: it leaves from the claimed port.
+        let own = start_flow(&bench, 9, port, host_at(far_port), b"own");
+        let (len, source) = far.recv_from(&mut buf).unwrap();
+        assert_eq!((&buf[..len], source.port()), (&b"own"[..], port));
+        far.send_to(b"back", source).unwrap();
+        assert_eq!(own.recv(&mut buf).unwrap(), 4);
+        // A second task that claims the port does not start, while the
+        // claimed socket shares its port with the sockets of two flows.
+        let error = claim::claim(&Set::parse(&set).unwrap())
+            .err()
+            .expect("a second claim passes");
+        assert!(error.contains(&format!("port {port} ")), "{error}");
+    }
+
+    #[test]
+    fn a_peer_whose_flow_gets_no_socket_of_the_island_is_forgotten() {
+        let (set, sockets, port, _) =
+            claimed(|port, _| format!("in udp {port} from host"));
+        let bench = bench_flows(&set, "udp-in-none", Limits::default(), sockets, None);
+        let (peer, _) = far_side();
+        peer.send_to(b"knock", ("127.0.0.1", port)).unwrap();
+        let Down::InUdp { id, .. } = bench.recv_big() else {
+            panic!("no request for the peer");
+        };
+        bench.send(Up::InNone { id });
+        let close = &bench.facts_of("close", 1)[0];
+        assert_eq!(close["error"], "the island gives no socket");
+        // The peer's next datagram starts anew.
+        peer.send_to(b"knock", ("127.0.0.1", port)).unwrap();
+        assert!(matches!(bench.recv_big(), Down::InUdp { id: next, .. } if next != id));
+    }
+
+    #[test]
+    fn a_datagram_of_a_known_peer_at_the_claimed_socket_goes_to_the_task() {
+        // The claimed socket holds a second datagram of a peer before the
+        // flow of that peer has its own socket. The thread of the flows
+        // meets both in their order: the first starts the flow, and the
+        // second goes to the gate, which says it to the task.
+        let (set, sockets, port, _) = claimed(|port, _| format!("in udp {port} from host"));
+        let (gate, opener_side) = Chan::pair().unwrap();
+        let (to_resolver, _resolver) = Chan::pair().unwrap();
+        let (to_mover, _mover) = Chan::pair().unwrap();
+        let facts = std::env::temp_dir().join(format!("rasta-test-{}-say", std::process::id()));
+        let mut opener = Opener::new(
+            Set::parse(&set).unwrap(),
+            opener_side,
+            to_resolver,
+            vec!["127.0.0.1:53".parse().unwrap()],
+            to_mover,
+            Facts::new(std::fs::File::create(&facts).unwrap()),
+        );
+        opener.claim(sockets).unwrap();
+        let mut flows = Flows::default();
+        for (key, socket) in &opener.claimed {
+            flows.ports.insert(
+                *key,
+                HostPort {
+                    wild: Arc::clone(socket),
+                    port: key.0,
+                    flows: 0,
+                    claimed: true,
+                },
+            );
+        }
+        let peer: SocketAddr = "127.0.0.1:40000".parse().unwrap();
+        for data in [&b"first"[..], b"second"] {
+            let event = Event::In {
+                port,
+                peer,
+                at: Some(SocketAddr::from(([127, 0, 0, 1], port))),
+                data: data.to_vec(),
+            };
+            opener.event(&mut flows, event);
+        }
+        let next = || Down::decode(&gate.recv().unwrap().unwrap().0).unwrap();
+        assert!(matches!(next(), Down::InUdp { data, .. } if data == b"first"));
+        assert_eq!(
+            next(),
+            Down::Say {
+                from: host_at(40000),
+                to: task_at(port),
+                data: b"second".to_vec()
+            }
+        );
+        // The task's own datagram to that peer, while the flow lives, is its
+        // answer: it leaves from the claimed port, and under no `out` allowance.
+        let reader = UdpSocket::bind(peer).unwrap();
+        reader
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let (_task, island) = crate::flow::tests::pair();
+        opener.flow_out(
+            &mut flows,
+            5,
+            task_at(port),
+            host_at(40000),
+            b"answer",
+            island.into(),
+        );
+        let mut buf = [0u8; 8];
+        let (len, source) = reader.recv_from(&mut buf).unwrap();
+        assert_eq!((&buf[..len], source.port()), (&b"answer"[..], port));
+        assert_eq!(
+            next(),
+            Down::FlowEnd {
+                id: 5,
+                refused: false
+            }
+        );
+        assert_eq!((flows.by_opening.len(), flows.waiting.len()), (1, 1));
+        let _ = std::fs::remove_file(facts);
+    }
+
+    #[test]
+    fn a_stranger_at_the_port_of_a_flow_reaches_no_task() {
+        let (far, port) = far_side();
+        let bench = bench_flows(
+            &format!("out udp to host:{port}"),
+            "udp-stranger",
+            Limits::default(),
+            Vec::new(),
+            None,
+        );
+        let mut buf = [0u8; 8];
+        let task = start_flow(&bench, 1, 5000, host_at(port), b"1");
+        let (_, source) = far.recv_from(&mut buf).unwrap();
+        // A peer that the task did not send to, at the port of the flow.
+        let (stranger, _) = far_side();
+        stranger.send_to(b"hi", source).unwrap();
+        task.set_read_timeout(Some(Duration::from_millis(300)))
+            .unwrap();
+        assert!(task.recv(&mut buf).is_err());
+        // The opener drops it, and the fact names the stranger and the port.
+        let refusal = &bench.facts_of("refuse", 1)[0];
+        for (key, value) in [
+            ("dir", Value::from("in")),
+            ("proto", "udp".into()),
+            ("addr", "127.0.0.1".into()),
+            ("port", source.port().into()),
+            ("why", "no-flow".into()),
+        ] {
+            assert_eq!(refusal[key], value, "{key}");
+        }
     }
 }
