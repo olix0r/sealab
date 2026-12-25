@@ -1339,6 +1339,7 @@ mod tests {
         std::fs::OpenOptions::new()
             .write(true)
             .create(true)
+            .truncate(true)
             .mode(0o700)
             .open(&podman)
             .and_then(|mut file| io::Write::write_all(&mut file, script.as_bytes()))

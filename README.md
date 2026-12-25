@@ -25,6 +25,22 @@ rasta run [--allow A]... [--facts FILE] [--nameserver ADDR]... [--no-confine] --
 - `ranges` prints the list of ranges that `public` leaves out.
 - `run` runs one container in an island, and exits with podman's status. It exits 2 for a command or a set that it refuses, and 3 when the start fails or a process of rasta ends.
 
+## What `run` does with the command
+
+- It refuses a command that names a network. It refuses `--privileged`, and `--cap-add` of `NET_ADMIN`, `NET_RAW`, `SYS_ADMIN` or `ALL`: each reaches the island. It refuses `-d`, `--detach`, `--restart`, `--pod`, `--pid=host`, `--cidfile`, and `--userns` and the id maps in a form that changes who owns what.
+- It reads each word after `podman run`, since it cannot tell where podman's options end. A word of the task's own command that equals one of these is refused too: write such a command inside `sh -c`.
+- It adds `--network`, `--dns`, `--add-host`, `--rm`, `--cidfile` and `--cap-drop=NET_ADMIN,NET_RAW,SYS_ADMIN`.
+- It needs `XDG_RUNTIME_DIR`, as rootless podman does. It binds the island to a file below `$XDG_RUNTIME_DIR/rasta/`, passes that path to podman, and removes the file at the end.
+- The container ends with `rasta`. On `SIGTERM` or `SIGINT`, when podman ends, and when a process of rasta ends, it removes the container by its id with `podman rm --force`. It then exits with 128 plus the number of the signal, with podman's status, or with 3.
+- TCP and UDP to port 53 open under no allowance. The gate answers DNS over UDP. DNS over TCP is not built.
+- A task has at most 4,096 openings at one time. Each process raises its soft limit of open descriptors to the hard limit. A hard limit below 8,512 lowers the bound, and the opener says so at its start.
+
+## The facts
+
+- With `--facts FILE`, the facts go to the file, one line of JSON each, and the container's standard error passes as it is.
+- Without it, the facts go to the standard error of `rasta`, and the container's standard error passes through a pipe of `rasta`. A line of the container that starts with `{` gets one space before it, so no line of the container starts as a fact starts.
+- Refusals have a rate: 50 at once, then 10 each second. A fact `"ev":"refuse","why":"left-out","count":N` counts those that the rate left out. Openings and closes have no rate.
+
 ## The processes
 
 `rasta run` starts four processes, each as this binary again.

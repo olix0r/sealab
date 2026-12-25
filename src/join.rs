@@ -274,7 +274,8 @@ pub mod tests {
         let mut still = 0;
         while still < 20 {
             match from.write(&block) {
-                Ok(_) => still = 0,
+                // A part of the block counts as much as the whole.
+                Ok(_written) => still = 0,
                 Err(_) => {
                     still += 1;
                     thread::sleep(Duration::from_millis(10));

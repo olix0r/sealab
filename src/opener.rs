@@ -104,6 +104,9 @@ struct Moving {
     started: Instant,
 }
 
+/// What the resolver says of one question: the code, the life, the addresses.
+type Answered = (u8, u32, Vec<IpAddr>);
+
 pub struct Opener {
     set: Set,
     gate: Arc<Chan>,
@@ -120,7 +123,7 @@ pub struct Opener {
     /// The host's nameservers, in the order of their use.
     nameservers: Vec<SocketAddr>,
     /// The questions that wait for the resolver, by the opener's number.
-    waiting: Mutex<HashMap<u32, Sender<(u8, u32, Vec<IpAddr>)>>>,
+    waiting: Mutex<HashMap<u32, Sender<Answered>>>,
     mover: Chan,
     facts: Facts,
     /// `None` when the kernel gave no netlink socket: each address then
@@ -228,7 +231,7 @@ impl Opener {
     /// its own, and so a port of its own. The questions of two threads share
     /// nothing but the socket to the resolver: a nameserver that is silent
     /// for one name stops no other name. One call takes `QUESTION_TIME` at most.
-    fn lookup(&self, name: &Name, qtype: u16) -> Option<(u8, u32, Vec<IpAddr>)> {
+    fn lookup(&self, name: &Name, qtype: u16) -> Option<Answered> {
         let deadline = Instant::now() + QUESTION_TIME;
         for nameserver in self.nameservers.iter().chain(&self.nameservers) {
             let left = deadline.saturating_duration_since(Instant::now());

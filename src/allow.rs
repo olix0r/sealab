@@ -1563,13 +1563,14 @@ mod tests {
             "allowance 1: \"out tcp to localhost:5432\": \"localhost\" is the task itself. For the host, write: out tcp to host:5432"
         );
         // A set is refused whole: no line is skipped, and no line is empty.
+        // One newline at the end of the text ends the last line, and no more.
         for (text, allowance) in [
             ("out tls to public:443\nout ftp to public:21", 2),
-            ("out tls to public:443\n", 2),
+            ("out tls to public:443\n\n", 2),
             ("\nout tls to public:443", 1),
             ("out tls to public:443\n\nout tcp to host:22", 2),
             ("out tls to public:443; out tcp to host:22", 1),
-            ("\n", 1),
+            ("\n\n", 1),
             (" ", 1),
         ] {
             let error = Set::parse(text).expect_err(text);
