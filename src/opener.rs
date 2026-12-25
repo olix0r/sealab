@@ -25,7 +25,7 @@ use std::io::{self, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -40,6 +40,8 @@ const CONNECT_WAIT: Duration = Duration::from_secs(10);
 /// most questions at one time. A gate that asks for more gets refusals.
 const MAX_CONNECTIONS: usize = 4096;
 const MAX_QUESTIONS: usize = 256;
+/// The most refusals and answers of the reader that wait for their send.
+const MAX_QUEUED: usize = 4096;
 
 /// The life, in seconds, of the answer for the name of the host. The answer is fixed.
 const HOST_TTL: u32 = 60;
@@ -91,7 +93,14 @@ struct Moving {
 
 pub struct Opener {
     set: Set,
-    gate: Chan,
+    gate: Arc<Chan>,
+    /// The records of the reader of the gate's records, for the thread that
+    /// sends them. The reader never waits for a send: the gate may wait for
+    /// this reader at the same moment. With a full queue it drops the record.
+    queue: SyncSender<Vec<u8>>,
+    /// The other end of the queue, until `serve` starts the thread. The
+    /// process has one thread until it is confined.
+    queued: Mutex<Option<Receiver<Vec<u8>>>>,
     resolver: Mutex<Chan>,
     mover: Chan,
     facts: Facts,
@@ -157,9 +166,13 @@ impl World for Live<'_> {
 
 impl Opener {
     pub fn new(set: Set, gate: Chan, resolver: Chan, mover: Chan, facts: Facts) -> Opener {
+        let gate = Arc::new(gate);
+        let (queue, queued) = mpsc::sync_channel::<Vec<u8>>(MAX_QUEUED);
         Opener {
             set,
             gate,
+            queue,
+            queued: Mutex::new(Some(queued)),
             resolver: Mutex::new(resolver),
             mover,
             facts,
@@ -449,6 +462,14 @@ impl Opener {
 
     /// Reads the gate's records until the gate is gone.
     pub fn serve(self: &Arc<Self>) -> io::Result<()> {
+        if let Some(queued) = lock(&self.queued).take() {
+            let gate = Arc::clone(&self.gate);
+            thread::Builder::new().spawn(move || {
+                for record in queued {
+                    let _ = gate.send(&record);
+                }
+            })?;
+        }
         while let Some((bytes, passed)) = self.gate.recv()? {
             // A record that does not decode comes from a gate that is wrong. A
             // descriptor that came with it closes here.
@@ -477,7 +498,8 @@ impl Opener {
                             .is_ok();
                     if !started {
                         lock(&self.connections).remove(&id);
-                        let _ = self.gate.send(&Down::Refuse { id, alert: false }.encode());
+                        let refuse = Down::Refuse { id, alert: false };
+                        let _ = self.queue.try_send(refuse.encode());
                     }
                 }
                 Up::Hello { id, hello } => {
@@ -504,15 +526,13 @@ impl Opener {
                             .is_ok();
                     if !started {
                         self.questions.fetch_sub(1, Ordering::SeqCst);
-                        let _ = self.gate.send(
-                            &Down::Answer {
-                                id,
-                                rcode: dns::SERVFAIL,
-                                ttl: 0,
-                                addrs: Vec::new(),
-                            }
-                            .encode(),
-                        );
+                        let busy = Down::Answer {
+                            id,
+                            rcode: dns::SERVFAIL,
+                            ttl: 0,
+                            addrs: Vec::new(),
+                        };
+                        let _ = self.queue.try_send(busy.encode());
                     }
                 }
             }
@@ -1092,6 +1112,44 @@ pub mod tests {
             }
         );
         assert_eq!(without.facts("refuse-name").len(), 1);
+    }
+
+    #[test]
+    fn the_opener_reads_on_while_the_gate_reads_nothing() {
+        // Each name asks the nameserver. The gate floods questions and reads
+        // no answer: the answers fill the socket, and the opener's threads
+        // for questions wait in their sends. The reader answers "busy" to
+        // each further question, and must not wait with them.
+        let bench = bench("out tls to public:443", "flood");
+        let chan = bench.chan();
+        socket2::SockRef::from(chan)
+            .set_write_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        for id in 0..20_000u32 {
+            let ask = Up::Ask {
+                id,
+                qtype: dns::A,
+                name: name("flood.test"),
+            };
+            let sent = chan.send(&ask.encode());
+            assert!(sent.is_ok(), "the opener reads no more at record {id}");
+        }
+        // The opener still serves: it answers an opening after the flood.
+        socket2::SockRef::from(chan)
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        bench.send(Up::Tcp {
+            id: 77_777,
+            addr: "127.0.0.1".parse().unwrap(),
+            port: 9,
+        });
+        loop {
+            match bench.recv() {
+                Down::Refuse { id: 77_777, .. } => break,
+                Down::Answer { .. } => {}
+                other => panic!("{other:?}"),
+            }
+        }
     }
 
     #[test]

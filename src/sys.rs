@@ -382,6 +382,29 @@ pub fn euid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
+/// The soft and the hard limit of open descriptors of this process.
+pub fn nofile() -> io::Result<(u64, u64)> {
+    // SAFETY: `rlimit` is plain data, and the kernel writes one at `limit`.
+    let limit = unsafe {
+        let mut limit: libc::rlimit = mem::zeroed();
+        check(libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit))?;
+        limit
+    };
+    Ok((limit.rlim_cur, limit.rlim_max))
+}
+
+/// Sets the soft limit of open descriptors of this process.
+pub fn set_nofile(soft: u64) -> io::Result<()> {
+    let (_, hard) = nofile()?;
+    let limit = libc::rlimit {
+        rlim_cur: soft.min(hard),
+        rlim_max: hard,
+    };
+    // SAFETY: the kernel reads one `rlimit` at `limit`.
+    check(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) })?;
+    Ok(())
+}
+
 /// Sixteen bits from the kernel's generator.
 pub fn random_u16() -> io::Result<u16> {
     let mut bytes = [0u8; 2];
