@@ -51,7 +51,7 @@ func TestTheTaskRunHelpSaysWhatServeDoes(t *testing.T) {
 
 func TestTheViewServiceHelpSaysWhatDOpensForATask(t *testing.T) {
 	help := strings.Join(strings.Fields(viewServiceHelp), " ")
-	for _, want := range []string{"a name that a daemon or a task serves", "d the task that serves the name, for a daemon its task that starts or runs"} {
+	for _, want := range []string{"the daemon or the task that serves the name", "d the task that serves the name, for a daemon its task that starts or runs"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("the help lacks %q:\n%s", want, help)
 		}

@@ -230,7 +230,7 @@ func TestEnterOnAServiceOfARealmOpensTheViewOfTheService(t *testing.T) {
 	s := rextest.New(t, "")
 	socket := serveHost(t, h)
 	sim, _ := sizedView(t, socket, rex.View{Kind: rex.Realm, ID: "rrrr0001"}, 140, 30, WithRex(stubRex(t, s, socket)))
-	wait(t, sim, "services   3  bsky.read, notes, other")
+	wait(t, sim, "reaches    3  bsky.read, notes, other")
 	key(sim, tcell.KeyTab, 0)
 	key(sim, tcell.KeyEnter, 0)
 	wait(t, sim, "  bsky.read  bsky/v1  bsky.read")
@@ -244,7 +244,7 @@ func TestEnterOnAServiceOfARealmOpensTheViewOfTheService(t *testing.T) {
 
 	// With no Rex the view takes the screen, and Esc gives the realm back.
 	sim, _ = sizedView(t, socket, rex.View{Kind: rex.Realm, ID: "rrrr0001"}, 140, 30)
-	wait(t, sim, "services   3")
+	wait(t, sim, "reaches    3")
 	key(sim, tcell.KeyTab, 0)
 	key(sim, tcell.KeyEnter, 0)
 	key(sim, tcell.KeyDown, 0)
@@ -253,7 +253,7 @@ func TestEnterOnAServiceOfARealmOpensTheViewOfTheService(t *testing.T) {
 	wait(t, sim, "tttt0002", "Profile", "404")
 	wantBar(t, sim, 140, "q Quit  Esc Back  ⏎ Open  o Task  d Daemon", "3 calls")
 	key(sim, tcell.KeyEscape, 0)
-	wait(t, sim, "services   3")
+	wait(t, sim, "reaches    3")
 }
 
 // With no realm, the view of a service of the host is the view at the path
@@ -509,7 +509,7 @@ func TestEnterOnAPathOfARealmOpensTheViewWithItsCalls(t *testing.T) {
 		return status, strings.NewReplacer(`"name":"bsky`, `"name":"/bsky`, `"name":"notes`, `"name":"/notes`, `"name":"other`, `"name":"/other`, `"to":"`, `"to":"/`).Replace(body)
 	}
 	sim, _ := sizedView(t, serveHost(t, h), rex.View{Kind: rex.Realm, ID: "rrrr0001"}, 140, 30)
-	wait(t, sim, "services   3")
+	wait(t, sim, "reaches    3")
 	key(sim, tcell.KeyTab, 0)
 	key(sim, tcell.KeyEnter, 0)
 	key(sim, tcell.KeyDown, 0)

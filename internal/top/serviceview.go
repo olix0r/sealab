@@ -132,32 +132,15 @@ func (c *client) factsOf(ctx context.Context, snap *snapshot, realm, name string
 	return f, false, nil
 }
 
-// endpointsOf reads the names of the endpoints of the description that GET
-// gives for the service of the host.
-func (c *client) endpointsOf(ctx context.Context, service string) ([]string, error) {
-	var d struct {
-		Endpoints []struct {
-			Name string `json:"name"`
-		} `json:"endpoints"`
-	}
-	if err := c.call(ctx, "GET", find.URL(service), nil, &d); err != nil {
-		return nil, err
-	}
-	var names []string
-	for _, e := range d.Endpoints {
-		names = append(names, e.Name)
-	}
-	return names, nil
-}
-
 // serviceRead is what one read of a service gave.
 type serviceRead struct {
 	snap  *snapshot
 	facts serviceFacts
-	// endpoints are those of the description, and haveEndpoints says that the
-	// read of them gave an answer.
-	endpoints     []string
-	haveEndpoints bool
+	// read is what GET of the name says, and at its path. haveRead says that a
+	// read gave an answer.
+	read     described
+	at       string
+	haveRead bool
 	// gone says that the realm is removed.
 	gone bool
 	err  error
@@ -172,8 +155,13 @@ type serviceView struct {
 	realm string
 	leave func()
 
-	head   *tview.TextView
-	table  *fitTable
+	head  *tview.TextView
+	table *fitTable
+	// hold shows the set of the name and who holds its server, and sides reads
+	// them. inHold says that hold has the focus.
+	hold   *holdView
+	sides  *sidesView
+	inHold bool
 	status *statusBar
 	root   *tview.Flex
 
@@ -182,20 +170,20 @@ type serviceView struct {
 	pend   []intoCall
 
 	// The fields below are read and written on the application's goroutine
-	// alone. endpoints is empty until a read gives them.
-	facts         serviceFacts
-	endpoints     []string
-	haveEndpoints bool
-	read          bool
-	removed       bool
-	callers       map[string]caller
-	following     bool
-	calls         []intoCall
-	dropped       int
-	err           string
-	note          string
-	noteFailed    bool
-	small, sized  bool
+	// alone. described is what GET of the name says, at the path at.
+	facts        serviceFacts
+	described    described
+	at           string
+	read         bool
+	removed      bool
+	callers      map[string]caller
+	following    bool
+	calls        []intoCall
+	dropped      int
+	err          string
+	note         string
+	noteFailed   bool
+	small, sized bool
 	// picked is the call of the selected line, when hasPick says that there
 	// is one, and filling says that fill writes the table.
 	picked  intoKey
@@ -220,8 +208,19 @@ func newServiceView(ctx context.Context, app *tview.Application, c *client, n *n
 			sv.picked, sv.hasPick = sv.calls[row-1].key(), true
 		}
 	})
+	sv.sides = newSidesView(sv.ctx, c, sv.queue, "")
+	sv.sides.home = sv.realm
+	// The read of the name by its host name is pollService's.
+	sv.sides.reads, sv.sides.wants = sv.readsBy, sv.wants
+	sv.sides.changed = func() { sv.fillHold(); sv.fillHead(); sv.fillStatus() }
+	sv.hold = newHoldView(nil)
+	sv.hold.table.SetTitle(strongTitle(" holders "))
+	sv.hold.toggle = sv.sides.toggle
+	sv.hold.open = 0
+	sv.hold.table.SetFocusFunc(func() { sv.inHold = true; sv.hold.focus(true); sv.fillStatus() })
+	sv.hold.table.SetBlurFunc(func() { sv.inHold = false; sv.hold.focus(false); sv.fillStatus() })
 	sv.status = newStatusBar()
-	sv.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(sv.head, 1, 0, false).AddItem(sv.table, 0, 1, true).AddItem(sv.status, 1, 0, false)
+	sv.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(sv.head, 1, 0, false).AddItem(sv.hold.table, 0, 0, false).AddItem(sv.table, 0, 1, true).AddItem(sv.status, 1, 0, false)
 	sv.layout(smallRows)
 	sv.fillHead()
 	sv.fillStatus()
@@ -235,19 +234,19 @@ func (sv *serviceView) frame() *frame {
 // start starts the reads.
 func (sv *serviceView) start() {
 	go sv.pollService()
+	go sv.sides.run(holdersEvery)
 	sv.traceData.start()
 }
 
 // pollService reads the facts each sv.every.
 func (sv *serviceView) pollService() {
-	var endpoints []string
-	have := false
+	var last serviceRead
 	for {
-		r := sv.readService(endpoints, have)
+		r := sv.readService(last)
 		if sv.ctx.Err() != nil {
 			return
 		}
-		endpoints, have = r.endpoints, r.haveEndpoints
+		last = r
 		sv.queue(func() { sv.takeService(r) })
 		if r.gone {
 			return
@@ -260,22 +259,47 @@ func (sv *serviceView) pollService() {
 	}
 }
 
-// readService reads the lists, and the facts of the name, and the endpoints of
-// its description until one read gives them.
-func (sv *serviceView) readService(endpoints []string, have bool) serviceRead {
-	r := serviceRead{endpoints: endpoints, haveEndpoints: have}
+// readService reads the lists, and the facts of the name, and GET of the name
+// until one read gives an answer. last is the read before.
+func (sv *serviceView) readService(last serviceRead) serviceRead {
+	r := serviceRead{read: last.read, at: last.at, haveRead: last.haveRead}
 	if r.snap, r.err = sv.c.lists(sv.ctx, time.Now()); r.err != nil {
 		return r
 	}
 	if r.facts, r.gone, r.err = sv.c.factsOf(sv.ctx, r.snap, sv.realm, sv.name); r.err != nil || r.gone {
 		return r
 	}
-	if to := cmp.Or(r.facts.to, sv.hostName(r.facts)); !have && to != "" {
-		if names, err := sv.c.endpointsOf(sv.ctx, to); err == nil {
-			r.endpoints, r.haveEndpoints = names, true
+	if to := cmp.Or(r.facts.to, sv.hostName(r.facts)); !r.haveRead && to != "" {
+		if d := sv.c.describe(sv.ctx, to); d.why == "" {
+			r.read, r.at, r.haveRead = d, to, true
 		}
 	}
 	return r
+}
+
+// wants returns the server of the name, for a read of the sides to ask who
+// holds it.
+func (sv *serviceView) wants(s *sides) []string {
+	// The name can be below a set, which no Show gives.
+	s.judge(ask{s.name(sv.realm), sv.name})
+	if server, ok := s.serverOf(s.name(sv.realm), sv.name); ok {
+		return []string{server}
+	}
+	return nil
+}
+
+// readsBy returns the path that a read of the sides reads the name by, when no
+// name of the host leads to it: a path of the caller's own to its server.
+func (sv *serviceView) readsBy(s *sides) string {
+	realm := s.name(sv.realm)
+	if e, ok := s.entry(realm, sv.name); !ok || e.To != "" || sv.realm == "" && s.shows[""] == nil {
+		return ""
+	}
+	server, ok := s.serverOf(realm, sv.name)
+	if !ok {
+		return ""
+	}
+	return s.pathTo(server)
 }
 
 // hostName is the name of the service of the host that the facts lead to: on
@@ -295,8 +319,12 @@ func (sv *serviceView) takeService(r serviceRead) {
 		sv.err = r.err.Error()
 	case r.gone:
 		sv.removed = true
+		sv.sides.stop()
 	default:
-		sv.facts, sv.endpoints, sv.haveEndpoints, sv.read = r.facts, r.endpoints, r.haveEndpoints, true
+		sv.facts, sv.described, sv.at, sv.read = r.facts, r.read, r.at, true
+		if r.read.set && sv.sides.members[r.at] == nil {
+			sv.sides.members[r.at] = &r.read
+		}
 		sv.callers = callersOf(r.snap)
 		sv.reader = r.snap.reader
 		sv.noReader = r.snap.reader == ""
@@ -312,9 +340,72 @@ func (sv *serviceView) takeService(r serviceRead) {
 			})
 		}
 	}
+	sv.fillHold()
 	sv.fillHead()
 	sv.fill(false)
 	sv.fillStatus()
+}
+
+// theSet returns the path of the set that the name is, or "".
+func (sv *serviceView) theSet() string {
+	if sv.described.set {
+		return sv.at
+	}
+	if s := sv.sides.sides; s != nil {
+		for p, d := range s.described {
+			if d.set {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
+// server returns the server of the name, when the reads of the sides say it.
+func (sv *serviceView) server() (string, bool) {
+	s := sv.sides.sides
+	if s == nil {
+		return "", false
+	}
+	return s.serverOf(s.name(sv.realm), sv.name)
+}
+
+// fillHold writes the set of the name, and who holds its server.
+func (sv *serviceView) fillHold() {
+	var sections []holdSection
+	if p := sv.theSet(); p != "" {
+		sections = append(sections, newHoldSection("set", sv.sides.memberRows(p, 0, 0)))
+	}
+	switch server, ok := sv.server(); {
+	case sv.sides.sides == nil:
+		sections = append(sections, holdSection{word: "held by", unread: true})
+	case ok:
+		sections = append(sections, newHoldSection("held by", sv.holderRows(sv.sides.sides.holders(server))))
+	}
+	sv.hold.set(sections)
+}
+
+// holderRows are the lines of the holders: the realm and the path. Enter on
+// one opens the view of the realm. At a task's socket, "/" is the task's own
+// realm: the view of rex.Host is of the host alone, so "/" opens nothing.
+func (sv *serviceView) holderRows(holders []holder) []holdRow {
+	var rows []holdRow
+	for _, h := range holders {
+		label, target := cmp.Or(h.realm, realmLabel("")), rex.View{Kind: rex.Host}
+		if h.realm != "" {
+			target = rex.View{Kind: rex.Realm, ID: h.id}
+		}
+		p := "/" + h.path
+		if h.below != "" {
+			p += " → " + strings.TrimPrefix(h.below, "^")
+		}
+		enter := func() { sv.nav.open(target, sv) }
+		if h.realm == "" && sv.sides.sides.snap.self != "" {
+			enter = func() { sv.say("/ is the task's own realm, which has no view") }
+		}
+		rows = append(rows, holdRow{name: label, cells: []string{label, p}, enter: enter})
+	}
+	return rows
 }
 
 // tick runs on each tick of flush, off the application's goroutine: the calls
@@ -396,7 +487,17 @@ func (sv *serviceView) fillHead() {
 			line("realm", dash(f.realm))
 			line("source", dash(f.source))
 		}
-		line("endpoints", dash(strings.Join(sv.endpoints, ", ")))
+		if sv.theSet() == "" {
+			line("endpoints", dash(strings.Join(sv.described.endpoints, ", ")))
+		}
+	}
+	held := sv.sides.note()
+	if _, ok := sv.server(); !ok && sv.sides.sides != nil && sv.read && f.held {
+		held = strings.TrimPrefix(held+"; Explain names no server of this name", "; ")
+	}
+	if held != "" {
+		line("held by", held)
+		short = append(short, "held by: "+held)
 	}
 	switch {
 	case sv.removed:
@@ -436,6 +537,9 @@ func (sv *serviceView) layout(height int) {
 		rows = strings.Count(sv.head.GetText(false), "\n") + 2
 	}
 	sv.root.ResizeItem(sv.head, rows, 0)
+	sv.hold.size(height)
+	// The calls keep their head and one line.
+	sv.root.ResizeItem(sv.hold.table, max(min(sv.hold.height(), height-rows-5), 0), 0)
 }
 
 // fillStatus writes the line of status.
@@ -457,7 +561,11 @@ func (sv *serviceView) fillStatus() {
 	case len(sv.calls) > 0:
 		fact = fmt.Sprintf("%d calls", len(sv.calls))
 	}
-	sv.status.set(serviceKeys(sv.leave != nil), fact, takesOf(sv.note, sv.err))
+	keys := serviceKeys(sv.leave != nil)
+	if sv.inHold {
+		keys = holdKeys(sv.leave != nil, false)
+	}
+	sv.status.set(keys, fact, takesOf(sv.note, sv.err))
 	sv.status.warn = warn
 	sv.status.failed = sv.noteFailed && sv.note != ""
 }
@@ -476,9 +584,15 @@ func (sv *serviceView) fail(text string) {
 
 // key acts on the keys of the view: q ends it, Esc goes back, o opens the task
 // that called, and d the task that serves the name, or the task of its daemon.
-// Enter opens the trace of the call, by the table.
+// Enter opens the trace of the call, by the table. Tab moves between the calls
+// and the set and the holders, which take their keys while they have the focus.
 func (sv *serviceView) key(ev *tcell.EventKey) *tcell.EventKey {
 	switch {
+	case ev.Key() == tcell.KeyTab && sv.inHold:
+		sv.app.SetFocus(sv.table)
+	case ev.Key() == tcell.KeyTab && len(sv.hold.sections) > 0:
+		sv.app.SetFocus(sv.hold.table)
+	case sv.inHold && sv.hold.key(ev):
 	case ev.Key() == tcell.KeyRune && ev.Rune() == 'q':
 		sv.app.Stop()
 	case ev.Key() == tcell.KeyEscape:

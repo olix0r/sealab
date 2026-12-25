@@ -2,7 +2,6 @@ package top
 
 import (
 	"cmp"
-	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -16,7 +15,8 @@ import (
 // The sections of what a realm holds, in the order of the view: the words
 // that name them in the line of a section.
 const (
-	holdServices   = "services"
+	holdReaches    = "reaches"
+	holdServes     = "serves"
 	holdVolumes    = "volumes"
 	holdImages     = "images"
 	holdNetworks   = "networks"
@@ -67,20 +67,61 @@ type holdDaemon struct {
 
 // holdRow is a member of a section: its name, which the folded line lists,
 // and the cells of its line when the section is open, the name first. service
-// is the name of a service that Enter opens, or empty.
+// is the name of a service that Enter opens, or empty. set is the path of the
+// set that Enter opens and closes below the line, or empty, and opened says
+// that its members follow. depth counts the sets that the line is in. enter,
+// when it is not nil, is what Enter does. loose says that the last cell widens
+// no column. more, when it is not 0, says that the line stands for as many
+// members that have no line.
 type holdRow struct {
 	name    string
 	cells   []string
 	service string
+
+	set    string
+	opened bool
+	depth  int
+	enter  func()
+	loose  bool
+	more   int
 }
 
 // holdSection is a section of what a realm holds. widths is the width of each
 // column of its members' cells, the widest cell of the column: the columns
-// stay put while the open section scrolls.
+// stay put while the open section scrolls. unread says that no read gave the
+// members yet.
 type holdSection struct {
 	word   string
 	rows   []holdRow
 	widths []int
+	unread bool
+}
+
+// names are the names of the members, each once, for the folded line. The
+// members of a set are none of them.
+func (s holdSection) names() []string {
+	var out []string
+	for _, r := range s.rows {
+		if r.depth == 0 && r.more == 0 {
+			out = append(out, r.name)
+		}
+	}
+	return slices.Compact(out)
+}
+
+// count is the count of the members of the section.
+func (s holdSection) count() string {
+	if s.unread {
+		return "…"
+	}
+	n := 0
+	for _, r := range s.rows {
+		if r.depth == 0 {
+			// A line that stands for members counts as them.
+			n += max(r.more, 1)
+		}
+	}
+	return strconv.Itoa(n)
 }
 
 // newHoldSection returns the section of the members rows. Each cell is
@@ -92,6 +133,9 @@ func newHoldSection(word string, rows []holdRow) holdSection {
 		for i, c := range r.cells {
 			c = oneLine(c)
 			r.cells[i] = c
+			if r.loose && i == len(r.cells)-1 {
+				continue
+			}
 			if i == len(s.widths) {
 				s.widths = append(s.widths, 0)
 			}
@@ -123,36 +167,36 @@ func (s holdSection) line(i int) string {
 func (r *realmShow) holds() []holdSection {
 	var services, volumes, images, networks, devices, attributes, variables, daemons []holdRow
 	for _, s := range r.Services {
-		services = append(services, holdRow{s.Name, dashes(s.Name, s.Protocol, cmp.Or(s.Source, s.To)), s.Name})
+		services = append(services, holdRow{name: s.Name, cells: dashes(s.Name, s.Protocol, cmp.Or(s.Source, s.To)), service: s.Name})
 	}
 	for _, v := range r.Volumes {
 		if v.Name == "" {
 			// A volume that the host offers has its source alone.
-			volumes = append(volumes, holdRow{v.Source, dashes(v.Source), ""})
+			volumes = append(volumes, holdRow{name: v.Source, cells: dashes(v.Source)})
 			continue
 		}
-		volumes = append(volumes, holdRow{v.Name, dashes(v.Name, v.Path, v.Mode, v.Source), ""})
+		volumes = append(volumes, holdRow{name: v.Name, cells: dashes(v.Name, v.Path, v.Mode, v.Source)})
 	}
 	for _, i := range r.Images {
-		images = append(images, holdRow{i.Image, dashes(i.Image, i.Source), ""})
+		images = append(images, holdRow{name: i.Image, cells: dashes(i.Image, i.Source)})
 	}
 	for _, n := range r.Networks {
-		networks = append(networks, holdRow{n.Network, dashes(n.Network, n.Source), ""})
+		networks = append(networks, holdRow{name: n.Network, cells: dashes(n.Network, n.Source)})
 	}
 	for _, d := range r.Devices {
-		devices = append(devices, holdRow{d.Device, dashes(d.Device, d.Source), ""})
+		devices = append(devices, holdRow{name: d.Device, cells: dashes(d.Device, d.Source)})
 	}
 	for _, key := range slices.Sorted(maps.Keys(r.Attrs)) {
-		attributes = append(attributes, holdRow{key, dashes(key, r.Attrs[key]), ""})
+		attributes = append(attributes, holdRow{name: key, cells: dashes(key, r.Attrs[key])})
 	}
 	for _, name := range slices.Sorted(maps.Keys(r.Env)) {
-		variables = append(variables, holdRow{name, []string{name}, ""})
+		variables = append(variables, holdRow{name: name, cells: []string{name}})
 	}
 	for _, d := range r.Daemons {
-		daemons = append(daemons, holdRow{d.Name, dashes(d.Name, d.State, d.Cron, servedNames(d.Serve, d.Local)), ""})
+		daemons = append(daemons, holdRow{name: d.Name, cells: dashes(d.Name, d.State, d.Cron, servedNames(d.Serve, d.Local))})
 	}
 	return []holdSection{
-		newHoldSection(holdServices, services),
+		newHoldSection(holdReaches, services),
 		newHoldSection(holdVolumes, volumes),
 		newHoldSection(holdImages, images),
 		newHoldSection(holdNetworks, networks),
@@ -212,12 +256,12 @@ func sectionHeads(sections []holdSection) []string {
 	words, counts := 0, 0
 	for _, s := range sections {
 		words = max(words, uniseg.StringWidth(s.word))
-		counts = max(counts, len(strconv.Itoa(len(s.rows))))
+		counts = max(counts, uniseg.StringWidth(s.count()))
 	}
 	heads := make([]string, len(sections))
 	for i, s := range sections {
 		pad := strings.Repeat(" ", words-uniseg.StringWidth(s.word))
-		heads[i] = fmt.Sprintf("%s%s %*d", s.word, pad, counts, len(s.rows))
+		heads[i] = s.word + pad + " " + strings.Repeat(" ", counts-uniseg.StringWidth(s.count())) + s.count()
 	}
 	return heads
 }
@@ -236,8 +280,10 @@ type holdView struct {
 	// open section shows, and rows the most lines that it takes with its own.
 	open, scroll, rows int
 	sel                holdAt
-	// service opens the view of a service of the realm.
+	// service opens the view of a service of the realm, and toggle opens or
+	// closes the set of a line.
 	service func(name string)
+	toggle  func(path string, open bool)
 }
 
 func newHoldView(service func(string)) *holdView {
@@ -315,11 +361,7 @@ func (h *holdView) fill() {
 		case p.section == h.open:
 			text = heads[p.section]
 		default:
-			names := make([]string, len(s.rows))
-			for i, r := range s.rows {
-				names[i] = r.name
-			}
-			text = foldedLine(heads[p.section], names, w)
+			text = foldedLine(heads[p.section], s.names(), w)
 		}
 		h.table.SetCell(row, 0, tview.NewTableCell(cell(text, max(w, 1))))
 		if p == h.sel {
@@ -341,15 +383,30 @@ func (h *holdView) pick(row int) (again bool) {
 	return again
 }
 
-// enter does what Enter does on the selection: it opens the section, or the
-// view of a service.
+// enter does what Enter does on the selection: it opens the section, opens or
+// closes a set, or opens a view.
 func (h *holdView) enter() {
-	switch s := h.sections[h.sel.section]; {
-	case h.sel.member < 0:
+	if h.sel.member < 0 {
 		h.unfold()
-	case s.rows[h.sel.member].service != "" && h.service != nil:
-		h.service(s.rows[h.sel.member].service)
+		return
 	}
+	switch r := h.sections[h.sel.section].rows[h.sel.member]; {
+	case r.set != "" && h.toggle != nil:
+		h.toggle(r.set, !r.opened)
+	case r.service != "" && h.service != nil:
+		h.service(r.service)
+	case r.enter != nil:
+		r.enter()
+	}
+}
+
+// setAt returns the set of the selected line, when it is one that opens.
+func (h *holdView) setAt() (holdRow, bool) {
+	if h.sel.member < 0 || h.toggle == nil {
+		return holdRow{}, false
+	}
+	r := h.sections[h.sel.section].rows[h.sel.member]
+	return r, r.set != ""
 }
 
 // focus says that the selection shows while the part has the focus.
@@ -436,8 +493,15 @@ func (h *holdView) key(ev *tcell.EventKey) bool {
 	case tcell.KeyEnd:
 		h.selectAt(len(h.order()) - 1)
 	case tcell.KeyRight:
+		if r, ok := h.setAt(); ok && !r.opened {
+			h.toggle(r.set, true)
+		}
 		h.unfold()
 	case tcell.KeyLeft:
+		if r, ok := h.setAt(); ok && r.opened {
+			h.toggle(r.set, false)
+			break
+		}
 		h.fold()
 	case tcell.KeyEnter:
 		h.enter()

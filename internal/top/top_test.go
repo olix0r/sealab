@@ -57,6 +57,8 @@ type host struct {
 	self string
 	// realmShow, when set, answers Show of a realm: the status and the body.
 	realmShow func(id string) (int, string)
+	// explain answers Explain for a path of a realm.
+	explain func(realm, path string) string
 	// shows lists the task of each call of Show, and taskLists counts the
 	// calls of the list of the tasks.
 	shows     []string
@@ -80,6 +82,10 @@ type host struct {
 	describe map[string]string
 	// output, when set, answers Output of a task. It runs without mu.
 	output http.HandlerFunc
+	// before, when set, runs before each answer, without mu.
+	before func(method, path string, body []byte)
+	// listed holds more entries of the listing of GET /, each with "," first.
+	listed string
 }
 
 func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -88,6 +94,9 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, _ := io.ReadAll(r.Body)
+	if h.before != nil {
+		h.before(r.Method, r.URL.Path, body)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
@@ -95,7 +104,7 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && r.URL.Path == "/":
 		// The service that does not answer is the first by name, so a
 		// reader that took it would have no usage.
-		services := `{"service":"/sealab.realm","protocol":"sealab.olix0r.net/realm/v1"},{"service":"/a.other","protocol":"` + readapi.Protocol + `","error":{"code":"unavailable","message":"down"}}` + `,{"service":"/a.server","protocol":"` + readapi.Protocol + `","server":true}`
+		services := `{"service":"/sealab.realm","protocol":"sealab.olix0r.net/realm/v1"},{"service":"/a.other","protocol":"` + readapi.Protocol + `","error":{"code":"unavailable","message":"down"}}` + `,{"service":"/a.server","protocol":"` + readapi.Protocol + `","server":true}` + h.listed
 		if h.read != "" {
 			services += `,{"service":"/` + h.read + `","protocol":"` + readapi.Protocol + `"}`
 		}
@@ -121,6 +130,15 @@ func (h *host) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		io.WriteString(w, h.realms)
+	case r.URL.Path == "/sealab.realm/Explain":
+		if h.explain != nil {
+			var in struct{ Realm, Path string }
+			json.Unmarshal(body, &in)
+			io.WriteString(w, h.explain(in.Realm, in.Path))
+			break
+		}
+		// Each path that a view asks of reaches a set.
+		io.WriteString(w, `{"steps":[],"end":"set"}`)
 	case r.URL.Path == "/sealab.realm/Show":
 		var in struct{ Realm string }
 		json.Unmarshal(body, &in)

@@ -247,17 +247,33 @@ A view that opens another view, as a view of a task opens a trace, does the same
 REALM is a name or an id, as `sealab realm show` takes it, and a realm that does not exist is refused before the screen starts.
 The upper part is the realm's name, id, limits, memory and processor time, as `Show` of `/sys/realm` with `usage` gives them.
 After the id, the line `below` names each realm below it, by its name within the realm, such as `review, work`; a realm with none has no such line.
-Below those lines, the part `holds` shows what `Show` of `/sys/realm` gives of the realm, in eight sections: `services`, `volumes`, `images`, `networks`, `devices`, `attributes`, `variables` and `daemons`.
+Below those lines, the part `holds` shows what `Show` of `/sys/realm` gives of the realm, in nine sections: `reaches`, `serves`, `volumes`, `images`, `networks`, `devices`, `attributes`, `variables` and `daemons`.
 It does not show the realm's island, which `sealab realm show` gives.
-Each section is one line when the view opens: its word, its count and the first names that fit, such as `services   16  anthropic, bsky.read, git, …`; the names end with `…` when more follow.
+`reaches` holds what the realm reaches: the member `services` of `Show`.
+`serves` holds one line for each name that a daemon or a task of the realm serves, a local name too.
+A stopped daemon serves none.
+Each section is one line when the view opens: its word, its count and the first names that fit, such as `reaches    16  anthropic, bsky.read, git, …`; the names end with `…` when more follow.
+Until the first read of the holders, the count of `serves` is `…`.
 Tab moves the selection between this part and the traces, and the line of status shows the keys of the part that has it: `←→ Fold` and `⏎ Open`.
 Up and Down select a line of the part.
 A click on a line of the part selects it and moves the selection to the part, and a click below the last line selects nothing.
 A double click on a line does what Enter does there.
 Right and Enter on the line of a section show one line for each member and fold the section that was open, so one section is open at a time; Left folds the open section.
 An open section takes at most half of the pane's rows with its own line, and scrolls within them.
-A service's line has its name, protocol and source, or the name that it leads to; a volume's has its name, path, mode and source; an image's, a network's and a device's its word and source; an attribute's its key and value; a daemon's its name, state, schedule and the names that it serves; a variable's its name alone, as its value can be a token.
-Enter on the line of a service opens the view of that service ("The view of a service"), and a modifier chooses the place of its pane, as in the tree of `sealab top`.
+A line of `reaches` has the name, the protocol and the source, or the name that it leads to; a volume's has its name, path, mode and source; an image's, a network's and a device's its word and source; an attribute's its key and value; a daemon's its name, state, schedule and the names that it serves; a variable's its name alone, as its value can be a token.
+Enter on a line of `reaches` opens the view of that service ("The view of a service"), and a modifier chooses the place of its pane, as in the tree of `sealab top`.
+
+A line of `serves` has the name as `./NAME`, the daemon or the task, the protocol or `a set`, and `held by` with each realm that has a path to the server, `/` for the root.
+Right and Enter on a line of a set open the set below it, one step in, and Left and Enter close it.
+A member has its name and its protocol, `a set` or its error, and a member that is a set opens in the same way.
+The view shows the first 256 members of a set, and says how many it leaves out.
+The view asks for the set of a member only when a person opens it.
+A name, a protocol and an error of a set are the text of a server, and have the bounds of the text that a sender brought.
+The protocol of a name is the one that `Show` of the realm gives.
+When `Show` gives none, the view reads `GET` of a path of its own socket that leads to the server.
+A name that no such path leads to shows `-` and says why: the host reads a local name only through a path that leads to it.
+"Who holds a server" says how the view finds the realms of `held by`.
+
 A small pane, below 24 rows, opens on this part, with the selection in it: the part fills the pane between the line of the realm and the line of status.
 A pane with fewer rows than the part has lines scrolls them to the selection, in a small pane and in a large one.
 The line of status there has the keys of the part, `t Traces` among them, and the count of the traces.
@@ -288,7 +304,7 @@ The view reads `Show` of the realm and the lists each 2 seconds, so a task that 
 When `Show` answers `not_found`, the view keeps what it shows, says that the realm is removed, and reads `Show` and the lists no more.
 With no REALM, on the host's socket, the view is the view of the root: its name is `/`, `below` names the realms directly below it, and the traces are those of the path `/`.
 The root has no id and no limits, and its memory and processor time are those of `/` in the lists.
-Its part `holds` has the sections `services`, `volumes`, `images`, `networks`, `devices` and `attributes`, as `Show` with no realm gives them: the root can hold no variable and no daemon.
+Its part `holds` has the sections `reaches`, `volumes`, `images`, `networks`, `devices` and `attributes`, as `Show` with no realm gives them: the root can hold no variable and no daemon, and it serves nothing.
 A volume there has its source alone.
 At a task's socket it needs REALM, and without it is a misuse.
 
@@ -307,13 +323,20 @@ NAME is a name that the realm holds, a service of the host, or a name that the r
 It is a path, with or without its first `/`.
 REALM is a name or an id, as `sealab realm show` takes it.
 A realm that does not exist is refused as `sealab realm show` refuses it, and a name that the realm or the host does not hold fails with `not_found`.
-Enter on the line of a service in the upper part of the view of a realm opens the same view.
+Enter on a line of `reaches` in the view of a realm opens the same view.
 With no `--realm`, on the host's socket, the view is the view at the path `/`: the calls into the host's service NAME, or into the name NAME that the root binds, from every realm, and from the host's socket (see `telemetry.md`, "The Linker's spans", for the calls that make no span).
 At a task's socket it needs `--realm`, and without it is a misuse.
-The upper part has the name, the protocol, the realm and the source, and the endpoints of the description.
+The upper part has the name, the protocol, the realm and the source, and the endpoints of the description or, for a name that answers with a set, the set.
 The source of a name that a daemon serves is `daemon NAME`, of a name that a task serves `task ID`, of an inward name `./REALM/.../NAME2`, and of a name from a realm above or from the root `/REALM/.../NAME2`; a name that leads to a service of the host has that service for its source.
 At the path `/`, the view shows no realm and no source.
 The endpoints are those that `GET /SERVICE` gives for the name of the host that the name leads to; any other name that a daemon or a task serves or that leads inward has none, and shows `-`.
+A name that answers with a set has the section `set` in place of the endpoints, and it opens as a set of the line `serves` does.
+The view reads the set by the name of the host that the name leads to, and else by a path of its own socket that leads to the server.
+Below it, the section `held by` has a line for each path of a realm that leads to the server, with the realm, `/` for the root, and the path.
+Enter on a line opens the view of that realm.
+At a task's socket, `/` is the task's own realm, which has no view there: Enter on it opens nothing, and the line of status says so.
+The view opens the section `set`, or `held by` when the name is no set, and one section is open at a time.
+Tab moves between these sections and the calls, and the line of status then has the keys `←→ Fold` and `⏎ Open`.
 The lower part is one line for each call into the name from the path of the realm, or `/`, and below, the newest at the bottom, which the view follows as the view of a realm follows traces.
 A line has the time, `15:04:05` with the day when one line is of another day, the caller, the endpoint, the status, the duration, and the bytes up and down.
 The caller is the label of the task, and else its id; the host's socket is `host`.
@@ -323,7 +346,8 @@ The Linker makes no span of a call of `/sys/realm`, `/sys/volume` or `/telemetry
 The endpoint, the status and the bytes are the attributes `sealab.endpoint`, `http.response.status_code`, `sealab.bytes_up` and `sealab.bytes_down`; a span that lacks one shows `-`.
 The view holds the newest 200 calls, and says `newest 200 of N calls` in the line of status when there were more.
 A busy realm can push the calls of a quiet service out of the newest 1,000 exports, and the view then holds fewer calls than were made.
-The view reads the lists and `Show` of the realm each 2 seconds, and the description once.
+The view reads the lists and `Show` of the realm each 2 seconds.
+It reads the description once by a name of the host, and with each read of the holders by a path of its own socket.
 When `Show` answers `not_found`, the view keeps what it shows, says that the realm is removed, and reads no more.
 Enter on a call opens the trace at the call's span, and `o` the view of the task that called, when the lists hold it.
 `d` opens the view of the server's task, which is the server's side of the call: for a daemon, its task.
@@ -340,6 +364,21 @@ $ sealab view service /telemetry/read
 
 The pane of Rex runs `PROGRAM view service NAME --realm ID` with the label `service NAME`, or for the host `PROGRAM view service NAME`.
 ID is the realm's id and never its name.
+
+## Who holds a server
+
+`held by` names each realm that has a path to the same server, and two paths to one server are one.
+The view asks `Explain` of each name that `Show` of each realm gives, and joins the realms by the server that `Explain` names.
+A realm holds a server by a name of it, by a bind of a set above it, such as `/bsky=/atrt/bsky` for what `/atrt/bsky/read` leads to, and by a bind that goes on below it.
+The line of a bind that goes on below a server shows the whole path: `/x → /atrt/bsky/read/Post`.
+For a name that is a set, the view also asks `Explain` of the paths below it that end as the path of the server does, or as a path that leads to the server does.
+A name that is a set and that no server answers has no `held by`, and the view says that `Explain` names no server of this name.
+The view reads the holders when it opens and then each 30 seconds, and at most 4 reads run at once.
+A read that fails leaves the other holders, and the view says how many realms are missing.
+At a task's socket, `held by` names only realms that `Show` and `List` give to the task, and the view says that the list is of these alone.
+There `Explain` does not say where a name leads that the task's realm holds from above, so two such names count as two servers.
+Nor do `Show` and the lists there give each name that the task's realm serves, so the view takes from `Explain` which of the names of that realm lead to a server of it.
+For a path that leads above the task, `Explain` names no server, and the view takes the name of the task's realm at which the path stops, or for a set the name below it that `GET /` lists.
 
 ## The view of a trace
 

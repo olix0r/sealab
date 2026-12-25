@@ -715,3 +715,30 @@ func TestTheHelpOfTaskRunNamesTheInputTheOutputTheLogAndTheStatusWithoutDetach(t
 		}
 	}
 }
+
+// The helps of the views of a realm and of a service say what the views show
+// of the two sides of a realm and of who holds a server.
+func TestTheHelpOfTheViewsSaysTheTwoSidesAndWhoHolds(t *testing.T) {
+	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	for _, c := range []struct{ help, says string }{
+		{viewRealmHelp, "what the realm reaches, what it serves, its volumes"},
+		{viewRealmHelp, "the names that its daemons and tasks serve, each with who holds it"},
+		{viewRealmHelp, "Enter on a set opens it"},
+		{viewServiceHelp, "the endpoints of its description, or the members of a set"},
+		{viewServiceHelp, "each realm that has a path to its server"},
+		{viewServiceHelp, "Enter on a realm opens its view"},
+	} {
+		if !strings.Contains(flat(c.help), c.says) {
+			t.Errorf("the help lacks %q:\n%s", c.says, c.help)
+		}
+	}
+}
+
+// The help of "view service" says what the view shows: the source, the set, who
+// holds the server, and the keys that reach them.
+func TestTheViewServiceHelpSaysTheSourceAndTheHolders(t *testing.T) {
+	const want = "It shows the service's name, protocol and source (the daemon or the task that serves the name, or for a name that leads inward the ./REALM/.../NAME behind it), the endpoints of its description, or the members of a set, and each realm that has a path to its server. Tab moves between these and the calls, and Enter on a realm opens its view, but at a task's socket not on /, the task's own realm."
+	if !strings.Contains(strings.Join(strings.Fields(viewServiceHelp), " "), want) {
+		t.Errorf("the help lacks %q:\n%s", want, viewServiceHelp)
+	}
+}

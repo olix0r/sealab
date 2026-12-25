@@ -179,6 +179,23 @@ Give that realm the images, networks, volumes and limits that the other host may
 When the link drops, an attached `sealab task run` ends with `unavailable`, and the lending Linker stops its task.
 A detached task runs on.
 
+## See what a bridge lends
+
+The view of the realm of a bridge shows the two sides of the link (`docs/reference/views.md`, "The view of a realm and of the root").
+After "Join two hosts", run it on `us` for the realm `peers`, and on `apple` for the realm `us`:
+
+```
+sealab view realm peers
+sealab view realm us
+```
+
+`reaches` names what the realm holds, which is the most that a program in it can lend.
+`serves` names what its daemons serve: on `us`, `./apple`, which opens as the set of what `apple` lends, and `held by` names the realms of `us` that have a path to it.
+
+`reaches` is a bound and not a record of use: the holder of the key may call all of it.
+A bridge with no `--connect` lends none of it.
+On `apple`, the bridge has `--connect`, so the host `us` may call all that the `reaches` of the realm `us` names.
+
 ## The image of a bridge
 
 The image `localhost/sealab-bridge:dev` holds one file, the static binary `/sealab-bridge`, which is its entry point.

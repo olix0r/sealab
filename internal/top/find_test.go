@@ -103,9 +103,8 @@ func TestTheViewCallsItsServicesByThePath(t *testing.T) {
 			t.Errorf("saw %v, want one POST %s", s.Seen(), call)
 		}
 	}
-	names, err := c.endpointsOf(ctx, "/sys/task")
-	if err != nil || !slices.Equal(names, []string{"List"}) {
-		t.Errorf("endpointsOf = %q, %v; saw %v", names, err, s.Seen())
+	if d := c.describe(ctx, "/sys/task"); d.why != "" || !slices.Equal(d.endpoints, []string{"List"}) {
+		t.Errorf("describe = %q, %q; saw %v", d.endpoints, d.why, s.Seen())
 	}
 }
 

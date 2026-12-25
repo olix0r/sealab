@@ -77,21 +77,20 @@ Options:
 
 const viewRealmHelp = `Watch one realm, or the root, in a terminal.
 
-The command fills the terminal with the realm's name, id, the realms below it,
-limits, memory and processor time, what the realm holds (its services, volumes,
-images, networks, devices, attributes, variables by name alone, and daemons,
-one folded line for each section), and then one line for each trace at or below
-its path, the newest last: the time, the realm and the label of the first task
-of the trace, its duration, and +N for the other spans. Right on a line shows
-the tasks of the trace, and Left folds it. n and N select a sibling. Tab moves
-the selection between what the realm holds and the traces; there Right or Enter
-unfolds a section, Left folds it, and Enter on a service opens its view. A pane
-below 24 rows shows what the realm holds; there t shows the traces, and Esc
-goes back. Enter on a task opens its view, o its trace; Alt opens to the right,
-Ctrl in a tab. REALM is a name or an id, as "sealab realm show" takes it. With
-no REALM, on the host's socket, it shows the root, the realm "/". At a task's
-socket it needs REALM. A view of a removed realm keeps what it shows, and says
-so. The end, --open, --near and --json are those of "sealab view task".
+It shows the realm's name, id, realms below, limits and usage, one folded line
+for each section, and one line for each trace at or below its path, the newest
+last. The sections are what the realm reaches, what it serves, its volumes,
+images, networks, devices, attributes, variables by name alone and daemons.
+What it serves are the names that its daemons and tasks serve, each with who
+holds it; the root has no such section. Tab moves between the sections and the
+traces, and Right and Left unfold and fold. Enter on a set opens it, on a name
+that the realm reaches or a task opens its view, and o on a task its trace; Alt
+opens to the right, Ctrl in a tab. n and N select a sibling. A pane below 24
+rows shows the sections; there t shows the traces, and Esc goes back. REALM is
+a name or an id, as "sealab realm show" takes it. With no REALM, on the host's
+socket, it shows the root, "/". At a task's socket it needs REALM. A view of a
+removed realm keeps what it shows, and says so. The end, --open, --near and
+--json are those of "sealab view task".
 
 Examples:
   sealab view realm team
@@ -120,21 +119,20 @@ Options:
 
 const viewServiceHelp = `Watch the calls into one service, in a terminal.
 
-The command fills the terminal with the service's name, protocol and source, for
-a name that a daemon or a task serves or that leads inward the daemon, the task
-or the ./REALM/.../NAME behind it, and the endpoints of its description, and one
-line for each call into the name from the realm's path and below, the newest
-last, at most 200: the time, the caller (the label of its task, else its id),
-the endpoint, the status, the duration and the bytes each way. Enter on a call
-opens its trace at the call's span, o the task that called, and d the task that
-serves the name, for a daemon its task that starts or runs; Alt opens right,
-Ctrl in a tab. NAME is a name that the realm holds. With --realm, it shows the
-calls of that realm and below; with no --realm, on the host's socket, those
-into the host's service NAME, or into the name NAME that the root binds, from
-every realm, at the path "/". Calls of /sys/realm, /sys/volume or
-/telemetry/write make no span, so their views show none. At a task's socket it
-needs --realm. The end, --open, --near, --last and the refusal of a realm or a
-name that does not exist are those of "sealab view realm".
+It shows the service's name, protocol and source (the daemon or the task that
+serves the name, or for a name that leads inward the ./REALM/.../NAME behind
+it), the endpoints of its description, or the members of a set, and each realm
+that has a path to its server. Tab moves between these and the calls, and Enter
+on a realm opens its view, but at a task's socket not on /, the task's own
+realm. Then comes a line for each call into the name from the realm and below,
+the newest last, at most 200. Enter on a call opens its trace, o the task that
+called, and d the task that serves the name, for a daemon its task that starts
+or runs; Alt opens right, Ctrl in a tab. NAME is a name that the realm holds.
+With no --realm, on the host's socket, it shows the calls into the host's
+service NAME, or into the name NAME that the root binds, from every realm, at
+"/". Calls of /sys/realm, /sys/volume or /telemetry/write make no span, so
+their views show none. At a task's socket it needs --realm. The end, --open,
+--near, --last and the refusals are those of "sealab view realm".
 
 Examples:
   sealab view service bsky.read

@@ -109,6 +109,10 @@ type taskShow struct {
 	// OutputDropped counts the bytes of the output that the Runner dropped
 	// past its limit.
 	OutputDropped int64 `json:"output_dropped"`
+	// Serve are the names that the task's start gave it to serve, and Local
+	// says that they are local.
+	Serve []string `json:"serve"`
+	Local bool     `json:"local"`
 }
 
 func (s *taskShow) ended() bool {
@@ -366,11 +370,15 @@ type objView struct {
 	// hold shows what a realm holds, below head, and is nil for another
 	// subject.
 	hold *holdView
-	root *tview.Flex
+	// sides shows what a realm serves and who holds it, and is nil for another
+	// subject.
+	sides *sidesView
+	root  *tview.Flex
 
 	// The fields below are read and written on the application's goroutine
 	// alone.
 	text    headText
+	holds   []holdSection
 	err     string
 	removed bool
 	// small says that the upper part is its one line, and sized that layout
@@ -394,12 +402,18 @@ func newObjView(ctx context.Context, app *tview.Application, c *client, nav *nav
 	if sub.word() == rex.Realm {
 		// The view of a service of the root has no realm.
 		var id string
-		if r, ok := sub.(*realmSubject); ok {
+		r, isRealm := sub.(*realmSubject)
+		if isRealm {
 			id = r.id
 		}
 		o.hold = newHoldView(func(name string) {
 			nav.open(rex.View{Kind: rex.Service, ID: strings.TrimPrefix(name, "/"), Realm: id}, tv)
 		})
+		if isRealm {
+			o.sides = newSidesView(ctx, c, func(f func()) { queueOf(ctx, app.QueueUpdateDraw, f) }, id)
+			o.sides.changed = func() { o.fillHold(); o.fillHead() }
+			o.hold.toggle = o.sides.toggle
+		}
 		o.hold.table.SetFocusFunc(func() { o.showPart(o.inHold()) })
 		// The table calls this while HasFocus still says true.
 		o.hold.table.SetBlurFunc(func() { o.showPart(o.small && !o.traces) })
@@ -418,6 +432,9 @@ func (o *objView) frame() *frame {
 // start starts the reads.
 func (o *objView) start() {
 	go o.poll()
+	if o.sides != nil {
+		go o.sides.run(holdersEvery)
+	}
 	o.tv.traceData.start()
 }
 
@@ -456,6 +473,9 @@ func (o *objView) update(r reading) {
 	case r.gone:
 		o.removed = true
 		o.tv.lack = "removed"
+		if o.sides != nil {
+			o.sides.stop()
+		}
 	case err != nil:
 		o.err = err.Error()
 	default:
@@ -465,7 +485,8 @@ func (o *objView) update(r reading) {
 		o.text = *r.head
 	}
 	if r.holds != nil && o.hold != nil {
-		o.hold.set(r.holds)
+		o.holds = r.holds
+		o.fillHold()
 	}
 	switch {
 	case r.snap != nil && o.tv.rs != nil:
@@ -475,6 +496,19 @@ func (o *objView) update(r reading) {
 	}
 	o.tv.fillStatus()
 	o.fillHead()
+}
+
+// fillHold writes what the realm holds, with what it serves after what it
+// reaches.
+func (o *objView) fillHold() {
+	if o.holds == nil {
+		return
+	}
+	sections := o.holds
+	if o.sides != nil {
+		sections = slices.Insert(slices.Clone(sections), 1, o.sides.serves())
+	}
+	o.hold.set(sections)
 }
 
 // fillHead writes the upper part: the lines of the subject, and then what
@@ -490,10 +524,17 @@ func (o *objView) fillHead() {
 		note = [2]string{"failed", "the last read failed: " + o.err}
 		short = "read failed: " + o.err
 	}
+	held := ""
+	if o.sides != nil {
+		held = o.sides.note()
+	}
 	if o.small {
 		parts := o.text.short[:1:1]
 		if short != "" {
 			parts = append(parts, short)
+		}
+		if held != "" {
+			parts = append(parts, "held by: "+held)
 		}
 		parts = append(parts, o.text.short[1:]...)
 		o.head.SetText(cell(strings.Join(parts, "  "), 1024))
@@ -503,6 +544,9 @@ func (o *objView) fillHead() {
 	line := func(name, value string) { fmt.Fprintf(&b, "%-8s%s\n", name, cell(value, 200)) }
 	for _, r := range o.text.rows {
 		line(r[0], r[1])
+	}
+	if held != "" {
+		line("held by", held)
 	}
 	if note[0] != "" {
 		line(note[0], note[1])
